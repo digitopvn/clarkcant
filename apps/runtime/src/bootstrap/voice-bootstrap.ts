@@ -411,7 +411,7 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, voiceRevision, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, voiceRevision, elsewhere, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   // Bind the live row to the stored user message. Local voice replies can overlap
@@ -443,6 +443,7 @@ export async function answerSpokenSentence(
     text,
     at: spokenAt as never,
     ...(voiceRevision && { voiceRevision }),
+    ...(elsewhere && { elsewhere }),
     ...(commandLimit ? { commandLimit } : {}),
     ...(!clarification && !voiceProject && !attachmentRefs?.length && !websiteReview
       ? websiteCaptureTurn(services, services.runtime.identity.ownerPrincipalId, text, symbolSignal) : {}),

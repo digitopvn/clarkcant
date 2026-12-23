@@ -675,6 +675,12 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           channel: turn.channel,
           origin: turn.origin,
         },
+        // "Mở Google": the host's own address for the site this very message named, handed to the browser on this computer.
+        homepage: {
+          launch: turn.homepage,
+          browser: deps.services().browser,
+          nodeLabel: deps.services().runtime.identity.label,
+        },
         // "Clark có gì mới?": the release notes embedded with this build, the same read `/changelog` and Settings make.
         changelog: {
           newId: deps.services().conductor.newId,

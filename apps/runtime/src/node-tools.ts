@@ -69,6 +69,7 @@ import {
 } from "./widget-perform-tool.ts";
 import { createManagePackageTool, type ManagePackageToolDeps } from "./manage-package-tool.ts";
 import { createDevelopWidgetTool, type DevelopWidgetToolDeps } from "./develop-widget-tool.ts";
+import { createOpenHomepageTool, type OpenHomepageToolDeps } from "./open-homepage-tool.ts";
 import { createMapTilesTool, type MapTilesToolDeps } from "./map-tiles-tool.ts";
 import { createFeedbackTool, type FeedbackToolDeps } from "./feedback-tool.ts";
 import { createReadInboxTool } from "./read-inbox-tool.ts";
@@ -281,6 +282,11 @@ export function createNodeTools(input: {
    */
   mapTiles?: MapTilesToolDeps;
   /**
+   * Opening a site the person named in the browser of this computer (`open-homepage-tool.ts`). Registered only with
+   * `command`, whose policy, approvals and trail it shares.
+   */
+  homepage?: OpenHomepageToolDeps;
+  /**
    * What this version of Clark changed (`show-changelog-tool.ts`), from the release notes embedded with the build.
    *
    * Absent means `show_changelog` is not registered: its answer is a card in the reply, and a turn with nowhere to
@@ -380,6 +386,12 @@ export function createNodeTools(input: {
     ]),
     ...(input.codingAgents === undefined ? [] : [createCodingAgentTool(input.codingAgents)]),
     ...(input.mapTiles === undefined ? [] : [createMapTilesTool(input.mapTiles)]),
+    ...(input.homepage === undefined || input.command === undefined ? [] : [createOpenHomepageTool({
+      ...input.command,
+      ...input.homepage,
+      ...(input.effectAudit === undefined ? {} : { effectAudit: input.effectAudit }),
+      ...(input.origin === undefined ? {} : { origin: input.origin }),
+    })]),
     ...(input.changelog === undefined ? [] : [createShowChangelogTool(input.changelog)]),
     ...(input.feedback === undefined ? [] : [createFeedbackTool(input.feedback)]),
   ];

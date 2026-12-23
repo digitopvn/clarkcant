@@ -215,6 +215,18 @@ export interface HostText {
       /** This machine cannot keep the command inside its project; `why` is one of `isolationGap`. */
       unisolated: (why: string) => string;
     };
+    /** A site opened in the browser of the computer Clark runs on. `computer` is that computer's name. */
+    homepage: {
+      card: (address: string, computer: string) => string;
+      /** Only the hand-off is claimed: nothing here can see whether the page loaded. */
+      handed: (address: string, computer: string) => string;
+      noBrowser: (address: string, computer: string) => string;
+      /** The person is at a browser on another machine. */
+      elsewhere: (address: string, computer: string) => string;
+      failed: (address: string, computer: string) => string;
+      refusedByPolicy: (address: string) => string;
+      denied: string;
+    };
     /** Why this machine cannot isolate a command, as a clause. */
     isolationGap: Record<ConfinementGap, string>;
     /** A command's stderr when isolation worked for this node and then did not for this command. */
@@ -390,6 +402,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   list_peers: "View paired nodes",
   list_work: "View running work",
   manage_package: "Manage widget packages",
+  open_homepage: "Open a site in the browser",
   perform_widget_action: "Do something a widget allows",
   place_widget: "Place a package widget in the conversation",
   read_attachment: "Read an attachment",
@@ -657,6 +670,15 @@ const VI: HostText = {
         "Riêng lệnh này không bị giữ trong thư mục dự án: nó đọc và sửa được mọi thứ trên máy này mà bạn đọc và sửa được. Quyền này hết khi lệnh kết thúc.",
       unisolated: (why) =>
         `Máy này không giữ được lệnh trong thư mục dự án (${why}), nên lệnh có thể chạm tới mọi thứ bạn chạm tới được. Bạn có thể quyết định một lần trong Cài đặt → Kiểm soát.`,
+    },
+    homepage: {
+      card: (address, computer) => `Mở ${address} trong trình duyệt trên máy “${computer}”`,
+      handed: (address, computer) => `Đã chuyển ${address} cho trình duyệt trên máy “${computer}”. Clark không nhìn thấy trang đã tải xong hay chưa.`,
+      noBrowser: (address, computer) => `Máy “${computer}” không có trình duyệt nào để mở trang, nên chưa có gì được mở. Bạn mở liên kết này nhé: ${address}`,
+      elsewhere: (address, computer) => `Clark đang chạy trên máy “${computer}”, còn bạn đang dùng trình duyệt ở máy khác, nên chưa có gì được mở. Bạn mở liên kết này nhé: ${address}`,
+      failed: (address, computer) => `Máy “${computer}” không chuyển được địa chỉ cho trình duyệt, nên chưa chắc có gì được mở. Bạn mở liên kết này nhé: ${address}`,
+      refusedByPolicy: (address) => `Quyền hiện tại không cho Clark mở trang, nên chưa có gì được mở. Bạn có thể tự mở liên kết này: ${address}`,
+      denied: "Đã từ chối: không mở trang nào.",
     },
     isolationGap: {
       platform: "hệ điều hành này không có cơ chế cô lập mà Clark dùng được",
@@ -1025,6 +1047,15 @@ const EN: HostText = {
         "This one command is not kept inside its project folder: it can read and change everything on this machine that you can. That ends when it finishes.",
       unisolated: (why) =>
         `This machine cannot keep the command inside its project folder (${why}), so it could reach everything you can. You can decide this once in Settings → Control.`,
+    },
+    homepage: {
+      card: (address, computer) => `Open ${address} in the browser on “${computer}”`,
+      handed: (address, computer) => `Handed ${address} to the browser on “${computer}”. Clark cannot see whether the page loaded.`,
+      noBrowser: (address, computer) => `“${computer}” has no browser to hand the page to, so nothing was opened. Here is the link: ${address}`,
+      elsewhere: (address, computer) => `Clark runs on “${computer}” and you are at a browser on another machine, so nothing was opened. Here is the link: ${address}`,
+      failed: (address, computer) => `“${computer}” could not hand the address to a browser, so the page may not have opened. Here is the link: ${address}`,
+      refusedByPolicy: (address) => `Your current permissions do not let Clark open pages, so nothing was opened. You can open the link yourself: ${address}`,
+      denied: "Refused: no page was opened.",
     },
     isolationGap: {
       platform: "this operating system has no isolation Clark can use",

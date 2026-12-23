@@ -171,6 +171,20 @@ export function pageAddress(exposure: Exposure, headers: Record<string, string |
 }
 
 /**
+ * Whether the person who made a request is at this computer, as far as the connection can say: it came over loopback or
+ * the owner's socket, and not through the public address, whose proxy may sit on this computer as well.
+ */
+export function madeOnThisComputer(
+  exposure: Exposure,
+  input: { remoteAddress: string | undefined; headers: Record<string, string | string[] | undefined> },
+): boolean {
+  const page = pageAddress(exposure, input.headers);
+  if (page.ok && page.secure) return false;
+  const from = clientAddress(exposure, input);
+  return from === "local" || isLoopbackName(from.replace(/^::ffff:/i, ""));
+}
+
+/**
  * Who a request came from, for counting failed sign-ins.
  *
  * Behind a declared public origin every request reaches the node from the proxy, so the address the proxy added last is

@@ -50,6 +50,7 @@ import {
   getInstance,
   FOLDER_RETRY,
   handleUserMessage,
+  readExecutionPolicy,
   type ConductorOutcome,
   type UserMessageInput,
   settleApprovedInvokeJob,
@@ -150,6 +151,8 @@ import {
   isCapabilityPayload,
   runApprovedCapability,
 } from "../application/capability-invoke.ts";
+import { madeOnThisComputer } from "../exposure.ts";
+import { isOpenHomepagePayload, runApprovedHomepage } from "../open-homepage-tool.ts";
 import { isMapTilePolicyPayload, runApprovedMapTilePolicy } from "../application/map-tile-policy.ts";
 import {
   isPackageInstructionsPayload,
@@ -186,7 +189,7 @@ import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-
 /**
  * The node services the conversation family reads, named one field at a time.
  *
- * The seven are every service these routes touch: the node itself, the conductor that owns widget instances, the
+ * These are every service these routes touch: the node itself, the conductor that owns widget instances, the
  * search service a written message is indexed into, the selector wiring that decides what to do with a message that
  * arrives mid-turn, the two project seams a session start needs, and the turn control a background request runs
  * through. Nothing else of the bundle is here, so a route cannot start reaching for a service this file never asked
@@ -196,6 +199,8 @@ export type ConversationServices = Pick<
   NodeServices,
   | "taskDispatch"
   | "runtime"
+  | "exposure"
+  | "browser"
   | "conductor"
   | "search"
   | "jev"
@@ -1061,6 +1066,12 @@ function composerSurface(request: GatewayRequest): { surface?: MessageSurface; o
   return value === "composer" ? { surface: "composer", origin } : { origin };
 }
 
+/** Whether the person is at another machine than this node's, read from the connection the message came on. */
+function personPlace(services: Pick<NodeServices, "exposure">, request: GatewayRequest): { elsewhere?: true } {
+  return madeOnThisComputer(services.exposure, { remoteAddress: request.remoteAddress, headers: request.headers })
+    ? {} : { elsewhere: true };
+}
+
 /**
  * Whether the caller said it can hand a `widget-perform` of this version to a mounted frame and report back
  * (`WIDGET_PERFORM_HEADER`). The node's own page says so; a relay, the CLI or an older page does not, and is never sent
@@ -1546,6 +1557,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       // Only the demo path asks for a scripted sample; a real message never gets one.
       ...(parsed.value.demo === true ? { demo: true } : {}),
       ...composerSurface(request),
+      ...personPlace(services, request),
       emit: (event) => {
         if (event.type === "host-control") hostControlDecisions.push(event.decision);
       },
@@ -1662,6 +1674,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               }),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),
+              ...personPlace(services, request),
               performsWidgets: performsWidgets(request),
             },
             send,
@@ -2256,7 +2269,7 @@ function checkApprovedJobOrigin(
  * something that did not happen is how a transcript starts lying.
  */
 export async function decideApprovalForNode(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl" | "browser">,
   input: {
     conversationId: string;
     approvalId: string;
@@ -2327,6 +2340,7 @@ export async function decideApprovalForNode(
   const instructionsChange = isPackageInstructionsPayload(payload);
   const artifactWrite = isWidgetArtifactWritePayload(payload);
   const widgetPerform = isWidgetPerformPayload(payload);
+  const homepage = isOpenHomepagePayload(payload);
   const channelTool = parseChannelToolPayload(payload);
   const locale = preferredAppIntentLocale({ db: services.runtime.db, now: () => input.at }, services.runtime.identity.ownerPrincipalId);
   if (input.decision === "denied") {
@@ -2336,6 +2350,8 @@ export async function decideApprovalForNode(
     const say = hostText(locale).tasks;
     const refused = channelTool !== undefined
       ? hostText(locale).channels.toolRefused
+      : homepage
+      ? hostText(locale).approvals.homepage.denied
       : tilePolicyChange
       ? say.refusedTilePolicy
       : instructionsChange
@@ -2379,6 +2395,33 @@ export async function decideApprovalForNode(
       at: input.at,
       locale,
     });
+  }
+
+  if (homepage) {
+    const opened = await runApprovedHomepage({
+      payload,
+      expectedDigest: decided.approval.operationDigest,
+      approvalId: input.approvalId,
+      policy: readExecutionPolicy({ db: services.runtime.db, now: () => input.at }, services.runtime.identity.ownerPrincipalId),
+      browser: services.browser,
+      nodeLabel: services.runtime.identity.label,
+      language: locale,
+      now: () => new Date().toISOString() as Instant,
+    });
+    if (!opened.ok) return { ok: false, code: opened.code, message: opened.message };
+    appendHostReply(services, { conversationId: input.conversationId, blocks: opened.blocks, at: input.at });
+    appendAuditEvent(services.runtime.db, {
+      auditId: services.conductor.newId("audit"),
+      principalId: services.runtime.identity.ownerPrincipalId,
+      nodeId: services.runtime.identity.nodeId,
+      kind: "approval",
+      summary: opened.description,
+      outcome: opened.handed ? "done" : "failed",
+      ref: input.approvalId,
+      ...askedByRecord,
+      at: input.at,
+    });
+    return { ok: true, outcome: opened.description };
   }
 
   if (tilePolicyChange) {
@@ -2781,6 +2824,7 @@ async function streamUserMessage(
     /** The caller runs `widget-perform` events (`performsWidgets`); without it none is sent or waited for. */
     performsWidgets?: boolean;
     origin?: TurnOrigin;
+    elsewhere?: true;
   },
   send: (chunk: string) => void,
 ): Promise<void> {
@@ -2796,6 +2840,7 @@ async function streamUserMessage(
       ...(input.demo === true ? { demo: true } : {}),
       ...(input.surface === undefined ? {} : { surface: input.surface }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
+      ...(input.elsewhere ? { elsewhere: true as const } : {}),
       emit: (event) => {
         // One frame per event the turn produced, named as the turn named it. Translating here would
         // mean two vocabularies for the same facts, and the transcript stores one of them.

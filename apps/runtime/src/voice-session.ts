@@ -65,6 +65,7 @@ import { readVoicePreview, selectedVoice } from "./voice-preview.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
 import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
 import { identifyCaller } from "./authorization.ts";
+import { madeOnThisComputer } from "./exposure.ts";
 import { closeWithSession } from "./socket-sessions.ts";
 import {
   describeVoiceWidgetAction,
@@ -245,6 +246,8 @@ export interface VoiceGatewayOptions {
     onText?: (text: string) => void;
     onProgress?: (frame: VoiceProgress) => void;
     voiceRevision?: ModelTurnInput["voiceRevision"];
+    /** The microphone is at another machine than this node's. */
+    elsewhere?: true;
     /**
      * Forwards a `control_app` decision made while answering this utterance, so it reaches the renderer
      * through the same wire frame a deterministic spoken app-command already uses - `{type: "app-intent",
@@ -2340,6 +2343,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               },
             }),
             ...(openingSite && { voiceRevision: openingSite.current }),
+            ...(openingSite && !madeOnThisComputer(options.services.exposure, {
+              remoteAddress: request.socket.remoteAddress, headers: request.headers,
+            }) ? { elsewhere: true as const } : {}),
             ...((reportsProgress || openingSite) && {
               onProgress: (frame: VoiceProgress) => {
                 if (!currentSession() || frame.conversationId !== askIn) return;

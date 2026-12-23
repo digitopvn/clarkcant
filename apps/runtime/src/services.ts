@@ -86,6 +86,7 @@ import { createHostControlAcks, type HostControlAcks } from "./host-control-acks
 import { createWidgetPerformAcks, type WidgetPerformAcks } from "./widget-perform-acks.ts";
 import type { WidgetDevSessions } from "./application/widget-dev-sessions.ts";
 import { LOOPBACK_ONLY, type Exposure } from "./exposure.ts";
+import { type BrowserHandoff, createBrowserHandoff } from "./browser-handoff.ts";
 import { UploadLedger } from "./upload-ledger.ts";
 import { WebAccess } from "./web-sessions.ts";
 import { createPiSessionWatcher, defaultPiSessionRoots, type PiSessionWatcher } from "./pi-session-watch.ts";
@@ -159,6 +160,8 @@ export interface NodeServices {
   uploads: UploadLedger;
   /** The names a browser may reach this node by. Loopback only, until the entry point says otherwise. */
   exposure: Exposure;
+  /** The browser of the person at this computer, when it has a desktop. */
+  browser: BrowserHandoff;
   conductor: ConductorDeps;
   /**
    * Control of the turn that is running for a conversation, when one is.
@@ -806,6 +809,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     webAccess: new WebAccess({ db: runtime.db, identity: runtime.identity, dataDir: runtime.dataDir, now: () => nowInstant() }),
     uploads: new UploadLedger(),
     exposure: LOOPBACK_ONLY,
+    browser: createBrowserHandoff(),
     conductor,
     model: options.model ?? null,
     jev: jevRuntime,
