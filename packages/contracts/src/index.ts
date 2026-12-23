@@ -120,6 +120,8 @@ export * from "./workspace.ts";
 export * from "./workspace-scene.ts";
 export * from "./scene-contents.ts";
 export * from "./scene-recall.ts";
+export * from "./spoken-places.ts";
+export * from "./turn-snapshot.ts";
 export * from "./resource-references.ts";
 export * from "./saved-tools.ts";
 export * from "./saved-tool-file.ts";
