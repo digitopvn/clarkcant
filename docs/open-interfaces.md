@@ -937,6 +937,10 @@ corrected name is a spelling the owner put right and the one approved project it
   that were not read yet, from before it was turned on as well, and the notes they touch, to the node's background model. The model has no tools and can only point at a sentence.
   The node checks each choice against the notes as they are at that moment, and a note the owner asked for, wrote or
   changed is never replaced.
+- **Paused means "not this".** What the owner says while learning is `paused` is skipped for good: no later reading takes
+  it up, and Clark does not keep it by itself after learning is on again. Asking to remember it still works. What was said
+  before the pause and not read yet is read once learning is on again. `off` skips nothing: turning learning on reads
+  what was said before.
 - **A reading that fails, is stopped, or meets a change the owner made meanwhile changes nothing.** While nothing can
   be read, `now` says why: too little is new, the day's tokens are used, the computer is on battery, or work is running.
 - **Removed means removed.** Only a mark without the words stays, so a later reading, an import or an earlier set of

@@ -2263,6 +2263,30 @@ export const MIGRATIONS: readonly Migration[] = [
             ON CONFLICT(principal_id) DO UPDATE SET change_count = change_count + 1;
         END;
 
+        -- When keeping what the owner says was paused, and until when. What was said in between is never read. Written by
+        -- the setting's own table, so no way of changing or undoing it can forget to, and a node that was not looking
+        -- at the time still knows.
+        CREATE TABLE memory_pauses (
+          principal_id  TEXT NOT NULL,
+          from_at       TEXT NOT NULL,
+          to_at         TEXT
+        );
+        CREATE INDEX idx_memory_pauses_principal ON memory_pauses(principal_id, from_at);
+        CREATE TRIGGER memory_learning_chosen AFTER INSERT ON preferences WHEN new.key = 'memory.learning' BEGIN
+          INSERT INTO memory_pauses(principal_id, from_at) SELECT new.principal_id, new.created_at
+            WHERE CASE WHEN json_valid(new.value) THEN json_extract(new.value, '$.mode') END = 'paused';
+        END;
+        CREATE TRIGGER memory_learning_changed AFTER UPDATE ON preferences WHEN new.key = 'memory.learning' BEGIN
+          UPDATE memory_pauses SET to_at = new.created_at WHERE principal_id = new.principal_id AND to_at IS NULL
+            AND CASE WHEN json_valid(new.value) THEN json_extract(new.value, '$.mode') END IS NOT 'paused';
+          INSERT INTO memory_pauses(principal_id, from_at) SELECT new.principal_id, new.created_at
+            WHERE CASE WHEN json_valid(new.value) THEN json_extract(new.value, '$.mode') END = 'paused'
+              AND NOT EXISTS (SELECT 1 FROM memory_pauses WHERE principal_id = new.principal_id AND to_at IS NULL);
+        END;
+        CREATE TRIGGER memory_learning_unset AFTER DELETE ON preferences WHEN old.key = 'memory.learning' BEGIN
+          UPDATE memory_pauses SET to_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE principal_id = old.principal_id AND to_at IS NULL;
+        END;
+
         -- Earlier versions of the notes, so a pass can be taken back. A deleted note leaves every one of them.
         CREATE TABLE memory_versions (
           principal_id  TEXT NOT NULL,

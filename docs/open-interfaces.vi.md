@@ -964,6 +964,10 @@ Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài
   chủ máy, kể cả câu nói trước khi bật, cùng các ghi nhớ liên quan, tới model chạy nền của node. Model không có công cụ nào và chỉ được chỉ vào một câu.
   Node đối chiếu từng lựa chọn với các ghi nhớ đúng vào lúc đó, và không bao giờ thay ghi nhớ mà chủ máy đã yêu cầu,
   tự viết hoặc đã sửa.
+- **Tạm dừng nghĩa là "đừng lấy điều này".** Những gì chủ máy nói trong lúc tự học ở `paused` bị bỏ qua hẳn: không lần
+  đọc nào về sau xét tới, và Clark cũng không tự giữ chúng sau khi tự học bật lại. Yêu cầu nhớ thì vẫn được. Những gì
+  nói trước khi tạm dừng mà chưa đọc thì được đọc sau khi bật lại. `off` không bỏ qua gì: bật tự học lên là đọc cả
+  những gì đã nói trước đó.
 - **Lần đọc bị lỗi, bị dừng, hoặc gặp thay đổi của chủ máy trong lúc đọc thì không đổi gì cả.** Nếu chưa đọc được, `now`
   nêu lý do: chưa có đủ điều mới, đã dùng hết token trong ngày, máy đang chạy bằng pin, hoặc đang có việc chạy.
 - **Đã xoá là xoá hẳn.** Chỉ còn một dấu không chứa lời nào, nên lần đọc sau, tệp nhập vào hay bộ ghi nhớ trước đây đều

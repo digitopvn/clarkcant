@@ -61,6 +61,17 @@ describe("a note Clark writes while answering", () => {
     expect(await remember("We always deploy on Tuesday", node.say("Remember that, please"))).toContain("Remembered");
   });
 
+  it("does not go back by itself to what the owner said while it was paused, and does when they ask", async () => {
+    node.choose({ mode: "paused" });
+    const meanwhile = node.say("Mình luôn viết báo cáo một trang");
+    node.pass(1_000);
+    node.choose();
+    expect(await remember("Luôn viết báo cáo một trang", node.say("Cảm ơn, gửi bản nháp cho mình xem"))).toContain("did not say this");
+    expect(node.notes()).toEqual([]);
+    expect(await remember("Luôn viết báo cáo một trang", node.say("Ghi nhớ giúp mình điều đó"))).toContain("Remembered");
+    expect(node.notes()).toMatchObject([{ sourceMessageId: meanwhile }]);
+  });
+
   it("finds something the owner said a little earlier in the same conversation, and nothing from another one", async () => {
     node.choose();
     const earlier = node.say("Mình luôn viết báo cáo một trang");
