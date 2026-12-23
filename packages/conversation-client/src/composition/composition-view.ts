@@ -143,7 +143,8 @@ export function drawComposition(
     const request = { sectionId: current.sectionId, definitionId: current.definitionRef.id, props: current.props, rows: current.rowsFrom };
     const part = projectPart(request, derived, graph, values, locale);
     projected.set(current.sectionId, part);
-    if (availability[current.sectionId] !== "denied") availability[current.sectionId] = "live";
+    // The surface's own rows are what was given and kept, not something read from a source just now.
+    if (availability[current.sectionId] !== "denied") availability[current.sectionId] = "cached";
     const { rows: _rows, ...kept } = current;
     return {
       ...kept, props: part.props, ...(part.rows === undefined ? {} : { rows: part.rows }),

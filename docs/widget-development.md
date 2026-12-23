@@ -889,8 +889,9 @@ than a page can redo while a person drags.
 - **No part grants anything.** `canvas.action@1`, `canvas.form@1` and the host's own cards are refused inside the
   surface, both when it is composed and when a part is exchanged. Choosing a gap's extension records the choice; it
   installs nothing.
-- **Limits.** 300 rows for each table, 24 columns, 12 named transformations, 6 gaps, and 768 KiB for the rows, changes
-  and undo steps together.
+- **Limits.** 300 rows for each table, 24 columns, 12 named transformations and 6 gaps. A surface starts with at most
+  192 KiB of rows and holds at most 768 KiB with its changes. Past that the oldest undo steps go first, and a change
+  that could not be undone is refused.
 
 The rows a person changed live in the surface's own state, so they outlast the dataset they started from. The
 transcript keeps the surface as it was first drawn. `blueprintOf` in

@@ -213,14 +213,14 @@ export function surfaceGraph(view: Pick<CompositeSurfaceView, "graph" | "section
   );
 }
 
-function regionDataset(section: CompositeSurfaceSection, availability: RegionAvailability): RendererDataset | undefined {
+function regionDataset(section: CompositeSurfaceSection, availability: RegionAvailability, example: boolean): RendererDataset | undefined {
   if (availability === "missing" || availability === "denied" || availability === "error" || availability === "loading") {
     // No rows is the honest answer for every non-live state: passing the last known rows with a
     // failed read would show stale numbers as if they were current.
     return undefined;
   }
   if (section.rows === undefined) return undefined;
-  return { rows: section.rows, freshness: availability === "cached" ? "cached" : "live", updatedAt: "" };
+  return { rows: section.rows, freshness: example ? "sample" : availability === "cached" ? "cached" : "live", updatedAt: "" };
 }
 
 export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
@@ -476,7 +476,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
           <Renderer
             definitionId={section.definitionRef.id}
             props={section.props}
-            dataset={regionDataset(section, availability)}
+            dataset={regionDataset(section, availability, projected?.assumed?.all === true)}
             state={sectionState}
             adjustment={adjustment}
             calculatedFacts={calculations.filter((feed) => feed.sectionId === section.sectionId).map((feed) => ({

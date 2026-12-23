@@ -50,13 +50,20 @@ async function composed(page: Page, proposal: Record<string, unknown>): Promise<
   return { inline, live };
 }
 
+/** What the fixture model answered in the conversation, which an open view may cover. */
+async function answers(page: Page): Promise<string[]> {
+  const conversation = await page.evaluate(() => window.sessionStorage.getItem("cc_conversation"));
+  const read = await page.request.get(`${GATEWAY}/conversations/${conversation ?? ""}/timeline`, { headers: { authorization: `Bearer ${token()}` } });
+  const { messages } = (await read.json()) as { messages: { blocks: { type: string; content?: string }[] }[] };
+  return messages.flatMap((message) => message.blocks.flatMap((block) => (block.content?.startsWith("Fixture: tui gọi edit_view") === true ? [block.content] : [])));
+}
+
 /** Say an edit in the conversation; the fixture model makes the call and the real tool runs it. */
-async function sayEdit(page: Page, call: Record<string, unknown>): Promise<Locator> {
-  const answers = page.locator("[data-message-id]", { hasText: "tui gọi edit_view" });
-  const before = await answers.count();
+async function sayEdit(page: Page, call: Record<string, unknown>): Promise<string> {
+  const before = (await answers(page)).length;
   await say(page, `sửa bản xem JSON ${JSON.stringify(call)}`);
-  await expect(answers).toHaveCount(before + 1, { timeout: 30_000 });
-  return answers.nth(before);
+  await expect.poll(async () => (await answers(page)).length, { timeout: 30_000 }).toBe(before + 1);
+  return (await answers(page))[before] ?? "";
 }
 
 const edits = (page: Page) => page.waitForResponse((answer) => answer.request().method() === "POST" && ACTION_ROUTE.test(answer.url()));
@@ -252,7 +259,7 @@ test("a change made on rows somebody else had just changed is said with its word
     }
     await route.continue();
   });
-  await cell("s1.name").locator("button").press("Enter");
+  await cell("s1.name").locator(".cc-cell-value").press("Enter");
   await cell("s1.name").locator("input").fill("Sương sớm trên bến");
   const late = edits(page);
   await cell("s1.name").locator("input").press("Enter");
@@ -329,7 +336,7 @@ test("a change said in words waits with every row before and after, and is appli
   const { live } = await composed(page, FILM);
   const shorten = { name: "Rút ngắn mỗi cảnh 10%", table: "scenes", set: [{ field: "duration", to: { op: "multiply", args: [{ field: "duration" }, 0.9] } }] };
   const answer = await sayEdit(page, { action: "propose", edit: { kind: "transform", transform: shorten, save: true } });
-  await expect(answer).toContainText("Nothing has moved yet");
+  expect(answer).toContain("Nothing has moved yet");
 
   // The open view shows Clark's proposal without being opened again.
   const proposal = live.locator("[data-composition-proposal]");
@@ -367,10 +374,10 @@ test("a change said in words waits with every row before and after, and is appli
 
   // Something that is no operation here is refused in words Clark can use, and nothing moves.
   const refused = await sayEdit(page, { action: "edit", edit: { kind: "transform", transform: { name: "x", table: "scenes", set: [{ field: "length", to: { field: "duration" } }] } } });
-  await expect(refused).toContainText("Nothing was changed");
-  await expect(refused).toContainText("length");
+  expect(refused).toContain("Nothing was changed");
+  expect(refused).toContain("length");
   const code = await sayEdit(page, { action: "edit", edit: { kind: "transform", transform: { name: "x", table: "scenes", set: [{ field: "duration", to: { op: "eval", args: ["process.exit()"] } }] } } });
-  await expect(code).toContainText("Nothing was changed");
+  expect(code).toContain("Nothing was changed");
   await expect(item(live, "s1")).toHaveAttribute("data-duration", "8");
 });
 
@@ -482,18 +489,18 @@ test("a survey keeps a place nobody gave off the map, ranks by a rule said in wo
   // A number typed into the table reaches the total; one the column cannot hold is said beside it.
   const names = () => live.locator("[data-slot='table'] tbody tr[data-row-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row-id")));
   const cost = live.locator("[data-cell='n1.cost']");
-  await cost.locator("button").press("Enter");
+  await cost.locator(".cc-cell-value").press("Enter");
   await cost.locator("input").fill("nhiều lắm");
   await cost.locator("input").press("Enter");
   await expect(cost.locator("[role='alert']")).toHaveText("Cần một con số.");
   await cost.locator("input").fill("360");
   await cost.locator("input").press("Enter");
   await expect(total(live, "Tổng chi phí")).toContainText("650");
-  await expect(cost.locator("button")).toBeFocused();
+  await expect(cost.locator(".cc-cell-value")).toBeFocused();
 
   // The rule is said, not built: cost for each visitor. Only the order moves.
   const ranked = await sayEdit(page, { action: "edit", edit: { kind: "rank", table: "sites", rank: { by: { op: "divide", args: [{ field: "cost" }, { field: "visitors" }] }, order: "asc", label: "Rẻ nhất cho mỗi khách" } } });
-  await expect(ranked).toContainText("Done");
+  expect(ranked).toContain("Done");
   await expect.poll(names).toEqual(["n2", "n1", "n3"]);
   await expect(total(live, "Tổng chi phí")).toContainText("650");
   await expect(live.locator("[data-map-shape]")).toHaveCount(3);
@@ -521,7 +528,7 @@ test("a survey keeps a place nobody gave off the map, ranks by a rule said in wo
   await expect(area).toHaveAttribute("data-sketch-strokes", "1");
   await page.screenshot({ path: testInfo.outputPath("survey-edited.png"), fullPage: true });
   const read = await sayEdit(page, { action: "read" });
-  await expect(read).toContainText("Đi từ bắc vào nam");
+  expect(read).toContain("Đi từ bắc vào nam");
 });
 
 test("candidates are chosen, left out, put in order and cropped before anything is made, by pointer, keyboard or words", async ({ page, request }, testInfo) => {
@@ -578,7 +585,7 @@ test("candidates are chosen, left out, put in order and cropped before anything 
   await expect.poll(() => live.locator("[data-pick]").evaluateAll((cards) => cards.map((entry) => entry.getAttribute("data-pick")))).toEqual(["p2", "p1"]);
   // The choice, the crop and the order are what Clark reads before it does anything.
   const read = await sayEdit(page, { action: "read" });
-  await expect(read).toContainText("0.15,0.1");
+  expect(read).toContain("0.15,0.1");
   expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
   for (const target of [card("p1").locator("[data-pick-choose]"), card("p1").locator("[data-pick-leave]")]) expect((await target.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(32);
 });
@@ -623,7 +630,7 @@ test("a time filter, photos and notes work together, and changing one of them ke
 
   // Three edits of three kinds, then one part is exchanged.
   const cell = live.locator("[data-cell='k2.text']");
-  await cell.locator("button").click();
+  await cell.locator(".cc-cell-value").click();
   await cell.locator("input").fill("Bóng gắt, nên che bớt");
   await cell.locator("input").press("Enter");
   await live.locator("[data-composition-rules] > summary").click();

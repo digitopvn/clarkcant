@@ -51,6 +51,8 @@ import { oneLineText } from "./text-rules.ts";
 
 export const MAX_COMPOSITION_HISTORY = 50;
 export const MAX_COMPOSITION_DOCUMENT_BYTES = 768 * 1024;
+/** What a surface may start with. A change to every row keeps each of them twice more, before and after. */
+export const MAX_COMPOSITION_START_BYTES = MAX_COMPOSITION_DOCUMENT_BYTES / 4;
 export const MAX_SKETCH_STROKES = 40;
 export const MAX_SKETCH_POINTS = 2000;
 export const MAX_EDIT_CELLS = 8;
@@ -303,6 +305,7 @@ export function startCompositionDocument(
     if (loop !== undefined) problems.push(loop);
   }
   if (problems.length > 0) return { ok: false, problems };
+  if (bytes(tables) > MAX_COMPOSITION_START_BYTES) return { ok: false, problems: [`the rows hold more text than a surface can start with (${String(MAX_COMPOSITION_START_BYTES / 1024)} KiB); use fewer rows, fewer columns or shorter text`] };
   return { ok: true, document: { v: 1, tables, ranks: {}, parts: {}, sketches: {}, gaps: {}, past: [], future: [], next: 1 } };
 }
 
@@ -411,12 +414,15 @@ function documentWith(document: CompositionDocument, content: CompositionContent
 
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
 
-/** Keep the document inside its limit by forgetting the oldest steps, never by dropping what the person sees. */
+/**
+ * Keep the document inside its limit by forgetting the oldest steps, never by dropping what the person sees, and never
+ * the newest step: a change that could not be undone is refused instead.
+ */
 function bounded(document: CompositionDocument): CompositionDocument | undefined {
   let current = document;
   let size = bytes(current);
   while (size > MAX_COMPOSITION_DOCUMENT_BYTES) {
-    const history = current.past.length > 0 ? "past" : current.future.length > 0 ? "future" : undefined;
+    const history = current.past.length > 1 ? "past" : current.future.length > 0 ? "future" : undefined;
     if (history === undefined) return undefined;
     const dropped = history === "past" ? current.past[0] : current.future[current.future.length - 1];
     current = history === "past" ? { ...current, past: current.past.slice(1) } : { ...current, future: current.future.slice(0, -1) };

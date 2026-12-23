@@ -5,6 +5,7 @@ import {
   type CompositionDocument,
   type CompositionEdit,
   type CompositionEditContext,
+  MAX_COMPOSITION_DOCUMENT_BYTES,
   MAX_COMPOSITION_HISTORY,
   MAX_TABLE_ROWS,
   applyCompositionEdit,
@@ -189,6 +190,10 @@ describe("what a specification may not be", () => {
   it("refuses too many rows, too much text to keep and too much work to recalculate", () => {
     const many = Array.from({ length: MAX_TABLE_ROWS + 1 }, (_, index) => ({ id: `s${String(index)}`, title: "x", length: 1 }));
     expect(startCompositionDocument(FILM, { scenes: many })).toMatchObject({ ok: false, problems: [`"scenes" has ${String(MAX_TABLE_ROWS + 1)} rows; at most ${String(MAX_TABLE_ROWS)}`] });
+    const wordy: CompositionDataSpec = { tables: [{ key: "t", label: "T", origin: "user", columns: Array.from({ length: 8 }, (_, index) => ({ key: `c${String(index)}`, label: "C", type: "text" as const })) }] };
+    const text = Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`c${String(index)}`, "x".repeat(400)]));
+    const opened = startCompositionDocument(wordy, { t: Array.from({ length: MAX_TABLE_ROWS }, () => text) });
+    expect(opened.ok ? "" : opened.problems.join()).toContain("more text than a surface can start with");
     const heavy: CompositionDataSpec = { tables: [{ key: "t", label: "T", origin: "user", columns: [{ key: "a", label: "A", type: "number" }, ...Array.from({ length: 20 }, (_, index) => ({ key: `c${String(index)}`, label: "C", type: "number" as const, calculate: { op: "add" as const, args: Array.from({ length: 5 }, () => ({ op: "add" as const, args: Array.from({ length: 10 }, () => ({ field: "a" })) })) } }))] }] };
     expect(checkCompositionDataSpec(heavy)).toEqual([]);
     expect(startCompositionDocument(heavy, { t: Array.from({ length: 300 }, () => ({ a: 1 })) })).toMatchObject({ ok: false, problems: [expect.stringContaining("too much work")] });
@@ -274,6 +279,24 @@ describe("editing without losing anything else", () => {
     expect(undone.document.tables).toEqual(start().tables);
     for (let turn = 0; turn < MAX_COMPOSITION_HISTORY + 5; turn += 1) document = edit(document, { kind: "move", table: "scenes", row: "s1", duration: 2 + (turn % 7) });
     expect(document.past.length).toBeLessThanOrEqual(MAX_COMPOSITION_HISTORY);
+  });
+
+  it("forgets the oldest steps before it grows past what is kept, and never the rows", () => {
+    const wordy: CompositionDataSpec = { tables: [{ key: "t", label: "T", origin: "user", columns: Array.from({ length: 8 }, (_, index) => ({ key: `c${String(index)}`, label: "C", type: "text" as const })) }] };
+    const cellsOf = (letter: string) => Object.fromEntries(Array.from({ length: 8 }, (_, index) => [`c${String(index)}`, letter.repeat(100)]));
+    let document = start(wordy, { t: Array.from({ length: 180 }, () => cellsOf("a")) });
+    const letters = "bcdefgh";
+    for (const letter of letters) {
+      document = edit(document, { kind: "transform", transform: { name: letter, table: "t", set: Object.entries(cellsOf(letter)).map(([field, to]) => ({ field, to })) } }, editContext(wordy));
+    }
+    expect(new TextEncoder().encode(JSON.stringify(document)).length).toBeLessThanOrEqual(MAX_COMPOSITION_DOCUMENT_BYTES);
+    expect(document.past.length).toBeLessThan(letters.length);
+    expect(document.past.length).toBeGreaterThan(0);
+    expect(document.tables.t).toHaveLength(180);
+    expect(document.tables.t?.[0]?.cells.c0).toBe("h".repeat(100));
+    // What was just done can always be taken back.
+    const undone = applyCompositionOperation(document, "data.undo", {}, editContext(wordy));
+    expect(undone.ok ? undone.document.tables.t?.[0]?.cells.c0 : undone.problem).toBe("g".repeat(100));
   });
 
   it("reads back what the node stored and starts over from the rows when it cannot", () => {

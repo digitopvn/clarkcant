@@ -175,6 +175,8 @@ const CLAIM_REFRESH_MS = 30_000;
  * Only a frame with such a binding polls, and only while it is on screen.
  */
 const SERVICE_AVAILABILITY_MS = 5_000;
+/** How often a composed surface somebody else is changing is read again, while this screen only shows it. */
+const FOLLOW_MS = 4_000;
 
 /**
  * The new read, keeping the frame URL the surface already mounted when the document is the same.
@@ -513,6 +515,14 @@ export function PinnedLiveSurface({
     const timer = setInterval(() => void load(), SERVICE_AVAILABILITY_MS);
     return () => clearInterval(timer);
   }, [watchesServices, load]);
+
+  // The node announces no change of a surface's own rows, so a screen that only reads them asks.
+  const follows = active && ownership === "elsewhere" && live?.kind === "composition" && live.data !== undefined;
+  useEffect(() => {
+    if (!follows) return;
+    const timer = setInterval(() => { if (document.visibilityState === "visible") void load(); }, FOLLOW_MS);
+    return () => clearInterval(timer);
+  }, [follows, load]);
 
   /*
    * Escape closes the expanded view, from anywhere inside it.

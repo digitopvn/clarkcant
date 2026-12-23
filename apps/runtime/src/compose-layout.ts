@@ -749,7 +749,7 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
     input.statedDatasets?.map((dataset) => [dataset.name, { ...dataset, datasetId: deps.newId("stated") }]),
   );
 
-  const tables = readTables(input, statedDatasets, published.pictureRefs);
+  const tables = readTables(input, statedDatasets, published.pictureRefs, locale);
   if (!tables.ok) {
     return { ok: false, code: "COMPILE_FAILED", message: "the tables did not compile", problems: tables.problems };
   }

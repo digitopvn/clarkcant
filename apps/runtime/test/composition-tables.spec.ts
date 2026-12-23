@@ -128,6 +128,8 @@ describe("composing a surface over tables the person can change", () => {
     expect(voice?.rows[0]?.stale).toEqual([]);
     // Said truthfully even for the columns the model left out.
     expect(scenes?.rows[0]?.origins).toMatchObject({ name: "user", cost: "calculated", start: "calculated" });
+    // The rows need a start for the track; nobody named that column, so it gets a word and not its field name.
+    expect(shown.spec.data.tables[0]?.columns.find((column) => column.key === "start")?.label).toBe("Bắt đầu");
     expect(shown.sections.every((section) => section.rows === undefined)).toBe(true);
     expect(new Set(Object.values(shown.availability))).toEqual(new Set(["cached"]));
   });
@@ -311,6 +313,15 @@ describe("changing a composed surface", () => {
     const outcome = await edit(instanceId, { kind: "part", section: "track-1", widget: "canvas.bar@1", rows: { tables: ["scenes"] } });
     expect(outcome).toMatchObject({ ok: false, code: "INVALID_INPUT" });
     expect(outcome.ok ? "" : outcome.message).toContain("depends on this part");
+  });
+
+  it("refuses an edit larger than a surface takes at once and one of a kind it does not know, and keeps neither", async () => {
+    const instanceId = place(TABLE_EXAMPLE);
+    const sketch = { strokes: [], note: "x".repeat(70_000) };
+    expect(await press(instanceId, LABELS["data.edit"], { edit: { kind: "sketch", section: "track-1", sketch } })).toMatchObject({ ok: false, code: "INVALID_INPUT", message: expect.stringContaining("larger than") });
+    expect(await press(instanceId, LABELS["data.edit"], { edit: { kind: "grant", capability: "local-write" } })).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+    expect(await press(instanceId, LABELS["data.edit"], { edit: { kind: "part", section: "table-1", actionBindingId: "act_forged", props: {} } })).toMatchObject({ ok: false, code: "INVALID_INPUT" });
+    expect((await documentOf(instanceId)).past).toEqual([]);
   });
 
   it("undoes and redoes after the node restarts", async () => {

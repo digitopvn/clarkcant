@@ -1,4 +1,5 @@
 import {
+  type AppIntentLocale,
   type CellValue,
   type ColumnType,
   type CompositionDataSpec,
@@ -45,7 +46,21 @@ function kindOf(rows: readonly Readonly<Record<string, CellValue>>[], field: str
   return kinds.size === 1 && kinds.has("number") ? "number" : kinds.size === 1 && kinds.has("boolean") ? "boolean" : "text";
 }
 
-function readColumns(table: Record<string, unknown>, dataset: StatedLayoutDataset, where: string, problems: string[]): Record<string, unknown>[] {
+/** What a column a role made necessary is called when nobody named it: a field name such as "start" is not for a person. */
+const ROLE_LABELS: Record<AppIntentLocale, Record<"start" | "duration" | "longitude" | "latitude", string>> = {
+  en: { start: "Start", duration: "Length", longitude: "Longitude", latitude: "Latitude" },
+  vi: { start: "Bắt đầu", duration: "Độ dài", longitude: "Kinh độ", latitude: "Vĩ độ" },
+};
+
+function roleLabels(table: Record<string, unknown>, locale: AppIntentLocale): Map<unknown, string> {
+  const roles = isRecord(table.roles) ? table.roles : {};
+  const interval = isRecord(roles.interval) ? roles.interval : {};
+  const place = isRecord(roles.place) ? roles.place : {};
+  const words = ROLE_LABELS[locale];
+  return new Map([[interval.start, words.start], [interval.duration, words.duration], [place.longitude, words.longitude], [place.latitude, words.latitude]]);
+}
+
+function readColumns(table: Record<string, unknown>, dataset: StatedLayoutDataset, where: string, problems: string[], locale: AppIntentLocale): Record<string, unknown>[] {
   const given = table.columns;
   if (given !== undefined && (!Array.isArray(given) || given.some((column) => typeof column !== "string" && !isRecord(column)))) {
     problems.push(`${where}.columns is a list of {"key","label","type",…}`);
@@ -61,11 +76,12 @@ function readColumns(table: Record<string, unknown>, dataset: StatedLayoutDatase
     }
   }
   const named = new Set(described.map((column) => column.key));
+  const labels = roleLabels(table, locale);
   const all: Record<string, unknown>[] = [...described, ...dataset.columns.filter((field) => !named.has(field)).map((key) => ({ key }))];
   return all.map((column) => {
     const key = String(column.key);
     const kind = column.type ?? (column.options !== undefined ? "choice" : column.calculate !== undefined ? "number" : kindOf(dataset.rows, key));
-    return { label: key, ...column, key, type: kind };
+    return { label: labels.get(key) ?? key, ...column, key, type: kind };
   });
 }
 
@@ -93,6 +109,7 @@ export function readTables(
   input: { tables?: unknown; transforms?: unknown; gaps?: unknown; state?: unknown },
   datasets: ReadonlyMap<string, StatedLayoutDataset>,
   pictures: readonly { imageId: string; altText: string }[],
+  locale: AppIntentLocale = "vi",
 ): ReadTablesResult {
   if (input.tables === undefined) {
     const orphans = (["transforms", "gaps"] as const).filter((key) => input[key] !== undefined);
@@ -117,7 +134,7 @@ export function readTables(
       problems.push(`${where} ("${entry.key}") needs "data" naming a dataset in this call's top-level data${datasets.size === 0 ? "" : `: ${[...datasets.keys()].join(", ")}`}`);
       return [];
     }
-    const columns = readColumns(table, dataset, where, problems);
+    const columns = readColumns(table, dataset, where, problems, locale);
     if (columns.length > MAX_TABLE_COLUMNS) problems.push(`${where} has ${String(columns.length)} columns; at most ${String(MAX_TABLE_COLUMNS)}`);
     const unknown = columns.find((column) => !(COLUMN_TYPES as readonly unknown[]).includes(column.type));
     if (unknown !== undefined) problems.push(`${where}: "${String(unknown.key)}" has type ${JSON.stringify(unknown.type)}; the types are ${COLUMN_TYPES.join(", ")}`);

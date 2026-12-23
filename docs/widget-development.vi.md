@@ -891,8 +891,9 @@ dùng đang kéo.
   chưa có chỗ và không có ghim trên bản đồ, còn giá trị `required` bị thiếu được hỏi ngay trên bề mặt.
 - **Không phần nào cấp quyền gì.** `canvas.action@1`, `canvas.form@1` và các thẻ riêng của host bị từ chối bên trong bề
   mặt, cả lúc ghép lẫn lúc đổi một phần. Chọn phần mở rộng của một gap chỉ ghi lại lựa chọn, không cài gì cả.
-- **Giới hạn.** 300 dòng mỗi bảng, 24 cột, 12 thay đổi có tên, 6 gap, và 768 KiB cho các dòng, thay đổi và bước hoàn tác
-  cộng lại.
+- **Giới hạn.** 300 dòng mỗi bảng, 24 cột, 12 thay đổi có tên và 6 gap. Một bề mặt bắt đầu với nhiều nhất 192 KiB dữ
+  liệu và giữ nhiều nhất 768 KiB kể cả các thay đổi. Quá mức đó thì các bước hoàn tác cũ nhất bị bỏ trước, và một thay
+  đổi không thể hoàn tác được thì bị từ chối.
 
 Các dòng người dùng đã sửa nằm trong state của chính bề mặt, nên vẫn còn khi dataset ban đầu mất đi. Hội thoại giữ bề
 mặt như lúc mới vẽ. `blueprintOf` trong
