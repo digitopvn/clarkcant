@@ -34,7 +34,7 @@ export function installFakeAgents(dir: string, which: readonly ("claude" | "code
     /** Whether the agent got as far as `[[wait name]]`, and letting it go on. */
     reached: (agent: Agent, name: string) => existsSync(kept(agent, `at-${name}`)),
     release(agent: Agent, name: string) { writeFileSync(kept(agent, `go-${name}`), ""); },
-    /** `open-sandbox`: the sandbox Codex has of its own does not start where it runs. */
-    set(agent: Agent, flag: "signed-out" | "old" | "open-sandbox") { writeFileSync(kept(agent, flag), ""); },
+    /** `open-sandbox`: the sandbox Codex has of its own does not start where it runs. `deaf`: it hears a stop and goes on. */
+    set(agent: Agent, flag: "signed-out" | "old" | "open-sandbox" | "deaf") { writeFileSync(kept(agent, flag), ""); },
   };
 }

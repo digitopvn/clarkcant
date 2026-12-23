@@ -7,6 +7,7 @@ import { noteStarted, stopTree } from "../process-tree.ts";
 import { workerEnvironment } from "../worker-process.ts";
 import { type AgentHold, type HoldAnswer, type HoldRefusal, neverRan } from "./hold.ts";
 import { jsonLines } from "./json-lines.ts";
+import { stopAgentProcess } from "./stop.ts";
 import type { AgentChannel, AgentLaunch, AgentObserver, AgentOutcome, AgentProbeTools, AgentSession, CodingAgentAdapter } from "./protocol.ts";
 
 /**
@@ -100,8 +101,11 @@ export async function runAgentProcess(input: {
   executable: string;
   launch: AgentLaunch;
   observer: AgentObserver;
-  /** The process exists, and its session can take guidance from now until it ends. */
-  onStarted: (child: ChildProcess, session: AgentSession) => void;
+  /**
+   * The process exists, and its session can take guidance from now until it ends. `stop` ends both, once however often it
+   * is asked, and settles when nothing that can be traced to the agent is left.
+   */
+  onStarted: (child: ChildProcess, session: AgentSession, stop: () => Promise<void>) => void;
   source?: NodeJS.ProcessEnv;
   lingerMs?: number;
   /** Hold the process to its copy, given the run's temporary folder. Absent starts it as the person would. */
@@ -135,10 +139,12 @@ export async function runAgentProcess(input: {
   const channel = channelTo(child, () => {
     linger ??= setTimeout(() => {
       endedByHost = true;
-      void stopTree(child);
+      void stop();
     }, input.lingerMs ?? LINGER_MS);
   });
   const session = adapter.open(launch, channel, input.observer);
+  let stopping: Promise<void> | undefined;
+  const stop = (): Promise<void> => (stopping ??= stopAgentProcess(child, session));
   const lines = jsonLines((message) => {
     heard = true;
     session.receive(message);
@@ -162,7 +168,7 @@ export async function runAgentProcess(input: {
     });
   });
   if (child.pid !== undefined) {
-    input.onStarted(child, session);
+    input.onStarted(child, session, stop);
     session.begin();
   }
 
@@ -170,8 +176,9 @@ export async function runAgentProcess(input: {
   clearTimeout(linger);
   lines.end();
   session.ended();
-  // The agent has gone. Anything it left running in its group would go on writing in a working copy nobody owns.
-  if (exit.started) await stopTree(child);
+  // The agent has gone. Anything it left running would go on writing in a working copy nobody owns, so a stop that is
+  // still reaching what the agent started is waited for as well.
+  if (exit.started) await (stopping ?? stopTree(child));
   child.stdout?.destroy();
   await discard();
   const settingsReplaced = hold?.release() ?? [];

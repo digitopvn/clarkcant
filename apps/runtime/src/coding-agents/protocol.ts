@@ -72,6 +72,11 @@ export interface AgentSession {
   begin(): void;
   receive(message: Record<string, unknown>): void;
   steer(text: string): Promise<SteerResult>;
+  /**
+   * Ask the agent to end the turn it is in, along with the commands it started for it. Settles once the agent says so, or
+   * at once when there is nothing to end. Absent when its protocol has no such request.
+   */
+  interrupt?(): Promise<void>;
   /** The process has ended: nothing waiting on it will be answered. */
   ended(): void;
   outcome(): AgentOutcome | undefined;

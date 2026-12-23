@@ -10,7 +10,6 @@ import type { TaskServiceDeps } from "@clarkcant/core";
 import { captureManagedDiff, isEmptyDiff, managedRepositoryId, pinnedCheckoutLocation, verifyFreshManagedWorktree, type ManagedWorktree } from "@clarkcant/project-work";
 import { appendAuditEvent, codingAgentRun, endCodingAgentRun, noteCodingAgentRun, openCodingAgentRun, recordRun } from "@clarkcant/storage";
 
-import { stopTree } from "../process-tree.ts";
 import { enforceSendBoundary } from "../send-boundary.ts";
 import { recordWorkerUsage } from "../worker-usage.ts";
 import { runAgentProcess, runVerdict } from "./agent-process.ts";
@@ -71,8 +70,8 @@ export interface RunningAgent {
   /** Whether it can be given guidance now: its session is open, it is this node's to steer, and nothing ended it. */
   steerable(): boolean;
   steer(words: string): Promise<SteerResult | "secret">;
-  /** Write down that a stop was asked for. The process's exit is what confirms it. */
-  stopRequested(): void;
+  /** Write down that a stop was asked for, and end the agent with what it started. The process's exit is what confirms it. */
+  stop(): Promise<void>;
 }
 
 export interface AgentTaskEnd {
@@ -242,7 +241,7 @@ export async function runCodingAgentTask(input: {
   let open = true;
   let sessionId: string | undefined;
   let foreign = false;
-  let child: ChildProcess | undefined;
+  let stop: (() => Promise<void>) | undefined;
   // Held by the system as well wherever a look at this agent found that it works that way.
   const held = mode === "review" || input.posture === "restricted" ? agent.holds.restricted : input.posture === "own-copy";
   const asking: AskingRun = { runId, taskId: task.taskId, conversationId: task.conversationId, agent: name, held };
@@ -260,7 +259,7 @@ export async function runCodingAgentTask(input: {
 
   const steerable = (): boolean =>
     mode === "write" && current() && maySessionAct({ authority: "managed", features: agent.features(), action: "steer" });
-  const live = (session: AgentSession): RunningAgent => ({
+  const live = (session: AgentSession, end: () => Promise<void>): RunningAgent => ({
     taskId: task.taskId, runId, conversationId: task.conversationId, runtimeId: adapter.runtimeId, name, mode, steerable,
     async steer(words) {
       const guidance = words.trim();
@@ -270,9 +269,10 @@ export async function runCodingAgentTask(input: {
       audit("interaction", `guidance given to ${name} (${result})`, result === "refused" ? "refused" : "done");
       return result;
     },
-    stopRequested() {
+    stop() {
       if (open && db.isOpen) noteCodingAgentRun(db, runId, { state: "stop-requested" });
       input.requests.close(runId);
+      return end();
     },
   });
 
@@ -290,7 +290,7 @@ export async function runCodingAgentTask(input: {
         // The session the agent opened has to be the one it was asked for, or the work would land in another one.
         if (input.resume !== undefined && id !== input.resume) {
           foreign = true;
-          if (child !== undefined) void stopTree(child);
+          void stop?.();
           return;
         }
         sessionId = id;
@@ -302,15 +302,15 @@ export async function runCodingAgentTask(input: {
       ask: (question) => (input.ending() || !input.authorized() ? Promise.resolve(false) : input.requests.ask(asking, question)),
       refused: () => { refusedSome = true; },
     },
-    onStarted(process, session) {
-      child = process;
+    onStarted(process, session, end) {
+      stop = end;
       started = true;
-      input.onChild(process, live(session));
+      input.onChild(process, live(session, end));
     },
   });
   const end = await running.catch((cause: unknown) => {
     // A run this node can no longer follow is not one it can say anything about.
-    if (child !== undefined) void stopTree(child);
+    void stop?.();
     if (db.isOpen) endCodingAgentRun(db, runId, "unknown", deps.now());
     throw cause;
   }).finally(() => {

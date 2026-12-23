@@ -14,7 +14,7 @@ import {
 import { codingAgentRun, getTask, oneRow } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "../app-intents.ts";
-import { stopTree } from "../process-tree.ts";
+import { processStartedAt } from "../process-table.ts";
 import { hasDraftGrant } from "../readme-images-task.ts";
 import { verifiedLocalCheckout } from "../scheduled-project-scope.ts";
 import type { QueuedRun, TaskDispatcherDeps } from "../task-dispatch.ts";
@@ -205,12 +205,11 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
       tree = earlier;
     }
 
-    let live: { child: ChildProcess; agent: RunningAgent } | undefined;
+    let live: RunningAgent | undefined;
     const ending = (): boolean => timedOut || seam.stopping(taskId);
     timer = setTimeout(() => {
       timedOut = true;
-      live?.agent.stopRequested();
-      if (live !== undefined) void stopTree(live.child);
+      void live?.stop();
     }, maxWallClockMs);
     timer.unref();
     // Lowered while this waited: the run starts with what is set now. Raised: it keeps what it was asked with.
@@ -220,15 +219,18 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
       ...(prepared.resume === undefined ? {} : { resume: prepared.resume }),
       posture, tree, runId, leaseEpoch: epoch, signal: stopped, authorized, ending,
       onChild(child, agent) {
-        live = { child, agent };
+        live = agent;
         seam.hold(runId, { taskId, child, agent });
-        seam.journal((j) => { j.taskStarted({ workId: taskId, conversationId, title: task.goal, ...(child.pid === undefined ? {} : { pid: child.pid }) }); });
+        const started = child.pid === undefined ? undefined : processStartedAt(child.pid);
+        seam.journal((j) => {
+          j.taskStarted({
+            workId: taskId, conversationId, title: task.goal, ...(child.pid === undefined ? {} : { pid: child.pid }),
+            ...(started === undefined ? {} : { procStartTime: started }),
+          });
+        });
         if (work.continues !== undefined) closeEarlier(conductor, work.continues.taskId);
         // Asked to stop, or out of time, while it was being prepared: it ends as soon as it exists.
-        if (ending()) {
-          agent.stopRequested();
-          void stopTree(child);
-        }
+        if (ending()) void agent.stop();
       },
     });
     clearTimeout(timer);

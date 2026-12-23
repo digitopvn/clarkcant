@@ -93,6 +93,7 @@ for await (const message of lines()) {
       break;
     case "turn/interrupt":
       note(home, "interrupts", { params });
+      if (existsSync(state(home, "deaf"))) break;
       interrupted = true;
       endLeft();
       await answer({});

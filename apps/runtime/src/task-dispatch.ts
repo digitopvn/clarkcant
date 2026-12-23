@@ -319,7 +319,7 @@ export interface TaskDispatcherDeps {
   maxQueued?: number;
   /** Where worker processes are written down, so a later boot can find one this process left behind. */
   journal?: {
-    taskStarted(entry: { workId: string; conversationId: string; title: string; pid?: number }): void;
+    taskStarted(entry: { workId: string; conversationId: string; title: string; pid?: number; procStartTime?: string }): void;
     taskEnded(workId: string, state: "done" | "failed" | "stopped"): void;
   };
   /** Ceiling passed to the worker process. Defaults to `runWorkerProcess`'s own default. */
@@ -1804,8 +1804,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       for (const { taskId, child, agent } of liveChildren.values()) {
         stopped.add(taskId);
         stopping.add(taskId);
-        agent?.stopRequested();
-        void stopTree(child);
+        void (agent === undefined ? stopTree(child) : agent.stop());
         stopEffectsOf(taskId);
       }
       // A queued task is failed with a reason rather than dropped: dropped, it would stay `dispatched` with nothing
@@ -1825,8 +1824,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       active.get(taskId)?.capture.abort();
       for (const entry of liveChildren.values()) {
         if (entry.taskId !== taskId) continue;
-        entry.agent?.stopRequested();
-        void stopTree(entry.child);
+        void (entry.agent === undefined ? stopTree(entry.child) : entry.agent.stop());
       }
       // The commands its worker asked the host to run are the task's too, and a stop that left them running would
       // leave the effect the person meant to end still happening. Its browser takes no further action either.

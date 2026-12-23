@@ -10,7 +10,8 @@ import {
  * Codex, through `codex app-server`: JSON-RPC over stdio, one object per line, without the `jsonrpc` field.
  *
  * Checked on 2026-12-23 against the official documentation:
- *   - https://learn.chatgpt.com/docs/app-server (the handshake, threads, turns, `turn/steer`, approvals, errors)
+ *   - https://learn.chatgpt.com/docs/app-server (the handshake, threads, turns, `turn/steer`, `turn/interrupt`, approvals,
+ *     errors)
  *   - https://learn.chatgpt.com/docs/developer-commands?surface=cli (`codex --version`)
  *
  * `codex exec --json` streams events but takes no guidance and hands no question to a host, which is why the app server
@@ -165,6 +166,8 @@ class CodexSession implements AgentSession {
   readonly #changes = new Map<string, string>();
   #settled: AgentOutcome | undefined;
   #closed = false;
+  /** Set once a stop was asked for, and called when the turn it ends is over. */
+  #interrupted: (() => void) | undefined;
 
   constructor(launch: AgentLaunch, channel: AgentChannel, observer: AgentObserver) {
     this.#launch = launch;
@@ -243,9 +246,19 @@ class CodexSession implements AgentSession {
     }
   }
 
+  async interrupt(): Promise<void> {
+    const { threadId, turnId } = { threadId: this.#threadId, turnId: this.#turnId };
+    if (this.#closed || this.#settled !== undefined || threadId === undefined || turnId === undefined) return;
+    const over = new Promise<void>((resolve) => { this.#interrupted = resolve; });
+    // The answer comes before the turn has ended. Only the turn's own end says that its commands were seen to.
+    void this.#requests.ask("turn/interrupt", { threadId, turnId }).catch(() => { this.#interrupted?.(); });
+    await over;
+  }
+
   ended(): void {
     this.#closed = true;
     this.#requests.end();
+    this.#interrupted?.();
   }
 
   outcome(): AgentOutcome | undefined {
@@ -320,7 +333,7 @@ class CodexSession implements AgentSession {
     const reply = (result: Record<string, unknown>): void => {
       if (!this.#closed) this.#channel.send({ id, result });
     };
-    const mine = this.#threadId !== undefined && params.threadId === this.#threadId && this.#settled === undefined &&
+    const mine = this.#threadId !== undefined && params.threadId === this.#threadId && this.#settled === undefined && this.#interrupted === undefined &&
       (this.#turnId === undefined || params.turnId === this.#turnId);
     switch (method) {
       case "item/commandExecution/requestApproval": {
@@ -367,6 +380,7 @@ class CodexSession implements AgentSession {
   #end(outcome: AgentOutcome): void {
     if (this.#closed || this.#settled !== undefined) return;
     this.#settled = outcome;
+    this.#interrupted?.();
     this.#channel.finish();
   }
 }
