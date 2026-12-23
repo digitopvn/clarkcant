@@ -5,6 +5,9 @@ import { SignIcon } from "./canvas-icons.tsx";
 import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
 import type { Canvas } from "./use-canvas.ts";
 
+/** Whether there is anything to go to: something on the canvas, or the canvas itself open. */
+const reachable = ({ offered, known, open }: Canvas): boolean => offered && (known > 0 || open);
+
 /**
  * The canvas in the header, from the first time something was put on it, on this screen or another.
  *
@@ -13,7 +16,7 @@ import type { Canvas } from "./use-canvas.ts";
  */
 export function CanvasMark({ canvas }: { canvas: Canvas }): ReactElement | null {
   const t = useT();
-  if (!canvas.offered || (canvas.known === 0 && !canvas.open)) return null;
+  if (!reachable(canvas)) return null;
   const label = t(canvas.open ? "canvas.tools.close" : "canvas.do.openCanvas");
   return (
     <button
@@ -31,9 +34,10 @@ export function CanvasMark({ canvas }: { canvas: Canvas }): ReactElement | null 
   );
 }
 
-/** The way to the canvas from the Orb. The window grows first, so it goes the way every other command does. */
-export function OrbCanvasButton({ onClick }: { onClick: () => void }): ReactElement {
+/** The way to the canvas from the Orb, offered when the header's is. The window grows first, so it goes the way every other command does. */
+export function OrbCanvasButton({ canvas, onClick }: { canvas: Canvas; onClick: () => void }): ReactElement | null {
   const t = useT();
+  if (!reachable(canvas)) return null;
   return (
     <button type="button" className="cc-icon-btn" aria-label={t("canvas.do.openCanvas")} title={t("canvas.do.openCanvas")} data-desktop-canvas="true" onClick={onClick}>
       <SignIcon sign="map" size={15} />

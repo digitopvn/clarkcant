@@ -536,7 +536,8 @@ export function PinnedLiveSurface({
   useEffect(() => {
     if (onClose === undefined) return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
+      // A press somebody has already taken, such as the canvas beside the chat to leave a note, is not meant for this.
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       onClose();
     };

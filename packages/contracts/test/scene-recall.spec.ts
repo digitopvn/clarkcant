@@ -39,6 +39,23 @@ describe("finding something on a canvas", () => {
     expect(ids("menu")).toEqual(["photo-b"]);
   });
 
+  it("tells a thing's name from the small word it looks like without its marks", () => {
+    const places = [item("market", { name: "Chợ nổi Cái Răng" }), item("house", { title: "Mua nhà" }), item("ticket", { title: "Vé tàu" }), item("other", { name: "Doanh thu" })];
+    const found = (query: string) => recallSceneItems(query, places).map((match) => match.itemId);
+    expect(found("chợ")).toEqual(["market"]);
+    expect(found("cho tôi xem nhà".normalize("NFD"))).toEqual(["house"]);
+    expect(found("mở vé")).toEqual(["ticket"]);
+    // Without marks it cannot be told, and it stays the small word it is far more often.
+    expect(found("cho toi xem cai do")).toEqual([]);
+    expect(found("cái đó")).toEqual([]);
+  });
+
+  it("does not take the article of an English sentence for a card", () => {
+    const newer = [...scene, item("card", { look: "card", name: "Weather", usedAt: "2026-12-01T13:00:00.000Z" })];
+    expect(recallSceneItems("the photo from before", newer).map((match) => match.itemId)).toEqual(["photo-b", "photo-a"]);
+    expect(recallSceneItems("thẻ", newer).map((match) => match.itemId)).toEqual(["card"]);
+  });
+
   it("finds nothing for words that nothing answers, and for no words at all", () => {
     expect(ids("hoá đơn tiền điện")).toEqual([]);
     expect(ids("")).toEqual([]);

@@ -27,6 +27,7 @@ import {
   type WorkRunState,
 } from "@clarkcant/storage";
 
+import { conversationTitles } from "../memory.ts";
 import { BUILT_IN_RESOURCE_READERS } from "../resource-readers.ts";
 
 /**
@@ -121,18 +122,23 @@ const WORK_ACTIVITY: Readonly<Record<WorkRunState, SceneItemActivity>> = {
   queued: "queued", running: "running", done: "done", failed: "failed", stopped: "stopped", interrupted: "interrupted",
 };
 
+/** One reading of a scene. `titleOf` is what the conversation picker calls a conversation, read once for each. */
+interface Reading extends SceneContentsDeps {
+  titleOf: (conversationId: string) => string | undefined;
+}
+
 type Described = Omit<SceneItemContents, "itemId">;
 const gone = (look: SceneItemLook, changedAt: Instant, state: SceneItemState = "missing"): Described => ({
   look, state, name: null, summary: null, definitionId: null, live: false, activity: null, conversationId: null, conversationTitle: null, changedAt,
 });
 
 /** The conversation something came from, or none when it has gone since. */
-function conversationOf(db: Database, conversationId: string | undefined): Pick<SceneItemContents, "conversationId" | "conversationTitle"> {
+function conversationOf({ db, titleOf }: Reading, conversationId: string | undefined): Pick<SceneItemContents, "conversationId" | "conversationTitle"> {
   const found = conversationId === undefined ? undefined : getConversation(db, conversationId);
-  return found === undefined ? { conversationId: null, conversationTitle: null } : { conversationId: found.conversationId as ConversationId, conversationTitle: nameOf(found.title) };
+  return found === undefined ? { conversationId: null, conversationTitle: null } : { conversationId: found.conversationId as ConversationId, conversationTitle: nameOf(titleOf(found.conversationId)) };
 }
 
-function describeWidget(deps: SceneContentsDeps, target: Extract<SceneTarget, { kind: "widget" }>, since: Instant): Described {
+function describeWidget(deps: Reading, target: Extract<SceneTarget, { kind: "widget" }>, since: Instant): Described {
   const { db } = deps;
   const instance = getWidgetInstance(db, target.instanceId);
   if (instance?.ownerPrincipalId !== deps.principalId) return gone("app", since);
@@ -157,12 +163,12 @@ function describeWidget(deps: SceneContentsDeps, target: Extract<SceneTarget, { 
     definitionId,
     live: packaged.state === "ready" && (composed || !drawnHere),
     activity: null,
-    ...conversationOf(db, target.conversationId),
+    ...conversationOf(deps, target.conversationId),
     changedAt: gist?.changedAt ?? since,
   };
 }
 
-function describe(deps: SceneContentsDeps, item: SceneItem): Described {
+function describe(deps: Reading, item: SceneItem): Described {
   const { db, principalId, at } = deps;
   const { target } = item;
   const bare = { definitionId: null, live: false, activity: null, conversationId: null, conversationTitle: null, state: "ready" as const };
@@ -177,17 +183,17 @@ function describe(deps: SceneContentsDeps, item: SceneItem): Described {
     case "conversation": {
       const found = getConversation(db, target.conversationId);
       if (found === undefined) return gone("conversation", item.updatedAt);
-      return { ...bare, look: "conversation", name: nameOf(found.title), summary: null, conversationId: target.conversationId, changedAt: found.updatedAt as Instant };
+      return { ...bare, look: "conversation", name: nameOf(deps.titleOf(target.conversationId)), summary: null, conversationId: target.conversationId, changedAt: found.updatedAt as Instant };
     }
     case "task": {
       const found = getTask(db, target.taskId);
       if (found === undefined) return gone("task", item.updatedAt);
-      return { ...bare, look: "task", name: nameOf(found.goal), summary: summaryOf(found.parkedReason), activity: TASK_ACTIVITY[found.state], ...conversationOf(db, found.conversationId), changedAt: found.updatedAt };
+      return { ...bare, look: "task", name: nameOf(found.goal), summary: summaryOf(found.parkedReason), activity: TASK_ACTIVITY[found.state], ...conversationOf(deps, found.conversationId), changedAt: found.updatedAt };
     }
     case "background-work": {
       const found = getWorkRun(db, target.workId);
       if (found === undefined) return gone("work", item.updatedAt);
-      return { ...bare, look: "work", name: nameOf(found.title), summary: summaryOf(found.requestText), activity: WORK_ACTIVITY[found.state], ...conversationOf(db, found.conversationId), changedAt: found.endedAt ?? found.startedAt };
+      return { ...bare, look: "work", name: nameOf(found.title), summary: summaryOf(found.requestText), activity: WORK_ACTIVITY[found.state], ...conversationOf(deps, found.conversationId), changedAt: found.endedAt ?? found.startedAt };
     }
     case "artifact": {
       const held = BUILT_IN_RESOURCE_READERS.artifact?.({ db, resourceId: target.artifactId, principalId, at });
@@ -201,11 +207,13 @@ function describe(deps: SceneContentsDeps, item: SceneItem): Described {
 export function sceneContentsOf(deps: SceneContentsDeps, scene: SceneSnapshot): SceneContentsResponse {
   const { packageState } = deps;
   const asked = new Map<string, ReturnType<NonNullable<typeof packageState>>>();
-  const once: SceneContentsDeps =
+  const titleOf = conversationTitles(deps.db);
+  const once: Reading =
     packageState === undefined
-      ? deps
+      ? { ...deps, titleOf }
       : {
           ...deps,
+          titleOf,
           // Reading what is installed walks the package folders, and thirty items are often two or three widgets.
           packageState: (definitionId) => {
             const known = asked.get(definitionId) ?? packageState(definitionId);

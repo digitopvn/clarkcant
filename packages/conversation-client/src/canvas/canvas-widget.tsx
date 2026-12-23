@@ -86,6 +86,8 @@ export function CanvasWidget({ target, contents, title }: { target: WidgetTarget
         instanceId={target.instanceId}
         title={title}
         refreshSignal={home.liveRefresh + (Date.parse(contents.changedAt) || 0)}
+        // What Clark changed in a table is there before the person's next edit, which one made on older rows is refused.
+        knownRevision={here ? home.instanceById.get(target.instanceId)?.revision : undefined}
         onTimeline={here ? home.applyTimeline : ignore}
         {...(here && home.onAttachArtifact !== undefined ? { onAttachArtifact: home.onAttachArtifact } : {})}
       />
