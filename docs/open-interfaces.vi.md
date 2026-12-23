@@ -251,10 +251,10 @@ nào được áp dụng.
 
 **Một mục đang hiển thị gì.** `contents` mô tả từng mục từ bản ghi của chính node, không cấp quyền, không khởi chạy và không
 lưu gì. `look` là loại của mục, dùng cho biểu tượng và cho những từ như "tấm ảnh". `name` và `summary` là chữ của chính nó,
-`null` khi không có. `state` là `ready`, `missing`, `disabled` (gói của nó đang không chạy), `incompatible` (node này chưa vẽ
+`null` khi không có. `headings`, với thứ có bảng, là tên các bảng và các cột. `state` là `ready`, `missing`, `disabled` (gói của nó đang không chạy), `incompatible` (node này chưa vẽ
 được) hoặc `elsewhere` (máy khác đang giữ). `live` cho biết nó có nội dung mà mỗi lúc chỉ một nơi được sở hữu. Với tác vụ và
 việc chạy nền, `activity` cho biết việc đang tới đâu; `unsure` là tác động ra bên ngoài chưa ai xác nhận, không phải đã xong
-cũng không phải thất bại. `conversationId` và `conversationTitle` cho biết nó tới từ đâu, `changedAt` là lúc nó thay đổi.
+cũng không phải thất bại. `computer` nêu tên máy khác đang chạy hoặc được giao việc đó, và không có mặt khi là máy này. `conversationId` và `conversationTitle` cho biết nó tới từ đâu, `changedAt` là lúc nó thay đổi.
 
 **Bắt kịp thay đổi.** Node giữ 5.000 lệnh mới nhất của mỗi cảnh, tối đa 30 ngày. `410 CURSOR_EXPIRED` nghĩa là các thay đổi
 từ cursor đó không có trong lịch sử của node: chúng không còn được giữ, hoặc node đã quay về một bản sao lưu cũ hơn sau khi
@@ -310,10 +310,19 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 |---|---|
 | `canvas.open` | Mở canvas. `canvasPlace` là `beside` (cạnh chat) hoặc `instead` (thay chỗ chat); bỏ trống thì mở ở chỗ người dùng để lần trước. |
 | `canvas.add` | Đặt kết quả mới nhất của hội thoại lên canvas |
-| `canvas.focus` | Mở riêng một mục: theo `canvasItemId`, hoặc theo mô tả trong `canvasQuery` ("ảnh hồi nãy") |
+| `canvas.focus` | Mở riêng một mục: theo `canvasItemId`, hoặc theo mô tả trong `canvasQuery` ("ảnh hồi nãy"). Khi lời nói chưa đủ rõ, xem bên dưới. |
 | `canvas.select` | Chọn những gì `canvasQuery` nói: tên, số thứ tự đọc, một khoảng, một ngoại lệ ("2 đến 5 trừ 3") |
 | `canvas.back` | Quay lại mục đã xem trước đó |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước |
+
+**Khi lời nói chưa đủ rõ.** Node tìm điều người dùng nói trong tên, phần tóm tắt, tên bảng và tên cột. Khi đúng một mục khớp
+thì mục đó được mở, không hỏi model nào. Khi nhiều mục khớp ngang nhau, hoặc chỉ khớp loại của mục, câu nói đi tiếp thành
+lượt bình thường như vốn có. Ở lượt đó Clark gọi được `control_app`; với lời chưa rõ, công cụ này trả về một danh sách có
+giới hạn (nhiều nhất 30 mục: id, tên, loại và mô tả ngắn, dưới dạng dữ liệu), rồi Clark mở một mục bằng `canvasItemId` hoặc
+hỏi lại ý người dùng là mục nào. Danh sách chỉ gồm những gì chính canvas đang hiện. Một lần bấm hay lệnh `/canvas` thì nêu
+những mục có thể là mục được nói tới và không mở mục nào.
+
+**Widget mà chat chưa nhận được** vẫn ở trên canvas; canvas vẫn mở và nói rõ điều đó cho tới lần thử tiếp theo.
 
 `experience.canvas` (mặc định bật; Settings › Trải nghiệm) tắt canvas. Mọi thứ trên đó được giữ nguyên, chat vẫn làm được
 mọi việc như trước, `/canvas` không còn được gợi ý, và câu có nhắc tới canvas được trả lời bằng cách bật lại.
@@ -927,7 +936,15 @@ gì công cụ có thể đọc trên node (việc cần làm, lịch, ảnh) đ
 Các app intent là `tools.open` và `tools.save`. Một câu nói hoặc gõ ("mở công cụ đã lưu …"), `/tools`, `/tools <tên>`,
 `/tools save`, một lần bấm và `control_app` đều đi tới cùng một quyết định. Tên hợp với một công cụ thì mở trang của nó; hợp
 với nhiều công cụ thì trả về `savedToolChoice` kèm câu hỏi và không mở cái nào. `tools.save` mở biểu mẫu cho mini-app nêu
-trong `savedToolSource`, hoặc cái mới nhất, và tự nó không lưu gì.
+trong `savedToolSource`, hoặc cái mới nhất, và tự nó không lưu gì. "Cái này" là mini-app người dùng đang mở hoặc đang
+chọn: client nêu nó bằng `openMiniApp`, tức id của instance, trong `POST /app-intents` và trong tin nhắn gõ, và bằng
+`{ type: "mini-app", instanceId }` trên socket giọng nói (không có `instanceId` khi không mở cái nào). Node kiểm tra đó là
+mini-app của chính người dùng. Khi nó không còn, câu trả lời nói rõ điều đó và không lấy cái khác thay vào.
+
+`words` liệt kê mọi từ đi theo công cụ. Trong đó có cả cột mà tên trong mã nói nhiều hơn nhãn, như `gia_an_phu` dưới nhãn
+"Đơn giá", vì tên khách hàng có thể nằm ở đó mà không ai thấy; những tên thông thường như `price` thì không được liệt kê.
+Sửa một tên như vậy sẽ đổi tên cột ở mọi nơi công cụ đọc nó: bảng, công thức, tổng, thứ tự, thay đổi đã lưu, biểu đồ và
+các dòng mẫu.
 
 ### Clark nhớ những gì
 

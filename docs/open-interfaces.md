@@ -245,10 +245,11 @@ waiting draft, even one it sent itself, all of it is refused with `403 PERSON_ON
 
 **What an item shows.** `contents` describes each item from the node's own records and grants, starts and stores nothing.
 `look` is its kind for an icon and for words such as "the photo". `name` and `summary` are its own text, `null` when it
-has none. `state` is `ready`, `missing`, `disabled` (its package is not running), `incompatible` (this node cannot draw
+has none. `headings`, for something with tables, are what the tables and their columns are called. `state` is `ready`, `missing`, `disabled` (its package is not running), `incompatible` (this node cannot draw
 it) or `elsewhere` (another computer holds it). `live` says whether it has content only one view at a time may own.
 For a task or background work, `activity` says how it is going; `unsure` is an outside effect nobody has confirmed and is
-neither done nor failed. `conversationId` and `conversationTitle` say where it came from, and `changedAt` when it changed.
+neither done nor failed. `computer` names the other computer it runs on or was handed to, and is absent for this one.
+`conversationId` and `conversationTitle` say where it came from, and `changedAt` when it changed.
 
 **Catching up.** The node keeps each scene's newest 5,000 commands, for at most 30 days. `410 CURSOR_EXPIRED` means the
 changes since that cursor are not in the node's history: they are no longer kept, or the node went back to an older backup
@@ -303,10 +304,19 @@ the agent's `control_app`:
 |---|---|
 | `canvas.open` | Opens it. `canvasPlace` is `beside` or `instead`; without one it opens where the person last had it. |
 | `canvas.add` | Puts the conversation's newest result on it |
-| `canvas.focus` | Shows one item on its own: `canvasItemId`, or what `canvasQuery` describes ("the photo from before") |
+| `canvas.focus` | Shows one item on its own: `canvasItemId`, or what `canvasQuery` describes ("the photo from before"). When the words do not settle one, see below. |
 | `canvas.select` | Chooses what `canvasQuery` says: names, places in reading order, a range, an exception ("2 to 5 except 3") |
 | `canvas.back` | Goes to the item before this one |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back |
+
+**Words that do not settle it.** The node looks for what a person says in names, summaries, table titles and column names.
+When exactly one item answers, it opens, and no model is asked. When several answer as well as each other, or only the
+kind of thing fits, a sentence goes on as the ordinary turn it would have been. There Clark can call `control_app`, which
+answers unsettled words with a bounded list (at most 30 items: id, name, kind and a short description, as data), and
+either opens one by `canvasItemId` or asks which was meant. The list holds only what the canvas itself shows. A press or
+`/canvas` command says which ones could be meant and opens none.
+
+**A widget the chat could not take over** stays on the canvas, which stays open and says so until the next try.
 
 `experience.canvas` (on by default; Settings › Experience) turns it off. Everything on it is kept, chat does everything
 as before, `/canvas` is not suggested, and a sentence that names the canvas is answered with how to turn it on.
@@ -899,7 +909,15 @@ may read of the node (tasks, calendar, pictures) is off for every opening until 
 The app intents are `tools.open` and `tools.save`. A sentence ("open my saved tool …"), `/tools`, `/tools <name>`,
 `/tools save`, a press and `control_app` reach the same decision. A name that fits one tool opens its page; one that fits
 several answers with `savedToolChoice` and a question, and opens none. `tools.save` opens the form for the mini-app named
-in `savedToolSource`, or the newest one, and saves nothing by itself.
+in `savedToolSource`, or the newest one, and saves nothing by itself. "This" is the mini-app the person has open or
+selected: a client says which with `openMiniApp`, the instance id, on `POST /app-intents` and on a typed message, and with
+`{ type: "mini-app", instanceId }` on the voice socket (no `instanceId` when none is open). The node checks that it is one
+of the person's own mini-apps. When it is no longer there, the answer says so and no other one is taken instead.
+
+`words` lists every word that travels with a tool. It includes a column whose name in code says more than its label, such
+as `gia_an_phu` under "Đơn giá", because a client's name can sit there unseen; ordinary names such as `price` are not
+listed. Changing one renames the column everywhere the tool reads it: tables, formulas, totals, orders, saved changes,
+charts and sample rows.
 
 ### What Clark remembers
 

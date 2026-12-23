@@ -225,6 +225,8 @@ rules hold for anything added to it:
 - At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in
   words and stays where it was put.
 - Two edits that met are both kept, in the words that were written, until the person chooses.
+- A move that fails leaves everything where it was and says what failed, beside the thing. Work on another computer names
+  that computer. Words that could mean two things are asked about, never guessed.
 - What helps a person work on things (outlines, handles, numbers, toolbars) carries `data-canvas-chrome` and is left out of
   pictures, prints and exports.
 - It can be turned off in Settings › Experience, and then every journey goes through chat.

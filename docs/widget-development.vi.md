@@ -876,6 +876,14 @@ phép toán đóng, `lookup` tới một dòng của bảng khác, hoặc `total
 hay lớn hơn 64 nút, gọi tên một trường không có, đi vòng tròn, hoặc tốn công hơn mức trang tính lại kịp trong lúc người
 dùng đang kéo.
 
+- **Không trộn đơn vị.** Cộng, trừ, so sánh hay chọn giữa hai giá trị có hai đơn vị khác nhau đã biết thì bị từ chối ngay
+  khi viết công thức, bằng lời nêu tên cả hai. Nhân và chia vẫn được, nên một tỉ giá đổi được đơn vị; một đơn vị đứng cạnh
+  một số trơn cũng vẫn được. Bề mặt hay công cụ làm trước khi có kiểm tra này vẫn mở được.
+- **Cột `date` giữ một ngày.** Ngày viết theo cách của ngôn ngữ người dùng ("3 tháng 4, 2026", "April 3, 2026",
+  "3/4/2026") được đọc một lần và giữ dưới dạng `YYYY-MM-DD`. Nó xếp theo ngày và hiện theo ngôn ngữ của họ. Ngày có thể
+  hiểu thành hai ngày thì được hỏi lại, không bao giờ đoán. `days-between` đếm số ngày từ ngày này tới ngày kia, ngoài ra
+  không tính gì khác từ ngày.
+
 - **Một loại chỉnh sửa duy nhất.** Kéo, phím mũi tên, giá trị gõ vào, nút điều khiển và một câu nói đều thành cùng một
   chỉnh sửa có kiểu, gửi qua các view binding của chính bề mặt (`data.edit`, `data.propose`, `data.apply`,
   `data.discard`, `data.undo`, `data.redo`). Clark sửa một bề mặt đang hiện bằng tool `edit_view`, tool này bấm đúng các
@@ -890,6 +898,11 @@ dùng đang kéo.
 - **Nói rõ giá trị từ đâu ra.** Mỗi giá trị là do người dùng cho, từ tệp, được tính, hoặc do Clark giả định. Phần được vẽ
   từ giá trị giả định nói điều đó bằng lời, kể cả khi giá trị ấy đi qua phép tính. Dòng chưa có toạ độ được liệt kê là
   chưa có chỗ và không có ghim trên bản đồ, còn giá trị `required` bị thiếu được hỏi ngay trên bề mặt.
+  "Do người dùng cho" được kiểm tra trên node: Clark chỉ được nói vậy về giá trị có trong chính tin nhắn của người dùng
+  trong cuộc trò chuyện, trong tệp văn bản, CSV hay PDF họ gửi ở đó, hoặc do họ gõ vào một bề mặt. Số viết theo kiểu của
+  ngôn ngữ nào cũng được tính ("1.200.000", "1,200,000", "1,2 triệu"). Giá trị khác vẫn được giữ và được đánh dấu là giả
+  định, theo từng giá trị, và `edit_view` nói rõ những giá trị nào. Điều một câu trả lời hay một chương trình viết ra không
+  phải bằng chứng, và ảnh hay bản ghi âm thì không đọc được để làm bằng chứng.
   Người dùng có thể xác nhận một giá trị giả định mà không phải nhập lại. Tổng được cộng khi còn giá trị trống thì nêu tên
   giá trị đó, và tổng ghi đơn vị khác với các giá trị nó cộng thì bị từ chối.
 - **Không phần nào cấp quyền gì.** `canvas.action@1`, `canvas.form@1` và các thẻ riêng của host bị từ chối bên trong bề
