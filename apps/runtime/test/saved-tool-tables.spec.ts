@@ -188,6 +188,19 @@ describe("a tool made from tables a person changed", () => {
     expect(tracesIn(second.everything())).toEqual([]);
   });
 
+  it("offers each table the file that has its columns, and asks where two files would do", async () => {
+    const saved = await save(first, await editedQuote(first));
+    const read = async (sources: SavedToolSource[]) => (await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.toolId}/preview`, { sources })).body;
+    for (const sources of [[ITEMS, ZONES], [ZONES, ITEMS]]) {
+      const preview = await read(sources);
+      expect(preview.inputs.map((input) => [input.sourceId, input.fields.at(-1)?.column])).toEqual([["items", "Trạng thái"], ["zones", "Phí (VND)"]]);
+      expect(preview.ready).toBe(true);
+    }
+    const unsure = await read([ITEMS, ZONES, { ...ZONES, sourceId: "older", name: "phi-giao-cu.csv" }]);
+    expect(unsure.inputs.map((input) => [input.sourceId, input.leftOut, input.ready])).toEqual([["items", false, true], [null, false, false]]);
+    expect(unsure.ready).toBe(false);
+  });
+
   it("stores no view when the rows do not fit, and never answers a second press with a broken one", async () => {
     const saved = await save(first, await editedQuote(first));
     const before = first.surfaces();

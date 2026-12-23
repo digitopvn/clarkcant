@@ -1,10 +1,10 @@
-import type { SavedToolColumnView, SavedToolFieldChoice, SavedToolFieldPreview, SavedToolIssue } from "@clarkcant/contracts";
+import { type SavedToolColumnView, type SavedToolFieldChoice, type SavedToolFieldPreview, type SavedToolIssue, writeAmount } from "@clarkcant/contracts";
 import { useId, useState, type ReactElement } from "react";
 
 import { fillMessage } from "../i18n/fill-message.ts";
-import { useT } from "../i18n/locale-context.tsx";
+import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { fieldKind, issueText, parseUnit, typeText, unitText } from "./saved-tool-text.ts";
-import { sameUnit } from "./tool-data-request.ts";
+import { readRate, sameUnit } from "./tool-data-request.ts";
 import { ToolButton } from "./ToolButton.tsx";
 
 /** No column can be called this: a heading is trimmed before it is one. */
@@ -120,13 +120,16 @@ function UnitConflict({ field, choice, onChange }: {
   onChange: (choice: SavedToolFieldChoice) => void;
 }): ReactElement {
   const t = useT();
+  const locale = useLocale();
   const id = useId();
   const suggested = field.issues.find((issue) => issue.code === "unit-conflict")?.detail.suggestedRate;
   const [byRate, setByRate] = useState(choice.convert?.how === "rate");
-  const [rate, setRate] = useState(choice.convert?.how === "rate" ? String(choice.convert.rate) : suggested === undefined ? "" : String(suggested));
+  const [rate, setRate] = useState(() => {
+    const known = choice.convert?.how === "rate" ? choice.convert.rate : suggested;
+    return known === undefined ? "" : writeAmount(known, locale);
+  });
   const units = { expected: field.unit === undefined ? "" : unitText(field.unit), found: field.columnUnit === undefined ? "" : unitText(field.columnUnit) };
-  const value = Number(rate.trim().replace(",", "."));
-  const usable = rate.trim() !== "" && Number.isFinite(value) && value > 0 && value <= 1e12;
+  const value = readRate(rate, locale);
   const { convert: _convert, ...rest } = choice;
   return (
     <div className="cc-saved-tool-fix" data-saved-tool-unit-choice={field.key}>
@@ -153,7 +156,7 @@ function UnitConflict({ field, choice, onChange }: {
           <label className="cc-field-label" htmlFor={`${id}-rate`}>{fillMessage(t("savedTools.fix.rateValue"), units)}</label>
           <div className="cc-saved-tool-inline">
             <input id={`${id}-rate`} className="cc-field-input" inputMode="decimal" value={rate} onChange={(event) => setRate(event.target.value)} />
-            <ToolButton name="rate" blocked={!usable} onPress={() => onChange({ ...rest, convert: { how: "rate", rate: value } })}>{t("savedTools.fix.rateApply")}</ToolButton>
+            <ToolButton name="rate" blocked={value === undefined} onPress={() => { if (value !== undefined) onChange({ ...rest, convert: { how: "rate", rate: value } }); }}>{t("savedTools.fix.rateApply")}</ToolButton>
           </div>
         </div>
       )}

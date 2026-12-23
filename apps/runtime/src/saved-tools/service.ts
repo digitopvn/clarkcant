@@ -69,6 +69,7 @@ import { type BoundInput, type FilledInput, type ProfiledTable, bindInput, profi
 import { checkTool, readTool, replaceParts } from "./compatibility.ts";
 import { compareTools } from "./diff.ts";
 import { type ToolSource, describeTool, extractTool } from "./extract.ts";
+import { proposeTable } from "./matching.ts";
 import { sectionsReading, withoutParts } from "./prune.ts";
 import { readSource } from "./sources.ts";
 import { tablesInUnits } from "./tables.ts";
@@ -415,13 +416,16 @@ function bindTool(deps: SavedToolDeps, saved: SavedToolRecipe, request: SavedToo
     };
   });
   const partNames = new Map(recipe.composition.sections.map((section) => [section.sectionId, savedToolPartName(section)]));
-  const [onlySource] = request.sources;
+  const [onlySource, ...otherSources] = request.sources;
+  const readable = [...tables].map(([sourceId, { profiles }]) => ({ sourceId, columns: [...profiles].map(([name, profile]) => ({ name, profile })) }));
   const inputs = new Map<string, BoundInput>();
   const filled = new Map<string, FilledInput>();
   for (const input of recipe.inputs) {
-    // One table usually fills the whole tool, so it is offered to every input until the person says otherwise.
+    // One table usually fills the whole tool, so it is offered to every input until the person says otherwise. Of several,
+    // an input is offered the one with its columns.
+    const offered = otherSources.length === 0 ? onlySource : proposeTable(input.fields, readable);
     const binding = request.bindings?.find((candidate) => candidate.inputId === input.inputId)
-      ?? (onlySource === undefined ? undefined : { inputId: input.inputId, sourceId: onlySource.sourceId });
+      ?? (offered === undefined ? undefined : { inputId: input.inputId, sourceId: offered.sourceId });
     const map = recipe.fills.find((fill) => fill.inputId === input.inputId && fill.part === "map");
     const positions = new Map<string, "longitude" | "latitude">();
     for (const place of ["longitude", "latitude"] as const) {
