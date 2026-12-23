@@ -435,6 +435,7 @@ describe("the host's catalog", () => {
       en.delegation.notAllowed("node_b", "“triage”"),
       en.delegation.handedOverRunning("node_b", "“triage”"),
       en.delegation.resultLost("node_b"),
+      en.delegation.pairingEnded("node_b"),
       en.files.summary([en.files.received("notes.md"), en.files.notTaken("big.bin", undefined)].join("; ")),
       en.files.receivedLater("notes.md", "node_b", "task_1"),
       en.files.receivedEvidence("notes.md", 12, "node_b"),

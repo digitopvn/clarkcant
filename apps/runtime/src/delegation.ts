@@ -522,11 +522,11 @@ export function settleUndelivered(
 }
 
 /**
- * A result the peer gave up delivering, and skipped: the task that waits on it is settled here, since the answer never
- * comes. How it ended there is not known here, so it is called uncertain. Only a task this node handed that very peer,
+ * A result the peer gave up delivering, and skipped, or will not send because the two are no longer paired: the task that
+ * waits on it is settled here, since the answer never comes. How it ended there is not known here, so it is called uncertain. Only a task this node handed that very peer,
  * still open; anything else is left alone. Answers whether a task was settled.
  */
-export function settleLostResult(deps: ResultReceiveDeps, lost: { peerNodeId: string; taskId: string }): boolean {
+export function settleLostResult(deps: ResultReceiveDeps, lost: { peerNodeId: string; taskId: string; unpaired?: true }): boolean {
   const task = getTask(deps.db, lost.taskId);
   if (task === undefined || task.homeNodeId !== deps.nodeId || task.executionNodeId !== lost.peerNodeId || isTerminal(task.state)) {
     return false;
@@ -537,7 +537,7 @@ export function settleLostResult(deps: ResultReceiveDeps, lost: { peerNodeId: st
     taskId: task.taskId,
     conversationId: task.conversationId,
     outcome: "uncertain",
-    message: deps.say.delegation.resultLost(peerName(deps.db, lost.peerNodeId, deps.say)),
+    message: deps.say.delegation[lost.unpaired === true ? "pairingEnded" : "resultLost"](peerName(deps.db, lost.peerNodeId, deps.say)),
   });
   return true;
 }

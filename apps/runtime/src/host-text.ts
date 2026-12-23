@@ -193,6 +193,7 @@ export interface HostText {
     undeliveredHandOver: (peer: string) => string;
     undeliveredStop: (peer: string) => string;
     resultLost: (peer: string) => string;
+    pairingEnded: (peer: string) => string;
     handOverNoticeTitle: string;
     notAllowed: (peer: string, summary: string) => string;
     outsideAllowance: (peer: string, summary: string, path: string) => string;
@@ -736,6 +737,7 @@ const VI: HostText = {
     undeliveredHandOver: (peer) => `không gửi được việc này tới ${peer} sau nhiều lần thử; không rõ nó đã chạy ở đó hay chưa`,
     undeliveredStop: (peer) => `không gửi được yêu cầu dừng tới ${peer} sau nhiều lần thử; không rõ việc ở đó đã dừng hay chưa`,
     resultLost: (peer) => `kết quả của việc này từ ${peer} bị mất trên đường gửi về sau nhiều lần thử; không rõ việc ở đó đã xong hay chưa`,
+    pairingEnded: (peer) => `${peer} không còn ghép với máy này nên sẽ không báo gì thêm về việc này; không rõ việc ở đó đã xong hay chưa`,
     handOverNoticeTitle: "Việc một máy khác giao",
     notAllowed: (peer, summary) =>
       `${peer} muốn chạy việc ${summary} trên máy này, nhưng bạn chưa cho phép máy đó chạy việc ở đây nên việc không chạy. ` +
@@ -1178,6 +1180,7 @@ const EN: HostText = {
     undeliveredHandOver: (peer) => `this could not be sent to ${peer} after several tries; whether it ran there is unknown`,
     undeliveredStop: (peer) => `the request to stop could not be sent to ${peer} after several tries; whether the work there stopped is unknown`,
     resultLost: (peer) => `the result of this from ${peer} was lost on its way back after several tries; whether the work there finished is unknown`,
+    pairingEnded: (peer) => `${peer} is no longer paired with this machine, so it will report nothing more about this; whether the work there finished is unknown`,
     handOverNoticeTitle: "Work another machine handed over",
     notAllowed: (peer, summary) =>
       `${peer} wants to run ${summary} on this machine, but you have not allowed that machine to run work here, so it did not run. ` +
