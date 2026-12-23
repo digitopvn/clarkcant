@@ -11,6 +11,7 @@ import { DecisionProviderSection } from "./controls/decision-provider-section.ts
 import { ProviderSignInSection } from "./controls/provider-sign-in-section.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
+import { PhotoEditsSettings } from "./PhotoEditsSettings.tsx";
 import { modelSwitchShortcut } from "../use-model-alias.ts";
 
 /** A model's roles in the interface language: the ids are the contract's, and read as English words in a Vietnamese panel. */
@@ -229,6 +230,8 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
       <DecisionProviderSection client={client} />
 
       <CredentialsSection client={client} entries={CREDENTIAL_ENTRIES} />
+
+      <PhotoEditsSettings client={client} prefs={prefs} />
 
       <ThinkingAndTime prefs={prefs} />
 

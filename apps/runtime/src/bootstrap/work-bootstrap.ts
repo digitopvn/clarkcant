@@ -1,6 +1,6 @@
 import { nowInstant, type Instant, type Principal } from "@clarkcant/contracts";
 import { getPreference, readExecutionPolicy } from "@clarkcant/core";
-import { listSecretMetadata } from "@clarkcant/storage";
+import { imageEditOfTask, listSecretMetadata } from "@clarkcant/storage";
 
 import { withholdFromChildren } from "../child-env.ts";
 import { answerUncertain } from "../delegation-handlers.ts";
@@ -197,5 +197,7 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
     },
     // A task a peer handed over is answered too, or that peer's own task would wait for an answer that never comes.
     onUncertain: answerUncertain(services, () => nowInstant()),
+    // A photo edit is looked into right after this, and its place above the composer says how that went.
+    shownElsewhere: (taskId) => imageEditOfTask(runtime.db, taskId) !== undefined,
   });
 }

@@ -404,7 +404,12 @@ The origin stays with the work it started:
   their edits stay in this window through setup. This tray never attaches images or opens the microphone.
   Export copies before removing drafts, reloading or closing the window.
 - A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
-  type “Edit this photo” to open the same preview. With more than one file, choose the photo explicitly.
+  type “Edit this photo” to open the same preview. A typed “Brighten this photo and remove the trash can”
+  opens it too and is carried out there, exactly as the same words spoken to **Adjust by voice**; it is not
+  sent as a message. A command has to name the photo or image. Without that, as in “Increase contrast” beside a
+  screenshot, or with a file that is not a picture attached, the words are a message to Clark. With more than one
+  photo, choose one explicitly. In a signed-in browser a picked file waits there until you press Upload. A command typed
+  before that stays in the box and says so.
   The original has already been uploaded. Brightness, contrast and the rectangle measured in original
   pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
@@ -424,6 +429,21 @@ The origin stays with the work it started:
   processing without retry. Dismiss an unconfirmed result before starting a new request. Mark up to
   1,048,576 pixels per fill. A photo retains up to eight fills and 16 MiB of patches across undo and redo.
   If full, export and open a copy to continue without losing the current history.
+- **Remove with an image service** is a second choice in the same place, for attached PNGs whose background is
+  too complex for the on-device fill. It needs a key saved in Settings → AI & Routing → Photo edits. Without one, everything
+  on the device still works and the panel says what is missing. Before the first send it names the picture and
+  version, the service, what leaves this machine and the listed price, or says the price is unknown. **Allow and
+  send** records that once for this service; later edits are one press. The key and the permission can be removed
+  in Settings. The edited version and a mask of the marked area leave; the file name, your words and the conversation
+  do not. Only the marked area of what comes back is used. The version it was made from stays as it is and the
+  original file never changes.
+  You can keep editing, close the editor or start other work meanwhile. A result that arrives later is its own
+  version, made from the one that was sent. Compare it, then **Use this version** or **Discard result**. Undo brings back the
+  edit that was open before, and refunds nothing. Results are kept on the node until discarded: after a reload or a
+  restart, the photo is listed above the message box until you export or drop it.
+  An answer that never arrives leaves the outcome unknown. Clark asks the service again by the service's own
+  request id when there is one, and never sends the edit again by itself. **Send again** is your decision and says it
+  may charge again. The [routes](#photo-edits-through-an-image-service) are the same for every service.
 - **Adjust by voice** is available only for attached photos. It listens for one instruction on the visible revision. Try
   “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
   The default step is 10. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
@@ -740,6 +760,36 @@ There is no Undo copy: deletion releases retained files and quota. Saved memory,
 and append-only audit/replication history remain. The client starts a fresh conversation only after success. A lost
 network reply means the result is unknown, so reload before retrying. MCP, the WebSocket relay and `clarkcant api`
 refuse the delete route and confirmation with `403 PERSON_ONLY`; agent app intents cannot delete either.
+
+### Photo edits through an image service
+
+One typed request, `ImageEditRequest` in [image-edits.ts](../packages/contracts/src/image-edits.ts), whoever asked for
+it. It names the attached original and the edited version by digest, the marked region, the ordered steps that made
+that version and the size expected back, so nothing that happens later can point it at another picture. The service
+sits behind [`ImageEditProvider`](../apps/runtime/src/image-edits/provider.ts); the one adapter so far is
+[FLUX Erase by Black Forest Labs](../apps/runtime/src/image-edits/bfl-erase.ts). It has been tested against a local
+stand-in, not yet against the paid service.
+
+| Method | Path | Body and answer |
+|---|---|---|
+| GET | `/image-edits/provider` | `{ offer, keySaved, allowed, refused }`. `offer` holds the service, what it is sent, its price and its size limit. Never the key |
+| PUT, DELETE | `/image-edits/key` | `{ provider, value }` to save. A host-owned secret that only that service's adapter reads. **Person-only** |
+| POST | `/image-edits` | `ImageEditRequest` — `202 { edit }`, or `200 { edit }` for a `requestId` sent before, which is not sent again. **Person-only** |
+| GET | `/image-edits?conversation=&attachment=` | `{ edits }`, newest first |
+| GET | `/image-edits/{requestId}` | `{ edit }`: input, region, steps, state, charge and the service's own id |
+| GET | `/image-edits/{requestId}/result` | The finished PNG, checked against its digest |
+| POST | `/image-edits/{requestId}/check` | Asks what became of an unknown outcome and never sends. **Person-only** |
+| POST | `/image-edits/{requestId}/decision` | `{ decision: "adopted" \| "exported" \| "discarded" \| "open" }`. **Person-only** |
+
+Permission is the preference `images.editProvider`, `{ provider, boundary }`, which only a person can write. A service
+that starts sending something else publishes a new `boundary`, and the old permission no longer covers it. The
+execution policy still applies: an edit is a `financial` effect that also leaves the machine, and a prohibition refuses it.
+
+An edit is written down with its effect before anything leaves, and is `submitting`, `running`, `ready`, `failed` or
+`unknown`. A second edit of the same picture waits for the first to end. An edit whose outcome is unknown is sent again
+only under a new `requestId` with `retryOf`, and once: a second repeat of the same edit is refused. After a
+restart the node asks about accepted edits by the service's id, and calls one it was still sending `unknown`. A result of another size or type is refused, though the service may have
+charged for it.
 
 ### Product reports
 
@@ -1738,7 +1788,8 @@ person's execution mode asked about, confirming an app intent, reporting what th
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is
-their decision), storing or removing a stored credential (`POST /credentials` and `DELETE /credentials/{name}`, like
+their decision), sending a photo to an image service, asking about it, deciding on its result or changing its key (every write under
+`/image-edits`, and the `images.editProvider` preference; they decide what leaves the machine and what the person pays for), storing or removing a stored credential (`POST /credentials` and `DELETE /credentials/{name}`, like
 `PUT /decision-provider/credential` and its `DELETE`; a key decides whose account the node acts on, and the
 `typesafe` key the generic routes store is the decision provider's key, so they must not be a way around that route;
 removing a credential also forgets the description stored beside it; listing names stays reachable), and recording whether an action whose outcome nobody saw took effect

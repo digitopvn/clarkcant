@@ -826,6 +826,7 @@ export function Conversation({
           onOpenVoiceWithProject={openVoiceWithProject}
           voiceOpening={voiceOpening || voiceOpen}
           photoVoiceClient={voiceOpening || voiceOpen ? undefined : client}
+          photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: () => void appIntents.openSettings("ai") }}
           modelAlias={modelAlias}
           modelNote={modelNote}
           activeModel={activeModel}

@@ -2,10 +2,19 @@ import { type Database, inTransaction } from "../db.ts";
 
 export const README_RECOVERY_PREFIX = "readme-recovery:";
 
+/**
+ * Photo edits whose outcome was never learned and which the person dropped. Nothing waits for them, nothing sends them
+ * again and nothing will ever settle them, so they must not keep the conversation, and the photo in it, forever.
+ */
+const DROPPED_PHOTO_EDITS = `SELECT effects.task_id FROM effects JOIN image_edits USING (effect_id)
+  WHERE image_edits.conversation_id = ? AND image_edits.state = 'unknown' AND image_edits.decision = 'discarded'`;
+
 /** A stopped turn is not enough: queued, parked and uncertain tasks can still resume. */
 export function conversationHasUnsettledWork(db: Database, id: string): boolean {
-  return db.prepare("SELECT 1 FROM tasks WHERE conversation_id = ? AND state NOT IN ('succeeded','failed','cancelled') LIMIT 1").get(id) !== undefined
-    || db.prepare("SELECT 1 FROM effects WHERE task_id IN (SELECT task_id FROM tasks WHERE conversation_id = ?) AND state IN ('prepared','submitted','unknown') LIMIT 1").get(id) !== undefined
+  return db.prepare(`SELECT 1 FROM tasks WHERE conversation_id = ? AND state NOT IN ('succeeded','failed','cancelled')
+      AND task_id NOT IN (${DROPPED_PHOTO_EDITS}) LIMIT 1`).get(id, id) !== undefined
+    || db.prepare(`SELECT 1 FROM effects WHERE task_id IN (SELECT task_id FROM tasks WHERE conversation_id = ?) AND state IN ('prepared','submitted','unknown')
+      AND task_id NOT IN (${DROPPED_PHOTO_EDITS}) LIMIT 1`).get(id, id) !== undefined
     || db.prepare("SELECT 1 FROM work_runs WHERE conversation_id = ? AND ended_at IS NULL LIMIT 1").get(id) !== undefined
     || db.prepare("SELECT 1 FROM jobs WHERE conversation_id = ? AND status IN ('queued','running','waiting') LIMIT 1").get(id) !== undefined;
 }
@@ -14,7 +23,10 @@ function requireTransaction(db: Database): void {
   if (!inTransaction(db)) throw new Error("conversation deletion must be atomic");
 }
 
-/** The caller owns the transaction, including the attachment and artifact releases. Foreign keys stay enabled. */
+/**
+ * The caller owns the transaction, including the attachment, artifact and photo edit releases. Photo edits go after this,
+ * because the check below still reads which of them the person dropped. Foreign keys stay enabled.
+ */
 export function deleteConversationRows(db: Database, id: string, artifactInstances: readonly string[] = []): void {
   requireTransaction(db);
   if (conversationHasUnsettledWork(db, id)) throw new Error("conversation still has unsettled work");

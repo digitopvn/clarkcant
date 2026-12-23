@@ -2016,6 +2016,46 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    /*
+     * Photo edits sent to an image service. The row is written before the request leaves, keyed by an id the asking
+     * surface made, so no restart or repeated request submits one twice. A provider's own id is unique per provider: an
+     * answer that reuses one cannot be taken for a second request's result.
+     */
+    version: 50,
+    name: "image_edits",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        CREATE TABLE image_edits (
+          request_id TEXT PRIMARY KEY,
+          principal_id TEXT NOT NULL,
+          conversation_id TEXT NOT NULL,
+          attachment_id TEXT NOT NULL,
+          provider TEXT NOT NULL,
+          state TEXT NOT NULL CHECK (state IN ('submitting', 'running', 'ready', 'failed', 'unknown')),
+          decision TEXT NOT NULL CHECK (decision IN ('open', 'adopted', 'discarded', 'exported')),
+          request_digest TEXT NOT NULL,
+          input_digest TEXT NOT NULL,
+          document TEXT NOT NULL,
+          effect_id TEXT NOT NULL,
+          provider_request_id TEXT,
+          poll_url TEXT,
+          reason TEXT,
+          charge TEXT,
+          result_digest TEXT,
+          result_size INTEGER,
+          blob_path TEXT,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          UNIQUE (provider, provider_request_id)
+        );
+        CREATE INDEX idx_image_edits_conversation ON image_edits(conversation_id, created_at);
+        CREATE INDEX idx_image_edits_attachment ON image_edits(attachment_id, created_at);
+        CREATE INDEX idx_image_edits_state ON image_edits(state);
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

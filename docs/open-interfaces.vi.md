@@ -412,7 +412,12 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   tối đa bốn ảnh cùng các chỉnh sửa trong lúc thiết lập. Khay này không đính kèm ảnh hay mở micro.
   Hãy xuất bản sao trước khi bỏ ảnh, tải lại trang hoặc đóng cửa sổ.
 - Ảnh PNG trong ô soạn tin có nút chỉnh sửa sau khi tải lên. Khi có đúng một tệp và không có tham chiếu
-  khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Nếu có nhiều tệp, hãy chọn ảnh cụ thể.
+  khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Gõ “Làm sáng ảnh này, xoá thùng rác bên cạnh” cũng mở
+  bản xem trước và thực hiện ngay tại đó, giống hệt khi nói câu này với **Chỉnh bằng giọng nói**. Câu đó không
+  được gửi thành tin nhắn. Lệnh phải nhắc đến ảnh hoặc hình. Nếu không, chẳng hạn “Tăng độ tương phản” bên cạnh một
+  ảnh chụp màn hình, hoặc khi có đính kèm tệp không phải ảnh, câu đó là tin nhắn gửi Clark. Nếu có nhiều ảnh, hãy chọn
+  ảnh cụ thể. Trong trình duyệt đã đăng nhập, tệp vừa chọn nằm lại ở đó cho tới khi bạn bấm Tải lên. Lệnh gõ trước lúc
+  đó vẫn nằm trong ô soạn kèm lời nhắc.
   Bản gốc đã được tải lên. Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
   trên thiết bị này. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
   Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
@@ -433,6 +438,20 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Nếu chưa xác nhận được kết quả, đóng thông báo trước khi tạo yêu cầu mới.
   Mỗi lần khoanh tối đa 1.048.576 điểm ảnh. Mỗi ảnh giữ tối đa tám lần lấp vùng và 16 MiB dữ liệu vùng
   đã lấp, tính cả hoàn tác và làm lại. Khi đầy, xuất rồi mở bản sao để tiếp tục và giữ nguyên lịch sử cũ.
+- **Xóa bằng dịch vụ ảnh** là lựa chọn thứ hai ở cùng chỗ, dành cho PNG đính kèm có nền quá phức tạp với cách lấp
+  trên thiết bị. Bạn cần lưu key trong Cài đặt → AI & Định tuyến → Chỉnh ảnh. Khi chưa có key, mọi thao tác trên thiết bị vẫn
+  dùng được và khung này nói rõ còn thiếu gì. Trước lần gửi đầu tiên, khung nêu ảnh và phiên bản, dịch vụ nhận,
+  những gì rời khỏi máy và giá niêm yết, hoặc nói là chưa biết giá. **Cho phép và gửi** ghi nhận một lần cho dịch
+  vụ này, các lần sau chỉ cần một lần bấm. Bạn có thể xóa key và tắt quyền trong Cài đặt. Bản ảnh đang chỉnh và mặt nạ
+  của vùng đã khoanh được gửi đi. Tên tệp, lời của bạn và cuộc trò chuyện thì không. Clark chỉ dùng phần nằm trong
+  vùng khoanh của ảnh trả về. Phiên bản đã gửi được giữ nguyên và tệp gốc không bao giờ thay đổi.
+  Trong lúc chờ, bạn cứ chỉnh tiếp, đóng trình chỉnh ảnh hoặc làm việc khác. Kết quả đến muộn là một phiên bản
+  riêng, tạo từ đúng bản đã gửi. Hãy so sánh rồi chọn **Dùng bản này** hoặc **Bỏ kết quả**. Hoàn tác đưa về bản đang chỉnh
+  trước đó và không hoàn lại phí. Node giữ kết quả cho tới khi bạn bỏ: sau khi tải lại trang hoặc khởi động lại, ảnh
+  được liệt kê phía trên ô nhắn tin cho tới khi bạn xuất hoặc bỏ.
+  Nếu không nhận được trả lời, kết quả được ghi là chưa rõ. Clark hỏi lại dịch vụ bằng mã yêu cầu của chính dịch
+  vụ khi có mã, và không bao giờ tự gửi lại. **Gửi lại** là quyết định của bạn và nút này nói rõ có thể bị tính phí lần nữa.
+  Các [route](#chỉnh-ảnh-qua-dịch-vụ-ảnh) giống nhau với mọi dịch vụ.
 - **Chỉnh bằng giọng nói** chỉ dùng cho ảnh đính kèm. Tính năng này nghe một lệnh cho bản đang xem. Thử nói
   “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Xem ảnh gốc”, “Xem bản sửa”, “Hoàn tác” hoặc “Làm lại”.
   Mức thay đổi mặc định là 10. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
@@ -765,6 +784,36 @@ Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp 
 và lịch sử kiểm toán/đồng bộ chỉ ghi thêm vẫn còn. Client chỉ chuyển sang hội thoại mới khi xoá thành công. Mất phản hồi
 mạng nghĩa là chưa rõ kết quả, nên tải lại trước khi thử lại. MCP, relay WebSocket và `clarkcant api` từ chối route xoá
 cùng route xác nhận bằng `403 PERSON_ONLY`; app intent do agent yêu cầu cũng không được xoá.
+
+### Chỉnh ảnh qua dịch vụ ảnh
+
+Mọi nơi yêu cầu đều dùng một cấu trúc `ImageEditRequest` trong [image-edits.ts](../packages/contracts/src/image-edits.ts).
+Yêu cầu ghi mã băm của ảnh gốc đã đính kèm và của phiên bản đang chỉnh, vùng khoanh, các bước theo thứ tự đã tạo ra phiên
+bản đó và kích thước ảnh cần nhận về, nên việc xảy ra sau đó không thể chuyển yêu cầu sang ảnh khác. Dịch vụ nằm sau
+[`ImageEditProvider`](../apps/runtime/src/image-edits/provider.ts). Adapter duy nhất hiện có là
+[FLUX Erase của Black Forest Labs](../apps/runtime/src/image-edits/bfl-erase.ts), đã kiểm thử với máy chủ giả lập cục bộ và
+chưa chạy với dịch vụ trả phí.
+
+| Method | Path | Body và câu trả lời |
+|---|---|---|
+| GET | `/image-edits/provider` | `{ offer, keySaved, allowed, refused }`. `offer` gồm dịch vụ, dữ liệu được gửi, giá và giới hạn kích thước. Không bao giờ có key |
+| PUT, DELETE | `/image-edits/key` | `{ provider, value }` để lưu. Đây là secret của host, chỉ adapter của dịch vụ đó đọc được. **Chỉ người dùng** |
+| POST | `/image-edits` | `ImageEditRequest` — `202 { edit }`, hoặc `200 { edit }` khi `requestId` đã gửi trước đó và không được gửi lại. **Chỉ người dùng** |
+| GET | `/image-edits?conversation=&attachment=` | `{ edits }`, mới nhất trước |
+| GET | `/image-edits/{requestId}` | `{ edit }`: đầu vào, vùng, các bước, trạng thái, phí và mã yêu cầu của dịch vụ |
+| GET | `/image-edits/{requestId}/result` | Ảnh PNG kết quả, đã đối chiếu mã băm |
+| POST | `/image-edits/{requestId}/check` | Hỏi lại một kết quả chưa rõ, không bao giờ gửi lại ảnh. **Chỉ người dùng** |
+| POST | `/image-edits/{requestId}/decision` | `{ decision: "adopted" \| "exported" \| "discarded" \| "open" }`. **Chỉ người dùng** |
+
+Quyền gửi là tùy chọn `images.editProvider`, dạng `{ provider, boundary }`, chỉ người dùng ghi được. Dịch vụ bắt đầu gửi thêm
+dữ liệu khác thì phải công bố `boundary` mới và quyền cũ không còn hiệu lực. Chính sách thực thi vẫn áp dụng: mỗi lần chỉnh là
+một effect `financial` có dữ liệu rời khỏi máy, và lệnh cấm sẽ chặn yêu cầu.
+
+Yêu cầu và effect được ghi lại trước khi có dữ liệu rời máy, với trạng thái `submitting`, `running`, `ready`, `failed` hoặc
+`unknown`. Mỗi ảnh chỉ có một yêu cầu chạy tại một thời điểm. Yêu cầu chưa rõ kết quả chỉ được gửi lại với `requestId` mới kèm
+`retryOf`, và chỉ một lần: lần gửi lại thứ hai của cùng yêu cầu bị từ chối. Sau khi khởi động lại, node hỏi các yêu
+cầu đã được nhận bằng mã của dịch vụ, còn yêu cầu đang gửi dở được ghi là
+`unknown`. Kết quả sai kích thước hoặc sai định dạng bị từ chối, dù dịch vụ có thể đã tính phí.
 
 ### Báo lỗi và đề xuất tính năng
 
@@ -1770,7 +1819,8 @@ chạy raise ra), quyết định capability của package, cài một gói (`PO
 cài mà chế độ thực thi của người dùng đã hỏi, xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm
-(`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), lưu hoặc gỡ một credential đã lưu (`POST /credentials` và
+(`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), gửi ảnh tới dịch vụ ảnh, hỏi lại, quyết định về kết quả hoặc đổi key của dịch vụ
+(mọi thao tác ghi dưới `/image-edits` và tùy chọn `images.editProvider`; chúng quyết định dữ liệu nào rời máy và người dùng trả tiền cho việc gì), lưu hoặc gỡ một credential đã lưu (`POST /credentials` và
 `DELETE /credentials/{name}`, giống `PUT /decision-provider/credential` và `DELETE` của nó; một khoá quyết định node
 hành động trên tài khoản của ai, và khoá `typesafe` mà các route chung lưu chính là khoá của nhà cung cấp quyết định, nên
 chúng không được là đường vòng qua route đó; gỡ một credential cũng xoá phần mô tả lưu bên cạnh nó; liệt kê tên vẫn dùng

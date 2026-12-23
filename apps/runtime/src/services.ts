@@ -105,6 +105,8 @@ import {
 import { liveDecisionConfig, readDecisionSelection } from "./decision-config.ts";
 import type { StoredCredential } from "./decision-provider.ts";
 import type { FeedbackGithub } from "./application/feedback-github.ts";
+import type { ImageEditTiming } from "./application/image-edits.ts";
+import type { ImageEditProvider } from "./image-edits/provider.ts";
 
 /**
  * Composition root.
@@ -381,6 +383,13 @@ export interface NodeServices {
    * `CC_GITHUB_FIXTURE=1` (`test-support/fake-github.ts`), where it is an in-process GitHub that reaches no network.
    */
   feedbackGithub?: FeedbackGithub;
+  /**
+   * The image service photo edits are sent to (`application/image-edits.ts`), and how long the node waits for it. Absent
+   * on a real node, which offers FLUX Erase; present in a test, or on a node started with `CC_IMAGE_EDIT_FIXTURE=1`, where
+   * the same adapter talks to a stand-in on this machine.
+   */
+  imageEditProvider?: ImageEditProvider;
+  imageEditTiming?: Partial<ImageEditTiming>;
 }
 
 /**

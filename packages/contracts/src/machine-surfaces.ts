@@ -1,4 +1,5 @@
 import { DECISION_PROVIDER_PREFERENCE } from "./decision-provider.ts";
+import { IMAGE_EDIT_ALLOWANCE_PREFERENCE } from "./image-edits.ts";
 import { MAP_TILE_POLICY_PREFERENCE } from "./map-view.ts";
 import { PACKAGE_INSTRUCTIONS_PREFERENCE } from "./package-instructions.ts";
 import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
@@ -43,9 +44,10 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // PUT /preferences/maps.tilePolicy and POST /preferences/maps.tilePolicy/undo: which host every map on the node may
   // fetch tiles from, and so tell what it shows. An AI client that could name that host could widen the node's reach.
   // PUT /preferences/ai.decisionProvider and its undo: which third party a redacted intent is sent to for a decision.
+  // PUT /preferences/images.editProvider and its undo: which company may receive the person's photos and charge for it.
   if (
     first === "preferences" &&
-    (second === MAP_TILE_POLICY_PREFERENCE || second === PACKAGE_INSTRUCTIONS_PREFERENCE || second === DECISION_PROVIDER_PREFERENCE)
+    (second === MAP_TILE_POLICY_PREFERENCE || second === PACKAGE_INSTRUCTIONS_PREFERENCE || second === DECISION_PROVIDER_PREFERENCE || second === IMAGE_EDIT_ALLOWANCE_PREFERENCE)
   ) {
     return (verb === "PUT" && segments.length === 2) || (verb === "POST" && segments.length === 3 && third === "undo");
   }
@@ -56,6 +58,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // PUT and DELETE /map-tiles/key: the tile provider's key, and the origin it is bound to. Reading whether one is saved,
   // and for which origin, stays reachable.
   if (first === "map-tiles" && second === "key" && segments.length === 2) return verb !== "GET";
+  // POST /image-edits and every write under it: sending a photo to an image service, repeating a request that may charge
+  // twice, deciding what becomes of the result, and the service's key. Reading what became of an edit stays reachable.
+  if (first === "image-edits") return verb !== "GET";
   // PUT /decision-provider and PUT or DELETE /decision-provider/credential[/:provider]: choosing the decision provider and
   // entering or removing its key. Reading the effective provider, its model and where its key comes from stays reachable.
   if (first === "decision-provider") return verb !== "GET";
@@ -145,7 +150,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

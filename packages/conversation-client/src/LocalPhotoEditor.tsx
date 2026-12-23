@@ -1,17 +1,23 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type PointerEvent, type ReactElement } from "react";
 
+import type { PhotoEditIntent } from "@clarkcant/contracts";
+
 import { desktopDialogLabels, DesktopFileError } from "./artifact-messages.ts";
 import type { AttachmentChip } from "./attachments.ts";
 import { saveForPerson } from "./download.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { LocalPhotoJob } from "./local-photo-job.ts";
-import { MAX_REMOVAL_PIXELS, removalFitsHistory, validRemoval, type PhotoRevision } from "./local-photo-removal.ts";
+import { MAX_REMOVAL_PIXELS, removalFitsHistory, validRemoval, type PhotoRevision, type RemovalInput } from "./local-photo-removal.ts";
 import {
   adjustPhoto, editedPhotoName, exportPhoto, previewPhoto, readLocalPhoto,
   type LocalPhoto, type PhotoAdjustment, type PhotoRegion,
 } from "./local-photo.ts";
 import { Modal } from "./Modal.tsx";
+import { serviceRequestsIn } from "./photo-service-edit.ts";
+import { PhotoServiceJob, type PhotoServiceClient } from "./photo-service-job.ts";
+import { EARLIER_VERSION, restoreServiceEdit } from "./photo-service-restore.ts";
+import { PhotoServiceOffer, PhotoServiceStatus, ServiceCharge, usePhotoServiceSetup } from "./PhotoServicePanel.tsx";
 import { usePhotoVoice, type PhotoVoiceClient } from "./use-photo-voice.ts";
 
 type ReadyPhoto = AttachmentChip & { localImage: Blob; attachmentId: string };
@@ -26,12 +32,26 @@ export interface PhotoHistory {
   edits: PhotoRevision[];
   current: number;
   job: LocalPhotoJob;
+  /** The one edit an image service is making of this photo. Outlives the dialog, as the versions do. */
+  service: PhotoServiceJob;
 }
+
+/** What the editor needs to send a version of an attached photo to the node's image service. */
+export interface PhotoServiceAccess {
+  client: PhotoServiceClient;
+  conversationId: string;
+  onOpenSettings: () => void;
+}
+
+/** One edit asked for before the editor was open, in the same form a spoken one arrives in. */
+export interface PhotoCommand { intent: PhotoEditIntent; text: string }
 
 interface EditorProps {
   chip: ReadyPhoto | LocalPhotoDraft;
   voiceClient: PhotoVoiceClient | undefined;
   histories: WeakMap<AttachmentChip | LocalPhotoDraft, PhotoHistory>;
+  service?: PhotoServiceAccess | undefined;
+  command?: PhotoCommand | undefined;
   onClose: () => void;
 }
 
@@ -40,44 +60,61 @@ export function LocalPhotoEditor(props: EditorProps): ReactElement {
   return <PhotoDialog key={props.chip.id} {...props} />;
 }
 
-function PhotoDialog({ chip, histories, onClose, voiceClient }: EditorProps): ReactElement {
+interface OpenedPhoto { photo: LocalPhoto; history: PhotoHistory; restored?: "restored" | "failed" | undefined }
+
+function PhotoDialog({ chip, histories, onClose, voiceClient, service, command }: EditorProps): ReactElement {
   const t = useT();
-  const [photo, setPhoto] = useState<LocalPhoto>();
+  const [opened, setOpened] = useState<OpenedPhoto>();
   const [failed, setFailed] = useState(false);
+  const serviceClient = chip.attachmentId ? service?.client : undefined;
   useEffect(() => {
     const controller = new AbortController();
-    void readLocalPhoto(chip.localImage, controller.signal).then((result) => {
-      if (!controller.signal.aborted) setPhoto(result);
+    const { signal } = controller;
+    const open = async (): Promise<OpenedPhoto> => {
+      const photo = await readLocalPhoto(chip.localImage, signal);
+      const prior = histories.get(chip);
+      const history = prior?.sha256 === photo.sha256 ? prior : {
+        sha256: photo.sha256, edits: [{ ...original, id: photo.sha256 }], current: 0, job: new LocalPhotoJob(), service: new PhotoServiceJob(),
+      };
+      if (!serviceClient || !chip.attachmentId) return { photo, history };
+      const { versions, outcome } = await restoreServiceEdit(serviceClient, photo, chip.attachmentId, history, signal);
+      return { photo, history: { ...history, ...versions }, restored: outcome };
+    };
+    void open().then((result) => {
+      if (!signal.aborted) setOpened(result);
     }).catch(() => {
       if (!controller.signal.aborted) setFailed(true);
     });
     return () => controller.abort();
-  }, [chip]);
+  }, [chip, histories, serviceClient]);
   return (
     <Modal open onClose={onClose} title={t("photo.title")} width="860px">
-      {failed ? <p data-photo-error role="alert">{t("photo.failed")}</p> :
-        photo ? <Adjustments chip={chip} photo={photo} histories={histories} voiceClient={chip.attachmentId ? voiceClient : undefined} /> : <p role="status">{t("photo.read")}</p>}
+      {failed ? <p data-photo-error role="alert">{t(globalThis.isSecureContext === false ? "photo.insecure" : "photo.failed")}</p> :
+        opened ? <Adjustments chip={chip} {...opened} histories={histories} command={command} onClose={onClose}
+          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId ? service : undefined} /> : <p role="status">{t("photo.read")}</p>}
     </Modal>
   );
 }
 
-function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, "onClose"> & { photo: LocalPhoto }): ReactElement {
+function Adjustments({
+  chip, photo, history: opened, restored, histories, voiceClient, service, command, onClose,
+}: EditorProps & OpenedPhoto): ReactElement {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
-  const [history, setHistory] = useState<PhotoHistory>(() => {
-    const prior = histories.get(chip);
-    return prior?.sha256 === photo.sha256 ? prior : {
-      sha256: photo.sha256, edits: [{ ...original, id: photo.sha256 }], current: 0, job: new LocalPhotoJob(),
-    };
-  });
+  const [history, setHistory] = useState<PhotoHistory>(opened);
   const job = useSyncExternalStore(history.job.subscribe, history.job.read);
+  const remote = useSyncExternalStore(history.service.subscribe, history.service.read);
+  const idle = job.phase === "idle" && remote.phase === "idle";
   const [mark, setMark] = useState<PhotoRegion>();
+  /** The words that asked for the marked removal, kept with its request. */
+  const [asked, setAsked] = useState<string>();
+  const offered = usePhotoServiceSetup(service?.client, mark !== undefined || remote.phase !== "idle");
   const [comparing, setComparing] = useState(false);
-  const candidate = job.phase === "ready" ? job.result : undefined;
+  const candidate = remote.phase === "ready" ? remote.result : job.phase === "ready" ? job.result : undefined;
   const viewing = comparing && candidate;
   const [before, setBefore] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [notice, setNotice] = useState("");
+  const [notice, setNotice] = useState(restored ? t(restored === "restored" ? "photo.service.restored" : "photo.service.notRestored") : "");
   const [area, setArea] = useState<PhotoRegion>();
   const drag = useRef<{ x: number; y: number; pointer: number } | undefined>(undefined);
   const slide = useRef<PhotoHistory | undefined>(undefined);
@@ -91,6 +128,8 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
   const limit = !mark || !selected ? undefined : mark.width * mark.height > MAX_REMOVAL_PIXELS
     ? "photo.tooLarge" : !removalFitsHistory(history.edits, mark) ? "photo.historyFull" : undefined;
   const box = area ?? mark ?? edit.region ?? full;
+  // A result brought back after other fills were made can be one layer too many. It keeps waiting instead of being lost.
+  const roomToAdopt = remote.phase !== "ready" || removalFitsHistory(history.edits, remote.result.fill.region);
 
   useLayoutEffect(() => {
     mounted.current = true;
@@ -126,21 +165,39 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
     }
     append({ ...next, id: crypto.randomUUID(), ...(previous?.fill && { fill: previous.fill }) }, from);
   };
-  const go = (by: number) => {
+  const versionName = (revision: number): string => revision === EARLIER_VERSION ? t("photo.service.earlier") :
+    revision ? fillMessage(t("photo.revision"), { n: revision }) : t("photo.source");
+  /** Steps through the versions. Leaving a service's result behind says so, because its charge stays. */
+  const go = (by: -1 | 1): string => {
     slide.current = undefined;
     setBefore(false);
-    setNotice("");
-    setHistory({ ...history, current: history.current + by });
+    const next = history.current + by;
+    const here = new Set(serviceRequestsIn(edit));
+    const there = new Set(serviceRequestsIn(history.edits[next]!));
+    const left = [...here].filter((id) => !there.has(id));
+    // The node remembers which results are in use, so a reload shows the same picture this does.
+    for (const id of left) void service?.client.decideImageEdit(id, "open").catch(() => undefined);
+    for (const id of there) if (!here.has(id)) void service?.client.decideImageEdit(id, "adopted").catch(() => undefined);
+    setHistory({ ...history, current: next });
+    const said = left.length ? t("photo.service.undone") : "";
+    setNotice(said);
+    return said;
   };
-  // Only this client owns the pixels. The node can suggest one change, never save or send.
-  const voice = usePhotoVoice(voiceClient, (intent) => {
+  /**
+   * One edit, however it was asked for: spoken, typed in the composer or pressed. It acts on the version on screen now,
+   * and what it can do at once it does, even when a removal still needs an area or a service that is not there.
+   */
+  const perform = (intent: PhotoEditIntent, text?: string): string => {
     switch (intent.kind) {
       case "select-removal": {
-        if (!chip.attachmentId || history.job.read().phase !== "idle") return t("photo.removalBusy");
-        if (intent.brighten) change({ ...edit, brightness: Math.min(100, edit.brightness + 10) });
+        const brightness = Math.min(100, edit.brightness + 10);
+        if (intent.brighten) change({ ...edit, brightness });
+        const done = intent.brighten ? `${t("photo.brightness")} ${brightness}. ` : "";
+        if (!chip.attachmentId || !idle) return done + t("photo.removalBusy");
         setBefore(false);
+        setAsked(text);
         setMark(edit.region ?? full);
-        return t("photo.markObject");
+        return done + t("photo.markObject");
       }
       case "adjust": {
         const { field, delta } = intent;
@@ -150,8 +207,7 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
       }
       case "undo":
         if (!history.current) return t("photo.voiceNoUndo");
-        go(-1);
-        return t("photo.voiceUndone");
+        return go(-1) || t("photo.voiceUndone");
       case "redo":
         if (history.current + 1 >= history.edits.length) return t("photo.voiceNoRedo");
         go(1);
@@ -163,7 +219,34 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
       case "clarify":
         return t("photo.voiceClarify");
     }
-  });
+  };
+  // Only this client owns the pixels. The node can suggest one change, never save or send.
+  const voice = usePhotoVoice(voiceClient, (intent) => perform(intent));
+  const commanded = useRef(false);
+  useEffect(() => {
+    if (!command || commanded.current) return;
+    commanded.current = true;
+    setNotice(perform(command.intent, command.text));
+    // The command was given once, for the version this editor opened with.
+  }, []);
+  const send = (input: RemovalInput, provider: string | undefined, again?: { text?: string | undefined; retryOf?: string }) => {
+    if (!service || !chip.attachmentId || provider === undefined) return;
+    const { client, conversationId } = service;
+    if (history.service.start(client, history.edits, input, {
+      photo, attachmentId: chip.attachmentId, conversationId, provider, text: again ? again.text : asked, retryOf: again?.retryOf,
+    })) setMark(undefined);
+  };
+  const settle = (decision: "adopted" | "discarded") => {
+    setComparing(false);
+    if (service && remote.phase !== "idle") history.service.settle(service.client, decision);
+    else history.job.discard();
+  };
+  // A panel that ends takes the pressed button with it. Focus stays among the photo's tools instead of leaving the dialog.
+  const tools = useRef<HTMLFieldSetElement>(null);
+  const pressed = useRef<Element | undefined>(undefined);
+  useLayoutEffect(() => {
+    if (pressed.current && !pressed.current.isConnected && document.activeElement === document.body) tools.current?.focus();
+  }, [job.phase, remote.phase, mark, offered.setup]);
   const choose = (region: PhotoRegion) => {
     voice.stop();
     if (mark) {
@@ -202,6 +285,10 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
       const result = await saveForPerson(png, editedPhotoName(chip.filename), {
         mimeType: "image/png", labels: desktopDialogLabels(t), createOnly: true,
       });
+      // The person has the file now, so its service results no longer wait to be finished.
+      if (result.outcome !== "cancelled") {
+        for (const id of serviceRequestsIn(edit)) void service?.client.decideImageEdit(id, "exported").catch(() => undefined);
+      }
       if (mounted.current) setNotice(fillMessage(t(`photo.${result.outcome}`), { name: result.name }));
     } catch (error) {
       if (!mounted.current) return;
@@ -254,16 +341,18 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
           </div>
         </div>
         <div className="cc-photo-meta">
-          <span>{viewing ? t("photo.result") : before || !history.current ? t("photo.source") : fillMessage(t("photo.revision"), { n: history.current })}</span>
+          <span>{viewing ? t("photo.result") : versionName(before ? 0 : history.current)}</span>
           <button type="button" className="cc-action" data-photo-compare disabled={!!viewing} aria-pressed={before} onClick={() => { voice.stop(); setBefore(!before); }}>
             {t(before ? "photo.after" : "photo.before")}
           </button>
         </div>
-        <fieldset className="cc-photo-tools" data-photo-job={job.phase} disabled={saving || !!area}
-          onClickCapture={voice.stop}>
-          {job.phase === "idle" && !mark && (
+        <fieldset ref={tools} tabIndex={-1} aria-label={t("photo.remove")} className="cc-photo-tools" data-photo-job={job.phase}
+          data-photo-service-job={remote.phase} disabled={saving || !!area} onClickCapture={voice.stop}
+          onFocusCapture={(event) => { pressed.current = event.target; }}>
+          {idle && !mark && (
             <button type="button" className="cc-action" data-photo-remove onClick={() => {
               setBefore(false);
+              setAsked(undefined);
               setMark(edit.region ?? full);
             }}>{t("photo.remove")}</button>
           )}
@@ -282,7 +371,28 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
                   {t("photo.cancelMark")}
                 </button>
               </div>
+              {service && (
+                <PhotoServiceOffer client={service.client} service={offered} filename={chip.filename} version={versionName(history.current)}
+                  width={width} height={height} blocked={before || !!limit || !validRemoval(source, mark)}
+                  onOpenSettings={() => { onClose(); service.onOpenSettings(); }}
+                  onSend={() => send({ originalSha256: history.sha256, revision: history.current, edit, region: mark }, offered.setup?.offer.id)} />
+              )}
             </>
+          )}
+          {service && remote.phase !== "idle" && remote.phase !== "ready" && (
+            <PhotoServiceStatus state={remote} version={versionName(remote.input.revision)} name={offered.setup?.offer.name ?? t("photo.service.heading")}
+              onStop={() => settle("discarded")} onDismiss={() => settle("discarded")}
+              onCheck={() => void history.service.check(service.client, photo)}
+              onMarkAgain={() => { settle("discarded"); setBefore(false); setMark(remote.input.region); }}
+              onSendAgain={() => {
+                if (remote.phase !== "failed" && remote.phase !== "unknown") return;
+                const { view } = remote;
+                // A result the service did deliver is not repeated on its own terms: it is dropped, and this is a new edit.
+                if (view.state === "ready") settle("discarded");
+                send(remote.input, offered.setup?.offer.id ?? view.provider.id, {
+                  text: view.instruction.text, ...(view.state === "ready" ? {} : { retryOf: view.requestId }),
+                });
+              }} />
           )}
           {job.phase === "working" && <>
             <p role="status">{t("photo.removing")}</p>
@@ -291,23 +401,29 @@ function Adjustments({ chip, photo, histories, voiceClient }: Omit<EditorProps, 
           {candidate && (
             <div className="cc-photo-tools" data-photo-result={candidate.id} data-photo-input={candidate.fill.edit.id}
               data-photo-input-sha={candidate.fill.inputSha256} data-photo-output-sha={candidate.fill.outputSha256}>
-              <p role="status">{fillMessage(t(candidate.fill.edit.id === edit.id ? "photo.ready" : "photo.late"), {
-                version: candidate.fill.revision ? fillMessage(t("photo.revision"), { n: candidate.fill.revision }) : t("photo.source"),
-              })}</p>
+              {remote.phase === "ready" ? <>
+                <p role="status">{fillMessage(t("photo.service.ready"), {
+                  name: remote.view.provider.name, version: versionName(candidate.fill.revision),
+                })}</p>
+                {candidate.fill.edit.id !== edit.id && <p data-photo-service-late>
+                  {fillMessage(t("photo.service.late"), { version: versionName(candidate.fill.revision) })}
+                </p>}
+                {candidate.fill.inputSha256 === candidate.fill.outputSha256 && <p>{t("photo.service.unchanged")}</p>}
+                <ServiceCharge view={remote.view} />
+                {!roomToAdopt && <p role="status">{t("photo.historyFull")}</p>}
+              </> : <p role="status">{fillMessage(t(candidate.fill.edit.id === edit.id ? "photo.ready" : "photo.late"), {
+                version: versionName(candidate.fill.revision),
+              })}</p>}
               <button type="button" className="cc-action" data-photo-view-result aria-pressed={comparing}
                 onClick={() => { setBefore(false); setComparing(!comparing); }}>
                 {t(comparing ? "photo.showCurrent" : "photo.showResult")}
               </button>
               <div className="cc-photo-actions">
-                <button type="button" className="cc-action" data-photo-adopt onClick={() => {
+                <button type="button" className="cc-action" data-photo-adopt disabled={!roomToAdopt} onClick={() => {
                   append(candidate);
-                  setComparing(false);
-                  history.job.discard();
+                  settle("adopted");
                 }}>{t("photo.adopt")}</button>
-                <button type="button" className="cc-action" data-photo-discard onClick={() => {
-                  setComparing(false);
-                  history.job.discard();
-                }}>{t("photo.discard")}</button>
+                <button type="button" className="cc-action" data-photo-discard onClick={() => settle("discarded")}>{t("photo.discard")}</button>
               </div>
             </div>
           )}

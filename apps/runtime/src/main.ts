@@ -18,6 +18,7 @@ import { applyEnvFile } from "@clarkcant/pi-adapter";
 import { createNodeServer } from "./server.ts";
 import { sweepTaskWorktrees } from "./worktree-sweep.ts";
 import { reconcileFeedbackAtStart } from "./routes/feedback.ts";
+import { resumeImageEditsAtStart } from "./application/image-edits.ts";
 import type { ViewDescriptor } from "./model-turn.ts";
 import { fixtureGatesFromEnv, loadFixtureComposition } from "./bootstrap/fixtures.ts";
 import { createNodeModelTurn } from "./bootstrap/model-bootstrap.ts";
@@ -268,6 +269,15 @@ async function main(): Promise<void> {
     process.stderr.write("product reports: FIXTURE GitHub loaded — reports are kept in this process, not filed (CC_GITHUB_FIXTURE=1)\n");
   }
   /*
+   * A stand-in for the image service, only when its gate is on: the real adapter, pointed at an address on this machine.
+   * Absent, photo edits go to the service the adapter names, and only once the person saved a key and allowed it.
+   */
+  if (fixtureGates.imageEditOrigin !== undefined) {
+    const standIn = fixtures?.createImageEditFixture(fixtureGates.imageEditOrigin);
+    if (standIn !== undefined) Object.assign(services, standIn);
+    process.stderr.write("photo edits: FIXTURE image service loaded — pictures go to a stand-in on this machine (CC_IMAGE_EDIT_FIXTURE=1)\n");
+  }
+  /*
    * The frame-grant lifetime a browser journey can shorten, only when its gate is on. Absent, the node mints every grant
    * with the production lifetime and has no route that could change it.
    */
@@ -367,6 +377,16 @@ async function main(): Promise<void> {
     .catch((cause: unknown) => {
       process.stderr.write(`could not check unsettled product reports: ${cause instanceof Error ? cause.message : String(cause)}\n`);
     });
+
+  // Photo edits the previous process left without an outcome: asked about by the service's own id, never sent again.
+  try {
+    const edits = resumeImageEditsAtStart(services);
+    if (edits.asked + edits.unknown > 0) {
+      process.stderr.write(`photo edits left unsettled: ${String(edits.asked)} being asked about, ${String(edits.unknown)} with an unknown outcome\n`);
+    }
+  } catch (cause) {
+    process.stderr.write(`could not look into unsettled photo edits: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+  }
 
   // After recovery, so a task an automation started before the node stopped is already called uncertain rather than
   // started a second time; the first tick also picks up signals and runs the previous process recorded.

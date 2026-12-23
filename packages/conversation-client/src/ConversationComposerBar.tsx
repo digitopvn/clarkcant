@@ -2,14 +2,16 @@ import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, t
 
 import { referenceToken } from "@clarkcant/contracts";
 
-import type { Timeline } from "./api.ts";
+import type { GatewayClient, Timeline } from "./api.ts";
 import { formatFileSize, heldFiles, voiceAttachments, type AttachmentChip, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
-import { LocalPhotoEditor, canEditPhoto, type PhotoHistory } from "./LocalPhotoEditor.tsx";
+import { LocalPhotoEditor, canEditPhoto, type PhotoCommand, type PhotoHistory, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
+import { PhotoEditRecovery } from "./PhotoEditRecovery.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
+import { onItsWay, photoCommandTarget, typedPhotoCommand } from "./typed-photo-edit.ts";
 import type { ActiveModel } from "./use-active-model.ts";
 import type { ComposerReferencesState } from "./use-composer-references.ts";
 import { modelSwitchShortcut } from "./use-model-alias.ts";
@@ -53,6 +55,8 @@ export interface ConversationComposerBarProps {
   onOpenVoice: () => void;
   voiceOpening?: boolean;
   photoVoiceClient?: PhotoVoiceClient | undefined;
+  /** The node's image service, for photos attached to this conversation. */
+  photoService?: (PhotoServiceAccess & { client: GatewayClient }) | undefined;
   onOpenVoiceWithProject?: (() => void) | undefined;
   onOpenVoiceWithFiles?: (files: VoiceAttachments) => void;
   modelAlias: string | undefined;
@@ -279,6 +283,7 @@ export function ConversationComposerBar({
   onOpenVoice,
   voiceOpening = false,
   photoVoiceClient,
+  photoService,
   onOpenVoiceWithProject,
   onOpenVoiceWithFiles,
   modelAlias,
@@ -289,19 +294,46 @@ export function ConversationComposerBar({
 }: ConversationComposerBarProps): ReactElement {
   const t = useT();
   const [editing, setEditing] = useState<AttachmentChip>();
+  const [command, setCommand] = useState<PhotoCommand>();
+  // A photo opened again from the node's own record of an edit. It is in no message, and stays one object so its
+  // versions stay with it.
+  const [reopened] = useState(() => new Map<string, AttachmentChip>());
+  const [editorCloses, setEditorCloses] = useState(0);
   // The chip object survives reordering. Sending, removal or replacement retires its local revisions.
   const [histories] = useState(() => new WeakMap<AttachmentChip, PhotoHistory>());
-  const selected = editing && chips.includes(editing) && canEditPhoto(editing) ? editing : undefined;
+  const stillHere = editing && (chips.includes(editing) || (photoService && reopened.get(editing.attachmentId ?? "") === editing));
+  const selected = editing && stillHere && canEditPhoto(editing) ? editing : undefined;
+  const closeEditor = () => {
+    setEditing(undefined);
+    setCommand(undefined);
+    setEditorCloses((count) => count + 1);
+  };
   useLayoutEffect(() => {
-    if (editing && !selected) setEditing(undefined);
+    if (editing && !selected) closeEditor();
   }, [editing, selected]);
+  const conversation = photoService?.conversationId;
+  useLayoutEffect(() => {
+    // Another conversation is another set of photos.
+    reopened.clear();
+  }, [conversation, reopened]);
   const [choosePhoto, setChoosePhoto] = useState(false);
-  const editPhoto = (chip: AttachmentChip) => {
+  const editPhoto = (chip: AttachmentChip, asked = pendingCommand()) => {
     setChoosePhoto(false);
+    if (asked) setDraft("");
+    setCommand(asked);
     setEditing(chip);
   };
+  /** A command that was sent before the photo was chosen, or uploaded, waits for that. */
+  const pendingCommand = (): PhotoCommand | undefined => choosePhoto ? typedPhotoCommand(draft) : undefined;
   const onSubmit = () => {
     const [only] = chips;
+    const asked = references?.live.length ? undefined : typedPhotoCommand(draft);
+    const target = asked && photoCommandTarget(chips);
+    if (target) {
+      if (target === "open") editPhoto(only!, asked);
+      else setChoosePhoto(true);
+      return;
+    }
     if (only && /^(?:chỉnh ảnh này|edit this photo)[.!]?$/iu.test(draft.normalize("NFC").trim())) {
       if (chips.length === 1 && canEditPhoto(only) && !references?.live.length) {
         setDraft("");
@@ -329,7 +361,8 @@ export function ConversationComposerBar({
   return (
     <>
     {selected && (
-      <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} voiceClient={photoVoiceClient} onClose={() => setEditing(undefined)} />
+      <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} voiceClient={photoVoiceClient}
+        service={photoService} command={command} onClose={closeEditor} />
     )}
     <div
       className="cc-composer-wrap"
@@ -401,10 +434,24 @@ export function ConversationComposerBar({
           ))}
         </ul>
       )}
+      {photoService && (
+        <PhotoEditRecovery key={photoService.conversationId} client={photoService.client} conversationId={photoService.conversationId}
+          tick={editorCloses}
+          held={({ requestId, source }) => chips.some((chip) => chip.attachmentId === source.attachmentId &&
+            histories.get(chip)?.edits.some(({ id }) => id === requestId))}
+          onOpen={(photo) => {
+            const { attachmentId } = photo;
+            const chip = chips.find((candidate) => candidate.attachmentId === attachmentId && canEditPhoto(candidate)) ?? reopened.get(attachmentId) ?? photo;
+            if (!chips.includes(chip)) reopened.set(attachmentId, chip);
+            editPhoto(chip, undefined);
+          }} />
+      )}
       {chips.length === 0 ? null : (
         <div className="cc-tray" data-attachment-chips="true">
-          {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>{t("photo.choose")}</p>}
-          <AttachmentList chips={chips} onEdit={editPhoto} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
+          {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>
+            {t(!chips.some(canEditPhoto) && chips.some(onItsWay) ? "photo.uploadFirst" : "photo.choose")}
+          </p>}
+          <AttachmentList chips={chips} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
             onPickAgain={(chip) => {
               pickingFor.current = chip.id;
               attachmentInput.current?.click();

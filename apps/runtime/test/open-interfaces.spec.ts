@@ -662,6 +662,31 @@ describe("WebSocket gateway", () => {
     client.close();
   });
 
+  it("does not relay sending a photo to an image service, repeating it, allowing it or its key", async () => {
+    const client = await openSocket();
+    client.send({ type: "auth", token: token() });
+    await client.next();
+    const allowance = { value: { provider: "bfl-flux-erase", boundary: "relayed" } };
+    const refused: [string, string, unknown][] = [
+      ["POST", "/image-edits", {}],
+      ["POST", "//image-edits/", {}],
+      ["POST", "/image-edits/any/check", {}],
+      ["POST", "//image-edits//any//decision/", { decision: "adopted" }],
+      ["PUT", "/image-edits/key", { provider: "bfl-flux-erase", value: "relayed-key" }],
+      ["DELETE", "/image-edits/key", undefined],
+      ["PUT", "/preferences/images.editProvider", allowance],
+      ["PUT", "//preferences//images.editProvider/", allowance],
+      ["POST", "/preferences/images.editProvider/undo", {}],
+    ];
+    for (const [index, [method, path, body]] of refused.entries()) {
+      client.send({ type: "request", id: index, method, path, ...(body === undefined ? {} : { body }) });
+      expect(await client.next(), `${method} ${path}`).toMatchObject({ type: "response", id: index, status: 403, body: { code: "PERSON_ONLY" } });
+    }
+    client.send({ type: "request", id: "setup", method: "GET", path: "/image-edits/provider" });
+    expect(await client.next()).toMatchObject({ type: "response", id: "setup", status: 200, body: { keySaved: false, allowed: false } });
+    client.close();
+  });
+
   it("does not relay storing or removing a credential, says it was the relay that refused, and leaves the key as it was", async () => {
     const owner = services.runtime.identity.ownerPrincipalId;
     const saved = await fetch(`${base}/credentials`, {

@@ -18,6 +18,10 @@ import type {
   GitObservationBinding,
   GitObservationResponse,
   GraphSemanticState,
+  ImageEditDecision,
+  ImageEditRequest,
+  ImageEditSetup,
+  ImageEditView,
   LayoutNode,
   MapTilePolicyView,
   ModelPool,
@@ -42,7 +46,11 @@ import type {
 
 import {
   COMPOSER_SURFACE_HEADER,
+  IMAGE_EDIT_ALLOWANCE_PREFERENCE,
   MAP_TILES_OFFLINE_REASONS,
+  imageEditListSchema,
+  imageEditResponseSchema,
+  imageEditSetupSchema,
   appIntentDecisionSchema,
   changelogViewSchema,
   WIDGET_PERFORM_HEADER,
@@ -3005,6 +3013,57 @@ export class GatewayClient {
     });
     if (!response.ok) throw await this.#binaryRefusal(response, "MAP_TILE_FAILED", "that map tile could not be read");
     return response.blob();
+  }
+
+  /** The image service this node offers for photo edits, and what stands before a send. Never anything of its key. */
+  async imageEditSetup(): Promise<ImageEditSetup> {
+    return imageEditSetupSchema.parse(await this.#call("GET", "/image-edits/provider", undefined, { cache: "no-store" }));
+  }
+
+  /** Save the image service's key. The value travels once, in this request. */
+  async putImageEditKey(input: { provider: string; value: string }): Promise<ImageEditSetup> {
+    return imageEditSetupSchema.parse(await this.#call("PUT", "/image-edits/key", input));
+  }
+
+  async deleteImageEditKey(): Promise<ImageEditSetup> {
+    return imageEditSetupSchema.parse(await this.#call("DELETE", "/image-edits/key"));
+  }
+
+  /** Record that the owner allows photos to be sent to this service, on the disclosure they were just shown. */
+  async allowImageEdits(offer: ImageEditSetup["offer"]): Promise<void> {
+    await this.writePreference(IMAGE_EDIT_ALLOWANCE_PREFERENCE, { provider: offer.id, boundary: offer.boundary });
+  }
+
+  /** Send one photo edit. The same request again answers with what became of it; the node never submits it twice. */
+  async sendImageEdit(request: ImageEditRequest): Promise<ImageEditView> {
+    return imageEditResponseSchema.parse(await this.#call("POST", "/image-edits", request)).edit;
+  }
+
+  async imageEdit(requestId: string): Promise<ImageEditView> {
+    return imageEditResponseSchema.parse(await this.#call("GET", `/image-edits/${encodeURIComponent(requestId)}`, undefined, { cache: "no-store" })).edit;
+  }
+
+  /** The photo edits of a conversation or of one attached picture, newest first. */
+  async imageEdits(scope: { conversationId: string } | { attachmentId: string }): Promise<ImageEditView[]> {
+    const query = "conversationId" in scope ? { conversation: scope.conversationId } : { attachment: scope.attachmentId };
+    const path = `/image-edits?${new URLSearchParams(query).toString()}`;
+    return imageEditListSchema.parse(await this.#call("GET", path, undefined, { cache: "no-store" })).edits;
+  }
+
+  /** A finished edit's picture, as the service returned it. */
+  async imageEditResult(requestId: string): Promise<Blob> {
+    const response = await this.#readBytes(`/image-edits/${encodeURIComponent(requestId)}/result`);
+    if (!response.ok) throw await this.#binaryRefusal(response, "IMAGE_EDIT_NO_RESULT", "that result could not be read");
+    return response.blob();
+  }
+
+  /** Ask the service what became of an edit whose outcome is unknown. It is never sent again by this. */
+  async checkImageEdit(requestId: string): Promise<ImageEditView> {
+    return imageEditResponseSchema.parse(await this.#call("POST", `/image-edits/${encodeURIComponent(requestId)}/check`)).edit;
+  }
+
+  async decideImageEdit(requestId: string, decision: ImageEditDecision): Promise<ImageEditView> {
+    return imageEditResponseSchema.parse(await this.#call("POST", `/image-edits/${encodeURIComponent(requestId)}/decision`, { decision })).edit;
   }
 
   async #binaryRefusal(response: Response, fallbackCode: string, fallbackMessage: string): Promise<GatewayError> {
