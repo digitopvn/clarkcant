@@ -2078,6 +2078,42 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 52,
+    name: "saved_tools",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- A mini-app a person kept to use again, and every version of it. A version is written once and never changed:
+        -- editing, restoring and undoing each add one. No conversation, message, dataset or grant is named here, because
+        -- a tool belongs to none of them.
+        CREATE TABLE saved_tools (
+          tool_id            TEXT PRIMARY KEY,
+          owner_principal_id TEXT NOT NULL,
+          current_version    INTEGER NOT NULL CHECK (current_version >= 1),
+          variant_of         TEXT,
+          created_at         TEXT NOT NULL,
+          updated_at         TEXT NOT NULL,
+          deleted_at         TEXT
+        );
+        CREATE INDEX idx_saved_tools_owner ON saved_tools(owner_principal_id, updated_at);
+
+        CREATE TABLE saved_tool_versions (
+          tool_id        TEXT NOT NULL REFERENCES saved_tools(tool_id) ON DELETE CASCADE,
+          version        INTEGER NOT NULL CHECK (version >= 1),
+          origin         TEXT NOT NULL,
+          from_version   INTEGER,
+          name           TEXT NOT NULL,
+          schema_version INTEGER NOT NULL,
+          document       TEXT NOT NULL,
+          created_at     TEXT NOT NULL,
+          PRIMARY KEY (tool_id, version)
+        );
+        CREATE TRIGGER saved_tool_versions_are_final BEFORE UPDATE ON saved_tool_versions
+        BEGIN SELECT RAISE(ABORT, 'a saved version is never changed'); END;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

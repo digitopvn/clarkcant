@@ -80,7 +80,7 @@ export type ProposedLayoutNode =
  * the node has a real source for it. Media is not a family here: of its widgets, only an imported image and a gallery or
  * carousel of the person's imported pictures have one (see `slotFor`); a video or a YouTube embed has none yet.
  */
-const SLOT_BY_FAMILY: Readonly<Record<string, CompositionSlot>> = {
+export const SLOT_BY_FAMILY: Readonly<Record<string, CompositionSlot>> = {
   metrics: "metrics",
   filter: "filter",
   trend: "trend",
@@ -484,7 +484,7 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
 }
 
 /** Refuse a missing field before a chart can fall back to a different numeric column. */
-function statedLeafProblem(
+export function statedLeafProblem(
   node: Extract<ProposedLayoutNode, { kind: "widget" }>,
   dataset: StatedDataset,
   props: Record<string, unknown>,
@@ -557,7 +557,7 @@ function graphOf(
 }
 
 /** A leaf's text alternative comes from its stated content or the rows the host supplied. */
-function sectionText(
+export function sectionText(
   definition: Parameters<typeof describeSection>[0],
   slot: CompositionSlot,
   props: Record<string, unknown>,

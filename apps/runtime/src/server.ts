@@ -58,6 +58,13 @@ const ARTIFACT_WIDGET_PATH = /^\/conversations\/[^/]+\/widgets\/[^/]+\/artifacts
 /** Leading slashes are dropped before a route is chosen, so they may not lift the ceiling either. */
 const WORKSPACE_PATH = /^\/+workspace(\/|$)/;
 
+/**
+ * 4 MiB for fitting data to a saved tool. The pasted tables are at most 2 MiB of characters together
+ * (`MAX_SAVED_TOOL_SOURCES`), and Vietnamese text is close to two bytes a character once it is written as JSON.
+ */
+export const SAVED_TOOL_BODY_LIMIT = 4 * 1024 * 1024;
+const SAVED_TOOLS_PATH = /^\/+saved-tools(\/|$)/;
+
 /** The paths with a body ceiling, and each ceiling. Everything else is read as it always was. */
 export function bodyLimitForPath(path: string): number | undefined {
   // An edited photo is sent as an attachment is: one picture in base64, with a little JSON around it.
@@ -68,6 +75,7 @@ export function bodyLimitForPath(path: string): number | undefined {
   if (path === "/signals/github") return GITHUB_WEBHOOK_BODY_LIMIT;
   if (path.startsWith("/signals/webhook/")) return SIGNED_WEBHOOK_BODY_LIMIT;
   if (WORKSPACE_PATH.test(path)) return WORKSPACE_LIMITS.requestBytes;
+  if (SAVED_TOOLS_PATH.test(path)) return SAVED_TOOL_BODY_LIMIT;
   return undefined;
 }
 

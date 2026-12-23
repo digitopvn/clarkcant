@@ -74,6 +74,10 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // account the node acts on (the TypeSafe key sends decisions to that account), so an AI client must not plant its own
   // or take the person's away. Whether a key is set stays readable through `GET /readiness`.
   if (first === "credentials") return verb !== "GET";
+  // Every write under /saved-tools, and the file one is exported to: what a tool keeps of the data it was made with, which
+  // new data goes into it and what of this node it may read are the person's to decide, one opening at a time. A machine
+  // surface can list the tools and read one; Clark opens the panel through an app intent and the person does the rest.
+  if (first === "saved-tools") return verb !== "GET" || third === "export";
   // Signing in to and out of AI providers, and following a sign-in: whose account the node's models run on is the
   // person's to decide, and a sign-in's page and codes are theirs to see. Listing which providers are signed in stays
   // reachable, as the model picker's own catalogue is.

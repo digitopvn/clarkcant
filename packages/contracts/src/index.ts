@@ -109,3 +109,5 @@ export * from "./client-environment.ts";
 export * from "./workspace.ts";
 export * from "./workspace-scene.ts";
 export * from "./resource-references.ts";
+export * from "./saved-tools.ts";
+export * from "./saved-tool-file.ts";
