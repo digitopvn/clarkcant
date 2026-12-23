@@ -1,7 +1,7 @@
 import { gateById } from "./gates.ts";
 import { type Level } from "./levels.ts";
 import { RECORD_VERSION, resultOf, type EvidenceRecord } from "./record.ts";
-import { isJourney, type RunSpecs, type SpecOutcome } from "./run-specs.ts";
+import { isJourney, runnerOf, type RunSpecs, type SpecOutcome } from "./run-specs.ts";
 import { type Scenario } from "./scenarios.ts";
 
 export interface RunDeps {
@@ -40,7 +40,7 @@ export async function runScenarios(scenarios: readonly Scenario[], level: Runnab
 
   return plans.map(({ scenario, proofs, reason }): EvidenceRecord => {
     const checks = reason !== undefined ? [] : ran.checks.filter(({ where, title }) =>
-      proofs.some((proof) => proof.file === where && proof.titles.includes(title)));
+      proofs.some((proof) => runnerOf(proof.file) === where || (proof.file === where && proof.titles.includes(title))));
     const missed = checks.filter(({ outcome }) => outcome === "not-run").map(({ title }) => `“${title}” did not run here`);
     const result = resultOf(checks);
     return {
@@ -51,7 +51,7 @@ export async function runScenarios(scenarios: readonly Scenario[], level: Runnab
       result,
       why: reason ?? (missed.length > 0 ? missed.join("; ") : null),
       build,
-      device: deps.device(proofs.some(({ file }) => isJourney(file)) ? deps.browser() : null),
+      device: deps.device(proofs.length > 0 && (level === "chromium" || proofs.some(({ file }) => isJourney(file))) ? deps.browser() : null),
       provider: level !== "provider" ? { kind: "scripted", name: null }
         : result === "not-run" ? { kind: "none", name: null }
         : { kind: "real", name: [...new Set(proofs.map(({ service }) => service ?? "not named"))].join(", ") },

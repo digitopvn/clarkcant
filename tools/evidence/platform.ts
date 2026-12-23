@@ -92,6 +92,7 @@ export function platformRecord({ specs, smoke, build, device, startedAt, endedAt
       return own.length === 0 ? [{ where: file, title: "the whole file", outcome: "not-run" }]
         : own.map(({ title, outcome }) => ({ where: file, title, outcome }));
     }),
+    ...specs.filter(({ file }) => file === "Vitest").map(({ file, title, outcome }) => ({ where: file, title, outcome })),
     ...smokeChecks(smoke),
   ];
   const undone = checks.filter(({ outcome }) => outcome === "not-run").length;
