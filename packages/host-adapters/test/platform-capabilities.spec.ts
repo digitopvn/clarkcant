@@ -13,6 +13,11 @@ describe("what a host says it is", () => {
     expect(probe("linux").os).toBe("linux");
   });
 
+  it("says it does not know a system rather than calling it a browser", () => {
+    expect(probe("freebsd")).toMatchObject({ os: "unknown", hasDisplay: false });
+    expect(driverUsable(probe("freebsd", true), "computer-linux-desktop").usable).toBe(false);
+  });
+
   it("offers the drivers of another system nowhere", () => {
     for (const platform of ["win32", "darwin"] as const) {
       expect(driverUsable(probe(platform, true), "computer-linux-desktop").usable).toBe(false);
