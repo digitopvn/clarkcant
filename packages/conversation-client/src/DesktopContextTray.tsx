@@ -55,6 +55,8 @@ function blockedBy(status: DesktopContextStatus, capability: DesktopCapability):
   const report = status.capabilities.find((entry) => entry.capability === capability);
   // A system that did not answer once may answer now, and the permission is asked for by trying.
   if (report?.state !== "unsupported" || report.reason === "helper-failed") return undefined;
+  // The same for the question to Finder: whether macOS allows it by now is only known by asking it.
+  if (capability === "selection" && report.reason === "os-permission") return undefined;
   return `desk.reason.${report.reason}`;
 }
 

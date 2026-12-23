@@ -362,6 +362,16 @@ describe("summoning Clark with a selection", () => {
     expect((await context.status()).status.shortcut).toMatchObject({ enabled: true, registered: false });
   });
 
+  it("asks macOS again after it said no: that is the only way to learn that the person has allowed it since", async () => {
+    const { context, world, allow } = start({ kind: "macos", permissions: { screen: "granted" } });
+    await allow("read");
+    world.known = { inventory: "ok", selection: "OS_PERMISSION" };
+    await context.status();
+    expect(world.pressed).toBeDefined();
+    world.selection = { ...world.selection, text: "allowed by now" };
+    expect(items(await context.collectSelection())).toHaveLength(1);
+  });
+
   it("says why nothing came in", async () => {
     const { context, world, allow } = start();
     await allow("read");

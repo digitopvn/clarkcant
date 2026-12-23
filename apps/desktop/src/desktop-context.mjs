@@ -132,6 +132,8 @@ export function createDesktopContext(ports) {
   const supported = (capability) => {
     const report = capabilities().find((entry) => entry.capability === capability);
     if (report?.state !== "unsupported" || report.reason === "helper-failed") return undefined;
+    // Whether macOS allows the question to Finder is only known by asking it, so a no from last time is not one for now.
+    if (capability === "selection" && report.reason === "os-permission") return undefined;
     return refuse(report.reason === "os-permission" ? "OS_PERMISSION" : "UNSUPPORTED");
   };
   const missing = (...wanted) => {

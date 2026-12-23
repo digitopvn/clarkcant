@@ -145,7 +145,13 @@ export function startDesktopContext({ handle, getWindow, session, summonShell, s
         cancelId: 0,
         noLink: true,
       });
-      return answer.response === 1;
+      const allowed = answer.response === 1;
+      // macOS lists an app under Screen Recording, and asks about it, only once the app has tried. Until then it answers
+      // "denied", and a picture is refused before anything is tried, so this is the one place that can ask.
+      if (allowed && grant === "capture" && isMac && systemPreferences.getMediaAccessStatus("screen") !== "granted") {
+        void desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }).catch(() => undefined);
+      }
+      return allowed;
     },
     async openFiles() {
       const answer = await ask(dialog.showOpenDialog, { title: say("files.title"), properties: ["openFile", "multiSelections"] });
