@@ -85,6 +85,7 @@ export default tseslint.config(
       globals: {
         document: "readonly",
         window: "readonly",
+        performance: "readonly",
         HTMLButtonElement: "readonly",
       },
     },
