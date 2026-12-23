@@ -257,13 +257,24 @@ export function TrackView({ props, state, onAction, onStateChange }: RendererPro
             })}
           </div>
         </div>
-        {lanes.some(editable) && count > 0 && <p id={helpId} className="cc-field-help">{t(lanes.some((lane) => editable(lane) && lane.arrange === "packed") ? "composition.track.helpPacked" : "composition.track.help")}</p>}
+        {lanes.some(editable) && count > 0 && <p id={helpId} className="cc-field-help">{t(lanes.some((lane) => editable(lane) && lane.arrange === "packed") ? "composition.track.helpPacked" : "composition.track.help")} <span className="cc-keys-help">{t("composition.track.helpKeys")}</span></p>}
         {held !== undefined && host !== undefined && chosen !== undefined && (
           <section className="cc-row-panel" data-track-selected={held.row.id} aria-label={rowLabel(held.table.spec, held.row)}>
             <StaleNotes host={host} table={held.table} row={held.row} />
             <RowFields host={host} table={held.table} row={held.row} />
             {editable(chosen.lane) && (
               <div className="cc-row-actions">
+                {chosen.lane.arrange === "packed" && (["earlier", "later"] as const).map((way) => {
+                  const played = inTime(chosen.lane.items).map((entry) => entry.id);
+                  const at = played.indexOf(chosen.item.id);
+                  const before = way === "earlier" ? played[at - 1] : at === played.length - 1 ? undefined : played[at + 2] ?? null;
+                  return (
+                    <button key={way} type="button" className="cc-action" data-track-place={way} aria-disabled={before === undefined}
+                      onClick={() => { if (before !== undefined) host.edit({ kind: "place", table: held.table.key, row: held.row.id, before }); }}>
+                      {t(way === "earlier" ? "composition.row.earlier" : "composition.row.later")}
+                    </button>
+                  );
+                })}
                 <button type="button" className="cc-action" data-track-remove={held.row.id} onClick={(event) => { if (host.edit({ kind: "remove", table: held.table.key, row: held.row.id })) focusUndo(event.currentTarget); }}>
                   {fillMessage(t("composition.row.remove"), { name: rowLabel(held.table.spec, held.row) })}
                 </button>

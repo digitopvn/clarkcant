@@ -93,6 +93,7 @@ export const COMPOSITION_CSS = `
 .cc-track-axis > span { position: absolute; inset-block-start: 0; border-inline-start: 1px solid var(--cc-border); padding-inline-start: 3px; white-space: nowrap; }
 .cc-track-lane { display: flex; flex-direction: column; align-items: flex-start; gap: var(--cc-space-xxs); }
 .cc-track-name { position: sticky; inset-inline-start: 0; color: var(--cc-text-muted); font-size: var(--cc-text-label); }
+.cc-track-add { position: sticky; inset-inline-start: 0; }
 .cc-track-strip {
   position: relative; width: 100%; height: 44px; background: var(--cc-elevated);
   border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-badge); box-sizing: border-box;
@@ -163,6 +164,7 @@ export const COMPOSITION_CSS = `
   .cc-track-item { min-width: 24px; }
   .cc-track-end { width: 20px; }
   .cc-crop-corner { width: 32px; height: 32px; }
+  .cc-keys-help { display: none; }
 }
 }
 `;

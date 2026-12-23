@@ -115,7 +115,7 @@ describe("transformations a person names", () => {
     ]);
     expect(scenes[1]?.cells.find((cell) => cell.field === "cost")).toEqual({ field: "cost", before: 20_000, after: 18_000, follows: true });
     expect(preview.preview.rows.filter((row) => row.table === "audio").map((row) => row.stale)).toEqual([["Lời đọc không còn khớp cảnh"], ["Lời đọc không còn khớp cảnh"]]);
-    expect(preview.preview.totals).toContainEqual({ table: "scenes", label: "Tổng chi phí", before: 33_000, after: 29_700 });
+    expect(preview.preview.totals).toContainEqual({ table: "scenes", label: "Tổng chi phí", unit: "đ", before: 33_000, after: 29_700 });
 
     const proposed = applyCompositionOperation(document, "data.propose", { edit: SHORTEN }, editContext(FILM, { by: "agent" }));
     if (!proposed.ok) throw new Error(proposed.problem);

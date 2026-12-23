@@ -12,6 +12,7 @@ import {
   type DerivedTotal,
   readCrop,
   rowLabel,
+  totalUnit,
   valueTypeOf,
 } from "./composition-tables.ts";
 import { MAX_LIST_ITEMS } from "./form-fields.ts";
@@ -410,8 +411,7 @@ function detailItems(part: PartRequestView, tables: readonly DerivedTable[], gra
 /** A total with its unit, and how many rows it could not count when some have no value. */
 export function describeTotal(total: DerivedTotal, table: CompositionTable, locale: PartLocale): string {
   if (total.value === null) return "";
-  const unit = total.unit ?? (total.total === "count" ? undefined : table.columns.find((column) => column.key === total.of)?.unit);
-  const text = formatAmount(total.value, unit, locale);
+  const text = formatAmount(total.value, totalUnit(total, table.columns), locale);
   if (total.without === 0 || total.total === "count") return text;
   return `${text} (${locale === "vi" ? `chưa tính ${String(total.without)} dòng còn thiếu` : `${String(total.without)} rows still missing`})`;
 }

@@ -16,6 +16,7 @@ import {
   deriveTables,
   describeExpression,
   describeTotal,
+  formatAmount,
   formatCell,
   graphValues,
 } from "@clarkcant/contracts";
@@ -187,6 +188,9 @@ export function editPreviewText(view: ComposedView, preview: EditPreview): strin
     return `  ${row.table}/${inertLine(row.row)} ${quoted(row.name)}: ${row.change === "changed" ? cells.join(", ") : `${row.change}${cells.length === 0 ? "" : ` ${cells.join(", ")}`}`}${row.stale.length === 0 ? "" : `; now out of step: ${row.stale.map(quoted).join(", ")}`}`;
   });
   if (preview.rows.length > PREVIEW_ROWS) lines.push(`  … and ${String(preview.rows.length - PREVIEW_ROWS)} more rows`);
-  for (const total of preview.totals) lines.push(`  ${quoted(total.label)}: ${String(total.before ?? "empty")} → ${String(total.after ?? "empty")}`);
+  for (const total of preview.totals) {
+    const say = (value: number | null) => (value === null ? "empty" : inertLine(formatAmount(value, total.unit, "en")));
+    lines.push(`  ${quoted(total.label)}: ${say(total.before)} → ${say(total.after)}`);
+  }
   return lines.length === 0 ? "  no row changes" : lines.join("\n");
 }

@@ -550,6 +550,11 @@ export interface DerivedTotal extends CompositionTotal {
   without: number;
 }
 
+/** What a total is counted in: its own unit, or that of the column it adds up. A count of rows has none. */
+export function totalUnit(total: CompositionTotal, columns: readonly CompositionColumn[]): string | undefined {
+  return total.unit ?? (total.total === "count" ? undefined : columns.find((column) => column.key === total.of)?.unit);
+}
+
 export interface DerivedTable {
   key: string;
   spec: CompositionTable;

@@ -34,6 +34,7 @@ import {
   rankProblems,
   readTableRows,
   tableRankSchema,
+  totalUnit,
 } from "./composition-tables.ts";
 import { oneLineText } from "./text-rules.ts";
 
@@ -899,7 +900,8 @@ function compareTables(before: readonly DerivedTable[], after: readonly DerivedT
     for (const row of old?.rows ?? []) if (!kept.has(row.id)) rows.push({ table: table.key, row: row.id, name: nameOf(row), change: "removed", cells: [], stale: [] });
     for (const total of table.totals) {
       const earlier = old?.totals.find((entry) => entry.label === total.label)?.value ?? null;
-      if (earlier !== total.value) totals.push({ table: table.key, label: total.label, ...(total.unit === undefined ? {} : { unit: total.unit }), before: earlier, after: total.value });
+      const unit = totalUnit(total, table.spec.columns);
+      if (earlier !== total.value) totals.push({ table: table.key, label: total.label, ...(unit === undefined ? {} : { unit }), before: earlier, after: total.value });
     }
   }
   return { rows, totals };

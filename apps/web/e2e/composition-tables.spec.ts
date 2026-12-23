@@ -613,7 +613,7 @@ test("a time filter, photos and notes work together, and changing one of them ke
       { key: "notes", label: "Ghi chú", origin: "user", rowId: "id", roles: { label: "text" }, columns: [{ key: "text", label: "Ghi chú", type: "text" }, { key: "hour", label: "Giờ", type: "number", unit: "h" }] },
     ],
     layout: { kind: "stack", children: [
-      { kind: "widget", widget: "canvas.input@1", props: { label: "Từ giờ", kind: "slider", min: 0, max: 24, step: 1 }, on: [{ event: "input.change", steps: [{ op: "set", key: "from" }] }] },
+      { kind: "widget", widget: "canvas.input@1", props: { label: "Từ giờ", kind: "slider", min: 0, max: 24, step: 1 }, on: [{ event: "input.change", steps: [{ op: "select-field", key: "from", field: "value" }] }] },
       { kind: "widget", widget: "canvas.gallery@1", rows: "photos", props: { title: "Ảnh trong ngày" }, feed: [{ op: "filter-range", field: "hour", key: "from", side: "from" }] },
       { kind: "widget", widget: "canvas.table@1", rows: "notes", props: { title: "Ghi chú" }, feed: [{ op: "filter-range", field: "hour", key: "from", side: "from" }] },
     ] },
@@ -673,6 +673,13 @@ test.describe("on a phone, by touch", () => {
       expect((await target.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
     }
     await page.screenshot({ path: testInfo.outputPath("timeline-phone.png"), fullPage: true });
+    // Put in another place without dragging, and the row it is about stays chosen.
+    await fields.locator("[data-track-place='earlier']").tap();
+    await expect(item(live, "s2")).toHaveAttribute("data-start", "0");
+    await expect(item(live, "s1")).toHaveAttribute("data-start", "9");
+    await expect(fields.locator("[data-track-place='earlier']")).toHaveAttribute("aria-disabled", "true");
+    await live.locator("[data-composition-undo]").tap();
+    await expect(item(live, "s1")).toHaveAttribute("data-start", "0");
     // The audio is said to fit again by the person, and only then stops saying it does not.
     await item(live, "v2").tap();
     await live.locator("[data-track-selected='v2'] [data-stale-sync='v2']").tap();
