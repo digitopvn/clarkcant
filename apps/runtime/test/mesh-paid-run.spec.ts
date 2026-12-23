@@ -1,0 +1,126 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { Instant } from "@clarkcant/contracts";
+import { prepareEffect } from "@clarkcant/core";
+import { allRows, getTask, upsertEffect } from "@clarkcant/storage";
+
+import { reportTaskEffects } from "../src/delegation.ts";
+import { resumeHandOvers } from "../src/mesh-tasks.ts";
+import { identityOf, pair } from "./live-nodes.ts";
+import { type MeshNode, allow, answer, attach, conversation, meshNodes, networkBetween, questionOn, said, tasksOn, twoMachines, waitUntil } from "./mesh-nodes.ts";
+
+/**
+ * The person's own GPU machine is given paid work on private footage and goes away after it asked its provider.
+ *
+ * The provider is a recorded effect, not a real one: what is held here is that this machine says what it last heard,
+ * starts nothing a second time, and lets the footage go nowhere the person did not send it, through a lost
+ * acknowledgement, a machine that vanishes and a restart of the one that asked.
+ */
+
+const nodes = meshNodes();
+const closing: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of closing.splice(0)) await close();
+  await nodes.stopAll();
+});
+
+const now = (): Instant => new Date().toISOString() as Instant;
+
+/** The machine's worker asks its paid provider for the render, once, and has not heard back. */
+function submitPaidRender(gpu: MeshNode, taskId: string): () => void {
+  const { db, identity } = gpu.services.runtime;
+  const deps = { db, identity, now, newId: gpu.services.conductor.newId };
+  const effect = prepareEffect(deps as never, {
+    taskId, executorNodeId: identity.nodeId, category: "financial", capabilityRef: "video.render@1",
+    intent: "Render the scene", operationDigest: "d".repeat(64), externalSupportsDedup: false,
+  } as never);
+  upsertEffect(db, { ...effect, state: "submitted", submittedAt: now(), submitAttempts: 1 });
+  expect(reportTaskEffects(deps, taskId)).toBe(true);
+  gpu.services.peerDelivery?.kick();
+  return () => {
+    upsertEffect(db, { ...effect, state: "confirmed", submittedAt: now(), settledAt: now(), submitAttempts: 1 });
+    reportTaskEffects(deps, taskId);
+    gpu.services.peerDelivery?.kick();
+  };
+}
+
+const paidRequests = (node: MeshNode): number =>
+  allRows<{ submit_attempts: number }>(node.services.runtime.db, "SELECT submit_attempts FROM effects WHERE category = 'financial'").reduce((sum, row) => sum + row.submit_attempts, 0);
+
+describe("paid work on private footage whose machine goes away", { timeout: 60_000 }, () => {
+  it("keeps the last it said through a lost acknowledgement and a restart, and neither pays twice nor sends the footage elsewhere", async () => {
+    const watch = { askEveryMs: 0, silentAfterMs: 0 };
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { home: { watch }, other: { cost: "metered", hang: true } });
+    // A machine that could do the same, which nobody asked for this work.
+    const cloud = await nodes.start("Máy thuê", { cost: "metered" });
+    await pair(home, cloud, { advertise: true });
+    await allow(gpu, onGpu, home);
+    await allow(cloud, await conversation(cloud, "Máy thuê"), home);
+
+    const footage = await attach(home, onHome, "take-3.txt", "text/plain", new TextEncoder().encode("synthetic private footage"));
+    const work = {
+      conversationId: onHome, goal: "Render the scene.", node: "máy GPU",
+      resources: [{ kind: "folder", path: gpu.root, access: "write" }],
+      inputs: [{ artifactId: footage.id, digest: footage.digest, placeIn: "in" }],
+    };
+    let unanswered = 0;
+    const road = await networkBetween(home, gpu, (request) =>
+      request.path === "/peers/messages" && request.body.toString("utf8").includes('"kind":"delegate"') && unanswered++ === 0 ? "drop" : undefined);
+    closing.push(road.close);
+    const toCloud = await networkBetween(home, cloud, () => undefined);
+    closing.push(toCloud.close);
+
+    // It costs money and takes a file with it, so the person is asked, about that machine and no other.
+    const placed = await home.ask("POST", "/mesh/tasks", work);
+    expect(placed.status, JSON.stringify(placed.body)).toBe(202);
+    const taskId = String(placed.body["taskId"]);
+    expect(questionOn(home, taskId).asks).toContain("Máy GPU");
+    expect(tasksOn(gpu)).toEqual([]);
+    expect((await answer(home, taskId, "granted")).status).toBe(200);
+
+    await waitUntil(() => {
+      home.services.runtime.db.prepare("UPDATE outbox SET next_attempt_at = NULL WHERE acknowledged_at IS NULL").run();
+      home.services.peerDelivery?.kick();
+      return gpu.runs() === 1 && unanswered > 1;
+    }, "the hand-over to be sent again after its first acknowledgement was lost");
+    const confirm = submitPaidRender(gpu, taskId);
+    const heard = async (): Promise<Record<string, unknown>> => (await home.ask("GET", `/mesh/tasks/${taskId}`)).body;
+    const deadline = Date.now() + 20_000;
+    while (((await heard())["lastKnown"] as { effects?: { submitted: number } } | undefined)?.effects?.submitted !== 1) {
+      if (Date.now() > deadline) throw new Error("this machine never heard that the request went out");
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+
+    // The GPU machine is gone, and the one that asked restarts on what it had written down.
+    await road.close();
+    closing.length = 0;
+    closing.push(toCloud.close);
+    const back = await nodes.start("Laptop", { watch }, home);
+    expect(await resumeHandOvers(back.services, now, () => undefined)).toBe(0);
+    for (let pass = 0; pass < 3; pass += 1) await back.watch.pass();
+
+    expect((await back.ask("GET", `/mesh/tasks/${taskId}`)).body).toMatchObject({
+      answering: false, options: ["wait", "reconcile", "stop"], lastKnown: { state: "running", effects: { submitted: 1, confirmed: 0 } },
+    });
+    const words = said(back, onHome).at(-1) ?? "";
+    expect(words).toContain("Máy GPU không còn trả lời");
+    expect(words).toContain("1 yêu cầu đã gửi ra ngoài và chưa có xác nhận");
+    expect(words).toContain("không chuyển nó sang dịch vụ hay máy khác");
+
+    // Asked to go on elsewhere, it refuses: that would pay again and take the footage to another owner's machine.
+    const elsewhere = await back.ask("POST", "/mesh/tasks", { ...work, node: "máy thuê" });
+    expect(elsewhere).toMatchObject({ status: 409, body: { code: "EARLIER_RUN_UNSETTLED", taskId } });
+    expect(tasksOn(cloud)).toEqual([]);
+    expect(toCloud.seen.map((request) => request.body.toString("utf8")).join("\n")).not.toMatch(/"delegate"|take-3|synthetic private footage/u);
+    expect([gpu.runs(), cloud.runs(), back.runs()]).toEqual([1, 0, 0]);
+
+    // It comes back: the same work, asked about by its first id, is settled there with the one request it made.
+    back.services.runtime.db.prepare("UPDATE peers SET endpoint = ? WHERE peer_node_id = ?").run(gpu.base, identityOf(gpu).nodeId);
+    confirm();
+    const asked = await back.ask("POST", `/mesh/tasks/${taskId}/reconcile`);
+    expect(asked).toMatchObject({ status: 200, body: { answered: true, placement: { lastKnown: { effects: { submitted: 0, confirmed: 1 } } } } });
+    expect(paidRequests(gpu)).toBe(1);
+    expect(tasksOn(gpu)).toHaveLength(1);
+    expect(getTask(back.services.runtime.db, taskId)?.taskId).toBe(taskId);
+  });
+});

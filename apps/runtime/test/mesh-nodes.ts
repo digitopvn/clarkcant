@@ -57,13 +57,14 @@ export interface MeshNodeOptions {
 const now = (): Instant => new Date().toISOString() as Instant;
 
 export function meshNodes(): {
-  start: (label: string, options?: MeshNodeOptions) => Promise<MeshNode>;
+  /** `again` starts a node of this set anew on what it had written down, as after a restart of its machine. */
+  start: (label: string, options?: MeshNodeOptions, again?: MeshNode) => Promise<MeshNode>;
   stopAll: () => Promise<void>;
 } {
   const nodes = liveNodes();
   return {
     stopAll: nodes.stopAll,
-    async start(label, options = {}) {
+    async start(label, options = {}, again) {
       let root = "";
       let runs = 0;
       let watch: MeshWatch = { pass: () => Promise.resolve() };
@@ -122,7 +123,7 @@ export function meshNodes(): {
         // The scripted worker stands in for a model, whose place decides what running here costs.
         services.taskDispatch = { ...dispatcher, workersRunAModel: () => true };
         services.currentModel = () => ({ provider: "stub", id: "stub-model" });
-      });
+      }, again);
       return { ...node, root, watch, runs: () => runs, ask: (method, path, body) => call(node, path, { method, token: node.token, ...(body === undefined ? {} : { body }) }) };
     },
   };

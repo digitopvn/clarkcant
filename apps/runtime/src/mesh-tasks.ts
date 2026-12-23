@@ -52,7 +52,6 @@ import {
   type HomeRouteDocument,
   type HomeTaskRoute,
   appendAuditEvent,
-  getPeer,
   getTask,
   getTaskRoute,
   insertTaskArtifact,

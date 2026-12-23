@@ -130,8 +130,8 @@ export function createMeshTools(deps: MeshToolDeps): ToolDefinition[] {
 
 async function run(deps: MeshToolDeps, params: Record<string, unknown>): Promise<{ text: string }> {
   const services = deps.services();
-  const { conductor, runtime } = services;
-  const { conversationId, principalId } = deps;
+  const { conductor } = services;
+  const { conversationId } = deps;
   const messageId = ownersOwnMessage(deps);
   if (messageId === undefined) {
     return refuse("Only the owner, typing or speaking to this machine, can start work on one of their machines.");

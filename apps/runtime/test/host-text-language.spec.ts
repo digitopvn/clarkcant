@@ -219,7 +219,7 @@ describe("what the node writes outside any turn follows its owner's interface la
   it("writes a peer's word on a handed-over task in English when the interface is English", async () => {
     expect((await request("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
 
-    const { taskId, said } = await handOffStatusLine();
+    const { said } = await handOffStatusLine();
     expect(said).toContain('The owner of a machine with no name approved it; "write the weekly report" is running on a machine with no name again.');
     expect(said).not.toMatch(VIETNAMESE_LETTER);
   });
@@ -232,7 +232,7 @@ describe("what the node writes outside any turn follows its owner's interface la
   });
 
   it("writes it in the same Vietnamese as before when no language was ever chosen", async () => {
-    const { taskId, said } = await handOffStatusLine();
+    const { said } = await handOffStatusLine();
     expect(said).toContain('Chủ của máy chưa đặt tên đã duyệt; việc "write the weekly report" tiếp tục chạy trên máy chưa đặt tên.');
   });
 

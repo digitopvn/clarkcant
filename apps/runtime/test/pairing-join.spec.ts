@@ -1,0 +1,203 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import {
+  decodePairingCode,
+  encodePairingCode,
+  pairingInviteAnswerSchema,
+  pairingJoinAnswerSchema,
+  pairingListSchema,
+} from "@clarkcant/contracts";
+
+import { joinWithCode } from "../src/pairing-join.ts";
+import type { PairingDeps } from "../src/peers.ts";
+import { type LiveNode, call, identityOf, liveNodes } from "./live-nodes.ts";
+
+/**
+ * Pairing two machines with one piece of text carried from one screen to the other, over real HTTP between real nodes.
+ *
+ * The code only introduces them. Every test here also holds the other half: that nothing is trusted, and nothing can be
+ * asked of the other machine, until a person said yes on each side.
+ */
+
+const nodes = liveNodes();
+
+afterEach(async () => {
+  await nodes.stopAll();
+});
+
+async function codeFrom(node: LiveNode, endpoint = node.base): Promise<string> {
+  const made = await call(node, "/peers/invites", { body: { endpoint }, token: node.token });
+  expect(made.status).toBe(201);
+  return pairingInviteAnswerSchema.parse(made.body).code;
+}
+
+function join(node: LiveNode, code: string) {
+  return call(node, "/peers/join", { body: { code, endpoint: node.base }, token: node.token });
+}
+
+async function machinesOf(node: LiveNode) {
+  const listed = await call(node, "/peers", { method: "GET", token: node.token });
+  expect(listed.status).toBe(200);
+  return pairingListSchema.parse(listed.body).peers;
+}
+
+/** The code with one thing in it changed: what a person who was sent somewhere else would be holding. */
+function altered(code: string, change: Partial<NonNullable<ReturnType<typeof decodePairingCode>>>): string {
+  const read = decodePairingCode(code);
+  if (read === undefined) throw new Error("the code under test does not read back");
+  return encodePairingCode({ ...read, ...change });
+}
+
+function pairingDeps(node: LiveNode, now = (): string => new Date().toISOString()): PairingDeps {
+  let made = 0;
+  return {
+    db: node.services.runtime.db,
+    identity: identityOf(node),
+    now: now as PairingDeps["now"],
+    newId: () => `id_${String((made += 1))}`,
+  } as PairingDeps;
+}
+
+describe("pairing two machines with a code", () => {
+  it("introduces each to the other and trusts neither until a person confirmed it on both", async () => {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+
+    // A line break, as a terminal or a chat app puts in, does not spoil it.
+    const code = await codeFrom(desk);
+    const joined = await join(studio, `  ${code.slice(0, 40)}\n${code.slice(40)}  `);
+    expect(joined.status).toBe(201);
+    const answer = pairingJoinAnswerSchema.parse(joined.body);
+    expect(answer.peer).toMatchObject({ label: "Desk", fingerprint: identityOf(desk).fingerprint, trustedAt: null });
+    expect(answer.self).toMatchObject({ label: "Studio", fingerprint: identityOf(studio).fingerprint });
+
+    // Both now show the other's fingerprint, which is what a person compares.
+    expect(await machinesOf(desk)).toMatchObject([{ label: "Studio", fingerprint: identityOf(studio).fingerprint, trustedAt: null }]);
+    expect(await machinesOf(studio)).toMatchObject([{ label: "Desk", fingerprint: identityOf(desk).fingerprint, trustedAt: null }]);
+
+    // The answer to the person carries neither the key nor anything that opens a door.
+    expect(JSON.stringify(joined.body)).not.toMatch(/tokenHash|publicKey|localToken/);
+
+    for (const [here, there] of [[desk, studio], [studio, desk]] as const) {
+      const confirmed = await call(here, `/peers/${identityOf(there).nodeId}/confirm`, {
+        body: { fingerprint: identityOf(there).fingerprint },
+        token: here.token,
+      });
+      expect(confirmed.status).toBe(200);
+      expect((await machinesOf(here))[0]?.trustedAt).not.toBeNull();
+    }
+  });
+
+  it("does not confirm a machine whose fingerprint is not the one the person compared", async () => {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+    expect((await join(studio, await codeFrom(desk))).status).toBe(201);
+
+    const confirmed = await call(studio, `/peers/${identityOf(desk).nodeId}/confirm`, {
+      body: { fingerprint: identityOf(studio).fingerprint },
+      token: studio.token,
+    });
+    expect(confirmed).toMatchObject({ status: 409, body: { code: "FINGERPRINT_MISMATCH" } });
+    expect((await machinesOf(studio))[0]?.trustedAt).toBeNull();
+  });
+
+  it("takes a code once", async () => {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+    const laptop = await nodes.start("Laptop");
+    const code = await codeFrom(desk);
+    expect((await join(studio, code)).status).toBe(201);
+
+    expect(await join(laptop, code)).toMatchObject({ status: 409, body: { code: "INVITE_ALREADY_CLAIMED" } });
+    expect(await machinesOf(laptop)).toEqual([]);
+    expect(await machinesOf(desk)).toHaveLength(1);
+  });
+
+  it("refuses the person's own code, text that is no code, and a code the other machine never made", async () => {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+    const code = await codeFrom(desk);
+
+    expect(await join(desk, code)).toMatchObject({ status: 409, body: { code: "OWN_INVITE" } });
+    for (const text of ["", "hello", "clark-pair-", `${code.slice(0, -12)}`, "clark-pair-bm90IGpzb24"]) {
+      expect(await join(studio, text), text).toMatchObject({ status: 400, body: { code: "CODE_UNREADABLE" } });
+    }
+    expect(await join(studio, altered(code, { inviteId: "inv_made_up" }))).toMatchObject({ status: 409, body: { code: "INVITE_UNKNOWN" } });
+    expect(await machinesOf(studio)).toEqual([]);
+    expect(await machinesOf(desk)).toEqual([]);
+  });
+
+  it("pairs with nothing when the machine that answers is not the one that made the code", async () => {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+    const code = altered(await codeFrom(desk), { fingerprint: identityOf(studio).fingerprint });
+
+    expect(await join(studio, code)).toMatchObject({ status: 409, body: { code: "FINGERPRINT_MISMATCH" } });
+    expect(await machinesOf(studio)).toEqual([]);
+  });
+
+  it("says the other machine did not answer, without repeating the code", async () => {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+    const code = await codeFrom(desk);
+    await desk.stop();
+
+    const refused = await join(studio, code);
+    expect(refused).toMatchObject({ status: 502, body: { code: "UNREACHABLE" } });
+    expect(JSON.stringify(refused.body)).not.toContain(decodePairingCode(code)?.inviteId);
+    expect(await machinesOf(studio)).toEqual([]);
+  });
+
+  it("asks for an address the other machine can reach when this one only knows its loopback name", async () => {
+    const studio = await nodes.start("Studio");
+    const contacted: string[] = [];
+    const elsewhere = encodePairingCode({
+      inviteId: "inv_1" as never,
+      issuerNodeId: "node_elsewhere" as never,
+      endpoint: "https://desk.example.test",
+      fingerprint: "ABCD EFGH IJKL MNOP QRST",
+      expiresAt: new Date(Date.now() + 60_000).toISOString() as never,
+    });
+    const outcome = await joinWithCode(pairingDeps(studio), { code: elsewhere, endpoint: studio.base }, {
+      fetchImpl: (url) => {
+        contacted.push(String(url));
+        return Promise.reject(new Error("nothing should be asked"));
+      },
+    });
+    expect(outcome).toMatchObject({ ok: false, code: "ENDPOINT_NEEDED" });
+    // Left out, the same is asked for: a loopback name is not something this node offers by itself.
+    expect(await call(studio, "/peers/join", { body: { code: elsewhere }, token: studio.token })).toMatchObject({
+      status: 400,
+      body: { code: "ENDPOINT_NEEDED" },
+    });
+    expect(contacted).toEqual([]);
+  });
+
+  it("introduces itself over https as it does over http, to the address in the code and nowhere it is sent on to", async () => {
+    const studio = await nodes.start("Studio");
+    const seen: { url: string; redirect: string | undefined }[] = [];
+    const code = encodePairingCode({
+      inviteId: "inv_1" as never,
+      issuerNodeId: "node_elsewhere" as never,
+      endpoint: "https://desk.example.test:8443",
+      fingerprint: "ABCD EFGH IJKL MNOP QRST",
+      expiresAt: new Date(Date.now() + 60_000).toISOString() as never,
+    });
+    const outcome = await joinWithCode(pairingDeps(studio), { code, endpoint: "https://studio.example.test" }, {
+      fetchImpl: (url, init) => {
+        seen.push({ url: String(url), redirect: init?.redirect });
+        return Promise.resolve(new Response(JSON.stringify({ code: "INVITE_EXPIRED" }), { status: 410 }));
+      },
+    });
+    expect(seen).toEqual([{ url: "https://desk.example.test:8443/peers/claim", redirect: "error" }]);
+    expect(outcome).toMatchObject({ ok: false, code: "INVITE_EXPIRED" });
+  });
+
+  it("is a decision of the machine's own person: no token, no pairing", async () => {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+    const code = await codeFrom(desk);
+    expect((await call(studio, "/peers/join", { body: { code, endpoint: studio.base } })).status).toBe(401);
+    expect(await machinesOf(studio)).toEqual([]);
+  });
+});

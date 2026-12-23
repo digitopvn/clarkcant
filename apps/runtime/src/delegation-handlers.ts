@@ -1,6 +1,6 @@
 import type { Instant, PeerEnvelope, RouteRejectionCode } from "@clarkcant/contracts";
 import { applyTaskEvent } from "@clarkcant/core";
-import { dismissNotificationsByKeyPrefix, getPeer, getTask } from "@clarkcant/storage";
+import { dismissNotificationsByKeyPrefix, getTask } from "@clarkcant/storage";
 
 import { readOriginRemote } from "./automation-service.ts";
 import { type ArtifactIntakeDeps, collectTaskArtifact, receiveArtifactOffer } from "./delegated-artifacts.ts";
