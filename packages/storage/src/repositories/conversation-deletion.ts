@@ -53,6 +53,11 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
     "DELETE FROM channel_inputs WHERE binding_id IN (SELECT binding_id FROM external_channel_bindings WHERE conversation_id = ?)",
   ]) db.prepare(sql).run(id);
   // Saved memories are independent user resources; remove only conversation-scoped memory.
+  // One that was narrowed to this conversation goes with every wider form it had, or going back would return it.
+  const notes = "SELECT memory_id FROM memory_records WHERE conversation_id = ? AND scope = 'conversation'";
+  const names = "SELECT name_id FROM learned_names WHERE conversation_id = ? AND scope = 'conversation'";
+  db.prepare(`DELETE FROM memory_revisions WHERE item_id IN (${notes} UNION ALL ${names})`).run(id, id);
+  db.prepare(`DELETE FROM memory_version_notes WHERE memory_id IN (${notes})`).run(id);
   db.prepare("DELETE FROM memory_records WHERE conversation_id = ? AND scope = 'conversation'").run(id);
   db.prepare("DELETE FROM memory_version_notes WHERE conversation_id = ? AND scope = 'conversation'").run(id);
   db.prepare("DELETE FROM learned_names WHERE conversation_id = ? AND scope = 'conversation'").run(id);

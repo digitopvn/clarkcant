@@ -177,6 +177,22 @@ describe("the versions of one note", () => {
     expect(node.texts()).toEqual(["Reports are always one page"]);
   });
 
+  it("goes with the conversation it was narrowed to, in every form it had, and no version brings it back", async () => {
+    node.choose();
+    node.say("We always deploy on Tuesday");
+    const learning = node.learning(scriptedReader(keep()));
+    learning.check();
+    await learning.settled();
+    const { version } = learning.view().versions[0]!;
+    const [learned] = node.notes();
+    await ok("PUT", `/memory/${learned!.memoryId}`, { scope: "conversation" });
+    transaction(node.db, () => deleteConversationRows(node.db, "conv_week"));
+    expect(node.notes()).toEqual([]);
+    expect(allRows(node.db, "SELECT item_id FROM memory_revisions")).toEqual([]);
+    await refusedWith("POST", `/memory/versions/${String(version)}/restore`, undefined, 409, "MEMORY_VERSION_CURRENT");
+    expect(node.notes()).toEqual([]);
+  });
+
   it("never becomes the same as another note", async () => {
     const first = await write("Reports are always one page");
     const second = await write("Reports are always two pages");

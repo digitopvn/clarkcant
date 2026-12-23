@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -223,6 +224,22 @@ describe("a name whose project is not there any more", () => {
     expect(changeName(deps(), name!.nameId, { scope: "node" })).toEqual({ ok: false, reason: "no-project" });
     // It can still be forgotten.
     expect(forgetName(deps(), name!.nameId)).toBe(true);
+  });
+
+  it("still means the same project after its branch changes, and says nothing about which branch", async () => {
+    const projectId = repository("clarkcant");
+    const { path } = getProject(services.runtime.db, projectId)!;
+    const git = (...args: string[]) =>
+      execFileSync("git", ["-C", path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "-c", "commit.gpgsign=false", ...args], { stdio: "pipe" });
+    git("init", "--initial-branch=main");
+    git("commit", "--allow-empty", "-m", "initial");
+    await teach();
+    await say("nhớ tên này");
+    git("switch", "-c", "feature/other");
+    expect(repository("clarkcant")).toBe(projectId);
+    expect(listNames(deps())).toMatchObject([{ heard: "Clark Can", scope: "node", works: "yes", project: { projectId, name: "clarkcant" } }]);
+    expect(await say("Tìm dự án Clark Can.", { conversationId: elsewhere })).toContain("Đã tìm thấy dự án Git “Clark Can” tại");
+    expect(JSON.stringify(listNames(deps()))).not.toMatch(/main|feature/u);
   });
 
   it("works again only once the same folder is approved again", async () => {
