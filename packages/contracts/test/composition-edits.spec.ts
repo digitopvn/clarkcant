@@ -464,6 +464,18 @@ describe("what a cell may hold", () => {
   });
 });
 
+describe("a total and its unit", () => {
+  it("is refused in another unit than the values it adds up, and is free to name one where they have none", () => {
+    const spec = (unit: string | undefined, total: "sum" | "count", said: string) => ({
+      tables: [{ key: "t", label: "T", origin: "user", columns: [{ key: "cost", label: "Chi phí", type: "number", ...(unit === undefined ? {} : { unit }) }], totals: [{ label: "Tổng", total, of: "cost", unit: said }] }],
+    });
+    expect(checkCompositionDataSpec(spec("USD", "sum", "VND"))).toEqual([expect.stringContaining('says VND but "cost" is in USD')]);
+    expect(checkCompositionDataSpec(spec("USD", "sum", "USD"))).toEqual([]);
+    expect(checkCompositionDataSpec(spec(undefined, "sum", "VND"))).toEqual([]);
+    expect(checkCompositionDataSpec(spec("USD", "count", "món"))).toEqual([]);
+  });
+});
+
 describe("the heaviest transformation the contract takes", () => {
   it("is worked out without holding up everything else on the node", () => {
     const spec: CompositionDataSpec = {

@@ -416,6 +416,10 @@ function tableProblems(spec: CompositionDataSpec, table: CompositionTable, input
     if (total.total !== "count" && total.of === undefined) problems.push(`${where}: the total “${total.label}” needs a field`);
     if (total.of !== undefined && column === undefined) problems.push(`${where}: the total “${total.label}” names "${total.of}"; ${known}`);
     if (column !== undefined && total.total !== "count" && column.type !== "number") problems.push(`${where}: "${column.key}" is not a number, so it has no ${total.total}`);
+    // Adding up dollars gives dollars: another unit beside the sum would be a wrong amount that looks finished.
+    if (column?.unit !== undefined && total.unit !== undefined && total.total !== "count" && total.unit !== column.unit) {
+      problems.push(`${where}: the total “${total.label}” says ${total.unit} but "${column.key}" is in ${column.unit}; leave the unit out, or convert it in a calculated field`);
+    }
   }
   return problems;
 }
