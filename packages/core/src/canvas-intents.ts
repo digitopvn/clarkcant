@@ -1,4 +1,4 @@
-import { foldRecallText, type AppIntent, type AppIntentKind } from "@clarkcant/contracts";
+import { foldRecallText, type AppIntent, type AppIntentKind, type CanvasPlace } from "@clarkcant/contracts";
 
 /**
  * What a sentence or a `/canvas` command asks of the canvas.
@@ -8,6 +8,16 @@ import { foldRecallText, type AppIntent, type AppIntentKind } from "@clarkcant/c
  * when something on the canvas answers those words: "quay lại ảnh hồi nãy" with no photo on the canvas is said to Clark
  * like any other sentence.
  */
+
+/** Where a sentence asks for the canvas. "Mở canvas" alone leaves the place as this device last had it. */
+const PLACED: Readonly<Record<string, CanvasPlace>> = Object.fromEntries(
+  (
+    [
+      ["beside", ["mo canvas canh chat", "mo canvas ben canh chat", "mo canvas canh cuoc tro chuyen", "mo canvas ben canh cuoc tro chuyen", "mo canvas ben canh", "dat canvas canh chat", "dat canvas ben canh chat", "hien canvas canh chat", "hien canvas ben canh chat", "xem canvas canh chat", "open the canvas beside the chat", "open canvas beside chat", "open the canvas beside chat", "open the canvas next to the chat", "open the canvas next to chat", "show the canvas beside the chat", "show the canvas next to the chat", "put the canvas beside the chat"]],
+      ["instead", ["mo canvas toan man hinh", "mo canvas toan cua so", "canvas toan man hinh", "canvas toan cua so", "mo rong canvas", "open the canvas full screen", "open canvas full screen", "open the canvas in the whole window", "make the canvas full screen", "expand the canvas"]],
+    ] as const satisfies readonly (readonly [CanvasPlace, readonly string[]])[]
+  ).flatMap(([place, phrases]) => phrases.map((phrase) => [phrase, place])),
+);
 
 type CanvasIntentKind = Extract<AppIntentKind, `canvas.${string}` | "nav.conversation">;
 
@@ -52,6 +62,8 @@ export function matchCanvasIntent(text: string, recalls: CanvasRecall | undefine
   const sentence = folded.replace(POLITE, "");
   const whole = Object.hasOwn(WHOLE, sentence) ? WHOLE[sentence] : undefined;
   if (whole !== undefined) return { kind: whole };
+  const place = Object.hasOwn(PLACED, sentence) ? PLACED[sentence] : undefined;
+  if (place !== undefined) return { kind: "canvas.open", canvasPlace: place };
   const named = ON_CANVAS.exec(sentence)?.[1];
   if (named !== undefined) return { kind: "canvas.focus", canvasQuery: asWritten(text, folded, named) };
   if (SELECT.test(sentence)) return selectIntent(text);
@@ -89,10 +101,23 @@ const ARGUMENTS: Readonly<Record<string, AppIntentKind>> = {
   "quay lai": "canvas.back",
 };
 
-/** `/canvas`, `/canvas arrange`, `/canvas ảnh hồi nãy`: one of the canvas's own actions, or words about something on it. */
+const PLACES: Readonly<Record<string, CanvasPlace>> = {
+  beside: "beside",
+  side: "beside",
+  canh: "beside",
+  "ben canh": "beside",
+  "canh chat": "beside",
+  full: "instead",
+  "full screen": "instead",
+  "toan man hinh": "instead",
+  "toan cua so": "instead",
+};
+
+/** `/canvas`, `/canvas beside`, `/canvas arrange`, `/canvas ảnh hồi nãy`: one of the canvas's own actions, or words about something on it. */
 export function canvasCommandIntent(argument: string): AppIntent {
   const folded = foldRecallText(argument);
   if (/^(?:chon|select|pick) \S/.test(folded)) return selectIntent(argument);
+  if (Object.hasOwn(PLACES, folded)) return { kind: "canvas.open", canvasPlace: PLACES[folded] as CanvasPlace };
   const kind = Object.hasOwn(ARGUMENTS, folded) ? ARGUMENTS[folded] : undefined;
   return kind === undefined ? { kind: "canvas.focus", canvasQuery: argument.trim().slice(0, 200) } : { kind };
 }

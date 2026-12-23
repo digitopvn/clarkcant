@@ -28,6 +28,14 @@ describe("a sentence about the canvas", () => {
     expect(matchCanvasIntent("Select all the photos on the canvas", nothing)).toEqual({ kind: "canvas.select", canvasQuery: "all the photos" });
   });
 
+  it("opens it where the person said, and leaves the place alone when they did not", () => {
+    for (const said of ["mở canvas cạnh chat", "Mở canvas bên cạnh cuộc trò chuyện nhé", "open the canvas next to the chat", "Open the canvas beside the chat please"]) {
+      expect(matchCanvasIntent(said, nothing), said).toEqual({ kind: "canvas.open", canvasPlace: "beside" });
+    }
+    expect(matchCanvasIntent("mở canvas toàn màn hình", nothing)).toEqual({ kind: "canvas.open", canvasPlace: "instead" });
+    expect(matchCanvasIntent("mở canvas", nothing)).toEqual({ kind: "canvas.open" });
+  });
+
   it("leaves ordinary sentences to Clark", () => {
     for (const said of [
       "canvas element trong HTML là gì", "vẽ cho tôi một canvas", "mở canvas và vẽ một con mèo", "quay lại cuộc trò chuyện hồi nãy", "chọn số 2", "select the second one",
@@ -39,6 +47,9 @@ describe("a sentence about the canvas", () => {
 describe("/canvas", () => {
   it("opens it, runs one of its actions, or goes to what the words name", () => {
     expect(canvasCommandIntent("")).toEqual({ kind: "canvas.open" });
+    expect(canvasCommandIntent("cạnh")).toEqual({ kind: "canvas.open", canvasPlace: "beside" });
+    expect(canvasCommandIntent("beside")).toEqual({ kind: "canvas.open", canvasPlace: "beside" });
+    expect(canvasCommandIntent("full screen")).toEqual({ kind: "canvas.open", canvasPlace: "instead" });
     expect(canvasCommandIntent("sắp xếp")).toEqual({ kind: "canvas.arrange" });
     expect(canvasCommandIntent("đóng")).toEqual({ kind: "nav.conversation" });
     expect(canvasCommandIntent("chọn 1-3")).toEqual({ kind: "canvas.select", canvasQuery: "1 đến 3" });

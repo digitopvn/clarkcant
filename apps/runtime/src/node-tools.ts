@@ -3,11 +3,13 @@ import { randomUUID } from "node:crypto";
 import {
   ATTACHMENT_LIMITS,
   BUILTIN_CLARK_THEME_REF,
+  CANVAS_PLACES,
   ORB_PROFILE_NAMES,
   SETTINGS_TABS,
   SETTINGS_TAB_LABELS,
   appIntentSchema,
   attachmentIdSchema,
+  canvasPlaceSchema,
   colorSchemeSchema,
   describeAppIntent,
   memoryKindSchema,
@@ -88,7 +90,7 @@ import { createWebsiteCaptureTool } from "./website-capture-tool.ts";
 import { type CodingAgentToolDeps, createCodingAgentTool } from "./coding-agents/tool.ts";
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
-import { resolveCanvasFocus } from "./application/canvas-intents.ts";
+import { canvasOffRefusal, canvasOffered, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
 import { createSearchDirectoryTool, type SearchDirectoryToolInput } from "./search-directory-tool.ts";
 
@@ -584,6 +586,12 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
             "\"budget table\"; refused when nothing on the canvas matches. Required for \"canvas.select\": what to select, " +
             "such as \"tất cả ảnh\" or the numbers shown beside the items, \"2 đến 5 trừ 3\".",
         },
+        canvasPlace: {
+          type: "string",
+          enum: [...CANVAS_PLACES],
+          description:
+            "Only for kind \"canvas.open\", and only when the person says where: \"beside\" the chat, or \"instead\" of it in the whole window.",
+        },
       },
     },
     promptSnippet:
@@ -658,6 +666,7 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     ...((kind === "canvas.focus" || kind === "canvas.select") && typeof params.canvasQuery === "string" && params.canvasQuery.trim() !== ""
       ? { canvasQuery: params.canvasQuery.trim().slice(0, 200) }
       : {}),
+    ...(kind === "canvas.open" && canvasPlaceSchema.safeParse(params.canvasPlace).success ? { canvasPlace: params.canvasPlace } : {}),
   });
   if (!parsed.success) {
     return {
@@ -681,8 +690,12 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     intent = checked.intent;
     readBack = checked.readBack;
   }
+  const canvas = { db: deps.db, nodeId: deps.nodeId, principalId: deps.principalId, now: deps.now };
+  if (isCanvasIntent(intent.kind) && !canvasOffered(canvas)) {
+    return { status: "refused", reason: "unsupported", say: canvasOffRefusal(locale) };
+  }
   if (intent.kind === "canvas.focus") {
-    const found = resolveCanvasFocus({ db: deps.db, nodeId: deps.nodeId, principalId: deps.principalId, now: deps.now }, intent, locale);
+    const found = resolveCanvasFocus(canvas, intent, locale);
     if (!found.ok) return { status: "refused", reason: "unsupported", say: found.say };
     ({ intent, readBack } = found);
   }

@@ -3,10 +3,12 @@ import {
   onlyRecalledItem,
   recallSceneItems,
   type AppIntent,
+  type AppIntentKind,
   type AppIntentLocale,
   type Instant,
   type RecallCandidate,
 } from "@clarkcant/contracts";
+import { getPreference } from "@clarkcant/core";
 import { readDefaultScene, type Database } from "@clarkcant/storage";
 
 import { sceneContentsOf } from "./scene-contents.ts";
@@ -23,6 +25,21 @@ export interface CanvasIntentDeps {
   nodeId: string;
   principalId: string;
   now: () => Instant;
+}
+
+export const isCanvasIntent = (kind: AppIntentKind): boolean => kind.startsWith("canvas.");
+
+/** Whether the person has the canvas on. It is on until they turn it off, and then the chat answers for everything. */
+export function canvasOffered(deps: Pick<CanvasIntentDeps, "db" | "principalId" | "now">): boolean {
+  const record = getPreference({ db: deps.db, now: deps.now }, { principalId: deps.principalId, key: "experience.canvas", scope: "global" });
+  return record?.value !== false;
+}
+
+/** What a request for the canvas is answered with while it is off: why nothing opened, and where to turn it on. */
+export function canvasOffRefusal(locale: AppIntentLocale): string {
+  return locale === "en"
+    ? "The canvas is turned off, so I have not opened it. Everything still works here in the chat, and you can turn the canvas on in Settings › Experience."
+    : "Canvas đang tắt nên tôi chưa mở. Mọi việc vẫn làm được ngay trong cuộc trò chuyện này, và bạn bật lại canvas ở Settings › Trải nghiệm.";
 }
 
 function candidates(deps: CanvasIntentDeps): RecallCandidate[] {

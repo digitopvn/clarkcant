@@ -144,6 +144,11 @@ export const widgetFamilySchema = z
   .regex(/^[a-z][a-z0-9-]*$/, { error: "must be a catalog family name" });
 export type WidgetFamily = z.infer<typeof widgetFamilySchema>;
 
+/** Where the canvas opens: beside the chat, or in its place. A window too narrow for two uses the second. */
+export const CANVAS_PLACES = ["beside", "instead"] as const;
+export const canvasPlaceSchema = z.enum(CANVAS_PLACES);
+export type CanvasPlace = z.infer<typeof canvasPlaceSchema>;
+
 /** What a person said about the item they want to go back to: matched against what is on the canvas, never run. */
 export const canvasQuerySchema = z.string().trim().min(1).max(200);
 
@@ -223,6 +228,12 @@ export const appIntentSchema = z
     canvasQuery: canvasQuerySchema.optional(),
     canvasItemId: sceneItemIdSchema.optional(),
     canvasTitle: z.string().trim().min(1).max(200).optional(),
+    /** Carried only by `canvas.open`. Left out, the canvas opens where this device had it last. */
+    canvasPlace: canvasPlaceSchema.optional(),
+  })
+  .refine((intent) => intent.kind === "canvas.open" || intent.canvasPlace === undefined, {
+    message: "only canvas.open may say where the canvas opens",
+    path: ["canvasPlace"],
   })
   .refine(
     (intent) =>
@@ -546,7 +557,8 @@ function describeAppIntentVi(intent: AppIntent): string {
     case "appearance.open-theme-gallery":
       return "Tôi mở danh sách chủ đề giao diện nhé.";
     case "canvas.open":
-      return "Tôi mở canvas nhé.";
+      if (intent.canvasPlace === "beside") return "Tôi mở canvas cạnh cuộc trò chuyện nhé.";
+      return intent.canvasPlace === "instead" ? "Tôi mở canvas toàn cửa sổ nhé." : "Tôi mở canvas nhé.";
     case "canvas.add":
       return "Tôi đưa kết quả này lên canvas nhé.";
     case "canvas.focus":
@@ -639,7 +651,8 @@ function describeAppIntentEn(intent: AppIntent): string {
     case "appearance.open-theme-gallery":
       return "Opening the list of themes.";
     case "canvas.open":
-      return "Opening the canvas.";
+      if (intent.canvasPlace === "beside") return "Opening the canvas beside the chat.";
+      return intent.canvasPlace === "instead" ? "Opening the canvas in the whole window." : "Opening the canvas.";
     case "canvas.add":
       return "Putting this result on the canvas.";
     case "canvas.focus":
@@ -759,6 +772,8 @@ export const appIntentRequestSchema = z
     /** Carried so a click can name what a `canvas.focus` goes to, by its id or in words. */
     canvasQuery: canvasQuerySchema.optional(),
     canvasItemId: sceneItemIdSchema.optional(),
+    /** Carried so a click can say where a `canvas.open` opens. */
+    canvasPlace: canvasPlaceSchema.optional(),
     conversationId: z.string().min(1).max(128).optional(),
     source: appIntentSourceSchema,
   })

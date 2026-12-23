@@ -77,7 +77,7 @@ import {
 import { noticeActionsFor } from "./notice-actions.ts";
 
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
-import { canvasRecall, resolveCanvasFocus } from "./application/canvas-intents.ts";
+import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
 import { decideConversationDeletion, deletionRefusal } from "./application/conversation-delete.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
@@ -277,6 +277,7 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.colorScheme === undefined ? {} : { colorScheme: request.colorScheme }),
     ...(request.canvasQuery === undefined ? {} : { canvasQuery: request.canvasQuery }),
     ...(request.canvasItemId === undefined ? {} : { canvasItemId: request.canvasItemId }),
+    ...(request.canvasPlace === undefined ? {} : { canvasPlace: request.canvasPlace }),
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };
@@ -322,6 +323,7 @@ export function decideAppIntent(
   const named = slashIntent?.intent ?? input.intent;
   const text = slash === undefined ? input.request.text : undefined;
   const canvas = { db: deps.db, nodeId: deps.nodeId, principalId: input.principalId, now: deps.now };
+  const canvasOn = canvasOffered(canvas);
   const resolution = resolveAppIntent({
     ...(text === undefined ? {} : { text }),
     ...(named === undefined ? {} : { intent: named }),
@@ -331,12 +333,18 @@ export function decideAppIntent(
       const read = themes();
       return read === undefined ? [] : themeTargets(read);
     },
-    canvasRecall: canvasRecall(canvas),
+    // Turned off, nothing on it is anyone's answer: "quay lại ảnh hồi nãy" is then said to Clark, like any sentence.
+    ...(canvasOn ? { canvasRecall: canvasRecall(canvas) } : {}),
     locale,
   });
 
   if (resolution.kind === "none" || resolution.kind === "refused") {
     return resolution.kind === "refused" ? resolution : { kind: "none" };
+  }
+
+  if (!canvasOn && isCanvasIntent(resolution.intent.kind)) {
+    // "Quay lại mục trước" is only about the canvas while there is one. A sentence that names it gets the reason.
+    return text !== undefined && !/canvas/i.test(text) ? { kind: "none" } : { kind: "refused", say: canvasOffRefusal(locale) };
   }
 
   let themed = checkedTheme(resolution, themes, locale);

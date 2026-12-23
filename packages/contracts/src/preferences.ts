@@ -672,6 +672,17 @@ export const PREFERENCE_REGISTRY = {
     default: "vi",
     schema: z.enum(["vi", "en"]),
   },
+  /**
+   * Whether the app offers the canvas. Off, nothing of it is shown or answered and every result stays in the chat; what
+   * was put on it is kept, so turning it on again shows it as it was.
+   */
+  "experience.canvas": {
+    key: "experience.canvas",
+    scope: "global",
+    applies: "immediate",
+    default: true,
+    schema: z.boolean(),
+  },
   "experience.density": {
     key: "experience.density",
     scope: "global",

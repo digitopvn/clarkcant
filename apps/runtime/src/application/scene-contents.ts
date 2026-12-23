@@ -4,22 +4,26 @@ import {
   type Instant,
   type SceneContentsResponse,
   type SceneItem,
+  type SceneItemActivity,
   type SceneItemContents,
   type SceneItemLook,
   type SceneItemState,
   type SceneSnapshot,
   type SceneTarget,
+  type TaskState,
 } from "@clarkcant/contracts";
 import { WIDGETS as CATALOG_WIDGETS } from "@clarkcant/data-canvas";
 import {
   findCompositionByInstance,
   getArtifact,
+  getBrokerArtifact,
   getConversation,
   getTask,
   getWidgetInstance,
   getWorkRun,
   readWidgetGist,
   type Database,
+  type WorkRunState,
 } from "@clarkcant/storage";
 
 import { BUILT_IN_RESOURCE_READERS } from "../resource-readers.ts";
@@ -94,9 +98,31 @@ function artifactLook(mimeType: string): SceneItemLook {
   return family === "text" || mimeType === "application/pdf" ? "document" : "file";
 }
 
+const TASK_ACTIVITY: Readonly<Record<TaskState, SceneItemActivity>> = {
+  queued: "queued",
+  resolving: "running",
+  waiting_input: "waiting",
+  waiting_capability: "waiting",
+  waiting_approval: "waiting",
+  dispatched: "running",
+  running: "running",
+  pause_requested: "running",
+  paused: "paused",
+  cancel_requested: "running",
+  verifying: "running",
+  succeeded: "done",
+  failed: "failed",
+  cancelled: "stopped",
+  uncertain: "unsure",
+  reconciling: "unsure",
+};
+const WORK_ACTIVITY: Readonly<Record<WorkRunState, SceneItemActivity>> = {
+  queued: "queued", running: "running", done: "done", failed: "failed", stopped: "stopped", interrupted: "interrupted",
+};
+
 type Described = Omit<SceneItemContents, "itemId">;
 const gone = (look: SceneItemLook, changedAt: Instant, state: SceneItemState = "missing"): Described => ({
-  look, state, name: null, summary: null, definitionId: null, live: false, conversationTitle: null, changedAt,
+  look, state, name: null, summary: null, definitionId: null, live: false, activity: null, conversationTitle: null, changedAt,
 });
 
 function describeWidget(deps: SceneContentsDeps, target: Extract<SceneTarget, { kind: "widget" }>, since: Instant): Described {
@@ -123,6 +149,7 @@ function describeWidget(deps: SceneContentsDeps, target: Extract<SceneTarget, { 
     summary,
     definitionId,
     live: packaged.state === "ready" && (composed || !drawnHere),
+    activity: null,
     conversationTitle: nameOf(getConversation(db, target.conversationId)?.title),
     changedAt: gist?.changedAt ?? since,
   };
@@ -131,7 +158,7 @@ function describeWidget(deps: SceneContentsDeps, target: Extract<SceneTarget, { 
 function describe(deps: SceneContentsDeps, item: SceneItem): Described {
   const { db, principalId, at } = deps;
   const { target } = item;
-  const bare = { definitionId: null, live: false, conversationTitle: null, state: "ready" as const };
+  const bare = { definitionId: null, live: false, activity: null, conversationTitle: null, state: "ready" as const };
   if (target.kind === "note") return { ...bare, look: "note", name: null, summary: summaryOf(item.note), changedAt: item.updatedAt };
   if (target.nodeId !== deps.nodeId) {
     const look: SceneItemLook = { widget: "app", artifact: "file", conversation: "conversation", task: "task", "background-work": "work" }[target.kind] as SceneItemLook;
@@ -148,18 +175,18 @@ function describe(deps: SceneContentsDeps, item: SceneItem): Described {
     case "task": {
       const found = getTask(db, target.taskId);
       if (found === undefined) return gone("task", item.updatedAt);
-      return { ...bare, look: "task", name: nameOf(found.goal), summary: summaryOf(found.goal), changedAt: found.updatedAt };
+      return { ...bare, look: "task", name: nameOf(found.goal), summary: summaryOf(found.parkedReason), activity: TASK_ACTIVITY[found.state], changedAt: found.updatedAt };
     }
     case "background-work": {
       const found = getWorkRun(db, target.workId);
       if (found === undefined) return gone("work", item.updatedAt);
-      return { ...bare, look: "work", name: nameOf(found.title), summary: summaryOf(found.requestText), changedAt: found.endedAt ?? found.startedAt };
+      return { ...bare, look: "work", name: nameOf(found.title), summary: summaryOf(found.requestText), activity: WORK_ACTIVITY[found.state], changedAt: found.endedAt ?? found.startedAt };
     }
     case "artifact": {
       const held = BUILT_IN_RESOURCE_READERS.artifact?.({ db, resourceId: target.artifactId, principalId, at });
       const found = getArtifact(db, target.artifactId);
       if (held?.revision !== target.revision || !held.operations.includes("view") || found === undefined) return gone("file", item.updatedAt);
-      return { ...bare, look: artifactLook(found.mimeType), name: nameOf(held.label), summary: null, changedAt: found.createdAt as Instant };
+      return { ...bare, look: artifactLook(found.mimeType), name: nameOf(getBrokerArtifact(db, target.artifactId)?.name), summary: null, changedAt: found.createdAt as Instant };
     }
   }
 }

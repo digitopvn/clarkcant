@@ -47,6 +47,17 @@ export const SCENE_ITEM_STATES = ["ready", "missing", "disabled", "incompatible"
 export const sceneItemStateSchema = z.enum(SCENE_ITEM_STATES);
 export type SceneItemState = z.infer<typeof sceneItemStateSchema>;
 
+/**
+ * How a task or background work on the canvas is going, read from its own record.
+ *
+ * `waiting` holds it until something outside it happens, an answer or an approval among them. `interrupted` is work whose
+ * node stopped under it. `unsure` is an outside effect nobody has confirmed: neither done nor failed, and never drawn as
+ * either.
+ */
+export const SCENE_ITEM_ACTIVITIES = ["queued", "running", "waiting", "paused", "done", "failed", "stopped", "interrupted", "unsure"] as const;
+export const sceneItemActivitySchema = z.enum(SCENE_ITEM_ACTIVITIES);
+export type SceneItemActivity = z.infer<typeof sceneItemActivitySchema>;
+
 export const SCENE_CONTENTS_LIMITS = { nameMaxChars: 200, summaryMaxChars: 280 } as const;
 
 export const sceneItemContentsSchema = z.strictObject({
@@ -61,6 +72,8 @@ export const sceneItemContentsSchema = z.strictObject({
   definitionId: z.string().min(1).max(160).nullable(),
   /** For a widget: whether it has live content of its own that only one view at a time may own. */
   live: z.boolean(),
+  /** For a task or background work: how it is going. `null` for everything else. */
+  activity: sceneItemActivitySchema.nullable(),
   conversationTitle: z.string().min(1).max(SCENE_CONTENTS_LIMITS.nameMaxChars).nullable(),
   /** When what it shows last changed, as far as this node knows. */
   changedAt: instantSchema,

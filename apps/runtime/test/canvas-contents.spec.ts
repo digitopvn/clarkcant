@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { parseSlashCommand, sceneContentsResponseSchema, workspaceViewSchema, type AppIntentDecision, type SceneContentsResponse } from "@clarkcant/contracts";
 import type { ModelTurnEvent } from "@clarkcant/core";
-import { allRows, appendMessage, createConversation, createPin, upsertPeer, upsertWidgetInstance } from "@clarkcant/storage";
+import { allRows, appendMessage, createConversation, createPin, recordWorkRun, setWorkRunState, upsertArtifact, upsertPeer, upsertTask, upsertWidgetInstance } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
@@ -148,6 +148,32 @@ describe("what each thing on a canvas is showing", () => {
     expect(shown["away"]).toMatchObject({ state: "elsewhere", look: "conversation", name: null });
   });
 
+  it("says how a task and background work are going, from their own records, and shows a file under its own kind", async () => {
+    const { db, identity } = services.runtime;
+    const { nodeId } = identity;
+    const task = (taskId: string, state: string, about: object = {}) =>
+      upsertTask(db, { taskId, conversationId: "conv_1", homeNodeId: nodeId, state, revision: 1, goal: `Goal of ${taskId}`, createdAt: AT, updatedAt: AT, ...about } as never);
+    task("task_asks", "waiting_approval", { parkedReason: "Chờ bạn duyệt chi phí" });
+    task("task_unsure", "uncertain");
+    recordWorkRun(db, { workId: "work_1", nodeId, kind: "background", title: "Đọc báo cáo", requestText: "đọc báo cáo quý", nodeBootId: "boot_1", state: "running", effectful: false, attempt: 0, startedAt: AT } as never);
+    const digest = `sha256:${"a".repeat(64)}`;
+    upsertArtifact(db, { artifactId: "art_1", digest, sizeBytes: 12, mimeType: "application/pdf", classification: "internal", originNodeId: nodeId, blobPath: "blobs/art_1", createdAt: AT } as never);
+    const scene = await place([
+      { id: "asks", target: { kind: "task", nodeId, taskId: "task_asks" } },
+      { id: "unsure", target: { kind: "task", nodeId, taskId: "task_unsure" } },
+      { id: "work", target: { kind: "background-work", nodeId, workId: "work_1" } },
+      { id: "file", target: { kind: "artifact", nodeId, artifactId: "art_1", revision: digest } },
+    ]);
+    const shown = await contents(scene);
+    expect(shown["asks"]).toMatchObject({ look: "task", name: "Goal of task_asks", summary: "Chờ bạn duyệt chi phí", activity: "waiting" });
+    // An effect nobody has confirmed is never drawn as done or as failed.
+    expect(shown["unsure"]).toMatchObject({ activity: "unsure" });
+    expect(shown["work"]).toMatchObject({ look: "work", name: "Đọc báo cáo", activity: "running" });
+    expect(shown["file"]).toMatchObject({ look: "document", state: "ready", name: null, activity: null });
+    setWorkRunState(db, "work_1", "failed", AT as never);
+    expect((await contents(scene))["work"]).toMatchObject({ activity: "failed" });
+  });
+
   it("is only read, and only by the person", async () => {
     const scene = await place([{ id: "photo", target: widget("winst_photo", "canvas.image@1") }]);
     const before = allRows(services.runtime.db, "SELECT * FROM widget_live_owners");
@@ -224,6 +250,40 @@ describe("words about something on the canvas", () => {
   });
 });
 
+describe("with the canvas turned off", () => {
+  const turn = async (on: boolean) => expect((await call("PUT", "/preferences/experience.canvas", { value: on })).status).toBe(200);
+  const offered = async (): Promise<string[]> => {
+    const response = await handleRequest(deps, {
+      method: "GET", path: "/composer/suggestions", query: { trigger: "/", q: "canv" }, headers: { authorization: `Bearer ${services.runtime.identity.localToken}` }, body: "",
+    });
+    return (response.body as { suggestions: { label: string }[] }).suggestions.map((entry) => entry.label);
+  };
+
+  it("refuses every way of asking for it with what works instead, and keeps what is on it", async () => {
+    const scene = await place([{ id: "photo", target: widget("winst_photo", "canvas.image@1", { title: "Mặt tiền quán" }) }]);
+    expect(await offered()).toContain("canvas");
+    await turn(false);
+    for (const said of ["mở canvas", "/canvas", "/canvas arrange", "mở canvas cạnh chat", "đưa cái này lên canvas", "mở mặt tiền quán trên canvas"]) {
+      expect(await ask(said), said).toMatchObject({ kind: "refused", say: expect.stringContaining("Settings") as unknown });
+    }
+    const clicked = await call("POST", "/app-intents", { kind: "canvas.open", source: "click" });
+    expect(clicked.body).toMatchObject({ decision: { kind: "refused" } });
+    expect(await offered()).not.toContain("canvas");
+    expect(Object.keys(await contents(scene))).toEqual(["photo"]);
+    await turn(true);
+    expect(await ask("mở canvas")).toMatchObject({ kind: "intent", intent: { kind: "canvas.open" } });
+  });
+
+  it("says to Clark what would otherwise go to something on it", async () => {
+    await place([{ id: "photo", target: widget("winst_photo", "canvas.image@1", { title: "Mặt tiền quán" }) }]);
+    expect(await ask("quay lại ảnh hồi nãy")).toMatchObject({ kind: "intent" });
+    await turn(false);
+    for (const said of ["quay lại ảnh hồi nãy", "quay lại mục trước", "hoàn tác bố cục"]) {
+      expect((await call("POST", "/conversations/conv_1/messages", { text: said })).body, said).not.toHaveProperty("appIntent");
+    }
+  });
+});
+
 describe("the agent and the canvas", () => {
   const control = (params: Record<string, unknown>) => {
     const delivered: ModelTurnEvent[] = [];
@@ -234,6 +294,16 @@ describe("the agent and the canvas", () => {
     );
     return { result, delivered };
   };
+
+  it("cannot open a canvas the person turned off, and may say where one opens", async () => {
+    expect(control({ kind: "canvas.open", canvasPlace: "beside" }).delivered[0]).toMatchObject({ decision: { intent: { kind: "canvas.open", canvasPlace: "beside" } } });
+    // A place means nothing to any other action, so it is left out rather than refused.
+    expect(control({ kind: "canvas.overview", canvasPlace: "beside" }).delivered[0]).toMatchObject({ decision: { intent: { kind: "canvas.overview" } } });
+    await call("PUT", "/preferences/experience.canvas", { value: false });
+    const { result, delivered } = control({ kind: "canvas.open" });
+    expect(result).toMatchObject({ status: "refused", say: expect.stringContaining("Canvas đang tắt") as unknown });
+    expect(delivered).toEqual([]);
+  });
 
   it("runs the same actions a person does, and is told when nothing on the canvas is what it named", async () => {
     await place([{ id: "budget", target: widget("winst_budget", "canvas.table@1", { title: "Ngân sách" }) }]);
