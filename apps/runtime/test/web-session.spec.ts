@@ -247,12 +247,21 @@ describe("a session that ends while something is open", () => {
     const held = new Promise<void>((resolve) => {
       release = resolve;
     });
+    const running = new Set<string>();
+    node.services.turnControl = {
+      running: () => [...running],
+      interrupt: () => false,
+      steer: async () => false,
+      runInBackground: async () => "",
+    };
     node.services.conductor = {
       ...node.services.conductor,
       respondWithModel: async (input) => {
+        running.add(input.conversationId);
         input.onEvent?.({ type: "text-delta", text: "working on it" });
         await held;
         done = true;
+        running.delete(input.conversationId);
         const text = "the report is ready";
         return { text, segments: [{ kind: "text" as const, text }], provider: "test-provider", model: "test-model", elapsedMs: 1 };
       },
@@ -280,12 +289,18 @@ describe("a session that ends while something is open", () => {
     expect(turn.finished()).toBe(false);
     expect((await first.request("GET", `/conversations/${conversationId}/timeline`)).status).toBe(401);
 
-    turn.finish();
+    // The next browser finds the work half way: what was asked, and that it is still being answered.
     const second = await signedIn(node, "second");
+    const read = async () =>
+      (await second.request("GET", `/conversations/${conversationId}/timeline`)).json() as { replying: boolean; messages: { role: string }[] };
+    expect(await read()).toMatchObject({ replying: true, messages: [{ role: "user" }] });
+
+    turn.finish();
     await vi.waitFor(async () => {
-      const timeline = (await second.request("GET", `/conversations/${conversationId}/timeline`)).json() as { messages: { role: string }[] };
+      const timeline = await read();
       expect(timeline.messages.map((message) => message.role)).toEqual(["user", "assistant"]);
       expect(JSON.stringify(timeline)).toContain("the report is ready");
+      expect(timeline.replying).toBe(false);
     });
     expect(heard).not.toContain("the report is ready");
   });
