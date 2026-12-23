@@ -1,0 +1,580 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { type APIRequestContext, type Locator, type Page, expect, test } from "@playwright/test";
+
+/**
+ * Tools composed over tables a person can change: a timeline, a survey, a set of candidates.
+ *
+ * Each surface is proposed through the composed view a model's `show_view` uses, with rows and calculations in the
+ * proposal and nothing in the client that knows what a scene or a site is. What only a browser can say is whether one
+ * edit works the same by keyboard, pointer, typing and conversation, whether every part follows it at once, and whether
+ * the node kept it.
+ */
+
+const DATA_DIR = join(process.cwd(), ".data", "e2e");
+const NODE_PORT = process.env.CC_E2E_NODE_PORT;
+if (NODE_PORT === undefined || NODE_PORT === "") throw new Error("CC_E2E_NODE_PORT is not set; run this suite through playwright.config.ts");
+const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
+const ACTION_ROUTE = /\/widgets\/[^/]+\/actions$/u;
+
+function token(): string {
+  const parsed = JSON.parse(readFileSync(join(DATA_DIR, "identity.json"), "utf8")) as { localToken?: unknown };
+  if (typeof parsed.localToken !== "string" || parsed.localToken === "") throw new Error("no local token");
+  return parsed.localToken;
+}
+
+async function openApp(page: Page): Promise<void> {
+  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
+}
+
+async function say(page: Page, text: string): Promise<void> {
+  const composer = page.locator("[data-composer='true']");
+  await composer.waitFor();
+  await composer.fill(text);
+  await composer.press("Enter");
+}
+
+const liveSurface = (page: Page): Locator => page.locator("[data-pin-live]").last().locator("[data-ownership='owner'] [data-surface-composition]");
+
+/** Propose a surface and open its current view, the one that can be changed. */
+async function composed(page: Page, proposal: Record<string, unknown>): Promise<{ inline: Locator; live: Locator }> {
+  const before = await page.locator("[data-layout-root]").count();
+  await say(page, `bố cục JSON ${JSON.stringify(proposal)}`);
+  await expect(page.locator("[data-layout-root]"), "the proposal compiled").toHaveCount(before + 1, { timeout: 30_000 });
+  const inline = page.locator("[data-layout-root]").nth(before);
+  await page.locator("[data-open-live]").last().click();
+  const live = liveSurface(page);
+  await expect(live).toBeVisible({ timeout: 30_000 });
+  return { inline, live };
+}
+
+/** Say an edit in the conversation; the fixture model makes the call and the real tool runs it. */
+async function sayEdit(page: Page, call: Record<string, unknown>): Promise<Locator> {
+  const answers = page.locator("[data-message-id]", { hasText: "tui gọi edit_view" });
+  const before = await answers.count();
+  await say(page, `sửa bản xem JSON ${JSON.stringify(call)}`);
+  await expect(answers).toHaveCount(before + 1, { timeout: 30_000 });
+  return answers.nth(before);
+}
+
+const edits = (page: Page) => page.waitForResponse((answer) => answer.request().method() === "POST" && ACTION_ROUTE.test(answer.url()));
+const horizontalOverflow = (page: Page): Promise<number> => page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+const total = (surface: Locator, name: string): Locator => surface.locator(`[data-details-item="${name}"]`);
+
+/** Close the owning view, so a reload claims it at once instead of waiting for the lease to run out. */
+async function closeLive(page: Page): Promise<void> {
+  const released = page.waitForResponse((answer) => answer.request().method() === "DELETE" && answer.url().endsWith("/live-owner"));
+  await page.locator("[data-close-live]").last().click();
+  expect((await released).status()).toBe(200);
+}
+
+const scenes = (extra: Record<string, unknown> = {}) => ({
+  key: "scenes", label: "Cảnh", origin: "file", source: "phan-canh.csv", rowId: "id",
+  columns: [
+    { key: "name", label: "Tên cảnh", type: "text" },
+    { key: "duration", label: "Độ dài", type: "number", unit: "s", min: 0.5, step: 0.5, required: true },
+    { key: "rate", label: "Giá mỗi giây", type: "number", unit: "USD" },
+    { key: "cost", label: "Chi phí", type: "number", unit: "USD", calculate: { op: "multiply", args: [{ field: "duration" }, { field: "rate" }] } },
+  ],
+  roles: { label: "name", interval: { start: "start", duration: "duration", arrange: "packed" } },
+  totals: [{ label: "Tổng chi phí", total: "sum", of: "cost" }, { label: "Tổng độ dài", total: "sum", of: "duration" }],
+  ...extra,
+});
+
+const FILM = {
+  title: "Kế hoạch quay",
+  data: {
+    scenes: { rows: [
+      { id: "s1", name: "Mở đầu", start: 0, duration: 8, rate: 40 },
+      { id: "s2", name: "Chợ sớm", start: 8, duration: 12, rate: 55 },
+      { id: "s3", name: "Kết", start: 20, duration: 6, rate: 30 },
+    ] },
+    voice: { rows: [
+      { id: "v1", line: "Lời dẫn mở đầu", scene: "s1", start: 0, duration: 7 },
+      { id: "v2", line: "Tiếng chợ", scene: "s2", start: 8, duration: 11 },
+    ] },
+  },
+  state: { scene: { type: "string", initial: "" } },
+  tables: [
+    scenes(),
+    {
+      key: "voice", label: "Âm thanh", origin: "user", rowId: "id",
+      roles: { label: "line", interval: { start: "start", duration: "duration", arrange: "free" } },
+      follows: [{ table: "scenes", by: "scene", fields: ["start", "duration"], label: "Không còn khớp cảnh" }],
+    },
+  ],
+  gaps: [{
+    id: "render", need: "Dựng thành phim hoàn chỉnh",
+    extension: { name: "Trình dựng phim", does: "Ghép các cảnh thành một tệp video", reach: ["các đoạn phim bạn chọn"] },
+    manual: { step: "Xuất kế hoạch rồi dựng trong phần mềm của bạn" },
+  }],
+  layout: { kind: "stack", children: [
+    { kind: "widget", widget: "canvas.track@1", rows: ["scenes", "voice"], props: { title: "Dải phim" }, on: [{ event: "track.select", steps: [{ op: "select-field", key: "scene", field: "selectedId" }] }] },
+    { kind: "widget", widget: "canvas.table@1", rows: { table: "scenes", fields: ["name", "duration", "rate", "cost"] }, props: { title: "Bảng cảnh" } },
+    { kind: "widget", widget: "canvas.details@1", rows: "scenes", props: { title: "Tổng" } },
+  ] },
+};
+
+const item = (live: Locator, id: string): Locator => live.locator(`[data-track-item="${id}"]`);
+
+test("a film's timeline is worked from the keyboard alone: time, cost and the audio that no longer fits follow, and undo survives a reload", async ({ page }, testInfo) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  const { inline, live } = await composed(page, FILM);
+  await expect(total(live, "Tổng chi phí")).toContainText("1.160", { timeout: 15_000 });
+  await page.screenshot({ path: testInfo.outputPath("timeline-open.png"), fullPage: true });
+
+  // Reached with Tab, never touched with a pointer again.
+  await live.locator("[data-composition-undo]").focus();
+  for (let presses = 0; presses < 8 && !(await item(live, "s1").evaluate((element) => element === document.activeElement)); presses += 1) await page.keyboard.press("Tab");
+  await expect(item(live, "s1")).toBeFocused();
+  expect(await item(live, "s1").evaluate((element) => getComputedStyle(element).outlineStyle)).not.toBe("none");
+
+  // Longer: the length, everything after it, the cost and the audio that was recorded for it.
+  const kept = edits(page);
+  await page.keyboard.down("Shift");
+  for (let step = 0; step < 4; step += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.up("Shift");
+  expect((await kept).status()).toBe(200);
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "10");
+  await expect(item(live, "s2")).toHaveAttribute("data-start", "10");
+  await expect(item(live, "s3")).toHaveAttribute("data-start", "22");
+  await expect(total(live, "Tổng chi phí")).toContainText("1.240");
+  await expect(item(live, "v1")).toHaveAttribute("data-stale", "true");
+  await expect(item(live, "v2")).toHaveAttribute("data-stale", "true");
+  await expect(live.locator("[data-composition-said]")).toContainText("2 dòng không còn khớp");
+  // The audio was not moved for the person; it only says that it no longer fits.
+  await expect(item(live, "v2")).toHaveAttribute("data-start", "8");
+  await expect(item(live, "s1")).toBeFocused();
+
+  // Moved: end to end, a scene changes places with its neighbour, and the focus stays on it.
+  await page.keyboard.press("ArrowRight");
+  await expect(item(live, "s2")).toHaveAttribute("data-start", "0");
+  await expect(item(live, "s1")).toHaveAttribute("data-start", "12");
+  await expect(item(live, "s1")).toBeFocused();
+  await page.screenshot({ path: testInfo.outputPath("timeline-edited.png"), fullPage: true });
+
+  // Undo is a button like any other, and presses that ran together are one step.
+  await live.locator("[data-composition-undo]").focus();
+  await page.keyboard.press("Enter");
+  await expect(item(live, "s1")).toHaveAttribute("data-start", "0");
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "10");
+
+  // The transcript still shows the plan as it was when it was drawn, and says where to change it.
+  await expect(item(inline, "s1")).toHaveAttribute("data-duration", "8");
+  await expect(inline.locator("..").locator("[data-composition-history]")).toBeVisible();
+
+  await page.waitForLoadState("networkidle");
+  await closeLive(page);
+  await page.reload();
+  await page.locator("[data-open-live]").last().click();
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "10", { timeout: 20_000 });
+  await live.locator("[data-composition-undo]").focus();
+  await page.keyboard.press("Enter");
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "8");
+  await expect(total(live, "Tổng chi phí")).toContainText("1.160");
+  await expect(live.locator("[data-stale='true']")).toHaveCount(0);
+  await live.locator("[data-composition-redo]").focus();
+  await page.keyboard.press("Enter");
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "10");
+});
+
+test("dragging shows what would follow, letting go keeps it as one step, and Escape does not", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  const { live } = await composed(page, FILM);
+  let writes = 0;
+  page.on("request", (sent) => { if (sent.method() === "POST" && ACTION_ROUTE.test(sent.url()) && JSON.stringify(sent.postDataJSON()).includes('"move"')) writes += 1; });
+  const drag = async (target: Locator, by: number, end: boolean) => {
+    await target.scrollIntoViewIfNeeded();
+    const box = await target.boundingBox();
+    if (box === null) throw new Error("nothing to drag");
+    const x = end ? box.x + box.width - 3 : box.x + box.width / 2;
+    await page.mouse.move(x, box.y + box.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(x + by, box.y + box.height / 2, { steps: 12 });
+  };
+  await drag(item(live, "s3"), 90, true);
+  await expect(item(live, "s3")).toHaveAttribute("data-dragging", "true");
+  const drafted = Number(await item(live, "s3").getAttribute("data-duration"));
+  expect(drafted).toBeGreaterThan(6);
+  await expect(total(live, "Tổng chi phí")).toContainText(new Intl.NumberFormat("vi").format(980 + drafted * 30));
+  await page.screenshot({ path: testInfo.outputPath("timeline-drag.png"), fullPage: true });
+  expect(writes).toBe(0);
+  await page.keyboard.press("Escape");
+  await expect(item(live, "s3")).toHaveAttribute("data-duration", "6");
+  await page.mouse.up();
+  await expect(item(live, "s3")).toHaveAttribute("data-duration", "6");
+  expect(writes).toBe(0);
+  // The view is still open: Escape gave up the drag and nothing else.
+  await expect(live).toBeVisible();
+
+  const kept = edits(page);
+  await drag(item(live, "s3"), 90, true);
+  await page.mouse.up();
+  expect((await kept).status()).toBe(200);
+  await expect(item(live, "s3")).toHaveAttribute("data-duration", String(drafted));
+  expect(writes).toBe(1);
+
+  // Audio lies free: dragging it moves it in time and leaves the scenes where they are.
+  const moved = edits(page);
+  await drag(item(live, "v1"), 120, false);
+  await page.mouse.up();
+  expect((await moved).status()).toBe(200);
+  expect(Number(await item(live, "v1").getAttribute("data-start"))).toBeGreaterThan(0);
+  await expect(item(live, "s1")).toHaveAttribute("data-start", "0");
+  await live.locator("[data-composition-undo]").click();
+  await expect(item(live, "v1")).toHaveAttribute("data-start", "0");
+});
+
+test("a change said in words waits with every row before and after, and is applied, undone and used again", async ({ page }, testInfo) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  const { live } = await composed(page, FILM);
+  const shorten = { name: "Rút ngắn mỗi cảnh 10%", table: "scenes", set: [{ field: "duration", to: { op: "multiply", args: [{ field: "duration" }, 0.9] } }] };
+  const answer = await sayEdit(page, { action: "propose", edit: { kind: "transform", transform: shorten, save: true } });
+  await expect(answer).toContainText("Nothing has moved yet");
+
+  // The open view shows Clark's proposal without being opened again.
+  const proposal = live.locator("[data-composition-proposal]");
+  await expect(proposal).toBeVisible({ timeout: 15_000 });
+  await expect(proposal.locator("[data-preview-row]").first()).toBeVisible();
+  await expect(proposal.locator('[data-preview-row="s1"] [data-preview-cell="duration"]')).toContainText("8 s → 7,2 s");
+  await expect(proposal.locator('[data-preview-row="s2"] [data-preview-cell="duration"]')).toContainText("12 s → 10,8 s");
+  await expect(proposal.locator('[data-preview-row="s3"] [data-preview-cell="duration"]')).toContainText("6 s → 5,4 s");
+  await expect(proposal.locator('[data-preview-row="v1"] [data-preview-stale]')).toContainText("Không còn khớp cảnh");
+  await expect(proposal.locator('[data-preview-total="Tổng chi phí"]')).toContainText("1.160 USD → 1.044 USD");
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "8");
+  await proposal.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("transform-preview.png"), fullPage: true });
+
+  await proposal.locator("[data-proposal-apply]").press("Enter");
+  await expect(proposal).toHaveCount(0);
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "7.2");
+  await expect(total(live, "Tổng chi phí")).toContainText("1.044");
+  await live.locator("[data-composition-undo]").click();
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "8");
+  await expect(total(live, "Tổng chi phí")).toContainText("1.160");
+
+  // Built by hand, by the same rules, for part of the rows.
+  await live.locator("[data-composition-rules] > summary").click();
+  await live.locator("[data-build='amount']").fill("50");
+  await live.locator("[data-build='by']").selectOption("rate");
+  await live.locator("[data-build='test']").selectOption("at-least");
+  await live.locator("[data-build='against']").fill("40");
+  await live.locator("[data-build-preview]").click();
+  await expect(proposal.locator("[data-preview-row='s1']")).toContainText("8 s → 4 s");
+  await expect(proposal.locator("[data-preview-row='s3'] [data-preview-cell='duration']")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("transform-built.png"), fullPage: true });
+  await proposal.locator("[data-proposal-discard]").click();
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "8");
+
+  // Something that is no operation here is refused in words Clark can use, and nothing moves.
+  const refused = await sayEdit(page, { action: "edit", edit: { kind: "transform", transform: { name: "x", table: "scenes", set: [{ field: "length", to: { field: "duration" } }] } } });
+  await expect(refused).toContainText("Nothing was changed");
+  await expect(refused).toContainText("length");
+  const code = await sayEdit(page, { action: "edit", edit: { kind: "transform", transform: { name: "x", table: "scenes", set: [{ field: "duration", to: { op: "eval", args: ["process.exit()"] } }] } } });
+  await expect(code).toContainText("Nothing was changed");
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "8");
+});
+
+test("what cannot be done here keeps the rest working and offers two ways on, neither of which installs anything", async ({ page }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  const { live } = await composed(page, FILM);
+  const gap = live.locator("[data-gap='render']");
+  await expect(gap).toContainText("Dựng thành phim hoàn chỉnh");
+  const others: string[] = [];
+  page.on("request", (sent) => { if (sent.method() === "POST" && !ACTION_ROUTE.test(sent.url())) others.push(new URL(sent.url()).pathname); });
+  const asked = edits(page);
+  await gap.locator("[data-gap-pick='extension']").click();
+  expect((await asked).status()).toBe(200);
+  await expect(gap.locator("[data-gap-proposal]")).toContainText("Trình dựng phim");
+  await expect(gap.locator("[data-gap-proposal]")).toContainText("các đoạn phim bạn chọn");
+  await expect(gap.locator("[data-gap-proposal]")).toContainText("Chưa cài gì cả");
+  await gap.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath("gap-extension.png"), fullPage: true });
+  await gap.locator("[data-gap-pick='manual']").click();
+  const step = gap.locator("[data-gap-manual] textarea");
+  await expect(step).toHaveValue("Xuất kế hoạch rồi dựng trong phần mềm của bạn");
+  await step.fill("Gửi bảng cảnh cho người dựng phim");
+  const written = edits(page);
+  await step.blur();
+  expect((await written).status()).toBe(200);
+  const done = edits(page);
+  await gap.locator("[data-gap-done]").check();
+  expect((await done).status()).toBe(200);
+  await closeLive(page);
+  await page.reload();
+  await page.locator("[data-open-live]").last().click();
+  await expect(gap.locator("[data-gap-manual] textarea")).toHaveValue("Gửi bảng cảnh cho người dựng phim", { timeout: 20_000 });
+  await expect(gap.locator("[data-gap-done]")).toBeChecked();
+  expect(others.filter((path) => /package|install|extension|marketplace/iu.test(path))).toEqual([]);
+});
+
+async function importPicture(request: APIRequestContext, page: Page, altText: string, colour: string): Promise<void> {
+  // A real picture with a shape in it, so a crop and a thumbnail are of something.
+  const dataBase64 = await page.evaluate((fill) => {
+    const canvas = document.createElement("canvas");
+    canvas.width = 320;
+    canvas.height = 200;
+    const pen = canvas.getContext("2d");
+    if (pen === null) throw new Error("no canvas");
+    pen.fillStyle = fill;
+    pen.fillRect(0, 0, 320, 200);
+    pen.fillStyle = "#fff";
+    pen.beginPath();
+    pen.arc(110, 90, 46, 0, Math.PI * 2);
+    pen.fill();
+    return canvas.toDataURL("image/png").split(",")[1] ?? "";
+  }, colour);
+  const uploaded = await request.post(`${GATEWAY}/images`, { headers: { authorization: `Bearer ${token()}` }, data: { dataBase64, mimeType: "image/png", altText } });
+  expect(uploaded.ok()).toBe(true);
+}
+
+test("a survey keeps a place nobody gave off the map, ranks by a rule said in words and lets its table be edited", async ({ page, request }, testInfo) => {
+  test.setTimeout(180_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  await importPicture(request, page, "Ruộng bậc thang", "#3a7d44");
+  await importPicture(request, page, "Bến thuyền", "#2f5d8a");
+  const { live } = await composed(page, {
+    title: "Khảo sát thực địa",
+    data: { sites: { rows: [
+      { id: "n1", name: "Ruộng Mù Cang", photo: "Ruộng bậc thang", lon: 104.08, lat: 21.85, cost: 300, visitors: 60 },
+      { id: "n2", name: "Bến Ninh Kiều", photo: "Bến thuyền", lon: 105.79, lat: 10.03, cost: 200, visitors: 80 },
+      { id: "n3", name: "Xưởng gốm", photo: null, lon: null, lat: null, cost: 90, visitors: 10 },
+    ] } },
+    tables: [{
+      key: "sites", label: "Địa điểm", origin: "user", rowId: "id",
+      columns: [
+        { key: "name", label: "Tên", type: "text" }, { key: "photo", label: "Ảnh", type: "picture" },
+        { key: "lon", label: "Kinh độ", type: "number", min: -180, max: 180 }, { key: "lat", label: "Vĩ độ", type: "number", min: -90, max: 90 },
+        { key: "cost", label: "Chi phí", type: "number", unit: "USD" }, { key: "visitors", label: "Lượt khách", type: "number", origin: "assumed" },
+      ],
+      roles: { label: "name", picture: "photo", place: { longitude: "lon", latitude: "lat" } },
+      totals: [{ label: "Tổng chi phí", total: "sum", of: "cost" }],
+    }],
+    layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.map@1", rows: "sites", props: { title: "Bản đồ" } },
+      { kind: "widget", widget: "canvas.gallery@1", rows: "sites", props: { title: "Ảnh" } },
+      { kind: "widget", widget: "canvas.table@1", rows: { table: "sites", fields: ["name", "cost", "visitors"] }, props: { title: "Chi phí từng nơi" } },
+      { kind: "widget", widget: "canvas.details@1", rows: "sites" },
+      { kind: "widget", widget: "canvas.sketch@1", props: { title: "Lộ trình bạn muốn", examples: ["Đi từ bắc vào nam", "Gần nhất trước"] } },
+    ] },
+  });
+  await expect(live.locator("[data-map-shape]")).toHaveCount(2, { timeout: 20_000 });
+  const unplaced = live.locator("[data-slot='map'] [data-unplaced]");
+  await expect(unplaced).toHaveAttribute("data-unplaced", "1");
+  await expect(unplaced.locator("[data-unplaced-row='n3']")).toContainText("chưa có toạ độ");
+  await expect(live.locator("[data-slot='pictures'] [data-unplaced-row='n3']")).toContainText("chưa có ảnh");
+  await expect(live.locator("[data-slot='pictures'] img").first()).toHaveAttribute("src", /^blob:/u, { timeout: 15_000 });
+  await page.screenshot({ path: testInfo.outputPath("survey.png"), fullPage: true });
+
+  // The person gives the place it was missing, and it gets its pin then and not before.
+  await unplaced.locator("[data-unplaced-row='n3'] summary").click();
+  await unplaced.locator("[data-row-field='sites.lon']").fill("105,9");
+  await unplaced.locator("[data-row-field='sites.lon']").press("Enter");
+  await unplaced.locator("[data-row-field='sites.lat']").fill("20,97");
+  await unplaced.locator("[data-row-field='sites.lat']").press("Enter");
+  await expect(live.locator("[data-map-shape]")).toHaveCount(3);
+
+  // A number typed into the table reaches the total; one the column cannot hold is said beside it.
+  const names = () => live.locator("[data-slot='table'] tbody tr[data-row-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row-id")));
+  const cost = live.locator("[data-cell='n1.cost']");
+  await cost.locator("button").press("Enter");
+  await cost.locator("input").fill("nhiều lắm");
+  await cost.locator("input").press("Enter");
+  await expect(cost.locator("[role='alert']")).toHaveText("Cần một con số.");
+  await cost.locator("input").fill("360");
+  await cost.locator("input").press("Enter");
+  await expect(total(live, "Tổng chi phí")).toContainText("650");
+  await expect(cost.locator("button")).toBeFocused();
+
+  // The rule is said, not built: cost for each visitor. Only the order moves.
+  const ranked = await sayEdit(page, { action: "edit", edit: { kind: "rank", table: "sites", rank: { by: { op: "divide", args: [{ field: "cost" }, { field: "visitors" }] }, order: "asc", label: "Rẻ nhất cho mỗi khách" } } });
+  await expect(ranked).toContainText("Done");
+  await expect.poll(names).toEqual(["n2", "n1", "n3"]);
+  await expect(total(live, "Tổng chi phí")).toContainText("650");
+  await expect(live.locator("[data-map-shape]")).toHaveCount(3);
+  await expect(live.locator("[data-composition-undo]")).toHaveAttribute("aria-label", /Rẻ nhất cho mỗi khách/u);
+
+  // Where the values came from, and which of them Clark chose.
+  await live.locator("[data-composition-rules] > summary").click();
+  await expect(live.locator("[data-rank='sites']")).toHaveValue("said");
+  await expect(live.locator("[data-source-table='sites']")).toHaveAttribute("data-origin", "user");
+  await expect(live.locator("[data-source-assumed]")).toContainText("Lượt khách");
+
+  // An optional drawing, an example, or words: any one of them, in any order.
+  const sketch = live.locator("[data-widget-role='sketch']");
+  await sketch.locator("[data-sketch-example='Đi từ bắc vào nam']").click();
+  const area = sketch.locator("[data-sketch-strokes]");
+  await area.scrollIntoViewIfNeeded();
+  const box = await area.boundingBox();
+  if (box === null) throw new Error("nowhere to draw");
+  await page.mouse.move(box.x + 40, box.y + 30);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 160, box.y + 120, { steps: 10 });
+  const drawn = edits(page);
+  await page.mouse.up();
+  expect((await drawn).status()).toBe(200);
+  await expect(area).toHaveAttribute("data-sketch-strokes", "1");
+  await page.screenshot({ path: testInfo.outputPath("survey-edited.png"), fullPage: true });
+  const read = await sayEdit(page, { action: "read" });
+  await expect(read).toContainText("Đi từ bắc vào nam");
+});
+
+test("candidates are chosen, left out, put in order and cropped before anything is made, by pointer, keyboard or words", async ({ page, request }, testInfo) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 390, height: 844 });
+  await openApp(page);
+  await importPicture(request, page, "Mèo trên ghế", "#7d3a5e");
+  await importPicture(request, page, "Mèo ngoài sân", "#6b6b2f");
+  const { live } = await composed(page, {
+    title: "Ý bạn là ảnh nào?",
+    data: { shots: { rows: [
+      { id: "p1", name: "Mèo trên ghế", photo: "Mèo trên ghế", crop: null, use: null, line: "Ánh sáng ấm" },
+      { id: "p2", name: "Mèo ngoài sân", photo: "Mèo ngoài sân", crop: null, use: null, line: "Nắng gắt" },
+    ] } },
+    tables: [{
+      key: "shots", label: "Ảnh ứng viên", origin: "file", rowId: "id",
+      columns: [
+        { key: "name", label: "Ảnh", type: "text", editable: false }, { key: "photo", label: "Tệp", type: "picture" }, { key: "crop", label: "Khung cắt", type: "crop" },
+        { key: "use", label: "Dùng", type: "boolean" }, { key: "line", label: "Mô tả", type: "text" },
+      ],
+      roles: { label: "name", picture: "photo", crop: "crop", note: "line", choose: { field: "use", mode: "many" } },
+    }],
+    layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.picks@1", rows: "shots", props: { title: "Ảnh ứng viên" } }] },
+  });
+  const card = (id: string) => live.locator(`[data-pick="${id}"]`);
+  await expect(card("p1").locator("img")).toHaveAttribute("src", /^blob:/u, { timeout: 15_000 });
+  await card("p1").locator("[data-pick-choose]").click();
+  await expect(card("p1")).toHaveAttribute("data-chosen", "true");
+  // Said instead of pressed, and the open view follows.
+  await sayEdit(page, { action: "edit", edit: { kind: "choose", table: "shots", row: "p2", chosen: false } });
+  await expect(card("p2")).toHaveAttribute("data-chosen", "false");
+  await expect(card("p1")).toHaveAttribute("data-chosen", "true");
+  await page.screenshot({ path: testInfo.outputPath("picks-phone.png"), fullPage: true });
+
+  await card("p1").locator("summary").click();
+  await card("p1").locator("[data-crop-start]").click();
+  const frame = card("p1").locator("[data-crop-handle]");
+  await frame.focus();
+  for (let step = 0; step < 5; step += 1) await page.keyboard.press("ArrowRight");
+  await expect(card("p1").locator("[data-crop]")).toHaveAttribute("data-crop", "0.15,0.1,0.8,0.8");
+  const corner = await card("p1").locator("[data-crop-corner]").boundingBox();
+  if (corner === null) throw new Error("no corner");
+  const kept = edits(page);
+  await page.mouse.move(corner.x + corner.width - 6, corner.y + corner.height - 6);
+  await page.mouse.down();
+  await page.mouse.move(corner.x - 40, corner.y - 40, { steps: 8 });
+  await page.mouse.up();
+  expect((await kept).status()).toBe(200);
+  const crop = (await card("p1").locator("[data-crop]").getAttribute("data-crop"))?.split(",").map(Number) ?? [];
+  expect(crop[0]).toBe(0.15);
+  expect(crop[2]).toBeLessThan(0.8);
+  await page.screenshot({ path: testInfo.outputPath("picks-crop.png"), fullPage: true });
+  await card("p1").locator("[data-pick-move='later']").press("Enter");
+  await expect.poll(() => live.locator("[data-pick]").evaluateAll((cards) => cards.map((entry) => entry.getAttribute("data-pick")))).toEqual(["p2", "p1"]);
+  // The choice, the crop and the order are what Clark reads before it does anything.
+  const read = await sayEdit(page, { action: "read" });
+  await expect(read).toContainText("0.15,0.1");
+  expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+  for (const target of [card("p1").locator("[data-pick-choose]"), card("p1").locator("[data-pick-leave]")]) expect((await target.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(32);
+});
+
+test("a time filter, photos and notes work together, and changing one of them keeps the filter, the choice and every edit", async ({ page, request }, testInfo) => {
+  test.setTimeout(150_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  await importPicture(request, page, "Sáng sớm", "#8a5a2f");
+  await importPicture(request, page, "Buổi trưa", "#2f8a7d");
+  await importPicture(request, page, "Chiều muộn", "#5a2f8a");
+  const { live } = await composed(page, {
+    title: "Nhật ký một ngày",
+    data: {
+      photos: { rows: [
+        { id: "a", name: "Sáng sớm", photo: "Sáng sớm", hour: 6 }, { id: "b", name: "Buổi trưa", photo: "Buổi trưa", hour: 12 }, { id: "c", name: "Chiều muộn", photo: "Chiều muộn", hour: 17 },
+      ] },
+      notes: { rows: [
+        { id: "k1", text: "Sương còn dày", hour: 6 }, { id: "k2", text: "Bóng gắt", hour: 12 }, { id: "k3", text: "Màu đẹp nhất", hour: 17 },
+      ] },
+    },
+    state: { from: { type: "number", initial: 0 } },
+    tables: [
+      { key: "photos", label: "Ảnh", origin: "file", rowId: "id", columns: [{ key: "name", label: "Ảnh", type: "text" }, { key: "photo", label: "Tệp", type: "picture" }, { key: "hour", label: "Giờ", type: "number", unit: "h" }], roles: { label: "name", picture: "photo" } },
+      { key: "notes", label: "Ghi chú", origin: "user", rowId: "id", roles: { label: "text" }, columns: [{ key: "text", label: "Ghi chú", type: "text" }, { key: "hour", label: "Giờ", type: "number", unit: "h" }] },
+    ],
+    layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.input@1", props: { label: "Từ giờ", kind: "slider", min: 0, max: 24, step: 1 }, on: [{ event: "input.change", steps: [{ op: "set", key: "from" }] }] },
+      { kind: "widget", widget: "canvas.gallery@1", rows: "photos", props: { title: "Ảnh trong ngày" }, feed: [{ op: "filter-range", field: "hour", key: "from", side: "from" }] },
+      { kind: "widget", widget: "canvas.table@1", rows: "notes", props: { title: "Ghi chú" }, feed: [{ op: "filter-range", field: "hour", key: "from", side: "from" }] },
+    ] },
+  });
+  const notes = () => live.locator("[data-section-id='table-1'] tbody tr[data-row-id]").evaluateAll((rows) => rows.map((row) => row.getAttribute("data-row-id")));
+  const pictures = live.locator("[data-section-id='pictures-1'] img");
+  await expect(pictures).toHaveCount(3, { timeout: 15_000 });
+  await page.screenshot({ path: testInfo.outputPath("journal.png"), fullPage: true });
+  const slider = live.getByRole("slider", { name: "Từ giờ" });
+  await slider.focus();
+  for (let hour = 0; hour < 10; hour += 1) await page.keyboard.press("ArrowRight");
+  await expect(pictures).toHaveCount(2);
+  await expect.poll(notes).toEqual(["k2", "k3"]);
+
+  // Three edits of three kinds, then one part is exchanged.
+  const cell = live.locator("[data-cell='k2.text']");
+  await cell.locator("button").click();
+  await cell.locator("input").fill("Bóng gắt, nên che bớt");
+  await cell.locator("input").press("Enter");
+  await live.locator("[data-composition-rules] > summary").click();
+  await live.locator("[data-rank='notes']").selectOption("hour desc");
+  await expect.poll(notes).toEqual(["k3", "k2"]);
+  await sayEdit(page, { action: "edit", edit: { kind: "set", table: "photos", row: "c", cells: { name: "Hoàng hôn" } } });
+  await live.locator("[data-part-widget='table-1']").selectOption("canvas.list@1");
+  await expect(live.locator("[data-section-id='table-1'] [data-widget-role='list'], [data-section-id='table-1'] [data-list-item]").first()).toBeVisible({ timeout: 15_000 });
+  const list = live.locator("[data-section-id='table-1'] [data-list-item]");
+  await expect(list).toHaveCount(2);
+  await expect(list.first()).toContainText("Màu đẹp nhất");
+  await expect(list.nth(1)).toContainText("Bóng gắt, nên che bớt");
+  await expect(slider).toHaveValue("10");
+  await expect(pictures).toHaveCount(2);
+  await expect(live.locator("[data-section-id='pictures-1']")).toContainText("Hoàng hôn");
+  await page.screenshot({ path: testInfo.outputPath("journal-exchanged.png"), fullPage: true });
+  await live.locator("[data-composition-undo]").click();
+  await expect.poll(notes).toEqual(["k3", "k2"]);
+  await expect(cell).toContainText("Bóng gắt, nên che bớt");
+});
+
+test.describe("on a phone, by touch", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+  test("the timeline scrolls by itself, its controls are large enough and the fields set the same values", async ({ page }, testInfo) => {
+    test.setTimeout(120_000);
+    await openApp(page);
+    const { live } = await composed(page, FILM);
+    await item(live, "s2").tap();
+    const fields = live.locator("[data-track-selected='s2']");
+    await expect(fields).toBeVisible();
+    const duration = fields.locator("[data-row-field='scenes.duration']");
+    await duration.fill("9");
+    const kept = edits(page);
+    await duration.press("Enter");
+    expect((await kept).status()).toBe(200);
+    await expect(item(live, "s3")).toHaveAttribute("data-start", "17");
+    await expect(item(live, "v2")).toHaveAttribute("data-stale", "true");
+    expect(await horizontalOverflow(page)).toBeLessThanOrEqual(0);
+    for (const target of [live.locator("[data-composition-undo]"), item(live, "s1"), duration, live.locator("[data-row-remove]").first()]) {
+      expect((await target.boundingBox())?.height ?? 0).toBeGreaterThanOrEqual(44);
+    }
+    await page.screenshot({ path: testInfo.outputPath("timeline-phone.png"), fullPage: true });
+    // The audio is said to fit again by the person, and only then stops saying it does not.
+    await item(live, "v2").tap();
+    await live.locator("[data-track-selected='v2'] [data-stale-sync='v2']").tap();
+    await expect(item(live, "v2")).not.toHaveAttribute("data-stale", "true");
+  });
+});
