@@ -61,6 +61,8 @@ export interface MeshTexts {
   /** It could not be started for a reason of the machine's own, which is in its log. */
   couldNotStart: string;
   alreadyStarted: string;
+  /** How a person who knows better may have work of unknown outcome run again. */
+  stopToRepeat: string;
   /** It was stopped, or went on, while its machine was being asked. */
   noLongerWaiting: string;
   /** Asked to stop work on another machine when none is open there. */
@@ -213,6 +215,7 @@ const VI: MeshTexts = {
   noSuchTask: "Không tìm thấy việc đó trên máy này.",
   couldNotStart: "Máy này không bắt đầu được việc đó, nên chưa có gì chạy.",
   alreadyStarted: "Việc này đã được bắt đầu rồi, nên không bắt đầu lần nữa.",
+  stopToRepeat: "Nếu bạn vẫn muốn chạy lại, hãy bảo tôi dừng việc đó trước rồi yêu cầu lại.",
   noLongerWaiting: "Việc đó không còn chờ được giao nữa, nên không có gì được gửi thêm.",
   nothingToStop: "Không có việc nào trên máy khác để dừng.",
 };
@@ -362,6 +365,7 @@ const EN: MeshTexts = {
   noSuchTask: "That work was not found on this machine.",
   couldNotStart: "This machine could not start it, so nothing has run.",
   alreadyStarted: "This was already started, so it is not started again.",
+  stopToRepeat: "If you still want it run again, tell me to stop that work first and then ask again.",
   noLongerWaiting: "That work is no longer waiting to be handed over, so nothing more was sent.",
   nothingToStop: "There is no work on another machine to stop.",
 };

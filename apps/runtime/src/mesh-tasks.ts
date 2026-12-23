@@ -62,6 +62,7 @@ import {
   putTaskRoute,
   recordRun,
   storedSceneItem,
+  taskEventDocuments,
 } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
@@ -380,8 +381,7 @@ function earlierRun(services: MeshServices, request: { goal: string; resources: 
     const task = getTask(db, route.taskId);
     // One still waiting for the person's answer has not left.
     if (task === undefined || isTerminal(task.state) || task.activeRunId === undefined) return false;
-    const effects = route.lastKnown?.effects;
-    if (task.state === "cancel_requested" && (effects === undefined || effects.submitted + effects.unknown + effects.confirmed === 0)) return false;
+    if (!wentOut(route) && askedToStop(db, task)) return false;
     const earlier = route.document.request;
     if (workKey(earlier.goal, earlier.resources) === wanted) return true;
     const unknown = task.state === "uncertain" || task.state === "reconciling" || route.silentSince !== undefined;
@@ -389,9 +389,27 @@ function earlierRun(services: MeshServices, request: { goal: string; resources: 
   });
 }
 
+/** Whether the person said to stop it, also when nobody was left to answer that and how it ended stayed unknown. */
+function askedToStop(db: MeshServices["runtime"]["db"], task: TaskRecord): boolean {
+  if (task.state === "cancel_requested") return true;
+  return taskEventDocuments(db, { taskId: task.taskId, kind: "task.state_changed", limit: 50 }).some(
+    (change) => (change as { state?: unknown } | null)?.state === "cancel_requested",
+  );
+}
+
+/** Whether the machine that ran it reported anything sent out of it, whatever became of that. */
+function wentOut(route: HomeTaskRoute): boolean {
+  const effects = route.lastKnown?.effects;
+  return effects !== undefined && effects.submitted + effects.unknown + effects.confirmed > 0;
+}
+
 function refusedEarlier(services: MeshServices, route: HomeTaskRoute): Refused {
   const say = meshTexts(ownerLocale(services.runtime));
-  return { kind: "refused", code: "EARLIER_RUN_UNSETTLED", text: say.rejected("EARLIER_RUN_UNSETTLED", labelOf(services, route.nodeId).label, false), taskId: route.taskId };
+  const refused = say.rejected("EARLIER_RUN_UNSETTLED", labelOf(services, route.nodeId).label, false);
+  // Stopping it is how the person says they mean a second run. Not offered once something went out of that machine:
+  // that would be done, or paid for, twice whatever they say here.
+  const text = wentOut(route) ? refused : `${refused} ${say.stopToRepeat}`;
+  return { kind: "refused", code: "EARLIER_RUN_UNSETTLED", text, taskId: route.taskId };
 }
 
 /** Work no node could be given is written down with the reason, since no task exists to carry it. */

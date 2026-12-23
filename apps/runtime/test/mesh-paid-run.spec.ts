@@ -110,6 +110,8 @@ describe("paid work on private footage whose machine goes away", { timeout: 60_0
     // Asked to go on elsewhere, it refuses: that would pay again and take the footage to another owner's machine.
     const elsewhere = await back.ask("POST", "/mesh/tasks", { ...work, node: "máy thuê" });
     expect(elsewhere).toMatchObject({ status: 409, body: { code: "EARLIER_RUN_UNSETTLED", taskId } });
+    // Nor is it told a way round: something already went out of that machine.
+    expect(String(elsewhere.body["message"])).not.toContain("yêu cầu lại");
     expect(tasksOn(cloud)).toEqual([]);
     expect(toCloud.seen.map((request) => request.body.toString("utf8")).join("\n")).not.toMatch(/"delegate"|take-3|synthetic private footage/u);
     expect([gpu.runs(), cloud.runs(), back.runs()]).toEqual([1, 0, 0]);

@@ -382,7 +382,7 @@ const EN_MAP_KEY_PLACE = "Settings → Extensions → Map tiles";
  */
 export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   act_on_notice: "Act on a notice",
-  allow_peer_tasks: "Let another node run work here",
+  allow_peer_tasks: "Let another machine run work here",
   ask_user: "Ask the user a question",
   ask_user_question: "Ask the user a question",
   control_app: "Control the app",

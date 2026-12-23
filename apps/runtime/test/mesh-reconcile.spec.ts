@@ -108,6 +108,11 @@ describe("a hand-over whose acknowledgement was lost", { timeout: 60_000 }, () =
     expect(again).toMatchObject({ status: 409, body: { code: "EARLIER_RUN_UNSETTLED", taskId } });
     expect(gpu.runs()).toBe(1);
     expect(home.runs()).toBe(0);
+
+    // The person may still mean it: they stop that work first, which is their word that a second run is wanted.
+    expect(String(again.body["message"])).toContain("hãy bảo tôi dừng việc đó trước");
+    expect((await home.ask("POST", `/tasks/${taskId}/cancel`)).status).toBe(200);
+    expect((await home.ask("POST", "/mesh/tasks", work(gpu, onHome, { node: "Laptop" }))).body["code"]).not.toBe("EARLIER_RUN_UNSETTLED");
   });
 
   it("is known never to have run when the other machine has not heard of it", async () => {
