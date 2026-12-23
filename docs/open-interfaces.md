@@ -1077,18 +1077,32 @@ sign-in where the person left it instead of offering buttons that would resume i
 one in its newest row only. A sign-in is in memory and is given up after ten minutes without an answer.
 
 `GET /coding-agents` (not in `/openapi.json`) looks for the coding agents this node knows how to run and answers
-`{ posture, agents: [{ descriptor, state }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` is a
+`{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` is a
 `RuntimeDescriptor`; a trait it marks `unknown` has not been established and must not be offered. `state` is `available`,
 `not-installed`, `not-signed-in`, `unsupported` (installed, but not a version or form the node can run) or `unknown`
 (installed, but it did not answer). The look asks each program for its version and whether it is signed in, starts no
 session and reads no sign-in. A node without a task dispatcher answers `503 CODING_AGENTS_UNAVAILABLE`. `posture` is how
-much the next run may touch, `restricted` or `full-access`. It is the preference `execution.codingAgentPosture`, and only
-the person writes or undoes it. Handing work to an agent, guiding it and going on from a run have no route of their own:
+much the next run may touch: `restricted`, `own-copy` (free inside its own copy) or `full-access`. It is the preference
+`execution.codingAgentPosture`, and only the person writes or undoes it. `isolation` says whether this machine can keep a
+program in one folder, or why not (`gap`). `held` says, for an available agent, whether it is kept that way in
+`restricted` runs (`restricted`) and can be started under `own-copy` (`ownCopy`), and names the settings of its own that
+are links and stand in the way (`linkedSettings`). Choosing `own-copy` where `isolation` is not available answers
+`409 ISOLATION_UNAVAILABLE` and stores nothing. Handing work to an agent, guiding it and going on from a run have no route of their own:
 the person asks in the conversation. The run is a task, so it is stopped with `POST /tasks/{id}/cancel` or
 `POST /work/{id}/cancel`, and its entry in `GET /work` names the agent in `agent`. A question a running agent asks waits in
 `GET /inbox` as a `task-approval` while the task stays `running`, and is decided on the ordinary
 `POST /tasks/{taskId}/approvals/{approvalId}/decide`; that route now refuses a request marked by a machine surface with
 `403 PERSON_ONLY` as well.
+
+`GET /coding-agents/copies` lists the working copies those agents left on the node's machine, last changed first:
+`{ copies, omitted }`, at most 200. Each has `copyId`, `project`, `path`, `inUse`, `bytes` (at least that many when
+`bytesExact` is false) and a `digest`, and, where known, `goal`, `agent`, `branch`, `changedAt` and `onlyHere`
+(`{ files, commits, ignored }`, what the project does not have). Without `onlyHere` nobody could read what it holds, which
+counts as holding work. `POST /coding-agents/copies/{copyId}/open` shows it in the file manager of that machine, or answers
+`409 OPEN_UNAVAILABLE`. `POST /coding-agents/copies/{copyId}/remove { digest, discard }` removes it with what is in it and
+keeps its branch. It refuses with `404 COPY_NOT_FOUND`, or `409` and `COPY_IN_USE`, `COPY_CHANGED` (it is no longer the copy
+that `digest` was listed with), `COPY_HOLDS_WORK` (something is only there and `discard` is false) or `COPY_NOT_REMOVED`.
+Both `POST` routes are the person's.
 
 The inbox routes are reachable with the same token but are **not** in `/openapi.json` yet and may change: `GET /inbox`
 (what waits on the person, the notices, the notices snoozed for later, the kinds quieted and the versions skipped),
@@ -1808,7 +1822,7 @@ decision with `403 PERSON_ONLY` for the same reason: approving a guarded action 
 raised), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
 person's execution mode asked about, choosing how much a coding agent may touch
-(`PUT /preferences/execution.codingAgentPosture` and its `/undo`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
+(`PUT /preferences/execution.codingAgentPosture` and its `/undo`), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is

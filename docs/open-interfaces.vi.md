@@ -1100,18 +1100,32 @@ tiếp tục nó; thẻ `/login` chỉ hiện mỗi lần đăng nhập ở hàn
 phút không có câu trả lời.
 
 `GET /coding-agents` (không có trong `/openapi.json`) tìm các coding agent mà node này biết cách chạy và trả về
-`{ posture, agents: [{ descriptor, state }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` là
+`{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` là
 một `RuntimeDescriptor`; khả năng ghi `unknown` là chưa xác lập và không được đưa ra cho người dùng. `state` là
 `available`, `not-installed`, `not-signed-in`, `unsupported` (đã cài nhưng không phải phiên bản hoặc dạng node chạy được)
 hoặc `unknown` (đã cài nhưng không trả lời). Lần tìm chỉ hỏi từng chương trình về phiên bản và đã đăng nhập hay chưa,
 không mở phiên nào và không đọc thông tin đăng nhập. Node không có bộ chạy task trả `503 CODING_AGENTS_UNAVAILABLE`.
-`posture` là mức lượt chạy kế tiếp được chạm tới, `restricted` hoặc `full-access`. Đó là preference
-`execution.codingAgentPosture`, chỉ người dùng mới ghi hoặc hoàn tác được. Giao việc cho agent, chỉ dẫn thêm và làm tiếp
+`posture` là mức lượt chạy kế tiếp được chạm tới: `restricted`, `own-copy` (tự do trong bản sao của nó) hoặc
+`full-access`. Đó là preference `execution.codingAgentPosture`, chỉ người dùng mới ghi hoặc hoàn tác được. `isolation` cho
+biết máy này giữ được một chương trình trong một thư mục hay không, hoặc vì sao không (`gap`). `held` cho biết, với một
+agent sẵn sàng, nó có được giữ như vậy trong lượt `restricted` không (`restricted`) và có khởi động được ở `own-copy`
+không (`ownCopy`), kèm tên các cài đặt của chính nó đang là liên kết và gây cản trở (`linkedSettings`). Chọn `own-copy` ở
+nơi `isolation` không sẵn sàng sẽ nhận `409 ISOLATION_UNAVAILABLE` và không lưu gì. Giao việc cho agent, chỉ dẫn thêm và làm tiếp
 từ một lượt không có route riêng: người dùng yêu cầu trong hội thoại. Lượt chạy là một task, nên dừng bằng
 `POST /tasks/{id}/cancel` hoặc `POST /work/{id}/cancel`, và mục của nó trong `GET /work` ghi tên agent ở `agent`. Câu hỏi
 của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval` trong khi task vẫn `running`, và được quyết định qua
 `POST /tasks/{taskId}/approvals/{approvalId}/decide` như thường lệ; route đó nay cũng từ chối yêu cầu được một bề mặt máy
 đánh dấu bằng `403 PERSON_ONLY`.
+
+`GET /coding-agents/copies` liệt kê các bản sao làm việc mà những agent đó để lại trên máy của node, bản đổi gần nhất
+trước: `{ copies, omitted }`, tối đa 200. Mỗi bản có `copyId`, `project`, `path`, `inUse`, `bytes` (ít nhất chừng đó khi
+`bytesExact` là false) và một `digest`, cùng `goal`, `agent`, `branch`, `changedAt` và `onlyHere`
+(`{ files, commits, ignored }`, những gì dự án không có) khi biết được. Thiếu `onlyHere` nghĩa là không ai đọc được trong
+đó có gì, và được coi là có việc bên trong. `POST /coding-agents/copies/{copyId}/open` mở nó trong trình quản lý tệp của
+máy đó, hoặc trả `409 OPEN_UNAVAILABLE`. `POST /coding-agents/copies/{copyId}/remove { digest, discard }` xóa nó cùng những
+gì bên trong và giữ lại nhánh của nó. Route này từ chối bằng `404 COPY_NOT_FOUND`, hoặc `409` với `COPY_IN_USE`,
+`COPY_CHANGED` (không còn là bản sao đã được liệt kê với `digest` đó), `COPY_HOLDS_WORK` (có thứ chỉ nằm ở đó và `discard`
+là false) hoặc `COPY_NOT_REMOVED`. Cả hai route `POST` là của người dùng.
 
 Các route hộp thư gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi: `GET /inbox`
 (những gì đang chờ người dùng, các thông báo, các thông báo đang hoãn, các loại đang tắt báo và các phiên bản đã bỏ
@@ -1839,7 +1853,7 @@ của con người với `403 PERSON_ONLY` vì cùng lý do đó: duyệt hành 
 chạy raise ra), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
 cài mà chế độ thực thi của người dùng đã hỏi, chọn mức coding agent được chạm tới
-(`PUT /preferences/execution.codingAgentPosture` và `/undo` của nó), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
+(`PUT /preferences/execution.codingAgentPosture` và `/undo` của nó), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm
 (`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), gửi ảnh tới dịch vụ ảnh, hỏi lại, quyết định về kết quả hoặc đổi key của dịch vụ
