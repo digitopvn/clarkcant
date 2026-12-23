@@ -1,0 +1,228 @@
+import type { AppIntentLocale, CodingAgentPosture } from "@clarkcant/contracts";
+
+import type { AgentQuestion } from "./protocol.ts";
+
+/**
+ * What the node says about a coding agent's run, in the owner's language. An agent's own words, and the name of a
+ * project or a command, are quoted as they were given and never blended into the host's sentence.
+ */
+
+/** Why a run did not start, did not finish, or ended without saying how. */
+export type CodingAgentProblem =
+  | "not-installed"
+  | "not-signed-in"
+  | "unsupported"
+  | "no-answer"
+  | "request-changed"
+  | "no-resume"
+  | "no-session"
+  | "checkout-gone"
+  | "checkout-busy"
+  | "secret"
+  | "not-started"
+  | "failed"
+  | "signed-out"
+  | "no-result"
+  | "unverified"
+  | "patch-changed"
+  | "patch-unreadable"
+  | "review-empty";
+
+export interface CodingAgentRefusal {
+  code: "coding-agent";
+  problem: CodingAgentProblem;
+  agent: string;
+  /** What the agent said about it. Its words, not the host's. */
+  detail?: string;
+}
+
+interface AgentTexts {
+  problem: (reason: CodingAgentRefusal) => string;
+  changed: (agent: string, posture: CodingAgentPosture) => string;
+  unchanged: (agent: string, posture: CodingAgentPosture) => string;
+  refusedSome: string;
+  said: (words: string) => string;
+  /** The effect the person is asked to approve before a run starts. */
+  startEffect: (input: { agent: string; posture: CodingAgentPosture; project: string; goal: string; review: boolean }) => string;
+  startParked: (agent: string) => string;
+  /** One thing a running agent asks for, as the inbox shows it. */
+  request: (agent: string, question: AgentQuestion) => string;
+  requestGranted: (agent: string) => string;
+  requestDenied: (agent: string) => string;
+  interrupted: (goal: string, agent: string, resumable: boolean) => string;
+  /** What goes on from earlier work, and a review, are called in the person's work list. */
+  carryOn: (goal: string) => string;
+  reviewGoal: (author: string, goal: string) => string;
+  reviewTitle: (agent: string) => string;
+  reviewSummary: (reviewer: string, author: string) => string;
+  reviewed: (reviewer: string, author: string) => string;
+  /** The language a review is asked for in, named for the agent. */
+  reviewLanguage: string;
+}
+
+const EN: AgentTexts = {
+  problem: ({ problem, agent, detail }) => {
+    const quoted = detail === undefined ? "" : ` ${agent} said: “${detail}”`;
+    switch (problem) {
+      case "not-installed":
+        return `${agent} was not found on this machine, so nothing was started. Install it, make sure its command works in a terminal, then ask again.`;
+      case "not-signed-in":
+        return `${agent} is installed but not signed in, so nothing was started. Sign in once in a terminal, then ask again. Clark never reads its sign-in.`;
+      case "unsupported":
+        return `This version of ${agent} cannot be run by Clark, so nothing was started. Update it, then ask again.`;
+      case "no-answer":
+        return `${agent} is installed but did not answer when Clark checked it, so nothing was started. Try it once in a terminal, then ask again.`;
+      case "request-changed":
+        return "The project, its Git revision or the request changed before this could start, so nothing was started. Ask again.";
+      case "no-resume":
+        return `${agent} kept no session for that run, so it cannot carry on where it stopped. Nothing was started. You can start it again from the files as they are.`;
+      case "no-session":
+        return `${agent} could not go back to that session, so it did not carry on where it stopped. The files are unchanged. You can start it again from the files as they are.${quoted}`;
+      case "checkout-gone":
+        return "The separate copy that run worked in is gone or was moved, so nothing was started. Start new work instead.";
+      case "checkout-busy":
+        return "Another run is still using that separate copy, so nothing was started. Wait for it, or stop it first.";
+      case "secret":
+        return `This would send what looks like a password or key to ${agent}, so it was not sent. Remove it and ask again.`;
+      case "not-started":
+        return `${agent} could not be started on this machine.`;
+      case "failed":
+        return `${agent} stopped with an error. Whatever it changed is still in its separate copy.${quoted}`;
+      case "signed-out":
+        return `${agent} could not work because its sign-in is missing or no longer valid. Sign in once in a terminal, then ask again.${quoted}`;
+      case "no-result":
+        return `${agent} ended without saying how its work went, so the outcome is unknown. Whatever it changed is still in its separate copy. You can have it carry on where it stopped, or start again from those files.`;
+      case "unverified":
+        return `${agent} says it finished, but Clark could not read its changes back, so they are not confirmed. Check its separate copy.`;
+      case "patch-changed":
+        return "Those changes were edited after the review was asked for, so the review was dropped. Ask for a new one.";
+      case "patch-unreadable":
+        return "Those changes cannot be given to a reviewer: they are too large, not plain text, or can no longer be read.";
+      case "review-empty":
+        return `${agent} finished without a review.`;
+    }
+  },
+  changed: (agent, posture) =>
+    `${agent} finished. Its changes are in a separate copy of the project; review them before you use them.` +
+    (posture === "full-access" ? " It ran with full access to this machine." : ""),
+  unchanged: (agent, posture) =>
+    `${agent} finished and changed no files.` + (posture === "full-access" ? " It ran with full access to this machine." : ""),
+  refusedSome: "Some of what it asked to do was refused.",
+  said: (words) => `It said: “${words}”`,
+  startEffect: ({ agent, posture, project, goal, review }) => review
+    ? `Have ${agent} read one set of changes to ${project} and report on them. It changes nothing.`
+    : `Have ${agent} work in a separate copy of ${project}, ` +
+      (posture === "full-access"
+        ? "with full access to this machine: it can run any command, use the network and change files anywhere."
+        : "where it can only write inside that copy.") + `\n${goal}`,
+  startParked: (agent) => `Open the inbox to review starting ${agent}.`,
+  request: (agent, { kind, target, cwd, reason }) => {
+    const what = kind === "command"
+      ? `run “${target ?? ""}”${cwd === undefined ? "" : ` in ${cwd}`}, outside its limits`
+      : kind === "network" ? `connect to ${target ?? ""}` : "change files outside its separate copy";
+    return `${agent} asks to ${what}, once.${reason === undefined ? "" : ` Its reason: “${reason}”`}`;
+  },
+  requestGranted: (agent) => `Allowed once. ${agent} is carrying on.`,
+  requestDenied: (agent) => `Denied. ${agent} was told no and is carrying on without it.`,
+  interrupted: (goal, agent, resumable) =>
+    `The node restarted while ${agent} was working on “${goal}”, so its outcome is unknown. Nothing was started again. ` +
+    (resumable
+      ? `Ask me to have ${agent} carry on where it stopped, or to start again from the files as they are.`
+      : `${agent} left no session to go back to; ask me to start again from the files as they are.`),
+  carryOn: (goal) => `Carry on with: ${goal}`,
+  reviewGoal: (author, goal) => `Review ${author}'s changes for: ${goal}`,
+  reviewTitle: (agent) => `${agent}'s review`,
+  reviewSummary: (reviewer, author) => `${reviewer} read these changes by ${author}. This is feedback, not an approval.`,
+  reviewed: (reviewer, author) => `${reviewer} reviewed the changes by ${author}.`,
+  reviewLanguage: "English",
+};
+
+const VI: AgentTexts = {
+  problem: ({ problem, agent, detail }) => {
+    const quoted = detail === undefined ? "" : ` ${agent} báo: “${detail}”`;
+    switch (problem) {
+      case "not-installed":
+        return `Không tìm thấy ${agent} trên máy này nên chưa bắt đầu gì. Hãy cài đặt, thử lệnh của nó trong terminal rồi yêu cầu lại.`;
+      case "not-signed-in":
+        return `${agent} đã cài nhưng chưa đăng nhập nên chưa bắt đầu gì. Hãy đăng nhập một lần trong terminal rồi yêu cầu lại. Clark không bao giờ đọc thông tin đăng nhập của nó.`;
+      case "unsupported":
+        return `Clark không chạy được phiên bản ${agent} này nên chưa bắt đầu gì. Hãy cập nhật rồi yêu cầu lại.`;
+      case "no-answer":
+        return `${agent} đã cài nhưng không trả lời khi Clark kiểm tra nên chưa bắt đầu gì. Hãy thử chạy nó trong terminal rồi yêu cầu lại.`;
+      case "request-changed":
+        return "Dự án, phiên bản Git hoặc yêu cầu đã thay đổi trước khi bắt đầu nên chưa chạy gì. Hãy yêu cầu lại.";
+      case "no-resume":
+        return `${agent} không giữ phiên của lượt đó nên không thể làm tiếp từ chỗ dừng. Chưa bắt đầu gì. Bạn có thể cho nó bắt đầu lại từ các tệp hiện có.`;
+      case "no-session":
+        return `${agent} không quay lại được phiên đó nên chưa làm tiếp từ chỗ dừng. Các tệp vẫn giữ nguyên. Bạn có thể cho nó bắt đầu lại từ các tệp hiện có.${quoted}`;
+      case "checkout-gone":
+        return "Bản sao riêng của lượt đó không còn hoặc đã bị chuyển đi nên chưa bắt đầu gì. Hãy giao việc mới.";
+      case "checkout-busy":
+        return "Một lượt khác vẫn đang dùng bản sao riêng đó nên chưa bắt đầu gì. Hãy đợi hoặc dừng lượt đó trước.";
+      case "secret":
+        return `Nội dung này có vẻ chứa mật khẩu hoặc khóa nên chưa được gửi cho ${agent}. Hãy bỏ phần đó rồi yêu cầu lại.`;
+      case "not-started":
+        return `Không khởi động được ${agent} trên máy này.`;
+      case "failed":
+        return `${agent} dừng vì lỗi. Những gì nó đã sửa vẫn nằm trong bản sao riêng.${quoted}`;
+      case "signed-out":
+        return `${agent} không làm được vì chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Hãy đăng nhập một lần trong terminal rồi yêu cầu lại.${quoted}`;
+      case "no-result":
+        return `${agent} đã thoát mà không báo kết quả nên chưa rõ việc đến đâu. Những gì nó đã sửa vẫn nằm trong bản sao riêng. Bạn có thể cho nó làm tiếp từ chỗ dừng hoặc bắt đầu lại từ các tệp đó.`;
+      case "unverified":
+        return `${agent} báo đã xong nhưng Clark không đọc lại được thay đổi nên chưa thể xác nhận. Hãy kiểm tra bản sao riêng.`;
+      case "patch-changed":
+        return "Các thay đổi đã được sửa tiếp sau khi yêu cầu xem xét nên bản nhận xét bị bỏ. Hãy yêu cầu lại.";
+      case "patch-unreadable":
+        return "Không thể đưa các thay đổi này cho bên xem xét: chúng quá lớn, không phải văn bản thuần hoặc không còn đọc được.";
+      case "review-empty":
+        return `${agent} kết thúc mà không có nhận xét nào.`;
+    }
+  },
+  changed: (agent, posture) =>
+    `${agent} đã làm xong. Thay đổi nằm trong một bản sao riêng của dự án; hãy xem lại trước khi dùng.` +
+    (posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này." : ""),
+  unchanged: (agent, posture) =>
+    `${agent} đã làm xong và không sửa tệp nào.` + (posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này." : ""),
+  refusedSome: "Một số việc nó muốn làm đã bị từ chối.",
+  said: (words) => `Nó báo: “${words}”`,
+  startEffect: ({ agent, posture, project, goal, review }) => review
+    ? `Cho ${agent} đọc một bộ thay đổi của ${project} rồi nhận xét. Nó không sửa gì.`
+    : `Cho ${agent} làm việc trong một bản sao riêng của ${project}, ` +
+      (posture === "full-access"
+        ? "với toàn quyền trên máy này: nó có thể chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu."
+        : "và chỉ được ghi trong bản sao đó.") + `\n${goal}`,
+  startParked: (agent) => `Mở hộp thư để duyệt việc khởi động ${agent}.`,
+  request: (agent, { kind, target, cwd, reason }) => {
+    const what = kind === "command"
+      ? `chạy “${target ?? ""}”${cwd === undefined ? "" : ` trong ${cwd}`}, vượt giới hạn của nó`
+      : kind === "network" ? `kết nối tới ${target ?? ""}` : "sửa tệp bên ngoài bản sao riêng";
+    return `${agent} xin ${what}, một lần.${reason === undefined ? "" : ` Lý do nó đưa ra: “${reason}”`}`;
+  },
+  requestGranted: (agent) => `Đã cho phép một lần. ${agent} đang làm tiếp.`,
+  requestDenied: (agent) => `Đã từ chối. ${agent} được báo là không và đang làm tiếp mà không có việc đó.`,
+  interrupted: (goal, agent, resumable) =>
+    `Node khởi động lại khi ${agent} đang làm “${goal}” nên chưa rõ kết quả. Tui không tự chạy lại. ` +
+    (resumable
+      ? `Bạn có thể bảo tui cho ${agent} làm tiếp từ chỗ dừng, hoặc bắt đầu lại từ các tệp hiện có.`
+      : `${agent} không để lại phiên nào để quay lại; bạn có thể bảo tui bắt đầu lại từ các tệp hiện có.`),
+  carryOn: (goal) => `Làm tiếp: ${goal}`,
+  reviewGoal: (author, goal) => `Nhận xét các thay đổi của ${author} cho việc: ${goal}`,
+  reviewTitle: (agent) => `Nhận xét của ${agent}`,
+  reviewSummary: (reviewer, author) => `${reviewer} đã đọc các thay đổi này của ${author}. Đây là góp ý, không phải phê duyệt.`,
+  reviewed: (reviewer, author) => `${reviewer} đã nhận xét các thay đổi của ${author}.`,
+  reviewLanguage: "Vietnamese",
+};
+
+export function agentTexts(locale: AppIntentLocale): AgentTexts {
+  return locale === "en" ? EN : VI;
+}
+
+/** What the task records and a peer would be told: the same sentence, always in English. */
+export function codingAgentProblemMessage(reason: CodingAgentRefusal): string {
+  return EN.problem(reason);
+}
+
+export function codingAgentProblemText(reason: CodingAgentRefusal, locale: AppIntentLocale): string {
+  return agentTexts(locale).problem(reason);
+}

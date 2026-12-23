@@ -36,7 +36,8 @@ const STATE_LABEL: Record<WorkView["state"], string> = {
 
 function describe(view: WorkView): string {
   const place = view.position === undefined ? "" : ` (thứ ${String(view.position)} trong hàng chờ)`;
-  return `- ${view.workId} · ${KIND_LABEL[view.kind]} · ${STATE_LABEL[view.state]}${place} · ${view.title}`;
+  const agent = view.agent === undefined ? "" : ` · ${view.agent}`;
+  return `- ${view.workId} · ${KIND_LABEL[view.kind]}${agent} · ${STATE_LABEL[view.state]}${place} · ${view.title}`;
 }
 
 export function createWorkTools(input: {

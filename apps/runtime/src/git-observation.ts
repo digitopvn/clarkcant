@@ -7,9 +7,10 @@ import {
   type GitObservationBinding, type GitObservationResponse, type RunRecord, type TaskRecord,
 } from "@clarkcant/contracts";
 import { decideExecution, executionIntentOf, readExecutionPolicy } from "@clarkcant/core";
-import { checkSelectedFileDiff, compareReviewedPatches, managedRepositoryId } from "@clarkcant/project-work";
+import { checkSelectedFileDiff, checkWholeDiff, compareReviewedPatches, managedRepositoryId } from "@clarkcant/project-work";
 import { allRows, getTask, parseJson } from "@clarkcant/storage";
 
+import { codingAgentOf, validCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { ownerHostText } from "./host-text.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { readableDraftRepository } from "./readme-review.ts";
@@ -21,12 +22,18 @@ import { readWorkerUsage } from "./worker-usage.ts";
 
 type Services = Pick<NodeServices, "runtime" | "conductor" | "projects">;
 
+/** What the card and the patch contract carry. A larger patch is read where it is, in the run's own checkout. */
+const PATCH_BYTES = 32 * 1024;
+
 /** Only the local dispatcher records Git evidence for a bound project task. No Git commands at settlement. */
 function recordedRun({ runtime, conductor, projects }: Services, task: TaskRecord, conversationId: string) {
   const { nodeId } = conductor;
   const edit = task.origin?.kind === "interactive" && task.origin.symbolEdit;
+  const agent = codingAgentOf(task);
   if ((task.origin?.kind !== "persistent" && task.origin?.kind !== "interactive") ||
-      (task.origin.kind === "interactive" && (!edit || !validSymbolEdit(conductor, projects, runtime.identity.ownerPrincipalId, task))) ||
+      (task.origin.kind === "interactive" && !(agent
+        ? !agent.review && validCodingAgentTask(conductor, projects, runtime.identity.ownerPrincipalId, task)
+        : edit && validSymbolEdit(conductor, projects, runtime.identity.ownerPrincipalId, task))) ||
       task.origin.principalId !== runtime.identity.ownerPrincipalId ||
       task.homeNodeId !== nodeId || task.executionNodeId !== nodeId || task.conversationId !== conversationId ||
       (task.state !== "succeeded" && task.state !== "failed") ||
@@ -59,7 +66,8 @@ function recordedRun({ runtime, conductor, projects }: Services, task: TaskRecor
     if (!binding.success || bindings.some((b) => b.repositoryId === binding.data.repositoryId)) return;
     bindings.push(binding.data);
   }
-  if (!bindings.length || (edit && (bindings.length !== 1 || bindings[0]?.baseSha !== edit.head))) return;
+  const pinned = agent?.head ?? (edit ? edit.head : undefined);
+  if (!bindings.length || (pinned && (bindings.length !== 1 || bindings[0]?.baseSha !== pinned))) return;
   return { bindings, record: run, endedAt: run.endedAt };
 }
 
@@ -79,13 +87,17 @@ export function gitObservationCard(services: Services, task: TaskRecord, convers
 
 interface AuthorizedRepository {
   repoPath: string;
-  selected?: { file: string; run: RunRecord };
+  /** The run whose patch may be opened. With a `file`, only that file; without one, everything the run changed. */
+  selected?: { file?: string; run: RunRecord };
+  /** The task whose checkout the run worked in, when that is an earlier one. */
+  checkoutTaskId?: string;
 }
 
 function authorizedRepository(services: Services, taskId: string, binding: GitObservationBinding): AuthorizedRepository | undefined {
   const { runtime, projects, conductor } = services;
   const task = getTask(runtime.db, taskId);
-  if (task?.origin?.kind === "interactive" && !task.origin.symbolEdit) {
+  const agent = task && codingAgentOf(task);
+  if (task?.origin?.kind === "interactive" && !task.origin.symbolEdit && !agent) {
     const repoPath = readableDraftRepository(services, taskId, binding);
     return repoPath ? { repoPath } : undefined;
   }
@@ -101,11 +113,12 @@ function authorizedRepository(services: Services, taskId: string, binding: GitOb
     if (resource.kind !== "repository") continue;
     try {
       if (ownsReadmeProject(projects, resource.path) &&
-          managedRepositoryId(taskId, resource.path) === binding.repositoryId) {
+          managedRepositoryId(agent?.continues?.checkoutTaskId ?? taskId, resource.path) === binding.repositoryId) {
         const edit = task.origin?.kind === "interactive" ? task.origin.symbolEdit : undefined;
         return {
           repoPath: resource.path,
-          ...(edit && task.state === "succeeded" ? { selected: { file: edit.path, run: run.record } } : {}),
+          ...((edit || agent) && task.state === "succeeded" ? { selected: { ...(edit && { file: edit.path }), run: run.record } } : {}),
+          ...(agent?.continues && { checkoutTaskId: agent.continues.checkoutTaskId }),
         };
       }
     } catch {
@@ -142,6 +155,37 @@ export async function checkGitObservation(
   }
 }
 
+/**
+ * The patch of one exact revision of a coding agent's run, for another agent to read. The same checks as opening it,
+ * with room for a larger one: it goes to a reviewer, not into a card.
+ */
+export async function readAgentPatch(
+  services: Services, taskId: string, request: Pick<SelectedPatchRequest, "binding" | "headSha" | "digest">, maxBytes: number,
+  signal?: AbortSignal,
+): Promise<{ status: "available"; patch: string; observedAt: string } | { status: "changed" | "unavailable" }> {
+  const { binding, headSha, digest } = request;
+  try {
+    const repo = authorizedRepository(services, taskId, binding);
+    if (!repo?.selected || repo.selected.file !== undefined) return { status: "unavailable" };
+    const result = await checkWholeDiff(repo.selected.run, {
+      taskId, runId: binding.runId, taskRevision: binding.taskRevision, repoPath: repo.repoPath,
+      worktreesDir: join(services.runtime.dataDir, "worktrees"), headSha, digest, maxBytes,
+      ...(repo.checkoutTaskId && { checkoutTaskId: repo.checkoutTaskId }),
+    }, services.conductor.now, signal);
+    if (result.status !== "available") return result;
+    if (!isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo)) return { status: "unavailable" };
+    return { status: "available", patch: result.patch, observedAt: result.live.observedAt };
+  } catch {
+    return { status: "unavailable" };
+  }
+}
+
+/** The changes a coding agent's run recorded, as every later question about that run names them. */
+export function agentRunBinding(services: Services, taskId: string): GitObservationBinding | undefined {
+  const task = getTask(services.runtime.db, taskId);
+  return task && codingAgentOf(task) ? recordedRun(services, task, task.conversationId)?.bindings[0] : undefined;
+}
+
 /** Open only the revision the person just compared. No patch in history, logs or model context. */
 export async function previewSelectedPatch(
   services: Services, taskId: string, request: SelectedPatchRequest,
@@ -155,11 +199,15 @@ export async function previewSelectedPatch(
     const { run, file } = repo.selected;
     const deadline = AbortSignal.timeout(26_000);
     const lifetime = signal ? AbortSignal.any([signal, deadline]) : deadline;
-    const read = () => checkSelectedFileDiff(run, {
+    const revision = {
       taskId, runId: binding.runId, taskRevision: binding.taskRevision,
-      repoPath: repo.repoPath, worktreesDir: join(services.runtime.dataDir, "worktrees"),
-      selectedFile: file, headSha, digest, allowClean: sinceReview !== undefined,
-    }, services.conductor.now, lifetime);
+      repoPath: repo.repoPath, worktreesDir: join(services.runtime.dataDir, "worktrees"), headSha, digest,
+    };
+    const read = () => file === undefined
+      ? checkWholeDiff(run, { ...revision, maxBytes: PATCH_BYTES, ...(repo.checkoutTaskId && { checkoutTaskId: repo.checkoutTaskId }) },
+          services.conductor.now, lifetime)
+      : checkSelectedFileDiff(run, { ...revision, selectedFile: file, allowClean: sinceReview !== undefined },
+          services.conductor.now, lifetime);
     const authorized = () => !lifetime.aborted && isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo);
     let result = await read();
     if (!authorized()) return unavailable;

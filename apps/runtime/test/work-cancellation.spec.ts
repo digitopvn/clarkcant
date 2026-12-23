@@ -224,6 +224,22 @@ it("binds only one exact live target to the person's current request", async () 
   expect(stale?.take(nodeWork().list().find((job) => job.title === report)!.workId)).toBe(false);
 });
 
+it("binds an agent's name to the one run that agent has, and to none when it has two", () => {
+  const run = (workId: string, agent: string) => ({
+    workId, kind: "task" as const, title: `Work ${workId}`, state: "running" as const, conversationId, startedAt: services.conductor.now(), agent,
+  });
+  const runs = [run("task_one", "Claude Code"), run("task_two", "Codex")];
+  nodeWork().addSource({ kind: "task", list: () => runs, cancel: () => true });
+  const target = (text: string) => workStopTarget({ conversationId, origin: "person", text });
+  expect(target("Stop Claude")?.take("task_two")).toBe(false);
+  expect(target("Stop Claude")?.take("task_one")).toBe(true);
+  expect(target("Dừng Codex")?.take("task_two")).toBe(true);
+  expect(target("Stop Clau")).toBeUndefined();
+  runs.push(run("task_three", "Codex"));
+  expect(target("Dừng Codex")).toBeUndefined();
+  expect(target("Stop task_three")?.take("task_three")).toBe(true);
+});
+
 it("requires the selected work reference to agree with the live title and the accepted message", () => {
   const workId = nodeWork().list().find((job) => job.title === report)!.workId;
   const input = { conversationId, userMessageId: "msg_pick", attached: true, origin: "person", text: "Cancel @" + report } as const;

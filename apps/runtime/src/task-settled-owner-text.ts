@@ -1,6 +1,7 @@
 import type { AppIntentLocale } from "@clarkcant/contracts";
 import { type PolicyRefusal, type SuccessGateReason, type TaskSettleReason, quotedEffectIntent } from "@clarkcant/core";
 
+import { codingAgentProblemText } from "./coding-agents/texts.ts";
 import { hostText } from "./host-text.ts";
 import { durationWords } from "./run-command.ts";
 import type { DispatchRefusal } from "./task-settled-text.ts";
@@ -84,6 +85,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
       return `the token budget of ${String(reason.maxTokens)} was exceeded (the worker used ${String(reason.used)}); the run already happened but is not accepted, and can be retried with a higher budget`;
     case "worker-failed":
       return `the worker could not run: ${quoted(reason.detail)}`;
+    case "coding-agent":
+      return codingAgentProblemText(reason, "en");
     case "shutting-down":
       return "this node is shutting down; the task was not run and can be retried once the node is back";
     case "queue-full":
@@ -147,6 +150,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return `đã vượt giới hạn ${String(reason.maxTokens)} token (worker đã dùng ${String(reason.used)}); lần chạy đã diễn ra nhưng kết quả không được nhận, và có thể chạy lại với giới hạn cao hơn`;
     case "worker-failed":
       return `worker không chạy được: ${quoted(reason.detail)}`;
+    case "coding-agent":
+      return codingAgentProblemText(reason, "vi");
     case "shutting-down":
       return "node này đang tắt; việc chưa được chạy và có thể thử lại khi node chạy lại";
     case "queue-full":

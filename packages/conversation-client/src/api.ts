@@ -10,6 +10,7 @@ import type {
   AppearanceResponse,
   AutonomySettings,
   ChangelogView,
+  CodingAgentsResponse,
   CompositionGraph,
   ConnectionStatus,
   DecisionProviderId,
@@ -41,6 +42,7 @@ import type {
 } from "@clarkcant/contracts";
 
 import {
+  codingAgentsResponseSchema,
   COMPOSER_SURFACE_HEADER,
   MAP_TILES_OFFLINE_REASONS,
   appIntentDecisionSchema,
@@ -1831,6 +1833,11 @@ export class GatewayClient {
   /** Who answers Clark's decisions on this node, with which model, a key from where, and the last call. Never a key. */
   async decisionProvider(): Promise<{ decisionProvider: DecisionProviderView }> {
     return this.#call("GET", "/decision-provider");
+  }
+
+  /** The coding agents the node finds installed now, and whether each can be handed work. Starts none of them. */
+  async codingAgents(signal: AbortSignal): Promise<CodingAgentsResponse> {
+    return codingAgentsResponseSchema.parse(await this.#call("GET", "/coding-agents", undefined, { cache: "no-store", signal }));
   }
 
   /** The person's choice of decision provider, or `null` to follow the node's environment. Applies from the next decision. */

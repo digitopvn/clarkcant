@@ -122,6 +122,23 @@ export async function captureProjectRevision(
   }
 }
 
+/** The pinned commit is still in that same repository. Unlike the check below, its branches may have moved since. */
+export async function verifyPinnedCommit(
+  input: ProjectRevision & { pinnedBranch: PinnedProjectBranch },
+): Promise<void> {
+  const { root, expectedHead, pinnedBranch: pin } = input;
+  const { signal, git } = inspection(root, input.signal);
+  try {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(expectedHead) || relative(root, realpathSync.native(root)) ||
+      await identity(root, pin.projectId, signal, true) !== pin.repositoryId || !(await repository(git, root)) ||
+      decode(await git("cat-file", "-t", expectedHead)).trim() !== "commit") throw new Error("Unknown commit.");
+  } catch {
+    // Git diagnostics can contain private paths.
+    input.signal?.throwIfAborted();
+    throw new Error("The pinned commit could not be verified.");
+  }
+}
+
 export async function verifyProjectRevision(
   input: ProjectRevision & { pinnedBranch: PinnedProjectBranch },
 ): Promise<void> {

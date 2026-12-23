@@ -50,7 +50,10 @@ export function workStopTarget(
     }
     if (name.startsWith("@") || /^(?:this|that|it|job|task|one|việc|đó|nó|này)$/iu.test(name)) return false;
     const title = job.title.normalize();
-    return job.workId === name || title === subject || title === name;
+    // “Stop Codex” names the run that agent has. Two runs of one agent match twice, and the person is asked which.
+    const agent = job.agent?.toLowerCase();
+    const said = name.toLowerCase();
+    return job.workId === name || title === subject || title === name || agent === said || agent?.startsWith(said + " ") === true;
   });
   const job = matches[0];
   if (matches.length !== 1 || !job) return;

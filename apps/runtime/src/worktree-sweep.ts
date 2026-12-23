@@ -2,6 +2,7 @@ import { isTerminal, type Instant } from "@clarkcant/contracts";
 import { findManagedWorktrees, pinnedCheckoutLocation, removeEmptyTaskFolder, removeManagedWorktree, type FoundWorktree } from "@clarkcant/project-work";
 import { effectsForTask, getTask, messageById } from "@clarkcant/storage";
 
+import { codingAgentOf, isCodingAgentTask, validCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { ownerHostText } from "./host-text.ts";
 import { draftLocationMessageId, readmeUndoId } from "./readme-review.ts";
 import { recordNodeNotice } from "./notices.ts";
@@ -36,6 +37,21 @@ export async function sweepTaskWorktrees(
   for (const worktree of await findManagedWorktrees({ worktreesDir: input.worktreesDir })) {
     const task = getTask(services.runtime.db, worktree.taskId);
     if (task === undefined) continue;
+    const agentWork = codingAgentOf(task);
+    // What a coding agent wrote, and what it may be asked to go on from, is only in its copy: kept like an edit's.
+    if (isCodingAgentTask(task) && agentWork?.review === undefined) {
+      const resource = task.resources?.[0];
+      if (agentWork === undefined || resource?.kind !== "repository" || (!isTerminal(task.state) && task.state !== "uncertain") ||
+          !validCodingAgentTask(services.conductor, services.projects, services.runtime.identity.ownerPrincipalId, task)) continue;
+      const location = pinnedCheckoutLocation({
+        taskId: task.taskId, worktreesDir: input.worktreesDir, repoPath: resource.path, pinnedBranch: agentWork.pinnedBranch, freshAt: agentWork.head,
+      });
+      if (location?.path === worktree.path && location.branch === worktree.branch) {
+        sweep.kept.push({ taskId: task.taskId, ...location });
+        reportPinnedLocation(services, { taskId: task.taskId, conversationId: task.conversationId, ...location });
+      }
+      continue;
+    }
     if (isSymbolEditTask(task)) {
       if (task.origin?.kind !== "interactive" || !task.origin.symbolEdit) continue;
       if (!isTerminal(task.state) && task.state !== "uncertain") continue;
@@ -53,7 +69,8 @@ export async function sweepTaskWorktrees(
       }
       continue;
     }
-    if (!isTerminal(task.state)) continue;
+    // An interrupted review wrote nothing, so its copy goes like a finished one's.
+    if (!isTerminal(task.state) && !(agentWork !== undefined && task.state === "uncertain")) continue;
     if (!worktree.dirty) {
       // An interrupted reverse patch can leave an apparently clean checkout pending reconciliation.
       if (task.origin?.kind === "interactive" && task.origin.readmeImages) {

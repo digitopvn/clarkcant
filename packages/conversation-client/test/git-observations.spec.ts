@@ -306,12 +306,12 @@ describe("inspecting the selected file against its admitted base", () => {
     expect(pending).not.toContain("<pre");
     const patch = selectedPatchResponseSchema.parse(available);
     const html = view(observed, "en", patch);
-    expect(html).toContain("Selected file against base aaaaaaaaaaaa");
+    expect(html).toContain("Patch against base aaaaaaaaaaaa");
     expect(html).toContain(new Intl.DateTimeFormat("en", { dateStyle: "medium", timeStyle: "medium" }).format(new Date(available.observedAt)));
     expect(html).toContain('tabindex="0" data-selected-patch="true"');
     expect(html).toContain("+&lt;img src=x onerror=alert(1)&gt;");
     expect(html).not.toMatch(/<img|href=|approved|reviewed|data-diff-keyboard/u);
-    expect(view(observed, "vi", patch)).toContain("Tệp đã chọn so với commit gốc aaaaaaaaaaaa");
+    expect(view(observed, "vi", patch)).toContain("Bản vá so với commit gốc aaaaaaaaaaaa");
     for (const status of ["pending", "failed", "unavailable"] as const) {
       expect(view({ status }, "en", patch)).not.toContain("data-selected-patch");
     }
@@ -571,7 +571,7 @@ describe("inspecting the selected file against its admitted base", () => {
     expect(html).toContain('tabindex="0" data-since-review-patch="true" aria-label="Changes since this review"');
     expect(html).toContain("-Reviewed\n+&lt;script&gt;alert(1)&lt;/script&gt;");
     expect(html).not.toMatch(/<script|work_review/u);
-    expect(html.indexOf("data-since-review-patch")).toBeLessThan(html.indexOf("Selected file against base"));
+    expect(html.indexOf("data-since-review-patch")).toBeLessThan(html.indexOf("Patch against base"));
     expect(html).toContain('data-selected-patch="true"');
     expect(html).toContain("only the current patch against the base commit");
     expect(html).toContain('aria-disabled="false">Review this patch</button>');
@@ -596,7 +596,7 @@ describe("inspecting the selected file against its admitted base", () => {
       const html = view(checked, "en", patch, { patchReview });
       expect(html).toContain('data-since-review-status="unavailable"');
       expect(html).toContain('data-selected-patch="true"');
-      expect(html).toContain("Selected file against base");
+      expect(html).toContain("Patch against base");
       expect(html).not.toMatch(/data-since-review-patch|-Reviewed|still match/u);
       expect(view(checked, "vi", patch, { patchReview })).toContain("Không thể so sánh với bản đã rà soát");
     }
@@ -631,6 +631,11 @@ describe("inspecting the selected file against its admitted base", () => {
     expect(html).not.toMatch(/<img|href=|work_review|data-patch-review-(?:request|comparison|stop)|data-selected-patch|data-approval/u);
     expect(draw(reviewed, { locale: "vi" }).html).toContain("Bản đã rà soát");
     expect(draw({ ...reviewed, patchReview: { ...patchReview, estimatedCostUsd: undefined } }).html).not.toContain("Estimated cost");
+    // A reviewer that says nothing about usage is named without a count, never with a made-up one.
+    const { tokens: _, estimatedCostUsd: __, ...unmetered } = patchReview;
+    const named = draw({ ...reviewed, patchReview: { ...unmetered, model: "Example Agent 1.2.3" } }).html;
+    expect(named).toContain("Example Agent 1.2.3</p>");
+    expect(named).not.toMatch(/tokens|undefined|NaN/u);
     expect(action!.review!.hasFindings(summary.taskId, patchReview.workId)).toBe(true);
     expect(action!.review!.hasFindings(summary.taskId, "work_other")).toBe(false);
     expect(draw(reviewed, { role: "tool" }).html).not.toContain("data-patch-review-findings");

@@ -154,7 +154,7 @@ export {
   type ManagedWorktreeOutcome,
   type RemoveOutcome,
 } from "./managed-worktree.ts";
-export { captureProjectRevision, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
+export { captureProjectRevision, verifyPinnedCommit, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
 export * from "./worktree-diff.ts";
 export { compareReviewedPatches } from "./reviewed-changes.ts";
 export * from "./readme-gallery.ts";
