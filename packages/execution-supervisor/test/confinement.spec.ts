@@ -299,6 +299,9 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     // Read, and not written.
     expect(lines.some((entry) => holds(entry, "(allow file-read* (subpath", system))).toBe(true);
     expect(lines.some((entry) => holds(entry, "(allow file-read* file-write*", system))).toBe(false);
+    // The loader of every program reads the root folder itself, which is not a rule about anything in it.
+    expect(lines).toContain('(allow file-read* (literal "/"))');
+    expect(lines.some((entry) => entry.includes('(subpath "/")'))).toBe(false);
     // A folder on the way answers what it is, not what it holds.
     expect(lines.find((entry) => entry.startsWith("(allow file-read-metadata"))).toContain(`(literal "${dir}")`);
   });

@@ -86,6 +86,9 @@ export function seatbeltProfile(input: {
     "(allow pseudo-tty)",
     "(allow ipc-posix-sem)",
     `(allow mach-lookup ${SERVICES.map((name) => `(global-name ${text(name)})`).join(" ")})`,
+    // The loader reads the root folder before a program starts, and ends the program when it may not. This shows the names
+    // of the top folders, which are the same on every Mac, and nothing below them.
+    '(allow file-read* (literal "/"))',
     `(allow file-read-metadata ${onTheWay.map((path) => `(literal ${text(path)})`).join(" ")})`,
     `(allow file-read* ${within(readable)})`,
     `(allow file-read* file-write* ${within(writable)})`,
