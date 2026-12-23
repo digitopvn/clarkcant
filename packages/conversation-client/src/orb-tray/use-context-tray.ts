@@ -129,10 +129,12 @@ export function useContextTray({ chips, dispatchChips, addFiles, removeChip, loc
 
   const rows = useMemo(() => trayRows(chips, items), [chips, items]);
   // "Now with your message" stops being true when that message has gone.
-  const withMessage = chips.length > 0;
   useEffect(() => {
-    if (!withMessage) setOutcome((said) => (said?.kind === "attached" || said?.kind === "attached-all" ? undefined : said));
-  }, [withMessage]);
+    setOutcome((said) => {
+      const gone = said?.kind === "attached" ? !chips.some(({ filename }) => filename === said.name) : said?.kind === "attached-all" && chips.length < said.count;
+      return gone ? undefined : said;
+    });
+  }, [chips]);
   /** What a command is about: the tray as last drawn, also for one that arrives while another is still running. */
   const now = useRef({ rows, chips });
   now.current = { rows, chips };

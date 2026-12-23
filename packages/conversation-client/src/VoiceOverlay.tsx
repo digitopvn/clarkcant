@@ -383,6 +383,11 @@ export function VoiceOverlay({
   const [problem, setProblem] = useState<string | undefined>(undefined);
   /** Why there is no session, when that is something the person can put right from here. */
   const [trouble, setTrouble] = useState<VoiceTrouble | undefined>(undefined);
+  const troubleBlock = useRef<HTMLDivElement>(null);
+  // Why it stopped is above what was being read, which may have been scrolled to.
+  useEffect(() => {
+    void troubleBlock.current?.scrollIntoView({ block: "nearest" });
+  }, [trouble]);
   /** Raised by the person's own press on "try again". Nothing else opens the microphone a second time. */
   const [attempt, setAttempt] = useState(0);
   /** The microphone was turned off because the window was hidden, and says so until it is turned on again. */
@@ -927,18 +932,9 @@ export function VoiceOverlay({
             </p>
           )}
 
-          {tray}
-
-          <div className="cc-voice-wave" data-voice-wave="true" aria-hidden="true">
-            {bars.map((height, index) => (
-              // `transform: scaleY()` rather than `height`: the bar's box stays full height and only the
-              // paint scales, which the browser can animate without laying the row out again every frame.
-              <span key={index} className="cc-voice-bar" style={{ transform: `scaleY(${height.toFixed(3)})` }} />
-            ))}
-          </div>
-
+          {/* Why it is not listening comes before what it would have been told about. */}
           {(trouble !== undefined || needsKey !== undefined) ? (
-            <div className="cc-voice-trouble" data-voice-trouble={trouble ?? "no-provider"}>
+            <div ref={troubleBlock} className="cc-voice-trouble" data-voice-trouble={trouble ?? "no-provider"}>
               <p className="cc-voice-problem" role="alert" data-voice-problem="true">
                 {t(trouble === undefined ? "tray.trouble.provider" : TROUBLE_WORDS[trouble])} {t("tray.trouble.stillType")}
               </p>
@@ -1006,6 +1002,16 @@ export function VoiceOverlay({
               {keyStatus}
             </p>
           )}
+
+          {tray}
+
+          <div className="cc-voice-wave" data-voice-wave="true" aria-hidden="true">
+            {bars.map((height, index) => (
+              // `transform: scaleY()` rather than `height`: the bar's box stays full height and only the
+              // paint scales, which the browser can animate without laying the row out again every frame.
+              <span key={index} className="cc-voice-bar" style={{ transform: `scaleY(${height.toFixed(3)})` }} />
+            ))}
+          </div>
 
           {problem === undefined && answerProblem !== undefined && (
             <p className="cc-voice-problem" role="alert" data-voice-answer-problem="true">

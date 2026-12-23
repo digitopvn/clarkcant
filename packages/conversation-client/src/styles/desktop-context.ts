@@ -61,7 +61,7 @@ pre.cc-desk-preview { padding: var(--cc-space-sm); overflow: auto; white-space: 
   padding: var(--cc-space-xs) var(--cc-space-sm); border: 1px solid var(--cc-border-strong, var(--cc-border)); border-radius: var(--cc-radius-button);
   background: var(--cc-window);
 }
-.cc-orb-tray .cc-desk-items > li[data-tray-row="suggested"] { border-style: dashed; background: transparent; }
+.cc-orb-tray .cc-desk-items > li[data-tray-row="suggested"] { border: 1px dashed color-mix(in srgb, var(--cc-text-muted) 60%, transparent); background: transparent; }
 .cc-orb-tray li[data-tray-row="attached"] .cc-tray-state { color: var(--cc-text); }
 .cc-orb-tray li[data-tray-pinned] .cc-tray-state { font-weight: 600; }
 .cc-orb-tray .cc-desk-actions { margin-top: var(--cc-space-sm); }
@@ -81,7 +81,9 @@ pre.cc-desk-preview { padding: var(--cc-space-sm); overflow: auto; white-space: 
 .cc-voice-body:has([data-orb-tray]) .cc-voice-orb { zoom: .58; }
 .cc-voice-body:has(.cc-voice-answer) .cc-voice-orb { zoom: .42; }
 .cc-voice-trouble { display: flex; flex-direction: column; align-items: center; gap: var(--cc-space-sm); }
-.cc-voice-answer { width: min(100%, 44rem); text-align: start; }
+/* One next step at a time: while it cannot listen, that is the one the reason offers. */
+.cc-voice-body:has(.cc-voice-trouble) .cc-orb-tray-talk { display: none; }
+.cc-voice-answer { width: min(100%, 40rem); text-align: start; }
 .cc-voice-speaker::before, .cc-voice-tray-count::before { content: "·"; margin-inline-end: var(--cc-space-xs); }
 @media (pointer: coarse) { .cc-orb-tray-add { min-height: 44px; } }
 @media (max-width: 540px) {

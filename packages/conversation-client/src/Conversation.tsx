@@ -493,7 +493,11 @@ export function Conversation({
     });
   };
   const microphoneOn = useRef(false);
-  const onMicrophone = useCallback((on: boolean) => { microphoneOn.current = on; }, []);
+  const [listening, setListening] = useState(false);
+  const onMicrophone = useCallback((on: boolean) => {
+    microphoneOn.current = on;
+    setListening(on);
+  }, []);
   const voiceFollowsTray = selectedFiles !== undefined && selectedFiles.pickWhileSpeaking !== true;
   const followsTray = useRef(voiceFollowsTray);
   followsTray.current = voiceFollowsTray;
@@ -1166,7 +1170,7 @@ export function Conversation({
             <DesktopContextTray
               tray={contextTray}
               placement="orb"
-              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, start: talkAboutTray }}
+              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, listening, start: talkAboutTray }}
               onPickFiles={() => attachmentInput.current?.click()}
             />
           }

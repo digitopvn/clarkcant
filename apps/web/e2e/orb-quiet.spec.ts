@@ -66,12 +66,15 @@ const microphone = (page: Page) => page.locator("[data-voice-mute]");
 test("switching Clark's voice off stops it at once, keeps the captions and the choices, and leaves the microphone alone", async ({ page }) => {
   await watchSound(page);
   const voice = await gateVoice(page);
+  // As narrow as the smallest window, where an answer could come in below the edge.
+  await page.setViewportSize({ width: 375, height: 667 });
   await openApp(page, "vi");
   await voice.script("hỏi tôi một câu");
   await openOrb(page);
   voice.speak();
   const question = orb(page).locator("[data-voice-answer] [data-host-card='question']");
   await expect(question).toHaveAttribute("data-answered", "false", { timeout: 20_000 });
+  await expect(question.locator("[data-question-option]").first()).toBeInViewport();
   voice.readAloud();
   await expect.poll(() => sounding(page)).toBeGreaterThan(0);
 
@@ -213,6 +216,7 @@ test("a microphone that is not allowed is said with one next step on the Orb, an
 
 test("a voice session that expired is said with one next step on the Orb, keeps the tray, and typing goes on", async ({ page }) => {
   const voice = await gateVoice(page);
+  await page.setViewportSize({ width: 375, height: 667 });
   await openApp(page, "vi");
   await openOrb(page);
   await page.locator("[data-tray-ways]").press("Enter");
@@ -224,6 +228,10 @@ test("a voice session that expired is said with one next step on the Orb, keeps 
   const trouble = page.locator('[data-voice-trouble="ended"]');
   await expect(trouble.getByRole("alert")).toContainText("đã hết hạn hoặc mất kết nối");
   await expect(trouble.getByRole("button")).toHaveCount(1);
+  await expect(trouble.getByRole("button")).toBeInViewport();
+  // The tray offers no second way to start, and does not say Clark is listening.
+  await expect(page.locator("[data-tray-talk]")).toBeHidden();
+  await expect(page.locator("[data-tray-talking]")).toHaveCount(0);
   await expect(rows(page, "attached")).toHaveCount(1);
   await page.locator("[data-voice-try-again]").press("Enter");
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });

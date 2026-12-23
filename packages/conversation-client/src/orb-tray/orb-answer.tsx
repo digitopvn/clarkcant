@@ -1,4 +1,4 @@
-import type { ReactElement } from "react";
+import { type ReactElement, useEffect, useRef } from "react";
 
 import type { TimelineMessage } from "../api.ts";
 import { SurfaceViewStoreProvider } from "../surface-view-state.tsx";
@@ -29,9 +29,16 @@ export function orbAnswer(messages: readonly TimelineMessage[], openedAfter: str
 
 /** The same cards the chat draws, with the same buttons and the same view state, so an answer given here is given there. */
 export function OrbAnswer({ store, ...row }: TimelineMessageRowProps & { store: Parameters<typeof SurfaceViewStoreProvider>[0]["store"] }): ReactElement {
+  const place = useRef<HTMLDivElement>(null);
+  // The Orb is a short screen. An answer that comes in below its edge is brought into view, and only when it comes in.
+  const written = `${row.message.messageId} ${String(row.message.blocks.length)}`;
+  useEffect(() => {
+    // In a block: a browser may answer with a promise, which an effect must not hand back as its clean-up.
+    void place.current?.scrollIntoView({ block: "nearest" });
+  }, [written]);
   return (
     <SurfaceViewStoreProvider store={store}>
-      <TimelineMessageRow {...row} />
+      <div ref={place}><TimelineMessageRow {...row} /></div>
     </SurfaceViewStoreProvider>
   );
 }

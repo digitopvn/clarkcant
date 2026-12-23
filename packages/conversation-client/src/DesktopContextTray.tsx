@@ -61,7 +61,7 @@ export interface DesktopContextTrayProps {
    */
   placement: "composer" | "orb";
   /** Ask about what is in the tray out loud. Attaches what is not attached yet, which the button says. */
-  talk?: { following: boolean; start: () => void } | undefined;
+  talk?: { following: boolean; listening: boolean; start: () => void } | undefined;
   /** The page's own file picker, which is the way in where there is no desktop to ask. */
   onPickFiles?: (() => void) | undefined;
 }
@@ -88,7 +88,7 @@ export function DesktopContextTray({ tray, placement, talk, onPickFiles }: Deskt
   const list = useRef<HTMLOListElement>(null);
   /** The button the person last used, which may go away with what it did: a permission's, a window's, Stop. */
   const used = useRef<{ element: Element | null; row: number | undefined }>({ element: null, row: undefined });
-  const seen = useRef(placement === "orb" ? tray.summoned : 0);
+  const seen = useRef(placement === "orb" || !rows.some((row) => row.state === "suggested") ? tray.summoned : 0);
 
   // The composer's list is behind its button, so what the summon key brought opens it. The Orb's is always in view.
   useEffect(() => {
@@ -214,7 +214,7 @@ export function DesktopContextTray({ tray, placement, talk, onPickFiles }: Deskt
             });
           }}
           onAttach={() => act({ kind: "tray.attach", key: row.key }, index)}
-          onSave={(item) => ask(() => client!.save(item.handle), ({ name }) => ({ kind: "saved", name }))}
+          onSave={orb ? undefined : (item) => ask(() => client!.save(item.handle), ({ name }) => ({ kind: "saved", name }))}
           onPin={(chip) => act({ kind: chip.pinned === true ? "tray.unpin" : "tray.pin", key: row.key }, index)}
           onRemove={() => act({ kind: "tray.remove", key: row.key }, index)}
         />
@@ -249,7 +249,7 @@ export function DesktopContextTray({ tray, placement, talk, onPickFiles }: Deskt
             {listed}
             {needs}
             {talk !== undefined && needed.length === 0 && !local && (talk.following && suggested.length === 0
-              ? <p className="cc-panel-note" data-tray-talking>{t("tray.talking")}</p>
+              ? talk.listening && <p className="cc-panel-note" data-tray-talking>{t("tray.talking")}</p>
               : (
                 <button
                   type="button" className="cc-action cc-orb-tray-talk" data-emphasis="primary" data-tray-talk disabled={tray.working}
@@ -438,7 +438,8 @@ function TrayItem({ row, number, picture, preview, onPreview, onAttach, onSave, 
   preview: { kind: "image"; url: string } | { kind: "text"; text: string } | undefined;
   onPreview: (item: DesktopContextRef) => void;
   onAttach: () => void;
-  onSave: (item: DesktopContextRef) => void;
+  /** Left out on the Orb, where a row is short: a copy is saved from the tray above the composer. */
+  onSave: ((item: DesktopContextRef) => void) | undefined;
   onPin: (chip: AttachmentChip) => void;
   onRemove: () => void;
 }): ReactElement {
@@ -453,7 +454,8 @@ function TrayItem({ row, number, picture, preview, onPreview, onAttach, onSave, 
       {t(key)}
     </button>
   );
-  const size = row.state === "attached" ? row.chip.sizeBytes : row.item.sizeBytes;
+  // A number and its unit stay on one line.
+  const size = formatFileSize(row.state === "attached" ? row.chip.sizeBytes : row.item.sizeBytes).replace(" ", "\u00a0");
   const chip = row.state === "attached" ? row.chip : undefined;
   return (
     <li
@@ -473,13 +475,13 @@ function TrayItem({ row, number, picture, preview, onPreview, onAttach, onSave, 
         <bdi>{name}</bdi>
         <small>
           <span className="cc-tray-state">{stateText(t, row)}</span>
-          {[sourceText(t, row), formatFileSize(size)].filter(Boolean).map((part) => ` · ${part}`).join("")}
+          {[sourceText(t, row), size].filter(Boolean).map((part) => ` · ${part}`).join("")}
         </small>
         {chip?.state === "failed" && chip.reason !== undefined && <small className="cc-desk-refusal">{chip.reason}</small>}
       </span>
       {may("attach") && action("desk.attach", { "data-desk-attach": "" }, onAttach)}
       {row.state === "suggested" && may("preview") && action(preview === undefined ? "desk.preview" : "desk.preview.hide", { "data-desk-preview": "" }, () => onPreview(row.item))}
-      {row.state === "suggested" && may("save") && action("desk.save", { "data-desk-save": "" }, () => onSave(row.item))}
+      {row.state === "suggested" && onSave !== undefined && may("save") && action("desk.save", { "data-desk-save": "" }, () => onSave(row.item))}
       {chip !== undefined && chip.state !== "failed" && action(chip.pinned === true ? "tray.unpin" : "tray.pin", { "data-tray-pin": "" }, () => onPin(chip))}
       {action("desk.remove", { "data-desk-remove": "" }, onRemove)}
       {preview !== undefined && (preview.kind === "image"
