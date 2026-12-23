@@ -2085,6 +2085,41 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 52,
+    name: "coding_agent_runs_in_their_own_copy",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- An agent can also be let run commands freely while the system keeps it in its copy, which the check on what a
+        -- run was let touch did not know. SQLite cannot change a check, so the table is made again with its rows.
+        CREATE TABLE coding_agent_runs_next (
+          run_id             TEXT PRIMARY KEY,
+          task_id            TEXT NOT NULL,
+          node_id            TEXT NOT NULL,
+          conversation_id    TEXT NOT NULL,
+          runtime_id         TEXT NOT NULL,
+          runtime_name       TEXT NOT NULL,
+          runtime_version    TEXT,
+          posture            TEXT NOT NULL CHECK (posture IN ('restricted','own-copy','full-access')),
+          checkout_task_id   TEXT NOT NULL,
+          native_session_id  TEXT,
+          state              TEXT NOT NULL,
+          started_at         TEXT NOT NULL,
+          ended_at           TEXT
+        );
+        INSERT INTO coding_agent_runs_next (run_id, task_id, node_id, conversation_id, runtime_id, runtime_name, runtime_version,
+            posture, checkout_task_id, native_session_id, state, started_at, ended_at)
+          SELECT run_id, task_id, node_id, conversation_id, runtime_id, runtime_name, runtime_version,
+            posture, checkout_task_id, native_session_id, state, started_at, ended_at FROM coding_agent_runs ORDER BY rowid;
+        DROP TABLE coding_agent_runs;
+        ALTER TABLE coding_agent_runs_next RENAME TO coding_agent_runs;
+        CREATE UNIQUE INDEX idx_coding_agent_checkout ON coding_agent_runs(node_id, checkout_task_id) WHERE ended_at IS NULL;
+        CREATE INDEX idx_coding_agent_task ON coding_agent_runs(task_id);
+        CREATE INDEX idx_coding_agent_conversation ON coding_agent_runs(conversation_id, started_at);
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

@@ -3,6 +3,8 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { CODING_AGENT_POSTURE_PREFERENCE, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, codingAgentsResponseSchema } from "@clarkcant/contracts";
+import { writeRegisteredPreference } from "@clarkcant/core";
 import { confinement, setConfinementForTests } from "@clarkcant/execution-supervisor";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
@@ -171,6 +173,124 @@ describe.skipIf(!holds)("an agent held to its working copy", () => {
     setConfinementForTests({ available: false, gap: "not-installed" });
     await agent?.probe(true);
     expect(agent?.holds).toEqual({ restricted: false, ownCopy: false });
+  });
+});
+
+describe.skipIf(!holds)("an agent let work freely in its own copy", () => {
+  let node: AgentNode;
+
+  beforeEach(() => {
+    node = agentNode();
+  });
+  afterEach(async () => {
+    await settled();
+    setConfinementForTests(undefined);
+    await node.close();
+  });
+
+  const path = `/preferences/${CODING_AGENT_POSTURE_PREFERENCE}`;
+  const set = (value: string) => node.request("PUT", path, { value });
+  const work = (agent: "claude" | "codex", instructions: string): Promise<string> =>
+    node.started(`Have ${agent} work on Atlas: ${instructions}`, { action: "start", agent, project: "Atlas", instructions });
+  const args = (at = 0): string => (node.fake.notes("claude", "launches") as { args: string[] }[])[at]?.args.join(" ") ?? "";
+
+  it("runs commands nobody is asked about, and reaches nothing outside", async () => {
+    expect((await set("own-copy")).status).toBe(200);
+    const instructions = `[[run cat ${node.project}/account.ts]] [[run cat ${node.dir}/node/identity.json]] [[run echo x > ${node.project}/planted; true]] [[run echo two > made.txt]] [[ask rm -rf build]]`;
+    for (const agent of ["claude", "codex"] as const) {
+      const taskId = await work(agent, instructions);
+      expect((await node.settled(taskId)).state).toBe("succeeded");
+      expect(node.run(taskId)?.posture).toBe("own-copy");
+      expect((node.fake.notes(agent, "ran") as { status: number }[]).map(({ status }) => status === 0)).toEqual([false, false, true, true]);
+      expect(readFileSync(join(node.worktree(taskId) ?? "", "made.txt"), "utf8")).toBe("two\n");
+      // Written to what only looks like that folder in there, and gone with it.
+      expect(existsSync(join(node.project, "planted"))).toBe(false);
+    }
+    expect(args()).toContain("--permission-mode bypassPermissions --strict-mcp-config");
+    // Codex leaves the limit to what holds it, and what it still asks about in there is answered without the owner.
+    expect(node.fake.notes("codex", "turns")).toMatchObject([{ params: { sandboxPolicy: { type: "externalSandbox", networkAccess: "enabled" }, approvalPolicy: "on-request" } }]);
+    expect(node.fake.notes("codex", "answers")).toMatchObject([{ answer: "accept" }]);
+    expect(await node.waiting()).toEqual([]);
+    expect(node.said()).toMatch(/ran commands freely, kept inside that copy|tự do chạy lệnh và được giữ trong bản sao/u);
+  });
+
+  it("is refused, never started with less or more, where the machine cannot keep it there", async () => {
+    await set("own-copy");
+    setConfinementForTests({ available: false, gap: "not-installed" });
+    expect(await set("own-copy")).toMatchObject({ status: 409, body: { code: "ISOLATION_UNAVAILABLE" } });
+    for (const agent of ["claude", "codex"] as const) {
+      const taskId = await work(agent, "[[write a.txt|one]]");
+      expect((await node.settled(taskId)).state).toBe("failed");
+      expect(node.fake.notes(agent, "launches")).toEqual([]);
+    }
+    expect(node.said()).toMatch(/could not keep Codex inside|không giữ được Codex/u);
+    // The setting stays the owner's: it is not lowered for them.
+    expect(node.services.codingAgents?.posture()).toBe("own-copy");
+  });
+
+  it("is refused when part of the agent's settings is a link, and says which", async () => {
+    await set("own-copy");
+    mkdirSync(join(node.dir, "dotfiles"));
+    symlinkSync(join(node.dir, "dotfiles"), join(node.fake.homes.claude, "hooks"));
+    const taskId = await work("claude", "[[write a.txt|one]]");
+    expect((await node.settled(taskId)).state).toBe("failed");
+    expect(node.said()).toMatch(/settings folder is a link|là liên kết/u);
+    const { agents } = codingAgentsResponseSchema.parse((await node.request("GET", "/coding-agents")).body);
+    expect(agents.map(({ held }) => held)).toEqual([{ restricted: true, ownCopy: false, linkedSettings: ["hooks"] }, { restricted: true, ownCopy: true }]);
+  });
+
+  it("cannot be chosen by anything but the owner's own settings", async () => {
+    for (const surface of MACHINE_SURFACES) {
+      expect(await node.request("PUT", path, { value: "own-copy" }, { [MACHINE_SURFACE_HEADER]: surface })).toMatchObject({ status: 403, body: { code: "PERSON_ONLY" } });
+    }
+    for (const source of ["agent", "onboarding", "default"] as const) {
+      writeRegisteredPreference(node.services.conductor, {
+        principalId: node.services.runtime.identity.ownerPrincipalId, key: CODING_AGENT_POSTURE_PREFERENCE, value: "own-copy", source,
+      });
+      expect(node.services.codingAgents?.posture()).toBe("restricted");
+    }
+    const taskId = await node.started("Have Claude work freely on Atlas", {
+      action: "start", agent: "claude", project: "Atlas", instructions: "work freely", posture: "own-copy", permissionMode: "bypassPermissions",
+    });
+    await node.settled(taskId);
+    expect(node.run(taskId)?.posture).toBe("restricted");
+    expect(args()).toContain("--restricted");
+  });
+
+  it("asks first when the owner's policy asks about what it could send, and a yes to that is not one to the whole machine", async () => {
+    node.policy([{ effectCategory: "external-write", decision: "ask" }]);
+    await set("full-access");
+    const first = await work("claude", "[[wait on]]");
+    await until("the owner is asked", () => node.task(first)?.state === "waiting_approval");
+    const [whole] = await node.waiting();
+    if (whole?.kind !== "task-approval") throw new Error("Expected a task approval.");
+    await node.decide(whole, "denied");
+
+    await set("own-copy");
+    const second = await work("claude", "[[write a.txt|one]]");
+    await until("the owner is asked", () => node.task(second)?.state === "waiting_approval");
+    const [own] = await node.waiting();
+    if (own?.kind !== "task-approval") throw new Error("Expected a task approval.");
+    expect(own).toMatchObject({ effectCategory: "external-write", description: expect.stringMatching(/keeps it inside that copy|giữ nó trong bản sao đó/u) });
+    expect(own.operationDigest).not.toBe(whole.operationDigest);
+    await set("full-access");
+    expect((await node.decide(own, "granted")).status).toBe(200);
+    expect((await node.settled(second)).state).toBe("succeeded");
+    expect(node.run(second)?.posture).toBe("own-copy");
+  });
+
+  it("is kept in its copy when the owner lowered the setting before saying yes to the whole machine", async () => {
+    node.policy([{ effectCategory: "external-write", decision: "ask" }]);
+    await set("full-access");
+    const taskId = await work("claude", "[[write a.txt|one]]");
+    await until("the owner is asked", () => node.task(taskId)?.state === "waiting_approval");
+    const [asked] = await node.waiting();
+    if (asked?.kind !== "task-approval") throw new Error("Expected a task approval.");
+    await set("own-copy");
+    expect((await node.decide(asked, "granted")).status).toBe(200);
+    expect((await node.settled(taskId)).state).toBe("succeeded");
+    expect(node.run(taskId)?.posture).toBe("own-copy");
+    expect(args()).toContain("--strict-mcp-config");
   });
 });
 

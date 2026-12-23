@@ -5,7 +5,7 @@ import {
 import { getPreference } from "@clarkcant/core";
 import { codingAgentRun } from "@clarkcant/storage";
 
-import { executionScopesOf } from "../execution-scope.ts";
+import { commandIsolation, executionScopesOf } from "../execution-scope.ts";
 import { agentRunBinding, readAgentPatch } from "../git-observation.ts";
 import { ownerLocale } from "../host-text.ts";
 import { retainReviewedPatch } from "../reviewed-patches.ts";
@@ -51,7 +51,7 @@ export function createCodingAgentHost(
 /** What was found, looked at now, for a person choosing an agent. Starts no session and needs no sign-in. */
 export async function readCodingAgents(host: CodingAgentHost, fresh = false): Promise<CodingAgentsResponse> {
   await Promise.all(host.agents.map((agent) => agent.probe(fresh)));
-  return { posture: host.posture(), agents: host.agents.map((agent) => agent.status()) };
+  return { posture: host.posture(), isolation: commandIsolation(), agents: host.agents.map((agent) => agent.status()) };
 }
 
 function agentReviews(services: Services): AgentReviews {

@@ -1996,10 +1996,10 @@ export function decideTaskApprovalForNode(
   }
 
   // The gate wrote this digest as `sha256:task-effect:<taskId>:<capabilityRef>`; read the capability back out of
-  // it rather than storing it a second time anywhere.
+  // it rather than storing it a second time anywhere. What follows a `#` says how far a coding agent was to reach.
   const prefix = `sha256:task-effect:${input.taskId}:`;
   const capabilityRef = decided.approval.operationDigest.startsWith(prefix)
-    ? decided.approval.operationDigest.slice(prefix.length)
+    ? decided.approval.operationDigest.slice(prefix.length).split("#")[0]
     : undefined;
 
   if (capabilityRef === undefined || deps.dispatch === undefined || task.executionNodeId === undefined) {

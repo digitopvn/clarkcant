@@ -6,6 +6,7 @@ import {
   abandonCodingAgentRuns, closeDatabase, codingAgentRun, codingAgentRunForTask, codingAgentRunsFor, endCodingAgentRun, migrate,
   noteCodingAgentRun, openCodingAgentRun, openDatabase, type Database,
 } from "../src/index.ts";
+import { MIGRATIONS } from "../src/migrate.ts";
 
 let db: Database;
 const at = (minute: number) => `2026-12-23T10:${String(minute).padStart(2, "0")}:00.000Z` as Instant;
@@ -24,6 +25,23 @@ beforeEach(() => {
 afterEach(() => { closeDatabase(db); });
 
 describe("runs of installed coding agents", () => {
+  it("keeps the runs a database already had, and what holds for them, when a run may also work freely in its copy", () => {
+    db = openDatabase({ path: ":memory:" });
+    migrate(db, MIGRATIONS.filter(({ version }) => version <= 51));
+    open("ended", { posture: "full-access", nativeSessionId: "session-1", runtimeVersion: "2.1.0" });
+    endCodingAgentRun(db, "ended", "succeeded", at(2));
+    open("still-open", { checkoutTaskId: "task_copy" });
+    const before = ["ended", "still-open"].map((runId) => codingAgentRun(db, runId));
+    expect(() => { open("free", { posture: "own-copy" }); }).toThrow(/CHECK/u);
+
+    expect(migrate(db).applied).toContain(52);
+    expect(["ended", "still-open"].map((runId) => codingAgentRun(db, runId))).toEqual(before);
+    open("free", { posture: "own-copy" });
+    expect(codingAgentRun(db, "free")?.posture).toBe("own-copy");
+    expect(() => { open("second", { checkoutTaskId: "task_copy" }); }).toThrow(/UNIQUE/u);
+    expect(() => { open("wrong", { posture: "everything" as "restricted" }); }).toThrow(/CHECK/u);
+  });
+
   it("lets one open run have a working copy, and the next one only after it ended", () => {
     open("a", { checkoutTaskId: "task_copy" });
     expect(() => { open("b", { checkoutTaskId: "task_copy" }); }).toThrow(/UNIQUE/u);

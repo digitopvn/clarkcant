@@ -1,7 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 
 import {
-  runIdSchema, taskIdSchema,
+  codingAgentPostureSchema, narrowerCodingAgentPosture, runIdSchema, taskIdSchema,
   type CodingAgentPosture, type EffectCategory, type TaskRecord,
 } from "@clarkcant/contracts";
 import {
@@ -37,8 +37,15 @@ import { agentTexts } from "./texts.ts";
 /** How long past its longest run a lease on a working copy is held, so it never ends under a run still being stopped. */
 const LEASE_MARGIN_MS = 5 * 60_000;
 const APPROVAL_TTL_MS = 10 * 60_000;
-/** What full access can do beyond writing in its own copy. A refusal or a question about any of them covers the run. */
-const FULL_ACCESS_EFFECTS: readonly EffectCategory[] = ["destructive", "external-write", "communication", "financial"];
+/**
+ * What an agent can do besides writing in its own copy, where nobody is asked about its commands. A refusal or a question
+ * about any of them covers the run. One the system keeps in its copy still has the network.
+ */
+const UNASKED_EFFECTS: Record<CodingAgentPosture, readonly EffectCategory[]> = {
+  restricted: [],
+  "own-copy": ["external-write", "communication"],
+  "full-access": ["destructive", "external-write", "communication", "financial"],
+};
 
 /** What the dispatcher lends for one admitted run. */
 export interface AgentDispatchSeam {
@@ -55,10 +62,6 @@ export interface AgentDispatchSeam {
   stopping: (taskId: string) => boolean;
   takeAway: (taskId: string, conversationId: string, worktrees: readonly ManagedWorktree[]) => Promise<void>;
 }
-
-/** The narrower of two: a run never gets more than was set when it was asked for, nor more than is set now. */
-const narrower = (one: CodingAgentPosture, other: CodingAgentPosture): CodingAgentPosture =>
-  one === "full-access" && other === "full-access" ? "full-access" : "restricted";
 
 export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRun, task: TaskRecord, stopped: AbortSignal): Promise<void> {
   const { deps } = seam;
@@ -111,29 +114,39 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
 
     /*
      * The person's policy, asked before anything is made. A restricted agent writes in its own copy, which is what the
-     * capability says of itself. One with full access can do anything on this machine, so the strictest answer about any
+     * capability says of itself. One that is not asked about its commands can do more, so the strictest answer about any
      * of those effects is the answer about the run: a refusal of one refuses it, a question about one asks it.
+     *
+     * What was approved says how far the agent was to reach, so a yes to less is never one to more.
      */
     const review = work.review !== undefined;
-    const operationDigest = `sha256:task-effect:${taskId}:${job.capabilityRef}`;
+    const digestOf = (reach: CodingAgentPosture): string =>
+      `sha256:task-effect:${taskId}:${job.capabilityRef}${reach === "restricted" ? "" : `#${reach}`}`;
+    // The narrower of the two: never more than was set when it was asked for, nor more than is set now.
+    let posture = review ? "restricted" : narrowerCodingAgentPosture(work.posture, host.posture());
+    const approved = [...codingAgentPostureSchema.options].reverse().find((reach) => seam.grantFor(job, digestOf(reach)) !== undefined);
+    if (approved !== undefined) posture = narrowerCodingAgentPosture(posture, approved);
+    const operationDigest = digestOf(approved ?? posture);
     const intent = executionIntentOf(task.origin);
     const decide = (posture: CodingAgentPosture): { decision: PolicyDecision; category: EffectCategory } => {
       const policy = readExecutionPolicy(coordination, owner);
-      const answers = [...(posture === "full-access" ? FULL_ACCESS_EFFECTS : []), "local-write" as const].map((category) => ({
+      const answers = [...UNASKED_EFFECTS[posture], "local-write" as const].map((category) => ({
         category, decision: decideExecution({ policy, action: { kind: "effect", category, operationDigest }, intent }),
       }));
       return answers.find(({ decision }) => decision.kind === "deny") ?? answers.find(({ decision }) => decision.kind === "ask") ?? answers[0]!;
     };
-    let posture = review ? "restricted" : narrower(work.posture, host.posture());
-    const grant = seam.grantFor(job, operationDigest);
-    // A yes to an agent held to its own copy is not a yes to one that is not.
-    if (grant?.category === "local-write") posture = "restricted";
+    // Refused rather than started with more, or less, than the owner chose.
+    const { holds } = prepared.agent;
+    if (posture === "own-copy" && !holds.ownCopy) {
+      await seam.refuse(job, refusalOf(holds.linked === undefined ? "not-held" : "linked-settings", name));
+      return;
+    }
     const { decision, category } = decide(posture);
     if (decision.kind === "deny") {
       await seam.refuse(job, { code: "policy-denied", refusal: decision.refusal, reason: decision.reason });
       return;
     }
-    if (decision.kind === "ask" && grant === undefined) {
+    if (decision.kind === "ask" && approved === undefined) {
       const locale = preferredAppIntentLocale(conductor, owner);
       const text = agentTexts(locale);
       const parkedReason = text.startParked(name);
@@ -158,9 +171,9 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
     /** Still this admitted run: the same request, its lease, and a policy that has not been tightened since. */
     const authorized = (): boolean => {
       try {
-        if (!asked() || !hasDraftGrant({ task, principalId: owner, leaseId, epoch, deps: coordination, signal: stopped, granted: grant !== undefined }, operationDigest)) return false;
+        if (!asked() || !hasDraftGrant({ task, principalId: owner, leaseId, epoch, deps: coordination, signal: stopped, granted: approved !== undefined }, operationDigest)) return false;
         const { kind } = decide(posture).decision;
-        return kind === "execute" || (kind === "ask" && grant !== undefined);
+        return kind === "execute" || (kind === "ask" && approved !== undefined);
       } catch {
         return false;
       }
@@ -201,7 +214,7 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
     }, maxWallClockMs);
     timer.unref();
     // Lowered while this waited: the run starts with what is set now. Raised: it keeps what it was asked with.
-    if (posture === "full-access") posture = host.posture();
+    posture = narrowerCodingAgentPosture(posture, host.posture());
     const end = await runCodingAgentTask({
       deps: conductor, host, requests: seam.requests, ownerPrincipalId: owner, task, work, agent: prepared.agent,
       ...(prepared.resume === undefined ? {} : { resume: prepared.resume }),

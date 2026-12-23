@@ -79,12 +79,14 @@ export const claudeCode: CodingAgentAdapter = {
   },
 
   argv(launch) {
-    const full = launch.posture === "full-access" && launch.mode === "write";
+    // Not asked about its commands: either the system keeps it in its copy, or the owner opened the machine to it.
+    const free = launch.posture !== "restricted" && launch.mode === "write";
     return [
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages",
       ...(launch.resume === undefined ? ["--session-id", launch.sessionId] : ["--resume", launch.resume]),
-      ...(full
-        ? ["--permission-mode", "bypassPermissions"]
+      ...(free
+        // The servers the owner connected are part of full access only.
+        ? ["--permission-mode", "bypassPermissions", ...(launch.posture === "own-copy" ? ["--strict-mcp-config"] : [])]
         : [
             "--restricted", "--permission-prompts", "none", "--strict-mcp-config",
             ...(launch.mode === "review" ? ["--tools", "Read"] : ["--tools", RESTRICTED_TOOLS, "--permission-mode", "acceptEdits"]),

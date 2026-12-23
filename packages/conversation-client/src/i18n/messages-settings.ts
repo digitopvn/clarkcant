@@ -360,12 +360,35 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.control.agents.state.unsupported": "Clark không chạy được phiên bản này. Hãy cập nhật",
   "settings.control.agents.state.unknown": "Đã cài nhưng không trả lời khi kiểm tra",
   "settings.control.agents.posture.label": "Agent được phép làm gì",
-  "settings.control.agents.posture.restricted.label": "Chỉ trong bản sao của nó",
+  "settings.control.agents.posture.restricted.label": "Có giới hạn",
   "settings.control.agents.posture.restricted.note":
-    "Mặc định. Agent chỉ ghi được trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, vẫn đọc được các tệp khác của bạn và vẫn dùng được những công cụ bạn đã kết nối với nó.",
-  "settings.control.agents.posture.full.label": "Toàn quyền trên máy này",
-  "settings.control.agents.posture.full.note":
-    "Agent chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu với quyền của bạn mà không hỏi. Chính sách ở trên vẫn quyết định việc khởi động nó. Áp dụng cho việc giao tiếp theo.",
+    "Mặc định. Agent chỉ sửa được tệp trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, nhưng lệnh không có internet, và nó vẫn dùng được những công cụ bạn đã kết nối với nó.",
+  "settings.control.agents.posture.own-copy.label": "Tự do trong bản sao của nó",
+  "settings.control.agents.posture.own-copy.note":
+    "Agent chạy lệnh và bài kiểm thử mà không hỏi bạn từng lệnh, và máy này giữ nó trong bản sao của nó. Nó không mở được dự án khác, dữ liệu riêng của Clark, hay khóa và mật khẩu lưu thành tệp, và không commit hay sửa được lịch sử Git. Nó dùng được internet và các chương trình đang chạy trên máy này, phần đăng nhập và các phiên cũ của chính nó, cùng bộ nhớ đệm tải về dùng chung với công cụ khác của bạn. Trên máy Mac, nó vẫn với tới được Keychain của bạn.",
+  "settings.control.agents.posture.full-access.label": "Toàn quyền trên máy này",
+  "settings.control.agents.posture.full-access.note":
+    "Agent chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu với quyền của bạn mà không hỏi. Chính sách ở trên vẫn quyết định việc khởi động nó.",
+  "settings.control.agents.posture.applies": "Thay đổi áp dụng cho việc giao tiếp theo. Chỉ bạn đổi được, và chỉ ở đây.",
+  "settings.control.agents.notHeld.platform":
+    "Chưa dùng được “Tự do trong bản sao của nó”: hệ điều hành này không cho Clark cách nào để giữ agent trong bản sao.",
+  "settings.control.agents.notHeld.not-installed":
+    "Chưa dùng được “Tự do trong bản sao của nó”: máy này chưa có công cụ để Clark giữ agent trong bản sao. Hãy cài bubblewrap rồi khởi động lại node.",
+  "settings.control.agents.notHeld.refused":
+    "Chưa dùng được “Tự do trong bản sao của nó”: hệ thống từ chối khi Clark thử giữ một chương trình trong một thư mục.",
+  "settings.control.agents.notHeld.turned-off":
+    "Chưa dùng được “Tự do trong bản sao của nó”: việc giữ lệnh trong thư mục của chúng đã bị tắt khi khởi động node này.",
+  "settings.control.agents.notHeld.unknown":
+    "Chưa dùng được “Tự do trong bản sao của nó”: Clark chưa kiểm tra được máy này có giữ được agent trong bản sao hay không.",
+  "settings.control.agents.notHeld.chosen": "Vì vậy sẽ không có agent nào khởi động cho đến khi bạn chọn mức khác.",
+  "settings.control.agents.held.all":
+    "Máy này giữ nó trong bản sao: nó không thấy dự án khác của bạn, dữ liệu riêng của Clark hay các khóa lưu thành tệp.",
+  "settings.control.agents.held.free":
+    "Ở mức “Có giới hạn”, nó chỉ tự giữ giới hạn của mình và vẫn đọc được các tệp khác của bạn. Ở mức “Tự do trong bản sao của nó”, máy này giữ nó trong bản sao.",
+  "settings.control.agents.held.limited":
+    "Ở mức “Có giới hạn”, máy này giữ nó trong bản sao. Mức “Tự do trong bản sao của nó” sẽ không khởi động nó, vì một phần cài đặt của nó là liên kết: {names}.",
+  "settings.control.agents.held.none":
+    "Máy này không giữ được nó trong bản sao. Nó chỉ tự giữ giới hạn của mình và vẫn đọc được các tệp khác của bạn. Mức “Tự do trong bản sao của nó” sẽ không khởi động nó.",
   "settings.control.effects.heading": "Việc đã chạy không hỏi",
   "settings.control.effects.intro": "Ở mức tự chủ, việc chạy mà không có thẻ duyệt vẫn để lại dấu vết ở đây. Đây là chỗ kiểm tra lại.",
   "settings.control.effects.none": "Chưa có việc nào chạy mà không hỏi.",
@@ -937,12 +960,35 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.control.agents.state.unsupported": "Clark can’t run this version. Update it",
   "settings.control.agents.state.unknown": "Installed, but it didn’t answer when checked",
   "settings.control.agents.posture.label": "What an agent may do",
-  "settings.control.agents.posture.restricted.label": "Only in its own copy",
+  "settings.control.agents.posture.restricted.label": "Limited",
   "settings.control.agents.posture.restricted.note":
-    "The default. An agent can write only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, and it can still read your other files and use the tools you connected to it.",
-  "settings.control.agents.posture.full.label": "Full access to this machine",
-  "settings.control.agents.posture.full.note":
-    "An agent can run any command, use the network and change files anywhere with your own rights, without asking. The policy above still decides whether it starts. Applies to the next work you hand over.",
+    "The default. An agent changes files only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, but its commands have no internet, and it can still use the tools you connected to it.",
+  "settings.control.agents.posture.own-copy.label": "Free in its own copy",
+  "settings.control.agents.posture.own-copy.note":
+    "An agent runs commands and tests without asking you about each one, and this machine keeps it in its copy. It can’t open your other projects, Clark’s own data, or keys and passwords kept as files, and it can’t commit or change Git history. It can use the internet and programs running on this machine, its own sign-in and past sessions, and the download caches it shares with your other tools. On a Mac, your Keychain stays within its reach.",
+  "settings.control.agents.posture.full-access.label": "Full access to this machine",
+  "settings.control.agents.posture.full-access.note":
+    "An agent can run any command, use the network and change files anywhere with your own rights, without asking. The policy above still decides whether it starts.",
+  "settings.control.agents.posture.applies": "A change applies to the next work you hand over. Only you can make it, and only here.",
+  "settings.control.agents.notHeld.platform":
+    "“Free in its own copy” isn’t available: this operating system gives Clark no way to keep an agent in its copy.",
+  "settings.control.agents.notHeld.not-installed":
+    "“Free in its own copy” isn’t available: this machine has no tool Clark can use to keep an agent in its copy. Install bubblewrap and restart the node.",
+  "settings.control.agents.notHeld.refused":
+    "“Free in its own copy” isn’t available: the system refused when Clark tried to keep a program in one folder.",
+  "settings.control.agents.notHeld.turned-off":
+    "“Free in its own copy” isn’t available: keeping commands in their folder was turned off when this node started.",
+  "settings.control.agents.notHeld.unknown":
+    "“Free in its own copy” isn’t available: Clark couldn’t check whether this machine can keep an agent in its copy.",
+  "settings.control.agents.notHeld.chosen": "So no agent starts until you choose something else.",
+  "settings.control.agents.held.all":
+    "This machine keeps it in its copy: your other projects, Clark’s own data and keys kept as files are out of its sight.",
+  "settings.control.agents.held.free":
+    "With “Limited” it only keeps to its own limits, and can still read your other files. With “Free in its own copy” this machine keeps it in its copy.",
+  "settings.control.agents.held.limited":
+    "With “Limited” this machine keeps it in its copy. “Free in its own copy” won’t start it, because part of its settings is a link: {names}.",
+  "settings.control.agents.held.none":
+    "This machine can’t keep it in its copy. It only keeps to its own limits, and can still read your other files. “Free in its own copy” won’t start it.",
   "settings.control.effects.heading": "Effects run without asking",
   "settings.control.effects.intro": "At Autonomous, work that runs without an approval card still leaves a trace here. This is where to check it.",
   "settings.control.effects.none": "Nothing has run without asking yet.",

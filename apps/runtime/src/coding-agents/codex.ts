@@ -156,6 +156,8 @@ class CodexSession implements AgentSession {
   readonly #channel: AgentChannel;
   readonly #observer: AgentObserver;
   readonly #requests: Requests;
+  /** The system keeps it in its copy, and the owner chose not to be asked about what it does there. */
+  readonly #free: boolean;
   #threadId: string | undefined;
   #turnId: string | undefined;
   #lastMessage = "";
@@ -169,6 +171,7 @@ class CodexSession implements AgentSession {
     this.#channel = channel;
     this.#observer = observer;
     this.#requests = new Requests(channel);
+    this.#free = launch.posture === "own-copy" && launch.mode === "write";
   }
 
   begin(): void {
@@ -287,8 +290,11 @@ class CodexSession implements AgentSession {
         ? { type: "readOnly" }
         : full
           ? { type: "dangerFullAccess" }
-          // The shared temporary folder is out; TMPDIR is this run's own (see `runAgentProcess`).
-          : { type: "workspaceWrite", writableRoots: [cwd], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: false },
+          // Codex leaves limiting its commands to what holds the whole process, and with that its own network block goes.
+          : this.#free
+            ? { type: "externalSandbox", networkAccess: "enabled" }
+            // The shared temporary folder is out; TMPDIR is this run's own (see `runAgentProcess`).
+            : { type: "workspaceWrite", writableRoots: [cwd], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: false },
     });
     const turnId = record(turn).id;
     if (typeof turnId !== "string") throw new Refused(undefined);
@@ -323,12 +329,13 @@ class CodexSession implements AgentSession {
         const command = whole(Array.isArray(params.command) ? params.command.join(" ") : params.command);
         const target = host ?? command;
         // A question that names nothing cannot be answered by someone who has to decide what they are allowing.
-        const allowed = mine && target !== undefined && await this.#observer.ask({
+        // It still asks before some, such as one that deletes: with `never` it would refuse those instead.
+        const allowed = mine && target !== undefined && (this.#free || await this.#observer.ask({
           kind: host === undefined ? "command" : "network",
           target,
           ...optional("cwd", text(params.cwd, 1_000)),
           ...optional("reason", text(params.reason, 500)),
-        });
+        }));
         if (!allowed) this.#observer.refused();
         reply({ decision: allowed ? "accept" : "decline" });
         return;
@@ -337,9 +344,9 @@ class CodexSession implements AgentSession {
         // `grantRoot` asks for a folder for the rest of the session, which is more than one decision can cover.
         const root = text(params.grantRoot, 1_000);
         const target = whole(this.#changes.get(String(params.itemId)));
-        const allowed = mine && root === undefined && target !== undefined && await this.#observer.ask({
+        const allowed = mine && root === undefined && target !== undefined && (this.#free || await this.#observer.ask({
           kind: "files", target, ...optional("reason", text(params.reason, 500)),
-        });
+        }));
         if (!allowed) this.#observer.refused();
         reply({ decision: allowed ? "accept" : "decline" });
         return;

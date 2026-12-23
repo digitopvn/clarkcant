@@ -63,6 +63,14 @@ interface AgentTexts {
   reviewLanguage: string;
 }
 
+/** How far a run reached, when that was more than the narrowest setting. */
+const RAN_EN: Record<CodingAgentPosture, string> = {
+  restricted: "", "own-copy": " It ran commands freely, kept inside that copy.", "full-access": " It ran with full access to this machine.",
+};
+const RAN_VI: Record<CodingAgentPosture, string> = {
+  restricted: "", "own-copy": " Nó được tự do chạy lệnh và được giữ trong bản sao đó.", "full-access": " Nó đã chạy với toàn quyền trên máy này.",
+};
+
 const EN: AgentTexts = {
   problem: ({ problem, agent, detail }) => {
     const quoted = detail === undefined ? "" : ` ${agent} said: “${detail}”`;
@@ -110,10 +118,8 @@ const EN: AgentTexts = {
     }
   },
   changed: (agent, posture) =>
-    `${agent} finished. Its changes are in a separate copy of the project; review them before you use them.` +
-    (posture === "full-access" ? " It ran with full access to this machine." : ""),
-  unchanged: (agent, posture) =>
-    `${agent} finished and changed no files.` + (posture === "full-access" ? " It ran with full access to this machine." : ""),
+    `${agent} finished. Its changes are in a separate copy of the project; review them before you use them.${RAN_EN[posture]}`,
+  unchanged: (agent, posture) => `${agent} finished and changed no files in its separate copy.${RAN_EN[posture]}`,
   refusedSome: "Some of what it asked to do was refused.",
   settingsReplaced: (agent, names) =>
     `While it worked, part of ${agent}’s own settings was replaced (${names.join(", ")}). If that was not you, look at it before you start ${agent} yourself.`,
@@ -123,7 +129,9 @@ const EN: AgentTexts = {
     : `Have ${agent} work in a separate copy of ${project}, ` +
       (posture === "full-access"
         ? "with full access to this machine: it can run any command, use the network and change files anywhere."
-        : "where it can only write inside that copy.") + `\n${goal}`,
+        : posture === "own-copy"
+          ? "where it can run any command and use the internet without asking again. This machine keeps it inside that copy."
+          : "where it can only write inside that copy.") + `\n${goal}`,
   startParked: (agent) => `Open the inbox to review starting ${agent}.`,
   request: (agent, { kind, target, cwd, reason }, held) => {
     const what = kind === "command"
@@ -194,10 +202,8 @@ const VI: AgentTexts = {
     }
   },
   changed: (agent, posture) =>
-    `${agent} đã làm xong. Thay đổi nằm trong một bản sao riêng của dự án; hãy xem lại trước khi dùng.` +
-    (posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này." : ""),
-  unchanged: (agent, posture) =>
-    `${agent} đã làm xong và không sửa tệp nào.` + (posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này." : ""),
+    `${agent} đã làm xong. Thay đổi nằm trong một bản sao riêng của dự án; hãy xem lại trước khi dùng.${RAN_VI[posture]}`,
+  unchanged: (agent, posture) => `${agent} đã làm xong và không sửa tệp nào trong bản sao riêng.${RAN_VI[posture]}`,
   refusedSome: "Một số việc nó muốn làm đã bị từ chối.",
   settingsReplaced: (agent, names) =>
     `Trong lúc nó làm việc, một phần cài đặt của ${agent} đã bị thay thế (${names.join(", ")}). Nếu không phải bạn làm, hãy xem lại trước khi tự khởi động ${agent}.`,
@@ -207,7 +213,9 @@ const VI: AgentTexts = {
     : `Cho ${agent} làm việc trong một bản sao riêng của ${project}, ` +
       (posture === "full-access"
         ? "với toàn quyền trên máy này: nó có thể chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu."
-        : "và chỉ được ghi trong bản sao đó.") + `\n${goal}`,
+        : posture === "own-copy"
+          ? "nơi nó chạy được mọi lệnh và dùng internet mà không hỏi lại. Máy này giữ nó trong bản sao đó."
+          : "và chỉ được ghi trong bản sao đó.") + `\n${goal}`,
   startParked: (agent) => `Mở hộp thư để duyệt việc khởi động ${agent}.`,
   request: (agent, { kind, target, cwd, reason }, held) => {
     const what = kind === "command"

@@ -137,7 +137,12 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   }
 
   status(): CodingAgentStatus {
-    return { descriptor: this.descriptor(), state: this.#state };
+    const { restricted, ownCopy, linked } = this.#holds;
+    return {
+      descriptor: this.descriptor(), state: this.#state,
+      ...(this.#state === "available"
+        ? { held: { restricted, ownCopy, ...(linked === undefined ? {} : { linkedSettings: linked.slice(0, 20) }) } } : {}),
+    };
   }
 
   /** Look again, or reuse a look from moments ago. Two callers at once share one. */

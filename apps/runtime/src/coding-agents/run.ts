@@ -244,7 +244,7 @@ export async function runCodingAgentTask(input: {
   let foreign = false;
   let child: ChildProcess | undefined;
   // Held by the system as well wherever a look at this agent found that it works that way.
-  const held = agent.holds.restricted && input.posture !== "full-access";
+  const held = mode === "review" || input.posture === "restricted" ? agent.holds.restricted : input.posture === "own-copy";
   const asking: AskingRun = { runId, taskId: task.taskId, conversationId: task.conversationId, agent: name, held };
 
   /** The process that announced this session is still the one that owns the run, in the copy it was given. */
@@ -279,7 +279,7 @@ export async function runCodingAgentTask(input: {
   audit("command", `${withVersion(agent, version)} started in its own worktree (${input.posture}${mode === "review" ? ", reading only" : ""}${held ? ", held by the system" : ""})`, "done");
   const running = runAgentProcess({
     adapter, executable, source: host.source(),
-    ...(held ? { hold: (tempDir: string) => agent.hold({ folder: tree.path, mode, tempDir, strict: false }) } : {}),
+    ...(held ? { hold: (tempDir: string) => agent.hold({ folder: tree.path, mode, tempDir, strict: input.posture === "own-copy" && mode === "write" }) } : {}),
     launch: {
       cwd: tree.path, prompt, posture: input.posture, mode, sessionId: randomUUID(),
       ...(input.resume === undefined ? {} : { resume: input.resume }),

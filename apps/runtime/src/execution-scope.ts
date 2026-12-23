@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, sta
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import type { CommandIsolation } from "@clarkcant/contracts";
 import type { ExecutionReach } from "@clarkcant/core";
 import { type Confinement, confinement, createExecutionScope, type ExecutionScope, isInside, realPath } from "@clarkcant/execution-supervisor";
 import { listProjects } from "@clarkcant/storage";
@@ -53,6 +54,12 @@ export interface CommandReach {
   terms?: CommandTerms;
   /** What to start it with. Makes the folder when it is a new one, so it is called when the command starts and not before. */
   scope(): ProcessScope;
+}
+
+/** This machine's isolation as the contract words it, without the system's own message. */
+export function commandIsolation(): CommandIsolation {
+  const state = confinement();
+  return state.available ? { available: true, mechanism: state.mechanism } : { available: false, gap: state.gap };
 }
 
 export type ReachAnswer = { ok: true; reach: CommandReach } | { ok: false; message: string };
