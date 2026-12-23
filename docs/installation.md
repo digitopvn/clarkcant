@@ -301,7 +301,8 @@ docker compose up -d --build    # with Docker
 
 [Back up](#backing-up-and-restoring) first, then restart the node. Browsers stay signed in. A page left open from
 before asks to be reloaded if it is too old for the node. An update moves the database forward, and an older version
-does not notice a newer database, so going back means restoring the backup made before the update.
+does not start on a newer database: it says so, changes nothing and stops. Going back means restoring the backup made
+before the update.
 
 This is the only update path today. Clark has no self-updater and no published releases yet. Versioning, the stable
 and beta channels and the planned signed releases are described in [releases](releases.md). To see what the

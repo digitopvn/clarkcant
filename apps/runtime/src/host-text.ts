@@ -346,6 +346,11 @@ export interface HostText {
     failed: Record<AppIntentConfirmationFailure, string>;
     declined: string;
   };
+  /** What the node says on its way out when it cannot start. */
+  startup: {
+    /** The data was written by a newer version, named by the database versions each side knows. */
+    dataIsNewer: (input: { dataDir: string; found: number; supported: number }) => string;
+  };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
     /** A reply that stayed here and did not reach the channel, worded by what actually stopped it. */
@@ -845,6 +850,11 @@ const VI: HostText = {
     },
     declined: "Tôi đã bỏ qua câu lệnh đó.",
   },
+  startup: {
+    dataIsNewer: ({ dataDir, found, supported }) =>
+      `Dữ liệu trong ${dataDir} do một phiên bản Clark mới hơn ghi (cơ sở dữ liệu phiên bản ${String(found)}, bản này đọc được tới ${String(supported)}). ` +
+      "Clark chưa khởi động và chưa thay đổi gì. Hãy cập nhật Clark, hoặc khôi phục một bản sao lưu được tạo bằng phiên bản này.",
+  },
   channels: {
     replyNotSent: (provider, cause) => {
       const kept = "Câu trả lời vẫn ở đây.";
@@ -1255,6 +1265,11 @@ const EN: HostText = {
       CONFIRMATION_ALREADY_USED: "This confirmation has already been used.",
     },
     declined: "I skipped that command.",
+  },
+  startup: {
+    dataIsNewer: ({ dataDir, found, supported }) =>
+      `The data in ${dataDir} was written by a newer version of Clark (database version ${String(found)}; this version reads up to ${String(supported)}). ` +
+      "Clark did not start and changed nothing. Update Clark, or restore a backup made with this version.",
   },
   channels: {
     replyNotSent: (provider, cause) => {

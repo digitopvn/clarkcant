@@ -15,6 +15,7 @@ import {
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import {
+  DatabaseIsNewerError,
   MIGRATIONS,
   activeGrants,
   allRows,
@@ -428,7 +429,7 @@ describe("a database from before workspaces", () => {
   const schemaOf = (database: Database) =>
     allRows<{ name: string; sql: string | null }>(database, "SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name");
 
-  it("keeps its history, pins, permissions and artifacts, and rolls back to a build that has never heard of scenes", () => {
+  it("keeps its history, pins, permissions and artifacts, and goes back to a build that has never heard of scenes from the backup", () => {
     const path = join(dir, "old.sqlite");
     let old = openDatabase({ path });
     migrate(old, PREVIOUS);
@@ -452,16 +453,14 @@ describe("a database from before workspaces", () => {
     expect(placed).toMatchObject({ ok: true, outcomes: [{ status: "applied" }] });
     closeDatabase(old);
 
-    // The previous build opens the upgraded database: it applies nothing, reads everything and still writes.
+    // The previous build does not run on the upgraded database, and leaves everything in it as it was.
     old = openDatabase({ path });
-    expect(migrate(old, PREVIOUS).applied).toEqual([]);
+    expect(() => migrate(old, PREVIOUS)).toThrow(DatabaseIsNewerError);
     expect(contents(old)).toEqual(before);
-    createConversation(old, { conversationId: "conv_after", homeNodeId: NODE, at: AT });
-    expect(getConversation(old, "conv_after")).toBeDefined();
     expect(allRows(old, "PRAGMA foreign_key_check")).toEqual([]);
     closeDatabase(old);
 
-    // And back again: the scene is where it was left.
+    // So this build finds the scene where it was left.
     old = openDatabase({ path });
     expect(migrate(old).applied).toEqual([]);
     expect(readSceneSnapshot(old, { sceneId: "scene_1", ownerPrincipalId: OWNER })?.items).toMatchObject([{ target: { conversationId: "conv_old" } }]);

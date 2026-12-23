@@ -293,8 +293,9 @@ docker compose up -d --build    # với Docker
 ```
 
 [Sao lưu](#sao-lưu-và-khôi-phục) trước, rồi khởi động lại node. Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
-trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và bản cũ không nhận ra database
-mới hơn nó, nên muốn quay lại bản cũ thì phải khôi phục bản sao lưu đã tạo trước khi cập nhật.
+trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và bản cũ không khởi động trên
+database mới hơn nó: nó nói rõ điều đó, không thay đổi gì và dừng lại. Muốn quay lại bản cũ thì khôi phục bản sao lưu đã
+tạo trước khi cập nhật.
 
 Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật và chưa có bản phát hành nào. Cách đánh phiên
 bản, kênh stable và beta, và các bản phát hành có ký số đang được lên kế hoạch được mô tả ở [phát hành](releases.vi.md).
