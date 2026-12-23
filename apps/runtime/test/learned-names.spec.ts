@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 
-import { COMPOSER_SURFACE_HEADER, conversationIdSchema, type ComposerReference, type LearnedName } from "@clarkcant/contracts";
+import { COMPOSER_SURFACE_HEADER, conversationIdSchema, type ComposerReference, type LearnedName, type MemoryRevision } from "@clarkcant/contracts";
 import { setPreference } from "@clarkcant/core";
 import {
   allRows, createConversation, deleteConversationRows, getProject, latestHeardName, listProjects, messagesSince, transaction, upsertProject,
@@ -286,6 +286,55 @@ describe("the owner's names in settings", () => {
     expect(getProject(services.runtime.db, projectId)?.aliases).toEqual([]);
     const undone = await call("POST", "/memory/names", { heard: current.heard, projectId, scope: current.scope, conversationId: here });
     expect(undone).toMatchObject({ status: 201, body: { name: { heard: "Clark Kan", state: "kept", works: "yes", origin: "typed" } } });
+  });
+
+  it("shows the spellings a name has had, and goes back to one only while it still means that project", async () => {
+    const projectId = repository("clarkcant");
+    const other = repository("atlas");
+    await teach();
+    await say("nhớ tên này");
+    const { nameId } = (await names())[0]!;
+    // Keeping an offer is where a name begins: nothing came before it.
+    expect((await names())[0]).not.toHaveProperty("earlier");
+    await call("PUT", `/memory/names/${nameId}`, { heard: "Clark Kan" });
+    await call("PUT", `/memory/names/${nameId}`, { scope: "conversation" });
+    const revisions = async () => ((await call("GET", `/memory/names/${nameId}/revisions`)).body as { revisions: MemoryRevision[] }).revisions
+      .map(({ revision, cause, text, scope, sourceTitle, current }) => [revision, cause, text, scope, sourceTitle, current]);
+    expect(await revisions()).toEqual([
+      [3, "changed", "Clark Kan", "conversation", "Tuần này", true],
+      [2, "changed", "Clark Kan", "node", "Tuần này", false],
+      [1, "kept", "Clark Can", "node", "Tuần này", false],
+    ]);
+    const goBack = (revision: number) => call("POST", `/memory/names/${nameId}/revisions/${String(revision)}/restore`);
+    expect(await goBack(1)).toMatchObject({ status: 200, body: { name: { heard: "Clark Can", scope: "node", earlier: 3, works: "yes" } } });
+    expect(getProject(services.runtime.db, projectId)?.aliases).toEqual(["Clark Can"]);
+    expect(await goBack(4)).toMatchObject({ status: 409, body: { code: "NAME_CURRENT" } });
+    expect(await goBack(9)).toMatchObject({ status: 404, body: { code: "NAME_NOT_FOUND" } });
+    // Somebody else's by now, so it cannot be taken back.
+    expect(writeName(deps(), { heard: "Clark Kan", projectId: other, scope: "node", origin: "typed" }).ok).toBe(true);
+    expect(await goBack(2)).toMatchObject({ status: 409, body: { code: "NAME_NAME_TAKEN" } });
+    expect(getProject(services.runtime.db, projectId)?.aliases).toEqual(["Clark Can"]);
+
+    await call("DELETE", `/memory/names/${nameId}`);
+    expect((await call("GET", `/memory/names/${nameId}/revisions`)).status).toBe(404);
+    expect(JSON.stringify(allRows(services.runtime.db, "SELECT * FROM memory_revisions"))).not.toContain("Clark Can");
+  });
+
+  it.each([
+    { heard: "Đê Mô Áp", project: "demo-app", other: "đê-mô", said: "Tìm dự án Đê Mô Áp.", asks: "Tìm dự án đê-mô." },
+    { heard: "Clark Can", project: "clarkcant", other: "clark-can-docs", said: "Find the project Clark Can.", asks: "Find the project clark-can-docs." },
+  ])("gives “$heard” to the one project the owner chose and leaves a similar project's own name alone", async ({ heard, project, other, said, asks }) => {
+    const chosen = repository(project);
+    repository(other);
+    await teach(heard, project);
+    await say("nhớ tên này");
+    // Said in the other conversation too, the reply names the chosen project and starts nothing.
+    expect(await say(said, { conversationId: elsewhere })).toContain(project);
+    expect(await say(asks, { conversationId: elsewhere })).toContain(other);
+    expect(listNames(deps())).toMatchObject([{ heard, project: { projectId: chosen }, works: "yes" }]);
+    // The same spelling cannot be given to the other one while the first has it.
+    expect(writeName(deps(), { heard: heard.toUpperCase(), projectId: listProjects(services.runtime.db, services.conductor.nodeId, -1)
+      .find(({ name }) => name === other)!.projectId, scope: "node", origin: "typed" })).toEqual({ ok: false, reason: "name-taken" });
   });
 
   it("keeps a removed name gone after a restart and in the next conversation", async () => {

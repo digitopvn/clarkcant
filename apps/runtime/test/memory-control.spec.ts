@@ -4,12 +4,13 @@ import { join } from "node:path";
 
 import {
   MEMORY_LEARNING_PREFERENCE, memoryFileSchema, memoryLearningViewSchema, type LearnedName, type MemoryFile, type MemoryImportResult, type MemoryRecord,
+  type MemoryRevision,
 } from "@clarkcant/contracts";
-import { allRows, getProject } from "@clarkcant/storage";
+import { allRows, deleteConversationRows, getProject, MEMORY_REVISIONS_KEPT, transaction } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
-import { rememberMemory } from "../src/memory.ts";
+import { memoryBrief, rememberMemory } from "../src/memory.ts";
 import { keep, openMemoryNode, scriptedReader, type MemoryNode } from "./fixtures/memory-node.ts";
 
 const LATER = "2099-01-01T00:00:00.000Z";
@@ -99,6 +100,8 @@ describe("the owner's own hand", () => {
       ["POST", "/memory/notes", { kind: "preference", scope: "node", text: "Clark says so" }],
       ["PUT", `/memory/${note.memoryId}`, { text: "Clark says so" }],
       ["POST", "/memory/learning/check"], ["POST", "/memory/learning/stop"], ["POST", "/memory/versions/1/restore"],
+      ["GET", `/memory/notes/${note.memoryId}/revisions`], ["POST", `/memory/notes/${note.memoryId}/revisions/1/restore`],
+      ["GET", "/memory/names/name_any/revisions"], ["POST", "/memory/names/name_any/revisions/1/restore"],
       ["GET", "/memory/export"], ["POST", "/memory/import", file({ notes: [row("Clark says so")] })],
       ["POST", "/memory/forget-project", { projectId: "proj_any" }],
       ["PUT", `/preferences/${MEMORY_LEARNING_PREFERENCE}`, { value: { mode: "off", dailyTokens: 5_000 } }],
@@ -111,6 +114,119 @@ describe("the owner's own hand", () => {
     expect((await node.call("GET", "/memory/learning", undefined, surface)).status).toBe(200);
     expect(node.texts()).toEqual(["Reports are always one page"]);
     expect(node.services.memoryLearning!.view()).toMatchObject({ mode: "on", dailyTokens: 20_000 });
+  });
+});
+
+describe("the versions of one note", () => {
+  const revisions = async (memoryId: string) =>
+    (await ok<{ revisions: MemoryRevision[] }>("GET", `/memory/notes/${memoryId}/revisions`)).revisions;
+  const reading = (list: MemoryRevision[]) => list.map(({ revision, cause, text, current }) => [revision, cause, text, current]);
+  const goBack = (memoryId: string, revision: number) =>
+    ok<{ note: MemoryRecord }>("POST", `/memory/notes/${memoryId}/revisions/${String(revision)}/restore`).then(({ note }) => note);
+  const brief = () => memoryBrief({ db: node.db, now: node.now, newId: node.services.conductor.newId }, { principalId: node.principalId, conversationId: "conv_other" });
+
+  it("shows what it said before and why it changed, and goes back by adding a version", async () => {
+    node.choose();
+    node.conversation("conv_later", "Tuần sau");
+    const learning = node.learning(scriptedReader(keep()));
+    node.say("We always deploy on Tuesday");
+    learning.check();
+    await learning.settled();
+    node.say("We never deploy on Tuesday", { conversationId: "conv_later" as never });
+    learning.check();
+    await learning.settled();
+    // A later sentence of the owner's takes the note over, and the earlier one stays behind it.
+    const [note] = node.notes();
+    expect(note).toMatchObject({ text: "We never deploy on Tuesday", sourceTitle: "Tuần sau", earlier: 1 });
+    await ok("PUT", `/memory/${note!.memoryId}`, { text: "We never deploy on Fridays" });
+    expect(reading(await revisions(note!.memoryId))).toEqual([
+      [3, "changed", "We never deploy on Fridays", true],
+      [2, "replaced", "We never deploy on Tuesday", false],
+      [1, "kept", "We always deploy on Tuesday", false],
+    ]);
+
+    const back = await goBack(note!.memoryId, 1);
+    // Where it was said comes back with the words, and nothing that happened in between is lost.
+    expect(back).toMatchObject({ memoryId: note!.memoryId, text: "We always deploy on Tuesday", sourceTitle: "Tuần này", origin: "learned", earlier: 3 });
+    const all = await revisions(note!.memoryId);
+    expect(reading(all).slice(0, 2)).toEqual([[4, "restored", "We always deploy on Tuesday", true], [3, "changed", "We never deploy on Fridays", false]]);
+    expect(all.map(({ sourceTitle }) => sourceTitle)).toEqual(["Tuần này", "Tuần sau", "Tuần sau", "Tuần này"]);
+    // The model is told how it reads now and none of what it used to say.
+    expect(brief()).toContain("We always deploy on Tuesday");
+    expect(brief()).not.toMatch(/never deploy/u);
+    await goBack(note!.memoryId, 3);
+    expect(node.texts()).toEqual(["We never deploy on Fridays"]);
+
+    // It is the owner's now: a later check leaves it alone.
+    node.say("We always deploy on Fridays");
+    learning.check();
+    await learning.settled();
+    expect(learning.view().lastPass).toMatchObject({ kept: 0, leftOut: [{ reason: "conflict" }] });
+  });
+
+  it("refuses a version that is gone, the one there is, and one whose conversation was deleted", async () => {
+    const note = await write("Reports are always one page", { conversationId: "conv_week", scope: "conversation" });
+    await ok("PUT", `/memory/${note.memoryId}`, { scope: "node" });
+    await refusedWith("POST", `/memory/notes/${note.memoryId}/revisions/9/restore`, undefined, 404, "MEMORY_NOT_FOUND");
+    await refusedWith("POST", `/memory/notes/${note.memoryId}/revisions/2/restore`, undefined, 409, "MEMORY_CURRENT");
+    await refusedWith("POST", "/memory/notes/mem_gone/revisions/1/restore", undefined, 404, "MEMORY_NOT_FOUND");
+    await refusedWith("GET", "/memory/notes/mem_gone/revisions", undefined, 404, "MEMORY_NOT_FOUND");
+    transaction(node.db, () => { deleteConversationRows(node.db, "conv_week"); });
+    // What counted only in that conversation went with it. The note, which counts everywhere, stays.
+    expect(reading(await revisions(note.memoryId))).toEqual([[2, "changed", "Reports are always one page", true]]);
+    expect(node.texts()).toEqual(["Reports are always one page"]);
+  });
+
+  it("never becomes the same as another note", async () => {
+    const first = await write("Reports are always one page");
+    const second = await write("Reports are always two pages");
+    await refusedWith("PUT", `/memory/${second.memoryId}`, { text: "reports are always one page." }, 409, "MEMORY_KNOWN");
+    await ok("PUT", `/memory/${first.memoryId}`, { text: "Slides are always dark" });
+    await ok("PUT", `/memory/${second.memoryId}`, { text: "Reports are always one page" });
+    await refusedWith("POST", `/memory/notes/${first.memoryId}/revisions/1/restore`, undefined, 409, "MEMORY_KNOWN");
+  });
+
+  it("cannot be rewritten, not even by the node itself, and keeps a bounded number", async () => {
+    const note = await write("Room 0 hosts the standup");
+    for (let index = 1; index <= MEMORY_REVISIONS_KEPT + 3; index += 1) await ok("PUT", `/memory/${note.memoryId}`, { text: `Room ${String(index)} hosts the standup` });
+    const list = await revisions(note.memoryId);
+    expect(list).toHaveLength(MEMORY_REVISIONS_KEPT);
+    expect(list[0]).toMatchObject({ revision: MEMORY_REVISIONS_KEPT + 4, current: true });
+    await load({ notes: [row("Standup is always at nine")] });
+    for (const table of ["memory_revisions", "memory_versions", "memory_version_notes"]) {
+      expect(() => node.db.exec(`UPDATE ${table} SET principal_id = principal_id`)).toThrow("an earlier version is never rewritten");
+    }
+  });
+
+  it("takes every wording away with the note, and none comes back from a file, a check, an earlier version or a restart", async () => {
+    node.choose();
+    let learning = node.learning(scriptedReader(keep()));
+    node.say("Mình luôn viết báo cáo một trang");
+    learning.check();
+    await learning.settled();
+    const [note] = node.notes();
+    const before = await ok<MemoryFile>("GET", "/memory/export");
+    await ok("PUT", `/memory/${note!.memoryId}`, { text: "Báo cáo của mình dài hai trang" });
+    const after = await ok<MemoryFile>("GET", "/memory/export");
+    // Said again before the note is removed, in other words, and not read yet.
+    node.say("Báo cáo của mình luôn dài hai trang nhé");
+    await ok("DELETE", `/memory/${note!.memoryId}`);
+    expect(allRows(node.db, "SELECT * FROM memory_revisions")).toEqual([]);
+    expect(learning.view().removed).toEqual({ count: 1, lastAt: expect.any(String) });
+
+    learning.close();
+    node.close();
+    node = openMemoryNode(dir, Date.parse(node.now()) + 60_000);
+    learning = node.learning(scriptedReader(keep()));
+    learning.check();
+    await learning.settled();
+    for (const { notes } of [before, after]) expect((await load({ notes })).skipped).toEqual([{ reason: "forgotten", count: 1 }]);
+    for (const { version } of learning.view().versions) await node.call("POST", `/memory/versions/${String(version)}/restore`);
+    expect(node.texts()).toEqual([]);
+    // Every table, not only the ones that are shown.
+    const stored = JSON.stringify(["memory_records", "memory_version_notes", "memory_revisions", "memory_left_out", "memory_forgotten"]
+      .map((table) => allRows(node.db, `SELECT * FROM ${table}`)));
+    expect(stored).not.toMatch(/báo cáo|trang/iu);
   });
 });
 
@@ -232,16 +348,20 @@ describe("forgetting everything about a project", () => {
       principalId: node.principalId, conversationId: "conv_week", kind: "decision", scope: "node", text: "Clark Can sẽ phát hành vào thứ Sáu",
     });
     await ok("POST", "/memory/names", { heard: "Clark Can", projectId, scope: "node" }, 201);
+    // It spoke of the project once and no longer does.
+    const once = await write("clarkcant phát hành thứ Hai");
+    await ok("PUT", `/memory/${once.memoryId}`, { text: "Standup is always at nine" });
     expect(learning.view().projects.map(({ name, items }) => [name, items])).toEqual([["clarkcant", 2], ["payments-api", 1]]);
 
     expect(await ok("POST", "/memory/forget-project", { projectId })).toEqual({ notes: 2, names: 1 });
-    expect(node.texts()).toEqual(["payments-api luôn dùng Go"]);
+    expect(node.texts()).toEqual(["Standup is always at nine", "payments-api luôn dùng Go"]);
     expect(learning.view().projects).toEqual([{ projectId: otherId, name: "payments-api", items: 1 }]);
     for (const { version } of learning.view().versions) {
       await node.call("POST", `/memory/versions/${String(version)}/restore`);
       expect(node.texts().join()).not.toMatch(/clark/iu);
     }
     expect(getProject(node.db, projectId)).toMatchObject({ name: "clarkcant", aliases: [] });
+    expect(JSON.stringify(allRows(node.db, "SELECT * FROM memory_revisions"))).not.toMatch(/clark/iu);
     await refusedWith("POST", "/memory/forget-project", { projectId: "proj_nobody" }, 404, "MEMORY_PROJECT_NOT_FOUND");
   });
 });
