@@ -282,6 +282,22 @@ describe("the same tool in a second project on another device", () => {
     expect(next.ready).toBe(true);
   });
 
+  it("stops at money under a tool whose own unit is a word it does not know", async () => {
+    const instanceId = compose(first, {
+      title: "Chi phí", data: { spend: { rows: [{ week: "T1", cost: 12.5 }, { week: "T2", cost: 9 }] } },
+      layout: { kind: "widget", widget: "canvas.bar@1", props: { datasetRef: "spend", title: "Chi phí theo tuần", series: ["cost"], unit: "triệu đồng" } },
+    });
+    const { body } = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Chi phí" });
+    const ask = async (heading: string, extra: Partial<SavedToolBinding["fields"] & object> = {}) => (await first.call<SavedToolPreview>("POST", `/saved-tools/${body.toolId}/preview`, {
+      sources: [{ sourceId: "file", name: "x.csv", text: `week,${heading}\nW1,1200\nW2,900` }], bindings: [{ inputId: "data-1", sourceId: "file", fields: extra }],
+    })).body;
+    const issues = (preview: SavedToolPreview) => preview.inputs[0]?.fields.flatMap((field) => field.issues.map((issue) => [field.key, issue.code, issue.detail.expected, issue.detail.found]));
+    expect(issues(await ask("cost (USD)"))).toEqual([["cost", "unit-conflict", "triệu đồng", "USD"]]);
+    expect(issues(await ask("cost"))).toEqual([["cost", "unit-unknown", "triệu đồng", undefined]]);
+    const said = await ask("cost", { cost: { column: "cost", unit: { kind: "measure", symbol: "triệu đồng" } } });
+    expect([issues(said), said.ready]).toEqual([[], true]);
+  });
+
   it("converts only with a rate the person gave", async () => {
     const { second, toolId } = await moved();
     const rate: SavedToolBinding = { inputId: "data-2", sourceId: "file", fields: { place: { column: "Site code" }, cost: { column: "Amount (EUR)", convert: { how: "rate", rate: 30_000 } } } };

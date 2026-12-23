@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 
 import {
   type AppIntentLocale,
+  type CompositionRow,
   type Instant,
   MAX_SAVED_TOOL_SAMPLE_ROWS,
   type MessageBlock,
@@ -21,16 +22,21 @@ import {
   type SavedToolPreview,
   type SavedToolPreviewRequest,
   type SavedToolRecipe,
+  type SavedToolRow,
   type SavedToolSourceView,
   type SavedToolSummary,
   type SavedToolUnit,
   type SavedToolVariantRequest,
+  type SurfaceCompositionSpec,
+  blueprintOf,
+  currentPart,
   readSavedToolFile,
   savedToolBlockers,
   savedToolPartName,
   savedToolProblems,
   savedToolRecipeSchema,
 } from "@clarkcant/contracts";
+import { type CompositionHost, liveStateOf, openCompositionData } from "@clarkcant/core";
 import {
   type JsonValue,
   type NewSavedToolVersion,
@@ -65,8 +71,9 @@ import { compareTools } from "./diff.ts";
 import { type ToolSource, describeTool, extractTool } from "./extract.ts";
 import { sectionsReading, withoutParts } from "./prune.ts";
 import { readSource } from "./sources.ts";
+import { tablesInUnits } from "./tables.ts";
 import { savedToolText } from "./text.ts";
-import { mentionsUnit, sameUnit, unitLabel, unitOfWord } from "./values.ts";
+import { mentionsUnit, sameUnit, unitLabel, unitNamed } from "./values.ts";
 import { editWords, toolWords } from "./words.ts";
 
 /**
@@ -79,6 +86,8 @@ import { editWords, toolWords } from "./words.ts";
 
 export interface SavedToolDeps {
   compose: ComposeDeps;
+  /** How a surface's own tables are read, as the person left them. */
+  compositionHost?: CompositionHost;
   principalId: string;
   /** Put the opened view in the conversation. The caller's, because a message is also indexed for search there. */
   appendReply: (input: { conversationId: string; messageId: string; blocks: MessageBlock[]; at: Instant }) => void;
@@ -184,6 +193,27 @@ export function compareVersions(deps: SavedToolDeps, toolId: string, from: numbe
  * Saving
  * ------------------------------------------------------------------ */
 
+const cellsOf = (rows: readonly CompositionRow[]): SavedToolRow[] => rows.map((row) => ({ ...row.cells }));
+
+/** A surface's tables as the person left them: their order, their parts and their rows, and every row there was before. */
+function tablesOf(deps: SavedToolDeps, instanceId: string, composition: SurfaceCompositionSpec): Partial<ToolSource> {
+  if (composition.data === undefined) return {};
+  const opened = openCompositionData(deps.compositionHost, composition, deps.principalId, liveStateOf(deps.compose, instanceId)?.body ?? {});
+  if (!opened.ok) return {};
+  const { document } = opened;
+  const { blueprint } = blueprintOf(composition, document);
+  const started = deps.compositionHost?.sourceRows(deps.principalId, composition);
+  const steps = [...document.past, ...document.future].flatMap((step) => step.changes.flatMap(({ key, before, after }) => (key.startsWith("row:") ? [before, after] : [])));
+  return {
+    composition: { ...composition, sections: composition.sections.map((section) => currentPart(section, document)), ...(blueprint === undefined ? {} : { data: blueprint.data }) },
+    tables: new Map(Object.entries(document.tables).map(([key, rows]) => [key, cellsOf(rows)])),
+    earlierRows: [
+      ...(started?.ok === true ? Object.values(started.rows).flat() as SavedToolRow[] : []),
+      ...cellsOf(steps.filter((row) => row !== undefined) as CompositionRow[]),
+    ],
+  };
+}
+
 function sourceOf(deps: SavedToolDeps, instanceId: string): SavedToolResult<ToolSource> {
   const { db } = deps.compose;
   const composition = findCompositionByInstance(db, instanceId, deps.principalId);
@@ -196,7 +226,7 @@ function sourceOf(deps: SavedToolDeps, instanceId: string): SavedToolResult<Tool
     datasets.set(ref, { columns, rows });
   }
   const title = getWidgetInstance(db, instanceId)?.props.title;
-  return done({ composition, datasets, title: typeof title === "string" ? title : "" });
+  return done({ composition, datasets, title: typeof title === "string" ? title : "", ...tablesOf(deps, instanceId, composition) });
 }
 
 function draftOf(deps: SavedToolDeps, instanceId: string): SavedToolResult<Extract<ReturnType<typeof extractTool>, { ok: true }>> {
@@ -400,6 +430,8 @@ function bindTool(deps: SavedToolDeps, saved: SavedToolRecipe, request: SavedToo
     }
     const bound = bindInput({
       input,
+      sourceName: request.sources.find((source) => source.sourceId === binding?.sourceId)?.name,
+      editable: (recipe.composition.tableSources ?? []).some((source) => source.ref === `input:${input.inputId}`),
       parts: sectionsReading(recipe, input.inputId).map((id) => partNames.get(id) ?? id),
       positions,
       binding,
@@ -477,7 +509,7 @@ function sampleRows(recipe: SavedToolRecipe): Map<string, FilledInput> {
     const input = recipe.inputs.find((candidate) => candidate.inputId === inputId);
     if (input === undefined) return [];
     return [[inputId, {
-      inputId, rows,
+      inputId, rows, example: true,
       columns: new Map(input.fields.filter((field) => rows.some((row) => Object.hasOwn(row, field.key))).map((field) => [field.key, field.label])),
       units: new Map(input.fields.flatMap((field) => (field.unit === undefined ? [] : [[field.key, field.unit] as const]))),
     }] as const];
@@ -532,14 +564,16 @@ export function openTool(deps: SavedToolDeps, toolId: string, request: SavedTool
   const {
     schemaVersion: _schemaVersion, compositionId: _compositionId, instanceId: _instanceId, catalogDigest: _catalogDigest, sections: _sections,
     actions: _actions, provenance: _provenance, initialState, templateId, templateVersion, layout, graph,
-    // Whatever else a layout holds goes to the composer by its own name, so a part it learns to keep is kept here too.
     ...carried
   } = view.composition;
-  const outcome = persistComposition(compose, call, overview, {
-    ...carried,
+  // Refused before anything is stored: a view without one of its parts would be found again and shown as the tool.
+  const unknown = Object.keys(carried);
+  if (unknown.length > 0) return refuse(409, "SAVED_TOOL_DOES_NOT_FIT", "this node opens mini-apps without a part this tool needs", { problems: unknown });
+  return place(persistComposition(compose, call, overview, {
     templateId, templateVersion,
     sections: view.sections,
     statedDatasets: view.datasets,
+    ...(view.tables === undefined ? {} : { tables: view.tables }),
     ...(layout === undefined ? {} : { layout }),
     ...(graph === undefined ? {} : { graph }),
     period: initialState.period,
@@ -547,13 +581,7 @@ export function openTool(deps: SavedToolDeps, toolId: string, request: SavedTool
     selector: { mode: "explicit" },
     title: recipe.title,
     textAlternative: view.textAlternative,
-  });
-  if (outcome.ok) {
-    const written = findCompositionByInstance(compose.db, outcome.instanceId, principalId);
-    const missing = Object.keys(carried).filter((part) => written === undefined || !Object.hasOwn(written, part));
-    if (missing.length > 0) return refuse(409, "SAVED_TOOL_DOES_NOT_FIT", "this node opens mini-apps without a part this tool needs", { problems: missing });
-  }
-  return place(outcome);
+  }));
 }
 
 /* ------------------------------------------------------------------ *
@@ -562,7 +590,7 @@ export function openTool(deps: SavedToolDeps, toolId: string, request: SavedTool
 
 /** A part's unit, where the tool now expects another one. */
 function reunit(shown: unknown, units: readonly { was: SavedToolUnit; now: SavedToolUnit }[]): unknown {
-  const named = typeof shown === "string" ? unitOfWord(shown) : undefined;
+  const named = typeof shown === "string" ? unitNamed(shown) : undefined;
   const change = named === undefined ? undefined : units.find(({ was }) => sameUnit(was, named));
   return change === undefined ? shown : unitLabel(change.now);
 }
@@ -607,6 +635,7 @@ export function saveVariant(deps: SavedToolDeps, toolId: string, request: SavedT
     })),
     composition: {
       ...composition,
+      ...(composition.data === undefined ? {} : { data: tablesInUnits(composition.data, composition.tableSources ?? [], left.inputs, (inputId) => filled.get(inputId)?.units).data }),
       sections: units.length === 0 ? composition.sections : composition.sections.map((section) => ({
         ...section,
         props: {

@@ -14,19 +14,22 @@ import {
   type SurfaceCompositionSpec,
   clipWithMarker,
   describeLayout,
+  savedToolPartName,
   savedToolPartsGoneWith,
   SNAPSHOT_TEXT_LIMIT,
 } from "@clarkcant/contracts";
 import { primitivePropsProblems } from "@clarkcant/data-canvas";
 import { type CatalogRegistry, definitionDigest, validateProps } from "@clarkcant/widget-host";
 
-import { sectionText, statedLeafProblem } from "../compose-layout.ts";
+import { compileLeaf, sectionText, statedLeafProblem } from "../compose-layout.ts";
 import { leafProps } from "../compose-mini-app.ts";
+import type { CompiledTables } from "../compose-tables.ts";
 import { hostText } from "../host-text.ts";
 import type { StatedLayoutDataset } from "../stated-data.ts";
 import type { FilledInput } from "./binding.ts";
 import { pruneComposition, replaceRefs } from "./prune.ts";
-import { isBlank, sameUnit, unitLabel, unitOfWord } from "./values.ts";
+import { fillTables, tablesWith } from "./tables.ts";
+import { isBlank, sameUnit, unitLabel, unitNamed } from "./values.ts";
 
 /**
  * A tool with data in it, as the parts and wiring one view is made of.
@@ -57,8 +60,10 @@ export type Assembled =
       ok: true;
       sections: CompiledSection[];
       datasets: StatedLayoutDataset[];
+      /** The tables the person can change, with the new rows. */
+      tables?: CompiledTables;
       /** The composition's other parts, layout and wiring included, with nothing in them renamed or dropped. */
-      composition: SurfaceCompositionSpec;
+      composition: Omit<SurfaceCompositionSpec, "data" | "tableSources">;
       textAlternative: string;
     }
   | { ok: false; problems: string[] };
@@ -76,7 +81,7 @@ const textCell = (cell: SavedToolCell | undefined): string | undefined => (isBla
 /** The unit a part shows, changed where the numbers now are in another one. */
 function relabel(shown: unknown, fields: readonly SavedToolField[], units: FilledInput["units"]): unknown {
   if (typeof shown !== "string") return shown;
-  const old = unitOfWord(shown);
+  const old = unitNamed(shown);
   const field = fields.find((candidate) => candidate.unit !== undefined && sameUnit(candidate.unit, old));
   if (field === undefined) return shown;
   const now = units.get(field.key);
@@ -204,7 +209,10 @@ function linkStep(step: GraphStep, codes: ReadonlyMap<string, string>): GraphSte
 export function partsLeftOut(recipe: SavedToolRecipe, filled: ReadonlyMap<string, FilledInput>, allowed: ReadonlySet<string>): Set<string> {
   const gone = new Set(recipe.needs.filter((need) => !allowed.has(need.needId)).flatMap((need) => need.sectionIds));
   for (const fill of recipe.fills) if (!filled.has(fill.inputId)) gone.add(fill.sectionId);
+  const { data, tableSources = [] } = recipe.composition;
+  const empty = data === undefined ? new Set<string>() : tablesWith(data, tableSources.filter((source) => !filled.has(source.ref.slice("input:".length))).map((source) => source.table));
   for (const section of recipe.composition.sections) {
+    if (section.rowsFrom?.tables.some((table) => empty.has(table)) === true) gone.add(section.sectionId);
     for (const ref of section.dataRefs) if (ref.startsWith("input:") && !filled.has(ref.slice("input:".length))) gone.add(section.sectionId);
   }
   for (const options of recipe.options) if (!filled.has(options.inputId)) gone.add(options.sectionId);
@@ -226,6 +234,9 @@ export function assembleTool(input: AssembleInput): Assembled {
     return made;
   };
   const state = { period: kept.initialState.period, timezone: input.timezone };
+  const given = fillTables({ recipe, composition: kept, filled, datasetOf: datasetFor, locale });
+  if (!given.ok) return { ok: false, problems: given.problems };
+  const { tables } = given;
   const codesOf = new Map<string, Map<string, string>>();
   const sections: CompiledSection[] = [];
   const emptied = new Set<string>();
@@ -235,6 +246,15 @@ export function assembleTool(input: AssembleInput): Assembled {
     const entry = registry.get(section.definitionRef.id, section.definitionRef.version);
     if (entry === undefined || definitionDigest(entry.definition) !== section.definitionRef.digest) {
       problems.push(`${where} is not on this node as the tool was made with it`);
+      continue;
+    }
+    if (section.rowsFrom !== undefined || section.slot === "sketch") {
+      const leaf = compileLeaf(
+        { proposal: undefined, registry, rowsBySlot: {}, initialState: state, locale, ...(tables === undefined ? {} : { tables }) },
+        { kind: "widget", widget: section.definitionRef.id, props: section.props, ...(section.rowsFrom === undefined ? {} : { rows: section.rowsFrom }) },
+        true, `"${savedToolPartName(section)}"`, problems,
+      );
+      if (leaf !== undefined) sections.push({ ...leaf, sectionId: section.sectionId, slot: section.slot, definitionRef: section.definitionRef });
       continue;
     }
     const fill = recipe.fills.find((candidate) => candidate.sectionId === section.sectionId);
@@ -314,12 +334,13 @@ export function assembleTool(input: AssembleInput): Assembled {
   if (problems.length > 0) return { ok: false, problems };
 
   const refs = new Map([...datasets].map(([inputId, dataset]) => [`input:${inputId}`, dataset.datasetId]));
-  const { sections: _sections, ...rest } = arranged;
+  const { sections: _sections, data: _data, tableSources: _sources, ...rest } = arranged;
   const textOf = new Map(sections.map((section) => [section.sectionId, section.textAlternative]));
   return {
     ok: true,
     sections,
     datasets: [...datasets.values()],
+    ...(tables === undefined ? {} : { tables }),
     // Any part of the composition may name an input, so the names are replaced everywhere and not only where known.
     composition: { ...(replaceRefs(rest, refs) as typeof rest), sections: arranged.sections, ...(graph === undefined ? {} : { graph }) },
     textAlternative: clipWithMarker(

@@ -10,6 +10,7 @@ import {
   MAX_SAVED_TOOL_FIELDS,
   MAX_SAVED_TOOL_NAME,
   MAX_SAVED_TOOL_SAMPLE_ROWS,
+  MAX_TABLE_ROWS,
   MAX_TIMELINE_ENTRIES,
   SAVED_TOOL_SCHEMA_VERSION,
   type SavedToolCell,
@@ -23,6 +24,7 @@ import {
   type SavedToolRow,
   type SurfaceCompositionSpec,
   clipWithMarker,
+  compositionInputTables,
   describeLayout,
   savedToolComponents,
   savedToolPartName,
@@ -31,8 +33,9 @@ import {
 
 import { MAX_STATED_ROWS } from "../stated-data.ts";
 import { pruneComposition } from "./prune.ts";
+import { columnsNeeded, keptTables, tablesWith } from "./tables.ts";
 import { type ContentPlace, type SavedToolText, savedToolText } from "./text.ts";
-import { isBlank, profileColumn, unitLabel, unitOfWord } from "./values.ts";
+import { isBlank, profileColumn, unitLabel, unitNamed } from "./values.ts";
 import { RowValues, strayRowValues, toolWords } from "./words.ts";
 
 /**
@@ -48,6 +51,13 @@ export interface ToolSource {
   title: string;
   /** Rows by dataset reference, with the columns in the order they were stated. Absent when they are gone. */
   datasets: ReadonlyMap<string, { columns: string[]; rows: SavedToolRow[] }>;
+  /**
+   * The tables the person can change, by key, as they stand now. `composition.data` says what they are, after the
+   * person's own changes to it. Absent when their rows are gone.
+   */
+  tables?: ReadonlyMap<string, SavedToolRow[]>;
+  /** Rows the tables held before: what they started from and what was changed or taken out since. */
+  earlierRows?: readonly SavedToolRow[];
 }
 
 export type ExtractResult =
@@ -101,6 +111,7 @@ class Extraction {
   graph: CompositionGraph | undefined;
   readonly #source: ToolSource;
   readonly #byDataset = new Map<string, Collected>();
+  readonly #byTable = new Map<string, Collected>();
 
   constructor(source: ToolSource, locale: AppIntentLocale) {
     this.#source = source;
@@ -154,6 +165,48 @@ class Extraction {
     const added = this.addInput(this.nameOf(section), data.rows, fields, MAX_STATED_ROWS, true);
     this.#byDataset.set(ref, added);
     return added;
+  }
+
+  /** Each table the person can change as an input of its own. What a column is was already said, so it is not guessed. */
+  readTables(): void {
+    const { composition, tables, earlierRows = [] } = this.#source;
+    if (composition.data === undefined || tables === undefined) return;
+    const needed = columnsNeeded(composition);
+    this.values.add(earlierRows);
+    for (const table of composition.data.tables) for (const name of [table.key, ...table.columns.map((column) => column.key)]) this.fieldNames.add(name);
+    for (const { table, label, fields } of compositionInputTables(composition.data)) {
+      const rows = tables.get(table) ?? [];
+      const asked = fields.flatMap((field): SavedToolField[] => {
+        if (field.type === "picture" || field.type === "crop") {
+          this.leftOut.push({ what: field.label, reason: "pictures" });
+          return [];
+        }
+        const read = fieldOf(field.field, field.label, rows.map((row) => row[field.field] ?? null), field.required || needed.get(table)?.has(field.field) === true);
+        const unit = field.unit === undefined ? read.unit : unitNamed(field.unit);
+        const type = field.type === "number" || field.type === "boolean" ? field.type : read.type === "date" || read.type === "datetime" ? read.type : "text";
+        const { unit: _unit, ...rest } = read;
+        return [{
+          ...rest, type, cell: field.type === "number" || field.type === "boolean" ? field.type : "text",
+          ...(unit === undefined || type !== "number" ? {} : { unit }), ...(field.label === field.field ? {} : { knownAs: [field.field] }),
+        }];
+      });
+      if (asked.length > 0) this.#byTable.set(table, this.addInput(label, rows, asked, MAX_TABLE_ROWS, true));
+    }
+  }
+
+  /** The inputs a part's own rows come from, or nothing when one of its tables cannot be asked for. */
+  tableRefs(section: CompositionSection): string[] | undefined {
+    const refs = section.rowsFrom?.tables.map((key) => this.#byTable.get(key)?.input.inputId);
+    return refs === undefined || refs.includes(undefined) ? undefined : refs.map((inputId) => `input:${String(inputId)}`);
+  }
+
+  /** What the tables are, each fed by an input instead of a dataset. One with nothing to ask for goes, with those worked out from it. */
+  tables(): Pick<SurfaceCompositionSpec, "data" | "tableSources"> {
+    const { data } = this.#source.composition;
+    if (data === undefined) return {};
+    const lost = tablesWith(data, data.tables.filter((table) => !this.#byTable.has(table.key)).map((table) => table.key));
+    const kept = keptTables({ ...data, tables: data.tables.filter((table) => !lost.has(table.key)) });
+    return kept.tables.length === 0 ? {} : { data: kept, tableSources: kept.tables.map(({ key }) => ({ table: key, ref: `input:${String(this.#byTable.get(key)?.input.inputId)}` })) };
   }
 
   #readers(ref: string): CompositionSection[] {
@@ -280,7 +333,11 @@ class Extraction {
       const key = fill.places[name];
       return collected === undefined || key === undefined ? undefined : { collected, key };
     }
-    for (const ref of section.dataRefs) {
+    for (const table of section.rowsFrom?.tables ?? []) {
+      const collected = this.#byTable.get(table);
+      if (collected?.input.fields.some((field) => field.key === name) === true) return { collected, key: name };
+    }
+    for (const ref of section.rowsFrom === undefined ? section.dataRefs : []) {
       const collected = this.#byDataset.get(ref);
       if (collected !== undefined) return { collected, key: name };
     }
@@ -304,7 +361,7 @@ class Extraction {
 
 const CONTENT = new Set(["canvas.list@1", "canvas.timeline@1", "canvas.map@1", "canvas.details@1", "canvas.status@1", "canvas.progress@1"]);
 /** Parts that hold settings and words only. */
-const CONTROLS = new Set(["canvas.choice@1", "canvas.input@1", "canvas.search@1", "canvas.filter@1", "canvas.cta@1"]);
+const CONTROLS = new Set(["canvas.choice@1", "canvas.input@1", "canvas.search@1", "canvas.filter@1", "canvas.cta@1", "canvas.sketch@1"]);
 const POSITIONS = new Set<ContentPlace>(["longitude", "latitude"]);
 
 /** Items of a part written in its own props, as rows named by the place each value had. */
@@ -426,6 +483,14 @@ function giveUnit(collected: Collected, key: string, unit: SavedToolField["unit"
   };
 }
 
+/** A part over the tables the person can change. What it draws follows from them, so its own settings hold no row. */
+function tableSection(work: Extraction, section: CompositionSection): Record<string, unknown> | undefined {
+  if (work.tableRefs(section) === undefined) return work.leave(section, "value");
+  // The saved view of a map is a place too.
+  const { view: _view, ...settings } = section.props;
+  return settings;
+}
+
 /** A chart or a table over stated rows, or a part over this node's own records or pictures. */
 function dataSection(work: Extraction, section: CompositionSection): Record<string, unknown> | undefined {
   const { props } = section;
@@ -446,10 +511,10 @@ function dataSection(work: Extraction, section: CompositionSection): Record<stri
   if (typeof props.unit === "string") {
     const named = Array.isArray(props.series) ? props.series.filter((name): name is string => typeof name === "string") : [];
     const drawn = named.length > 0 ? named : collected.input.fields.filter((field) => field.cell === "number").slice(0, 1).map((field) => field.key);
-    for (const key of drawn) giveUnit(collected, key, unitOfWord(props.unit));
+    for (const key of drawn) giveUnit(collected, key, unitNamed(props.unit));
   }
   for (const column of Array.isArray(props.columns) ? props.columns.filter(record) : []) {
-    if (record(column.format) && typeof column.format.unit === "string") giveUnit(collected, String(column.key), unitOfWord(column.format.unit));
+    if (record(column.format) && typeof column.format.unit === "string") giveUnit(collected, String(column.key), unitNamed(column.format.unit));
   }
   return { ...props, datasetRef: `input:${collected.input.inputId}` };
 }
@@ -518,10 +583,11 @@ export function extractTool(source: ToolSource, options: { locale: AppIntentLoca
   const kept = new Map<string, Record<string, unknown>>();
 
   // Data first: a control's options are recognised by the rows they came from.
+  work.readTables();
   for (const section of composition.sections) {
     const id = section.definitionRef.id;
     if (CONTROLS.has(id)) continue;
-    const props = CONTENT.has(id) ? contentSection(work, section) : dataSection(work, section);
+    const props = section.rowsFrom !== undefined ? tableSection(work, section) : CONTENT.has(id) ? contentSection(work, section) : dataSection(work, section);
     if (props !== undefined) kept.set(section.sectionId, props);
   }
   for (const section of composition.sections) {
@@ -542,13 +608,15 @@ export function extractTool(source: ToolSource, options: { locale: AppIntentLoca
       slot: section.slot,
       definitionRef: { ...section.definitionRef },
       props,
-      dataRefs: ref === undefined ? [] : [ref],
+      ...(section.rowsFrom === undefined ? {} : { rowsFrom: section.rowsFrom }),
+      dataRefs: work.tableRefs(section) ?? (ref === undefined ? [] : [ref]),
       textAlternative: savedToolPartName({ sectionId: section.sectionId, props }),
     };
   };
-  const { provenance: _provenance, graph: _graph, sections, ...rest } = structuredClone(composition);
+  const { provenance: _provenance, graph: _graph, data: _data, tableSources: _sources, sections, ...rest } = structuredClone(composition);
   let layout = pruneComposition({
     ...rest,
+    ...work.tables(),
     compositionId: NOWHERE,
     instanceId: NOWHERE,
     catalogDigest: NOWHERE,
@@ -570,7 +638,7 @@ export function extractTool(source: ToolSource, options: { locale: AppIntentLoca
   const build = (spec: SurfaceCompositionSpec): SavedToolRecipe => {
     const present = new Set(spec.sections.map((section) => section.sectionId));
     const fills = work.fills.filter((fill) => present.has(fill.sectionId));
-    const read = new Set([...spec.sections.flatMap((section) => section.dataRefs), ...fills.map((fill) => `input:${fill.inputId}`)]);
+    const read = new Set([...spec.sections.flatMap((section) => section.dataRefs), ...fills.map((fill) => `input:${fill.inputId}`), ...(spec.tableSources ?? []).map((source) => source.ref)]);
     const inputs = work.inputs.map(({ input }) => input).filter((input) => read.has(`input:${input.inputId}`));
     const title = words(source.title) ?? say.defaultName;
     const recipe: SavedToolRecipe = {

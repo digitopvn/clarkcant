@@ -24,6 +24,7 @@ import {
   roundFor,
   sameUnit,
   unitLabel,
+  unitNamed,
   writeQuantity,
 } from "./values.ts";
 
@@ -56,6 +57,10 @@ export interface FilledInput {
   columns: ReadonlyMap<string, string>;
   /** The unit each field is shown in; absent for a field that never had one. */
   units: ReadonlyMap<string, SavedToolUnit>;
+  /** What the data is called, for a table that says where its rows came from. */
+  sourceName?: string;
+  /** The tool's own example rows, which nobody gave for this opening. */
+  example?: boolean;
 }
 
 export interface BoundInput {
@@ -128,7 +133,9 @@ function readField(
     issues.push({ code: "unit-mixed", choice: false, detail: { found: profile.units.map(unitLabel).join(", ") } });
     return { issues, read: () => undefined };
   }
-  const columnUnit = choice.unit ?? profile.units[0];
+  // "đồng" typed by the person is the currency, not a new measure of that name.
+  const said = choice.unit?.kind === "measure" ? unitNamed(choice.unit.symbol) : choice.unit;
+  const columnUnit = said ?? profile.units[0];
   let rate = 1;
   let shownUnit = columnUnit;
   if (field.unit !== undefined) {
@@ -183,6 +190,10 @@ export interface BindInput {
   parts: string[];
   positions: ReadonlyMap<string, "longitude" | "latitude">;
   binding: SavedToolBinding | undefined;
+  /** What the data is called. */
+  sourceName?: string | undefined;
+  /** Its rows go in a table the person can change, where a blank is filled in later and never a reason to drop a row. */
+  editable?: boolean;
   /** The data chosen for it. Absent when none is chosen yet, when it could not be read, or when the parts are left out. */
   source: ProfiledTable | undefined;
   locale: string;
@@ -264,7 +275,7 @@ export function bindInput(request: BindInput): BoundInput {
     };
   });
 
-  const needed = input.fields.filter((field) => field.required && readers.has(field.key)).map((field) => readers.get(field.key) as { column: string });
+  const needed = request.editable === true ? [] : input.fields.filter((field) => field.required && readers.has(field.key)).map((field) => readers.get(field.key) as { column: string });
   const isIncomplete = (row: SavedToolRow): boolean => needed.some(({ column }) => isBlank(row[column]));
   const blankRows = table.rows.filter(isIncomplete).length;
   if (blankRows > 0 && !skipBlank) {
@@ -288,7 +299,7 @@ export function bindInput(request: BindInput): BoundInput {
   });
   return {
     preview,
-    filled: { inputId: input.inputId, rows, columns: new Map([...readers].map(([key, { column }]) => [key, column])), units },
+    filled: { inputId: input.inputId, rows, columns: new Map([...readers].map(([key, { column }]) => [key, column])), units, ...(request.sourceName === undefined ? {} : { sourceName: request.sourceName }) },
   };
 }
 

@@ -22,14 +22,34 @@ const ROLES: Readonly<Record<string, SavedToolWord["role"]>> = {
   text: "text",
   content: "text",
   emptyText: "text",
+  prompt: "text",
+  examples: "text",
 };
 
 /** Names and settings a layout uses to refer to itself. They are never words, whatever they spell. */
 const STRUCTURE = new Set([
   "sectionId", "slot", "kind", "op", "event", "key", "field", "from", "previous", "type", "definitionRef", "provenance",
   "dataRefs", "datasetRef", "schemaVersion", "compositionId", "instanceId", "templateId", "templateVersion", "catalogDigest",
-  "timezone", "period", "textAlternative", "actionId", "align", "style", "order", "tone", "selection", "fn", "rowIdField", "id",
+  "timezone", "period", "rowsFrom", "tableSources", "textAlternative", "actionId", "align", "style", "order", "tone", "selection", "fn", "rowIdField", "id",
 ]);
+
+/** The words of a table the person can change. Its keys differ from a part's: `name` is a word here, and `args` holds the text a formula compares with. */
+const TABLE_ROLES: Readonly<Record<string, SavedToolWord["role"]>> = {
+  ...ROLES,
+  name: "label",
+  need: "description",
+  does: "description",
+  reach: "description",
+  step: "description",
+  options: "text",
+  args: "text",
+  calculate: "text",
+  to: "text",
+  where: "text",
+};
+const TABLE_STRUCTURE = new Set([...STRUCTURE, "roles", "rowId", "origin", "unit", "of", "total", "input", "lookup", "matching", "mode", "arrange", "table", "fields"]);
+/** Where a formula keeps a text it compares with. One that is an option of a choice is that option's word. */
+const LITERALS = new Set(["args", "calculate", "to", "where"]);
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -38,16 +58,26 @@ function record(value: unknown): value is Record<string, unknown> {
 const pointer = (path: readonly string[]): string => path.map((part) => `/${part.replaceAll("~", "~0").replaceAll("/", "~1")}`).join("");
 
 /** Every string in a value, with where it is. Structure is skipped, so what is left is a word or a setting. */
-function* strings(value: unknown, path: readonly string[], name: string): Generator<{ path: readonly string[]; name: string; text: string }> {
+function* strings(value: unknown, path: readonly string[], name: string, inTables = false): Generator<{ path: readonly string[]; name: string; text: string; role?: SavedToolWord["role"] }> {
   if (typeof value === "string") {
-    if (value.trim() !== "") yield { path, name, text: value };
+    const roles = inTables ? TABLE_ROLES : ROLES;
+    const role = Object.hasOwn(roles, name) ? roles[name] : undefined;
+    if (value.trim() !== "") yield { path, name, text: value, ...(role === undefined ? {} : { role }) };
   } else if (Array.isArray(value)) {
-    for (const [index, item] of value.entries()) yield* strings(item, [...path, String(index)], name);
+    for (const [index, item] of value.entries()) yield* strings(item, [...path, String(index)], name, inTables);
   } else if (record(value)) {
     for (const [key, item] of Object.entries(value)) {
-      if (!STRUCTURE.has(key)) yield* strings(item, [...path, key], key);
+      if (!(inTables ? TABLE_STRUCTURE : STRUCTURE).has(key)) yield* strings(item, [...path, key], key, inTables);
     }
   }
+}
+
+/** Every string of a layout: its parts and wiring, then its tables, which name things in their own way. */
+function* layoutStrings(composition: SavedToolRecipe["composition"], path: readonly string[]): ReturnType<typeof strings> {
+  const { data, ...rest } = composition;
+  yield* strings(rest, path, "composition");
+  const options = new Set((data?.tables ?? []).flatMap((table) => table.columns.flatMap((column) => column.options ?? [])));
+  for (const found of strings(data, [...path, "data"], "data", true)) if (!LITERALS.has(found.name) || !options.has(found.text)) yield found;
 }
 
 /** Values of the rows a tool was made from, folded so that case, spacing and accents written another way still match. */
@@ -95,11 +125,11 @@ export function toolWords(recipe: SavedToolRecipe, values?: RowValues): SavedToo
     words.push({ path: pointer(path), text, role, ...(trace === undefined ? {} : { trace }) });
   };
   add(["title"], "title", recipe.title);
-  for (const found of strings(recipe.composition, ["composition"], "composition")) {
-    const role = Object.hasOwn(ROLES, found.name) ? ROLES[found.name] : undefined;
-    if (role !== undefined) add(found.path, role, found.text);
-  }
+  for (const { path, role, text } of layoutStrings(recipe.composition, ["composition"])) if (role !== undefined) add(path, role, text);
+  // What a table asks for is called what its columns are called, so those words are listed once and changed together.
+  const tables = new Set((recipe.composition.tableSources ?? []).map((source) => source.ref));
   recipe.inputs.forEach((input, index) => {
+    if (tables.has(`input:${input.inputId}`)) return;
     const at = ["inputs", String(index)];
     add([...at, "label"], "label", input.label);
     if (input.description !== undefined && input.description !== "") add([...at, "description"], "description", input.description);
@@ -118,14 +148,35 @@ export function toolWords(recipe: SavedToolRecipe, values?: RowValues): SavedToo
  */
 export function strayRowValues(recipe: SavedToolRecipe, values: RowValues, fieldNames: ReadonlySet<string>): string[] {
   const where = new Set<string>();
-  for (const { path, name, text } of strings(recipe.composition, [], "composition")) {
-    if (Object.hasOwn(ROLES, name) || fieldNames.has(text)) continue;
+  for (const { path, name, text, role } of layoutStrings(recipe.composition, [])) {
+    if (role !== undefined || fieldNames.has(text)) continue;
     // One word that is a value is the value. A sentence is searched, because a value inside one is still a value.
     if (/\s/u.test(text.trim()) ? values.trace(text) === undefined : !values.same(text)) continue;
     const section = path[0] === "sections" ? recipe.composition.sections[Number(path[1])] : undefined;
     where.add(section === undefined ? (path[0] ?? "composition") : `${section.sectionId} › ${name}`);
   }
   return [...where];
+}
+
+/** A formula that compares with an option goes on comparing with it under its new name. */
+function renameOption(value: unknown, from: string, to: string, name = ""): unknown {
+  if (value === from && LITERALS.has(name)) return to;
+  if (Array.isArray(value)) return value.map((item) => renameOption(item, from, to, name));
+  return record(value) ? Object.fromEntries(Object.entries(value).map(([key, item]) => [key, renameOption(item, from, to, key)])) : value;
+}
+
+/** The input that fills a table under the names the table has now. */
+function inputsNamedByTables(recipe: SavedToolRecipe): SavedToolRecipe["inputs"] {
+  const { data, tableSources = [] } = recipe.composition;
+  return recipe.inputs.map((input) => {
+    const table = data?.tables.find((entry) => tableSources.some((source) => source.table === entry.key && source.ref === `input:${input.inputId}`));
+    if (table === undefined) return input;
+    const twin = data?.tables.some((entry) => entry !== table && entry.label === table.label) === true;
+    return {
+      ...input, label: twin ? `${table.label} (${table.key})` : table.label,
+      fields: input.fields.map((field) => ({ ...field, label: table.columns.find((column) => column.key === field.key)?.label ?? field.label })),
+    };
+  });
 }
 
 function setAt(root: unknown, path: string, text: string): boolean {
@@ -147,11 +198,14 @@ export type WordResult = { ok: true; recipe: SavedToolRecipe } | { ok: false; pa
 /** The recipe with the person's words in place. Only a listed word can be set, so an edit cannot reach a setting. */
 export function editWords(recipe: SavedToolRecipe, edits: readonly SavedToolWordEdit[]): WordResult {
   if (edits.length === 0) return { ok: true, recipe };
-  const allowed = new Set(toolWords(recipe).map((word) => word.path));
   const next = structuredClone(recipe);
+  const before = new Map(toolWords(recipe).map((word) => [word.path, word.text]));
   for (const { path, text } of edits) {
     // A title or a label with nothing in it leaves a part nobody can name, on screen or to a screen reader.
-    if (!allowed.has(path) || text === "" || !setAt(next, path, text)) return { ok: false, path };
+    if (!before.has(path) || text === "" || !setAt(next, path, text)) return { ok: false, path };
+    if (/^\/composition\/data\/tables\/\d+\/columns\/\d+\/options\/\d+$/u.test(path)) {
+      next.composition = { ...next.composition, data: renameOption(next.composition.data, before.get(path) ?? text, text) as NonNullable<typeof next.composition.data> };
+    }
   }
-  return { ok: true, recipe: next };
+  return { ok: true, recipe: { ...next, inputs: inputsNamedByTables(next) } };
 }

@@ -66,8 +66,14 @@ export function compareTools(before: SavedToolRecipe, after: SavedToolRecipe): S
     const was = oldParts.get(id);
     if (was !== undefined && settings(was) !== settings(part)) note("part-setting", savedToolPartName(part));
   }
-  const { sections: _oldSections, layout: oldLayout, graph: oldGraph, provenance: _oldProvenance, ...oldRest } = before.composition;
-  const { sections: _newSections, layout: newLayout, graph: newGraph, provenance: _newProvenance, ...newRest } = after.composition;
+  const { sections: _oldSections, layout: oldLayout, graph: oldGraph, data: oldData, provenance: _oldProvenance, ...oldRest } = before.composition;
+  const { sections: _newSections, layout: newLayout, graph: newGraph, data: newData, provenance: _newProvenance, ...newRest } = after.composition;
+  // A table is named for what is different about it: a formula, a unit, a choice it no longer offers.
+  for (const table of newData?.tables ?? []) {
+    const was = oldData?.tables.find((entry) => entry.key === table.key);
+    if (was !== undefined && JSON.stringify(withoutWords(was)) !== JSON.stringify(withoutWords(table))) note("part-setting", table.label);
+  }
+  if (JSON.stringify(withoutWords([oldData?.transforms, oldData?.gaps])) !== JSON.stringify(withoutWords([newData?.transforms, newData?.gaps]))) note("other");
   if (JSON.stringify(withoutWords(oldLayout)) !== JSON.stringify(withoutWords(newLayout))) note("layout");
   const linksOf = (recipe: SavedToolRecipe): string => JSON.stringify([recipe.fills, recipe.options]);
   if (JSON.stringify(withoutWords(oldGraph)) !== JSON.stringify(withoutWords(newGraph)) || linksOf(before) !== linksOf(after)) note("connections");
@@ -94,7 +100,7 @@ function compareFields(
 const partKey = ({ definitionRef: ref }: CompositionSection): string => `${ref.id}@${ref.version}#${ref.digest}`;
 const partLabel = ({ definitionRef: ref }: CompositionSection): string => `${ref.id} ${ref.version}`;
 
-const WORD_KEYS = new Set(["title", "label", "placeholder", "description", "detail", "caption", "hint", "helpText", "equal", "different", "text", "content", "emptyText"]);
+const WORD_KEYS = new Set(["title", "label", "placeholder", "description", "detail", "caption", "hint", "helpText", "equal", "different", "text", "content", "emptyText", "prompt", "name"]);
 
 /** A value without its words, so a reworded title is reported once, as a word, and not again as a setting. */
 function withoutWords(value: unknown): unknown {

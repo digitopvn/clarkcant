@@ -95,6 +95,9 @@ describe("what a column of values means", () => {
     expect(profileColumn("Cost", ["$12", "€10"]).units).toHaveLength(2);
     expect(profileColumn("Cost", ["12", "10", "n/a"]).type).toBe("mixed");
     expect(profileColumn("Room", ["12A", "Hall"]).type).toBe("text");
+    // A code is a name: "T1" is no tonne and "m2" no two metres. Money is written before its number.
+    expect(profileColumn("Site code", ["T1", "T2", "m2"]).type).toBe("text");
+    expect(profileColumn("Cost", ["VND 5000", "$12"]).units).toHaveLength(2);
   });
 
   it("knows the size of one length in another and never a rate between currencies", () => {

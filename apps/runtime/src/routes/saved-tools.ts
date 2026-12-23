@@ -94,6 +94,7 @@ export function handleSavedToolRoutes({ services, request, segments }: SavedTool
   const { db, identity } = services.runtime;
   const deps: SavedToolDeps = {
     compose: services.compose,
+    ...(services.conductor.compositionHost === undefined ? {} : { compositionHost: services.conductor.compositionHost }),
     principalId: identity.ownerPrincipalId,
     appendReply: (input) => { appendHostReply(services, input); },
     hasMessage: (conversationId, messageId) => messageById(db, conversationId, messageId) !== undefined,

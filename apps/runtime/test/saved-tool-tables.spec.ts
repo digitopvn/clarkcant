@@ -1,0 +1,291 @@
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  type CompositionDocument,
+  type CompositionEdit,
+  type SavedToolBinding,
+  type SavedToolDraft,
+  type SavedToolFile,
+  type SavedToolOpened,
+  type SavedToolPreview,
+  type SavedToolSource,
+  type SavedToolSummary,
+  type SurfaceCompositionSpec,
+  currentDataSpec,
+  deriveTables,
+} from "@clarkcant/contracts";
+import { allRows, createConversation } from "@clarkcant/storage";
+
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
+import { invokeWidgetAction } from "../src/application/widget-actions.ts";
+import { composeLayout } from "../src/compose-layout.ts";
+import { handleRequest } from "../src/gateway.ts";
+import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { readStatedData } from "../src/stated-data.ts";
+import { TABLE_EXAMPLE } from "../src/view-catalog.ts";
+import { FIRST_QUOTE_TRACES, SECOND_QUOTE_CSV, SECOND_ZONES_CSV, quoteMiniApp } from "../src/test-support/quote-mini-app.ts";
+
+/**
+ * A mini-app over tables a person can change, kept as a tool after they changed it and opened on another client's rows.
+ * Two nodes stand for two devices; the only thing that passes between them is the exported file.
+ */
+
+const AT = "2026-12-01T09:00:00.000Z";
+const dirs: string[] = [];
+const running: NodeServices[] = [];
+
+function boot(conversationId: string) {
+  const dir = mkdtempSync(join(tmpdir(), "clarkcant-tool-tables-"));
+  dirs.push(dir);
+  const services = bootNodeServices({ dataDir: dir, label: "tool tables", respondWithModel: () => Promise.reject(new Error("no turn may start from a tool")) });
+  running.push(services);
+  const { db, identity } = services.runtime;
+  createConversation(db, { conversationId, homeNodeId: identity.nodeId, title: "Project", at: AT as never });
+  const call = async <T = Record<string, unknown>>(method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> => {
+    const [pathname = "", search = ""] = path.split("?");
+    const answer = await handleRequest({ services, now: () => AT as never }, {
+      method, path: pathname, query: Object.fromEntries(new URLSearchParams(search)),
+      headers: { authorization: `Bearer ${identity.localToken}` }, body: body === undefined ? "" : JSON.stringify(body),
+    });
+    return { status: answer.status, body: answer.body as T };
+  };
+  const live = async (instanceId: string) => {
+    const { status, body } = await call<{ revision: number; spec: SurfaceCompositionSpec; bindings: { actionBindingId: string; bindingDigest: string; label: string }[]; data?: { document?: CompositionDocument } }>("GET", `/conversations/${conversationId}/widgets/${instanceId}/live`);
+    expect(status).toBe(200);
+    const document = body.data?.document;
+    if (document === undefined || body.spec.data === undefined) throw new Error("the surface has no tables");
+    return { ...body, document, tables: deriveTables(currentDataSpec(body.spec.data, document), document.tables) };
+  };
+  let pressed = 0;
+  /** Press one of the surface's own bindings, the way the page does. */
+  const press = async (instanceId: string, label: string, input: Record<string, unknown> = {}) => {
+    const shown = await live(instanceId);
+    const binding = shown.bindings.find((entry) => entry.label === label);
+    if (binding === undefined) throw new Error(`no binding called ${label}: ${shown.bindings.map((entry) => entry.label).join(", ")}`);
+    pressed += 1;
+    const answer = await invokeWidgetAction(services, {
+      conversationId, principalId: identity.ownerPrincipalId as never, instanceId, actionBindingId: binding.actionBindingId, expectedRevision: shown.revision,
+      expectedBindingDigest: binding.bindingDigest, input, invocationId: `inv_tool_tables_${String(pressed)}`,
+    });
+    expect(answer, label).toMatchObject({ status: 200 });
+  };
+  const edit = (instanceId: string, change: CompositionEdit) => press(instanceId, "Ghi một chỉnh sửa vào các dòng của bề mặt", { edit: change });
+  const undo = (instanceId: string) => press(instanceId, "Hoàn tác chỉnh sửa");
+  const compose = (app: { title: string; data: unknown; layout: unknown; tables: unknown; state?: unknown; transforms?: unknown; gaps?: unknown }): string => {
+    const { data, ...rest } = app;
+    const read = readStatedData(data);
+    if (!read.ok) throw new Error(read.problem);
+    const made = composeLayout(services.compose, { conversationId, messageId: `msg_${String(Math.random()).slice(2)}`, principalId: identity.ownerPrincipalId, statedDatasets: read.datasets, ...rest } as never);
+    if (!made.ok) throw new Error(JSON.stringify(made));
+    return made.instanceId;
+  };
+  const surfaces = () => allRows(db, "SELECT composition_id FROM surface_compositions").length;
+  const everything = () => allRows<{ name: string }>(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%fts%'").map(({ name }) => JSON.stringify(allRows(db, `SELECT * FROM "${name}"`))).join("\n");
+  return { call, live, edit, undo, compose, surfaces, everything, conversationId };
+}
+type Node = ReturnType<typeof boot>;
+
+let first: Node;
+beforeEach(() => { first = boot("conv_first"); });
+afterEach(async () => {
+  for (const services of running.splice(0)) services.runtime.close();
+  for (const dir of dirs.splice(0)) await removeTestDirectory(dir);
+});
+
+const tracesIn = (text: string) => FIRST_QUOTE_TRACES.filter((trace) => text.toLowerCase().includes(trace.toLowerCase()));
+const column = (spec: SurfaceCompositionSpec, table: string, key: string) => spec.data?.tables.find((entry) => entry.key === table)?.columns.find((entry) => entry.key === key);
+
+/** The quote as the person left it: a row reworded, one added and taken out again, the parts renamed and an order put on it. */
+async function editedQuote(node: Node): Promise<string> {
+  const instanceId = node.compose(quoteMiniApp);
+  await node.edit(instanceId, { kind: "set", table: "items", row: "r1", cells: { item: "Tiệc nhà Trang", price: 777000 } });
+  await node.edit(instanceId, { kind: "set", table: "items", row: "r1", cells: { item: "Hoa tươi" } });
+  await node.edit(instanceId, { kind: "rank", table: "items", rank: { by: { field: "cost" }, order: "desc", label: "Đắt nhất trước" } });
+  await node.edit(instanceId, { kind: "save-transform", transform: { name: "Tăng số lượng gấp đôi", table: "items", set: [{ field: "quantity", to: { op: "multiply", args: [{ field: "quantity" }, 2] } }] } });
+  return instanceId;
+}
+
+/** The options the rows use are the person's to give away, so they are asked about. */
+async function save(node: Node, instanceId: string): Promise<SavedToolSummary> {
+  const draft = await node.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+  expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+  const repeats = draft.body.words.filter((word) => word.trace !== undefined);
+  expect(repeats.map((word) => word.text).sort()).toEqual(["Chờ duyệt", "Đã chốt"]);
+  const refused = await node.call("POST", "/saved-tools", { instanceId, name: "Báo giá" });
+  expect(refused).toMatchObject({ status: 409, body: { code: "SAVED_TOOL_WORDS_REPEAT_DATA" } });
+  const saved = await node.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Báo giá", keepWords: repeats.map((word) => word.path) });
+  expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+  return saved.body;
+}
+
+const ITEMS: SavedToolSource = { sourceId: "items", name: "bao-gia-moi.csv", text: SECOND_QUOTE_CSV };
+const ZONES: SavedToolSource = { sourceId: "zones", name: "phi-giao.csv", text: SECOND_ZONES_CSV };
+const both: SavedToolBinding[] = [{ inputId: "data-1", sourceId: "items" }, { inputId: "data-2", sourceId: "zones" }];
+async function exported(node: Node, toolId: string): Promise<SavedToolFile> {
+  const { status, body } = await node.call<{ file: SavedToolFile }>("GET", `/saved-tools/${toolId}/export`);
+  expect(status, JSON.stringify(body)).toBe(200);
+  return body.file;
+}
+const open = (node: Node, toolId: string, body: Record<string, unknown>, requestId = "request-0001") =>
+  node.call<SavedToolOpened & { problems?: string[] }>("POST", `/saved-tools/${toolId}/open`, { conversationId: node.conversationId, requestId, ...body });
+
+describe("a tool made from tables a person changed", () => {
+  it("keeps the columns, units, formulas, order and transformations as the person left them, and none of the rows", async () => {
+    const saved = await save(first, await editedQuote(first));
+    expect(saved.state).toBe("ready");
+    const file = await exported(first, saved.toolId);
+    expect(tracesIn(JSON.stringify(file))).toEqual([]);
+    const { composition, inputs } = file.tool;
+    expect(composition.data?.tables.map(({ key, label, rank, totals }) => ({ key, label, rank: rank?.label, totals: totals?.map((total) => total.label) }))).toEqual([
+      { key: "items", label: "Hạng mục", rank: "Đắt nhất trước", totals: ["Tổng cộng"] },
+      { key: "zones", label: "Phí giao", rank: undefined, totals: undefined },
+    ]);
+    expect(column(composition, "items", "cost")?.calculate).toEqual(quoteMiniApp.tables[0].columns[5].calculate);
+    expect(composition.data?.transforms?.map((transform) => transform.name)).toEqual(["Giảm giá 10%", "Tăng số lượng gấp đôi"]);
+    expect(composition.sections.map((section) => section.rowsFrom)).toEqual([{ tables: ["items"] }, { tables: ["items"] }]);
+    // Where a value came from is a fact about the old rows.
+    expect(JSON.stringify(composition.data)).not.toMatch(/assumed|"source"/u);
+    expect(inputs.map(({ label, fields }) => [label, fields.map((field) => `${field.key}${field.required ? "*" : ""}${field.unit === undefined ? "" : ` ${Object.values(field.unit).at(-1) ?? ""}`}`)])).toEqual([
+      ["Hạng mục", ["item*", "quantity*", "price* VND", "zone*", "status*"]],
+      ["Phí giao", ["id*", "name*", "fee* VND"]],
+    ]);
+  });
+
+  it("opens on another client's rows with renamed columns, follows an edit in the total and takes it back", async () => {
+    const saved = await save(first, await editedQuote(first));
+    const file = await exported(first, saved.toolId);
+    const second = boot("conv_second");
+    const imported = await second.call<SavedToolSummary>("POST", "/saved-tools/import", { text: JSON.stringify(file) });
+    expect(imported.status, JSON.stringify(imported.body)).toBe(201);
+    const preview = await second.call<SavedToolPreview>("POST", `/saved-tools/${imported.body.toolId}/preview`, { sources: [ITEMS, ZONES], bindings: both });
+    expect(preview.body.inputs[0]?.fields.map(({ key, column: name }) => [key, name])).toEqual([["item", "Món hàng"], ["quantity", "SL"], ["price", "Đơn giá (VND)"], ["zone", "Mã kho"], ["status", "Trạng thái"]]);
+    expect(preview.body.problems).toEqual([]);
+    const opened = await open(second, imported.body.toolId, { sources: [ITEMS, ZONES], bindings: both });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const { instanceId } = opened.body;
+    const shown = await second.live(instanceId);
+    const [items] = shown.tables;
+    // 4 × 120,000 + 20,000 and 10 × 80,000 + 20,000; the cancelled line costs nothing.
+    expect(items?.rows.map((row) => row.cells.cost)).toEqual([500000, 820000, 0]);
+    expect(items?.ranked.map((row) => row.cells.item)).toEqual(["Ghế xếp", "Bàn tròn", "Máy chiếu"]);
+    expect(items?.totals[0]?.value).toBe(1320000);
+    expect(shown.spec.data?.tables.map(({ source, origin }) => [source, origin])).toEqual([["bao-gia-moi.csv", "file"], ["phi-giao.csv", "file"]]);
+    // A word the new data uses is offered beside the tool's own.
+    expect(column(shown.spec, "items", "status")?.options).toEqual(["Chờ duyệt", "Đã chốt", "Hủy", "Đang hỏi"]);
+
+    await second.edit(instanceId, { kind: "set", table: "items", row: "r1", cells: { quantity: 5 } });
+    expect((await second.live(instanceId)).tables[0]?.totals[0]?.value).toBe(1440000);
+    // The table the formulas read is not on screen, and still belongs to the tool.
+    await second.edit(instanceId, { kind: "set", table: "zones", row: "q1", cells: { fee: 0 } });
+    expect((await second.live(instanceId)).tables[0]?.totals[0]?.value).toBe(1400000);
+    await second.undo(instanceId);
+    await second.undo(instanceId);
+    expect((await second.live(instanceId)).tables[0]?.totals[0]?.value).toBe(1320000);
+    expect(tracesIn(second.everything())).toEqual([]);
+  });
+
+  it("stores no view when the rows do not fit, and never answers a second press with a broken one", async () => {
+    const saved = await save(first, await editedQuote(first));
+    const before = first.surfaces();
+    const twice = { ...ZONES, text: "Mã kho,Tên kho,Phí (VND)\nq1,Một,1000\nq1,Hai,2000" };
+    const preview = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.toolId}/preview`, { sources: [ITEMS, twice], bindings: both });
+    expect(preview.body).toMatchObject({ ready: false, problems: [expect.stringContaining('two rows called "q1"')] });
+    for (let press = 0; press < 2; press += 1) expect((await open(first, saved.toolId, { sources: [ITEMS, twice], bindings: both })).status).toBe(409);
+    expect(first.surfaces()).toBe(before);
+    expect((await open(first, saved.toolId, { sources: [ITEMS, ZONES], bindings: both })).status).toBe(201);
+  });
+
+  it("takes formulas and totals along when money stays in its own currency, and asks for a rate where the two would mix", async () => {
+    const saved = await save(first, await editedQuote(first));
+    const euros = { ...ITEMS, text: SECOND_QUOTE_CSV.replace("(VND)", "(EUR)") };
+    const zones = { ...ZONES, text: SECOND_ZONES_CSV.replace("(VND)", "(EUR)") };
+    const keep = (inputId: string, sourceId: string, key: string, name: string): SavedToolBinding => ({ inputId, sourceId, fields: { [key]: { column: name, convert: { how: "keep" } } } });
+    const items = keep("data-1", "items", "price", "Đơn giá (EUR)");
+    const mixed = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.toolId}/preview`, { sources: [euros, ZONES], bindings: [items, both[1]] });
+    expect(mixed.body).toMatchObject({ ready: false, problems: expect.arrayContaining([expect.stringMatching(/"Thành tiền".*EUR.*VND/u)]) });
+    const opened = await open(first, saved.toolId, { sources: [euros, zones], bindings: [items, keep("data-2", "zones", "fee", "Phí (EUR)")] });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const { spec } = await first.live(opened.body.instanceId);
+    expect([column(spec, "items", "price")?.unit, column(spec, "items", "cost")?.unit, spec.data?.tables[0]?.totals?.[0]?.unit, column(spec, "zones", "fee")?.unit]).toEqual(["EUR", "EUR", "EUR", "EUR"]);
+  });
+
+  it("does not add an amount written into a formula to money in another currency", async () => {
+    const instanceId = first.compose({
+      title: "Vé xe", data: { trips: { rows: [{ seat: "A", fare: 100 }] } },
+      tables: [{ key: "trips", label: "Trips", origin: "user", columns: [
+        { key: "seat", label: "Seat", type: "text" }, { key: "fare", label: "Fare", type: "number", unit: "USD" },
+        { key: "due", label: "Due", type: "number", unit: "USD", calculate: { op: "add", args: [{ field: "fare" }, 5] } },
+      ], totals: [{ label: "All", total: "sum", of: "due" }] }],
+      layout: { kind: "widget", widget: "canvas.table@1", rows: "trips" },
+    });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Vé" });
+    const sources = [{ sourceId: "file", name: "x.csv", text: "Seat,Fare (EUR)\nB,40" }];
+    const fields = (convert: object) => [{ inputId: "data-1", sourceId: "file", fields: { fare: { column: "Fare (EUR)", convert } } }];
+    const kept = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, { sources, bindings: fields({ how: "keep" }) });
+    expect(kept.body).toMatchObject({ ready: false, problems: [expect.stringMatching(/"Due".*USD.*EUR.*rate/u)] });
+    const opened = await open(first, saved.body.toolId, { sources, bindings: fields({ how: "rate", rate: 1.1 }) });
+    expect((await first.live(opened.body.instanceId)).tables[0]?.totals[0]).toMatchObject({ value: 49 });
+  });
+
+  it("renames an option in the formulas that compare with it, and keeps the variant's units and tables", async () => {
+    const instanceId = await editedQuote(first);
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    const path = (text: string) => draft.body.words.find((word) => word.text === text)?.path ?? "";
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", {
+      instanceId, name: "Báo giá", words: [{ path: path("Chờ duyệt"), text: "Mới" }, { path: path("Hủy"), text: "Bỏ" }], keepWords: [path("Đã chốt")],
+    });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const file = await exported(first, saved.body.toolId);
+    expect(column(file.tool.composition, "items", "status")?.options).toEqual(["Mới", "Đã chốt", "Bỏ"]);
+    expect(JSON.stringify(column(file.tool.composition, "items", "cost")?.calculate)).toContain('"Bỏ"');
+    expect(JSON.stringify(file)).not.toContain("Hủy");
+    const zonesEur = { ...ZONES, text: SECOND_ZONES_CSV.replace("(VND)", "(EUR)") };
+    const euros = await first.call<SavedToolSummary>("POST", `/saved-tools/${saved.body.toolId}/variant`, {
+      name: "Báo giá euro", sources: [{ ...ITEMS, text: SECOND_QUOTE_CSV.replace("(VND)", "(EUR)") }, zonesEur], bindings: [
+        { ...both[0], fields: { price: { column: "Đơn giá (EUR)", convert: { how: "keep" } } } }, { ...both[1], fields: { fee: { column: "Phí (EUR)", convert: { how: "keep" } } } },
+      ],
+    });
+    expect(euros.status, JSON.stringify(euros.body)).toBe(201);
+    const inEuros = (await exported(first, euros.body.toolId)).tool;
+    expect(inEuros.composition.data?.tables.flatMap((table) => table.columns.flatMap((entry) => entry.unit ?? []))).toEqual(["EUR", "EUR", "EUR"]);
+    expect(JSON.stringify(inEuros)).not.toMatch(/Bàn tròn|Kho Quận/u);
+    // A table the formulas need cannot be left out and leave the parts that use it standing.
+    const variant = await first.call<SavedToolSummary>("POST", `/saved-tools/${saved.body.toolId}/variant`, { name: "Báo giá 2", sources: [ITEMS], bindings: [both[0], { inputId: "data-2", sourceId: null }] });
+    expect(variant.status).toBe(409);
+  });
+
+  it("keeps a track, a relation between tables, a sketch and what no part can do, and names the pictures it leaves out", async () => {
+    const [scenes, voice] = TABLE_EXAMPLE.props.tables;
+    const instanceId = first.compose({
+      title: TABLE_EXAMPLE.props.title, state: TABLE_EXAMPLE.props.state, transforms: TABLE_EXAMPLE.props.transforms, gaps: TABLE_EXAMPLE.props.gaps,
+      data: { scenes: { rows: TABLE_EXAMPLE.data.scenes.rows.map((row) => ({ ...row, still: null, use: true })) }, voice: TABLE_EXAMPLE.data.voice },
+      tables: [{ ...scenes, columns: [...scenes.columns, { key: "still", label: "Still", type: "picture" }, { key: "use", label: "Use", type: "boolean" }], roles: { ...scenes.roles, picture: "still", choose: { field: "use", mode: "many" } } }, voice],
+      layout: { kind: "stack", children: [
+        ...TABLE_EXAMPLE.props.layout.children,
+        { kind: "widget", widget: "canvas.picks@1", rows: "scenes" },
+        { kind: "widget", widget: "canvas.sketch@1", props: { title: "Draw it", prompt: "How should it move?", examples: ["Slow pan"] } },
+      ] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    expect(draft.body.leftOut).toEqual([{ what: "Still", reason: "pictures" }]);
+    expect(draft.body.words.map((word) => word.text)).toEqual(expect.arrayContaining(["Shorten every scene by 10%", "recorded for the scene as it was", "Export the shot plan and cut the film in your editor", "How should it move?", "Slow pan"]));
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Shot plan" });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    expect(JSON.stringify(await exported(first, saved.body.toolId))).not.toMatch(/Opening|Welcome|"s1"|your message/u);
+    const opened = await open(first, saved.body.toolId, {
+      sources: [{ sourceId: "a", name: "scenes.csv", text: "id,scene,length (s),cost per second (USD)\na1,Night,3,10\na2,Dawn,5,20" }, { sourceId: "b", name: "voice.csv", text: "id,line,scene,start,duration\nx1,Hush,a2,3,4" }],
+      bindings: [{ inputId: "data-1", sourceId: "a" }, { inputId: "data-2", sourceId: "b" }],
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const { instanceId: next } = opened.body;
+    const [plan, lines] = (await first.live(next)).tables;
+    expect([plan?.totals[0]?.value, plan?.rows.map((row) => row.cells.start), lines?.rows[0]?.stale]).toEqual([130, [0, 3], []]);
+    await first.edit(next, { kind: "set", table: "scenes", row: "a1", cells: { duration: 6 } });
+    const moved = (await first.live(next)).tables;
+    expect([moved[0]?.totals[0]?.value, moved[1]?.rows[0]?.stale[0]?.label]).toEqual([160, "recorded for the scene as it was"]);
+  });
+});
