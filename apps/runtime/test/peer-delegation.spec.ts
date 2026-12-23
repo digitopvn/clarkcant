@@ -46,6 +46,7 @@ import { answerUncertain, artifactIntakeDeps, settleUndeliveredTasks } from "../
 import { sweepExpired } from "../src/expiry-notices.ts";
 import { hostText } from "../src/host-text.ts";
 import { peerName, workOf } from "../src/machine-names.ts";
+import { PEER_ANSWERS, peerAnswerText } from "../src/peer-answers.ts";
 import { startPeerDelivery } from "../src/peer-signals.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
@@ -700,6 +701,34 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     expect(getGrant(b.services.runtime.db, grantId)).toMatchObject({ senderNodeId: identityOf(a).nodeId });
   });
 
+  it("says that the other owner declined, or did not answer in time, in this owner's language, also when an earlier version says it", async () => {
+    const say = { en: hostText("en"), vi: hostText("vi") };
+    for (const [sent, earlier, en, vi] of [
+      [PEER_ANSWERS.declined, "chủ máy đã từ chối việc cần duyệt, nên không có gì được chạy", "its owner declined it", "chủ máy đã từ chối"],
+      [PEER_ANSWERS.undecided, "yêu cầu duyệt đã hết hạn mà chủ máy chưa quyết định, nên không có gì được chạy", "its owner did not decide in time", "chủ máy chưa quyết định kịp"],
+      [PEER_ANSWERS.restarted, "Node chạy việc này đã khởi động lại giữa chừng, nên kết quả chưa rõ; nó sẽ không tự chạy lại.", "ClarkCant there restarted", "ClarkCant trên máy đó đã khởi động lại"],
+    ] as const) {
+      for (const message of [sent, earlier]) {
+        expect(peerAnswerText(message, say.en)).toContain(en);
+        expect(peerAnswerText(message, say.vi)).toContain(vi);
+      }
+    }
+    // Anything else is the other machine's own words.
+    expect(peerAnswerText("the disk there is full", say.en)).toBe("the disk there is full");
+
+    // Handed over from a machine whose owner reads English to one whose owner reads Vietnamese, and declined there.
+    const { a, b, onA, onB } = await desks();
+    setPreference(a.services.conductor, { principalId: identityOf(a).ownerPrincipalId, key: "experience.language", scope: "global", value: "en", source: "user" });
+    await tools(b, onB)("allow_peer_tasks", { peer: identityOf(a).nodeId, folders: [{ path: b.root, access: "write" }], allowedEffects: ["read"] });
+    await handToLaptop(a, b, onA, [{ path: b.root, access: "write" }], ["read", "local-write"]);
+    await signal(a, "note-1");
+    await waitUntil(() => tasksOn(b)[0]?.state === "waiting_approval", "the task on B to wait for its owner");
+    const taskId = String(tasksOn(a)[0]?.taskId);
+    await decide(b, taskId, "denied");
+    await waitUntil(() => getTask(a.services.runtime.db, taskId)?.state === "failed", "A's task to end on the refusal");
+    expect(said(a, onA).at(-1)).toBe(`Did not finish (${workOn(a, taskId)}): ${nameOn(a, b)} did not run this: its owner declined it, so nothing was run`);
+  });
+
   it("tells the sender while its task waits for the other node's owner, and settles it on their decision", async () => {
     const { a, b, onA, onB } = await desks();
     await tools(b, onB)("allow_peer_tasks", {
@@ -808,7 +837,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     sweepExpired(b.services, new Date().toISOString() as Instant);
 
     await waitUntil(() => getTask(a.services.runtime.db, taskId)?.state === "failed", "A's task to end on the expiry");
-    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("yêu cầu duyệt đã hết hạn");
+    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("chủ máy chưa quyết định kịp");
     // Swept again, nothing more is sent.
     sweepExpired(b.services, new Date().toISOString() as Instant);
     const results = allRows<{ document: string }>(b.services.runtime.db, "SELECT document FROM outbox").filter(
@@ -936,7 +965,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     })();
     await waitUntil(() => getTask(a.services.runtime.db, taskId)?.state === "failed", "the run to be stopped by the limit");
     expect(tasksOn(b)[0]?.budget).toEqual({ maxWallClockMs: 500, maxDelegationDepth: 0 });
-    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("wall-clock budget of 500 ms");
+    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("the time budget of 500 ms ran out");
     expect(workers[0]?.exitCode !== null || workers[0]?.signalCode !== null).toBe(true);
 
     await signal(a, "note-2");

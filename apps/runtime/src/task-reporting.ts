@@ -126,9 +126,11 @@ export function taskDispatchReports(
       tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? restored ?? message, ...(reason === undefined ? {} : { reason }), at, language }));
       // A task a peer handed over is answered there too, which is how its own task settles.
       const { runtime, conductor } = services;
+      // Its owner reads the answer, so it says this node's own reasons as this node's owner is told them, in English: the
+      // language over there is not known here.
       // The files its worker wrote go back with the answer, read now, before the task's worktree is taken away.
       const files = outputs === undefined || outputs.length === 0 ? {} : { files: { dataDir: runtime.dataDir, outputs } };
-      if (reportDelegatedOutcome({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, { taskId, outcome, message, ...(ran === undefined ? {} : { ran }), ...notRunCode(reason), ...files })) {
+      if (reportDelegatedOutcome({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, { taskId, outcome, message: taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, "en"), ...(ran === undefined ? {} : { ran }), ...notRunCode(reason), ...files })) {
         services.peerDelivery?.kick();
       }
     },

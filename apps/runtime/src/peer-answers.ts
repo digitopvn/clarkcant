@@ -1,0 +1,34 @@
+import type { HostText } from "./host-text.ts";
+
+/**
+ * What this node answers a peer for a reason of its own, and how such an answer from a peer is said to this node's owner.
+ *
+ * A result carries one sentence and no more: its payload is read strictly, so a node of an earlier version would refuse
+ * the whole answer over a field it does not know. The language of the owner at the other end is not known here either.
+ * So these few reasons travel as fixed English sentences, and the node that receives one it recognises says it in its
+ * own owner's language. Any other sentence is the peer's own words and is shown as it came.
+ */
+export const PEER_ANSWERS = {
+  /** The owner there was asked and said no. */
+  declined: "the owner of that machine declined it, so nothing was run",
+  /** The owner there was asked and did not answer in time. */
+  undecided: "the owner of that machine did not decide in time, so nothing was run",
+  /** ClarkCant there went down while the task was open. */
+  restarted: "ClarkCant on that machine restarted before it ended, so its result is not known; it does not run again by itself",
+} as const;
+
+export type PeerAnswer = keyof typeof PEER_ANSWERS;
+
+const KNOWN = new Map<string, PeerAnswer>([
+  ...(Object.keys(PEER_ANSWERS) as PeerAnswer[]).map((answer): [string, PeerAnswer] => [PEER_ANSWERS[answer], answer]),
+  // As nodes of earlier versions send them, which was in Vietnamese whoever read it.
+  ["chủ máy đã từ chối việc cần duyệt, nên không có gì được chạy", "declined"],
+  ["yêu cầu duyệt đã hết hạn mà chủ máy chưa quyết định, nên không có gì được chạy", "undecided"],
+  ["Node chạy việc này đã khởi động lại giữa chừng, nên kết quả chưa rõ; nó sẽ không tự chạy lại.", "restarted"],
+]);
+
+/** A peer's answer as this node's owner reads it. */
+export function peerAnswerText(message: string, say: HostText): string {
+  const known = KNOWN.get(message);
+  return known === undefined ? message : say.delegation.peerAnswers[known];
+}

@@ -179,6 +179,15 @@ describe("the host's sentence for a settled task", () => {
     }
   });
 
+  it("names no node, no capability and no id for any of the dispatcher's or the gate's reasons, in either language", () => {
+    for (const reason of [...DISPATCH_REFUSALS.map(([refusal]) => refusal), ...SETTLE_REASONS]) {
+      for (const locale of ["en", "vi"] as const) {
+        const text = taskSettledText({ message: "unused", reason }, locale);
+        expect(text, `${reason.code} in ${locale}`).not.toMatch(/\bnode\b|capability|\b(?:task|effect|eff|run|node)_\w|project\.[a-z]|@\d/iu);
+      }
+    }
+  });
+
   it("quotes text the node did not write, in either language, instead of blending it in", () => {
     const quotedDetails: Array<[DispatchRefusal, string]> = [
       [{ code: "worker-failed", detail: "spawn ENOENT" }, "“spawn ENOENT”"],
@@ -209,10 +218,10 @@ describe("the host's sentence for a settled task", () => {
 
   it("words an effect's state rather than naming it", () => {
     expect(taskSettledText({ message: "", reason: { code: "effect-unsettled", effectId: "eff_1", state: "unknown" } }, "en")).toBe(
-      "action eff_1 has an unknown outcome; the outcome is undetermined and must be reconciled",
+      "one of its actions has an unknown outcome; the outcome is undetermined and must be reconciled",
     );
     expect(taskSettledText({ message: "", reason: { code: "effect-unsettled", effectId: "eff_1", state: "submitted" } })).toBe(
-      "thao tác eff_1 đã được gửi đi nhưng chưa được xác nhận; kết quả chưa xác định và cần được đối chiếu",
+      "một thao tác của việc này đã được gửi đi nhưng chưa được xác nhận; kết quả chưa xác định và cần được đối chiếu",
     );
   });
 
@@ -370,11 +379,11 @@ describe("a settled task, as its owner is told it", () => {
       const { title, body } = told(taskId, conversationId);
       if (english) {
         expect(title).toBe(noticeText("en").workerOutcome.failed);
-        expect(body).toBe(settled.message);
+        expect(body).toBe("ClarkCant on this machine is shutting down; the task was not run and can be retried once it is back");
         expect(`${title}\n${body}`).not.toMatch(VIETNAMESE_LETTER);
       } else {
         expect(title).toBe(noticeText("vi").workerOutcome.failed);
-        expect(body).toBe("node này đang tắt; việc chưa được chạy và có thể thử lại khi node chạy lại");
+        expect(body).toBe("ClarkCant trên máy này đang tắt; việc chưa được chạy và có thể thử lại khi nó chạy lại");
       }
     }
   });

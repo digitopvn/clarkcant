@@ -90,8 +90,8 @@ export interface NoticeText {
   peerSkip: {
     /** Each kind of message, in words the owner reads. */
     kindWords: Record<PeerSkipLost["kind"], string>;
-    /** The task a lost message was about, after its kind. */
-    forTask: (taskId: string) => string;
+    /** The task a lost message was about, after its kind: by its own words, quoted. */
+    forTask: (work: string) => string;
     howMany: (count: number) => string;
     andMore: (rest: number) => string;
     settledOut: string;
@@ -271,7 +271,7 @@ const VI: NoticeText = {
       signal: "tín hiệu",
       notice: "thông báo",
     },
-    forTask: (taskId) => ` (việc ${taskId})`,
+    forTask: (work) => ` (việc ${work})`,
     howMany: (count) => (count === 1 ? "một tin" : `${String(count)} tin`),
     andMore: (rest) => `và ${String(rest)} tin khác`,
     settledOut: "Việc giao đi hoặc lệnh dừng bị mất đã được chốt trong hội thoại của việc đó.",
@@ -458,7 +458,7 @@ const EN: NoticeText = {
       signal: "a signal",
       notice: "a notice",
     },
-    forTask: (taskId) => ` (task ${taskId})`,
+    forTask: (work) => ` (${work})`,
     howMany: (count) => (count === 1 ? "one message" : `${String(count)} messages`),
     andMore: (rest) => `and ${String(rest)} more`,
     settledOut: "A lost hand-over or stop request has been settled in that task's conversation.",
