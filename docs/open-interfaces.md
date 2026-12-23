@@ -401,7 +401,10 @@ The origin stays with the work it started:
 - A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
   type “Edit this photo” to open the same preview. A typed “Brighten this photo and remove the trash can”
   opens it too and is carried out there, exactly as the same words spoken to **Adjust by voice**; it is not
-  sent as a message. With more than one file, choose the photo explicitly.
+  sent as a message. A command has to name the photo or image. Without that, as in “Increase contrast” beside a
+  screenshot, or with a file that is not a picture attached, the words are a message to Clark. With more than one
+  photo, choose one explicitly. In a signed-in browser a picked file waits there until you press Upload. A command typed
+  before that stays in the box and says so.
   The original has already been uploaded. Brightness, contrast and the rectangle measured in original
   pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
@@ -779,8 +782,8 @@ execution policy still applies: an edit is a `financial` effect that also leaves
 
 An edit is written down with its effect before anything leaves, and is `submitting`, `running`, `ready`, `failed` or
 `unknown`. A second edit of the same picture waits for the first to end. An edit whose outcome is unknown is sent again
-only under a new `requestId` with `retryOf`. After a restart the node asks about accepted edits by the service's id, and
-calls one it was still sending `unknown`. A result of another size or type is refused, though the service may have
+only under a new `requestId` with `retryOf`, and once: a second repeat of the same edit is refused. After a
+restart the node asks about accepted edits by the service's id, and calls one it was still sending `unknown`. A result of another size or type is refused, though the service may have
 charged for it.
 
 ### Product reports

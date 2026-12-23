@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 
-import { photoEditIntent, referenceToken } from "@clarkcant/contracts";
+import { referenceToken } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
 import { formatFileSize, heldFiles, voiceAttachments, type AttachmentChip, type VoiceAttachments } from "./attachments.ts";
@@ -11,6 +11,7 @@ import { useT } from "./i18n/locale-context.tsx";
 import { LocalPhotoEditor, canEditPhoto, type PhotoCommand, type PhotoHistory, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
 import { PhotoEditRecovery } from "./PhotoEditRecovery.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
+import { onItsWay, photoCommandTarget, typedPhotoCommand } from "./typed-photo-edit.ts";
 import type { ActiveModel } from "./use-active-model.ts";
 import type { ComposerReferencesState } from "./use-composer-references.ts";
 import { modelSwitchShortcut } from "./use-model-alias.ts";
@@ -315,19 +316,14 @@ export function ConversationComposerBar({
     setCommand(asked);
     setEditing(chip);
   };
-  /** The draft as one photo command, when that is all it says. The same grammar reads it as reads a spoken one. */
-  const photoCommand = (): PhotoCommand | undefined => {
-    const intent = photoEditIntent(draft);
-    return intent.kind === "adjust" || intent.kind === "select-removal" ? { intent, text: draft.trim() } : undefined;
-  };
-  /** A command that was sent before the photo was chosen waits for that choice. */
-  const pendingCommand = (): PhotoCommand | undefined => choosePhoto ? photoCommand() : undefined;
+  /** A command that was sent before the photo was chosen, or uploaded, waits for that. */
+  const pendingCommand = (): PhotoCommand | undefined => choosePhoto ? typedPhotoCommand(draft) : undefined;
   const onSubmit = () => {
     const [only] = chips;
-    const editable = chips.filter(canEditPhoto);
-    const asked = editable.length > 0 && !references?.live.length ? photoCommand() : undefined;
-    if (asked) {
-      if (chips.length === 1) editPhoto(editable[0]!, asked);
+    const asked = references?.live.length ? undefined : typedPhotoCommand(draft);
+    const target = asked && photoCommandTarget(chips);
+    if (target) {
+      if (target === "open") editPhoto(only!, asked);
       else setChoosePhoto(true);
       return;
     }
@@ -445,7 +441,9 @@ export function ConversationComposerBar({
       )}
       {chips.length === 0 ? null : (
         <div className="cc-tray" data-attachment-chips="true">
-          {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>{t("photo.choose")}</p>}
+          {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>
+            {t(!chips.some(canEditPhoto) && chips.some(onItsWay) ? "photo.uploadFirst" : "photo.choose")}
+          </p>}
           <AttachmentList chips={chips} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
             onPickAgain={(chip) => {
               pickingFor.current = chip.id;
