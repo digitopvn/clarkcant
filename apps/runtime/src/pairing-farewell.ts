@@ -36,8 +36,11 @@ export function tellPairingEnded(
   options: { fetchImpl?: typeof fetch; sayAgainMs?: readonly number[] } = {},
 ): void {
   const { db, identity } = services.runtime;
-  const endedAt = getPeer(db, peerNodeId)?.revokedAt ?? undefined;
-  if (endedAt === undefined) return;
+  const ended = getPeer(db, peerNodeId);
+  // One the owner never confirmed may be a stranger under a known machine's name, and this node's token would open that
+  // machine to it.
+  if (ended === undefined || ended.revokedAt === null || ended.trustedAt === null) return;
+  const endedAt = ended.revokedAt;
   const waits = [...(options.sayAgainMs ?? SAY_AGAIN_MS)];
   const say = async (): Promise<void> => {
     // The token names the pair of machines, not one pairing: said after they were paired again, it would end that one.
@@ -70,7 +73,6 @@ async function answers(endpoint: string, token: string, fetchImpl: typeof fetch)
 /** A peer says it ended the pairing: it ends here too, and the owner is told once. Nothing is said back. */
 export function pairingEndedThere(services: NodeServices, now: () => Instant, peerNodeId: string): boolean {
   const { db } = services.runtime;
-  const pairedAt = getPeer(db, peerNodeId)?.pairedAt ?? "";
   if (!endPairing(services, now, peerNodeId)) return false;
   const say = noticeText(ownerLocale(services.runtime)).pairingEnded;
   const name = peerName(db, peerNodeId, ownerHostText(services.runtime));
@@ -81,7 +83,8 @@ export function pairingEndedThere(services: NodeServices, now: () => Instant, pe
     title: say.title,
     body: say.body(name),
     subject: { kind: "peer", nodeId: peerNodeId },
-    dedupKey: `pairing-ended:${peerNodeId}:${pairedAt}`,
+    // By when it ended: the row of a machine paired again keeps the day it was first paired.
+    dedupKey: `pairing-ended:${peerNodeId}:${getPeer(db, peerNodeId)?.revokedAt ?? ""}`,
     at: now(),
   });
   return true;

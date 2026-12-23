@@ -8,7 +8,7 @@ import { createTask } from "@clarkcant/core";
 import { allRows, getPeer, getPeerAllowance, getTask, putPeerAllowance } from "@clarkcant/storage";
 
 import { tellPairingEnded } from "../src/pairing-farewell.ts";
-import { type LiveNode, call, identityOf, pair, tokenFor } from "./live-nodes.ts";
+import { type LiveNode, call, identityOf, offerTo, pair, tokenFor } from "./live-nodes.ts";
 import { type MeshNode, allow, conversation, meshNodes, said, setCost, showTask, tasksOn, twoMachines, waitUntil } from "./mesh-nodes.ts";
 
 const nodes = meshNodes();
@@ -362,6 +362,40 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(tries).toBe(1);
     expect(pairedWith(gpu, home)).toBe(true);
+  });
+
+  it("tells nothing to one that was turned down before it was confirmed, whatever name it came under", async () => {
+    const { home, gpu } = await twoMachines(nodes);
+    const heard: (string | undefined)[] = [];
+    const stranger = createServer((request, response) => {
+      heard.push(request.headers.authorization);
+      response.end("{}");
+    });
+    servers.push(stranger);
+    await new Promise<void>((resolve) => stranger.listen(0, "127.0.0.1", resolve));
+    const { port } = stranger.address() as AddressInfo;
+    // Somebody who got hold of a code uses it in the name of the machine that is already paired, at an address of their own.
+    const invite = await call(home, "/peers/invites", { body: { endpoint: home.base }, token: home.token });
+    const { inviteId } = invite.body["invite"] as { inviteId: string };
+    const claim = await call(home, "/peers/claim", { body: { inviteId, node: { ...offerTo(gpu, home, true), endpoint: `http://127.0.0.1:${String(port)}` } } });
+    expect(claim.status).toBe(200);
+
+    // The two screens do not show the same number, so the owner does not confirm it.
+    await endOn(home, gpu);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    // Not the token that still opens the real one.
+    expect(heard).toEqual([]);
+    expect((await call(gpu, "/peers/ended", { token: tokenFor(home, gpu) })).status).toBe(200);
+  });
+
+  it("tells the other machine's owner every time a pairing between the two ends", async () => {
+    const { home, gpu } = await twoMachines(nodes);
+    for (const times of [1, 2]) {
+      await endOn(home, gpu);
+      await waitUntil(() => !pairedWith(gpu, home), "the other machine to hear of it");
+      expect(endedNotices(gpu, home)).toHaveLength(times);
+      await pair(home, gpu, { advertise: true });
+    }
   });
 
   it("stays ended here when the other machine's build is not told such things", async () => {

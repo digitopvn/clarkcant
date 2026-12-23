@@ -108,7 +108,7 @@ export function tokenFor(presenter: LiveNode, peer: LiveNode): string {
   return outboundPeerToken(identityOf(presenter).localToken, identityOf(peer).nodeId);
 }
 
-function offerTo(node: LiveNode, peer: LiveNode, advertise: boolean): Record<string, unknown> {
+export function offerTo(node: LiveNode, peer: LiveNode, advertise: boolean): Record<string, unknown> {
   return {
     nodeId: identityOf(node).nodeId,
     label: identityOf(node).label,
