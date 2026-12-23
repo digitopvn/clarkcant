@@ -100,6 +100,7 @@ export * from "./delegation.ts";
 export * from "./read-context.ts";
 export * from "./runtime-fabric.ts";
 export * from "./capability-discovery.ts";
+export * from "./desktop-context.ts";
 export * from "./reach-expansion.ts";
 export * from "./execution-envelope.ts";
 export * from "./web-session.ts";

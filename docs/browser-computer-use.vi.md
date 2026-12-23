@@ -286,6 +286,42 @@ Giới hạn hiện nay:
 - Nơi chưa cài Chromium, các yêu cầu trình duyệt của việc bị từ chối kèm lý do từ driver.
 - Dấu cho biết một tin nhắn đến từ trang của node là header riêng của ô soạn thảo. Một client giữ token của node cũng có thể gửi header đó; token ấy vốn đã mang toàn quyền của người dùng.
 
+### 8.2 Phần đang chọn và chụp vùng màn hình như đang được triển khai hôm nay
+
+Trong ứng dụng desktop, một người có thể đưa vào thứ họ chỉ: tệp hoặc chữ đang chọn ở ứng dụng khác, tệp họ chọn, thả hoặc dán, những ảnh mới nhất trong một thư mục họ đồng ý, và một hình chữ nhật trên màn hình. Tiến trình chính của desktop làm toàn bộ việc này (`apps/desktop/src/desktop-context.mjs`). Hình dạng dữ liệu nằm trong [desktop-context.ts](../packages/contracts/src/desktop-context.ts), và chính các kiểm thử của tiến trình chính đọc mọi câu trả lời bằng các schema đó.
+
+- **Không có yêu cầu thì không lấy gì.** Mọi đường vào đều là một phím, một nút, một hộp thoại, một lần thả hoặc một hình chữ nhật được vẽ. Không có lịch sử bộ nhớ tạm, không ghi phím và không có bộ hẹn giờ nào nhìn vào desktop. `Ctrl/⌘+Shift+Space` đọc phần đang chọn khi ứng dụng kia vẫn còn focus, rồi mới đưa Clark lên trước. Nó chờ một hệ thống chậm tối đa 1,5 giây; sau đó câu trả lời được trao khi đến nơi. Hệ thống chỉ giữ phím này cho Clark khi quyền xem đang bật, và có thể tắt riêng phím trong Cài đặt.
+- **Năm quyền, ban đầu đều tắt.** Xem thứ tôi chỉ vào (`read`), chụp một vùng màn hình (`capture`), bấm và gõ (`input`), giữ bản sao (`storage`) và đưa vào tin nhắn (`export`). Không quyền nào bật kèm quyền khác. Bật một quyền sẽ hỏi bằng hộp thoại của hệ điều hành do tiến trình chính viết lời, nên script trong trang, widget hay model có thể xin nhưng không thể tự trả lời. Tắt một quyền có hiệu lực ngay và quên những gì quyền đó đã lấy. Không bật được `input`, vì chưa có driver điều khiển nào đi kèm.
+- **Handle, không phải đường dẫn.** Trang nhận một handle, loại, tên trần, ứng dụng và cửa sổ hoặc màn hình nguồn, thời điểm, bản sửa đổi, thời hạn và các thao tác mà quyền hiện tại cho phép. Một handle dùng được trong năm phút. Tệp được kiểm tra lại mỗi lần dùng: tệp đã đổi, bị thay thế hoặc không còn thì bị từ chối với `SOURCE_CHANGED`. Trên Windows và macOS, khóa màn hình sẽ quên tất cả; trên Linux, Electron không báo việc này. Tệp trông như mật khẩu hoặc khóa, thư mục, và tệp trên 25 MiB bị bỏ qua, và khay nói rõ đã bỏ bao nhiêu.
+- **Tin nhắn chỉ chứa thứ đã được đính kèm.** Những gì đưa vào nằm chờ trong khay phía trên ô soạn thảo. Đính kèm cần cả `storage` và `export`; lưu bản sao cần `storage`.
+- **Hình chữ nhật có chỗ được gọi tên.** Một yêu cầu chụp nêu không gian của nó (màn hình, cửa sổ, hoặc trang trong cửa sổ), đơn vị, gốc tọa độ, tỉ lệ và vị trí đã dùng khi lên kế hoạch. `apps/desktop/src/desktop-geometry.mjs` đổi nó thành các điểm ảnh của đúng một màn hình. Các cạnh được làm tròn vào trong, nên ảnh không bao giờ chứa điểm ảnh không được yêu cầu.
+- **Mỗi ảnh đều do người dùng đồng ý.** Họ vẽ vùng chụp trên lớp phủ của chính Clark, bằng chuột hoặc phím mũi tên, hoặc xác nhận trọn một cửa sổ hay màn hình trong danh sách. Với danh sách, một hộp thoại nêu kích thước, ứng dụng, các ứng dụng khác có trong ảnh và số màn hình mà hệ thống đưa ra. Electron chỉ chụp được nguyên màn hình, và chụp tất cả màn hình; mọi thứ ngoài hình chữ nhật bị bỏ ngay trong bộ nhớ. Để đưa ra danh sách và kiểm tra ảnh, Clark đọc tên ứng dụng, tiêu đề và vị trí của mọi cửa sổ đang mở; khi `capture` đang bật, trang của Clark có thể xin danh sách đó mà không hỏi lại.
+- **Từ chối thay vì đoán.** Clark ẩn các cửa sổ của mình, nhìn lại desktop ngay trước và ngay sau khi chụp, và không giữ gì nếu khung cảnh đã đổi. Clark từ chối khi cửa sổ đã di chuyển, đã đóng hoặc bị che một phần; khi màn hình bị rút, xoay hoặc đổi tỉ lệ; khi hình chữ nhật nằm trên hai màn hình; khi trong vùng có trình quản lý mật khẩu hoặc ứng dụng trong danh sách của người dùng; và khi quyền đã bị thu lại. Escape và **Dừng chụp** kết thúc lần chụp ở bất kỳ lúc nào.
+- **Điều tiến trình chính không phân biệt được.** Nó chỉ trả lời trang của chính Clark, nhưng không biết người dùng hay một script trong trang đó đã xin. Khi `read` đang bật, mã chạy trong trang đó có thể tự xin phần đang chọn hoặc các ảnh chụp mới nhất. Bật quyền và chụp từng ảnh thì vẫn cần người dùng.
+- **Chưa xây.** Model, widget, giọng nói và node từ xa không có đường nào tới các việc này. Clark không đọc cây trợ năng; nó chỉ đọc chữ đang chọn trong ô đang có focus. Không có điều khiển chuột hay bàn phím.
+
+**Mỗi hệ thống làm được gì.** Cài đặt → Kiểm soát liệt kê đúng năm câu trả lời này cho máy đang chạy, mỗi câu kèm lý do. *Chưa rõ* trở thành câu trả lời sau lần dùng đầu tiên.
+
+| Hệ thống | Phần đang chọn | Trợ năng | Chụp cửa sổ | Chụp màn hình | Điều khiển | Đường thay thế chính xác |
+|---|---|---|---|---|---|---|
+| Windows | Tệp trong một cửa sổ Explorer; chữ đang chọn qua UI Automation. Cửa sổ Explorer có nhiều thẻ bị từ chối, và không đọc biểu tượng trên chính màn hình nền. | Chỉ chữ đang chọn trong ô đang có focus | Có, cắt từ ảnh của màn hình | Có | Không có driver | Thả, dán hoặc chọn tệp |
+| macOS | Tệp trong Finder, sau khi macOS cho phép Automation; chữ đang chọn chỉ khi đã cho phép Accessibility từ trước | Chỉ chữ đang chọn trong ô đang có focus | Có, sau khi cho phép Screen Recording | Có, sau khi cho phép Screen Recording | Không có driver | Thả, dán hoặc chọn tệp; công cụ chụp của hệ thống và **Ảnh chụp mới nhất** |
+| Linux, X11 | Chữ đang chọn (primary selection), chỉ khi ứng dụng ở trước đang giữ nó. Không trình quản lý tệp nào cho biết tệp nào đang được chọn. | Không | Có | Có. Vẽ vùng cần có compositor; nếu không có, chọn một cửa sổ hoặc màn hình trong danh sách. | Không có driver | Thả, dán hoặc chọn tệp |
+| Linux, XWayland | Không | Không | Không: chỉ thấy ứng dụng X11, nên không nhận ra được cửa sổ bị che | Không | Không có driver | Công cụ chụp của desktop và **Ảnh chụp mới nhất**; thả, dán hoặc chọn tệp |
+| Linux, Wayland gốc | Không: compositor không cho ứng dụng biết gì về cửa sổ khác | Không | Không | Không | Không có driver | Giống XWayland. Phím gọi không được đăng ký. |
+| Không có màn hình | Không | Không | Không | Không | Không | Đính kèm tệp từ một client có màn hình |
+| Trang trong trình duyệt | Không | Không | Không | Không | Không | Thả, dán hoặc đính kèm tệp |
+
+**Đã chạy ở đâu.**
+
+| Bằng chứng | Nơi đã chạy |
+|---|---|
+| Electron 44.3.0 thật trên X server thật (Xvfb): phím gọi, chữ đang chọn, từng điểm ảnh của hình chữ nhật đã chụp so với mẫu biết trước trong cửa sổ của ứng dụng khác, và từng lời từ chối ở trên mà một màn hình thể hiện được | `apps/desktop/src/desktop-context-smoke.mjs`, một phần của desktop smoke trên X11. CI chạy ở 100%. Ở 150% và 200% đã chạy bằng tay. |
+| Nhiều màn hình, tọa độ âm, tỉ lệ khác nhau và xoay màn hình | Các bảng trong [desktop-geometry.spec.ts](../apps/desktop/test/desktop-geometry.spec.ts). Xvfb chỉ có một màn hình, nên chưa từng chạy trên màn hình thật. |
+| Khay và phần cài đặt, bằng tiếng Anh và tiếng Việt, bằng bàn phím và ở bề ngang điện thoại | [desktop-context.spec.ts](../apps/web/e2e/desktop-context.spec.ts), trong Chromium với dịch vụ thật của tiến trình chính và một hệ điều hành được đóng thế |
+| Windows và macOS | Chỉ có script của các adapter và đầu ra đã ghi lại ([desktop-system.spec.ts](../apps/desktop/test/desktop-system.spec.ts)). **Chưa từng chạy trên máy Windows hay macOS.** Các bước nằm trong [platform-smoke.vi.md](platform-smoke.vi.md#phần-đang-chọn-và-chụp-vùng-những-gì-cần-kiểm-tra-trên-windows-và-macos). |
+| XWayland và Wayland gốc | Chỉ các lời từ chối, trong cùng bộ kiểm thử. Chưa từng chạy trên compositor thật. |
+
 ## 9. Security residuals cần nói thẳng
 
 Browser prompt injection có thể hướng model làm sai; core consent và isolation giảm rủi ro chứ không chứng minh an toàn tuyệt đối. Native OS control có quyền rộng, website/app visuals có thể giả prompts. Một sign-in click thành công không chứng minh OAuth đúng account.

@@ -1,0 +1,114 @@
+/* The picker lies over the person's own screen: everything but the chosen area is dimmed, and nothing here moves. */
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  overflow: hidden;
+  background: transparent;
+  color: var(--cc-text);
+  font-family: var(--cc-font-body, "Plus Jakarta Sans Variable", ui-sans-serif, -apple-system, "Segoe UI", Inter, system-ui, sans-serif);
+  font-size: 14px;
+  line-height: 1.5;
+  user-select: none;
+}
+
+#surface {
+  position: fixed;
+  inset: 0;
+  cursor: crosshair;
+  outline: none;
+}
+
+#area {
+  position: absolute;
+  outline: 2px solid var(--cc-accent);
+  /* The dimming is the area's own shadow, so the area itself stays as the screen shows it. */
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / 45%);
+}
+
+#surface:focus-visible #area {
+  outline: 3px solid var(--cc-focus);
+}
+
+#size {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  margin-bottom: 6px;
+  padding: 2px 8px;
+  border-radius: var(--cc-radius-badge);
+  background: var(--cc-elevated);
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+#bar {
+  position: fixed;
+  left: 50%;
+  bottom: 32px;
+  transform: translateX(-50%);
+  width: min(560px, calc(100vw - 32px));
+  padding: 16px 20px;
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius-card);
+  background: var(--cc-elevated);
+}
+
+#bar.above {
+  top: 32px;
+  bottom: auto;
+}
+
+#title {
+  margin: 0 0 4px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+#bar p {
+  margin: 0 0 8px;
+  color: var(--cc-text-muted);
+}
+
+.actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+
+button {
+  min-height: 40px;
+  padding: 0 16px;
+  border: 1px solid var(--cc-border);
+  border-radius: var(--cc-radius-button);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+#confirm {
+  border-color: transparent;
+  background: var(--cc-accent);
+  color: var(--cc-on-accent);
+}
+
+button:focus-visible {
+  outline: 2px solid var(--cc-focus);
+  outline-offset: 2px;
+}
+
+.said {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+}

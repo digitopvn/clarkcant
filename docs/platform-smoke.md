@@ -215,6 +215,39 @@ hyprctl clients -j | jq '.[] | select(.title == "clarkcant") | {floating, pinned
 Record in the PR or in this section: the Hyprland version (`hyprctl version`), the Electron version, the smoke's JSON,
 and for each mode the `hyprctl clients` entry. A mismatch is a finding for its own change.
 
+## Selections and region capture: what to check on Windows and macOS
+
+What each system can do, and what has been proven so far, is in
+[browser-computer-use.md §8.2](browser-computer-use.md#82-selections-and-region-capture-as-implemented-today). CI proves
+the Linux X11 path in the desktop smoke. The Windows and macOS adapters have only been tested against recorded output,
+and the shell smoke does not exercise them.
+
+**Missing conditions: a Windows computer and a Mac, each with a person in front of it, and one of them with two monitors
+at different scales, one of them placed to the left of the main one.**
+
+Start the app with `pnpm dev:desktop` and a throwaway folder of test files. In Settings → Control, turn on **See what I
+point at**, **Take a picture of an area** and **Keep a copy**. Each must ask in a system dialog, and none may turn on
+another. Then check, on each system:
+
+1. Select two files in Explorer or Finder and press `Ctrl/⌘+Shift+Space`. The tray must name those two files and no
+   path. On macOS the first use asks for Automation; decline it once and check that the refusal says where to allow it.
+2. Select text in Notepad or TextEdit and press the key again. On macOS this needs Accessibility to be allowed already;
+   without it, nothing may ask for it.
+3. On Windows, open two tabs in one Explorer window and press the key. Expected: a refusal that asks to drop or choose
+   the files.
+4. Draw an area on each monitor, save a copy and compare it with the system's own screenshot at the same place. Repeat
+   at 100%, 125% and 150%, and with one display turned on its side. Every pixel must match, and no edge may show a
+   neighbouring window.
+5. Choose **A window or a screen…**, pick a window, and move it while the dialog is open. Then cover part of it with
+   another window. Then unplug the monitor it is on. Expected each time: a refusal, and nothing in the tray.
+6. Open a password manager over the area. Expected: a refusal.
+7. On macOS, take Screen Recording away while Clark runs. Expected: a refusal that names the permission, and **What this
+   computer can do** shows it.
+8. Lock the screen with something in the tray. Expected: the tray is empty afterwards.
+
+Record in the PR or in this section: the system and its version, the monitors with their scales and positions, how long
+the summon key took, and the result of each step. A mismatch is a finding for its own change.
+
 ## Why there is no skipped test
 
 A `skip` test on this machine would make the test suite say "green" while the thing it was meant to check has never

@@ -286,6 +286,42 @@ Limitations today:
 - Where Chromium is not installed, the task's browser requests are refused with the driver's reason.
 - The mark that a message came from the node's page is the composer's own header. A client holding the node's token can send it too; that token already carries the person's full authority.
 
+### 8.2 Selections and region capture as implemented today
+
+In the desktop app a person can bring in what they point at: the files or text selected in another app, files they choose, drop or paste, the newest pictures of one folder they approve, and a rectangle of the screen. The desktop's main process does all of it (`apps/desktop/src/desktop-context.mjs`). The shapes are in [desktop-context.ts](../packages/contracts/src/desktop-context.ts), and the main process's own tests read every answer with them.
+
+- **Nothing without a request.** Every way in is a key, a button, a dialog, a drop or a drawn rectangle. There is no clipboard history, no key logging and no timer that looks at the desktop. `Ctrl/⌘+Shift+Space` reads the selection while the other app still has the focus, and brings Clark forward after. It waits at most 1.5 seconds for a slow system; the answer is then handed over when it arrives. The system gets the key only while reading is allowed, and Settings can turn the key off by itself.
+- **Five permissions, off at first.** See what I point at (`read`), take a picture of an area (`capture`), click and type (`input`), keep a copy (`storage`) and put it in messages (`export`). None turns another on. Turning one on asks in an operating system dialog that the main process words, so a page script, a widget or a model can ask but cannot answer. Turning one off works at once and forgets what it covered. `input` cannot be turned on, because no input driver ships.
+- **Handles, not paths.** The page gets a handle, a kind, a bare name, the source app and window or display, a time, a revision, a lifetime and the operations the permissions allow now. A handle works for five minutes. A file is checked again on every use: one that changed, was replaced or is gone is refused with `SOURCE_CHANGED`. Locking the screen forgets everything on Windows and macOS; Electron does not report it on Linux. Files that look like passwords or keys, folders and files above 25 MiB are left out, and the tray says how many.
+- **A message holds only what was attached.** What is brought in waits in the tray above the composer. Attaching needs both `storage` and `export`; saving a copy needs `storage`.
+- **A rectangle has a named place.** A capture request names its space (a display, a window or a page in a window), unit, origin, scale and the placement it was planned against. `apps/desktop/src/desktop-geometry.mjs` turns it into the pixels of one display. Edges move inwards, so a picture never holds a pixel that was not asked for.
+- **The person agrees to each picture.** They draw the area on Clark's own overlay, with the pointer or the arrow keys, or confirm a whole window or screen from a list. For the list, a dialog names the size, the app, the other apps in the picture and how many displays the system hands over. Electron can only picture whole displays, and it pictures all of them; everything outside the rectangle is discarded in memory. To offer the list and to check the picture, Clark reads the app, title and place of every open window; while `capture` is on, its page can ask for that list without a question.
+- **Refused rather than guessed.** Clark hides its own windows, looks at the desktop again just before and just after the picture, and keeps nothing if the scene changed. It refuses when the window moved, closed or is partly covered, when the display was unplugged, turned or rescaled, when the rectangle crosses two displays, when a password manager or an app on the person's list is in the area, and when a permission was taken back. Escape and **Stop the picture** end a capture at any point.
+- **What the main process cannot tell.** It answers only Clark's own page, but not whether a person or a script in that page asked. While `read` is on, code running in that page could ask for the selection or the newest screenshots by itself. Turning a permission on and each picture still need the person.
+- **Not built.** A model, a widget, voice and a remote node have no route to any of this. Clark does not read the accessibility tree; it reads only the selected text of the focused control. There is no pointer or keyboard control.
+
+**What each system can do.** Settings → Control lists the same five answers for the computer it runs on, each with its reason. *Unknown* turns into an answer after the first use.
+
+| System | Selection | Accessibility | Window capture | Display capture | Input | Exact fallback |
+|---|---|---|---|---|---|---|
+| Windows | Files in one Explorer window; selected text through UI Automation. An Explorer window with several tabs is refused, and icons on the desktop itself are not read. | Selected text of the focused control only | Yes, cropped from the display's picture | Yes | No driver | Drop, paste or choose files |
+| macOS | Files in Finder, after macOS allows Automation; selected text only if Accessibility was already allowed | Selected text of the focused control only | Yes, after Screen Recording is allowed | Yes, after Screen Recording is allowed | No driver | Drop, paste or choose files; the system's screenshot tool and **Latest screenshots** |
+| Linux, X11 | Selected text (the primary selection), only when the app in front holds it. No file manager says which files are selected. | No | Yes | Yes. Drawing an area needs a compositor; without one, choose a window or a screen from the list. | No driver | Drop, paste or choose files |
+| Linux, XWayland | No | No | No: only X11 apps are visible, so a covered window could not be noticed | No | No driver | The desktop's screenshot tool and **Latest screenshots**; drop, paste or choose files |
+| Linux, native Wayland | No: the compositor tells an app nothing about other windows | No | No | No | No driver | The same as XWayland. The summon key is not registered. |
+| No display | No | No | No | No | No | Attach files from a client that has a screen |
+| A page in a browser | No | No | No | No | No | Drop, paste or attach files |
+
+**What has run where.**
+
+| Evidence | Where it ran |
+|---|---|
+| Real Electron 44.3.0 on a real X server (Xvfb): the summon key, selected text, every pixel of a captured rectangle against a known pattern in another app's window, and each refusal above that one display can show | `apps/desktop/src/desktop-context-smoke.mjs`, part of the desktop smoke on X11. CI runs it at 100%. At 150% and 200% it was run by hand. |
+| Several monitors, negative coordinates, mixed scales and rotation | Tables in [desktop-geometry.spec.ts](../apps/desktop/test/desktop-geometry.spec.ts). Xvfb has one monitor, so never on real displays. |
+| The tray and the settings, in English and Vietnamese, by keyboard and at phone width | [desktop-context.spec.ts](../apps/web/e2e/desktop-context.spec.ts), in Chromium with the real main-process service and a played operating system |
+| Windows and macOS | The adapters' scripts and their recorded output only ([desktop-system.spec.ts](../apps/desktop/test/desktop-system.spec.ts)). **Never on a Windows or macOS computer.** The steps are in [platform-smoke.md](platform-smoke.md#selections-and-region-capture-what-to-check-on-windows-and-macos). |
+| XWayland and native Wayland | The refusals only, in the same tests. Never on a real compositor. |
+
 ## 9. Security residuals to state plainly
 
 Browser prompt injection can steer the model wrong; core consent and isolation reduce risk but do not prove absolute safety. Native OS control has broad rights, and website/app visuals can fake prompts. A successful sign-in click does not prove OAuth used the right account.

@@ -7,6 +7,7 @@ import type { ThemeChoice } from "../theme.ts";
 import type { AppearanceState } from "../use-appearance.ts";
 import { AiRoutingSettings } from "./AiRoutingSettings.tsx";
 import { ControlSettings } from "./ControlSettings.tsx";
+import { DesktopContextSettings } from "./DesktopContextSettings.tsx";
 import { DeveloperSettings } from "./DeveloperSettings.tsx";
 import { DevicesVoiceSettings } from "./DevicesVoiceSettings.tsx";
 import { ExperienceSettings } from "./ExperienceSettings.tsx";
@@ -396,6 +397,7 @@ export function SettingsPanel({
             {...(onPolicyChange === undefined ? {} : { onPolicyChange })}
           />
         )}
+        {tab === "control" && <DesktopContextSettings />}
         {tab === "extensions" && (
           <>
             <ExtensionsSettings client={client} tools={tools} onOpenWidgetLibrary={openWidgetLibrary} />

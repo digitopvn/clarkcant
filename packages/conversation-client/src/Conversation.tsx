@@ -15,6 +15,7 @@ import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { selectOrbProfileShown } from "./use-orb-profile.ts";
 import { Markdown } from "./markdown.tsx";
 import { Orb } from "./Orb.tsx";
+import { DesktopContextTray } from "./DesktopContextTray.tsx";
 import { LocalPhotoTray, type LocalPhotos } from "./LocalPhotoTray.tsx";
 import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
@@ -782,6 +783,7 @@ export function Conversation({
         {localPhotos && !voiceOpen && (localPhotos.drafts.items.length > 0 || localPhotos.drafts.invalid) && (
           <LocalPhotoTray photos={localPhotos} />
         )}
+        <DesktopContextTray addFiles={addFiles} />
         <ConversationComposerBar
           composerWrap={composerWrap}
           composerInput={composerInput}

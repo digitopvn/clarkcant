@@ -63,6 +63,19 @@ export interface DesktopBridge {
   requestCredential(input: { requestId: string; purpose: string }): Promise<{ ok: boolean; stored?: boolean }>;
   setKeepRunningOnWindowClose(keep: boolean): Promise<{ ok: boolean; keepRunningOnWindowClose?: boolean }>;
   status(): Promise<Record<string, unknown>>;
+  /**
+   * What the person brings in from the rest of the desktop: a selection, files they point out, a rectangle of the
+   * screen. The main process collects, holds the five grants and asks the person in dialogs of its own; what crosses here
+   * is a short-lived handle and a description, never a path. Every answer is `{ ok: true, … }` or `{ ok: false, refused }`,
+   * in the shapes of `packages/contracts/src/desktop-context.ts`, which is what a client reads them with.
+   */
+  desktopContext: Record<
+    | "status" | "setGrant" | "setShortcut" | "setExcludedApps" | "chooseScreenshotFolder" | "forgetScreenshotFolder"
+    | "items" | "collectSelection" | "pickFiles" | "recentScreenshots" | "adoptFiles"
+    | "preview" | "attach" | "save" | "release" | "targets" | "captureRegion" | "pickRegion" | "stop",
+    (...input: readonly unknown[]) => Promise<{ ok: boolean; refused?: string }>
+  > &
+    Record<"onCollected" | "onChanged", (callback: (payload: unknown) => void) => () => void>;
 }
 
 /**
@@ -80,6 +93,7 @@ export const DESKTOP_BRIDGE_METHODS = [
   "requestCredential",
   "setKeepRunningOnWindowClose",
   "status",
+  "desktopContext",
 ] as const;
 
 export const DESKTOP_STATUS = "implemented-thin-shell";

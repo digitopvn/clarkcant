@@ -214,6 +214,37 @@ hyprctl clients -j | jq '.[] | select(.title == "clarkcant") | {floating, pinned
 Ghi vào PR hoặc vào mục này: phiên bản Hyprland (`hyprctl version`), phiên bản Electron, JSON của smoke, và với mỗi chế
 độ là mục tương ứng trong `hyprctl clients`. Một chỗ không khớp là một phát hiện cho thay đổi riêng của nó.
 
+## Phần đang chọn và chụp vùng: những gì cần kiểm tra trên Windows và macOS
+
+Mỗi hệ thống làm được gì, và đến nay đã chứng minh được gì, nằm trong
+[browser-computer-use.vi.md §8.2](browser-computer-use.vi.md#82-phần-đang-chọn-và-chụp-vùng-màn-hình-như-đang-được-triển-khai-hôm-nay).
+CI chứng minh đường Linux X11 trong desktop smoke. Các adapter cho Windows và macOS mới chỉ được kiểm thử với đầu ra đã
+ghi lại, và smoke của shell không chạy tới chúng.
+
+**Điều kiện còn thiếu: một máy Windows và một máy Mac, mỗi máy có người ngồi trước màn hình, và một trong hai máy có hai
+màn hình khác tỉ lệ, trong đó một màn hình đặt bên trái màn hình chính.**
+
+Mở ứng dụng bằng `pnpm dev:desktop` cùng một thư mục tệp thử dùng xong bỏ. Trong Cài đặt → Kiểm soát, bật **Xem thứ tôi
+chỉ vào**, **Chụp một vùng màn hình** và **Giữ bản sao**. Mỗi quyền phải hỏi bằng hộp thoại của hệ thống, và không quyền
+nào được bật kèm quyền khác. Sau đó kiểm tra trên từng hệ thống:
+
+1. Chọn hai tệp trong Explorer hoặc Finder rồi bấm `Ctrl/⌘+Shift+Space`. Khay phải nêu tên hai tệp đó và không có đường
+   dẫn nào. Trên macOS, lần đầu sẽ hỏi quyền Automation; hãy từ chối một lần và xem lời từ chối có chỉ nơi cho phép không.
+2. Chọn chữ trong Notepad hoặc TextEdit rồi bấm phím lần nữa. Trên macOS việc này cần Accessibility đã được cho phép từ
+   trước; nếu chưa, không được có gì xin quyền đó.
+3. Trên Windows, mở hai thẻ trong một cửa sổ Explorer rồi bấm phím. Mong đợi: lời từ chối đề nghị thả hoặc chọn tệp.
+4. Vẽ một vùng trên từng màn hình, lưu bản sao và so với ảnh chụp của chính hệ thống ở cùng chỗ. Lặp lại ở 100%, 125% và
+   150%, và khi một màn hình được xoay dọc. Mọi điểm ảnh phải khớp, và không cạnh nào được lộ cửa sổ bên cạnh.
+5. Chọn **Cửa sổ hoặc màn hình…**, chọn một cửa sổ, và di chuyển nó khi hộp thoại đang mở. Sau đó che một phần bằng cửa sổ
+   khác. Sau đó rút màn hình đang chứa nó. Mong đợi mỗi lần: một lời từ chối, và khay không có gì.
+6. Mở một trình quản lý mật khẩu đè lên vùng chụp. Mong đợi: một lời từ chối.
+7. Trên macOS, thu lại quyền Screen Recording khi Clark đang chạy. Mong đợi: lời từ chối nêu đúng quyền đó, và **Máy này
+   làm được gì** hiển thị điều đó.
+8. Khóa màn hình khi khay đang có đồ. Mong đợi: sau đó khay trống.
+
+Ghi lại trong PR hoặc trong mục này: hệ thống và phiên bản, các màn hình kèm tỉ lệ và vị trí, phím gọi mất bao lâu, và kết
+quả từng bước. Sai khác là phát hiện cho một thay đổi riêng.
+
 ## Vì sao không có test bị skip
 
 Một test `skip` trên máy này sẽ khiến bộ kiểm tra nói "xanh" trong khi thứ nó định kiểm chưa từng chạy. Thứ đúng

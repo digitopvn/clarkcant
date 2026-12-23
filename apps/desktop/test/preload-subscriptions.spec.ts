@@ -19,8 +19,9 @@ interface Bridge {
   onNotificationClicked(callback: (payload: { target?: unknown }) => void): () => void;
 }
 
-function loadPreload<T = Bridge>(file = "preload.cjs"): { bridge: T; listeners: Map<string, Set<Listener>> } {
+function loadPreload<T = Bridge>(file = "preload.cjs"): { bridge: T; listeners: Map<string, Set<Listener>>; invoked: unknown[][] } {
   const listeners = new Map<string, Set<Listener>>();
+  const invoked: unknown[][] = [];
   let exposed: T | undefined;
   const electron = {
     contextBridge: {
@@ -37,8 +38,16 @@ function loadPreload<T = Bridge>(file = "preload.cjs"): { bridge: T; listeners: 
       removeListener(channel: string, listener: Listener) {
         listeners.get(channel)?.delete(listener);
       },
-      invoke() {
+      invoke(...call: unknown[]) {
+        invoked.push(call);
         return Promise.resolve(undefined);
+      },
+    },
+    webUtils: {
+      // As Electron answers: the path of a file the system handed over, and nothing for one a page made up.
+      getPathForFile(file: { path?: string }) {
+        if (!("path" in file)) throw new TypeError("not a File");
+        return file.path;
       },
     },
   };
@@ -56,7 +65,7 @@ function loadPreload<T = Bridge>(file = "preload.cjs"): { bridge: T; listeners: 
     else require.cache[electronPath] = previous;
   }
   if (exposed === undefined) throw new Error("the preload exposed no bridge");
-  return { bridge: exposed, listeners };
+  return { bridge: exposed, listeners, invoked };
 }
 
 describe("preload subscriptions", () => {
@@ -98,6 +107,36 @@ describe("preload subscriptions", () => {
     fire(undefined);
     expect(seen).toEqual([{ target: "notice:ntf_1" }, {}, {}]);
     off();
+  });
+});
+
+describe("the desktop context in the preload", () => {
+  interface ContextBridge {
+    desktopContext: {
+      adoptFiles(files: Iterable<unknown>): Promise<unknown>;
+      onCollected(callback: (payload: unknown) => void): () => void;
+      onChanged(callback: (payload: unknown) => void): () => void;
+    };
+  }
+
+  it("names dropped files by the path the system gave them, and leaves out files a page made up", async () => {
+    const { bridge, invoked } = loadPreload<ContextBridge>();
+    const answer = await bridge.desktopContext.adoptFiles(new Set([{ path: "/dropped/a.txt" }, { path: "" }, { name: "/made/up.txt" }]));
+    expect(invoked).toEqual([["desktop:contextAdoptFiles", ["/dropped/a.txt"]]]);
+    // The page gets the main process's answer and nothing else.
+    expect(answer).toBeUndefined();
+  });
+
+  it("stops telling a page that no longer listens", () => {
+    const { bridge, listeners } = loadPreload<ContextBridge>();
+    const seen: unknown[] = [];
+    const offs = [bridge.desktopContext.onCollected((payload) => seen.push(payload)), bridge.desktopContext.onChanged((payload) => seen.push(payload))];
+    for (const channel of ["desktop:contextCollected", "desktop:contextChanged"]) {
+      for (const listener of listeners.get(channel) ?? []) listener({ sender: "ipc" }, channel);
+    }
+    expect(seen).toEqual(["desktop:contextCollected", "desktop:contextChanged"]);
+    for (const off of offs) off();
+    expect([listeners.get("desktop:contextCollected")?.size, listeners.get("desktop:contextChanged")?.size]).toEqual([0, 0]);
   });
 });
 
