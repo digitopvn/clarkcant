@@ -94,6 +94,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/feedback",
     "/frame-grant-fixture",
     "/grants",
+    "/image-edits",
     "/images",
     "/inbox",
     "/map-tiles",
@@ -122,6 +123,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/voice-live",
     "/widget-dev",
     "/work",
+    "/workspace",
   ),
 ];
 
