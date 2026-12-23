@@ -59,6 +59,9 @@ import { useComposerReferences } from "./use-composer-references.ts";
 import { useVoiceSession } from "./use-voice-session.ts";
 import { useAppIntentSurfaces } from "./use-app-intent-surfaces.ts";
 import { useTurnSend } from "./use-turn-send.ts";
+import { useSendWithFiles } from "./use-send-with-files.ts";
+import { useRememberedDraft, useSavedDraft } from "./use-saved-draft.ts";
+import { useLookForReply, useRefreshOnReturn, useReplyElsewhere } from "./use-reply-elsewhere.ts";
 import { useBlockActions } from "./use-block-actions.ts";
 import { createWebsiteReviews } from "./website-reviews.ts";
 import { useComposerTextareaHeight } from "./use-composer-textarea-height.ts";
@@ -228,7 +231,9 @@ export function Conversation({
   const [inboxTick, setInboxTick] = useState(0);
   /** Bumped when a notice changed from outside the inbox panel (a sentence), so an open panel reads again. */
   const [inboxPanelRefresh, setInboxPanelRefresh] = useState(0);
-  const [draft, setDraft] = useState("");
+  /** What a browser signed in from another computer was writing here before it was reloaded or signed in again. */
+  const remembered = useRememberedDraft(client.isWebSession, initialConversationId);
+  const [draft, setDraft] = useState(remembered.text);
   /** The draft as last drawn, for a send whose late answer has to know whether it was edited since (`readDraft`). */
   const draftNow = useRef(draft);
   draftNow.current = draft;
@@ -262,9 +267,13 @@ export function Conversation({
     dragging,
     setDragging,
     addFiles,
+    uploadHeld,
+    removeChip,
     addStored,
     carryOver,
   } = useAttachmentComposer({
+    holdFiles: client.isWebSession,
+    remembered: remembered.chips,
     client,
     conversationId,
     onConversationCreated: (id) => {
@@ -274,6 +283,8 @@ export function Conversation({
     onErrorCleared: () => setError(undefined),
     t: localeState.t,
   });
+
+  useSavedDraft({ enabled: client.isWebSession, client, conversationId, text: draft, chips, remembered: remembered.chips, dispatchChips });
 
   /** The chips as last drawn, for a send whose late answer has to know which were attached since (`readChips`). */
   const chipsNow = useRef(chips);
@@ -300,6 +311,7 @@ export function Conversation({
     });
   }, [addStored, conversationId]);
 
+  const elsewhere = useReplyElsewhere(timeline);
   const {
     busy,
     error,
@@ -307,7 +319,7 @@ export function Conversation({
     chipsKept,
     pendingUser,
     live,
-    send,
+    send: sendNow,
     stop,
     restartSession,
     watchNewStart,
@@ -339,6 +351,22 @@ export function Conversation({
     clearDraft: () => setDraft(""),
     readDraft: () => draftNow.current,
     onSendFailed: (originalText) => setDraft(originalText),
+    onCutOff: elsewhere.follow,
+  });
+  /**
+   * A reply this page did not ask for, or lost sight of: it is waited for, and can be stopped, like its own. A message
+   * sent meanwhile goes to the node, which joins it to that reply or answers it next, as it does for any second client.
+   */
+  const awaited = elsewhere.running && !busy;
+  useLookForReply(awaited, refreshTimeline);
+  useRefreshOnReturn(client.isWebSession && !busy, refreshTimeline);
+  const send = useSendWithFiles({
+    chips,
+    uploadHeld,
+    send: sendNow,
+    busy,
+    readDraft: () => draftNow.current,
+    onPickFirst: () => appIntents.setIntentNotice(localeState.t("webAccess.files.pickFirst")),
   });
 
   /*
@@ -352,7 +380,7 @@ export function Conversation({
       void stop();
       return;
     }
-    if (actionRunning && conversationId !== undefined) {
+    if ((awaited || actionRunning) && conversationId !== undefined) {
       void client.stopTurn(conversationId).catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
     }
   };
@@ -606,7 +634,7 @@ export function Conversation({
   // must show the new language's phrases, not finish the cycle in the one that was active when it started.
   const placeholderPhrases = PLACEHOLDER_PHRASE_KEYS.map((key) => localeState.t(key));
   const placeholder = useTypewriterPlaceholder(placeholderPhrases, heroPhase === "shown" && draft === "");
-  const showTimeline = blocks.length > 0 || pendingUser !== undefined || busy || voiceReply !== undefined;
+  const showTimeline = blocks.length > 0 || pendingUser !== undefined || busy || awaited || voiceReply !== undefined;
   const newestVoice = voiceReply ? `${voiceReply.turnId}|${voiceReply.segments.length}` : "";
   // The Undo a dismissal by a sentence left, under the reply that said so: the last row with that message's id.
   const noticeUndo = appIntents.noticeUndo;
@@ -713,6 +741,14 @@ export function Conversation({
               )}
 
               {busy && <ConversationLiveReplyRow live={live} />}
+              {awaited && !voiceOpen && !voiceReply && (
+                <>
+                  <ConversationLiveReplyRow live={[]} />
+                  <p className="cc-reply-elsewhere" role="status" data-reply-elsewhere="true">
+                    {localeState.t("webAccess.reply.elsewhere")}
+                  </p>
+                </>
+              )}
               {voiceReply && (
                 <ConversationLiveReplyRow key={voiceReply.turnId} live={voiceReply.segments} settled={!!voiceReply.messageId} />
               )}
@@ -758,13 +794,23 @@ export function Conversation({
           onMoveChip={selectedFiles === undefined ? (id, by) => dispatchChips({ type: "move", id, by }) : undefined}
           onRemoveChip={(id) => {
             if (selectedFiles?.chipIds.includes(id)) setVoiceOpen(false);
-            dispatchChips({ type: "remove", id });
+            removeChip(id);
           }}
+          {...(client.isWebSession
+            ? {
+                destination: {
+                  label: active?.label ?? localeState.t("webAccess.files.thatNode"),
+                  maybeHere: client.nodeOnThisMachine(),
+                  upload: () => void uploadHeld(),
+                },
+              }
+            : {})}
           references={references}
           draft={draft}
           setDraft={setDraft}
           placeholder={placeholder}
-          busy={busy || actionRunning}
+          // Stop takes the place of a Send that has nothing to send; a message being written keeps its Send.
+          busy={busy || actionRunning || (awaited && draft.trim() === "")}
           onSubmit={() => void send(draft, {
             readWebsiteReview: () => websiteReviews.capture()?.review,
             editWebsiteReview: (edit) => websiteReviews.captureEdit()?.apply(edit) ?? false,

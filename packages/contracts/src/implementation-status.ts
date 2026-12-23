@@ -91,7 +91,8 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
   {
     capabilityId: "V02",
     summary:
-      "Portable runtime: own identity and database, bearer-gated gateway, Unix-socket transport (the socket half is POSIX-only, and its own suite skips on Windows with the reason named).",
+      "Portable runtime: own identity and database, bearer-gated gateway, Unix-socket transport (the socket half is POSIX-only, and its own suite skips on Windows with the reason named). " +
+      "Starts with no display and serves its own page to browsers the owner let in with a single-use code.",
     status: "implemented",
     owningPackage: "@clarkcant/runtime",
     phase: "P1",
@@ -99,6 +100,8 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
       { file: `${RUNTIME}/identity.spec.ts`, test: "is created with the node and reported as a fingerprint a person can read aloud" },
       { file: `${RUNTIME}/api.spec.ts`, test: "rejects every other route without a token" },
       { file: `${RUNTIME}/portable-runtime.spec.ts`, test: "serves a real request and keeps the file owner-only" },
+      { file: `${RUNTIME}/headless-boot.spec.ts`, test: "starts with no display, sound or graphics, never asks for them, and serves the page" },
+      { file: `${RUNTIME}/web-session.spec.ts`, test: "trades a code once for a cookie the page cannot read and a proof it can" },
     ],
   },
   {

@@ -5,7 +5,7 @@
 Actually you don't need to read this: once a node is running, ask Clark (`clarkcant ask "how do I connect Cursor to you?"`).
 
 ClarkCant is built on open standards so that any third-party app or AI tool can work with the same Clark a person
-talks to. Every surface below is served by the one runtime node, on the same origin and behind the same bearer token,
+talks to. Every surface below is served by the one runtime node, on the same origin and behind the same check of who is asking,
 and every one of them ends at the same gateway handler (`apps/runtime/src/gateway.ts`). There is no second
 business-logic stack: an MCP tool, a WebSocket frame and a CLI command are each a request to a route an HTTP caller
 could make, so the checks, refusals and audit trail are identical everywhere.
@@ -24,12 +24,55 @@ Tests: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
 
 ## Connecting
 
-- Default URL `http://127.0.0.1:8765`. A node binds loopback unless started with `--allow-public-bind`, which requires
-  TLS in front of it (see [installation](installation.md)).
-- Every route except `/health`, `/.well-known/clarkcant.json` and `/openapi.json` requires
-  `Authorization: Bearer <token>`. The token is `localToken` in `<data-dir>/identity.json` (default `~/.clarkcant`,
+- Default URL `http://127.0.0.1:8765`. A node binds loopback unless it is told how a network address is protected: TLS
+  in front of it, or a private network (see [installation](installation.md#headless-server-and-a-browser)).
+- Every route except `/health`, `/.well-known/clarkcant.json`, `/openapi.json`, the page itself and `/web-session`
+  requires `Authorization: Bearer <token>`. The token is `localToken` in `<data-dir>/identity.json` (default `~/.clarkcant`,
   Docker `/data/identity.json`). A missing and a wrong token get the same `401 UNAUTHENTICATED`.
 - Refusals are JSON: `{ "code": "SOME_CODE", "message": "..." }`.
+
+### How a browser signs in
+
+A page in a browser never gets that token. It trades a single-use code from `clarkcant web code` for a session of its own
+([installation](installation.md#signing-browsers-in-and-out) is the guide for people).
+
+| Method | Path | |
+|---|---|---|
+| GET | `/web-session` | whether this browser is signed in: `{ signedIn: false, protocol, ended }` or `{ signedIn: true, protocol, proof, session }` |
+| POST | `/web-session` | `{ version, code, label? }` — trades a code for a session |
+| DELETE | `/web-session` | signs this browser out |
+| GET | `/web-sessions` | the browsers signed in |
+| DELETE | `/web-sessions?keep=current` · `/web-sessions/{id}` | signs out every browser, every other one (`keep=current`), or one |
+| POST | `/web-sessions/codes` | `{ label? }` — a code and the links that carry it; the owner's token only |
+| GET | `/environment` | what this node has to work with: project folders, commands, terminals, model, voice, whether it has a display, and paired nodes |
+
+- **Two halves.** Signing in sets a cookie that scripts cannot read (`HttpOnly`, `SameSite=Strict`, and `Secure` with the
+  `__Host-` prefix at an HTTPS address) and answers with a `proof` that the page keeps in memory and sends as its bearer.
+  A request needs both, so one that another site provokes carries the cookie and is still refused. Keep the cookie as
+  secret as a password: `GET /web-session` answers it with the proof, which is how a reloaded page carries on. Browsers
+  send cookies to every port of a host name, so at an `http://` address (loopback or a trusted network) any other server
+  under the same name receives it. A socket sends the proof in its first frame.
+- **Where it works.** Only at an address the node answers browsers on, which is loopback, the declared public origin or
+  the trusted-network address, and only from the node's own page. Anything else is `403 HOST_REFUSED` or
+  `403 ORIGIN_REFUSED` when signing in, and `401` everywhere else.
+- **Codes.** Good once, for 10 minutes. Refusals are `WEB_CODE_UNKNOWN`, `WEB_CODE_USED` and `WEB_CODE_EXPIRED` (`403`), and
+  `WEB_SIGN_IN_THROTTLED` (`429`, with `retryAfterSeconds`) after 5 failures in a minute from one client. Clients are
+  told apart by address, so a proxy in front has to add the browser's address to `X-Forwarded-For`.
+- **Sessions.** They end after 7 days unused, 30 days after signing in, or when they are signed out, and what they have open
+  ends with them: a streamed answer stops and a socket closes with `4401`. After that, requests get `401 SESSION_ENDED`
+  with a `reason`. The node stores only hashes of codes and cookies.
+- **What a browser cannot do.** Routes that belong to a program with the owner's token, to a paired node or to a signed
+  webhook answer a browser with `403 OWNER_TOKEN_REQUIRED`. `apps/runtime/src/routes/access.ts` lists each route family, and
+  one it does not list is closed to browsers.
+- **Versions.** `protocol` is the range of versions the node speaks. A page and a node with none in common each say which
+  one to bring up to date (`409 WEB_SESSION_VERSION_UNSUPPORTED`).
+- **Paths.** A browser's request that names a path on the person's own device (`~/…`, `C:\…`, `/Users/…`) as a folder to
+  open, or in a one-line message, gets `422 LOCAL_PATH_NOT_ON_NODE`. The node does not look for it on its own disk. A
+  message that says the path is on the server, or on the computer running Clark, is let through, and so is every message
+  of more than one line.
+- **Uploads.** `POST /attachments` takes an `uploadId` the client chose (8 to 80 letters, digits, dots, dashes or
+  underscores). `DELETE /attachments/uploads/{uploadId}` cancels that upload whether or not it has finished, and leaves
+  neither a record nor a file.
 
 ## REST
 
@@ -245,6 +288,9 @@ Pages that do not meet cannot be stitched together, and a reader can tell that f
 
 The event `cursor` a timeline also carries is a different number. It says which events a reader has seen, not which
 messages it holds, and is never a page cursor.
+
+This route also answers `replying`: whether a reply is being written in the conversation right now. A reader that did not
+ask for that reply, such as a second browser, can say so and read again instead of sending the message twice.
 
 Every answer that carries the conversation answers with its newest page. This covers sending a message, the SSE
 `done` event, widget actions, pins, answered questions and cards, and approvals. A widget action's answer also
@@ -1783,12 +1829,15 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant api <METHOD> <path> [jsonBody]` | any route except a person's decision or installing a package |
 | `clarkcant mcp` | MCP over stdio |
 | `clarkcant discover` | the discovery document |
+| `clarkcant web code [--label <name>] [--origin <url>]` | a link and a code that sign one browser in, once, within 10 minutes |
+| `clarkcant web sessions` | the browsers signed in |
+| `clarkcant web revoke <id>` / `--all` | sign one browser out, or every one |
 | `clarkcant instructions check [file\|folder]` | checks a project's `.clarkcant/instructions.json`, or a package's `instructions` facets, offline (see below) |
 
 Connection: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, else `identity.json` in `--data-dir` /
 `CLARKCANT_DATA_DIR` (default `~/.clarkcant`). The identity file is only read for a node on this machine
-(`localhost`, `127.x`, `::1`); a remote `--url` needs `--token` or `CLARKCANT_TOKEN`, so the local token is never sent
-to another host. `clarkcant mcp` forwards each line as it arrives, so a `ping` is answered while a long call runs.
+(`localhost`, `127.x`, `::1`, or an address one of this machine's own network interfaces has); a remote `--url` needs
+`--token` or `CLARKCANT_TOKEN`, so the local token is never sent to another host. `clarkcant mcp` forwards each line as it arrives, so a `ping` is answered while a long call runs.
 `--json` prints raw JSON.
 
 ## Project instructions file

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import {
-  type AppIntentDecision, type AttachmentRef, COMPOSER_SURFACE_HEADER, type Instant, instantSchema, nodeIdSchema, principalIdSchema,
+  type AppIntentDecision, type AttachmentRef, COMPOSER_SURFACE_HEADER, type Instant, instantSchema, nodeIdSchema, nowInstant, principalIdSchema,
   voiceProgressSchema,
   type VoiceCapabilities, type VoiceState, type VoiceTranscriptFragment, type WebsiteReview, VOICE_PREVIEW_MAX_BYTES,
 } from "@clarkcant/contracts";
@@ -29,6 +29,9 @@ import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
 import { bindWorkerEdit } from "../src/worker-edit.ts";
 import { workerEnvironment } from "../src/worker-process.ts";
+import { sessionCookieName } from "../src/authorization.ts";
+import { LOOPBACK_ONLY } from "../src/exposure.ts";
+import { WebAccess } from "../src/web-sessions.ts";
 import {
   attachVoiceGateway,
   interpretDecision,
@@ -201,10 +204,14 @@ async function startGateway(
   credential: () => string | undefined,
   adapter: FakeAdapter,
   options: Partial<VoiceGatewayOptions> = {},
-): Promise<{ url: string; gateway: VoiceGateway; server: Server; deps: ReturnType<typeof buildDeps> }> {
+): Promise<{ url: string; gateway: VoiceGateway; server: Server; deps: ReturnType<typeof buildDeps>; webAccess: WebAccess }> {
   const deps = buildDeps();
+  const identity = { localToken: TOKEN, nodeId: NODE, ownerPrincipalId: "person" };
+  const webAccess = new WebAccess({ db: deps.db, identity, now: () => nowInstant() });
   const services = {
-    runtime: { identity: { localToken: TOKEN, nodeId: NODE, ownerPrincipalId: "person" }, db: deps.db },
+    runtime: { identity, db: deps.db },
+    webAccess,
+    exposure: LOOPBACK_ONLY,
     conductor: deps as never,
     model: null,
     describe: () => ({ node: "test", platform: "test", arch: "test" }),
@@ -214,7 +221,7 @@ async function startGateway(
   const gateway = attachVoiceGateway({ server, services, credential, createAdapter: () => adapter, ...options });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
-  return { url: `ws://127.0.0.1:${port}/voice`, gateway, server, deps };
+  return { url: `ws://127.0.0.1:${port}/voice`, gateway, server, deps, webAccess };
 }
 
 /** A finished utterance, the way the adapter reports one: the words, then an empty closing fragment. */
@@ -3052,6 +3059,28 @@ describe("opening a voice session", () => {
     expect(adapter.connected).toBe(0);
     // The socket is closed rather than left open for a second attempt.
     await expect(client.closed).resolves.toMatchObject({ code: 1008 });
+  });
+
+  it("closes a signed-in browser's microphone when the owner revokes that browser", async () => {
+    const adapter = new FakeAdapter();
+    context = await startGateway(() => "credential", adapter);
+    const { webAccess, url } = context;
+    const { host } = new URL(url);
+    const signed = webAccess.signIn({ typed: webAccess.mintCode({}).code, client: "test" });
+    if (!signed.ok) throw new Error("could not sign in");
+    const cookie = `${sessionCookieName(NODE, false)}=${signed.cookieValue}`;
+
+    const client = connect(url, { cookie, origin: `http://${host}` });
+    await client.opened;
+    client.auth(signed.proof, CONVERSATION);
+    await client.control("ready");
+    webAccess.end(signed.session.sessionId, "revoked");
+    // What it still sends is not heard, whether or not it has noticed that the socket is closing.
+    client.sendAudio([1, 2, 3]);
+    await expect(client.closed).resolves.toEqual({ code: 4401, reason: "session ended" });
+    await vi.waitFor(() => expect(adapter.disconnected).toBe(1));
+    expect(adapter.frames).toEqual([]);
+    expect(context.gateway.activeSessionHolder()).toBeUndefined();
   });
 
   it("refuses a first frame that is not an auth message", async () => {

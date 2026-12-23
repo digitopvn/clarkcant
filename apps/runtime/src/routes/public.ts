@@ -1,10 +1,8 @@
-import { readFileSync } from "node:fs";
-import { join, resolve, sep } from "node:path";
-
 import { protocolRangeSchema } from "@clarkcant/contracts";
 
 import { DISCOVERY_PATH, OPENAPI_PATH, discoveryDocument, openApiDocument } from "../open-interfaces.ts";
-import { type GatewayRequest, type GatewayResponse, fail, json } from "./http.ts";
+import { type GatewayRequest, type GatewayResponse, json } from "./http.ts";
+import { handleWebAppRoute } from "./web-app.ts";
 
 /**
  * The routes that answer before the token check.
@@ -69,39 +67,9 @@ export function handlePublicRoutes(deps: PublicRouteDeps): GatewayResponse | und
     return json(200, openApiDocument());
   }
 
-  /*
-   * The node's own web build: the widget runtime bundle and the chunks it imports.
-   *
-   * The bundle re-exports from a shared chunk — the app and the runtime use the same SDK — and a frame that could load
-   * one but not the other would fail at the import. Both come from here so the frame's scripts are same-origin.
-   *
-   * Unauthenticated on purpose, and it is the one route where that is honest: this is the app's own build output, the
-   * same public code any browser fetches to load the app, and a sandboxed frame cannot present a token anyway. The path
-   * is resolved and checked to be inside the build, so it is not a way to read anything else.
-   */
-  if (request.method === "GET" && (request.path === "/widget-runtime.js" || request.path.startsWith("/assets/"))) {
-    const dist = process.env["CC_WEB_DIST"];
-    if (dist === undefined || dist === "") {
-      return fail(503, "NO_WEB_BUILD", "this node was not told where its web build is, so it cannot serve a widget runtime");
-    }
-    const relative = request.path === "/widget-runtime.js" ? "widget-runtime.js" : request.path.slice(1);
-    const root = resolve(dist);
-    const candidate = resolve(join(root, relative));
-    if (candidate !== root && !candidate.startsWith(root + sep)) {
-      return fail(403, "FILE_OUTSIDE_PACKAGE", "that path is outside the node's web build");
-    }
-    try {
-      const bytes = readFileSync(candidate);
-      const type = request.path.endsWith(".js")
-        ? "text/javascript; charset=utf-8"
-        : request.path.endsWith(".css")
-          ? "text/css; charset=utf-8"
-          : "application/octet-stream";
-      return { status: 200, body: null, binary: { bytes, contentType: type, cache: "no-store" } };
-    } catch {
-      return fail(404, "FILE_NOT_FOUND", "this node's web build has no such file");
-    }
-  }
+  // The node's own web build: the page itself, and what a widget's frame loads (`web-app.ts`).
+  const webApp = handleWebAppRoute(request);
+  if (webApp !== undefined) return webApp;
 
   return undefined;
 }

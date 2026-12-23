@@ -82,6 +82,16 @@ describe("the identity file's token", () => {
     }
   });
 
+  it("is used for a node listening on this machine's address on a private network", () => {
+    const ownAddresses = (): string[] => ["127.0.0.1", "100.64.0.7", "fd7a::7"];
+    const tokenFor = (url: string): string | undefined => resolveConnection(new Map([["url", url]]), { env: {}, ...quiet, ownAddresses }).token;
+    expect(tokenFor("http://100.64.0.7:8765")).toBe("from-file");
+    expect(tokenFor("http://[fd7a::7]:8765")).toBe("from-file");
+    // The next machine on that network, and a name that merely starts like this one's address.
+    expect(tokenFor("http://100.64.0.8:8765")).toBeUndefined();
+    expect(tokenFor("http://100.64.0.7.evil.example:8765")).toBeUndefined();
+  });
+
   it("is never sent to another host", () => {
     for (const url of ["https://other.example", "http://10.0.0.5:8765", "http://127.0.0.1.evil.example"]) {
       expect(resolveConnection(new Map([["url", url]]), { env: {}, ...quiet }).token).toBeUndefined();

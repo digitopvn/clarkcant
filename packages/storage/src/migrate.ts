@@ -1971,6 +1971,51 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    /*
+     * Browsers signed in to this node, and the codes that let one in.
+     *
+     * Only hashes are kept: a copy of this database cannot be used to sign in, and a code or a cookie cannot be read
+     * back out of it. A session that ended keeps its row and its reason for a while, so the browser that comes back
+     * with it is told it was revoked rather than that it never existed.
+     *
+     * The seal is what the node last wrote beside this database (`web-session-seal.ts` in the runtime). When the two
+     * disagree this is a copy, and the sessions in it may have been ended since.
+     */
+    version: 49,
+    name: "web_sessions",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        CREATE TABLE web_sign_in_codes (
+          code_hash TEXT PRIMARY KEY,
+          principal_id TEXT NOT NULL,
+          workspace_id TEXT NOT NULL,
+          label TEXT,
+          created_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          used_at TEXT
+        );
+        CREATE TABLE web_sessions (
+          session_id TEXT PRIMARY KEY,
+          secret_hash TEXT NOT NULL UNIQUE,
+          principal_id TEXT NOT NULL,
+          workspace_id TEXT NOT NULL,
+          label TEXT NOT NULL,
+          created_at TEXT NOT NULL,
+          last_seen_at TEXT NOT NULL,
+          expires_at TEXT NOT NULL,
+          ended_at TEXT,
+          ended_reason TEXT
+        );
+        CREATE INDEX web_sessions_open ON web_sessions (principal_id, ended_at, last_seen_at);
+        CREATE TABLE web_session_seals (
+          principal_id TEXT PRIMARY KEY,
+          seal TEXT NOT NULL
+        );
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

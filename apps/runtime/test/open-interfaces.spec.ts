@@ -122,6 +122,32 @@ describe("discovery", () => {
     }
   });
 
+  it("says how a browser is let in without the node's token, and where it is shut out again", async () => {
+    const discovery = (await (await fetch(`${base}/.well-known/clarkcant.json`)).json()) as { browserSessions: Record<string, unknown> };
+    expect(discovery.browserSessions).toMatchObject({
+      session: "/web-session",
+      codeFrom: "clarkcant web code",
+      code: { uses: 1, minutes: 10 },
+      lifetime: { idleDays: 7, absoluteDays: 30 },
+    });
+    const { paths } = (await (await fetch(`${base}/openapi.json`)).json()) as { paths: Record<string, Record<string, { security?: unknown[] }>> };
+    // Asked before there is anything to ask with, so these two alone need no bearer.
+    expect(paths["/web-session"]?.get?.security).toEqual([]);
+    expect(paths["/web-session"]?.post?.security).toEqual([]);
+    for (const [path, method] of [
+      ["/web-session", "delete"],
+      ["/web-sessions", "get"],
+      ["/web-sessions", "delete"],
+      ["/web-sessions/{sessionId}", "delete"],
+      ["/web-sessions/codes", "post"],
+      ["/environment", "get"],
+      ["/attachments/uploads/{uploadId}", "delete"],
+    ] as const) {
+      expect(paths[path]?.[method], `${method} ${path}`).toBeDefined();
+      expect(paths[path]?.[method]?.security, `${method} ${path}`).toBeUndefined();
+    }
+  });
+
   it("lists every refusal of a map tile, and says when its key refusal carries offline", async () => {
     const document = (await (await fetch(`${base}/openapi.json`)).json()) as {
       paths: Record<string, { get: { description: string; responses: Record<string, { description: string; content?: unknown }> } }>;
