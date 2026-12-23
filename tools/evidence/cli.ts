@@ -11,7 +11,7 @@ import { parseArgs } from "node:util";
 import { blankForm, gateText, readAnswer, recordOfForm, type GateForm } from "./gate-form.ts";
 import { GATES, gateById, isGateId } from "./gates.ts";
 import { LEVEL_WORDS } from "./levels.ts";
-import { PLATFORM, platformRecord, runDesktopSmoke } from "./platform.ts";
+import { PLATFORM, platformComplete, platformRecord, runDesktopSmoke } from "./platform.ts";
 import { buildPreviousClient } from "./previous-client.ts";
 import { RecordError, RESULT_WORDS, type EvidenceRecord } from "./record.ts";
 import { RUNNABLE_LEVELS, runScenarios, type RunnableLevel } from "./run-scenarios.ts";
@@ -179,7 +179,7 @@ async function platform(out: string): Promise<number> {
   const specs = await runUnitSpecs(PLATFORM.flatMap(({ files }) => files));
   const record = platformRecord({ specs, smoke: await runDesktopSmoke(), build, device: thisDevice(), startedAt, endedAt: new Date().toISOString() });
   report(record, writeRecord(record, out));
-  return record.result === "broke" || record.result === "not-run" ? 1 : 0;
+  return platformComplete(record) ? 0 : 1;
 }
 
 async function speech(step: string | undefined, values: ReturnType<typeof options>["values"]): Promise<number> {
