@@ -2,6 +2,7 @@ import { CODING_AGENT_POSTURE_PREFERENCE } from "./coding-agents.ts";
 import { DECISION_PROVIDER_PREFERENCE } from "./decision-provider.ts";
 import { IMAGE_EDIT_ALLOWANCE_PREFERENCE } from "./image-edits.ts";
 import { MAP_TILE_POLICY_PREFERENCE } from "./map-view.ts";
+import { MEMORY_LEARNING_PREFERENCE } from "./memory-learning.ts";
 import { PACKAGE_INSTRUCTIONS_PREFERENCE } from "./package-instructions.ts";
 import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
 
@@ -49,11 +50,12 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // PUT /preferences/ai.decisionProvider and its undo: which third party a redacted intent is sent to for a decision.
   // PUT /preferences/execution.codingAgentPosture and its undo: whether a coding agent keeps to its own working copy.
   // PUT /preferences/images.editProvider and its undo: which company may receive the person's photos and charge for it.
+  // PUT /preferences/memory.learning and its undo: whether what the person says is read in the background and kept.
   if (
     first === "preferences" &&
     (second === MAP_TILE_POLICY_PREFERENCE || second === PACKAGE_INSTRUCTIONS_PREFERENCE ||
       second === DECISION_PROVIDER_PREFERENCE || second === CODING_AGENT_POSTURE_PREFERENCE ||
-      second === IMAGE_EDIT_ALLOWANCE_PREFERENCE)
+      second === IMAGE_EDIT_ALLOWANCE_PREFERENCE || second === MEMORY_LEARNING_PREFERENCE)
   ) {
     return (verb === "PUT" && segments.length === 2) || (verb === "POST" && segments.length === 3 && third === "undo");
   }
@@ -67,6 +69,13 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // POST /image-edits and every write under it: sending a photo to an image service, repeating a request that may charge
   // twice, deciding what becomes of the result, and the service's key. Reading what became of an edit stays reachable.
   if (first === "image-edits") return verb !== "GET";
+  // Every write under /memory but removing one note, and GET /memory/export: what Clark takes as the person's own words
+  // in every later conversation. An AI client that could write, restore or import a note would be speaking for them, and
+  // a whole file of what they said is theirs to take away. Reading the notes and removing one stay reachable.
+  if (first === "memory") {
+    if (verb === "GET") return second === "export";
+    return !(verb === "DELETE" && segments.length === 2);
+  }
   // PUT /decision-provider and PUT or DELETE /decision-provider/credential[/:provider]: choosing the decision provider and
   // entering or removing its key. Reading the effective provider, its model and where its key comes from stays reachable.
   if (first === "decision-provider") return verb !== "GET";
@@ -156,7 +165,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

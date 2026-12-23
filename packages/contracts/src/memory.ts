@@ -16,6 +16,11 @@ import { instantSchema, memoryIdSchema } from "./primitives.ts";
 
 export const memoryKindSchema = z.enum(["preference", "project-fact", "decision"]);
 export const memoryScopeSchema = z.enum(["node", "conversation"]);
+/**
+ * Who put a note there. `asked`: Clark wrote it down during a conversation. `learned`: a background check kept a sentence
+ * the owner said. `written`: the owner wrote or changed it. `imported`: it came from a file the owner chose.
+ */
+export const memoryOriginSchema = z.enum(["asked", "learned", "written", "imported"]);
 
 /** How much may be remembered in one record. Longer than this is a document, not a memory. */
 export const MEMORY_TEXT_MAX_CHARS = 2000;
@@ -37,6 +42,14 @@ export const memoryRecordSchema = z.strictObject({
   sourceMessageId: z.string().min(1).max(200).optional(),
   sourceConversationId: z.string().min(1).max(200),
   at: instantSchema,
+  origin: memoryOriginSchema.optional(),
+  /** The title of the conversation it came from, when that conversation still exists and has one. */
+  sourceTitle: z.string().min(1).max(200).optional(),
+  /** When the owner said the words, which can be long before they were kept. */
+  saidAt: instantSchema.optional(),
+  editedAt: instantSchema.optional(),
+  /** The one project it is about, so everything about a project can be forgotten at once. */
+  project: z.strictObject({ projectId: z.string().min(1).max(200), name: z.string().min(1).max(200) }).optional(),
 });
 
 /** What the node answers when asked what it remembers, with a count per kind so the UI can say how much there is. */
@@ -51,5 +64,6 @@ export const memoryListSchema = z.strictObject({
 
 export type MemoryKind = z.infer<typeof memoryKindSchema>;
 export type MemoryScope = z.infer<typeof memoryScopeSchema>;
+export type MemoryOrigin = z.infer<typeof memoryOriginSchema>;
 export type MemoryRecord = z.infer<typeof memoryRecordSchema>;
 export type MemoryList = z.infer<typeof memoryListSchema>;

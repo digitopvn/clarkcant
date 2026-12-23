@@ -2,7 +2,7 @@ import {
   type Instant,
 } from "@clarkcant/contracts";
 
-import { type Database, allRows, oneRow, parseJson, toJson, transaction } from "../db.ts";
+import { type Database, allRows, inTransaction, oneRow, parseJson, toJson, transaction } from "../db.ts";
 import { toMatchExpression } from "./history.ts";
 
 /* ------------------------------------------------------------------ *
@@ -53,7 +53,7 @@ function mapProject(row: Record<string, unknown>): ProjectRecord {
  * one signal that says which of two similarly named projects the user actually works in.
  */
 export function upsertProject(db: Database, project: ProjectRecord): void {
-  transaction(db, () => {
+  const write = (): void => {
     db.prepare(
       `INSERT INTO project_index
          (project_id, node_id, path, name, aliases, alias_repository_id, git_remote, markers, kind, mtime, last_used_at, indexed_at)
@@ -89,7 +89,10 @@ export function upsertProject(db: Database, project: ProjectRecord): void {
       `INSERT INTO project_fts (name, aliases, path, kind, project_id)
        VALUES (?, ?, ?, ?, ?)`,
     ).run(project.name, project.aliases.join(" "), project.path, project.kind, project.projectId);
-  });
+  };
+  // A name is saved together with where it came from, so a caller may already hold the transaction.
+  if (inTransaction(db)) write();
+  else transaction(db, write);
 }
 
 export function getProject(db: Database, projectId: string): ProjectRecord | undefined {

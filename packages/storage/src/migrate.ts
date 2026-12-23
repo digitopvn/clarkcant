@@ -2078,6 +2078,147 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 52,
+    name: "memory_versions_and_learned_names",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Who put a note there, when they last changed it, when its words were said, and the project it is about.
+        ALTER TABLE memory_records ADD COLUMN origin TEXT NOT NULL DEFAULT 'asked'
+          CHECK (origin IN ('asked','learned','written','imported'));
+        ALTER TABLE memory_records ADD COLUMN edited_at TEXT;
+        ALTER TABLE memory_records ADD COLUMN said_at TEXT;
+        ALTER TABLE memory_records ADD COLUMN project_id TEXT;
+        ALTER TABLE memory_records ADD COLUMN project_name TEXT;
+
+        -- change_count moves with every write to a person's notes, whoever makes it, so a background pass that read
+        -- them can tell whether anything moved underneath it. Counted by the table itself: a new caller cannot forget.
+        CREATE TABLE memory_state (
+          principal_id  TEXT PRIMARY KEY,
+          change_count  INTEGER NOT NULL DEFAULT 0,
+          version       INTEGER NOT NULL DEFAULT 0,
+          read_at       TEXT NOT NULL DEFAULT '',
+          read_id       TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TRIGGER memory_records_added AFTER INSERT ON memory_records BEGIN
+          INSERT INTO memory_state(principal_id, change_count) VALUES (new.principal_id, 1)
+            ON CONFLICT(principal_id) DO UPDATE SET change_count = change_count + 1;
+        END;
+        CREATE TRIGGER memory_records_changed AFTER UPDATE ON memory_records BEGIN
+          INSERT INTO memory_state(principal_id, change_count) VALUES (new.principal_id, 1)
+            ON CONFLICT(principal_id) DO UPDATE SET change_count = change_count + 1;
+        END;
+        CREATE TRIGGER memory_records_removed AFTER DELETE ON memory_records BEGIN
+          INSERT INTO memory_state(principal_id, change_count) VALUES (old.principal_id, 1)
+            ON CONFLICT(principal_id) DO UPDATE SET change_count = change_count + 1;
+        END;
+
+        -- Earlier versions of the notes, so a pass can be taken back. A deleted note leaves every one of them.
+        CREATE TABLE memory_versions (
+          principal_id  TEXT NOT NULL,
+          version       INTEGER NOT NULL,
+          cause         TEXT NOT NULL CHECK (cause IN ('before','learned','restored','imported')),
+          created_at    TEXT NOT NULL,
+          PRIMARY KEY (principal_id, version)
+        );
+        CREATE TABLE memory_version_notes (
+          principal_id       TEXT NOT NULL,
+          version            INTEGER NOT NULL,
+          memory_id          TEXT NOT NULL,
+          conversation_id    TEXT NOT NULL,
+          source_message_id  TEXT,
+          kind               TEXT NOT NULL,
+          scope              TEXT NOT NULL,
+          text               TEXT NOT NULL,
+          created_at         TEXT NOT NULL,
+          origin             TEXT NOT NULL,
+          edited_at          TEXT,
+          said_at            TEXT,
+          project_id         TEXT,
+          project_name       TEXT,
+          PRIMARY KEY (principal_id, version, memory_id),
+          FOREIGN KEY (principal_id, version) REFERENCES memory_versions(principal_id, version) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_memory_version_notes_memory ON memory_version_notes(memory_id);
+
+        -- One background reading of what the owner said: what it cost, and how it ended.
+        CREATE TABLE memory_passes (
+          pass_id        TEXT PRIMARY KEY,
+          principal_id   TEXT NOT NULL,
+          state          TEXT NOT NULL CHECK (state IN ('running','applied','nothing','conflict','stopped','failed')),
+          started_at     TEXT NOT NULL,
+          ended_at       TEXT,
+          sentences      INTEGER NOT NULL DEFAULT 0,
+          kept           INTEGER NOT NULL DEFAULT 0,
+          replaced       INTEGER NOT NULL DEFAULT 0,
+          left_out       INTEGER NOT NULL DEFAULT 0,
+          version        INTEGER,
+          model          TEXT,
+          tokens         INTEGER NOT NULL DEFAULT 0,
+          cost_usd       REAL
+        );
+        CREATE UNIQUE INDEX idx_memory_passes_running ON memory_passes(principal_id) WHERE state = 'running';
+        CREATE INDEX idx_memory_passes_recent ON memory_passes(principal_id, started_at);
+        -- What a pass did not keep, and why. The words are absent when showing them would undo a deletion or repeat a secret.
+        CREATE TABLE memory_left_out (
+          pass_id       TEXT NOT NULL REFERENCES memory_passes(pass_id) ON DELETE CASCADE,
+          position      INTEGER NOT NULL,
+          principal_id  TEXT NOT NULL,
+          reason        TEXT NOT NULL,
+          text          TEXT,
+          -- Where those words were said, so they go when that conversation does.
+          conversation_id TEXT,
+          PRIMARY KEY (pass_id, position)
+        );
+        -- What the owner removed, as digests only: enough to refuse it again, not enough to read it back.
+        CREATE TABLE memory_forgotten (
+          principal_id  TEXT NOT NULL,
+          digest        TEXT NOT NULL,
+          forgotten_at  TEXT NOT NULL,
+          PRIMARY KEY (principal_id, digest)
+        ) WITHOUT ROWID;
+
+        -- The spelling a voice turn arrived with when its project was not found, kept only until expires_at.
+        CREATE TABLE heard_names (
+          message_id       TEXT PRIMARY KEY,
+          principal_id     TEXT NOT NULL,
+          conversation_id  TEXT NOT NULL,
+          heard            TEXT NOT NULL,
+          revision         INTEGER NOT NULL,
+          heard_at         TEXT NOT NULL,
+          expires_at       TEXT NOT NULL
+        );
+        CREATE INDEX idx_heard_names_conversation ON heard_names(conversation_id, heard_at);
+        -- A heard spelling the owner corrected to one project. An offered one works only in its conversation and expires;
+        -- a kept one stays until the owner removes it. One spelling means one project within one scope.
+        CREATE TABLE learned_names (
+          name_id            TEXT PRIMARY KEY,
+          principal_id       TEXT NOT NULL,
+          heard              TEXT NOT NULL,
+          heard_key          TEXT NOT NULL,
+          project_id         TEXT NOT NULL,
+          project_name       TEXT NOT NULL,
+          repository_id      TEXT NOT NULL,
+          scope              TEXT NOT NULL CHECK (scope IN ('node','conversation')),
+          conversation_id    TEXT NOT NULL,
+          state              TEXT NOT NULL CHECK (state IN ('offered','kept')),
+          origin             TEXT NOT NULL CHECK (origin IN ('voice','typed','imported')),
+          source_message_id  TEXT,
+          source_revision    INTEGER,
+          created_at         TEXT NOT NULL,
+          edited_at          TEXT,
+          expires_at         TEXT,
+          CHECK (state = 'kept' OR (scope = 'conversation' AND expires_at IS NOT NULL))
+        );
+        CREATE UNIQUE INDEX idx_learned_names_heard
+          ON learned_names(principal_id, heard_key, CASE scope WHEN 'node' THEN '' ELSE conversation_id END);
+        CREATE INDEX idx_learned_names_conversation ON learned_names(conversation_id);
+
+        CREATE INDEX idx_messages_role_created ON messages(role, created_at, message_id);
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {
