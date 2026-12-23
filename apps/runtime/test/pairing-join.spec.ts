@@ -183,6 +183,24 @@ describe("pairing two machines with a code", () => {
     }
   });
 
+  it("does not use a code long after it ran out, whoever answers for the machine that made it", async () => {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+    // Somebody in between took the code while it was good, and has looked since then for an answer that makes the numbers equal.
+    const code = await codeFrom(desk);
+    const asked: string[] = [];
+    const joinAfter = (minutes: number) => joinWithCode(
+      { ...pairingDeps(studio), now: (() => new Date(Date.now() + minutes * 60_000).toISOString()) as PairingDeps["now"] },
+      { code, endpoint: studio.base },
+      { fetchImpl: (url, init) => { asked.push(String(url)); return fetch(url, init); } },
+    );
+    expect(await joinAfter(24 * 60)).toMatchObject({ ok: false, code: "INVITE_EXPIRED" });
+    expect(asked).toEqual([]);
+    expect(await machinesOf(studio)).toEqual([]);
+    // Two machines' clocks are seldom equal, so one that is a little ahead still pairs.
+    expect(await joinAfter(30)).toMatchObject({ ok: true });
+  });
+
   it("does not confirm by a number that is no longer the one shown, nor by none where there is one", async () => {
     const { desk, studio } = await joinedThrough({});
     for (const comparison of ["0000 0000 0000 0000 0000", null]) {

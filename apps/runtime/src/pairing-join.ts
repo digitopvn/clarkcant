@@ -44,6 +44,9 @@ export type JoinRefusalCode =
 
 export type JoinOutcome = { ok: true; peer: PeerRecord } | { ok: false; code: JoinRefusalCode; message: string };
 
+/** How far ahead of the other machine's clock this one's may be before a code that is still good is refused here. */
+const CLOCKS_APART_MS = 60 * 60_000;
+
 const ISSUER_REFUSALS: ReadonlySet<string> = new Set(["INVITE_UNKNOWN", "INVITE_EXPIRED", "INVITE_ALREADY_CLAIMED"]);
 
 export async function joinWithCode(
@@ -57,6 +60,9 @@ export async function joinWithCode(
     return refuse("CODE_UNREADABLE", "that is not a pairing code; copy the whole code the other machine shows");
   }
   if (invite.issuerNodeId === deps.identity.nodeId) return refuse("OWN_INVITE", "this machine made that code; use it on the other one");
+  // The machine that made it refuses it too, but what answers may be somebody in between, who took the code in time and
+  // goes on looking for an answer that makes the two numbers equal. That search has to end here as well.
+  if (Date.parse(deps.now()) >= Date.parse(invite.expiresAt) + CLOCKS_APART_MS) return refuse("INVITE_EXPIRED", ISSUER_MESSAGES["INVITE_EXPIRED"] ?? "");
 
   let theirs: URL;
   try {
