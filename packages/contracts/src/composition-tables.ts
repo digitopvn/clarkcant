@@ -537,6 +537,13 @@ export interface DerivedRow {
   stale: StaleMark[];
 }
 
+/** What a row is called: its label column, or its own name when that is empty. */
+export function rowLabel(table: CompositionTable, row: Pick<DerivedRow, "id" | "cells">, field?: string): string {
+  const key = field ?? table.roles?.label;
+  const value = key === undefined ? null : row.cells[key] ?? null;
+  return value === null || value === "" ? row.id : String(value);
+}
+
 export interface DerivedTotal extends CompositionTotal {
   value: number | null;
   /** Rows left out because they have no value to add: a total over them would look complete and not be. */

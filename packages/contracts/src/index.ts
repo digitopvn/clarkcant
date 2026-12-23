@@ -39,6 +39,7 @@ export * from "./composition-graph.ts";
 export * from "./composition-expression.ts";
 export * from "./composition-tables.ts";
 export * from "./composition-edits.ts";
+export * from "./composition-assumed.ts";
 export * from "./composition-parts.ts";
 export * from "./composition-blueprint.ts";
 export * from "./widget-semantic.ts";

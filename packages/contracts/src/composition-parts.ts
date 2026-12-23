@@ -1,3 +1,4 @@
+import { type AssumedValues, assumedAmong } from "./composition-assumed.ts";
 import type { CellValue } from "./composition-expression.ts";
 import { type CompositionGraph, type GraphValues, graphKeepsRow } from "./composition-graph.ts";
 import type { PartRows } from "./composition-edits.ts";
@@ -10,6 +11,7 @@ import {
   type DerivedTable,
   type DerivedTotal,
   readCrop,
+  rowLabel,
   valueTypeOf,
 } from "./composition-tables.ts";
 import { MAX_LIST_ITEMS } from "./form-fields.ts";
@@ -78,6 +80,8 @@ export interface ProjectedPart {
   hidden: number;
   /** How many rows the part was given, before it could place them. */
   shown: number;
+  /** The values behind the drawing that nobody gave; absent when there are none. */
+  assumed?: AssumedValues;
 }
 
 type RoleNeed = (table: CompositionTable, rows: PartRows) => string | undefined;
@@ -187,13 +191,6 @@ export function formatCell(value: CellValue | undefined, column: Pick<Compositio
   return value;
 }
 
-/** What a row is called: its label column, or its own name when that is empty. */
-export function rowLabel(table: CompositionTable, row: Pick<DerivedRow, "id" | "cells">, field?: string): string {
-  const key = field ?? table.roles?.label;
-  const value = key === undefined ? null : row.cells[key] ?? null;
-  return value === null || value === "" ? row.id : String(value);
-}
-
 const oneLine = (text: string, most: number) => {
   const flat = text.replace(/\s+/gu, " ").trim();
   return flat.length > most ? `${flat.slice(0, most - 1)}…` : flat;
@@ -212,8 +209,42 @@ export interface PartRequestView {
   rows: PartRows;
 }
 
-/** One part, drawn from the rows it names. */
+/** The columns of a table one kind of part draws, the name of a row last: what matters is what is said about it. */
+function drawnFields(part: PartRequestView, table: CompositionTable): string[] {
+  const roles = table.roles ?? {};
+  const label = part.rows.label ?? roles.label;
+  const fields: (string | undefined)[] = (() => {
+    switch (part.definitionId) {
+      case "canvas.table@1": return part.rows.fields ?? table.columns.filter((column) => !UNREADABLE.includes(column.type)).map((column) => column.key);
+      case "canvas.list@1": return [...(part.rows.fields ?? [roles.note]), part.rows.value, label];
+      // A total has no row to name.
+      case "canvas.details@1": return part.rows.fields ?? (table.totals ?? []).map((total) => total.of);
+      case "canvas.bar@1":
+      case "canvas.line@1":
+      case "canvas.donut@1": return [part.rows.value ?? firstNumber(table), label];
+      case "canvas.gallery@1":
+      case "canvas.carousel@1": return [roles.picture, roles.note, label];
+      case "canvas.map@1": return [roles.place?.longitude, roles.place?.latitude, roles.note, label];
+      case TRACK_ID: return [roles.interval?.start, roles.interval?.duration, roles.group, label];
+      // Choosing and cropping are decisions, not facts somebody could have assumed.
+      case PICKS_ID: return [roles.picture, roles.note, label];
+      default: return [];
+    }
+  })();
+  return fields.filter((field): field is string => field !== undefined);
+}
+
+/** One part, drawn from the rows it names, with which of the values behind it were only assumed. */
 export function projectPart(part: PartRequestView, derived: readonly DerivedTable[], graph: CompositionGraph | undefined, values: GraphValues, locale: PartLocale): ProjectedPart {
+  const totals = part.definitionId === "canvas.details@1" && part.rows.fields === undefined;
+  const assumed = assumedAmong(part.rows.tables.flatMap((key) => {
+    const table = derived.find((entry) => entry.key === key);
+    return table === undefined ? [] : [{ table, rows: totals ? table.rows : rowsInView(table, graph, values, part.sectionId), fields: drawnFields(part, table.spec) }];
+  }), derived);
+  return { ...drawPart(part, derived, graph, values, locale), ...(assumed === undefined ? {} : { assumed }) };
+}
+
+function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph: CompositionGraph | undefined, values: GraphValues, locale: PartLocale): ProjectedPart {
   const tables = part.rows.tables.flatMap((key) => derived.find((table) => table.key === key) ?? []);
   const [table] = tables;
   const base: ProjectedPart = { props: { ...part.props }, unplaced: [], hidden: 0, shown: 0 };
@@ -386,8 +417,8 @@ export function describeTotal(total: DerivedTotal, table: CompositionTable, loca
 }
 
 const PART_TEXT = {
-  en: { more: (count: number) => `and ${String(count)} more`, none: "no rows", stale: "out of step", missing: "missing", chosen: "chosen", left: "left out", unplaced: "Not placed" },
-  vi: { more: (count: number) => `và ${String(count)} dòng nữa`, none: "chưa có dòng nào", stale: "không còn khớp", missing: "còn thiếu", chosen: "đã chọn", left: "đã loại", unplaced: "Chưa xếp chỗ" },
+  en: { more: (count: number) => `and ${String(count)} more`, none: "no rows", stale: "out of step", missing: "missing", chosen: "chosen", left: "left out", unplaced: "Not placed", example: "Every value here was assumed, not given", assumed: (names: string, more: number) => `Assumed, not given: ${names}${more > 0 ? ` and ${String(more)} more` : ""}` },
+  vi: { more: (count: number) => `và ${String(count)} dòng nữa`, none: "chưa có dòng nào", stale: "không còn khớp", missing: "còn thiếu", chosen: "đã chọn", left: "đã loại", unplaced: "Chưa xếp chỗ", example: "Mọi giá trị ở đây đều do Clark giả định", assumed: (names: string, more: number) => `Clark giả định: ${names}${more > 0 ? ` và ${String(more)} giá trị nữa` : ""}` },
 } as const;
 
 /**
@@ -399,7 +430,9 @@ const PART_TEXT = {
 export function partText(part: PartRequestView, derived: readonly DerivedTable[], graph: CompositionGraph | undefined, values: GraphValues, locale: PartLocale, limit: number): string {
   const say = PART_TEXT[locale];
   const projected = projectPart(part, derived, graph, values, locale);
-  const lines: string[] = [];
+  // First, so a text cut short never leaves it out.
+  const assumed = projected.assumed;
+  const lines: string[] = assumed === undefined ? [] : [assumed.all ? say.example : say.assumed(assumed.names.join(", "), assumed.count - assumed.names.length)];
   if (part.definitionId === "canvas.details@1") {
     for (const item of projected.props.items as { label: string; value: string }[]) lines.push(`${item.label}: ${item.value}`);
   } else {

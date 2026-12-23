@@ -231,6 +231,97 @@ test("dragging shows what would follow, letting go keeps it as one step, and Esc
   await expect(item(live, "v1")).toHaveAttribute("data-start", "0");
 });
 
+test("a change made on rows somebody else had just changed is said with its words, and one press makes it on the newest ones", async ({ page, request }, testInfo) => {
+  test.setTimeout(120_000);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await openApp(page);
+  const { live } = await composed(page, FILM);
+  const cell = (id: string) => live.locator(`[data-cell="${id}"]`);
+  // Another client's edit reaches the node a moment before this page's own does, on the same revision.
+  let slipped = false;
+  await page.route(ACTION_ROUTE, async (route) => {
+    const sent = route.request();
+    if (!slipped && sent.method() === "POST") {
+      slipped = true;
+      const body = sent.postDataJSON() as Record<string, unknown>;
+      const first = await request.post(sent.url(), {
+        headers: { authorization: `Bearer ${token()}` },
+        data: { ...body, invocationId: "inv_another_client", input: { edit: { kind: "set", table: "scenes", row: "s1", cells: { name: "Bình minh", rate: 50 } } } },
+      });
+      expect(first.status()).toBe(200);
+    }
+    await route.continue();
+  });
+  await cell("s1.name").locator("button").press("Enter");
+  await cell("s1.name").locator("input").fill("Sương sớm trên bến");
+  const late = edits(page);
+  await cell("s1.name").locator("input").press("Enter");
+  expect((await late).status()).toBe(409);
+
+  const unkept = live.locator("[data-composition-unkept]");
+  await expect(unkept).toBeVisible({ timeout: 15_000 });
+  await expect(unkept).toContainText("vừa được đổi ở nơi khác");
+  await expect(unkept.locator("[data-unkept-value]")).toHaveText("Tên cảnh: đang là “Bình minh”, bạn sửa thành “Sương sớm trên bến”");
+  // The other client's change stands, everything that follows from it too, and nothing says the later one was done.
+  await expect(cell("s1.name")).toContainText("Bình minh");
+  await expect(total(live, "Tổng chi phí")).toContainText("1.240");
+  await expect(live.locator("[data-composition-said]")).toHaveText("");
+  await page.screenshot({ path: testInfo.outputPath("unkept.png"), fullPage: true });
+
+  const again = edits(page);
+  await unkept.locator("[data-unkept-again]").press("Enter");
+  expect((await again).status()).toBe(200);
+  await expect(unkept).toHaveCount(0);
+  await expect(cell("s1.name")).toContainText("Sương sớm trên bến");
+  await expect(total(live, "Tổng chi phí")).toContainText("1.240");
+  await expect(live.locator("[data-composition-undo]")).toBeFocused();
+  // One step back is the other client's name, not the one before both.
+  await page.keyboard.press("Enter");
+  await expect(cell("s1.name")).toContainText("Bình minh");
+});
+
+test("two screens show the same tables: one edits, the other follows, and it goes on from there when the first closes", async ({ browser }, testInfo) => {
+  test.setTimeout(180_000);
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  const first = await context.newPage();
+  await openApp(first);
+  const { live } = await composed(first, FILM);
+  const conversation = await first.evaluate(() => window.sessionStorage.getItem("cc_conversation"));
+  const second = await context.newPage();
+  await openApp(second);
+  await second.evaluate((id) => window.sessionStorage.setItem("cc_conversation", id as string), conversation);
+  await second.reload();
+  const other = second.locator("[data-pin-live]").last();
+  if (await other.count() === 0) await second.locator("[data-open-live]").last().click();
+  const reading = other.locator("[data-ownership='elsewhere'] [data-surface-composition]");
+  await expect(reading).toBeVisible({ timeout: 30_000 });
+  await expect(reading.locator("[data-composition-bar]")).toHaveAttribute("data-editable", "false");
+  await expect(reading.locator("[data-composition-undo]")).toHaveCount(0);
+
+  const kept = edits(first);
+  await item(live, "s1").focus();
+  await first.keyboard.press("Shift+ArrowRight");
+  expect((await kept).status()).toBe(200);
+  await expect(item(live, "s1")).toHaveAttribute("data-duration", "8.5");
+  await expect(item(reading, "s1"), "the screen that only reads shows the newer rows").toHaveAttribute("data-duration", "8.5", { timeout: 20_000 });
+  await second.screenshot({ path: testInfo.outputPath("second-screen.png"), fullPage: true });
+
+  await first.waitForLoadState("networkidle");
+  await closeLive(first);
+  // The claim is tried again on its own every half minute.
+  const taken = other.locator("[data-ownership='owner'] [data-surface-composition]");
+  await expect(taken).toBeVisible({ timeout: 45_000 });
+  await expect(item(taken, "s1")).toHaveAttribute("data-duration", "8.5");
+  const mine = edits(second);
+  await item(taken, "s2").focus();
+  await second.keyboard.press("Shift+ArrowRight");
+  expect((await mine).status()).toBe(200);
+  await expect(taken.locator("[data-composition-unkept]")).toHaveCount(0);
+  await expect(item(taken, "s1")).toHaveAttribute("data-duration", "8.5");
+  await expect(item(taken, "s2")).toHaveAttribute("data-duration", "12.5");
+  await context.close();
+});
+
 test("a change said in words waits with every row before and after, and is applied, undone and used again", async ({ page }, testInfo) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -375,6 +466,9 @@ test("a survey keeps a place nobody gave off the map, ranks by a rule said in wo
   await expect(unplaced.locator("[data-unplaced-row='n3']")).toContainText("chưa có toạ độ");
   await expect(live.locator("[data-slot='pictures'] [data-unplaced-row='n3']")).toContainText("chưa có ảnh");
   await expect(live.locator("[data-slot='pictures'] img").first()).toHaveAttribute("src", /^blob:/u, { timeout: 15_000 });
+  // The guests were Clark's guess: each one says so where it is drawn, and the parts drawn from given values say nothing.
+  await expect(live.locator("[data-part-assumed]")).toHaveCount(0);
+  await expect(live.locator("[data-cell='n1.visitors'] [data-origin='assumed']")).toBeVisible();
   await page.screenshot({ path: testInfo.outputPath("survey.png"), fullPage: true });
 
   // The person gives the place it was missing, and it gets its pin then and not before.

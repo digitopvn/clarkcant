@@ -14,6 +14,7 @@ import {
   currentDataSpec,
   deriveTables,
   openCompositionDocument,
+  partText,
   previewCompositionEdit,
   questionsFor,
   startCompositionDocument,
@@ -232,6 +233,16 @@ describe("editing without losing anything else", () => {
     const derived = deriveTables(survey, document.tables);
     expect(derived[0]?.rows[1]?.origins).toMatchObject({ lon: "assumed", lat: "assumed", cost: "user", crowd: "user" });
     expect(questionsFor(derived)).toEqual([{ table: "places", label: "Tên", field: "name", rows: ["r3"] }]);
+  });
+
+  it("says first which values behind a part were assumed, also through a calculation, and stops once the person gives them", () => {
+    const text = (document: CompositionDocument, value: string) =>
+      partText({ sectionId: "chart", definitionId: "canvas.bar@1", props: {}, rows: { tables: ["scenes"], value } }, deriveTables(FILM, document.tables), undefined, {}, "en", 2000);
+    expect(text(start(), "cost").split("\n")[0]).toBe("Assumed, not given: Mở đầu (Đơn giá), Chợ sớm (Đơn giá), Kết (Đơn giá)");
+    expect(text(start(), "length")).not.toContain("Assumed");
+    let given = start();
+    for (const row of ["s1", "s2", "s3"]) given = edit(given, { kind: "set", table: "scenes", row, cells: { rate: 1200 } });
+    expect(text(given, "cost")).not.toContain("Assumed");
   });
 
   it("chooses one row, leaves another out and takes a choice back", () => {

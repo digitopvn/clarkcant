@@ -1,13 +1,23 @@
 import { type ReactElement, createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 
-import { type CompositionDocument, type CompositionEdit, applyCompositionEdit, currentDataSpec, deriveTables, startCompositionDocument } from "@clarkcant/contracts";
+import {
+  type CompositionDataSpec,
+  type CompositionDocument,
+  type CompositionEdit,
+  type PartRows,
+  applyCompositionEdit,
+  currentDataSpec,
+  deriveTables,
+  projectPart,
+  startCompositionDocument,
+} from "@clarkcant/contracts";
 
 import { FILM, FILM_ROWS, editContext } from "../../contracts/test/composition-data-fixtures.ts";
 import { CompositionBar } from "../src/composition/composition-bar.tsx";
 import { describeSummary } from "../src/composition/composition-view.ts";
-import { PartFooter, assumedValues } from "../src/composition/part-footer.tsx";
+import { PartFooter } from "../src/composition/part-footer.tsx";
 import type { PartHost } from "../src/composition/part-host.tsx";
 import { MAX_UNKEPT, type UnkeptEdit, stillUnkept, unkeptValues, withUnkept, withoutGesture } from "../src/composition/unkept-edits.ts";
 import type { CompositionHandle } from "../src/composition/use-composition.ts";
@@ -100,30 +110,33 @@ describe("a change the node did not keep", () => {
   });
 });
 
-describe("values nobody gave", () => {
-  const drawn = (tables: PartHost["shown"], definitionId: string) => draw(createElement(PartFooter, {
-    part: { props: {}, unplaced: [], hidden: 0, shown: 1 } as never, definitionId,
-    host: { sectionId: "chart-1", locale: "vi", editable: false, spec: FILM, tables, shown: tables, edit: () => true, draft: vi.fn() } as PartHost,
-  }));
+describe("a part drawn from values nobody gave", () => {
+  const footer = (spec: CompositionDataSpec, definitionId: string, rows: PartRows, source = FILM_ROWS) => {
+    const opened = startCompositionDocument(spec, source);
+    if (!opened.ok) throw new Error(opened.problems.join("; "));
+    const tables = deriveTables(spec, opened.document.tables);
+    const shown = tables.filter((table) => rows.tables.includes(table.key));
+    const part = projectPart({ sectionId: "part-1", definitionId, props: {}, rows }, tables, undefined, {}, "vi");
+    return draw(createElement(PartFooter, { part, definitionId, host: { sectionId: "part-1", locale: "vi", editable: false, spec, tables, shown, edit: () => true, draft: () => undefined } }));
+  };
 
-  it("are named under a chart or a track, which draw every number alike", () => {
-    const [scenes, audio] = deriveTables(FILM, start().tables);
-    if (scenes === undefined || audio === undefined) throw new Error("no tables");
-    expect(assumedValues([scenes])).toEqual({ all: false, count: 3, names: ["Mở đầu (Đơn giá)", "Chợ sớm (Đơn giá)", "Kết (Đơn giá)"] });
-    expect(drawn([scenes], "canvas.bar@1")).toContain("Clark giả định: Mở đầu (Đơn giá), Chợ sớm (Đơn giá), Kết (Đơn giá).");
-    expect(drawn([audio], "canvas.bar@1")).toBe("");
-    // The table marks each one in its own cell.
-    expect(drawn([scenes], "canvas.table@1")).toBe("");
+  it("names them under a chart or a total, and says nothing where only given values are drawn", () => {
+    expect(footer(FILM, "canvas.bar@1", { tables: ["scenes"], value: "cost" })).toContain("Clark giả định: Mở đầu (Đơn giá), Chợ sớm (Đơn giá), Kết (Đơn giá).");
+    expect(footer(FILM, "canvas.details@1", { tables: ["scenes"] })).toContain('data-part-assumed="3"');
+    expect(footer(FILM, "canvas.bar@1", { tables: ["scenes"], value: "length" })).toBe("");
   });
 
-  it("are called an example when nothing at all was given", () => {
+  it("leaves it to the cells of a table, unless the table does not show the assumed column", () => {
+    expect(footer(FILM, "canvas.table@1", { tables: ["scenes"] })).toBe("");
+    expect(footer(FILM, "canvas.table@1", { tables: ["scenes"], fields: ["title", "cost"] })).toContain('data-part-assumed="3"');
+  });
+
+  it("calls the whole part an example when nothing under it was given", () => {
     const [scenes] = FILM.tables;
     if (scenes === undefined) throw new Error("no table");
     const spec = { tables: [{ ...scenes, origin: "assumed" as const }] };
-    const opened = startCompositionDocument(spec, { scenes: FILM_ROWS.scenes ?? [] });
-    if (!opened.ok) throw new Error(opened.problems.join("; "));
-    const tables = deriveTables(spec, opened.document.tables);
-    expect(drawn(tables, "canvas.bar@1")).toContain("chưa phải số thật");
-    expect(drawn(tables, "canvas.table@1")).toContain('data-part-assumed="all"');
+    for (const widget of ["canvas.bar@1", "canvas.table@1", "canvas.track@1"]) {
+      expect(footer(spec, widget, { tables: ["scenes"] }, { scenes: FILM_ROWS.scenes ?? [] })).toContain("chưa phải số thật");
+    }
   });
 });
