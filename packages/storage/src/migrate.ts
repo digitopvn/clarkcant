@@ -12,12 +12,20 @@ import { transaction } from "./db.ts";
  * Irreversibility is tracked explicitly: `reversible: false` migrations are the
  * ones that cannot be undone by restoring an older binary, and the operations
  * guide requires that distinction before an upgrade is attempted
- * (docs/distributed-runtime.md §11).
+ * (docs/distributed-runtime.md §11). The last such step a database has been
+ * through is written into the database itself (`oldestBuildFor`), because the
+ * older build that opens it later cannot know what a newer one did.
  */
 
 export interface Migration {
   version: number;
   name: string;
+  /**
+   * Whether a build that has never heard of this step may still open the database after it, use it, and hand it back to
+   * a newer build with nothing lost or untrue. A step that only adds what such a build never reads is reversible, as is a
+   * table made again that still takes every row it writes. A step is not when the older build would write what the
+   * new table refuses, or would change something the new tables also have to follow.
+   */
   reversible: boolean;
   up: (db: Database) => void;
 }
@@ -2108,6 +2116,7 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 53,
     name: "coding_agent_runs_in_their_own_copy",
+    // An older build writes only the values that were there, and takes the one it does not know for the narrow one.
     reversible: true,
     up(db) {
       db.exec(`
@@ -2179,7 +2188,9 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 55,
     name: "task_routes",
-    reversible: true,
+    // An older build sends messages without writing down that nothing came back, and this one would then say of such a
+    // message that it never arrived.
+    reversible: false,
     up(db) {
       db.exec(`
         -- Which of the person's nodes a task was placed on. On the node it was asked for on, role 'home': what was
@@ -2216,7 +2227,8 @@ export const MIGRATIONS: readonly Migration[] = [
   {
     version: 56,
     name: "memory_versions_and_learned_names",
-    reversible: true,
+    // An older build removes a note, or a conversation, and leaves its words in the earlier versions kept here.
+    reversible: false,
     up(db) {
       db.exec(`
         -- Who put a note there, when they last changed it, when its words were said, and the project it is about.
@@ -2398,7 +2410,33 @@ export function currentSchemaVersion(db: Database): number {
   return Number(row?.user_version ?? 0);
 }
 
-/** A database a newer version of Clark wrote. There is no step back down, so this version leaves it alone. */
+/**
+ * The oldest build that may open a database at `version`, named by the last schema version that build knows: the last step
+ * so far that an older build cannot live with.
+ */
+export function oldestBuildFor(version: number, migrations: readonly Migration[] = MIGRATIONS): number {
+  return Math.max(0, ...migrations.filter((step) => step.version <= version && !step.reversible).map((step) => step.version));
+}
+
+/**
+ * The oldest build the database itself says may open it, or undefined when no build has written that down.
+ *
+ * It sits beside `user_version` in the file's header, for the same reason: no table has to exist for it to be read, a
+ * copy made with VACUUM INTO keeps it, and it changes in the same transaction as the step that raised it. It is stored one
+ * higher than it is, so a database nobody wrote it into (0) is told apart from one any build may open.
+ */
+export function recordedOldestBuild(db: Database): number | undefined {
+  const row = db.prepare("PRAGMA application_id").get() as { application_id?: number } | undefined;
+  const stored = Number(row?.application_id ?? 0);
+  return stored > 0 ? stored - 1 : undefined;
+}
+
+function recordOldestBuild(db: Database, oldest: number): void {
+  // Like user_version, this accepts no bound parameter, and the value is an integer from our own migration list.
+  db.exec(`PRAGMA application_id = ${String(oldest + 1)}`);
+}
+
+/** A database a newer version of Clark wrote, and changed in a way this version cannot follow. It is left alone. */
 export class DatabaseIsNewerError extends Error {
   readonly found: number;
   readonly supported: number;
@@ -2453,8 +2491,10 @@ export function assertMigrationListIsSane(
  * worse than a stopped upgrade, because the next boot would then reason from a
  * version number that does not describe the actual schema.
  *
- * A database past the last migration this build knows is refused as it is found (`DatabaseIsNewerError`): what a newer
- * build stores may not mean the same here, and running on it could leave it unreadable to the newer one.
+ * A database past the last migration this build knows is opened only when it says a build this old may
+ * (`recordedOldestBuild`): every step since then only added what this build never reads. Any other, and one that does not
+ * say, is refused as it is found (`DatabaseIsNewerError`): what a newer build stores may not mean the same here, and
+ * running on it could leave it unreadable to the newer one.
  */
 export function migrate(
   db: Database,
@@ -2463,7 +2503,12 @@ export function migrate(
   assertMigrationListIsSane(migrations);
   const from = currentSchemaVersion(db);
   const supported = migrations.at(-1)?.version ?? 0;
-  if (from > supported) throw new DatabaseIsNewerError(from, supported);
+  if (from > supported) {
+    const oldest = recordedOldestBuild(db);
+    if (oldest === undefined || oldest > supported) throw new DatabaseIsNewerError(from, supported);
+    // What the newer build wrote down stands: it knows its own steps, and this one does not.
+    return { from, to: from, applied: [] };
+  }
   const applied: number[] = [];
 
   for (const migration of migrations) {
@@ -2473,9 +2518,14 @@ export function migrate(
       // user_version does not accept a bound parameter, and the value is a
       // validated integer from our own migration list.
       db.exec(`PRAGMA user_version = ${migration.version}`);
+      recordOldestBuild(db, oldestBuildFor(migration.version, migrations));
     });
     applied.push(migration.version);
   }
+
+  // A database that needed no step may be from before this was written down.
+  const oldest = oldestBuildFor(currentSchemaVersion(db), migrations);
+  if (recordedOldestBuild(db) !== oldest) recordOldestBuild(db, oldest);
 
   return { from, to: currentSchemaVersion(db), applied };
 }

@@ -20,7 +20,8 @@ it("stops a node whose data a newer Clark wrote, in words a person can act on, a
   const db = openDatabase({ path });
   migrate(db);
   const newer = MIGRATIONS.at(-1)!.version + 1;
-  db.exec(`PRAGMA user_version = ${String(newer)}; PRAGMA wal_checkpoint(TRUNCATE)`);
+  // A step past this version that it cannot follow: the oldest build that may open the data is the newer one.
+  db.exec(`PRAGMA user_version = ${String(newer)}; PRAGMA application_id = ${String(newer + 1)}; PRAGMA wal_checkpoint(TRUNCATE)`);
   db.close();
   const before = readFileSync(path);
 
