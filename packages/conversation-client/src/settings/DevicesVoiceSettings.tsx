@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type ReactElement } from "react";
 import type { VoiceCapabilities } from "@clarkcant/contracts";
 
 import { DevicePairingPanel } from "../DevicePairingPanel.tsx";
+import { BrowserAccessSettings } from "./BrowserAccessSettings.tsx";
 import { MicrophoneCheck } from "../microphone-check.tsx";
 import { SearchSelect } from "../search-select.tsx";
 import { wakeAvailability } from "../wake-word.ts";
@@ -105,6 +106,8 @@ export function DevicesVoiceSettings({ client, prefs, facts }: DevicesVoiceSetti
 
         <MicrophoneCheck />
       </section>
+
+      <BrowserAccessSettings client={client} />
     </>
   );
 }

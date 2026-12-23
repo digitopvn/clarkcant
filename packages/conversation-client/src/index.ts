@@ -100,6 +100,10 @@ export {
   voiceSocketUrl,
 } from "./voice-session.ts";
 export { DevicePairingPanel, type DevicePairingPanelProps } from "./DevicePairingPanel.tsx";
+export { WebConnecting, WebSignIn, type WebSignInProps } from "./WebSignIn.tsx";
+export { type WebAccessPhase, takeQueryToken, takeSignInCode } from "./web-access.ts";
+export { type WebAccess, useWebAccess } from "./use-web-access.ts";
+export { forgetSavedDraft } from "./saved-draft.ts";
 export {
   DesktopNotification,
   MenuBarPopover,

@@ -65,7 +65,14 @@ export interface AttachmentComposerState {
    * The conversation is created first when there is none. An attachment belongs to a conversation,
    * and one uploaded into nothing could never be sent.
    */
-  addFiles: (files: readonly File[], confirmLast?: ConfirmLast) => Promise<void>;
+  addFiles: (files: readonly File[], confirmLast?: ConfirmLast, replacing?: string) => Promise<void>;
+  /** Send the files that are still only in this browser to the node. Nothing leaves the page before this. */
+  uploadHeld: () => Promise<void>;
+  /**
+   * Take a file off the message. One on its way to the node is cancelled there too, so that neither half of it nor a
+   * finished copy is left behind.
+   */
+  removeChip: (id: string) => void;
   /**
    * Put a file the node already stores as an attachment of this conversation into the composer — a widget's finalized
    * artifact, attached through the broker. A ready chip, because the bytes are stored; the person still decides
@@ -94,6 +101,28 @@ export interface AttachmentComposerDeps {
    * child of its return, not an ancestor of it — is mounted.
    */
   t: (key: MessageKey) => string;
+  /**
+   * A browser signed in to a node on another computer: a picked file waits in the page until `uploadHeld`, so the
+   * person sees which computer it would go to before any of it does.
+   */
+  holdFiles?: boolean;
+  /** What a reopened page remembers of the files that were waiting on it. */
+  remembered?: readonly AttachmentChip[];
+}
+
+const NOTHING_REMEMBERED: readonly AttachmentChip[] = [];
+
+/** A name for one upload. Not `randomUUID`, which a page opened over plain http does not have. */
+function newUploadId(): string {
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  return `up_${[...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+}
+
+/** How much of a text file the page shows for the person to recognise it by. */
+const PEEK_CHARS = 160;
+
+function isText(mime: string): boolean {
+  return mime.startsWith("text/") || mime === "application/json";
 }
 
 export function useAttachmentComposer({
@@ -102,8 +131,10 @@ export function useAttachmentComposer({
   onConversationCreated,
   onErrorCleared,
   t,
+  holdFiles = false,
+  remembered = NOTHING_REMEMBERED,
 }: AttachmentComposerDeps): AttachmentComposerState {
-  const [chips, dispatchChips] = useReducer(attachmentReducer, [] as readonly AttachmentChip[]);
+  const [chips, dispatchChips] = useReducer(attachmentReducer, remembered);
   const [dragging, setDragging] = useState(false);
   // Two additions in the same millisecond still have separate previews and upload receipts.
   const nextChip = useRef(0);
@@ -118,6 +149,10 @@ export function useAttachmentComposer({
    * showing as uploading a file that has just been stored; this is where `carryOver` finds it, to read it back.
    */
   const storedAs = useRef(new Map<string, string>());
+  /** The files behind the chips that are still `local`, by chip id. */
+  const held = useRef(new Map<string, File>());
+  /** The upload each chip is on now, by chip id, so removing the chip can cancel it here and on the node. */
+  const inFlight = useRef(new Map<string, { uploadId: string; abort: () => void }>());
 
   /**
    * Store the chips' bytes in `target`, creating the conversation first when there is none. An attachment belongs to a
@@ -131,24 +166,33 @@ export function useAttachmentComposer({
       confirmLast?: ConfirmLast,
     ) => {
       if (considered.length === 0) return;
+      const notStored = (chip: AttachmentChip, cause: unknown): void => {
+        // `fetch` rejects with a TypeError when the node was never reached: nothing was refused, and the file is still here.
+        if (cause instanceof TypeError && held.current.has(chip.id)) {
+          dispatchChips({ type: "held", id: chip.id, reason: t("webAccess.files.notUploaded") });
+        } else {
+          dispatchChips({ type: "failed", id: chip.id, reason: explain(failureOf(cause)) });
+        }
+      };
       // Registered before the first wait, so a restart landing at any point of the upload finds where the bytes are.
-      const held = confirmLast ? considered.at(-1)?.chip : undefined;
-      for (const { chip, bytes } of considered) uploading.current.set(chip.id, chip === held ? null : bytes);
+      const last = confirmLast ? considered.at(-1)?.chip : undefined;
+      for (const { chip, bytes } of considered) uploading.current.set(chip.id, chip === last ? null : bytes);
       if (target === undefined) {
         try {
           target = (await client.createConversation("Conversation")).conversationId;
           onConversationCreated(target);
         } catch (cause) {
-          const reason = explain(failureOf(cause));
           for (const { chip } of considered) {
             uploading.current.delete(chip.id);
-            dispatchChips({ type: "failed", id: chip.id, reason });
+            notStored(chip, cause);
           }
           return;
         }
       }
 
       for (const { chip, bytes } of considered) {
+        // Taken off the message while an earlier file was uploading: its turn never comes.
+        if (!uploading.current.has(chip.id)) continue;
         try {
           const refused = clientAccepts({ filename: chip.filename, mime: chip.mime, sizeBytes: chip.sizeBytes });
           if (!refused.ok) {
@@ -156,40 +200,54 @@ export function useAttachmentComposer({
             continue;
           }
           const contentBase64 = toBase64(await bytes());
-          if (chip === held && confirmLast) {
+          if (chip === last && confirmLast) {
             const canFinish = () => uploading.current.has(chip.id) &&
-              considered.every(({ chip: other }) => other === held || storedAs.current.has(other.id));
+              considered.every(({ chip: other }) => other === last || storedAs.current.has(other.id));
             // A restart can invalidate the whole selection while the grant is being checked.
             if (!canFinish() || !(await confirmLast(target)) || !canFinish()) {
               dispatchChips({ type: "remove", id: chip.id });
               continue;
             }
           }
-          const stored = await client.uploadAttachment({
-            conversationId: target,
-            filename: chip.filename,
-            mime: chip.mime,
-            contentBase64,
-          });
+          // Reading a large file takes a moment, and the person may have changed their mind in it.
+          if (!uploading.current.has(chip.id)) continue;
+          const uploadId = newUploadId();
+          const controller = new AbortController();
+          inFlight.current.set(chip.id, { uploadId, abort: () => controller.abort() });
+          const stored = await client.uploadAttachment(
+            { conversationId: target, filename: chip.filename, mime: chip.mime, contentBase64, uploadId },
+            { signal: controller.signal },
+          );
           storedAs.current.set(chip.id, stored.attachmentId);
           dispatchChips({ type: "stored", id: chip.id, attachmentId: stored.attachmentId });
+          held.current.delete(chip.id);
         } catch (cause) {
-          dispatchChips({ type: "failed", id: chip.id, reason: explain(failureOf(cause)) });
+          notStored(chip, cause);
         } finally {
           uploading.current.delete(chip.id);
+          inFlight.current.delete(chip.id);
         }
       }
     },
-    [client, onConversationCreated],
+    [client, onConversationCreated, t],
   );
 
   const addFiles = useCallback(
-    async (files: readonly File[], confirmLast?: ConfirmLast) => {
+    async (files: readonly File[], confirmLast?: ConfirmLast, replacing?: string) => {
       if (files.length === 0) return;
       onErrorCleared();
+      for (const id of held.current.keys()) if (!chips.some((chip) => chip.id === id)) held.current.delete(id);
 
       const stamped = new Date();
-      const room = Math.max(0, ATTACHMENT_LIMITS.maxPerMessage - chips.length);
+      // The files a reopened page is asking for: the one the person was shown a button for, or one of the same name.
+      const wanted = chips.filter((chip) => chip.state === "again");
+      const answers = files.map((file): string | undefined => {
+        const index = wanted.findIndex((chip) => (files.length === 1 && chip.id === replacing) || chip.filename === file.name);
+        return index === -1 ? undefined : wanted.splice(index, 1)[0]?.id;
+      });
+      const replaced = answers.filter((id) => id !== undefined).length;
+      const room = Math.max(0, ATTACHMENT_LIMITS.maxPerMessage - (chips.length - replaced));
+      const hold = holdFiles && confirmLast === undefined;
       if (confirmLast && (!conversationId || files.length > room)) return;
       const additions: AttachmentChip[] = files.map((file, index) => {
         // A pasted file often arrives with no name at all, and the node refuses an empty one —
@@ -197,9 +255,14 @@ export function useAttachmentComposer({
         const filename = file.name === "" ? nameForPastedFile(file.type, stamped) : file.name;
         const info = { filename, mime: file.type, sizeBytes: file.size };
         const preview = index < room && classifyAttachment(info) === "image" && clientAccepts(info).ok;
-        return { id: `chip_${++nextChip.current}`, ...info, state: "checking", localImage: preview ? file : undefined };
+        return { id: `chip_${++nextChip.current}`, ...info, state: hold ? "local" : "checking", localImage: preview ? file : undefined };
       });
-      dispatchChips({ type: "add", chips: additions });
+      for (const [index, chip] of additions.entries()) {
+        const id = answers[index];
+        if (id !== undefined) dispatchChips({ type: "replaced", id, chip });
+      }
+      const appended = additions.filter((_chip, index) => answers[index] === undefined);
+      if (appended.length > 0) dispatchChips({ type: "add", chips: appended });
 
       // Where a chip can still become ready. Past this, the message could not carry them anyway.
       for (const [index, chip] of additions.entries()) {
@@ -211,6 +274,27 @@ export function useAttachmentComposer({
           });
         }
       }
+      if (hold) {
+        for (const [index, chip] of additions.slice(0, room).entries()) {
+          const file = files[index];
+          if (file === undefined) continue;
+          // Known here already, so it is said now rather than after the person has agreed to send it.
+          const accepted = clientAccepts(chip);
+          if (!accepted.ok) {
+            dispatchChips({ type: "failed", id: chip.id, reason: accepted.message });
+            continue;
+          }
+          held.current.set(chip.id, file);
+          if (isText(chip.mime)) {
+            void file
+              .slice(0, PEEK_CHARS * 4)
+              .text()
+              .then((text) => dispatchChips({ type: "peeked", id: chip.id, text: text.slice(0, PEEK_CHARS) }))
+              .catch(() => undefined);
+          }
+        }
+        return;
+      }
       const considered = additions.slice(0, room).flatMap((chip, index) => {
         const file = files[index];
         return file === undefined ? [] : [{ chip, bytes: async () => new Uint8Array(await file.arrayBuffer()) }];
@@ -218,7 +302,32 @@ export function useAttachmentComposer({
       // A file picked here is refused with the node's own sentence.
       await store(considered, conversationId, (failure) => failure.message, confirmLast);
     },
-    [chips.length, conversationId, onErrorCleared, store, t],
+    [chips, conversationId, holdFiles, onErrorCleared, store, t],
+  );
+
+  const uploadHeld = useCallback(async () => {
+    const considered = chips.flatMap((chip) => {
+      const file = chip.state === "local" ? held.current.get(chip.id) : undefined;
+      return file === undefined ? [] : [{ chip, bytes: async () => new Uint8Array(await file.arrayBuffer()) }];
+    });
+    if (considered.length === 0) return;
+    onErrorCleared();
+    dispatchChips({ type: "uploading", ids: considered.map(({ chip }) => chip.id) });
+    await store(considered, conversationId, (failure) => failure.message);
+  }, [chips, conversationId, onErrorCleared, store]);
+
+  const removeChip = useCallback(
+    (id: string) => {
+      const upload = inFlight.current.get(id);
+      uploading.current.delete(id);
+      held.current.delete(id);
+      dispatchChips({ type: "remove", id });
+      if (upload === undefined) return;
+      upload.abort();
+      // The node may have read all of it already. An older node has no such route and keeps an unsent file, as it did.
+      void client.cancelUpload(upload.uploadId).catch(() => undefined);
+    },
+    [client],
   );
 
   const carryOver = useCallback(
@@ -230,8 +339,11 @@ export function useAttachmentComposer({
        */
       const readBack = (attachmentId: string) => async (): Promise<Uint8Array> =>
         new Uint8Array(await (await client.attachmentBlob(attachmentId)).arrayBuffer());
-      const sources = carried.flatMap((chip): { chip: AttachmentChip; bytes: (() => Promise<Uint8Array>) | undefined }[] => {
+      type Source = { chip: AttachmentChip; bytes: (() => Promise<Uint8Array>) | undefined; kept?: true };
+      const sources = carried.flatMap((chip): Source[] => {
         if (chip.state === "failed") return [];
+        // Never left this browser, so there is nothing to store again: it goes on waiting beside the new message.
+        if (chip.state === "local" || chip.state === "again") return [{ chip, bytes: undefined, kept: true }];
         if (uploading.current.get(chip.id) === null) {
           // Revoke the original queue too, even before the new conversation renders.
           uploading.current.delete(chip.id);
@@ -246,18 +358,22 @@ export function useAttachmentComposer({
       storedAs.current.clear();
       if (sources.length === 0) return;
       // Checking again until stored in the new conversation, so a send waits for it rather than leaving it behind.
-      const again = sources.map(({ chip }): AttachmentChip => ({
-        id: `chip_${++nextChip.current}`,
-        filename: chip.filename,
-        mime: chip.mime,
-        sizeBytes: chip.sizeBytes,
-        localImage: chip.localImage,
-        state: "checking",
-      }));
+      const again = sources.map(({ chip, kept }): AttachmentChip =>
+        kept === true
+          ? chip
+          : {
+              id: `chip_${++nextChip.current}`,
+              filename: chip.filename,
+              mime: chip.mime,
+              sizeBytes: chip.sizeBytes,
+              localImage: chip.localImage,
+              state: "checking",
+            },
+      );
       dispatchChips({ type: "add", chips: again });
-      const considered = sources.flatMap(({ bytes }, index) => {
+      const considered = sources.flatMap(({ bytes, kept }, index) => {
         const chip = again[index];
-        if (chip === undefined) return [];
+        if (chip === undefined || kept === true) return [];
         if (bytes === undefined) {
           // Nothing left to read it from: said on its chip rather than the file vanishing without a word.
           dispatchChips({ type: "failed", id: chip.id, reason: t("shell.attachment.notCarried") });
@@ -311,5 +427,5 @@ export function useAttachmentComposer({
     [chips, onErrorCleared, t],
   );
 
-  return { chips, dispatchChips, dragging, setDragging, addFiles, addStored, carryOver };
+  return { chips, dispatchChips, dragging, setDragging, addFiles, uploadHeld, removeChip, addStored, carryOver };
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { websiteReviewSchema } from "@clarkcant/contracts";
-import { GatewayClient, type MessageOptions, type ReplyStreamEvent } from "../src/api.ts";
+import { GatewayClient, GatewayError, type MessageOptions, type ReplyStreamEvent, type Timeline } from "../src/api.ts";
 
 /**
  * The send lifecycle, without a browser.
@@ -66,7 +66,11 @@ function harness(
    * A `live` harness follows the conversation the hook sets and runs effects, as the page does; the others keep the
    * conversation fixed, so a test reads exactly one send at a time.
    */
-  const screen = { conversationId: options.firstMessage === true ? undefined : ("conv_1" as string | undefined), chips };
+  const screen = {
+    conversationId: options.firstMessage === true ? undefined : ("conv_1" as string | undefined),
+    chips,
+    timeline: undefined as Timeline | undefined,
+  };
   hooks.states = [];
   hooks.refs = [];
   hooks.effects = [];
@@ -81,6 +85,7 @@ function harness(
   const ran: unknown[] = [];
   const notices: string[] = [];
   const cleared: number[] = [];
+  const cutOff: number[] = [];
   /** The composer, as the page holds it: a command typed during a reply stays in it while the node reads it. */
   const draft = { value: "" };
   const client = {
@@ -111,7 +116,7 @@ function harness(
       onConversationReady: undefined,
       onSessionReset: undefined,
       applyTimeline: noop,
-      timeline: undefined,
+      timeline: screen.timeline,
       setTimeline: noop,
       chips: screen.chips,
       dispatchChips: (action) => dispatched.push(action),
@@ -136,6 +141,7 @@ function harness(
       },
       readDraft: () => draft.value,
       onSendFailed: (text) => (draft.value = text),
+      onCutOff: () => cutOff.push(1),
       t: (key) => key,
     });
   };
@@ -144,7 +150,7 @@ function harness(
     screen.conversationId = id;
     render();
   };
-  return { render, dispatched, streams, messages, asked, pending, ran, notices, cleared, draft, screen, carried, open };
+  return { render, dispatched, streams, messages, asked, pending, ran, notices, cleared, cutOff, draft, screen, carried, open };
 }
 
 const READY: Chip = { id: "chip_1", filename: "a.png", mime: "image/png", sizeBytes: 10, state: "ready", attachmentId: "att_1" };
@@ -816,5 +822,77 @@ describe("a conversation opened another way before /new's late answer", () => {
     } finally {
       info.mockRestore();
     }
+  });
+});
+
+describe("a reply cut off after the node took the message", () => {
+  const cut = (cause: unknown) => harness([READY], undefined, { live: true, stream: async () => Promise.reject(cause) });
+
+  it.each([
+    ["the connection dropped", new GatewayError(200, "STREAM_INCOMPLETE", "the connection dropped before the answer was finished")],
+    ["this browser was signed out", new GatewayError(200, "SESSION_ENDED", "this browser was signed out")],
+  ])("does not offer the text again when %s, and goes on looking for the answer", async (_why, cause) => {
+    const { render, draft, dispatched, cutOff, screen } = cut(cause);
+    draft.value = "xoá thư mục tạm";
+    await render().send(draft.value);
+
+    // Sending it again would ask for the same thing twice.
+    expect(draft.value).toBe("");
+    expect(dispatched).toContainEqual({ type: "sent", chipIds: [READY.id] });
+    expect(cutOff).toEqual([1]);
+    expect(render()).toMatchObject({ busy: false, pendingUser: { text: "xoá thư mục tạm" }, error: "webAccess.reply.cutOff" });
+
+    // The node's own record of the message takes over from what stood in for it.
+    screen.timeline = { conversationId: "conv_1", messages: [] } as unknown as Timeline;
+    render();
+    const settled = render();
+    expect(settled.pendingUser).toBeUndefined();
+    expect(settled.error).toBeUndefined();
+  });
+
+  it("still gives the text back when the message never arrived, or the node refused it", async () => {
+    for (const cause of [new TypeError("Failed to fetch"), new GatewayError(401, "SESSION_ENDED", "sign in again")]) {
+      const { render, draft, cutOff } = cut(cause);
+      draft.value = "xoá thư mục tạm";
+      await render().send(draft.value);
+      expect(draft.value).toBe("xoá thư mục tạm");
+      expect(cutOff).toEqual([]);
+    }
+  });
+});
+
+describe("a message about a file on the person's own device", () => {
+  it("says in their language that the path is not on the node, and keeps the text", async () => {
+    const refused = new GatewayError(422, "LOCAL_PATH_NOT_ON_NODE", "that path is on the browser's own computer");
+    const { render, draft } = harness([], undefined, { stream: async () => Promise.reject(refused) });
+    draft.value = "C:\\Users\\an\\bao-cao.docx";
+    await render().send(draft.value);
+    expect(render().error).toBe("webAccess.path.notOnNode");
+    expect(draft.value).toBe("C:\\Users\\an\\bao-cao.docx");
+  });
+});
+
+describe("a file that has not left this browser", () => {
+  const LOCAL: Chip = { id: "chip_3", filename: "rieng.txt", mime: "text/plain", sizeBytes: 3, state: "local" };
+
+  it("is never dropped from a message without a word", async () => {
+    for (const state of ["local", "again"] as const) {
+      const { render, messages, draft } = harness([{ ...LOCAL, state }]);
+      draft.value = "đọc giúp";
+      await render().send("đọc giúp");
+      expect(messages).toEqual([]);
+      expect(draft.value).toBe("đọc giúp");
+    }
+  });
+
+  it("waits beside the composer while a command that carries no files runs", async () => {
+    const { render, messages, dispatched, streams } = harness([LOCAL, READY]);
+    const sending = render().send("/changelog", { leaveFiles: true });
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    streams[0]?.();
+    await sending;
+    expect(messages).toHaveLength(1);
+    expect(messages[0]?.attachmentIds ?? []).toEqual([]);
+    expect(dispatched.filter((action) => (action as { type: string }).type === "sent" && (action as { chipIds: string[] }).chipIds.length > 0)).toEqual([]);
   });
 });
