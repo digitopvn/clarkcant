@@ -202,6 +202,7 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
     tệ của dữ liệu mới thì công thức theo cùng; công thức nào sẽ trộn hai loại tiền thì chờ tỉ giá. Ảnh và vùng cắt ảnh trong
     bảng không được mang theo. Cột ngày vẫn là cột ngày.
   - Trước khi lưu, người dùng thấy mọi từ đi theo công cụ, kể cả tên cột trong mã khi nó nói nhiều hơn nhãn, và sửa được.
+    Tên trong mã của bảng và của trạng thái sau các ô điều khiển thì không ai thấy, nên được thay bằng tên trung tính.
   - Phiên bản là bất biến: sửa, khôi phục và hoàn tác đều thêm một phiên bản. Biến thể nhớ tên cột, đơn vị và chữ của một
     lần khớp, không kèm dữ liệu, và công cụ gốc giữ nguyên.
   - Công cụ có phần bị gỡ, tắt, thu hồi hoặc đã khác thì nói rõ phần nào, nêu các phần vẫn dùng được, và cho người dùng chọn
