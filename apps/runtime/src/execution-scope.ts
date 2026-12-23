@@ -3,6 +3,7 @@ import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, rmSync, sta
 import { homedir, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 
+import type { CommandIsolation } from "@clarkcant/contracts";
 import type { ExecutionReach } from "@clarkcant/core";
 import { type Confinement, confinement, createExecutionScope, type ExecutionScope, isInside, realPath } from "@clarkcant/execution-supervisor";
 import { listProjects } from "@clarkcant/storage";
@@ -55,8 +56,22 @@ export interface CommandReach {
   scope(): ProcessScope;
 }
 
+/** This machine's isolation as the contract words it, without the system's own message. */
+export function commandIsolation(): CommandIsolation {
+  const state = confinement();
+  return state.available ? { available: true, mechanism: state.mechanism } : { available: false, gap: state.gap };
+}
+
 export type ReachAnswer = { ok: true; reach: CommandReach } | { ok: false; message: string };
 export type ScopeAnswer = { ok: true; folder: string; scope: ExecutionScope } | { ok: false; message: string };
+
+/** Where a file search may look. */
+export interface SearchPlaces {
+  /** Real folders to start in, none of them inside another. */
+  folders: readonly string[];
+  /** Folders never entered, also when they are inside one of those. */
+  hidden: readonly string[];
+}
 
 export interface ExecutionScopes {
   /** Whether this machine can keep a process inside its folders, and why not when it cannot. */
@@ -71,6 +86,13 @@ export interface ExecutionScopes {
   forTask(input: { cwd: string; writable: readonly string[]; readable?: readonly string[] }): ReachAnswer;
   /** Where a command that named no folder starts: this one when it is a project, or an empty private folder. */
   startFolder(preferred: string): string;
+  /** What must stay out of sight of something held to these folders: this node's own data, and every other known project. */
+  hiddenFrom(allowed: readonly string[]): string[];
+  /**
+   * Where a file search looks: the folders the person authorised and the projects this node knows in them. A home folder
+   * or a whole drive is where projects are looked for, and is never a folder to search as such.
+   */
+  searchable(): SearchPlaces;
 }
 
 export interface ExecutionScopesInput {
@@ -170,6 +192,12 @@ function holdsCheckouts(folder: string): boolean {
     // A folder that cannot be listed cannot be known to be one project.
     return true;
   }
+}
+
+/** Whether one of these folders is above this path. Walks up from the path, because there can be thousands of folders. */
+function underAnother(path: string, folders: ReadonlySet<string>): boolean {
+  for (let at = path; dirname(at) !== at; at = dirname(at)) if (folders.has(dirname(at))) return true;
+  return false;
 }
 
 const deepest = (paths: readonly string[]): string | undefined =>
@@ -349,6 +377,18 @@ export function createExecutionScopes(input: ExecutionScopesInput): ExecutionSco
       return { ok: true, reach: { kind: "project", scope: () => scopeOf(folders, shown) } };
     },
     startFolder: (preferred) => (forFolder(preferred).ok ? preferred : privateStartFolder()),
+    hiddenFrom: (allowed) => hiddenFrom(real(allowed)),
+    searchable() {
+      const roots = real(input.resources().roots);
+      const data = dataDir();
+      const known = projects().filter((path) => roots.some((root) => isInside(root, path)) && !(data !== undefined && isInside(data, path)));
+      const own = data === undefined ? [] : real(OPEN_WORK_IN_DATA.map((name) => join(data, name)));
+      const places = new Set([...real(input.enrolled?.() ?? []), ...known, ...own].filter((path) => !holdsEverything(path) && isFolder(path)));
+      return {
+        folders: [...places].filter((path) => !underAnother(path, places)),
+        hidden: data === undefined ? [] : [data],
+      };
+    },
   };
 }
 

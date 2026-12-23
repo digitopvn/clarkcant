@@ -3,8 +3,8 @@ import { readdirSync } from "node:fs";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { blobsDir } from "../src/blobs.ts";
+import { isHeadless } from "../src/browser-handoff.ts";
 import { devicePathIn } from "../src/browser-paths.ts";
-import { isHeadless } from "../src/routes/environment.ts";
 import { type Answer, type Browser, type BrowserNode, asOwner, signedIn, startBrowserNode } from "./web-browser.ts";
 
 /**

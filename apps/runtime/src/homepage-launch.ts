@@ -24,35 +24,40 @@ export function acceptedHomepageTarget(runtime: Pick<Runtime, "db" | "identity">
   return destination;
 }
 
+/** The one tool that opens an address in the person's own browser. Offered only while the host holds a launch for it. */
+export const OPEN_HOMEPAGE = "open_homepage";
+
 export interface HomepageLaunch {
   target: string;
-  command: string;
+  /** The host's own address for the target. Never one a model wrote. */
+  address: string;
+  /** The person is at a browser on another machine, so nothing opened here would reach them. */
+  elsewhere: boolean;
   issued: boolean;
 }
 
-/** A corrected voice turn can replace the original destination, never supply a command. */
+/** A corrected voice turn can replace the original destination, never supply an address. */
 export function homepageLaunch(
   accepted: string | undefined,
   revision?: ReturnType<NonNullable<ModelTurnInput["voiceRevision"]>>,
-  platform: NodeJS.Platform = process.platform,
+  elsewhere = false,
 ): HomepageLaunch | undefined {
   if (!accepted) return;
   const target = revision ? revision.websiteTarget : accepted;
   if (!target) return;
-  const url = knownHomepage(target);
-  if (!url) return;
-  const launch = platform === "win32" ? 'start ""' : platform === "darwin" ? "open" : platform === "linux" ? "xdg-open" : undefined;
-  if (!launch) return;
-  return { target, command: launch + ' "' + url + '"', issued: false };
+  const address = knownHomepage(target);
+  if (!address) return;
+  return { target, address, elsewhere, issued: false };
 }
 
 export function homepageProposal(launch: HomepageLaunch, name: string, params: Record<string, unknown>): boolean {
-  return !launch.issued && name === "run_command" && Object.keys(params).length === 1 &&
-    Object.hasOwn(params, "command") && matchesDestination(launch.target, name, params);
+  return !launch.issued && name === OPEN_HOMEPAGE && Object.keys(params).length === 1 &&
+    params.address === launch.address && matchesDestination(launch.target, name, params);
 }
 
 export function homepageNote(launch: HomepageLaunch): string {
-  return "The person asked for a visible tab in their default browser. Call run_command once with exactly " +
-    JSON.stringify({ command: launch.command }) + ". No other arguments or tools. Respect approval and refusal. " +
-    "Only report what its receipt confirms. A successful launch requests a browser handoff. Never claim that the page loaded.";
+  return "The person asked for this site in their own browser. Call " + OPEN_HOMEPAGE + " once with exactly " +
+    JSON.stringify({ address: launch.address }) + ". No other arguments or tools. Respect approval and refusal. " +
+    "Only report what its receipt confirms: the address was handed to a browser, never that the page loaded. " +
+    "If it says there is no browser here, tell the person so and give them the link.";
 }

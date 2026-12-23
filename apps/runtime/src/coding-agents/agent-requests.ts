@@ -28,6 +28,8 @@ export interface AskingRun {
   taskId: string;
   conversationId: string;
   agent: string;
+  /** The system keeps its process in its copy as well, so a yes reaches only as far as that. */
+  held: boolean;
 }
 
 export type AgentRequestDecision =
@@ -135,7 +137,7 @@ export function createAgentRequests(deps: {
         audit(run, `was refused one request by policy (${category})`, "refused");
         return false;
       }
-      const message = agentTexts(deps.locale()).request(run.agent, question);
+      const message = agentTexts(deps.locale()).request(run.agent, question, run.held);
       const { approvalId } = requestApproval(coordination, {
         taskId: run.taskId, operationDigest, operationDescription: message, effectCategory: category, ttlMs,
       });

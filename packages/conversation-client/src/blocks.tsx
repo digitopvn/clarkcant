@@ -8,6 +8,7 @@ import {
   modelNoteSchema,
   referenceBlockSchema,
   referenceToken,
+  type ApprovalStanding,
   type AttachmentRef,
   type CommandCardAction,
   type DiagnosticLine,
@@ -29,6 +30,7 @@ import {
   taskIdSchema,
   taskSummaryCardSchema,
   taskSummaryPhase,
+  standingOffer,
 } from "@clarkcant/contracts";
 
 import { CodeBlock, Markdown, linkedText } from "./markdown.tsx";
@@ -46,6 +48,7 @@ import { CommandCardBlock } from "./command-card.tsx";
 import type { ModelPickerPort } from "./model-picker.tsx";
 import { ChangelogCardBlock } from "./changelog-card.tsx";
 import { FeedbackCardBlock } from "./feedback-card.tsx";
+import { StandingAnswerButton, StandingAnswerNote } from "./approval-standing.tsx";
 import { PackageReach, readReach } from "./package-reach.tsx";
 import { askedByKey } from "./turn-origin-words.ts";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
@@ -565,7 +568,7 @@ export type QuestionOutcome = "answered" | "cancelled" | "expired" | "asked-agai
  */
 export interface BlockActions extends ModelPickerPort {
   websitePreview?: WebsitePreviewActions;
-  onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied" }) => void;
+  onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding }) => void;
   /**
    * A secret the person typed, on its way to the node and nowhere else.
    *
@@ -1118,20 +1121,21 @@ export function ApprovalCardBlock({
             <CodeBlock code={performInputOf(payload) ?? ""} language="json" label={t("blocks.approval.performInputLabel")} />
           ) : (
             <CodeBlock
-              code={commandOf(payload) ?? payload}
+              code={commandOf(payload) ?? namedOperation(payload)?.exactly ?? payload}
               {...(commandOf(payload) === undefined ? {} : { language: "bash" })}
-              label={t(isTilePolicyPayload(payload) ? "blocks.approval.tilePolicyLabel" : "blocks.approval.commandLabel")}
+              label={t(isTilePolicyPayload(payload) ? "blocks.approval.tilePolicyLabel" : (namedOperation(payload)?.label ?? "blocks.approval.commandLabel"))}
             />
           ))}
         {/* The digest is shown so an approved plan cannot be swapped for another one. */}
         <p className="cc-freshness" style={{ margin: 0 }}>
-          {t("blocks.approval.digest")} <code>{digest.slice(0, 20)}…</code>
+          {t("blocks.approval.digest")} <code>{digest.slice(standingOffer(digest) === undefined ? 0 : digest.lastIndexOf(":") + 1).slice(0, 20)}…</code>
         </p>
         {decision === "pending" && !decided ? (
           <p className="cc-freshness" style={{ margin: 0 }}>
             {t("blocks.approval.onlyYouCanConfirm")}
           </p>
         ) : null}
+        {decision === "pending" && !decided ? <StandingAnswerNote digest={digest} /> : null}
         {decision === "pending" && !decided ? (
           <div className="cc-card-actions">
             {/*
@@ -1148,6 +1152,11 @@ export function ApprovalCardBlock({
             >
               {deciding ? t("blocks.approval.running") : t("blocks.approval.approveAndRun")}
             </button>
+            <StandingAnswerButton
+              digest={digest}
+              disabled={!canDecide || deciding}
+              onAnswer={(standing) => actions?.onApprovalDecide?.({ approvalId, digest, decision: "granted", standing })}
+            />
             <button
               type="button"
               className="cc-action"
@@ -1196,6 +1205,18 @@ function commandOf(payload: string): string | undefined {
   try {
     const parsed = JSON.parse(payload) as { command?: unknown };
     return typeof parsed.command === "string" ? parsed.command : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The one thing a host operation other than a command acts on, and what the card calls it. */
+function namedOperation(payload: string): { exactly: string; label: "blocks.approval.addressLabel" | "blocks.approval.searchLabel" } | undefined {
+  try {
+    const { kind, address, query } = JSON.parse(payload) as { kind?: unknown; address?: unknown; query?: unknown };
+    if (kind === "open-homepage" && typeof address === "string") return { exactly: address, label: "blocks.approval.addressLabel" };
+    if (kind === "search-machine" && typeof query === "string") return { exactly: query, label: "blocks.approval.searchLabel" };
+    return undefined;
   } catch {
     return undefined;
   }

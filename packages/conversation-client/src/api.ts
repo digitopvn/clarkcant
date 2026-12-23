@@ -11,6 +11,8 @@ import type {
   AutonomySettings,
   ChangelogView,
   CommandIsolation,
+  CodingAgentCopiesResponse,
+  CodingAgentCopy,
   CodingAgentsResponse,
   CompositionDataSpec,
   CompositionGraph,
@@ -50,6 +52,7 @@ import type {
 } from "@clarkcant/contracts";
 
 import {
+  codingAgentCopiesResponseSchema,
   codingAgentsResponseSchema,
   COMPOSER_SURFACE_HEADER,
   IMAGE_EDIT_ALLOWANCE_PREFERENCE,
@@ -68,6 +71,7 @@ import {
   artifactRefSchema,
   attachmentRefSchema,
   type ArtifactRef,
+  type ApprovalStanding,
   type AttachmentRef,
   composerSuggestionsResponseSchema,
   effectReconcileResponseSchema,
@@ -1929,6 +1933,23 @@ export class GatewayClient {
     return codingAgentsResponseSchema.parse(await this.#call("GET", "/coding-agents", undefined, { cache: "no-store", signal }));
   }
 
+  /** The copies of projects that coding agents worked in and that are still on the node's machine, read there now. */
+  async codingAgentCopies(signal?: AbortSignal): Promise<CodingAgentCopiesResponse> {
+    return codingAgentCopiesResponseSchema.parse(
+      await this.#call("GET", "/coding-agents/copies", undefined, { cache: "no-store", ...(signal === undefined ? {} : { signal }) }),
+    );
+  }
+
+  /** Show one in the file manager of the machine the node runs on. */
+  async openCodingAgentCopy(copyId: string): Promise<void> {
+    await this.#call("POST", `/coding-agents/copies/${encodeURIComponent(copyId)}/open`, {});
+  }
+
+  /** Remove one, as it was listed. `discard`: the person was told what is only there and chose to lose it. */
+  async removeCodingAgentCopy({ copyId, digest }: Pick<CodingAgentCopy, "copyId" | "digest">, discard: boolean): Promise<void> {
+    await this.#call("POST", `/coding-agents/copies/${encodeURIComponent(copyId)}/remove`, { digest, discard });
+  }
+
   /** The person's choice of decision provider, or `null` to follow the node's environment. Applies from the next decision. */
   async chooseDecisionProvider(selection: DecisionProviderSelection | null): Promise<{ decisionProvider: DecisionProviderView }> {
     return this.#call("PUT", "/decision-provider", { selection });
@@ -2078,7 +2099,7 @@ export class GatewayClient {
   async decideApproval(
     conversationId: string,
     approvalId: string,
-    decision: { decision: "granted" | "denied"; digest: string },
+    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding },
   ): Promise<{ decision: string; timeline: Timeline; outcome?: string }> {
     const answered = await this.#call<{ decision: string; timeline: Timeline; outcome?: string; perform?: unknown }>(
       "POST",
@@ -2383,12 +2404,13 @@ export class GatewayClient {
    * command: an approval is bound to the exact operation it named, and a digest that no longer matches is refused
    * rather than acted on. `redispatched` says whether the grant actually turned into a run just now — a task that
    * no longer exists is left `false` rather than the call failing, since the decision itself still succeeded.
+   * `waitsItsTurn` says it starts by itself once the task that uses the same executor has ended.
    */
   decideTaskApproval(
     taskId: string,
     approvalId: string,
-    decision: { decision: "granted" | "denied"; digest: string },
-  ): Promise<{ decision: "granted" | "denied"; taskId: string; redispatched: boolean; timeline: Timeline }> {
+    decision: { decision: "granted" | "denied"; digest: string; standing?: ApprovalStanding },
+  ): Promise<{ decision: "granted" | "denied"; taskId: string; redispatched: boolean; waitsItsTurn?: true; timeline: Timeline }> {
     return this.#call(
       "POST",
       `/tasks/${encodeURIComponent(taskId)}/approvals/${encodeURIComponent(approvalId)}/decide`,

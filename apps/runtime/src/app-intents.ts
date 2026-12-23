@@ -77,7 +77,7 @@ import {
 import { noticeActionsFor } from "./notice-actions.ts";
 
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
-import { decideConversationDeletion, deletionRefusal } from "./application/conversation-delete.ts";
+import { decideConversationDeletion, deletionRefusal, describeConversationDeletion } from "./application/conversation-delete.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
 export interface AppIntentDeps {
@@ -86,6 +86,8 @@ export interface AppIntentDeps {
   now: () => Instant;
   newId: (prefix: string) => string;
   runningConversations?: () => readonly string[];
+  /** Where the node keeps its data, so a deletion can say what of it stays on this machine. */
+  dataDir?: string;
   /**
    * The widgets a spoken or typed sentence may name.
    *
@@ -350,7 +352,7 @@ export function decideAppIntent(
     const bound: AppIntent = {kind: "conversation.delete", conversationId: id};
     const policy = decideConversationDeletion({...deps, principalId: input.principalId}, id, locale);
     if (policy.kind === "refused") return policy;
-    const readBack = describeAppIntent(bound, locale);
+    const readBack = describeConversationDeletion(deps, bound, locale);
     if (policy.kind === "ask") return {kind: "needs-confirmation", intent: bound, confirmationToken: mint(bound), readBack};
     recordAppIntentEvent(deps, {intent: bound, source: input.request.source, confirmed: false, conversationId: id});
     return {kind: "intent", intent: bound, requiresConfirmation: false, readBack};

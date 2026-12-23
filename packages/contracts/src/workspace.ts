@@ -60,6 +60,28 @@ export const WORKSPACE_LIMITS = {
 } as const;
 
 /* ------------------------------------------------------------------ *
+ * A place in a scene's history
+ * ------------------------------------------------------------------ */
+
+/**
+ * One moment in a scene's history: the revision, and a digest of everything that led to it.
+ *
+ * The number alone cannot say which history it belongs to. A node restored from a backup counts on from there and gives
+ * the same numbers again to other changes, so a client still holding one of them would be told nothing had happened, and
+ * would write over what it was never shown. Two cursors are equal only when all that came before them is.
+ *
+ * A client gets one from the node, keeps it and hands it back as it was. It never makes one up or compares two: only the
+ * node can say whether its scene has been there. The revision is for people to look at.
+ */
+export const sceneCursorSchema = z.string().regex(/^(?:0|[1-9]\d{0,14})\.[0-9a-f]{32}$/).brand<"SceneCursor">();
+export type SceneCursor = z.infer<typeof sceneCursorSchema>;
+
+export const sceneCursor = (revision: number, stamp: string): SceneCursor => sceneCursorSchema.parse(`${String(revision)}.${stamp}`);
+export const revisionOfCursor = (cursor: SceneCursor): number => Number(cursor.slice(0, cursor.indexOf(".")));
+/** The empty scene every history starts from. As the base of an edit it says that nothing has been seen. */
+export const SCENE_ORIGIN = sceneCursor(0, "0".repeat(32));
+
+/* ------------------------------------------------------------------ *
  * Workspace
  * ------------------------------------------------------------------ */
 
@@ -197,10 +219,11 @@ const itemIds = z.array(sceneItemIdSchema).min(1).max(WORKSPACE_LIMITS.itemsPerS
  * What every command carries.
  *
  * `commandId` makes a command happen once: sent again, it answers with its first outcome and changes nothing.
- * `baseRevision` is the scene revision the person was looking at when they made the edit. A part of an item is stale
- * for the command when it changed after that, so one number protects every part the command touches.
+ * `base` is the scene the person was looking at when they made the edit. A part of an item is stale for the command when
+ * it changed after that, so one cursor protects every part the command touches. When the node cannot find it in the
+ * history it keeps, every part is stale: the edit then asks where it differs, and never overwrites.
  */
-const envelope = { v: z.literal(1), commandId: sceneCommandIdSchema, baseRevision: sequenceSchema } as const;
+const envelope = { v: z.literal(1), commandId: sceneCommandIdSchema, base: sceneCursorSchema } as const;
 
 export const sceneCommandSchema = z.discriminatedUnion("type", [
   z.strictObject({
@@ -253,16 +276,14 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
 export type SceneCommand = z.infer<typeof sceneCommandSchema>;
 export type SceneCommandType = SceneCommand["type"];
 
-type WithoutEnvelope<T> = T extends unknown ? Omit<T, "v" | "commandId" | "baseRevision"> : never;
-/** A command as the person means it, before a client gives it an id and a base revision. */
+type WithoutEnvelope<T> = T extends unknown ? Omit<T, "v" | "commandId" | "base"> : never;
+/** A command as the person means it, before a client gives it an id and a base. */
 export type SceneEdit = WithoutEnvelope<SceneCommand>;
 
 /** Why a command changed nothing. A client says what happened from the code; the message is for a log. */
 export const sceneRejectionCodeSchema = z.enum([
   /** The same command id arrived before with different content. */
   "IDEMPOTENCY_KEY_REUSED",
-  /** Made against a revision this scene never had. Take a fresh snapshot. */
-  "REVISION_AHEAD",
   /** An addition made before the retained history begins, so whether it already happened can no longer be told. */
   "BASE_EXPIRED",
   "ITEM_EXISTS",
@@ -283,14 +304,15 @@ export type SceneRejectionCode = z.infer<typeof sceneRejectionCodeSchema>;
  * What became of one command.
  *
  * `applied` with `changed: false` is an edit that was already so. `conflict` means part or all of it met a newer edit
- * and is kept as a draft in the conflicts named; anything in it that met none was applied. `revision` is the scene's
- * revision once the command was dealt with.
+ * and is kept as a draft in the conflicts named; anything in it that met none was applied. `revision` and `cursor` are
+ * where the scene stood once the command was dealt with.
  */
 export const sceneCommandOutcomeSchema = z.discriminatedUnion("status", [
   z.strictObject({
     commandId: sceneCommandIdSchema,
     status: z.literal("applied"),
     revision: sequenceSchema,
+    cursor: sceneCursorSchema,
     changed: z.boolean(),
     /** Items the command named and left alone: pinned, gone, or moved by somebody since. */
     skippedItemIds: z.array(sceneItemIdSchema),
@@ -299,6 +321,7 @@ export const sceneCommandOutcomeSchema = z.discriminatedUnion("status", [
     commandId: sceneCommandIdSchema,
     status: z.literal("conflict"),
     revision: sequenceSchema,
+    cursor: sceneCursorSchema,
     conflictIds: z.array(sceneConflictIdSchema).min(1),
     skippedItemIds: z.array(sceneItemIdSchema),
   }),
@@ -306,6 +329,7 @@ export const sceneCommandOutcomeSchema = z.discriminatedUnion("status", [
     commandId: sceneCommandIdSchema,
     status: z.literal("rejected"),
     revision: sequenceSchema,
+    cursor: sceneCursorSchema,
     code: sceneRejectionCodeSchema,
     message: z.string().max(300),
   }),
@@ -353,6 +377,7 @@ function conflictOver<const F extends string, S extends z.ZodType, C extends z.Z
           commandId: sceneCommandIdSchema,
           clientId: workspaceClientIdSchema,
           value,
+          /** The revision it was judged against: 0 when nothing newer was known to have been seen. */
           baseRevision: sequenceSchema,
           at: instantSchema,
         }),
@@ -433,12 +458,13 @@ export const sceneLayoutSchema = z.strictObject({
 });
 export type SceneLayout = z.infer<typeof sceneLayoutSchema>;
 
-/** Everything on a scene at one revision. That revision is the cursor changes are read from. */
+/** Everything on a scene at one revision. Changes are read from its `cursor`. */
 export const sceneSnapshotSchema = z.strictObject({
   v: z.literal(1),
   sceneId: sceneIdSchema,
   workspaceId: workspaceIdSchema,
   revision: sequenceSchema,
+  cursor: sceneCursorSchema,
   /** The oldest revision changes can still be read from. */
   retainedFrom: sequenceSchema,
   items: z.array(sceneItemSchema),
@@ -455,8 +481,10 @@ export type SceneSnapshot = z.infer<typeof sceneSnapshotSchema>;
 export const sceneDeltaSchema = z.strictObject({
   v: z.literal(1),
   sceneId: sceneIdSchema,
-  from: sequenceSchema,
+  /** The cursor it was asked for. It brings a scene at exactly that cursor up to date, and no other. */
+  from: sceneCursorSchema,
   revision: sequenceSchema,
+  cursor: sceneCursorSchema,
   retainedFrom: sequenceSchema,
   items: z.array(sceneItemSchema),
   removedItemIds: z.array(sceneItemIdSchema),
@@ -506,8 +534,8 @@ export type WorkspaceView = z.infer<typeof workspaceViewSchema>;
 export const sceneCommandRequestSchema = z.strictObject({
   v: z.literal(1),
   clientId: workspaceClientIdSchema,
-  /** The revision the client holds; the answer brings it up to date from there. */
-  after: sequenceSchema,
+  /** The scene the client holds; the answer brings it up to date from there. */
+  after: sceneCursorSchema,
   commands: z.array(sceneCommandSchema).min(1).max(WORKSPACE_LIMITS.commandsPerRequest),
 });
 export type SceneCommandRequest = z.infer<typeof sceneCommandRequestSchema>;
@@ -515,7 +543,7 @@ export type SceneCommandRequest = z.infer<typeof sceneCommandRequestSchema>;
 export const sceneCommandResponseSchema = z.strictObject({
   outcomes: z.array(sceneCommandOutcomeSchema),
   revision: sequenceSchema,
-  /** `null` when `after` is older than the retained changes: take a fresh snapshot. */
+  /** `null` when `after` is not in the history kept here: take a fresh snapshot. */
   delta: sceneDeltaSchema.nullable(),
 });
 export type SceneCommandResponse = z.infer<typeof sceneCommandResponseSchema>;
@@ -525,7 +553,11 @@ export const sceneResolutionRequestSchema = z.strictObject({
   v: z.literal(1),
   clientId: workspaceClientIdSchema,
   commandId: sceneCommandIdSchema,
-  after: sequenceSchema,
+  /**
+   * The scene the conflict was shown on; the answer brings the client up to date from there. In another history the same
+   * conflict and revision can hold other words, so a choice made there is refused.
+   */
+  after: sceneCursorSchema,
   /** The `revision` of the conflict the person was shown. */
   expectedRevision: sequenceSchema,
   choice: sceneConflictChoiceSchema,
@@ -534,8 +566,9 @@ export type SceneResolutionRequest = z.infer<typeof sceneResolutionRequestSchema
 
 export const sceneResolutionResponseSchema = z.strictObject({
   conflictId: sceneConflictIdSchema,
-  /** The revision the resolution made. */
+  /** The revision the resolution made, and its cursor. */
   resolvedRevision: sequenceSchema,
+  resolvedCursor: sceneCursorSchema,
   revision: sequenceSchema,
   delta: sceneDeltaSchema.nullable(),
 });

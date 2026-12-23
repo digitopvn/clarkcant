@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 
 import type { GitMetadata } from "./git-metadata.ts";
 import type { HostPaths } from "./host-paths.ts";
-import { type ExecutionScope, realPath } from "./scope.ts";
+import { type ExecutionScope, fixedIn, realPath } from "./scope.ts";
 
 /**
  * The same scope as a macOS sandbox profile, for `sandbox-exec`.
@@ -64,12 +64,15 @@ export function seatbeltProfile(input: {
   const writable = spellings([...host.caches, ...git.flatMap((entry) => entry.writable), ...scope.writable, scope.tempDir]);
   const readable = spellings([...host.readable, ...git.flatMap((entry) => entry.pointers), ...scope.readable]);
   const hidden = spellings([...scope.hidden, ...host.hidden, ...git.flatMap((entry) => entry.hidden)]);
-  for (const path of [...writable, ...readable, ...hidden]) {
+  const fixed = fixedIn(scope);
+  for (const path of [...writable, ...readable, ...hidden, ...fixed]) {
     // A profile is text; a path that cannot be written in it must not silently change what it says.
     if (/[\r\n\0]/u.test(path)) throw new Error("a path with a line break cannot be put in a sandbox profile");
   }
   const within = (paths: readonly string[]): string => paths.map((path) => `(subpath ${text(path)})`).join(" ");
-  const onTheWay = [...new Set([...writable, ...readable].flatMap(ancestors))].sort();
+  // Three links into /private that the system's own paths go through: finding a host by name, time zones, Xcode's tools.
+  const links = ["/etc", "/tmp", "/var"];
+  const onTheWay = [...new Set([...links, ...[...writable, ...readable].flatMap(ancestors)])].sort();
   // The last rule that matches wins, so what is hidden comes after what is allowed, and what was chosen on purpose
   // inside something hidden comes after that.
   const reopened = (paths: readonly string[]): string[] =>
@@ -86,14 +89,20 @@ export function seatbeltProfile(input: {
     "(allow pseudo-tty)",
     "(allow ipc-posix-sem)",
     `(allow mach-lookup ${SERVICES.map((name) => `(global-name ${text(name)})`).join(" ")})`,
+    // The loader reads the root folder before a program starts, and ends the program when it may not. This shows the names
+    // of the top folders, which are the same on every Mac, and nothing below them.
+    '(allow file-read* (literal "/"))',
     `(allow file-read-metadata ${onTheWay.map((path) => `(literal ${text(path)})`).join(" ")})`,
     `(allow file-read* ${within(readable)})`,
     `(allow file-read* file-write* ${within(writable)})`,
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx") (regex #"^/dev/fd/"))',
     '(allow file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))',
     ...rule("(deny file-read* file-write*", hidden),
-    ...rule("(allow file-read*", reopened(scope.readable)),
+    ...rule("(allow file-read*", reopened([...scope.readable, ...git.flatMap((entry) => entry.pointers)])),
     ...rule("(allow file-read* file-write*", reopened([...scope.writable, ...git.flatMap((entry) => entry.writable), scope.tempDir])),
+    // Last, because it holds inside a writable folder. The folder may not be moved either: it would take them along.
+    ...rule("(deny file-write*", fixed),
+    ...(fixed.length === 0 ? [] : [`(deny file-write-unlink ${[...new Set(fixed.map(dirname))].map((path) => `(literal ${text(path)})`).join(" ")})`]),
     "",
   ].join("\n");
 }

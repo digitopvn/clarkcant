@@ -95,6 +95,8 @@ export interface HostText {
     approvalExpired: string;
     approvalDenied: string;
     approvalRerunning: string;
+    /** Approved, and started once the task that uses the same executor has ended. */
+    approvalWaitsItsTurn: string;
     approvalNotRerun: string;
     settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", taskId: string, message: string) => string;
     waitingApproval: (taskId: string, message: string) => string;
@@ -187,6 +189,33 @@ export interface HostText {
     receivedEvidence: (name: string, bytes: number, peer: string) => string;
   };
   /**
+   * What a file search answers and what its approval card asks. A search stays inside the folders this node may work in;
+   * the card is for one search of the whole computer.
+   */
+  fileSearch: {
+    needsQuery: string;
+    found: (count: number, query: string) => string;
+    nothing: (query: string, scanned: string) => string;
+    scanned: (files: number, folders: number) => string;
+    stoppedBy: Record<"results" | "files" | "budget" | "limit", string>;
+    /** Stopped with nothing found, and stopped with more to find; `why` is one of `stoppedBy`. */
+    stoppedEarly: (why: string) => string;
+    stoppedWithMore: (why: string) => string;
+    line: (number: number) => string;
+    /** In place of a line that holds a secret. */
+    lineWithheld: string;
+    /** Said when an ordinary search finds nothing, so a thin answer is not read as an empty computer. */
+    stayedInside: string;
+    noFolders: string;
+    machineCard: (query: string, namesOnly: boolean) => string;
+    machineRan: (count: number, query: string) => string;
+    machineDenied: string;
+    machineRefusedByPolicy: string;
+    /** The sentence the conversation carries on from once the search has run. */
+    machineContinues: string;
+    queryTooLong: (most: number) => string;
+  };
+  /**
    * What an approval asks about and the row it leaves once it ran: the card's description of the operation, the reason
    * a parked task gives, and the label of the receipt an approved command or capability call writes.
    */
@@ -215,8 +244,28 @@ export interface HostText {
       /** This machine cannot keep the command inside its project; `why` is one of `isolationGap`. */
       unisolated: (why: string) => string;
     };
+    /** A site opened in the browser of the computer Clark runs on. `computer` is that computer's name. */
+    homepage: {
+      card: (address: string, computer: string) => string;
+      /** Only the hand-off is claimed: nothing here can see whether the page loaded. */
+      handed: (address: string, computer: string) => string;
+      noBrowser: (address: string, computer: string) => string;
+      /** The person is at a browser on another machine. */
+      elsewhere: (address: string, computer: string) => string;
+      failed: (address: string, computer: string) => string;
+      refusedByPolicy: (address: string) => string;
+      denied: string;
+    };
     /** Why this machine cannot isolate a command, as a clause. */
     isolationGap: Record<ConfinementGap, string>;
+    /** What a background task asks before its first command on a machine that cannot isolate one. `why` as above. */
+    isolationTask: (input: { goal: string; command: string; cwd: string; why: string }) => string;
+    /** Why that task is parked, in its own conversation. */
+    isolationTaskParked: string;
+    /** The model's answer when the person is already being asked about it in this conversation. */
+    isolationAlreadyAsked: string;
+    /** The line left where the person answered it for good. */
+    isolationRemembered: string;
     /** A command's stderr when isolation worked for this node and then did not for this command. */
     isolationFailed: string;
     /** Names a file a command left in its private home folder, which goes with the command; the name follows. */
@@ -296,6 +345,11 @@ export interface HostText {
   confirmations: {
     failed: Record<AppIntentConfirmationFailure, string>;
     declined: string;
+  };
+  /** What the node says on its way out when it cannot start. */
+  startup: {
+    /** The data was written by a newer version, named by the database versions each side knows. */
+    dataIsNewer: (input: { dataDir: string; found: number; supported: number }) => string;
   };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
@@ -391,6 +445,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   list_peers: "View paired nodes",
   list_work: "View running work",
   manage_package: "Manage widget packages",
+  open_homepage: "Open a site in the browser",
   perform_widget_action: "Do something a widget allows",
   place_widget: "Place a package widget in the conversation",
   read_attachment: "Read an attachment",
@@ -401,7 +456,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   request_secret: "Ask the host for a secret",
   run_command: "Run a command",
   search_directory: "Search the package directory",
-  search_files: "Search files on this machine",
+  search_files: "Search files",
   search_history: "Search this machine's history",
   set_map_tiles: "Map tiles",
   show_changelog: "See what's new in Clark",
@@ -539,6 +594,7 @@ const VI: HostText = {
     approvalExpired: "Yêu cầu duyệt đã hết hạn trước khi được quyết định, nên việc này đã dừng và không chạy gì. Bạn có thể yêu cầu lại.",
     approvalDenied: "Đã từ chối. Việc này đã dừng và không chạy gì.",
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
+    approvalWaitsItsTurn: "Đã duyệt. Việc này sẽ tự chạy khi việc đang làm kết thúc.",
     approvalNotRerun:
       "Đã duyệt, nhưng node chưa nhận chạy lại việc này (đang tắt, hàng đợi đã đầy, hoặc việc chưa được gán nơi chạy), nên chưa có gì được chạy. Bạn có thể yêu cầu lại.",
     settled: (outcome, taskId, message) => {
@@ -650,6 +706,29 @@ const VI: HostText = {
     failedLater: (name, peer, taskId, message) => `Không nhận được tệp ${name} từ ${peer} cho task ${taskId}: ${message}.`,
     receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} byte) từ ${peer}, khớp digest đã đề nghị`,
   },
+  fileSearch: {
+    needsQuery: "Cần một chuỗi để tìm.",
+    found: (count, query) => `${String(count)} kết quả cho "${query}":`,
+    nothing: (query, scanned) => `Không tìm thấy "${query}". ${scanned}`,
+    scanned: (files, folders) => `Đã quét ${String(files)} tệp trong ${String(folders)} thư mục.`,
+    stoppedBy: { results: "đã đủ số kết quả", files: "đã chạm trần số tệp", budget: "hết thời gian cho phép", limit: "chạm một giới hạn" },
+    stoppedEarly: (why) => `Đã dừng vì ${why} trước khi quét hết.`,
+    stoppedWithMore: (why) => `Đã dừng vì ${why}; còn nữa.`,
+    line: (number) => `dòng ${String(number)}`,
+    lineWithheld: "không hiện vì dòng này có khóa hoặc mật khẩu",
+    stayedInside:
+      "Chỉ tìm trong các thư mục được phép và các dự án đã biết; phần còn lại của máy chưa được xem. Nếu người dùng đã yêu cầu tìm trên cả máy, hãy gọi lại với `wholeMachine`: họ sẽ được hỏi.",
+    noFolders:
+      "Chưa có thư mục hay dự án nào được phép tìm, nên chưa tìm ở đâu cả. Nếu họ đã yêu cầu tìm trên cả máy, hãy gọi lại với `wholeMachine`: họ sẽ được hỏi.",
+    machineCard: (query, namesOnly) =>
+      `Tìm “${query}” trong ${namesOnly ? "tên" : "tên và nội dung"} tệp trên cả máy này, kể cả ngoài các thư mục Clark được phép dùng. ` +
+      `Đường dẫn${namesOnly ? "" : " và dòng khớp"} sẽ được gửi cho mô hình đang trả lời. Quyền này chỉ dùng cho lần tìm này; tệp chứa khóa hoặc mật khẩu không bao giờ được mở.`,
+    machineRan: (count, query) => `Đã tìm “${query}” trên cả máy: ${String(count)} kết quả`,
+    machineDenied: "Đã từ chối: không tìm trên cả máy.",
+    machineRefusedByPolicy: "Quyền hiện tại không cho Clark tìm trên cả máy, nên chưa tìm gì cả. Bạn đổi lại trong Cài đặt → Kiểm soát nếu muốn.",
+    machineContinues: "Lần tìm trên cả máy đã được duyệt và đã xong.",
+    queryTooLong: (most) => `Chuỗi tìm trên cả máy dài tối đa ${String(most)} ký tự. Chưa tìm gì cả; hãy rút ngắn rồi thử lại.`,
+  },
   approvals: {
     effectCategory: VI_EFFECT_CATEGORY,
     categoryEffect: (category) => `một thao tác ${VI_EFFECT_CATEGORY[category]}`,
@@ -667,12 +746,32 @@ const VI: HostText = {
       unisolated: (why) =>
         `Máy này không giữ được lệnh trong thư mục dự án (${why}), nên lệnh có thể chạm tới mọi thứ bạn chạm tới được. Bạn có thể quyết định một lần trong Cài đặt → Kiểm soát.`,
     },
+    homepage: {
+      card: (address, computer) => `Mở ${address} trong trình duyệt trên máy “${computer}”`,
+      handed: (address, computer) => `Đã chuyển ${address} cho trình duyệt trên máy “${computer}”. Clark không nhìn thấy trang đã tải xong hay chưa.`,
+      noBrowser: (address, computer) => `Máy “${computer}” không có trình duyệt nào để mở trang, nên chưa có gì được mở. Bạn mở liên kết này nhé: ${address}`,
+      elsewhere: (address, computer) => `Clark đang chạy trên máy “${computer}”, còn bạn đang dùng trình duyệt ở máy khác, nên chưa có gì được mở. Bạn mở liên kết này nhé: ${address}`,
+      failed: (address, computer) => `Máy “${computer}” không chuyển được địa chỉ cho trình duyệt, nên chưa chắc có gì được mở. Bạn mở liên kết này nhé: ${address}`,
+      refusedByPolicy: (address) => `Quyền hiện tại không cho Clark mở trang, nên chưa có gì được mở. Bạn có thể tự mở liên kết này: ${address}`,
+      denied: "Đã từ chối: không mở trang nào.",
+    },
     isolationGap: {
       platform: "hệ điều hành này không có cơ chế cô lập mà Clark dùng được",
       "not-installed": "chưa cài công cụ cô lập, chẳng hạn bubblewrap",
       refused: "hệ thống từ chối việc cô lập khi Clark thử",
       "turned-off": "việc cô lập đã bị tắt cho node này",
     },
+    isolationTask: ({ goal, command, cwd, why }) =>
+      `Một việc nền muốn chạy lệnh trong ${cwd}, bắt đầu bằng: ${command}\n` +
+      `Máy này không giữ được lệnh trong thư mục dự án (${why}), nên các lệnh của việc này có thể chạm tới mọi thứ bạn chạm tới được. ` +
+      `Duyệt là cho phép cả việc này.\nViệc cần làm: ${goal}`,
+    isolationTaskParked:
+      "Máy này không giữ được lệnh trong thư mục dự án, nên việc dừng lại chờ bạn cho phép chạy lệnh. Hãy trả lời trong hộp thư, việc sẽ tự chạy tiếp.",
+    isolationAlreadyAsked:
+      "Chưa chạy lệnh này. Cuộc trò chuyện này đã có một thẻ hỏi người dùng có cho chạy lệnh khi máy không cô lập được hay không, " +
+      "và họ chưa trả lời. Đừng gọi thêm lệnh trong lượt này. Khi họ duyệt thẻ đó, cuộc trò chuyện tự tiếp tục và bạn đề xuất lại lệnh này.",
+    isolationRemembered:
+      "Từ giờ Clark chạy lệnh trên máy này mà không hỏi lại về việc cô lập. Bạn đổi lại được trong Cài đặt → Kiểm soát.",
     isolationFailed: "máy này không cô lập được lệnh trong thư mục dự án như đã định, nên không có gì được chạy",
     strayHomeFile: "Lưu ý: lệnh đã ghi vào thư mục home riêng của nó, và tệp này không được giữ lại:",
     terminalScope: (project) =>
@@ -759,6 +858,11 @@ const VI: HostText = {
       CONFIRMATION_ALREADY_USED: "Lời xác nhận này đã được dùng rồi.",
     },
     declined: "Tôi đã bỏ qua câu lệnh đó.",
+  },
+  startup: {
+    dataIsNewer: ({ dataDir, found, supported }) =>
+      `Dữ liệu trong ${dataDir} do một phiên bản Clark mới hơn ghi (cơ sở dữ liệu phiên bản ${String(found)}, bản này đọc được tới ${String(supported)}). ` +
+      "Clark chưa khởi động và chưa thay đổi gì. Hãy cập nhật Clark, hoặc khôi phục một bản sao lưu được tạo bằng phiên bản này.",
   },
   channels: {
     replyNotSent: (provider, cause) => {
@@ -915,6 +1019,7 @@ const EN: HostText = {
     approvalExpired: "The approval request expired before anyone decided, so this stopped and nothing ran. You can ask again.",
     approvalDenied: "Denied. This stopped and nothing ran.",
     approvalRerunning: "Approved. This is running again with the permission just granted.",
+    approvalWaitsItsTurn: "Approved. This starts by itself when the task running now has ended.",
     approvalNotRerun:
       "Approved, but the node did not take this up again (it is shutting down, the queue is full, or the work has nowhere to run yet), so nothing ran. You can ask again.",
     settled: (outcome, taskId, message) => {
@@ -1026,6 +1131,29 @@ const EN: HostText = {
     failedLater: (name, peer, taskId, message) => `Did not receive the file ${name} from ${peer} for task ${taskId}: ${message}.`,
     receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} bytes) from ${peer}, matching the offered digest`,
   },
+  fileSearch: {
+    needsQuery: "A search needs some text to look for.",
+    found: (count, query) => `${String(count)} ${count === 1 ? "result" : "results"} for "${query}":`,
+    nothing: (query, scanned) => `Nothing matches "${query}". ${scanned}`,
+    scanned: (files, folders) => `Looked at ${String(files)} ${files === 1 ? "file" : "files"} in ${String(folders)} ${folders === 1 ? "folder" : "folders"}.`,
+    stoppedBy: { results: "there are enough results", files: "it reached the most files one search opens", budget: "time ran out", limit: "it reached a limit" },
+    stoppedEarly: (why) => `Stopped before everything was looked at, because ${why}.`,
+    stoppedWithMore: (why) => `Stopped because ${why}; there may be more.`,
+    line: (number) => `line ${String(number)}`,
+    lineWithheld: "not shown, because this line holds a key or a password",
+    stayedInside:
+      "Only the authorised folders and known projects were searched; the rest of the computer was not looked at. If the user asked for the whole computer, call again with `wholeMachine`: they are asked.",
+    noFolders:
+      "No folder or project may be searched yet, so nothing was looked at. If they asked for the whole computer, call again with `wholeMachine`: they are asked.",
+    machineCard: (query, namesOnly) =>
+      `Search ${namesOnly ? "file names" : "file names and contents"} on this whole computer for “${query}”, also outside the folders Clark may use. ` +
+      `The paths${namesOnly ? "" : " and matching lines"} go to the model that is answering. This covers this one search; files that hold keys or passwords are never opened.`,
+    machineRan: (count, query) => `Searched the whole computer for “${query}”: ${String(count)} ${count === 1 ? "result" : "results"}`,
+    machineDenied: "Refused: the whole computer was not searched.",
+    machineRefusedByPolicy: "Your current permissions do not let Clark search the whole computer, so nothing was searched. You can change that in Settings → Control.",
+    machineContinues: "The search of the whole computer was approved and has finished.",
+    queryTooLong: (most) => `A search of the whole computer takes at most ${String(most)} characters. Nothing was searched; shorten the text and try again.`,
+  },
   approvals: {
     effectCategory: EN_EFFECT_CATEGORY,
     categoryEffect: (category) => `an action to ${EN_EFFECT_CATEGORY[category]}`,
@@ -1043,12 +1171,32 @@ const EN: HostText = {
       unisolated: (why) =>
         `This machine cannot keep the command inside its project folder (${why}), so it could reach everything you can. You can decide this once in Settings → Control.`,
     },
+    homepage: {
+      card: (address, computer) => `Open ${address} in the browser on “${computer}”`,
+      handed: (address, computer) => `Handed ${address} to the browser on “${computer}”. Clark cannot see whether the page loaded.`,
+      noBrowser: (address, computer) => `“${computer}” has no browser to hand the page to, so nothing was opened. Here is the link: ${address}`,
+      elsewhere: (address, computer) => `Clark runs on “${computer}” and you are at a browser on another machine, so nothing was opened. Here is the link: ${address}`,
+      failed: (address, computer) => `“${computer}” could not hand the address to a browser, so the page may not have opened. Here is the link: ${address}`,
+      refusedByPolicy: (address) => `Your current permissions do not let Clark open pages, so nothing was opened. You can open the link yourself: ${address}`,
+      denied: "Refused: no page was opened.",
+    },
     isolationGap: {
       platform: "this operating system has no isolation Clark can use",
       "not-installed": "no isolation tool such as bubblewrap is installed",
       refused: "the system refused isolation when Clark tried it",
       "turned-off": "isolation is turned off for this node",
     },
+    isolationTask: ({ goal, command, cwd, why }) =>
+      `A background task wants to run commands in ${cwd}, starting with: ${command}\n` +
+      `This machine cannot keep a command inside its project folder (${why}), so this task's commands could reach everything you can. ` +
+      `Approving allows this whole task.\nThe task: ${goal}`,
+    isolationTaskParked:
+      "This machine cannot keep a command inside its project folder, so the task stopped to wait for your permission to run commands. Answer in the inbox and it goes on by itself.",
+    isolationAlreadyAsked:
+      "This command was not run. A card in this conversation already asks the user whether commands may run although this machine cannot isolate them, " +
+      "and they have not answered. Do not call more commands in this turn. Once they approve that card the conversation goes on by itself, and you propose this command again.",
+    isolationRemembered:
+      "From now on Clark runs commands on this machine without asking about isolation again. You can change this in Settings → Control.",
     isolationFailed: "this machine could not keep the command inside its project folder as intended, so nothing was run",
     strayHomeFile: "Note: the command wrote to its private home folder, and this file was not kept:",
     terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,
@@ -1134,6 +1282,11 @@ const EN: HostText = {
       CONFIRMATION_ALREADY_USED: "This confirmation has already been used.",
     },
     declined: "I skipped that command.",
+  },
+  startup: {
+    dataIsNewer: ({ dataDir, found, supported }) =>
+      `The data in ${dataDir} was written by a newer version of Clark (database version ${String(found)}; this version reads up to ${String(supported)}). ` +
+      "Clark did not start and changed nothing. Update Clark, or restore a backup made with this version.",
   },
   channels: {
     replyNotSent: (provider, cause) => {
