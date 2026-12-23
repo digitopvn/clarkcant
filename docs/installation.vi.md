@@ -192,8 +192,11 @@ phép máy kia.
 - Mỗi node phải tới được địa chỉ của node kia. Hãy đặt cả hai vào cùng một mạng riêng và khởi động mỗi node với
   `--host <địa chỉ của máy đó trên mạng> --trusted-network`. Địa chỉ `https://` cũng được chấp nhận, nhưng việc ghép đôi
   qua địa chỉ như vậy chưa được thử với chứng chỉ thật.
-- Để ghép đôi, mở Cài đặt, mục Thiết bị trên cả hai máy. Tạo mã ghép ở một máy rồi dán vào máy kia. So dấu nhận dạng mà
-  hai màn hình đang hiện, rồi xác nhận ở cả hai. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
+- Để ghép đôi, mở Cài đặt, mục Thiết bị trên cả hai máy. Tạo mã ghép ở một máy rồi dán vào máy kia. So con số mà
+  hai màn hình đang hiện, rồi xác nhận ở cả hai. Khi Cài đặt nói máy kia chạy phiên bản cũ không hiện con số nào, hãy cập
+  nhật Clark trên máy đó rồi ghép lại: không có con số thì không ai biết được những gì hai máy gửi nhau có bị sửa ở giữa
+  hay không. Cài đặt cũng đánh dấu một địa chỉ `http://` thường, nơi người khác trong mạng đọc được những gì hai máy gửi
+  nhau trừ khi có VPN bọc bên ngoài. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
   tả những gì diễn ra bên dưới.
 - Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Hãy nhờ Clark trên máy đó cho máy kia
   làm việc trong một thư mục.

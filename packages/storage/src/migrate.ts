@@ -2221,6 +2221,8 @@ export const MIGRATIONS: readonly Migration[] = [
           SELECT message_id, last_attempt_at FROM outbox
           WHERE last_attempt_at IS NOT NULL AND acknowledged_at IS NULL
             AND (last_error IS NULL OR last_error NOT LIKE 'the peer answered 4__');
+        -- The number both screens show while two nodes are paired. Null for a peer whose build has none.
+        ALTER TABLE peers ADD COLUMN comparison TEXT;
       `);
     },
   },

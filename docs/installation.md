@@ -196,7 +196,10 @@ owner allowed for the other.
   `--host <its address on it> --trusted-network`. An `https://` address is accepted as well, but pairing over one has not
   been tried against a real certificate.
 - To pair, open Settings, Devices on both computers. Make a pairing code on one and paste it on the other. Compare the
-  fingerprints the two screens show, then confirm on both. [Distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing)
+  number the two screens show, then confirm on both. When Settings says the other computer runs an older version that
+  shows no number, update Clark there and pair again: without the number nobody can tell whether what the two sent was
+  changed on the way. Settings also marks a plain `http://` address, where others on the network can read what the two
+  computers send unless a VPN carries it. [Distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing)
   describes what happens underneath.
 - A paired computer may still do nothing for the other until its own owner says so. Ask Clark there to let the other
   computer work in a folder.
