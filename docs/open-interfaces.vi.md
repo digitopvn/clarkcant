@@ -580,15 +580,15 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   đã có quyền gộp. Với bản nháp có ảnh, tùy chọn này xuất hiện khi việc kiểm tra README báo có thay đổi.
   Tác vụ lập trình tự động trên máy chỉ có kết quả đối chiếu khi đã chạy và lưu được bằng chứng.
   [Giới hạn hẹn giờ trên máy mới](https://github.com/digitopvn/clarkcant/issues/857) vẫn còn.
-- Sau khi Pi sửa thành công một tệp đã chọn trên máy, `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1`
-  có thể trả thêm `canPreviewPatch: true`. Bỏ tùy chọn này để giữ phản hồi cũ. Khi người dùng yêu cầu xem,
+- Sau khi Pi sửa thành công một tệp đã chọn trên máy, hoặc một coding agent đã cài chạy thành công,
+  `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1` có thể trả thêm `canPreviewPatch: true`. Bỏ tùy chọn này để giữ phản hồi cũ. Khi người dùng yêu cầu xem,
   gửi `{version: 1, binding, headSha, digest}` đến API dành riêng cho người dùng `POST /tasks/{taskId}/selected-patch`.
   Dùng nguyên mốc Git trên thẻ gốc làm `binding`, lấy HEAD và mã băm từ lần đối chiếu mới nhất.
   Clark tự xác định tệp rồi kiểm tra lại quyền và Git. Trường thừa như đường dẫn sẽ trả `400`.
   Phản hồi dùng `no-store`. Chỉ `available` kèm `headSha`, `digest`, `observedAt` và bản vá UTF-8 đầy đủ
   trong `patch` so với commit gốc (tối đa 32 KiB). Ở commit gốc, bản sao chỉ được có một tệp sửa chưa đưa
-  vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Hãy đối chiếu lại khi nhận
-  `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
+  vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Với lượt chạy của coding agent,
+  bản vá gồm mọi tệp nó đã đổi, kể cả tệp mới. Hãy đối chiếu lại khi nhận `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
   Cả hai trường hợp đều không trả nội dung bản vá.
 - Thêm `?includeReview=1` vào yêu cầu xem bản vá. Nếu máy chủ hỗ trợ rà soát, phản hồi `available`
   sẽ kèm `canReview: true`.
@@ -606,7 +606,8 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Nếu bộ nhớ không còn lượt đó, máy chủ chỉ bổ sung các trường công khai của tác vụ nền đã kết thúc trên
   máy này trong đúng cuộc trò chuyện. Thiếu thông tin chưa đủ để kết luận tác vụ đã kết thúc.
 - Máy chủ đăng `task-summary-card.patchReview` ở cuộc trò chuyện ban đầu. Hãy coi `findings` là văn bản
-  thuần chưa được kiểm chứng (tối đa 8.000 đơn vị mã UTF-16). Đối chiếu cả `headSha` và `digest` từ lần
+  thuần chưa được kiểm chứng (tối đa 8.000 đơn vị mã UTF-16). `model` là tên mô hình hoặc coding agent đã rà
+  soát. Thiếu `tokens` nghĩa là bên rà soát không báo mức sử dụng. Đối chiếu cả `headSha` và `digest` từ lần
   kiểm tra Git mới với hai giá trị của bản đã rà soát. Trạng thái từ `diff-status` đối chiếu với bản sửa
   gốc, có thể cũ hơn bản đã rà soát.
 - Để so sánh với lần rà soát đó, gọi `selected-patch?includeReview=1&sinceReview=<workId>` với
@@ -1090,6 +1091,20 @@ các lần đăng nhập vẫn đang chạy hoặc đang chờ (tối đa một 
 được chuyển về, một trang được tải lại — hiện lần đăng nhập đúng chỗ người dùng để lại, thay vì đưa ra các nút sẽ âm thầm
 tiếp tục nó; thẻ `/login` chỉ hiện mỗi lần đăng nhập ở hàng mới nhất. Lần đăng nhập nằm trong bộ nhớ và bị bỏ sau mười
 phút không có câu trả lời.
+
+`GET /coding-agents` (không có trong `/openapi.json`) tìm các coding agent mà node này biết cách chạy và trả về
+`{ posture, agents: [{ descriptor, state }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` là
+một `RuntimeDescriptor`; khả năng ghi `unknown` là chưa xác lập và không được đưa ra cho người dùng. `state` là
+`available`, `not-installed`, `not-signed-in`, `unsupported` (đã cài nhưng không phải phiên bản hoặc dạng node chạy được)
+hoặc `unknown` (đã cài nhưng không trả lời). Lần tìm chỉ hỏi từng chương trình về phiên bản và đã đăng nhập hay chưa,
+không mở phiên nào và không đọc thông tin đăng nhập. Node không có bộ chạy task trả `503 CODING_AGENTS_UNAVAILABLE`.
+`posture` là mức lượt chạy kế tiếp được chạm tới, `restricted` hoặc `full-access`. Đó là preference
+`execution.codingAgentPosture`, chỉ người dùng mới ghi hoặc hoàn tác được. Giao việc cho agent, chỉ dẫn thêm và làm tiếp
+từ một lượt không có route riêng: người dùng yêu cầu trong hội thoại. Lượt chạy là một task, nên dừng bằng
+`POST /tasks/{id}/cancel` hoặc `POST /work/{id}/cancel`, và mục của nó trong `GET /work` ghi tên agent ở `agent`. Câu hỏi
+của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval` trong khi task vẫn `running`, và được quyết định qua
+`POST /tasks/{taskId}/approvals/{approvalId}/decide` như thường lệ; route đó nay cũng từ chối yêu cầu được một bề mặt máy
+đánh dấu bằng `403 PERSON_ONLY`.
 
 Các route hộp thư gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi: `GET /inbox`
 (những gì đang chờ người dùng, các thông báo, các thông báo đang hoãn, các loại đang tắt báo và các phiên bản đã bỏ
@@ -1816,7 +1831,8 @@ các relay tổng quát (frame `request` qua WebSocket, `clarkcant api`) cùng M
 của con người với `403 PERSON_ONLY` vì cùng lý do đó: duyệt hành động bị guard (trên thẻ, hoặc do một task đang
 chạy raise ra), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
-cài mà chế độ thực thi của người dùng đã hỏi, xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
+cài mà chế độ thực thi của người dùng đã hỏi, chọn mức coding agent được chạm tới
+(`PUT /preferences/execution.codingAgentPosture` và `/undo` của nó), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm
 (`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), gửi ảnh tới dịch vụ ảnh, hỏi lại, quyết định về kết quả hoặc đổi key của dịch vụ

@@ -29,6 +29,7 @@ import { handleControlRoutes } from "./routes/control.ts";
 import { handleTerminalRoutes } from "./routes/terminals.ts";
 import { handleProviderRoutes } from "./routes/providers.ts";
 import { handleCredentialRoutes } from "./routes/credentials.ts";
+import { handleCodingAgentRoutes } from "./routes/coding-agents.ts";
 import { handleDecisionProviderRoutes } from "./routes/decision-provider.ts";
 import { handleRecordReadRoutes } from "./routes/record-read.ts";
 import { handleMiniAppDataRoutes } from "./routes/mini-app-data.ts";
@@ -426,6 +427,8 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   // Who answers Clark's typed decisions, and its key. Writes are person-only: see `isPersonOnlyRoute`.
   const decisionProviderResponse = handleDecisionProviderRoutes({ services, request, segments, at });
   if (decisionProviderResponse !== undefined) return decisionProviderResponse;
+  const codingAgentResponse = await handleCodingAgentRoutes({ services, request, segments });
+  if (codingAgentResponse !== undefined) return codingAgentResponse;
 
   const connectionResponse = await handleConnectionRoutes({ services, request, segments });
   if (connectionResponse !== undefined) return connectionResponse;

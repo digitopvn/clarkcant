@@ -700,7 +700,8 @@ export const selectedPatchReviewSchema = z.strictObject({
   observedAt: instantSchema,
   model: z.string().min(1).max(256),
   findings: z.string().trim().min(1).max(8000),
-  tokens: z.int().positive(),
+  /** Absent when whoever reviewed it reported no usage. A count is never estimated in its place. */
+  tokens: z.int().positive().optional(),
   estimatedCostUsd: z.number().positive().optional(),
 });
 export type SelectedPatchReview = z.infer<typeof selectedPatchReviewSchema>;

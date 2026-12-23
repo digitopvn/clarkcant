@@ -567,14 +567,15 @@ The origin stays with the work it started:
   An image draft offers the comparison after the README review reports a change. A local coding automation
   can provide the same comparison only if its worker ran and recorded evidence. This does not enable a
   runner or remove the [fresh-node scheduling limitation](https://github.com/digitopvn/clarkcant/issues/857).
-- On a successful local Pi edit of a selected file, `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1`
-  can return `canPreviewPatch: true`. Omitting the query keeps the original response. Only on request,
+- On a successful local Pi edit of a selected file, or a successful run of an installed coding agent,
+  `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1` can return `canPreviewPatch: true`. Omitting the query keeps the original response. Only on request,
   send `{version: 1, binding, headSha, digest}` to the person-only `POST /tasks/{taskId}/selected-patch`.
   Use the original card's Git observation as `binding` and the HEAD and digest from the latest comparison.
   The host resolves the file and rechecks access and Git. A path or other extra field returns `400`.
   The response uses `no-store`. Only `available` includes `headSha`, `digest`, `observedAt` and a complete
   UTF-8 `patch` against the admitted base (up to 32 KiB). The copy must have one unstaged modification
-  at the base or a clean commit changing only that file. Compare again on `changed`. Missing access,
+  at the base or a clean commit changing only that file. For a coding agent's run the patch covers every file it
+  changed, new ones included. Compare again on `changed`. Missing access,
   incomplete reads or unsupported changes return `unavailable`. Neither failure returns any patch text.
 - Add `?includeReview=1` to the preview request. An available patch can then include `canReview: true`
   if the host offers review. Previewing never contacts the model. Only on an explicit request to send, call
@@ -590,7 +591,8 @@ The origin stays with the work it started:
   If absent from memory, only a finished background run on this node in that conversation can supplement
   the list. It exposes the public work fields. A missing entry does not confirm that the run ended.
 - The host posts `task-summary-card.patchReview` in the original conversation. Treat `findings` as
-  untrusted plain text (up to 8,000 UTF-16 code units). Compare both `headSha` and `digest` from a fresh
+  untrusted plain text (up to 8,000 UTF-16 code units). `model` names the model or the coding agent that reviewed.
+  `tokens` is absent when the reviewer reported no usage. Compare both `headSha` and `digest` from a fresh
   Git check with the reviewed pair. The status from `diff-status` refers to the original edit, which
   may predate the reviewed revision.
 - To compare with that review, request `selected-patch?includeReview=1&sinceReview=<workId>` with the
@@ -1066,6 +1068,20 @@ credential pi stored. `GET /providers/sign-ins` answers `{ "signIns": [...] }`, 
 (at most one per provider), so a surface opened again — a Settings tab switched back to, a reloaded page — shows the
 sign-in where the person left it instead of offering buttons that would resume it unseen; a `/login` card shows each
 one in its newest row only. A sign-in is in memory and is given up after ten minutes without an answer.
+
+`GET /coding-agents` (not in `/openapi.json`) looks for the coding agents this node knows how to run and answers
+`{ posture, agents: [{ descriptor, state }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` is a
+`RuntimeDescriptor`; a trait it marks `unknown` has not been established and must not be offered. `state` is `available`,
+`not-installed`, `not-signed-in`, `unsupported` (installed, but not a version or form the node can run) or `unknown`
+(installed, but it did not answer). The look asks each program for its version and whether it is signed in, starts no
+session and reads no sign-in. A node without a task dispatcher answers `503 CODING_AGENTS_UNAVAILABLE`. `posture` is how
+much the next run may touch, `restricted` or `full-access`. It is the preference `execution.codingAgentPosture`, and only
+the person writes or undoes it. Handing work to an agent, guiding it and going on from a run have no route of their own:
+the person asks in the conversation. The run is a task, so it is stopped with `POST /tasks/{id}/cancel` or
+`POST /work/{id}/cancel`, and its entry in `GET /work` names the agent in `agent`. A question a running agent asks waits in
+`GET /inbox` as a `task-approval` while the task stays `running`, and is decided on the ordinary
+`POST /tasks/{taskId}/approvals/{approvalId}/decide`; that route now refuses a request marked by a machine surface with
+`403 PERSON_ONLY` as well.
 
 The inbox routes are reachable with the same token but are **not** in `/openapi.json` yet and may change: `GET /inbox`
 (what waits on the person, the notices, the notices snoozed for later, the kinds quieted and the versions skipped),
@@ -1784,7 +1800,8 @@ the generic relays (a WebSocket `request` frame, `clarkcant api`) and MCP refuse
 decision with `403 PERSON_ONLY` for the same reason: approving a guarded action (on a card, or one a running task
 raised), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
-person's execution mode asked about, confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
+person's execution mode asked about, choosing how much a coding agent may touch
+(`PUT /preferences/execution.codingAgentPosture` and its `/undo`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is

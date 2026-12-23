@@ -1,4 +1,7 @@
-import { MAP_TILE_POLICY_PREFERENCE, accentPreferenceSchema, parseThemeRef, turnOriginSchema, type Instant } from "@clarkcant/contracts";
+import {
+  CODING_AGENT_POSTURE_PREFERENCE, MAP_TILE_POLICY_PREFERENCE, accentPreferenceSchema, isPersonOnlyRoute, machineSurfaceOf, parseThemeRef,
+  personOnlyRefusal, turnOriginSchema, type Instant,
+} from "@clarkcant/contracts";
 import { CLARK_THEME, customizedTheme, themeDrawProblem } from "@clarkcant/design-tokens";
 import {
   BROWSER_PRESS_LABEL_MAX,
@@ -17,7 +20,7 @@ import { writeMapTilePolicy } from "../application/map-tile-policy.ts";
 import { readAppearanceCustomization, readThemeRegistry, resolveAppearance, resolveThemeRef, themeRegistryDeps, type ThemeServices } from "../application/themes.ts";
 import { projectPolicyPreference, undoPolicyPreference, writePolicyPreference } from "../autonomy-settings.ts";
 import { nodeWork } from "../work-supervisor.ts";
-import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
+import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
 
 /**
  * The registered preferences, the activity log, and the legacy keys that name the one policy.
@@ -55,6 +58,15 @@ function activityAction(value: unknown): BrowserPress | undefined {
 export function handlePreferenceRoutes(deps: PreferenceRouteDeps): GatewayResponse | undefined {
   const { request, segments, at } = deps;
   const { runtime } = deps.services;
+
+  // How much a coding agent may touch is the person's to set or undo (`isPersonOnlyRoute`). The relays and MCP refuse
+  // it before it gets here; a request a machine surface marked is refused here too, so no surface has to remember.
+  const surface = segments[0] === "preferences" && segments[1] === CODING_AGENT_POSTURE_PREFERENCE
+    ? machineSurfaceOf(request.headers[SURFACE_HEADER]) : undefined;
+  if (surface !== undefined && isPersonOnlyRoute(request.method, request.path)) {
+    const refusal = personOnlyRefusal(surface, request.method, request.path);
+    return fail(403, refusal.code, refusal.message, { surface: refusal.surface });
+  }
 
   // `at` answers a plain string; a preference write is stamped with a branded instant, and the
   // gateway's own clock is the one every other write on this path already uses.

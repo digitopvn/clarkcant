@@ -1,0 +1,346 @@
+import { runtimeIdSchema } from "@clarkcant/contracts";
+
+import {
+  record, text, versionIn,
+  type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession,
+  type CodingAgentAdapter, type SteerResult,
+} from "./protocol.ts";
+
+/**
+ * Codex, through `codex app-server`: JSON-RPC over stdio, one object per line, without the `jsonrpc` field.
+ *
+ * Checked on 2026-12-23 against the official documentation:
+ *   - https://learn.chatgpt.com/docs/app-server (the handshake, threads, turns, `turn/steer`, approvals, errors)
+ *   - https://learn.chatgpt.com/docs/developer-commands?surface=cli (`codex --version`)
+ *
+ * `codex exec --json` streams events but takes no guidance and hands no question to a host, which is why the app server
+ * is used. Restricted: commands run in the workspace-write sandbox, which writes in the working copy and in the run's own
+ * temporary folder and has no network, with `on-request` approvals, so whatever would go past that is put to the person.
+ * They are named as the reviewer because Codex otherwise lets a model answer in their place. The sandbox does not limit
+ * what is read, and it does not hold the MCP servers and apps the person set up in Codex. The page does not describe the
+ * fields of its token updates, so usage is not recorded and that trait stays unknown.
+ */
+
+/** A request past this without an answer means the server is not going to give one. */
+const ANSWER_MS = 60_000;
+
+/** The longest command or list of files put to the person. A longer one is refused: a yes covers what they could read. */
+const MAX_ASKED_CHARS = 4_000;
+
+const CLIENT = { name: "clarkcant", title: "ClarkCant", version: "1" } as const;
+
+/** A JSON-RPC refusal, by code. The server's own sentence is kept apart, as something it said. */
+class Refused extends Error {
+  readonly detail: string | undefined;
+  constructor(detail: string | undefined) {
+    super("the agent refused the request");
+    this.detail = detail;
+  }
+}
+
+/** Requests sent, matched to their answers by id. */
+class Requests {
+  readonly #channel: AgentChannel;
+  readonly #waiting = new Map<number, { resolve(value: Record<string, unknown>): void; reject(cause: Error): void; timer: NodeJS.Timeout }>();
+  #next = 1;
+
+  constructor(channel: AgentChannel) {
+    this.#channel = channel;
+  }
+
+  ask(method: string, params: Record<string, unknown>): Promise<Record<string, unknown>> {
+    const id = this.#next++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.#waiting.delete(id);
+        reject(new Refused(undefined));
+      }, ANSWER_MS);
+      timer.unref();
+      this.#waiting.set(id, { resolve, reject, timer });
+      this.#channel.send({ method, id, params });
+    });
+  }
+
+  /** Whether the message was an answer to something asked here. */
+  answered(message: Record<string, unknown>): boolean {
+    if ("method" in message || typeof message.id !== "number") return false;
+    const waiting = this.#waiting.get(message.id);
+    if (waiting === undefined) return true;
+    this.#waiting.delete(message.id);
+    clearTimeout(waiting.timer);
+    if ("error" in message) waiting.reject(new Refused(text(record(message.error).message, 600)));
+    else waiting.resolve(record(message.result));
+    return true;
+  }
+
+  end(): void {
+    for (const { reject, timer } of this.#waiting.values()) {
+      clearTimeout(timer);
+      reject(new Refused(undefined));
+    }
+    this.#waiting.clear();
+  }
+}
+
+async function greet(requests: Requests, channel: AgentChannel): Promise<{ signedIn: boolean }> {
+  await requests.ask("initialize", { clientInfo: CLIENT });
+  channel.send({ method: "initialized", params: {} });
+  const { account, requiresOpenaiAuth } = await requests.ask("account/read", { refreshToken: false });
+  // A provider that needs no OpenAI sign-in answers without an account, and that is not "signed out".
+  return { signedIn: !((account === null || account === undefined) && requiresOpenaiAuth === true) };
+}
+
+export const codex: CodingAgentAdapter = {
+  runtimeId: runtimeIdSchema.parse("rt_codex"),
+  displayName: "Codex",
+  spokenNames: ["codex"],
+  command: "codex",
+  integration: "native-protocol",
+  traits: {
+    spawn: "supported", observe: "supported", resume: "supported", steer: "supported", stop: "supported",
+    "event-stream": "supported", "host-approval-bridge": "supported",
+  },
+  settingsVariables: ["CODEX_HOME"],
+
+  async probe(tools) {
+    const version = versionIn((await tools.run(["--version"])).stdout);
+    if (version === undefined) return { state: "unknown" };
+    try {
+      // The handshake itself is the proof that this version speaks the protocol. Reading the account sends nothing
+      // to a model and says only whether there is one.
+      const { signedIn } = await tools.exchange<{ signedIn: boolean }>(["app-server"], (channel, done) => {
+        const requests = new Requests(channel);
+        void greet(requests, channel).then(done, () => { channel.finish(); });
+        return (message) => { requests.answered(message); };
+      });
+      return { state: signedIn ? "available" : "not-signed-in", version };
+    } catch {
+      return { state: "unsupported", version };
+    }
+  },
+
+  argv: () => ["app-server"],
+  open: (launch, channel, observer) => new CodexSession(launch, channel, observer),
+};
+
+class CodexSession implements AgentSession {
+  readonly #launch: AgentLaunch;
+  readonly #channel: AgentChannel;
+  readonly #observer: AgentObserver;
+  readonly #requests: Requests;
+  #threadId: string | undefined;
+  #turnId: string | undefined;
+  #lastMessage = "";
+  /** The files each proposed change is about, by item. The question about a change carries only the item's id. */
+  readonly #changes = new Map<string, string>();
+  #settled: AgentOutcome | undefined;
+  #closed = false;
+
+  constructor(launch: AgentLaunch, channel: AgentChannel, observer: AgentObserver) {
+    this.#launch = launch;
+    this.#channel = channel;
+    this.#observer = observer;
+    this.#requests = new Requests(channel);
+  }
+
+  begin(): void {
+    void this.#start().catch((cause: unknown) => {
+      const detail = cause instanceof Refused ? cause.detail : undefined;
+      this.#end({ kind: "failed", reason: "error", ...(detail === undefined ? {} : { detail }) });
+    });
+  }
+
+  receive(message: Record<string, unknown>): void {
+    if (this.#requests.answered(message)) return;
+    if (typeof message.method !== "string") return;
+    const params = record(message.params);
+    if (typeof message.id === "number" || typeof message.id === "string") {
+      void this.#question(message.id, message.method, params);
+      return;
+    }
+    // A server can speak for several threads, and only this run's own says anything about this run. The page shows turn
+    // events both with and without a thread id, so one that names no thread is matched by its turn instead.
+    if (this.#threadId === undefined || (params.threadId !== undefined && params.threadId !== this.#threadId)) return;
+    switch (message.method) {
+      case "turn/started": {
+        const { id } = record(params.turn);
+        if (typeof id === "string") this.#turnId ??= id;
+        return;
+      }
+      case "item/started": {
+        const item = record(params.item);
+        const paths = (Array.isArray(item.changes) ? item.changes : []).flatMap((change) => {
+          const { path, kind } = record(change);
+          // A file that is moved is written where it goes, which is the part a person has to see.
+          const { move_path: moved } = record(kind);
+          return moved === null || moved === undefined ? [path] : [path, moved];
+        });
+        if (item.type === "fileChange" && typeof item.id === "string" && paths.length > 0 && paths.every((path) => typeof path === "string")) {
+          this.#changes.set(item.id, paths.join(", "));
+        }
+        return;
+      }
+      case "item/completed": {
+        if (params.turnId !== undefined && this.#turnId !== undefined && params.turnId !== this.#turnId) return;
+        const item = record(params.item);
+        if (item.type !== "agentMessage") return;
+        const said = text(item.text);
+        if (said === undefined) return;
+        this.#lastMessage = said;
+        this.#observer.said(said);
+        return;
+      }
+      case "turn/completed":
+        this.#turnEnded(record(params.turn));
+        return;
+      default:
+        return;
+    }
+  }
+
+  async steer(words: string): Promise<SteerResult> {
+    const { threadId, turnId } = { threadId: this.#threadId, turnId: this.#turnId };
+    if (this.#closed || this.#settled !== undefined || threadId === undefined || turnId === undefined) return "refused";
+    try {
+      // The turn named here has to be the one still running, so guidance never lands on a later one.
+      const answer = await this.#requests.ask("turn/steer", {
+        threadId, expectedTurnId: turnId, input: [{ type: "text", text: words }],
+      });
+      return answer.turnId === turnId ? "accepted" : "refused";
+    } catch {
+      return "refused";
+    }
+  }
+
+  ended(): void {
+    this.#closed = true;
+    this.#requests.end();
+  }
+
+  outcome(): AgentOutcome | undefined {
+    return this.#settled;
+  }
+
+  async #start(): Promise<void> {
+    const { cwd, prompt, posture, mode, resume } = this.#launch;
+    if (!(await greet(this.#requests, this.#channel)).signedIn) {
+      this.#end({ kind: "failed", reason: "signed-out" });
+      return;
+    }
+    const review = mode === "review";
+    const full = posture === "full-access" && !review;
+    const approvalPolicy = review || full ? "never" : "on-request";
+    // Opened able to write, Codex marks the project as trusted in the person's own settings, for good, and loads what the
+    // repository configures, which it runs outside the sandbox. So a thread opens reading, and its turn says what it may do.
+    const access = { cwd, approvalPolicy, approvalsReviewer: "user", sandbox: "read-only" };
+    let opened: Record<string, unknown>;
+    try {
+      opened = resume === undefined
+        ? await this.#requests.ask("thread/start", { ...access, serviceName: CLIENT.name })
+        : await this.#requests.ask("thread/resume", { ...access, threadId: resume, excludeTurns: true });
+    } catch (cause) {
+      if (resume === undefined || this.#closed) throw cause;
+      const detail = cause instanceof Refused ? cause.detail : undefined;
+      this.#end({ kind: "failed", reason: "no-session", ...(detail === undefined ? {} : { detail }) });
+      return;
+    }
+    const threadId = record(opened.thread).id;
+    // A different thread than the one asked for is not the session this run was given.
+    if (typeof threadId !== "string" || (resume !== undefined && threadId !== resume)) {
+      this.#end({ kind: "failed", reason: resume === undefined ? "error" : "no-session" });
+      return;
+    }
+    this.#threadId = threadId;
+    this.#observer.session(threadId);
+    const { turn } = await this.#requests.ask("turn/start", {
+      threadId, cwd, approvalPolicy, approvalsReviewer: "user",
+      input: [{ type: "text", text: prompt }],
+      sandboxPolicy: review
+        ? { type: "readOnly" }
+        : full
+          ? { type: "dangerFullAccess" }
+          // The shared temporary folder is out; TMPDIR is this run's own (see `runAgentProcess`).
+          : { type: "workspaceWrite", writableRoots: [cwd], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: false },
+    });
+    const turnId = record(turn).id;
+    if (typeof turnId !== "string") throw new Refused(undefined);
+    this.#turnId ??= turnId;
+  }
+
+  #turnEnded(turn: Record<string, unknown>): void {
+    if (this.#turnId !== undefined && turn.id !== this.#turnId) return;
+    if (turn.status === "completed") {
+      this.#end({ kind: "finished", text: this.#lastMessage });
+      return;
+    }
+    const error = record(turn.error);
+    const detail = text(error.message, 600);
+    this.#end({
+      kind: "failed",
+      reason: error.codexErrorInfo === "unauthorized" ? "signed-out" : "error",
+      ...(detail === undefined ? {} : { detail }),
+    });
+  }
+
+  async #question(id: number | string, method: string, params: Record<string, unknown>): Promise<void> {
+    const reply = (result: Record<string, unknown>): void => {
+      if (!this.#closed) this.#channel.send({ id, result });
+    };
+    const mine = this.#threadId !== undefined && params.threadId === this.#threadId && this.#settled === undefined &&
+      (this.#turnId === undefined || params.turnId === this.#turnId);
+    switch (method) {
+      case "item/commandExecution/requestApproval": {
+        const network = record(params.networkApprovalContext);
+        const host = text(network.host, 253);
+        const command = whole(Array.isArray(params.command) ? params.command.join(" ") : params.command);
+        const target = host ?? command;
+        // A question that names nothing cannot be answered by someone who has to decide what they are allowing.
+        const allowed = mine && target !== undefined && await this.#observer.ask({
+          kind: host === undefined ? "command" : "network",
+          target,
+          ...optional("cwd", text(params.cwd, 1_000)),
+          ...optional("reason", text(params.reason, 500)),
+        });
+        if (!allowed) this.#observer.refused();
+        reply({ decision: allowed ? "accept" : "decline" });
+        return;
+      }
+      case "item/fileChange/requestApproval": {
+        // `grantRoot` asks for a folder for the rest of the session, which is more than one decision can cover.
+        const root = text(params.grantRoot, 1_000);
+        const target = whole(this.#changes.get(String(params.itemId)));
+        const allowed = mine && root === undefined && target !== undefined && await this.#observer.ask({
+          kind: "files", target, ...optional("reason", text(params.reason, 500)),
+        });
+        if (!allowed) this.#observer.refused();
+        reply({ decision: allowed ? "accept" : "decline" });
+        return;
+      }
+      case "item/permissions/requestApproval":
+        this.#observer.refused();
+        reply({ permissions: {} });
+        return;
+      case "mcpServer/elicitation/request":
+        this.#observer.refused();
+        reply({ action: "decline", content: null });
+        return;
+      default:
+        if (!this.#closed) this.#channel.send({ id, error: { code: -32601, message: "not supported by this client" } });
+    }
+  }
+
+  #end(outcome: AgentOutcome): void {
+    if (this.#closed || this.#settled !== undefined) return;
+    this.#settled = outcome;
+    this.#channel.finish();
+  }
+}
+
+/** What a yes would cover, only when all of it can be shown. */
+function whole(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= MAX_ASKED_CHARS ? text(value) : undefined;
+}
+
+function optional<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {
+  return value === undefined ? {} : ({ [key]: value } as Record<K, string>);
+}

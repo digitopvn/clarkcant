@@ -1469,6 +1469,12 @@ Each option has a 1–2 line concrete description.
   the next request; running work is not stopped when the limit is lowered. The conversation's main turn is never
   counted against the limit.
 
+**Coding agents**
+
+- each agent the node knows how to run, with its state in words and its version, as the node just found them;
+- segmented control for how much one may touch, only its own copy (default) or everything the person can, with one
+  sentence on what the choice means. No choice is shown as made until the node has said what is stored.
+
 **Safety controls**
 
 - Emergency stop all active tasks;

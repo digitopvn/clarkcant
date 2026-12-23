@@ -1,0 +1,92 @@
+/**
+ * A stand-in for `codex app-server`, with the requests and notifications its documentation describes. Never a model,
+ * never a network.
+ */
+import { randomUUID } from "node:crypto";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { follow, lines, note, writer } from "./script.mjs";
+
+const { CODEX_HOME: home } = process.env;
+if (process.argv[2] === "--version") {
+  process.stdout.write("codex-cli 0.150.0\n");
+  process.exit(0);
+}
+
+const send = writer();
+const threads = join(home, "threads");
+mkdirSync(threads, { recursive: true });
+let turnId;
+const waiting = new Map();
+let nextId = 900;
+
+function ask(threadId) {
+  return (command) => new Promise((resolve) => {
+    const id = nextId++;
+    waiting.set(id, resolve);
+    void send({ method: "item/commandExecution/requestApproval", id, params: {
+      threadId, turnId, itemId: "item_1", command, cwd: process.cwd(), reason: "it needs the network",
+    } });
+  });
+}
+
+async function run(threadId, words, readOnly) {
+  await send({ method: "turn/started", params: { threadId, turn: { id: turnId, status: "inProgress" } } });
+  await send({ method: "thread/something/new", params: { threadId, value: true } });
+  // Another thread of the same server. Nothing it says is about this run.
+  await send({ method: "turn/completed", params: { threadId: "thr_other", turn: { id: "turn_other", status: "completed" } } });
+  const { error } = await follow(words, home, { readOnly, ask: ask(threadId) });
+  const said = /BEGIN (\S+)/u.test(words) ? "account.ts:1 returns a constant, so every caller gets the same id." : "Đã xong phần được giao.";
+  await send({ method: "item/completed", params: { threadId, turnId, item: { id: "item_2", type: "agentMessage", text: said } } });
+  await send({ method: "turn/completed", params: { threadId, turn: error === undefined
+    ? { id: turnId, status: "completed" } : { id: turnId, status: "failed", error: { message: error } } } });
+}
+
+for await (const message of lines()) {
+  const { id, method, params = {} } = message;
+  if (method === undefined) {
+    waiting.get(id)?.(message.result?.decision ?? message.error);
+    waiting.delete(id);
+    continue;
+  }
+  const answer = (result) => send({ id, result });
+  switch (method) {
+    case "initialize":
+      await answer({ userAgent: "fake" });
+      break;
+    case "account/read":
+      await answer(existsSync(join(home, "signed-out"))
+        ? { account: null, requiresOpenaiAuth: true } : { account: { type: "chatgpt" }, requiresOpenaiAuth: true });
+      break;
+    case "thread/start": {
+      const threadId = `thr_${randomUUID()}`;
+      writeFileSync(join(threads, threadId), "");
+      note(home, "launches", { method, params, temp: process.env.TMPDIR });
+      await answer({ thread: { id: threadId } });
+      break;
+    }
+    case "thread/resume":
+      note(home, "launches", { method, params, temp: process.env.TMPDIR });
+      await (existsSync(join(threads, params.threadId))
+        ? answer({ thread: { id: params.threadId } }) : send({ id, error: { code: -32600, message: "thread not found" } }));
+      break;
+    case "turn/start":
+      turnId = `turn_${randomUUID()}`;
+      note(home, "turns", { params });
+      await answer({ turn: { id: turnId, status: "inProgress" } });
+      void run(params.threadId, params.input.map(({ text }) => text).join("\n"), params.sandboxPolicy.type === "readOnly");
+      break;
+    case "turn/steer":
+      if (params.expectedTurnId !== turnId) {
+        await send({ id, error: { code: -32600, message: "no such active turn" } });
+        break;
+      }
+      note(home, "heard", { threadId: params.threadId, words: params.input.map(({ text }) => text).join("\n") });
+      await answer({ turnId });
+      break;
+    default:
+      if (id !== undefined) await send({ id, error: { code: -32601, message: "unknown method" } });
+  }
+}
+process.exit(0);

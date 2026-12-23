@@ -4,6 +4,7 @@ import { imageEditOfTask, listSecretMetadata } from "@clarkcant/storage";
 
 import { withholdFromChildren } from "../child-env.ts";
 import { answerUncertain } from "../delegation-handlers.ts";
+import { interruptedAgentText, recoverCodingAgentRuns } from "../coding-agents/recovery.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { noticeText } from "../notice-text.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
@@ -176,6 +177,9 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
     nodeId: nodeId as Principal["nodeId"],
   };
   recoverReadmeTasks(services);
+  const { db } = runtime;
+  // Before the rows that record their processes are closed.
+  recoverCodingAgentRuns({ db, nodeId, now: () => nowInstant(), newId: services.conductor.newId, nodeBootId, machineBootId: machineBootId() });
   return recoverUnfinishedWork({
     db: runtime.db,
     nodeId,
@@ -188,6 +192,7 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
       appendHostReply(services, { conversationId, text, at: nowInstant() });
     },
     text: ownerHostText(runtime),
+    interruptedText: (taskId, goal) => interruptedAgentText(db, ownerLocale(runtime), taskId, goal),
     rerun: (run) => {
       const started = startBackgroundWork(services, owner, () => nowInstant(), run.conversationId, run.requestText, {
         workId: run.workId,

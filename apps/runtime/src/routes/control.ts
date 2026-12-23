@@ -7,7 +7,8 @@ import { getWorkRun } from "@clarkcant/storage";
 import { performEmergencyStop } from "../application/emergency-stop.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
 import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
-import { ownerHostText } from "../host-text.ts";
+import { agentTexts } from "../coding-agents/texts.ts";
+import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
 import { answerApprovalDecision } from "../delegation-handlers.ts";
 import { decideTaskApprovalForNode, stopTask } from "../task-dispatch.ts";
@@ -267,6 +268,13 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     segments[4] === "decide" &&
     request.method === "POST"
   ) {
+    // The relays, MCP and the CLI refuse this before it gets here. What it can allow includes a coding agent with full
+    // access to this machine, so a request one of them marked is refused here as well.
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, request.method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
     const taskId = decodeURIComponent(segments[1] ?? "");
     const approvalId = decodeURIComponent(segments[3] ?? "");
     const parsed = readJson(request);
@@ -284,6 +292,17 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       nodeId: runtime.identity.nodeId as Principal["nodeId"],
     };
     const at = deps.at() as never;
+    // A question from a coding agent that is running now: the answer goes to its process, and its task runs on.
+    const answered = services.taskDispatch?.decideAgentRequest?.({
+      taskId, approvalId, decision, decidingPrincipal: owner, seenOperationDigest: digest,
+    });
+    if (answered !== undefined) {
+      if (!answered.ok) return fail(409, answered.code, answered.message);
+      const { conversationId, agent } = answered;
+      const words = agentTexts(ownerLocale(runtime));
+      appendHostReply(services, { conversationId, at, text: (decision === "granted" ? words.requestGranted : words.requestDenied)(agent) });
+      return json(200, { decision, taskId, redispatched: false, timeline: buildTimeline(services, { conversationId }) });
+    }
     const decided = decideTaskApprovalForNode(
       {
         coordination: { db: runtime.db, nodeId: runtime.identity.nodeId, now: () => at, newId: services.conductor.newId },

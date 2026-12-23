@@ -41,6 +41,8 @@ export interface WorkView {
   kind: WorkKind;
   title: string;
   state: WorkState;
+  /** The installed coding agent doing the work, by the name it goes by, when one is. */
+  agent?: string;
   conversationId?: string;
   startedAt: string;
   endedAt?: string;

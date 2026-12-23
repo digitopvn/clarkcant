@@ -2056,6 +2056,35 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 51,
+    name: "coding_agent_runs",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Which installed coding agent owns a run, what it was let touch, and its own session id, written before the
+        -- agent starts. The partial index is what keeps two open runs out of one working copy, whoever asks.
+        CREATE TABLE coding_agent_runs (
+          run_id             TEXT PRIMARY KEY,
+          task_id            TEXT NOT NULL,
+          node_id            TEXT NOT NULL,
+          conversation_id    TEXT NOT NULL,
+          runtime_id         TEXT NOT NULL,
+          runtime_name       TEXT NOT NULL,
+          runtime_version    TEXT,
+          posture            TEXT NOT NULL CHECK (posture IN ('restricted','full-access')),
+          checkout_task_id   TEXT NOT NULL,
+          native_session_id  TEXT,
+          state              TEXT NOT NULL,
+          started_at         TEXT NOT NULL,
+          ended_at           TEXT
+        );
+        CREATE UNIQUE INDEX idx_coding_agent_checkout ON coding_agent_runs(node_id, checkout_task_id) WHERE ended_at IS NULL;
+        CREATE INDEX idx_coding_agent_task ON coding_agent_runs(task_id);
+        CREATE INDEX idx_coding_agent_conversation ON coding_agent_runs(conversation_id, started_at);
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

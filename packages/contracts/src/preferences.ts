@@ -20,6 +20,7 @@
 
 import { z } from "zod";
 
+import { CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_CODING_AGENT_POSTURE, codingAgentPostureSchema } from "./coding-agents.ts";
 import { DECISION_PROVIDER_PREFERENCE, decisionProviderPreferenceSchema } from "./decision-provider.ts";
 import { GUARD_CLASSES, guardClassSchema, jevUnavailablePolicySchema } from "./execution.ts";
 import { IMAGE_EDIT_ALLOWANCE_PREFERENCE, imageEditAllowanceSchema } from "./image-edits.ts";
@@ -729,6 +730,14 @@ export const PREFERENCE_REGISTRY = {
     applies: "immediate",
     default: 3,
     schema: backgroundLimitSchema,
+  },
+  // Per node: what a coding agent may touch is a decision about the machine it is installed on. Person-only to write.
+  [CODING_AGENT_POSTURE_PREFERENCE]: {
+    key: CODING_AGENT_POSTURE_PREFERENCE,
+    scope: "node",
+    applies: "immediate",
+    default: DEFAULT_CODING_AGENT_POSTURE,
+    schema: codingAgentPostureSchema,
   },
   "ai.modelFavorites": {
     key: "ai.modelFavorites",

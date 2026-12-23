@@ -222,7 +222,7 @@ export function GitObservationView({ binding, ordinal, multiple, result, onCheck
             {patchReview.findings}
           </pre>
           <p className="cc-freshness" style={{ margin: 0 }}>
-            {fillMessage(t("blocks.patchReview.usage"), {
+            {patchReview.tokens === undefined ? patchReview.model : fillMessage(t("blocks.patchReview.usage"), {
               model: patchReview.model, tokens: patchReview.tokens.toLocaleString(locale),
             })}
             {patchReview.estimatedCostUsd !== undefined && fillMessage(t("blocks.patchReview.cost"), {

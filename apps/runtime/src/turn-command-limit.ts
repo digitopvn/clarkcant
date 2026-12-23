@@ -75,6 +75,9 @@ export function allowedWithoutCommands(name: string, params?: Record<string, unk
     case "place_widget":
     case "perform_widget_action":
       return !params || params.action === "list";
+    // An agent runs commands of its own, so nothing is started or told to go on while the person said none.
+    case "use_coding_agent":
+      return !params || params.action === "list";
     case "develop_widget":
       return !params || params.action === "status" || params.action === "stop";
     default:

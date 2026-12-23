@@ -25,6 +25,7 @@ import { listPendingCapabilityApprovals } from "./application/package-install.ts
 import { QUESTION_TTL_MS, pendingForConversation } from "./interactions.ts";
 import { noticeActionsFor } from "./notice-actions.ts";
 import { noticeReachChange, noticeUnreadFields } from "./package-reach-change.ts";
+import { AGENT_REQUEST_DIGEST } from "./coding-agents/agent-requests.ts";
 import { interactionDepsFor } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -65,8 +66,10 @@ export type InboxServices = Pick<NodeServices, "runtime" | "conductor" | "search
 const RECENT_MESSAGES = 2000;
 
 const PENDING_CARD_ROWS = `FROM approvals WHERE task_id IS NULL AND decision = 'pending' AND expires_at > ?`;
+// A task parked for an approval, or one still running whose coding agent asks to go past its limits.
 const PENDING_TASK_ROWS = `FROM approvals JOIN tasks USING (task_id)
-  WHERE decision = 'pending' AND expires_at > ? AND state = 'waiting_approval'`;
+  WHERE decision = 'pending' AND expires_at > ? AND (state = 'waiting_approval'
+    OR (state = 'running' AND operation_digest LIKE '${AGENT_REQUEST_DIGEST}%'))`;
 
 /**
  * Does this conversation still have an approval the person can decide? Use the decision route's

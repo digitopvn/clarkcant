@@ -616,6 +616,14 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
             dispatcher: () => deps.services().taskDispatch,
           },
         } : {}),
+        // "Have Codex do this": offered where agents can be run, whether or not one is installed, so asking for a
+        // missing one gets told what is missing.
+        ...(turn.userMessageId && turn.signal && deps.services().codingAgents ? {
+          codingAgents: {
+            services: deps.services, conversationId: turn.conversationId, principalId: search.principalId,
+            origin: turn.origin, userMessageId: turn.userMessageId, signal: turn.signal,
+          },
+        } : {}),
         // The same action as the Settings buttons, so a spoken or typed "uninstall it" and a click are one path.
         packages: {
           packages: packageInstallDepsOf(deps.services()),

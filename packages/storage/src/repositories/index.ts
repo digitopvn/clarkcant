@@ -24,6 +24,7 @@ export * from "./attachments.ts";
 export * from "./artifact-refs.ts";
 export * from "./memory.ts";
 export * from "./work-runs.ts";
+export * from "./coding-agent-runs.ts";
 export * from "./skipped-versions.ts";
 export * from "./notifications.ts";
 export * from "./widget-semantic.ts";

@@ -51,6 +51,7 @@ import type { PackageJobHost } from "./job-host.ts";
 import type { BrowserTokenBroker } from "./browser-token-broker.ts";
 import { PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
 import { BROWSER_TASK_CAPABILITY, BROWSER_TASK_NOT_ROUTABLE } from "./task-browser.ts";
+import type { CodingAgentHost } from "./coding-agents/run.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 import type { createPatchReviewer } from "./selected-patch-review.ts";
 import type { ChannelService } from "./channels/channel-service.ts";
@@ -308,6 +309,8 @@ export interface NodeServices {
    * scripted journey never asked to see.
    */
   taskDispatch?: TaskDispatcher;
+  /** The coding agents installed on this node, as the dispatcher runs them. Absent on a fixture node, like the dispatcher. */
+  codingAgents?: CodingAgentHost;
   /** Only a configured node can accept an explicit review of a selected-file patch. */
   reviewSelectedPatch?: ReturnType<typeof createPatchReviewer>;
   /**

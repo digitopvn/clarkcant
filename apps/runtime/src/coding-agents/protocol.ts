@@ -1,0 +1,138 @@
+import type { CodingAgentPosture, RuntimeFeatureName, RuntimeIntegration, RuntimeId } from "@clarkcant/contracts";
+
+/**
+ * What the host needs from a coding agent installed on this node, whatever protocol it speaks.
+ *
+ * An adapter turns one agent's documented, structured protocol into these few facts and back. It decides nothing about
+ * the run: which working copy it gets, what it may touch, when it is stopped and how the task settles stay with the
+ * dispatcher. Everything here comes from structured events. Words an agent writes are passed on as its words.
+ */
+
+export interface AgentLaunch {
+  /** The working copy the agent runs in, and in the restricted posture the only place it may write. */
+  cwd: string;
+  prompt: string;
+  posture: CodingAgentPosture;
+  /** `review` reads and answers; it may change nothing, whatever the posture. */
+  mode: "write" | "review";
+  /** A fresh id, for an agent that lets the caller name the new session. */
+  sessionId: string;
+  /** The session to go on with, by the agent's own id for it. */
+  resume?: string;
+}
+
+/** Something the agent asks before doing. `summary` is the agent's own description, quoted to the person as such. */
+export interface AgentQuestion {
+  kind: "command" | "files" | "network";
+  /** The command line, the files or the host it is about. */
+  target?: string;
+  /** Where a command would run, when the agent said so. */
+  cwd?: string;
+  reason?: string;
+}
+
+export interface AgentUsage {
+  tokens?: number;
+  inputTokens?: number;
+  outputTokens?: number;
+  estimatedCostUsd?: number;
+}
+
+/** How the agent said its work ended, in its own structured terms. Absent until it said so. */
+export type AgentOutcome =
+  | { kind: "finished"; text: string; usage?: AgentUsage }
+  | { kind: "failed"; reason: "error" | "signed-out" | "no-session"; detail?: string; usage?: AgentUsage };
+
+/** What the host hears while a run is going. */
+export interface AgentObserver {
+  /** The agent named its session, and its version when it says one. */
+  session(id: string, version?: string): void;
+  /** The agent's latest message to the reader. */
+  said(text: string): void;
+  /** Ask the person. Only a `true` allows it, and only this once. */
+  ask(question: AgentQuestion): Promise<boolean>;
+  /** The agent was refused something it wanted, by its own restricted mode or by the host. */
+  refused(): void;
+}
+
+export interface AgentChannel {
+  send(message: Record<string, unknown>): void;
+  /** Close the agent's input: nothing more will be said to it, so it can finish and exit. */
+  finish(): void;
+}
+
+/**
+ * What became of guidance given to a running session. `accepted`: the agent confirmed it. `sent`: it was handed over
+ * and the agent has not confirmed it yet. `refused`: the session is not taking any.
+ */
+export type SteerResult = "accepted" | "sent" | "refused";
+
+/** One conversation with one agent process. */
+export interface AgentSession {
+  begin(): void;
+  receive(message: Record<string, unknown>): void;
+  steer(text: string): Promise<SteerResult>;
+  /** The process has ended: nothing waiting on it will be answered. */
+  ended(): void;
+  outcome(): AgentOutcome | undefined;
+}
+
+/** What a look at an installed agent established, without starting a session or needing a sign-in. */
+export interface AgentProbe {
+  state: "available" | "not-signed-in" | "unsupported" | "unknown";
+  version?: string;
+}
+
+/** Runs the agent's own status commands for a probe. Never a session, and never one that sends anything to a model. */
+export interface AgentProbeTools {
+  run(args: readonly string[]): Promise<{ code: number | null; stdout: string }>;
+  /** Exchange messages with the agent's protocol server until `done`, then end it. Rejects when it does not answer. */
+  exchange<T>(args: readonly string[], talk: (channel: AgentChannel, done: (value: T) => void) => (message: Record<string, unknown>) => void): Promise<T>;
+}
+
+export interface CodingAgentAdapter {
+  /** Clark's own name for it on every node; the display name is what a person calls it. */
+  runtimeId: RuntimeId;
+  displayName: string;
+  /** Other ways a person says it, for matching what they asked. Lower case. */
+  spokenNames: readonly string[];
+  command: string;
+  integration: RuntimeIntegration;
+  /** The traits this adapter uses and the agent documents. Claimed only once a probe found a version that has them. */
+  traits: Partial<Record<RuntimeFeatureName, "supported" | "unsupported">>;
+  /** Environment names holding where the agent keeps its settings, passed on when the person set them. Never a key. */
+  settingsVariables: readonly string[];
+  environment?: Readonly<Record<string, string>>;
+  probe(tools: AgentProbeTools): Promise<AgentProbe>;
+  argv(launch: AgentLaunch): string[];
+  open(launch: AgentLaunch, channel: AgentChannel, observer: AgentObserver): AgentSession;
+}
+
+/** The longest text of an agent's kept from one message. The rest stays in the agent's own session. */
+export const MAX_AGENT_TEXT = 8_000;
+
+export function record(value: unknown): Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+}
+
+export function text(value: unknown, max = MAX_AGENT_TEXT): string | undefined {
+  return typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, max) : undefined;
+}
+
+export function count(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;
+}
+
+/** `1.2.3` anywhere in a version line. An agent that prints none has no version, which is not the same as an old one. */
+export function versionIn(output: string): string | undefined {
+  return /(?:^|[\s(v])(\d+\.\d+\.\d+)(?=$|[\s)+-])/u.exec(output.slice(0, 500))?.[1];
+}
+
+export function atLeast(version: string, minimum: string): boolean {
+  const [a, b] = [version, minimum].map((value) => value.split(".").map(Number));
+  for (let i = 0; i < 3; i += 1) {
+    const [x, y] = [a?.[i] ?? 0, b?.[i] ?? 0];
+    if (x !== y) return x > y;
+  }
+  return true;
+}

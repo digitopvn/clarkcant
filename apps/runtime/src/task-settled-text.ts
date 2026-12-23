@@ -1,6 +1,7 @@
 import type { AppIntentLocale, DataClass } from "@clarkcant/contracts";
 import type { PolicyRefusal, TaskSettleReason } from "@clarkcant/core";
 
+import { type CodingAgentRefusal, codingAgentProblemMessage } from "./coding-agents/texts.ts";
 import { dispatchRefusalOwnerText, settleReasonOwnerText } from "./task-settled-owner-text.ts";
 import { dataClassTaskRefusal } from "./send-boundary.ts";
 
@@ -35,6 +36,8 @@ export type DispatchRefusal =
   | { code: "stopped-during-run" }
   | { code: "token-budget"; maxTokens: number; used: number }
   | { code: "worker-failed"; detail: string }
+  /** A coding agent installed on this node: why it was not started, or did not finish. */
+  | CodingAgentRefusal
   | { code: "shutting-down" }
   | { code: "queue-full"; running: number; waiting: number };
 
@@ -93,6 +96,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return `the token budget of ${String(reason.maxTokens)} was exceeded (the worker used ${String(reason.used)}); the run already happened but is not accepted, and can be retried with a higher budget`;
     case "worker-failed":
       return `the worker could not run: ${reason.detail}`;
+    case "coding-agent":
+      return codingAgentProblemMessage(reason);
     case "shutting-down":
       return "this node is shutting down; the task was not run and can be retried once the node is back";
     case "queue-full":

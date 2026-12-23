@@ -76,12 +76,13 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     about: "running commands and terminals",
   },
   work: {
-    tools: ["list_work", "stop_work", "start_browser_task", "capture_project_homepage", "find_runtime"],
+    tools: ["list_work", "stop_work", "start_browser_task", "use_coding_agent", "capture_project_homepage", "find_runtime"],
     hints: [
       "task", "tasks", "viec", "cong viec", "background", "chay nen", "stop", "dừng", "huy", "cancel", "browser",
       "trinh duyet", "website", "web", "site", "homepage", "home page", "trang", "runtime", "worker", "dang chay", "running",
+      "claude", "codex", "coding agent", "agent lap trinh",
     ],
-    about: "background work: listing, stopping or starting tasks and browser tasks",
+    about: "background work: listing, stopping or starting tasks and browser tasks, and handing work to Claude Code or Codex",
   },
   interface: {
     tools: ["control_app", "inspect_ui", "set_map_tiles"],

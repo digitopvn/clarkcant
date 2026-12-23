@@ -2,7 +2,7 @@
 
 > [English](adaptive-substrate.md) (mặc định) · Tiếng Việt
 
-**Ngày:** 06/10/2026 · **Trạng thái:** kiến trúc mục tiêu, **chưa ship**. Chủ sở hữu: epic [#507](https://github.com/digitopvn/clarkcant/issues/507). Hiện chỉ có các typed contract liệt kê ở §9; chưa có runtime nào đọc chúng, và chưa có hành vi nào người dùng thấy được trong tài liệu này. [system-architecture.vi.md](system-architecture.vi.md) cùng [sơ đồ](system-architecture.png) mô tả những gì đang chạy; khi tài liệu này và một trong hai tài liệu đó khác nhau về hiện trạng, các tài liệu đó được ưu tiên.
+**Ngày:** 06/10/2026 · **Trạng thái:** kiến trúc mục tiêu, **phần lớn chưa ship**. Chủ sở hữu: epic [#507](https://github.com/digitopvn/clarkcant/issues/507). Hiện có các typed contract liệt kê ở §9 và một chỗ dùng đầu tiên của các contract về runtime: người dùng giao việc được cho Claude Code hoặc Codex cài trên node ([§4](#4-agent-runtime-fabric)). Ngoài ra chưa có hành vi nào trong tài liệu này dùng được. [system-architecture.vi.md](system-architecture.vi.md) cùng [sơ đồ](system-architecture.png) mô tả những gì đang chạy; khi tài liệu này và một trong hai tài liệu đó khác nhau về hiện trạng, các tài liệu đó được ưu tiên.
 
 ## 1. Vì sao
 
@@ -66,7 +66,7 @@ Không thêm tầng nào vào [system-architecture.png](system-architecture.png)
 
 ## 4. Agent runtime fabric
 
-Clark chạy việc qua nhiều agent runtime — runtime đi kèm hiện nay, các coding agent khác cài sẵn về sau — mà không giả định chúng ngang nhau.
+Clark chạy việc qua nhiều agent runtime — runtime đi kèm và các coding agent cài trên node — mà không giả định chúng ngang nhau. Phần đang chạy cho agent đã cài được mô tả ở [system-architecture.vi.md §7.3](system-architecture.vi.md); tham gia hoặc quan sát một session Clark không khởi chạy, runtime trên node khác và tự chọn runtime khi người dùng không nêu tên vẫn là mục tiêu.
 
 - Mỗi runtime được mô tả bằng một `RuntimeDescriptor`: id mờ của Clark, tên hiển thị chỉ là dữ liệu, node chứa nó, cách Clark tích hợp, và một bản ghi `RuntimeFeatures`. Mỗi đặc tính (spawn, attach, observe, resume, fork, steer, stop, event stream, session history, model catalogue, model switching, usage, provider quota, kiểm kê extension/skill/MCP, host approval bridge) được trả lời độc lập là `supported`, `unsupported` hoặc `unknown`. `unknown` không bao giờ được coi là hỗ trợ.
 - Thứ tự ưu tiên tích hợp, có cấu trúc nhất trước: native SDK, native protocol (RPC / app server), CLI có cấu trúc, đọc session đã lưu, đọc terminal chỉ khi không còn cách nào khác.
@@ -114,7 +114,7 @@ Main Clark giữ một `RuntimeSessionSynopsis` có giới hạn cho mỗi sessi
 | `IngressMode` | [`ingress-mode.ts`](../packages/contracts/src/ingress-mode.ts) | Cách sự kiện của một nguồn tới node (`webhook`, `poll`, `long-poll`, `stream`, `gateway`, `relay`, `local-watch`), dùng chung cho kênh và facet nguồn signal |
 | `ChannelAdapter`, `ChannelCapabilities`, `ChannelEvent`, `ChannelBinding`, `ChannelGrantRef`, `ExternalMessageLink`, `ChannelReplyRoute`, `ChannelDeliveryReceipt` | [`channels.ts`](../packages/contracts/src/channels.ts) | Kênh nhắn tin bên ngoài trung lập với nhà cung cấp ([#199](https://github.com/digitopvn/clarkcant/issues/199)); id của liên kết kênh được dự định là `target` mà `DeliveryTarget` dạng kênh của một envelope nêu tên, khi bộ định tuyến gửi của [#526](https://github.com/digitopvn/clarkcant/issues/526) hoàn thành |
 
-Chưa contract nào nằm trên một bề mặt công khai; [open-interfaces.vi.md](open-interfaces.vi.md) không đổi cho tới khi có.
+`GET /coding-agents` trả một `RuntimeDescriptor` cho mỗi coding agent đã cài; xem [open-interfaces.vi.md](open-interfaces.vi.md). Các contract còn lại chưa nằm trên bề mặt công khai nào.
 
 ## 10. Thứ tự công việc
 

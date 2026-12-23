@@ -81,6 +81,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/calendar",
     "/capabilities",
     "/changelog",
+    "/coding-agents",
     "/command",
     "/composer",
     "/connections",
