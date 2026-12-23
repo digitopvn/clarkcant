@@ -16,6 +16,7 @@ import {
 
 import { numbersGone, readLensTurn } from "../lens-turn.ts";
 import { interpretDecision } from "../spoken-decision.ts";
+import { readAnswer } from "./answers.ts";
 import { askTarget, takeTargetQuestion, type TargetQuestion } from "./questions.ts";
 import { OPTIONS_MAX, resolveReferences, type Describe, type TurnEvidence, type TurnTarget } from "./resolve.ts";
 
@@ -81,7 +82,8 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   if (outcomes.some((outcome) => "unknown" in outcome)) return { kind: "none" };
   const anything = outcomes.some((outcome) => "found" in outcome || ("options" in outcome && outcome.options.length > 0));
   // "Cái này là gì?" with nothing chosen is about the conversation. "Xóa cái này" is not about anything else.
-  if (!anything && (read.verb === null || evidence.snapshot.things.length === 0)) return { kind: "none" };
+  // In the conversation it is: "bỏ cái đó đi" there is as often about what was just said.
+  if (!anything && (read.verb === null || evidence.snapshot.surface === "chat" || evidence.snapshot.things.length === 0)) return { kind: "none" };
   if (read.verb === null && !outcomes.some((outcome) => "found" in outcome) && read.references.every((reference) => reference.by === "this")) return { kind: "none" };
   const settled = outcomes.map((outcome) => ("found" in outcome ? outcome.found : undefined));
   const options = outcomes.map((outcome) => ("options" in outcome ? outcome.options : []));
@@ -143,9 +145,13 @@ function answerTo(question: TargetQuestion, text: string, evidence: TurnEvidence
   const again = readTurnWords(text);
   // A whole new request is that request, whatever was being asked.
   if (again?.verb != null) return undefined;
-  const folded = foldRecallText(text).replace(/\bdau tien\b/g, "1").replace(/\b(?:cuoi cung|last)\b/g, String(options.length)).replace(/ ones?$/, "");
+  const said = readAnswer(text, question.words.verb);
+  if (said === undefined) return undefined;
+  const folded = said.which.replace(/\bdau tien\b/g, "1").replace(/\b(?:cuoi cung|last)\b/g, String(options.length)).replace(/ ones?$/, "");
   const places = options.length === 0 ? undefined : choosePlaces(folded, options.map((_, at) => at + 1));
   if (places?.ok === true) return answered(places.places.flatMap((place) => options[place - 1] ?? []));
+  const spokenOf = (option: TurnTarget): RecallCandidate => describe({ ref: option.ref, label: option.label, kind: option.ref.startsWith("item:") ? "item" : "widget", itemId: option.itemId as never });
+  if (!said.names(options.map(spokenOf).flatMap(({ title, name, groupTitle, summary }) => [title, name, groupTitle, summary]))) return undefined;
   if (evidence !== undefined && !evidence.lost) {
     const pressed = [...new Set(evidence.pressed.map((press) => press.ref))];
     const among = options.filter((option) => pressed.includes(option.ref));
@@ -158,7 +164,7 @@ function answerTo(question: TargetQuestion, text: string, evidence: TurnEvidence
     const [outcome] = resolveReferences(pointed, limited, describe);
     if (outcome !== undefined && "found" in outcome) return answered(outcome.found);
   }
-  const named = recallSceneItems(text, options.map((option) => ({ ...describe({ ref: option.ref, label: option.label, kind: option.ref.startsWith("item:") ? "item" : "widget", itemId: option.itemId as never }), itemId: option.ref })));
+  const named = recallSceneItems(text, options.map((option) => ({ ...spokenOf(option), itemId: option.ref })));
   const [best] = named;
   if (best === undefined) return undefined;
   const equal = named.filter((match) => match.coverage === best.coverage && match.score === best.score).map((match) => match.itemId);

@@ -1,6 +1,6 @@
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { foldRecallText, readRecallQuery } from "./scene-recall.ts";
-import { onlyNaming, readPlaces } from "./spoken-places.ts";
+import { foldForNumbers, onlyNaming, readPlaces } from "./spoken-places.ts";
 
 /**
  * What a sentence points at: "xóa cái bên trái", "so sánh cái này với cái kia", "open the one before", "mấy ảnh vừa chụp".
@@ -260,7 +260,7 @@ export function readTurnWords(text: string): TurnWords | undefined {
 
 /**
  * A sentence as what to do and what to do it to, without the courtesies around it. `said` is the verb as it was heard,
- * because "bỏ" and "xóa" are one verb of the canvas and not always one meaning.
+ * because "bỏ" and "xóa" are one verb of the canvas and not always one meaning. `rest` is folded for reading numbers in.
  */
 export function splitTurnVerb(text: string): { verb: TurnVerb | null; said: string; rest: string } {
   const tokens = tokensOf(text);
@@ -279,8 +279,8 @@ export function splitTurnVerb(text: string): { verb: TurnVerb | null; said: stri
     // Only at the very end: "với" also joins two numbers.
     if (to === tokens.length) end = at;
   }
-  const folded = (some: readonly Token[]): string => some.map((token) => token.folded).join(" ");
-  return { verb, said: folded(tokens.slice(start, from)), rest: folded(tokens.slice(from, end)) };
+  const folded = foldForNumbers(text).split(" ");
+  return { verb, said: tokens.slice(start, from).map((token) => token.folded).join(" "), rest: folded.slice(from, end).join(" ") };
 }
 
 /** Ways to call off a question that was asked: nothing is done, and it is not asked again. */
