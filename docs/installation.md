@@ -135,7 +135,7 @@ and another signed-in browser carries it on.
    | Way in | Start the node with | Good to know |
    |---|---|---|
    | SSH tunnel | nothing extra | On your computer: `ssh -L 8765:127.0.0.1:8765 you@server`. Nothing new listens on the server's network. |
-   | HTTPS in front | `--public-origin https://clark.example.com`, or `CC_PUBLIC_ORIGIN` | TLS ends at a proxy on the server. The proxy has to pass the `Host` header through unchanged, upgrade WebSockets and not buffer answers. Keep the node's own port closed to the network. The [Docker setup with a domain](#vps-with-a-domain-name-and-https) does all of this. |
+   | HTTPS in front | `--public-origin https://clark.example.com`, or `CC_PUBLIC_ORIGIN` | TLS ends at a proxy on the server. The proxy has to pass the `Host` header through unchanged, add the browser's address to `X-Forwarded-For`, upgrade WebSockets and not buffer answers. Without `X-Forwarded-For`, a few wrong codes from anyone pause signing in for everyone. Keep the node's own port closed to the network. The [Docker setup with a domain](#vps-with-a-domain-name-and-https) does all of this. |
    | Private network such as a VPN | `--host <the server's address on it> --trusted-network` | The node does not encrypt; the network has to. Browsers allow the microphone and the clipboard button only over HTTPS or on the computer running Clark, so voice needs one of the other two. |
 
 3. On the server, run `clarkcant web code` and open the link it prints in your browser. If the tunnel uses another port
@@ -151,8 +151,9 @@ is missing, the list says so and what to do instead.
 
 A file on your own computer stays in the browser until you send it. Before that, Clark shows the file, the name of the
 server it would go to, that only this conversation uses it, and its size. An upload can be cancelled halfway and leaves
-nothing on the server. If the page is reopened first, your text comes back and the file has to be picked again. A path
-you type, such as `C:\Users\me\report.pdf`, is not looked up on the server.
+nothing on the server. If the page is reopened first, your text comes back and the file has to be picked again. If a
+one-line message names a path such as `C:\Users\me\report.pdf` or `~/report.pdf`, Clark asks which computer you mean
+instead of looking on the server. In a longer message it takes the path as one on the server.
 
 ## Signing browsers in and out
 
@@ -171,6 +172,12 @@ From a checkout, `pnpm clarkcant` runs these. Add the node's `--data-dir`, and `
   stays on the node.
 - Settings → Devices & Voice lists the same browsers and can sign them out too. A new code comes only from the command.
 - If a code is refused as already used and it was not you, run `clarkcant web revoke --all`.
+- A signed-in browser can do what you can do in Clark, terminals and commands included, so it can read any file the
+  node's own account can. Signing it out does not take back what it has read. If a stranger was signed in, also stop the
+  node, replace the value of `localToken` in `<data-dir>/identity.json` with a new long random one, start it again and pair
+  your other computers again. Then replace any other keys kept on that computer.
+- At an `http://` address, your browser sends its sign-in to every web server under the same name, whatever the port. Don't
+  open software you don't trust at the same `localhost`, `127.0.0.1` or server address in that browser.
 
 The token in `<data-dir>/identity.json` (the `localToken` field) is the owner's own key for the command line and the
 [API](open-interfaces.md). It does not expire, so never give it to a browser or put it in a link. Whoever can read the
@@ -315,8 +322,9 @@ docker compose run --rm -T --entrypoint tar clarkcant -xzf - -C /data < ../clark
 docker compose up -d
 ```
 
-- **Sign every browser out after a restore:** `clarkcant web revoke --all`. The copy also remembers sign-ins from when it
-  was made, including browsers you signed out since.
+- **Every browser has to sign in again** once a copy of the data directory is unpacked, because the copy also remembers
+  sign-ins from when it was made, including browsers you signed out since. Rolling back a whole disk or virtual machine
+  looks the same as never having stopped, so run `clarkcant web revoke --all` after that.
 - **Never run the original and the copy at the same time.** They are the same node, to your browsers and to paired
   computers.
 

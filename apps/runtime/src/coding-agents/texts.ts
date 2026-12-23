@@ -119,7 +119,7 @@ const EN: AgentTexts = {
   request: (agent, { kind, target, cwd, reason }) => {
     const what = kind === "command"
       ? `run “${target ?? ""}”${cwd === undefined ? "" : ` in ${cwd}`}, outside its limits`
-      : kind === "network" ? `connect to ${target ?? ""}` : "change files outside its separate copy";
+      : kind === "network" ? `connect to ${target ?? ""}` : `change ${target ?? ""}, outside its separate copy`;
     return `${agent} asks to ${what}, once.${reason === undefined ? "" : ` Its reason: “${reason}”`}`;
   },
   requestGranted: (agent) => `Allowed once. ${agent} is carrying on.`,
@@ -196,7 +196,7 @@ const VI: AgentTexts = {
   request: (agent, { kind, target, cwd, reason }) => {
     const what = kind === "command"
       ? `chạy “${target ?? ""}”${cwd === undefined ? "" : ` trong ${cwd}`}, vượt giới hạn của nó`
-      : kind === "network" ? `kết nối tới ${target ?? ""}` : "sửa tệp bên ngoài bản sao riêng";
+      : kind === "network" ? `kết nối tới ${target ?? ""}` : `sửa ${target ?? ""}, bên ngoài bản sao riêng`;
     return `${agent} xin ${what}, một lần.${reason === undefined ? "" : ` Lý do nó đưa ra: “${reason}”`}`;
   },
   requestGranted: (agent) => `Đã cho phép một lần. ${agent} đang làm tiếp.`,

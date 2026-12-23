@@ -132,6 +132,8 @@ export function createDesktopContext(ports) {
   const supported = (capability) => {
     const report = capabilities().find((entry) => entry.capability === capability);
     if (report?.state !== "unsupported" || report.reason === "helper-failed") return undefined;
+    // Whether macOS allows the question to Finder is only known by asking it, so a no from last time is not one for now.
+    if (capability === "selection" && report.reason === "os-permission") return undefined;
     return refuse(report.reason === "os-permission" ? "OS_PERMISSION" : "UNSUPPORTED");
   };
   const missing = (...wanted) => {
@@ -442,7 +444,11 @@ export function createDesktopContext(ports) {
       if (!answer.ok) return answer;
       const target = await ports.saveAs(fileNameFor(answer), answer.type);
       if (target === undefined) return refuse("DECLINED");
-      if (!grants.storage) return refuse("GRANT_MISSING", "storage");
+      // The dialog can stay open for long, and what was allowed when it opened may have been taken back since.
+      const taken = missing(baseGrant(answer.kind), "storage");
+      if (taken !== undefined) return taken;
+      const still = handles.describe(handle);
+      if (!still.ok) return refuse(still.refused);
       try {
         await ports.writeFile(target, answer.bytes);
       } catch {

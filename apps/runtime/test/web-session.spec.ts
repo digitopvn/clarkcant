@@ -183,6 +183,30 @@ describe("a declared public address", () => {
   });
 });
 
+describe("strangers guessing at a public address", () => {
+  it("slows each of them down and never keeps the owner out, nor fills the record of what happened", async () => {
+    node.services.exposure = { publicOrigin: "https://clark.example.com", trustedHosts: [] };
+    const attempt = async (client: string, code: string): Promise<number> =>
+      (
+        await send(node.port, "POST", "/web-session", {
+          headers: { host: "clark.example.com", origin: "https://clark.example.com", "x-forwarded-for": client },
+          body: { version: 1, code },
+        })
+      ).status;
+    // One machine has more addresses than this in the block it is given.
+    for (let client = 0; client < 40; client += 1) {
+      for (let count = 0; count < 5; count += 1) expect(await attempt(`2001:db8::${client.toString(16)}`, "0000-0000-0000-0000")).toBe(403);
+    }
+    expect(await attempt("2001:db8::1", "0000-0000-0000-0000")).toBe(429);
+    expect(await attempt("203.0.113.8", (await mintCode(node)).code)).toBe(201);
+
+    const { db, identity } = node.services.runtime;
+    const refused = listAuditEvents(db, identity.ownerPrincipalId, { limit: 1_000 }).filter((event) => event.kind === "web-session" && event.outcome === "refused");
+    expect(refused.length).toBeGreaterThan(20);
+    expect(refused.length).toBeLessThanOrEqual(120);
+  });
+});
+
 describe("the end of a session", () => {
   it("comes when it is not used for a week, and a month after signing in however much it is used", async () => {
     const idle = await signedIn(node, "idle");

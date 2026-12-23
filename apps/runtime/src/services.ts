@@ -805,7 +805,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     hostControl: createHostControlAcks(),
     widgetPerforms: createWidgetPerformAcks(),
     piSessions: createPiSessionWatcher({ roots: () => defaultPiSessionRoots(runtime.dataDir) }),
-    webAccess: new WebAccess({ db: runtime.db, identity: runtime.identity, now: () => nowInstant() }),
+    webAccess: new WebAccess({ db: runtime.db, identity: runtime.identity, dataDir: runtime.dataDir, now: () => nowInstant() }),
     uploads: new UploadLedger(),
     exposure: LOOPBACK_ONLY,
     conductor,

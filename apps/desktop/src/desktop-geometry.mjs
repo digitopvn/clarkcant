@@ -114,7 +114,7 @@ export function displayOnPlane(display, plane) {
  * @returns {DisplayPlace[]}
  */
 export function placeDisplays(displays, monitors) {
-  return displays.flatMap((display) => {
+  const places = displays.flatMap((display) => {
     const { bounds, scaleFactor } = display;
     if (!(scaleFactor > 0) || !(bounds.width > 0) || !(bounds.height > 0)) return [];
     const place = { id: String(display.id), bounds: { ...bounds }, scaleFactor, rotation: display.rotation ?? 0 };
@@ -135,6 +135,24 @@ export function placeDisplays(displays, monitors) {
     }
     return [{ ...place, pixelBounds: { x: monitor.x, y: monitor.y, width: monitor.width, height: monitor.height } }];
   });
+  if (monitors === undefined) return places;
+  // Two displays in different places cannot be one monitor: an origin was wrong, and the windows checked for the one
+  // would be the windows of the other. Mirrored displays are in the same place.
+  return places.filter((place) => places.every((other) => spell(other.pixelBounds) !== spell(place.pixelBounds) || spell(other.bounds) === spell(place.bounds)));
+}
+
+/**
+ * Give each display its pixel origin, asked from the system.
+ *
+ * Electron fills in `nativeOrigin` on every system but means it only on X11: on Windows it is zero for every display.
+ * There `screen.dipToScreenPoint` knows, and nothing else does once two monitors have different scales.
+ *
+ * @template {{ bounds: Rect }} T
+ * @param {readonly T[]} displays
+ * @param {(point: { x: number, y: number }) => { x: number, y: number }} toPixels
+ */
+export function withPixelOrigins(displays, toPixels) {
+  return displays.map((display) => ({ ...display, nativeOrigin: toPixels({ x: display.bounds.x, y: display.bounds.y }) }));
 }
 
 /**

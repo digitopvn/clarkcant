@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 
-import { photoEditIntent, referenceToken } from "@clarkcant/contracts";
+import { referenceToken } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
 import { formatFileSize, heldFiles, voiceAttachments, type AttachmentChip, type VoiceAttachments } from "./attachments.ts";
@@ -11,11 +11,19 @@ import { useT } from "./i18n/locale-context.tsx";
 import { LocalPhotoEditor, canEditPhoto, type PhotoCommand, type PhotoHistory, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
 import { PhotoEditRecovery } from "./PhotoEditRecovery.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
+import { onItsWay, photoCommandTarget, typedPhotoCommand } from "./typed-photo-edit.ts";
 import type { ActiveModel } from "./use-active-model.ts";
 import type { ComposerReferencesState } from "./use-composer-references.ts";
 import { modelSwitchShortcut } from "./use-model-alias.ts";
 import type { PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useObjectUrls } from "./use-object-urls.ts";
+
+export interface UploadDestination {
+  label: string;
+  /** Whether this page may be open on the very computer Clark runs on, so it must not call that another one. */
+  maybeHere: boolean;
+  upload: () => void;
+}
 
 export interface ConversationComposerBarProps {
   composerWrap: RefObject<HTMLDivElement | null>;
@@ -29,7 +37,7 @@ export interface ConversationComposerBarProps {
    * Where files that are still only in this browser would go: the name of the computer Clark runs on. Absent when a
    * picked file goes to the node at once, because this page has no other computer to tell apart.
    */
-  destination?: { label: string; upload: () => void } | undefined;
+  destination?: UploadDestination | undefined;
   chips: readonly AttachmentChip[];
   /** The files are still here because a command answered the last message, and commands carry no files. */
   chipsKept?: boolean;
@@ -220,10 +228,10 @@ function AttachmentList({
 /**
  * What becomes of files that have not left this browser, before any of them does.
  *
- * Three things a person cannot tell apart from a file's name: it is only on this screen, it would be sent to another
- * computer, and the work asked for happens on that computer and not on this one.
+ * Three things a person cannot tell apart from a file's name: it is only on this screen, which computer it would be sent
+ * to, and that the work asked for happens on that computer.
  */
-function HeldFiles({ chips, destination }: { chips: readonly AttachmentChip[]; destination: { label: string; upload: () => void } }): ReactElement | null {
+function HeldFiles({ chips, destination }: { chips: readonly AttachmentChip[]; destination: UploadDestination }): ReactElement | null {
   const t = useT();
   const held = heldFiles(chips);
   if (held.ids.length === 0) return null;
@@ -237,7 +245,7 @@ function HeldFiles({ chips, destination }: { chips: readonly AttachmentChip[]; d
           {fillMessage(t("webAccess.files.uploadTo"), { size: formatFileSize(held.sizeBytes), node })}
         </dd>
         <dt>{t("webAccess.files.runLabel")}</dt>
-        <dd>{fillMessage(t("webAccess.files.runOn"), { node })}</dd>
+        <dd>{fillMessage(t(destination.maybeHere ? "webAccess.files.runOnMaybeHere" : "webAccess.files.runOn"), { node })}</dd>
       </dl>
       <button type="button" className="cc-action" data-transfer-upload="true" onClick={destination.upload}>
         {fillMessage(t("webAccess.files.upload"), { node })}
@@ -315,19 +323,14 @@ export function ConversationComposerBar({
     setCommand(asked);
     setEditing(chip);
   };
-  /** The draft as one photo command, when that is all it says. The same grammar reads it as reads a spoken one. */
-  const photoCommand = (): PhotoCommand | undefined => {
-    const intent = photoEditIntent(draft);
-    return intent.kind === "adjust" || intent.kind === "select-removal" ? { intent, text: draft.trim() } : undefined;
-  };
-  /** A command that was sent before the photo was chosen waits for that choice. */
-  const pendingCommand = (): PhotoCommand | undefined => choosePhoto ? photoCommand() : undefined;
+  /** A command that was sent before the photo was chosen, or uploaded, waits for that. */
+  const pendingCommand = (): PhotoCommand | undefined => choosePhoto ? typedPhotoCommand(draft) : undefined;
   const onSubmit = () => {
     const [only] = chips;
-    const editable = chips.filter(canEditPhoto);
-    const asked = editable.length > 0 && !references?.live.length ? photoCommand() : undefined;
-    if (asked) {
-      if (chips.length === 1) editPhoto(editable[0]!, asked);
+    const asked = references?.live.length ? undefined : typedPhotoCommand(draft);
+    const target = asked && photoCommandTarget(chips);
+    if (target) {
+      if (target === "open") editPhoto(only!, asked);
       else setChoosePhoto(true);
       return;
     }
@@ -445,7 +448,9 @@ export function ConversationComposerBar({
       )}
       {chips.length === 0 ? null : (
         <div className="cc-tray" data-attachment-chips="true">
-          {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>{t("photo.choose")}</p>}
+          {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>
+            {t(!chips.some(canEditPhoto) && chips.some(onItsWay) ? "photo.uploadFirst" : "photo.choose")}
+          </p>}
           <AttachmentList chips={chips} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
             onPickAgain={(chip) => {
               pickingFor.current = chip.id;

@@ -217,14 +217,15 @@ export function createResourceReferences(input: { db: Database; nodeId: string; 
   };
 }
 
-const byRuntime = new WeakMap<Pick<Runtime, "db">, ResourceReferences>();
+/** By the open database: a module may be handed the runtime itself or a copy of part of it. */
+const byDatabase = new WeakMap<Database, ResourceReferences>();
 
 /** The one set of references a running node has. A module that serves another kind of resource registers its reader here. */
 export function resourceReferencesOf(runtime: Pick<Runtime, "db" | "identity">): ResourceReferences {
-  let references = byRuntime.get(runtime);
+  let references = byDatabase.get(runtime.db);
   if (references === undefined) {
     references = createResourceReferences({ db: runtime.db, nodeId: runtime.identity.nodeId });
-    byRuntime.set(runtime, references);
+    byDatabase.set(runtime.db, references);
   }
   return references;
 }
