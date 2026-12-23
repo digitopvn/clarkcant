@@ -343,7 +343,10 @@ function conflictOver<const F extends string, S extends z.ZodType, C extends z.Z
     subject,
     /** What the scene holds now. */
     current,
-    /** What each screen wrote instead, oldest first. One a screen: its newer draft replaces its older one. */
+    /**
+     * What was written instead, oldest first. One for each `clientId`, whose newer draft replaces its older one: two
+     * pages or editors open at once need two ids, or the second takes the first one's words away.
+     */
     drafts: z
       .array(
         z.strictObject({
@@ -356,7 +359,10 @@ function conflictOver<const F extends string, S extends z.ZodType, C extends z.Z
       )
       .min(1)
       .max(WORKSPACE_LIMITS.draftsPerConflict),
-    /** Changes whenever `current` or a draft does. A resolution names the one the person was shown. */
+    /**
+     * Changes whenever `current` or a draft does, and for a removal whenever the item's title, note or pin does. A
+     * resolution names the one the person was shown.
+     */
     revision: sequenceSchema,
     openedAt: instantSchema,
   });

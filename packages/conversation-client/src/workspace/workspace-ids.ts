@@ -22,9 +22,19 @@ export const newSceneGroupId = (): SceneGroupId => sceneGroupIdSchema.parse(`sgr
 export const newWorkspaceClientId = (): WorkspaceClientId => workspaceClientIdSchema.parse(`client_${random()}`);
 
 /**
+ * What one open page signs its edits with: its screen's id, then something of its own.
+ *
+ * A screen's id alone can be two pages at once: a browser copies `sessionStorage` into a duplicated tab, and every tab
+ * shares `localStorage`. The node keeps one draft in a conflict for each id, so the second page's words would replace
+ * the first's.
+ */
+export const pageClientId = (clientId: WorkspaceClientId): WorkspaceClientId =>
+  workspaceClientIdSchema.parse(`${clientId}-${random().slice(0, 16)}`);
+
+/**
  * This screen's id, made the first time and read back after that.
  *
- * Two screens open at once need two ids: it is what keeps their views apart and lets both keep a draft in one conflict.
+ * It is what keeps the views of two screens apart; two pages with one id open looking at the same place.
  * `sessionStorage` gives each browser tab its own; `localStorage` suits a surface there is only one of on a device.
  */
 export function workspaceClientId(storage: TextStorage, key = "clarkcant.workspace.client"): WorkspaceClientId {

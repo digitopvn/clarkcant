@@ -62,16 +62,36 @@ describe.skipIf(process.platform === "win32")("work handed to a coding agent", (
     const [launch] = node.fake.notes("claude", "launches") as { args: string[] }[];
     expect(launch?.args).toEqual(expect.arrayContaining(["--restricted", "--permission-prompts", "none", "--permission-mode", "acceptEdits"]));
     expect(launch?.args.join(" ")).not.toMatch(/bypass|skip-permissions/u);
+    // Named one by one: no way into another worktree of the repository, for it or a subagent, and none to the person's other sessions.
+    expect(launch?.args[launch.args.indexOf("--tools") + 1]?.split(",").sort()).toEqual(["Edit", "Glob", "Grep", "NotebookEdit", "Read", "Write"]);
   });
 
-  it("starts Codex writing only in its working copy, without the network, and asking for the rest", async () => {
+  it("has Claude Code wait for the work it hands out itself, so none of it is cut off when its turn ends", async () => {
+    await node.settled(await claude("[[write a.txt|one]]"));
+    const [launch] = node.fake.notes("claude", "launches") as { names: string[] }[];
+    expect(launch?.names).toContain("CLAUDE_CODE_DISABLE_BACKGROUND_TASKS");
+  });
+
+  it("starts Codex writing only in its working copy, without the network, and asking the person for the rest", async () => {
     const taskId = await codex("[[write a.txt|one]]");
     expect((await node.settled(taskId)).state).toBe("succeeded");
     const checkout = node.worktree(taskId);
-    expect(node.fake.notes("codex", "launches")[0]).toMatchObject({ params: { cwd: checkout, sandbox: "workspace-write", approvalPolicy: "on-request" } });
-    expect(node.fake.notes("codex", "turns")[0]).toMatchObject({
-      params: { sandboxPolicy: { type: "workspaceWrite", writableRoots: [checkout], networkAccess: false }, approvalPolicy: "on-request" },
-    });
+    await node.settled(await node.started("Have Codex carry on", { action: "continue", agent: "codex", instructions: "[[write b.txt|two]]" }));
+    const launches = node.fake.notes("codex", "launches") as { method: string; temp: string }[];
+    expect(launches.map(({ method }) => method)).toEqual(["thread/start", "thread/resume"]);
+    for (const launch of launches) {
+      // Opened able to write, Codex would mark the person's own project as trusted and run what the repository configures.
+      expect(launch).toMatchObject({ params: { cwd: checkout, sandbox: "read-only", approvalPolicy: "on-request", approvalsReviewer: "user" } });
+      // A folder of this run's own stands in for the shared temporary one, and goes with it.
+      expect(launch.temp).toContain("clarkcant-agent-");
+      expect(existsSync(launch.temp)).toBe(false);
+    }
+    for (const turn of node.fake.notes("codex", "turns")) {
+      expect(turn).toMatchObject({ params: {
+        sandboxPolicy: { type: "workspaceWrite", writableRoots: [checkout], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: false },
+        approvalPolicy: "on-request", approvalsReviewer: "user",
+      } });
+    }
   });
 
   it("says that nothing was changed when nothing was", async () => {

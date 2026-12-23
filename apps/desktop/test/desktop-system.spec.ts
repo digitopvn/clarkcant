@@ -133,7 +133,7 @@ describe("macOS", () => {
   it("reads the files selected in Finder", () => {
     const { stdout } = runOnMac(MACOS_SELECTION, { ...MAC, finder: ["file:///Users/someone/B%C3%A1o%20c%C3%A1o.pdf", "file:///Users/someone/Sub/", "x-apple:trash"] }, ["4242", "0"]);
     expect(readMacosSelection(stdout, (url: string) => decodeURIComponent(new URL(url).pathname))).toEqual({
-      source: { app: "Finder", windowId: "9", windowTitle: "Reports" }, files: ["/Users/someone/Báo cáo.pdf"], folders: 1, virtual: 1,
+      source: { app: "Finder", windowId: "9", windowTitle: "Reports" }, bundle: "finder", files: ["/Users/someone/Báo cáo.pdf"], folders: 1, virtual: 1,
     });
   });
 
@@ -141,6 +141,20 @@ describe("macOS", () => {
     const clark = macWindow(5, 4242, "Electron", [0, 0, 100, 100]);
     const { stdout } = runOnMac(MACOS_SELECTION, { ...MAC, front: 4242, windows: [clark, ...MAC.windows], finder: ["file:///a.txt"] }, ["4242", "0"]);
     expect(readMacosSelection(stdout, () => "/a.txt")).toMatchObject({ source: { app: "Finder" }, files: ["/a.txt"] });
+  });
+
+  it("knows the system's own key stores by what they are, whatever the Mac's language calls them", async () => {
+    // A Mac set to Vietnamese.
+    const names = { ...MAC.names, 40: ["Mật khẩu", "com.apple.Passwords"], 41: ["Truy cập chuỗi khóa", "com.apple.keychainaccess"] } as typeof MAC.names;
+    const desk = { ...MAC, front: 40, names, windows: [macWindow(20, 40, "Mật khẩu", [0, 0, 500, 400]), macWindow(21, 41, "Truy cập chuỗi khóa", [500, 0, 500, 400]), ...MAC.windows] };
+    const system = createDesktopSystem({
+      session: { kind: "macos" }, ownPid: 4242, accessibilityTrusted: () => true,
+      run: (async (_file: string, [, , , script, ...argv]: string[]) => ({ ok: true, stdout: runOnMac(script!, { ...desk, focused: { AXSelectedText: "hunter2" } }, argv).stdout })) as never,
+    });
+    expect((await system.inventory() as { windows: { app: string; sensitive: boolean }[] }).windows.map(({ app, sensitive }) => [app, sensitive])).toEqual([
+      ["Mật khẩu", true], ["Truy cập chuỗi khóa", true], ["Finder", false], ["Notes", false],
+    ]);
+    expect(await system.selection()).toEqual({ ok: false, refused: "SENSITIVE_SURFACE" });
   });
 
   it("asks for selected text only when accessibility was granted, and never for a password", () => {
@@ -256,4 +270,6 @@ it("knows a password manager by the start of its name, however it is written", (
   for (const app of ["Editor", "", "Notes", "Finder"]) expect(isSensitiveApp(app)).toBe(false);
   expect(isSensitiveApp("My Diary", ["mydiary"])).toBe(true);
   expect(isSensitiveApp("Editor", ["—"])).toBe(false);
+  // The same Vietnamese name, typed with whole letters and stored by a file system with separate marks.
+  expect(isSensitiveApp("Nhật ký".normalize("NFD"), ["Nhật ký".normalize("NFC")])).toBe(true);
 });

@@ -348,8 +348,8 @@ function baseHeaders(): Record<string, string> {
   return {
     // The browser client is served from a different origin during development, and what authorizes a request is a
     // token it has to present, so a wildcard origin here grants nothing a caller does not already need that for. A
-    // signed-in browser's cookie is not an exception: a browser refuses to pair a wildcard with credentials, and the
-    // cookie alone authorizes nothing (`authorization.ts`).
+    // signed-in browser's cookie is not an exception: a browser refuses to pair a wildcard with credentials, and a
+    // request with the cookie but not the page's proof is refused (`authorization.ts`).
     "access-control-allow-origin": "*",
     // The two MCP headers as well, so a browser-hosted MCP client's preflight is not refused before it starts, and the
     // composer's own mark on a message it posts (`COMPOSER_SURFACE_HEADER`), and the page's word that it runs a widget

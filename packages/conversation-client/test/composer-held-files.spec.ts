@@ -14,7 +14,10 @@ const LOCAL: Chips[number] = { id: "chip_1", filename: "rieng.txt", mime: "text/
 const AGAIN: Chips[number] = { id: "chip_2", filename: "so-lieu.csv", mime: "text/csv", sizeBytes: 10, state: "again" };
 const CHECKING: Chips[number] = { id: "chip_3", filename: "anh.png", mime: "image/png", sizeBytes: 10, state: "checking" };
 
-function draw(chips: Chips, { locale = "en", destination = true }: { locale?: "vi" | "en"; destination?: boolean } = {}): string {
+function draw(
+  chips: Chips,
+  { locale = "en", destination = true, maybeHere = false }: { locale?: "vi" | "en"; destination?: boolean; maybeHere?: boolean } = {},
+): string {
   const props: ConversationComposerBarProps = {
     composerWrap: createRef(),
     composerInput: createRef(),
@@ -36,7 +39,7 @@ function draw(chips: Chips, { locale = "en", destination = true }: { locale?: "v
     modelNote: "",
     error: undefined,
     messages: [],
-    ...(destination ? { destination: { label: "home-server", upload: () => undefined } } : {}),
+    ...(destination ? { destination: { label: "home-server", maybeHere, upload: () => undefined } } : {}),
   };
   const t = (key: MessageKey) => CATALOGS[locale][key];
   return renderToStaticMarkup(
@@ -62,6 +65,14 @@ describe("a file that is only in this browser", () => {
     expect(html).toContain("nội dung riêng");
     // The button that sends the message says that it sends the file too.
     expect(sendButton(html)).toContain(words["webAccess.files.sendWithUpload"].replace("{count}", "1").replace("{node}", "home-server"));
+  });
+
+  it("does not call the node another computer when the page may be on the same one", () => {
+    // A page at a loopback address is on the node's own computer, or at the near end of a tunnel to it.
+    expect(draw([LOCAL])).toContain("not on this device");
+    const html = draw([LOCAL], { maybeHere: true });
+    expect(html).toContain("home-server");
+    expect(html).not.toContain("not on this device");
   });
 
   it("offers to pick a remembered file again, and holds the message until then", () => {

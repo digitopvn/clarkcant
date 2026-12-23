@@ -1,8 +1,10 @@
 import {
   sceneCommandSchema,
+  workspaceClientIdSchema,
   type SceneCommand,
   type SceneEdit,
   type SceneState,
+  type WorkspaceClientId,
 } from "@clarkcant/contracts";
 
 /**
@@ -14,6 +16,8 @@ import {
  */
 export interface SceneDraft {
   command: SceneCommand;
+  /** The page that made it: this one, or an earlier one that left it waiting. The node knows a command by both ids. */
+  clientId: WorkspaceClientId;
   /** The revision the person was looking at when they made it. */
   seenFrom: number;
   sent: boolean;
@@ -28,7 +32,7 @@ export interface RefusedEdit {
 }
 
 export interface StoredSceneDrafts {
-  drafts: readonly { command: SceneCommand; sent: boolean }[];
+  drafts: readonly Omit<SceneDraft, "seenFrom">[];
   refused: readonly RefusedEdit[];
 }
 
@@ -55,25 +59,47 @@ function entries(value: unknown): Record<string, unknown>[] {
 }
 
 /**
- * Drafts in `localStorage` or anything shaped like it, under one key for each scene and screen. A draft that can no longer be read is dropped, and a storage that
- * is full or blocked is not an error: the drafts are still in the open page.
+ * Drafts in `localStorage` or anything shaped like it, under one key for each scene. Make one of these for each store.
+ *
+ * Pages that are open together can share the key: each leaves alone what another has put there, and the next page to
+ * open sends whatever is still waiting, so closing a tab strands nothing. A draft that can no longer be read is
+ * dropped, and a storage that is full or blocked is not an error: the drafts are still in the open page.
  */
 export function webSceneDraftStorage(
   storage: TextStorage,
   key: string,
 ): SceneDraftStorage {
+  /** The commands this page has read or written here. What becomes of them is its to say; the rest are another page's. */
+  const handled = new Set<unknown>();
+  const read = () => {
+    const raw = JSON.parse(storage.getItem(key) ?? "{}") as { drafts?: unknown; refused?: unknown };
+    return { drafts: entries(raw.drafts), refused: entries(raw.refused) };
+  };
+  const draftId = ({ command }: Record<string, unknown>) => entries([command])[0]?.commandId;
+  /** What other pages have put here, exactly as they wrote it. */
+  const ofOthers = () => {
+    try {
+      const { drafts, refused } = read();
+      return { drafts: drafts.filter((entry) => !handled.has(draftId(entry))), refused: refused.filter((entry) => !handled.has(entry.commandId)) };
+    } catch {
+      return { drafts: [], refused: [] };
+    }
+  };
   return {
     load() {
       try {
-        const raw = JSON.parse(storage.getItem(key) ?? "{}") as { drafts?: unknown; refused?: unknown };
-        const drafts = entries(raw.drafts).flatMap(({ command, sent }) => {
-          const read = sceneCommandSchema.safeParse(command);
-          return read.success ? [{ command: read.data, sent: sent === true }] : [];
+        const raw = read();
+        for (const entry of raw.drafts) handled.add(draftId(entry));
+        for (const entry of raw.refused) handled.add(entry.commandId);
+        const drafts = raw.drafts.flatMap(({ command, clientId, sent }) => {
+          const made = sceneCommandSchema.safeParse(command);
+          const by = workspaceClientIdSchema.safeParse(clientId);
+          return made.success && by.success ? [{ command: made.data, clientId: by.data, sent: sent === true }] : [];
         });
-        const refused = entries(raw.refused).flatMap(({ commandId, edit, code, message }) => {
-          const read = sceneCommandSchema.safeParse({ ...(edit as object), v: 1, commandId, baseRevision: 0 });
-          if (!read.success) return [];
-          return [{ commandId: read.data.commandId, edit: editOf(read.data), code: String(code), message: String(message) }];
+        const refused = raw.refused.flatMap(({ commandId, edit, code, message }) => {
+          const made = sceneCommandSchema.safeParse({ ...(edit as object), v: 1, commandId, baseRevision: 0 });
+          if (!made.success) return [];
+          return [{ commandId: made.data.commandId, edit: editOf(made.data), code: String(code), message: String(message) }];
         });
         return { drafts, refused };
       } catch {
@@ -81,9 +107,14 @@ export function webSceneDraftStorage(
       }
     },
     save(stored) {
+      for (const { command } of stored.drafts) handled.add(command.commandId);
+      for (const { commandId } of stored.refused) handled.add(commandId);
+      const others = ofOthers();
+      const drafts = [...others.drafts, ...stored.drafts];
+      const refused = [...others.refused, ...stored.refused];
       try {
-        if (stored.drafts.length === 0 && stored.refused.length === 0) storage.removeItem(key);
-        else storage.setItem(key, JSON.stringify(stored));
+        if (drafts.length === 0 && refused.length === 0) storage.removeItem(key);
+        else storage.setItem(key, JSON.stringify({ drafts, refused }));
       } catch {
         // Nothing to do: see above.
       }
@@ -174,30 +205,42 @@ function touchedRevisions(state: SceneState, command: SceneCommand): number[] {
 const REMEMBERED = 2_000;
 
 /**
- * The revisions this screen made, and what the person had seen when they did.
+ * The revisions this page made, and what the person had seen when they did.
  *
- * The node judges a later edit against the revision this screen's own earlier edit made, which the person knew about
- * without having been shown its number. This is how the store says so: a part last changed by this screen, from
+ * The node judges a later edit against the revision this page's own earlier edit made, which the person knew about
+ * without having been shown its number. This is how the store says so: a part last changed by this page, from
  * something the person had seen, has not been changed by anybody else since.
+ *
+ * What earlier pages left waiting is shown here from the start, so this page's edits follow it. Those pages' edits
+ * follow only their own: two that were open side by side never saw each other's.
  */
 export class OwnRevisions {
-  readonly #seenFrom = new Map<number, number>();
+  readonly #page: WorkspaceClientId;
+  readonly #made = new Map<number, Pick<SceneDraft, "clientId" | "seenFrom">>();
 
-  record(revision: number, seenFrom: number): void {
-    this.#seenFrom.set(revision, seenFrom);
-    const oldest = this.#seenFrom.keys().next().value;
-    if (this.#seenFrom.size > REMEMBERED && oldest !== undefined) this.#seenFrom.delete(oldest);
+  constructor(page: WorkspaceClientId) {
+    this.#page = page;
   }
 
-  /** The base an unsent draft leaves with. It moves past this screen's own revisions only; anything else stays stale. */
-  baseFor(state: SceneState, draft: Pick<SceneDraft, "command" | "seenFrom">): number {
-    const { command, seenFrom } = draft;
+  record(revision: number, { clientId, seenFrom }: Pick<SceneDraft, "clientId" | "seenFrom">): void {
+    this.#made.set(revision, { clientId, seenFrom });
+    const oldest = this.#made.keys().next().value;
+    if (this.#made.size > REMEMBERED && oldest !== undefined) this.#made.delete(oldest);
+  }
+
+  /** The base an unsent draft leaves with. It moves past its own page's revisions only; anything else stays stale. */
+  baseFor(state: SceneState, draft: Omit<SceneDraft, "sent">): number {
+    const { command, clientId, seenFrom } = draft;
     // Never sent, so it cannot have happened already: an addition is as new as the moment it leaves.
     if (command.type === "item.add") return Math.max(seenFrom, state.revision);
+    // A removal's base also says which waiting drafts the person had seen, so it may not move past one that came later.
+    const waiting = command.type === "item.remove" ? [...state.conflicts.values()].filter(({ subject }) => subject.id === command.itemId) : [];
+    if (waiting.some((conflict) => conflict.revision > seenFrom)) return seenFrom;
     const touched = touchedRevisions(state, command);
     const onlyOwn = touched.every((revision) => {
-      const from = this.#seenFrom.get(revision);
-      return revision <= seenFrom || (from !== undefined && from <= seenFrom);
+      if (revision <= seenFrom) return true;
+      const made = this.#made.get(revision);
+      return made !== undefined && made.seenFrom <= seenFrom && (clientId === this.#page || clientId === made.clientId);
     });
     return onlyOwn ? Math.max(seenFrom, ...touched) : seenFrom;
   }

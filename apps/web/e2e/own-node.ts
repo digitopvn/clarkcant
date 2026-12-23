@@ -58,7 +58,8 @@ function serverEnvironment(extra: Record<string, string>): NodeJS.ProcessEnv {
   return env;
 }
 
-export async function startOwnNode(label: string): Promise<OwnNode> {
+/** `fixtures` are gates of the node's own environment a journey turns on, such as a stand-in service. */
+export async function startOwnNode(label: string, fixtures: Record<string, string> = {}): Promise<OwnNode> {
   const directory = mkdtempSync(join(tmpdir(), "clarkcant-own-node-"));
   const dataDir = join(directory, "data");
   const clock = join(directory, "clock");
@@ -81,7 +82,7 @@ export async function startOwnNode(label: string): Promise<OwnNode> {
     child = spawn(
       process.execPath,
       ["--import", CLOCK, "apps/runtime/src/main.ts", "--no-env-file", "--data-dir", dataDir, "--port", String(port), "--label", label],
-      { cwd: ROOT, env: serverEnvironment({ CC_TEST_CLOCK_FILE: clock }), stdio: ["ignore", "pipe", "pipe"] },
+      { cwd: ROOT, env: serverEnvironment({ ...fixtures, CC_TEST_CLOCK_FILE: clock }), stdio: ["ignore", "pipe", "pipe"] },
     );
     child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
     child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));

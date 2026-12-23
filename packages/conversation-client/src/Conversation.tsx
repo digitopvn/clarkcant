@@ -815,7 +815,13 @@ export function Conversation({
             removeChip(id);
           }}
           {...(client.isWebSession
-            ? { destination: { label: active?.label ?? localeState.t("webAccess.files.thatNode"), upload: () => void uploadHeld() } }
+            ? {
+                destination: {
+                  label: active?.label ?? localeState.t("webAccess.files.thatNode"),
+                  maybeHere: client.nodeOnThisMachine(),
+                  upload: () => void uploadHeld(),
+                },
+              }
             : {})}
           references={references}
           draft={draft}

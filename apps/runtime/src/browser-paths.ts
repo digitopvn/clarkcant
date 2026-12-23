@@ -12,8 +12,9 @@ import { type GatewayRequest, type GatewayResponse, fail } from "./routes/http.t
  *
  * Two kinds of request carry one: a route whose body names a folder, and a message whose words do. In a message only the
  * unmistakable shapes count — a home folder, a drive, a mounted volume, a `file:` address — and only in a line somebody
- * typed: a log pasted over several lines is something to read, not somewhere to go. Saying the path is on the server,
- * by that word or the node's own name, is all it takes to mean this one.
+ * typed: a log pasted over several lines is something to read, not somewhere to go. So this catches the common mistake
+ * and is not a boundary: a path inside a longer message reaches the agent, which looks on this node. Saying the path is
+ * on the server, by that word or the node's own name, is all it takes to mean this one.
  */
 
 /** Routes that open a folder named in the body, and the field that names it. */
@@ -29,7 +30,9 @@ const DEVICE_PATH = new RegExp(
   String.raw`(?:^|[\s"'“‘(<\[])(file:\/\/${END}+|[A-Za-z]:\\${END}*|~\/${END}+|\/(?:Users|home|Volumes)\/${END}+)`,
   "u",
 );
-const ON_THIS_NODE = /\b(?:on|from|in) (?:the |this |that )?(?:server|node|host|remote)\b|(?:trên|ở|của|từ) (?:máy chủ|server|node)/iu;
+/** Includes the words the page's own refusal asks for: someone who repeats them has to be let through. */
+const ON_THIS_NODE =
+  /\b(?:on|from|in) (?:the |this |that )?(?:server|node|host|remote|(?:computer|machine) (?:that is )?running Clark)\b|(?:trên|ở|của|từ) (?:máy chủ|server|node|máy (?:đang )?chạy Clark)/iu;
 
 /** The first path in a message that reads as one on the person's own device, or `undefined`. */
 export function devicePathIn(text: string, nodeLabel: string): string | undefined {
@@ -69,7 +72,7 @@ export function refusedBrowserPath(nodeLabel: string, request: GatewayRequest): 
   return fail(
     422,
     WEB_SESSION_ERRORS.localPath,
-    `this page is connected to "${nodeLabel}", which cannot open a path on your device. Pick the file here to send it, ` +
+    `this page is connected to "${nodeLabel}", which cannot tell a path on your device from one of its own. Pick the file here to send it, ` +
       `open ClarkCant on the computer it is on, or say it is on the server if you mean a path on "${nodeLabel}".`,
     { nodeLabel },
   );
