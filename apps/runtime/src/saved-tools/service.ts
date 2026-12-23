@@ -63,7 +63,7 @@ import { type BoundInput, type FilledInput, type ProfiledTable, bindInput, profi
 import { checkTool, readTool, replaceParts } from "./compatibility.ts";
 import { compareTools } from "./diff.ts";
 import { type ToolSource, describeTool, extractTool } from "./extract.ts";
-import { pruneComposition, sectionsReading } from "./prune.ts";
+import { sectionsReading, withoutParts } from "./prune.ts";
 import { readSource } from "./sources.ts";
 import { savedToolText } from "./text.ts";
 import { mentionsUnit, sameUnit, unitLabel, unitOfWord } from "./values.ts";
@@ -304,6 +304,13 @@ export function editTool(deps: SavedToolDeps, toolId: string, request: SavedTool
         ...(change.description === undefined ? {} : { description: change.description }),
       })),
     })) };
+  }
+  if (request.leaveOut !== undefined) {
+    const known = new Set(next.composition.sections.map((section) => section.sectionId));
+    if (request.leaveOut.some((id) => !known.has(id))) return refuse(400, "SAVED_TOOL_PART_UNKNOWN", "the tool has no such part");
+    const left = withoutParts(next, new Set(request.leaveOut));
+    if (left === undefined) return refuse(409, "SAVED_TOOL_NO_PART_LEFT", "a tool keeps at least one part; nothing was changed");
+    next = left;
   }
   if (request.name !== undefined) next = { ...next, name: request.name };
   if (request.description !== undefined) next = { ...next, description: request.description };
@@ -576,20 +583,20 @@ export function saveVariant(deps: SavedToolDeps, toolId: string, request: SavedT
     if (!preview.ok) return preview;
     if (!preview.value.ready && preview.value.compatibility.status === "ready") return notReady(preview.value);
   }
-  const { sample: _sample, ...kept } = recipe;
   const units = changedUnits(recipe, filled);
   const leftOut = new Set([...inputs.values()].filter(({ preview }) => preview.leftOut).map(({ preview }) => preview.inputId));
   const stand = new Map(recipe.inputs.filter((input) => !leftOut.has(input.inputId)).map((input) =>
     [input.inputId, filled.get(input.inputId) ?? { inputId: input.inputId, rows: [], columns: new Map(), units: new Map() }] as const));
   // Needs are not allowed or refused by a variant: it still says what it could use, and is still given none of it.
   const gone = leftOut.size === 0 ? new Set<string>() : partsLeftOut(recipe, stand, new Set(recipe.needs.map((need) => need.needId)));
-  const composition = pruneComposition(recipe.composition, gone);
-  if (composition === undefined) return refuse(409, "SAVED_TOOL_NOTHING_LEFT", "every part of the tool is left out");
-  const present = new Set(composition.sections.map((section) => section.sectionId));
+  const left = withoutParts(recipe, gone);
+  if (left === undefined) return refuse(409, "SAVED_TOOL_NO_PART_LEFT", "every part of the tool is left out");
+  const { sample: _sample, ...kept } = left;
+  const { composition } = left;
   const variant: SavedToolRecipe = {
     ...kept,
     name,
-    inputs: recipe.inputs.filter((input) => !leftOut.has(input.inputId)).map((input) => ({
+    inputs: left.inputs.map((input) => ({
       ...input,
       fields: input.fields.map((field) => {
         const column = filled.get(input.inputId)?.columns.get(field.key);
@@ -609,11 +616,6 @@ export function saveVariant(deps: SavedToolDeps, toolId: string, request: SavedT
         },
       })),
     },
-    fills: recipe.fills.filter((fill) => present.has(fill.sectionId)),
-    options: recipe.options.filter((options) => present.has(options.sectionId)),
-    needs: recipe.needs.map((need) => ({ ...need, sectionIds: need.sectionIds.filter((id) => present.has(id)) })).filter((need) => need.sectionIds.length > 0),
-    actions: recipe.actions.filter((action) => present.has(action.sectionId)),
-    components: recipe.components.filter((part) => composition.sections.some(({ definitionRef: ref }) => ref.id === part.id && ref.version === part.version && ref.digest === part.digest)),
     provenance: { ...recipe.provenance, createdAt: deps.compose.now(), from: "saved-tool" },
   };
   return insertTool(deps, variant, "variant", toolId);

@@ -225,7 +225,10 @@ export function bindInput(request: BindInput): BoundInput {
     const match = chosen(field, proposal.get(field.key) as Match, own, table.columns);
     const choice: SavedToolFieldChoice = { ...own, column: match.column };
     if (match.column === null) {
-      const issues: SavedToolIssue[] = field.required ? [{ code: "missing", choice: false, detail: {} }] : [];
+      // Asked about an optional field too: leaving it empty without a word would drop a column the data has.
+      const issues: SavedToolIssue[] = match.between !== undefined
+        ? [{ code: "several", choice: true, detail: { found: match.between.join(", ").slice(0, 200) } }]
+        : field.required ? [{ code: "missing", choice: false, detail: {} }] : [];
       return fieldPreview(field, match, choice, issues, []);
     }
     const profile = profiles.get(match.column) as ColumnProfile;

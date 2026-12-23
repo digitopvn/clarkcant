@@ -79,6 +79,17 @@ function questionsOf(input: SavedToolInputPreview): number {
   return Math.max(1, issues);
 }
 
+/** What the mapping comes to: how many of the tool's columns have data that fits, and the ones that wait for an answer. */
+export function fitOf(preview: SavedToolPreview): { fits: number; total: number; open: { inputId: string; key: string; label: string }[] } {
+  const used = preview.inputs.filter((input) => !input.leftOut);
+  const fields = used.flatMap((input) => input.fields.map((field) => ({ inputId: input.inputId, field })));
+  return {
+    fits: fields.filter(({ field }) => field.column !== null && field.issues.length === 0).length,
+    total: fields.length,
+    open: fields.filter(({ field }) => field.issues.length > 0).map(({ inputId, field }) => ({ inputId, key: field.key, label: field.label })),
+  };
+}
+
 export type ReadFile = { ok: true; text: string } | { ok: false; why: "tooLarge" | "notText" };
 
 /** A picked file as text, refused before it is read when it is larger than a tool takes at once. */

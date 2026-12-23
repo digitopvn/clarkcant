@@ -22,7 +22,8 @@ const COLUMN_NAME_LIMIT = 64;
 export function readSource(source: SavedToolSource): SourceRead {
   const text = source.text.replace(/^\uFEFF/u, "");
   if (text.trim() === "") return { ok: false, problem: "empty" };
-  return /^\s*\[/u.test(text) ? readJsonRows(text) : readDelimited(text);
+  if (/^\s*\[/u.test(text)) return readJsonRows(text);
+  return readMarkdown(text) ?? readDelimited(text);
 }
 
 function finish(columns: string[], rows: Record<string, SavedToolCell>[]): SourceRead {
@@ -122,8 +123,29 @@ function splitRecords(text: string, delimiter: string, limit: number): string[][
   return records;
 }
 
+/** A Markdown table, or nothing when the text is not one. Prose under it, or a second table, is refused and not read as rows. */
+function readMarkdown(text: string): SourceRead | undefined {
+  const lines = text.split(/\r\n|\n|\r/u).filter((line) => line.trim() !== "").slice(0, MAX_STATED_ROWS + 3);
+  const [heading, rule, ...rows] = lines;
+  if (heading === undefined || rule === undefined || !heading.includes("|") || !isMarkdownRule(rule)) return undefined;
+  if (rows.some((line) => !line.includes("|") || isMarkdownRule(line))) return { ok: false, problem: "not-a-table" };
+  return tableOf([heading, ...rows].map(markdownCells));
+}
+
+/** A bar inside a cell is written `\|`; the bars at both ends of a line are only its frame. */
+function markdownCells(line: string): string[] {
+  const cells = line.trim().replace(/^\|/u, "").replace(/(?<!\\)\|$/u, "").split(/(?<!\\)\|/u);
+  return cells.map((cell) => cell.replaceAll("\\|", "|").trim());
+}
+
+const isMarkdownRule = (line: string): boolean => line.includes("|") && markdownCells(line).every((cell) => /^:?-+:?$/u.test(cell));
+
 function readDelimited(text: string): SourceRead {
-  const [heading, ...records] = splitRecords(text, delimiterOf(text), MAX_STATED_ROWS + 2);
+  return tableOf(splitRecords(text, delimiterOf(text), MAX_STATED_ROWS + 2));
+}
+
+/** The first record names the columns. */
+function tableOf([heading, ...records]: string[][]): SourceRead {
   if (heading === undefined) return { ok: false, problem: "empty" };
   // A cell past the heading belongs to a column nobody named, so there is no honest place to put it.
   if (records.some((record) => record.length > heading.length && record.slice(heading.length).some((cell) => cell !== ""))) {

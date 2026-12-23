@@ -7,13 +7,19 @@ import { fieldKind, issueText, parseUnit, typeText, unitText } from "./saved-too
 import { sameUnit } from "./tool-data-request.ts";
 import { ToolButton } from "./ToolButton.tsx";
 
+/** No column can be called this: a heading is trimmed before it is one. */
+const UNDECIDED = " ";
+
+export const fieldRowId = (inputId: string, key: string): string => `saved-tool-field:${inputId}:${key}`;
+
 /**
  * One thing the tool needs, the column that fills it, and what those values will look like.
  *
  * What cannot be settled by itself is asked here, beside the values it is about. A number in another unit has two answers,
  * both the person's: keep it under its own unit, or multiply it by a rate they write. Neither is chosen for them.
  */
-export function ToolFieldRow({ field, own, columns, onChange }: {
+export function ToolFieldRow({ inputId, field, own, columns, onChange }: {
+  inputId: string;
   field: SavedToolFieldPreview;
   /** What the person chose, shown at once while the node reads the data again. */
   own: SavedToolFieldChoice | undefined;
@@ -24,9 +30,11 @@ export function ToolFieldRow({ field, own, columns, onChange }: {
   const id = useId();
   const choice = own ?? field.choice;
   const converts = field.unit !== undefined && field.columnUnit !== undefined && !sameUnit(field.unit, field.columnUnit);
+  /** Two columns fit equally well. Until one is picked, "none of them" must not look like the answer already given. */
+  const undecided = own === undefined && field.why === "several";
   const asked = (code: SavedToolIssue["code"]): boolean => field.issues.some((issue) => issue.code === code);
   return (
-    <tr data-saved-tool-field={field.key} data-saved-tool-column={field.column ?? ""} data-has-issue={field.issues.length > 0 ? "true" : undefined}>
+    <tr id={fieldRowId(inputId, field.key)} data-saved-tool-field={field.key} data-saved-tool-column={field.column ?? ""} data-has-issue={field.issues.length > 0 ? "true" : undefined}>
       <th scope="row">
         <span>{field.label}</span>
         <small>{fieldKind(t, field)} · {t(field.required ? "savedTools.tool.required" : "savedTools.tool.optional")}</small>
@@ -38,9 +46,10 @@ export function ToolFieldRow({ field, own, columns, onChange }: {
           aria-label={fillMessage(t("savedTools.map.columnFor"), { field: field.label })}
           aria-describedby={`${id}-why${field.issues.length > 0 ? ` ${id}-issues` : ""}`}
           aria-invalid={field.issues.length > 0}
-          value={choice.column ?? ""}
-          onChange={(event) => onChange({ column: event.target.value === "" ? null : event.target.value })}
+          value={undecided ? UNDECIDED : choice.column ?? ""}
+          onChange={(event) => { if (event.target.value !== UNDECIDED) onChange({ column: event.target.value === "" ? null : event.target.value }); }}
         >
+          {undecided && <option value={UNDECIDED}>{t("savedTools.map.pick")}</option>}
           <option value="">{t("savedTools.map.none")}</option>
           {columns.map((column) => (
             <option key={column.name} value={column.name}>

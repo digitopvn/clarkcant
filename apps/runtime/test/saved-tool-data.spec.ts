@@ -31,6 +31,14 @@ describe("reading pasted data", () => {
     expect(table('[{"Tên":"A","n":1},{"Tên":"B","ok":true}]')).toEqual({ columns: ["Tên", "n", "ok"], rows: [{ Tên: "A", n: 1 }, { Tên: "B", ok: true }] });
   });
 
+  it("reads a Markdown table, with or without the bars at its ends and with a bar inside a cell", () => {
+    const expected = { columns: ["Tên", "Chi phí"], rows: [{ Tên: "Phòng | 2 đêm", "Chi phí": "1.250" }, { Tên: "Taxi", "Chi phí": null }] };
+    expect(table("| Tên | Chi phí |\n| :--- | ---: |\n| Phòng \\| 2 đêm | 1.250 |\n| Taxi |  |\n")).toEqual(expected);
+    expect(table("Tên | Chi phí\r\n--- | ---\r\nPhòng \\| 2 đêm | 1.250\r\nTaxi |")).toEqual(expected);
+    // A bar in an ordinary file is part of a cell.
+    expect(table("Tên,Mã\nA,x|y").rows).toEqual([{ Tên: "A", Mã: "x|y" }]);
+  });
+
   it.each([
     ["  \n ", "empty"],
     ["a,b\n", "empty"],
@@ -39,6 +47,10 @@ describe("reading pasted data", () => {
     ["__proto__,b\n1,2", "bad-header"],
     ['[{"__proto__":1}]', "bad-header"],
     ["a,b\n1,2,3", "not-a-table"],
+    ["| a | b |\n|---|---|", "empty"],
+    ["| a | b |\n|---|---|\n| 1 | 2 | 3 |", "not-a-table"],
+    ["| a | b |\n|---|---|\n| 1 | 2 |\n\nTổng cộng là 3.", "not-a-table"],
+    ["| a | b |\n|---|---|\n| 1 | 2 |\n\n| c | d |\n|---|---|\n| 3 | 4 |", "not-a-table"],
     ['[{"a":{"b":1}}]', "not-a-table"],
     ["[1,2]", "not-a-table"],
     [`a,b\n${"1,2\n".repeat(MAX_STATED_ROWS + 1)}`, "too-many-rows"],
@@ -118,6 +130,23 @@ describe("which column fills which field", () => {
     expect(propose([cost], "Who,Zed\nAn,12")).toEqual({ cost: ["Zed", "only-one-that-fits"] });
     expect(propose([cost], "Zed,Yot\n1,12")).toEqual({ cost: [null, "none"] });
     expect(propose([field("note", "Ghi chú", { required: false })], "Zed\nx")).toEqual({ note: [null, "none"] });
+  });
+
+  it("proposes neither of two columns whose names fit equally well, and says which two", () => {
+    const place = field("place", "Địa điểm");
+    expect(propose([place], "Site,Address\nA,B")).toEqual({ place: [null, "several"] });
+    expect(bind([place], "Site,Address\nA,B").preview.fields[0]?.issues).toEqual([{ code: "several", choice: true, detail: { found: "Site, Address" } }]);
+    expect(bind([place], "Site,Address\nA,B", { place: { column: "Address" } }).filled?.rows).toEqual([{ place: "B" }]);
+    // What another field is sure of is no longer in question.
+    expect(propose([place, field("lodging", "Chỗ nghỉ", { knownAs: ["Address"] })], "Site,Address\nA,B")).toEqual({
+      place: ["Site", "similar-meaning"], lodging: ["Address", "known-name"],
+    });
+    // A heading that holds the field's own name is no tie with one that only means something like it.
+    expect(propose([field("item", "Hạng mục")], "Expense item,Site name\nA,B")).toEqual({ item: ["Expense item", "similar-meaning"] });
+    // A field the tool can do without is asked about too, and "none of them" is an answer to it.
+    const optional = [{ ...place, required: false }, field("day", "Ngày")];
+    expect(issuesOf(bind(optional, "Site,Address,Date\nA,B,C"))).toEqual(["several"]);
+    expect(bind(optional, "Site,Address,Date\nA,B,C", { place: { column: null } }).filled?.rows).toEqual([{ day: "C" }]);
   });
 });
 

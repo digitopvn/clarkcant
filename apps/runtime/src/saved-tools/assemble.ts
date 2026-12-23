@@ -14,6 +14,7 @@ import {
   type SurfaceCompositionSpec,
   clipWithMarker,
   describeLayout,
+  savedToolPartsGoneWith,
   SNAPSHOT_TEXT_LIMIT,
 } from "@clarkcant/contracts";
 import { primitivePropsProblems } from "@clarkcant/data-canvas";
@@ -207,15 +208,7 @@ export function partsLeftOut(recipe: SavedToolRecipe, filled: ReadonlyMap<string
     for (const ref of section.dataRefs) if (ref.startsWith("input:") && !filled.has(ref.slice("input:".length))) gone.add(section.sectionId);
   }
   for (const options of recipe.options) if (!filled.has(options.inputId)) gone.add(options.sectionId);
-  const { graph } = recipe.composition;
-  // A control that only steers parts which are gone would move nothing.
-  for (const section of recipe.composition.sections) {
-    const keys = new Set((graph?.on ?? []).filter((rule) => rule.sectionId === section.sectionId).flatMap((rule) => rule.steps.map((step) => step.key)));
-    if (keys.size === 0 || !["choice", "input", "search"].includes(section.slot)) continue;
-    const steered = (graph?.feed ?? []).filter((feed) => keys.has(feed.key));
-    if (steered.length > 0 && steered.every((feed) => gone.has(feed.sectionId))) gone.add(section.sectionId);
-  }
-  return gone;
+  return savedToolPartsGoneWith(recipe.composition, gone);
 }
 
 export function assembleTool(input: AssembleInput): Assembled {

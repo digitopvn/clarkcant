@@ -153,14 +153,26 @@ test("a survey made for one client is opened for another by keyboard, with its c
   await pressKey(other, button(other, "open"));
   await expect(library).toBeVisible();
 
-  // The place's name was led to the wrong column of words. Corrected by typing the right one's name in its list.
-  const label = field(other, "data-1", "label").getByRole("combobox");
-  await other.locator("[data-saved-tool-heading]").focus();
-  await tabTo(other, label);
-  await other.keyboard.type("Site name");
-  await expect(field(other, "data-1", "label")).toHaveAttribute("data-saved-tool-column", "Site name");
-  await expect(field(other, "data-1", "label")).toContainText("your choice");
-  await expect(label).toBeFocused();
+  // Three things wait for the person, and each is one press away: two columns could be the name of a place, two its code,
+  // and the currency is another one. Nothing was picked for them.
+  const waiting = library.locator('[data-saved-tool-fit] [data-saved-tool-button="go-to-field"]');
+  await expect(waiting).toHaveCount(3);
+  await expect(field(other, "data-1", "label").locator('[data-saved-tool-issue="several"]')).toHaveText(
+    "These columns fit equally well: Expense item, Site name. Choose one, or choose to use none.",
+  );
+  const answer = async (input: string, key: string, column: string): Promise<void> => {
+    const row = field(other, input, key);
+    await other.locator("[data-saved-tool-heading]").focus();
+    await pressKey(other, waiting.first());
+    await expect(row.getByRole("combobox")).toBeFocused();
+    await other.keyboard.type(column);
+    await expect(row).toHaveAttribute("data-saved-tool-column", column);
+    await expect(row).toContainText("your choice");
+    await expect(row.getByRole("combobox")).toBeFocused();
+  };
+  await answer("data-1", "label", "Site name");
+  await answer("data-2", "place", "Site code");
+  await expect(waiting).toHaveCount(1);
   await tabTo(other, other.locator('[data-saved-tool-unit-choice="cost"] select'));
   await other.keyboard.press("ArrowDown");
   await expect(library.locator('[data-saved-tool-readiness="ready"]')).toBeVisible();
@@ -246,14 +258,32 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   await expect(page.locator("[data-saved-tools-empty]")).toBeVisible();
   await page.keyboard.press("Enter");
   await expect(page.locator("[data-saved-tool-open]")).toHaveCount(1);
+
+  // Two tools whose names both hold what was asked for: neither opens, and the person says which.
+  await page.locator("[data-saved-tool-open]").click();
+  await button(page, "clone").click();
+  await expect(page.locator("[data-saved-tools] h3")).toHaveText("Khảo sát kho (bản sao)");
+  await page.keyboard.press("Escape");
   await page.keyboard.press("Escape");
   await expect(page.locator("[data-widget-library]")).toBeHidden();
+  await say(page, "mở công cụ khảo sát");
+  const question = page.getByRole("heading", { name: "Bạn muốn mở công cụ nào cho “khảo sát”?" });
+  await expect(question).toBeFocused();
+  await expect(page.locator("[data-saved-tool-open]")).toHaveCount(2);
+  await page.screenshot({ path: testInfo.outputPath("which-one.png") });
+  await page.locator("[data-saved-tool-open]", { hasText: "bản sao" }).click();
+  await expect(page.locator("[data-saved-tools] h3")).toHaveText("Khảo sát kho (bản sao)");
+  await page.locator("[data-widget-library-back]").click();
+  await page.locator("[data-widget-library-search]").fill("BAN SAO");
+  await expect(page.locator("[data-saved-tool-open]")).toHaveCount(1);
+  await page.locator("[data-widget-library-search]").fill("hoá đơn");
+  await expect(page.locator("[data-saved-tools-no-match]")).toBeVisible();
+  await page.locator("[data-widget-library-close]").click();
 
   // Another client on the same node: a new conversation, which starts from the data given to it and from nothing else.
   await say(page, "/new");
   await expect(page.locator("[data-layout-root]")).toHaveCount(0);
-  await say(page, "/tools");
-  await page.locator("[data-saved-tool-open]").click();
+  await say(page, "/tools khảo sát kho");
   await button(page, "use").click();
   const box = page.locator("[data-saved-tool-data] textarea");
   await box.fill(SECOND_PROJECT_CSV);
@@ -262,6 +292,7 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   await expect(box).toHaveValue(SECOND_PROJECT_CSV);
   await button(page, "match").click();
   await field(page, "data-1", "label").getByRole("combobox").selectOption("Site name");
+  await field(page, "data-2", "place").getByRole("combobox").selectOption("Site code");
   const conflict = page.locator('[data-saved-tool-unit-choice="cost"]');
   await conflict.locator("select").selectOption("rate");
   await expect(button(page, "open")).toHaveAttribute("aria-disabled", "true");
@@ -282,7 +313,7 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   expect(tracesIn(shown, FIRST_PROJECT_TRACES)).toEqual([]);
 });
 
-test("files that were changed, are too large or come from a newer version import nothing, and a tool with a missing part asks for another one on a phone", async ({ page }, testInfo) => {
+test("files that were changed, are too large or come from a newer version import nothing, and a tool with a missing part goes on without it or with another one on a phone", async ({ page }, testInfo) => {
   const node = await start("one client", "en");
   await open(page, node, "en");
   await saveSurvey(page);
@@ -318,12 +349,25 @@ test("files that were changed, are too large or come from a newer version import
   await expect(page.locator("[data-saved-tool-missing-part]")).toContainText("canvas.gone@1");
   await expect(button(page, "use")).toHaveCount(0);
   await expect(button(page, "replace")).toHaveAttribute("aria-disabled", "true");
+  await expect(page.locator("[data-saved-tool-still-works]")).toContainText("Still works: ");
+  await expect(page.locator("[data-saved-tool-still-works]")).not.toContainText("Chi phí theo ngày");
+  await page.locator("[data-saved-tool-missing]").scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("missing-phone.png") });
   const choices = page.locator("[data-saved-tool-missing-part] select");
+  // Without the part, what is left can be used at once. The part comes back with an undo.
+  await choices.selectOption({ label: "Leave this part out of the tool" });
+  await button(page, "replace").click();
+  await expect(note(page)).toHaveText("Saved as version 2.");
+  await expect(button(page, "use")).toBeVisible();
+  await expect(page.locator("[data-saved-tool-missing]")).toHaveCount(0);
+  await page.screenshot({ path: testInfo.outputPath("left-out-phone.png") });
+  await page.locator("[data-saved-tool-history] > summary").click();
+  await button(page, "undo").click();
+  await expect(page.locator('[data-saved-tool-status="needs-replacement"]')).toBeVisible();
   const bar = await choices.locator("option", { hasText: "canvas.bar@1" }).getAttribute("value");
   await choices.selectOption(bar);
   await button(page, "replace").click();
-  await expect(note(page)).toHaveText("Saved as version 2.");
+  await expect(note(page)).toHaveText("Saved as version 4.");
   await button(page, "use").click();
   await page.locator("[data-saved-tool-data] textarea").fill(SECOND_PROJECT_CSV);
   await button(page, "match").click();

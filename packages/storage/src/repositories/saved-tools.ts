@@ -89,6 +89,15 @@ function addVersion(db: Database, toolId: string, version: number, entry: NewSav
   ).run(toolId, version, entry.origin, entry.fromVersion ?? null, entry.name, entry.schemaVersion, toJson(entry.document), at);
 }
 
+/** How long a deleted tool can be brought back. After that its versions, and any sample rows in them, are erased. */
+export const SAVED_TOOL_UNDELETE_MS = 30 * 24 * 60 * 60_000;
+
+/** Done beside the writes that add and remove tools, so nothing has to wake up for it. */
+function eraseLongDeleted(db: Database, ownerPrincipalId: string, at: Instant): void {
+  const before = new Date(Date.parse(at) - SAVED_TOOL_UNDELETE_MS).toISOString();
+  db.prepare("DELETE FROM saved_tools WHERE owner_principal_id = ? AND deleted_at IS NOT NULL AND deleted_at < ?").run(ownerPrincipalId, before);
+}
+
 export function insertSavedTool(
   db: Database,
   input: { toolId: string; ownerPrincipalId: string; variantOf?: string; first: NewSavedToolVersion; at: Instant },
@@ -99,6 +108,7 @@ export function insertSavedTool(
        VALUES (?, ?, 1, ?, ?, ?)`,
     ).run(input.toolId, input.ownerPrincipalId, input.variantOf ?? null, input.at, input.at);
     addVersion(db, input.toolId, 1, input.first, input.at);
+    eraseLongDeleted(db, input.ownerPrincipalId, input.at);
   });
 }
 
@@ -173,14 +183,17 @@ export function appendSavedToolVersion(
   });
 }
 
-/** Take a tool out of the list, or put it back. Its versions stay, so nothing is lost by either. */
+/** Take a tool out of the list, or put it back. Its versions stay for as long as it can be put back. */
 export function setSavedToolDeleted(
   db: Database,
   input: { toolId: string; ownerPrincipalId: string; deleted: boolean; at: Instant },
 ): boolean {
-  if (getSavedTool(db, input.toolId, input.ownerPrincipalId, { deleted: !input.deleted }) === undefined) return false;
-  db.prepare("UPDATE saved_tools SET deleted_at = ?, updated_at = ? WHERE tool_id = ?").run(
-    input.deleted ? input.at : null, input.at, input.toolId,
-  );
-  return true;
+  return transaction(db, () => {
+    eraseLongDeleted(db, input.ownerPrincipalId, input.at);
+    if (getSavedTool(db, input.toolId, input.ownerPrincipalId, { deleted: !input.deleted }) === undefined) return false;
+    db.prepare("UPDATE saved_tools SET deleted_at = ?, updated_at = ? WHERE tool_id = ?").run(
+      input.deleted ? input.at : null, input.at, input.toolId,
+    );
+    return true;
+  });
 }

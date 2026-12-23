@@ -50,6 +50,7 @@ export const SAVED_TOOLS_CSS = `
 .cc-saved-tool-map small { display: block; margin-top: var(--cc-space-xxs); font-size: var(--cc-text-label); font-weight: 400; color: var(--cc-text-muted); }
 .cc-saved-tool-map .cc-field-input { width: 100%; min-width: 0; }
 .cc-saved-tool-map ul { list-style: none; padding: 0; }
+.cc-saved-tool-fit { display: flex; flex-direction: column; gap: var(--cc-space-xs); padding: var(--cc-space-sm) var(--cc-space-md); border-radius: var(--cc-radius-button); background: var(--cc-elevated); }
 .cc-saved-tool-examples { font-size: var(--cc-text-body-sm); font-variant-numeric: tabular-nums; }
 .cc-saved-tool-issues { color: var(--cc-danger); font-size: var(--cc-text-body-sm); }
 .cc-saved-tool-issues, .cc-saved-tool-fix, .cc-saved-tool-map td > .cc-field { margin-top: var(--cc-space-xs); }

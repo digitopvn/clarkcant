@@ -67,6 +67,8 @@ export interface MatchableColumn {
 export interface Match {
   column: string | null;
   why: SavedToolMatchReason;
+  /** With `several`: the columns that fit equally well, for the person to pick from. */
+  between?: string[];
 }
 
 function score(field: SavedToolField, column: MatchableColumn): { value: number; why: SavedToolMatchReason } | undefined {
@@ -79,6 +81,8 @@ function score(field: SavedToolField, column: MatchableColumn): { value: number;
   if ((field.knownAs ?? []).some((name) => plainWords(name) === words && words !== "")) {
     return { value: 90 + unitBonus - (fits ? 0 : 45), why: "known-name" };
   }
+  // "Expense item" holds the field's own name, which says more than "Site name" having a word of the same kind in it.
+  if (own.some((name) => name !== "" && ` ${words} `.includes(` ${name} `))) return { value: 70 + unitBonus - (fits ? 0 : 45), why: "similar-meaning" };
   const meanings = meaningsOf(words);
   const shared = own.flatMap(meaningsOf).filter((meaning) => meanings.includes(meaning));
   if (shared.length > 0) return { value: (meanings.length === 1 ? 60 : 50) + unitBonus - (fits ? 0 : 45), why: "similar-meaning" };
@@ -89,7 +93,7 @@ function score(field: SavedToolField, column: MatchableColumn): { value: number;
  * One column for each field, the surest first, and no column twice.
  *
  * What names cannot settle, types may: a field that needs a number takes the only number nobody else took. With two that
- * would do, neither is proposed, because picking one would be a guess dressed as an answer.
+ * would do, by name or by type, neither is proposed, because picking one would be a guess dressed as an answer.
  */
 export function proposeColumns(fields: readonly SavedToolField[], columns: readonly MatchableColumn[]): Map<string, Match> {
   const matches = new Map<string, Match>();
@@ -100,10 +104,20 @@ export function proposeColumns(fields: readonly SavedToolField[], columns: reado
       return found === undefined ? [] : [{ field, column, ...found }];
     }))
     .sort((a, b) => b.value - a.value);
-  for (const { field, column, why } of ranked) {
-    if (matches.has(field.key) || taken.has(column.name)) continue;
-    matches.set(field.key, { column: column.name, why });
-    taken.add(column.name);
+  for (const value of new Set(ranked.map((pair) => pair.value))) {
+    const level = ranked.filter((pair) => pair.value === value);
+    const open = (key: string): typeof level => (matches.has(key) ? [] : level.filter((pair) => pair.field.key === key && !taken.has(pair.column.name)));
+    // A field with one column left goes first: what it takes may settle a field that had two.
+    for (let sure = level.find((pair) => open(pair.field.key).length === 1); sure !== undefined; sure = level.find((pair) => open(pair.field.key).length === 1)) {
+      const [only] = open(sure.field.key);
+      if (only === undefined) break;
+      matches.set(only.field.key, { column: only.column.name, why: only.why });
+      taken.add(only.column.name);
+    }
+    for (const { key } of fields) {
+      const between = open(key).map((pair) => pair.column.name);
+      if (between.length > 1) matches.set(key, { column: null, why: "several", between });
+    }
   }
 
   const settle = (fits: (field: SavedToolField, column: MatchableColumn) => boolean): void => {

@@ -83,4 +83,18 @@ describe("saved tools", () => {
     expect(remove(false)).toBe(true);
     expect(getSavedTool(db, "tool_a", "owner")?.currentVersion).toBe(1);
   });
+
+  it("erases a deleted tool and all its versions a month later, and not a day sooner or for anyone else", () => {
+    const later = (days: number) => new Date(Date.parse(at(3)) + days * 24 * 60 * 60_000).toISOString() as Instant;
+    const add = (toolId: string, ownerPrincipalId: string, when: Instant) => insertSavedTool(db, { toolId, ownerPrincipalId, first: entry(toolId), at: when });
+    add("tool_b", "someone", at(2));
+    setSavedToolDeleted(db, { toolId: "tool_a", ownerPrincipalId: "owner", deleted: true, at: at(3) });
+    setSavedToolDeleted(db, { toolId: "tool_b", ownerPrincipalId: "someone", deleted: true, at: at(3) });
+    add("tool_c", "owner", later(29));
+    expect(getSavedToolVersion(db, "tool_a", 1)).toBeDefined();
+    add("tool_d", "owner", later(31));
+    expect([getSavedToolVersion(db, "tool_a", 1), getSavedTool(db, "tool_a", "owner", { deleted: true })]).toEqual([undefined, undefined]);
+    expect(getSavedToolVersion(db, "tool_b", 1)).toBeDefined();
+    expect(listSavedTools(db, "owner").map((tool) => tool.toolId)).toEqual(["tool_d", "tool_c"]);
+  });
 });

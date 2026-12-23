@@ -181,6 +181,19 @@ export function savedToolRef(ref: unknown): { inputId: string } | { needId: stri
   return undefined;
 }
 
+/** These parts and the controls that steer nothing else: one that stayed would move nothing. */
+export function savedToolPartsGoneWith(composition: SurfaceCompositionSpec, gone: ReadonlySet<string>): Set<string> {
+  const all = new Set(gone);
+  const { graph } = composition;
+  for (const section of composition.sections) {
+    const keys = new Set((graph?.on ?? []).filter((rule) => rule.sectionId === section.sectionId).flatMap((rule) => rule.steps.map((step) => step.key)));
+    if (keys.size === 0 || !["choice", "input", "search"].includes(section.slot)) continue;
+    const steered = (graph?.feed ?? []).filter((feed) => keys.has(feed.key));
+    if (steered.length > 0 && steered.every((feed) => all.has(feed.sectionId))) all.add(section.sectionId);
+  }
+  return all;
+}
+
 /** Every part a layout is drawn with, once each, in the order it first appears. */
 export function savedToolComponents(composition: SurfaceCompositionSpec): SavedToolComponent[] {
   const seen = new Map<string, SavedToolComponent>();
@@ -379,6 +392,8 @@ export const savedToolEditRequestSchema = z.strictObject({
   })).max(100).optional(),
   /** A part the node can no longer draw as it was, and the one the person chose in its place. */
   replace: z.array(z.strictObject({ sectionId: sectionIdSchema, id: z.string().min(1).max(160), version: z.string().min(1).max(80) })).max(12).optional(),
+  /** Parts the tool goes on without, with the data only they needed and the controls that only steered them. */
+  leaveOut: z.array(sectionIdSchema).max(12).optional(),
   dropSample: z.boolean().optional(),
 });
 export type SavedToolEditRequest = z.infer<typeof savedToolEditRequestSchema>;
@@ -463,6 +478,7 @@ export type SavedToolIssueCode =
   | "unit-unknown"
   | "decimal"
   | "date-order"
+  | "several"
   | "blank"
   | "shared-unit"
   | "place";
@@ -475,7 +491,7 @@ export interface SavedToolIssue {
   detail: { count?: number; total?: number; example?: string; expected?: string; found?: string; suggestedRate?: number };
 }
 
-export type SavedToolMatchReason = "same-name" | "known-name" | "similar-meaning" | "only-one-that-fits" | "chosen" | "none";
+export type SavedToolMatchReason = "same-name" | "known-name" | "similar-meaning" | "only-one-that-fits" | "chosen" | "several" | "none";
 
 export interface SavedToolFieldPreview {
   key: string;

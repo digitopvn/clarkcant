@@ -1,4 +1,4 @@
-import type { CompositionGraph, LayoutNode, SavedToolRecipe, SurfaceCompositionSpec } from "@clarkcant/contracts";
+import { type CompositionGraph, type LayoutNode, type SavedToolRecipe, type SurfaceCompositionSpec, savedToolComponents, savedToolPartsGoneWith } from "@clarkcant/contracts";
 
 /**
  * A layout without some of its parts, still whole: no empty box, no tab strip of one, no rule for a part that is gone.
@@ -42,6 +42,28 @@ export function pruneComposition(composition: SurfaceCompositionSpec, gone: Read
     ...(arranged === undefined ? {} : { layout: arranged }),
     ...(graph === undefined ? {} : { graph: pruneGraph(graph, gone) }),
   };
+}
+
+/** The tool without these parts, and without everything it only held for them. Nothing when no part is left. */
+export function withoutParts(recipe: SavedToolRecipe, gone: ReadonlySet<string>): SavedToolRecipe | undefined {
+  if (gone.size === 0) return recipe;
+  const composition = pruneComposition(recipe.composition, savedToolPartsGoneWith(recipe.composition, gone));
+  if (composition === undefined) return undefined;
+  const present = new Set(composition.sections.map((section) => section.sectionId));
+  const left: SavedToolRecipe = {
+    ...recipe,
+    composition,
+    fills: recipe.fills.filter((fill) => present.has(fill.sectionId)),
+    options: recipe.options.filter((options) => present.has(options.sectionId)),
+    needs: recipe.needs.map((need) => ({ ...need, sectionIds: need.sectionIds.filter((id) => present.has(id)) })).filter((need) => need.sectionIds.length > 0),
+    actions: recipe.actions.filter((action) => present.has(action.sectionId)),
+    components: savedToolComponents(composition),
+  };
+  const inputs = left.inputs.filter((input) => sectionsReading(left, input.inputId).length > 0);
+  const read = new Set(inputs.map((input) => input.inputId));
+  const { sample, ...rest } = left;
+  const samples = sample?.inputs.filter(({ inputId }) => read.has(inputId)) ?? [];
+  return { ...rest, inputs, ...(samples.length === 0 ? {} : { sample: { inputs: samples } }) };
 }
 
 /** Every data name in a value replaced by what it stands for here, wherever a part keeps one. */

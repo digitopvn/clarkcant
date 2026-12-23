@@ -108,7 +108,7 @@ async function saveSurvey(node: Node, extra: Record<string, unknown> = {}): Prom
 
 const source = { sourceId: "file", name: "porto.csv", text: SECOND_PROJECT_CSV };
 const siteName: SavedToolBinding = { inputId: "data-1", sourceId: "file", fields: { label: { column: "Site name" } } };
-const keepEuros: SavedToolBinding = { inputId: "data-2", sourceId: "file", fields: { cost: { column: "Amount (EUR)", convert: { how: "keep" } } } };
+const keepEuros: SavedToolBinding = { inputId: "data-2", sourceId: "file", fields: { place: { column: "Site code" }, cost: { column: "Amount (EUR)", convert: { how: "keep" } } } };
 
 let first: Node;
 beforeEach(() => {
@@ -198,16 +198,18 @@ describe("the same tool in a second project on another device", () => {
     return { second, toolId: imported.body.toolId, file: exported.file };
   }
 
-  it("proposes the renamed columns, stops at the other currency, takes one correction and opens", async () => {
+  it("proposes the renamed columns, asks where two would do, stops at the other currency, and opens once answered", async () => {
     const { second, toolId } = await moved();
     const proposed = (await second.call<SavedToolPreview>("POST", `/saved-tools/${toolId}/preview`, { sources: [source] })).body;
     expect(proposed.ready).toBe(false);
     const columnOf = (preview: SavedToolPreview, input: number, key: string) => preview.inputs[input]?.fields.find((field) => field.key === key);
-    expect([columnOf(proposed, 1, "place")?.column, columnOf(proposed, 1, "cost")?.column, columnOf(proposed, 1, "day")?.column]).toEqual(["Site code", "Amount (EUR)", "Date"]);
+    expect([columnOf(proposed, 1, "place")?.column, columnOf(proposed, 1, "cost")?.column, columnOf(proposed, 1, "day")?.column]).toEqual([null, "Amount (EUR)", "Date"]);
     expect(columnOf(proposed, 1, "cost")?.issues).toEqual([{ code: "unit-conflict", choice: true, detail: { expected: "VND", found: "EUR" } }]);
     expect(columnOf(proposed, 1, "cost")?.examples[0]).toEqual({ from: "1,240.50", to: "1.240,50 €" });
-    // Both columns could name a place; the proposal took the wrong one, and it shows what it took.
-    expect(columnOf(proposed, 0, "label")).toMatchObject({ column: "Expense item", why: "similar-meaning" });
+    // Two columns fit each of these names equally well, so neither is taken and the person is told which two.
+    const several = (found: string) => ({ column: null, why: "several", issues: [{ code: "several", choice: true, detail: { found } }] });
+    expect(columnOf(proposed, 0, "label")).toMatchObject(several("Expense item, Site name"));
+    expect(columnOf(proposed, 1, "place")).toMatchObject(several("Site code, Site name"));
 
     const refused = await second.call<{ code: string }>("POST", `/saved-tools/${toolId}/open`, { conversationId: "conv_second", requestId: "request-0001", sources: [source] });
     expect([refused.status, refused.body.code]).toEqual([409, "SAVED_TOOL_NOT_READY"]);
@@ -282,7 +284,7 @@ describe("the same tool in a second project on another device", () => {
 
   it("converts only with a rate the person gave", async () => {
     const { second, toolId } = await moved();
-    const rate: SavedToolBinding = { inputId: "data-2", sourceId: "file", fields: { cost: { column: "Amount (EUR)", convert: { how: "rate", rate: 30_000 } } } };
+    const rate: SavedToolBinding = { inputId: "data-2", sourceId: "file", fields: { place: { column: "Site code" }, cost: { column: "Amount (EUR)", convert: { how: "rate", rate: 30_000 } } } };
     const opened = await second.call<SavedToolOpened>("POST", `/saved-tools/${toolId}/open`, { conversationId: "conv_second", requestId: "request-0003", sources: [source], bindings: [siteName, rate] });
     expect(opened.status).toBe(201);
     const { db } = second.services.runtime;
@@ -294,7 +296,7 @@ describe("the same tool in a second project on another device", () => {
 
   it("refuses a column of words where the tool needs amounts, and leaves parts out only when told to", async () => {
     const { second, toolId } = await moved();
-    const words: SavedToolBinding = { inputId: "data-2", sourceId: "file", fields: { cost: { column: "Expense item" } } };
+    const words: SavedToolBinding = { inputId: "data-2", sourceId: "file", fields: { place: { column: "Site code" }, cost: { column: "Expense item" } } };
     const wrong = (await second.call<SavedToolPreview>("POST", `/saved-tools/${toolId}/preview`, { sources: [source], bindings: [siteName, words] })).body;
     expect(wrong.inputs[1]?.fields.find((field) => field.key === "cost")?.issues).toEqual([
       { code: "type", choice: false, detail: { count: 3, total: 3, expected: "number", example: "Hotel Aurora" } },
@@ -339,7 +341,7 @@ describe("asking for a saved tool by command", () => {
   const ask = async (node: Node, request: Record<string, unknown>) =>
     (await node.call<{ decision: { kind: string; say?: string; readBack?: string; intent?: Record<string, unknown> } }>("POST", "/app-intents", { source: "chat", ...request })).body.decision;
   const audited = (node: Node) => allRows<{ document: string }>(node.services.runtime.db, "SELECT document FROM events WHERE kind = 'app.intent' ORDER BY source_sequence")
-    .map(({ document }) => JSON.parse(document) as { kind: string; savedToolId?: string; source: string });
+    .map(({ document }) => JSON.parse(document) as { kind: string; savedToolId?: string; savedToolChoiceIds?: string[]; source: string });
 
   it("opens the list, the form or one tool for a command, a sentence, a press and Clark alike, and saves nothing by itself", async () => {
     const tool = await saveSurvey(first);
@@ -373,6 +375,29 @@ describe("asking for a saved tool by command", () => {
       ["tools.open", tool.toolId, "click"], ["tools.open", undefined, "chat"], ["tools.open", tool.toolId, "agent"], ["tools.save", undefined, "agent"],
     ]);
     expect((await first.call<{ tools: unknown[] }>("GET", "/saved-tools")).body.tools).toHaveLength(1);
+  });
+
+  it("asks which one when two tools fit the same words, however they were said, and opens neither", async () => {
+    const tool = await saveSurvey(first);
+    const other = (await first.call<SavedToolSummary>("POST", `/saved-tools/${tool.toolId}/clone`, { name: "Khảo sát kho" })).body;
+    const asked = { kind: "tools.open", savedToolChoice: { asked: "khảo sát", tools: expect.arrayContaining([{ savedToolId: tool.toolId, name: tool.name }, { savedToolId: other.toolId, name: other.name }]) as unknown } };
+    for (const request of [{ text: "/tools khảo sát" }, { text: "mở công cụ khảo sát" }, { text: "mở công cụ đã lưu khảo sát", source: "voice" }]) {
+      const decision = await ask(first, request);
+      expect(decision, JSON.stringify(request)).toMatchObject({ kind: "intent", intent: asked });
+      expect(decision.intent).not.toHaveProperty("savedToolId");
+      expect(decision.readBack).toMatch(/^Có 2 công cụ đã lưu hợp với “khảo sát”: .+ Bạn muốn mở cái nào\?$/u);
+    }
+    expect(audited(first).map((event) => [event.savedToolId, event.savedToolChoiceIds?.length])).toEqual([[undefined, 2], [undefined, 2], [undefined, 2]]);
+    // A plain request that no saved tool fits is Clark's to answer.
+    expect((await ask(first, { text: "mở công cụ gộp tệp PDF" })).kind).toBe("none");
+  });
+
+  it("takes the press under a mini-app as the same request to save, about that mini-app", async () => {
+    const pressed = await ask(first, { kind: "tools.save", savedToolSource: "inst_1", source: "click" });
+    expect(pressed).toMatchObject({ kind: "intent", intent: { kind: "tools.save", savedToolSource: "inst_1" } });
+    expect(audited(first)).toEqual([expect.objectContaining({ kind: "tools.save", savedToolSource: "inst_1", source: "click" })]);
+    expect((await first.call("POST", "/app-intents", { kind: "tools.open", savedToolSource: "inst_1", source: "click" })).status).toBe(400);
+    expect((await first.call<{ tools: unknown[] }>("GET", "/saved-tools")).body.tools).toEqual([]);
   });
 
   it("does not name a tool that was deleted, and says so instead of opening something else", async () => {
@@ -454,6 +479,28 @@ describe("a tool this node cannot open as it was made", () => {
     expect((await pick("canvas.line@1")).body).toMatchObject({ version: 2, state: "ready" });
     expect((await first.call("POST", `${at}/open`, open)).status).toBe(201);
     expect((await first.call<{ changes: { kind: string }[] }>("GET", `${at}/diff?from=1&to=2`)).body.changes.map((change) => change.kind)).toEqual(["part-replaced"]);
+  });
+
+  it("goes on without the missing part when told to, keeps what still works, and gives the part back on undo", async () => {
+    const tool = await saveSurvey(first);
+    const at = `/saved-tools/${tool.toolId}`;
+    changeCatalog((id) => (id === "canvas.map@1" ? "remove" : "keep"));
+    const without = (leaveOut: string[]) => first.call<SavedToolSummary & { code?: string }>("POST", `${at}/versions`, { expectedVersion: 1, leaveOut });
+    const all = (await first.call<SavedToolDetail>("GET", at)).body.recipe?.composition.sections.map((section) => section.sectionId) ?? [];
+    expect((await without(all)).body.code).toBe("SAVED_TOOL_NO_PART_LEFT");
+    expect((await without(["nowhere"])).body.code).toBe("SAVED_TOOL_PART_UNKNOWN");
+    expect((await first.call<SavedToolDetail>("GET", at)).body.version).toBe(1);
+
+    expect((await without(["map-1"])).body).toMatchObject({ version: 2, state: "ready" });
+    const { recipe } = (await first.call<SavedToolDetail>("GET", at)).body;
+    expect(recipe?.composition.sections.map((section) => section.sectionId)).toEqual(all.filter((id) => id !== "map-1"));
+    // The data only the map read is not asked for any more, and no trace of the part is left for another node to miss.
+    expect(recipe?.inputs.map((input) => input.inputId)).toEqual(["data-2"]);
+    expect(JSON.stringify([recipe?.components, recipe?.composition])).not.toContain("canvas.map@1");
+    expect((await first.call("POST", `${at}/open`, { conversationId: "conv_first", requestId: "request-left", sources: [source], bindings: [keepEuros] })).status).toBe(201);
+    expect((await first.call<{ changes: { kind: string }[] }>("GET", `${at}/diff?from=1&to=2`)).body.changes.map((change) => change.kind)).toContain("part-removed");
+    await first.call("POST", `${at}/undo`, { expectedVersion: 2 });
+    expect((await first.call<SavedToolDetail>("GET", at)).body.compatibility.status).toBe("needs-replacement");
   });
 
   it("does not take a part that kept its name and changed for the same part", async () => {

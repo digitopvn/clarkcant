@@ -1,4 +1,5 @@
-import type { SavedToolBlocker, SavedToolDetail, SavedToolMissingPart } from "@clarkcant/contracts";
+import type { SavedToolBlocker, SavedToolDetail, SavedToolEditRequest, SavedToolMissingPart, SavedToolRecipe } from "@clarkcant/contracts";
+import { savedToolPartName, savedToolPartsGoneWith } from "@clarkcant/contracts";
 import { useCallback, useEffect, useId, useRef, useState, type ReactElement } from "react";
 
 import { GatewayError } from "../api.ts";
@@ -21,7 +22,7 @@ import { useSavedToolWork } from "./use-saved-tool-work.ts";
 /**
  * One saved tool: what it needs, whether this node can draw it, and everything that can be done with it.
  *
- * Nothing here opens by being looked at. Opening is a press, a tool whose parts are gone asks which one takes their place,
+ * Nothing here opens by being looked at. Opening is a press, a tool whose parts are gone asks what takes their place,
  * and a tool this node cannot read is shown as its words and offers only what is safe on a tool nobody could read.
  */
 export function SavedToolView({ api, view, hasConversation, onView, onOpen }: {
@@ -167,13 +168,14 @@ export function SavedToolView({ api, view, hasConversation, onView, onOpen }: {
       )}
 
       {compatibility.status === "read-only" && <p role="note" data-saved-tool-read-only={compatibility.reason}>{t(`savedTools.readOnly.${compatibility.reason}`)}</p>}
-      {compatibility.status === "needs-replacement" && (
+      {compatibility.status === "needs-replacement" && recipe !== undefined && (
         <MissingParts
           key={version}
+          recipe={recipe}
           parts={compatibility.parts}
           editable={!older}
           busy={busy}
-          onReplace={(replace) => void changed(() => api.edit(toolId, { expectedVersion: version, replace }), (next) => fillMessage(t("savedTools.tool.edited"), { version: next }))}
+          onSettle={(change) => void changed(() => api.edit(toolId, { expectedVersion: version, ...change }), (next) => fillMessage(t("savedTools.tool.edited"), { version: next }))}
         />
       )}
 
@@ -251,28 +253,48 @@ function noteText(t: Translate, note: SavedToolNote): string {
   return fillMessage(t(`savedTools.tool.${note.kind}`), { name: note.name });
 }
 
-/** Parts this node cannot draw as the tool was made with them, and the person's choice of what stands in for each. */
-function MissingParts({ parts, editable, busy, onReplace }: {
+/** The answer that a part is left out of the tool, beside the parts that could stand in for it. */
+const LEAVE_OUT = "-";
+
+/**
+ * Parts this node cannot draw as the tool was made with them, and the person's answer for each: another part in its place,
+ * or the tool without it. What still works is named first, because that is what a person needs to know to decide.
+ */
+function MissingParts({ recipe, parts, editable, busy, onSettle }: {
+  recipe: SavedToolRecipe;
   parts: readonly SavedToolMissingPart[];
   editable: boolean;
   busy: boolean;
-  onReplace: (replace: { sectionId: string; id: string; version: string }[]) => void;
+  onSettle: (change: Pick<SavedToolEditRequest, "replace" | "leaveOut">) => void;
 }): ReactElement {
   const t = useT();
   const id = useId();
   const [chosen, setChosen] = useState<Readonly<Record<string, string>>>({});
+  const { sections } = recipe.composition;
+  const gone = new Set(parts.map((part) => part.sectionId));
+  const works = sections.filter((section) => !gone.has(section.sectionId));
+  const leaveOut = parts.filter((part) => chosen[part.sectionId] === LEAVE_OUT).map((part) => part.sectionId);
   const replace = parts.flatMap((part) => {
     const candidate = part.candidates.find((option) => `${option.id}@${option.version}` === chosen[part.sectionId]);
     return candidate === undefined ? [] : [{ sectionId: part.sectionId, id: candidate.id, version: candidate.version }];
   });
-  const canReplace = editable && parts.some((part) => part.candidates.length > 0);
+  // A control that only steers a part being left out goes with it, and is named so nothing disappears unannounced.
+  const alongWith = [...savedToolPartsGoneWith(recipe.composition, new Set(leaveOut))].filter((sectionId) => !leaveOut.includes(sectionId));
+  const nameOf = (sectionId: string): string => savedToolPartName(sections.find((section) => section.sectionId === sectionId) ?? { sectionId, props: {} });
+  const nothingLeft = leaveOut.length + alongWith.length === sections.length;
+  const settled = replace.length + leaveOut.length === parts.length && !nothingLeft;
   return (
     <section className="cc-saved-tool-part" data-saved-tool-missing="true">
       <h4>{t("savedTools.missing.heading")}</h4>
+      {works.length > 0 && (
+        <p data-saved-tool-still-works="true">{fillMessage(t("savedTools.missing.works"), { parts: works.map(savedToolPartName).join(", ") })}</p>
+      )}
       {parts.map((part) => (
-        <div key={part.sectionId} data-saved-tool-missing-part={part.sectionId}>
-          <p>{fillMessage(t(`savedTools.missing.${part.reason}`), { title: part.title, part: `${part.id}@${part.version}` })}</p>
-          {part.candidates.length === 0 ? <p className="cc-panel-note">{t("savedTools.missing.none")}</p> : editable && (
+        <div key={part.sectionId} className="cc-saved-tool-input" data-saved-tool-missing-part={part.sectionId}>
+          <p>{fillMessage(t(`savedTools.missing.${part.reason}`), { title: part.title })}</p>
+          <p className="cc-panel-note">{fillMessage(t("savedTools.missing.part"), { part: `${part.id}@${part.version}` })}</p>
+          {part.candidates.length === 0 && <p className="cc-panel-note">{t("savedTools.missing.none")}</p>}
+          {editable && (part.candidates.length > 0 || works.length > 0) && (
             <div className="cc-field">
               <label className="cc-field-label" htmlFor={`${id}-${part.sectionId}`}>{fillMessage(t("savedTools.missing.choose"), { title: part.title })}</label>
               <select
@@ -282,20 +304,32 @@ function MissingParts({ parts, editable, busy, onReplace }: {
                 onChange={(event) => setChosen((current) => ({ ...current, [part.sectionId]: event.target.value }))}
               >
                 <option value="">{t("savedTools.missing.keep")}</option>
+                <option value={LEAVE_OUT}>{t("savedTools.missing.leaveOut")}</option>
                 {part.candidates.map((option) => {
                   const ref = `${option.id}@${option.version}`;
-                  return <option key={ref} value={ref}>{option.name} ({ref})</option>;
+                  return <option key={ref} value={ref}>{fillMessage(t("savedTools.missing.standIn"), { part: ref })}</option>;
                 })}
               </select>
             </div>
           )}
         </div>
       ))}
-      {canReplace && (
+      {editable && (
         <>
+          {alongWith.length > 0 && !nothingLeft && (
+            <p role="status">{fillMessage(t("savedTools.parts.alongWith"), { parts: alongWith.map(nameOf).join(", ") })}</p>
+          )}
+          {nothingLeft && <p className="cc-field-error" role="alert">{t("savedTools.error.SAVED_TOOL_NO_PART_LEFT")}</p>}
           <p className="cc-panel-note">{t("savedTools.missing.note")}</p>
           <div className="cc-saved-tool-actions">
-            <ToolButton primary name="replace" blocked={busy || replace.length === 0} onPress={() => onReplace(replace)}>{t("savedTools.missing.apply")}</ToolButton>
+            <ToolButton
+              primary
+              name="replace"
+              blocked={busy || !settled}
+              onPress={() => onSettle({ ...(replace.length === 0 ? {} : { replace }), ...(leaveOut.length === 0 ? {} : { leaveOut }) })}
+            >
+              {t("savedTools.missing.apply")}
+            </ToolButton>
           </div>
         </>
       )}

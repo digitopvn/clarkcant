@@ -8,6 +8,7 @@ import { useT } from "../i18n/locale-context.tsx";
 import type { SavedToolsApi } from "./saved-tools-api.ts";
 import {
   NO_CHOICES,
+  fitOf,
   openQuestions,
   readDataFile,
   type ToolDataChoices,
@@ -18,7 +19,7 @@ import {
   withoutLostColumns,
 } from "./tool-data-request.ts";
 import { FileButton, ToolButton } from "./ToolButton.tsx";
-import { ToolFieldRow } from "./ToolFieldRow.tsx";
+import { fieldRowId, ToolFieldRow } from "./ToolFieldRow.tsx";
 import { NEED_TEXT } from "./ToolInputs.tsx";
 import { ToolWords } from "./ToolWords.tsx";
 import { useSavedToolWork } from "./use-saved-tool-work.ts";
@@ -193,6 +194,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
             {changedSince
               ? <p className="cc-field-error" role="status">{t("savedTools.data.changed")}</p>
               : <p className="cc-panel-note">{t("savedTools.map.note")}</p>}
+            {!changedSince && <Fit preview={preview} />}
             <ul className="cc-saved-tool-sources">
               {preview.sources.map((source) => (
                 <li key={source.sourceId} data-saved-tool-source-problem={source.problem}>
@@ -232,6 +234,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                         {input.fields.map((field) => (
                           <ToolFieldRow
                             key={field.key}
+                            inputId={input.inputId}
                             field={field}
                             own={choiceFor(choices, input.inputId).fields[field.key]}
                             columns={source.columns}
@@ -315,6 +318,32 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
             </form>
           </section>
         </>
+      )}
+    </div>
+  );
+}
+
+/** What fits and what does not, before the long list of it, with a way straight to each place that waits for an answer. */
+function Fit({ preview }: { preview: SavedToolPreview }): ReactElement | null {
+  const t = useT();
+  const { fits, total, open } = fitOf(preview);
+  if (total === 0) return null;
+  return (
+    <div className="cc-saved-tool-fit" data-saved-tool-fit={`${String(fits)}/${String(total)}`}>
+      <p role="status">{fillMessage(t(open.length === 0 ? "savedTools.map.fitAll" : "savedTools.map.fit"), { fits, total })}</p>
+      {open.length > 0 && (
+        <div className="cc-saved-tool-actions">
+          {open.map(({ inputId, key, label }) => (
+            <ToolButton key={`${inputId}/${key}`} name="go-to-field" label={fillMessage(t("savedTools.map.goTo"), { field: label })} onPress={() => {
+              const row = document.getElementById(fieldRowId(inputId, key));
+              row?.scrollIntoView({ block: "center" });
+              row?.querySelector<HTMLElement>("select, input")?.focus({ preventScroll: true });
+            }}
+            >
+              {label}
+            </ToolButton>
+          ))}
+        </div>
       )}
     </div>
   );

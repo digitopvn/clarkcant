@@ -1,4 +1,5 @@
 import type { SavedToolDetail, SavedToolEditRequest, SavedToolRecipe } from "@clarkcant/contracts";
+import { savedToolPartName, savedToolPartsGoneWith } from "@clarkcant/contracts";
 import { useId, useState, type FormEvent, type ReactElement } from "react";
 
 import { GatewayError } from "../api.ts";
@@ -12,7 +13,7 @@ import { useSavedToolWork } from "./use-saved-tool-work.ts";
 type FieldEdit = { required?: boolean; description?: string };
 
 /**
- * Changing what a tool says and asks for. Saved as a new version, so what it was stays in its history.
+ * Changing what a tool says, asks for and shows. Saved as a new version, so what it was stays in its history.
  *
  * Only what the person touched is held and sent. When the tool was changed somewhere else meanwhile, the form shows the
  * newest version with their own changes still over it, and a second Save does not put back what somebody else renamed.
@@ -36,11 +37,18 @@ export function ToolEditForm({ api, detail, recipe, onDone, onChanged }: {
   const [words, setWords] = useState<WordEdits>({});
   const [fields, setFields] = useState<Readonly<Record<string, FieldEdit>>>({});
   const [dropSample, setDropSample] = useState(false);
+  const [without, setWithout] = useState<readonly string[]>([]);
+  const { sections } = recipe.composition;
+  // Read from the newest version, so a part somebody else already took out is not asked for again.
+  const leaveOut = sections.map((section) => section.sectionId).filter((sectionId) => without.includes(sectionId));
+  const goes = savedToolPartsGoneWith(recipe.composition, new Set(leaveOut));
+  const alongWith = sections.filter((section) => goes.has(section.sectionId) && !leaveOut.includes(section.sectionId));
+  const nothingLeft = goes.size === sections.length;
 
   const edit = (key: string, change: FieldEdit) => setFields((current) => ({ ...current, [key]: { ...current[key], ...change } }));
   const save = async (event: FormEvent): Promise<void> => {
     event.preventDefault();
-    if (saving.busy || name.trim() === "") return;
+    if (saving.busy || name.trim() === "" || nothingLeft) return;
     const changedFields = recipe.inputs.flatMap((input) => input.fields.flatMap((field) => {
       const change = fields[`${input.inputId}/${field.key}`];
       return change === undefined ? [] : [{ inputId: input.inputId, key: field.key, ...change }];
@@ -52,6 +60,7 @@ export function ToolEditForm({ api, detail, recipe, onDone, onChanged }: {
       ...(Object.keys(words).length === 0 ? {} : { words: Object.entries(words).map(([path, text]) => ({ path, text })) }),
       ...(changedFields.length === 0 ? {} : { fields: changedFields }),
       ...(dropSample ? { dropSample: true } : {}),
+      ...(leaveOut.length === 0 ? {} : { leaveOut }),
     };
     const saved = await saving.run(() => api.edit(detail.summary.toolId, request), (cause) => {
       if (cause instanceof GatewayError && cause.code === "SAVED_TOOL_CHANGED") onChanged();
@@ -70,6 +79,24 @@ export function ToolEditForm({ api, detail, recipe, onDone, onChanged }: {
         <label className="cc-field-label" htmlFor={`${id}-description`}>{t("savedTools.save.description")}</label>
         <input id={`${id}-description`} className="cc-field-input" maxLength={500} value={description} onChange={(event) => setDescription(event.target.value)} />
       </div>
+      {sections.length > 1 && (
+        <fieldset className="cc-field cc-saved-tool-input" data-saved-tool-edit-parts="true">
+          <legend className="cc-field-label">{t("savedTools.edit.parts")}</legend>
+          {sections.map((section) => (
+            <label key={section.sectionId} className="cc-field-check">
+              <input
+                type="checkbox"
+                checked={!goes.has(section.sectionId)}
+                disabled={alongWith.includes(section)}
+                onChange={(event) => setWithout((current) => event.target.checked ? current.filter((sectionId) => sectionId !== section.sectionId) : [...current, section.sectionId])}
+              />
+              {savedToolPartName(section)}
+            </label>
+          ))}
+          {alongWith.length > 0 && !nothingLeft && <p className="cc-field-help" role="status">{fillMessage(t("savedTools.parts.alongWith"), { parts: alongWith.map(savedToolPartName).join(", ") })}</p>}
+          {nothingLeft ? <p className="cc-field-error" role="alert">{t("savedTools.error.SAVED_TOOL_NO_PART_LEFT")}</p> : <p className="cc-field-help">{t("savedTools.edit.partsNote")}</p>}
+        </fieldset>
+      )}
       <ToolWords words={detail.words} edits={words} onEdit={(path, text) => setWords((current) => ({ ...current, [path]: text }))} />
       {recipe.inputs.map((input) => (
         <fieldset key={input.inputId} className="cc-field cc-saved-tool-input">
@@ -103,7 +130,7 @@ export function ToolEditForm({ api, detail, recipe, onDone, onChanged }: {
       )}
       {saving.error !== undefined && <p className="cc-field-error" role="alert" data-saved-tool-error="true">{saving.error}</p>}
       <div className="cc-saved-tool-actions">
-        <ToolButton submit primary name="save-edit" blocked={saving.busy || name.trim() === ""}>{t(saving.busy ? "savedTools.working" : "savedTools.edit.submit")}</ToolButton>
+        <ToolButton submit primary name="save-edit" blocked={saving.busy || name.trim() === "" || nothingLeft}>{t(saving.busy ? "savedTools.working" : "savedTools.edit.submit")}</ToolButton>
         <ToolButton name="cancel" onPress={() => onDone(undefined)}>{t("savedTools.cancel")}</ToolButton>
       </div>
     </form>
