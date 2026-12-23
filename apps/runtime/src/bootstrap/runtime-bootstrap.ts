@@ -48,6 +48,7 @@ import type { NodeWork } from "./work-bootstrap.ts";
 import type { WorkSource } from "../work-supervisor.ts";
 import { removeIdleTaskProfiles } from "../task-browser.ts";
 import { createTaskDispatcher, stopTask, type TaskDispatcher } from "../task-dispatch.ts";
+import { createCodingAgentHost } from "../coding-agents/host.ts";
 import { ownerLocale } from "../host-text.ts";
 import { startUpdateCheckTimer } from "../update-checks.ts";
 import { buildViewCatalog } from "../view-catalog.ts";
@@ -336,9 +337,12 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       deps.services.reviewSelectedPatch = createPatchReviewer(deps.services, workerModel,
         (model) => nodeAllowedDataClasses(deps.services, model));
     }
+    const codingAgents = createCodingAgentHost(deps.services);
+    deps.services.codingAgents = codingAgents;
     const dispatcher = createTaskDispatcher({
       conductor: deps.services.conductor,
       workerModel,
+      codingAgents,
       projectRoots: () => deps.services.projects.roots(),
       ownedRoots: () =>
         ownedResources([...deps.services.projects.roots(), deps.services.runtime.dataDir, process.cwd()]).roots,

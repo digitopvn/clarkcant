@@ -20,8 +20,10 @@
 
 import { z } from "zod";
 
+import { CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_CODING_AGENT_POSTURE, codingAgentPostureSchema } from "./coding-agents.ts";
 import { DECISION_PROVIDER_PREFERENCE, decisionProviderPreferenceSchema } from "./decision-provider.ts";
 import { GUARD_CLASSES, guardClassSchema, jevUnavailablePolicySchema } from "./execution.ts";
+import { IMAGE_EDIT_ALLOWANCE_PREFERENCE, imageEditAllowanceSchema } from "./image-edits.ts";
 import { MAP_TILE_POLICY_PREFERENCE, mapTilePolicySchema } from "./map-view.ts";
 import { orbPalettePreferenceSchema } from "./orb-palette.ts";
 import { PACKAGE_INSTRUCTIONS_PREFERENCE, packageInstructionsPreferenceSchema } from "./package-instructions.ts";
@@ -751,6 +753,14 @@ export const PREFERENCE_REGISTRY = {
     default: 3,
     schema: backgroundLimitSchema,
   },
+  // Per node: what a coding agent may touch is a decision about the machine it is installed on. Person-only to write.
+  [CODING_AGENT_POSTURE_PREFERENCE]: {
+    key: CODING_AGENT_POSTURE_PREFERENCE,
+    scope: "node",
+    applies: "immediate",
+    default: DEFAULT_CODING_AGENT_POSTURE,
+    schema: codingAgentPostureSchema,
+  },
   "ai.modelFavorites": {
     key: "ai.modelFavorites",
     scope: "global",
@@ -863,6 +873,18 @@ export const PREFERENCE_REGISTRY = {
     applies: "immediate",
     default: null,
     schema: mapTilePolicySchema,
+  },
+  /*
+   * The image service the owner allowed photos to be sent to from the photo editor, on the terms of the disclosure they
+   * read, or none. Asked once: while it stands, an edit is sent without another question. Written only by the person
+   * (`isPersonOnlyRoute`), because it decides which company receives their pictures and who may charge them.
+   */
+  [IMAGE_EDIT_ALLOWANCE_PREFERENCE]: {
+    key: IMAGE_EDIT_ALLOWANCE_PREFERENCE,
+    scope: "node",
+    applies: "immediate",
+    default: null,
+    schema: imageEditAllowanceSchema,
   },
   /*
    * The projects where an installed package's conditional instructions apply (`package-instructions.ts`). Per node,

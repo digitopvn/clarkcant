@@ -256,6 +256,10 @@ describe("progressive disclosure of registered conversation tools", () => {
         automations: { ...node, conversationId, ownedRoots: () => [dataDir] },
         browserTasks: { ...tasks, personText: () => "" },
         readmeImages: { ...tasks, projects, userMessageId: turn.messageId, signal: () => undefined, origin: () => "person" },
+        codingAgents: {
+          services: () => services, conversationId, principalId: search.principalId, userMessageId: turn.messageId,
+          signal: () => undefined, origin: () => "person",
+        },
         mapTiles: { ...turn, deps: () => node }, changelog: { newId, now }, feedback: turn,
       } satisfies Registration);
       // The view tool is added separately by createModelTurn when the node has a view catalogue.
@@ -291,6 +295,10 @@ describe("progressive disclosure of registered conversation tools", () => {
       expect(plan.active).not.toContain("search_files");
     },
   );
+
+  it.each(["Have Claude fix the login page", "Nhờ Codex xem lại phần Claude vừa làm"])("offers coding agents for %s", async (text) => {
+    expect((await firstTurn(text)).active).toContain("use_coding_agent");
+  });
 
   it.each(["Search this directory", "Tìm tệp trong thư mục dự án"])(
     "keeps marketplace search out of project lookups for %s", async (text) => {

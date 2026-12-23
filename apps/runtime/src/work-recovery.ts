@@ -56,10 +56,17 @@ export interface WorkRecoveryDeps {
   report: (conversationId: string, text: string) => void;
   /** The words those messages are written in, in the owner's interface language; Vietnamese when not given. */
   text?: HostText;
+  /** What to say about one interrupted task when there is more to say than that it was interrupted. */
+  interruptedText?: (taskId: string, goal: string) => string | undefined;
   /** Submit a background request again under its own work id. Answers whether it was accepted. */
   rerun: (run: WorkRunRecord & { conversationId: string; requestText: string }) => boolean;
   /** A task moved to `uncertain`, for whoever else waits on it: the peer that handed it over, when one did. */
   onUncertain?: (taskId: string, message: string) => void;
+  /**
+   * Whether something else on this node already shows what became of a task and what can be done about it. Its state
+   * moves like any other's; only the line in the conversation, which would say less and could be wrong soon, is left out.
+   */
+  shownElsewhere?: (taskId: string) => boolean;
   /** Seams for a test: whether a pid is still the recorded process, and how a group is signalled. */
   isSameProcess?: (pid: number, procStartTime: string) => boolean;
   signalGroup?: (pgid: number) => void;
@@ -197,7 +204,9 @@ function interruptTasks(deps: WorkRecoveryDeps, at: Instant): number {
     } catch {
       // The task's state here says it; a peer that is not told still sees no answer rather than a wrong one.
     }
-    reportSafely(deps, row.conversation_id, (deps.text ?? hostText()).tasks.taskInterrupted(row.goal.slice(0, 120)));
+    if (deps.shownElsewhere?.(row.task_id) === true) continue;
+    const goal = row.goal.slice(0, 120);
+    reportSafely(deps, row.conversation_id, deps.interruptedText?.(row.task_id, goal) ?? (deps.text ?? hostText()).tasks.taskInterrupted(goal));
   }
   return moved;
 }

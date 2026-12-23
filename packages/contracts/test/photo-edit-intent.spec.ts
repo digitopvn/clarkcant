@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { photoEditIntent } from "../src/photo-edit-intent.ts";
+import { photoEditIntent } from "../src/index.ts";
 
 describe("one local photo edit", () => {
   it.each([

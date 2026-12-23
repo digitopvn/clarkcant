@@ -9,6 +9,17 @@ the same interactive onboarding step: `tools/setup.mjs`.
 > This is still a bootstrap build, not a release. What works and what does not yet work is
 > recorded in the [README](../README.md) and the [conformance table](conformance-traceability.md).
 
+## Which setup fits
+
+| You want | Setup | Where the work and the files are |
+|---|---|---|
+| Clark on one computer, for you alone | [Standalone laptop](#standalone-laptop) | On that computer. Nothing outside it can connect. |
+| Clark on a server, used from any browser | [Headless server and a browser](#headless-server-and-a-browser) | On the server. A browser holds a sign-in and nothing else. |
+| A server that can also work on your other computers | [Server with paired hosts](#server-with-paired-hosts) | The conversation is on the server. Each computer keeps its own files, keys and permissions. |
+
+In all three the node serves its own page, starts without a display, sound device, GPU or Electron, and accepts
+connections from the machine it runs on and nowhere else until you say otherwise.
+
 ## Requirements
 
 | Component | Running locally | Running with Docker | Notes |
@@ -95,22 +106,101 @@ With `--yes`, the key is read from the provider's environment variable so it nev
 on the command line. `node tools/setup.mjs --help` lists every option; `--dry-run` only prints the
 summary.
 
-## Running locally
+## Standalone laptop
 
 ```sh
 node apps/runtime/src/main.ts --data-dir ./.data --label "my clark" --port 8765
+pnpm clarkcant web code --data-dir ./.data    # in another terminal
 ```
 
-The node only serves the gateway (`/health`, the API, the widget runtime); it does not serve the
-interface. Check it with `curl http://127.0.0.1:8765/health`, then open the web client in another
-terminal:
+The second command prints a link that signs one browser in. Open it, and that browser stays signed in;
+[Signing browsers in and out](#signing-browsers-in-and-out) says for how long. The node serves the page itself once
+the web client is built, which onboarding does (`pnpm run build` by hand). `curl http://127.0.0.1:8765/health` says
+whether the node is up.
 
-```sh
-pnpm dev:web    # opens http://127.0.0.1:5173/?gateway=http://127.0.0.1:8765
-```
+This is also the local-only setup, and it needs nothing more: the node listens on `127.0.0.1`, with no account, no
+domain and no open port. What leaves the computer is what you set up yourself, such as questions to the model provider
+you chose and calls to services you connect.
 
-The bearer token is in `./.data/identity.json` (the `localToken` field). By default the node binds
-only to loopback and refuses to bind a public address without `--allow-public-bind`.
+## Headless server and a browser
+
+Clark runs on the server, and you use it from a browser on any computer or phone. Work goes on when the browser closes,
+and another signed-in browser carries it on.
+
+1. Install on the server, with [the installer](#quick-install-with-one-command), [a checkout](#from-an-existing-checkout)
+   or [Docker](#running-with-docker). Run the node as an ordinary user, under your service manager so that it comes back
+   after a restart.
+2. Choose how a browser reaches it:
+
+   | Way in | Start the node with | Good to know |
+   |---|---|---|
+   | SSH tunnel | nothing extra | On your computer: `ssh -L 8765:127.0.0.1:8765 you@server`. Nothing new listens on the server's network. |
+   | HTTPS in front | `--public-origin https://clark.example.com`, or `CC_PUBLIC_ORIGIN` | TLS ends at a proxy on the server. The proxy has to pass the `Host` header through unchanged, upgrade WebSockets and not buffer answers. Keep the node's own port closed to the network. The [Docker setup with a domain](#vps-with-a-domain-name-and-https) does all of this. |
+   | Private network such as a VPN | `--host <the server's address on it> --trusted-network` | The node does not encrypt; the network has to. Browsers allow the microphone and the clipboard button only over HTTPS or on the computer running Clark, so voice needs one of the other two. |
+
+3. On the server, run `clarkcant web code` and open the link it prints in your browser. If the tunnel uses another port
+   on your computer, name the address you will open: `clarkcant web code --origin http://127.0.0.1:9000`. On a private
+   network, tell the command where the node listens: `clarkcant web code --url http://<the server's address on it>:8765`.
+
+The node refuses to start on any other address and says which of these to use. `--allow-public-bind` starts it all the
+same, for a container whose port is published on loopback; browsers can then sign in only at a loopback address.
+
+What is on which computer is listed in Settings → Devices & Voice. The server brings the project folders, commands,
+terminals and model. The browser brings what it has: microphone, clipboard, file picker, notifications. When something
+is missing, the list says so and what to do instead.
+
+A file on your own computer stays in the browser until you send it. Before that, Clark shows the file, the name of the
+server it would go to, that only this conversation uses it, and its size. An upload can be cancelled halfway and leaves
+nothing on the server. If the page is reopened first, your text comes back and the file has to be picked again. A path
+you type, such as `C:\Users\me\report.pdf`, is not looked up on the server.
+
+## Signing browsers in and out
+
+| Command, on the computer running Clark | |
+|---|---|
+| `clarkcant web code [--label <name>]` | a link and a code that sign one browser in: once, within 10 minutes |
+| `clarkcant web sessions` | the browsers signed in, with their names and when each was last used |
+| `clarkcant web revoke <id>` | sign one browser out |
+| `clarkcant web revoke --all` | sign every browser out |
+
+From a checkout, `pnpm clarkcant` runs these. Add the node's `--data-dir`, and `--url` if it does not listen on
+`http://127.0.0.1:8765`.
+
+- A browser is signed out after 7 days without use, and after 30 days in any case.
+- Signing a browser out closes what it has open at once: the answer being written, voice and terminals. The work itself
+  stays on the node.
+- Settings → Devices & Voice lists the same browsers and can sign them out too. A new code comes only from the command.
+- If a code is refused as already used and it was not you, run `clarkcant web revoke --all`.
+
+The token in `<data-dir>/identity.json` (the `localToken` field) is the owner's own key for the command line and the
+[API](open-interfaces.md). It does not expire, so never give it to a browser or put it in a link. Whoever can read the
+data directory can act as the owner.
+
+## Server with paired hosts
+
+A server cannot open a folder or an app on your laptop. For that, run a node on the laptop too and pair the two. The
+conversation stays on the server; each computer keeps its own files, keys and permissions, and does only what its own
+owner allowed for the other.
+
+- Install each computer as above, each with its own data directory. Never copy one node's data directory to another
+  computer that will run beside it: both would claim to be the same node.
+- Each node has to reach the other's address. Put both on the same private network and start each with
+  `--host <its address on it> --trusted-network`. An `https://` address is accepted as well, but pairing over one has not
+  been tested.
+- Pairing has no screen and no command of its own yet. The node's `/peers` routes do it, and a script has to call them;
+  [distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing) describes the steps. Compare the fingerprint on
+  both computers before you confirm.
+- To stop trusting a computer, run `clarkcant api POST /peers/<nodeId>/revoke`. `clarkcant api GET /peers` lists the ids.
+
+Pairing is tested between two nodes on one machine. Two separate computers have not been tested yet; the
+[conformance table](conformance-traceability.md) records it.
+
+## Working on the interface
+
+`pnpm dev:web` serves the page from source at `http://127.0.0.1:5173`, for changing the interface itself. It is another
+origin, so a sign-in code does not work there. Open it with
+`?gateway=http://127.0.0.1:8765&token=<localToken>` against a development node; the page takes both out of the address
+when it loads.
 
 Widgets open in frames the node serves, and only the node itself may embed them unless
 `CC_APP_ORIGIN` names the interface's origin. Local setup writes `CC_APP_ORIGIN=http://127.0.0.1:5173`
@@ -136,17 +226,18 @@ Templates: [`docker-compose.yml`](../docker-compose.yml),
 ```sh
 node tools/setup.mjs --mode docker
 docker compose up -d
-docker compose exec clarkcant cat /data/identity.json   # bearer token
+docker compose exec clarkcant clarkcant web code    # a link that signs one browser in
 docker compose logs -f clarkcant
 ```
 
 - The port is only published on `127.0.0.1`. The node inside the container binds `0.0.0.0` because
   the container's loopback is not reachable from the host; it is the publish address that keeps
-  the node private.
+  the node private. Publishing it on another address does not let a browser sign in there.
+- With another published port, name it: `clarkcant web code --origin http://127.0.0.1:<port>`.
 - `.env` is read at run time through `env_file` and never ends up in the image (`.dockerignore`
   excludes it).
 - Data (identity, database, blobs, transcripts) lives in the `clarkcant-data` volume. Losing the
-  volume means losing the node's identity; back it up before deleting or moving it.
+  volume means losing the node's identity; [back it up](#backing-up-and-restoring) before deleting or moving it.
 
 ### VPS with a domain name and HTTPS
 
@@ -159,9 +250,16 @@ docker compose logs -f clarkcant
    docker compose -f docker-compose.yml -f docker/compose.public.yml up -d
    ```
 
+4. Let your browser in, with the link this prints:
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker/compose.public.yml exec clarkcant clarkcant web code
+   ```
+
 This overlay removes the node's port from the host and only allows access through Caddy (TLS
-issued and renewed automatically). Every route except `/health` still requires the bearer token;
-TLS protects the token in transit.
+issued and renewed automatically). It also tells the node its public address (`CC_PUBLIC_ORIGIN`), the only
+one browsers can sign in at. Anyone can load the page there; reading or doing anything takes a signed-in
+browser or the owner's token.
 
 ## Updating
 
@@ -170,6 +268,10 @@ git pull
 node tools/setup.mjs            # keeps .env, reinstalls dependencies or rebuilds the image
 docker compose up -d --build    # with Docker
 ```
+
+[Back up](#backing-up-and-restoring) first, then restart the node. Browsers stay signed in. A page left open from
+before asks to be reloaded if it is too old for the node. An update moves the database forward, and an older version
+does not notice a newer database, so going back means restoring the backup made before the update.
 
 This is the only update path today. Clark has no self-updater and no published releases yet. Versioning, the stable
 and beta channels and the planned signed releases are described in [releases](releases.md). To see what the
@@ -181,6 +283,43 @@ clone (`git clone --depth`) holds no release history, so it shows the notes comm
 `git fetch --unshallow --tags`; the installer clones with `--filter=blob:none` to avoid that. Details:
 [releases](releases.md#the-changelog-in-clark).
 
+## Backing up and restoring
+
+A node is its data directory: `identity.json` (which node this is, and the owner's token), `node.sqlite` (conversations,
+tasks, settings, the keys you gave Clark in the app), `blobs` (files you sent) and `sessions`. Provider keys from
+onboarding are in `.env` in the checkout. A backup holds all of these readable, so keep it encrypted and to yourself. The
+project folders Clark works in are not part of it.
+
+Stop the node first. A database copied while the node writes to it can open without an error and still be wrong.
+
+```sh
+# From the checkout, with the node stopped; .data is the node's --data-dir
+(umask 077 && tar -czf ../clarkcant-backup.tgz .data .env)
+
+# With Docker
+docker compose stop clarkcant
+(umask 077 && docker compose run --rm -T --entrypoint tar clarkcant -czf - -C /data . > ../clarkcant-data.tgz)
+docker compose start clarkcant
+```
+
+With Docker, keep a copy of `.env` as well. On Windows, run the `tar` command without `umask`.
+
+To restore, unpack into an empty data directory and start the same version of Clark or a newer one:
+
+```sh
+# From the checkout
+tar -xzf ../clarkcant-backup.tgz
+
+# With Docker, into a new volume
+docker compose run --rm -T --entrypoint tar clarkcant -xzf - -C /data < ../clarkcant-data.tgz
+docker compose up -d
+```
+
+- **Sign every browser out after a restore:** `clarkcant web revoke --all`. The copy also remembers sign-ins from when it
+  was made, including browsers you signed out since.
+- **Never run the original and the copy at the same time.** They are the same node, to your browsers and to paired
+  computers.
+
 ## Troubleshooting
 
 | Symptom | Cause and fix |
@@ -189,7 +328,11 @@ clone (`git clone --depth`) holds no release history, so it shows the notes comm
 | `corepack enable` fails | It needs write access to the Node directory: run it with `sudo` (macOS/Linux) or an administrator PowerShell. |
 | `pnpm install` refuses a new package | The `minimumReleaseAge` policy (24 hours) in `pnpm-workspace.yaml`, not a network error. |
 | The node reports the model is not reachable | The provider's key is missing from `.env`; re-run onboarding and enter the key. |
-| `Refusing to bind ...` | The node is running directly with a public `--host`. Use Docker/Caddy, or put your own TLS in front and add `--allow-public-bind`. |
+| `Refusing to bind ...` | The node was given a network address and nothing that protects it. The message lists the options; [Headless server and a browser](#headless-server-and-a-browser) explains them. |
+| The page says Clark doesn't take browsers at this address | The address in the browser is not one the node was started with. Open the declared address, or restart the node with `--public-origin` set to the one you use. |
+| The address answers `NO_WEB_BUILD` | The page has not been built in this checkout: `pnpm run build`, then restart the node. |
+| A code is refused | It was used already, is older than 10 minutes or was mistyped. Get a new one with `clarkcant web code`. |
+| Voice says it needs HTTPS | Browsers give the microphone only to HTTPS pages and to pages on the computer running Clark. Use HTTPS or an SSH tunnel. |
 | Port 8765 is already in use | Find the old process (`lsof -i :8765`, `ss -ltnp`, `netstat -ano` on Windows) and stop it, or change the port during onboarding. |
 | Caddy cannot obtain a certificate | DNS does not point to the right place yet, or ports 80/443 are blocked; see `docker compose logs caddy`. |
 | Windows blocks running scripts | `powershell -ExecutionPolicy Bypass -File tools\install.ps1`. |

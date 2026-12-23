@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en" data-cc-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <title>clarkcant</title>
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'"
+    />
+    <link rel="stylesheet" href="appearance-tokens.css" />
+    <link rel="stylesheet" href="region-picker.css" />
+  </head>
+  <body>
+    <main id="surface" tabindex="0" role="application" aria-labelledby="title" aria-describedby="help disclosure">
+      <div id="area" aria-hidden="true"><span id="size"></span></div>
+    </main>
+    <div id="bar" role="group" aria-labelledby="title">
+      <h1 id="title"></h1>
+      <p id="help"></p>
+      <p id="disclosure"></p>
+      <div class="actions">
+        <button id="stop" type="button"></button>
+        <button id="next" type="button" hidden></button>
+        <button id="confirm" type="button"></button>
+      </div>
+    </div>
+    <p id="said" class="said" aria-live="polite"></p>
+    <script type="module" src="region-picker-page.mjs"></script>
+  </body>
+</html>

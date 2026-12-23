@@ -27,6 +27,7 @@ import {
   artifactUsageForPrincipal,
   attachmentUsageForInstance,
   attachmentUsageForPrincipal,
+  imageEditUsageForPrincipal,
   blobStillReferenced,
   deleteArtifactsForConversation,
   deleteBrokerArtifact,
@@ -116,9 +117,9 @@ export function artifactRefFromRecord(record: BrokerArtifactRecord): ArtifactRef
   } as ArtifactRef;
 }
 
-/** Bytes this principal already stores, attachments and artifacts together: the one number the quota is read from. */
+/** Bytes this principal already stores — attachments, artifacts and photo edit results: the one number the quota is read from. */
 export function storedBytesForPrincipal(db: Database, principalId: string): number {
-  return attachmentUsageForPrincipal(db, principalId) + artifactUsageForPrincipal(db, principalId);
+  return attachmentUsageForPrincipal(db, principalId) + artifactUsageForPrincipal(db, principalId) + imageEditUsageForPrincipal(db, principalId);
 }
 
 /**

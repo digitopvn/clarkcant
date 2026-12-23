@@ -8,6 +8,8 @@
 
 **Mesh target under [ADR-005](research/adr-005-voice-first-workspace.md).** One home orders workspace metadata for a working context. Each conversation retains its ordered timeline. Switching clients changes the view of work, never the node that owns a run, resource or credential. A client session and a paired runtime identity are distinct. Authenticating a web session does not pair the browser as an execution node.
 
+Today a node stores the workspace it is the home of and refuses a write to one whose home is another node, and a scene item or reference keeps the id of the node that holds the thing ([routes](open-interfaces.md#workspace-scenes-and-references)). Reading or changing a workspace from a paired node is not built.
+
 Example:
 
 ```text
@@ -46,6 +48,10 @@ The app bundle contains the runtime and the UI. Private local socket + authentic
 ### 3.2 Server-only home
 
 A non-root OCI image uses persistent storage and binds to loopback or a private interface by default. Verify TLS and application authentication before remote use. A desktop or web client, including a lightweight phone or tablet browser, can present the work. The home requires no Electron, display, microphone, GPU or browser engine for core runtime work.
+
+**Shipped state (2026-12-23).** A node starts with no display, sound device, GPU or Electron and serves its own page. The owner lets a browser in with a single-use code from `clarkcant web code`. The browser then holds a session of its own and never the node's token; the session ends when the browser signs out, when it expires, or from the command line and Settings ([how a browser signs in](open-interfaces.md#how-a-browser-signs-in)). A session is bound to this node and one workspace id, and a node has one workspace today, `default`. The node refuses a network address unless TLS in front of it or a private network is declared ([installation](installation.md#headless-server-and-a-browser)).
+
+Work goes on when a browser goes away. Another signed-in browser reads the same conversation, sees whether a reply is still being written, and sends nothing twice. `GET /environment` states what the node offers; what a browser offers is found out in the browser and is not sent. This was checked with real Chromium against a real node process on one Linux host ([signed-in-browsers.spec.ts](../apps/web/e2e/signed-in-browsers.spec.ts)). A built OCI image, a certificate on a public domain and a browser on a second computer have not been tested.
 
 Capture belongs to the authorized client. Never assume it can expose local files or screens. If capture, a provider or a device is unavailable, explain the limitation and preserve text, accessible controls and drafts. A server without a desktop cannot offer native desktop input.
 

@@ -71,7 +71,9 @@ Những điều sau được kiểm chứng bằng test trong repository này, k
   qua cây dependency và cây hệ thống, báo lại đã quét những gì và vì sao dừng, và chỉ gửi những
   dòng khớp cho model. (`apps/runtime/src/fs-search.ts`)
 - **Một headless node khởi động được.** `node apps/runtime/src/main.ts` chạy một node với
-  identity và database riêng, và từ chối mọi command không có bearer token của nó.
+  identity và database riêng, tự phục vụ trang giao diện, và không cần màn hình, thiết bị âm thanh
+  hay GPU. Trình duyệt được cho vào bằng mã dùng một lần (`clarkcant web code`) và có thể bị đăng
+  xuất; chương trình thì cần bearer token của node.
 - **Điều phối task.** Khi conductor chọn một capability cho task, một worker thực sự chạy nó:
   một pool worker process có giới hạn (vượt quá pool thì xếp hàng), một lease cho mỗi
   capability có fencing để hai lần chạy cùng capability không va chạm, giới hạn các root của
@@ -182,8 +184,14 @@ pnpm verify                 # invariants, typecheck, lint and the full test suit
 node apps/runtime/src/main.ts --data-dir ./.data --label dev
 ```
 
-Node in identity của nó khi khởi động. Các command yêu cầu bearer token nằm trong
-`./.data/identity.json`.
+Node in identity của nó khi khởi động. Mở node trong trình duyệt bằng liên kết mà lệnh này in ra
+(chạy `pnpm run build` trước, một lần, để node có trang mà phục vụ):
+
+```bash
+pnpm clarkcant web code --data-dir ./.data
+```
+
+Chương trình thì dùng bearer token trong `./.data/identity.json`.
 
 ```bash
 # /health, /openapi.json and /.well-known/clarkcant.json are unauthenticated; everything else needs the token.

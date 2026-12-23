@@ -3,11 +3,11 @@
  * Headless runtime entry point.
  *
  * Boots a node and serves the authenticated command gateway on loopback by default.
- * Binding a public interface requires an explicit flag, because a node with a public
- * listener and no TLS is the deployment mistake the blueprint names: application
+ * Binding a public interface requires saying what protects it (`exposure.ts`), because a node with a
+ * public listener and no TLS is the deployment mistake the blueprint names: application
  * authorization is required regardless of how private the network looks.
  */
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -19,6 +19,7 @@ import { applyEnvFile } from "@clarkcant/pi-adapter";
 import { createNodeServer } from "./server.ts";
 import { sweepTaskWorktrees } from "./worktree-sweep.ts";
 import { reconcileFeedbackAtStart } from "./routes/feedback.ts";
+import { resumeImageEditsAtStart } from "./application/image-edits.ts";
 import type { ViewDescriptor } from "./model-turn.ts";
 import { fixtureGatesFromEnv, loadFixtureComposition } from "./bootstrap/fixtures.ts";
 import { createNodeModelTurn } from "./bootstrap/model-bootstrap.ts";
@@ -33,6 +34,8 @@ import { shutdownStepBudget } from "./shutdown-budget.ts";
 import { attachNodeVoice } from "./bootstrap/voice-bootstrap.ts";
 import { attachTerminalGateway } from "./terminal-gateway.ts";
 import { attachApiSocket } from "./api-socket.ts";
+import { decideBind } from "./exposure.ts";
+import { servesWebApp } from "./routes/web-app.ts";
 import { bootRuntime } from "./node.ts";
 import { detectContainerEngine } from "./container-engine.ts";
 import { listenOnUnixSocket, prepareSocketPath } from "./unix-socket.ts";
@@ -47,6 +50,10 @@ interface CliOptions {
   port: number;
   label: string;
   allowPublicBind: boolean;
+  /** The https address TLS ends at in front of this node, where a browser may sign in. */
+  publicOrigin: string | undefined;
+  /** `host` is a private address on a network that protects the traffic itself. */
+  trustedNetwork: boolean;
   dashboardReview: string | undefined;
   /** When set, the node listens on a Unix socket instead of a port. */
   socket: string | undefined;
@@ -65,28 +72,23 @@ function parseArgs(argv: string[]): CliOptions {
     port: Number.parseInt(get("port") ?? "8765", 10),
     label: get("label") ?? "local runtime",
     allowPublicBind: argv.includes("--allow-public-bind"),
+    publicOrigin: get("public-origin"),
+    trustedNetwork: argv.includes("--trusted-network"),
     socket: get("socket"),
     dashboardReview: get("dashboard-review"),
     readEnvFile: !argv.includes("--no-env-file"),
   };
 }
 
+/** A checkout that has built the web app serves it without being told where it is. A value already set is kept. */
+function useBuiltWebApp(): void {
+  if ((process.env["CC_WEB_DIST"] ?? "") !== "") return;
+  const built = join(import.meta.dirname, "..", "..", "web", "dist");
+  if (existsSync(join(built, "index.html"))) process.env["CC_WEB_DIST"] = built;
+}
+
 async function main(): Promise<void> {
   const options = parseArgs(process.argv.slice(2));
-
-  /*
-   * A socket path replaces the port, so the public-bind refusal does not apply: there is no port to reach
-   * from the network, and the file's mode is the boundary instead.
-   */
-  const isLoopback = ["127.0.0.1", "::1", "localhost"].includes(options.host);
-  if (options.socket === undefined && !isLoopback && !options.allowPublicBind) {
-    process.stderr.write(
-      `Refusing to bind ${options.host}.\n` +
-        "A node reachable from the network needs TLS and an explicit acknowledgement that you have it.\n" +
-        "Pass --allow-public-bind only when that is true.\n",
-    );
-    process.exit(2);
-  }
 
   // Credentials are read from a local file before anything is assembled, because whether the
   // node has a model decides whether the conductor is built with a way to answer at all. A
@@ -103,6 +105,17 @@ async function main(): Promise<void> {
   if (envFile.loaded.length > 0) {
     process.stderr.write(`read ${envFile.loaded.length} variable(s) from .env: ${envFile.loaded.join(", ")}\n`);
   }
+
+  /*
+   * Where this node may listen and the names a browser may use for it. Decided after the local file is read, because
+   * that is where a server writes its public origin, and before anything is opened, so a refusal leaves nothing behind.
+   */
+  const bind = decideBind({ ...options, publicOrigin: options.publicOrigin ?? process.env["CC_PUBLIC_ORIGIN"] });
+  if (!bind.ok) {
+    process.stderr.write(`${bind.message.trimEnd()}\n`);
+    process.exit(2);
+  }
+  useBuiltWebApp();
 
   // Checked once here, after `.env` is read, so a malformed value stops the node with the reason instead of every
   // widget frame failing later without one.
@@ -227,6 +240,8 @@ async function main(): Promise<void> {
         }),
   });
 
+  services.exposure = bind.exposure;
+
   const dashboard = options.dashboardReview === undefined ? undefined
     : await configureDashboardReview(services.runtime.db, options.dashboardReview);
   if (options.dashboardReview !== undefined && !dashboard) {
@@ -253,6 +268,15 @@ async function main(): Promise<void> {
     const github = fixtures?.createFakeGithub();
     if (github !== undefined) services.feedbackGithub = github;
     process.stderr.write("product reports: FIXTURE GitHub loaded — reports are kept in this process, not filed (CC_GITHUB_FIXTURE=1)\n");
+  }
+  /*
+   * A stand-in for the image service, only when its gate is on: the real adapter, pointed at an address on this machine.
+   * Absent, photo edits go to the service the adapter names, and only once the person saved a key and allowed it.
+   */
+  if (fixtureGates.imageEditOrigin !== undefined) {
+    const standIn = fixtures?.createImageEditFixture(fixtureGates.imageEditOrigin);
+    if (standIn !== undefined) Object.assign(services, standIn);
+    process.stderr.write("photo edits: FIXTURE image service loaded — pictures go to a stand-in on this machine (CC_IMAGE_EDIT_FIXTURE=1)\n");
   }
   /*
    * The frame-grant lifetime a browser journey can shorten, only when its gate is on. Absent, the node mints every grant
@@ -363,6 +387,16 @@ async function main(): Promise<void> {
       process.stderr.write(`could not check unsettled product reports: ${cause instanceof Error ? cause.message : String(cause)}\n`);
     });
 
+  // Photo edits the previous process left without an outcome: asked about by the service's own id, never sent again.
+  try {
+    const edits = resumeImageEditsAtStart(services);
+    if (edits.asked + edits.unknown > 0) {
+      process.stderr.write(`photo edits left unsettled: ${String(edits.asked)} being asked about, ${String(edits.unknown)} with an unknown outcome\n`);
+    }
+  } catch (cause) {
+    process.stderr.write(`could not look into unsettled photo edits: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+  }
+
   // After recovery, so a task an automation started before the node stopped is already called uncertain rather than
   // started a second time; the first tick also picks up signals and runs the previous process recorded.
   services.automation?.kick();
@@ -391,7 +425,7 @@ async function main(): Promise<void> {
   // The terminal socket, on the same server and behind the same token, for the same reason as the voice socket.
   const terminalGateway = attachTerminalGateway({
     server,
-    localToken: services.runtime.identity.localToken,
+    access: services,
     terminals: services.terminals,
     piSessions: services.piSessions,
   });
@@ -494,6 +528,12 @@ async function main(): Promise<void> {
         : `container engine: none (${engine.reason}) — the OCI image cannot be built here: ${engine.detail}\n`,
     );
     process.stderr.write("commands require the bearer token stored in the node's identity.json\n");
+    if (bind.note !== undefined) process.stderr.write(`${bind.note}\n`);
+    process.stderr.write(
+      servesWebApp()
+        ? "browser access: run `clarkcant web code` on this machine for a single-use sign-in link\n"
+        : "browser access: no web build was found, so this node has no page to open (build apps/web, or set CC_WEB_DIST)\n",
+    );
   };
 
   /*

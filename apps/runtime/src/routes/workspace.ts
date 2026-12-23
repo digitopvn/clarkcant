@@ -1,0 +1,270 @@
+import type { z } from "zod";
+
+import {
+  resourceHandleIdSchema,
+  resourceReferenceRequestSchema,
+  resourceReferenceUseSchema,
+  sceneCommandRequestSchema,
+  sceneConflictIdSchema,
+  sceneIdSchema,
+  sceneResolutionRequestSchema,
+  sceneViewStateSchema,
+  sequenceSchema,
+  workspaceClientIdSchema,
+  type Instant,
+  type ResourceRefusalCode,
+  type SceneDelta,
+  type SceneResolutionCode,
+} from "@clarkcant/contracts";
+import {
+  applySceneCommands,
+  ensureDefaultWorkspace,
+  readSceneChanges,
+  readSceneSnapshot,
+  readSceneView,
+  resolveStoredSceneConflict,
+  writeSceneView,
+  type SceneRefusal,
+} from "@clarkcant/storage";
+
+import { checkSceneTarget } from "../resource-readers.ts";
+import { resourceReferencesOf } from "../resource-references.ts";
+import { newId, type NodeServices } from "../services.ts";
+import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
+
+/**
+ * The person's workspace: what is on its scenes, and where each screen is looking.
+ *
+ *   GET    /workspace                                              the workspace and its default scene
+ *   GET    /workspace/scenes/:sceneId                              a fresh snapshot
+ *   GET    /workspace/scenes/:sceneId/changes?after=<revision>     what is different since then
+ *   POST   /workspace/scenes/:sceneId/commands                     apply edits
+ *   POST   /workspace/scenes/:sceneId/conflicts/:conflictId/resolve
+ *   GET    /workspace/scenes/:sceneId/views/:clientId              where one screen was looking
+ *   PUT    /workspace/scenes/:sceneId/views/:clientId
+ *   GET    /workspace/references                                   the references the person kept
+ *   POST   /workspace/references                                   point at something
+ *   POST   /workspace/references/check                             may this reference be used for that, now
+ *   POST   /workspace/references/:handle/keep
+ *   DELETE /workspace/references/:handle                           revoke
+ *
+ * Bodies and answers are the schemas in `packages/contracts/src/workspace.ts` and `resource-references.ts`; the
+ * behaviour is described in docs/open-interfaces.md. The dependency is the node's storage and identity and no more:
+ * nothing reachable from here can start, stop or send anything, so no scene edit, replay or repeat can either.
+ */
+export interface WorkspaceRouteDeps {
+  services: Pick<NodeServices, "runtime">;
+  request: GatewayRequest;
+  segments: string[];
+  at: () => string;
+}
+
+type Parsed<T> = { ok: true; value: T } | { ok: false; response: GatewayResponse };
+
+function parseBody<S extends z.ZodType>(request: GatewayRequest, schema: S): Parsed<z.output<S>> {
+  const body = readJson(request);
+  if (!body.ok) return body;
+  const parsed = schema.safeParse(body.value);
+  if (parsed.success) return { ok: true, value: parsed.data };
+  const issue = parsed.error.issues[0];
+  return { ok: false, response: fail(400, "INVALID_SCHEMA", `${issue?.path.join(".") || "request"}: ${issue?.message ?? "invalid"}`) };
+}
+
+const notAllowed = (message: string) => fail(405, "METHOD_NOT_ALLOWED", message);
+const noScene = () => fail(404, "SCENE_NOT_FOUND", "there is no such scene in this workspace");
+
+export function handleWorkspaceRoutes(deps: WorkspaceRouteDeps): GatewayResponse | undefined {
+  const { request, segments } = deps;
+  if (segments[0] !== "workspace") return undefined;
+  if (segments.length === 1) {
+    if (request.method !== "GET") return notAllowed("the workspace is read with GET");
+    return openWorkspace(deps);
+  }
+  if (segments[1] === "scenes" && segments.length >= 3) return sceneRoutes(deps);
+  if (segments[1] === "references") return referenceRoutes(deps);
+  return fail(404, "NOT_FOUND", "no such workspace route");
+}
+
+function openWorkspace(deps: WorkspaceRouteDeps): GatewayResponse {
+  const { db, identity } = deps.services.runtime;
+  const workspace = ensureDefaultWorkspace(db, {
+    homeNodeId: identity.nodeId,
+    ownerPrincipalId: identity.ownerPrincipalId,
+    workspaceId: newId("ws"),
+    sceneId: newId("scene"),
+    at: instant(deps),
+  });
+  const scene = readSceneSnapshot(db, { sceneId: workspace.defaultSceneId, ownerPrincipalId: identity.ownerPrincipalId });
+  if (scene === undefined) return noScene();
+  return json(200, { workspace, scene });
+}
+
+// SAFETY: the gateway's clock is `nowInstant` or a test's injected instant.
+const instant = (deps: WorkspaceRouteDeps): Instant => deps.at() as Instant;
+
+/* ------------------------------------------------------------------ *
+ * Scenes
+ * ------------------------------------------------------------------ */
+
+function sceneRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
+  const { request, segments } = deps;
+  const { method } = request;
+  const { db, identity } = deps.services.runtime;
+  const sceneId = sceneIdSchema.safeParse(segments[2]);
+  if (!sceneId.success) return noScene();
+  const scope = { sceneId: sceneId.data, ownerPrincipalId: identity.ownerPrincipalId };
+  const action = segments[3];
+
+  if (segments.length === 3) {
+    if (method !== "GET") return notAllowed("a scene is read with GET and changed with commands");
+    const scene = readSceneSnapshot(db, scope);
+    return scene === undefined ? noScene() : json(200, scene);
+  }
+
+  if (action === "changes" && segments.length === 4) {
+    if (method !== "GET") return notAllowed("changes are read with GET");
+    const raw = request.query.after ?? "";
+    const after = sequenceSchema.safeParse(/^\d{1,16}$/.test(raw) ? Number(raw) : undefined);
+    if (!after.success) return fail(400, "INVALID_SCHEMA", "after: must be the revision of the scene you hold");
+    const changes = readSceneChanges(db, { ...scope, after: after.data });
+    if (changes.ok) return json(200, changes.delta);
+    if (changes.code === "SCENE_UNKNOWN") return noScene();
+    return fail(410, "CURSOR_EXPIRED", "the changes since that revision are no longer kept; take a fresh snapshot of the scene", {
+      revision: changes.revision,
+      retainedFrom: changes.retainedFrom,
+      snapshot: `/workspace/scenes/${scope.sceneId}`,
+    });
+  }
+
+  if (action === "commands" && segments.length === 4) {
+    if (method !== "POST") return notAllowed("commands are sent with POST");
+    const body = parseBody(request, sceneCommandRequestSchema);
+    if (!body.ok) return body.response;
+    const at = instant(deps);
+    const target = { db, nodeId: identity.nodeId, principalId: identity.ownerPrincipalId, at };
+    const result = applySceneCommands(db, {
+      ...scope,
+      nodeId: identity.nodeId,
+      clientId: body.value.clientId,
+      at,
+      commands: body.value.commands,
+      checkTarget: (wanted) => checkSceneTarget(target, wanted),
+    });
+    if (!result.ok) return refusedWrite(result);
+    return json(200, { outcomes: result.outcomes, revision: result.revision, delta: deltaSince(deps, scope, body.value.after) });
+  }
+
+  if (action === "conflicts" && segments[5] === "resolve" && segments.length === 6) {
+    if (method !== "POST") return notAllowed("a conflict is resolved with POST");
+    const conflictId = sceneConflictIdSchema.safeParse(segments[4]);
+    if (!conflictId.success) return fail(404, "CONFLICT_UNKNOWN", "there is no such conflict on this scene");
+    const body = parseBody(request, sceneResolutionRequestSchema);
+    if (!body.ok) return body.response;
+    const { clientId, commandId, expectedRevision, choice, after } = body.value;
+    const result = resolveStoredSceneConflict(db, {
+      ...scope, nodeId: identity.nodeId, clientId, at: instant(deps), conflictId: conflictId.data, commandId, expectedRevision, choice,
+    });
+    if (result.ok) {
+      const delta = deltaSince(deps, scope, after);
+      const revision = delta?.revision ?? readSceneSnapshot(db, scope)?.revision ?? result.resolvedRevision;
+      return json(200, { conflictId: conflictId.data, resolvedRevision: result.resolvedRevision, revision, delta });
+    }
+    if (result.code === "SCENE_UNKNOWN" || result.code === "AUTHORITY_HELD_ELSEWHERE") return refusedWrite(result);
+    return fail(RESOLUTION_STATUS[result.code], result.code, result.message);
+  }
+
+  if (action === "views" && segments.length === 5) {
+    const clientId = workspaceClientIdSchema.safeParse(segments[4]);
+    if (!clientId.success) return fail(400, "INVALID_SCHEMA", `clientId: ${clientId.error.issues[0]?.message ?? "invalid"}`);
+    if (method === "PUT") {
+      const body = parseBody(request, sceneViewStateSchema);
+      if (!body.ok) return body.response;
+      if (!writeSceneView(db, { ...scope, clientId: clientId.data, view: body.value, at: instant(deps) })) return noScene();
+    } else if (method !== "GET") {
+      return notAllowed("a view is read with GET and kept with PUT");
+    }
+    const view = readSceneView(db, { ...scope, clientId: clientId.data });
+    return view === undefined ? noScene() : json(200, view);
+  }
+
+  return fail(404, "NOT_FOUND", "no such scene route");
+}
+
+const RESOLUTION_STATUS: Record<SceneResolutionCode, number> = {
+  IDEMPOTENCY_KEY_REUSED: 409,
+  CONFLICT_UNKNOWN: 404,
+  CONFLICT_ALREADY_RESOLVED: 409,
+  CONFLICT_CHANGED: 409,
+  CHOICE_NOT_POSSIBLE: 400,
+  SCENE_FULL: 409,
+};
+
+function refusedWrite(refusal: SceneRefusal): GatewayResponse {
+  if (refusal.code === "SCENE_UNKNOWN") return noScene();
+  return fail(409, refusal.code, "another computer is this workspace's home; change it there", { homeNodeId: refusal.homeNodeId });
+}
+
+/** What the caller is missing, or `null` when its revision is too old for that. */
+function deltaSince(deps: WorkspaceRouteDeps, scope: { sceneId: string; ownerPrincipalId: string }, after: number): SceneDelta | null {
+  const changes = readSceneChanges(deps.services.runtime.db, { ...scope, after });
+  return changes.ok ? changes.delta : null;
+}
+
+/* ------------------------------------------------------------------ *
+ * References
+ * ------------------------------------------------------------------ */
+
+const REFERENCE_STATUS: Record<ResourceRefusalCode | "RESOURCE_NOT_FOUND" | "REFERENCES_FULL", number> = {
+  REFERENCE_WRONG_NODE: 409,
+  REFERENCE_UNKNOWN: 404,
+  REFERENCE_REVOKED: 410,
+  REFERENCE_EXPIRED: 410,
+  REFERENCE_NOT_ALLOWED: 403,
+  REFERENCE_GONE: 410,
+  REFERENCE_STALE: 409,
+  REFERENCE_KIND_UNSUPPORTED: 400,
+  RESOURCE_NOT_FOUND: 404,
+  REFERENCES_FULL: 409,
+};
+
+function referenceRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
+  const { request, segments } = deps;
+  const { method } = request;
+  const { runtime } = deps.services;
+  const principalId = runtime.identity.ownerPrincipalId;
+  const references = resourceReferencesOf(runtime);
+  const at = instant(deps);
+  const refused = (refusal: { code: keyof typeof REFERENCE_STATUS; message: string }) =>
+    fail(REFERENCE_STATUS[refusal.code], refusal.code, refusal.message);
+
+  if (segments.length === 2) {
+    if (method === "GET") return json(200, { references: references.kept(principalId) });
+    if (method !== "POST") return notAllowed("references are listed with GET and made with POST");
+    const body = parseBody(request, resourceReferenceRequestSchema);
+    if (!body.ok) return body.response;
+    const issued = references.issue({ principalId, request: body.value, at });
+    return issued.ok ? json(201, { reference: issued.reference, kept: false }) : refused(issued);
+  }
+
+  if (segments.length === 3 && segments[2] === "check") {
+    if (method !== "POST") return notAllowed("a reference is checked with POST");
+    const body = parseBody(request, resourceReferenceUseSchema);
+    if (!body.ok) return body.response;
+    const resolved = references.resolve({ principalId, use: body.value, at });
+    return resolved.ok ? json(200, { reference: resolved.reference, kept: resolved.reference.ttlMs === null }) : refused(resolved);
+  }
+
+  const handle = resourceHandleIdSchema.safeParse(segments[2]);
+  const unknown = () => fail(404, "REFERENCE_UNKNOWN", "this node does not know that reference");
+  if (!handle.success) return unknown();
+  if (segments.length === 3) {
+    if (method !== "DELETE") return notAllowed("a reference is revoked with DELETE");
+    return references.revoke({ principalId, handle: handle.data, at }) ? json(200, { handle: handle.data, revoked: true }) : unknown();
+  }
+  if (segments.length === 4 && segments[3] === "keep") {
+    if (method !== "POST") return notAllowed("a reference is kept with POST");
+    const kept = references.keep({ principalId, handle: handle.data, at });
+    return kept.ok ? json(200, { reference: kept.reference, kept: true }) : refused(kept);
+  }
+  return fail(404, "NOT_FOUND", "no such reference route");
+}

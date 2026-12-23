@@ -1,6 +1,15 @@
 import type { AppIntentLocale, EffectRecord, Instant } from "@clarkcant/contracts";
 import { browserPressOfIntent, describeBrowserPress } from "@clarkcant/core";
-import { DISMISSED_RETENTION_MS, type Database, effectsForTask, getTask, unknownEffectsSince } from "@clarkcant/storage";
+import {
+  DISMISSED_RETENTION_MS,
+  type Database,
+  dismissNotificationByKey,
+  dismissNotificationsByKeyPrefix,
+  effectsForTask,
+  getTask,
+  imageEditOfTask,
+  unknownEffectsSince,
+} from "@clarkcant/storage";
 
 import { ownerLocale } from "./host-text.ts";
 import { noticeText } from "./notice-text.ts";
@@ -64,6 +73,8 @@ function quote(text: string, max = QUOTE_MAX): string {
 export function unknownEffectNotice(input: {
   effects: readonly (Pick<EffectRecord, "taskId" | "intent" | "reconciliationEvidence"> & { capabilityRef?: string })[];
   task?: { conversationId: string; goal: string };
+  /** The picture, when what was sent is a photo edit: that is what the person knows it by, and where it is answered. */
+  photo?: string;
   at: Instant;
   /** The key it is recorded under: the task's own worker key, unless it follows an answer for an earlier effect. */
   dedupKey?: string;
@@ -90,8 +101,8 @@ export function unknownEffectNotice(input: {
     sourceKind: "worker",
     category: "alert",
     severity: "warning",
-    title: say.title,
-    body: press !== undefined ? browserBody(say.actionPrefix, intent, rest) : `“${quote(intent)}”${rest}`,
+    title: input.photo === undefined ? say.title : say.photoTitle,
+    body: input.photo !== undefined ? say.photo(quote(input.photo)) : press !== undefined ? browserBody(say.actionPrefix, intent, rest) : `“${quote(intent)}”${rest}`,
     ...(input.task === undefined ? {} : { conversationId: input.task.conversationId }),
     subject: {
       kind: "task",
@@ -133,9 +144,13 @@ export function unknownEffectsNotice(
 ): NodeNotice | undefined {
   const effects = unknownEffectsOf(db, taskId);
   if (effects.length === 0) return undefined;
+  const photo = imageEditOfTask(db, taskId);
+  // While the node is still asking the service, or once the person has let the edit go, there is nothing to ask them.
+  if (photo !== undefined && (photo.state !== "unknown" || photo.decision !== "open")) return undefined;
   const task = getTask(db, taskId);
   return unknownEffectNotice({
     effects,
+    ...(photo === undefined ? {} : { photo: photo.document.source.filename }),
     ...(task === undefined ? {} : { task: { conversationId: task.conversationId, goal: task.goal } }),
     at,
     ...(options.dedupKey === undefined ? {} : { dedupKey: options.dedupKey }),
@@ -150,6 +165,30 @@ export function unknownEffectsNotice(
  */
 export function unknownEffectFollowUpKey(taskId: string, effectId: string): string {
   return `${workerNoticeKey(taskId)}:unknown:${effectId}`;
+}
+
+/**
+ * What a notice asked is answered, by the person or by what the node found out itself, so it leaves the inbox: the
+ * task's own and any follow-up for an earlier effect. Exact key plus the follow-up family (`worker:<taskId>:`), never
+ * the bare prefix, which would also take another task whose id starts with this one's. When another effect is still
+ * unknown, it gets one notice of its own.
+ */
+export function resolveUnknownEffectNotices(services: EffectNoticeServices, taskId: string, at: Instant): void {
+  const db = services.runtime.db;
+  const principalId = services.runtime.identity.ownerPrincipalId;
+  try {
+    dismissNotificationByKey(db, { principalId, dedupKey: workerNoticeKey(taskId), at });
+    dismissNotificationsByKeyPrefix(db, { principalId, dedupKeyPrefix: `${workerNoticeKey(taskId)}:`, at });
+    const next = unknownEffectsOf(db, taskId)[0];
+    if (next === undefined) return;
+    const notice = unknownEffectsNotice(db, taskId, at, {
+      dedupKey: unknownEffectFollowUpKey(taskId, next.effectId),
+      language: ownerLocale(services.runtime),
+    });
+    if (notice !== undefined) tryRecordNodeNotice(services, notice);
+  } catch (cause) {
+    process.stderr.write(`inbox: could not resolve the notices of task ${taskId} (${cause instanceof Error ? cause.message : String(cause)})\n`);
+  }
 }
 
 /** One pass: every task with an effect this node executed that is `unknown`, each reported once. Never throws for one. */

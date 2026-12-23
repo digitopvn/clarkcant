@@ -286,7 +286,7 @@ export function deleteArtifactsForConversation(
  * because one of those went away would take the bytes out from under the others. So every writer of the store is asked
  * here, in the two ways its rows can name a blob:
  *
- * - **by path** (`attachments`, `artifacts`, `local_images`), compared by the file name rather than the full path,
+ * - **by path** (`attachments`, `artifacts`, `local_images`, `image_edits`), compared by the file name rather than the full path,
  *   because the name is the content address and a path written by an older build may differ in separators;
  * - **by digest** — the file name's 32 hex characters are the start of the SHA-256 — anywhere in every column that records one
  *   (`attachments.sha256`, `artifacts.digest`, `local_images.digest`, `task_artifacts.digest` for a file a task offered,
@@ -322,7 +322,7 @@ export function blobStillReferenced(db: Database, blobPath: string, scope: { mes
       `/${name}`,
       `\\${name}`,
     ) !== undefined;
-  if (suffixMatch("attachments") || suffixMatch("artifacts") || suffixMatch("local_images")) return true;
+  if (suffixMatch("attachments") || suffixMatch("artifacts") || suffixMatch("local_images") || suffixMatch("image_edits")) return true;
 
   const matched = /^([0-9a-f]{32})\.([a-z0-9]+)$/u.exec(name);
   const address = matched?.[1];

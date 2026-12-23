@@ -7,6 +7,7 @@ import type { ThemeChoice } from "../theme.ts";
 import type { AppearanceState } from "../use-appearance.ts";
 import { AiRoutingSettings } from "./AiRoutingSettings.tsx";
 import { ControlSettings } from "./ControlSettings.tsx";
+import { DesktopContextSettings } from "./DesktopContextSettings.tsx";
 import { DeveloperSettings } from "./DeveloperSettings.tsx";
 import { DevicesVoiceSettings } from "./DevicesVoiceSettings.tsx";
 import { ExperienceSettings } from "./ExperienceSettings.tsx";
@@ -271,7 +272,8 @@ export function SettingsPanel({
   const nodeStatus = (): string => {
     if (problem !== undefined) return t("settings.panel.nodeReadFailed");
     if (facts === undefined) return t("settings.common.loading");
-    return `${facts.label} · ${t("settings.panel.nodeConnected")}`;
+    // A browser that was signed in may be looking at a node on another computer, which is nobody's local runtime.
+    return `${facts.label} · ${t(client.isWebSession ? "webAccess.places.signedIn" : "settings.panel.nodeConnected")}`;
   };
 
   const openWidgetLibrary = (mode: "browse" | "develop"): void => {
@@ -395,6 +397,7 @@ export function SettingsPanel({
             {...(onPolicyChange === undefined ? {} : { onPolicyChange })}
           />
         )}
+        {tab === "control" && <DesktopContextSettings />}
         {tab === "extensions" && (
           <>
             <ExtensionsSettings client={client} tools={tools} onOpenWidgetLibrary={openWidgetLibrary} />

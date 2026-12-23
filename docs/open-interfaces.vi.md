@@ -7,7 +7,7 @@ Actually you don't need to read this — thật ra bạn không cần đọc tà
 
 ClarkCant được thiết kế theo tiêu chuẩn mở để bất kỳ ứng dụng bên thứ ba hay công cụ AI nào cũng làm việc được với
 cùng một Clark mà người dùng đang trò chuyện. Mọi bề mặt dưới đây đều do một node runtime phục vụ, cùng origin, cùng
-bearer token, và đều kết thúc ở cùng một gateway handler (`apps/runtime/src/gateway.ts`). Không có stack business
+bước kiểm tra ai đang gọi, và đều kết thúc ở cùng một gateway handler (`apps/runtime/src/gateway.ts`). Không có stack business
 logic thứ hai: một MCP tool, một frame WebSocket hay một lệnh CLI đều là một request tới route mà caller HTTP cũng gọi
 được, nên kiểm tra, từ chối và audit trail giống hệt nhau ở mọi nơi.
 
@@ -25,12 +25,51 @@ Test: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
 
 ## Kết nối
 
-- URL mặc định `http://127.0.0.1:8765`. Node chỉ bind loopback trừ khi chạy với `--allow-public-bind`, và khi đó phải
-  có TLS phía trước (xem [cài đặt](installation.vi.md)).
-- Mọi route trừ `/health`, `/.well-known/clarkcant.json` và `/openapi.json` đều cần `Authorization: Bearer <token>`.
+- URL mặc định `http://127.0.0.1:8765`. Node chỉ bind loopback trừ khi được cho biết địa chỉ mạng được bảo vệ thế nào:
+  có TLS phía trước, hoặc là một mạng riêng (xem [cài đặt](installation.vi.md#máy-chủ-không-màn-hình-và-trình-duyệt)).
+- Mọi route trừ `/health`, `/.well-known/clarkcant.json`, `/openapi.json`, chính trang giao diện và `/web-session` đều
+  cần `Authorization: Bearer <token>`.
   Token là `localToken` trong `<data-dir>/identity.json` (mặc định `~/.clarkcant`, Docker `/data/identity.json`).
   Thiếu token và sai token nhận cùng một `401 UNAUTHENTICATED`.
 - Lời từ chối là JSON: `{ "code": "SOME_CODE", "message": "..." }`.
+
+### Trình duyệt đăng nhập thế nào
+
+Trang trong trình duyệt không bao giờ nhận token đó. Nó đổi một mã dùng một lần từ `clarkcant web code` lấy một phiên của
+riêng mình ([cài đặt](installation.vi.md#cho-trình-duyệt-đăng-nhập-và-đăng-xuất) là hướng dẫn cho người dùng).
+
+| Method | Path | |
+|---|---|---|
+| GET | `/web-session` | trình duyệt này đã đăng nhập chưa: `{ signedIn: false, protocol, ended }` hoặc `{ signedIn: true, protocol, proof, session }` |
+| POST | `/web-session` | `{ version, code, label? }` — đổi mã lấy phiên |
+| DELETE | `/web-session` | đăng xuất trình duyệt này |
+| GET | `/web-sessions` | các trình duyệt đang đăng nhập |
+| DELETE | `/web-sessions?keep=current` · `/web-sessions/{id}` | đăng xuất mọi trình duyệt, mọi trình duyệt khác (`keep=current`), hoặc một trình duyệt |
+| POST | `/web-sessions/codes` | `{ label? }` — một mã và các liên kết chứa mã đó; chỉ dành cho token của chủ máy |
+| GET | `/environment` | node này có gì để làm việc: thư mục dự án, lệnh, terminal, model, giọng nói, có màn hình hay không, và các node đã ghép đôi |
+
+- **Hai nửa.** Khi đăng nhập, node đặt một cookie mà script không đọc được (`HttpOnly`, `SameSite=Strict`, thêm `Secure` và
+  tiền tố `__Host-` ở địa chỉ HTTPS) và trả về một `proof` mà trang giữ trong bộ nhớ và gửi làm bearer. Riêng một nửa thì
+  không làm được gì, nên request do một trang khác kích hoạt dù mang theo cookie vẫn bị từ chối. Socket gửi proof trong
+  frame đầu tiên.
+- **Dùng được ở đâu.** Chỉ ở địa chỉ mà node nhận trình duyệt, tức loopback, origin công khai đã khai báo hoặc địa chỉ trên
+  mạng tin cậy, và chỉ từ trang do chính node phục vụ. Trường hợp khác nhận `403 HOST_REFUSED` hoặc `403 ORIGIN_REFUSED`
+  khi đăng nhập, và `401` ở mọi nơi còn lại.
+- **Mã.** Dùng một lần, trong 10 phút. Các lời từ chối là `WEB_CODE_UNKNOWN`, `WEB_CODE_USED` và `WEB_CODE_EXPIRED` (`403`),
+  và `WEB_SIGN_IN_THROTTLED` (`429`, kèm `retryAfterSeconds`) sau 5 lần sai trong một phút từ một client hoặc 120 lần trên
+  cả node.
+- **Phiên.** Phiên kết thúc sau 7 ngày không dùng, 30 ngày sau khi đăng nhập, hoặc khi bị đăng xuất, và những gì nó đang mở
+  kết thúc theo: câu trả lời đang stream dừng lại và socket đóng với `4401`. Sau đó các request nhận `401 SESSION_ENDED` kèm `reason`. Node chỉ lưu hash của mã và cookie.
+- **Trình duyệt không làm được gì.** Route dành cho chương trình giữ token của chủ máy, cho node đã ghép đôi hoặc cho webhook
+  có chữ ký trả lời trình duyệt bằng `403 OWNER_TOKEN_REQUIRED`. `apps/runtime/src/routes/access.ts` liệt kê từng nhóm route,
+  và nhóm nào không có trong đó thì đóng với trình duyệt.
+- **Phiên bản.** `protocol` là khoảng phiên bản mà node nói được. Trang và node không có phiên bản chung sẽ nói rõ bên nào cần
+  cập nhật (`409 WEB_SESSION_VERSION_UNSUPPORTED`).
+- **Đường dẫn.** Request của trình duyệt nêu một đường dẫn trên thiết bị của người dùng (`~/…`, `C:\…`, `/Users/…`) làm thư
+  mục cần mở, hoặc trong một tin nhắn một dòng, nhận `422 LOCAL_PATH_NOT_ON_NODE`. Node không tìm nó trên ổ đĩa của mình.
+  Tin nhắn nói rõ đường dẫn nằm trên máy chủ thì được cho qua.
+- **Tải lên.** `POST /attachments` nhận `uploadId` do client chọn (8 đến 80 chữ cái, chữ số, dấu chấm, gạch ngang hoặc gạch
+  dưới). `DELETE /attachments/uploads/{uploadId}` huỷ lần tải lên đó dù đã xong hay chưa, và không để lại bản ghi hay tệp.
 
 ## REST
 
@@ -146,6 +185,81 @@ Khi đã bật giọng nói, hãy hỏi riêng “Đang làm tới đâu rồi?�
 | GET | `/work` | Liệt kê công việc trên máy này. Dùng đúng `workId` trong danh sách để dừng một việc. |
 | POST | `/work/{id}/cancel` | Trả về `200 { workId, outcome }` với `requested`, `stopped`, `dequeued` hoặc `already-ended`. `requested` cho biết bên thực thi đã nhận yêu cầu. Đọc lại danh sách công việc hoặc trạng thái tác vụ để xác nhận kết quả. Mã không tồn tại trả về `404 WORK_NOT_FOUND`. Nếu mã trùng, máy trả về `409 WORK_AMBIGUOUS` và không gửi lệnh dừng. Nếu không xác nhận được yêu cầu, máy trả về `409 WORK_STOP_FAILED`. |
 
+### Không gian làm việc, cảnh và tham chiếu
+
+Một không gian làm việc gồm các cảnh, và mỗi cảnh sắp xếp những thứ nằm ở nơi khác: một cuộc trò chuyện, một tác vụ, một
+việc chạy nền, một widget, một phiên bản chính xác của artifact, hoặc một ghi chú. Mỗi mục nêu thứ nó hiển thị bằng mã và
+node, và chỉ thêm vị trí, kích thước, thứ tự, nhóm, trạng thái ghim cùng những chữ người dùng viết lên đó. Vì vậy, gỡ một
+mục khỏi cảnh, mở lại nó hay phát lại các thay đổi của cảnh không bao giờ dừng, khởi chạy hay lặp lại công việc nào.
+
+Các route này lưu và trả về cảnh; ứng dụng chưa có vùng thao tác nào hiển thị chúng. Chúng nằm ngoài API ổn định được công
+bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các schema có phiên bản trong `packages/contracts/src/workspace.ts`
+và `packages/contracts/src/resource-references.ts`. Mỗi nội dung gửi tối đa 512 KiB.
+
+| Phương thức | Đường dẫn | Nội dung gửi → kết quả |
+|---|---|---|
+| GET | `/workspace` | – → `{ workspace, scene }`. Không gian làm việc và cảnh mặc định còn trống được tạo ở lần hỏi đầu tiên; với người chưa từng hỏi, không có gì thay đổi. |
+| GET | `/workspace/scenes/{sceneId}` | – → một ảnh chụp: `items`, `groups`, các `conflicts` đang mở, `lastLayout` và `revision` tương ứng |
+| GET | `/workspace/scenes/{sceneId}/changes?after={revision}` | – → những gì hiện khác với revision đó, dưới dạng trạng thái chứ không bao giờ là lệnh |
+| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, từ 1 đến 50 lệnh → `{ outcomes, revision, delta }`. `delta` đưa client từ `after` lên trạng thái mới nhất, hoặc là `null` khi client cần một ảnh chụp mới. |
+| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, revision, delta }`. `choice` là `{ use: "current" }`, `{ use: "draft", commandId }` hoặc, với tiêu đề hay ghi chú, `{ use: "text", text }`. |
+| GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT nhận `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. Đây là góc nhìn riêng của một màn hình: nó không làm đổi revision nào, và không màn hình nào khác nhận được. Node giữ 32 góc nhìn dùng gần đây nhất cho mỗi cảnh. |
+| GET | `/workspace/references` | – → `{ references }`, những tham chiếu người dùng đã giữ lại |
+| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
+| POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` khi hiện được phép dùng cho thao tác đó |
+| POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; tham chiếu không còn hết hạn |
+| DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
+
+**Lệnh.** `item.add`, `item.move`, `item.resize`, `item.reorder`, `item.pin`, `item.rename`, `note.edit`, `item.remove`,
+`item.group`, `item.ungroup`, `group.rename`, `layout.apply` và `layout.undo`. Mỗi lệnh mang một `commandId` do client
+chọn và một `baseRevision`, là revision người dùng đang nhìn thấy. Các lệnh trong một yêu cầu chạy theo thứ tự, và mỗi lệnh
+thành công hay thất bại riêng:
+
+- `applied`: đã xong. `changed: false` nghĩa là vốn đã như vậy; `skippedItemIds` nêu những mục mà bố cục hay nhóm để yên.
+- `conflict`: một phần hoặc toàn bộ lệnh gặp một chỉnh sửa mới hơn và được giữ làm bản nháp trong các xung đột được nêu. Phần còn lại đã được áp dụng.
+- `rejected`: không có gì thay đổi, vì lý do trong `code`, chẳng hạn `ITEM_REMOVED`, `TARGET_UNKNOWN` hoặc `REVISION_AHEAD`.
+
+Gửi lại một `commandId` sẽ nhận đúng kết quả lần đầu và không thay đổi gì. Cùng mã đó với nội dung khác là
+`IDEMPOTENCY_KEY_REUSED`.
+
+**Hai màn hình cùng lúc.** Chỉnh sửa ở những phần khác nhau của một mục, chẳng hạn tiêu đề và ghi chú, không bao giờ đụng
+nhau. Chỉnh sửa một phần đã thay đổi sau `baseRevision` không ghi đè lên phần đó: cảnh vẫn hiển thị giá trị mới hơn, và một
+xung đột giữ cả hai cho tới khi có người chọn. Một xung đột chỉ được giải quyết một lần, theo `revision` của xung đột mà
+người dùng đã thấy: `409 CONFLICT_CHANGED` khi có giá trị hay bản nháp mới hơn vừa tới, `409 CONFLICT_ALREADY_RESOLVED` khi
+người khác đã giải quyết. Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `baseRevision`; bố cục gần nhất hoàn tác được một lần.
+
+**Bắt kịp thay đổi.** Node giữ 5.000 lệnh mới nhất của mỗi cảnh, tối đa 30 ngày. `410 CURSOR_EXPIRED` nghĩa là các thay đổi
+từ revision đó không còn được giữ, hoặc node đã quay về một bản sao lưu cũ hơn; lời từ chối nêu đường dẫn `snapshot` để đọc
+thay thế. Một lệnh gửi lại sau khi bản ghi của nó đã mất được xét theo `baseRevision` như mọi lệnh khác, còn một lần thêm mục
+cũ đến vậy bị từ chối với `BASE_EXPIRED`. Node không tự đẩy thay đổi của cảnh: client phải hỏi lại.
+
+**Máy chủ quản.** Mỗi không gian làm việc có một node chủ quản, và chỉ node đó sắp thứ tự các thay đổi. Ghi ở nơi khác nhận
+`409 AUTHORITY_HELD_ELSEWHERE` kèm `homeNodeId`. Một mục có thể hiển thị thứ nằm trên node đã ghép đôi và giữ nguyên mã của
+node đó; node chưa ghép đôi là `TARGET_NODE_UNKNOWN`.
+
+**Tham chiếu.** Một tham chiếu cho biết người dùng đã chỉ vào thứ gì, trên node nào, từ màn hình nào, ở phiên bản nào, trong
+bao lâu, nhạy cảm đến đâu và tối đa được làm gì với nó. `handle` là chuỗi ngẫu nhiên thay cho mã riêng của tài nguyên. Tham
+chiếu có hiệu lực 10 phút nếu không yêu cầu khác, tối đa 24 giờ, và mất khi node khởi động lại; chỉ tham chiếu được người
+dùng giữ lại mới được ghi xuống. Tham chiếu không phải là quyền: mỗi lần dùng, node tra lại tài nguyên, phiên bản và những
+gì đang được phép. Các loại node đọc được là `conversation`, `task`, `background-work`, `widget-instance`, `artifact` và
+`attachment`. Chỉ vào thứ không tồn tại nhận `404 RESOURCE_NOT_FOUND`. Khi dùng một tham chiếu, node từ chối bằng một trong
+các mã sau:
+
+| Mã | Trạng thái | Ý nghĩa |
+|---|---|---|
+| `REFERENCE_WRONG_NODE` | 409 | Node khác đã cấp tham chiếu này. Không có gì ở đây được tra, kể cả thứ trùng tên. |
+| `REFERENCE_UNKNOWN` | 404 | Node này chưa từng cấp tham chiếu đó cho người này, hoặc đã quên khi khởi động lại. |
+| `REFERENCE_REVOKED` | 410 | Người dùng đã thu hồi. |
+| `REFERENCE_EXPIRED` | 410 | Đã hết thời hạn. |
+| `REFERENCE_NOT_ALLOWED` | 403 | Thao tác đó hiện không được phép. |
+| `REFERENCE_GONE` | 410 | Thứ được chỉ tới không còn nữa. |
+| `REFERENCE_STALE` | 409 | Thứ được chỉ tới đã thay đổi từ lúc đó. |
+| `REFERENCE_KIND_UNSUPPORTED` | 400 | Node không đọc được loại đó. |
+
+**Trong client.** `GatewayClient.workspace` thực hiện các lời gọi này, và `createSceneStore` trong
+`packages/conversation-client/src/workspace/` giữ một cảnh cho một màn hình: hiển thị chỉnh sửa ngay, gửi theo thứ tự, giữ
+lại khi không liên lạc được với node và bắt kịp thay đổi trước khi gửi tiếp.
+
 ### Đọc một hội thoại dài
 
 Một hội thoại có thể dài hơn rất nhiều so với lượng một lần đọc nên mang, nên route timeline trả về một trang tin nhắn,
@@ -175,6 +289,9 @@ thì không thể nối với nhau, và bên đọc biết được điều đó
 
 `cursor` sự kiện mà timeline cũng mang theo là một con số khác. Nó cho biết bên đọc đã thấy những sự kiện nào, chứ
 không phải đang giữ những tin nhắn nào, và không bao giờ là con trỏ trang.
+
+Route này còn trả về `replying`: lúc này có câu trả lời nào đang được viết trong hội thoại hay không. Bên đọc không phải là
+bên đã hỏi, chẳng hạn trình duyệt thứ hai, có thể nói rõ điều đó rồi đọc lại thay vì gửi tin nhắn thêm lần nữa.
 
 Mọi câu trả lời có mang hội thoại đều trả về trang mới nhất của nó. Điều này áp dụng cho gửi tin nhắn, sự kiện SSE
 `done`, hành động của widget, ghim, trả lời câu hỏi và thẻ, và phê duyệt. Câu trả lời của một hành động widget còn mang
@@ -291,7 +408,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   tối đa bốn ảnh cùng các chỉnh sửa trong lúc thiết lập. Khay này không đính kèm ảnh hay mở micro.
   Hãy xuất bản sao trước khi bỏ ảnh, tải lại trang hoặc đóng cửa sổ.
 - Ảnh PNG trong ô soạn tin có nút chỉnh sửa sau khi tải lên. Khi có đúng một tệp và không có tham chiếu
-  khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Nếu có nhiều tệp, hãy chọn ảnh cụ thể.
+  khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Gõ “Làm sáng ảnh này, xoá thùng rác bên cạnh” cũng mở
+  bản xem trước và thực hiện ngay tại đó, giống hệt khi nói câu này với **Chỉnh bằng giọng nói**. Câu đó không
+  được gửi thành tin nhắn. Nếu có nhiều tệp, hãy chọn ảnh cụ thể.
   Bản gốc đã được tải lên. Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
   trên thiết bị này. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
   Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
@@ -312,6 +431,20 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Nếu chưa xác nhận được kết quả, đóng thông báo trước khi tạo yêu cầu mới.
   Mỗi lần khoanh tối đa 1.048.576 điểm ảnh. Mỗi ảnh giữ tối đa tám lần lấp vùng và 16 MiB dữ liệu vùng
   đã lấp, tính cả hoàn tác và làm lại. Khi đầy, xuất rồi mở bản sao để tiếp tục và giữ nguyên lịch sử cũ.
+- **Xóa bằng dịch vụ ảnh** là lựa chọn thứ hai ở cùng chỗ, dành cho PNG đính kèm có nền quá phức tạp với cách lấp
+  trên thiết bị. Bạn cần lưu key trong Cài đặt → AI & Định tuyến → Chỉnh ảnh. Khi chưa có key, mọi thao tác trên thiết bị vẫn
+  dùng được và khung này nói rõ còn thiếu gì. Trước lần gửi đầu tiên, khung nêu ảnh và phiên bản, dịch vụ nhận,
+  những gì rời khỏi máy và giá niêm yết, hoặc nói là chưa biết giá. **Cho phép và gửi** ghi nhận một lần cho dịch
+  vụ này, các lần sau chỉ cần một lần bấm. Bạn có thể xóa key và tắt quyền trong Cài đặt. Bản ảnh đang chỉnh và mặt nạ
+  của vùng đã khoanh được gửi đi. Tên tệp, lời của bạn và cuộc trò chuyện thì không. Clark chỉ dùng phần nằm trong
+  vùng khoanh của ảnh trả về. Phiên bản đã gửi được giữ nguyên và tệp gốc không bao giờ thay đổi.
+  Trong lúc chờ, bạn cứ chỉnh tiếp, đóng trình chỉnh ảnh hoặc làm việc khác. Kết quả đến muộn là một phiên bản
+  riêng, tạo từ đúng bản đã gửi. Hãy so sánh rồi chọn **Dùng bản này** hoặc **Bỏ kết quả**. Hoàn tác đưa về bản đang chỉnh
+  trước đó và không hoàn lại phí. Node giữ kết quả cho tới khi bạn bỏ: sau khi tải lại trang hoặc khởi động lại, ảnh
+  được liệt kê phía trên ô nhắn tin cho tới khi bạn xuất hoặc bỏ.
+  Nếu không nhận được trả lời, kết quả được ghi là chưa rõ. Clark hỏi lại dịch vụ bằng mã yêu cầu của chính dịch
+  vụ khi có mã, và không bao giờ tự gửi lại. **Gửi lại** là quyết định của bạn và nút này nói rõ có thể bị tính phí lần nữa.
+  Các [route](#chỉnh-ảnh-qua-dịch-vụ-ảnh) giống nhau với mọi dịch vụ.
 - **Chỉnh bằng giọng nói** chỉ dùng cho ảnh đính kèm. Tính năng này nghe một lệnh cho bản đang xem. Thử nói
   “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Xem ảnh gốc”, “Xem bản sửa”, “Hoàn tác” hoặc “Làm lại”.
   Mức thay đổi mặc định là 10. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
@@ -440,15 +573,15 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   đã có quyền gộp. Với bản nháp có ảnh, tùy chọn này xuất hiện khi việc kiểm tra README báo có thay đổi.
   Tác vụ lập trình tự động trên máy chỉ có kết quả đối chiếu khi đã chạy và lưu được bằng chứng.
   [Giới hạn hẹn giờ trên máy mới](https://github.com/digitopvn/clarkcant/issues/857) vẫn còn.
-- Sau khi Pi sửa thành công một tệp đã chọn trên máy, `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1`
-  có thể trả thêm `canPreviewPatch: true`. Bỏ tùy chọn này để giữ phản hồi cũ. Khi người dùng yêu cầu xem,
+- Sau khi Pi sửa thành công một tệp đã chọn trên máy, hoặc một coding agent đã cài chạy thành công,
+  `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1` có thể trả thêm `canPreviewPatch: true`. Bỏ tùy chọn này để giữ phản hồi cũ. Khi người dùng yêu cầu xem,
   gửi `{version: 1, binding, headSha, digest}` đến API dành riêng cho người dùng `POST /tasks/{taskId}/selected-patch`.
   Dùng nguyên mốc Git trên thẻ gốc làm `binding`, lấy HEAD và mã băm từ lần đối chiếu mới nhất.
   Clark tự xác định tệp rồi kiểm tra lại quyền và Git. Trường thừa như đường dẫn sẽ trả `400`.
   Phản hồi dùng `no-store`. Chỉ `available` kèm `headSha`, `digest`, `observedAt` và bản vá UTF-8 đầy đủ
   trong `patch` so với commit gốc (tối đa 32 KiB). Ở commit gốc, bản sao chỉ được có một tệp sửa chưa đưa
-  vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Hãy đối chiếu lại khi nhận
-  `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
+  vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Với lượt chạy của coding agent,
+  bản vá gồm mọi tệp nó đã đổi, kể cả tệp mới. Hãy đối chiếu lại khi nhận `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
   Cả hai trường hợp đều không trả nội dung bản vá.
 - Thêm `?includeReview=1` vào yêu cầu xem bản vá. Nếu máy chủ hỗ trợ rà soát, phản hồi `available`
   sẽ kèm `canReview: true`.
@@ -466,7 +599,8 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Nếu bộ nhớ không còn lượt đó, máy chủ chỉ bổ sung các trường công khai của tác vụ nền đã kết thúc trên
   máy này trong đúng cuộc trò chuyện. Thiếu thông tin chưa đủ để kết luận tác vụ đã kết thúc.
 - Máy chủ đăng `task-summary-card.patchReview` ở cuộc trò chuyện ban đầu. Hãy coi `findings` là văn bản
-  thuần chưa được kiểm chứng (tối đa 8.000 đơn vị mã UTF-16). Đối chiếu cả `headSha` và `digest` từ lần
+  thuần chưa được kiểm chứng (tối đa 8.000 đơn vị mã UTF-16). `model` là tên mô hình hoặc coding agent đã rà
+  soát. Thiếu `tokens` nghĩa là bên rà soát không báo mức sử dụng. Đối chiếu cả `headSha` và `digest` từ lần
   kiểm tra Git mới với hai giá trị của bản đã rà soát. Trạng thái từ `diff-status` đối chiếu với bản sửa
   gốc, có thể cũ hơn bản đã rà soát.
 - Để so sánh với lần rà soát đó, gọi `selected-patch?includeReview=1&sinceReview=<workId>` với
@@ -651,6 +785,35 @@ Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp 
 và lịch sử kiểm toán/đồng bộ chỉ ghi thêm vẫn còn. Client chỉ chuyển sang hội thoại mới khi xoá thành công. Mất phản hồi
 mạng nghĩa là chưa rõ kết quả, nên tải lại trước khi thử lại. MCP, relay WebSocket và `clarkcant api` từ chối route xoá
 cùng route xác nhận bằng `403 PERSON_ONLY`; app intent do agent yêu cầu cũng không được xoá.
+
+### Chỉnh ảnh qua dịch vụ ảnh
+
+Mọi nơi yêu cầu đều dùng một cấu trúc `ImageEditRequest` trong [image-edits.ts](../packages/contracts/src/image-edits.ts).
+Yêu cầu ghi mã băm của ảnh gốc đã đính kèm và của phiên bản đang chỉnh, vùng khoanh, các bước theo thứ tự đã tạo ra phiên
+bản đó và kích thước ảnh cần nhận về, nên việc xảy ra sau đó không thể chuyển yêu cầu sang ảnh khác. Dịch vụ nằm sau
+[`ImageEditProvider`](../apps/runtime/src/image-edits/provider.ts). Adapter duy nhất hiện có là
+[FLUX Erase của Black Forest Labs](../apps/runtime/src/image-edits/bfl-erase.ts), đã kiểm thử với máy chủ giả lập cục bộ và
+chưa chạy với dịch vụ trả phí.
+
+| Method | Path | Body và câu trả lời |
+|---|---|---|
+| GET | `/image-edits/provider` | `{ offer, keySaved, allowed, refused }`. `offer` gồm dịch vụ, dữ liệu được gửi, giá và giới hạn kích thước. Không bao giờ có key |
+| PUT, DELETE | `/image-edits/key` | `{ provider, value }` để lưu. Đây là secret của host, chỉ adapter của dịch vụ đó đọc được. **Chỉ người dùng** |
+| POST | `/image-edits` | `ImageEditRequest` — `202 { edit }`, hoặc `200 { edit }` khi `requestId` đã gửi trước đó và không được gửi lại. **Chỉ người dùng** |
+| GET | `/image-edits?conversation=&attachment=` | `{ edits }`, mới nhất trước |
+| GET | `/image-edits/{requestId}` | `{ edit }`: đầu vào, vùng, các bước, trạng thái, phí và mã yêu cầu của dịch vụ |
+| GET | `/image-edits/{requestId}/result` | Ảnh PNG kết quả, đã đối chiếu mã băm |
+| POST | `/image-edits/{requestId}/check` | Hỏi lại một kết quả chưa rõ, không bao giờ gửi lại ảnh. **Chỉ người dùng** |
+| POST | `/image-edits/{requestId}/decision` | `{ decision: "adopted" \| "exported" \| "discarded" \| "open" }`. **Chỉ người dùng** |
+
+Quyền gửi là tùy chọn `images.editProvider`, dạng `{ provider, boundary }`, chỉ người dùng ghi được. Dịch vụ bắt đầu gửi thêm
+dữ liệu khác thì phải công bố `boundary` mới và quyền cũ không còn hiệu lực. Chính sách thực thi vẫn áp dụng: mỗi lần chỉnh là
+một effect `financial` có dữ liệu rời khỏi máy, và lệnh cấm sẽ chặn yêu cầu.
+
+Yêu cầu và effect được ghi lại trước khi có dữ liệu rời máy, với trạng thái `submitting`, `running`, `ready`, `failed` hoặc
+`unknown`. Mỗi ảnh chỉ có một yêu cầu chạy tại một thời điểm. Yêu cầu chưa rõ kết quả chỉ được gửi lại với `requestId` mới kèm
+`retryOf`. Sau khi khởi động lại, node hỏi các yêu cầu đã được nhận bằng mã của dịch vụ, còn yêu cầu đang gửi dở được ghi là
+`unknown`. Kết quả sai kích thước hoặc sai định dạng bị từ chối, dù dịch vụ có thể đã tính phí.
 
 ### Báo lỗi và đề xuất tính năng
 
@@ -927,6 +1090,20 @@ các lần đăng nhập vẫn đang chạy hoặc đang chờ (tối đa một 
 được chuyển về, một trang được tải lại — hiện lần đăng nhập đúng chỗ người dùng để lại, thay vì đưa ra các nút sẽ âm thầm
 tiếp tục nó; thẻ `/login` chỉ hiện mỗi lần đăng nhập ở hàng mới nhất. Lần đăng nhập nằm trong bộ nhớ và bị bỏ sau mười
 phút không có câu trả lời.
+
+`GET /coding-agents` (không có trong `/openapi.json`) tìm các coding agent mà node này biết cách chạy và trả về
+`{ posture, agents: [{ descriptor, state }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` là
+một `RuntimeDescriptor`; khả năng ghi `unknown` là chưa xác lập và không được đưa ra cho người dùng. `state` là
+`available`, `not-installed`, `not-signed-in`, `unsupported` (đã cài nhưng không phải phiên bản hoặc dạng node chạy được)
+hoặc `unknown` (đã cài nhưng không trả lời). Lần tìm chỉ hỏi từng chương trình về phiên bản và đã đăng nhập hay chưa,
+không mở phiên nào và không đọc thông tin đăng nhập. Node không có bộ chạy task trả `503 CODING_AGENTS_UNAVAILABLE`.
+`posture` là mức lượt chạy kế tiếp được chạm tới, `restricted` hoặc `full-access`. Đó là preference
+`execution.codingAgentPosture`, chỉ người dùng mới ghi hoặc hoàn tác được. Giao việc cho agent, chỉ dẫn thêm và làm tiếp
+từ một lượt không có route riêng: người dùng yêu cầu trong hội thoại. Lượt chạy là một task, nên dừng bằng
+`POST /tasks/{id}/cancel` hoặc `POST /work/{id}/cancel`, và mục của nó trong `GET /work` ghi tên agent ở `agent`. Câu hỏi
+của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval` trong khi task vẫn `running`, và được quyết định qua
+`POST /tasks/{taskId}/approvals/{approvalId}/decide` như thường lệ; route đó nay cũng từ chối yêu cầu được một bề mặt máy
+đánh dấu bằng `403 PERSON_ONLY`.
 
 Các route hộp thư gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi: `GET /inbox`
 (những gì đang chờ người dùng, các thông báo, các thông báo đang hoãn, các loại đang tắt báo và các phiên bản đã bỏ
@@ -1591,6 +1768,7 @@ cách (`readNodeView` và `readNodeViewList` trong `packages/contracts/src/node-
 | Ảnh chụp và danh sách job của một widget | khoan dung | `status`, `progress` và `resultRefs`. Cả danh sách bị từ chối khi một job không đọc được. Không nói. |
 | `attachmentRef` của một artifact widget | khoan dung | Mọi trường. Không nói: tệp vẫn được đính kèm. |
 | View của một phiên phát triển widget | khoan dung | `activation`, `latest`, `running`, `lastBuild` và `placed` (xem [Đọc view của phiên](#phiên-phát-triển-widget)). |
+| Không gian làm việc, một cảnh và các thay đổi của nó, một tham chiếu đã giữ | khoan dung | Từng đích, xung đột và `lastLayout`, cùng mọi `reference`. Mục không đọc được bị bỏ ra và mã của nó nằm trong `unreadableItemIds` để giao diện nói cho người dùng; xung đột hay tham chiếu không đọc được cũng bị bỏ ra. |
 | `POST /conversations/{id}/delete` | chặt | Câu trả lời có thể mang một quyết định người dùng xác nhận. |
 | `POST /app-intents/confirm` | chặt | Câu trả lời chính là quyết định. |
 | `POST /widget-dev/chosen-folders/forget` | chặt | `stillCoveredBy` nói Clark còn truy cập được ở đâu. |
@@ -1652,10 +1830,12 @@ các relay tổng quát (frame `request` qua WebSocket, `clarkcant api`) cùng M
 của con người với `403 PERSON_ONLY` vì cùng lý do đó: duyệt hành động bị guard (trên thẻ, hoặc do một task đang
 chạy raise ra), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
-cài mà chế độ thực thi của người dùng đã hỏi, xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
+cài mà chế độ thực thi của người dùng đã hỏi, chọn mức coding agent được chạm tới
+(`PUT /preferences/execution.codingAgentPosture` và `/undo` của nó), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm
-(`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), lưu hoặc gỡ một credential đã lưu (`POST /credentials` và
+(`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), gửi ảnh tới dịch vụ ảnh, hỏi lại, quyết định về kết quả hoặc đổi key của dịch vụ
+(mọi thao tác ghi dưới `/image-edits` và tùy chọn `images.editProvider`; chúng quyết định dữ liệu nào rời máy và người dùng trả tiền cho việc gì), lưu hoặc gỡ một credential đã lưu (`POST /credentials` và
 `DELETE /credentials/{name}`, giống `PUT /decision-provider/credential` và `DELETE` của nó; một khoá quyết định node
 hành động trên tài khoản của ai, và khoá `typesafe` mà các route chung lưu chính là khoá của nhà cung cấp quyết định, nên
 chúng không được là đường vòng qua route đó; gỡ một credential cũng xoá phần mô tả lưu bên cạnh nó; liệt kê tên vẫn dùng
@@ -1747,12 +1927,15 @@ lạc với node nào mà kiểm tra các tệp cục bộ theo một hợp đ�
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |
 | `clarkcant mcp` | MCP qua stdio |
 | `clarkcant discover` | discovery document |
+| `clarkcant web code [--label <tên>] [--origin <url>]` | một liên kết và một mã cho một trình duyệt đăng nhập, một lần, trong 10 phút |
+| `clarkcant web sessions` | các trình duyệt đang đăng nhập |
+| `clarkcant web revoke <id>` / `--all` | đăng xuất một trình duyệt, hoặc tất cả |
 | `clarkcant instructions check [file\|folder]` | kiểm tra ngoại tuyến tệp `.clarkcant/instructions.json` của một dự án, hoặc các facet `instructions` của một gói (xem bên dưới) |
 
 Kết nối: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, nếu không thì đọc `identity.json` trong
 `--data-dir` / `CLARKCANT_DATA_DIR` (mặc định `~/.clarkcant`). File identity chỉ được đọc cho node trên chính máy
-này (`localhost`, `127.x`, `::1`); `--url` trỏ tới máy khác cần `--token` hoặc `CLARKCANT_TOKEN`, nên token cục bộ không
-bao giờ bị gửi sang host khác. `clarkcant mcp` chuyển tiếp từng dòng ngay khi nhận, nên `ping` vẫn được trả lời trong
+này (`localhost`, `127.x`, `::1`, hoặc một địa chỉ thuộc giao diện mạng của chính máy này); `--url` trỏ tới máy khác cần
+`--token` hoặc `CLARKCANT_TOKEN`, nên token cục bộ không bao giờ bị gửi sang host khác. `clarkcant mcp` chuyển tiếp từng dòng ngay khi nhận, nên `ping` vẫn được trả lời trong
 lúc một lệnh gọi dài đang chạy. `--json` in JSON thô.
 
 ## Tệp hướng dẫn của dự án

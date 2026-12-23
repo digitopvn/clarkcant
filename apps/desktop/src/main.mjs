@@ -91,6 +91,7 @@ import { createHyprlandSocketTransport, hyprlandSocketPath } from "./hyprland-ip
 import { detectWindowSession, geometrySupportFor, selectWindowBackend } from "./window-session.mjs";
 import { placementToRemember, restoredPlacement } from "./window-placement.mjs";
 import { applyChromiumSwitches } from "./chromium-switches.mjs";
+import { settingsFile, startDesktopContext } from "./desktop-context-host.mjs";
 
 // Before anything else and before the app is ready: Electron reads the feature list once the main script has run.
 applyChromiumSwitches(app.commandLine, process.platform);
@@ -201,6 +202,7 @@ let keepRunningOnWindowClose = true;
 const EXPECTED_BRIDGE_METHODS = Object.freeze([
   "attachWidget",
   "closeWindow",
+  "desktopContext",
   "detachWidget",
   "focusWindow",
   "getSession",
@@ -365,6 +367,24 @@ async function publishWindowMode(request) {
     window.webContents.send("desktop:windowStateChanged", windowState(window));
   }
   return answer;
+}
+
+/**
+ * Bring the conversation to the front, for a notification click or the summon key.
+ *
+ * Out of the bar or the orb first, through the same controller as `desktop:restoreWindow`, so the two cannot drift
+ * apart. An expanded window is left as it is, as clicking any visible window would.
+ */
+async function bringShellForward(why) {
+  try {
+    await publishWindowMode(windowController.restoreIfCollapsed());
+  } catch (cause) {
+    process.stderr.write(`${why}: window not restored (${cause instanceof Error ? cause.message : String(cause)})\n`);
+  }
+  const window = liveShellWindow();
+  if (window === undefined) return;
+  if (window.isMinimized()) window.restore();
+  window.focus();
 }
 
 /**
@@ -617,16 +637,8 @@ function registerHandlers() {
     notification.on("click", async () => {
       forget();
       if (shellWindow.isDestroyed()) return;
-      // Out of the bar or the orb first, through the same controller as `desktop:restoreWindow`, so the two cannot
-      // drift apart. A click while expanded leaves the window alone, as clicking any visible window would.
-      try {
-        await publishWindowMode(windowController.restoreIfCollapsed());
-      } catch (cause) {
-        process.stderr.write(`notification click: window not restored (${cause instanceof Error ? cause.message : String(cause)})\n`);
-      }
+      await bringShellForward("notification click");
       if (shellWindow.isDestroyed()) return;
-      if (shellWindow.isMinimized()) shellWindow.restore();
-      shellWindow.focus();
       shellWindow.webContents.send("desktop:notificationClicked", target === undefined ? {} : { target });
     });
     notification.on("close", forget);
@@ -1466,7 +1478,7 @@ async function createShellWindow({ show = true, url } = {}) {
  * This is the difference between "the options object says sandbox: true" and "a renderer ran
  * and could not reach Node".
  */
-async function runSmokeTest() {
+async function runSmokeTest(desktopContext) {
   const window = await createShellWindow({ show: false });
   // Fixtures the shell must reject. Named so they read as test data rather than configuration;
   // the script-scheme one stays inline because a literal beginning with that scheme trips this
@@ -1611,6 +1623,14 @@ async function runSmokeTest() {
     ["a window mode this build does not know is refused", observed.refusedUnknownMode?.ok === false],
     ["a full-screen request that is not a boolean is refused", observed.refusedNonBooleanFullScreen?.ok === false],
   ];
+
+  // Pictures and selections need another app to look at, which the check brings along on X11 and nowhere else.
+  if (windowSession.kind === "x11") {
+    const contextWindow = await createShellWindow({ show: false });
+    const { runDesktopContextSmoke } = await import("./desktop-context-smoke.mjs");
+    checks.push(...(await runDesktopContextSmoke({ window: contextWindow, ...desktopContext })));
+    contextWindow.close();
+  }
 
   /*
    * The detached window, exercised against a stand-in node.
@@ -2369,13 +2389,27 @@ app.whenReady().then(async () => {
   if (process.platform === "darwin") app.dock?.setIcon(appIcon);
   applyContentSecurityPolicy();
   registerHandlers();
+  const contextSmoke = smokeTest ? (await import("./desktop-context-smoke.mjs")).smokeAnswers() : undefined;
+  const desktopContext = startDesktopContext({
+    handle,
+    getWindow: liveShellWindow,
+    session: windowSession,
+    async summonShell() {
+      if (liveShellWindow() === undefined) await createShellWindow();
+      await bringShellForward("summon key");
+    },
+    // The self-check starts from first-run settings and leaves the person's own alone.
+    settings: smokeTest ? { load: () => undefined, save: () => undefined } : settingsFile(join(app.getPath("userData"), "desktop-context.json")),
+    ...(contextSmoke === undefined ? {} : { overrides: contextSmoke.overrides }),
+  });
+  app.on("will-quit", () => desktopContext.dispose());
 
   if (smokeTest) {
     // Declared without a value: both paths below assign it, and an initial value would only be
     // there to be overwritten.
     let code;
     try {
-      code = await runSmokeTest();
+      code = await runSmokeTest({ context: desktopContext.context, answers: contextSmoke.answers });
     } catch (cause) {
       process.stderr.write(`smoke test failed: ${cause?.stack ?? String(cause)}\n`);
       code = 1;

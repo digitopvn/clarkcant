@@ -14,6 +14,7 @@ import {
 import { InlineStatus, SegmentedControl, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { CommandIsolationSettings } from "./CommandIsolationSettings.tsx";
+import { CodingAgentSettings } from "./CodingAgentSettings.tsx";
 import type { GatewayClient, RecentEffectAction } from "../api.ts";
 import { hasDesktopChrome } from "../desktop-compact.ts";
 import {
@@ -773,6 +774,8 @@ export function ControlSettings({
         </SettingsRow>
         <InlineStatus status={prefs.status} forKey="execution.backgroundLimit" />
       </section>
+
+      <CodingAgentSettings prefs={prefs} client={client} />
 
       <section className="cc-panel-section" data-recent-effects="true">
         <h3>{t("settings.control.effects.heading")}</h3>
