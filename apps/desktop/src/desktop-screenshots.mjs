@@ -10,13 +10,14 @@ import { join } from "node:path";
 
 const MAX_FOLDER_ENTRIES = 5_000;
 export const MAX_RECENT = 12;
+export const MAX_RECENT_AGE_MS = 24 * 60 * 60_000;
 
 const PICTURE = /\.(?:png|jpe?g|webp|gif)$/i;
 
 /**
  * @param {string} folder
  * @param {number} count
- * @param {{ maxEntries?: number }} [options]
+ * @param {{ maxEntries?: number, withinMs?: number, now?: number }} [options] `withinMs`: none older than that
  * @returns {Promise<{ ok: true, paths: string[], incomplete: boolean } | { ok: false, refused: "NO_FOLDER" }>} newest first
  */
 export async function latestPictures(folder, count, options = {}) {
@@ -43,11 +44,13 @@ export async function latestPictures(folder, count, options = {}) {
   } catch {
     return { ok: false, refused: "NO_FOLDER" };
   }
-  found.sort((a, b) => {
+  const since = options.withinMs === undefined ? undefined : BigInt(Math.trunc((options.now ?? Date.now()) - options.withinMs)) * 1_000_000n;
+  const recent = since === undefined ? found : found.filter(({ at }) => at >= since);
+  recent.sort((a, b) => {
     if (a.at !== b.at) return a.at < b.at ? 1 : -1;
     return a.name < b.name ? 1 : -1;
   });
-  return { ok: true, paths: found.slice(0, wanted).map(({ path }) => path), incomplete };
+  return { ok: true, paths: recent.slice(0, wanted).map(({ path }) => path), incomplete };
 }
 
 /** The folder as it is kept: its real path, or nothing when it is not a folder. @param {string} path */

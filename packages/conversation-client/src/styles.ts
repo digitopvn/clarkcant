@@ -25,9 +25,10 @@ import { DESKTOP_CONTEXT_CSS } from "./styles/desktop-context.ts";
 import { MEMORY_CSS } from "./styles/memory.ts";
 import { WEB_ACCESS_CSS } from "./styles/web-access.ts";
 import { CANVAS_CSS } from "./styles/canvas.ts";
+import { TURN_MARKS_CSS } from "./styles/turn-marks.ts";
 import { SAVED_TOOLS_CSS } from "./styles/saved-tools.ts";
 
 export const APP_CSS = `
 @layer base, timeline, cards, composer, voice, panels;
-${REGISTERED_PROPERTIES_CSS}${BASE_CSS}${TIMELINE_CSS}${CARDS_CSS}${COMPOSER_CSS}${VOICE_CSS}${PANELS_CSS}${DESKTOP_CONTEXT_CSS}${MEMORY_CSS}${COMPOSITION_CSS}${THEME_LAB_CSS}${WEB_ACCESS_CSS}${SAVED_TOOLS_CSS}${CANVAS_CSS}
+${REGISTERED_PROPERTIES_CSS}${BASE_CSS}${TIMELINE_CSS}${CARDS_CSS}${COMPOSER_CSS}${VOICE_CSS}${PANELS_CSS}${DESKTOP_CONTEXT_CSS}${MEMORY_CSS}${COMPOSITION_CSS}${THEME_LAB_CSS}${WEB_ACCESS_CSS}${SAVED_TOOLS_CSS}${CANVAS_CSS}${TURN_MARKS_CSS}
 `;

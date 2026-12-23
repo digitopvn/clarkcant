@@ -61,7 +61,9 @@ const PARTS: readonly { attribute: string; kind: string }[] = [
 ];
 const PART_SELECTOR = ["[data-semantic-node]", ...PARTS.map((part) => `[${part.attribute}]`)].join(",");
 const WIDGET_SELECTOR = "[data-widget-instance],[data-live-instance]";
-const THING_SELECTOR = `[data-canvas-item],[data-canvas-group],${WIDGET_SELECTOR}`;
+/** An item is drawn as a card in the space, or as a row of the list. Either way it is the same item. */
+const ITEM_SELECTOR = "[data-canvas-item],[data-canvas-row]";
+const THING_SELECTOR = `${ITEM_SELECTOR},[data-canvas-group],${WIDGET_SELECTOR}`;
 
 const LABEL_MAX = 120;
 
@@ -76,8 +78,8 @@ function labelOf(element: Element): string {
 }
 
 function identify(element: Element): Pick<SemanticBounds, "ref" | "kind" | "id" | "itemId" | "revision"> | undefined {
-  const item = element.closest("[data-canvas-item]");
-  const itemId = item?.getAttribute("data-canvas-item") ?? null;
+  const item = element.closest(ITEM_SELECTOR);
+  const itemId = item?.getAttribute("data-canvas-item") ?? item?.getAttribute("data-canvas-row") ?? null;
   const numbered = (from: Element | null, attribute: string): number | null => {
     const value = Number(from?.getAttribute(attribute) ?? Number.NaN);
     return Number.isSafeInteger(value) ? value : null;
@@ -174,4 +176,17 @@ export function visibleBounds(root: Element, options: BoundsOptions = {}): Seman
 /** Where one thing is now, or `undefined` while it is not drawn or not in view. Its ref stays good either way. */
 export function boundsOf(root: Element, ref: string, options: BoundsOptions = {}): SemanticBounds | undefined {
   return visibleBounds(root, options).find((bounds) => bounds.ref === ref);
+}
+
+/**
+ * The thing an element belongs to: the nearest part, widget or item around it. What the canvas draws over its items
+ * belongs to none of them.
+ */
+export function thingAt(element: Element): Pick<SemanticBounds, "ref" | "kind" | "label"> | undefined {
+  if (element.closest(`[${CANVAS_CHROME}]`) !== null) return undefined;
+  for (let at: Element | null = element.closest(`${THING_SELECTOR},${PART_SELECTOR}`); at !== null; at = at.parentElement?.closest(`${THING_SELECTOR},${PART_SELECTOR}`) ?? null) {
+    const identity = identify(at);
+    if (identity !== undefined) return { ref: identity.ref, kind: identity.kind, label: labelOf(at) };
+  }
+  return undefined;
 }

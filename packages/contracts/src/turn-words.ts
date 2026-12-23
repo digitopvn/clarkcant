@@ -1,3 +1,4 @@
+import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { foldRecallText, readRecallQuery } from "./scene-recall.ts";
 import { onlyNaming, readPlaces } from "./spoken-places.ts";
 
@@ -275,7 +276,7 @@ export function readCaptureWords(text: string): TurnCaptureWords | undefined {
   if (match === null) return undefined;
   const [, said, noun = ""] = match;
   const number = said === undefined || said === "tam" || said === "buc" ? undefined : readPlaces(said);
-  if (number?.length === 1) return { count: Math.min(12, Math.max(1, number[0] ?? 1)) };
+  if (number?.length === 1) return { count: Math.min(ATTACHMENT_LIMITS.maxPerMessage, Math.max(1, number[0] ?? 1)) };
   if (said !== undefined && number === undefined && said !== "tam" && said !== "buc") return { count: null };
   // One picture unless it was said as several. Vietnamese does not mark it, so an unmarked "ảnh vừa chụp" is the newest one.
   return { count: noun.endsWith("s") ? null : 1 };

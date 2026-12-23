@@ -545,6 +545,24 @@ describe("the newest screenshots", () => {
     await context.forgetScreenshotFolder();
     expect(refused(await context.recentScreenshots(2))).toBe("NO_FOLDER");
   });
+
+  it("can be asked for by how long ago they were taken, and an older one is never brought in their place", async () => {
+    const { context, world, allow } = start();
+    await allow("read");
+    world.chosenFolder = folder;
+    await context.chooseScreenshotFolder();
+    const minutesAgo = (minutes: number): number => Date.now() / 1_000 - minutes * 60;
+    for (const [name, at] of [["old.png", minutesAgo(90)], ["first.png", minutesAgo(5)], ["second.png", minutesAgo(1)]] as const) await utimes(await file(name), at, at);
+    const within = (minutes: number, count = 12) => ({ count, withinMs: minutes * 60_000 });
+    expect(items(await context.recentScreenshots(within(15))).map((item) => item.label)).toEqual(["second.png", "first.png"]);
+    expect(items(await context.recentScreenshots(within(15, 1))).map((item) => item.label)).toEqual(["second.png"]);
+    await utimes(join(folder, "first.png"), minutesAgo(60), minutesAgo(60));
+    await utimes(join(folder, "second.png"), minutesAgo(60), minutesAgo(60));
+    expect(refused(await context.recentScreenshots(within(15)))).toBe("NOTHING_SELECTED");
+    for (const minutes of [0, -1, 0.00001, 25 * 60]) expect(refused(await context.recentScreenshots(within(minutes)))).toBe("INVALID_REQUEST");
+    await context.setGrant({ grant: "read", on: false });
+    expect(refused(await context.recentScreenshots(within(15)))).toBe("GRANT_MISSING read");
+  });
 });
 
 describe("pictures", () => {

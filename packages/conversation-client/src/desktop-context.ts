@@ -39,7 +39,8 @@ interface DesktopContextBridge {
   items?: () => Promise<unknown>;
   collectSelection?: () => Promise<unknown>;
   pickFiles?: () => Promise<unknown>;
-  recentScreenshots?: (count: number) => Promise<unknown>;
+  /** A count, or a count and an age. A shell from before the age was understood refuses the second, as it should. */
+  recentScreenshots?: (asked: number | { count: number; withinMs: number }) => Promise<unknown>;
   adoptFiles?: (files: readonly File[]) => Promise<unknown>;
   preview?: (handle: string) => Promise<unknown>;
   attach?: (handle: string) => Promise<unknown>;
@@ -190,7 +191,7 @@ export function desktopContextClient(scope: unknown = globalThis) {
     items: () => ask(() => bridge.items?.(), readCollection),
     collectSelection: () => ask(() => bridge.collectSelection?.(), readCollection),
     pickFiles: () => ask(() => bridge.pickFiles?.(), readCollection),
-    recentScreenshots: (count: number) => ask(() => bridge.recentScreenshots?.(count), readCollection),
+    recentScreenshots: (count: number, withinMs?: number) => ask(() => bridge.recentScreenshots?.(withinMs === undefined ? count : { count, withinMs }), readCollection),
     adoptFiles: (files: readonly File[]) => ask(() => bridge.adoptFiles?.(files), readCollection),
     preview: (handle: string) => ask(() => bridge.preview?.(handle), readPreview),
     attach: (handle: string) => ask(() => bridge.attach?.(handle), readFile),

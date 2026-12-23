@@ -18,7 +18,7 @@ import { basename } from "node:path";
 import { createRegionCapture } from "./desktop-capture.mjs";
 import { displayOfWindow, placementRevision } from "./desktop-geometry.mjs";
 import { MAX_HANDLES, createDesktopHandles } from "./desktop-handles.mjs";
-import { MAX_RECENT, approvedFolder, latestPictures } from "./desktop-screenshots.mjs";
+import { MAX_RECENT, MAX_RECENT_AGE_MS, approvedFolder, latestPictures } from "./desktop-screenshots.mjs";
 import { describeCapabilities } from "./desktop-system.mjs";
 import { mimeForFileName, saveNameForType } from "./file-bridge.mjs";
 
@@ -396,13 +396,18 @@ export function createDesktopContext(ports) {
       return paths.length === 0 ? refuse("DECLINED") : collectFiles(paths, { via: "picker" });
     },
 
-    /** The newest pictures of the approved folder. */
-    async recentScreenshots(count) {
+    /**
+     * The newest pictures of the approved folder: so many of them, or `{ count, withinMs }` for no more than that many
+     * and none older than that.
+     */
+    async recentScreenshots(asked) {
       const refused = missing("read");
       if (refused !== undefined) return refused;
+      const { count, withinMs } = typeof asked === "object" && asked !== null ? asked : { count: asked };
+      if (withinMs !== undefined && !(Number.isInteger(withinMs) && withinMs > 0 && withinMs <= MAX_RECENT_AGE_MS)) return refuse("INVALID_REQUEST");
       if (!Number.isInteger(count) || count < 1 || count > MAX_RECENT) return refuse("INVALID_REQUEST");
       if (settings.screenshotFolder === undefined) return refuse("NO_FOLDER");
-      const found = await latestPictures(settings.screenshotFolder, count);
+      const found = await latestPictures(settings.screenshotFolder, count, withinMs === undefined ? {} : { withinMs });
       if (!found.ok) return refuse(found.refused);
       if (found.paths.length === 0) return refuse("NOTHING_SELECTED");
       return collectFiles(found.paths, { via: "screenshot-folder" }, { incomplete: found.incomplete });

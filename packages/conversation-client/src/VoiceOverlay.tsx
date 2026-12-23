@@ -15,6 +15,7 @@ import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
 import type { VoiceProject, VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
 import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
+import type { TurnScreen } from "./workspace/turn-screen.ts";
 
 /**
  * Voice, as its own screen.
@@ -210,6 +211,8 @@ export interface VoiceOverlayProps {
   selectedProject?: VoiceProject;
   websiteReview?: WebsiteReviewSelection;
   websiteEdit?: WebsiteEditSelection;
+  /** What is on the page behind this, for a sentence that points at something there. */
+  turnScreen?: TurnScreen;
   onAttachmentsUsed?: (attachmentIds: readonly string[]) => void;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
@@ -293,6 +296,7 @@ export function VoiceOverlay({
   selectedProject,
   websiteReview,
   websiteEdit,
+  turnScreen,
   onAttachmentsUsed,
   onClose,
   onAnswered,
@@ -448,6 +452,7 @@ export function VoiceOverlay({
         conversationId,
         repliesMuted,
         signal,
+        ...(turnScreen && { turnScreen }),
         ...(selectedProject && { project: selectedProject }),
         ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
         ...(selectedFiles?.pickWhileSpeaking ? { pickWhileSpeaking: true } : {}),

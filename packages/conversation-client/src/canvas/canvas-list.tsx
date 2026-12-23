@@ -51,6 +51,8 @@ export function CanvasList({ items, boxes, contents, state, controller, named, o
         key={itemId}
         className="cc-canvas-row"
         data-canvas-row={itemId}
+        data-item-revision={item.revision}
+        data-semantic-label={title}
         data-chosen={chosen ? "true" : undefined}
         tabIndex={tab}
         aria-label={[title, looks, going, wrong, item.pinned ? t("canvas.item.pinned") : undefined, chosen ? t("canvas.item.chosen") : undefined].filter(Boolean).join(", ")}

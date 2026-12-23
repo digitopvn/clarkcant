@@ -63,6 +63,7 @@ import { useAttachmentComposer } from "./use-attachment-composer.ts";
 import { useComposerReferences } from "./use-composer-references.ts";
 import { useVoiceSession } from "./use-voice-session.ts";
 import { useAppIntentSurfaces } from "./use-app-intent-surfaces.ts";
+import { useTurnScreen } from "./use-turn-screen.ts";
 import { useTurnSend } from "./use-turn-send.ts";
 import { useSendWithFiles } from "./use-send-with-files.ts";
 import { useRememberedDraft, useSavedDraft } from "./use-saved-draft.ts";
@@ -77,6 +78,9 @@ import type { CanvasHome } from "./canvas/canvas-widget.tsx";
 import { ChatSurface } from "./canvas/chat-surface.tsx";
 import { LiveSurfacesProvider } from "./canvas/live-surfaces.tsx";
 import { useCanvas } from "./canvas/use-canvas.ts";
+import { readyAttachmentIds } from "./attachments.ts";
+import { fillMessage } from "./i18n/fill-message.ts";
+import { TurnMarksView } from "./workspace/turn-marks.tsx";
 
 /**
  * Conversation surface.
@@ -186,6 +190,7 @@ export function Conversation({
   const waitingForNode = active === undefined;
 
   const canvas = useCanvas(client, initialConversationId, localeState.t);
+  const turnScreen = useTurnScreen(client, canvas);
   const canvasReach = useMemo(() => ({ shownElsewhere: canvas.running }), [canvas.running]);
   const {
     conversationId,
@@ -344,6 +349,7 @@ export function Conversation({
     followsBottomNow,
   } = useTurnSend({
     client,
+    turnScreen: turnScreen.screen,
     conversationId,
     setConversationId,
     onConversationReady,
@@ -643,6 +649,7 @@ export function Conversation({
 
   const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
   const shownInstanceId = canvas.presented ?? focusedInstanceId;
+  turnScreen.shown.current = { scroller, shownInstanceId, attachmentIds: readyAttachmentIds(chips) };
   const attachArtifact = useCallback(
     ({ attachmentId, filename, mime, sizeBytes }: AttachmentRef) => addStored({ attachmentId, filename, mime, sizeBytes }),
     [addStored],
@@ -854,6 +861,13 @@ export function Conversation({
           onClose={canvas.controller.close}
         />
 
+        <TurnMarksView
+          store={turnScreen.marks}
+          root={turnScreen.root}
+          // The same as saying it. What is being written, and its files, stay where they are.
+          onChoose={(number) => void sendNow(fillMessage(localeState.t("turn.answer"), { number }), { references: [], leaveFiles: true })}
+        />
+
         {localPhotos && !voiceOpen && (localPhotos.drafts.items.length > 0 || localPhotos.drafts.invalid) && (
           <LocalPhotoTray photos={localPhotos} />
         )}
@@ -1060,6 +1074,7 @@ export function Conversation({
           aside={canvas.open && canvas.place === "instead"}
           onRestoreWindow={desktop.collapsed ? () => desktop.ask({ type: "expand" }) : undefined}
           {...(conversationId === undefined ? {} : { conversationId })}
+          turnScreen={turnScreen.screen}
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
           onLiveReply={setVoiceReply}

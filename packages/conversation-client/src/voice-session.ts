@@ -31,7 +31,9 @@ import {
 import type { WidgetPerformEvent } from "./frame-performs.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
+import { createVoiceTurnScene } from "./voice-turn-scene.ts";
 import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
+import type { TurnScreen } from "./workspace/turn-screen.ts";
 
 /**
  * The browser's half of a live voice session.
@@ -177,6 +179,8 @@ export interface StartVoiceSessionOptions {
   websiteReview?: WebsiteReviewSelection;
   /** Local edits can include Undo after an omission, when there is no pair to retake. */
   websiteEdit?: WebsiteEditSelection;
+  /** What this page shows and what is pressed on it, for sentences that point at something. */
+  turnScreen?: TurnScreen;
   /** One spoken edit for a local preview. Exclusive of conversation and other selections. */
   photoEdit?: PhotoEditBinding;
   /** Synchronous. Apply only if the preview that opened this session is still current. */
@@ -374,7 +378,15 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     events.onLevel?.({ source: "agent", level: rmsLevel(pcm) });
   };
 
+  const turnScene = options.turnScreen && options.conversationId && !photoEdit ? createVoiceTurnScene({
+    screen: options.turnScreen,
+    conversationId: options.conversationId,
+    send: (frame) => { if (!closed && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify(frame)); },
+    mark: (marker) => capture?.port.postMessage({ pick: marker }),
+  }) : undefined;
+
   const stopCapture = (): void => {
+    turnScene?.stop();
     capturing = false;
     picks = undefined;
     projectAvailable = false;
@@ -446,6 +458,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           ...(websiteReview && { websiteReview }),
           ...(websiteEdit && { websiteEdit }),
           ...(picks === undefined ? {} : { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION }),
+          ...(turnScene && { turnScene: turnScene.offer }),
           // This page can hand a perform of this version to a mounted frame and report back; the node sends none otherwise.
           ...(events.onWidgetPerform === undefined ? {} : { widgetPerform: WIDGET_PERFORM_VERSION }),
         }),
@@ -533,6 +546,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           reportPlayback = control["playbackVersion"] === VOICE_PLAYBACK_VERSION;
           receiveProgress = control["progressVersion"] === VOICE_PROGRESS_VERSION && !!events.onProgress;
           willRecord = control["willRecord"] === true;
+          if (control["turnSceneVersion"] === turnScene?.offer.version) turnScene?.begin();
           void beginCapture(() => fail()).then(resolve).catch((cause: unknown) => {
             fail(cause instanceof Error ? cause.message : "the microphone could not be opened");
           });
@@ -696,6 +710,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           return;
         }
         default:
+          if (control) turnScene?.frame(control);
           return;
       }
     });
@@ -761,6 +776,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     capture.port.onmessage = (event: MessageEvent<{ frame: Float32Array } | { pick: number }>) => {
       if (!capturing || muted || socket.readyState !== WebSocket.OPEN) return;
       if ("pick" in event.data) {
+        if (turnScene?.marked(event.data.pick)) return;
         if (!picks || picks.pending[0]?.sequence !== event.data.pick) return;
         // All earlier PCM deliveries on the audio thread precede this echo. The next chunk
         // now bounds the activation even when the main thread had a backlog of worklet messages.
@@ -773,6 +789,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       const pcm = toPcm16(event.data.frame, context.sampleRate);
       if (pcm.length === 0) return;
       socket.send(pcm);
+      turnScene?.sent(pcm.length);
       if (picks) {
         picks.through += pcm.length;
         picks.frames.push({ at: performance.now(), through: picks.through });
@@ -853,6 +870,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
         projectAvailable = false;
         discardReview();
       }
+      turnScene?.setMuted(muted);
       // Both layers: the track stops producing and the sender stops sending. A mute that depends
       // on one of them is a mute that fails when that one is the broken one.
       for (const track of stream?.getTracks() ?? []) track.enabled = !next;

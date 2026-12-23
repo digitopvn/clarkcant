@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { attachmentIdSchema, sceneIdSchema, sceneItemIdSchema, sequenceSchema } from "./primitives.ts";
 
 /**
@@ -15,7 +16,7 @@ import { attachmentIdSchema, sceneIdSchema, sceneItemIdSchema, sequenceSchema } 
  */
 
 export const TURN_SCENE_VERSION = 1;
-export const TURN_SCENE_LIMITS = { things: 200, chosen: 200, recent: 20, presses: 64, captures: 12, targets: 60, refChars: 300, labelChars: 120 } as const;
+export const TURN_SCENE_LIMITS = { things: 200, chosen: 200, recent: 20, presses: 64, captures: ATTACHMENT_LIMITS.maxPerMessage, targets: 60, refChars: 300, labelChars: 120 } as const;
 
 /**
  * One thing on the screen, by the ids it is stored under: `item:…`, `group:…`, `widget:…`, `widget:…/row:…`,
