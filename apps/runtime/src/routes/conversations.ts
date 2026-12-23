@@ -1127,6 +1127,7 @@ export function typedAppIntent(
     nodeId: services.runtime.identity.nodeId,
     now: () => at() as never,
     newId: services.conductor.newId,
+    dataDir: services.runtime.dataDir,
     // Read only for a sentence about the look, so an ordinary message does not read the package directory.
     runningConversations: () => services.turnControl?.running() ?? [],
     themes: () => readThemeRegistry(themeRegistryDeps(services)),

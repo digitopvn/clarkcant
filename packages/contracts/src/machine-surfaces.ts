@@ -29,7 +29,8 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * it binds the key to the one origin the node will send it to, and nothing else can move it to another. Writing which
  * projects a package's instructions apply in, or undoing a write, is the person's too: a machine surface that wants one
  * enabled asks Clark, whose `manage_package` is decided by the execution policy. How much a coding agent may touch when
- * Clark starts one, and undoing that choice, is the person's alone: nothing asks Clark for it on another's behalf.
+ * Clark starts one, and undoing that choice, is the person's alone: nothing asks Clark for it on another's behalf. So is
+ * removing a copy an agent worked in, which can hold the only version of its work.
  * Letting a browser into the node or shutting one out is the person's: a machine surface that could ask for a sign-in
  * code could hand the node to anyone.
  *
@@ -74,6 +75,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // account the node acts on (the TypeSafe key sends decisions to that account), so an AI client must not plant its own
   // or take the person's away. Whether a key is set stays readable through `GET /readiness`.
   if (first === "credentials") return verb !== "GET";
+  // POST /coding-agents/copies/:id/remove and /open: a copy can hold the only version of what an agent wrote, and throwing
+  // that away is the person's choice. Which copies there are, and what is only in them, stays readable.
+  if (first === "coding-agents") return verb !== "GET";
   // Signing in to and out of AI providers, and following a sign-in: whose account the node's models run on is the
   // person's to decide, and a sign-in's page and codes are theirs to see. Listing which providers are signed in stays
   // reachable, as the model picker's own catalogue is.
@@ -156,7 +160,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, removing a copy one worked in, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

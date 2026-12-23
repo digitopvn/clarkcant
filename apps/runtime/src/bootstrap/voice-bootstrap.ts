@@ -129,6 +129,7 @@ function appIntentDepsFor(services: NodeServices): AppIntentDeps {
     nodeId: services.runtime.identity.nodeId,
     now: () => new Date().toISOString() as never,
     newId: services.conductor.newId,
+    dataDir: services.runtime.dataDir,
     widgetTargets: widgetTargetsFromCatalog(),
     runningConversations: () => services.turnControl?.running() ?? [],
     themes: () => readThemeRegistry(themeRegistryDeps(services)),

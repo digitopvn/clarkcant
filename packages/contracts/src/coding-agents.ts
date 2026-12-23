@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { commandIsolationSchema } from "./execution.ts";
+import { instantSchema, taskIdSchema } from "./primitives.ts";
 import { runtimeDescriptorSchema } from "./runtime-fabric.ts";
 
 /**
@@ -72,3 +73,48 @@ export const codingAgentsResponseSchema = z.strictObject({
   agents: z.array(codingAgentStatusSchema).max(16),
 });
 export type CodingAgentsResponse = z.infer<typeof codingAgentsResponseSchema>;
+
+/**
+ * One separate copy of a project that a coding agent worked in and that is still on this machine.
+ *
+ * Found on disk, not in the records: it outlives the conversation it was made for, and then nothing says what it was for
+ * any more, so `goal` and `agent` are absent. Its own id is that of the task it was made for.
+ */
+export const codingAgentCopySchema = z.strictObject({
+  copyId: taskIdSchema,
+  project: z.string().min(1).max(255),
+  goal: z.string().min(1).max(300).optional(),
+  agent: z.string().min(1).max(120).optional(),
+  /** Where it is, on the machine the node runs on. */
+  path: z.string().min(1).max(4_096),
+  branch: z.string().min(1).max(255).optional(),
+  /** An agent works in it, or work that goes on in it waits. It cannot be removed until that is over. */
+  inUse: z.boolean(),
+  bytes: z.number().int().nonnegative(),
+  /** Whether everything was counted. A copy with very many files is at least that large. */
+  bytesExact: z.boolean(),
+  changedAt: instantSchema.optional(),
+  /**
+   * What is in it and nowhere in the project: changed files, and commits no other branch has. Those commits stay in the
+   * project on `branch`; with no branch they go with the copy. Absent when Clark could not read what it holds.
+   */
+  onlyHere: z.strictObject({ files: z.number().int().nonnegative(), commits: z.number().int().nonnegative(), ignored: z.boolean() }).optional(),
+  /** What a removal is agreed to: the copy as it was read here. */
+  digest: z.string().regex(/^[0-9a-f]{64}$/u),
+});
+export type CodingAgentCopy = z.infer<typeof codingAgentCopySchema>;
+
+/** `GET /coding-agents/copies`, last changed first. `omitted` counts those left out of a very long list. */
+export const codingAgentCopiesResponseSchema = z.strictObject({
+  copies: z.array(codingAgentCopySchema).max(200),
+  omitted: z.number().int().nonnegative(),
+});
+export type CodingAgentCopiesResponse = z.infer<typeof codingAgentCopiesResponseSchema>;
+
+/** Whether removing a copy takes something away that is nowhere else, or that nobody could read. */
+export function codingAgentCopyHoldsWork({ onlyHere }: Pick<CodingAgentCopy, "onlyHere">): boolean {
+  return onlyHere === undefined || onlyHere.files > 0 || onlyHere.commits > 0;
+}
+
+/** `POST /coding-agents/copies/:copyId/remove`. `discard` says that the person was told what is only there, and chose it. */
+export const removeCodingAgentCopySchema = z.strictObject({ digest: codingAgentCopySchema.shape.digest, discard: z.boolean() });

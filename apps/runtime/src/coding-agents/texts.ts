@@ -53,6 +53,8 @@ interface AgentTexts {
   requestGranted: (agent: string) => string;
   requestDenied: (agent: string) => string;
   interrupted: (goal: string, agent: string, resumable: boolean) => string;
+  /** Said when a conversation is deleted: the copies its agents worked in are not part of it. */
+  copiesStay: (count: number) => string;
   /** What goes on from earlier work, and a review, are called in the person's work list. */
   carryOn: (goal: string) => string;
   reviewGoal: (author: string, goal: string) => string;
@@ -147,6 +149,9 @@ const EN: AgentTexts = {
     (resumable
       ? `Ask me to have ${agent} carry on where it stopped, or to start again from the files as they are.`
       : `${agent} left no session to go back to; ask me to start again from the files as they are.`),
+  copiesStay: (count) =>
+    `${count === 1 ? "One copy of a project that a coding agent worked in stays" : `${String(count)} copies of projects that coding agents worked in stay`} ` +
+    "on this machine, with anything only kept there. See or remove them in Settings → Control, under Coding agents.",
   carryOn: (goal) => `Carry on with: ${goal}`,
   reviewGoal: (author, goal) => `Review ${author}'s changes for: ${goal}`,
   reviewTitle: (agent) => `${agent}'s review`,
@@ -231,6 +236,9 @@ const VI: AgentTexts = {
     (resumable
       ? `Bạn có thể bảo tui cho ${agent} làm tiếp từ chỗ dừng, hoặc bắt đầu lại từ các tệp hiện có.`
       : `${agent} không để lại phiên nào để quay lại; bạn có thể bảo tui bắt đầu lại từ các tệp hiện có.`),
+  copiesStay: (count) =>
+    `${String(count)} bản sao dự án mà agent lập trình đã làm việc vẫn ở lại trên máy này, cùng những gì chỉ có trong đó. ` +
+    "Bạn xem hoặc xoá chúng ở Settings → Control, mục Agent lập trình.",
   carryOn: (goal) => `Làm tiếp: ${goal}`,
   reviewGoal: (author, goal) => `Nhận xét các thay đổi của ${author} cho việc: ${goal}`,
   reviewTitle: (agent) => `Nhận xét của ${agent}`,
