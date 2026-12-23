@@ -18,7 +18,9 @@ import { FILM, FILM_ROWS, editContext } from "../../contracts/test/composition-d
 import { CompositionBar } from "../src/composition/composition-bar.tsx";
 import { describeSummary } from "../src/composition/composition-view.ts";
 import { PartFooter } from "../src/composition/part-footer.tsx";
-import type { PartHost } from "../src/composition/part-host.tsx";
+import { type PartHost, PartHostProvider } from "../src/composition/part-host.tsx";
+import { PicksView, placeBefore } from "../src/composition/picks-view.tsx";
+import { RowFields } from "../src/composition/row-fields.tsx";
 import { MAX_UNKEPT, type UnkeptEdit, stillUnkept, unkeptValues, withUnkept, withoutGesture } from "../src/composition/unkept-edits.ts";
 import type { CompositionHandle } from "../src/composition/use-composition.ts";
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
@@ -59,6 +61,23 @@ describe("a change the node did not keep", () => {
     const since = changed(kept, { kind: "set", table: "scenes", row: "s2", cells: { length: 9 } });
     expect(stillUnkept(entries, since, editContext(FILM))).toEqual([]);
     expect(stillUnkept(entries, start(), editContext(FILM))).toHaveLength(1);
+  });
+
+  it("is offered when only an earlier move of the same burst arrived", () => {
+    const move = (duration: number): CompositionEdit => ({ kind: "move", table: "scenes", row: "s2", duration });
+    const lost = [unkept(start(), { answer: "unknown", edit: move(9) })];
+    const earlier = changed(start(), move(7), "g1");
+    expect(stillUnkept(lost, earlier, editContext(FILM))).toEqual(lost);
+    // The same when somebody else changed another row after it.
+    const later = changed(earlier, { kind: "set", table: "scenes", row: "s1", cells: { title: "Bình minh" } });
+    expect(stillUnkept(lost, later, editContext(FILM))).toEqual(lost);
+    expect(stillUnkept(lost, changed(earlier, move(9), "g1"), editContext(FILM))).toEqual([]);
+  });
+
+  it("is not made twice when a new row or a transformation was kept and only its answer was lost", () => {
+    const add: CompositionEdit = { kind: "add", table: "scenes", cells: { title: "Cảnh mới", length: 3 } };
+    const shorter: CompositionEdit = { kind: "transform", transform: { name: "Ngắn hơn", table: "scenes", set: [{ field: "length", to: { op: "multiply", args: [{ field: "length" }, 0.9] } }] } };
+    for (const edit of [add, shorter]) expect(stillUnkept([unkept(start(), { answer: "unknown", edit })], changed(start(), edit, "g1"), editContext(FILM))).toEqual([]);
   });
 
   it("stays when its row is gone, so the words can still be read", () => {
@@ -131,6 +150,17 @@ describe("a part drawn from values nobody gave", () => {
     expect(footer(FILM, "canvas.table@1", { tables: ["scenes"], fields: ["title", "cost"] })).toContain('data-part-assumed="3"');
   });
 
+  it("offers to say an assumed value is right, where the values of one row are fields and only while they can be changed", () => {
+    const tables = deriveTables(FILM, start().tables);
+    const [table] = tables;
+    const [row] = table?.rows ?? [];
+    if (table === undefined || row === undefined) throw new Error("no row");
+    const fields = (editable: boolean) => draw(createElement(RowFields, { host: { sectionId: "part-1", locale: "vi", editable, spec: FILM, tables, shown: [table], edit: () => true, draft: () => undefined }, table, row }));
+    expect(fields(true).match(/data-origin-confirm="[^"]*"/gu)).toEqual(['data-origin-confirm="scenes.rate"']);
+    expect(fields(true)).toContain('aria-label="Đúng rồi: Đơn giá của Mở đầu là 1.000 đ/s"');
+    expect(fields(false)).not.toContain("data-origin-confirm");
+  });
+
   it("calls the whole part an example when nothing under it was given", () => {
     const [scenes] = FILM.tables;
     if (scenes === undefined) throw new Error("no table");
@@ -138,5 +168,36 @@ describe("a part drawn from values nobody gave", () => {
     for (const widget of ["canvas.bar@1", "canvas.table@1", "canvas.track@1"]) {
       expect(footer(spec, widget, { tables: ["scenes"] }, { scenes: FILM_ROWS.scenes ?? [] })).toContain("chưa phải số thật");
     }
+  });
+});
+
+describe("candidates put in order by hand", () => {
+  const spec: CompositionDataSpec = {
+    tables: [{ key: "wines", label: "Rượu", origin: "user", rowId: "id", columns: [{ key: "name", label: "Tên", type: "text" }, { key: "score", label: "Điểm", type: "number" }, { key: "use", label: "Chọn", type: "boolean" }], roles: { label: "name", choose: { field: "use", mode: "one" } } }],
+  };
+  const rows = { wines: [{ id: "a", name: "A", score: 7, use: null }, { id: "b", name: "B", score: 9, use: null }, { id: "c", name: "C", score: 8, use: null }] };
+  const cards = (given: CompositionDataSpec) => {
+    const opened = startCompositionDocument(given, rows);
+    if (!opened.ok) throw new Error(opened.problems.join("; "));
+    const tables = deriveTables(given, opened.document.tables);
+    const part = projectPart({ sectionId: "picks-1", definitionId: "canvas.picks@1", props: {}, rows: { tables: ["wines"] } }, tables, undefined, {}, "vi");
+    const host: PartHost = { sectionId: "picks-1", locale: "vi", editable: true, spec: given, tables, shown: tables, edit: () => true, draft: () => undefined };
+    return draw(createElement(PartHostProvider, { value: host, children: createElement(PicksView, { definitionId: "canvas.picks@1", props: part.props } as never) }));
+  };
+
+  it("offers no move while a rule decides the order, and names the rule instead", () => {
+    expect(cards(spec).match(/data-pick-move/gu)).toHaveLength(6);
+    const [table] = spec.tables;
+    if (table === undefined) throw new Error("no table");
+    const ruled = cards({ tables: [{ ...table, rank: { by: { field: "score" }, order: "desc", label: "Điểm cao nhất" } }] });
+    expect(ruled).not.toContain("data-pick-move");
+    expect(ruled).toContain("Đang xếp theo: Điểm cao nhất");
+  });
+
+  it("moves past the card shown next to it, not past a row that is not shown", () => {
+    const all = ["a", "x", "b", "y", "c"];
+    const shown = ["a", "b", "c"];
+    expect([placeBefore(all, shown, "b", -1), placeBefore(all, shown, "a", 1), placeBefore(all, shown, "b", 1)]).toEqual(["a", "y", null]);
+    expect([placeBefore(all, shown, "a", -1), placeBefore(all, shown, "c", 1), placeBefore(all, shown, "gone", 1)]).toEqual([undefined, undefined, undefined]);
   });
 });

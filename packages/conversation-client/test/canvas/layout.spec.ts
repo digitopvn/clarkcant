@@ -178,6 +178,12 @@ describe("which widgets run", () => {
     expect(chooseLive({ ...base, running }).has("w07")).toBe(true);
   });
 
+  it("does not stop the one the keyboard is in, wherever the camera goes, and starts none for that reason", () => {
+    const running = new Set(["w07", "w08"]);
+    for (const camera of [{ x: 0, y: 0, zoom: 0.1 }, { x: 9000, y: 0, zoom: 1 }]) expect([...chooseLive({ ...base, running, held: "w07", camera })]).toEqual(["w07"]);
+    expect(chooseLive({ ...base, held: "w07", camera: { x: 0, y: 0, zoom: 0.1 } }).size).toBe(0);
+  });
+
   it("starts nothing behind an item shown on its own, and always runs that one", () => {
     const far = chooseLive({ ...base, camera: { x: 9000, y: 9000, zoom: 0.1 }, focusItemId: "w03" });
     expect([...far]).toEqual(["w03"]);

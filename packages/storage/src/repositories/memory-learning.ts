@@ -59,6 +59,24 @@ export function userMessagesAfter(db: Database, position: { at: string; messageI
   ).map((row) => parseJson<MessageRecord>(row.document, "messages.document"));
 }
 
+/** The newest of the people's messages, in every conversation, whether or not they were read. */
+export function latestUserMessages(db: Database, limit: number): MessageRecord[] {
+  return allRows<{ document: string }>(
+    db, "SELECT document FROM messages WHERE role = 'user' ORDER BY created_at DESC, message_id DESC LIMIT ?", limit,
+  ).map((row) => parseJson<MessageRecord>(row.document, "messages.document"));
+}
+
+/** What people said next in the same conversation, nearest first. */
+export function userMessagesFollowing(db: Database, message: Pick<MessageRecord, "conversationId" | "messageId">, limit: number): MessageRecord[] {
+  return allRows<{ document: string }>(
+    db,
+    `SELECT document FROM messages WHERE conversation_id = $conversation AND role = 'user'
+        AND sequence > (SELECT sequence FROM messages WHERE conversation_id = $conversation AND message_id = $message)
+      ORDER BY sequence ASC LIMIT $limit`,
+    { $conversation: message.conversationId, $message: message.messageId, $limit: limit },
+  ).map((row) => parseJson<MessageRecord>(row.document, "messages.document"));
+}
+
 /* ---- Versions ---------------------------------------------------- */
 
 export interface MemoryVersionRow {
@@ -116,6 +134,16 @@ export function memoryVersionNotes(db: Database, principalId: string, version: n
 export function removeFromMemoryVersions(db: Database, principalId: string, memoryId: string): void {
   db.prepare("DELETE FROM memory_version_notes WHERE principal_id = ? AND memory_id = ?").run(principalId, memoryId);
   deleteMemoryRevisions(db, principalId, memoryId);
+}
+
+/** Notes an earlier version holds that are not among the notes now. */
+export function onlyInMemoryVersions(db: Database, principalId: string): { memoryId: string; text: string }[] {
+  return allRows<{ memory_id: string; text: string }>(
+    db,
+    `SELECT DISTINCT memory_id, text FROM memory_version_notes WHERE principal_id = ?
+        AND memory_id NOT IN (SELECT memory_id FROM memory_records)`,
+    principalId,
+  ).map((row) => ({ memoryId: row.memory_id, text: row.text }));
 }
 
 /** Every distinct note any version still holds, for finding what else a forgotten project appears in. */

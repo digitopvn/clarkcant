@@ -99,6 +99,15 @@ describe("what a kept copy holds", () => {
     expect(existsSync(join(dir, "ran"))).toBe(false);
   });
 
+  it("is not described when there is another repository in it, whose own history Git does not look at from here", async () => {
+    mkdirSync(join(copy, "service"));
+    git(join(copy, "service"), "init", "--initial-branch=main");
+    writeFileSync(join(copy, "service", "server.ts"), "export {};\n");
+    git(join(copy, "service"), "add", ".");
+    git(join(copy, "service"), "commit", "-m", "a whole service");
+    expect(await readKeptWorktree(copy)).toBeUndefined();
+  });
+
   it("has another digest once anything in it changes", async () => {
     writeFileSync(join(copy, "a.txt"), "first\n");
     const first = (await readKeptWorktree(copy))?.digest;

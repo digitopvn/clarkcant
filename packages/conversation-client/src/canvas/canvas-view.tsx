@@ -325,7 +325,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
       .join(", ");
   };
   const detailOf = (item: SceneItem): ItemDetail =>
-    item === focused || zoom >= LIVE_ZOOM.leave ? "full" : item.size.width * zoom >= NAME_WIDTH ? "name" : "mark";
+    item === focused || zoom >= LIVE_ZOOM.leave || state.live.has(item.itemId) ? "full" : item.size.width * zoom >= NAME_WIDTH ? "name" : "mark";
 
   const map = state.space === "map";
   const empty = scene !== null && all.length === 0;

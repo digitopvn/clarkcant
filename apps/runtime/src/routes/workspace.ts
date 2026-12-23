@@ -158,6 +158,7 @@ function sceneRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
     if (!body.ok) return body.response;
     const at = instant(deps);
     const target = { db, nodeId: identity.nodeId, principalId: identity.ownerPrincipalId, at };
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
     const result = applySceneCommands(db, {
       ...scope,
       nodeId: identity.nodeId,
@@ -165,7 +166,12 @@ function sceneRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
       at,
       commands: body.value.commands,
       checkTarget: (wanted) => checkSceneTarget(target, wanted),
+      // Settling a conflict is the person's, by an ordinary edit as much as by the route below.
+      keepDrafts: surface !== undefined,
     });
+    if (!result.ok && result.code === "DRAFT_WAITS") {
+      return fail(403, "PERSON_ONLY", "this would let go of an edit that waits for the person's choice, so nothing sent was applied", { surface });
+    }
     if (!result.ok) return refusedWrite(result);
     return json(200, { outcomes: result.outcomes, revision: result.revision, delta: deltaSince(deps, scope, body.value.after) });
   }

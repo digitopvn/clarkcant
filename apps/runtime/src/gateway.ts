@@ -19,6 +19,7 @@ import { refusedBrowserPath } from "./browser-paths.ts";
 import { meshReadinessDepsOf } from "./mesh-readiness.ts";
 import { goOnAfterTerms } from "./mesh-tasks.ts";
 import { handleMeshRoutes } from "./routes/mesh.ts";
+import { endPairing } from "./pairing-end.ts";
 import { handlePairingJoinRoutes } from "./routes/peer-join.ts";
 import { handlePeerMeshRoutes } from "./routes/peer-mesh.ts";
 import { handlePairingRoutes, handlePeerUplinkRoutes } from "./routes/peers.ts";
@@ -304,6 +305,7 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     pairing,
     runtime,
     exposure: services.exposure,
+    endPairing: (peerNodeId) => endPairing(services, () => at() as Instant, peerNodeId),
     now: at,
     request,
     segments,
@@ -402,7 +404,7 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const searchResponse = await handleSearchRoutes({ services, request, segments });
   if (searchResponse !== undefined) return searchResponse;
 
-  const memoryControlResponse = handleMemoryControlRoutes({ services, request, segments });
+  const memoryControlResponse = await handleMemoryControlRoutes({ services, request, segments });
   if (memoryControlResponse !== undefined) return memoryControlResponse;
   const memoryResponse = handleMemoryRoutes({ services, request, segments });
   if (memoryResponse !== undefined) return memoryResponse;

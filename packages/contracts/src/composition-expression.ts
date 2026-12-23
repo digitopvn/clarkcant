@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { hiddenCharacterProblem } from "./text-rules.ts";
+
 /**
  * Calculations over a composed surface's own rows.
  *
@@ -84,7 +86,11 @@ export function expressionShapeProblem(value: unknown): string | undefined {
 function shapeProblem(value: unknown): string | undefined {
   if (value === null || typeof value === "boolean") return undefined;
   if (typeof value === "number") return Number.isFinite(value) ? undefined : "a number in the calculation is not finite";
-  if (typeof value === "string") return value.length > MAX_EXPRESSION_TEXT ? `text in a calculation is at most ${String(MAX_EXPRESSION_TEXT)} characters` : undefined;
+  if (typeof value === "string") {
+    const hidden = hiddenCharacterProblem(value, { lineBreaks: true });
+    if (hidden !== undefined) return `text in a calculation ${hidden}`;
+    return value.length > MAX_EXPRESSION_TEXT ? `text in a calculation is at most ${String(MAX_EXPRESSION_TEXT)} characters` : undefined;
+  }
   if (!isRecord(value)) return "a calculation is a value, {field}, {input}, {op,args}, {lookup} or {total}";
   const keys = Object.keys(value);
   const only = (...allowed: string[]) => keys.filter((key) => !allowed.includes(key));
@@ -203,6 +209,10 @@ export function checkExpression(expression: CompositionExpression, scope: Expres
       if (node.matching !== undefined) {
         if (node.matching.theirs !== ROW_ID_FIELD && !Object.hasOwn(table, node.matching.theirs)) problems.push(`there is no field "${node.matching.theirs}" to match on; the fields are ${named(Object.keys(table))}`);
         if (node.matching.mine !== ROW_ID_FIELD && !Object.hasOwn(scope.fields, node.matching.mine)) problems.push(`there is no field "${node.matching.mine}" to match with; the fields are ${named(Object.keys(scope.fields))}`);
+        // 1 and "1" are never the same value, so such a total would be a 0 that looks like an answer.
+        const kindIn = (fields: Readonly<Record<string, ValueType>>, field: string) => (Object.hasOwn(fields, field) ? fields[field] : field === ROW_ID_FIELD ? "text" : undefined);
+        const [theirs, mine] = [kindIn(table, node.matching.theirs), kindIn(scope.fields, node.matching.mine)];
+        if (theirs !== undefined && mine !== undefined && theirs !== mine) problems.push(`{total} matches ${theirs} with ${mine} ("${node.matching.theirs}" with "${node.matching.mine}"), which are never the same; give both fields one type`);
       }
       return "number";
     }
@@ -294,10 +304,15 @@ export interface ExpressionEnvironment {
   total: (total: ExpressionTotal, of: string | undefined, from: string | undefined, matching: { theirs: string; mine: CellValue } | undefined) => CellValue;
 }
 
-/** The same arithmetic everywhere, without the last digits of binary fractions: 0.1 + 0.2 is 0.3. */
+/**
+ * The same arithmetic everywhere, without the last digits of binary fractions: 0.1 + 0.2 is 0.3.
+ *
+ * A whole number has no such digits, so all of it is kept: a sum in đồng, an order number. A large amount with a
+ * fraction keeps as many digits as a number can hold.
+ */
 export function tidyNumber(value: number): number | null {
   if (!Number.isFinite(value)) return null;
-  const tidy = Number(value.toPrecision(12));
+  const tidy = Number.isSafeInteger(value) ? value : Number(value.toPrecision(Math.abs(value) >= 1e9 ? 15 : 12));
   return Object.is(tidy, -0) ? 0 : tidy;
 }
 
@@ -430,6 +445,15 @@ export function expressionReads(expression: CompositionExpression): { fields: st
   };
   walk(expression);
   return { fields: [...fields], tables, inputs: [...inputs] };
+}
+
+type TotalNode = Extract<CompositionExpression, { total: ExpressionTotal }>;
+
+/** Every total an expression adds up, wherever in it that happens. */
+export function expressionTotals(expression: CompositionExpression): TotalNode[] {
+  if (expression === null || typeof expression !== "object") return [];
+  if ("total" in expression) return [expression];
+  return "op" in expression ? expression.args.flatMap(expressionTotals) : [];
 }
 
 const SYMBOL: Partial<Record<ExpressionOp, string>> = {

@@ -56,6 +56,7 @@ export const COMPOSITION_CSS = `
 .cc-row-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9.5rem), 1fr)); gap: var(--cc-space-sm); }
 .cc-row-field { display: flex; flex-direction: column; gap: var(--cc-space-xxs); min-width: 0; }
 .cc-row-field > .cc-field-label { font-weight: 400; color: var(--cc-text-muted); font-size: var(--cc-text-label); }
+.cc-row-field > .cc-action { align-self: flex-start; }
 .cc-row-field output { min-height: 32px; display: flex; align-items: center; font-variant-numeric: tabular-nums; }
 .cc-row-field > input[type="checkbox"], .cc-check > input { width: 20px; height: 20px; margin: 0; accent-color: var(--cc-accent); }
 .cc-row-field[data-missing="true"] .cc-field-input { border-color: var(--cc-warning); }

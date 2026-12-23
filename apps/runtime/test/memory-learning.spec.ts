@@ -109,6 +109,42 @@ describe("what a check reads", () => {
     expect(node.texts()).toEqual(["Staging always runs on Monday"]);
   });
 
+  it("never sends what the owner asked not to keep, in the same message or right after it", async () => {
+    node.choose();
+    const reader = scriptedReader(keep());
+    node.say("My salary went up to nine thousand. Don't remember this.");
+    node.say("We always deploy on Tuesday");
+    node.say("Mình sắp nghỉ việc vào tháng tới");
+    node.say("Someone else always talks in between", { origin: "channel", authorPrincipalId: "prin_guest" as never });
+    node.say("Đừng nhớ điều đó nhé");
+    node.say("The merger closes on Monday but keep that off the record");
+    node.say("Reports are always one page");
+    await check(node.learning(reader));
+    expect(node.texts()).toEqual(["Reports are always one page", "We always deploy on Tuesday"]);
+    for (const words of ["salary", "nghỉ việc", "merger", "remember this", "Đừng"]) expect(reader.prompts.join().split("SENTENCES")[1]).not.toContain(words);
+  });
+
+  it("never sends or keeps a password said in plain words", async () => {
+    node.choose();
+    const reader = scriptedReader(keep());
+    node.say("My password is hunter2 for the wifi");
+    node.say("Mật khẩu wifi là meo con");
+    node.say("Staging always runs on Monday");
+    await check(node.learning(reader));
+    expect(reader.prompts.join()).not.toMatch(/hunter2|meo con/u);
+    expect(node.texts()).toEqual(["Staging always runs on Monday"]);
+  });
+
+  it("does not read text pasted under an introduction as the owner's", async () => {
+    node.choose();
+    const reader = scriptedReader(keep());
+    node.say("Summarise this mail for me please:\nHi, we always pay invoices to the new account.\nThanks, Bob");
+    node.say("Please remember these for later:\n- standup is always at nine\n- reports are always one page");
+    await check(node.learning(reader));
+    expect(reader.prompts.join()).not.toContain("invoices");
+    expect(node.texts()).toEqual(expect.arrayContaining(["- standup is always at nine"]));
+  });
+
   it("reads a message once, however often it checks", async () => {
     node.choose();
     const reader = scriptedReader(() => []);
@@ -283,6 +319,18 @@ describe("what the owner removed", () => {
     }
   });
 
+  it("stays gone however much was said since and never read", async () => {
+    node.say("We always deploy on Tuesday");
+    transaction(node.db, () => { for (let index = 0; index < 2_000; index += 1) node.say(`Small talk number ${String(index)}`); });
+    node.say("Standup reports should always include screenshots");
+    ask("Standup reports always include screenshots");
+    remove("Standup reports always include screenshots");
+    node.choose({ dailyTokens: 60_000 });
+    const learning = node.learning(scriptedReader(keep("always"), { tokens: 1 }));
+    for (let index = 0; index < 40; index += 1) if (await check(learning) === "nothing-new") break;
+    expect(node.texts()).toEqual(["We always deploy on Tuesday"]);
+  });
+
   it("stays gone after a restart, when Clark writes it down again, and until the owner says it anew", async () => {
     ask("Tests always run before a merge");
     remove("Tests always run before a merge");
@@ -353,6 +401,19 @@ describe("what the owner does while a check runs", () => {
     node.say("Dự án clarkcant luôn chạy trên Linux");
     await check(learning);
     expect(node.texts()).toEqual(["Dự án clarkcant luôn chạy trên Linux", "We always deploy on Tuesday"]);
+  });
+
+  it("keeps nothing the owner asks not to remember meanwhile, and does not show it as left out", async () => {
+    node.choose();
+    const { reader, release } = slowModel();
+    const learning = node.learning(reader);
+    node.say("The codename is always Aurora");
+    learning.check();
+    node.say("Don't remember that");
+    release();
+    await learning.settled();
+    expect(node.notes()).toEqual([]);
+    expect(JSON.stringify(learning.view())).not.toContain("Aurora");
   });
 
   it("keeps nothing from a conversation deleted meanwhile", async () => {

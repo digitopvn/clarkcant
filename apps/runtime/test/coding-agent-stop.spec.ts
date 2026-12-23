@@ -85,6 +85,13 @@ describe.skipIf(process.platform === "win32")("stopping an agent that nothing ho
     expect(running(command)).toBe(false);
   });
 
+  it("leaves nothing running in the copy when the agent finishes by itself, either", async () => {
+    const { taskId, command } = await working("codex", `[[write a.txt|one]] ${stays("id", "trap '' TERM; ")}`);
+    node.fake.release("codex", "on");
+    expect((await node.settled(taskId)).state).toBe("succeeded");
+    expect(running(command)).toBe(false);
+  });
+
   it("is as thorough when everything is stopped at once, and the node waits for it before it closes", async () => {
     const { taskId, command } = await working("codex", stays("id"));
     expect(node.dispatcher.stopAll()).toBe(1);

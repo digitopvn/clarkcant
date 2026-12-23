@@ -35,7 +35,6 @@ import {
   peers as listPeers,
   outboundPeerToken,
   recordAcceptedClaim,
-  revokePeer,
   selfDescription,
 } from "../peers.ts";
 import { type GatewayRequest, type GatewayResponse, bearer, fail, json, readJson } from "./http.ts";
@@ -102,6 +101,8 @@ export interface PairingRouteDeps {
   /** Something was queued for a peer: deliver it now rather than at the next pass. */
   onQueued?: () => void;
   runtime: { db: Database; identity: NodeIdentity };
+  /** End the pairing with a peer, and what it was allowed here with it. Answers whether there was one. */
+  endPairing: (peerNodeId: string) => boolean;
   /** Where this node is open to other machines, to say which address one could reach it at. */
   exposure: Exposure;
   /** The clock the dispatch resolved, so a route and its caller agree on "now". */
@@ -741,7 +742,7 @@ export function handlePairingRoutes(input: PairingRouteDeps): GatewayResponse | 
 
   if (segments.length === 3 && segments[0] === "peers" && segments[2] === "revoke" && request.method === "POST") {
     const peerNodeId = segments[1] ?? "";
-    if (!revokePeer(pairing, peerNodeId)) {
+    if (!input.endPairing(peerNodeId)) {
       return fail(404, "PEER_UNKNOWN", "no live peer with that id was paired by this node");
     }
     return json(200, { nodeId: peerNodeId, revoked: true });

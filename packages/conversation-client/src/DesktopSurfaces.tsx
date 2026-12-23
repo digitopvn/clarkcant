@@ -22,7 +22,7 @@ import { liveActionRefusal, nodeDecidedRefusal } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
-import { MiniAppSurface, type CompositeSurfaceView, actionForIntent, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
+import { MiniAppSurface, type CompositeSurfaceView, actionForIntent, actsOnWhatIsShown, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
 import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
 import {
   frameHostCallbacks,
@@ -348,7 +348,7 @@ export function PinnedLiveSurface({
    * re-read once they have all landed. Sent together they would race for one revision; re-read after each, a query typed
    * on would flicker back through every value it passed on the way.
    */
-  const graphQueue = useRef({ chain: Promise.resolve(), pending: 0, revision: -1, submitted: 0 });
+  const graphQueue = useRef({ chain: Promise.resolve(), pending: 0, revision: -1, submitted: 0, lost: false });
   const [graphReadThrough, setGraphReadThrough] = useState(0);
   const latestRevision = useRef(-1);
   if (live !== undefined && "revision" in live) latestRevision.current = live.revision;
@@ -382,6 +382,7 @@ export function PinnedLiveSurface({
       if (submitted !== queue.submitted) return true;
       setLive((previous) => keepMountedFrame(previous, resolved));
       setGraphReadThrough(submitted);
+      queue.lost = false;
       return true;
     } catch (cause) {
       if (submitted !== queue.submitted) return false;
@@ -535,7 +536,8 @@ export function PinnedLiveSurface({
   useEffect(() => {
     if (onClose === undefined) return;
     const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.key !== "Escape") return;
+      // A press somebody has already taken, such as the canvas beside the chat to leave a note, is not meant for this.
+      if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
       onClose();
     };
@@ -975,6 +977,12 @@ export function PinnedLiveSurface({
                   queue.submitted += 1;
                   queue.chain = queue.chain.then(async () => {
                     try {
+                      // What is on screen holds a change the node may not have, until the surface is read again.
+                      if (queue.lost && actsOnWhatIsShown(intent.action)) {
+                        onSettled?.("refused");
+                        setNotice(t("composition.step.outdated"));
+                        return;
+                      }
                       const result = await client.invokeAction(conversationId, instanceId, {
                         actionBindingId: action.actionBindingId,
                         expectedRevision: Math.max(queue.revision, latestRevision.current),
@@ -988,9 +996,11 @@ export function PinnedLiveSurface({
                         if (isCompositionOperation(intent.action)) setNotice(undefined);
                         onSettled?.("accepted");
                       } else {
+                        queue.lost ||= isCompositionOperation(intent.action);
                         onSettled?.("unknown");
                       }
                     } catch (cause: unknown) {
+                      queue.lost ||= isCompositionOperation(intent.action);
                       const outdated = cause instanceof GatewayError && cause.code === "REVISION_MISMATCH";
                       onSettled?.(outdated ? "outdated" : nodeDecidedRefusal(cause) ? "refused" : "unknown");
                       // An edit of the tables says so itself, with what the person had written (`unkept-edits.ts`).

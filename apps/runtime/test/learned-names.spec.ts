@@ -153,6 +153,17 @@ describe("a name that was heard wrong", () => {
     expect(correctHeardName(deps(), here, "Sửa README trong dự án DAM MAY.")).toBe("Sửa README trong dự án đám-mây.");
   });
 
+  it.each([
+    ["Tìm dự án này", "Sửa lỗi trong dự án này"], ["Tìm dự án của tôi", "Đọc README trong dự án của tôi"], ["Tìm dự án hiện tại", "Đọc README trong dự án hiện tại"],
+    ["Find project here", "Read the README in here"], ["Find project main", "Fix the bug in main"], ["Find project settings", "Change the theme in settings"],
+  ])("never learns words that point at whatever is meant now: %s", async (search, later) => {
+    repository("clarkcant");
+    await say(search);
+    expect(await say("Ý tôi là clarkcant")).toContain("Đã xác minh “clarkcant”");
+    expect(listNames(deps())).toEqual([]);
+    expect(correctHeardName(deps(), here, later)).toBeUndefined();
+  });
+
   it("lets a heard name and an unanswered offer run out after a day", async () => {
     repository("clarkcant");
     await say("Tìm dự án Clark Can.");
@@ -267,6 +278,14 @@ describe("two projects that could be meant", () => {
     expect(correctHeardName(deps(), here, "Tìm dự án Clark Can")).toBe("Tìm dự án clarkcant");
   });
 
+  it("never takes the way another project's name is said, with or without its hyphens", async () => {
+    repository("payments");
+    repository("payments-api");
+    await teach("Payments API", "payments");
+    expect(listNames(deps())).toEqual([]);
+    expect(correctHeardName(deps(), here, "Sửa lỗi trong dự án payments api")).toBeUndefined();
+  });
+
   it("never gives one spelling to two projects", () => {
     const first = repository("clarkcant");
     const second = repository("atlas");
@@ -295,7 +314,7 @@ describe("the owner's names in settings", () => {
       .toMatchObject({ name: { heard: "Clark Kan", scope: "node", editedAt: expect.any(String) } });
     expect(getProject(services.runtime.db, projectId)?.aliases).toEqual(["Clark Kan"]);
     // The spelling it replaced was the owner's to drop, and stays dropped.
-    expect(importMemory(deps(), file)).toEqual({ notes: 0, names: 0, skipped: [{ reason: "forgotten", count: 1 }] });
+    expect(await importMemory(deps(), file)).toEqual({ notes: 0, names: 0, skipped: [{ reason: "forgotten", count: 1 }] });
 
     const current = (await names())[0]!;
     expect((await call("DELETE", `/memory/names/${current.nameId}`)).status).toBe(200);
@@ -364,7 +383,7 @@ describe("the owner's names in settings", () => {
     boot();
     adoptSavedAliases(deps());
     expect(listNames(deps())).toEqual([]);
-    expect(importMemory(deps(), file).names).toBe(0);
+    expect((await importMemory(deps(), file)).names).toBe(0);
     expect(await say("Tìm dự án Clark Can.", { conversationId: elsewhere })).toContain("chưa xác minh");
   });
 

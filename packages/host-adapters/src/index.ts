@@ -190,8 +190,8 @@ export function redactForLog(input: string): string {
  * ------------------------------------------------------------------ */
 
 export interface PlatformCapabilities {
-  /** `web` is any host that is none of the three this node runs on. */
-  os: "macos" | "linux" | "windows" | "web";
+  /** `unknown` is any host that is none of the three this node runs on. */
+  os: "macos" | "linux" | "windows" | "unknown";
   /** Whether a display server is present. A headless VPS has none; macOS and Windows bring their own. */
   hasDisplay: boolean;
   accessibilityPermission: "granted" | "denied" | "unknown" | "not-applicable";
@@ -213,7 +213,7 @@ export function probePlatformCapabilities(env: {
   hasDisplayEnv: boolean;
   containerRuntimeAvailable: boolean;
 }): PlatformCapabilities {
-  const os = env.platform === "darwin" ? "macos" : env.platform === "linux" ? "linux" : env.platform === "win32" ? "windows" : "web";
+  const os = env.platform === "darwin" ? "macos" : env.platform === "linux" ? "linux" : env.platform === "win32" ? "windows" : "unknown";
   return {
     os,
     hasDisplay: os === "macos" || os === "windows" ? true : env.hasDisplayEnv,

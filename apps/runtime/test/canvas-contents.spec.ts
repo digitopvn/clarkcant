@@ -124,6 +124,20 @@ describe("what each thing on a canvas is showing", () => {
     expect(shown["chat"]).toMatchObject({ look: "conversation", name: "Kế hoạch mở quán" });
   });
 
+  it("calls a conversation nobody named what the picker calls it, by what the person first said there", async () => {
+    const { db, identity } = services.runtime;
+    createConversation(db, { conversationId: "conv_chat", homeNodeId: identity.nodeId, at: AT as never, title: "Conversation" });
+    appendMessage(db, { messageId: "msg_first", conversationId: "conv_chat", role: "user", authorNodeId: identity.nodeId, delivery: "settled", blocks: [{ type: "text", content: "Tìm nhà cho thuê ở Huế" }], createdAt: AT } as never, 1);
+    upsertTask(db, { taskId: "task_calls", conversationId: "conv_chat", homeNodeId: identity.nodeId, state: "running", revision: 1, goal: "Gọi cho chủ nhà", createdAt: AT, updatedAt: AT } as never);
+    const scene = await place([
+      { id: "chat", target: { kind: "conversation", nodeId: identity.nodeId, conversationId: "conv_chat" } },
+      { id: "calls", target: { kind: "task", nodeId: identity.nodeId, taskId: "task_calls" } },
+    ]);
+    const shown = await contents(scene);
+    expect(shown["chat"]).toMatchObject({ name: "Tìm nhà cho thuê ở Huế" });
+    expect(shown["calls"]).toMatchObject({ name: "Gọi cho chủ nhà", conversationTitle: "Tìm nhà cho thuê ở Huế" });
+  });
+
   it("says a widget whose package is off is disabled, and starts running it again once it is on", async () => {
     const scene = await place([{ id: "board", target: widget("winst_board", FRAME, { title: "Ý tưởng" }) }]);
     expect((await contents(scene))["board"]).toMatchObject({ state: "disabled", live: false, name: "Ý tưởng", summary: "Bảng dán giấy ghi chú" });

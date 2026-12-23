@@ -195,6 +195,26 @@ describe("the card a command raises on a computer that cannot isolate it", () =>
     expect(run).toEqual(["echo next"]);
   });
 
+  it("leaves the card of a program's risky command waiting when the person has asked to be asked about those since", async () => {
+    const write = (key: string, value: unknown) =>
+      writePolicyPreference({ db: services.runtime.db, now: at }, { principalId: owner(), key: key as never, value });
+    expect(write("execution.mode", "autonomous")).toMatchObject({ ok: true });
+    const [mine, programs] = [conversation("conv_mine"), conversation("conv_program")];
+    const { card } = await propose(createRunCommandTool(commandDeps(mine)), mine, "echo mine > mine.txt");
+    writeFileSync(join(project, "kept.txt"), "still here");
+    const waiting = await propose(createRunCommandTool(commandDeps(programs, { origin: () => "mcp" })), programs, "rm -rf kept.txt");
+    expect(standingOffer(waiting.card!.operationDigest)).toBe("unisolated-commands");
+    expect(write("execution.machineTurns", "ask")).toMatchObject({ ok: true });
+
+    expect((await decideCard(mine, card!, FOR_GOOD)).status).toBe(200);
+    await expect.poll(() => heard.length, { timeout: 5_000 }).toBeGreaterThan(0);
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(existsSync(join(project, "kept.txt"))).toBe(true);
+    // It is still the person's to allow, on its own card.
+    expect((await decideCard(programs, waiting.card!, { decision: "granted" })).status).toBe(200);
+    expect(existsSync(join(project, "kept.txt"))).toBe(false);
+  });
+
   it("takes the standing answer from the owner's own screen only, together with a yes", async () => {
     const id = conversation("conv_who");
     const { card } = await propose(createRunCommandTool(commandDeps(id)), id, "echo one > made.txt");

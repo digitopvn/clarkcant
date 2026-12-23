@@ -5,9 +5,9 @@ import {
   compositionFieldSchema,
   compositionTableKeySchema,
   evaluateExpression,
-  ROW_ID_FIELD,
-  tidyNumber,
+  expressionReads,
 } from "./composition-expression.ts";
+import { assumedAmong } from "./composition-assumed.ts";
 import {
   type CompositionDataSpec,
   type CompositionInputs,
@@ -33,6 +33,7 @@ import {
   isEditable,
   rankProblems,
   readTableRows,
+  rowReader,
   tableRankSchema,
   totalUnit,
 } from "./composition-tables.ts";
@@ -210,6 +211,8 @@ export interface CompositionEditContext {
   sections: readonly { sectionId: string; definitionId: string }[];
   at: string;
   by: EditActor;
+  /** The person saw every value this writes and said yes to it, whoever wrote it down. */
+  confirmed?: boolean;
   /** Edits made in one gesture are one step to undo. */
   gesture?: string;
   /**
@@ -472,7 +475,10 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
       }
       const interval = table.roles?.interval;
       if (typeof read.value === "number" && read.value < 0 && (field === interval?.duration || field === interval?.start)) return refuse(`"${column.label}" cannot be less than 0`);
-      if (next.cells[field] === read.value) continue;
+      if ((next.cells[field] ?? null) === read.value) {
+        // Saying that an assumed value is right makes it the person's; any other value keeps where it came from.
+        if (read.value === null || origin === "assumed" || (origins[field] ?? column.origin ?? table.origin) !== "assumed") continue;
+      }
       next.cells[field] = read.value;
       origins[field] = origin;
     }
@@ -663,6 +669,9 @@ function saveTransform(spec: CompositionDataSpec, transform: CompositionTransfor
  *
  * All or nothing: when one row would end up empty or outside what its column allows, no row changes and the refusal
  * names that row, so a person never has to look for which of three hundred went wrong.
+ *
+ * A result is only as real as what it was worked out from. Ten percent off a rent somebody assumed is still assumed, and
+ * a value that was not worked out from anything is its writer's: Clark's guess, until the person says yes to it.
  */
 function runTransform(document: CompositionDocument, transform: CompositionTransform, context: CompositionEditContext, spec: CompositionDataSpec):
   { ok: true; table: CompositionTable; rows: CompositionRow[]; changed: number } | { ok: false; problem: string } {
@@ -671,19 +680,35 @@ function runTransform(document: CompositionDocument, transform: CompositionTrans
   const table = spec.tables.find((entry) => entry.key === transform.table);
   if (table === undefined) return refuse(`there is no table "${transform.table}"`);
   const derived = deriveTables(spec, document.tables, context.inputs);
-  const reader = environmentOver(derived, context.inputs ?? {});
-  const values = new Map(derived.find((entry) => entry.key === table.key)?.rows.map((row) => [row.id, row.cells]) ?? []);
+  const reader = rowReader(new Map(derived.map((entry) => [entry.key, new Map(entry.rows.map((row) => [row.id, row.cells]))])), context.inputs ?? {});
+  const own = derived.find((entry) => entry.key === table.key);
+  const values = new Map(own?.rows.map((row) => [row.id, row]) ?? []);
+  const written = transform.set.map(({ to }) => {
+    const reads = expressionReads(to);
+    const elsewhere = reads.tables.flatMap((read) => {
+      const other = derived.find((entry) => entry.key === read.table);
+      return other === undefined || read.field === undefined ? [] : [{ table: other, rows: other.rows, fields: [read.field] }];
+    });
+    const nothing = reads.fields.length === 0 && reads.tables.length === 0 && reads.inputs.length === 0;
+    const constant: ValueOrigin | undefined = !nothing ? undefined : context.by === "person" || context.confirmed === true ? "user" : "assumed";
+    const guessed = assumedAmong(elsewhere, derived) !== undefined;
+    return (row: string): ValueOrigin => {
+      if (constant !== undefined) return constant;
+      const at = values.get(row);
+      return guessed || (own !== undefined && at !== undefined && assumedAmong([{ table: own, rows: [at], fields: reads.fields }], derived) !== undefined) ? "assumed" : "calculated";
+    };
+  });
   let changed = 0;
   const rows: CompositionRow[] = [];
   for (const row of document.tables[table.key] ?? []) {
-    const environment = reader(table.key, row.id, values.get(row.id) ?? row.cells);
+    const environment = reader.environment(table.key, row.id, values.get(row.id)?.cells ?? row.cells);
     if (transform.where !== undefined && evaluateExpression(transform.where, environment) !== true) {
       rows.push(row);
       continue;
     }
     const next: CompositionRow = { ...row, cells: { ...row.cells }, origins: { ...row.origins } };
     let touched = false;
-    for (const { field, to } of transform.set) {
+    for (const [index, { field, to }] of transform.set.entries()) {
       const column = table.columns.find((entry) => entry.key === field);
       if (column === undefined) continue;
       const result = evaluateExpression(to, environment);
@@ -696,7 +721,7 @@ function runTransform(document: CompositionDocument, transform: CompositionTrans
       if (typeof read.value === "number" && read.value < 0 && (field === interval?.duration || field === interval?.start)) return refuse(`“${transform.name}” cannot run: "${column.label}" of “${name}” would be less than 0`);
       if (read.value === was) continue;
       next.cells[field] = read.value;
-      next.origins = { ...next.origins, [field]: "calculated" };
+      next.origins = { ...next.origins, [field]: written[index]?.(row.id) ?? "calculated" };
       touched = true;
     }
     if (touched) changed += 1;
@@ -704,36 +729,6 @@ function runTransform(document: CompositionDocument, transform: CompositionTrans
   }
   if (changed === 0) return refuse(`“${transform.name}” changes no row`);
   return { ok: true, table, rows, changed };
-}
-
-/** Read rows whose calculations are finished, the way one of their own calculations would. */
-function environmentOver(derived: readonly DerivedTable[], inputs: CompositionInputs) {
-  const tables = new Map(derived.map((table) => [table.key, new Map(table.rows.map((row) => [row.id, row.cells]))]));
-  const read = (cells: Readonly<Record<string, CellValue>>, id: string, field: string) => (field === ROW_ID_FIELD && !Object.hasOwn(cells, field) ? id : cells[field] ?? null);
-  return (table: string, id: string, cells: Readonly<Record<string, CellValue>>) => ({
-    field: (name: string): CellValue => read(cells, id, name),
-    input: (key: string): CellValue => {
-      const value = Object.hasOwn(inputs, key) ? inputs[key] : null;
-      return typeof value === "string" ? (value === "" ? null : value) : typeof value === "number" || typeof value === "boolean" ? value : null;
-    },
-    lookup: (from: string, row: CellValue, field: string): CellValue => {
-      const found = tables.get(from)?.get(String(row));
-      return found === undefined ? null : read(found, String(row), field);
-    },
-    total: (kind: "sum" | "average" | "min" | "max" | "count", of: string | undefined, from: string | undefined, matching: { theirs: string; mine: CellValue } | undefined): CellValue => {
-      const values = [...(tables.get(from ?? table) ?? [])]
-        .filter(([row, entry]) => matching === undefined || read(entry, row, matching.theirs) === matching.mine)
-        .map(([row, entry]) => (of === undefined ? row : read(entry, row, of)))
-        .filter((value) => value !== null);
-      if (kind === "count") return values.length;
-      const numbers = values.filter((value): value is number => typeof value === "number");
-      if (numbers.length === 0) return kind === "sum" ? 0 : null;
-      if (kind === "min") return Math.min(...numbers);
-      if (kind === "max") return Math.max(...numbers);
-      const sum = numbers.reduce((left, right) => left + right, 0);
-      return tidyNumber(kind === "sum" ? sum : sum / numbers.length);
-    },
-  });
 }
 
 /** Note when each row stopped matching what it follows, and forget it once it matches again. */
@@ -775,7 +770,8 @@ export function applyCompositionEdit(document: CompositionDocument, edit: unknow
     summary: draft.summary, by: context.by, at: context.at, ...(context.gesture === undefined ? {} : { gesture: context.gesture }),
     changes: merges ? mergedChanges(last.changes, changes) : changes,
   };
-  const past = [...(merges ? document.past.slice(0, -1) : document.past), step].slice(-MAX_COMPOSITION_HISTORY);
+  // A burst that ends where it began is no step: undoing it would do nothing that anybody could see.
+  const past = [...(merges ? document.past.slice(0, -1) : document.past), ...(step.changes.length === 0 ? [] : [step])].slice(-MAX_COMPOSITION_HISTORY);
   const next = bounded({ ...documentWith(document, content), past, future: [], next: draft.next ?? document.next });
   if (next === undefined) return refuse("this change would make the surface hold more than it can keep; use fewer rows or shorter text");
   return { ok: true, document: next, summary: draft.summary, changed: true };
@@ -824,7 +820,7 @@ export function applyCompositionOperation(document: CompositionDocument, operati
     case "data.apply": {
       if (document.pending === undefined) return refuse("no change is waiting to be applied");
       const { pending, ...rest } = document;
-      return applyCompositionEdit(rest, pending.edit, { ...context, by: pending.by });
+      return applyCompositionEdit(rest, pending.edit, { ...context, by: pending.by, ...(context.by === "person" ? { confirmed: true } : {}) });
     }
     case "data.discard": {
       if (document.pending === undefined) return refuse("no change is waiting to be dropped");

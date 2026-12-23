@@ -12,7 +12,6 @@ import {
   getPairInvite,
   getPeer,
   listPeers as listPeerRows,
-  revokePeer as revokePeerRow,
   upsertPeer,
 } from "@clarkcant/storage";
 
@@ -222,10 +221,6 @@ export function authenticatePeer(deps: Pick<PairingDeps, "db">, presented: strin
 /** Trust a peer. A person's decision, and the only thing that makes envelopes acceptable. */
 export function confirmPeer(deps: PairingDeps, peerNodeId: string): boolean {
   return confirmPeerRow(deps.db, peerNodeId, deps.now());
-}
-
-export function revokePeer(deps: PairingDeps, peerNodeId: string): boolean {
-  return revokePeerRow(deps.db, peerNodeId, deps.now());
 }
 
 export function peers(deps: PairingDeps): PeerRecord[] {

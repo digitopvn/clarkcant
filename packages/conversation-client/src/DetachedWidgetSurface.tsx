@@ -3,7 +3,7 @@ import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } 
 import { isCompositionOperation } from "@clarkcant/contracts";
 
 import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
-import { MiniAppSurface, type MiniAppSurfaceProps, actionForIntent, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
+import { MiniAppSurface, type MiniAppSurfaceProps, actionForIntent, actsOnWhatIsShown, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
 import { useObjectUrls } from "./use-object-urls.ts";
 import { detachedImageReader } from "./detached-image-reader.ts";
 import { frameStateNotice, keepMountedFrame, toSurfaceViewFromLive } from "./DesktopSurfaces.tsx";
@@ -479,7 +479,9 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
   );
   const imageUrl = useObjectUrls(readImage, refs);
   const [queue] = useState(() => ({
-    chain: Promise.resolve(), submitted: 0, revision: initial.revision, latest: initial, pendingRead: undefined as ReadReason | undefined, blocked: false, closed: false,
+    chain: Promise.resolve(), submitted: 0, revision: initial.revision, latest: initial,
+    // The revision whose content is on screen. A read that is not drawn yet and a change that was not kept move away from it.
+    shown: initial.revision, pendingRead: undefined as ReadReason | undefined, blocked: false, closed: false,
     // Only adjust can write its pair of numeric keys. Track those acknowledgements between authoritative reads.
     acknowledged: { ...initial.semanticState?.values },
     invalidatedAt: new Map<string, number>(),
@@ -491,6 +493,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
 
   const drawLatest = useCallback((through: number) => {
     queue.pendingRead = undefined;
+    queue.shown = queue.latest.revision;
     setLive(queue.latest);
     setGraphReadThrough(through);
     setReadState("current");
@@ -588,15 +591,23 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         }
         return;
       }
+      if (actsOnWhatIsShown(intent.action) && queue.shown !== queue.revision) {
+        onSettled?.("refused");
+        setNotice(t("composition.step.outdated"));
+        if (submitted === queue.submitted) await refresh(submitted);
+        return;
+      }
+      const sentAt = queue.revision;
       const answer = await relayAnswer(() => bridge.intent({
         instanceRef,
         actionBindingId: action.actionBindingId,
-        expectedRevision: queue.revision,
+        expectedRevision: sentAt,
         input: intent.input,
       }));
       const revision = (answer?.result as { revision?: unknown } | undefined)?.revision;
       if (answer?.ok && typeof revision === "number" && Number.isSafeInteger(revision) && revision >= queue.revision) {
         queue.revision = revision;
+        if (queue.shown === sentAt) queue.shown = revision;
         if (adjustment) Object.assign(queue.acknowledged, adjustment.after);
         onSettled?.("accepted");
         if (isCompositionOperation(intent.action)) setNotice(undefined);
@@ -604,6 +615,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         if (reason && submitted === queue.submitted) await refresh(submitted, reason);
         return;
       }
+      if (isCompositionOperation(intent.action)) queue.shown = -1;
       const refused = answer?.ok === false && GRAPH_REFUSALS.has(answer.code ?? "");
       if (adjustment) queue.invalidatedAt.set(intent.sectionId, graphReadThrough);
       const outdated = answer?.ok === false && answer.code === "REVISION_MISMATCH";

@@ -2,7 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 
 import type { BrowserCaptureArtifact } from "@clarkcant/browser-playwright";
 import {
-  conversationIdSchema, instantSchema, taskSummaryCardSchema, type CapabilityDescriptor, type TaskRecord, type WebsiteReview,
+  conversationIdSchema, instantSchema, taskSummaryCardSchema, type TaskRecord, type WebsiteReview,
 } from "@clarkcant/contracts";
 import { decideExecution, executionIntentOf, readExecutionPolicy, type TaskServiceDeps } from "@clarkcant/core";
 import { managedRepositoryId } from "@clarkcant/project-work";
@@ -12,17 +12,8 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
 import { captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, stillCurrentWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
-import { captureRequest, type CaptureRequest, WEBSITE_CAPTURE_CAPABILITY, websiteCaptureGoal, websiteRetakeRequested } from "./website-capture-tool.ts";
-
-export const PUBLIC_HOMEPAGE: Omit<CapabilityDescriptor, "executionNodeId" | "readiness"> = {
-  ref: WEBSITE_CAPTURE_CAPABILITY,
-  summary: "Capture a public project homepage and optional guide in isolated browsers for local review",
-  resourceKinds: ["browser-profile"],
-  effectCategory: "media-capture",
-  supportsCancellation: true,
-  requiresConnection: false,
-  uiAffordances: ["shows-evidence"],
-};
+import { WEBSITE_CAPTURE_CAPABILITY } from "./browser-capabilities.ts";
+import { captureRequest, type CaptureRequest, websiteCaptureGoal, websiteRetakeRequested } from "./website-capture-tool.ts";
 
 type Card = ReturnType<typeof taskSummaryCardSchema.parse>;
 type Frame = { pointer: NonNullable<Card["websitePreview"]>; artifact: BrowserCaptureArtifact };

@@ -352,6 +352,31 @@ describe("changing a composed surface", () => {
     expect(await edit(untouched, { kind: "set", table: "scenes", row: "s1", cells: { name: "Dawn" } })).toMatchObject({ ok: false });
   });
 
+  it("makes a change that is sent twice only once, and does not send another one under the same name", async () => {
+    const instanceId = place(TABLE_EXAMPLE);
+    const shown = await live(instanceId);
+    const binding = shown.bindings.find((entry) => entry.label === LABELS["data.edit"]);
+    if (binding === undefined) throw new Error("no binding");
+    const send = (cells: Record<string, string>) => invokeWidgetAction(services, {
+      conversationId: CONVERSATION, principalId: owner() as never, instanceId, actionBindingId: binding.actionBindingId, expectedRevision: shown.revision,
+      expectedBindingDigest: binding.bindingDigest, input: { edit: { kind: "add", table: "scenes", cells: { ...cells, duration: 3 } } }, invocationId: "inv_sent_twice",
+    });
+    expect(await send({ name: "Market" })).toMatchObject({ ok: true, body: { duplicate: false } });
+    expect(await send({ name: "Market" })).toMatchObject({ ok: true, body: { duplicate: true } });
+    expect(await send({ name: "Harbour" })).toMatchObject({ ok: false });
+    const kept = await documentOf(instanceId);
+    expect([kept.tables.scenes?.length, kept.past.length]).toEqual([3, 1]);
+  });
+
+  it("tells Clark whose change it took back", async () => {
+    const instanceId = place(TABLE_EXAMPLE);
+    await tool().execute({ action: "edit", edit: { kind: "set", table: "scenes", row: "s1", cells: { rate: 42 } } });
+    await edit(instanceId, { kind: "set", table: "scenes", row: "s1", cells: { name: "Dawn" } });
+    expect((await tool().execute({ action: "read" })).text).toMatch(/Steps that can be undone: 2, the last set scenes\/s1 “Opening” by Clark; set scenes\/s1 “Opening” by the person/u);
+    expect((await tool().execute({ action: "undo" })).text).toContain("took back one step: set scenes/s1 “Opening” by the person");
+    expect((await tool().execute({ action: "undo" })).text).toContain("by Clark");
+  });
+
   it("does not let a page say Clark made a change, or Clark that a person did", async () => {
     const instanceId = place(TABLE_EXAMPLE);
     const shown = await live(instanceId);
@@ -370,6 +395,23 @@ describe("changing a composed surface", () => {
     expect((await documentOf(instanceId)).past.map((step) => step.by)).toEqual(["person"]);
     await tool().execute({ action: "edit", edit: { kind: "set", table: "scenes", row: "s1", cells: { rate: 42 } } });
     expect((await documentOf(instanceId)).past.map((step) => step.by)).toEqual(["person", "agent"]);
+  });
+
+  it("does not call what an AI client or a program wrote something the person gave", async () => {
+    for (const surface of ["mcp", "relay"] as const) {
+      const instanceId = place(TABLE_EXAMPLE, `msg_from_${surface}`);
+      const shown = await live(instanceId);
+      const binding = shown.bindings.find((entry) => entry.label === LABELS["data.edit"]);
+      if (binding === undefined) throw new Error("no binding");
+      const sent = await handleRequest({ services, now: () => AT }, {
+        method: "POST", path: `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, query: {},
+        headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "content-type": "application/json", "x-clarkcant-surface": surface },
+        body: JSON.stringify({ actionBindingId: binding.actionBindingId, expectedRevision: shown.revision, expectedBindingDigest: binding.bindingDigest, invocationId: `inv_from_${surface}`, input: { edit: { kind: "set", table: "scenes", row: "s1", cells: { rate: 41 } } } }),
+      });
+      expect(sent.status).toBe(200);
+      const kept = await documentOf(instanceId);
+      expect([kept.past[0]?.by, kept.tables.scenes?.[0]?.origins?.rate]).toEqual(["agent", "assumed"]);
+    }
   });
 });
 

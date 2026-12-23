@@ -88,7 +88,7 @@ export const MESSAGES_MEMORY_VI = {
   "settings.memory.notes.deleteAria": "Xoá: {text}",
   "settings.memory.notes.removed": "Đã xoá “{text}”. Clark sẽ không tự nhớ lại điều này.",
   "settings.memory.notes.changed": "Đã sửa thành “{text}”.",
-  "settings.memory.notes.removedCount": "Bạn đã xoá: {count}. Clark không giữ lại lời nào, chỉ một dấu để không tự nhớ lại.",
+  "settings.memory.notes.removedCount": "Bạn đã xoá: {count}. Ở đây không giữ lại lời nào, chỉ một dấu để Clark không tự nhớ lại.",
   "settings.memory.scope.conversation": "Chỉ cuộc trò chuyện đó",
   "settings.memory.scope.changed": "“{text}” giờ dùng ở: {scope}.",
 
@@ -239,7 +239,7 @@ export const MESSAGES_MEMORY_EN = {
   "settings.memory.notes.deleteAria": "Delete: {text}",
   "settings.memory.notes.removed": "Deleted “{text}”. Clark will not bring it back by itself.",
   "settings.memory.notes.changed": "Changed to “{text}”.",
-  "settings.memory.notes.removedCount": "Removed by you: {count}. Clark kept none of the words, only a mark so it does not remember them again by itself.",
+  "settings.memory.notes.removedCount": "Removed by you: {count}. None of the words are kept here, only a mark so Clark does not remember them again by itself.",
   "settings.memory.scope.conversation": "Only that conversation",
   "settings.memory.scope.changed": "Where “{text}” counts now: {scope}.",
 

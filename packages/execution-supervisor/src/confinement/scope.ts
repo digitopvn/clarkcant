@@ -54,7 +54,7 @@ export function realPath(path: string): string | undefined {
  *
  * Used for what is hidden: a data folder that is created a moment later must be hidden from the first command too.
  */
-function realPathOfIntended(path: string): string {
+export function realPathOfIntended(path: string): string {
   let existing = path;
   const missing: string[] = [];
   for (;;) {
@@ -84,7 +84,7 @@ export function createExecutionScope(input: {
   hidden?: readonly string[];
   tempDir: string;
   git?: "read-only";
-  /** May name something that is not there, which is then kept from being made where the system can do that. */
+  /** May name something that is not there, which macOS then keeps from being made under that very spelling. */
   fixed?: readonly string[];
 }): ExecutionScope {
   const resolved = (path: string): string => {

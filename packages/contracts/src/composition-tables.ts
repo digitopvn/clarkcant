@@ -17,7 +17,7 @@ import {
   expressionReads,
   tidyNumber,
 } from "./composition-expression.ts";
-import { oneLineText } from "./text-rules.ts";
+import { oneLineText, withoutHiddenCharacters } from "./text-rules.ts";
 
 /**
  * The tables a composed surface works on.
@@ -241,9 +241,12 @@ export function columnValue(column: CompositionColumn, value: unknown): { ok: tr
       return readCrop(value) === undefined ? refuse("takes left,top,width,height as fractions of the picture") : { ok: true, value: value as string };
     case "picture":
       return typeof value === "string" && value.length <= 200 ? { ok: true, value } : refuse("takes a picture");
-    case "text":
+    case "text": {
       if (typeof value !== "string") return refuse("takes text");
-      return value.length <= MAX_CELL_TEXT ? { ok: true, value } : refuse(`takes at most ${String(MAX_CELL_TEXT)} characters`);
+      // A row is called by its text, on buttons and to a screen reader, so it has to read the way it is drawn.
+      const text = withoutHiddenCharacters(value);
+      return text.length <= MAX_CELL_TEXT ? { ok: true, value: text === "" ? null : text } : refuse(`takes at most ${String(MAX_CELL_TEXT)} characters`);
+    }
   }
 }
 
@@ -413,6 +416,10 @@ function tableProblems(spec: CompositionDataSpec, table: CompositionTable, input
     if (total.total !== "count" && total.of === undefined) problems.push(`${where}: the total “${total.label}” needs a field`);
     if (total.of !== undefined && column === undefined) problems.push(`${where}: the total “${total.label}” names "${total.of}"; ${known}`);
     if (column !== undefined && total.total !== "count" && column.type !== "number") problems.push(`${where}: "${column.key}" is not a number, so it has no ${total.total}`);
+    // Adding up dollars gives dollars: another unit beside the sum would be a wrong amount that looks finished.
+    if (column?.unit !== undefined && total.unit !== undefined && total.total !== "count" && total.unit !== column.unit) {
+      problems.push(`${where}: the total “${total.label}” says ${total.unit} but "${column.key}" is in ${column.unit}; leave the unit out, or convert it in a calculated field`);
+    }
   }
   return problems;
 }
@@ -498,7 +505,7 @@ export function readTableRows(table: CompositionTable, rows: readonly Readonly<R
   const ids = new Set<string>();
   const read = rows.map((row, index): CompositionRow => {
     const given = table.rowId === undefined ? undefined : row[table.rowId];
-    const id = given === undefined || given === null || given === "" ? `r${String(index + 1)}` : String(given);
+    const id = given === undefined || given === null || given === "" ? `r${String(index + 1)}` : withoutHiddenCharacters(String(given));
     if (id.length > 80) problems.push(`"${table.key}" row ${String(index + 1)}: a row's name is at most 80 characters`);
     if (ids.has(id)) problems.push(`"${table.key}" has two rows called "${id.slice(0, 80)}"`);
     ids.add(id);
@@ -605,9 +612,9 @@ function compareCells(left: CellValue, right: CellValue, order: "asc" | "desc"):
 }
 
 /** What an expression reads for one row, over rows whose calculations are already done as far as it needs them. */
-function rowReader(working: ReadonlyMap<string, ReadonlyMap<string, Record<string, CellValue>>>, inputs: CompositionInputs) {
+export function rowReader(working: ReadonlyMap<string, ReadonlyMap<string, Record<string, CellValue>>>, inputs: CompositionInputs) {
   const totals = new Map<string, number | null>();
-  const groups = new Map<string, Map<CellValue, CellValue[]>>();
+  const groups = new Map<string, Map<CellValue, { values: CellValue[]; totals: Map<ExpressionTotal, number | null> }>>();
   return {
     /** Totals are kept while one column is worked out, and forgotten when the next may have changed what they add up. */
     forget: () => { totals.clear(); groups.clear(); },
@@ -641,12 +648,15 @@ function rowReader(working: ReadonlyMap<string, ReadonlyMap<string, Record<strin
             const value = of === undefined ? row : valueIn(row, entry, of);
             if (value === null) continue;
             const held = group.get(at);
-            if (held === undefined) group.set(at, [value]);
-            else held.push(value);
+            if (held === undefined) group.set(at, { values: [value], totals: new Map() });
+            else held.values.push(value);
           }
           groups.set(key, group);
         }
-        return totalOf(kind, group.get(matching.mine) ?? []);
+        const held = group.get(matching.mine);
+        if (held === undefined) return totalOf(kind, []);
+        if (!held.totals.has(kind)) held.totals.set(kind, totalOf(kind, held.values));
+        return held.totals.get(kind) ?? null;
       },
     }),
   };

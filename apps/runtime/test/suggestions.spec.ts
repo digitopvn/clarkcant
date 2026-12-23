@@ -131,6 +131,14 @@ describe("a node with records", () => {
     expect(offered[0]?.sourceLabel).toContain("bạn đã ghi nhớ");
   });
 
+  it("does not offer elsewhere what counts in one conversation only", () => {
+    conversation("conv_one");
+    rememberMemory({ db, now: () => NOW, newId: (prefix) => `${prefix}_one` }, {
+      principalId: PRINCIPAL, conversationId: "conv_one", kind: "decision", scope: "conversation", text: "chỗ này dùng bản nháp thứ hai",
+    });
+    expect(suggest().filter((item) => item.source === "memory")).toEqual([]);
+  });
+
   it("offers the latest session, and says that is what it is", () => {
     conversation("conv_one");
 

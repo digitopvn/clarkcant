@@ -923,8 +923,8 @@ export function Conversation({
         recovery={localPhotos?.recovery}
         settingsButton={
           <>
-            {canvas.offered && <OrbCanvasButton onClick={() => appIntents.clickIntent("canvas.open")} />}
             <SettingsButton orb ref={orbSettings} onClick={() => appIntents.clickIntent("settings.open")} />
+            <OrbCanvasButton canvas={canvas} onClick={() => appIntents.clickIntent("canvas.open")} />
           </>
         }
       />

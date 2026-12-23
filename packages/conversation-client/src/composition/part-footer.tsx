@@ -29,7 +29,7 @@ export function PartFooter({ part, host, definitionId }: { part: ProjectedPart; 
   const can = host.editable && adds !== undefined && adds.spec.columns.some((column) => isEditable(adds.spec, column));
   // A table marks each assumed value in its own cell, so it only speaks for the ones it does not show.
   const assumed = definitionId === "canvas.table@1" && part.assumed?.all === false && !part.assumed.unseen ? undefined : part.assumed;
-  if (part.unplaced.length === 0 && part.hidden === 0 && !can && assumed === undefined) return null;
+  if (part.unplaced.length === 0 && part.hidden === 0 && !can && assumed === undefined && part.leftOut === undefined) return null;
   const fieldsFor = (table: PartHost["shown"][number], reason: ProjectedPart["unplaced"][number]["reason"]): string[] => {
     const roles = table.spec.roles;
     const wanted = reason === "no-place" || reason === "bad-place" ? [roles?.place?.longitude, roles?.place?.latitude]
@@ -41,6 +41,11 @@ export function PartFooter({ part, host, definitionId }: { part: ProjectedPart; 
       {assumed !== undefined && (
         <p className="cc-origin" data-origin="assumed" data-part-assumed={assumed.all ? "all" : assumed.count}>
           {assumed.all ? t("composition.assumed.all") : fillMessage(t(assumed.count > assumed.names.length ? "composition.assumed.many" : "composition.assumed.some"), { count: assumed.count, names: assumed.names.join(", ") })}
+        </p>
+      )}
+      {part.leftOut !== undefined && (
+        <p className="cc-field-help" data-part-left-out={part.leftOut.count}>
+          {fillMessage(t("composition.leftOut"), { count: part.leftOut.count, names: `${part.leftOut.names.join(", ")}${part.leftOut.count > part.leftOut.names.length ? "…" : ""}` })}
         </p>
       )}
       {part.unplaced.length > 0 && (

@@ -49,8 +49,7 @@ import type { ServiceHost } from "./service-host.ts";
 import type { PackageConnectionBroker } from "./package-connections.ts";
 import type { PackageJobHost } from "./job-host.ts";
 import type { BrowserTokenBroker } from "./browser-token-broker.ts";
-import { PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
-import { BROWSER_TASK_CAPABILITY, BROWSER_TASK_NOT_ROUTABLE } from "./task-browser.ts";
+import { BROWSER_TASK_CAPABILITY, BROWSER_TASK_NOT_ROUTABLE, PUBLIC_HOMEPAGE } from "./browser-capabilities.ts";
 import type { CodingAgentHost } from "./coding-agents/run.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 import type { createPatchReviewer } from "./selected-patch-review.ts";
@@ -73,6 +72,7 @@ import { type ProjectFinderDeps } from "./project-finder.ts";
 import { resolveCorrectionAndOffer } from "./heard-name-offer.ts";
 import { resolveLocalProject } from "./local-project-turn.ts";
 import type { MemoryLearning } from "./memory-learning.ts";
+import { forgetTakenBack } from "./memory.ts";
 import { type ProjectSessionStarter, createProjectSessionStarter } from "./project-session.ts";
 import { loadProjectWorkPack as loadPack, type PackLoadResult } from "./pack-load.ts";
 import {
@@ -600,6 +600,8 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     locale: localeOf,
     resolveProjectCorrection: (input, locale) =>
       resolveCorrectionAndOffer({ projects, principalId: runtime.identity.ownerPrincipalId }, input, locale),
+    onUserMessage: (message) =>
+      forgetTakenBack({ db: runtime.db, nodeId, principalId: runtime.identity.ownerPrincipalId, now: base.now, newId }, message),
     resolveLocalProject: (input, message, locale) =>
       resolveLocalProject(projects, runtime.identity.ownerPrincipalId, input, message, locale),
     ...(options.respondWithModel === undefined ? {} : { respondWithModel: options.respondWithModel }),
