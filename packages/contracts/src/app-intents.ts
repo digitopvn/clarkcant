@@ -231,7 +231,7 @@ export const appIntentSchema = z
     /**
      * The words the person used for what is on the canvas.
      *
-     * With `canvas.focus`, one item ("ảnh hồi nãy"). The node checks that something on the canvas answers them. When only
+     * With `canvas.focus`, one item ("ảnh hồi nãy"). The node checks that they settle what is meant. When only
      * one thing can be meant it says which in `canvasItemId`, with its name for the read-back; otherwise the screen
      * picks, because it alone knows what the person had open before. Without either, the item already selected is meant.
      *

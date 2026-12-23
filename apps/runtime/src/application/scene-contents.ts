@@ -11,6 +11,7 @@ import {
   type SceneItemState,
   type SceneSnapshot,
   type SceneTarget,
+  type SurfaceCompositionSpec,
   type TaskState,
 } from "@clarkcant/contracts";
 import { WIDGETS as CATALOG_WIDGETS } from "@clarkcant/data-canvas";
@@ -91,6 +92,18 @@ function line(value: unknown, max: number): string | null {
   const space = cut.lastIndexOf(" ");
   return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
+/** What the tables of something are called and what their columns are, the tables first, each once. */
+function headingsOf(composition: SurfaceCompositionSpec | undefined, props: Record<string, unknown>): Pick<SceneItemContents, "headings"> {
+  const tables = composition?.data?.tables ?? [];
+  const columns = Array.isArray(props.columns) ? props.columns : [];
+  const written = [
+    ...tables.map((table) => table.label),
+    ...tables.flatMap((table) => table.columns.map((column) => column.label)),
+    ...columns.map((column: unknown) => (typeof column === "object" && column !== null ? ((column as { label?: unknown }).label ?? (column as { title?: unknown }).title) : column)),
+  ];
+  const headings = [...new Set(written.flatMap((entry) => line(entry, SCENE_CONTENTS_LIMITS.headingMaxChars) ?? []))].slice(0, SCENE_CONTENTS_LIMITS.headings);
+  return headings.length === 0 ? {} : { headings };
+}
 const nameOf = (value: unknown) => line(value, SCENE_CONTENTS_LIMITS.nameMaxChars);
 const summaryOf = (value: unknown) => line(value, SCENE_CONTENTS_LIMITS.summaryMaxChars);
 
@@ -143,7 +156,8 @@ function describeWidget(deps: Reading, target: Extract<SceneTarget, { kind: "wid
   const instance = getWidgetInstance(db, target.instanceId);
   if (instance?.ownerPrincipalId !== deps.principalId) return gone("app", since);
   const definitionId = instance.definitionRef.id;
-  const composed = findCompositionByInstance(db, target.instanceId, deps.principalId) !== undefined;
+  const composition = findCompositionByInstance(db, target.instanceId, deps.principalId);
+  const composed = composition !== undefined;
   const drawnHere = composed || CATALOG_IDS.has(definitionId);
   // The host's own names all begin the same way: one that is not in this catalogue belongs to a newer version of it.
   const packaged = drawnHere
@@ -160,6 +174,7 @@ function describeWidget(deps: Reading, target: Extract<SceneTarget, { kind: "wid
     state: packaged.state,
     name,
     summary,
+    ...headingsOf(composition, props),
     definitionId,
     live: packaged.state === "ready" && (composed || !drawnHere),
     activity: null,

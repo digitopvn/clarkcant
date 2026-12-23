@@ -358,7 +358,9 @@ export function decideAppIntent(
   if (themed.kind === "refused") return themed;
   if (themed.kind === "intent" && themed.intent.kind === "canvas.focus") {
     const found = resolveCanvasFocus(canvas, themed.intent, locale);
-    if (!found.ok) return { kind: "refused", say: found.say };
+    // Words that do not say which thing they mean are a sentence for Clark, who can see what is there and ask. A command
+    // or a press is answered where it stands: neither is a sentence.
+    if (!found.ok) return text !== undefined && found.unsettled === true ? { kind: "none" } : { kind: "refused", say: found.say };
     themed = { ...themed, intent: found.intent, readBack: found.readBack };
   }
   const tooled = checkedSavedTool(deps.db, input.principalId, themed, locale);

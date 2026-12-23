@@ -58,7 +58,7 @@ export const SCENE_ITEM_ACTIVITIES = ["queued", "running", "waiting", "paused", 
 export const sceneItemActivitySchema = z.enum(SCENE_ITEM_ACTIVITIES);
 export type SceneItemActivity = z.infer<typeof sceneItemActivitySchema>;
 
-export const SCENE_CONTENTS_LIMITS = { nameMaxChars: 200, summaryMaxChars: 280 } as const;
+export const SCENE_CONTENTS_LIMITS = { nameMaxChars: 200, summaryMaxChars: 280, headingMaxChars: 80, headings: 40 } as const;
 
 export const sceneItemContentsSchema = z.strictObject({
   itemId: sceneItemIdSchema,
@@ -68,6 +68,8 @@ export const sceneItemContentsSchema = z.strictObject({
   name: z.string().min(1).max(SCENE_CONTENTS_LIMITS.nameMaxChars).nullable(),
   /** The first of what it says, as text. `null` when it says nothing. */
   summary: z.string().min(1).max(SCENE_CONTENTS_LIMITS.summaryMaxChars).nullable(),
+  /** For something with tables: what they and their columns are called, which is often how a person speaks of it. */
+  headings: z.array(z.string().min(1).max(SCENE_CONTENTS_LIMITS.headingMaxChars)).max(SCENE_CONTENTS_LIMITS.headings).optional(),
   /** For a widget: which one, so a screen can say what is missing and choose a renderer. */
   definitionId: z.string().min(1).max(160).nullable(),
   /** For a widget: whether it has live content of its own that only one view at a time may own. */

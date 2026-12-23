@@ -69,6 +69,7 @@ export function recallCandidates(
       look: lookOf(item, entry),
       name: entry?.name ?? null,
       summary: item.target.kind === "note" ? item.note : (entry?.summary ?? null),
+      ...(entry?.headings === undefined ? {} : { headings: entry.headings }),
       conversationTitle: entry?.conversationTitle ?? null,
       usedAt: visitedAt.get(item.itemId) ?? entry?.changedAt ?? item.updatedAt,
     };
