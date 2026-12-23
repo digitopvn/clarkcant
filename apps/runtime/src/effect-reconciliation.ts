@@ -1,11 +1,10 @@
 import { type EffectReconcileResponse, type Instant, nowInstant } from "@clarkcant/contracts";
 import { type ReconcileOutcome, type ReconcileSource, quotedEffectIntent, reconcileEffect } from "@clarkcant/core";
-import { dismissNotificationByKey, dismissNotificationsByKeyPrefix, getEffect } from "@clarkcant/storage";
+import { getEffect } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
-import { unknownEffectFollowUpKey, unknownEffectsNotice } from "./effect-notices.ts";
-import { hostText, ownerLocale } from "./host-text.ts";
-import { tryRecordNodeNotice, workerNoticeKey } from "./notices.ts";
+import { resolveUnknownEffectNotices } from "./effect-notices.ts";
+import { hostText } from "./host-text.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 import { taskDispatchReports } from "./task-reporting.ts";
@@ -56,7 +55,7 @@ export function reconcileEffectForNode(
 
   const { effect, task, remainingUnknown, settlement } = recorded;
   const taskId = effect.taskId;
-  resolveNotices(services, taskId, remainingUnknown[0]?.effectId, input.at);
+  resolveUnknownEffectNotices(services, taskId, input.at);
 
   const conversationId = task?.conversationId;
   if (conversationId !== undefined) {
@@ -89,29 +88,6 @@ export function reconcileEffectForNode(
       remainingUnknown: remainingUnknown.length,
     },
   };
-}
-
-/**
- * The notice that asked is answered, so it leaves the inbox: the task's own and any follow-up for an earlier effect.
- * Exact key plus the follow-up family (`worker:<taskId>:`), never the bare prefix, which would also take another task
- * whose id starts with this one's. When another effect is still unknown, it gets one notice of its own.
- */
-function resolveNotices(services: EffectReconcileServices, taskId: string, nextUnknownId: string | undefined, at: Instant): void {
-  const db = services.runtime.db;
-  const principalId = services.runtime.identity.ownerPrincipalId;
-  try {
-    dismissNotificationByKey(db, { principalId, dedupKey: workerNoticeKey(taskId), at });
-    dismissNotificationsByKeyPrefix(db, { principalId, dedupKeyPrefix: `${workerNoticeKey(taskId)}:`, at });
-    if (nextUnknownId !== undefined) {
-      const next = unknownEffectsNotice(db, taskId, at, {
-        dedupKey: unknownEffectFollowUpKey(taskId, nextUnknownId),
-        language: ownerLocale(services.runtime),
-      });
-      if (next !== undefined) tryRecordNodeNotice(services, next);
-    }
-  } catch (cause) {
-    process.stderr.write(`inbox: could not resolve the notices of task ${taskId} (${cause instanceof Error ? cause.message : String(cause)})\n`);
-  }
 }
 
 /** What the conversation hears when the answer is recorded but the task has not settled on it yet. */
