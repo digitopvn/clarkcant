@@ -6,7 +6,7 @@ import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.
 import type { Canvas } from "./use-canvas.ts";
 
 /**
- * The canvas in the header, from the first time something was put on it.
+ * The canvas in the header, from the first time something was put on it, on this screen or another.
  *
  * Until then a mark there would offer an empty room to a person who never asked for one; the canvas is then opened by a
  * result's own button, by its shortcut, or by asking.

@@ -973,6 +973,10 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       askFocus(item.itemId);
     },
     refresh: (): void => void store?.refresh(),
+    /** Look once, without opening it, whether another of the person's screens put something on it. */
+    glance(): void {
+      if (state.offered && !state.open && state.known === 0) void ensureStore().refresh();
+    },
     describe: (): void => void describe(),
     setArea(area: SceneSize): void {
       if (sameSize(area, state.area)) return;

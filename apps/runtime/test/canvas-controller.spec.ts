@@ -375,6 +375,24 @@ describe("widgets that run", () => {
   });
 });
 
+describe("a screen that never opened the canvas", () => {
+  it("learns that another screen put something on it, without opening it or looking when it is turned off", async () => {
+    const desktop = await opened("desktop");
+    await withNotes(desktop, "Gọi thợ điện");
+
+    const off = screen("tablet");
+    off.canvas.setOffered(false);
+    off.canvas.glance();
+    expect(off.canvas.getState().store).toBeUndefined();
+
+    const phone = screen("phone");
+    expect(phone.canvas.getState().known).toBe(0);
+    phone.canvas.glance();
+    await vi.waitFor(() => expect(phone.canvas.getState().known).toBe(1));
+    expect(phone.canvas.getState().open).toBe(false);
+  });
+});
+
 describe("a canvas the person turned off", () => {
   it("closes with everything kept, opens for nothing, and is as it was when it is turned on again", async () => {
     const on = await opened();

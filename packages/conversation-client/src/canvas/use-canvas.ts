@@ -67,7 +67,7 @@ function sized(result: CanvasResult): CanvasResult {
   return size === undefined ? result : { ...result, size };
 }
 
-/** The canvas of the node this client talks to, for the conversation on screen. It starts closed and asks for nothing. */
+/** The canvas of the node this client talks to, for the conversation on screen. It starts closed. */
 export function useCanvas(client: GatewayClient, conversationId: string | undefined, t: (key: MessageKey) => string): Canvas {
   const chat = useRef<CanvasChat>({ conversationId, messages: [] });
   const words = useRef(t);
@@ -151,7 +151,7 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
   }, [client, controller]);
   useEffect(() => {
     if (controller.getState().open) controller.refresh();
-    refreshOffered().catch(() => {
+    refreshOffered().then(controller.glance, () => {
       // Until the node answers, this screen goes by what it last said.
     });
   }, [controller, refreshOffered]);
