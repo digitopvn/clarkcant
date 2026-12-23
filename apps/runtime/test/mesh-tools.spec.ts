@@ -169,6 +169,7 @@ describe("asking Clark to stop work on another machine", { timeout: 60_000 }, ()
     await pair(home, studio, { advertise: true });
     await allow(studio, await conversation(studio, "Studio"), home);
     const more = taskIn(await useTool(home, onHome, says(home, onHome, "Đếm tệp trên Studio nhé"), "run_on_machine", { goal: "Count the files.", folders: [{ path: studio.root, access: "write" }], machine: "Studio" }));
+    await waitUntil(() => tasksOn(studio)[0]?.state === "running", "the second task to run there");
     const which = await useTool(home, onHome, says(home, onHome, "Dừng đi"), "where_is_work", { stop: true });
     expect(which).toContain("Nothing was stopped. Ask the person which one");
     for (const id of [taskId, more]) {

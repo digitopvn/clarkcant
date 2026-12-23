@@ -28,6 +28,7 @@ import {
   insertTaskArtifact,
   listTaskArtifacts,
   nextOutboundSequence,
+  markOutboxAttempt,
   oneRow,
   parseJson,
   pendingOutbox,
@@ -445,13 +446,17 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     await signal(a, "note-1");
     await waitUntil(() => tasksOn(b)[0]?.state === "running", "the first task to be running on B");
 
-    // The second hand-over is held on A until A's owner has asked to stop it, so the stop is pending when B answers.
+    // The second hand-over is held on A until A's owner has asked to stop it, so the stop is pending when B answers. A try
+    // at it went unanswered, so A cannot take it back: B may have it.
     const delivery = a.services.peerDelivery;
     if (delivery === undefined) throw new Error("A has no delivery pass");
     a.services.peerDelivery = { ...delivery, kick: () => undefined };
     await signal(a, "note-2");
     await waitUntil(() => tasksOn(a).length === 2 && pendingOutbox(a.services.runtime.db).length > 0, "the second hand-over to wait on A");
     const second = String(tasksOn(a)[1]?.taskId);
+    for (const owed of pendingOutbox(a.services.runtime.db) as { messageId: string; kind: string }[]) {
+      if (owed.kind === "delegate") markOutboxAttempt(a.services.runtime.db, owed.messageId, new Date().toISOString() as Instant);
+    }
     const stopped = await call(a, `/tasks/${second}/cancel`, { token: a.token });
     expect(stopped.body).toMatchObject({ confirmed: false });
     a.services.peerDelivery = delivery;
