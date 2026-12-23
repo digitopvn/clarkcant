@@ -30,13 +30,13 @@
     },
     {
       "path": "browser-computer-use.md",
-      "bytes": 46326,
-      "sha256": "971966ae036d775b4c1abf0347fc34fe39cc3115f377f2aecd7ae8e348cf4a90"
+      "bytes": 53103,
+      "sha256": "bc0f1f7fb2d511e7ecac4b04105101f7d101a2d79b66346c5917036e557bf6f6"
     },
     {
       "path": "browser-computer-use.vi.md",
-      "bytes": 58393,
-      "sha256": "dcc19c8237ce519c8c1121514dd3051a5eab1f98f58c3787c8aecaa3b68823ac"
+      "bytes": 67137,
+      "sha256": "ea63a7fbcfc1c6028df643ebe92bd7346b3a395266dae309a4cd637a74cd76bc"
     },
     {
       "path": "distributed-runtime.md",
@@ -100,13 +100,13 @@
     },
     {
       "path": "platform-smoke.md",
-      "bytes": 15337,
-      "sha256": "3e725ae3ff61bed3a97b31e8c7b94830951db819497fb3b03b3133250de9b244"
+      "bytes": 17762,
+      "sha256": "a055ac26e4a5c88a22a105a845058b4004c0c8d0b7a461fd2b64fbf8f97f78d2"
     },
     {
       "path": "platform-smoke.vi.md",
-      "bytes": 18529,
-      "sha256": "1dd9f172ed2e9ee719a20c9462f4e77f79e432a2de4e722faae0099319f28f78"
+      "bytes": 21653,
+      "sha256": "30247bbd2a1c5e4f5d09d5694d27eba43a674d53b2f88eaf06b5a31b3b868e82"
     },
     {
       "path": "research-and-decisions.md",
