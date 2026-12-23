@@ -134,15 +134,16 @@ const sentOut = (effects: TaskEffectCounts | undefined): number => (effects === 
  * knows it, and is what is shown.
  *
  * Never moves back: a message that was queued before a newer answer and arrives after it says nothing new, except that
- * something was sent out, which is never missed. What it said before about effects outside it stands until it says
+ * something was sent out, which is never missed. `asked` marks the answer to a question just put to it, which is its
+ * newest word even after its clock was set back. What it said before about effects outside it stands until it says
  * otherwise. Answers whether any of it was kept.
  */
-export function recordTaskLastKnown(db: Database, input: { taskId: string; known: TaskLastKnown; saidAt: Instant; at: Instant }): boolean {
+export function recordTaskLastKnown(db: Database, input: { taskId: string; known: TaskLastKnown; saidAt: Instant; at: Instant; asked?: true }): boolean {
   const route = getTaskRoute(db, input.taskId);
   if (route === undefined) return false;
   const { lastKnown: before, lastKnownAt: beforeAt } = route;
   let known: TaskLastKnown = { ...(before?.effects === undefined ? {} : { effects: before.effects }), ...input.known, saidAt: input.saidAt };
-  if (before?.saidAt !== undefined && Date.parse(input.saidAt) < Date.parse(before.saidAt)) {
+  if (input.asked !== true && before?.saidAt !== undefined && Date.parse(input.saidAt) < Date.parse(before.saidAt)) {
     if (input.known.effects === undefined || sentOut(input.known.effects) <= sentOut(before.effects)) return false;
     known = { ...before, ran: true, effects: input.known.effects };
   }

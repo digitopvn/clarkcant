@@ -245,6 +245,7 @@ function takeAnswer(services: MeshServices, now: () => Instant, open: { route: H
       taskId,
       known: { state: report.state, ...(report.ran === undefined ? {} : { ran: report.ran }), ...(report.effects === undefined ? {} : { effects: report.effects }) },
       saidAt: report.answeredAt,
+      asked: true,
       at,
     });
   }

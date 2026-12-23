@@ -46,6 +46,13 @@ describe("the last another machine said about a task", () => {
     expect(known()).toMatchObject({ state: "verifying", ran: true, effects: sent(1) });
   });
 
+  it("takes the answer to a question just asked, also after that machine's clock was set back", () => {
+    hears("10:30:00", "10:05:00", "running", sent(1));
+    expect(recordTaskLastKnown(db, { taskId: TASK, known: { state: "succeeded", effects: sent(0, 1) }, saidAt: clock("10:06:00"), at: clock("10:06:00"), asked: true })).toBe(true);
+    expect(known()).toMatchObject({ state: "succeeded", effects: sent(0, 1) });
+    expect(hears("10:07:00", "10:07:00", "succeeded")).toBe(true);
+  });
+
   it("stops saying a request is out once that machine says it did not go through", () => {
     hears("10:05:00", "10:05:00", "running", sent(1));
     expect(hears("10:06:00", "10:06:00", "running")).toBe(true);
