@@ -1,4 +1,4 @@
-import type { CompositionDataSpec, CompositionTable, SavedToolRow, SavedToolWord } from "@clarkcant/contracts";
+import type { CompositionDataSpec, CompositionTable, SavedToolRow, SavedToolWord, SurfaceCompositionSpec } from "@clarkcant/contracts";
 
 /**
  * What a column is called in code, read as words.
@@ -13,12 +13,15 @@ const ORDINARY = new Set((
   "id key code sku no num number index row rank order name title label text type kind group category status state note notes comment description detail details " +
   "price cost fee fare rate amount total sum subtotal tax vat discount budget value unit units currency qty quantity count percent pct ratio share weight score rating " +
   "date day days week month quarter year time start end from to due duration length hours minutes seconds created updated " +
-  "place city country region address lat lng lon latitude longitude picture image photo url link file " +
-  "item items product service job task stage step phase scene room seat line part client customer supplier vendor partner person people guest member team owner " +
+  "place zone city country region address lat lng lon latitude longitude picture image photo url link file " +
+  "stay night booking trip visit quote order invoice payment expense item items product service job task stage step phase scene room seat line part client customer supplier vendor partner person people guest member team owner " +
   "width height depth size area distance color min max avg average average per of in on at by and is has use used done active net gross " +
   // Left out where the same letters are also somebody's name: "nam", "thanh", "anh", "chi", "thu", "han".
   "ma so stt ten loai nhom hang muc trang thai ghi chu gia don tien phi thue tong cong luong ty le ngay thang gio phut bat dau ket thuc dia pho cot"
 ).split(" "));
+
+/** One of these words, or several of it: a table is often called "jobs". */
+const ordinary = (word: string): boolean => ORDINARY.has(word) || ORDINARY.has(word.replace(/s$/u, ""));
 
 /** The words of a name however it joins them: `gia_an_phu`, `giaAnPhu` and "Giá An Phú" are the same three. */
 export function nameWords(text: string): string[] {
@@ -33,8 +36,26 @@ export function labelSays(label: string, key: string): boolean {
   return words.join("") === said.join("") || words.every((word) => said.includes(word));
 }
 
-/** Whether a name in code says something a person should see: more than its label does, and more than any table would. */
-export const saysMore = (key: string, label: string): boolean => !labelSays(label, key) && !nameWords(key).every((word) => ORDINARY.has(word));
+/** Digits as long as a phone number, an amount or an account. A year or a counter is shorter. */
+const LONG_NUMBER = /\d{5,}/gu;
+const inOrder = (words: readonly string[], said: readonly string[]): boolean => {
+  let at = 0;
+  for (const word of said) if (word === words[at]) at += 1;
+  return at === words.length;
+};
+
+/**
+ * Whether a name in code says something a person should see: more than its label does, and more than any table would. The
+ * letters of "an_phu" also stand in "Phụ phí ăn uống", so words that only the label shares count when it has them in the
+ * same order.
+ */
+export function saysMore(key: string, label: string): boolean {
+  if ((key.match(LONG_NUMBER) ?? []).some((digits) => !label.replace(/\D/gu, "").includes(digits))) return true;
+  const said = nameWords(label);
+  if (nameWords(key).join("") === said.join("")) return false;
+  const own = nameWords(key).filter((word) => !ordinary(word));
+  return own.length > 0 && !(labelSays(label, key) && inOrder(own, said));
+}
 
 /** The text values of the first rows, as the words a name in code could have been made from. */
 export class NamedInRows {
@@ -83,3 +104,44 @@ export function renameColumn(data: CompositionDataSpec, from: string, to: string
   });
   return { ...data, tables: data.tables.map(table), ...(data.transforms === undefined ? {} : { transforms: inFormulas(data.transforms, from, to) }) };
 }
+
+/** Words the state behind a control is commonly named with, besides those of any table. */
+const STATE_WORDS = new Set("query search filter find pick picked picker choice choose chosen select selected selection current active open shown show view focus mode tab toggle text input previous last first next all".split(" "));
+
+/**
+ * A layout whose tables, state and gaps have plain names in code where theirs said more than anybody sees.
+ *
+ * Nobody reads these names and nothing outside the layout uses them, so there is nothing to ask: `jobs_an_phu` becomes
+ * `table-1` everywhere it is named, and what the layout does stays the same.
+ */
+export function withPlainNames(spec: SurfaceCompositionSpec): SurfaceCompositionSpec {
+  const { data, graph } = spec;
+  const plain = (keys: readonly string[], base: string, says: (key: string) => boolean): Map<string, string> => {
+    const free = keys.map((_, index) => `${base}${String(index + 1)}`).concat(keys.map((_, index) => `${base}${String(keys.length + index + 1)}`)).filter((name) => !keys.includes(name));
+    return new Map(keys.filter(says).map((key, index) => [key, free[index] ?? key] as const));
+  };
+  const labels = new Map(data?.tables.map((table) => [table.key, table.label]));
+  const tables = plain([...labels.keys()], "table-", (key) => saysMore(key, labels.get(key) ?? ""));
+  const state = plain(Object.keys(graph?.state ?? {}), "state", (key) => (key.match(LONG_NUMBER) ?? []).length > 0 || nameWords(key).some((word) => !ordinary(word) && !STATE_WORDS.has(word)));
+  const gaps = plain((data?.gaps ?? []).map((gap) => gap.id), "gap-", (id) => saysMore(id, data?.gaps?.find((gap) => gap.id === id)?.need ?? ""));
+  if (tables.size + state.size + gaps.size === 0) return spec;
+
+  const swapped = <T>(value: T, names: ReadonlyMap<string, string>, at: ReadonlySet<string>): T =>
+    [...names].reduce((next, [from, to]) => renamed(next, from, to, (key) => at.has(key)), value);
+  const inTables = <T>(value: T): T => swapped(swapped(value, tables, NAMES_TABLE), state, NAMES_INPUT);
+  const table = (key: string): string => tables.get(key) ?? key;
+  return {
+    ...spec,
+    ...(data === undefined ? {} : { data: { ...inTables(data), tables: data.tables.map((entry) => ({ ...inTables(entry), key: table(entry.key) })), ...(data.gaps === undefined ? {} : { gaps: data.gaps.map((gap) => ({ ...gap, id: gaps.get(gap.id) ?? gap.id })) }) } }),
+    ...(spec.tableSources === undefined ? {} : { tableSources: spec.tableSources.map((source) => ({ ...source, table: table(source.table) })) }),
+    ...(graph === undefined ? {} : { graph: {
+      ...graph,
+      state: Object.fromEntries(Object.entries(graph.state).map(([key, declared]) => [state.get(key) ?? key, declared])),
+      on: swapped(graph.on, state, NAMES_STATE), feed: swapped(graph.feed, state, NAMES_STATE),
+    } }),
+    sections: spec.sections.map((section) => (section.rowsFrom === undefined ? section : { ...section, rowsFrom: { ...section.rowsFrom, tables: section.rowsFrom.tables.map(table) } })),
+  };
+}
+const NAMES_TABLE = new Set(["table", "from"]);
+const NAMES_INPUT = new Set(["input"]);
+const NAMES_STATE = new Set(["key", "from", "previous"]);

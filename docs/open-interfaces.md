@@ -317,11 +317,11 @@ the agent's `control_app`:
 | `lens.undo` | Takes the last choice back |
 
 **Words that do not settle it.** The node looks for what a person says in names, summaries, table titles and column names.
-When exactly one item answers, it opens, and no model is asked. When several answer as well as each other, or only the
-kind of thing fits, a sentence goes on as the ordinary turn it would have been. There Clark can call `control_app`, which
+When exactly one item answers all of them, it opens, and no model is asked. When several answer as well as each other, or
+a word is left over ("the quote from Việt Đức" beside a quote from Hoà Phát), a sentence goes on as the ordinary turn it would have been. There Clark can call `control_app`, which
 answers unsettled words with a bounded list (at most 30 items: id, name, kind and a short description, as data), and
 either opens one by `canvasItemId` or asks which was meant. The list holds only what the canvas itself shows. A press or
-`/canvas` command says which ones could be meant and opens none.
+`/canvas` command says which ones could be meant, or which came closest, and opens none.
 
 **A widget the chat could not take over** stays on the canvas, which stays open and says so until the next try.
 

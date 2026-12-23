@@ -897,7 +897,8 @@ than a page can redo while a person drags.
   unmapped and gets no pin, and a missing `required` value is asked for on the surface.
   "From the person" is checked on the node: Clark may say it only of a value that is in the person's own messages in the
   conversation, in a text, CSV or PDF file they sent there, or that they typed into a surface. Numbers count in either
-  language's style ("1.200.000", "1,200,000", "1,2 triệu"). Any other value is kept and marked as assumed, value by value,
+  language's style ("1.200.000", "1,200,000", "1,2 triệu"). A name counts when it was said as a name, not when its words
+  stand apart in a text, and a day said without a year counts for the year around it. Any other value is kept and marked as assumed, value by value,
   and `edit_view` says which. What a reply or a program wrote is no evidence, and a picture or recording cannot be read as one.
   The person can confirm an assumed value as it stands. A total added up while a value is empty names that value, and one
   labelled in another unit than what it adds up is refused.

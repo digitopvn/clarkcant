@@ -323,11 +323,11 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `lens.undo` | Trả lại lựa chọn trước |
 
 **Khi lời nói chưa đủ rõ.** Node tìm điều người dùng nói trong tên, phần tóm tắt, tên bảng và tên cột. Khi đúng một mục khớp
-thì mục đó được mở, không hỏi model nào. Khi nhiều mục khớp ngang nhau, hoặc chỉ khớp loại của mục, câu nói đi tiếp thành
-lượt bình thường như vốn có. Ở lượt đó Clark gọi được `control_app`; với lời chưa rõ, công cụ này trả về một danh sách có
+hết các từ đó thì mục đó được mở, không hỏi model nào. Khi nhiều mục khớp ngang nhau, hoặc còn từ không khớp ("báo giá Việt
+Đức" khi canvas chỉ có báo giá Hoà Phát), câu nói đi tiếp thành lượt bình thường như vốn có. Ở lượt đó Clark gọi được `control_app`; với lời chưa rõ, công cụ này trả về một danh sách có
 giới hạn (nhiều nhất 30 mục: id, tên, loại và mô tả ngắn, dưới dạng dữ liệu), rồi Clark mở một mục bằng `canvasItemId` hoặc
 hỏi lại ý người dùng là mục nào. Danh sách chỉ gồm những gì chính canvas đang hiện. Một lần bấm hay lệnh `/canvas` thì nêu
-những mục có thể là mục được nói tới và không mở mục nào.
+những mục có thể là mục được nói tới, hoặc mục gần nhất, và không mở mục nào.
 
 **Widget mà chat chưa nhận được** vẫn ở trên canvas; canvas vẫn mở và nói rõ điều đó cho tới lần thử tiếp theo.
 

@@ -202,7 +202,7 @@ This records which parts of §4 are already in the repo and which are still desi
     currency is kept as it is in the new data, the formulas follow; ones that would mix two currencies wait for a rate.
     Pictures and crops in a table are left behind. A column of dates stays one.
   - The person sees every word that travels before the tool is saved, a column's name in code included when it says more
-    than its label, and can change it.
+    than its label, and can change it. Tables and state behind controls, whose names in code nobody sees, get plain ones.
   - Versions are immutable: an edit, a restore and an undo each add one. A variant remembers the column names, units and
     words of a fit, without its data, and leaves the first tool as it was.
   - A tool whose part was removed, turned off, withdrawn or changed says which part, names the ones that still work, and
