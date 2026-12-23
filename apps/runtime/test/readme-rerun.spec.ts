@@ -216,7 +216,7 @@ describe("asking for the same README images again", () => {
     const first = await ask([home.ref]);
     await settle();
     const draft = draftOf(first.taskId!);
-    const [{ path }] = pictures(draft.readme) as [{ path: string }];
+    const { path } = pictures(draft.readme)[0]!;
     mkdirSync(join(repo, path, ".."), { recursive: true });
     writeFileSync(join(repo, path), home.bytes);
     const merged = draft.readme.replace("## Screenshots", "## Xem thử Harbor");
