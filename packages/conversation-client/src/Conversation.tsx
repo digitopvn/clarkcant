@@ -238,15 +238,16 @@ export function Conversation({
   canvas.chat.current = { conversationId, messages: blocks };
   const pins = timeline?.pins ?? [];
   const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
-  // What is open on its own comes before what is only chosen on the canvas beside it.
-  const expandedMiniApp = canvas.presented === undefined && focusedInstanceId !== undefined && instanceById.get(focusedInstanceId)?.definitionId === COMPOSED ? focusedInstanceId : undefined;
+  // What is open on its own comes before what is only chosen on the canvas beside it, but not when the canvas covers it.
+  const chatCovered = canvas.open && canvas.place === "instead";
+  const expandedMiniApp = !chatCovered && canvas.presented === undefined && focusedInstanceId !== undefined && instanceById.get(focusedInstanceId)?.definitionId === COMPOSED ? focusedInstanceId : undefined;
   const miniAppNow = useRef<string | undefined>(undefined);
   miniAppNow.current = expandedMiniApp ?? canvas.miniApp;
   const openMiniApp = useCallback(() => miniAppNow.current, []);
 
   const { heroPhase, shell, heroOrb, composerWrap, orbPlacement, beginHeroExit, resetHero } = useHeroOrbLayout(
     blocks.length,
-    canvas.open && canvas.place === "instead",
+    chatCovered,
   );
 
   /**

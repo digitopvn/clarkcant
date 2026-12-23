@@ -370,6 +370,34 @@ test("“save this as a tool” is about the mini-app that is open or chosen, wh
   expect(await asked()).toBe(surveyMiniApp.title);
 });
 
+test("“save this as a tool” is about what the canvas shows, not about a mini-app open in the chat it covers", async ({ page }) => {
+  const node = await start("covered", "vi");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, node, "vi");
+  await say(page, `bố cục JSON ${JSON.stringify(quoteMiniApp)}`);
+  await expect(page.locator("[data-save-as-tool]")).toHaveCount(1, { timeout: 40_000 });
+  const put = page.locator("[data-put-on-canvas^='widget:']").last();
+  const quote = String(await put.getAttribute("data-put-on-canvas"));
+  await put.click();
+  const onCanvas = page.locator("[data-canvas-item]");
+  await expect(onCanvas).toHaveCount(1);
+  // Back to the chat, where it stands open.
+  await page.locator("[data-canvas-more]").first().click();
+  await page.locator("[data-menu-entry='chat']").click();
+  await expect(page.locator("[data-pin-live]")).toBeVisible();
+  await say(page, `bố cục JSON ${JSON.stringify(surveyMiniApp)}`);
+  await expect(put).not.toHaveAttribute("data-put-on-canvas", quote, { timeout: 40_000 });
+  await put.click();
+  await expect(onCanvas).toHaveCount(2);
+  await expect(page.locator("[data-canvas='true']")).toHaveAttribute("data-place", "instead");
+
+  await onCanvas.filter({ hasText: surveyMiniApp.title }).locator(".cc-canvas-title").first().click();
+  await expect(page.locator("[data-canvas-chrome='outline']")).toHaveCount(1);
+  await say(page, "lưu cái này thành công cụ");
+  await expect(page.locator("[data-saved-tool-save]")).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("[data-saved-tool-name]")).toHaveValue(surveyMiniApp.title);
+});
+
 test("a tool is changed, compared and restored after the node restarts, then opened in a new conversation from the widget library", async ({ page }, testInfo) => {
   const node = await start("one client", "vi");
   await open(page, node, "vi");
