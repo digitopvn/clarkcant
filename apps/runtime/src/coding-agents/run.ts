@@ -325,7 +325,7 @@ export async function runCodingAgentTask(input: {
   if (!db.isOpen) return failed("no-result");
   // It exited with an error before it opened a session, and this version of it is known not to say why. Nothing of the
   // work was begun then, so this is a start that failed and not work whose outcome nobody knows.
-  const silent = !opened && end.outcome === undefined && !end.endedByHost && (end.exitCode ?? 0) !== 0 && !explainsItsStart(adapter, version);
+  const silent = end.started && !opened && end.outcome === undefined && !end.endedByHost && (end.exitCode ?? 0) !== 0 && !explainsItsStart(adapter, version);
   const verdict = foreign || silent ? "failed" : runVerdict(end);
   const outcome = end.outcome;
   const stopped = input.ending();
