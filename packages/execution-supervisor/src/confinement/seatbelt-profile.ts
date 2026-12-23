@@ -69,7 +69,9 @@ export function seatbeltProfile(input: {
     if (/[\r\n\0]/u.test(path)) throw new Error("a path with a line break cannot be put in a sandbox profile");
   }
   const within = (paths: readonly string[]): string => paths.map((path) => `(subpath ${text(path)})`).join(" ");
-  const onTheWay = [...new Set([...writable, ...readable].flatMap(ancestors))].sort();
+  // Three links into /private that the system's own paths go through: finding a host by name, time zones, Xcode's tools.
+  const links = ["/etc", "/tmp", "/var"];
+  const onTheWay = [...new Set([...links, ...[...writable, ...readable].flatMap(ancestors)])].sort();
   // The last rule that matches wins, so what is hidden comes after what is allowed, and what was chosen on purpose
   // inside something hidden comes after that.
   const reopened = (paths: readonly string[]): string[] =>
@@ -86,6 +88,9 @@ export function seatbeltProfile(input: {
     "(allow pseudo-tty)",
     "(allow ipc-posix-sem)",
     `(allow mach-lookup ${SERVICES.map((name) => `(global-name ${text(name)})`).join(" ")})`,
+    // The loader reads the root folder before a program starts, and ends the program when it may not. This shows the names
+    // of the top folders, which are the same on every Mac, and nothing below them.
+    '(allow file-read* (literal "/"))',
     `(allow file-read-metadata ${onTheWay.map((path) => `(literal ${text(path)})`).join(" ")})`,
     `(allow file-read* ${within(readable)})`,
     `(allow file-read* file-write* ${within(writable)})`,

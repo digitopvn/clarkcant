@@ -13,6 +13,7 @@ import {
 } from "@clarkcant/contracts";
 import type { CoordinationDeps } from "@clarkcant/core";
 import { decideExecution, guardrailCovers, writeRegisteredPreference } from "@clarkcant/core";
+import { setConfinementForTests } from "@clarkcant/execution-supervisor";
 import { migrate, openDatabase, nodeStoreSecretBackend, putSecretMetadata, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "../src/app-intents.ts";
@@ -41,12 +42,15 @@ let dir: string;
 let work: string;
 
 beforeEach(() => {
+  // The policy is what is tested, on a machine that can isolate. One that cannot asks first, which the canary spec covers.
+  setConfinementForTests({ available: true, mechanism: "bubblewrap" });
   dir = mkdtempSync(join(tmpdir(), "clarkcant-command-"));
   work = join(dir, "work");
   mkdirSync(work, { recursive: true });
 });
 
 afterEach(() => {
+  setConfinementForTests(undefined);
   rmSync(dir, { recursive: true, force: true });
 });
 

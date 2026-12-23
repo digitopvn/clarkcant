@@ -275,10 +275,25 @@ describe.skipIf(!held)("a confined command is still a command", () => {
     expect(await running).toMatchObject({ stopped: true });
   }, 15_000);
 
-  it("reports its own exit code, and says which file went with its private home folder", async () => {
+  it("takes what it left running with it, instead of waiting for that until the time limit", async () => {
+    const late = join(project, "late");
+    const outcome = await runCommand(
+      { command: `(sleep 3; touch ${late}) & echo done`, cwd: project, scope: scope() },
+      { timeoutMs: 10_000, maxOutputBytes: 65_536 },
+    );
+    expect(outcome).toMatchObject({ exitCode: 0, timedOut: false, stdout: "done\n" });
+    expect(outcome.durationMs).toBeLessThan(2_900);
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    expect(existsSync(late)).toBe(false);
+  }, 15_000);
+
+  it("reports its own exit code, and says what became of a file it wrote to its home folder", async () => {
     const answer = await command({ command: "echo kept > ~/notes.txt; exit 3" });
     expect(answer.text).toContain("code 3");
-    expect(answer.text).toContain("this file was not kept: notes.txt");
+    // Elsewhere the home folder is a private one that goes with the command. On a Mac the write itself is refused.
+    const state = confinement();
+    if (state.available && state.mechanism === "sandbox-exec") expect(answer.text).toContain("notes.txt: Operation not permitted");
+    else expect(answer.text).toContain("this file was not kept: notes.txt");
   });
 });
 
@@ -299,7 +314,8 @@ describe("a machine that cannot isolate", () => {
       type: "approval-card",
       operationDescription: expect.stringContaining("cannot keep the command inside its project folder (no isolation tool such as bubblewrap is installed)"),
     });
-    expect(await approve(asked.hostCard)).toMatchObject({ ok: true, outcome: { stdout: "open\n" } });
+    // The Windows shell ends its line with a carriage return as well.
+    expect(await approve(asked.hostCard)).toMatchObject({ ok: true, outcome: { stdout: expect.stringMatching(/^open\r?\n$/u) } });
   });
 
   it("runs without asking once the owner has said so, and still asks for what was meant to reach further", async () => {
