@@ -514,6 +514,8 @@ test("everything is done from the keyboard, without movement and without a micro
 
   // Make two notes, each with words, a name and a place of its own.
   for (const [words, name] of [["Sơn tường", "Việc tuần này"], ["Mua bàn ghế", "Mua sắm"]] as const) {
+    // Until the canvas has been read there is nothing to add to, and a button that is off takes no focus.
+    await expect(page.locator("[data-canvas-tool='add']")).toBeEnabled();
     await page.locator("[data-canvas-tool='add']").focus();
     await page.keyboard.press("Enter");
     await expect(page.getByRole("menuitem", { name: "Ghi chú mới" })).toBeFocused();
