@@ -226,11 +226,7 @@ export function fillTables(request: {
       problems.push(`"${table.label}" has no data`);
       return table;
     }
-    // A date column holds days. A file that also wrote the hour still says which day it was, where it was written.
-    const dated = table.columns.filter((column) => column.type === "date" && column.calculate === undefined).map((column) => column.key);
-    rows[table.key] = dated.length === 0 ? given.rows : given.rows.map((row) => ({
-      ...row, ...Object.fromEntries(dated.map((key) => [key, typeof row[key] === "string" ? row[key].slice(0, 10) : row[key] ?? null])),
-    }));
+    rows[table.key] = given.rows;
     sources.push({ table: table.key, ref: request.datasetOf(given).datasetId });
     const { rowId, ...kept } = table;
     return {

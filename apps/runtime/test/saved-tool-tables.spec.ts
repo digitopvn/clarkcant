@@ -226,6 +226,30 @@ describe("a tool made from tables a person changed", () => {
     expect([column(spec, "items", "price")?.unit, column(spec, "items", "cost")?.unit, spec.data?.tables[0]?.totals?.[0]?.unit, column(spec, "zones", "fee")?.unit]).toEqual(["EUR", "EUR", "EUR", "EUR"]);
   });
 
+  it("keeps a column of dates one of dates, reads another file's own way of writing them and asks where a day could be two", async () => {
+    const instanceId = first.compose({
+      title: "Đặt phòng", data: { stays: { rows: [{ room: "Sen", from: "2/10/2026", to: "5/10/2026" }] } },
+      tables: [{ key: "stays", label: "Đặt phòng", origin: "user", rank: { by: { field: "from" }, order: "asc", label: "Sớm nhất trước" }, columns: [
+        { key: "room", label: "Phòng", type: "text" }, { key: "from", label: "Nhận phòng", type: "date" }, { key: "to", label: "Trả phòng", type: "date" },
+        { key: "nights", label: "Số đêm", type: "number", calculate: { op: "days-between", args: [{ field: "from" }, { field: "to" }] } },
+      ] }],
+      layout: { kind: "widget", widget: "canvas.table@1", rows: "stays" },
+    });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Đặt phòng" });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const file = await exported(first, saved.body.toolId);
+    expect(column(file.tool.composition, "stays", "from")?.type).toBe("date");
+    expect(JSON.stringify(file)).not.toContain("2026-10");
+    const from = (text: string) => ({ sources: [{ sourceId: "file", name: "phong.csv", text }], bindings: [{ inputId: "data-1", sourceId: "file" }] });
+    const unsure = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, from("Phòng,Nhận phòng,Trả phòng\nMai,3/4/2026,4/4/2026"));
+    expect(unsure.body.ready, JSON.stringify(unsure.body)).toBe(false);
+    const opened = await open(first, saved.body.toolId, from("Phòng,Nhận phòng,Trả phòng\nMai,28/11/2026,30/11/2026\nCúc,3/4/2026,10/4/2026"));
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const [stays] = (await first.live(opened.body.instanceId)).tables;
+    expect(stays?.rows.map((row) => [row.cells.from, row.cells.nights])).toEqual([["2026-11-28", 2], ["2026-04-03", 7]]);
+    expect(stays?.ranked.map((row) => row.cells.room)).toEqual(["Cúc", "Mai"]);
+  });
+
   it("does not add an amount written into a formula to money in another currency", async () => {
     const instanceId = first.compose({
       title: "Vé xe", data: { trips: { rows: [{ seat: "A", fare: 100 }] } },

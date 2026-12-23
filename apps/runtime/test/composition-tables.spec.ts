@@ -204,6 +204,16 @@ describe("refusing a surface that could not work or was not asked for", () => {
     expect(refusal(changed((proposal) => { calculate(proposal, "tax", { op: "multiply", args: [{ field: "price" }, 2] }); }))).toMatch(/no field "price"; the fields are .*duration/u);
   });
 
+  it("refuses a formula that adds amounts in two units, naming both, and takes it with a rate", () => {
+    const paid = (rate: number | undefined) => changed((proposal) => {
+      proposal.data.scenes = { rows: [{ id: "s1", name: "Opening", start: 0, duration: 8, rate: 40, crew: 500000 }, { id: "s2", name: "Shop", start: 8, duration: 12, rate: 40, crew: 700000 }] };
+      (proposal.props.tables[0]?.columns as Record<string, unknown>[]).push({ key: "crew", label: "Crew", type: "number", unit: "VND" });
+      calculate(proposal, "paid", { op: "add", args: [rate === undefined ? { field: "cost" } : { op: "multiply", args: [{ field: "cost" }, rate] }, { field: "crew" }] });
+    });
+    expect(refusal(paid(undefined))).toMatch(/"cost" in USD and "crew" in VND; multiply one of them by a rate/u);
+    expect(compose(paid(26000))).toMatchObject({ ok: true });
+  });
+
   it("refuses code where a calculation belongs", () => {
     expect(refusal(changed((proposal) => { calculate(proposal, "tax", "duration * 2"); }))).toContain("number column and its calculation gives text");
     expect(refusal(changed((proposal) => { calculate(proposal, "tax", { op: "eval", args: ["process.exit()"] }); }))).toContain('"eval" is not an operation');
@@ -234,6 +244,62 @@ describe("refusing a surface that could not work or was not asked for", () => {
 
   it("refuses a row that follows one that is not there", () => {
     expect(refusal(changed((proposal) => { proposal.data.voice = { rows: [{ id: "v1", line: "Welcome", scene: "s9", start: 0, duration: 7 }] }; }))).toContain('follows "s9", which is no row of "scenes"');
+  });
+});
+
+describe("dates as people write them", () => {
+  const TRIPS = (dates: readonly (string | null)[], table: Record<string, unknown> = {}): Proposal => ({
+    data: { trips: { rows: dates.map((from, index) => ({ id: `t${String(index + 1)}`, from, nights: index + 1 })) } },
+    props: {
+      title: "Lịch đi",
+      layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: "trips", props: { title: "Lịch đi" } }] },
+      tables: [{ key: "trips", label: "Chuyến đi", rank: { by: { field: "from" }, order: "asc", label: "Sớm nhất trước" }, ...table }],
+    },
+  });
+  const speak = (value: "en" | "vi") => handleRequest({ services, now: () => AT }, {
+    method: "PUT", path: "/preferences/experience.language", query: {}, headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, "content-type": "application/json" }, body: JSON.stringify({ value }),
+  });
+  const refused = (proposal: Proposal): string => {
+    const outcome = compose(proposal);
+    expect(outcome.ok).toBe(false);
+    return outcome.ok ? "" : outcome.problems?.join("; ") ?? "";
+  };
+
+  it("reads them once, keeps them year first, sorts by the day and says them in the person's language", async () => {
+    const instanceId = place(TRIPS(["3/4/2026", "28 tháng 2 năm 2026", null, "2026-03-15"]));
+    const { spec } = await live(instanceId);
+    expect(spec.data?.tables[0]?.columns.find((column) => column.key === "from")?.type).toBe("date");
+    const document = await documentOf(instanceId);
+    expect(document.tables.trips?.map((row) => row.cells.from)).toEqual(["2026-04-03", "2026-02-28", null, "2026-03-15"]);
+    if (spec.data === undefined) throw new Error("no tables");
+    expect(deriveTables(spec.data, document.tables)[0]?.ranked.map((row) => row.id)).toEqual(["t2", "t4", "t1", "t3"]);
+    expect((await tool().execute({ action: "read" })).text).toContain("2026-04-03");
+  });
+
+  it("asks which day is meant where a file or an English writer leaves two, unless the column settles it", async () => {
+    const either = /"3\/4\/2026" in "from" could be .*2026-04-03.*2026-03-04.*ask the person which they mean/u;
+    expect(refused(TRIPS(["3/4/2026"], { origin: "file" }))).toMatch(either);
+    expect((await speak("en")).status).toBe(200);
+    expect(refused(TRIPS(["3/4/2026"]))).toMatch(either);
+    const settled = place(TRIPS(["3/4/2026", "25/4/2026"], { origin: "file" }));
+    expect((await documentOf(settled)).tables.trips?.map((row) => row.cells.from)).toEqual(["2026-04-03", "2026-04-25"]);
+  });
+
+  it("does not let a choice go on comparing with the date as it was written", () => {
+    const proposal = TRIPS(["3/4/2026"]);
+    (proposal.props.layout as { children: unknown[] }).children.push({ kind: "widget", widget: "canvas.choice@1", props: { label: "Ngày", options: [{ value: "3/4/2026", label: "3/4" }, { value: "all", label: "Tất cả" }] } });
+    expect(refused(proposal)).toContain('give it "value":"2026-04-03"');
+  });
+
+  it("keeps a day said in a change as a day, and asks where it could be two", async () => {
+    const instanceId = place(TRIPS(["2026-04-10"]));
+    const change = { kind: "set", table: "trips", row: "t1", cells: { from: "3/4/2026" } };
+    expect((await tool().execute({ action: "edit", edit: change })).text).toContain("Done");
+    expect(cell(await documentOf(instanceId), "trips", "t1", "from")).toBe("2026-04-03");
+    await speak("en");
+    const asked = (await tool().execute({ action: "edit", edit: { ...change, cells: { from: "5/6/2026" } } })).text;
+    expect(asked).toMatch(/could be Jun 5, 2026 \(2026-06-05\) or May 6, 2026 \(2026-05-06\); ask the person/u);
+    expect(cell(await documentOf(instanceId), "trips", "t1", "from")).toBe("2026-04-03");
   });
 });
 
