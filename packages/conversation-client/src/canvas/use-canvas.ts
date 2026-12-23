@@ -43,6 +43,8 @@ export interface Canvas {
   running: readonly string[];
   /** The widget it shows on its own, when it is one of this conversation's. */
   presented: string | undefined;
+  /** The mini-app shown on its own or chosen there, whichever conversation it came from. */
+  miniApp: string | undefined;
   /** Set on every render of the conversation, and read when something is asked for. */
   chat: RefObject<CanvasChat>;
   /** The canvas's part in `useAppIntentSurfaces`. */
@@ -114,6 +116,8 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
   const known = useSyncExternalStore(subscribe, () => controller.getState().known);
   const running = useSyncExternalStore(subscribe, () => controller.widgetsOf(chat.current.conversationId));
   const presented = useSyncExternalStore(subscribe, () => controller.presents(chat.current.conversationId));
+
+  const miniApp = useSyncExternalStore(subscribe, controller.miniApp);
 
   useEffect(() => {
     if (!open) return;
@@ -188,5 +192,5 @@ export function useCanvas(client: GatewayClient, conversationId: string | undefi
     }),
     [controller],
   );
-  return { controller, clientId, offered, refreshOffered, open, place, known, running, presented, chat, intents: calls.intents, puts: offered ? calls.puts : undefined };
+  return { controller, clientId, offered, refreshOffered, open, place, known, running, presented, miniApp, chat, intents: calls.intents, puts: offered ? calls.puts : undefined };
 }

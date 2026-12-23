@@ -5,8 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 
 import type { Instant } from "@clarkcant/contracts";
 import { createTask } from "@clarkcant/core";
-import { allRows, getPeerAllowance, getTask, putPeerAllowance } from "@clarkcant/storage";
+import { allRows, getPeer, getPeerAllowance, getTask, putPeerAllowance } from "@clarkcant/storage";
 
+import { tellPairingEnded } from "../src/pairing-farewell.ts";
 import { type LiveNode, call, identityOf, pair, tokenFor } from "./live-nodes.ts";
 import { type MeshNode, allow, conversation, meshNodes, said, setCost, showTask, tasksOn, twoMachines, waitUntil } from "./mesh-nodes.ts";
 
@@ -251,14 +252,104 @@ describe("what a machine that was handed work may do with it", { timeout: 60_000
 });
 
 describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
+  /** Whether this machine still holds a pairing with that one. */
+  const pairedWith = (node: LiveNode, other: LiveNode): boolean => getPeer(node.services.runtime.db, identityOf(other).nodeId)?.revokedAt === null;
+  const endOn = async (node: MeshNode, other: LiveNode): Promise<void> => {
+    expect((await node.ask("POST", `/peers/${identityOf(other).nodeId}/revoke`)).status).toBe(200);
+  };
+  const endedNotices = (node: LiveNode, other: LiveNode): { title: string; body: string }[] =>
+    allRows<{ title: string; body: string }>(node.services.runtime.db, `SELECT title, body FROM notifications WHERE dedup_key LIKE 'pairing-ended:${identityOf(other).nodeId}:%'`);
+  /** As a machine that is off: the address it was at does not answer. */
+  const moveAway = (node: LiveNode, other: LiveNode, endpoint: string): void => {
+    node.services.runtime.db.prepare("UPDATE peers SET endpoint = ? WHERE peer_node_id = ?").run(endpoint, identityOf(other).nodeId);
+  };
+  const OFF = "http://127.0.0.1:9";
+
+  it("ends the pairing on the other machine too, stops the work there, and tells its owner once", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    await allow(gpu, onGpu, home);
+    expect((await home.ask("POST", "/mesh/tasks", there(gpu, onHome))).status).toBe(201);
+    await waitUntil(() => gpu.runs() === 1, "the task to run there");
+
+    await endOn(home, gpu);
+    await waitUntil(() => !pairedWith(gpu, home), "the other machine to hear of it");
+    expect(tasksOn(gpu).map((task) => task.state)).toEqual(["cancel_requested"]);
+    expect(getPeerAllowance(gpu.services.runtime.db, identityOf(home).nodeId)?.revokedAt).toBeDefined();
+    expect(endedNotices(gpu, home)).toEqual([{ title: "Một máy đã ngừng ghép với máy này", body: expect.stringContaining(identityOf(home).label) as string }]);
+    // Nobody is told about what they did themselves, also not by the other machine saying it back.
+    expect(endedNotices(home, gpu)).toEqual([]);
+
+    // Said again, with a token that opens nothing any more.
+    expect((await call(gpu, "/peers/ended", { token: tokenFor(home, gpu) })).status).toBe(401);
+    expect(endedNotices(gpu, home)).toHaveLength(1);
+  });
+
+  it("is ended by nobody but the machine it is with", async () => {
+    const { home, gpu } = await twoMachines(nodes);
+    for (const token of [undefined, "", "somebody-else", gpu.token]) {
+      expect((await call(gpu, "/peers/ended", token === undefined ? {} : { token })).status).toBe(401);
+    }
+    expect(pairedWith(gpu, home)).toBe(true);
+  });
+
+  it("is told later to a machine that was off, and not after the two were paired again", async () => {
+    const { home, gpu } = await twoMachines(nodes);
+    const gpuId = identityOf(gpu).nodeId;
+    moveAway(home, gpu, OFF);
+    await endOn(home, gpu);
+    let tries = 0;
+    const counted: typeof fetch = (input, init) => {
+      tries += 1;
+      // Back on after the first try.
+      if (tries === 2) return fetch(`${gpu.base}/peers/ended`, init);
+      return fetch(input, init);
+    };
+    tellPairingEnded(home.services, gpuId, { fetchImpl: counted, sayAgainMs: [20, 20, 20] });
+    await waitUntil(() => !pairedWith(gpu, home), "the machine that was off to hear of it");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(tries).toBe(2);
+
+    await pair(home, gpu, { advertise: true });
+    moveAway(home, gpu, OFF);
+    await endOn(home, gpu);
+    tries = 0;
+    const off: typeof fetch = () => {
+      tries += 1;
+      return Promise.reject(new TypeError("fetch failed"));
+    };
+    tellPairingEnded(home.services, gpuId, { fetchImpl: off, sayAgainMs: [200, 20, 20] });
+    await waitUntil(() => tries === 1, "the first try");
+    await pair(home, gpu, { advertise: true });
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(tries).toBe(1);
+    expect(pairedWith(gpu, home)).toBe(true);
+  });
+
+  it("stays ended here when the other machine's build is not told such things", async () => {
+    const { home, gpu } = await twoMachines(nodes);
+    await answersInstead(home, gpu, { status: 404, body: { code: "NOT_FOUND" } });
+    let tries = 0;
+    const counted: typeof fetch = (input, init) => {
+      tries += 1;
+      return fetch(input, init);
+    };
+    await endOn(home, gpu);
+    tellPairingEnded(home.services, identityOf(gpu).nodeId, { fetchImpl: counted, sayAgainMs: [10, 10] });
+    await waitUntil(() => tries === 1, "the first try");
+    await new Promise((resolve) => setTimeout(resolve, 80));
+    expect(tries).toBe(1);
+    expect(pairedWith(home, gpu)).toBe(false);
+  });
+
   it("stops the work it was handed, and finds nothing allowed when it is paired again", async () => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
     await allow(gpu, onGpu, home);
     expect((await home.ask("POST", "/mesh/tasks", there(gpu, onHome))).status).toBe(201);
     await waitUntil(() => gpu.runs() === 1, "the task to run there");
 
-    // The owner of the machine that runs it is done with the other one.
-    expect((await gpu.ask("POST", `/peers/${identityOf(home).nodeId}/revoke`)).status).toBe(200);
+    // The owner of the machine that runs it is done with the other one, which is off and does not hear of it.
+    moveAway(gpu, home, OFF);
+    await endOn(gpu, home);
     expect(tasksOn(gpu).map((task) => task.state)).toEqual(["cancel_requested"]);
 
     // The other one is told that, and not that the machine is off or needs updating.

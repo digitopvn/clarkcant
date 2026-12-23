@@ -86,12 +86,14 @@ export interface NoticeText {
     tokenRefused: (secretName: string, repository: string, status: number) => string;
     refused: (repository: string, status: number) => string;
   };
+  /** The owner of a paired machine ended the pairing there (`pairing-farewell.ts`). */
+  pairingEnded: { title: string; body: (name: string) => string };
   /** Messages between paired nodes that were given up on, and a pairing stuck on one (`peer-skip.ts`). */
   peerSkip: {
     /** Each kind of message, in words the owner reads. */
     kindWords: Record<PeerSkipLost["kind"], string>;
-    /** The task a lost message was about, after its kind. */
-    forTask: (taskId: string) => string;
+    /** The task a lost message was about, after its kind: by its own words, quoted. */
+    forTask: (work: string) => string;
     howMany: (count: number) => string;
     andMore: (rest: number) => string;
     settledOut: string;
@@ -250,6 +252,12 @@ const VI: NoticeText = {
     refused: (repository, status) =>
       `GitHub không cho node này đọc sự kiện của ${repository} (${String(status)}). Nếu đây là repository riêng tư, hãy nói với Clark để lưu token GitHub cho việc theo dõi repository này; node thử lại ngay khi có token.`,
   },
+  pairingEnded: {
+    title: "Một máy đã ngừng ghép với máy này",
+    body: (name) =>
+      `Có người đã ngừng ghép ở ${name}. Hai máy không giao việc cho nhau nữa: việc ${name} nhờ máy này đang được dừng, ` +
+      `và những gì bạn cho phép ${name} cũng hết hiệu lực. Muốn dùng tiếp, hãy ghép hai máy lần nữa trong Cài đặt.`,
+  },
   peerSkip: {
     kindWords: {
       handshake: "lời chào kết nối",
@@ -271,7 +279,7 @@ const VI: NoticeText = {
       signal: "tín hiệu",
       notice: "thông báo",
     },
-    forTask: (taskId) => ` (việc ${taskId})`,
+    forTask: (work) => ` (việc ${work})`,
     howMany: (count) => (count === 1 ? "một tin" : `${String(count)} tin`),
     andMore: (rest) => `và ${String(rest)} tin khác`,
     settledOut: "Việc giao đi hoặc lệnh dừng bị mất đã được chốt trong hội thoại của việc đó.",
@@ -437,6 +445,12 @@ const EN: NoticeText = {
     refused: (repository, status) =>
       `GitHub does not let this node read the events of ${repository} (${String(status)}). If this is a private repository, ask Clark to save a GitHub token for watching it; the node tries again as soon as there is one.`,
   },
+  pairingEnded: {
+    title: "A machine ended its pairing with this one",
+    body: (name) =>
+      `Somebody ended the pairing on ${name}. The two machines no longer hand work to each other: what ${name} asked this machine to do is being stopped, ` +
+      `and what you allowed ${name} no longer counts. To go on using them together, pair them again in Settings.`,
+  },
   peerSkip: {
     kindWords: {
       handshake: "a connection greeting",
@@ -458,7 +472,7 @@ const EN: NoticeText = {
       signal: "a signal",
       notice: "a notice",
     },
-    forTask: (taskId) => ` (task ${taskId})`,
+    forTask: (work) => ` (${work})`,
     howMany: (count) => (count === 1 ? "one message" : `${String(count)} messages`),
     andMore: (rest) => `and ${String(rest)} more`,
     settledOut: "A lost hand-over or stop request has been settled in that task's conversation.",

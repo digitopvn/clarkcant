@@ -103,6 +103,55 @@ describe("a request that names no path here", () => {
   });
 });
 
+const UPGRADE = ["Connection: Upgrade", "Upgrade: websocket", "Sec-WebSocket-Version: 13", "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ=="];
+
+describe("a socket asked for on a path that has none", () => {
+  /** What the caller got back, and that the node ended the connection without the caller closing its own side. */
+  function askForSocket(path: string): Promise<{ answer: string; ended: boolean }> {
+    return new Promise((resolve, reject) => {
+      // Half-open on purpose: a caller that never hangs up must not be able to keep the connection.
+      const socket = connect({ port, host: "127.0.0.1", allowHalfOpen: true }, () => socket.write([`GET ${path} HTTP/1.1`, "Host: 127.0.0.1", ...UPGRADE, "", ""].join("\r\n")));
+      let answer = "";
+      socket.setTimeout(3_000, () => { socket.destroy(); resolve({ answer, ended: false }); });
+      socket.on("data", (data) => { answer += data.toString("utf8"); });
+      socket.once("end", () => { socket.destroy(); resolve({ answer, ended: true }); });
+      socket.once("error", reject);
+    });
+  }
+
+  it("is refused by name and closed, whoever asks", async () => {
+    for (const path of ["/", "/nothing-here", "/health", `${API_SOCKET_PATH}/more`]) {
+      const { answer, ended } = await askForSocket(path);
+      expect(answer.split("\r\n")[0], path).toBe("HTTP/1.1 404 Not Found");
+      expect(answer).toContain("NO_SOCKET_HERE");
+      expect(ended, path).toBe(true);
+    }
+    expect(reached).toEqual([]);
+    expect(await sendRaw(API_SOCKET_PATH, UPGRADE)).toBe("HTTP/1.1 101 Switching Protocols");
+  });
+
+  it("leaves the node running when the caller drops the connection in the middle of the refusal", async () => {
+    const thrown: unknown[] = [];
+    const note = (cause: unknown): void => { thrown.push(cause); };
+    process.on("uncaughtException", note);
+    try {
+      for (let caller = 0; caller < 20; caller += 1) {
+        await new Promise<void>((resolve) => {
+          const socket = connect(port, "127.0.0.1", () => {
+            socket.write([`GET ${caller % 2 === 0 ? "/nothing-here" : "//"} HTTP/1.1`, "Host: 127.0.0.1", ...UPGRADE, "", ""].join("\r\n"), () => { socket.resetAndDestroy(); });
+          });
+          socket.once("error", () => undefined);
+          socket.once("close", () => { resolve(); });
+        });
+      }
+      expect(await sendRaw("/health")).toBe("HTTP/1.1 200 OK");
+      expect(thrown).toEqual([]);
+    } finally {
+      process.off("uncaughtException", note);
+    }
+  });
+});
+
 describe("a body from a caller the node does not know", () => {
   it("is held to one bound on every route, and told what the route would have said", async () => {
     for (const path of ["/command", "/conversations/conv_1/messages", "/attachments", "/nothing-here"]) {

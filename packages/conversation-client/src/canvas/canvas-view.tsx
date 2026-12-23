@@ -51,6 +51,8 @@ export interface CanvasViewProps {
   /** Another conversation can be opened, by a host that has more than one. */
   onOpenConversation?: ((conversationId: string) => void) | undefined;
   onClose: () => void;
+  /** Puts numbers on what is shown, to choose by. */
+  onNumber: () => void;
 }
 
 /** On screen, the least width a name can be read in. */
@@ -89,7 +91,7 @@ export function CanvasView(props: CanvasViewProps): ReactElement | null {
   return open ? <OpenCanvas {...props} /> : null;
 }
 
-function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, replying, beside, onOpenConversation, onClose }: CanvasViewProps): ReactElement {
+function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, replying, beside, onOpenConversation, onClose, onNumber }: CanvasViewProps): ReactElement {
   const t = useT();
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
   const root = useRef<HTMLElement>(null);
@@ -287,9 +289,14 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
         // The conversation's open view of it is there before the canvas goes, so the widget moves across instead of ending.
         void client
           .pin(target.conversationId, target.instanceId, "expanded")
-          .then((result) => flushSync(() => applyTimeline(result.timeline)))
-          .catch(() => undefined)
-          .finally(leave);
+          .then(
+            (result) => {
+              flushSync(() => applyTimeline(result.timeline));
+              leave();
+            },
+            // Left now, the canvas would end the widget with nothing in chat to go on with it.
+            () => controller.notMoved(item),
+          );
         return;
       }
       leave();
@@ -317,7 +324,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
       lookName(lookOf(item, entry), t),
       activityOf(entry, t)?.words,
       group === undefined ? undefined : t("canvas.group.label").replace("{title}", groupTitle(group, t)),
-      entry === undefined ? undefined : stateSentence(entry.state, t),
+      entry === undefined ? undefined : stateSentence(entry, t),
       item.pinned ? t("canvas.item.pinned") : undefined,
       view.selection.includes(item.itemId) ? t("canvas.item.chosen") : undefined,
     ]
@@ -342,7 +349,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
         data-canvas-status={store?.status ?? "loading"}
         data-live-count={state.live.size}
       >
-        {focused === undefined && <CanvasToolbar state={state} controller={controller} conversationId={conversationId} onMenu={setMenu} onClose={onClose} />}
+        {focused === undefined && <CanvasToolbar state={state} controller={controller} conversationId={conversationId} onMenu={setMenu} onNumber={onNumber} onClose={onClose} />}
         <CanvasHomeProvider value={home}>
           <div
             ref={stage}

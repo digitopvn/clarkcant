@@ -13,6 +13,7 @@ import {
 } from "./desktop-compact.ts";
 import { clickAppIntent, runAppIntent, type AppIntentHost } from "./app-intents.ts";
 import type { CanvasIntent } from "./canvas/canvas-intent.ts";
+import type { LensIntent } from "./lens/lens-controller.ts";
 import {
   type AppIntentDecision,
   type AppIntentKind,
@@ -178,7 +179,11 @@ export interface AppIntentSurfacesDeps {
   resetAppearance?: () => Promise<void>;
   /** The canvas's own actions (`useCanvasSurface`), and how it is left. Absent where there is no canvas to open. */
   canvas?: { run: (intent: CanvasIntent) => Promise<string | void>; close: () => void } | undefined;
-  /** The newest composed widget in the conversation, which "save this as a tool" is about. */
+  /** The numbers on what is shown (`useTurnScreen`). */
+  lens?: { run: (intent: LensIntent) => string } | undefined;
+  /** The mini-app the person has open or selected, which "save this as a tool" is about; with none, the newest one is. */
+  openMiniApp?: () => string | undefined;
+  /** The newest mini-app in the conversation. */
   latestComposed?: () => string | undefined;
 }
 
@@ -215,6 +220,8 @@ export function useAppIntentSurfaces({
   setColorScheme,
   resetAppearance,
   canvas,
+  lens,
+  openMiniApp,
   latestComposed,
   t,
 }: AppIntentSurfacesDeps): AppIntentSurfacesState {
@@ -438,9 +445,12 @@ export function useAppIntentSurfaces({
       openSavedTools: (target) => openSavedTools(target !== undefined && "toolId" in target ? { view: "tool", toolId: target.toolId } : { view: "list", ...target }),
       ...(latestComposed === undefined ? {} : {
         saveAsTool: (named?: string) => {
-          const instanceId = named ?? latestComposed();
+          const open = named === undefined ? openMiniApp?.() : undefined;
+          const instanceId = named ?? open ?? latestComposed();
           if (instanceId === undefined) throw new Error(t("savedTools.intent.nothingToSave"));
           openSavedTools({ view: "save", instanceId });
+          // Clark asks without seeing the screen, so what it hears back says which one the form is about.
+          return open === undefined ? undefined : t("savedTools.intent.savingOpen");
         },
       }),
       ...(openVoice === undefined ? {} : { openVoice }),
@@ -464,6 +474,21 @@ export function useAppIntentSurfaces({
               setWidgetLibrary(CLOSED_LIBRARY);
               setInboxOpen(false);
               return canvas.run(intent);
+            },
+          }),
+      ...(lens === undefined
+        ? {}
+        : {
+            lens: async (intent: LensIntent) => {
+              // Numbers go on what is under the panels, so those are out of the way first. Nothing else about them moves anything.
+              if (intent.kind === "lens.open") {
+                if (currentMode.current === "orb" || currentMode.current === "compact") await changeMode("expand");
+                cancelPendingSettings();
+                setUiCheckOpen(false);
+                setWidgetLibrary(CLOSED_LIBRARY);
+                setInboxOpen(false);
+              }
+              return lens.run(intent);
             },
           }),
       // The list of themes is the theme picker in Settings, on Experience, with focus on the theme in use.
@@ -503,6 +528,7 @@ export function useAppIntentSurfaces({
     currentMode,
     openWidgetLibrary,
     openSavedTools,
+    openMiniApp,
     latestComposed,
     openSettings,
     requestMode,

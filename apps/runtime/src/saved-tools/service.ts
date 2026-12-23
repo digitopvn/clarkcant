@@ -282,7 +282,16 @@ export function createTool(deps: SavedToolDeps, request: SavedToolCreateRequest)
   const edited = editWords(recipe, request.words ?? []);
   if (!edited.ok) return refuse(400, "SAVED_TOOL_WORD_UNKNOWN", "one of the words is empty or is not on this tool", { path: edited.path });
   const keep = new Set(request.keepWords ?? []);
-  const named = { ...edited.recipe, name: request.name, ...(request.description === undefined || request.description === "" ? {} : { description: request.description }) };
+  const sampled = recipe.inputs.flatMap(({ inputId }) => {
+    const first = (request.sampleInputs ?? []).includes(inputId) ? rows.get(inputId)?.slice(0, MAX_SAVED_TOOL_SAMPLE_ROWS) ?? [] : [];
+    return first.length === 0 ? [] : [{ inputId, rows: first }];
+  });
+  // Renamed before the words are read again, or a column's old name would still be there to repeat the data.
+  const named = renameHeadings({
+    ...edited.recipe, name: request.name,
+    ...(request.description === undefined || request.description === "" ? {} : { description: request.description }),
+    ...(sampled.length === 0 ? {} : { sample: { inputs: sampled } }),
+  }, recipe, request.words ?? []);
   const traces = toolWords(named, values).filter((word) => word.trace !== undefined && !keep.has(word.path));
   for (const [path, text] of [["name", named.name], ["description", named.description ?? ""]] as const) {
     const trace = values.trace(text);
@@ -291,11 +300,7 @@ export function createTool(deps: SavedToolDeps, request: SavedToolCreateRequest)
   if (traces.length > 0) {
     return refuse(409, "SAVED_TOOL_WORDS_REPEAT_DATA", "some words on the tool repeat its data; change them or keep them on purpose", { words: traces });
   }
-  const sampled = recipe.inputs.flatMap(({ inputId }) => {
-    const first = (request.sampleInputs ?? []).includes(inputId) ? rows.get(inputId)?.slice(0, MAX_SAVED_TOOL_SAMPLE_ROWS) ?? [] : [];
-    return first.length === 0 ? [] : [{ inputId, rows: first }];
-  });
-  return insertTool(deps, renameHeadings({ ...named, ...(sampled.length === 0 ? {} : { sample: { inputs: sampled } }) }, recipe, request.words ?? []), "saved");
+  return insertTool(deps, named, "saved");
 }
 
 /* ------------------------------------------------------------------ *

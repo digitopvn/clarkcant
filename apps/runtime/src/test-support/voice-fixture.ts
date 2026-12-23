@@ -28,6 +28,12 @@ import type { VoiceActivity, VoiceProviderAdapter } from "@clarkcant/voice-adapt
 /** How much audio it waits for before answering. One second of 16 kHz PCM16. */
 const ANSWER_AFTER_BYTES = 32_000;
 
+/** A sentence somebody takes their time over, and says once: after it there is only silence. */
+export interface FixtureUtterance {
+  words: string;
+  seconds: number;
+}
+
 /** The tone it sends back, at the provider's output rate. */
 const OUTPUT_SAMPLE_RATE_HZ = 24000;
 const TONE_DURATION_MS = 400;
@@ -74,14 +80,19 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
    * sentence between utterances, which a browser journey cannot do because it cannot pause the capture stream.
    */
   readonly #words: () => string | undefined;
+  readonly #answerAfter: number;
+  /** How many sentences are left to hear. */
+  #left: number;
 
   readonly #transcriptListeners = new Set<(fragment: VoiceTranscriptFragment) => void>();
   readonly #activityListeners = new Set<(event: VoiceActivity) => void>();
   readonly #stateListeners = new Set<(state: VoiceState) => void>();
   readonly #audioListeners = new Set<(pcm16: Uint8Array) => void>();
 
-  constructor(options: { now?: () => Instant; words?: string | (() => string | undefined) } = {}) {
+  constructor(options: { now?: () => Instant; words?: string | (() => string | undefined); seconds?: number } = {}) {
     this.#now = options.now ?? nowInstant;
+    this.#answerAfter = Math.round((options.seconds ?? 1) * ANSWER_AFTER_BYTES);
+    this.#left = options.seconds === undefined ? Infinity : 1;
     const source = options.words ?? DEFAULT_USER_WORDS;
     this.#words = typeof source === "string" ? () => source : source;
   }
@@ -110,15 +121,16 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
    * absence of a reply is a failing signal rather than a passing one.
    */
   sendAudio(frame: Uint8Array): void {
-    if (this.#muted || this.#disconnected || frame.byteLength === 0) return;
+    if (this.#muted || this.#disconnected || frame.byteLength === 0 || this.#left === 0) return;
     if (this.#received === 0) {
       for (const listener of this.#activityListeners) listener({ kind: "start", sample: this.#turnStartBytes / 2 });
     }
     this.#received += frame.byteLength;
-    if (this.#received < ANSWER_AFTER_BYTES) return;
+    if (this.#received < this.#answerAfter) return;
+    this.#left -= 1;
 
-    // The one-second threshold may fall inside a frame. The next turn still starts on the next frame.
-    const endSample = (this.#turnStartBytes + ANSWER_AFTER_BYTES) / 2;
+    // The threshold may fall inside a frame. The next turn still starts on the next frame.
+    const endSample = (this.#turnStartBytes + this.#answerAfter) / 2;
     this.#turnStartBytes += this.#received;
     this.#received = 0;
     for (const listener of this.#activityListeners) listener({ kind: "end", sample: endSample });

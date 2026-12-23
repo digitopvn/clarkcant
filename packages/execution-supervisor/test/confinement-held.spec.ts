@@ -10,6 +10,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { createExecutionScope, type ExecutionScope } from "../src/index.ts";
 import { launcherHolds, launchersOn, launchWith, type Launcher } from "../src/confinement/confine.ts";
+import { xcodeToolRecords } from "../src/confinement/xcode-tools.ts";
 
 /**
  * Whether the operating system holds a process to its scope, by starting real ones that try to leave it.
@@ -67,6 +68,15 @@ describe.runIf(process.platform === "darwin")("a Mac", () => {
   // sandbox-exec comes with macOS, so a profile that does not hold here is a fault of the profile and not a missing tool.
   it("confines a process with the profile written for it", () => {
     expect(launchersOn("darwin").map((launcher) => ({ name: launcher.mechanism, ...launcherHolds(launcher) }))).toEqual([{ name: "sandbox-exec", ok: true }]);
+  });
+
+  it("lets Apple's own git read where it really is instead of looking it up on every call, and not change that", () => {
+    const [record = "none"] = xcodeToolRecords();
+    execFileSync("/usr/bin/git", ["--version"], { stdio: "ignore" });
+    for (const launcher of working) {
+      const ran = run(launcher, `cat '${record}' > /dev/null && echo read; echo x 2>/dev/null >> '${record}' || echo refused; /usr/bin/git --version`);
+      expect(ran.stdout).toMatch(/^read\nrefused\ngit version/u);
+    }
   });
 });
 

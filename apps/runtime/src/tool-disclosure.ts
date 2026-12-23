@@ -94,6 +94,7 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     hints: [
       "giao dien", "cai dat", "settings", "setting", "theme", "mở", "open", "man hinh", "screen", "ui", "nut", "button",
       "ban do", "map", "tile", "tiles", "widget", "widgets", "che do", "dark", "light", "tối", "sáng",
+      "canvas", "quay lai", "tro lai", "xem lai", "go back", "back to",
     ],
     about: "operating the app itself: settings, theme, screens, widgets on screen, map tiles",
   },

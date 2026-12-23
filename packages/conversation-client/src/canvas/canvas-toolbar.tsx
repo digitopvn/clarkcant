@@ -64,11 +64,13 @@ export function Tool({ sign, label, text, shortcut, pressed, disabled, menu, nam
 }
 
 /** What the whole canvas can do, over its top edge. Every one of these also has a key, a typed line or a spoken one. */
-export function CanvasToolbar({ state, controller, conversationId, onMenu, onClose }: {
+export function CanvasToolbar({ state, controller, conversationId, onMenu, onNumber, onClose }: {
   state: CanvasState;
   controller: CanvasController;
   conversationId: string | undefined;
   onMenu: (request: CanvasMenuRequest) => void;
+  /** Puts numbers on what is shown, the way "number everything" does. */
+  onNumber: () => void;
   onClose: () => void;
 }): ReactElement {
   const t = useT();
@@ -101,6 +103,7 @@ export function CanvasToolbar({ state, controller, conversationId, onMenu, onClo
       {state.space === "map" && (
         <Tool name="lasso" sign="lasso" label={t("canvas.tools.lasso")} pressed={state.tool === "select"} disabled={empty} onClick={() => controller.setTool(state.tool === "select" ? "move" : "select")} />
       )}
+      <Tool name="number" sign="number" label={t("canvas.tools.number")} disabled={empty} onClick={onNumber} />
       <Tool name="undo" sign="undo" label={t("canvas.tools.undo")} shortcut="Control+Z" disabled={!state.undoable} onClick={() => controller.undo()} />
     </ToolRow>
   );

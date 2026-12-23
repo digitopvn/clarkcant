@@ -11,10 +11,17 @@ import {
   MAX_TABLE_COLUMNS,
   ROW_ID_FIELD,
   checkCompositionDataSpec,
+  columnDateOrder,
+  compositionUnitProblems,
+  dateOrderOf,
+  isIsoDay,
   partRowsSchema,
+  readWrittenDay,
   startCompositionDocument,
+  writeDay,
 } from "@clarkcant/contracts";
 
+import { type Given, withGivenValues } from "./given-values.ts";
 import type { StatedLayoutDataset } from "./stated-data.ts";
 
 /**
@@ -42,7 +49,9 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 
 /** What a column holds when nobody said: the kind every value in it shares, or text when they differ. */
 function kindOf(rows: readonly Readonly<Record<string, CellValue>>[], field: string): ColumnType {
-  const kinds = new Set(rows.map((row) => row[field]).filter((value) => value !== null && value !== undefined).map((value) => typeof value));
+  const values = rows.map((row) => row[field]).filter((value) => value !== null && value !== undefined && value !== "");
+  if (values.length > 0 && values.every((value) => typeof value === "string" && readWrittenDay(value).kind !== "none")) return "date";
+  const kinds = new Set(values.map((value) => typeof value));
   return kinds.size === 1 && kinds.has("number") ? "number" : kinds.size === 1 && kinds.has("boolean") ? "boolean" : "text";
 }
 
@@ -105,11 +114,54 @@ function resolvePictures(columns: readonly Record<string, unknown>[], rows: Reco
   }
 }
 
+/**
+ * Dates as they were written, read once and kept as `YYYY-MM-DD`, so they sort and count as days.
+ *
+ * What the person wrote is read the way their language writes it, and a file the way the rest of its column shows. A date
+ * that could still be two days is refused with both of them, because only the person knows which one it is.
+ */
+function readDates(columns: readonly Record<string, unknown>[], rows: Record<string, CellValue>[], fromFile: boolean, locale: AppIntentLocale, where: string, problems: string[]): Map<string, string> {
+  const rewritten = new Map<string, string>();
+  for (const column of columns) {
+    if (column.type !== "date" || column.calculate !== undefined) continue;
+    const key = String(column.key);
+    const order = columnDateOrder(rows.map((row) => row[key])) ?? (fromFile || column.origin === "file" ? undefined : dateOrderOf(locale));
+    for (const [index, row] of rows.entries()) {
+      const value = row[key];
+      if (value === null || value === undefined || value === "" || isIsoDay(value)) continue;
+      const read = typeof value === "string" ? readWrittenDay(value, order) : { kind: "none" as const };
+      if (read.kind === "day") {
+        rewritten.set(String(value), read.day);
+        row[key] = read.day;
+        continue;
+      }
+      const at = `${where} row ${String(index + 1)}: "${String(value).slice(0, 40)}"`;
+      problems.push(read.kind === "either"
+        ? `${at} in "${key}" could be ${read.days.map((day) => `${writeDay(day, locale)} (${day})`).join(" or ")}; ask the person which they mean, then give every date in "${key}" as YYYY-MM-DD`
+        : `${at} in "${key}" is not a date; write it as YYYY-MM-DD, or null where it is not known`);
+      break;
+    }
+  }
+  return rewritten;
+}
+
+/** Choices whose value is still a date as it was written: compared with the kept one they would find no row. */
+function choicesAsWritten(node: unknown, rewritten: ReadonlyMap<string, string>): string[] {
+  if (Array.isArray(node)) return node.flatMap((entry) => choicesAsWritten(entry, rewritten));
+  if (!isRecord(node)) return [];
+  const own = typeof node.value === "string" ? rewritten.get(node.value) : undefined;
+  return [
+    ...(own === undefined ? [] : [`a choice has the value "${String(node.value)}", and dates are kept as YYYY-MM-DD; give it "value":"${own}" and leave its label as it is`]),
+    ...Object.values(node).flatMap((entry) => choicesAsWritten(entry, rewritten)),
+  ];
+}
+
 export function readTables(
-  input: { tables?: unknown; transforms?: unknown; gaps?: unknown; state?: unknown },
+  input: { layout?: unknown; tables?: unknown; transforms?: unknown; gaps?: unknown; state?: unknown },
   datasets: ReadonlyMap<string, StatedLayoutDataset>,
   pictures: readonly { imageId: string; altText: string }[],
   locale: AppIntentLocale = "vi",
+  given?: Given,
 ): ReadTablesResult {
   if (input.tables === undefined) {
     const orphans = (["transforms", "gaps"] as const).filter((key) => input[key] !== undefined);
@@ -127,7 +179,8 @@ export function readTables(
       problems.push(`${where} needs a key`);
       return [];
     }
-    const { data: named, ...table } = entry;
+    // Which single values were assumed is worked out by the host, never taken from the proposal.
+    const { data: named, assumed: _assumed, ...table } = entry;
     const name = named === undefined ? entry.key : named;
     const dataset = typeof name === "string" ? datasets.get(name) : undefined;
     if (dataset === undefined) {
@@ -140,6 +193,8 @@ export function readTables(
     if (unknown !== undefined) problems.push(`${where}: "${String(unknown.key)}" has type ${JSON.stringify(unknown.type)}; the types are ${COLUMN_TYPES.join(", ")}`);
     const copied = dataset.rows.map((row) => ({ ...row }));
     resolvePictures(columns, copied, pictures, where, problems);
+    const rewritten = readDates(columns, copied, table.origin === "file", locale, where, problems);
+    if (rewritten.size > 0) problems.push(...new Set(choicesAsWritten(input.layout, rewritten)));
     rows[entry.key] = copied;
     sources.push({ table: entry.key, ref: dataset.datasetId });
     const rowId = table.rowId ?? (dataset.columns.includes(ROW_ID_FIELD) ? ROW_ID_FIELD : undefined);
@@ -155,6 +210,8 @@ export function readTables(
   const checked = checkCompositionDataSpec(data, state);
   if (checked.length > 0) return { ok: false, problems: checked };
   const spec = data as unknown as CompositionDataSpec;
+  const mixed = compositionUnitProblems(spec);
+  if (mixed.length > 0) return { ok: false, problems: mixed };
   const opened = startCompositionDocument(spec, rows);
   if (!opened.ok) return { ok: false, problems: opened.problems };
   for (const table of spec.tables) {
@@ -164,7 +221,7 @@ export function readTables(
       if (lost !== undefined) problems.push(`"${table.key}" row "${lost.id}" follows "${String(lost.cells[follows.by])}", which is no row of "${follows.table}"; its rows are ${[...known].slice(0, 12).join(", ")}`);
     }
   }
-  return problems.length > 0 ? { ok: false, problems } : { ok: true, tables: { data: spec, sources, rows } };
+  return problems.length > 0 ? { ok: false, problems } : { ok: true, tables: { data: given === undefined ? spec : withGivenValues(spec, opened.document.tables, given), sources, rows } };
 }
 
 /** A leaf's `rows`: a table's key, several of them, or which fields of them to show. */

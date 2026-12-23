@@ -8,9 +8,13 @@ import { managedRepositoryId } from "./managed-git.ts";
 import { identity, inspection, localHeads, repository, safeBranch, type Git } from "./project-revision.ts";
 
 type Location = { symbol: string; path: string };
-type Target = { root: string; projectId: string; branch?: string; expectedHead?: string; signal: AbortSignal };
+type Target = {
+  root: string; projectId: string; branch?: string; expectedHead?: string; signal: AbortSignal;
+  /** Read the commit as it is, whatever the original folder holds: for work done in a copy of that commit. */
+  committed?: true;
+};
 type Observation = { repositoryId: string; branch: string; head: string; matches: Location[] };
-type Search = { spellings: readonly string[] } | { folded: string };
+type Search = { spellings: readonly string[] } | { folded: string; any?: boolean };
 const decode = (bytes: Buffer) => new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
 
 function source(path: string) {
@@ -41,7 +45,7 @@ export async function snapshotSymbolBranches(input: {
   }
 }
 
-async function revision(git: Git, root: string, requested?: string) {
+async function revision(git: Git, root: string, requested?: string, committed = false) {
   const repo = await repository(git, root);
   if (!repo) return;
   const { current } = repo;
@@ -50,14 +54,14 @@ async function revision(git: Git, root: string, requested?: string) {
   const ref = "refs/heads/" + branch;
   const head = (await localHeads(git, 1, ref))?.get(branch);
   if (!head) return;
-  if (current === ref) {
+  if (current === ref && !committed) {
     const index = await git("ls-files", "--cached", "--sparse", "-v", "-z");
     if (index.length > 2 * 1024 * 1024 || decode(index).split("\0").some((entry) => entry && !entry.startsWith("H "))) return;
     // A staged change can be hidden by an unstaged edit restoring the same working bytes.
     await git("diff-index", "--cached", "--quiet", "--no-ext-diff", "--no-textconv", "--no-renames",
       "--ignore-submodules=all", head, "--");
   }
-  return { branch, head, checkedOut: current === ref };
+  return { branch, head, checkedOut: current === ref && !committed };
 }
 
 /** Compare only bounded candidates. A link or junction in a parent can redirect even an unchanged file. */
@@ -145,7 +149,7 @@ async function locations(git: Git, head: string, search: Search, signal: AbortSi
     for (const symbol of found) matches.push({ symbol, path });
     if (matches.length > 16) return;
   }
-  if ("folded" in search && variants.size < 2) return;
+  if ("folded" in search && search.any !== true && variants.size < 2) return;
   return matches;
 }
 
@@ -158,11 +162,14 @@ export async function inspectSymbolLocations(input: Target & { spellings: readon
   return observe(input, { spellings });
 }
 
-/** Discover a case collision from one compact identifier on an explicitly named branch. */
+/**
+ * Discover a case collision from one compact identifier on an explicitly named branch. Read from the commit alone, the
+ * answer is every spelling there is, which can be one or none: undefined then only means that it could not be read.
+ */
 export async function discoverSymbolLocations(input: Target & { branch: string; folded: string }): Promise<Observation | undefined> {
   const { folded } = input;
   if (!input.branch || typeof folded !== "string" || !/^[a-z_][a-z0-9_]{2,79}$/.test(folded) || containsSecretShape(folded)) return;
-  return observe(input, { folded });
+  return observe(input, { folded, any: input.committed === true });
 }
 
 /** Observed occurrences only. No source lines, checkout, selection or dispatch. An incomplete scan exposes no paths. */
@@ -174,11 +181,11 @@ async function observe(input: Target, search: Search): Promise<Observation | und
     const repositoryId = await identity(root, projectId, signal);
     if (!repositoryId) return;
     const physicalRoot = realpathSync.native(root);
-    const pinned = await revision(git, root, branch);
+    const pinned = await revision(git, root, branch, input.committed);
     if (!pinned || (expectedHead !== undefined && pinned.head !== expectedHead)) return;
     const matches = await locations(git, pinned.head, search, signal, pinned.checkedOut ? physicalRoot : undefined);
     if (!matches || await identity(root, projectId, signal) !== repositoryId) return;
-    const after = await revision(git, root, branch);
+    const after = await revision(git, root, branch, input.committed);
     if (!after || after.branch !== pinned.branch || after.head !== pinned.head || after.checkedOut !== pinned.checkedOut ||
       managedRepositoryId(projectId, root) !== repositoryId || signal.aborted) return;
     return { repositoryId, branch: pinned.branch, head: pinned.head, matches };

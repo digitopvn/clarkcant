@@ -9,6 +9,7 @@ import {
   type SavedToolUnit,
   type SurfaceCompositionSpec,
   checkCompositionDataSpec,
+  compositionUnitProblems,
   expressionReads,
   startCompositionDocument,
 } from "@clarkcant/contracts";
@@ -29,7 +30,7 @@ import { sameUnit, unitLabel, unitNamed } from "./values.ts";
 export function keptTables(data: CompositionDataSpec): CompositionDataSpec {
   return {
     ...data,
-    tables: data.tables.map(({ source: _source, ...table }) => ({
+    tables: data.tables.map(({ source: _source, assumed: _assumed, ...table }) => ({
       ...table, origin: "file", columns: table.columns.map(({ origin: _origin, ...column }) => column),
     })),
   };
@@ -243,6 +244,8 @@ export function fillTables(request: {
   const spec: CompositionDataSpec = { ...inUnits.data, tables };
   const refused = checkCompositionDataSpec(spec, composition.graph?.state);
   if (refused.length > 0) return { ok: false, problems: refused };
+  const mixed = compositionUnitProblems(spec);
+  if (mixed.length > 0) return { ok: false, problems: mixed };
   const opened = startCompositionDocument(spec, rows);
   return opened.ok ? { ok: true, tables: { data: spec, sources, rows } } : { ok: false, problems: opened.problems };
 }

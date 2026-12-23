@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, u
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { changesBehind, confineLaunch, confinement, createExecutionScope, isInside, realPath, SETUP_FAILED_EXIT } from "@clarkcant/execution-supervisor";
+import { changesBehind, confineLaunch, confinement, createExecutionScope, isInside, makeOwnCaches, realPath, SETUP_FAILED_EXIT } from "@clarkcant/execution-supervisor";
 
 import type { AgentSettings, CodingAgentAdapter } from "./protocol.ts";
 
@@ -10,11 +10,10 @@ import type { AgentSettings, CodingAgentAdapter } from "./protocol.ts";
  * Holding a coding agent's process to its working copy with the operating system.
  *
  * Whatever the agent promises about itself, it and everything it starts then see the machine's tools, the working copy,
- * a temporary folder of this run and the agent's own settings folder. They change only the last three and the package
- * tools' shared download caches. This node's data, the person's other projects and the files that sign the person in
+ * a temporary folder of this run, package caches that belong to that copy and the agent's own settings folder. They change
+ * only the last four. The machine's own package caches are read and not written: another project takes from them later, and
+ * would run what was left there. This node's data, the person's other projects and the files that sign the person in
  * elsewhere are not there. The network is shared.
- *
- * The caches are the way out that is left: what the person's own tools take from them later was open to the agent.
  *
  * Two folders it does write to are read again later by something that is not held, so parts of them stay as they are.
  * Git runs the hooks and programs its settings name, so the repository's Git data can be read and not written: the
@@ -65,6 +64,8 @@ export interface HoldRequest {
   folder: string;
   mode: "write" | "review";
   tempDir: string;
+  /** The package caches of this copy, made when they are not there. The shared ones are only read. */
+  caches: string;
   /** This node's own data and the person's other projects. */
   hidden: readonly string[];
   /**
@@ -144,14 +145,16 @@ export function holdAgent(request: HoldRequest): HoldAnswer {
     for (const { path, neutral } of made.splice(0)) takeAway(path, neutral);
   };
   try {
-    const { source, folder, tempDir, strict } = request;
+    const { source, folder, tempDir, caches, strict } = request;
     const { settings } = request.adapter;
     const home = source.HOME ?? homedir();
     const own = settingsFolder(settings, source, home);
     const copy = realPath(folder);
     // A settings folder with the home folder or the copy in it, and so this node's data, would open all of that.
     if (own === undefined || copy === undefined ||
-        [home, copy, tempDir].some((path) => isInside(own.folder, realPath(path) ?? path))) return { ok: false, why: "not-held" };
+        [home, copy, tempDir, caches].some((path) => isInside(own.folder, realPath(path) ?? path))) return { ok: false, why: "not-held" };
+
+    makeOwnCaches(caches, { home, cacheHome: source.XDG_CACHE_HOME });
 
     const entry = (name: string): string => join(own.folder, name);
     const decides = [...settings.decides, ...(own.moved ? settings.beside.map((name) => ({ name, neutral: "{}\n" })) : [])];
@@ -180,7 +183,7 @@ export function holdAgent(request: HoldRequest): HoldAnswer {
         ...request.hidden, ...SPEAKS_FOR_THE_PERSON.map((name) => join(home, name)), ...agentSocket,
         ...settings.outOfSight.map(entry).filter((path) => there(path) !== "link"),
       ],
-      tempDir, git: "read-only", fixed,
+      tempDir, caches, git: "read-only", fixed,
     });
     // The folder under the name the agent looks for: that can be a link, and the scope has only what it leads to.
     const byTheirNames = [own.named, ...(own.moved ? [] : settings.beside.map((name) => join(home, name)))];

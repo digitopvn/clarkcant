@@ -63,6 +63,8 @@ export interface PeerUplinkDeps {
   request: GatewayRequest;
   /** A peer's signal was recorded for the first time: the standing requests can look at it now. */
   onSignal?: () => void;
+  /** A peer ended the pairing on its side: end it here too. Whether there was still one to end. */
+  onPairingEnded: (peerNodeId: string) => boolean;
   /** Work handed over between paired nodes: absent on a node that takes none, which refuses it. */
   delegation?: DelegationHandlers;
   /** A peer's notice for this node's inbox: absent on a node that records none, which refuses it. */
@@ -427,7 +429,7 @@ export function handlePeerUplinkRoutes(input: PeerUplinkDeps): GatewayResponse |
         "a claim must carry the invite id and the claimant's node id, label, endpoint, public key, fingerprint and token hash",
       );
     }
-    const outcome = claimInviteFrom(pairing, { inviteId: offer.inviteId, offer: offer.peer });
+    const outcome = claimInviteFrom(pairing, { inviteId: offer.inviteId, offer: offer.peer, compares: parsed.value["compares"] === true });
     if (!outcome.ok) {
       // A used invite and an expired one are conflicts; an unknown id is not found. Collapsing them
       // would hide a stolen invitation behind an ordinary 404.
@@ -440,7 +442,15 @@ export function handlePeerUplinkRoutes(input: PeerUplinkDeps): GatewayResponse |
       // The hash of the token this node will present to the claimant, so nothing replayable crosses
       // the wire while pairing.
       tokenHash: outcome.issuerTokenHash,
+      ...(outcome.salt === undefined ? {} : { salt: outcome.salt }),
     });
+  }
+
+  if (request.method === "POST" && request.path === "/peers/ended") {
+    // The peer ended the pairing on its side. Only the one the token names, and there is nothing in it to read.
+    const peer = authenticatePeer(pairing, bearer(request.headers));
+    if (peer === undefined) return fail(401, "UNAUTHENTICATED", "a confirmed peer token is required to end a pairing with this node");
+    return json(200, { ended: input.onPairingEnded(peer.peerNodeId) });
   }
 
   if (request.method === "POST" && request.path === "/peers/messages") {
@@ -733,6 +743,11 @@ export function handlePairingRoutes(input: PairingRouteDeps): GatewayResponse | 
     const recorded = findPeer(pairing, peerNodeId);
     if (compared !== undefined && recorded !== undefined && compared !== recorded.fingerprint) {
       return fail(409, "FINGERPRINT_MISMATCH", "that is not the fingerprint this node holds for that peer now; compare the two again");
+    }
+    // The same for the number, where null says that the person was told there was none to compare.
+    const number = parsed.value["comparison"];
+    if (number !== undefined && recorded !== undefined && number !== (recorded.comparison ?? null)) {
+      return fail(409, "COMPARISON_MISMATCH", "that is not the number this node shows for that peer now; compare the two screens again");
     }
     if (!confirmPeer(pairing, peerNodeId)) {
       return fail(404, "PEER_UNKNOWN", "no live peer with that id was paired by this node");

@@ -18,6 +18,7 @@ import {
 import { MAX_LIST_ITEMS } from "./form-fields.ts";
 import { MAX_MAP_DESCRIPTION, MAX_MAP_FEATURES, MAX_MAP_LABEL } from "./map-view.ts";
 import { MAX_DETAIL_ITEMS } from "./status-cards.ts";
+import { writeDay } from "./written-dates.ts";
 
 /**
  * What each kind of part shows of the surface's rows.
@@ -142,7 +143,8 @@ export function partFields(spec: CompositionDataSpec, rows: PartRows | undefined
   if (first === undefined) return {};
   return Object.fromEntries(first.columns
     .filter((column) => others.every((table) => table.columns.some((entry) => entry.key === column.key && valueTypeOf(entry) === valueTypeOf(column))))
-    .map((column) => [column.key, valueTypeOf(column)]));
+    // What a control holds is compared with a date as the text both are kept as.
+    .map((column) => [column.key, column.type === "date" ? "text" : valueTypeOf(column)]));
 }
 
 /** Why a part cannot show these rows, or an empty list when it can. */
@@ -208,6 +210,7 @@ export function formatCell(value: CellValue | undefined, column: Pick<Compositio
   if (value === null || value === undefined) return "";
   if (typeof value === "number") return formatAmount(value, column.unit, locale);
   if (typeof value === "boolean") return YES_NO[locale][value ? 0 : 1];
+  if (column.type === "date") return writeDay(value, locale);
   if (column.type === "crop") {
     const crop = readCrop(value);
     return crop === undefined ? "" : `${String(Math.round(crop.width * 100))}% × ${String(Math.round(crop.height * 100))}%`;
@@ -277,8 +280,8 @@ export function projectPart(part: PartRequestView, derived: readonly DerivedTabl
     const table = derived.find((entry) => entry.key === key);
     return table === undefined ? [] : [{ table, rows: totals ? table.rows : rowsInView(table, graph, values, part.sectionId), fields: drawnFields(part, table.spec) }];
   });
-  const assumed = assumedAmong(drawn, derived);
-  const leftOut = leftOutAmong(drawn, derived);
+  const assumed = assumedAmong(drawn, derived, locale);
+  const leftOut = leftOutAmong(drawn, derived, locale);
   return { ...drawPart(part, derived, graph, values, locale), ...(assumed === undefined ? {} : { assumed }), ...(leftOut === undefined ? {} : { leftOut }) };
 }
 
@@ -289,10 +292,15 @@ function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph
   if (table === undefined) return base;
   const rows = rowsInView(table, graph, values, part.sectionId);
   base.shown = rows.length;
-  const labelOf = (row: DerivedRow) => oneLine(rowLabel(table.spec, row, part.rows.label), 200) || row.id;
+  const labelOf = (row: DerivedRow) => oneLine(rowLabel(table.spec, row, part.rows.label, locale), 200) || row.id;
   const leave = (row: DerivedRow, reason: ProjectedPart["unplaced"][number]["reason"]) => base.unplaced.push({ id: row.id, name: labelOf(row), reason });
   const column = (key: string | undefined) => table.spec.columns.find((entry) => entry.key === key);
   const roles = table.spec.roles ?? {};
+  /** A note as text: a date in the reader's language, anything else as it is. */
+  const said = (row: DerivedRow, key: string): string => {
+    const text = String(row.cells[key] ?? "");
+    return column(key)?.type === "date" ? writeDay(text, locale) : text;
+  };
 
   switch (part.definitionId) {
     case "canvas.table@1": {
@@ -357,7 +365,7 @@ function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph
         ...base,
         hidden: pictures.length - kept.length,
         rows: kept.map((row) => ({ imageRef: row.cells[roles.picture ?? ""] })),
-        props: { ...part.props, imageRefs: kept.map((row) => row.cells[roles.picture ?? ""]), alts: kept.map((row) => oneLine([labelOf(row), roles.note === undefined ? "" : String(row.cells[roles.note] ?? "")].filter((text) => text !== "").join(": "), 300)) },
+        props: { ...part.props, imageRefs: kept.map((row) => row.cells[roles.picture ?? ""]), alts: kept.map((row) => oneLine([labelOf(row), roles.note === undefined ? "" : said(row, roles.note)].filter((text) => text !== "").join(": "), 300)) },
       };
     }
     case "canvas.map@1": {
@@ -370,7 +378,7 @@ function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph
         else if (Math.abs(longitude) > 180 || Math.abs(latitude) > 85) leave(row, "bad-place");
         else if (features.length >= MAX_MAP_FEATURES) hidden += 1;
         else {
-          const note = roles.note === undefined ? "" : oneLine(String(row.cells[roles.note] ?? ""), MAX_MAP_DESCRIPTION);
+          const note = roles.note === undefined ? "" : oneLine(said(row, roles.note), MAX_MAP_DESCRIPTION);
           features.push({ id: row.id, label: oneLine(labelOf(row), MAX_MAP_LABEL), ...(note === "" ? {} : { description: note }), geometry: { type: "Point", coordinates: [longitude, latitude] } });
         }
       }
@@ -385,13 +393,14 @@ function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph
         for (const row of entry.rows.filter((candidate) => graphKeepsRow(graph, values, part.sectionId, candidate))) {
           const at = row.cells[interval?.start ?? ""];
           const length = row.cells[interval?.duration ?? ""];
-          const name = oneLine(rowLabel(entry.spec, row), 200) || row.id;
+          const name = oneLine(rowLabel(entry.spec, row, undefined, locale), 200) || row.id;
           if (typeof at !== "number" || typeof length !== "number") {
             base.unplaced.push({ id: row.id, name, reason: "no-time" });
             continue;
           }
-          const group = entry.spec.roles?.group === undefined ? null : row.cells[entry.spec.roles.group] ?? null;
-          items.push({ id: row.id, label: name, start: at, duration: length, ...(group === null ? {} : { group: String(group) }), ...(row.stale[0] === undefined ? {} : { stale: row.stale[0].label }) });
+          const grouped = entry.spec.columns.find((candidate) => candidate.key === entry.spec.roles?.group);
+          const group = grouped === undefined ? null : row.cells[grouped.key] ?? null;
+          items.push({ id: row.id, label: name, start: at, duration: length, ...(group === null ? {} : { group: grouped?.type === "date" ? writeDay(String(group), locale) : String(group) }), ...(row.stale[0] === undefined ? {} : { stale: row.stale[0].label }) });
         }
         return {
           table: entry.key, label: entry.spec.label, arrange: interval?.arrange ?? "free",
@@ -409,11 +418,11 @@ function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph
       const items = rows.slice(0, MAX_PICKS).map((row): PickItem => {
         const picture = row.cells[roles.picture ?? ""] ?? null;
         const crop = row.cells[roles.crop ?? ""] ?? null;
-        const note = row.cells[roles.note ?? ""] ?? null;
+        const note = roles.note === undefined ? "" : said(row, roles.note);
         const chosen = row.cells[roles.choose?.field ?? ""] ?? null;
         return {
           id: row.id, label: labelOf(row), chosen: typeof chosen === "boolean" ? chosen : null,
-          ...(note === null ? {} : { note: String(note).slice(0, 500) }),
+          ...(note === "" ? {} : { note: note.slice(0, 500) }),
           ...(typeof picture === "string" ? { picture } : {}),
           ...(typeof crop === "string" ? { crop } : {}),
         };
@@ -495,7 +504,7 @@ export function partText(part: PartRequestView, derived: readonly DerivedTable[]
           ...row.stale.map((mark) => `${say.stale}: ${mark.label}`),
           ...row.missing.map((field) => `${say.missing}: ${table.spec.columns.find((column) => column.key === field)?.label ?? field}`),
         ];
-        lines.push(`${rowLabel(table.spec, row, part.rows.label)}${values_.length === 0 ? "" : ` — ${values_.join(", ")}`}${notes.length === 0 ? "" : ` (${notes.join("; ")})`}`);
+        lines.push(`${rowLabel(table.spec, row, part.rows.label, locale)}${values_.length === 0 ? "" : ` — ${values_.join(", ")}`}${notes.length === 0 ? "" : ` (${notes.join("; ")})`}`);
       }
     }
   }

@@ -8,11 +8,12 @@ import type {
   SavedToolUnit,
   SavedToolVersionView,
 } from "@clarkcant/contracts";
-import { catalogEntry } from "@clarkcant/widget-catalog";
+import { catalogEntry, catalogName } from "@clarkcant/widget-catalog";
 
 import { GatewayError } from "../api.ts";
 import { artifactReason, DesktopFileError } from "../artifact-messages.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
+import type { LocaleChoice } from "../i18n/locale.ts";
 import { MESSAGES_VI, type MessageKey } from "../i18n/messages.ts";
 
 /**
@@ -111,10 +112,13 @@ export function savedToolRefusal(t: Translate, cause: unknown): string {
 }
 
 /** A part by the name the widget library gives it, or its own id when the library has none for it. */
-export const partName = (id: string): string => catalogEntry(id)?.displayName ?? id;
+export function partName(id: string, locale: LocaleChoice): string {
+  const entry = catalogEntry(id);
+  return entry === undefined ? id : catalogName(entry, locale);
+}
 
 /** A part offered in place of another. Its version is said only where two of the offered parts share a name. */
-export function standInName(part: SavedToolMissingPart["candidates"][number], offered: SavedToolMissingPart["candidates"]): string {
-  const name = partName(part.id);
-  return offered.filter((other) => partName(other.id) === name).length > 1 ? `${name} ${part.version}` : name;
+export function standInName(part: SavedToolMissingPart["candidates"][number], offered: SavedToolMissingPart["candidates"], locale: LocaleChoice): string {
+  const name = partName(part.id, locale);
+  return offered.filter((other) => partName(other.id, locale) === name).length > 1 ? `${name} ${part.version}` : name;
 }

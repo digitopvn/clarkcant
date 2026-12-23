@@ -12,6 +12,8 @@ import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import { basename, isAbsolute } from "node:path";
 
+import { NoAnswer, createFileWait } from "./desktop-file-wait.mjs";
+
 /** How long a handle lives. Long enough to say what to do with it, short enough that a forgotten one is gone. */
 export const HANDLE_TTL_MS = 5 * 60_000;
 
@@ -56,11 +58,11 @@ class Refused extends Error {
  * Open a file without following a link in its last part and hand it over with what it is. The checks and the read go
  * through one open file, so the file cannot be exchanged between them.
  */
-async function withFile(path, use) {
+async function withFile(files, path, use) {
   let file;
   try {
     // Neither flag exists on Windows, where they are left out.
-    file = await open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+    file = await files.open(path, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   } catch (cause) {
     throw new Refused(cause?.code === "ENOENT" ? "SOURCE_CHANGED" : "READ_FAILED");
   }
@@ -90,8 +92,17 @@ async function withFile(path, use) {
   }
 }
 
-/** @param {{ now?: () => number, ttlMs?: number }} [options] */
+/**
+ * @param {{
+ *   now?: () => number,
+ *   ttlMs?: number,
+ *   files?: { open: typeof open, realpath: typeof realpath },
+ *   wait?: ReturnType<typeof createFileWait>,
+ * }} [options]
+ */
 export function createDesktopHandles(options = {}) {
+  const files = options.files ?? { open, realpath };
+  const wait = options.wait ?? createFileWait();
   const now = options.now ?? Date.now;
   const ttlMs = options.ttlMs ?? HANDLE_TTL_MS;
   /** @type {Map<string, Record<string, any>>} */
@@ -142,22 +153,28 @@ export function createDesktopHandles(options = {}) {
      *
      * @param {string} path
      * @param {Record<string, unknown>} source
-     * @returns {Promise<{ ok: true, handle: string } | { ok: false, skipped: "not-a-file" | "sensitive" | "too-large" }>}
+     * @returns {Promise<{ ok: true, handle: string } | { ok: false, skipped: "not-a-file" | "sensitive" | "too-large" | "no-answer" }>}
      */
     async rememberFile(path, source) {
       if (typeof path !== "string" || !isAbsolute(path) || path.includes("\0")) return { ok: false, skipped: "not-a-file" };
       const label = basename(path);
+      if (isSensitiveFileName(label)) return { ok: false, skipped: "sensitive" };
       try {
-        const real = await realpath(path);
-        // A link with a harmless name still leads to what it leads to.
-        if (isSensitiveFileName(label) || isSensitiveFileName(basename(real))) return { ok: false, skipped: "sensitive" };
-        const seen = await withFile(real, async (stat, read) => ({
-          identity: `${stat.dev}:${stat.ino}`,
-          sizeBytes: Number(stat.size),
-          revision: revisionOf(stat, stat.size <= BigInt(DIGEST_UP_TO_BYTES) ? digestOf(await read()) : undefined),
-        }));
-        return { ok: true, handle: remember({ kind: "file", path: real, label, source, ...seen }) };
+        const seen = await wait.look(async () => {
+          const real = await files.realpath(path);
+          // A link with a harmless name still leads to what it leads to.
+          if (isSensitiveFileName(basename(real))) return undefined;
+          return withFile(files, real, async (stat, read) => ({
+            path: real,
+            identity: `${stat.dev}:${stat.ino}`,
+            sizeBytes: Number(stat.size),
+            revision: revisionOf(stat, stat.size <= BigInt(DIGEST_UP_TO_BYTES) ? digestOf(await read()) : undefined),
+          }));
+        });
+        if (seen === undefined) return { ok: false, skipped: "sensitive" };
+        return { ok: true, handle: remember({ kind: "file", label, source, ...seen }) };
       } catch (cause) {
+        if (cause instanceof NoAnswer) return { ok: false, skipped: "no-answer" };
         return { ok: false, skipped: cause?.code === "TOO_LARGE" ? "too-large" : "not-a-file" };
       }
     },
@@ -186,10 +203,11 @@ export function createDesktopHandles(options = {}) {
      * @param {Buffer} png
      * @param {{ width: number, height: number, digest: string }} region
      * @param {Record<string, unknown>} source
+     * @param {string} [shotId] the waiting shot it was captured for
      */
-    rememberRegion(png, region, source) {
+    rememberRegion(png, region, source, shotId) {
       return remember({
-        kind: "region", bytes: png, region, source, label: `${region.width} × ${region.height}`, mimeType: "image/png",
+        kind: "region", bytes: png, region, source, shotId, label: `${region.width} × ${region.height}`, mimeType: "image/png",
         sizeBytes: png.length, revision: `region:${region.digest}`,
       });
     },
@@ -198,8 +216,8 @@ export function createDesktopHandles(options = {}) {
     describe(handle) {
       const found = find(handle);
       if (!found.ok) return found;
-      const { kind, label, source, mimeType, sizeBytes, revision, observedAt, region } = found.entry;
-      return { ok: true, ref: { handle, kind, label, source, mimeType, sizeBytes, revision, observedAt, region } };
+      const { kind, label, source, mimeType, sizeBytes, revision, observedAt, region, shotId } = found.entry;
+      return { ok: true, ref: { handle, kind, label, source, mimeType, sizeBytes, revision, observedAt, region, shotId } };
     },
 
     /**
@@ -214,18 +232,18 @@ export function createDesktopHandles(options = {}) {
       const { entry } = found;
       if (entry.kind !== "file") return { ok: true, kind: entry.kind, label: entry.label, mimeType: entry.mimeType, bytes: entry.bytes };
       try {
-        const bytes = await withFile(entry.path, async (stat, read) => {
+        const bytes = await wait.read(() => withFile(files, entry.path, async (stat, read) => {
           if (`${stat.dev}:${stat.ino}` !== entry.identity) throw new Refused("SOURCE_CHANGED");
           const content = await read();
           const hadDigest = !entry.revision.endsWith(":-");
           if (revisionOf(stat, hadDigest ? digestOf(content) : undefined) !== entry.revision) throw new Refused("SOURCE_CHANGED");
           return content;
-        });
+        }));
         // The read can outlast the handle, or the person can take it back meanwhile.
         const still = find(handle);
         return still.ok ? { ok: true, kind: "file", label: entry.label, mimeType: entry.mimeType, bytes } : still;
       } catch (cause) {
-        const refused = cause instanceof Refused ? cause.code : "READ_FAILED";
+        const refused = cause instanceof Refused ? cause.code : cause instanceof NoAnswer ? "SOURCE_SILENT" : "READ_FAILED";
         if (refused === "SOURCE_CHANGED") entries.delete(handle);
         return { ok: false, refused };
       }

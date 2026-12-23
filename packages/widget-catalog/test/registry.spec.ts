@@ -7,9 +7,11 @@ import {
   catalogEntry,
   catalogFamilies,
   catalogMetaIds,
+  catalogName,
   isContainerDefinition,
   libraryEntries,
 } from "../src/registry.ts";
+import { searchCatalog } from "../src/search.ts";
 
 /**
  * The catalog, checked as a whole.
@@ -68,6 +70,26 @@ describe("catalog registry", () => {
       expect(entry.definition.renderer).toBe("catalog");
       expect(isContainerDefinition(entry.definition.id)).toBe(false);
     }
+  });
+
+  it("names every widget in both languages, and calls no two by one name", () => {
+    const vietnameseLetter = /[ăâđêôơưạảãàáậầấẩẫặằắẳẵẹẻẽèéệềếểễịỉĩìíọỏõòóộồốổỗợờớởỡụủũùúựừứửữỵỷỹỳý]/iu;
+    for (const entry of CATALOG_ENTRIES) {
+      expect(entry.englishName, entry.definition.id).toMatch(/^[A-Z]/);
+      expect(catalogName(entry, "en"), entry.definition.id).not.toMatch(vietnameseLetter);
+      expect(catalogName(entry, "vi"), entry.definition.id).toBe(entry.displayName);
+    }
+    for (const locale of ["vi", "en"] as const) {
+      const names = CATALOG_ENTRIES.map((entry) => catalogName(entry, locale));
+      expect(new Set(names).size).toBe(names.length);
+    }
+    // A package's widget has the one name its package gave it.
+    expect(catalogName({ displayName: "com.example.panel@1" }, "en")).toBe("com.example.panel@1");
+  });
+
+  it("finds a widget by its name in either language, whichever one the reader uses", () => {
+    expect(searchCatalog(libraryEntries(), "kanban board")[0]?.definition.id).toBe("canvas.board@1");
+    expect(searchCatalog(libraryEntries(), "bang kanban")[0]?.definition.id).toBe("canvas.board@1");
   });
 
   it("resolves an entry by definition id and reports an unknown id honestly", () => {

@@ -32,10 +32,12 @@ import {
   commandEnvelopeSchema,
   graphSemanticState,
   nowInstant,
+  openMiniAppSchema,
   parseSlashCommand,
   parseTimelinePageQuery,
   semanticProposalSchema,
   surfaceCompositionSpecSchema,
+  turnSceneSentSchema,
 } from "@clarkcant/contracts";
 import {
   activeGenerations,
@@ -122,9 +124,10 @@ import {
 } from "../channels/channel-tool-gate.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
-  type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
+  type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
 } from "../interactions.ts";
-import { answerWorkQuestion, workCancellationTurn } from "../work-cancellation.ts";
+import { answerWorkQuestion, bareStopQuestion, workCancellationTurn } from "../work-cancellation.ts";
+import { answerAgentSymbol } from "../coding-agents/start.ts";
 import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
@@ -135,6 +138,7 @@ import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { nameOfferTurn } from "../heard-name-offer.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
+import { meantByTurn, type MeantTurn, type TargetMarks } from "../scene-grounding/index.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { editAdditionTurn } from "../edit-addition.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
@@ -746,7 +750,7 @@ export function interactionDepsFor(
  * answer's shape: an utterance has already been matched against the question's own options before it arrives here.
  */
 export async function answerQuestionForNode(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects"> & Partial<Pick<NodeServices, "taskDispatch" | "codingAgents">>,
   input: {
     conversationId: string;
     principal: { principalId: string; kind: "user"; nodeId: string };
@@ -765,6 +769,7 @@ export async function answerQuestionForNode(
 ): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
   const deps = interactionDepsFor(services, input.conversationId);
   if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
+  if (input.questionId.startsWith(AGENT_SYMBOL_QUESTION)) return answerAgentSymbol(services, deps, input);
   if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
   const answered = answerQuestion(deps, input.questionId, {
     text: input.text,
@@ -1148,6 +1153,7 @@ export function typedAppIntent(
   conversationId: string,
   text: string,
   at: () => string,
+  openMiniApp?: string,
 ): AppIntentResolution {
   const intentDeps: AppIntentDeps = {
     db: services.runtime.db,
@@ -1162,7 +1168,7 @@ export function typedAppIntent(
   const principalId = services.runtime.identity.ownerPrincipalId;
   return decideAppIntent(
     intentDeps,
-    { principalId, request: { text, source: "chat" }, conversationId: conversationId as never },
+    { principalId, request: { text, source: "chat", ...(openMiniApp === undefined ? {} : { openMiniApp }) }, conversationId: conversationId as never },
     (intent: AppIntent) => mintConfirmation(intentDeps, { principalId, intent, source: "chat" }),
   );
 }
@@ -1225,14 +1231,17 @@ function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, t
 async function readSentMessage(
   services: ConversationServices,
   principal: Principal,
-  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; origin: TurnOrigin; at: () => string },
+  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; turnScene: unknown; openMiniApp: unknown; origin: TurnOrigin; at: () => string },
 ): Promise<
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
-  | { kind: "intent"; asked: Exclude<AppIntentResolution, { kind: "none" }>; said: string; messageId: string }
+  /** Without `asked` it is a question, or why nothing was done: there is nothing for the page to carry out. */
+  | { kind: "intent"; asked?: Exclude<AppIntentResolution, { kind: "none" }>; said: string; messageId: string; marks?: TargetMarks }
   | {
       kind: "message";
       attachmentRefs: AttachmentRef[];
+      /** The things on the screen it points at, for the turn. */
+      pointed?: Extract<MeantTurn, { kind: "data" }>;
       symbolEdit?: { selectionId?: string };
       resolve?: UserMessageInput["resolveAccepted"];
       correcting?: boolean;
@@ -1248,6 +1257,7 @@ async function readSentMessage(
   });
   if (!attachments.ok) return { kind: "refused", message: attachments.message };
   const attachedFiles = attachments.refs.length > 0;
+  const openMiniApp = openMiniAppSchema.safeParse(input.openMiniApp).data;
 
   // A slash command is the host's to answer, before any sentence matching: `/new` is a command, never a sentence.
   const slash = parseSlashCommand(text);
@@ -1256,7 +1266,7 @@ async function readSentMessage(
     return { kind: "message", attachmentRefs: attachments.refs };
   }
   if (slash !== undefined) {
-    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never });
+    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, ...(openMiniApp === undefined ? {} : { openMiniApp }) });
     const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
     return { kind: "slash", answer, messageId: appended.messageId };
   }
@@ -1270,11 +1280,24 @@ async function readSentMessage(
   if (addition) return { kind: "message", attachmentRefs: attachments.refs, resolve: addition };
   const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
   if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
-  const asked = typedAppIntent(services, conversationId, text, at);
+  const scene = turnSceneSentSchema.safeParse(input.turnScene).data;
+  // The same reading a spoken sentence gets. Nothing is pressed while typing, so what was chosen and open says it.
+  const meant = input.origin === "person" ? meantByTurn(services, {
+    conversationId, text, source: "chat", captures: scene?.captures, evidence: scene && { snapshot: scene.snapshot, pressed: [], lost: false },
+  }) : { kind: "none" as const };
+  if (meant.kind === "say" || meant.kind === "intent") {
+    const said = meant.kind === "say" ? meant.say : meant.decision.readBack;
+    const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
+    return { kind: "intent", ...(meant.kind === "intent" && { asked: meant.decision }), said, messageId: appended.messageId, marks: meant.marks };
+  }
+  if (meant.kind === "data") return { kind: "message", attachmentRefs: attachments.refs, pointed: meant };
+  const asked = typedAppIntent(services, conversationId, text, at, openMiniApp);
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
     const said = answerTypedIntent(services, conversationId, asked);
-    const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
-    return { kind: "intent", asked, said, messageId: appended.messageId };
+    // No reply was being written, but work may be: that could be what was meant.
+    const which = said === NOTHING_TO_STOP_SAY && input.origin === "person" ? bareStopQuestion(services, conversationId) : undefined;
+    const appended = appendHostReply(services, { conversationId, at: at() as never, ...(which ?? { text: said }) });
+    return { kind: "intent", asked, said: which?.say ?? said, messageId: appended.messageId };
   }
   // Capture the host reply before yielding to reference validation or a delayed stream.
   // A later attempt on the same question is still a different correction.
@@ -1426,6 +1449,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       text,
       attachmentIds: parsed.value.attachmentIds,
       references: parsed.value.references,
+      turnScene: parsed.value.turnScene,
+      openMiniApp: parsed.value.openMiniApp,
       origin: composerSurface(request).origin,
       at,
     });
@@ -1434,7 +1459,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       const { answer } = sent;
       return json(200, { accepted: true, messageId: sent.messageId, ...(answer.appIntent === undefined ? {} : { appIntent: answer.appIntent }) });
     }
-    if (sent.kind === "intent") return json(200, { accepted: true, messageId: sent.messageId, appIntent: sent.asked });
+    if (sent.kind === "intent") return json(200, { accepted: true, messageId: sent.messageId, ...(sent.asked && { appIntent: sent.asked }), ...(sent.marks && { turnTargets: sent.marks }) });
     const attachmentRefs = sent.attachmentRefs;
     const attachedFiles = attachmentRefs.length > 0;
     // Checked before anything acts on the message, so a reference that no longer holds refuses the whole message by
@@ -1449,7 +1474,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
       ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
       ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
-        ? workCancellationTurn(services, text) : {}),
+        ? workCancellationTurn(services, conversationId, text) : {}),
     };
 
     /*
@@ -1573,6 +1598,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       attachmentRefs,
       referenceBlocks: references.blocks,
       ...hostTurn,
+      ...(sent.pointed && { note: sent.pointed.note, dataAtStart: sent.pointed.dataAtStart }),
       // Only the demo path asks for a scripted sample; a real message never gets one.
       ...(parsed.value.demo === true ? { demo: true } : {}),
       ...composerSurface(request),
@@ -1634,6 +1660,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       text,
       attachmentIds: parsed.value.attachmentIds,
       references: parsed.value.references,
+      turnScene: parsed.value.turnScene,
+      openMiniApp: parsed.value.openMiniApp,
       origin: composerSurface(request).origin,
       at,
     });
@@ -1641,12 +1669,14 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (sent.kind === "slash" || sent.kind === "intent") {
       const said = sent.kind === "slash" ? sent.answer.text : sent.said;
       const appIntent = sent.kind === "slash" ? sent.answer.appIntent : sent.asked;
+      const marks = sent.kind === "intent" ? sent.marks : undefined;
       return {
         status: 200,
         body: null,
         stream: {
           contentType: "text/event-stream",
           run: async (send) => {
+            if (marks) send(sse("turn-targets", marks));
             send(sse("delta", { text: said }));
             send(
               sse("done", {
@@ -1673,6 +1703,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
         run: async (send) => {
           const stale = sent.checkCorrection?.(references.blocks);
           if (stale) return send(sse("error", { code: "TURN_FAILED", message: stale }));
+          if (sent.pointed) send(sse("turn-targets", sent.pointed.marks));
           return streamUserMessage(
             services,
             {
@@ -1689,12 +1720,13 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
                 ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
                 ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
                 ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
-                  ? workCancellationTurn(services, text) : {}),
+                  ? workCancellationTurn(services, conversationId, text) : {}),
               }),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),
               ...personPlace(services, request),
               performsWidgets: performsWidgets(request),
+              pointed: sent.pointed,
             },
             send,
           );
@@ -2930,6 +2962,7 @@ async function streamUserMessage(
     performsWidgets?: boolean;
     origin?: TurnOrigin;
     elsewhere?: true;
+    pointed?: Extract<MeantTurn, { kind: "data" }> | undefined;
   },
   send: (chunk: string) => void,
 ): Promise<void> {
@@ -2946,6 +2979,7 @@ async function streamUserMessage(
       ...(input.surface === undefined ? {} : { surface: input.surface }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
       ...(input.elsewhere ? { elsewhere: true as const } : {}),
+      ...(input.pointed && { note: input.pointed.note, dataAtStart: input.pointed.dataAtStart }),
       emit: (event) => {
         // One frame per event the turn produced, named as the turn named it. Translating here would
         // mean two vocabularies for the same facts, and the transcript stores one of them.
