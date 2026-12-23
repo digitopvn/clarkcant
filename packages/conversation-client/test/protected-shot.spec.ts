@@ -44,9 +44,23 @@ describe("capturing one waiting shot from the desktop app", () => {
     const sent: Parameters<TakeShot>[] = [];
     expect(await captureForShot(client, "task_one", shot, async (...input) => void sent.push(input))).toEqual({ kind: "taken" });
     expect(asked).toEqual([shotId]);
-    expect(sent).toEqual([["task_one", { version: 1, conversationId: "conv_one", shotId, ref, contentBase64: bytes.toString("base64") }]]);
+    expect(sent).toEqual([["task_one", { version: 1, conversationId: "conv_one", shotId, ref, remainingMs: expect.any(Number), contentBase64: bytes.toString("base64") }]]);
     expect(desktopShotRequestSchema.safeParse(sent[0]![1]).success).toBe(true);
     expect(released).toEqual([ref.handle]);
+  });
+
+  it("says how long the picture still has, by the clock it was taken on", async () => {
+    const left = async (takenAgoMs: number): Promise<number> => {
+      const old = { ...ref, observedAt: new Date(Date.now() - takenAgoMs).toISOString() as typeof ref.observedAt };
+      const { client } = shell({ pickRegion: async () => ({ ok: true, collection: { items: [old], skipped: [], incomplete: false } }) });
+      let sent = -1;
+      await captureForShot(client, "task_one", shot, async (_task, request) => { sent = request.remainingMs; });
+      return sent;
+    };
+    const most = await left(60_000);
+    expect(most).toBeLessThanOrEqual(540_000);
+    expect(most).toBeGreaterThan(500_000);
+    expect(await left(700_000)).toBe(0);
   });
 
   it("sends nothing when the desktop refuses, or cannot say what the picture was for", async () => {
@@ -67,6 +81,23 @@ describe("capturing one waiting shot from the desktop app", () => {
     // Letting go of the frame is the person's own choice, and nothing to report.
     const stopped = await captureForShot(shell({ pickRegion: async () => ({ ok: false, refused: "STOPPED" }) }).client, "task_one", shot, never);
     expect([stopped, shotOutcomeText(en, stopped)]).toEqual([{ kind: "stopped" }, undefined]);
+  });
+
+  it("sends the same picture once more when the answer got lost, and does not call it refused when that is lost too", async () => {
+    const sent: unknown[] = [];
+    const lost = (times: number): TakeShot => async (_taskId, request) => {
+      sent.push(request);
+      if (sent.length <= times) throw new TypeError("Failed to fetch");
+    };
+    expect(await captureForShot(shell().client, "task_one", shot, lost(1))).toEqual({ kind: "taken" });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+    sent.length = 0;
+    const { client, released } = shell();
+    const outcome = await captureForShot(client, "task_one", shot, lost(9));
+    expect(sent).toHaveLength(2);
+    expect(shotOutcomeText(en, outcome)).toBe("It is not known whether Clark took this picture. Look at the conversation before capturing it again.");
+    expect(released).toEqual([ref.handle]);
   });
 
   it("says why the node did not take it and still forgets the picture", async () => {

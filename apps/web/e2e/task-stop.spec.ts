@@ -82,5 +82,8 @@ test("pressing Stop changes the task's state on the node, and says which of the 
    * is the recorded message that decides what a later reader sees.
    */
   await page.reload();
-  await expect(page.locator("[data-role='assistant']").last()).toContainText("Đã dừng task", { timeout: 20_000 });
+  await expect(page.locator("[data-role='assistant']").last()).toContainText(
+    'Đã dừng "Task do fixture tạo để thử nút dừng"',
+    { timeout: 20_000 },
+  );
 });

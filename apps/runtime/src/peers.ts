@@ -16,7 +16,7 @@ import {
 } from "@clarkcant/storage";
 
 import { type NodeIdentity, fingerprintOf } from "./node.ts";
-import { newPairingSalt, pairingComparison } from "./pairing-comparison.ts";
+import { COMPARING_INVITE, newPairingSalt, pairingComparison } from "./pairing-comparison.ts";
 
 /**
  * Pairing two nodes, and the peer channel that follows it.
@@ -89,7 +89,7 @@ export function selfOfferFor(deps: PairingDeps, endpoint: string, peerNodeId: st
 export function createInvite(deps: PairingDeps, input: { endpoint: string }): PairInvite {
   const createdAt = deps.now();
   const invite: PairInvite = {
-    inviteId: deps.newId("invite"),
+    inviteId: deps.newId(COMPARING_INVITE),
     issuerNodeId: deps.identity.nodeId,
     endpoint: input.endpoint,
     // The fingerprint, not the endpoint: a person comparing two machines must be comparing keys, or

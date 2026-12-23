@@ -9,10 +9,11 @@ import type {
 } from "@clarkcant/contracts";
 import { describeAppIntent } from "@clarkcant/contracts";
 import { decideExecution, readExecutionPolicy } from "@clarkcant/core";
-import { type Database, appendAuditEvent, conversationHasUnsettledWork, deleteConversationRows, deleteImageEditsForConversation, getConversation, listArtifactsForConversation, queueConversationFileCleanup, spendConversationDeletePermit, transaction } from "@clarkcant/storage";
+import { type Database, appendAuditEvent, conversationHasUnsettledWork, deleteConversationRows, deleteImageEditsForConversation, getConversation, listArtifactsForConversation, listSessionFiles, queueConversationFileCleanup, spendConversationDeletePermit, transaction } from "@clarkcant/storage";
 import { releaseConversationAttachments } from "../attachments.ts";
 import { releaseConversationArtifacts } from "../artifact-broker.ts";
 import { sweepConversationFileCleanup } from "../conversation-file-cleanup.ts";
+import { nameEarlierSessionFiles } from "../earlier-session-files.ts";
 import { copiesOfConversation } from "../coding-agents/kept-copies.ts";
 import { agentTexts } from "../coding-agents/texts.ts";
 import { conversationActionRunning } from "./action-runs.ts";
@@ -83,6 +84,8 @@ export function deleteConversation(deps: ConversationDeletionDeps & {dataDir: st
   let artifacts = 0;
   // Counted first: the rows that say whose copies they were go with the conversation.
   const copies = copiesOfConversation(deps.db, deps.dataDir, id);
+  const conversation = getConversation(deps.db, id);
+  if (conversation !== undefined) nameEarlierSessionFiles(deps, conversation);
   try {
     transaction(deps.db, () => {
       if (input.deletionPermit !== undefined && !spendConversationDeletePermit(deps.db, {permitId: input.deletionPermit, principalId: deps.principalId, conversationId: id, now: deps.now()})) throw new Error("DELETE_PERMISSION_INVALID");
@@ -103,12 +106,13 @@ export function deleteConversation(deps: ConversationDeletionDeps & {dataDir: st
   }
   // A file lock must never turn a committed deletion into a claim that all rows were restored.
   try { sweepConversationFileCleanup(deps); } catch { /* Durable rows are retried by the artifact sweep. */ }
-  const pendingFiles = Number((deps.db.prepare("SELECT count(*) AS n FROM conversation_file_cleanup WHERE conversation_id = ?").get(id) as {n: number}).n);
+  const pendingFiles = Number((deps.db.prepare("SELECT count(*) AS n FROM conversation_file_cleanup WHERE conversation_id = ?").get(id) as {n: number}).n)
+    + listSessionFiles(deps.db, {conversationId: id}).length;
   const kept = [
     ...(copies === 0 ? [] : [agentTexts(locale).copiesStay(copies)]),
     locale === "vi"
-      ? "Bộ nhớ đã lưu, tài nguyên dùng chung, nhật ký phiên và lịch sử kiểm toán được giữ lại. Bạn có thể bắt đầu hội thoại mới."
-      : "Saved memory, shared resources, session logs and audit history are kept. You can start a new conversation.",
+      ? "Bộ nhớ đã lưu, tài nguyên dùng chung và lịch sử kiểm toán được giữ lại. Bạn có thể bắt đầu hội thoại mới."
+      : "Saved memory, shared resources and audit history are kept. You can start a new conversation.",
   ].join(" ");
   const pendingNotice = pendingFiles > 0
     ? locale === "vi"

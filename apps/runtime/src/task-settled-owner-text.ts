@@ -78,6 +78,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
       return `refused: this machine keeps no place for a task's own copy of a repository, so a repository cannot be worked on; ${never}`;
     case "draft-links-unverified":
       return "I could not verify Git links in the new checkout. The README is unchanged. Use git worktree list to inspect it before restarting. A restart may remove a clean checkout.";
+    case "readme-draft-not-made":
+      return "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed.";
     case "worktree-failed":
       return `refused: the task's worktree could not be prepared (${quoted(reason.detail)}); ${never}`;
     case "inputs-not-placed":
@@ -98,6 +100,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
       return codingAgentProblemText(reason, "en");
     case "shutting-down":
       return "ClarkCant on this machine is shutting down; the task was not run and can be retried once it is back";
+    case "restarted-while-waiting":
+      return "ClarkCant on this machine restarted while the task was still waiting; it was not run, and you can ask for it again";
     case "queue-full":
       return `this machine already has ${String(reason.running)} task workers running and ${String(reason.waiting)} waiting, which is its limit; the task was not run and can be retried once one finishes`;
   }
@@ -145,6 +149,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return `đã từ chối: máy này không có chỗ để giữ bản sao repository riêng cho việc, nên không thể làm việc trên một repository; ${never}`;
     case "draft-links-unverified":
       return "Chưa xác minh được liên kết Git trong thư mục làm việc mới. README vẫn nguyên vẹn. Hãy dùng git worktree list để kiểm tra trước khi khởi động lại vì Clark có thể dọn thư mục chưa có thay đổi.";
+    case "readme-draft-not-made":
+      return "đã từ chối: ảnh chỉ được thêm vào README trong một bản sao riêng, và Git không tạo được bản sao từ thư mục đó. Dự án chưa có gì thay đổi.";
     case "worktree-failed":
       return `đã từ chối: không chuẩn bị được worktree cho việc này (${quoted(reason.detail)}); ${never}`;
     case "inputs-not-placed":
@@ -165,6 +171,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return codingAgentProblemText(reason, "vi");
     case "shutting-down":
       return "ClarkCant trên máy này đang tắt; việc chưa được chạy và có thể thử lại khi nó chạy lại";
+    case "restarted-while-waiting":
+      return "ClarkCant trên máy này khởi động lại khi việc còn đang chờ; việc chưa được chạy và bạn có thể yêu cầu lại";
     case "queue-full":
       return `máy này đã có ${String(reason.running)} worker đang chạy và ${String(reason.waiting)} việc đang chờ, là mức tối đa; việc chưa được chạy và có thể thử lại khi có một việc xong`;
   }

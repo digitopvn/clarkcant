@@ -68,7 +68,7 @@ async function answers(endpoint: string, token: string, fetchImpl: typeof fetch)
 }
 
 /** A peer says it ended the pairing: it ends here too, and the owner is told once. Nothing is said back. */
-export function pairingEndedThere(services: Pick<NodeServices, "runtime" | "conductor" | "taskDispatch">, now: () => Instant, peerNodeId: string): boolean {
+export function pairingEndedThere(services: NodeServices, now: () => Instant, peerNodeId: string): boolean {
   const { db } = services.runtime;
   const pairedAt = getPeer(db, peerNodeId)?.pairedAt ?? "";
   if (!endPairing(services, now, peerNodeId)) return false;

@@ -490,6 +490,7 @@ export async function answerSpokenSentence(
     // The focused widget's offered actions are the package's words, so they travel as data, never in the note; read
     // when the turn starts, after any turn it waited behind, and left out if that widget is no longer focused by then.
     ...(widgetContext || pointed ? { dataAtStart: () => [pointed?.data(), widgetContext?.()].filter((part) => part !== undefined).join("\n") || undefined } : {}),
+    ...(pointed && { pointedAt: pointed.things }),
     ...(widgetTarget && { widgetTarget }),
     // `source: "voice"` on a `control_app` call this turn makes: the tool reads this the same way
     // `model-bootstrap.ts` does for a typed turn, off the same `Turn.channel` field.

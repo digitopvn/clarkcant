@@ -21,9 +21,6 @@ const title = (text: string): string => text.trim().replace(/[ \t]+/g, " ").norm
 
 /** Insert only. Existing prose, tables and user-edited descriptions are never regenerated. */
 export function composeGalleryMarkdown(readme: string, heading: string, shots: readonly Shot[]): string {
-  if (heading !== heading.trim() || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,'’!?()/:+-]*$/u.test(heading)) {
-    throw new Error("Invalid gallery heading.");
-  }
   const eol = readme.match(/\r?\n/)?.[0] ?? "\n";
   const images = galleryImages(shots, eol);
   const paths = new Set(shots.map(({ path }) => path.toLowerCase()));
@@ -65,6 +62,10 @@ export function composeGalleryMarkdown(readme: string, heading: string, shots: r
     throw new Error("A gallery image path is already in use.");
   }
 
+  // A section the README already has may be called anything. One added here is a plain title.
+  if (gallery === undefined && (heading !== heading.trim() || !/^[\p{L}\p{N}][\p{L}\p{M}\p{N} .,'’!?()/:+-]*$/u.test(heading))) {
+    throw new Error("Invalid gallery heading.");
+  }
   const at = gallery ?? firstSection;
   const before = lines.slice(0, at).join("");
   const after = lines.slice(at).join("");

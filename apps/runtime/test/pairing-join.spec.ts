@@ -9,7 +9,7 @@ import {
 } from "@clarkcant/contracts";
 
 import { joinWithCode } from "../src/pairing-join.ts";
-import type { PairingDeps } from "../src/peers.ts";
+import { type PairingDeps, createInvite } from "../src/peers.ts";
 import { type LiveNode, call, identityOf, liveNodes } from "./live-nodes.ts";
 
 /**
@@ -113,10 +113,12 @@ describe("pairing two machines with a code", () => {
   });
 
   /** Desk made the code and Studio joins, with somebody between them who may change what either sends. */
-  async function joinedThrough(change: { asked?: (body: Sent) => void; answered?: (body: Sent) => void }) {
+  type Change = { asked?: (body: Sent) => void; answered?: (body: Sent) => void };
+
+  async function joinThrough(change: Change, codeOf: (desk: LiveNode) => string | Promise<string> = codeFrom) {
     const desk = await nodes.start("Desk");
     const studio = await nodes.start("Studio");
-    const outcome = await joinWithCode(pairingDeps(studio), { code: await codeFrom(desk), endpoint: studio.base }, {
+    const outcome = await joinWithCode(pairingDeps(studio), { code: await codeOf(desk), endpoint: studio.base }, {
       fetchImpl: async (url, init) => {
         const asked = JSON.parse(String(init?.body)) as Sent;
         change.asked?.(asked);
@@ -126,6 +128,11 @@ describe("pairing two machines with a code", () => {
         return new Response(JSON.stringify(answered), { status: answer.status });
       },
     });
+    return { desk, studio, outcome };
+  }
+
+  async function joinedThrough(change: Change, codeOf?: (desk: LiveNode) => string) {
+    const { desk, studio, outcome } = await joinThrough(change, codeOf);
     expect(outcome.ok).toBe(true);
     const [here, there] = [(await machinesOf(desk))[0], (await machinesOf(studio))[0]];
     if (here === undefined || there === undefined) throw new Error("one of the two wrote nothing down");
@@ -154,9 +161,10 @@ describe("pairing two machines with a code", () => {
 
   it("tells a machine that shows no number apart from one that was compared, on whichever side it is", async () => {
     // A build from before the number does not ask for one, and one that made the code does not answer with one.
-    const olderJoins = await joinedThrough({ asked: (body) => { delete body.compares; } });
+    const olderCode = (desk: LiveNode) => encodePairingCode(createInvite(pairingDeps(desk), { endpoint: desk.base }));
+    const olderJoins = await joinedThrough({ asked: (body) => { delete body.compares; } }, olderCode);
     expect([olderJoins.here.comparison, olderJoins.there.comparison]).toEqual([null, null]);
-    const olderMade = await joinedThrough({ answered: (body) => { delete body.salt; } });
+    const olderMade = await joinedThrough({ answered: (body) => { delete body.salt; } }, olderCode);
     expect(olderMade.there.comparison).toBeNull();
     // What this machine does not know it does not take for compared: a confirmation that names a number is refused.
     const { studio, desk } = olderMade;
@@ -164,6 +172,33 @@ describe("pairing two machines with a code", () => {
     expect(await confirm({ comparison: olderMade.here.comparison })).toMatchObject({ status: 409, body: { code: "COMPARISON_MISMATCH" } });
     expect((await machinesOf(studio))[0]?.trustedAt).toBeNull();
     expect((await confirm({ comparison: null })).status).toBe(200);
+  });
+
+  it("pairs with nothing when somebody in between makes a machine that shows a number look like one that does not", async () => {
+    const changes: Change[] = [{ asked: (body) => { delete body.compares; } }, { answered: (body) => { delete body.salt; } }, { answered: (body) => { body.salt = "none"; } }];
+    for (const change of changes) {
+      const { studio, outcome } = await joinThrough(change);
+      expect(outcome).toMatchObject({ ok: false, code: "COMPARISON_MISSING" });
+      expect(await machinesOf(studio)).toEqual([]);
+    }
+  });
+
+  it("does not use a code long after it ran out, whoever answers for the machine that made it", async () => {
+    const desk = await nodes.start("Desk");
+    const studio = await nodes.start("Studio");
+    // Somebody in between took the code while it was good, and has looked since then for an answer that makes the numbers equal.
+    const code = await codeFrom(desk);
+    const asked: string[] = [];
+    const joinAfter = (minutes: number) => joinWithCode(
+      { ...pairingDeps(studio), now: (() => new Date(Date.now() + minutes * 60_000).toISOString()) as PairingDeps["now"] },
+      { code, endpoint: studio.base },
+      { fetchImpl: (url, init) => { asked.push(String(url)); return fetch(url, init); } },
+    );
+    expect(await joinAfter(24 * 60)).toMatchObject({ ok: false, code: "INVITE_EXPIRED" });
+    expect(asked).toEqual([]);
+    expect(await machinesOf(studio)).toEqual([]);
+    // Two machines' clocks are seldom equal, so one that is a little ahead still pairs.
+    expect(await joinAfter(30)).toMatchObject({ ok: true });
   });
 
   it("does not confirm by a number that is no longer the one shown, nor by none where there is one", async () => {

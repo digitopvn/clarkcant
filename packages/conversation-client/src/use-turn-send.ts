@@ -409,7 +409,8 @@ export function useTurnSend({
           setConversationId(target);
           onConversationReady?.(target);
         }
-        const taken = pointing?.captures === undefined ? undefined : await turnScreen?.captures(target, pointing.captures);
+        // "Đây là ảnh vừa chụp" with a picture on the message is about that one, so none is looked for.
+        const taken = pointing?.captures === undefined || attachmentIds.length > 0 ? undefined : await turnScreen?.captures(target, pointing.captures);
         if (sessionGeneration.current !== generation) return;
         await client.streamMessage(
           target,

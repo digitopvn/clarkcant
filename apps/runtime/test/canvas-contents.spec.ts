@@ -301,6 +301,9 @@ describe("words about something on the canvas", () => {
     }
     expect(await ask("/canvas ảnh")).toMatchObject({ kind: "refused", say: expect.stringMatching(/“Mặt tiền quán”.*“Menu”|“Menu”.*“Mặt tiền quán”/u) as unknown });
     expect(await ask("/canvas hoá đơn")).toMatchObject({ kind: "refused", say: expect.stringContaining("hoá đơn") as unknown });
+    // One thing answers part of it: that is no reason to open it, and the answer says what it was.
+    expect(await ask("mở ngân sách đám cưới trên canvas")).toEqual({ kind: "none" });
+    expect(await ask("/canvas ngân sách đám cưới")).toMatchObject({ kind: "refused", say: expect.stringMatching(/“ngân sách đám cưới”.*“Ngân sách”/u) as unknown });
   });
 
   it("answers /canvas in the conversation in the person's language", async () => {

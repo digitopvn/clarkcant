@@ -28,16 +28,18 @@ function note(deps: Deps, kind: string, where: Where, document: unknown): void {
   }
 }
 
-export function recordShotTaken(deps: Deps, where: Where, shot: { digest: string; ms: number }): void {
-  if (Number.isFinite(shot.ms) && shot.ms >= 0) note(deps, TAKEN, where, { version: 1, digest: shot.digest, ms: Math.round(shot.ms) });
+/** `ms` is left out for a picture taken by the person's desktop: two clocks say nothing about how long that took. */
+export function recordShotTaken(deps: Deps, where: Where, shot: { digest: string; ms?: number }): void {
+  if (shot.ms === undefined) note(deps, TAKEN, where, { version: 1, digest: shot.digest });
+  else if (Number.isFinite(shot.ms) && shot.ms >= 0) note(deps, TAKEN, where, { version: 1, digest: shot.digest, ms: Math.round(shot.ms) });
 }
 
 /** The first time this conversation got exactly these pixels. Taking the same page again does not change what it cost. */
-function takenIn(db: Database, conversationId: string, digest: string): number | undefined {
+function takenIn(db: Database, conversationId: string, digest: string): { ms?: number } | undefined {
   for (const row of allRows<{ document: string }>(db,
     "SELECT document FROM events WHERE stream = 'task' AND kind = ? AND conversation_id = ? ORDER BY source_sequence", TAKEN, conversationId)) {
     const shot = parseJson<{ digest?: unknown; ms?: unknown }>(row.document, "events.document");
-    if (shot.digest === digest && typeof shot.ms === "number") return shot.ms;
+    if (shot.digest === digest) return typeof shot.ms === "number" ? { ms: shot.ms } : {};
   }
   return undefined;
 }
@@ -45,16 +47,16 @@ function takenIn(db: Database, conversationId: string, digest: string): number |
 /** One record for each picture a README draft took in. */
 export function recordShotsAccepted(deps: Deps, where: Where, digests: readonly string[]): void {
   for (const digest of digests) {
-    let ms: number | undefined;
+    let taken: ReturnType<typeof takenIn>;
     try {
-      ms = takenIn(deps.db, where.conversationId, digest);
+      taken = takenIn(deps.db, where.conversationId, digest);
     } catch {
       // An unreadable event leaves this picture unmeasured.
     }
     note(deps, ACCEPTED, where, {
       about: `README screenshot ${digest}`,
-      timings: ms === undefined ? [] : [{ name: "capture", ms }],
-      costs: ms === undefined ? [] : [{ name: "capture", usd: 0, estimated: true }],
+      timings: taken?.ms === undefined ? [] : [{ name: "capture", ms: taken.ms }],
+      costs: taken === undefined ? [] : [{ name: "capture", usd: 0, estimated: true }],
     } satisfies ShotMeasurement);
   }
 }

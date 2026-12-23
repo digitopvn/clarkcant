@@ -284,6 +284,45 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
     expect(endedNotices(gpu, home)).toHaveLength(1);
   });
 
+  it("calls work that machine still held unknown once it ends the pairing, and says why once", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    await allow(gpu, onGpu, home);
+    expect((await home.ask("POST", "/mesh/tasks", there(gpu, onHome))).status).toBe(201);
+    await waitUntil(() => gpu.runs() === 1, "the task to run there");
+    expect(tasksOn(home).map((task) => task.state)).toEqual(["running"]);
+
+    await endOn(gpu, home);
+    await waitUntil(() => !pairedWith(home, gpu), "the machine that asked for it to hear of it");
+    expect(tasksOn(home).map((task) => task.state)).toEqual(["uncertain"]);
+    const told = () => said(home, onHome).filter((text) => text.includes("không còn ghép với máy này"));
+    expect(told()).toEqual([expect.stringContaining("không rõ việc ở đó đã xong hay chưa")]);
+    // Asked about later, it is the same unknown, and nothing is said a second time.
+    const [open] = tasksOn(home);
+    expect((await home.ask("POST", `/mesh/tasks/${open?.taskId ?? ""}/reconcile`)).body).toMatchObject({ answered: false, placement: { state: "uncertain" } });
+    expect(told()).toHaveLength(1);
+  });
+
+  it("says that work which never got to that machine did not run there, without waiting for the next try", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const { db } = home.services.runtime;
+    const delivery = home.services.peerDelivery!;
+    home.services.peerDelivery = { kick: () => undefined, stop: () => delivery.stop() };
+    expect((await home.ask("POST", "/mesh/tasks", there(gpu, onHome))).status).toBe(201);
+    moveAway(home, gpu, OFF);
+    delivery.kick();
+    await waitUntil(() => allRows(db, "SELECT 1 FROM outbox WHERE attempts > 0 AND acknowledged_at IS NULL").length > 0, "a try that reached nobody");
+    // As after many tries: the next one is far off.
+    db.prepare("UPDATE outbox SET next_attempt_at = '2999-01-01T00:00:00.000Z' WHERE acknowledged_at IS NULL").run();
+    home.services.peerDelivery = delivery;
+
+    await endOn(gpu, home);
+    await waitUntil(() => !pairedWith(home, gpu), "the machine that asked for it to hear of it");
+    await waitUntil(() => tasksOn(home)[0]?.state === "failed", "the task to be given up");
+    expect(said(home, onHome).at(-1)).toContain("nên nó không chạy ở đó");
+    expect(gpu.runs()).toBe(0);
+  });
+
   it("is ended by nobody but the machine it is with", async () => {
     const { home, gpu } = await twoMachines(nodes);
     for (const token of [undefined, "", "somebody-else", gpu.token]) {
@@ -359,7 +398,8 @@ describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
     expect(unpaired.message).toContain("Máy GPU chưa được ghép với máy này");
     const [open] = tasksOn(home);
     const asked = await home.ask("POST", `/mesh/tasks/${open?.taskId ?? ""}/reconcile`);
-    expect(asked.body).toMatchObject({ answered: false, placement: { state: "running" } });
+    // Nobody told this machine, so asking is how it finds out that nothing more will be heard of it.
+    expect(asked.body).toMatchObject({ answered: false, placement: { state: "uncertain" } });
     expect(asked.body["text"]).toContain("Máy GPU chưa được ghép với máy này");
 
     // Paired again later, it may do what it is allowed then, and nobody allowed it anything yet.

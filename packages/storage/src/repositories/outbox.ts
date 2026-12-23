@@ -142,6 +142,11 @@ export function deadLetterOutbox(db: Database, messageId: string, at: Instant, e
   );
 }
 
+/** Look at everything still waiting for a peer on the next pass, whenever its next try was due. */
+export function makeOutboxDue(db: Database, peerNodeId: string): void {
+  db.prepare("UPDATE outbox SET next_attempt_at = NULL WHERE peer_node_id = ? AND acknowledged_at IS NULL AND dead_lettered_at IS NULL").run(peerNodeId);
+}
+
 export function pendingOutbox(db: Database, peerNodeId?: string, now?: Instant): unknown[] {
   // Dead-lettered rows are excluded unconditionally: that state means this node has stopped retrying
   // automatically, regardless of what "now" happens to be. The `next_attempt_at` filter only applies

@@ -1,4 +1,4 @@
-import { recallSceneItems, type RecallCandidate, type TurnReference, type TurnSnapshot, type TurnTargetReason, type TurnThing } from "@clarkcant/contracts";
+import { readRecallQuery, recallSceneItems, type RecallCandidate, type TurnReference, type TurnSnapshot, type TurnTargetReason, type TurnThing } from "@clarkcant/contracts";
 
 /**
  * Which things a sentence points at, out of what was on the screen when it began.
@@ -86,6 +86,11 @@ export function resolveReferences(references: readonly TurnReference[], evidence
       const [why, refs] = ([["pressed", presses], ...strength] as const).map(([reason, held]) => [reason, held.filter((ref) => !used.has(ref) && kindOf(ref) === part)] as const).find(([, held]) => held.length > 0) ?? (["pressed", []] as const);
       if (refs.length === 0) return { unknown: true };
       return !unclear && (count === null || refs.length === count) ? { found: targets(refs, why) } : { options: targets(refs, why) };
+    }
+    // A file on the message is not on the screen, so what it is called is not known here. "Ảnh này" beside one is that file.
+    const files = snapshot.pinned.filter((ref) => !things.has(ref));
+    if (files.length > 0 && presses.length === 0 && !lost && (count === null || count === 1 || count === files.length) && readRecallQuery(named).terms.every((term) => term.looks.length > 0)) {
+      return { found: targets(files, "pinned") };
     }
     const among = [...presses, ...snapshot.pinned, ...snapshot.selection, ...(snapshot.focus === null ? [] : [snapshot.focus]), ...whole.map((thing) => thing.ref)];
     const fits = fitting(named, among);

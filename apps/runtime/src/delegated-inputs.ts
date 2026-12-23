@@ -8,6 +8,8 @@ import {
   type Instant,
   type MeshInput,
   type RouteRejectionCode,
+  type TaskRecord,
+  type TaskResource,
   DELEGATED_ARTIFACT_MAX_BYTES,
   DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES,
   dataClassOfText,
@@ -55,6 +57,29 @@ import type { PlacedInputs } from "./task-dispatch.ts";
  * every one of them is there and is, byte for byte, the one that was approved; if one is not, the task never runs and
  * the answer says why. What was taken in stays marked with the node it came from.
  */
+
+/** Pictures sent along for a README. The work is read by its own words, whoever wrote them down. */
+const forReadme = (goal: string, files: readonly { mimeType: string }[]): boolean =>
+  /readme/iu.test(goal) && files.some(({ mimeType }) => mimeType.startsWith("image/"));
+
+/**
+ * What a task that brings pictures for a README works on: a checkout of its own, never the person's folder.
+ *
+ * A README drafted by this node itself is previewed at two widths and can be taken back once. Neither exists for one a
+ * worker writes in a handed-over task, so that work stops at a draft nothing has applied. It takes less than a folder it
+ * may change allows, so no one is asked for more; a folder Git does not keep has no such checkout, and the task says so.
+ */
+export function readmeDraftResources(goal: string, files: readonly { mimeType: string }[], resources: readonly TaskResource[]): TaskResource[] {
+  if (!forReadme(goal, files)) return [...resources];
+  return resources.map((resource) => (resource.kind === "folder" && resource.access === "write" ? { kind: "repository", path: resource.path } : resource));
+}
+
+/** Whether what this task made is such a draft. */
+export function madeReadmeDraft(db: Database, task: TaskRecord): boolean {
+  const route = getTaskRoute(db, task.taskId);
+  const files = (route?.role === "executor" ? route.document.routing.inputs : route?.document.inputs) ?? [];
+  return forReadme(task.goal, files) && task.resources?.some(({ kind }) => kind === "repository") === true;
+}
 
 /** How long the sending node serves a task's files: long enough for a node that sleeps for a night to fetch them. */
 export const INPUTS_LIFETIME_MS = 24 * 60 * 60_000;

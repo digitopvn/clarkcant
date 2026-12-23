@@ -116,6 +116,33 @@ describe("what a check reads", () => {
     expect(reader.prompts.join()).not.toMatch(/cousin|surprise/u);
   });
 
+  it("comes to what was said after a long pause, by itself and when asked, however much was said meanwhile", async () => {
+    node.choose();
+    node.say("We always deploy on Tuesday");
+    node.pass(1_000);
+    node.choose({ mode: "paused" });
+    for (let index = 0; index < 900; index += 1) node.say(`The surprise party always needs balloon number ${String(index)}`);
+    node.pass(1_000);
+    node.choose();
+    for (let index = 1; index < SENTENCES_WORTH_CHECKING; index += 1) node.say(`I always prefer option number ${String(index)}`);
+    node.pass(60 * MINUTE);
+    const reader = scriptedReader(keep());
+    const learning = node.learning(reader);
+    expect(learning.view().now).toBe("ready");
+    expect(await learning.tick()).toBe("applied");
+    expect(node.texts()).toHaveLength(SENTENCES_WORTH_CHECKING);
+    expect(reader.prompts.join()).not.toContain("surprise");
+
+    // Nothing but what is skipped before the one new thing: asking once is enough.
+    node.choose({ mode: "paused" });
+    for (let index = 0; index < 900; index += 1) node.say(`The surprise trip always needs ticket number ${String(index)}`);
+    node.pass(1_000);
+    node.choose();
+    node.say("Meetings always start at nine");
+    expect(await check(learning)).toMatchObject({ state: "applied", sentences: 1, kept: 1 });
+    expect(reader.prompts.join()).not.toContain("surprise");
+  });
+
   it("ends a pause that was the owner's first choice when they take it back", () => {
     node.choose({ mode: "paused" });
     const open = (): unknown => oneRow(node.db, "SELECT 1 FROM memory_pauses WHERE to_at IS NULL");

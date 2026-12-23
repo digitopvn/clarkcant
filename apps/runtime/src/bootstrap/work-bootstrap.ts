@@ -1,6 +1,6 @@
 import { nowInstant, type Instant, type Principal } from "@clarkcant/contracts";
-import { getPreference, readExecutionPolicy } from "@clarkcant/core";
-import { imageEditOfTask, listSecretMetadata } from "@clarkcant/storage";
+import { getPreference, readExecutionPolicy, settleDispatchedTask } from "@clarkcant/core";
+import { getTask, imageEditOfTask, listSecretMetadata } from "@clarkcant/storage";
 
 import { withholdFromChildren } from "../child-env.ts";
 import { answerUncertain } from "../delegation-handlers.ts";
@@ -14,6 +14,8 @@ import { appendHostReply, startBackgroundWork } from "../routes/conversations.ts
 import { createPackageJobHost, type PackageJobHost } from "../job-host.ts";
 import { listRunningCommands, setCommandJournal, stopCommand } from "../run-command.ts";
 import type { NodeServices } from "../services.ts";
+import { taskDispatchReports } from "../task-reporting.ts";
+import { dispatchRefusalMessage } from "../task-settled-text.ts";
 import { createWorkJournal, type NodeWorkJournal } from "../work-journal.ts";
 import { recoverUnfinishedWork, type WorkRecoveryReport } from "../work-recovery.ts";
 import {
@@ -199,6 +201,15 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
         attempt: run.attempt + 1,
       });
       return !("refusal" in started);
+    },
+    notRun: (taskId) => {
+      const reason = { code: "restarted-while-waiting" } as const;
+      const message = dispatchRefusalMessage(reason);
+      const { outcome } = settleDispatchedTask(services.conductor, taskId, { kind: "exit-status", summary: message, verified: false });
+      const conversationId = getTask(db, taskId)?.conversationId;
+      if (outcome === "uncertain" || conversationId === undefined) return false;
+      taskDispatchReports(services).onSettled({ taskId, conversationId, outcome, message, reason, ran: false });
+      return true;
     },
     // A task a peer handed over is answered too, or that peer's own task would wait for an answer that never comes.
     onUncertain: answerUncertain(services, () => nowInstant()),

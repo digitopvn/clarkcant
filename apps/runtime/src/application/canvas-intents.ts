@@ -131,7 +131,7 @@ export function resolveCanvasFocus(deps: CanvasIntentDeps, intent: AppIntent, lo
   const matches = recallSceneItems(canvasQuery ?? "", items);
   if (recallSettles(canvasQuery ?? "", matches)) return answer(onlyRecalledItem(canvasQuery ?? "", matches));
   const asked = (canvasQuery ?? "").slice(0, 80);
-  const [, second] = matches;
+  const [first, second] = matches;
   if (second !== undefined) {
     const could = matches.slice(0, 3).map((match) => `“${titled(match.itemId) ?? ""}”`).filter((name) => name !== "“”").join(", ");
     return {
@@ -141,6 +141,17 @@ export function resolveCanvasFocus(deps: CanvasIntentDeps, intent: AppIntent, lo
         locale === "en"
           ? `More than one thing on the canvas could be “${asked}”${could === "" ? "" : `: ${could}`}. I have not moved anything.`
           : `Trên canvas có hơn một mục có thể là “${asked}”${could === "" ? "" : `: ${could}`}. Tôi chưa di chuyển gì cả.`,
+    };
+  }
+  const closest = first === undefined ? undefined : titled(first.itemId);
+  if (closest !== undefined) {
+    return {
+      ok: false,
+      unsettled: true,
+      say:
+        locale === "en"
+          ? `Nothing on the canvas answers all of “${asked}”. The closest is “${closest}”. I have not moved anything.`
+          : `Trên canvas không có mục nào khớp hết “${asked}”. Gần nhất là “${closest}”. Tôi chưa di chuyển gì cả.`,
     };
   }
   return {

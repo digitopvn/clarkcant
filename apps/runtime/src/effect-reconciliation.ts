@@ -5,6 +5,7 @@ import { getEffect } from "@clarkcant/storage";
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { resolveUnknownEffectNotices } from "./effect-notices.ts";
 import { hostText } from "./host-text.ts";
+import { workOf } from "./machine-names.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 import { taskDispatchReports } from "./task-reporting.ts";
@@ -100,5 +101,5 @@ function recordedLine(
   runGoing: boolean,
 ): string {
   const locale = preferredAppIntentLocale({ db: services.runtime.db, now: nowInstant }, services.runtime.identity.ownerPrincipalId);
-  return hostText(locale).tasks.effectRecorded(taskId, quotedEffectIntent(effect, locale), outcome === "confirmed", remaining, runGoing);
+  return hostText(locale).tasks.effectRecorded(workOf(services.runtime.db, taskId), quotedEffectIntent(effect, locale), outcome === "confirmed", remaining, runGoing);
 }

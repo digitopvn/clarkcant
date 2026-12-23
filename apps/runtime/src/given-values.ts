@@ -49,16 +49,17 @@ export function givenIn(deps: GivenDeps, conversationId: string, locale: AppInte
 
 function textsOf(deps: GivenDeps, conversationId: string, locale: AppIntentLocale): WrittenText[] {
   const own = latestMessages(deps.db, conversationId, RECENT_MESSAGES).filter((message) => isOwnerSpeaking(message, deps.nodeId, deps.principalId)).reverse();
-  const files = new Map(own.flatMap(attachmentRefsOf).map((ref) => [ref.attachmentId, ref]));
+  const files = new Map(own.flatMap((message) => attachmentRefsOf(message).map((ref) => [ref.attachmentId, { ref, at: message.createdAt }] as const)));
   let left = FILE_TEXT_BUDGET;
-  const read = [...files.values()].flatMap((ref) => {
+  const read = [...files.values()].flatMap(({ ref, at }) => {
     if (left <= 0) return [];
     const text = readAttachmentText(deps.dataDir, ref)?.slice(0, left);
     if (text === undefined) return [];
     left -= text.length;
-    return [ref.mime === "text/csv" ? delimitedCells(text) : text];
+    return [{ text: ref.mime === "text/csv" ? delimitedCells(text) : text, at }];
   });
-  return [...own.map(ownText), ...read].filter((text) => text.trim() !== "").map((text) => writtenText(text, locale));
+  return [...own.map((message) => ({ text: ownText(message), at: message.createdAt })), ...read]
+    .filter(({ text }) => text.trim() !== "").map(({ text, at }) => writtenText(text, locale, at));
 }
 
 /** What the person typed or confirmed in the views of this conversation. */

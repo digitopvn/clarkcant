@@ -27,6 +27,19 @@ export interface ReportedTest {
 /** The specs Playwright runs. Every other spec belongs to Vitest, the ones that start a browser themselves included. */
 export const isJourney = (file: string): boolean => file.startsWith("apps/web/e2e/");
 
+/** Which runner a spec belongs to, and the name its own trouble is written down under. */
+export type Runner = "Vitest" | "Playwright";
+export const runnerOf = (file: string): Runner => (isJourney(file) ? "Playwright" : "Vitest");
+
+/**
+ * What a runner reported, held against how it ended. One that ends with an error while every test it names holds failed
+ * outside them, in a cleanup or in a promise nobody waited for, and that run did not hold.
+ */
+export function withEnding(runner: Runner, code: number | null, tests: readonly ReportedTest[]): ReportedTest[] {
+  const silent = code !== 0 && tests.some(({ outcome }) => outcome === "held") && !tests.some(({ outcome }) => outcome === "broke");
+  return silent ? [...tests, { file: runner, title: "ends without an error outside its tests", outcome: "broke", observations: [] }] : [...tests];
+}
+
 const slashes = (path: string): string => path.replaceAll("\\", "/");
 const escaped = (text: string): string => text.replace(/[.*+?^${}()|[\]\\/]/gu, "\\$&");
 
@@ -90,6 +103,9 @@ export function outcomeOf(proofs: readonly Proof[], ran: readonly ReportedTest[]
       outcome.observations.push(...same.flatMap((test) => test.observations));
     }
   }
+  for (const { file, title, outcome: state } of ran) {
+    if (file === "Vitest" || file === "Playwright") outcome.checks.push({ where: file, title, outcome: state });
+  }
   return outcome;
 }
 
@@ -101,14 +117,15 @@ export function browserName(): string {
   return `Chromium of Playwright ${String(version)}`;
 }
 
-async function runTool(args: string[], extra: NodeJS.ProcessEnv = {}): Promise<void> {
-  await new Promise<void>((done, reject) => {
+/** Answers with the exit code, or null when the runner was stopped. */
+async function runTool(args: string[], extra: NodeJS.ProcessEnv = {}): Promise<number | null> {
+  return await new Promise<number | null>((done, reject) => {
     // What the runner prints goes to the person watching; the outcome is read from its report.
     const child = spawn(process.execPath, args, {
       cwd: REPO_ROOT, env: { ...process.env, ...extra }, stdio: ["ignore", process.stderr, process.stderr],
     });
     child.on("error", reject);
-    child.on("close", () => done());
+    child.on("close", (code) => done(code));
   });
 }
 
@@ -134,9 +151,9 @@ async function inFolder<T>(work: (folder: string) => Promise<T>): Promise<T> {
 export const runUnitSpecs = (files: readonly string[], pattern?: string): Promise<ReportedTest[]> =>
   inFolder(async (folder) => {
     const report = join(folder, "specs.json");
-    await runTool([binary("vitest", "vitest.mjs"), "run", ...files, "--maxWorkers=1", ...(pattern === undefined ? [] : ["-t", pattern]),
+    const code = await runTool([binary("vitest", "vitest.mjs"), "run", ...files, "--maxWorkers=1", ...(pattern === undefined ? [] : ["-t", pattern]),
       "--reporter=default", "--reporter=json", `--outputFile.json=${report}`]);
-    return readVitestReport(reportIn(report));
+    return withEnding("Vitest", code, readVitestReport(reportIn(report)));
   });
 
 /**
@@ -152,9 +169,9 @@ export const runSpecs: RunSpecs = async (proofs) => {
   if (journeys.length > 0) {
     ran.push(...(await inFolder(async (folder) => {
       const report = join(folder, "journeys.json");
-      await runTool([binary("@playwright/test", "cli.js"), "test", ...files(journeys).map(escaped), "--workers=1", "--retries=0",
+      const code = await runTool([binary("@playwright/test", "cli.js"), "test", ...files(journeys).map(escaped), "--workers=1", "--retries=0",
         "--trace=off", `--grep=${titlePattern(journeys)}`, "--reporter=list,json"], { PLAYWRIGHT_JSON_OUTPUT_FILE: report });
-      return readPlaywrightReport(reportIn(report));
+      return withEnding("Playwright", code, readPlaywrightReport(reportIn(report)));
     })));
   }
   return outcomeOf(proofs, ran);

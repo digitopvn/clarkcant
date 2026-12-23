@@ -28,6 +28,7 @@ import { consumeConfirmation, decideAppIntent, mintConfirmation } from "../src/a
 import { sweepUnknownEffects, unknownEffectFollowUpKey } from "../src/effect-notices.ts";
 import { reconcileEffectForNode } from "../src/effect-reconciliation.ts";
 import { handleRequest, type GatewayDeps, type GatewayResponse } from "../src/gateway.ts";
+import { workOf } from "../src/machine-names.ts";
 import { recordNodeNotice } from "../src/notices.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, type TaskDispatcher } from "../src/task-dispatch.ts";
@@ -167,7 +168,8 @@ describe("POST /effects/:effectId/reconcile", () => {
     expect(storedNotices(taskId)).toEqual([{ dedup_key: `worker:${taskId}`, dismissed_at: AT }]);
     expect((await inbox()).notices.filter((notice) => notice.subject?.kind === "task")).toEqual([]);
     // The conversation hears how it ended, on the person's word.
-    expect(assistantTexts(conversationId).join("\n")).toContain(`task ${taskId}`);
+    expect(assistantTexts(conversationId).join("\n")).not.toContain(taskId);
+    expect(assistantTexts(conversationId).join("\n")).toContain(`(${workOf(services.runtime.db, taskId)})`);
     expect(assistantTexts(conversationId).join("\n")).toContain("bạn xác nhận “git push origin HEAD” đã có hiệu lực");
   });
 

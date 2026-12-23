@@ -97,6 +97,32 @@ describe("choosing by number", () => {
     expect(readLensTurn("compare them", lens(9), "en")).toBeUndefined();
   });
 
+  it.each(["giải thích thêm về lịch sử Huế", "cho tôi thêm ví dụ", "thêm 5 phút", "nói chung là ổn", "chúng tôi cần báo cáo", "tìm chung cư gần đây"])("does not find 'them' in “%s”", (text) => {
+    expect(readLensTurn(text, lens(9, { chosen: [2, 7] }), "vi")).toBeUndefined();
+  });
+
+  it("takes the numbers away when that is asked, never what they are on", () => {
+    for (const text of ["xóa hết các số", "xóa số đi", "xóa mấy con số này đi", "gỡ hết số đi", "bỏ hết các số", "delete all the numbers", "remove all numbers", "get rid of the numbers", "clear all the numbers", "ẩn hết số đi"]) {
+      for (const some of [lens(), lens(9, { chosen: [2, 7] })]) expect(readLensTurn(text, some, "vi"), text).toEqual({ kind: "intent", intent: { kind: "lens.close" } });
+    }
+  });
+
+  it.each(["xóa sau nhé", "xem sau đi", "chọn sau nhé", "mở sau", "gộp sau nhé", "xem bà", "nhóm Nam", "xóa bày", "mở tạm"])("hears a word and not a number in “%s”", (text) => {
+    // "Mở sau" has a mark of its own, so a six in it would have had one too.
+    expect(readLensTurn(text, lens(), "vi")).toBeUndefined();
+  });
+
+  it("still hears the numbers that are written as numbers are", () => {
+    expect(readLensTurn("xóa sáu", lens(), "vi")).toEqual({ kind: "things", verb: "remove", numbers: [6] });
+    expect(readLensTurn("mở bẩy", lens(), "vi")).toEqual({ kind: "things", verb: "open", numbers: [7] });
+    expect(chosen("chọn hai mươi mốt")).toEqual([21]);
+    expect(chosen("chon tu ba den tam tru sau")).toEqual([3, 4, 5, 7, 8]);
+  });
+
+  it.each(["PR số 3 đã merge chưa?", "issue số 788 thế nào rồi", "xem issue số 12 giúp tôi", "nhà số 12 đường Lê Lợi", "phòng số 7 còn trống không", "Bài số 5 giải thế nào?", "điều khoản số 4 nói gì", "what happened to issue number 12?", "go to page number 40"])("leaves the number of something else alone in “%s”", (text) => {
+    expect(readLensTurn(text, lens(10), "vi")).toBeUndefined();
+  });
+
   it("puts numbers up and away with whole sentences in both languages", () => {
     for (const text of ["Đánh số lên", "đánh số lại giúp tôi", "number everything please", "show số lên", "Clark ơi, đánh số lên nhé"]) expect(matchAppIntent(text), text).toEqual({ kind: "intent", intent: { kind: "lens.open" } });
     for (const text of ["tắt số đi", "hide the numbers"]) expect(matchAppIntent(text), text).toEqual({ kind: "intent", intent: { kind: "lens.close" } });

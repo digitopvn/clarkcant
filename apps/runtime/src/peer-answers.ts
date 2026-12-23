@@ -27,8 +27,43 @@ const KNOWN = new Map<string, PeerAnswer>([
   ["Node chạy việc này đã khởi động lại giữa chừng, nên kết quả chưa rõ; nó sẽ không tự chạy lại.", "restarted"],
 ]);
 
+/** The opening of an answer about a README that got pictures there: a draft on this branch, and nothing applied. */
+export const readmeDraftAnswer = (branch: string): string =>
+  `This is a draft and is not applied: the original README.md there is unchanged, and the edit is in a separate checkout on branch ${branch}. ` +
+  "It was not previewed at 390 and 1280 px and has no one-time Undo.";
+/** Why a file a run wrote stayed on the machine that ran it, as it travels. Each says one amount or type at most. */
+export const KEPT_BECAUSE = {
+  tooMany: (most: string) => `more than ${most} files`,
+  type: (type: string) => `files of type ${type} are not sent back`,
+  tooLarge: (bytes: string) => `larger than ${bytes} bytes`,
+  unreadable: () => "could no longer be read",
+  changed: () => "changed after the task wrote it",
+  overTotal: (bytes: string) => `over ${bytes} bytes for the whole task`,
+} as const satisfies Record<string, (value: string) => string>;
+/** The same reasons, in the words of the owner who reads them. */
+export type KeptBecause = Record<keyof typeof KEPT_BECAUSE, (value: string) => string>;
+
+const KEPT = " Not sent back: ";
+/** Added to an answer about files that stayed: which and why, or that the owner there lets none go. */
+export const keptFiles = (files: readonly string[]): string => `${KEPT}${files.join("; ")}.`;
+export const NO_FILES_ALLOWED = " The files it wrote stay on that machine: its owner has not let any be sent back.";
+
 /** A peer's answer as this node's owner reads it. */
 export function peerAnswerText(message: string, say: HostText): string {
+  const branch = /^This is a draft and is not applied: .{1,200} on branch ([\w./-]{1,200})\. /u.exec(message)?.[1];
+  const draft = branch === undefined ? undefined : readmeDraftAnswer(branch);
+  // What follows the opening is what the worker there said, as it came.
+  if (branch !== undefined && draft !== undefined && message.startsWith(draft)) return say.tasks.readmeDraftOnly(branch) + message.slice(draft.length);
   const known = KNOWN.get(message);
-  return known === undefined ? message : say.delegation.peerAnswers[known];
+  if (known !== undefined) return say.delegation.peerAnswers[known];
+  if (message.endsWith(NO_FILES_ALLOWED)) return `${message.slice(0, -NO_FILES_ALLOWED.length)} ${say.delegation.filesStayThere}`;
+  const at = message.lastIndexOf(KEPT);
+  if (at < 0) return message;
+  let files = message.slice(at + KEPT.length);
+  for (const why of Object.keys(KEPT_BECAUSE) as (keyof KeptBecause)[]) {
+    const [before = "", after = ""] = KEPT_BECAUSE[why]("|").split("|");
+    // Only where a reason stands, at the end of one file's entry: a name with such words in it stays as it is.
+    files = files.replace(new RegExp(`\\(${before}([^()]*)${after}\\)(?=; |\\.$)`, "gu"), (_, value: string) => `(${say.delegation.keptBecause[why](value)})`);
+  }
+  return `${message.slice(0, at)} ${say.delegation.keptThere(files)}`;
 }

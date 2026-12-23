@@ -287,6 +287,46 @@ describe("a tool made from tables a person changed", () => {
     expect([jobs?.ranked.map((row) => row.cells.cost), jobs?.totals[0]?.value, stages?.rows[0]?.cells.most]).toEqual([[140, 50], 120, 70]);
   });
 
+  it("shows a column's name that holds a telephone number or hides a name in its label, and gives tables and state plain names", async () => {
+    const instanceId = first.compose({
+      title: "Báo giá", data: { jobs: { rows: [{ job: "Sơn", gia_0912345678: 100, phi_an_phu: 5 }, { job: "Điện", gia_0912345678: 300, phi_an_phu: 6 }] }, stages: { rows: [{ job: "Thô" }] } },
+      state: { anPhuPick: { type: "string", initial: "" }, anPhuExtra: { type: "number", initial: 0 } },
+      tables: [
+        { key: "viec_an_phu", data: "jobs", label: "Công việc", origin: "user", columns: [
+          { key: "job", label: "Việc", type: "text" }, { key: "gia_0912345678", label: "Đơn giá", type: "number", unit: "VND" }, { key: "phi_an_phu", label: "Phụ phí ăn uống", type: "number", unit: "VND" },
+          { key: "cost", label: "Thành tiền", type: "number", unit: "VND", calculate: { op: "add", args: [{ field: "gia_0912345678" }, { field: "phi_an_phu" }] } },
+          { key: "total", label: "Cộng thêm", type: "number", unit: "VND", calculate: { op: "add", args: [{ field: "cost" }, { input: "anPhuExtra" }] } },
+        ], totals: [{ label: "Tổng", total: "sum", of: "cost" }] },
+        { key: "stages", label: "Giai đoạn", origin: "user", columns: [
+          { key: "job", label: "Việc", type: "text" },
+          { key: "max", label: "Cao nhất", type: "number", unit: "VND", calculate: { total: "max", of: "cost", from: "viec_an_phu" } },
+        ] },
+      ],
+      transforms: [{ name: "Tăng phí", table: "viec_an_phu", set: [{ field: "phi_an_phu", to: { op: "multiply", args: [{ field: "phi_an_phu" }, 2] } }] }],
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.table@1", rows: "viec_an_phu", feed: [{ op: "filter-equals", field: "job", key: "anPhuPick" }] }, { kind: "widget", widget: "canvas.table@1", rows: "stages" },
+      ] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+    const named = draft.body.words.filter((word) => word.path.endsWith("/key"));
+    expect(named.map((word) => word.text)).toEqual(["gia_0912345678", "phi_an_phu"]);
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Báo giá", words: named.map(({ path }, index) => ({ path, text: ["Giá", "Phí"][index] })) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const file = await exported(first, saved.body.toolId);
+    expect(JSON.stringify(file)).not.toMatch(/an_?phu|0912345678/iu);
+    expect(Object.keys(file.tool.composition.graph?.state ?? {})).toEqual(["state1", "state2"]);
+    expect(column(file.tool.composition, "table-1", "total")?.calculate).toEqual({ op: "add", args: [{ field: "cost" }, { input: "state2" }] });
+    const csv = "Việc,Giá (VND),Phí (VND)\nLát nền,50,1\nMái,70,2";
+    const opened = await open(first, saved.body.toolId, {
+      sources: [{ sourceId: "a", name: "viec.csv", text: csv }, { sourceId: "b", name: "giai-doan.csv", text: "Việc\nThô" }],
+      bindings: file.tool.inputs.map(({ inputId, fields }) => ({ inputId, sourceId: fields.length > 1 ? "a" : "b" })),
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const [jobs, stages] = (await first.live(opened.body.instanceId)).tables;
+    expect([jobs?.rows.map((row) => row.cells.cost), jobs?.totals[0]?.value, stages?.rows[0]?.cells.max]).toEqual([[51, 72], 123, 72]);
+  });
+
   it("does not add an amount written into a formula to money in another currency", async () => {
     const instanceId = first.compose({
       title: "Vé xe", data: { trips: { rows: [{ seat: "A", fare: 100 }] } },

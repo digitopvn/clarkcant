@@ -26,6 +26,9 @@ function requireTransaction(db: Database): void {
 /**
  * The caller owns the transaction, including the attachment, artifact and photo edit releases. Photo edits go after this,
  * because the check below still reads which of them the person dropped. Foreign keys stay enabled.
+ *
+ * The rows of its sessions' files stay until the files are off the disk: with the conversation gone, they are the list of
+ * what is still to be removed (`sessionFilesOfDeletedConversations`).
  */
 export function deleteConversationRows(db: Database, id: string, artifactInstances: readonly string[] = []): void {
   requireTransaction(db);
@@ -64,7 +67,7 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
   db.prepare("DELETE FROM learned_names WHERE conversation_id = ? AND scope = 'conversation'").run(id);
   db.prepare("DELETE FROM memory_revisions WHERE conversation_id = ? AND scope = 'conversation'").run(id);
   db.prepare("UPDATE memory_left_out SET text = NULL WHERE conversation_id = ?").run(id);
-  for (const table of ["tasks", "pins", "messages", "conversation_authority", "surface_compositions", "widget_semantic_state", "session_files", "history_fts", "work_runs", "coding_agent_runs", "jobs", "notifications", "peer_allowances", "commands", "external_message_links", "channel_delivery_receipts", "external_channel_bindings", "feedback_reports", "kept_resource_references", "heard_names"]) {
+  for (const table of ["tasks", "pins", "messages", "conversation_authority", "surface_compositions", "widget_semantic_state", "history_fts", "work_runs", "coding_agent_runs", "jobs", "notifications", "peer_allowances", "commands", "external_message_links", "channel_delivery_receipts", "external_channel_bindings", "feedback_reports", "kept_resource_references", "heard_names"]) {
     db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(id);
   }
   // Events are the append-only audit/replication sequence, not the conversation's mutable storage.

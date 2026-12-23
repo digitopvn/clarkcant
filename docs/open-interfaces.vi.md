@@ -323,11 +323,11 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `lens.undo` | Trả lại lựa chọn trước |
 
 **Khi lời nói chưa đủ rõ.** Node tìm điều người dùng nói trong tên, phần tóm tắt, tên bảng và tên cột. Khi đúng một mục khớp
-thì mục đó được mở, không hỏi model nào. Khi nhiều mục khớp ngang nhau, hoặc chỉ khớp loại của mục, câu nói đi tiếp thành
-lượt bình thường như vốn có. Ở lượt đó Clark gọi được `control_app`; với lời chưa rõ, công cụ này trả về một danh sách có
+hết các từ đó thì mục đó được mở, không hỏi model nào. Khi nhiều mục khớp ngang nhau, hoặc còn từ không khớp ("báo giá Việt
+Đức" khi canvas chỉ có báo giá Hoà Phát), câu nói đi tiếp thành lượt bình thường như vốn có. Ở lượt đó Clark gọi được `control_app`; với lời chưa rõ, công cụ này trả về một danh sách có
 giới hạn (nhiều nhất 30 mục: id, tên, loại và mô tả ngắn, dưới dạng dữ liệu), rồi Clark mở một mục bằng `canvasItemId` hoặc
 hỏi lại ý người dùng là mục nào. Danh sách chỉ gồm những gì chính canvas đang hiện. Một lần bấm hay lệnh `/canvas` thì nêu
-những mục có thể là mục được nói tới và không mở mục nào.
+những mục có thể là mục được nói tới, hoặc mục gần nhất, và không mở mục nào.
 
 **Widget mà chat chưa nhận được** vẫn ở trên canvas; canvas vẫn mở và nói rõ điều đó cho tới lần thử tiếp theo.
 
@@ -355,19 +355,20 @@ mọi việc như trước, `/canvas` không còn được gợi ý, và câu c�
 
 Bản ghi màn hình nêu trang, cảnh và phiên bản của cảnh, rồi từng thứ đang thấy theo mã đã lưu, tên, phiên bản và khung của
 nó, kèm lựa chọn hiện tại, mục đang mở, những gì vừa xem trước đó và những gì ghim vào tin nhắn. Trong đó không có hình
-ảnh, không có đường đi của con trỏ và không có gì từ clipboard. Bản ghi chỉ nằm trong bộ nhớ cho một câu và không bao giờ
-được lưu.
+ảnh, không có đường đi của con trỏ và không có gì từ clipboard. Bản ghi chỉ nằm trong bộ nhớ cho một câu, hoặc tối đa hai
+phút khi câu hỏi về câu đó còn chờ trả lời, và không bao giờ được lưu.
 
 | Cách | Đi như thế nào |
 |---|---|
 | Gõ | `turnScene: { version: 1, snapshot, captures }` trong thân tin nhắn, lấy đúng lúc gửi. Phần này không đọc được thì coi như trang không nói gì. |
 | Nói | `turnScene: { version: 1, clientId }` trong khung xác thực của `/voice`, và `turnSceneVersion: 1` trong `ready`. Node gửi `turn-scene-ask` kèm mẫu âm thanh mà tại đó tiếng nói bắt đầu, và trang trả lời `turn-scene` với những gì đã hiện lúc ấy. |
 | Bấm trong lúc nói | `turn-press` khi nút hoặc ngón tay nhấc lên đúng chỗ đã nhấn xuống, kèm số mẫu âm thanh trước và sau đó. Cuối câu, `turn-presses-ask` được trả lời bằng `turn-presses-sent`. Chỗ con trỏ đi qua hay dừng lại không bao giờ được gửi, và lần bấm từ trang khác không được gộp vào câu. |
-| Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. |
+| Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. "Mấy ảnh vừa chụp" chỉ đọc ảnh trong 15 phút gần nhất, còn khi nói số lượng ("hai ảnh vừa chụp") thì tìm lại nhiều nhất là một ngày. |
 
 `turn-targets`, là một khung trên `/voice` và một sự kiện của luồng tin nhắn, cho biết đã hiểu là cái nào và vì sao:
 `named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` hoặc `answered`, mạnh nhất đứng trước. Với
-`asking`, câu trả lời là một câu hỏi về đúng thứ còn thiếu, và một câu đáp như "số 2" sẽ làm tiếp câu ban đầu. Với `gone`,
+`asking`, câu trả lời là một câu hỏi về đúng thứ còn thiếu, và một câu đáp như "số 2" sẽ làm tiếp câu ban đầu. Chỉ lời đáp
+nói đúng cái nào mới được coi là câu trả lời: "đừng xóa ảnh núi" hay "gửi ảnh núi cho Nam" là câu mới, và câu hỏi được bỏ đi. Với `gone`,
 thứ đó không còn hoặc đã đổi, và không có gì khác được dùng thay cho nó.
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
@@ -377,7 +378,7 @@ dùng lại.
 **Các số.** Chỉ con người mới bật, chọn, trả lại hay cất các số; `control_app` không làm được. Khi các số đang hiện, bản
 ghi màn hình có thêm `lens`: số nào nằm trên thứ nào, số đó còn đúng không, và đang chọn gì. "Lấy từ 3 tới 8 trừ số 6",
 "2 and 7", "thêm số 9" và "bỏ số 4" chỉ thay đổi lựa chọn. "Xóa số 2" là một việc làm với thứ đó và qua đúng các bước
-kiểm tra như "xóa cái này". Số không có, số nói hai lần, hoặc số mà thứ của nó đã đổi hay đã ra khỏi tầm nhìn đều bị từ
+kiểm tra như "xóa cái này"; "xóa hết các số" chỉ cất các số đi, còn mọi thứ vẫn ở nguyên đó. Số không có, số nói hai lần, hoặc số mà thứ của nó đã đổi hay đã ra khỏi tầm nhìn đều bị từ
 chối kèm các số đang có, và không phần nào của câu được thực hiện. Một số không bao giờ chuyển sang thứ khác; đánh số
 lại sẽ tạo nhóm số mới. Nhiều nhất 99 thứ được đánh số. Những gì nằm bên trong một ứng dụng trong khung hay một hình vẽ
 thì không có số, và trang nói rõ điều đó. Không chụp hình và không hỏi model nào.
@@ -661,7 +662,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` và `expiresAt`. Trường này cho biết ảnh đó đang
   chờ người dùng, chưa phải ảnh đã chụp. Ứng dụng máy tính chụp một vùng kèm `shotId` để tham chiếu mang theo mã này,
   rồi gọi `POST /tasks/{taskId}/desktop-shot` với `version: 1`, `conversationId`, `shotId`, nguyên tham chiếu vùng chụp
-  trong `ref` và ảnh PNG trong `contentBase64` (tối đa 8 MiB). [Host](../apps/runtime/src/desktop-shot.ts) trả `200`
+  trong `ref`, số mili giây tham chiếu đó còn hiệu lực theo đồng hồ của chính máy chụp trong `remainingMs` và ảnh PNG
+  trong `contentBase64` (tối đa 8 MiB). Node đếm lùi khoảng đó từ lúc ảnh đến lần đầu và không bao giờ so giờ của hai
+  máy. [Host](../apps/runtime/src/desktop-shot.ts) trả `200`
   kèm `card` xem trước riêng. Gửi lại đúng ảnh đó sẽ nhận lại đúng thẻ cũ. Các mã từ chối: `400 INVALID_SCHEMA`,
   `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` khi máy yêu cầu, `409` với `SHOT_MISMATCH`, `CAPTURE_CHANGED`,
   `SHOT_TAKEN` hoặc `SHOT_BUSY`, `410` với `SHOT_NOT_WAITING` hoặc `CAPTURE_EXPIRED` và `422 CAPTURE_REFUSED` khi ảnh
@@ -928,7 +931,11 @@ chặn việc xoá. Foreign key vẫn bật; các row của hội thoại, tệp
 nhưng chưa đính kèm), grant và hàng đợi dọn tệp commit cùng nhau. Tệp vật lý chỉ bị xoá sau commit; byte dùng chung
 được giữ lại. Tệp đang khoá nằm trong hàng đợi dọn lúc khởi động/định kỳ; `pendingFiles` báo số tệp còn chờ.
 
-Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp và hạn mức. Bộ nhớ đã lưu, tài nguyên độc lập, nhật ký phiên
+Tệp phiên của chính model cho hội thoại đó cũng được xoá như vậy, cùng row của chúng và những gì đã lập chỉ mục từ
+chúng. Tệp có từ trước khi node ghi lại nó thuộc hội thoại nào được nhận ra qua các tin nhắn mà nó trả lời; tệp không khớp
+hội thoại nào, hoặc khớp hai hội thoại, được giữ nguyên.
+
+Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp và hạn mức. Bộ nhớ đã lưu, tài nguyên độc lập
 và lịch sử kiểm toán/đồng bộ chỉ ghi thêm vẫn còn. Client chỉ chuyển sang hội thoại mới khi xoá thành công. Mất phản hồi
 mạng nghĩa là chưa rõ kết quả, nên tải lại trước khi thử lại. MCP, relay WebSocket và `clarkcant api` từ chối route xoá
 cùng route xác nhận bằng `403 PERSON_ONLY`; app intent do agent yêu cầu cũng không được xoá.
@@ -1054,7 +1061,7 @@ Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài
   quay về một bộ ghi nhớ không có nó: ngay lập tức nếu phiên đang rảnh, và khi trả lời xong nếu phiên đang trả lời. Tệp
   của phiên bị xoá cùng những gì đã lập chỉ mục từ tệp để tìm kiếm, và hội thoại tiếp tục trong một phiên mới dựng từ
   các tin nhắn của nó, như sau khi đổi model. Những gì đã nói trong các tin nhắn đó vẫn còn. Phiên chưa từng nhận ghi nhớ
-  này thì chạy tiếp như cũ. Tệp phiên có từ trước phiên bản cơ sở dữ liệu 56 không có bản ghi như vậy nên không được tìm
+  này thì chạy tiếp như cũ. Tệp phiên có từ trước phiên bản cơ sở dữ liệu 57 không có bản ghi như vậy nên không được tìm
   thấy.
 - **Ghi nhớ không cấp quyền gì.** Tệp có kèm quyền sẽ bị từ chối, câu nói về việc Clark được làm gì mà không cần hỏi thì
   không được giữ, và không chỗ nào ở đây đọc hay đổi quyền.
@@ -1253,7 +1260,7 @@ giao diện cho máy.
 - `GET /peers` trả về `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
   trả về `{ invite, code }`, và `POST /peers/join` `{ code, endpoint? }` dùng mã đó ở node kia: `201` `{ self, peer }` với
   peer còn chưa được xác nhận, `400` `CODE_UNREADABLE` hoặc `ENDPOINT_NEEDED`, `409` `OWN_INVITE`, `FINGERPRINT_MISMATCH`,
-  `INVITE_UNKNOWN`, `INVITE_EXPIRED` hoặc `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` hoặc `REFUSED`.
+  `COMPARISON_MISSING`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` hoặc `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` hoặc `REFUSED`.
   Mỗi peer có `comparison`, con số mà cả hai màn hình hiện, hoặc `null` khi bản dựng của node kia không hiện số nào.
   `POST /peers/{nodeId}/confirm` nhận `comparison` mà người dùng đã thấy (kể cả `null` đó) và `fingerprint`; một giá trị
   không còn là giá trị hiện tại thì nhận `409` `COMPARISON_MISMATCH` hoặc `FINGERPRINT_MISMATCH`. Giữa các node,

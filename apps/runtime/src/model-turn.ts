@@ -464,6 +464,8 @@ interface Turn {
   homepage?: HomepageLaunch | undefined;
   projectTimer: ModelTurnInput["projectTimer"];
   widgetTarget: ModelTurnInput["widgetTarget"];
+  /** What this turn's sentence points at, and gone with the turn. */
+  pointedAt?: ModelTurnInput["pointedAt"];
   workStop?: ReturnType<typeof workStopTarget>;
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
@@ -1332,7 +1334,7 @@ export async function createModelTurn(options: {
    */
   sessionDir?: string;
   /** Called once a transcript exists on disk, so the runtime can index it. */
-  onSessionFile?: (input: { sessionId: string; sessionFile: string }) => void;
+  onSessionFile?: (input: { sessionId: string; sessionFile: string; conversationId?: string }) => void;
   /**
    * Further tools the turn may call, read at the moment a turn starts.
    *
@@ -1354,6 +1356,8 @@ export async function createModelTurn(options: {
     /** See `Turn.channel`; read the same way and for the same reason. */
     channel: () => "voice" | "chat";
     widgetTarget: () => ModelTurnInput["widgetTarget"];
+    /** What this turn's sentence points at, as references this node issued. */
+    pointedAt?: NonNullable<ModelTurnInput["pointedAt"]>;
     /** The message this turn's answer is being written as, read at call time: a widget placed now is captured against it. */
     messageId?: () => string | undefined;
     /** The inbound message, distinct from the reply. A queued request owns its own selection. */
@@ -1581,6 +1585,7 @@ export async function createModelTurn(options: {
       onEvent: () => turn.onEvent,
       channel: () => turn.channel,
       widgetTarget: () => turn.widgetTarget,
+      pointedAt: () => turn.pointedAt?.() ?? [],
       messageId: () => turn.messageId,
       userMessageId: () => turn.userMessageId,
       signal: () => turn.abort?.signal,
@@ -2260,6 +2265,7 @@ export async function createModelTurn(options: {
           // The brief is per conversation rather than per message, so the model keeps the thread
           // it is already in instead of meeting the user again on every turn.
           goal: "Answer the user in this conversation.",
+          conversationId,
           projectRoots: [],
           allowedCapabilityRefs: [],
           // Resolved here rather than when the turn was built: this is the moment a model can actually be chosen for a
@@ -2678,6 +2684,7 @@ export async function createModelTurn(options: {
           turn.inFlight = false;
           turn.streaming = false;
           turn.widgetTarget = undefined;
+          turn.pointedAt = undefined;
           turn.voiceAdditions = undefined;
           resolve();
         };
@@ -2832,6 +2839,7 @@ export async function createModelTurn(options: {
       turn.projectLookups = projectLookups;
       turn.projectTimer = input.projectTimer;
       turn.widgetTarget = input.widgetTarget;
+      turn.pointedAt = input.pointedAt;
       turn.homepage = undefined;
       turn.channelAuthority = input.channelAuthority;
       turn.providerAttempt = providerAttempt;
@@ -3497,6 +3505,7 @@ export async function createModelTurn(options: {
       const { runsOn, allowed, reader, retrieved, personal } = prepared;
       const handle = await adapter.createWorkerSession({
         goal: input.text.slice(0, 2000),
+        conversationId: input.conversationId,
         // No folders and no capabilities: starting a worker is not a way to acquire either, and the request that
         // needs them goes through the same approval path as any other. The one tool it may get reads what the host
         // retrieved from this conversation for this request, and nothing else.

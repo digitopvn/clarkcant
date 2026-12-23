@@ -9,7 +9,7 @@ import type { PeerRecord } from "@clarkcant/storage";
 
 import { type Exposure, isLoopbackName, pageAddress } from "./exposure.ts";
 import { fingerprintOf } from "./node.ts";
-import { pairingComparison, readPairingSalt } from "./pairing-comparison.ts";
+import { invitesToCompare, pairingComparison, readPairingSalt } from "./pairing-comparison.ts";
 import { peerClaimUrl, peerOrigin, readAnswer, sanitizeDeliveryError } from "./peer-transport.ts";
 import { type PairingDeps, peer as findPeer, recordAcceptedClaim, selfOfferFor } from "./peers.ts";
 
@@ -33,6 +33,8 @@ export type JoinRefusalCode =
   | "ENDPOINT_NEEDED"
   /** Something answered at that address, and it is not the machine that made the code. */
   | "FINGERPRINT_MISMATCH"
+  /** The code says that machine shows a number to compare, and the answer came without what it is made from. */
+  | "COMPARISON_MISSING"
   | "UNREACHABLE"
   | "INVITE_UNKNOWN"
   | "INVITE_EXPIRED"
@@ -41,6 +43,9 @@ export type JoinRefusalCode =
   | "REFUSED";
 
 export type JoinOutcome = { ok: true; peer: PeerRecord } | { ok: false; code: JoinRefusalCode; message: string };
+
+/** How far ahead of the other machine's clock this one's may be before a code that is still good is refused here. */
+const CLOCKS_APART_MS = 60 * 60_000;
 
 const ISSUER_REFUSALS: ReadonlySet<string> = new Set(["INVITE_UNKNOWN", "INVITE_EXPIRED", "INVITE_ALREADY_CLAIMED"]);
 
@@ -55,6 +60,9 @@ export async function joinWithCode(
     return refuse("CODE_UNREADABLE", "that is not a pairing code; copy the whole code the other machine shows");
   }
   if (invite.issuerNodeId === deps.identity.nodeId) return refuse("OWN_INVITE", "this machine made that code; use it on the other one");
+  // The machine that made it refuses it too, but what answers may be somebody in between, who took the code in time and
+  // goes on looking for an answer that makes the two numbers equal. That search has to end here as well.
+  if (Date.parse(deps.now()) >= Date.parse(invite.expiresAt) + CLOCKS_APART_MS) return refuse("INVITE_EXPIRED", ISSUER_MESSAGES["INVITE_EXPIRED"] ?? "");
 
   let theirs: URL;
   try {
@@ -102,6 +110,9 @@ export async function joinWithCode(
   const features = readPeerFeatures(issuer?.["features"]);
   // A build from before the number sends none back. Then there is nothing to compare, and the person is told so.
   const salt = readPairingSalt(answer?.["salt"]);
+  if (salt === undefined && invitesToCompare(invite.inviteId)) {
+    return refuse("COMPARISON_MISSING", "the machine that made the code shows a number to compare, and the answer came without it, so something in between changed it; nothing was paired here, and that machine must not be told to trust this one");
+  }
   recordAcceptedClaim(deps, {
     offer: {
       nodeId: invite.issuerNodeId,

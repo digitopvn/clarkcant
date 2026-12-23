@@ -266,11 +266,12 @@ export function settleUndeliveredTasks(services: NodeServices, now: () => Instan
 }
 
 /**
- * Settle the task a result was for, when the peer that ran it gave up delivering the result and skipped it.
+ * Settle the task a result was for, when the peer that ran it gave up delivering the result and skipped it, or is no
+ * longer paired with this node and so will not send one.
  *
  * Without it the task waits for an answer that never comes.
  */
-export function settleLostResults(services: NodeServices, now: () => Instant): (lost: { peerNodeId: string; taskId: string }) => boolean {
+export function settleLostResults(services: NodeServices, now: () => Instant): (lost: { peerNodeId: string; taskId: string; unpaired?: true }) => boolean {
   return (lost) => {
     const { runtime, conductor } = services;
     const settled = settleLostResult(

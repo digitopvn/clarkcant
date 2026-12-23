@@ -202,6 +202,7 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
     tệ của dữ liệu mới thì công thức theo cùng; công thức nào sẽ trộn hai loại tiền thì chờ tỉ giá. Ảnh và vùng cắt ảnh trong
     bảng không được mang theo. Cột ngày vẫn là cột ngày.
   - Trước khi lưu, người dùng thấy mọi từ đi theo công cụ, kể cả tên cột trong mã khi nó nói nhiều hơn nhãn, và sửa được.
+    Tên trong mã của bảng và của trạng thái sau các ô điều khiển thì không ai thấy, nên được thay bằng tên trung tính.
   - Phiên bản là bất biến: sửa, khôi phục và hoàn tác đều thêm một phiên bản. Biến thể nhớ tên cột, đơn vị và chữ của một
     lần khớp, không kèm dữ liệu, và công cụ gốc giữ nguyên.
   - Công cụ có phần bị gỡ, tắt, thu hồi hoặc đã khác thì nói rõ phần nào, nêu các phần vẫn dùng được, và cho người dùng chọn
@@ -226,7 +227,7 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
 - Bảng family coverage trong §4 vẫn là đích đến của release gate: repo hiện có test cho các family mà composed surface cần (`metrics`, `filter`, `trend`, `calendar`, `media`, `cta`, `tables`, `layout`), không phải cho toàn bộ danh sách.
 
 - **Nội dung tệp tới agent**: tệp văn bản đi vào prompt của lượt (`attachmentBrief` chèn nội dung, `read_attachment` đọc lại theo id), **PDF được trích văn bản** bằng `apps/runtime/src/pdf-text.ts` (không thêm dependency), và hai journey chứng minh câu trả lời **dùng** nội dung đó — một cho tệp văn bản, một cho PDF ([attachments](../apps/web/e2e/attachments.spec.ts)). **Ảnh được giao như một ảnh**: `read_attachment` trả `{ type: "image", data, mimeType }` và `toSdkTool` chuyển nguyên block đó cho SDK, nên model nhận chính bức ảnh thay vì một câu mô tả nó. Hai test giữ điều đó: một ở seam adapter (`packages/pi-adapter/test/pi-adapter.spec.ts`, "hands the image to the SDK as an image block, not as a sentence about one") và một ở tool (`apps/runtime/test/read-attachment-tool.spec.ts`, "hands a picture over as a picture rather than describing it").
-- **Lưu giữ hội thoại**: nói “xoá hội thoại này”, hoặc dùng `POST /conversations/{id}/delete` trên bề mặt của người dùng. Policy thực thi quyết định chạy, hỏi hay từ chối. Tệp đính kèm, tệp widget và các row của hội thoại được xoá trong cùng một transaction, vẫn bật foreign key. Tệp vật lý chỉ được xoá sau commit; byte dùng chung được giữ, tệp đang khoá được xếp hàng dọn lại. Công việc chưa kết thúc chặn việc xoá. Không giữ bản sao để Hoàn tác; bộ nhớ đã lưu, tài nguyên độc lập, nhật ký phiên và lịch sử kiểm toán vẫn còn. Xem [giao diện mở](open-interfaces.vi.md#xoá-hội-thoại).
+- **Lưu giữ hội thoại**: nói “xoá hội thoại này”, hoặc dùng `POST /conversations/{id}/delete` trên bề mặt của người dùng. Policy thực thi quyết định chạy, hỏi hay từ chối. Tệp đính kèm, tệp widget, tệp phiên của model và các row của hội thoại được xoá trong cùng một transaction, vẫn bật foreign key. Tệp vật lý chỉ được xoá sau commit; byte dùng chung được giữ, tệp đang khoá được xếp hàng dọn lại. Công việc chưa kết thúc chặn việc xoá. Không giữ bản sao để Hoàn tác; bộ nhớ đã lưu, tài nguyên độc lập và lịch sử kiểm toán vẫn còn. Xem [giao diện mở](open-interfaces.vi.md#xoá-hội-thoại).
 
 Cả hai cổng này chạy trong CI: job `e2e` chạy browser suite, và job `desktop smoke (xvfb)` chạy
 `electron . --smoke-test` dưới `xvfb-run` (thêm ở PR #44). Evidence của cửa sổ vì thế không còn phụ thuộc vào một

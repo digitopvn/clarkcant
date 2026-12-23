@@ -18,9 +18,12 @@ const SCALES: readonly (readonly [words: string, times: number])[] = [
 const SCALE_WORDS = SCALES.map(([words]) => words).join("|");
 const timesOf = (word: string): number => SCALES.find(([words]) => words.split("|").includes(word))?.[1] ?? 1;
 
-/** Digits as people group them, then what they count in, then the "2" of "1tr2" or the half of "2 triệu rưỡi". */
+/**
+ * Digits as people group them, then what they count in, then the "2" of "1tr2" or the half of "2 triệu rưỡi". A number
+ * that stands apart, as in "1 triệu 250" and "500k 2 đêm", is only looked at here: it may also be one of its own.
+ */
 const NUMBER = new RegExp(
-  `(?<![\\p{L}\\p{N}])(\\d{1,3}(?: \\d{3})+(?!\\p{N})|\\d+(?:[.,]\\d+)*)\\s*(?:(%|phần trăm|percent)|(${SCALE_WORDS})(?:\\s?(\\d{1,3})(?![\\p{N}.,])|\\s+(rưỡi|rưởi|ruoi))?(?!\\p{L}))?`,
+  `(?<![\\p{L}\\p{N}])(\\d{1,3}(?: \\d{3})+(?!\\p{N})|\\d+(?:[.,]\\d+)*)\\s*(?:(%|phần trăm|percent)|(${SCALE_WORDS})(?:(\\d{1,3})(?![.,]?\\p{N})|\\s+(rưỡi|rưởi|ruoi)|(?=\\s(\\d{1,3})(?![.,]?\\p{N})(?!\\s*(?:%|(?:phần trăm|percent|${SCALE_WORDS})(?!\\p{L}))))|)(?!\\p{L}))?`,
   "gu",
 );
 
@@ -58,7 +61,7 @@ function numbersIn(text: string): number[] {
   const found: number[] = [];
   let before: { end: number; value: number; times: number } | undefined;
   for (const match of written.matchAll(NUMBER)) {
-    const [whole, digits = "", percent, scale, more, half] = match;
+    const [whole, digits = "", percent, scale, more, half, apart] = match;
     const readings = readingsOf(digits);
     found.push(...readings);
     if (percent !== undefined) found.push(...readings.map((value) => value / 100));
@@ -68,6 +71,7 @@ function numbersIn(text: string): number[] {
       const extra = half === undefined ? (more === undefined ? 0 : Number(more) / 10 ** more.length) : 0.5;
       const scaled = readings.map((value) => (value + extra) * times);
       found.push(...scaled, ...(extra === 0 ? [] : readings.map((value) => value + extra)));
+      if (apart !== undefined) found.push(...readings.map((value) => (value + Number(apart) / 10 ** apart.length) * times));
       const [value] = scaled;
       if (value !== undefined) {
         // "2 triệu 500 nghìn" is one amount said in two parts.
@@ -92,11 +96,31 @@ const DAY_FORMS: readonly RegExp[] = [
 /** Days as they were written; what comes without a year, or with a short one, is kept as it is. */
 const daysIn = (text: string): string[] => DAY_FORMS.flatMap((form) => [...text.normalize("NFC").matchAll(form)].map(([day]) => day.trim()));
 
-/** A written day with the year the value has, where the person left it out: "3/4" is said about this year or the next. */
-function withYear(written: string, year: string): string {
+/** A written day with its short year in full, or with this year where the person left it out. */
+function withYear(written: string, year: string | undefined): string {
   const short = /^(\d{1,2})\s?[-/.]\s?(\d{1,2})(?:\s?[-/.]\s?(\d{2}))?$/u.exec(written);
-  if (short !== null) return `${String(short[1])}/${String(short[2])}/${short[3] === undefined ? year : `20${short[3]}`}`;
-  return /\d{4}/u.test(written) ? written : `${written} ${year}`;
+  const said = short?.[3] === undefined ? year : `20${short[3]}`;
+  if (said === undefined || /\d{4}/u.test(written)) return written;
+  return short === null ? `${written} ${said}` : `${String(short[1])}/${String(short[2])}/${said}`;
+}
+
+/** How many words may stand between the two parts of a name: "khách sạn Sông Hương và Mường Thanh" names both hotels. */
+const WORDS_BETWEEN = 8;
+
+/**
+ * Whether a name was said from here on: its words one after another, or in two parts close by. Two single words are no
+ * name, or "Hoà Phát và Việt Đức" would hold "Hoà Đức", and a long file would hold anything made of common words.
+ */
+function saidFrom(said: readonly string[], start: number, asked: readonly string[]): boolean {
+  let first = 0;
+  while (first < asked.length && said[start + first] === asked[first]) first += 1;
+  if (first === asked.length) return asked[0] !== "";
+  if (asked.length < 3) return false;
+  for (let split = first; split > 0; split -= 1) {
+    const rest = asked.slice(split);
+    for (let gap = 1; gap <= WORDS_BETWEEN; gap += 1) if (rest.every((word, offset) => said[start + split + gap + offset] === word)) return true;
+  }
+  return false;
 }
 
 /** One thing somebody wrote: a message, or a file they gave. */
@@ -104,20 +128,30 @@ export interface WrittenText {
   holds: (value: CellValue, type: ColumnType) => boolean;
 }
 
-export function writtenText(text: string, locale: WrittenDateLocale): WrittenText {
+/** `at` is when it was written: a day said without its year is one of that year, the one before or the one after. */
+export function writtenText(text: string, locale: WrittenDateLocale, at?: string): WrittenText {
   let numbers: number[] | undefined;
-  let words: Set<string> | undefined;
+  let words: { said: string[]; places: Map<string, number[]> } | undefined;
   let days: { written: string[]; order: DateOrder | undefined } | undefined;
   const holdsNumber = (value: number) => {
     numbers ??= numbersIn(text);
     // A cost is often kept as a negative amount, and nobody says "minus" for one.
     const size = Math.abs(value);
-    return numbers.some((entry) => Math.abs(entry - size) <= 1e-9 * Math.max(1, size));
+    // Only what counting in binary leaves: a đồng more on two billion is another amount.
+    return numbers.some((entry) => Math.abs(entry - size) <= 1e-14 * Math.max(1, size));
   };
   const holdsWords = (value: string) => {
-    words ??= new Set(foldRecallText(text).split(" "));
-    const asked = foldRecallText(value);
-    return asked !== "" && asked.split(" ").every((word) => words?.has(word) === true);
+    if (words === undefined) {
+      words = { said: foldRecallText(text).split(" "), places: new Map() };
+      for (const [index, word] of words.said.entries()) {
+        const seen = words.places.get(word);
+        if (seen === undefined) words.places.set(word, [index]);
+        else seen.push(index);
+      }
+    }
+    const { said, places } = words;
+    const asked = foldRecallText(value).split(" ");
+    return (places.get(asked[0] ?? "") ?? []).some((start) => saidFrom(said, start, asked));
   };
   const holdsDay = (value: string) => {
     if (days === undefined) {
@@ -125,8 +159,10 @@ export function writtenText(text: string, locale: WrittenDateLocale): WrittenTex
       days = { written, order: columnDateOrder(written) ?? dateOrderOf(locale) };
     }
     const { written, order } = days;
+    const year = value.slice(0, 4);
+    const near = Math.abs(Number(year) - Number((at ?? new Date().toISOString()).slice(0, 4))) <= 1;
     return written.some((entry) => {
-      const read = readWrittenDay(withYear(entry, value.slice(0, 4)), order);
+      const read = readWrittenDay(withYear(entry, near ? year : undefined), order);
       return read.kind === "day" && read.day === value;
     });
   };
