@@ -82,8 +82,8 @@ export function deleteConversation(deps: ConversationDeletionDeps & {dataDir: st
       const artifactInstances = listArtifactsForConversation(deps.db, id).map((record) => record.instanceId);
       attachments = releaseConversationAttachments(releaseDeps).removed;
       artifacts = releaseConversationArtifacts(releaseDeps).removed;
-      releaseDeps.deferFiles(deleteImageEditsForConversation(deps.db, id).blobPaths, []);
       deleteConversationRows(deps.db, id, artifactInstances);
+      releaseDeps.deferFiles(deleteImageEditsForConversation(deps.db, id).blobPaths, []);
       appendAuditEvent(deps.db, {auditId: `audit_${randomUUID()}`, principalId: deps.principalId, nodeId: deps.nodeId, kind: "interaction", summary: "Deleted conversation and released its attachments and widget files", outcome: "done", at: deps.now(), ref: id});
     });
   } catch (error) {

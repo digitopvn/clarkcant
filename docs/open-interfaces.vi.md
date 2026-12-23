@@ -414,7 +414,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Ảnh PNG trong ô soạn tin có nút chỉnh sửa sau khi tải lên. Khi có đúng một tệp và không có tham chiếu
   khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Gõ “Làm sáng ảnh này, xoá thùng rác bên cạnh” cũng mở
   bản xem trước và thực hiện ngay tại đó, giống hệt khi nói câu này với **Chỉnh bằng giọng nói**. Câu đó không
-  được gửi thành tin nhắn. Nếu có nhiều tệp, hãy chọn ảnh cụ thể.
+  được gửi thành tin nhắn. Lệnh phải nhắc đến ảnh hoặc hình. Nếu không, chẳng hạn “Tăng độ tương phản” bên cạnh một
+  ảnh chụp màn hình, hoặc khi có đính kèm tệp không phải ảnh, câu đó là tin nhắn gửi Clark. Nếu có nhiều ảnh, hãy chọn
+  ảnh cụ thể. Trong trình duyệt đã đăng nhập, tệp vừa chọn nằm lại ở đó cho tới khi bạn bấm Tải lên. Lệnh gõ trước lúc
+  đó vẫn nằm trong ô soạn kèm lời nhắc.
   Bản gốc đã được tải lên. Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
   trên thiết bị này. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
   Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
@@ -808,7 +811,8 @@ một effect `financial` có dữ liệu rời khỏi máy, và lệnh cấm s�
 
 Yêu cầu và effect được ghi lại trước khi có dữ liệu rời máy, với trạng thái `submitting`, `running`, `ready`, `failed` hoặc
 `unknown`. Mỗi ảnh chỉ có một yêu cầu chạy tại một thời điểm. Yêu cầu chưa rõ kết quả chỉ được gửi lại với `requestId` mới kèm
-`retryOf`. Sau khi khởi động lại, node hỏi các yêu cầu đã được nhận bằng mã của dịch vụ, còn yêu cầu đang gửi dở được ghi là
+`retryOf`, và chỉ một lần: lần gửi lại thứ hai của cùng yêu cầu bị từ chối. Sau khi khởi động lại, node hỏi các yêu
+cầu đã được nhận bằng mã của dịch vụ, còn yêu cầu đang gửi dở được ghi là
 `unknown`. Kết quả sai kích thước hoặc sai định dạng bị từ chối, dù dịch vụ có thể đã tính phí.
 
 ### Báo lỗi và đề xuất tính năng
