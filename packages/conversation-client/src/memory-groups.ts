@@ -57,7 +57,7 @@ export function timeLabel(at: string, now: string, t: (key: MessageKey) => strin
 
 /** Whether this is about the person or about the conversation they were in. */
 export function scopeLabel(scope: MemoryScope, t: (key: MessageKey) => string): string {
-	return t(scope === "node" ? "widgets.memory.scope.node" : "widgets.memory.scope.conversation");
+	return t(scope === "node" ? "widgets.memory.scope.node" : "settings.memory.scope.conversation");
 }
 
 /**

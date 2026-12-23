@@ -1099,7 +1099,6 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.memory.time.yesterday": "hôm qua",
   "widgets.memory.time.daysAgo": "{days} ngày trước",
   "widgets.memory.scope.node": "Mọi cuộc trò chuyện",
-  "widgets.memory.scope.conversation": "Chỉ cuộc trò chuyện này",
 
   // package-provenance.ts
   "widgets.provenanceLane.declarative": "chỉ dữ liệu",
@@ -2220,7 +2219,6 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.memory.time.yesterday": "yesterday",
   "widgets.memory.time.daysAgo": "{days} days ago",
   "widgets.memory.scope.node": "Every conversation",
-  "widgets.memory.scope.conversation": "This conversation only",
 
   "widgets.provenanceLane.declarative": "data only",
   "widgets.provenanceLane.isolatedUi": "isolated widget",

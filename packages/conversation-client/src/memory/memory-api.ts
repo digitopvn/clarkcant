@@ -1,6 +1,6 @@
 import {
-  learnedNameSchema, memoryFileSchema, memoryImportResultSchema, memoryLearningViewSchema, memoryRecordSchema, readNodeView, readNodeViewList,
-  type LearnedName, type MemoryFile, type MemoryImportResult, type MemoryKind, type MemoryLearningView, type MemoryRecord, type MemoryScope,
+  learnedNameSchema, memoryFileSchema, memoryImportResultSchema, memoryLearningViewSchema, memoryRecordSchema, memoryRevisionSchema, readNodeView, readNodeViewList,
+  type LearnedName, type MemoryFile, type MemoryImportResult, type MemoryKind, type MemoryLearningView, type MemoryRecord, type MemoryRevision, type MemoryScope,
 } from "@clarkcant/contracts";
 
 /**
@@ -18,10 +18,15 @@ export interface MemoryApi {
   writeNote(note: { kind: MemoryKind; scope: MemoryScope; text: string; conversationId?: string; projectId?: string }): Promise<MemoryRecord>;
   editNote(memoryId: string, change: { text?: string; scope?: MemoryScope }): Promise<MemoryRecord>;
   removeNote(memoryId: string): Promise<void>;
+  /** How one note has read, newest first. */
+  noteRevisions(memoryId: string): Promise<MemoryRevision[]>;
+  restoreNote(memoryId: string, revision: number): Promise<void>;
   names(): Promise<LearnedName[]>;
   writeName(name: { heard: string; projectId: string; scope: MemoryScope; conversationId?: string }): Promise<void>;
   editName(nameId: string, change: { heard?: string; scope?: MemoryScope }): Promise<void>;
   forgetName(nameId: string): Promise<void>;
+  nameRevisions(nameId: string): Promise<MemoryRevision[]>;
+  restoreName(nameId: string, revision: number): Promise<void>;
   exportAll(): Promise<MemoryFile>;
   importAll(file: MemoryFile): Promise<MemoryImportResult>;
   forgetProject(projectId: string): Promise<void>;
@@ -41,6 +46,11 @@ const notePath = (memoryId: string): string => `/memory/${encodeURIComponent(mem
 const namePath = (nameId: string): string => `/memory/names/${encodeURIComponent(nameId)}`;
 
 export function createMemoryApi(request: MemoryRequest): MemoryApi {
+  const revisions = async (path: string): Promise<MemoryRevision[]> =>
+    read(readNodeViewList(memoryRevisionSchema, field(await request("GET", `${path}/revisions`), "revisions")));
+  const restore = async (path: string, revision: number): Promise<void> => {
+    await request("POST", `${path}/revisions/${String(revision)}/restore`);
+  };
   return {
     async learning() {
       return read(readNodeView(memoryLearningViewSchema, await request("GET", "/memory/learning")));
@@ -63,6 +73,10 @@ export function createMemoryApi(request: MemoryRequest): MemoryApi {
     async removeNote(memoryId) {
       await request("DELETE", notePath(memoryId));
     },
+    noteRevisions: (memoryId) => revisions(`/memory/notes/${encodeURIComponent(memoryId)}`),
+    restoreNote: (memoryId, revision) => restore(`/memory/notes/${encodeURIComponent(memoryId)}`, revision),
+    nameRevisions: (nameId) => revisions(namePath(nameId)),
+    restoreName: (nameId, revision) => restore(namePath(nameId), revision),
     async names() {
       return read(readNodeViewList(learnedNameSchema, field(await request("GET", "/memory/names"), "names")));
     },

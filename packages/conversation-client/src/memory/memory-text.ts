@@ -55,6 +55,8 @@ const REFUSALS: Readonly<Record<string, MessageKey>> = {
   MEMORY_UNCLEAR: "settings.memory.refused.empty",
   MEMORY_SECRET: "settings.memory.refused.secret",
   MEMORY_KNOWN: "settings.memory.refused.known",
+  MEMORY_CURRENT: "settings.memory.refused.current",
+  NAME_CURRENT: "settings.memory.refused.current",
   MEMORY_NO_CONVERSATION: "settings.memory.left.no-conversation",
   MEMORY_VERSION_NOT_FOUND: "settings.memory.refused.gone",
   MEMORY_VERSION_CURRENT: "settings.memory.refused.current",

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 
-import { LEARNED_NAME_MAX_CHARS, type LearnedName, type MemoryScope } from "@clarkcant/contracts";
+import { LEARNED_NAME_MAX_CHARS, type LearnedName, type MemoryRevision, type MemoryScope } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../api.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
@@ -8,6 +8,7 @@ import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { scopeLabel } from "../memory-groups.ts";
 import { memoryRefusalText, nameSourceText, whenText } from "../memory/memory-text.ts";
 import { useLocalVoice } from "../memory/speak-name.ts";
+import { MemoryEarlier } from "./MemoryEarlier.tsx";
 import { ScopeField } from "./MemoryNotesSection.tsx";
 import { MemoryForm, MemoryNoticeLine, useMemoryAct, type MemoryAct, type MemoryTab } from "./memory-tab.tsx";
 
@@ -47,11 +48,29 @@ export function MemoryNamesSection({ client, tab }: { client: GatewayClient; tab
       };
     });
   };
+  const goBack = (name: LearnedName, revision: MemoryRevision): void => {
+    void change.act(name.nameId, async () => {
+      await client.memory.restoreName(name.nameId, revision.revision);
+      await refresh();
+      return { tone: "ok", text: fillMessage(t("settings.memory.earlier.done"), { text: revision.text }) };
+    });
+  };
+  const takeBack = (name: LearnedName): void => {
+    void change.act("undo", async () => {
+      const before = (await client.memory.nameRevisions(name.nameId)).find(({ current }) => !current);
+      if (before !== undefined) await client.memory.restoreName(name.nameId, before.revision);
+      await refresh();
+      return { tone: "ok", text: t("settings.memory.undone") };
+    });
+  };
   const edit = async (name: LearnedName, next: { heard?: string; scope?: MemoryScope }): Promise<boolean> => {
     const saved = await change.act(name.nameId, async () => {
       await client.memory.editName(name.nameId, next);
       await refresh();
-      return undefined;
+      const heard = next.heard?.trim() ?? name.heard;
+      // An offer that was just accepted has nothing before it, and a form saved as it was changed nothing.
+      if (name.state === "offered" || (heard === name.heard && (next.scope ?? name.scope) === name.scope)) return undefined;
+      return { tone: "ok", text: fillMessage(t("settings.memory.names.changed"), { heard }), undo: () => { takeBack(name); } };
     });
     if (saved) setEditing(undefined);
     return saved;
@@ -77,6 +96,13 @@ export function MemoryNamesSection({ client, tab }: { client: GatewayClient; tab
               setEditing={(open) => { setEditing(open ? name.nameId : undefined); }}
               onForget={() => { forget(name); }}
               onEdit={(next) => edit(name, next)}
+              earlier={name.earlier === undefined ? null : (
+                <MemoryEarlier
+                  count={name.earlier} stamp={`${String(name.earlier)} ${name.scope} ${name.heard}`} busy={change.busy !== undefined}
+                  load={() => client.memory.nameRevisions(name.nameId)}
+                  onRestore={(revision) => { goBack(name, revision); }}
+                />
+              )}
             />
           ))}
         </ul>
@@ -85,7 +111,7 @@ export function MemoryNamesSection({ client, tab }: { client: GatewayClient; tab
   );
 }
 
-function NameRow({ name, change, hear, editing, setEditing, onForget, onEdit }: {
+function NameRow({ name, change, hear, editing, setEditing, onForget, onEdit, earlier }: {
   name: LearnedName;
   change: MemoryAct;
   hear: ((text: string) => void) | undefined;
@@ -93,6 +119,7 @@ function NameRow({ name, change, hear, editing, setEditing, onForget, onEdit }: 
   setEditing: (editing: boolean) => void;
   onForget: () => void;
   onEdit: (next: { heard?: string; scope?: MemoryScope }) => Promise<boolean>;
+  earlier: ReactElement | null;
 }): ReactElement {
   const t = useT();
   const locale = useLocale();
@@ -142,7 +169,7 @@ function NameRow({ name, change, hear, editing, setEditing, onForget, onEdit }: 
                   {t("settings.memory.names.keep")}
                 </button>
                 <button type="button" className="cc-action" data-memory-keep="conversation" aria-disabled={busy} onClick={() => { keep("conversation"); }}>
-                  {t("settings.memory.names.keepHere")}
+                  {t("settings.memory.scope.conversation")}
                 </button>
               </>
             ) : (
@@ -161,6 +188,7 @@ function NameRow({ name, change, hear, editing, setEditing, onForget, onEdit }: 
               {t(name.state === "offered" ? "settings.memory.names.reject" : "settings.memory.names.forget")}
             </button>
           </div>
+          {earlier}
         </>
       )}
     </li>

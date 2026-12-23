@@ -47,7 +47,7 @@ describe("what a record says about itself", () => {
 
   it("the scope says whether it is about the person or about this conversation", () => {
     expect(scopeLabel("node", t)).toBe("Mọi cuộc trò chuyện");
-    expect(scopeLabel("conversation", t)).toBe("Chỉ cuộc trò chuyện này");
+    expect(scopeLabel("conversation", t)).toBe("Chỉ cuộc trò chuyện đó");
   });
 
   it("the source says who put it there and in which conversation, in words and without an id or a quote", () => {

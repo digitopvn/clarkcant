@@ -204,6 +204,24 @@ test("the owner lets Clark read, sees what was kept and what was not, and can go
     await expect(changed.locator("[data-memory-source]")).toContainText("bạn tự viết");
     await expect(changed.locator("[data-memory-edit]")).toBeFocused();
 
+    // Undone, it reads as it was said; how it read in between is still there, and can be used again.
+    const notice = page.locator("[data-memory-notice='notes']");
+    await expect(notice).toContainText("Đã sửa thành “Đặt tên nhánh bằng tiếng Anh, viết thường”.");
+    await page.locator("[data-memory-undo='notes']").press("Enter");
+    await expect(kept).toHaveCount(1);
+    await expect(changed).toHaveCount(0);
+    const earlier = kept.locator("[data-memory-earlier]");
+    await expect(earlier.locator("summary")).toHaveText("Trước đây (2)");
+    await earlier.locator("summary").click();
+    await expect(earlier.locator("[data-memory-revision='1']")).toContainText("lúc mới nhớ");
+    await expect(earlier.locator("[data-memory-revision='2']")).toContainText("bạn đã sửa");
+    await page.screenshot({ path: join(EVIDENCE, "memory-earlier.png") });
+    const again = page.locator("[data-memory-revision-restore='2']");
+    await again.press("Enter");
+    await expect(notice).toContainText("Đã dùng lại “Đặt tên nhánh bằng tiếng Anh, viết thường”.");
+    await expect(changed.locator(".cc-memory-text").first()).toHaveText("Đặt tên nhánh bằng tiếng Anh, viết thường");
+    await expect(again).toBeFocused();
+
     // Deleted, brought back, deleted again: then neither an earlier version nor another reading returns it.
     await changed.locator("[data-memory-delete]").press("Enter");
     await expect(changed).toHaveCount(0);
@@ -315,7 +333,14 @@ test("a project name heard wrong works at once, and is kept, narrowed, heard and
     await page.keyboard.press("Enter");
     await page.locator("[data-memory-form='name'] [data-memory-scope]").selectOption("conversation");
     await page.locator("[data-memory-form='name'] [data-memory-save]").click();
-    await expect(name).toContainText("Chỉ cuộc trò chuyện này");
+    await expect(name).toContainText("Chỉ cuộc trò chuyện đó");
+    await page.locator("[data-memory-undo='names']").click();
+    await expect(name).toContainText("Mọi cuộc trò chuyện");
+    await name.locator("[data-memory-earlier] > summary").click();
+    await expect(name.locator("[data-memory-revision='2']")).toContainText("Chỉ cuộc trò chuyện đó");
+    await name.locator("[data-memory-revision-restore='2']").click();
+    await expect(page.locator("[data-memory-notice='names']")).toContainText("Đã dùng lại “Đê Mô Áp”.");
+    await expect(name.locator(".cc-memory-meta").first()).toContainText("Chỉ cuộc trò chuyện đó");
 
     await name.locator("[data-memory-forget]").press("Enter");
     await expect(name).toHaveCount(0);

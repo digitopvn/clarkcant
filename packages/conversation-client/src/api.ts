@@ -1451,7 +1451,6 @@ export class GatewayClient {
     }
   }
 
-  /** Remove one, and say whether it went. */
   sendMessage(
     conversationId: string,
     text: string,

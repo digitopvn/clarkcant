@@ -6,13 +6,14 @@
  * without a sentence, in either language, does not compile.
  */
 
-import type { LearnedName, MemoryLearningNow, MemoryLeftOutReason, MemoryPass, MemoryVersion } from "@clarkcant/contracts";
+import type { LearnedName, MemoryLearningNow, MemoryLeftOutReason, MemoryPass, MemoryRevision, MemoryVersion } from "@clarkcant/contracts";
 
 type Coded =
   | `settings.memory.now.${MemoryLearningNow}`
   | `settings.memory.left.${MemoryLeftOutReason}`
   | `settings.memory.pass.${Exclude<MemoryPass["state"], "running">}`
   | `settings.memory.version.${MemoryVersion["cause"]}`
+  | `settings.memory.earlier.${MemoryRevision["cause"]}`
   | `settings.memory.names.works.${Exclude<LearnedName["works"], "yes">}`;
 
 export const MESSAGES_MEMORY_VI = {
@@ -86,6 +87,19 @@ export const MESSAGES_MEMORY_VI = {
   "settings.memory.notes.editAria": "Sửa: {text}",
   "settings.memory.notes.deleteAria": "Xoá: {text}",
   "settings.memory.notes.removed": "Đã xoá “{text}”. Clark sẽ không tự nhớ lại điều này.",
+  "settings.memory.notes.changed": "Đã sửa thành “{text}”.",
+  "settings.memory.notes.removedCount": "Bạn đã xoá: {count}. Clark không giữ lại lời nào, chỉ một dấu để không tự nhớ lại.",
+  "settings.memory.scope.conversation": "Chỉ cuộc trò chuyện đó",
+
+  "settings.memory.earlier.heading": "Trước đây ({count})",
+  "settings.memory.earlier.kept": "lúc mới nhớ",
+  "settings.memory.earlier.changed": "bạn đã sửa",
+  "settings.memory.earlier.replaced": "bạn nói lại sau đó",
+  "settings.memory.earlier.restored": "bạn quay lại",
+  "settings.memory.earlier.restore": "Dùng lại",
+  "settings.memory.earlier.restoreAria": "Dùng lại: {text}",
+  "settings.memory.earlier.done": "Đã dùng lại “{text}”.",
+
   "settings.memory.save": "Lưu",
   "settings.memory.cancel": "Thôi",
   "settings.memory.undo": "Hoàn tác",
@@ -113,7 +127,6 @@ export const MESSAGES_MEMORY_VI = {
   "settings.memory.names.works.ambiguous": "Đang không dùng: một dự án khác cũng có tên này nên Clark sẽ hỏi lại.",
   "settings.memory.names.offered": "Chưa lưu. Chỉ dùng trong cuộc trò chuyện đó, tới {when}.",
   "settings.memory.names.keep": "Nhớ ở mọi nơi",
-  "settings.memory.names.keepHere": "Chỉ cuộc trò chuyện đó",
   "settings.memory.names.reject": "Không nhớ",
   "settings.memory.names.hear": "Nghe thử",
   "settings.memory.names.hearAria": "Nghe thử “{heard}”",
@@ -122,6 +135,7 @@ export const MESSAGES_MEMORY_VI = {
   "settings.memory.names.forgetAria": "Quên tên “{heard}”",
   "settings.memory.names.spelling": "Tên nghe được",
   "settings.memory.names.forgotten": "Đã quên “{heard}”.",
+  "settings.memory.names.changed": "Đã đổi thành “{heard}”.",
 
   "settings.memory.copy.heading": "Bản sao của bạn",
   "settings.memory.copy.note": "Tệp chứa mọi điều Clark nhớ và các tên ở trên. Thêm từ tệp không thay hay xoá gì, và không đưa lại điều bạn đã xoá.",
@@ -222,6 +236,19 @@ export const MESSAGES_MEMORY_EN = {
   "settings.memory.notes.editAria": "Edit: {text}",
   "settings.memory.notes.deleteAria": "Delete: {text}",
   "settings.memory.notes.removed": "Deleted “{text}”. Clark will not bring it back by itself.",
+  "settings.memory.notes.changed": "Changed to “{text}”.",
+  "settings.memory.notes.removedCount": "Removed by you: {count}. Clark kept none of the words, only a mark so it does not remember them again by itself.",
+  "settings.memory.scope.conversation": "Only that conversation",
+
+  "settings.memory.earlier.heading": "Before ({count})",
+  "settings.memory.earlier.kept": "when it was first kept",
+  "settings.memory.earlier.changed": "you changed it",
+  "settings.memory.earlier.replaced": "you said something newer",
+  "settings.memory.earlier.restored": "you went back to it",
+  "settings.memory.earlier.restore": "Use again",
+  "settings.memory.earlier.restoreAria": "Use again: {text}",
+  "settings.memory.earlier.done": "Back to “{text}”.",
+
   "settings.memory.save": "Save",
   "settings.memory.cancel": "Cancel",
   "settings.memory.undo": "Undo",
@@ -249,7 +276,6 @@ export const MESSAGES_MEMORY_EN = {
   "settings.memory.names.works.ambiguous": "Not in use: another project has this name too, so Clark will ask.",
   "settings.memory.names.offered": "Not saved. It works only in that conversation, until {when}.",
   "settings.memory.names.keep": "Remember everywhere",
-  "settings.memory.names.keepHere": "Only that conversation",
   "settings.memory.names.reject": "Don't remember",
   "settings.memory.names.hear": "Hear it",
   "settings.memory.names.hearAria": "Hear “{heard}”",
@@ -258,6 +284,7 @@ export const MESSAGES_MEMORY_EN = {
   "settings.memory.names.forgetAria": "Forget the name “{heard}”",
   "settings.memory.names.spelling": "What was heard",
   "settings.memory.names.forgotten": "“{heard}” is forgotten.",
+  "settings.memory.names.changed": "Changed to “{heard}”.",
 
   "settings.memory.copy.heading": "Your own copy",
   "settings.memory.copy.note": "The file holds everything Clark remembers and the names above. Adding from a file replaces and removes nothing, and never brings back what you removed.",

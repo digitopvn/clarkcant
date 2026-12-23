@@ -1,12 +1,13 @@
 import { useEffect, useId, useRef, useState, type ReactElement } from "react";
 
-import { conversationIdSchema, MEMORY_TEXT_MAX_CHARS, type MemoryKind, type MemoryRecord, type MemoryScope, type MemoryVersion } from "@clarkcant/contracts";
+import { conversationIdSchema, MEMORY_TEXT_MAX_CHARS, type MemoryKind, type MemoryRecord, type MemoryRevision, type MemoryScope, type MemoryVersion } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../api.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { memoryView, type MemoryRowView } from "../memory-groups.ts";
 import { shortened, whenText } from "../memory/memory-text.ts";
+import { MemoryEarlier } from "./MemoryEarlier.tsx";
 import { MemoryForm, MemoryNoticeLine, useMemoryAct, type MemoryNotice, type MemoryTab } from "./memory-tab.tsx";
 
 const KINDS = ["preference", "project-fact", "decision"] as const satisfies readonly MemoryKind[];
@@ -61,14 +62,36 @@ export function MemoryNotesSection({ client, tab, editable }: { client: GatewayC
       };
     });
   };
-  const save = async (work: () => Promise<unknown>): Promise<boolean> => {
-    const saved = await change.act("save", async () => {
-      await work();
+  const goBack = (record: MemoryRecord, revision: MemoryRevision): void => {
+    void change.act(record.memoryId, async () => {
+      await client.memory.restoreNote(record.memoryId, revision.revision);
       await refresh();
-      return undefined;
+      return { tone: "ok", text: fillMessage(t("settings.memory.earlier.done"), { text: shortened(revision.text) }) };
+    });
+  };
+  /** How it read just before the change that is being undone is the newest version that is not the present one. */
+  const takeBack = (record: MemoryRecord): void => {
+    void change.act("undo", async () => {
+      const before = (await client.memory.noteRevisions(record.memoryId)).find(({ current }) => !current);
+      if (before !== undefined) await client.memory.restoreNote(record.memoryId, before.revision);
+      await refresh();
+      return { tone: "ok", text: t("settings.memory.undone") };
+    });
+  };
+  const save = async (work: () => Promise<MemoryNotice | undefined>): Promise<boolean> => {
+    const saved = await change.act("save", async () => {
+      const notice = await work();
+      await refresh();
+      return notice;
     });
     if (saved) setOpen(undefined);
     return saved;
+  };
+  const edit = async (record: MemoryRecord, next: NoteChange): Promise<MemoryNotice | undefined> => {
+    const note = await client.memory.editNote(record.memoryId, next);
+    // Saved as it was: there is nothing to say and nothing to undo.
+    if (note.text === record.text && note.scope === record.scope) return undefined;
+    return { tone: "ok", text: fillMessage(t("settings.memory.notes.changed"), { text: shortened(note.text) }), undo: () => { takeBack(record); } };
   };
 
   return (
@@ -78,7 +101,7 @@ export function MemoryNotesSection({ client, tab, editable }: { client: GatewayC
         <NoteForm
           busy={change.busy !== undefined}
           onSave={(note) => {
-            void save(() => client.memory.writeNote({ ...note, scope: "node" })).then((saved) => { if (saved) backToWrite(); });
+            void save(() => client.memory.writeNote({ ...note, scope: "node" }).then(() => undefined)).then((saved) => { if (saved) backToWrite(); });
           }}
           onCancel={() => { setOpen(undefined); backToWrite(); }}
         />
@@ -111,9 +134,21 @@ export function MemoryNotesSection({ client, tab, editable }: { client: GatewayC
           setOpen={setOpen}
           busy={change.busy}
           onRemove={remove}
-          onSave={(record, note) => save(() => client.memory.editNote(record.memoryId, note))}
+          onSave={(record, note) => save(() => edit(record, note))}
+          earlier={(record) => record.earlier === undefined || !editable ? null : (
+            <MemoryEarlier
+              count={record.earlier} stamp={`${String(record.earlier)} ${record.scope} ${record.text}`} busy={change.busy !== undefined}
+              load={() => client.memory.noteRevisions(record.memoryId)}
+              onRestore={(revision) => { goBack(record, revision); }}
+            />
+          )}
         />
       ))}
+      {learning.state === "ready" && learning.view.removed.count > 0 && (
+        <p className="cc-panel-note" data-memory-removed={learning.view.removed.count}>
+          {fillMessage(t("settings.memory.notes.removedCount"), { count: learning.view.removed.count })}
+        </p>
+      )}
       {learning.state === "ready" && learning.view.versions.length > 0 && (
         <Versions client={client} versions={learning.view.versions} refresh={refresh} />
       )}
@@ -123,7 +158,7 @@ export function MemoryNotesSection({ client, tab, editable }: { client: GatewayC
 
 interface NoteChange { text: string; scope: MemoryScope }
 
-function NoteList({ records, nodeNewer, editable, open, setOpen, busy, onRemove, onSave }: {
+function NoteList({ records, nodeNewer, editable, open, setOpen, busy, onRemove, onSave, earlier }: {
   records: readonly MemoryRecord[];
   nodeNewer: boolean;
   editable: boolean;
@@ -132,6 +167,7 @@ function NoteList({ records, nodeNewer, editable, open, setOpen, busy, onRemove,
   busy: string | undefined;
   onRemove: (record: MemoryRecord) => void;
   onSave: (record: MemoryRecord, change: NoteChange) => Promise<boolean>;
+  earlier: (record: MemoryRecord) => ReactElement | null;
 }): ReactElement {
   const t = useT();
   const view = memoryView(records, new Date().toISOString(), t);
@@ -163,6 +199,7 @@ function NoteList({ records, nodeNewer, editable, open, setOpen, busy, onRemove,
                   busy={busy}
                   onRemove={() => { onRemove(record); }}
                   onSave={(change) => onSave(record, change)}
+                  earlier={earlier(record)}
                 />
               );
             })}
@@ -173,7 +210,7 @@ function NoteList({ records, nodeNewer, editable, open, setOpen, busy, onRemove,
   );
 }
 
-function NoteRow({ row, record, editable, editing, setEditing, busy, onRemove, onSave }: {
+function NoteRow({ row, record, editable, editing, setEditing, busy, onRemove, onSave, earlier }: {
   row: MemoryRowView;
   record: MemoryRecord;
   editable: boolean;
@@ -182,6 +219,7 @@ function NoteRow({ row, record, editable, editing, setEditing, busy, onRemove, o
   busy: string | undefined;
   onRemove: () => void;
   onSave: (change: NoteChange) => Promise<boolean>;
+  earlier: ReactElement | null;
 }): ReactElement {
   const t = useT();
   const editButton = useRef<HTMLButtonElement>(null);
@@ -226,6 +264,7 @@ function NoteRow({ row, record, editable, editing, setEditing, busy, onRemove, o
               {t("settings.memory.delete")}
             </button>
           </div>
+          {earlier}
         </>
       )}
     </li>
@@ -276,7 +315,7 @@ export function ScopeField({ id, scope, onChange }: { id: string; scope: MemoryS
       <label className="cc-field-label" htmlFor={id}>{t("settings.memory.notes.scope")}</label>
       <select id={id} className="cc-field-input" data-memory-scope="true" value={scope} onChange={(event) => { onChange(event.target.value === "node" ? "node" : "conversation"); }}>
         <option value="node">{t("widgets.memory.scope.node")}</option>
-        <option value="conversation">{t("settings.memory.names.keepHere")}</option>
+        <option value="conversation">{t("settings.memory.scope.conversation")}</option>
       </select>
     </div>
   );

@@ -24,7 +24,7 @@ const pass = (over: Partial<MemoryPass> = {}): MemoryPass => ({
   passId: "pass_1", state: "applied", startedAt: AT, endedAt: AT, sentences: 6, kept: 2, replaced: 0, leftOut: [], tokens: 640, ...over,
 });
 const view = (over: Partial<MemoryLearningView> = {}): MemoryLearningView => ({
-  mode: "on", dailyTokens: MEMORY_DAILY_TOKENS[1], now: "ready", today: { tokens: 0 }, versions: [], projects: [], ...over,
+  mode: "on", dailyTokens: MEMORY_DAILY_TOKENS[1], now: "ready", today: { tokens: 0 }, versions: [], projects: [], removed: { count: 0 }, ...over,
 });
 
 function client(answer: (method: string, path: string, body: unknown) => { status: number; body: unknown }) {
@@ -87,7 +87,7 @@ describe("what the tab says when the node refuses", () => {
   it("words every refusal of a note, a name, a version and a file, and keeps the node's sentence for one it does not know", () => {
     const codes = [
       "MEMORY_NOT_FOUND", "MEMORY_UNCLEAR", "MEMORY_SECRET", "MEMORY_KNOWN", "MEMORY_NO_CONVERSATION", "MEMORY_VERSION_NOT_FOUND",
-      "MEMORY_VERSION_CURRENT", "MEMORY_PROJECT_NOT_FOUND", "NAME_NOT_FOUND", "NAME_NO_PROJECT", "NAME_NO_CONVERSATION", "NAME_NAME_TAKEN",
+      "MEMORY_VERSION_CURRENT", "MEMORY_CURRENT", "NAME_CURRENT", "MEMORY_PROJECT_NOT_FOUND", "NAME_NOT_FOUND", "NAME_NO_PROJECT", "NAME_NO_CONVERSATION", "NAME_NAME_TAKEN",
       "NAME_LIMIT", "NAME_UNCLEAR", "FILE_UNREADABLE",
     ];
     for (const code of codes) {
@@ -154,6 +154,8 @@ describe("what the tab sends", () => {
     await memory.removeNote("mem_1");
     await memory.editName("name_1", { heard: "Clác" });
     await memory.forgetName("name_1");
+    await memory.restoreNote("mem_1", 2);
+    await memory.restoreName("name_1", 1);
     const file = { clarkMemory: 1 as const, exportedAt: AT, notes: [], names: [] };
     await expect(memory.importAll(file)).resolves.toEqual({ notes: 1, names: 0, skipped: [{ reason: "forgotten", count: 2 }] });
     await memory.forgetProject("proj_1");
@@ -166,9 +168,24 @@ describe("what the tab sends", () => {
       ["DELETE", "/memory/mem_1", undefined],
       ["PUT", "/memory/names/name_1", { heard: "Clác" }],
       ["DELETE", "/memory/names/name_1", undefined],
+      ["POST", "/memory/notes/mem_1/revisions/2/restore", undefined],
+      ["POST", "/memory/names/name_1/revisions/1/restore", undefined],
       ["POST", "/memory/import", file],
       ["POST", "/memory/forget-project", { projectId: "proj_1" }],
     ]);
+  });
+
+  it("reads how a note and a name read before, and fails rather than showing half a list", async () => {
+    const revisions = [
+      { revision: 2, at: AT, cause: "changed", text: "Trả lời thật ngắn", scope: "node", current: true },
+      { revision: 1, at: AT, cause: "kept", text: "Trả lời ngắn", scope: "node", sourceTitle: "Chuyện sáng nay", current: false },
+    ];
+    const { gateway, asked } = client(() => ({ status: 200, body: { revisions } }));
+    await expect(gateway.memory.noteRevisions("mem_1")).resolves.toEqual(revisions);
+    await expect(gateway.memory.nameRevisions("name_1")).resolves.toEqual(revisions);
+    expect(asked.map(([method, path]) => `${method} ${path}`)).toEqual(["GET /memory/notes/mem_1/revisions", "GET /memory/names/name_1/revisions"]);
+    const broken = client(() => ({ status: 200, body: { revisions: [{ revision: 0 }] } }));
+    await expect(broken.gateway.memory.noteRevisions("mem_1")).rejects.toThrow();
   });
 
   it("a refusal keeps its code, so it can be said in the person's language", async () => {
