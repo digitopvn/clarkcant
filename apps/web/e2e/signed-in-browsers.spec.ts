@@ -339,7 +339,8 @@ test("a file on this computer is looked at here, sent only when asked to, and ca
   // Sending says that it uploads first, and does both.
   await expect(page.locator("[data-send]")).toHaveAccessibleName(new RegExp(LABEL, "u"));
   await page.locator("[data-send]").click();
-  await expect(page.locator('[data-role="assistant"]').last()).toContainText(SHORT_REPLY, { timeout: 20_000 });
+  // The model answers with what it read, so the file itself arrived and not only its name.
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText("nội dung chỉ ở máy này", { timeout: 20_000 });
   await expect(page.locator('[data-role="user"]').last()).toContainText("rieng.txt");
   expect(uploads()).toBe(2);
   expect(storedFiles().rows).toBe(before.rows + 1);
