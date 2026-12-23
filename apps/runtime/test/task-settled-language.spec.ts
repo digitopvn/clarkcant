@@ -47,6 +47,10 @@ const DISPATCH_REFUSALS: Array<[DispatchRefusal, string]> = [
     "capability project.file.read@1 is busy on this node (lease store unavailable); the task was not run and can be retried",
   ],
   [
+    { code: "capability-busy", capabilityRef: "project.file.read@1", waitedMs: 3_600_000 },
+    "capability project.file.read@1 is busy on this node (other runs had it for the 60 minutes this task waited); the task was not run and can be retried",
+  ],
+  [
     { code: "browser-not-asked" },
     `refused: a browser task acts only for a person who asked for it in the conversation, and this one was not started that way; ${NEVER}`,
   ],
@@ -157,6 +161,21 @@ describe("the host's sentence for a settled task", () => {
       expect(text, reason.code).not.toMatch(VIETNAMESE_LETTER);
       expect(text, reason.code).not.toContain("MODEL_DATA_CLASS_UNAVAILABLE");
       expect(text, reason.code).not.toMatch(/is still (unknown|submitted|prepared)\b/u);
+    }
+  });
+
+  it("says how long a task waited its turn without naming the capability or the node", () => {
+    const reason: DispatchRefusal = { code: "capability-busy", capabilityRef: "project.file.read@1", waitedMs: 3_600_000 };
+    expect(taskSettledText({ message: "", reason }, "en")).toBe(
+      "other tasks were using what this one needs for the 60 minutes it waited; it was not run, and you can ask for it again",
+    );
+    expect(taskSettledText({ message: "", reason }, "vi")).toBe(
+      "các việc khác đã dùng thứ việc này cần suốt 60 phút nó chờ; việc chưa được chạy và bạn có thể yêu cầu lại",
+    );
+    for (const locale of ["en", "vi"] as const) {
+      for (const [refusal] of DISPATCH_REFUSALS.filter(([one]) => one.code === "capability-busy")) {
+        expect(taskSettledText({ message: "", reason: refusal }, locale)).not.toMatch(/project\.file\.read|\bnode\b/u);
+      }
     }
   });
 

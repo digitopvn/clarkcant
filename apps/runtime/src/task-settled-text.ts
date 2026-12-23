@@ -2,8 +2,7 @@ import type { AppIntentLocale, DataClass } from "@clarkcant/contracts";
 import type { PolicyRefusal, TaskSettleReason } from "@clarkcant/core";
 
 import { type CodingAgentRefusal, codingAgentProblemMessage } from "./coding-agents/texts.ts";
-import { durationWords } from "./run-command.ts";
-import { dispatchRefusalOwnerText, settleReasonOwnerText } from "./task-settled-owner-text.ts";
+import { dispatchRefusalOwnerText, settleReasonOwnerText, waitWords } from "./task-settled-owner-text.ts";
 import { dataClassTaskRefusal } from "./send-boundary.ts";
 
 /**
@@ -58,7 +57,7 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
     case "stopped-before-start":
       return "stopped before a worker was started for it";
     case "capability-busy":
-      return `capability ${reason.capabilityRef} is busy on this node (${reason.waitedMs !== undefined ? `other runs had it for the ${durationWords(reason.waitedMs, "en")} this task waited` : reason.heldUntil === undefined ? (reason.detail ?? "busy") : `held by another run until ${reason.heldUntil}`}); the task was not run and can be retried`;
+      return `capability ${reason.capabilityRef} is busy on this node (${reason.waitedMs !== undefined ? `other runs had it for the ${waitWords(reason.waitedMs, "en")} this task waited` : reason.heldUntil === undefined ? (reason.detail ?? "busy") : `held by another run until ${reason.heldUntil}`}); the task was not run and can be retried`;
     case "browser-not-asked":
       return `refused: a browser task acts only for a person who asked for it in the conversation, and this one was not started that way; ${never}`;
     case "browser-no-sites":

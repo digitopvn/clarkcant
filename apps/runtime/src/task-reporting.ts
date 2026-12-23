@@ -9,7 +9,7 @@ import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
 import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
-import { aboutTask } from "./machine-names.ts";
+import { aboutTask, workOf } from "./machine-names.ts";
 import { draftLocationMessageId, readmeTaskCard } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
@@ -64,7 +64,7 @@ export function reportPinnedLocation(
  */
 export function taskDispatchReports(
   services: NodeServices,
-): Pick<TaskDispatcherDeps, "onWorktreeKept" | "onWaitingApproval"> & { onSettled: (input: TaskSettledReport) => void } {
+): Pick<TaskDispatcherDeps, "onWorktreeKept" | "onWaitingApproval" | "onTurn"> & { onSettled: (input: TaskSettledReport) => void } {
   return {
     onWorktreeKept: ({ taskId, conversationId, path, branch }) => {
       const task = getTask(services.runtime.db, taskId);
@@ -149,6 +149,21 @@ export function taskDispatchReports(
       if (reportDelegatedStatus({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, { taskId, state: "waiting_approval", message: effect })) {
         services.peerDelivery?.kick();
       }
+    },
+    // Said once in the task's conversation, and to the peer that handed it over, whose owner is waiting for it too.
+    onTurn: ({ taskId, conversationId, capabilityRef, state }) => {
+      const at = new Date().toISOString() as Instant;
+      const { runtime, conductor } = services;
+      const say = ownerHostText(runtime).tasks;
+      const work = workOf(runtime.db, taskId);
+      appendHostReply(services, { conversationId, text: state === "waiting" ? say.waitingTurn(work) : say.turnCame(work), at });
+      const told = reportDelegatedStatus({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, {
+        taskId, capabilityRef,
+        ...(state === "waiting"
+          ? { state: "waiting_capability", message: "another task on this node is using what this one needs; it waits here and runs after it" }
+          : { state: "running", message: "the task's turn came and it is running" }),
+      });
+      if (told) services.peerDelivery?.kick();
     },
   };
 }

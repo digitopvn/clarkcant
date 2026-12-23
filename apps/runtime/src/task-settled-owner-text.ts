@@ -19,6 +19,13 @@ function quoted(text: string): string {
   return `“${text}”`;
 }
 
+/** How long a task waited its turn: minutes once there are some, since nobody counts an hour in seconds. */
+export function waitWords(ms: number, locale: AppIntentLocale): string {
+  if (ms < 60_000) return durationWords(ms, locale);
+  const minutes = Math.round(ms / 60_000);
+  return locale === "en" ? `${String(minutes)} ${minutes === 1 ? "minute" : "minutes"}` : `${String(minutes)} phút`;
+}
+
 const SETTINGS = { en: "Settings → AI & Routing", vi: "Cài đặt → AI & Định tuyến" } as const;
 
 /** A dispatcher's refusal, in the owner's language. */
@@ -32,7 +39,7 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "stopped-before-start":
       return "stopped before a worker was started for it";
     case "capability-busy":
-      return `capability ${reason.capabilityRef} is busy on this node (${reason.heldUntil === undefined ? (reason.detail === undefined ? "in use" : quoted(reason.detail)) : `held by another run until ${reason.heldUntil}`}); the task was not run and can be retried`;
+      return `${reason.waitedMs === undefined ? "another task is using what this one needs" : `other tasks were using what this one needs for the ${waitWords(reason.waitedMs, "en")} it waited`}${reason.detail === undefined ? "" : ` (${quoted(reason.detail)})`}; it was not run, and you can ask for it again`;
     case "browser-not-asked":
       return `refused: a browser task acts only for a person who asked for it in the conversation, and this one was not started that way; ${never}`;
     case "browser-no-sites":
@@ -102,7 +109,7 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "stopped-before-start":
       return "đã dừng trước khi có worker nào được khởi động cho việc này";
     case "capability-busy":
-      return `capability ${reason.capabilityRef} đang bận trên node này (${reason.heldUntil === undefined ? (reason.detail === undefined ? "đang được dùng" : quoted(reason.detail)) : `một lần chạy khác giữ nó tới ${reason.heldUntil}`}); việc chưa được chạy và có thể thử lại`;
+      return `${reason.waitedMs === undefined ? "một việc khác đang dùng thứ việc này cần" : `các việc khác đã dùng thứ việc này cần suốt ${waitWords(reason.waitedMs, "vi")} nó chờ`}${reason.detail === undefined ? "" : ` (${quoted(reason.detail)})`}; việc chưa được chạy và bạn có thể yêu cầu lại`;
     case "browser-not-asked":
       return `đã từ chối: việc dùng trình duyệt chỉ chạy cho người đã yêu cầu nó trong cuộc trò chuyện, mà việc này không được bắt đầu như vậy; ${never}`;
     case "browser-no-sites":

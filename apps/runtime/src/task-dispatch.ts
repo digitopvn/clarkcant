@@ -430,6 +430,8 @@ export interface TaskDispatcher {
   queuedCount(): number;
   /** Whether a task handed to this node now would start at once rather than wait behind another. */
   hasFreeWorker(): boolean;
+  /** Whether a task handed to this node now would be kept, to start or to wait its turn, rather than refused. */
+  takesOneMore(): boolean;
   /**
    * Whether a task this dispatcher runs is worked by a model. False on a node with none, and for the scripted adapter:
    * a tool whose whole point is a dispatched worker doing real work is offered only when this is true.
@@ -2085,6 +2087,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     queuedCount: () => queue.length,
     // With a worker free, whatever is queued waits for a capability of its own and is in nobody else's way.
     hasFreeWorker: () => !closing && running < maxConcurrent,
+    takesOneMore: () => !closing && queue.length < maxQueued,
     workersRunAModel: () => deps.workerModel?.available() === true,
     workersCallTools: async () => {
       if (deps.workerModel?.available() !== true || deps.workerModel.toolCalls === undefined) return undefined;

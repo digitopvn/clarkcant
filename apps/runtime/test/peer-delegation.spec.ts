@@ -457,11 +457,12 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     a.services.peerDelivery = delivery;
     delivery.kick();
 
-    // B turns it down as busy before any worker exists, and says it did not run: the stop is confirmed, not unknown.
+    // It waits its turn on B when the stop arrives, before any worker exists for it: the stop is confirmed, not unknown.
     await waitUntil(() => getTask(a.services.runtime.db, second)?.state === "cancelled", "A's second task to be stopped");
     const told = said(a, onA).find((text) => text.startsWith(`Đã hủy (${workOn(a, second)})`));
     expect(told).toContain(`${nameOn(a, b)} không chạy việc này`);
-    expect(told).toContain("is busy on this node");
+    expect(told).toContain("stopped before a worker was started for it");
+    expect(tasksOn(b).map((task) => task.state)).toEqual(["running", "cancelled"]);
     expect(said(a, onA).some((text) => text.startsWith(`Chưa rõ kết quả (${workOn(a, second)})`))).toBe(false);
   });
 

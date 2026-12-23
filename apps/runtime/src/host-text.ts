@@ -101,6 +101,9 @@ export interface HostText {
     approvalNotRerun: string;
     settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", about: string, message: string) => string;
     waitingApproval: (about: string, message: string) => string;
+    /** `work` is the task's own words, quoted. Another task has what it needs, so it waits; and later, that it started. */
+    waitingTurn: (work: string) => string;
+    turnCame: (work: string) => string;
     worktreeKept: (taskId: string, places: readonly { path: string; branch: string }[]) => string;
     retainedCheckout: (taskId: string, path: string, branch: string) => string;
     worktreeKeptNoticeTitle: string;
@@ -610,6 +613,8 @@ const VI: HostText = {
       return `${label} (${about}): ${message}`;
     },
     waitingApproval: (about, message) => `Đang chờ bạn duyệt (${about}): ${message}`,
+    waitingTurn: (work) => `Việc ${work} đang chờ đến lượt vì một việc khác đang dùng thứ nó cần. Nó sẽ tự chạy khi việc kia xong; bạn vẫn có thể dừng nó.`,
+    turnCame: (work) => `Đã đến lượt việc ${work}; nó đang chạy.`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
     retainedCheckout: (taskId, path, branch) =>
@@ -1036,6 +1041,8 @@ const EN: HostText = {
       return `${label} (${about}): ${message}`;
     },
     waitingApproval: (about, message) => `Waiting for your approval (${about}): ${message}`,
+    waitingTurn: (work) => `${work} is waiting its turn because another task is using what it needs. It starts by itself when that one ends; you can still stop it.`,
+    turnCame: (work) => `It is the turn of ${work}; it is running now.`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
     retainedCheckout: (taskId, path, branch) =>
