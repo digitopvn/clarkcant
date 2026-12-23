@@ -637,6 +637,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           codingAgents: {
             services: deps.services, conversationId: turn.conversationId, principalId: search.principalId,
             origin: turn.origin, userMessageId: turn.userMessageId, signal: turn.signal,
+            ...(turn.pointedAt && { pointedAt: turn.pointedAt }),
           },
         } : {}),
         // "Run it on the GPU machine", "which machine is doing this?": the same path as a request from the screen.

@@ -257,6 +257,8 @@ describe("a sentence spoken about what is on the screen", () => {
     speech.final("So sánh cái này với cái kia");
     await vi.waitFor(() => expect(answered).toHaveLength(1));
     expect(JSON.parse(answered[0]?.pointed?.data() ?? "")).toMatchObject({ pointedAt: [{ name: "Ảnh biển", chosenBecause: "pressed" }, { name: "Ảnh núi" }] });
+    // Both are notes, so a tool that hands files on is told their names and given nothing.
+    expect(answered[0]?.pointed?.things()).toEqual([{ label: "Ảnh biển" }, { label: "Ảnh núi" }]);
     expect(on.marks()[0]?.targets.map((target) => target.ref)).toEqual(["item:sitem_sea", "item:sitem_hill"]);
   });
 

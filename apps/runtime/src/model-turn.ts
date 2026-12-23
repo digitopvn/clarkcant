@@ -464,6 +464,8 @@ interface Turn {
   homepage?: HomepageLaunch | undefined;
   projectTimer: ModelTurnInput["projectTimer"];
   widgetTarget: ModelTurnInput["widgetTarget"];
+  /** What this turn's sentence points at, and gone with the turn. */
+  pointedAt?: ModelTurnInput["pointedAt"];
   workStop?: ReturnType<typeof workStopTarget>;
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
@@ -1354,6 +1356,8 @@ export async function createModelTurn(options: {
     /** See `Turn.channel`; read the same way and for the same reason. */
     channel: () => "voice" | "chat";
     widgetTarget: () => ModelTurnInput["widgetTarget"];
+    /** What this turn's sentence points at, as references this node issued. */
+    pointedAt?: NonNullable<ModelTurnInput["pointedAt"]>;
     /** The message this turn's answer is being written as, read at call time: a widget placed now is captured against it. */
     messageId?: () => string | undefined;
     /** The inbound message, distinct from the reply. A queued request owns its own selection. */
@@ -1581,6 +1585,7 @@ export async function createModelTurn(options: {
       onEvent: () => turn.onEvent,
       channel: () => turn.channel,
       widgetTarget: () => turn.widgetTarget,
+      pointedAt: () => turn.pointedAt?.() ?? [],
       messageId: () => turn.messageId,
       userMessageId: () => turn.userMessageId,
       signal: () => turn.abort?.signal,
@@ -2678,6 +2683,7 @@ export async function createModelTurn(options: {
           turn.inFlight = false;
           turn.streaming = false;
           turn.widgetTarget = undefined;
+          turn.pointedAt = undefined;
           turn.voiceAdditions = undefined;
           resolve();
         };
@@ -2832,6 +2838,7 @@ export async function createModelTurn(options: {
       turn.projectLookups = projectLookups;
       turn.projectTimer = input.projectTimer;
       turn.widgetTarget = input.widgetTarget;
+      turn.pointedAt = input.pointedAt;
       turn.homepage = undefined;
       turn.channelAuthority = input.channelAuthority;
       turn.providerAttempt = providerAttempt;

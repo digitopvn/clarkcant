@@ -168,7 +168,7 @@ function answerTo(question: TargetQuestion, text: string, evidence: TurnEvidence
 type Standing = "there" | "gone" | "changed";
 
 /** What became of a thing since it was seen. Moving, folding or being put in a group is not a change to what it is. */
-function standing(deps: GroundingDeps, target: TurnTarget, evidence: TurnEvidence): Standing {
+export function standing(deps: GroundingDeps, target: TurnTarget, evidence: TurnEvidence): Standing {
   const seen = new Map(evidence.snapshot.things.map((thing) => [thing.ref as string, thing]));
   let instanceId = target.ref.startsWith("widget:") ? (target.ref.slice("widget:".length).split("/")[0] ?? "") : undefined;
   if (target.itemId !== null) {

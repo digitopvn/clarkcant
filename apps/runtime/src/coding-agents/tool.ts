@@ -1,7 +1,8 @@
 import {
   instantSchema, isTerminal, runIdSchema, taskIdSchema,
-  type CodingAgentPosture, type ResourceReference, type TaskRecord, type TurnOrigin,
+  type CodingAgentPosture, type TaskRecord, type TurnOrigin,
 } from "@clarkcant/contracts";
+import type { PointedThing } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { codingAgentRunsFor, getTask, messageById, type CodingAgentRunRecord } from "@clarkcant/storage";
 
@@ -34,7 +35,7 @@ export interface CodingAgentToolDeps {
   userMessageId: () => string | undefined;
   signal: () => AbortSignal | undefined;
   /** What the person pointed at in this message besides its attachments, as references this node issued. */
-  pointedAt?: () => readonly ResourceReference[];
+  pointedAt?: () => readonly PointedThing[];
 }
 
 const ACTIONS = ["list", "start", "steer", "continue", "review"] as const;
@@ -65,7 +66,7 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
       "steer (tell a running agent something, in instructions); continue (go on from an ended run: from `session` to carry on " +
       "where it stopped, or from `files` to start a new session on what it left); review (have the agent read another run's changes). " +
       "Pass `run` only with an id from list. If a call says more than one run fits, ask the person which one. To stop one, use stop_work. " +
-      "What the person attached to their message goes along with start and continue by itself. " +
+      "What the person attached to their message or pointed at on the screen goes along with start and continue by itself. " +
       "Never retry a refusal with another agent, project, branch or run the person did not name.",
     promptSnippet: "use_coding_agent — hand a task to Claude Code or Codex on this machine, guide it, continue it, or have one review another's changes",
     parameters: {
@@ -149,13 +150,13 @@ interface Call extends AgentRequest {
   run: string;
   /** What the call hands over, and what the person pointed at besides what they attached. */
   inputs: unknown;
-  pointedAt: readonly ResourceReference[];
+  pointedAt: readonly PointedThing[];
 }
 
 /** Says that what came with the message went nowhere, so nobody believes an agent has seen it. */
-function withoutFiles({ services: { conductor: { db } }, conversationId, messageId }: Call, answer: ToolAnswer, why: string): ToolAnswer {
-  const files = attachmentRefsForMessage({ db, conversationId, messageId }).length;
-  return files === 0 ? answer : { ...answer, text: `${answer.text} ${why}: tell the person that what they attached was not handed over.` };
+function withoutFiles({ services: { conductor: { db } }, conversationId, messageId, pointedAt }: Call, answer: ToolAnswer, why: string): ToolAnswer {
+  const files = attachmentRefsForMessage({ db, conversationId, messageId }).length + pointedAt.length;
+  return files === 0 ? answer : { ...answer, text: `${answer.text} ${why}: tell the person that what they attached or pointed at was not handed over.` };
 }
 
 const REACH: Record<CodingAgentPosture, string> = {
@@ -271,7 +272,8 @@ async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<{ text: s
     agent, path, goal, head: work.head, pinnedBranch: work.pinnedBranch, ...(given.inputs.length === 0 ? {} : { inputs: given.inputs }),
     continues: { checkoutTaskId: taskIdSchema.parse(run.checkoutTaskId), taskId: taskIdSchema.parse(task.taskId), runId: runIdSchema.parse(run.runId), how },
   });
-  return outcome.ok ? { text: `${outcome.text} ${how === "resume" ? "It goes back to its own session" : "It starts a new session"} in the copy that run left. ${HANDED_OVER}` } : outcome;
+  const behind = given.left.length === 0 ? "" : ` Tell the person these could not be handed over: ${given.left.join(", ")}.`;
+  return outcome.ok ? { text: `${outcome.text}${behind} ${how === "resume" ? "It goes back to its own session" : "It starts a new session"} in the copy that run left. ${HANDED_OVER}` } : outcome;
 }
 
 async function review(call: Call): Promise<{ text: string }> {

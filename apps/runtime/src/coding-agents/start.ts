@@ -1,9 +1,9 @@
 import { createHash } from "node:crypto";
 
 import {
-  conversationIdSchema, instantSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type ResourceReference, type TaskId, type TurnOrigin,
+  conversationIdSchema, instantSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type TaskId, type TurnOrigin,
 } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask } from "@clarkcant/core";
+import { advanceResolving, applyTaskEvent, createTask, type PointedThing } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK, captureProjectRevision, discoverSymbolLocations, inspectionGit, snapshotSymbolBranches } from "@clarkcant/project-work";
 import { getTask, latestMessages, listProjects, messageById, type ProjectRecord } from "@clarkcant/storage";
 
@@ -82,7 +82,7 @@ export interface StartWords {
   /** Which of the things in the message the call hands over: all of them when it does not say. */
   inputs: unknown;
   /** What the turn bound besides attachments. */
-  pointedAt: readonly ResourceReference[];
+  pointedAt: readonly PointedThing[];
 }
 
 export async function start(request: AgentRequest, words: StartWords): Promise<ToolAnswer> {
@@ -141,7 +141,7 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
   return {
     text: [
       outcome.text, `It works on a copy of ${project.name} from branch ${branch} at commit ${head.slice(0, 12)}.`,
-      ...(given.inputs.length === 0 ? [] : [`It was given what the person attached: ${given.inputs.map(({ label }) => label).join(", ")}.`]),
+      ...(given.inputs.length === 0 ? [] : [`It was given what the person attached or pointed at: ${given.inputs.map(({ label }) => label).join(", ")}.`]),
       ...(given.left.length === 0 ? [] : [`Tell the person these could not be handed over: ${given.left.join(", ")}.`]),
       ...(dirty ? ["Tell the person their uncommitted changes in the original folder are not in that copy."] : []),
       HANDED_OVER,

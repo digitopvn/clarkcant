@@ -1598,7 +1598,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       attachmentRefs,
       referenceBlocks: references.blocks,
       ...hostTurn,
-      ...(sent.pointed && { note: sent.pointed.note, dataAtStart: sent.pointed.dataAtStart }),
+      ...(sent.pointed && { note: sent.pointed.note, dataAtStart: sent.pointed.dataAtStart, pointedAt: sent.pointed.pointedAt }),
       // Only the demo path asks for a scripted sample; a real message never gets one.
       ...(parsed.value.demo === true ? { demo: true } : {}),
       ...composerSurface(request),
@@ -2979,7 +2979,7 @@ async function streamUserMessage(
       ...(input.surface === undefined ? {} : { surface: input.surface }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
       ...(input.elsewhere ? { elsewhere: true as const } : {}),
-      ...(input.pointed && { note: input.pointed.note, dataAtStart: input.pointed.dataAtStart }),
+      ...(input.pointed && { note: input.pointed.note, dataAtStart: input.pointed.dataAtStart, pointedAt: input.pointed.pointedAt }),
       emit: (event) => {
         // One frame per event the turn produced, named as the turn named it. Translating here would
         // mean two vocabularies for the same facts, and the transcript stores one of them.
