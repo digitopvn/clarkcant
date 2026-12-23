@@ -12,6 +12,13 @@ const limit = () => ({ width: window.innerWidth, height: window.innerHeight });
 let rect = startingRect(limit());
 let from;
 let saying;
+/*
+ * Enter takes the picture, and the overlay can open under somebody who is typing, or still holding the key that opened
+ * it. So Enter counts once the overlay has been in front for a moment, or the rectangle was changed.
+ */
+const ENTER_AFTER_MS = 600;
+let enterFrom = performance.now() + ENTER_AFTER_MS;
+window.addEventListener("focus", () => (enterFrom = Math.max(enterFrom, performance.now() + ENTER_AFTER_MS)));
 
 document.documentElement.lang = words.language;
 for (const id of ["title", "help", "disclosure", "stop", "next", "confirm"]) find(id).textContent = words[id];
@@ -36,6 +43,7 @@ surface.addEventListener("pointerdown", (event) => {
 surface.addEventListener("pointermove", (event) => {
   if (from === undefined) return;
   rect = draggedRect(from, { x: event.clientX, y: event.clientY }, limit()) ?? rect;
+  enterFrom = 0;
   draw();
 });
 for (const end of ["pointerup", "pointercancel"]) surface.addEventListener(end, () => (from = undefined));
@@ -49,13 +57,14 @@ window.addEventListener("keydown", (event) => {
   if (event.target instanceof HTMLButtonElement) return;
   if (event.key === "Enter") {
     event.preventDefault();
-    void window.clarkcantPicker.confirm(rect);
+    if (!event.repeat && performance.now() >= enterFrom) void window.clarkcantPicker.confirm(rect);
     return;
   }
   const moved = keyedRect(rect, event, limit());
   if (moved === undefined) return;
   event.preventDefault();
   rect = moved;
+  enterFrom = 0;
   draw();
 });
 window.addEventListener("resize", () => {

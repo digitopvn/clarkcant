@@ -217,6 +217,10 @@ export async function runDesktopContextSmoke({ window, context, answers }) {
     };
     const drawing = call("pickRegion");
     const picker = await until(pickerOpen);
+    // A key meant for the app the person was in: the overlay has only just come up.
+    press(picker, "Return");
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    check("Enter pressed as the overlay opens takes no picture", pickerOpen() === picker, undefined);
     check("Clark's window is out of the way while an area is drawn", picker !== undefined && !window.isVisible(), undefined);
     for (const [key, modifiers] of [["Left"], ["Up"], ["Left", ["shift"]], ["Up", ["shift", "alt"]]]) press(picker, key, modifiers);
     const drawn = await picker.webContents.executeJavaScript("(() => { const { left, top, width, height } = document.getElementById('area').getBoundingClientRect(); return { x: left, y: top, width, height }; })()");

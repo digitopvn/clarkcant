@@ -16,10 +16,18 @@ export const osascriptArgs = (script, ...args) => ["-l", "JavaScript", "-e", scr
 /** On-screen windows front to back, without the desktop itself. Option bits: 1 on screen, 16 no desktop elements. */
 const WINDOWS = `
 ObjC.import('CoreGraphics'); ObjC.import('AppKit');
+var bundles = {};
+function bundle(pid) {
+  if (!(pid in bundles)) {
+    bundles[pid] = '';
+    try { bundles[pid] = ObjC.unwrap($.NSRunningApplication.runningApplicationWithProcessIdentifier(pid).bundleIdentifier) || ''; } catch (e) {}
+  }
+  return bundles[pid];
+}
 function windows() {
   return ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(1 | 16, 0))).map(function (w) {
     var b = w.kCGWindowBounds || {};
-    return { id: w.kCGWindowNumber, pid: w.kCGWindowOwnerPID, app: w.kCGWindowOwnerName || '', title: w.kCGWindowName || '',
+    return { id: w.kCGWindowNumber, pid: w.kCGWindowOwnerPID, bundle: bundle(w.kCGWindowOwnerPID), app: w.kCGWindowOwnerName || '', title: w.kCGWindowName || '',
       layer: w.kCGWindowLayer, alpha: w.kCGWindowAlpha, x: b.X, y: b.Y, w: b.Width, h: b.Height };
   });
 }
@@ -41,7 +49,7 @@ function run(argv) {
   var at = all.filter(function (w) { return w.layer === 0 && (behind ? w.pid !== own : w.pid === pid); })[0];
   if (behind) { if (!at) return JSON.stringify({ kind: 'none' }); pid = at.pid; }
   var app = $.NSRunningApplication.runningApplicationWithProcessIdentifier(pid);
-  var front = { app: ObjC.unwrap(app.localizedName) || '', id: at ? at.id : undefined, title: at ? at.title : '' };
+  var front = { app: ObjC.unwrap(app.localizedName) || '', bundle: bundle(pid), id: at ? at.id : undefined, title: at ? at.title : '' };
   if (ObjC.unwrap(app.bundleIdentifier) === 'com.apple.finder') {
     var urls = Application('Finder').selection().slice(0, 65).map(function (item) { return item.url(); });
     return JSON.stringify({ kind: 'finder', front: front, urls: urls });
@@ -61,6 +69,9 @@ export function deniedByMacos(stderr) {
 
 const text = (value, limit) => (typeof value === "string" ? value.slice(0, limit) : "");
 
+/** The last part of a bundle identifier. App names are in the Mac's own language, and this is not. */
+const bundleName = (value) => text(value, 300).split(".").at(-1) ?? "";
+
 /** The inventory script's answer, or nothing when it is not one. */
 export function readMacosInventory(stdout) {
   const answer = parse(stdout);
@@ -72,7 +83,7 @@ export function readMacosInventory(stdout) {
     // Invisible or empty: nothing of it can be in a picture.
     if (entry.alpha === 0 || entry.w <= 0 || entry.h <= 0) continue;
     const bounds = { x: entry.x, y: entry.y, width: entry.w, height: entry.h };
-    windows.push({ id: String(entry.id), pid: entry.pid, app: text(entry.app, 200), title: text(entry.title, 300), bounds, frame: bounds, minimized: false });
+    windows.push({ id: String(entry.id), pid: entry.pid, bundle: bundleName(entry.bundle), app: text(entry.app, 200), title: text(entry.title, 300), bounds, frame: bounds, minimized: false });
     // Layer 0 holds the apps' own windows; the menu bar, panels and overlays are above it.
     if (entry.pid === answer.front && entry.layer === 0) front ??= String(entry.id);
   }
@@ -87,18 +98,20 @@ export function readMacosSelection(stdout, toPath) {
   const source = typeof front === "object" && front !== null
     ? { app: text(front.app, 200), windowId: Number.isInteger(front.id) ? String(front.id) : undefined, windowTitle: text(front.title, 300) }
     : undefined;
+  const bundle = bundleName(front?.bundle);
   if (answer.kind === "finder") {
     if (!Array.isArray(answer.urls)) return undefined;
     const urls = answer.urls.filter((url) => typeof url === "string" && url.startsWith("file://"));
     return {
       source,
+      bundle,
       files: urls.filter((url) => !url.endsWith("/")).map(toPath),
       folders: urls.filter((url) => url.endsWith("/")).length,
       virtual: answer.urls.length - urls.length,
     };
   }
-  if (answer.secret === true) return { source, secret: true };
-  return { source, text: typeof answer.text === "string" ? answer.text : "" };
+  if (answer.secret === true) return { source, bundle, secret: true };
+  return { source, bundle, text: typeof answer.text === "string" ? answer.text : "" };
 }
 
 function parse(stdout) {

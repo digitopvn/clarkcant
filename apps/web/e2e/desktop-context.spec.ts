@@ -226,7 +226,12 @@ test("the summon key brings in the selection, and it reaches the message only wh
   await expect(item(page)).toContainText("a line the person selected");
   // Attaching stores a copy and shows it to a model, so it needs both of those permissions and no other brings them.
   await expect(page.locator("[data-desk-attach]")).toHaveCount(0);
-  for (const grant of ["storage", "export"]) await page.locator(`[data-desk-needed] [data-desk-turn-on="${grant}"]`).press("Enter");
+  for (const grant of ["storage", "export"]) {
+    await page.locator(`[data-desk-needed] [data-desk-turn-on="${grant}"]`).press("Enter");
+    // The button is gone once the permission is on. The keyboard stays in the tray and does not start over at the top.
+    await expect(page.locator(`[data-desk-turn-on="${grant}"]`)).toHaveCount(0);
+    await expect(page.locator("[data-desk-toggle]")).toBeFocused();
+  }
   expect(world.asked).toEqual(["storage", "export"]);
   await page.locator("[data-desk-attach]").press("Enter");
   await expect(chips(page)).toHaveAttribute("data-attachment-state", "ready");
@@ -283,11 +288,13 @@ test("a picture of a window is taken from the keyboard, after the person agrees,
   await page.locator("[data-desk-stop]").press("Enter");
   await expect(refusal(page)).toHaveAttribute("data-desk-refused", "STOPPED");
   await expect(page.locator("[data-desk-stop]")).toHaveCount(0);
+  await expect(page.locator("[data-desk-toggle]")).toBeFocused();
   await expect(item(page)).toHaveCount(0);
 
   world.confirm = () => Promise.resolve(true);
   await window.press("Enter");
   await expect(item(page)).toContainText("320 × 200");
+  await expect(page.locator("[data-desk-toggle]")).toBeFocused();
   await expect(item(page)).toContainText("from Editor");
   await page.locator("[data-desk-preview]").press("Enter");
   await expect.poll(() => page.locator("img.cc-desk-preview").evaluate((image: HTMLImageElement) => [image.naturalWidth, image.naturalHeight])).toEqual([320, 200]);

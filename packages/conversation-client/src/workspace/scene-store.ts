@@ -35,7 +35,7 @@ import {
   type SceneDraftStorage,
 } from "./scene-drafts.ts";
 import { WorkspaceAnswerError, type WorkspaceApi } from "./workspace-api.ts";
-import { newSceneCommandId } from "./workspace-ids.ts";
+import { newSceneCommandId, pageClientId } from "./workspace-ids.ts";
 
 /**
  * One scene as one screen holds it.
@@ -103,10 +103,11 @@ export type SceneResolutionResult = { ok: true } | { ok: false; code: SceneResol
 
 export interface SceneStoreOptions {
   api: WorkspaceApi;
+  /** This screen's id: its view is kept under it. What it writes is signed `${clientId}-` and an ending for each page. */
   clientId: WorkspaceClientId;
   /** Absent: the workspace's default scene. */
   sceneId?: string;
-  /** Keeps unsent edits across a reload. One place for each scene and screen. */
+  /** Keeps unsent edits across a reload. One place for each scene. */
   drafts?: SceneDraftStorage;
   now?: () => Date;
   /** How long a moving camera settles before it is saved. */
@@ -165,6 +166,7 @@ function isRefusal(cause: unknown): boolean {
 
 export function createSceneStore(options: SceneStoreOptions): SceneStore {
   const { api, clientId } = options;
+  const page = pageClientId(clientId);
   const now = options.now ?? (() => new Date());
   // SAFETY: `toISOString` is the form `Instant` names.
   const at = () => now().toISOString() as Instant;
@@ -175,10 +177,10 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
   let sceneId: SceneId | undefined;
   let confirmed: SceneState | undefined;
   const stored = options.drafts?.load();
-  let drafts: SceneDraft[] = (stored?.drafts ?? []).map(({ command, sent }) => ({ command, seenFrom: command.baseRevision, sent }));
+  let drafts: SceneDraft[] = (stored?.drafts ?? []).map((draft) => ({ ...draft, seenFrom: draft.command.baseRevision }));
   let refused: RefusedEdit[] = [...(stored?.refused ?? [])];
   let unreadable = new Set<string>();
-  let own = new OwnRevisions();
+  let own = new OwnRevisions(page);
   let view: SceneViewState = DEFAULT_SCENE_VIEW;
   let viewLoaded = false;
   let viewTouched = false;
@@ -208,13 +210,15 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
   /** The confirmed scene with this screen's edits on top. */
   function predicted(from: SceneState): SceneState {
     let shown = from;
-    const ownRevisions = new Set<number>();
+    // This page's edits follow everything that was waiting, an earlier page's only what that page did itself.
+    const followed = new Map(drafts.map((draft) => [draft.clientId, new Set<number>()]));
     for (const draft of drafts) {
       const command = { ...draft.command, baseRevision: Math.min(baseOf(from, draft), shown.revision) };
-      const result = applySceneCommand(shown, command, { clientId, at: at(), ownRevisions });
+      const ownRevisions = followed.get(draft.clientId) ?? new Set();
+      const result = applySceneCommand(shown, command, { clientId: draft.clientId, at: at(), ownRevisions });
       shown = result.state;
       const made = revisionMadeBy(result.outcome);
-      if (made !== undefined) ownRevisions.add(made);
+      if (made !== undefined) for (const by of [draft.clientId, page]) followed.get(by)?.add(made);
     }
     return shown;
   }
@@ -266,6 +270,7 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
       drafts: drafts.map((draft) => ({
         // The base is brought past this screen's own edits first: a page that reloads no longer knows which were its own.
         command: confirmed === undefined ? draft.command : { ...draft.command, baseRevision: baseOf(confirmed, draft) },
+        clientId: draft.clientId,
         sent: draft.sent,
       })),
       refused,
@@ -280,8 +285,12 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
     if (confirmed === undefined || closed) {
       return { ok: false, code: "NOT_READY", message: "the scene has not been read from the node" };
     }
-    const seenFrom = Math.min(baseRevision ?? confirmed.revision, confirmed.revision);
-    const replaces = replaceableDraft(drafts, edit);
+    // What was read from the node is not always on screen yet: while a lost reply is asked for again, it is held back.
+    const seen = baseRevision ?? getState().scene?.revision ?? confirmed.revision;
+    const seenFrom = Math.min(seen, confirmed.revision);
+    const same = replaceableDraft(drafts, edit);
+    // The page that left a draft waiting may still be open and send it as it was: one id must not name two edits.
+    const replaces = drafts[same]?.clientId === page ? same : -1;
     const commandId = drafts[replaces]?.command.commandId ?? newSceneCommandId();
     const parsed = sceneCommandSchema.safeParse({ ...edit, v: 1, commandId, baseRevision: seenFrom });
     if (!parsed.success) {
@@ -291,7 +300,7 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
     if (replaces === -1 && drafts.length >= QUEUE_MAX) {
       return { ok: false, code: "QUEUE_FULL", message: "too many edits are waiting for the node" };
     }
-    const draft: SceneDraft = { command: parsed.data, seenFrom, sent: false };
+    const draft: SceneDraft = { command: parsed.data, clientId: page, seenFrom, sent: false };
     drafts = replaces === -1 ? [...drafts, draft] : drafts.map((other, index) => (index === replaces ? draft : other));
     keepDrafts();
     publish();
@@ -307,7 +316,7 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
     confirmed = sceneStateOf(answer.scene);
     unreadable = new Set(answer.unreadableItemIds);
     // A node that went back to a backup counts on from there, and gives revisions remembered here to other edits.
-    own = new OwnRevisions();
+    own = new OwnRevisions(page);
   }
 
   function takeDelta({ delta, unreadableItemIds }: Awaited<ReturnType<WorkspaceApi["changes"]>>): boolean {
@@ -348,12 +357,13 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
     else saveViewSoon();
   }
 
-  /** The next edits to leave together, in the order they were made. */
+  /** The next edits to leave together, in the order they were made. A request carries the edits of one page. */
   function nextBatch(): SceneDraft[] {
     const batch: SceneDraft[] = [];
     let bytes = 0;
     for (const draft of drafts) {
       if (batch.length >= WORKSPACE_LIMITS.commandsPerRequest) break;
+      if (batch[0] !== undefined && batch[0].clientId !== draft.clientId) break;
       if (batch.length > 0 && (alone.has(draft.command.commandId) || alone.has(batch[0]?.command.commandId ?? ""))) break;
       bytes += bytesOf(draft.command);
       if (batch.length > 0 && bytes > BATCH_BYTES) break;
@@ -378,7 +388,7 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
       const outcome = answered.get(draft.command.commandId);
       if (outcome === undefined) return true;
       const made = revisionMadeBy(outcome);
-      if (made !== undefined) own.record(made, draft.seenFrom);
+      if (made !== undefined) own.record(made, draft);
       if (outcome.status === "rejected") refuse(draft.command, outcome.code, outcome.message);
       alone.delete(outcome.commandId);
       return false;
@@ -390,7 +400,7 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
     const commands = seal(batch, against);
     let answer: Awaited<ReturnType<WorkspaceApi["apply"]>>;
     try {
-      answer = await api.apply(scene, { v: 1, clientId, after: against.revision, commands });
+      answer = await api.apply(scene, { v: 1, clientId: batch[0]?.clientId ?? page, after: against.revision, commands });
     } catch (cause) {
       const refusal = refusalIn(cause);
       if (refusal === undefined || (refusal.status !== 400 && refusal.status !== 413)) throw cause;
@@ -419,7 +429,11 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
       await loadView();
     } else {
       const batch = nextBatch();
-      if (batch.length === 0) return "idle";
+      if (batch.length === 0) {
+        // Said here and not once the loop has wound down: an edit made in between would join a loop that is over.
+        active = false;
+        return "idle";
+      }
       await submit(batch, sceneId, confirmed);
     }
     if (closed) return "idle";
@@ -436,7 +450,6 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
     await Promise.resolve();
     try {
       while (!closed && (await step()) === "more");
-      active = false;
     } catch (cause) {
       active = false;
       stopped(cause);
@@ -474,9 +487,15 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
 
   /* ---------------------------------- conflicts ---------------------------------- */
 
-  /** What a person decides on. Not the revision, which a prediction cannot know. */
-  const asShown = ({ field, subject, current, drafts: held }: SceneConflict): string =>
-    JSON.stringify([field, subject.kind, subject.id, subject.removed, current, (held as readonly HeldDraft[]).map((draft) => [draft.commandId, draft.value])]);
+  /**
+   * What a person decides on. Not the revision, which a prediction cannot know, except for a removal: what it would take
+   * away is on the item and not in the conflict, so there the revision is all that says the item is still as shown.
+   */
+  const asShown = ({ field, subject, current, revision, drafts: held }: SceneConflict): string =>
+    JSON.stringify([
+      field, subject.kind, subject.id, subject.removed, current, field === "removed" ? revision : null,
+      (held as readonly HeldDraft[]).map((draft) => [draft.commandId, draft.value]),
+    ]);
 
   async function resolve(shown: SceneConflict, choice: SceneConflictChoice): Promise<SceneResolutionResult> {
     // A conflict can be on screen before the node knows of it: the edit that made it goes first.
@@ -501,9 +520,9 @@ export function createSceneStore(options: SceneStoreOptions): SceneStore {
     const { commandId, expectedRevision } = request;
     const after = confirmed.revision;
     try {
-      const answer = await api.resolve(sceneId, conflictId, { v: 1, clientId, commandId, after, expectedRevision, choice });
+      const answer = await api.resolve(sceneId, conflictId, { v: 1, clientId: page, commandId, after, expectedRevision, choice });
       resolutions.delete(conflictId);
-      own.record(answer.resolvedRevision, after);
+      own.record(answer.resolvedRevision, { clientId: page, seenFrom: after });
       if (answer.delta !== null && takeDelta({ delta: answer.delta, unreadableItemIds: answer.unreadableItemIds })) publish();
       else await refresh();
       return { ok: true };

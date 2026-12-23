@@ -65,11 +65,18 @@ async function withFile(path, use) {
     if (!stat.isFile()) throw new Refused("READ_FAILED");
     if (stat.size > BigInt(MAX_FILE_BYTES)) throw new Refused("TOO_LARGE");
     const read = async () => {
-      const bytes = await file.readFile();
+      // One byte more than it says it holds: a file that never ends is noticed instead of filling the memory.
+      const bytes = Buffer.alloc(Number(stat.size) + 1);
+      let length = 0;
+      while (length < bytes.length) {
+        const { bytesRead } = await file.read(bytes, length, bytes.length - length, length);
+        if (bytesRead === 0) break;
+        length += bytesRead;
+      }
       // Written to while it was being read: neither the old content nor the new.
       const after = await file.stat({ bigint: true });
-      if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || BigInt(bytes.length) !== stat.size) throw new Refused("SOURCE_CHANGED");
-      return bytes;
+      if (after.size !== stat.size || after.mtimeNs !== stat.mtimeNs || BigInt(length) !== stat.size) throw new Refused("SOURCE_CHANGED");
+      return bytes.subarray(0, length);
     };
     return await use(stat, read);
   } catch (cause) {

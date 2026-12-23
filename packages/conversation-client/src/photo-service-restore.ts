@@ -26,6 +26,9 @@ export async function restoreServiceEdit(
   const views = await client.imageEdits({ attachmentId }).catch(() => []);
   const view = views.find(({ decision }) => decision === "open" || decision === "adopted");
   const { service } = known;
+  const lost = service.read();
+  // This page once lost sight of a request it sent. The node answers for it again, so it is looked at again.
+  if (view && lost.phase === "refused" && lost.sent) service.settle(client, "discarded");
   if (!view || service.read().phase !== "idle" || known.edits.some(({ id }) => id === view.requestId)) return same;
   const { requestId, region, source } = view;
   try {
