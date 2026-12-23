@@ -30,7 +30,7 @@ import { sameUnit, unitLabel, unitNamed } from "./values.ts";
 export function keptTables(data: CompositionDataSpec): CompositionDataSpec {
   return {
     ...data,
-    tables: data.tables.map(({ source: _source, ...table }) => ({
+    tables: data.tables.map(({ source: _source, assumed: _assumed, ...table }) => ({
       ...table, origin: "file", columns: table.columns.map(({ origin: _origin, ...column }) => column),
     })),
   };

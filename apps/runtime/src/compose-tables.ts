@@ -21,6 +21,7 @@ import {
   writeDay,
 } from "@clarkcant/contracts";
 
+import { type Given, withGivenValues } from "./given-values.ts";
 import type { StatedLayoutDataset } from "./stated-data.ts";
 
 /**
@@ -160,6 +161,7 @@ export function readTables(
   datasets: ReadonlyMap<string, StatedLayoutDataset>,
   pictures: readonly { imageId: string; altText: string }[],
   locale: AppIntentLocale = "vi",
+  given?: Given,
 ): ReadTablesResult {
   if (input.tables === undefined) {
     const orphans = (["transforms", "gaps"] as const).filter((key) => input[key] !== undefined);
@@ -177,7 +179,8 @@ export function readTables(
       problems.push(`${where} needs a key`);
       return [];
     }
-    const { data: named, ...table } = entry;
+    // Which single values were assumed is worked out by the host, never taken from the proposal.
+    const { data: named, assumed: _assumed, ...table } = entry;
     const name = named === undefined ? entry.key : named;
     const dataset = typeof name === "string" ? datasets.get(name) : undefined;
     if (dataset === undefined) {
@@ -218,7 +221,7 @@ export function readTables(
       if (lost !== undefined) problems.push(`"${table.key}" row "${lost.id}" follows "${String(lost.cells[follows.by])}", which is no row of "${follows.table}"; its rows are ${[...known].slice(0, 12).join(", ")}`);
     }
   }
-  return problems.length > 0 ? { ok: false, problems } : { ok: true, tables: { data: spec, sources, rows } };
+  return problems.length > 0 ? { ok: false, problems } : { ok: true, tables: { data: given === undefined ? spec : withGivenValues(spec, opened.document.tables, given), sources, rows } };
 }
 
 /** A leaf's `rows`: a table's key, several of them, or which fields of them to show. */

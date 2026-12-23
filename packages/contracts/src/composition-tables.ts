@@ -131,6 +131,8 @@ export const compositionTableSchema = z.strictObject({
   /** Where the rows came from, in words a person can check: "from your message", "budget.xlsx, sheet 2". */
   source: oneLineText(160, true).optional(),
   origin: z.enum(VALUE_ORIGINS),
+  /** By field, the rows whose value somebody assumed in a column whose other values came from where it says. */
+  assumed: z.record(compositionFieldSchema, z.array(z.string().min(1).max(80)).min(1).max(MAX_TABLE_ROWS)).optional(),
   /** The field that names each row. Without it the rows are named by their order. */
   rowId: compositionFieldSchema.optional(),
   columns: z.array(compositionColumnSchema).min(1).max(MAX_TABLE_COLUMNS),
@@ -527,7 +529,8 @@ export function readTableRows(table: CompositionTable, rows: readonly Readonly<R
       if (value.ok) cells[column.key] = value.value;
       else problems.push(`"${table.key}" row ${String(index + 1)}: ${value.problem}`);
     }
-    return { id, cells };
+    const assumed = Object.entries(table.assumed ?? {}).flatMap(([field, rows]) => (rows.includes(id) ? [[field, "assumed"] as const] : []));
+    return { id, cells, ...(assumed.length === 0 ? {} : { origins: Object.fromEntries(assumed) }) };
   });
   return problems.length > 0 ? { ok: false, problems: problems.slice(0, 12) } : { ok: true, rows: read };
 }

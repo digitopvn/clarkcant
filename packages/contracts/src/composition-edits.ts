@@ -94,6 +94,9 @@ export interface GapState {
 
 const tableRow = { table: compositionTableKeySchema, row: rowSchema };
 
+/** Fields of an edit nobody gave a value for, whatever `origin` says about the others. The host fills this in for Clark. */
+const assumedFields = { assumed: z.array(compositionFieldSchema).max(24).optional() };
+
 /** Which rows a part shows and which of their fields; the rest follows from the table's own roles. */
 export const partRowsSchema = z.strictObject({
   tables: z.array(compositionTableKeySchema).min(1).max(4),
@@ -106,12 +109,12 @@ export type PartRows = z.infer<typeof partRowsSchema>;
 
 export const compositionEditSchema = z.discriminatedUnion("kind", [
   /** Write fields of one row: a typed number, a caption, a corrected crop, a position put on a map. */
-  z.strictObject({ kind: z.literal("set"), ...tableRow, cells: cellsSchema, origin: z.enum(["user", "file", "assumed"]).optional() }),
+  z.strictObject({ kind: z.literal("set"), ...tableRow, cells: cellsSchema, origin: z.enum(["user", "file", "assumed"]).optional(), ...assumedFields }),
   /** Move a stretch or change how long it lasts. */
-  z.strictObject({ kind: z.literal("move"), ...tableRow, start: z.number().optional(), duration: z.number().optional(), origin: z.enum(["user", "assumed"]).optional() }),
+  z.strictObject({ kind: z.literal("move"), ...tableRow, start: z.number().optional(), duration: z.number().optional(), origin: z.enum(["user", "assumed"]).optional(), ...assumedFields }),
   /** Put a row before another one, or last. */
   z.strictObject({ kind: z.literal("place"), ...tableRow, before: rowSchema.nullable() }),
-  z.strictObject({ kind: z.literal("add"), table: compositionTableKeySchema, cells: z.record(compositionFieldSchema, cellSchema), before: rowSchema.nullable().optional(), origin: z.enum(["user", "file", "assumed"]).optional() }),
+  z.strictObject({ kind: z.literal("add"), table: compositionTableKeySchema, cells: z.record(compositionFieldSchema, cellSchema), before: rowSchema.nullable().optional(), origin: z.enum(["user", "file", "assumed"]).optional(), ...assumedFields }),
   z.strictObject({ kind: z.literal("remove"), ...tableRow }),
   /** Choose a row (true), leave it out (false) or take the choice back (null). */
   z.strictObject({ kind: z.literal("choose"), ...tableRow, chosen: z.boolean().nullable() }),
@@ -459,7 +462,7 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
     const loop = rowLoop(table, arranged);
     return loop === undefined ? { ok: true, content: { ...content, tables: { ...content.tables, [table.key]: arranged } }, summary } : refuse(loop);
   };
-  const written = (table: CompositionTable, row: CompositionRow | undefined, cells: Readonly<Record<string, CellValue>>, origin: ValueOrigin): { ok: true; row: CompositionRow } | { ok: false; problem: string } => {
+  const written = (table: CompositionTable, row: CompositionRow | undefined, cells: Readonly<Record<string, CellValue>>, given: ValueOrigin, assumed?: readonly string[]): { ok: true; row: CompositionRow } | { ok: false; problem: string } => {
     const next: CompositionRow = row === undefined ? { id: "", cells: {} } : { ...row, cells: { ...row.cells } };
     const origins: Record<string, ValueOrigin> = { ...next.origins };
     for (const [field, value] of Object.entries(cells)) {
@@ -475,6 +478,7 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
         if (problem !== undefined) return refuse(problem);
       }
       const interval = table.roles?.interval;
+      const origin = assumed?.includes(field) === true ? "assumed" : given;
       if (typeof read.value === "number" && read.value < 0 && (field === interval?.duration || field === interval?.start)) return refuse(`"${column.label}" cannot be less than 0`);
       if ((next.cells[field] ?? null) === read.value) {
         // Saying that an assumed value is right makes it the person's; any other value keeps where it came from.
@@ -513,13 +517,13 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
         if (edit.start === undefined && edit.duration === undefined) return refuse("a move changes a start, a length or both");
         const summary: EditSummary = { kind: edit.kind, table: table.key, row: row.id, name: rowName(table, row), fields: [...(edit.start === undefined ? [] : [interval.start]), ...(edit.duration === undefined ? [] : [interval.duration])] };
         const packed = interval.arrange === "packed";
-        const next = written(table, row, { ...(edit.start === undefined || packed ? {} : { [interval.start]: edit.start }), ...(edit.duration === undefined ? {} : { [interval.duration]: edit.duration }) }, ownOrigin(edit.origin));
+        const next = written(table, row, { ...(edit.start === undefined || packed ? {} : { [interval.start]: edit.start }), ...(edit.duration === undefined ? {} : { [interval.duration]: edit.duration }) }, ownOrigin(edit.origin), edit.assumed);
         if (!next.ok) return next;
         let order = rows.map((entry) => (entry.id === row.id ? next.row : entry));
         if (packed && edit.start !== undefined) order = insertAt(order, next.row, packedIndex(table, order, next.row, edit.start));
         return withRows(table, order, summary, row.id);
       }
-      const next = written(table, row, edit.cells, ownOrigin(edit.origin));
+      const next = written(table, row, edit.cells, ownOrigin(edit.origin), edit.assumed);
       if (!next.ok) return next;
       const repointed = (table.follows ?? []).filter((follows) => follows.by in edit.cells && next.row.cells[follows.by] !== row.cells[follows.by]).map(followKey);
       const draft = withRows(table, rows.map((entry) => (entry.id === row.id ? next.row : entry)), { kind: edit.kind, table: table.key, row: row.id, name: rowName(table, row), fields: Object.keys(edit.cells) }, row.id);
@@ -546,7 +550,7 @@ function editTables(document: CompositionDocument, edit: CompositionEdit, contex
       while (rows.some((entry) => entry.id === `n${String(number)}`)) number += 1;
       const blank = Object.fromEntries(table.columns.filter((column) => column.calculate === undefined).map((column) => [column.key, null]));
       const given = table.rowId === undefined ? edit.cells : { ...edit.cells, [table.rowId]: null };
-      const made = written(table, { id: `n${String(number)}`, cells: blank }, Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null)), ownOrigin(edit.origin));
+      const made = written(table, { id: `n${String(number)}`, cells: blank }, Object.fromEntries(Object.entries(given).filter(([, value]) => value !== null)), ownOrigin(edit.origin), edit.assumed);
       if (!made.ok) return made;
       const at = edit.before === undefined || edit.before === null ? rows.length : rows.findIndex((entry) => entry.id === edit.before);
       if (at === -1) return refuse(`"${table.label}" has no row "${String(edit.before)}" to put it before`);

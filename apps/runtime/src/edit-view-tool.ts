@@ -16,6 +16,7 @@ import {
   readComposedView,
 } from "./composition-view.ts";
 import { readEditDates } from "./edit-dates.ts";
+import { givenIn, withGivenEdit } from "./given-values.ts";
 import { pressWidgetBinding } from "./widget-perform-tool.ts";
 
 /**
@@ -74,7 +75,7 @@ export function createEditViewTool(deps: EditViewToolDeps): ToolDefinition {
       "A date is YYYY-MM-DD, and days-between is the only arithmetic on one. chosen is true, false (left out) or null. A part takes the same widget, props and rows as in show_view; " +
       "sync says a row matches what it follows again, only when the person says so. gap records the way on the person chose for something the view " +
       "cannot do: extension, manual, done or null; it installs nothing. Set origin to user for a value the person " +
-      "gave, file for one read from a file, assumed for one you chose. Do not edit to fill in a value nobody gave: ask.",
+      "gave, file for one read from a file, assumed for one you chose; user stays only on a value in the person's own words or file. Do not edit to fill in a value nobody gave: ask.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -111,12 +112,17 @@ export function createEditViewTool(deps: EditViewToolDeps): ToolDefinition {
 
       const needsEdit = action === "preview" || action === "propose" || action === "edit";
       if (needsEdit && (typeof params.edit !== "object" || params.edit === null || Array.isArray(params.edit))) return { text: `${action} needs "edit". Nothing was changed.` };
-      const dated = needsEdit ? readEditDates(view.spec, params.edit, services.conductor.locale?.(owner) ?? "vi") : undefined;
+      const locale = services.conductor.locale?.(owner) ?? "vi";
+      const dated = needsEdit ? readEditDates(view.spec, params.edit, locale) : undefined;
       if (dated?.ok === false) return { text: `Not done: ${inertLine(dated.problem)}. Nothing was changed.` };
-      const change = needsEdit ? dated?.edit : action === "apply" ? view.document.pending?.edit : undefined;
+      const { db, dataDir, identity } = services.runtime;
+      const given = dated === undefined ? undefined : withGivenEdit(view.spec, dated.edit, givenIn({ db, nodeId: identity.nodeId, principalId: owner, dataDir }, deps.conversationId, locale));
+      const change = needsEdit ? given?.edit : action === "apply" ? view.document.pending?.edit : undefined;
       const previewed = change === undefined ? undefined : previewCompositionEdit(view.document, change, editContextOf(services.conductor, owner, view));
       if (previewed?.ok === false) return { text: `Not done: ${inertLine(previewed.problem)}. Nothing was changed.` };
-      const effect = previewed === undefined ? "" : `\n${editPreviewText(view, previewed.preview)}`;
+      const guessed = given === undefined || given.assumed.length === 0 ? ""
+        : `\nMarked as assumed, because the person did not say it here or in a file they gave: ${given.assumed.map((label) => inertLine(label)).join(", ")}.`;
+      const effect = previewed === undefined ? "" : `\n${editPreviewText(view, previewed.preview)}${guessed}`;
       if (action === "preview") return { text: `This would change:${effect}\nNothing has been changed yet.` };
 
       const operation = OPERATION[action];

@@ -59,6 +59,7 @@ import {
   validateArgs,
 } from "./capability-invoke.ts";
 import { type StepCall, runWorkflow } from "./workflow-executor.ts";
+import { givenEditOf } from "../given-values.ts";
 import type { WidgetPerformAwaited } from "../widget-perform-acks.ts";
 
 const FORM_DEFINITION_ID = "canvas.form@1";
@@ -1710,7 +1711,12 @@ export async function invokeWidgetAction(
   );
   // An AI client or a program behind the relay presses the same buttons, and what it writes is not what the person said.
   const actor = source === "agent" || origin === "mcp" || origin === "relay" ? "agent" : "person";
-  const outcome = invokeMiniAppAction(services.conductor, { ...request, policy, actor });
+  const { runtime, conductor } = services;
+  const { ownerPrincipalId, nodeId } = runtime.identity;
+  // "The person gave this" is the host's to say: a value an AI client or Clark sends keeps the mark only when it is theirs.
+  const input = actor === "person" || request.input?.edit === undefined ? request.input
+    : { ...request.input, edit: givenEditOf({ db: runtime.db, nodeId, principalId: ownerPrincipalId, dataDir: runtime.dataDir }, request, request.input.edit, conductor.locale?.(ownerPrincipalId) ?? "vi").edit };
+  const outcome = invokeMiniAppAction(conductor, { ...request, ...(input === undefined ? {} : { input }), policy, actor });
   if (!outcome.ok) {
     return {
       ok: false,

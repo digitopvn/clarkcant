@@ -243,8 +243,18 @@ export function attachmentRefsForMessage(input: {
   return record === undefined || record.role !== "user" ? [] : attachmentRefsOf(record);
 }
 
-function attachmentRefsOf(record: MessageRecord): AttachmentRef[] {
+export function attachmentRefsOf(record: MessageRecord): AttachmentRef[] {
   return record.blocks.flatMap((block) => (block.type === "attachment" ? [block.attachment] : []));
+}
+
+/** What a file says as text, or undefined when this node cannot read any out of it: a picture, sound, or a file that is gone. */
+export function readAttachmentText(dataDir: string, ref: AttachmentRef): string | undefined {
+  if (ref.kind === "image" || ref.kind === "audio") return undefined;
+  const blob = readAttachmentBytes(dataDir, ref);
+  if (!blob.ok) return undefined;
+  if (ref.kind !== "pdf") return new TextDecoder("utf-8", { fatal: false }).decode(blob.bytes);
+  const extracted = extractPdfText(blob.bytes);
+  return extracted.ok ? extracted.text : undefined;
 }
 
 /**
