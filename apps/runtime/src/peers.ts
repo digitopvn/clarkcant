@@ -212,7 +212,7 @@ export function recordAcceptedClaim(
  * A revoked or pending peer is returned as no peer at all: both states admit no envelope, and the
  * caller should not be able to tell them apart from the outside.
  */
-export function authenticatePeer(deps: PairingDeps, presented: string | undefined): PeerRecord | undefined {
+export function authenticatePeer(deps: Pick<PairingDeps, "db">, presented: string | undefined): PeerRecord | undefined {
   if (presented === undefined || presented === "") return undefined;
   const peer = findPeerByTokenHash(deps.db, peerTokenHash(presented));
   if (peer === undefined || peer.revokedAt !== null || peer.trustedAt === null) return undefined;

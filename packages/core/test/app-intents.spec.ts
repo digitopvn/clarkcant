@@ -17,8 +17,10 @@ import {
   normaliseIntentText,
   recordAppIntentEvent,
   resolveAppIntent,
+  savedToolNamed,
   settingsTabNamed,
   slashCommandAppIntent,
+  type SavedToolTarget,
   type ThemeTarget,
 } from "../src/app-intents.ts";
 
@@ -183,6 +185,17 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     kind: "appearance.open-theme-gallery",
     vietnamese: ["mở danh sách giao diện", "xem thư viện giao diện"],
     english: "open the theme gallery",
+  },
+  {
+    kind: "tools.open",
+    vietnamese: ["mở công cụ đã lưu", "xem các công cụ đã lưu"],
+    english: "open my saved tools",
+  },
+  {
+    // It opens the form. Saving stays the person's press, so nothing here asks for confirmation.
+    kind: "tools.save",
+    vietnamese: ["lưu cái này thành công cụ", "lưu widget này thành công cụ"],
+    english: "save this as a tool",
   },
 ];
 
@@ -446,6 +459,63 @@ describe("the slash commands that are app intents", () => {
     for (const command of ["thinking", "sessions", "login", "logout", "background", "changelog", "report", "develop", "model"] as const) {
       expect(slashCommandAppIntent({ command, argument: "" }, "vi")).toBeUndefined();
     }
+  });
+});
+
+describe("the tools a person saved, by command", () => {
+  const targets: readonly SavedToolTarget[] = [
+    { toolId: "tool-1", name: "Khảo sát hiện trường" },
+    { toolId: "tool-2", name: "Khảo sát hiện trường – Porto" },
+    { toolId: "tool-3", name: "Weekly budget" },
+  ];
+  const savedToolTargets = () => targets;
+  const slash = (argument: string, locale: "vi" | "en" = "vi") => slashCommandAppIntent({ command: "tools", argument }, locale, { savedToolTargets });
+
+  it("opens the list for /tools, the form for /tools save in either language, and one tool for its name", () => {
+    expect(slash("")).toEqual({ kind: "intent", intent: { kind: "tools.open" } });
+    for (const word of ["save", "Save", "lưu", "luu"]) expect(slash(word)).toEqual({ kind: "intent", intent: { kind: "tools.save" } });
+    // The exact name wins over the longer one that also holds those words, with or without tone marks.
+    for (const name of ["Khảo sát hiện trường", "khao sat hien truong", "“Khảo sát hiện trường”"]) {
+      expect(slash(name)).toEqual({ kind: "intent", intent: { kind: "tools.open", savedToolId: "tool-1", savedToolName: "Khảo sát hiện trường" } });
+    }
+    expect(slash("budget", "en")).toMatchObject({ intent: { savedToolId: "tool-3" } });
+  });
+
+  it("asks which one when a name fits several instead of picking, and refuses by name when it fits none", () => {
+    const tools = [{ savedToolId: "tool-1", name: "Khảo sát hiện trường" }, { savedToolId: "tool-2", name: "Khảo sát hiện trường – Porto" }];
+    const asked = slash("khảo sát");
+    expect(asked).toEqual({ kind: "intent", intent: { kind: "tools.open", savedToolChoice: { asked: "khảo sát", tools } } });
+    if (asked?.kind !== "intent") throw new Error("no question was asked");
+    expect(describeAppIntent(asked.intent, "vi")).toBe(
+      "Có 2 công cụ đã lưu hợp với “khảo sát”: “Khảo sát hiện trường” và “Khảo sát hiện trường – Porto”. Bạn muốn mở cái nào?",
+    );
+    expect(describeAppIntent(asked.intent, "en")).toBe(
+      "2 of your saved tools fit “khảo sát”: “Khảo sát hiện trường” and “Khảo sát hiện trường – Porto”. Which one should I open?",
+    );
+    // Two tools with the same name fit it equally well.
+    const twins = [{ toolId: "a", name: "Budget" }, { toolId: "b", name: "budget" }];
+    expect(savedToolNamed("Budget", twins, "en")).toMatchObject({ intent: { savedToolChoice: { tools: [{ savedToolId: "a" }, { savedToolId: "b" }] } } });
+    expect(slash("invoices", "en")).toEqual({
+      kind: "refused",
+      say: "You have no saved tool called “invoices”, so nothing was opened. Type /tools to see the ones you saved.",
+    });
+    expect(slash("hoá đơn")).toMatchObject({ kind: "refused", say: expect.stringContaining("Bạn chưa lưu công cụ nào tên “hoá đơn”") as unknown as string });
+  });
+
+  it("reads a sentence that names one, and leaves a sentence that only mentions one to the agent", () => {
+    const match = (text: string) => matchAppIntent(text, { savedToolTargets });
+    expect(match("mở công cụ đã lưu Weekly budget")).toMatchObject({ kind: "intent", intent: { kind: "tools.open", savedToolId: "tool-3" } });
+    expect(match("open my saved tool weekly budget.")).toMatchObject({ kind: "intent", intent: { savedToolId: "tool-3" } });
+    expect(match("mở lại công cụ đã lưu trường khảo sát porto")).toMatchObject({ intent: { savedToolId: "tool-2" } });
+    // Without the word "saved" it is one of the person's tools only when one of them fits.
+    for (const text of ["mở công cụ weekly budget", "Open the weekly budget tool.", "open my tool budget"]) {
+      expect(match(text), text).toMatchObject({ kind: "intent", intent: { kind: "tools.open", savedToolId: "tool-3" } });
+    }
+    expect(match("mở công cụ khảo sát")).toMatchObject({ intent: { savedToolChoice: { asked: "khảo sát" } } });
+    expect(match("open the tool for merging PDFs")).toBeUndefined();
+    expect(match("mở công cụ nén ảnh giúp tôi")).toBeUndefined();
+    expect(match("save this as a tool for the whole team and explain how it works")).toBeUndefined();
+    expect(match("công cụ đã lưu nào dùng dữ liệu tháng trước")).toBeUndefined();
   });
 });
 

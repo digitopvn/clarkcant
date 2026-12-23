@@ -60,8 +60,9 @@ import { handleGithubSignalRoute } from "./routes/github-signals.ts";
 import { handleWebhookSignalRoute } from "./routes/webhook-signals.ts";
 import { handleInteractionRoutes } from "./routes/interactions.ts";
 import { handleWorkspaceRoutes } from "./routes/workspace.ts";
+import { handleSavedToolRoutes } from "./routes/saved-tools.ts";
 import { handleMcpRoute } from "./routes/mcp.ts";
-import { handleConversationRoutes, handleRawCommand } from "./routes/conversations.ts";
+import { handleConversationRoutes, handleRawCommand, letIsolationWaitersGo } from "./routes/conversations.ts";
 
 /*
  * Re-exported from the module that now owns them, so the voice session keeps importing the same
@@ -363,7 +364,9 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const providerResponse = await handleProviderRoutes({ services, request, segments });
   if (providerResponse !== undefined) return providerResponse;
 
-  const preferenceResponse = handlePreferenceRoutes({ services, request, segments, at });
+  const preferenceResponse = handlePreferenceRoutes({
+    services, request, segments, at, onPolicyWritten: () => { letIsolationWaitersGo(services, at() as Instant); },
+  });
   if (preferenceResponse !== undefined) return preferenceResponse;
 
   const recordResponse = handleRecordReadRoutes({ services, request, segments, at });
@@ -428,6 +431,10 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   // What is on the person's workspace. It names conversations, tasks and widgets, and can change none of them.
   const workspaceResponse = handleWorkspaceRoutes({ services, request, segments, at });
   if (workspaceResponse !== undefined) return workspaceResponse;
+
+  // The mini-apps the person kept to use again, without the data they were made with.
+  const savedToolResponse = handleSavedToolRoutes({ services, request, segments });
+  if (savedToolResponse !== undefined) return savedToolResponse;
 
   if (segments[0] === "conversations") {
     return await handleConversationRoutes({

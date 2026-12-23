@@ -464,6 +464,84 @@ export const FIXTURES: Record<string, readonly WidgetFixture[]> = {
       mode: "interactive",
     },
   ],
+  "canvas.track@1": [
+    {
+      id: "track.normal",
+      label: "Cảnh quay và lời đọc theo cảnh",
+      props: {
+        title: "Dựng phim ngắn",
+        lanes: [
+          {
+            table: "scenes", label: "Cảnh", unit: "s", arrange: "packed", editable: true, least: 0.5, step: 0.5,
+            items: [
+              { id: "s1", label: "Mở đầu", start: 0, duration: 4 },
+              { id: "s2", label: "Chợ sớm", start: 4, duration: 10 },
+              { id: "s3", label: "Kết", start: 14, duration: 6 },
+            ],
+          },
+          {
+            table: "audio", label: "Âm thanh", unit: "s", arrange: "free", editable: true,
+            items: [
+              { id: "a1", label: "Lời dẫn", start: 0, duration: 4 },
+              { id: "a2", label: "Tiếng chợ", start: 5, duration: 9, stale: "Lời đọc không còn khớp cảnh" },
+            ],
+          },
+        ],
+      },
+      state: { selectedId: "s2" },
+      mode: "interactive",
+    },
+    {
+      id: "track.empty",
+      label: "Chưa có dòng nào",
+      props: { title: "Lịch quay", lanes: [{ table: "scenes", label: "Cảnh", arrange: "free", editable: true, items: [] }] },
+      mode: "interactive",
+    },
+  ],
+  "canvas.picks@1": [
+    {
+      id: "picks.normal",
+      label: "Chọn ảnh cho từng cảnh",
+      props: {
+        title: "Ảnh cho cảnh mở đầu",
+        mode: "many",
+        pictures: true,
+        items: [
+          { id: "p1", label: "Cổng chợ", note: "Ánh sáng sớm", picture: "fixture_image", chosen: true },
+          { id: "p2", label: "Hàng hoa", picture: "fixture_image", crop: "0.1,0.1,0.6,0.6", chosen: null },
+          { id: "p3", label: "Bãi xe", chosen: false },
+        ],
+      },
+      mode: "interactive",
+    },
+    {
+      id: "picks.empty",
+      label: "Chưa có ứng viên",
+      props: { title: "Ứng viên", mode: "one", pictures: true, items: [] },
+      mode: "interactive",
+    },
+  ],
+  "canvas.sketch@1": [
+    {
+      id: "sketch.normal",
+      label: "Phác bố cục khung hình",
+      props: {
+        title: "Phác khung hình",
+        prompt: "Vẽ phác chỗ đứng của nhân vật, hoặc chọn một ví dụ",
+        examples: ["Toàn cảnh", "Cận mặt", "Qua vai"],
+        strokes: [[0.2, 0.7, 0.35, 0.4, 0.5, 0.7]],
+        example: "Toàn cảnh",
+        note: "Nhân vật đứng lệch trái",
+      },
+      mode: "interactive",
+    },
+    {
+      id: "sketch.empty",
+      label: "Chưa vẽ gì",
+      props: { title: "Phác khung hình", prompt: "Không bắt buộc" },
+      mode: "interactive",
+    },
+  ],
   "canvas.map@1": [
     {
       id: "map.normal",

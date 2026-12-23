@@ -16,7 +16,8 @@ import type { PlaceOutcome } from "../mesh-tasks.ts";
 import { decideTaskApprovalForNode } from "../task-dispatch.ts";
 import { stopTaskForPerson } from "../task-stop.ts";
 import { nodeWork } from "../work-supervisor.ts";
-import { appendHostReply, retryBackgroundWork, startBackgroundWork } from "./conversations.ts";
+import { STANDING_NOT_OFFERED, mayAnswerForGood, readStanding } from "./approval-standing.ts";
+import { answerIsolationForGood, appendHostReply, retryBackgroundWork, startBackgroundWork } from "./conversations.ts";
 import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
 
 /**
@@ -38,7 +39,7 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, 
 export interface ControlRouteDeps {
   services: Pick<
     NodeServices,
-    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "reviewSelectedPatch" | "terminals" | "serviceHost" | "peerDelivery"
+    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "reviewSelectedPatch" | "terminals" | "serviceHost" | "peerDelivery" | "packageJobs" | "browser" | "machineRoots"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -283,6 +284,9 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     if (taskId === "" || approvalId === "" || decision === undefined || digest === "") {
       return fail(400, "INVALID_SCHEMA", "a decision must carry decision: granted|denied and the digest it was shown");
     }
+    const given = readStanding(request, parsed.value.standing);
+    if (!given.ok) return given.response;
+    const { standing } = given;
 
     const owner: Principal = {
       principalId: runtime.identity.ownerPrincipalId as Principal["principalId"],
@@ -290,6 +294,9 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       nodeId: runtime.identity.nodeId as Principal["nodeId"],
     };
     const at = deps.at() as never;
+    if (standing !== undefined && !mayAnswerForGood(services, { standing, decision, digest, principal: owner })) {
+      return fail(409, STANDING_NOT_OFFERED.code, STANDING_NOT_OFFERED.message);
+    }
     // A question from a coding agent that is running now: the answer goes to its process, and its task runs on.
     const answered = services.taskDispatch?.decideAgentRequest?.({
       taskId, approvalId, decision, decidingPrincipal: owner, seenOperationDigest: digest,
@@ -306,7 +313,10 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
         coordination: { db: runtime.db, nodeId: runtime.identity.nodeId, now: () => at, newId: services.conductor.newId },
         ...(services.taskDispatch === undefined
           ? {}
-          : { dispatch: (input) => services.taskDispatch?.dispatch(input) ?? false }),
+          : {
+              dispatch: (input) => services.taskDispatch?.dispatch(input) ?? false,
+              ready: (capabilityRef) => services.taskDispatch?.ready?.(capabilityRef) ?? true,
+            }),
       },
       { taskId, approvalId, decision, decidingPrincipal: owner, seenOperationDigest: digest },
     );
@@ -327,6 +337,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       return fail(decided.code === "TASK_NOT_FOUND" ? 404 : 409, decided.code, decided.message);
     }
 
+    if (standing !== undefined) answerIsolationForGood(services, { conversationId: decided.conversationId, approvalId, at });
     // Terms of running it on another machine, agreed to: it goes there now, or the person is asked again when that
     // machine's terms got worse meanwhile. What came of it is told instead of the usual line about a run here.
     const placed = decision === "granted" ? await deps.goOnElsewhere(taskId, digest) : undefined;
@@ -345,13 +356,20 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     else if (decided.redispatched) answerPeer(taskId, "granted");
     const say = ownerHostText(runtime).tasks;
     const text =
-      decision === "denied" ? say.approvalDenied : decided.redispatched ? say.approvalRerunning : say.approvalNotRerun;
+      decision === "denied"
+        ? say.approvalDenied
+        : decided.redispatched
+          ? say.approvalRerunning
+          : decided.waitsItsTurn === true
+            ? say.approvalWaitsItsTurn
+            : say.approvalNotRerun;
     appendHostReply(services, { conversationId: decided.conversationId, at, text });
 
     return json(200, {
       decision,
       taskId,
       redispatched: decided.redispatched,
+      ...(decided.waitsItsTurn === true ? { waitsItsTurn: true } : {}),
       timeline: buildTimeline(services, { conversationId: decided.conversationId }),
     });
   }

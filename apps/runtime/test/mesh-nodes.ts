@@ -193,15 +193,15 @@ export async function conversation(node: MeshNode, title: string): Promise<strin
 /** Put a task on a node's workspace, as its owner's screen does. Answers the item's id. */
 export async function showTask(node: MeshNode, taskId: string): Promise<string> {
   const { body } = await node.ask("GET", "/workspace");
-  const { sceneId, revision } = body["scene"] as { sceneId: string; revision: number };
+  const { sceneId, cursor } = body["scene"] as { sceneId: string; cursor: string };
   const itemId = `sitem_${taskId}`;
   const sent = await node.ask("POST", `/workspace/scenes/${sceneId}/commands`, {
     v: 1,
     clientId: "client_desktop",
-    after: revision,
+    after: cursor,
     commands: [
       {
-        v: 1, commandId: `cmd_${taskId}`, baseRevision: revision, type: "item.add", itemId,
+        v: 1, commandId: `cmd_${taskId}`, base: cursor, type: "item.add", itemId,
         target: { kind: "task", nodeId: identityOf(node).nodeId, taskId },
         position: { x: 0, y: 0 }, size: { width: 200, height: 100 },
       },

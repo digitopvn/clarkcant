@@ -119,7 +119,7 @@ async function handleAppIntentRoutes(
     runningConversations: () => services.turnControl?.running() ?? [],
     ...(dataDir === undefined
       ? {}
-      : { themes: () => readThemeRegistry(themeRegistryDeps({ runtime: { ...runtime, dataDir }, conductor: services.conductor })) }),
+      : { dataDir, themes: () => readThemeRegistry(themeRegistryDeps({ runtime: { ...runtime, dataDir }, conductor: services.conductor })) }),
   };
 
   if (segments.length === 1 && request.method === "POST") {

@@ -2087,6 +2087,97 @@ export const MIGRATIONS: readonly Migration[] = [
   },
   {
     version: 52,
+    name: "scene_revision_histories",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- What led to each revision a scene still keeps, as a digest: after a node is restored from a copy, the same
+        -- number stands for something else. It is pruned with the scene's commands. What led to a revision made before
+        -- this table is not known, so each scene starts a history of its own and a screen that was open reads it again.
+        CREATE TABLE scene_revisions (
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          stamp TEXT NOT NULL,
+          PRIMARY KEY (scene_id, revision)
+        ) WITHOUT ROWID;
+        INSERT INTO scene_revisions (scene_id, revision, stamp)
+          SELECT scene_id, revision, lower(hex(randomblob(16))) FROM workspace_scenes WHERE revision > 0;
+      `);
+    },
+  },
+  {
+    version: 53,
+    name: "coding_agent_runs_in_their_own_copy",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- An agent can also be let run commands freely while the system keeps it in its copy, which the check on what a
+        -- run was let touch did not know. SQLite cannot change a check, so the table is made again with its rows.
+        CREATE TABLE coding_agent_runs_next (
+          run_id             TEXT PRIMARY KEY,
+          task_id            TEXT NOT NULL,
+          node_id            TEXT NOT NULL,
+          conversation_id    TEXT NOT NULL,
+          runtime_id         TEXT NOT NULL,
+          runtime_name       TEXT NOT NULL,
+          runtime_version    TEXT,
+          posture            TEXT NOT NULL CHECK (posture IN ('restricted','own-copy','full-access')),
+          checkout_task_id   TEXT NOT NULL,
+          native_session_id  TEXT,
+          state              TEXT NOT NULL,
+          started_at         TEXT NOT NULL,
+          ended_at           TEXT
+        );
+        INSERT INTO coding_agent_runs_next (run_id, task_id, node_id, conversation_id, runtime_id, runtime_name, runtime_version,
+            posture, checkout_task_id, native_session_id, state, started_at, ended_at)
+          SELECT run_id, task_id, node_id, conversation_id, runtime_id, runtime_name, runtime_version,
+            posture, checkout_task_id, native_session_id, state, started_at, ended_at FROM coding_agent_runs ORDER BY rowid;
+        DROP TABLE coding_agent_runs;
+        ALTER TABLE coding_agent_runs_next RENAME TO coding_agent_runs;
+        CREATE UNIQUE INDEX idx_coding_agent_checkout ON coding_agent_runs(node_id, checkout_task_id) WHERE ended_at IS NULL;
+        CREATE INDEX idx_coding_agent_task ON coding_agent_runs(task_id);
+        CREATE INDEX idx_coding_agent_conversation ON coding_agent_runs(conversation_id, started_at);
+      `);
+    },
+  },
+  {
+    version: 54,
+    name: "saved_tools",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- A mini-app a person kept to use again, and every version of it. A version is written once and never changed:
+        -- editing, restoring and undoing each add one. No conversation, message, dataset or grant is named here, because
+        -- a tool belongs to none of them.
+        CREATE TABLE saved_tools (
+          tool_id            TEXT PRIMARY KEY,
+          owner_principal_id TEXT NOT NULL,
+          current_version    INTEGER NOT NULL CHECK (current_version >= 1),
+          variant_of         TEXT,
+          created_at         TEXT NOT NULL,
+          updated_at         TEXT NOT NULL,
+          deleted_at         TEXT
+        );
+        CREATE INDEX idx_saved_tools_owner ON saved_tools(owner_principal_id, updated_at);
+
+        CREATE TABLE saved_tool_versions (
+          tool_id        TEXT NOT NULL REFERENCES saved_tools(tool_id) ON DELETE CASCADE,
+          version        INTEGER NOT NULL CHECK (version >= 1),
+          origin         TEXT NOT NULL,
+          from_version   INTEGER,
+          name           TEXT NOT NULL,
+          schema_version INTEGER NOT NULL,
+          document       TEXT NOT NULL,
+          created_at     TEXT NOT NULL,
+          PRIMARY KEY (tool_id, version)
+        );
+        CREATE TRIGGER saved_tool_versions_are_final BEFORE UPDATE ON saved_tool_versions
+        BEGIN SELECT RAISE(ABORT, 'a saved version is never changed'); END;
+      `);
+    },
+  },
+  {
+    version: 55,
     name: "task_routes",
     reversible: true,
     up(db) {
@@ -2139,6 +2230,22 @@ export function currentSchemaVersion(db: Database): number {
   return Number(row?.user_version ?? 0);
 }
 
+/** A database a newer version of Clark wrote. There is no step back down, so this version leaves it alone. */
+export class DatabaseIsNewerError extends Error {
+  readonly found: number;
+  readonly supported: number;
+
+  constructor(found: number, supported: number) {
+    super(
+      `this data was written by a newer version of Clark (database version ${String(found)}, and this version knows up to ${String(supported)}). ` +
+        "Nothing was changed. Update Clark, or restore a backup made with this version.",
+    );
+    this.name = "DatabaseIsNewerError";
+    this.found = found;
+    this.supported = supported;
+  }
+}
+
 /**
  * Validate the migration list before touching a database.
  *
@@ -2177,6 +2284,9 @@ export function assertMigrationListIsSane(
  * database at the last fully-applied version. A partially applied migration is
  * worse than a stopped upgrade, because the next boot would then reason from a
  * version number that does not describe the actual schema.
+ *
+ * A database past the last migration this build knows is refused as it is found (`DatabaseIsNewerError`): what a newer
+ * build stores may not mean the same here, and running on it could leave it unreadable to the newer one.
  */
 export function migrate(
   db: Database,
@@ -2184,6 +2294,8 @@ export function migrate(
 ): MigrationResult {
   assertMigrationListIsSane(migrations);
   const from = currentSchemaVersion(db);
+  const supported = migrations.at(-1)?.version ?? 0;
+  if (from > supported) throw new DatabaseIsNewerError(from, supported);
   const applied: number[] = [];
 
   for (const migration of migrations) {

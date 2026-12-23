@@ -30,6 +30,9 @@ Tests: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
   requires `Authorization: Bearer <token>`. The token is `localToken` in `<data-dir>/identity.json` (default `~/.clarkcant`,
   Docker `/data/identity.json`). A missing and a wrong token get the same `401 UNAUTHENTICATED`.
 - Refusals are JSON: `{ "code": "SOME_CODE", "message": "..." }`.
+- Without a valid credential a request may carry at most 256 KiB. Past that it gets its route's `401`, or
+  `413 PAYLOAD_TOO_LARGE` where no sign-in would help. Uploads keep their own, larger limits once the caller is known, and
+  signed webhooks theirs. A request line that names no path, such as `GET //`, gets `400 BAD_REQUEST_TARGET`.
 
 ### How a browser signs in
 
@@ -198,10 +201,10 @@ These routes store and answer scenes; no canvas in the app shows them yet. They 
 | Method | Path | Body → result |
 |---|---|---|
 | GET | `/workspace` | – → `{ workspace, scene }`. The workspace and its empty default scene are made the first time this is asked, and nothing else changes for someone who never asks. |
-| GET | `/workspace/scenes/{sceneId}` | – → a snapshot: `items`, `groups`, open `conflicts`, `lastLayout` and the `revision` they stand at |
-| GET | `/workspace/scenes/{sceneId}/changes?after={revision}` | – → what is different now from that revision, as state and never as commands |
-| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, 1 to 50 commands → `{ outcomes, revision, delta }`. `delta` brings the client up to date from `after`, or is `null` when it needs a fresh snapshot. |
-| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. |
+| GET | `/workspace/scenes/{sceneId}` | – → a snapshot: `items`, `groups`, open `conflicts`, `lastLayout`, and the `revision` and `cursor` they stand at |
+| GET | `/workspace/scenes/{sceneId}/changes?after={cursor}` | – → what is different now from that cursor, as state and never as commands |
+| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, 1 to 50 commands → `{ outcomes, revision, delta }`. `after` is the cursor of the scene the client holds. `delta` brings it up to date from there, or is `null` when it needs a fresh snapshot. |
+| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. Only the person may call it: [machine surfaces](#mcp) are refused with `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT takes `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. One screen's own view: it changes no revision, and no other screen receives it. The node keeps the 32 used most recently for each scene. |
 | GET | `/workspace/references` | – → `{ references }`, the ones the person kept |
 | POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
@@ -209,29 +212,38 @@ These routes store and answer scenes; no canvas in the app shows them yet. They 
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; it no longer expires |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
 
+**Revision and cursor.** `revision` counts the changes made to a scene and is there to show and to compare. It does not
+say which changes: a node restored from an older backup counts on from there, and gives out the same numbers again for
+other edits. The `cursor` says which: it names one revision of one history. A client keeps the one it was given and sends
+it back as it was, and only the node can say whether its scene has been there.
+
 **Commands.** `item.add`, `item.move`, `item.resize`, `item.reorder`, `item.pin`, `item.rename`, `note.edit`,
 `item.remove`, `item.group`, `item.ungroup`, `group.rename`, `layout.apply` and `layout.undo`. Each carries a
-`commandId` the client chose and a `baseRevision`, the revision the person was looking at. Commands in one request run in
-order and succeed or fail one by one:
+`commandId` the client chose and a `base`, the cursor of the scene the person was looking at. Commands in one request run
+in order and succeed or fail one by one:
 
 - `applied`: done. `changed: false` means it was already so; `skippedItemIds` names items a layout or a group left alone.
 - `conflict`: part or all of it met a newer edit and is kept as a draft in the conflicts named. The rest was applied.
-- `rejected`: nothing changed, for the reason in `code`, such as `ITEM_REMOVED`, `TARGET_UNKNOWN` or `REVISION_AHEAD`.
+- `rejected`: nothing changed, for the reason in `code`, such as `ITEM_REMOVED` or `TARGET_UNKNOWN`.
 
-Sending a `commandId` again answers with its first outcome and changes nothing. The same id with different content is
-`IDEMPOTENCY_KEY_REUSED`.
+Sending a `commandId` again answers with its first outcome and changes nothing, whichever `base` it is sent with. The
+same id for a different edit, or from a different `clientId`, is `IDEMPOTENCY_KEY_REUSED`.
 
 **Two screens at once.** Edits to different parts of an item, such as its title and its note, never meet. An edit to a
-part that changed after `baseRevision` does not overwrite it: the scene goes on showing the newer value, and a conflict
+part that changed after its `base` does not overwrite it: the scene goes on showing the newer value, and a conflict
 holds both until a person chooses. It keeps one draft for each `clientId`, the newest, so pages or editors open at the
 same time each need a `clientId` of their own. A conflict is settled once, against the `revision` of the conflict the person was
-shown: `409 CONFLICT_CHANGED` when a newer value or draft arrived meanwhile, `409 CONFLICT_ALREADY_RESOLVED` when someone
-else settled it. A layout leaves pinned items, and items moved after its `baseRevision`, where they are; the last layout can be undone once.
+shown (`expectedRevision`) in the scene they were shown it on (`after`): `409 CONFLICT_CHANGED` when a newer value or draft
+arrived meanwhile or that scene is not in the node's history, `409 CONFLICT_ALREADY_RESOLVED` when someone else settled
+it. A layout leaves pinned items, and items moved after its `base`, where they are; the last layout can be undone once.
 
 **Catching up.** The node keeps each scene's newest 5,000 commands, for at most 30 days. `410 CURSOR_EXPIRED` means the
-changes since that revision are no longer kept, or that the node went back to an older backup; the refusal names the
-`snapshot` path to read instead. A command resent after its record is gone is judged by its `baseRevision` like any other,
-and an addition that old is refused with `BASE_EXPIRED`. The node does not push scene changes: a client asks again.
+changes since that cursor are not in the node's history: they are no longer kept, or the node went back to an older backup
+after giving the cursor out, even if its revision has since passed the client's. The refusal names the `snapshot` path to
+read instead. An edit whose `base` is not in that history is judged as if the person had seen nothing of the scene, so it
+replaces nothing: where it differs from what is there it waits in a conflict with the person's words kept, and a layout
+leaves the items where they are. A command resent after its record is gone is judged by its `base` like any other, and an
+addition that old is refused with `BASE_EXPIRED`. The node does not push scene changes: a client asks again.
 
 **Home.** One node is a workspace's home, and only it orders changes. A write anywhere else is
 `409 AUTHORITY_HELD_ELSEWHERE` with `homeNodeId`. An item may show something on a paired node; it keeps that node's id,
@@ -258,7 +270,11 @@ refused with one of these:
 
 **In a client.** `GatewayClient.workspace` makes these calls, and `createSceneStore` in
 `packages/conversation-client/src/workspace/` holds one scene for one screen: it shows an edit at once, sends edits in
-order, keeps them while the node cannot be reached and catches up before sending them on.
+order, keeps them while the node cannot be reached and catches up before sending them on. After `CURSOR_EXPIRED` it reads
+the snapshot and sends its waiting edits again: one whose parts still hold what the person saw applies, any other asks. A
+host goes on using numbers: the `revision` the store shows is what it hands back as `baseRevision`, and the store finds the
+cursor. That number is never used for two scenes, so after a restore it can be higher than the node's own. Pages of one
+browser share their waiting edits, and an edit two of them send is done once and settles on both.
 
 ### Reading a long conversation
 
@@ -715,6 +731,13 @@ same access and undo. It is what the owner says about a command on a machine tha
 isolated command. It changes nothing where isolation works, and never covers a command that asked to read other
 folders or to run on the whole machine.
 
+The owner can give the same answer together with a yes. An approval that exists only for this reason has an
+`operationDigest` that begins with `sha256:isolation-question:`, and both decide routes (`POST
+/conversations/{id}/approvals/{approvalId}/decide` and `POST /tasks/{taskId}/approvals/{approvalId}/decide`) take
+`"standing": "unisolated-commands"` beside `"decision": "granted"` for it. Any other approval, or a denial, answers `409
+STANDING_NOT_OFFERED` and decides nothing; a request marked by a machine surface answers `403 PERSON_ONLY`. The task route
+answers `waitsItsTurn: true` when the task was allowed and starts once the task that uses the same executor has ended.
+
 A `channel` turn is different from the machine surfaces: its sender is someone on an external channel, not a holder of
 this node's token, and what the turn may do depends on who that is. The node decides it from the principal the
 sender's account maps to, never from a display name or anything the message says:
@@ -799,6 +822,35 @@ An edit is written down with its effect before anything leaves, and is `submitti
 only under a new `requestId` with `retryOf`, and once: a second repeat of the same edit is refused. After a
 restart the node asks about accepted edits by the service's id, and calls one it was still sending `unknown`. A result of another size or type is refused, though the service may have
 charged for it.
+
+### Saved tools
+
+A saved tool is a mini-app's layout, wiring and typed inputs without the data it showed, kept so a person can open it on
+other data. Bodies and answers are the schemas in [saved-tools.ts](../packages/contracts/src/saved-tools.ts); the exported
+file is [saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Every tool belongs to the node's owner.
+
+| Method | Path | Body and answer |
+|---|---|---|
+| GET | `/saved-tools` · `/saved-tools/{id}?version=` | `{ tools }`, or one tool with its versions and whether this node can draw it |
+| POST | `/saved-tools/draft` | `{ instanceId }` — what saving that mini-app would keep and leave out; stores nothing |
+| POST | `/saved-tools` | Save it. `409 SAVED_TOOL_WORDS_REPEAT_DATA` until every word that repeats a data value is changed or kept by name |
+| POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Each adds a version and changes none. `expectedVersion` is required; `409 SAVED_TOOL_CHANGED` when it is no longer the newest |
+| GET | `/saved-tools/{id}/diff?from=&to=` | What changed between two versions |
+| POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — which column fills which field, example values, and what is still open; stores nothing |
+| POST | `/saved-tools/{id}/open` · `/variant` | Open it as a new view in a conversation (once per `requestId`), or save the fit as a tool of its own without the data. `409 SAVED_TOOL_NOT_READY` while a question is open |
+| POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Copy, remove, bring back. A removed tool can be brought back for 30 days; after that it is erased with the next tool saved or removed |
+| GET | `/saved-tools/{id}/export` | The file. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it |
+| POST | `/saved-tools/import/check` · `/import` | Read a file and say what is in it, then keep it. A file that was changed, is too large, or holds an unknown field is refused whole; one from a newer format is shown as words only |
+
+Every write and the export are **person-only**. A column in another unit is never converted without a rate the person
+gave, and two columns that fit equally well are a question (`several`). A part this node no longer has makes the tool
+`needs-replacement`: `versions` takes `replace` for a part that can stand in, or `leaveOut` to go on without it. What a tool
+may read of the node (tasks, calendar, pictures) is off for every opening until `allow` names it, and is never saved.
+
+The app intents are `tools.open` and `tools.save`. A sentence ("open my saved tool …"), `/tools`, `/tools <name>`,
+`/tools save`, a press and `control_app` reach the same decision. A name that fits one tool opens its page; one that fits
+several answers with `savedToolChoice` and a question, and opens none. `tools.save` opens the form for the mini-app named
+in `savedToolSource`, or the newest one, and saves nothing by itself.
 
 ### Product reports
 
@@ -1097,18 +1149,32 @@ sign-in where the person left it instead of offering buttons that would resume i
 one in its newest row only. A sign-in is in memory and is given up after ten minutes without an answer.
 
 `GET /coding-agents` (not in `/openapi.json`) looks for the coding agents this node knows how to run and answers
-`{ posture, agents: [{ descriptor, state }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` is a
+`{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` is a
 `RuntimeDescriptor`; a trait it marks `unknown` has not been established and must not be offered. `state` is `available`,
 `not-installed`, `not-signed-in`, `unsupported` (installed, but not a version or form the node can run) or `unknown`
 (installed, but it did not answer). The look asks each program for its version and whether it is signed in, starts no
 session and reads no sign-in. A node without a task dispatcher answers `503 CODING_AGENTS_UNAVAILABLE`. `posture` is how
-much the next run may touch, `restricted` or `full-access`. It is the preference `execution.codingAgentPosture`, and only
-the person writes or undoes it. Handing work to an agent, guiding it and going on from a run have no route of their own:
+much the next run may touch: `restricted`, `own-copy` (free inside its own copy) or `full-access`. It is the preference
+`execution.codingAgentPosture`, and only the person writes or undoes it. `isolation` says whether this machine can keep a
+program in one folder, or why not (`gap`). `held` says, for an available agent, whether it is kept that way in
+`restricted` runs (`restricted`) and can be started under `own-copy` (`ownCopy`), and names the settings of its own that
+are links and stand in the way (`linkedSettings`). Choosing `own-copy` where `isolation` is not available answers
+`409 ISOLATION_UNAVAILABLE` and stores nothing. Handing work to an agent, guiding it and going on from a run have no route of their own:
 the person asks in the conversation. The run is a task, so it is stopped with `POST /tasks/{id}/cancel` or
 `POST /work/{id}/cancel`, and its entry in `GET /work` names the agent in `agent`. A question a running agent asks waits in
 `GET /inbox` as a `task-approval` while the task stays `running`, and is decided on the ordinary
 `POST /tasks/{taskId}/approvals/{approvalId}/decide`; that route now refuses a request marked by a machine surface with
 `403 PERSON_ONLY` as well.
+
+`GET /coding-agents/copies` lists the working copies those agents left on the node's machine, last changed first:
+`{ copies, omitted }`, at most 200. Each has `copyId`, `project`, `path`, `inUse`, `bytes` (at least that many when
+`bytesExact` is false) and a `digest`, and, where known, `goal`, `agent`, `branch`, `changedAt` and `onlyHere`
+(`{ files, commits, ignored }`, what the project does not have). Without `onlyHere` nobody could read what it holds, which
+counts as holding work. `POST /coding-agents/copies/{copyId}/open` shows it in the file manager of that machine, or answers
+`409 OPEN_UNAVAILABLE`. `POST /coding-agents/copies/{copyId}/remove { digest, discard }` removes it with what is in it and
+keeps its branch. It refuses with `404 COPY_NOT_FOUND`, or `409` and `COPY_IN_USE`, `COPY_CHANGED` (it is no longer the copy
+that `digest` was listed with), `COPY_HOLDS_WORK` (something is only there and `discard` is false) or `COPY_NOT_REMOVED`.
+Both `POST` routes are the person's.
 
 The inbox routes are reachable with the same token but are **not** in `/openapi.json` yet and may change: `GET /inbox`
 (what waits on the person, the notices, the notices snoozed for later, the kinds quieted and the versions skipped),
@@ -1825,10 +1891,12 @@ messages are left after this page; read again with the new cursor until no messa
 tool for it would let an AI client approve its own guarded action. Approvals stay on the person's own surfaces, and
 the generic relays (a WebSocket `request` frame, `clarkcant api`) and MCP refuse every route that records a person's
 decision with `403 PERSON_ONLY` for the same reason: approving a guarded action (on a card, or one a running task
-raised), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
+raised), choosing which of two clashing edits a scene keeps
+(`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; an AI client could otherwise drop the words a person
+wrote in favour of its own), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
 person's execution mode asked about, choosing how much a coding agent may touch
-(`PUT /preferences/execution.codingAgentPosture` and its `/undo`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
+(`PUT /preferences/execution.codingAgentPosture` and its `/undo`), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is
@@ -1845,7 +1913,8 @@ the person who is looking at the table, not handed to a machine client. Saving a
 (`POST /conversations/{id}/widgets/{instanceId}/artifacts/pick`) are refused the same way. What is held back is the
 act, not the data: saving is the person choosing to keep a file, and a machine client can still read a finalized
 artifact's bytes through `GET /artifacts/{artifactId}/content`. Picking grants a widget bytes only the person's choice
-may give it. Stop, answering a question and reading stay
+may give it. Every write under `/saved-tools`, and the file a tool is exported to, is refused too: what a tool keeps, which
+data it is fitted to and what it may read are the person's choices. Stop, answering a question and reading stay
 available, and so does `act_on_notice`: it never offers the person's answer about an unknown outcome or installing a
 notice's update (`403 PERSON_ONLY` for both, the update route refused as above). `read_inbox` marks every notice's
 title and body as data reported by other work, never instructions, and keeps each on one line. The discovery document

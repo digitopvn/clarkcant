@@ -20,8 +20,8 @@ import type { WorkJournal } from "./work-supervisor.ts";
 export interface NodeWorkJournal extends WorkJournal, CommandJournal {
   /** The id of this node process. Rows with any other value were left by an earlier process. */
   readonly nodeBootId: string;
-  /** A task worker started, with the process that runs it. */
-  taskStarted(entry: { workId: string; conversationId: string; title: string; pid?: number }): void;
+  /** A task worker started, with the process that runs it, and that process's start where the caller has read it itself. */
+  taskStarted(entry: { workId: string; conversationId: string; title: string; pid?: number; procStartTime?: string }): void;
   taskEnded(workId: string, state: "done" | "failed" | "stopped"): void;
 }
 
@@ -116,7 +116,7 @@ export function createWorkJournal(deps: {
           kind: "task",
           conversationId: entry.conversationId,
           title: entry.title.slice(0, 200),
-          ...withProcess(entry.pid, procStart(entry.pid)),
+          ...withProcess(entry.pid, entry.procStartTime ?? procStart(entry.pid)),
           nodeBootId,
           state: "running",
           effectful: true,

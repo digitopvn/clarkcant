@@ -61,6 +61,7 @@ import { attachmentRefsForLastUserMessage } from "../attachments.ts";
 import { UNISOLATED_COMMANDS_KEY, writePolicyPreference } from "../autonomy-settings.ts";
 import { blobsDir, readBlob } from "../blobs.ts";
 import { composeMiniApp } from "../compose-mini-app.ts";
+import { createEditViewTool } from "../edit-view-tool.ts";
 import { sweepUnknownEffects } from "../effect-notices.ts";
 import { referenceBrief, referencedWork, referencesForLastUserMessage, referencesForMessage } from "../composer-references.ts";
 import { auditPackageInstructions, packageInstructionsDepsOf } from "../application/package-instructions.ts";
@@ -83,6 +84,7 @@ import { createRequestSecretTool, type RequestSecretDeps } from "../request-secr
 import { commandDigest } from "../run-command.ts";
 import { captureBrowserFrame, previewPageUrl } from "./browser-frame.ts";
 import { type NodeServices } from "../services.ts";
+import { readStatedData } from "../stated-data.ts";
 import { createTaskBrowserBroker, taskProfileDir } from "../task-browser.ts";
 import { buildViewCatalog } from "../view-catalog.ts";
 import { conversationUiContext } from "../widget-semantic.ts";
@@ -3175,7 +3177,8 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * then asks for this, which is the difference between a widget that was drawn and one that was mentioned:
      * a fixture carrying its own pictures would prove nothing about the resolver behind them.
      */
-    if (/thư viện ảnh|thu vien anh|gallery/i.test(input.text)) {
+    // A scripted proposal may name a gallery among its parts, and it is still the proposal that is asked for.
+    if (/thư viện ảnh|thu vien anh|gallery/i.test(input.text) && !/^(?:bố cục|sửa bản xem) JSON \{/iu.test(input.text)) {
       const images = listLocalImages(deps.services().runtime.db, input.principal.principalId, 12);
       if (images.length === 0) {
         const empty = "Fixture: node này chưa có ảnh nào để dựng thư viện.";
@@ -3234,6 +3237,14 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     const arranged = /^bố cục\s+(bảng điều khiển|đầy đủ|có liên kết|liên kết sai|quá sâu|widget lạ|thẻ trạng thái|ảnh|bản đồ|bản đồ nhóm|bản đồ ảnh|bản đồ nhiều ảnh)$/iu.exec(input.text.trim());
     // A browser journey can propose its own graph over data it just measured. The catalog still compiles every leaf.
     const suppliedLayout = /^bố cục JSON (\{.*\})$/iu.exec(input.text.trim())?.[1];
+    // An edit said in the conversation: the call is scripted, the tool that runs it is the one a model is given.
+    const viewEdit = /^sửa bản xem JSON (\{.*\})$/iu.exec(input.text.trim())?.[1];
+    if (viewEdit !== undefined) {
+      const tool = createEditViewTool({ services: deps.services, conversationId: input.conversationId, widgetTarget: () => input.widgetTarget, origin: () => input.origin });
+      const answer = await tool.execute(JSON.parse(viewEdit) as Record<string, unknown>);
+      const text = `Fixture: tui gọi edit_view (không phải model thật). ${answer.text}`;
+      return { text, block: { type: "text", format: "plain", content: text, streaming: false } };
+    }
     if (arranged !== null || suppliedLayout !== undefined) {
       const compose = deps.wiring.compose();
       if (compose === undefined) return undefined;
@@ -3448,13 +3459,17 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
                         }
                       : which.startsWith("bản đồ") ? survey
                       : { kind: "grid", children: [leaf("canvas.metrics@1"), leaf("canvas.sparkle@1")] };
+      const { data: suppliedData, ...suppliedProps } = suppliedLayout === undefined ? {} : JSON.parse(suppliedLayout) as Record<string, unknown>;
+      const stated = readStatedData(suppliedData);
       try {
+        if (!stated.ok) throw new Error(stated.problem);
         const block = await view.build({
+          ...(stated.datasets.length > 0 ? { statedDatasets: stated.datasets } : {}),
           ...(which === "bản đồ ảnh" ? { statedDatasets: [{
             name: "expenses", columns: ["item", "cost", "place"],
             rows: expenses.map(({ title, subtitle, meta }) => ({ item: title, cost: subtitle, place: meta })),
           }] } : {}),
-          props: suppliedLayout !== undefined ? JSON.parse(suppliedLayout) as Record<string, unknown> : {
+          props: suppliedLayout !== undefined ? suppliedProps : {
             layout,
             title:
               which === "đầy đủ"

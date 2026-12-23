@@ -1,6 +1,9 @@
 import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-import { MiniAppSurface, type MiniAppSurfaceProps, STATE_EVENT_OPERATION, actionForIntent, composedImageRefs } from "./mini-app-surface.tsx";
+import { isCompositionOperation } from "@clarkcant/contracts";
+
+import { compositionPictures, liveCompositionData } from "./composition/composition-view.ts";
+import { MiniAppSurface, type MiniAppSurfaceProps, actionForIntent, composedImageRefs, isQueuedIntent } from "./mini-app-surface.tsx";
 import { useObjectUrls } from "./use-object-urls.ts";
 import { detachedImageReader } from "./detached-image-reader.ts";
 import { frameStateNotice, keepMountedFrame, toSurfaceViewFromLive } from "./DesktopSurfaces.tsx";
@@ -452,6 +455,9 @@ export function DetachedWidgetSurface({ bridge }: { bridge: DetachedBridge }): R
 }
 
 const PICTURE_AVAILABILITY_MS = 15_000;
+/** An edit that can exchange a part: the page works out every other edit itself, and only the node can draw a new part. */
+const drawnByTheNode = (intent: { action: string; input: Record<string, unknown> }): boolean =>
+  isCompositionOperation(intent.action) && (intent.action === "data.edit" ? (intent.input.edit as { kind?: unknown } | undefined)?.kind === "part" : intent.action !== "data.propose" && intent.action !== "data.discard");
 type ReadReason = "required" | "availability";
 
 function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridge; initial: DetachedLive; title: string }): ReactElement {
@@ -465,7 +471,10 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
   const failed = readState === "blocked";
   const readImage = useMemo(() => detachedImageReader(bridge), [bridge]);
   const refs = useMemo(
-    () => failed ? [] : composedImageRefs(live.sections.filter((section) => live.availability[section.sectionId] === "live")),
+    () => failed ? [] : [...new Set([
+      ...composedImageRefs(live.sections.filter((section) => live.availability[section.sectionId] === "live")),
+      ...compositionPictures(liveCompositionData(live)),
+    ])],
     [live, failed],
   );
   const imageUrl = useObjectUrls(readImage, refs);
@@ -522,7 +531,8 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
 
   // Removing an import does not advance the widget revision. Read metadata only, sharing the action queue so a
   // focus or timer tick cannot race a write or restore an older choice. The host read budget refills once a second.
-  const watchesPictures = refs.length > 0 && bridge.compositionRead !== undefined;
+  // A surface with tables is read the same way: Clark can change them from the conversation while this window is open.
+  const watchesPictures = (refs.length > 0 || live.data !== undefined) && bridge.compositionRead !== undefined;
   useEffect(() => {
     if (!watchesPictures) return;
     let checking = false;
@@ -547,7 +557,7 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
 
   const send: NonNullable<MiniAppSurfaceProps["onIntent"]> = (intent, onSettled) => {
     const action = actionForIntent(live.spec.actions, intent);
-    const pressed = intent.action !== STATE_EVENT_OPERATION;
+    const pressed = !isQueuedIntent(intent.action);
     if (pressed) setBusy(true);
     setNotice(undefined);
     const submitted = ++queue.submitted;
@@ -589,13 +599,17 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
         queue.revision = revision;
         if (adjustment) Object.assign(queue.acknowledged, adjustment.after);
         onSettled?.("accepted");
-        if (queue.pendingRead && submitted === queue.submitted) await refresh(submitted, queue.pendingRead);
+        if (isCompositionOperation(intent.action)) setNotice(undefined);
+        const reason = queue.pendingRead ?? (drawnByTheNode(intent) ? "availability" : undefined);
+        if (reason && submitted === queue.submitted) await refresh(submitted, reason);
         return;
       }
       const refused = answer?.ok === false && GRAPH_REFUSALS.has(answer.code ?? "");
       if (adjustment) queue.invalidatedAt.set(intent.sectionId, graphReadThrough);
-      onSettled?.(refused ? "refused" : "unknown");
-      setNotice(refused ? answer.refused ?? t("widgets.detached.serverRefused") : t("widgets.detached.actionUnknown"));
+      const outdated = answer?.ok === false && answer.code === "REVISION_MISMATCH";
+      onSettled?.(outdated ? "outdated" : refused ? "refused" : "unknown");
+      // An edit of the tables says so itself, with what the person had written (`unkept-edits.ts`).
+      if (!outdated || !("edit" in intent.input)) setNotice(refused ? answer.refused ?? t("widgets.detached.serverRefused") : t("widgets.detached.actionUnknown"));
       if (!queue.closed) await refresh(submitted);
     }).finally(() => {
       if (pressed) setBusy(false);

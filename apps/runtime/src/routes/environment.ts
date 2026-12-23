@@ -2,6 +2,7 @@ import { NODE_ENVIRONMENT_VERSION, type NodeEnvironment } from "@clarkcant/contr
 import { listPeers, listProjects, readCredential } from "@clarkcant/storage";
 
 import { clarkVersion } from "../application/changelog.ts";
+import { isHeadless } from "../browser-handoff.ts";
 import { ownerHostText } from "../host-text.ts";
 import { machineName } from "../machine-names.ts";
 import type { NodeServices } from "../services.ts";
@@ -63,9 +64,4 @@ export async function handleEnvironmentRoute(deps: EnvironmentRouteDeps): Promis
       .map((peer) => ({ nodeId: peer.peerNodeId, label: machineName(peer, ownerHostText(services.runtime)) })),
   };
   return { ...json(200, environment), cache: "no-store" };
-}
-
-/** Whether this process has no screen to put a window on. Only Linux can say: elsewhere a session always has one. */
-export function isHeadless(variables: NodeJS.ProcessEnv, platform: string): boolean {
-  return platform === "linux" && (variables["DISPLAY"] ?? "") === "" && (variables["WAYLAND_DISPLAY"] ?? "") === "";
 }

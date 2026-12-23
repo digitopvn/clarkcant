@@ -28,7 +28,7 @@ connections from the machine it runs on and nowhere else until you say otherwise
 | pnpm 12 via Corepack | required | no | The installer runs `corepack enable` itself |
 | git | needed to clone | needed to clone | |
 | Docker + Compose plugin 2.24+ | no | required | |
-| bubblewrap (Linux) | recommended | no | Keeps Clark's commands inside their project |
+| bubblewrap (Linux) | recommended | in the image | Keeps Clark's commands inside their project. In Docker it also needs [an overlay](#keeping-commands-inside-their-project-in-docker) |
 
 How to install Node.js per platform (the installer does not install Node or Docker itself, because
 that is the machine owner's decision):
@@ -41,8 +41,9 @@ that is the machine owner's decision):
 machine ([how](system-architecture.md#74-autonomy-execution-policy-host-preflight-guardrail-and-secret-broker)). On
 Linux it uses `bubblewrap` when your distribution's package of that name is installed, and otherwise the kernel's user
 namespaces, which some distributions and most containers refuse. macOS has what it needs. Windows has no equivalent.
-Where it does not work, Clark asks before each command; Settings → Control says so, says why, and lets you decide once
-for that machine. To switch it off for a node, start it with `CLARKCANT_COMMAND_ISOLATION=off`.
+Where it does not work, Clark asks before running a command, and the card it asks with lets you decide once for that
+machine; Settings → Control shows the choice, says why isolation does not work, and is where you change it. Background
+work that needs the answer waits for it in the inbox. To switch it off for a node, start it with `CLARKCANT_COMMAND_ISOLATION=off`.
 
 ## Quick install with one command
 
@@ -248,6 +249,28 @@ docker compose logs -f clarkcant
 - Data (identity, database, blobs, transcripts) lives in the `clarkcant-data` volume. Losing the
   volume means losing the node's identity; [back it up](#backing-up-and-restoring) before deleting or moving it.
 
+### Keeping commands inside their project in Docker
+
+The image contains `bubblewrap`, but Docker's defaults refuse the namespaces it needs. Started as above, the node works,
+and Clark asks before running a command because nothing holds it inside its project: it could reach every project and all
+of the node's own data in the container. To let Clark isolate commands there, add
+[an overlay](../docker/compose.isolation.yml):
+
+```sh
+docker compose -f docker-compose.yml -f docker/compose.isolation.yml up -d
+```
+
+With `docker run`, the same is `--security-opt seccomp=unconfined --security-opt apparmor=unconfined
+--security-opt systempaths=unconfined`. All three are needed: Docker's seccomp filter blocks making namespaces and
+mounts, its AppArmor profile denies mounts, and the kernel refuses a new `/proc` while parts of the container's are
+masked. No capability is added and the node still runs as an ordinary user.
+
+This loosens what holds the container itself, so choose it when keeping projects apart from each other matters more to
+you. Settings → Control says whether it worked. A host that restricts unprivileged user namespaces can still refuse:
+Ubuntu 23.10 and later do when `sysctl kernel.apparmor_restrict_unprivileged_userns` prints `1`. These options follow
+Docker's published profiles and were checked against the kernel's rules outside Docker; they have not been tried with a
+built image yet.
+
 ### VPS with a domain name and HTTPS
 
 1. Point the domain's DNS record at the server's IP; open ports 80 and 443.
@@ -280,7 +303,8 @@ docker compose up -d --build    # with Docker
 
 [Back up](#backing-up-and-restoring) first, then restart the node. Browsers stay signed in. A page left open from
 before asks to be reloaded if it is too old for the node. An update moves the database forward, and an older version
-does not notice a newer database, so going back means restoring the backup made before the update.
+does not start on a newer database: it says so, changes nothing and stops. Going back means restoring the backup made
+before the update.
 
 This is the only update path today. Clark has no self-updater and no published releases yet. Versioning, the stable
 and beta channels and the planned signed releases are described in [releases](releases.md). To see what the

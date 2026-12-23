@@ -47,7 +47,8 @@ export function statedLayoutRows(
   composition: SurfaceCompositionSpec,
 ): Map<string, StatedDataset["rows"] | undefined> {
   const rows = new Map<string, StatedDataset["rows"] | undefined>();
-  for (const ref of new Set(composition.sections.flatMap((section) => section.dataRefs))) {
+  const refs = [...composition.sections.flatMap((section) => section.dataRefs), ...(composition.tableSources ?? []).map((source) => source.ref)];
+  for (const ref of new Set(refs)) {
     if (!ref.startsWith("stated_")) continue;
     rows.set(ref, undefined);
     const source = composition.provenance.sourceRevisions.find((candidate) => candidate.ref === ref);
@@ -73,7 +74,7 @@ export const STATED_DATA_SCHEMA: Record<string, unknown> = {
   type: "object",
   description:
     `Rows you gathered, under a name of your choosing ({"<name>":{"rows":[{...}],"columns"?:[...]}}). Each name is kept ` +
-    `as a dataset. Put its name in props.datasetRef on a standalone chart, table or calendar, or on table, bar, line or donut leaves of props.layout. Up to ` +
+    `as a dataset. Put its name in props.datasetRef on a standalone chart, table or calendar, or on table, bar, line or donut leaves of props.layout, or make it a table the person can change with props.tables. Up to ` +
     `${String(MAX_STATED_DATASETS)} names, ${String(MAX_STATED_ROWS)} rows and ${String(MAX_STATED_COLUMNS)} fields each; ` +
     `a value is text, a number, true/false or null. Numbers must be JSON numbers, never text like "12%".`,
   maxProperties: MAX_STATED_DATASETS,

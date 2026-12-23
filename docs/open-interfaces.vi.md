@@ -32,6 +32,10 @@ Test: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
   Token là `localToken` trong `<data-dir>/identity.json` (mặc định `~/.clarkcant`, Docker `/data/identity.json`).
   Thiếu token và sai token nhận cùng một `401 UNAUTHENTICATED`.
 - Lời từ chối là JSON: `{ "code": "SOME_CODE", "message": "..." }`.
+- Không có thông tin xác thực hợp lệ thì một request mang được tối đa 256 KiB. Quá mức đó, request nhận `401` của chính
+  route, hoặc `413 PAYLOAD_TOO_LARGE` ở nơi việc đăng nhập không giúp gì. Tải tệp lên vẫn có giới hạn riêng, lớn hơn, khi
+  node đã biết người gọi, và webhook có chữ ký có giới hạn của nó. Dòng request không nêu đường dẫn nào, như `GET //`, nhận
+  `400 BAD_REQUEST_TARGET`.
 
 ### Trình duyệt đăng nhập thế nào
 
@@ -202,10 +206,10 @@ và `packages/contracts/src/resource-references.ts`. Mỗi nội dung gửi tố
 | Phương thức | Đường dẫn | Nội dung gửi → kết quả |
 |---|---|---|
 | GET | `/workspace` | – → `{ workspace, scene }`. Không gian làm việc và cảnh mặc định còn trống được tạo ở lần hỏi đầu tiên; với người chưa từng hỏi, không có gì thay đổi. |
-| GET | `/workspace/scenes/{sceneId}` | – → một ảnh chụp: `items`, `groups`, các `conflicts` đang mở, `lastLayout` và `revision` tương ứng |
-| GET | `/workspace/scenes/{sceneId}/changes?after={revision}` | – → những gì hiện khác với revision đó, dưới dạng trạng thái chứ không bao giờ là lệnh |
-| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, từ 1 đến 50 lệnh → `{ outcomes, revision, delta }`. `delta` đưa client từ `after` lên trạng thái mới nhất, hoặc là `null` khi client cần một ảnh chụp mới. |
-| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, revision, delta }`. `choice` là `{ use: "current" }`, `{ use: "draft", commandId }` hoặc, với tiêu đề hay ghi chú, `{ use: "text", text }`. |
+| GET | `/workspace/scenes/{sceneId}` | – → một ảnh chụp: `items`, `groups`, các `conflicts` đang mở, `lastLayout`, cùng `revision` và `cursor` tương ứng |
+| GET | `/workspace/scenes/{sceneId}/changes?after={cursor}` | – → những gì hiện khác với cursor đó, dưới dạng trạng thái chứ không bao giờ là lệnh |
+| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, từ 1 đến 50 lệnh → `{ outcomes, revision, delta }`. `after` là cursor của cảnh mà client đang giữ. `delta` đưa cảnh đó lên trạng thái mới nhất, hoặc là `null` khi client cần một ảnh chụp mới. |
+| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` là `{ use: "current" }`, `{ use: "draft", commandId }` hoặc, với tiêu đề hay ghi chú, `{ use: "text", text }`. Chỉ người dùng được gọi route này: các [bề mặt máy](#mcp) bị từ chối với `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT nhận `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. Đây là góc nhìn riêng của một màn hình: nó không làm đổi revision nào, và không màn hình nào khác nhận được. Node giữ 32 góc nhìn dùng gần đây nhất cho mỗi cảnh. |
 | GET | `/workspace/references` | – → `{ references }`, những tham chiếu người dùng đã giữ lại |
 | POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
@@ -213,29 +217,38 @@ và `packages/contracts/src/resource-references.ts`. Mỗi nội dung gửi tố
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; tham chiếu không còn hết hạn |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
 
+**Revision và cursor.** `revision` đếm số thay đổi đã thực hiện trên một cảnh, dùng để hiển thị và so sánh. Nó không cho
+biết đó là những thay đổi nào: một node được khôi phục từ bản sao lưu cũ hơn sẽ đếm tiếp từ đó và cấp lại đúng những số ấy
+cho các chỉnh sửa khác. `cursor` cho biết điều này: nó chỉ đúng một revision của đúng một lịch sử. Client giữ cursor đã
+nhận và gửi lại nguyên vẹn; chỉ node mới biết cảnh của mình đã từng ở đó hay chưa.
+
 **Lệnh.** `item.add`, `item.move`, `item.resize`, `item.reorder`, `item.pin`, `item.rename`, `note.edit`, `item.remove`,
 `item.group`, `item.ungroup`, `group.rename`, `layout.apply` và `layout.undo`. Mỗi lệnh mang một `commandId` do client
-chọn và một `baseRevision`, là revision người dùng đang nhìn thấy. Các lệnh trong một yêu cầu chạy theo thứ tự, và mỗi lệnh
+chọn và một `base`, là cursor của cảnh người dùng đang nhìn thấy. Các lệnh trong một yêu cầu chạy theo thứ tự, và mỗi lệnh
 thành công hay thất bại riêng:
 
 - `applied`: đã xong. `changed: false` nghĩa là vốn đã như vậy; `skippedItemIds` nêu những mục mà bố cục hay nhóm để yên.
 - `conflict`: một phần hoặc toàn bộ lệnh gặp một chỉnh sửa mới hơn và được giữ làm bản nháp trong các xung đột được nêu. Phần còn lại đã được áp dụng.
-- `rejected`: không có gì thay đổi, vì lý do trong `code`, chẳng hạn `ITEM_REMOVED`, `TARGET_UNKNOWN` hoặc `REVISION_AHEAD`.
+- `rejected`: không có gì thay đổi, vì lý do trong `code`, chẳng hạn `ITEM_REMOVED` hoặc `TARGET_UNKNOWN`.
 
-Gửi lại một `commandId` sẽ nhận đúng kết quả lần đầu và không thay đổi gì. Cùng mã đó với nội dung khác là
-`IDEMPOTENCY_KEY_REUSED`.
+Gửi lại một `commandId` sẽ nhận đúng kết quả lần đầu và không thay đổi gì, dù lần này gửi kèm `base` nào. Cùng mã đó cho
+một chỉnh sửa khác, hoặc từ một `clientId` khác, là `IDEMPOTENCY_KEY_REUSED`.
 
 **Hai màn hình cùng lúc.** Chỉnh sửa ở những phần khác nhau của một mục, chẳng hạn tiêu đề và ghi chú, không bao giờ đụng
-nhau. Chỉnh sửa một phần đã thay đổi sau `baseRevision` không ghi đè lên phần đó: cảnh vẫn hiển thị giá trị mới hơn, và một
+nhau. Chỉnh sửa một phần đã thay đổi sau `base` không ghi đè lên phần đó: cảnh vẫn hiển thị giá trị mới hơn, và một
 xung đột giữ cả hai cho tới khi có người chọn. Nó giữ một bản nháp cho mỗi `clientId`, là bản mới nhất, nên các trang hay
 trình soạn thảo mở cùng lúc cần mỗi nơi một `clientId` riêng. Một xung đột chỉ được giải quyết một lần, theo `revision` của xung đột mà
-người dùng đã thấy: `409 CONFLICT_CHANGED` khi có giá trị hay bản nháp mới hơn vừa tới, `409 CONFLICT_ALREADY_RESOLVED` khi
-người khác đã giải quyết. Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `baseRevision`; bố cục gần nhất hoàn tác được một lần.
+người dùng đã thấy (`expectedRevision`) trong cảnh họ thấy nó (`after`): `409 CONFLICT_CHANGED` khi có giá trị hay bản nháp
+mới hơn vừa tới hoặc cảnh đó không nằm trong lịch sử của node, `409 CONFLICT_ALREADY_RESOLVED` khi người khác đã giải quyết.
+Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `base`; bố cục gần nhất hoàn tác được một lần.
 
 **Bắt kịp thay đổi.** Node giữ 5.000 lệnh mới nhất của mỗi cảnh, tối đa 30 ngày. `410 CURSOR_EXPIRED` nghĩa là các thay đổi
-từ revision đó không còn được giữ, hoặc node đã quay về một bản sao lưu cũ hơn; lời từ chối nêu đường dẫn `snapshot` để đọc
-thay thế. Một lệnh gửi lại sau khi bản ghi của nó đã mất được xét theo `baseRevision` như mọi lệnh khác, còn một lần thêm mục
-cũ đến vậy bị từ chối với `BASE_EXPIRED`. Node không tự đẩy thay đổi của cảnh: client phải hỏi lại.
+từ cursor đó không có trong lịch sử của node: chúng không còn được giữ, hoặc node đã quay về một bản sao lưu cũ hơn sau khi
+cấp cursor, kể cả khi revision của node nay đã vượt revision của client. Lời từ chối nêu đường dẫn `snapshot` để đọc thay
+thế. Một chỉnh sửa có `base` không nằm trong lịch sử đó được xét như thể người dùng chưa thấy gì của cảnh, nên nó không
+thay thế gì: ở chỗ khác với nội dung đang có, nó chờ trong một xung đột với nguyên những chữ người dùng đã viết, còn bố cục
+thì để yên các mục. Một lệnh gửi lại sau khi bản ghi của nó đã mất được xét theo `base` như mọi lệnh khác, còn một lần thêm
+mục cũ đến vậy bị từ chối với `BASE_EXPIRED`. Node không tự đẩy thay đổi của cảnh: client phải hỏi lại.
 
 **Máy chủ quản.** Mỗi không gian làm việc có một node chủ quản, và chỉ node đó sắp thứ tự các thay đổi. Ghi ở nơi khác nhận
 `409 AUTHORITY_HELD_ELSEWHERE` kèm `homeNodeId`. Một mục có thể hiển thị thứ nằm trên node đã ghép đôi và giữ nguyên mã của
@@ -262,7 +275,12 @@ các mã sau:
 
 **Trong client.** `GatewayClient.workspace` thực hiện các lời gọi này, và `createSceneStore` trong
 `packages/conversation-client/src/workspace/` giữ một cảnh cho một màn hình: hiển thị chỉnh sửa ngay, gửi theo thứ tự, giữ
-lại khi không liên lạc được với node và bắt kịp thay đổi trước khi gửi tiếp.
+lại khi không liên lạc được với node và bắt kịp thay đổi trước khi gửi tiếp. Sau `CURSOR_EXPIRED`, nó đọc ảnh chụp rồi gửi
+lại các chỉnh sửa đang chờ: chỉnh sửa nào mà phần liên quan vẫn đúng như người dùng đã thấy thì được áp dụng, còn lại thì
+hỏi. Giao diện vẫn dùng số: `revision` mà store hiển thị chính là số được đưa lại làm `baseRevision`, và store tự tìm ra
+cursor. Số đó không bao giờ dùng cho hai cảnh, nên sau khi khôi phục nó có thể lớn hơn số của node. Các trang trong cùng một
+trình duyệt dùng chung các chỉnh sửa đang chờ; một chỉnh sửa được hai trang cùng gửi chỉ thực hiện một lần và được ghi nhận
+là xong ở cả hai.
 
 ### Đọc một hội thoại dài
 
@@ -736,6 +754,13 @@ của nó ([một tiến trình đi được bao xa](system-architecture.vi.md#7
 Nó không đổi gì ở nơi việc cô lập hoạt động, và không bao giờ áp dụng cho lệnh đã xin đọc thư mục khác hoặc chạy trên cả
 máy.
 
+Chủ sở hữu có thể đưa ra cùng câu trả lời đó kèm theo lời đồng ý. Một lần duyệt chỉ tồn tại vì lý do này có
+`operationDigest` bắt đầu bằng `sha256:isolation-question:`, và cả hai route quyết định (`POST
+/conversations/{id}/approvals/{approvalId}/decide` và `POST /tasks/{taskId}/approvals/{approvalId}/decide`) nhận
+`"standing": "unisolated-commands"` bên cạnh `"decision": "granted"` cho nó. Mọi lần duyệt khác, hoặc lời từ chối, trả về
+`409 STANDING_NOT_OFFERED` và không quyết định gì; yêu cầu được một bề mặt máy đánh dấu trả về `403 PERSON_ONLY`. Route
+của task trả về `waitsItsTurn: true` khi task đã được cho phép và sẽ chạy khi task đang dùng cùng executor kết thúc.
+
 Lượt `channel` khác với các bề mặt máy: người gửi là một người trên kênh bên ngoài, không phải người giữ token của node
 này, và việc lượt đó được làm gì tùy vào người đó là ai. Node quyết định điều này từ principal mà tài khoản của người gửi
 được ánh xạ tới, không bao giờ từ tên hiển thị hay nội dung tin nhắn:
@@ -822,6 +847,37 @@ Yêu cầu và effect được ghi lại trước khi có dữ liệu rời máy
 `retryOf`, và chỉ một lần: lần gửi lại thứ hai của cùng yêu cầu bị từ chối. Sau khi khởi động lại, node hỏi các yêu
 cầu đã được nhận bằng mã của dịch vụ, còn yêu cầu đang gửi dở được ghi là
 `unknown`. Kết quả sai kích thước hoặc sai định dạng bị từ chối, dù dịch vụ có thể đã tính phí.
+
+### Công cụ đã lưu
+
+Công cụ đã lưu là cách bố trí, cách nối và các đầu vào có kiểu của một mini-app, không kèm dữ liệu nó đã hiện, giữ lại để
+người dùng mở với dữ liệu khác. Nội dung gửi và câu trả lời là các schema trong
+[saved-tools.ts](../packages/contracts/src/saved-tools.ts); tệp xuất ra là
+[saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Mọi công cụ thuộc về chủ của node.
+
+| Method | Path | Nội dung gửi và câu trả lời |
+|---|---|---|
+| GET | `/saved-tools` · `/saved-tools/{id}?version=` | `{ tools }`, hoặc một công cụ kèm các phiên bản và việc node này có vẽ được nó không |
+| POST | `/saved-tools/draft` | `{ instanceId }` — lưu mini-app đó thì giữ gì và bỏ gì; không lưu gì |
+| POST | `/saved-tools` | Lưu. `409 SAVED_TOOL_WORDS_REPEAT_DATA` cho đến khi mỗi từ lặp lại giá trị dữ liệu được sửa hoặc được chọn giữ |
+| POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Mỗi lệnh thêm một phiên bản và không sửa phiên bản nào. Bắt buộc có `expectedVersion`; `409 SAVED_TOOL_CHANGED` khi đó không còn là phiên bản mới nhất |
+| GET | `/saved-tools/{id}/diff?from=&to=` | Hai phiên bản khác nhau ở đâu |
+| POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — cột nào vào trường nào, giá trị ví dụ, và còn gì chưa rõ; không lưu gì |
+| POST | `/saved-tools/{id}/open` · `/variant` | Mở thành một view mới trong cuộc trò chuyện (một lần cho mỗi `requestId`), hoặc lưu cách khớp thành công cụ riêng không kèm dữ liệu. `409 SAVED_TOOL_NOT_READY` khi còn câu hỏi |
+| POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Nhân bản, xoá, lấy lại. Công cụ đã xoá lấy lại được trong 30 ngày; sau đó nó bị xoá hẳn khi có công cụ khác được lưu hoặc xoá |
+| GET | `/saved-tools/{id}/export` | Tệp công cụ. `409 SAVED_TOOL_NOT_PORTABLE` nêu từng đường dẫn, token, thông tin cá nhân, dòng mẫu, mã hoặc liên kết trong đó |
+| POST | `/saved-tools/import/check` · `/import` | Đọc tệp và nói trong đó có gì, rồi mới giữ. Tệp đã bị sửa, quá lớn hoặc có trường lạ bị từ chối toàn bộ; tệp ở định dạng mới hơn chỉ hiện bằng chữ |
+
+Mọi thao tác ghi và việc xuất tệp là **chỉ dành cho người**. Cột ở đơn vị khác không bao giờ được đổi nếu người dùng chưa
+cho tỉ giá, và hai cột hợp như nhau là một câu hỏi (`several`). Khi node không còn một phần, công cụ thành
+`needs-replacement`: `versions` nhận `replace` để dùng phần khác thay được, hoặc `leaveOut` để dùng tiếp mà không có nó. Những
+gì công cụ có thể đọc trên node (việc cần làm, lịch, ảnh) đều tắt ở mỗi lần mở cho đến khi `allow` nêu tên, và không bao giờ
+được lưu.
+
+Các app intent là `tools.open` và `tools.save`. Một câu nói hoặc gõ ("mở công cụ đã lưu …"), `/tools`, `/tools <tên>`,
+`/tools save`, một lần bấm và `control_app` đều đi tới cùng một quyết định. Tên hợp với một công cụ thì mở trang của nó; hợp
+với nhiều công cụ thì trả về `savedToolChoice` kèm câu hỏi và không mở cái nào. `tools.save` mở biểu mẫu cho mini-app nêu
+trong `savedToolSource`, hoặc cái mới nhất, và tự nó không lưu gì.
 
 ### Báo lỗi và đề xuất tính năng
 
@@ -1121,18 +1177,32 @@ tiếp tục nó; thẻ `/login` chỉ hiện mỗi lần đăng nhập ở hàn
 phút không có câu trả lời.
 
 `GET /coding-agents` (không có trong `/openapi.json`) tìm các coding agent mà node này biết cách chạy và trả về
-`{ posture, agents: [{ descriptor, state }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` là
+`{ posture, isolation, agents: [{ descriptor, state, held? }] }` ([contract](../packages/contracts/src/coding-agents.ts)). `descriptor` là
 một `RuntimeDescriptor`; khả năng ghi `unknown` là chưa xác lập và không được đưa ra cho người dùng. `state` là
 `available`, `not-installed`, `not-signed-in`, `unsupported` (đã cài nhưng không phải phiên bản hoặc dạng node chạy được)
 hoặc `unknown` (đã cài nhưng không trả lời). Lần tìm chỉ hỏi từng chương trình về phiên bản và đã đăng nhập hay chưa,
 không mở phiên nào và không đọc thông tin đăng nhập. Node không có bộ chạy task trả `503 CODING_AGENTS_UNAVAILABLE`.
-`posture` là mức lượt chạy kế tiếp được chạm tới, `restricted` hoặc `full-access`. Đó là preference
-`execution.codingAgentPosture`, chỉ người dùng mới ghi hoặc hoàn tác được. Giao việc cho agent, chỉ dẫn thêm và làm tiếp
+`posture` là mức lượt chạy kế tiếp được chạm tới: `restricted`, `own-copy` (tự do trong bản sao của nó) hoặc
+`full-access`. Đó là preference `execution.codingAgentPosture`, chỉ người dùng mới ghi hoặc hoàn tác được. `isolation` cho
+biết máy này giữ được một chương trình trong một thư mục hay không, hoặc vì sao không (`gap`). `held` cho biết, với một
+agent sẵn sàng, nó có được giữ như vậy trong lượt `restricted` không (`restricted`) và có khởi động được ở `own-copy`
+không (`ownCopy`), kèm tên các cài đặt của chính nó đang là liên kết và gây cản trở (`linkedSettings`). Chọn `own-copy` ở
+nơi `isolation` không sẵn sàng sẽ nhận `409 ISOLATION_UNAVAILABLE` và không lưu gì. Giao việc cho agent, chỉ dẫn thêm và làm tiếp
 từ một lượt không có route riêng: người dùng yêu cầu trong hội thoại. Lượt chạy là một task, nên dừng bằng
 `POST /tasks/{id}/cancel` hoặc `POST /work/{id}/cancel`, và mục của nó trong `GET /work` ghi tên agent ở `agent`. Câu hỏi
 của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval` trong khi task vẫn `running`, và được quyết định qua
 `POST /tasks/{taskId}/approvals/{approvalId}/decide` như thường lệ; route đó nay cũng từ chối yêu cầu được một bề mặt máy
 đánh dấu bằng `403 PERSON_ONLY`.
+
+`GET /coding-agents/copies` liệt kê các bản sao làm việc mà những agent đó để lại trên máy của node, bản đổi gần nhất
+trước: `{ copies, omitted }`, tối đa 200. Mỗi bản có `copyId`, `project`, `path`, `inUse`, `bytes` (ít nhất chừng đó khi
+`bytesExact` là false) và một `digest`, cùng `goal`, `agent`, `branch`, `changedAt` và `onlyHere`
+(`{ files, commits, ignored }`, những gì dự án không có) khi biết được. Thiếu `onlyHere` nghĩa là không ai đọc được trong
+đó có gì, và được coi là có việc bên trong. `POST /coding-agents/copies/{copyId}/open` mở nó trong trình quản lý tệp của
+máy đó, hoặc trả `409 OPEN_UNAVAILABLE`. `POST /coding-agents/copies/{copyId}/remove { digest, discard }` xóa nó cùng những
+gì bên trong và giữ lại nhánh của nó. Route này từ chối bằng `404 COPY_NOT_FOUND`, hoặc `409` với `COPY_IN_USE`,
+`COPY_CHANGED` (không còn là bản sao đã được liệt kê với `digest` đó), `COPY_HOLDS_WORK` (có thứ chỉ nằm ở đó và `discard`
+là false) hoặc `COPY_NOT_REMOVED`. Cả hai route `POST` là của người dùng.
 
 Các route hộp thư gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi: `GET /inbox`
 (những gì đang chờ người dùng, các thông báo, các thông báo đang hoãn, các loại đang tắt báo và các phiên bản đã bỏ
@@ -1857,10 +1927,12 @@ sau trang này vẫn còn tin nhắn; hãy đọc lại với cursor mới cho �
 nó sẽ cho phép client AI tự duyệt hành động bị guard của chính nó. Approval chỉ nằm trên bề mặt của người dùng, và
 các relay tổng quát (frame `request` qua WebSocket, `clarkcant api`) cùng MCP từ chối mọi route ghi nhận quyết định
 của con người với `403 PERSON_ONLY` vì cùng lý do đó: duyệt hành động bị guard (trên thẻ, hoặc do một task đang
-chạy raise ra), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
+chạy raise ra), chọn giữa hai chỉnh sửa đụng nhau trên một cảnh
+(`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; nếu không, một client AI có thể bỏ chữ người dùng đã
+viết để giữ chữ của chính nó), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
 cài mà chế độ thực thi của người dùng đã hỏi, chọn mức coding agent được chạm tới
-(`PUT /preferences/execution.codingAgentPosture` và `/undo` của nó), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
+(`PUT /preferences/execution.codingAgentPosture` và `/undo` của nó), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm
 (`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), gửi ảnh tới dịch vụ ảnh, hỏi lại, quyết định về kết quả hoặc đổi key của dịch vụ
@@ -1877,7 +1949,8 @@ xem bảng, không trao cho một client máy. Lưu artifact của một widget 
 (`POST /conversations/{id}/widgets/{instanceId}/artifacts/pick`) cũng bị từ chối như vậy. Điều bị giữ lại là hành động,
 không phải dữ liệu: lưu là người dùng chọn giữ một tệp, và một client máy vẫn đọc được byte của artifact đã cố định qua
 `GET /artifacts/{artifactId}/content`. Việc chọn tệp cấp cho widget những byte mà chỉ lựa chọn của người dùng mới được
-trao. Dừng, trả lời câu hỏi và đọc vẫn dùng được, và `act_on_notice` cũng vậy:
+trao. Mọi thao tác ghi dưới `/saved-tools`, và tệp một công cụ được xuất ra, cũng bị từ chối: công cụ giữ gì, khớp với dữ
+liệu nào và được đọc gì là lựa chọn của người dùng. Dừng, trả lời câu hỏi và đọc vẫn dùng được, và `act_on_notice` cũng vậy:
 nó không bao giờ đưa ra câu trả lời của người dùng về một thao tác chưa rõ kết quả hay việc cài bản cập nhật của một
 thông báo (`403 PERSON_ONLY` cho cả hai, route cập nhật bị từ chối như trên). `read_inbox` đánh dấu tiêu đề và nội
 dung của mọi thông báo là dữ liệu do việc khác báo lại, không bao giờ là chỉ dẫn, và giữ mỗi thông báo trên một dòng.

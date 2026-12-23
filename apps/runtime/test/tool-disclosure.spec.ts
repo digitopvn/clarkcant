@@ -223,9 +223,10 @@ describe("progressive disclosure of registered conversation tools", () => {
 
   beforeAll(() => {
     // Exercise every optional registration. A new dependency must be wired here or explicitly
-    // excluded as a refinement that does not register another tool.
+    // excluded as a refinement that does not register another tool. `homepage` registers one that no plan offers: the
+    // turn that holds a request for a site gets it, and every other turn goes without (`discloseTools`).
     type Registration = Required<Omit<Parameters<typeof createNodeTools>[0],
-      "roots" | "beginProjectLookup" | "commandsForbidden" | "approvals" | "effectAudit" | "resolveFolder" | "origin">>;
+      "roots" | "beginProjectLookup" | "commandsForbidden" | "approvals" | "effectAudit" | "resolveFolder" | "origin" | "homepage">>;
     const dataDir = mkdtempSync(join(tmpdir(), "cc-disclosure-"));
     const services = bootNodeServices({ dataDir, label: "tool disclosure" });
     try {
@@ -253,6 +254,7 @@ describe("progressive disclosure of registered conversation tools", () => {
         widgets: { place: turn, perform: turn, develop: { ...turn, sessions: () => services.widgetDev } },
         work: { conversationId }, inbox: () => readInbox(services, now()), notices: { ...turn, now },
         ui: { deps: () => conductor, conversationId },
+        editView: { services: () => services, conversationId },
         automations: { ...node, conversationId, ownedRoots: () => [dataDir] },
         browserTasks: { ...tasks, personText: () => "" },
         readmeImages: { ...tasks, projects, userMessageId: turn.messageId, signal: () => undefined, origin: () => "person" },

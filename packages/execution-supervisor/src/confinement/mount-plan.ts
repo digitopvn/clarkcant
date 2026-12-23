@@ -3,7 +3,7 @@ import { dirname, join, resolve, sep } from "node:path";
 
 import type { GitMetadata } from "./git-metadata.ts";
 import type { HostPaths } from "./host-paths.ts";
-import { type ExecutionScope, isInside, realPath } from "./scope.ts";
+import { type ExecutionScope, fixedIn, isInside, realPath } from "./scope.ts";
 
 /**
  * The file system one confined process sees on Linux.
@@ -78,6 +78,24 @@ function optionsToKeep(mounts: readonly HostMount[], path: string): string[] {
   return (deepest?.options ?? []).filter((option) => option === "noexec");
 }
 
+/** Whether there is something at this name. A link counts, wherever it leads. */
+function isThere(path: string): boolean {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isLink(path: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink();
+  } catch {
+    return false;
+  }
+}
+
 function isDirectory(path: string): boolean {
   try {
     return statSync(path).isDirectory();
@@ -100,7 +118,7 @@ function needsFolders(mount: Mount | undefined): boolean {
 }
 
 /** What the plan was asked for at one real path, before parents and children are weighed against each other. */
-type Rule = "read" | "write" | "hide" | "private";
+type Rule = "read" | "write" | "hide" | "private" | "fixed";
 
 export function linuxMountPlan(input: {
   scope: ExecutionScope;
@@ -136,9 +154,14 @@ export function linuxMountPlan(input: {
   for (const path of [...scope.hidden, ...git.flatMap((entry) => entry.hidden)]) rules.set(path, "hide");
   for (const path of [...scope.readable, ...git.flatMap((entry) => entry.pointers)]) rules.set(path, "read");
   for (const path of [...scope.writable, ...git.flatMap((entry) => entry.writable)]) rules.set(path, "write");
+  for (const path of fixedIn(scope).filter(isThere)) {
+    // A mount lands on what a link leads to, so the link itself could still be replaced by the process.
+    if (isLink(path)) throw new Error("a link cannot be kept as it is");
+    rules.set(path, "fixed");
+  }
   // Something mounted inside a read-only folder is a mount of its own, and has to be made read-only too.
   for (const { path } of hostMounts) {
-    if (!rules.has(path) && nearestRule(rules, path) === "read") rules.set(path, "read");
+    if (!rules.has(path) && ["read", "fixed"].includes(nearestRule(rules, path) ?? "")) rules.set(path, "read");
   }
 
   const mounts = new Map<string, Mount>();
@@ -153,7 +176,7 @@ export function linuxMountPlan(input: {
       mounts.set(path, isDirectory(path) ? { path, kind: "empty", writable: true } : { path, kind: "bind", source: "/dev/null", file: true });
     } else {
       const writable = rule === "write";
-      if (shown && (parent.writable === true || !writable) && !hostMounts.some((mount) => mount.path === path)) continue;
+      if (rule !== "fixed" && shown && (parent.writable === true || !writable) && !hostMounts.some((mount) => mount.path === path)) continue;
       if (!existsSync(path)) continue;
       mounts.set(path, {
         path,

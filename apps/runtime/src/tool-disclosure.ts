@@ -27,8 +27,9 @@ export function toolDisclosureFromEnv(env: NodeJS.ProcessEnv = process.env): Too
 /**
  * Tools every turn keeps: asking the person, remembering, reading history and attachments, and showing a view.
  *
- * These are how a turn recovers from having been offered too little — it can ask, or look back — and showing a view is
- * how Clark answers at all, so none of them is ever narrowed away.
+ * These are how a turn recovers from having been offered too little — it can ask, or look back — and showing a view, or
+ * changing the one already shown, is how Clark answers at all, so none of them is ever narrowed away. A request to change
+ * a view is said in the words of its own rows, which no list of hints could hold.
  */
 export const CORE_TOOLS: readonly string[] = [
   "ask_user",
@@ -38,6 +39,7 @@ export const CORE_TOOLS: readonly string[] = [
   "search_history",
   "read_attachment",
   "show_view",
+  "edit_view",
 ];
 
 export interface ToolFamily {

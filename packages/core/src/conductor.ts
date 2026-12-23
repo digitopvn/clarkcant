@@ -260,6 +260,8 @@ export interface ModelTurnInput {
   widgetTarget?: { instanceId: string; current: () => boolean };
   /** See UserMessageInput.commandLimit. */
   commandLimit?: UserMessageInput["commandLimit"];
+  /** See UserMessageInput.elsewhere. */
+  elsewhere?: true;
   /** See UserMessageInput.voiceRevision. */
   voiceRevision?: UserMessageInput["voiceRevision"];
   conversationId: ConversationId;
@@ -439,6 +441,11 @@ export interface UserMessageInput {
   projectLookupRetryId?: string;
   /** A later final transcript can forbid commands before this spoken turn finishes. Host-only, never stored. */
   commandLimit?: { forbidden: boolean };
+  /**
+   * The message was sent from another machine than this node's: something opened on this computer's screen would not
+   * reach the person. Decided by the host from the connection, never from a body.
+   */
+  elsewhere?: true;
   /** Host-only. Replacing an uncommitted spoken request installs a new snapshot before aborting its predecessor. */
   voiceRevision?: () => {
     text: string;
@@ -1080,6 +1087,7 @@ async function runModelTurn(
       userMessageId,
       ...(input.projectLookupOnly ? { projectLookupOnly: true as const } : {}),
       ...(input.commandLimit ? { commandLimit: input.commandLimit } : {}),
+      ...(input.elsewhere ? { elsewhere: true as const } : {}),
       ...(input.voiceRevision ? { voiceRevision: input.voiceRevision } : {}),
       ...(projectTimer ? { projectTimer } : {}),
       ...(input.note === undefined ? {} : { note: input.note }),

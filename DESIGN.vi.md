@@ -1454,10 +1454,20 @@ Mỗi option có 1–2 dòng mô tả cụ thể.
 
 **Coding agent**
 
-- từng agent node biết cách chạy, kèm trạng thái bằng lời và phiên bản, đúng như node vừa tìm thấy;
-- segmented control cho mức agent được chạm tới, chỉ bản sao riêng của nó (mặc định) hoặc mọi thứ người dùng chạm tới
-  được, kèm một câu nói rõ lựa chọn nghĩa là gì. Chưa hiện lựa chọn nào là đã chọn cho tới khi node cho biết giá trị
-  đang lưu.
+- từng agent node biết cách chạy, kèm trạng thái bằng lời và phiên bản, đúng như node vừa tìm thấy, và máy này có giữ nó
+  trong bản sao của nó hay không;
+- segmented control cho mức agent được chạm tới: giới hạn (mặc định), tự do trong bản sao của nó, hoặc toàn quyền trên máy
+  này. Phần mỗi lựa chọn với tới được hiện cho cả ba trước khi chọn. Chưa hiện lựa chọn nào là đã chọn cho tới khi node
+  cho biết giá trị đang lưu. Không chọn được mức tự do trong bản sao ở nơi máy không giữ được agent trong đó, và lý do
+  nằm ngay bên cạnh.
+
+**Bản sao agent đã làm việc**
+
+- từng bản sao kèm dự án và agent, việc người dùng đã yêu cầu, những gì chỉ có ở đó, dung lượng, lần đổi cuối và đường dẫn;
+- mở thư mục của nó, trên máy Clark đang chạy, hoặc xoá nó. Bản sao không có gì riêng được xoá ngay. Bản sao còn việc bên
+  trong thì trước hết hiện, ngay trong hàng của nó, những gì sẽ mất và những gì ở lại, với tiêu điểm đặt ở nút giữ lại. Bản
+  sao đang dùng thì nói rõ điều đó và không xoá được;
+- khi từ chối, Clark nói đã giữ lại gì và vì sao, và đọc lại danh sách sau mỗi lần xoá.
 
 **Safety controls**
 

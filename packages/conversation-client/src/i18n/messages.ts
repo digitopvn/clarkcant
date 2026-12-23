@@ -17,6 +17,7 @@ import { SETTINGS_TAB_LABELS } from "@clarkcant/contracts";
 import type { LocaleChoice } from "./locale.ts";
 import { MESSAGES_THEMES_EN, MESSAGES_THEMES_VI } from "./messages-themes.ts";
 import { MESSAGES_CHANGELOG_EN, MESSAGES_CHANGELOG_VI } from "./messages-changelog.ts";
+import { MESSAGES_COMPOSITION_EN, MESSAGES_COMPOSITION_VI } from "./messages-composition.ts";
 import { MESSAGES_CREDENTIALS_EN, MESSAGES_CREDENTIALS_VI } from "./messages-credentials.ts";
 import { MESSAGES_DECISION_PROVIDER_EN, MESSAGES_DECISION_PROVIDER_VI } from "./messages-decision-provider.ts";
 import { MESSAGES_DESKTOP_CONTEXT_EN, MESSAGES_DESKTOP_CONTEXT_VI } from "./messages-desktop-context.ts";
@@ -26,6 +27,7 @@ import { MESSAGES_MACHINES_EN, MESSAGES_MACHINES_VI } from "./messages-machines.
 import { MESSAGES_PHOTO_SERVICE_EN, MESSAGES_PHOTO_SERVICE_VI } from "./messages-photo-service.ts";
 import { MESSAGES_PROVIDERS_EN, MESSAGES_PROVIDERS_VI } from "./messages-providers.ts";
 import { MESSAGES_MODEL_PICKER_EN, MESSAGES_MODEL_PICKER_VI } from "./messages-model-picker.ts";
+import { MESSAGES_SAVED_TOOLS_EN, MESSAGES_SAVED_TOOLS_VI } from "./messages-saved-tools.ts";
 import { MESSAGES_SETTINGS_VI, MESSAGES_SETTINGS_EN } from "./messages-settings.ts";
 import { MESSAGES_SHELL_EN, MESSAGES_SHELL_VI } from "./messages-shell.ts";
 import { MESSAGES_SURFACE_STATUS_EN, MESSAGES_SURFACE_STATUS_VI } from "./messages-surface-status.ts";
@@ -35,6 +37,7 @@ import { MESSAGES_WEB_ACCESS_EN, MESSAGES_WEB_ACCESS_VI } from "./messages-web-a
 export const MESSAGES_VI = {
   ...MESSAGES_THEMES_VI,
   ...MESSAGES_CHANGELOG_VI,
+  ...MESSAGES_COMPOSITION_VI,
   ...MESSAGES_CREDENTIALS_VI,
   ...MESSAGES_DECISION_PROVIDER_VI,
   ...MESSAGES_DESKTOP_CONTEXT_VI,
@@ -43,6 +46,7 @@ export const MESSAGES_VI = {
   ...MESSAGES_PHOTO_SERVICE_VI,
   ...MESSAGES_PROVIDERS_VI,
   ...MESSAGES_MODEL_PICKER_VI,
+  ...MESSAGES_SAVED_TOOLS_VI,
   ...MESSAGES_SETTINGS_VI,
   ...MESSAGES_SHELL_VI,
   ...MESSAGES_TIMELINE_VI,
@@ -89,6 +93,7 @@ export type MessageKey = keyof typeof MESSAGES_VI;
 export const MESSAGES_EN = {
   ...MESSAGES_THEMES_EN,
   ...MESSAGES_CHANGELOG_EN,
+  ...MESSAGES_COMPOSITION_EN,
   ...MESSAGES_CREDENTIALS_EN,
   ...MESSAGES_DECISION_PROVIDER_EN,
   ...MESSAGES_DESKTOP_CONTEXT_EN,
@@ -97,6 +102,7 @@ export const MESSAGES_EN = {
   ...MESSAGES_PHOTO_SERVICE_EN,
   ...MESSAGES_PROVIDERS_EN,
   ...MESSAGES_MODEL_PICKER_EN,
+  ...MESSAGES_SAVED_TOOLS_EN,
   ...MESSAGES_SETTINGS_EN,
   ...MESSAGES_SHELL_EN,
   ...MESSAGES_TIMELINE_EN,

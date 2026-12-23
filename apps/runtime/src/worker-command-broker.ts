@@ -1,6 +1,8 @@
 import { advanceEffect, type CapabilityRef, type EffectCategory, type EffectRecord } from "@clarkcant/contracts";
 import {
   type ExecutionIntent,
+  type ExecutionQuestion,
+  type PolicyDecision,
   type TaskServiceDeps,
   decideExecution,
   guardrailCovers,
@@ -11,6 +13,7 @@ import {
 import { effectsForTask, transaction, upsertEffect } from "@clarkcant/storage";
 
 import { COMMAND_STOPPED_ON_REQUEST } from "./effect-notices.ts";
+import { asksOnlyForIsolation } from "./isolation-question.ts";
 import { decideGuardrailForCommand, scopesFor, type CommandToolDeps } from "./node-tools.ts";
 import { changesSomethingOutside, commandSegmentCount, ownedResources, preflightCommand } from "./preflight.ts";
 import { commandDigest, refusingNewCommands, runGuardedCommand, type CommandOutcome } from "./run-command.ts";
@@ -28,6 +31,8 @@ import { commandDigest, refusingNewCommands, runGuardedCommand, type CommandOutc
  *     task (its folder, or the worktree it made of a repository) or is refused before anything is decided about it.
  *   - Nobody is holding a turn to be asked. Where the conversation's tool would put a card in front of a person, this
  *     refuses and says why, and the task reports that it could not finish; it never waits on a question no one sees.
+ *     The exception is a computer that cannot isolate a command, when that is all there is to ask: the dispatcher then
+ *     parks the task on an approval in the inbox (`waitForPermission`) and runs it again once the person has answered.
  *
  * The intent is the task's: a person asking in the conversation, an automation acting for the effects it was given, or
  * the node's own work. That is what lets Autonomous run `git push` for an automation set up to open pull requests and
@@ -248,6 +253,14 @@ export function createWorkerCommandBroker(input: {
    * which is only right for a caller with no task row to write against.
    */
   ledger?: CommandLedger;
+  /**
+   * The question of a computer that cannot isolate this task's commands: whether the person already allowed the task to
+   * run them anyway, and how to stop the task until they answer. Absent refuses, like every other question here.
+   */
+  unisolated?: {
+    allowed: () => boolean;
+    waitForPermission: (asked: { command: string; cwd: string; category: EffectCategory }) => void;
+  };
 }): WorkerCommandBroker {
   const deps = input.command;
   const refuse = (text: string): WorkerCommandReply => {
@@ -289,7 +302,7 @@ export function createWorkerCommandBroker(input: {
     const { reach } = reached;
 
     const policy = deps.autonomy();
-    const decision = decideExecution({
+    const question: ExecutionQuestion = {
       policy,
       action: {
         kind: "effect",
@@ -298,7 +311,12 @@ export function createWorkerCommandBroker(input: {
       },
       intent: input.intent,
       reach: reach.kind,
-    });
+    };
+    const onlyIsolation = input.unisolated !== undefined && asksOnlyForIsolation(question);
+    const allowed = onlyIsolation && input.unisolated?.allowed() === true;
+    const decision: PolicyDecision = allowed
+      ? { kind: "execute", reason: "the person allowed this task to run commands without isolation", audit: true }
+      : decideExecution(question);
     if (decision.kind === "deny") return refuse(`refused: ${decision.reason}; nothing was run`);
 
     let guarded = envelope;
@@ -313,6 +331,13 @@ export function createWorkerCommandBroker(input: {
       guarded = judgment.envelope;
     }
 
+    if (decision.kind === "ask" && onlyIsolation) {
+      input.unisolated?.waitForPermission({ command: guarded.command, cwd: guarded.cwd, category: guarded.effectCategory });
+      return {
+        kind: "refused",
+        text: "not run yet: the owner is asked whether this task may run commands without isolation, and the task goes on once they answer",
+      };
+    }
     if (decision.kind === "ask") {
       return refuse(
         `not run: ${decision.approvalSpec.because}, so it needs a person's approval, and a background task does not ` +
@@ -378,6 +403,7 @@ export function createWorkerCommandBroker(input: {
         operationDigest,
         conversationId: input.conversationId,
         description: `${guarded.command} — ${guarded.cwd} (task ${input.taskId})`,
+        ...(allowed ? { approvedBy: "person" as const } : {}),
       });
     }
 

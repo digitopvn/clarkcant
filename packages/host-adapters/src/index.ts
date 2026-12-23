@@ -190,8 +190,9 @@ export function redactForLog(input: string): string {
  * ------------------------------------------------------------------ */
 
 export interface PlatformCapabilities {
-  os: "macos" | "linux" | "web";
-  /** Whether a display server is present. A headless VPS has none. */
+  /** `web` is any host that is none of the three this node runs on. */
+  os: "macos" | "linux" | "windows" | "web";
+  /** Whether a display server is present. A headless VPS has none; macOS and Windows bring their own. */
   hasDisplay: boolean;
   accessibilityPermission: "granted" | "denied" | "unknown" | "not-applicable";
   screenCapturePermission: "granted" | "denied" | "unknown" | "not-applicable";
@@ -212,10 +213,10 @@ export function probePlatformCapabilities(env: {
   hasDisplayEnv: boolean;
   containerRuntimeAvailable: boolean;
 }): PlatformCapabilities {
-  const os = env.platform === "darwin" ? "macos" : env.platform === "linux" ? "linux" : "web";
+  const os = env.platform === "darwin" ? "macos" : env.platform === "linux" ? "linux" : env.platform === "win32" ? "windows" : "web";
   return {
     os,
-    hasDisplay: os === "macos" ? true : env.hasDisplayEnv,
+    hasDisplay: os === "macos" || os === "windows" ? true : env.hasDisplayEnv,
     // macOS permissions cannot be read without triggering a system prompt, so the
     // honest value is "unknown" until the driver actually tries.
     accessibilityPermission: os === "macos" ? "unknown" : "not-applicable",
@@ -238,6 +239,9 @@ export function driverUsable(
 ): { usable: true } | { usable: false; reason: string } {
   if (driver === "computer-macos" && capabilities.os !== "macos") {
     return { usable: false, reason: "the macOS native driver cannot run on this host's operating system" };
+  }
+  if (driver === "computer-linux-desktop" && capabilities.os !== "linux") {
+    return { usable: false, reason: "the Linux desktop driver cannot run on this host's operating system" };
   }
   if (driver === "computer-linux-desktop" && !capabilities.hasDisplay) {
     return {

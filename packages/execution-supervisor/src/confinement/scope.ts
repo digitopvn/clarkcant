@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 
 /**
  * What one process, and everything it starts, may touch.
@@ -23,6 +23,14 @@ export interface ExecutionScope {
   hidden: readonly string[];
   /** A private folder on the host that the process sees as its temp directory. */
   tempDir: string;
+  /**
+   * What the process may do to the Git data of its checkouts, wherever that is kept. Absent, it reads and writes it, as
+   * a person's own command does. `read-only` is for a process that is not doing the person's bidding word by word: Git
+   * runs what its hooks and settings name, so whoever can write them has something run later, outside.
+   */
+  git?: "read-only";
+  /** Files and folders directly inside a writable folder that stay as they are: not changed, moved, removed or replaced. */
+  fixed?: readonly string[];
 }
 
 /** Whether `candidate` is `root` or sits below it. Both are absolute paths already resolved by the caller. */
@@ -75,6 +83,9 @@ export function createExecutionScope(input: {
   readable?: readonly string[];
   hidden?: readonly string[];
   tempDir: string;
+  git?: "read-only";
+  /** May name something that is not there, which is then kept from being made where the system can do that. */
+  fixed?: readonly string[];
 }): ExecutionScope {
   const resolved = (path: string): string => {
     const real = isAbsolute(path) ? realPath(path) : undefined;
@@ -82,12 +93,25 @@ export function createExecutionScope(input: {
     if (dirname(real) === real) throw new Error("an execution scope cannot hold a whole file system");
     return real;
   };
+  const writable = distinct(input.writable.map(resolved));
+  // The name itself is kept and only its folder resolved: what stays is that name, even when it is a link.
+  const fixed = distinct((input.fixed ?? []).map((path) => join(resolved(dirname(path)), basename(path))));
+  // Any folder in between could be moved aside with everything in it, and another put in its place.
+  if (fixed.some((path) => !writable.includes(dirname(path)))) throw new Error("only something directly inside a writable folder can be kept as it is");
   return {
-    writable: distinct(input.writable.map(resolved)),
+    writable,
     readable: distinct((input.readable ?? []).map(resolved)),
     hidden: distinct((input.hidden ?? []).filter(isAbsolute).map(realPathOfIntended)),
     tempDir: resolved(input.tempDir),
+    ...(input.git === undefined ? {} : { git: input.git }),
+    ...(fixed.length === 0 ? {} : { fixed }),
   };
+}
+
+/** Everything a scope keeps as it is, the entrance to a read-only checkout's Git data included. */
+export function fixedIn(scope: ExecutionScope): string[] {
+  const entrances = scope.git === "read-only" ? scope.writable.map((folder) => join(folder, ".git")) : [];
+  return distinct([...(scope.fixed ?? []), ...entrances]);
 }
 
 /** Whether a real path is inside the folders a scope names, and not inside one it hides. */
