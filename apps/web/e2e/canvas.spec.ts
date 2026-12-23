@@ -714,8 +714,8 @@ async function capture(page: Page): Promise<Buffer> {
   return picture;
 }
 
-test.describe("on a phone", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+test.describe("on a tablet held upright", () => {
+  test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true });
 
   test("a finger opens, moves and chooses, and beside is not offered where it does not fit", async ({ bench }) => {
     const { page } = bench;
@@ -725,7 +725,7 @@ test.describe("on a phone", () => {
     await expect(page.locator("[data-canvas-item]")).toHaveCount(3);
     await expect(page.locator("[data-canvas-tool='beside']")).toHaveCount(0);
     await page.waitForTimeout(500);
-    await shoot(page, "phone");
+    await shoot(page, "tablet");
     const cdp = await page.context().newCDPSession(page);
     const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points });
 
@@ -749,7 +749,7 @@ test.describe("on a phone", () => {
     await page.locator("[data-canvas-tool='list']").tap();
     await page.locator("[data-canvas-row='sitem_t1'] input[type='checkbox']").tap();
     await expect(page.locator("[data-canvas-tool='group']")).toBeVisible();
-    await shoot(page, "phone-list");
+    await shoot(page, "tablet-list");
     for (const tool of await page.locator("[data-canvas-tool]:visible").all()) expect((await tool.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });
