@@ -122,6 +122,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/voice-live",
     "/widget-dev",
     "/work",
+    "/workspace",
   ),
 ];
 
