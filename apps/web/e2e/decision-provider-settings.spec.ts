@@ -212,7 +212,17 @@ test("the TypeSafe key has one control: its card points to the Credentials list 
   expect(await nodeView(request)).not.toContain(TYPESAFE_KEY);
 
   // Removed there, the card goes back to no key, again without a reload.
-  await row.locator("[data-credential-remove='typesafe']").click();
+  // It takes something away, so it has the colour of every button that does.
+  const remove = row.locator("[data-credential-remove='typesafe']");
+  await expect(remove).toBeEnabled();
+  expect(await remove.evaluate((button) => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = "var(--cc-danger)";
+    const danger = getComputedStyle(probe).color;
+    probe.remove();
+    return getComputedStyle(button).color === danger;
+  })).toBe(true);
+  await remove.click();
   await expect(typesafe).toHaveAttribute("data-decision-key-source", "none", { timeout: 10_000 });
   await expect(current).toHaveAttribute("data-decision-status", "no-credential");
 });

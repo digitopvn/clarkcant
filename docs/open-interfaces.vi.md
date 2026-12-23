@@ -657,7 +657,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` và `expiresAt`. Trường này cho biết ảnh đó đang
   chờ người dùng, chưa phải ảnh đã chụp. Ứng dụng máy tính chụp một vùng kèm `shotId` để tham chiếu mang theo mã này,
   rồi gọi `POST /tasks/{taskId}/desktop-shot` với `version: 1`, `conversationId`, `shotId`, nguyên tham chiếu vùng chụp
-  trong `ref` và ảnh PNG trong `contentBase64` (tối đa 8 MiB). [Host](../apps/runtime/src/desktop-shot.ts) trả `200`
+  trong `ref`, số mili giây tham chiếu đó còn hiệu lực theo đồng hồ của chính máy chụp trong `remainingMs` và ảnh PNG
+  trong `contentBase64` (tối đa 8 MiB). Node đếm lùi khoảng đó từ lúc ảnh đến lần đầu và không bao giờ so giờ của hai
+  máy. [Host](../apps/runtime/src/desktop-shot.ts) trả `200`
   kèm `card` xem trước riêng. Gửi lại đúng ảnh đó sẽ nhận lại đúng thẻ cũ. Các mã từ chối: `400 INVALID_SCHEMA`,
   `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` khi máy yêu cầu, `409` với `SHOT_MISMATCH`, `CAPTURE_CHANGED`,
   `SHOT_TAKEN` hoặc `SHOT_BUSY`, `410` với `SHOT_NOT_WAITING` hoặc `CAPTURE_EXPIRED` và `422 CAPTURE_REFUSED` khi ảnh
@@ -924,7 +926,11 @@ chặn việc xoá. Foreign key vẫn bật; các row của hội thoại, tệp
 nhưng chưa đính kèm), grant và hàng đợi dọn tệp commit cùng nhau. Tệp vật lý chỉ bị xoá sau commit; byte dùng chung
 được giữ lại. Tệp đang khoá nằm trong hàng đợi dọn lúc khởi động/định kỳ; `pendingFiles` báo số tệp còn chờ.
 
-Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp và hạn mức. Bộ nhớ đã lưu, tài nguyên độc lập, nhật ký phiên
+Tệp phiên của chính model cho hội thoại đó cũng được xoá như vậy, cùng row của chúng và những gì đã lập chỉ mục từ
+chúng. Tệp có từ trước khi node ghi lại nó thuộc hội thoại nào được nhận ra qua các tin nhắn mà nó trả lời; tệp không khớp
+hội thoại nào, hoặc khớp hai hội thoại, được giữ nguyên.
+
+Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp và hạn mức. Bộ nhớ đã lưu, tài nguyên độc lập
 và lịch sử kiểm toán/đồng bộ chỉ ghi thêm vẫn còn. Client chỉ chuyển sang hội thoại mới khi xoá thành công. Mất phản hồi
 mạng nghĩa là chưa rõ kết quả, nên tải lại trước khi thử lại. MCP, relay WebSocket và `clarkcant api` từ chối route xoá
 cùng route xác nhận bằng `403 PERSON_ONLY`; app intent do agent yêu cầu cũng không được xoá.

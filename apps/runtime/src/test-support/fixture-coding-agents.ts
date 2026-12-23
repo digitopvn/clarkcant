@@ -26,13 +26,14 @@ export function codingAgentFixtureCall(sentence: string): Record<string, unknown
 
 export async function codingAgentFixtureReply(
   services: CodingAgentToolDeps["services"],
-  turn: { conversationId: string; principalId: string; text: string; userMessageId: string; origin: TurnOrigin | undefined },
+  turn: { conversationId: string; principalId: string; text: string; userMessageId: string; origin: TurnOrigin | undefined } & Pick<CodingAgentToolDeps, "pointedAt">,
 ): Promise<string | undefined> {
   const call = codingAgentFixtureCall(turn.text);
   if (call === undefined) return undefined;
   const tool = createCodingAgentTool({
     services, conversationId: turn.conversationId, principalId: turn.principalId,
     origin: () => turn.origin, userMessageId: () => turn.userMessageId, signal: () => new AbortController().signal,
+    ...(turn.pointedAt && { pointedAt: turn.pointedAt }),
   });
   return (await tool.execute(call, {} as never)).text;
 }

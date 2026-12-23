@@ -797,10 +797,11 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     // What the session's model may be sent, read from the pool when the session starts.
     allowedDataClasses: (model) =>
       allowedDataClassesForModel(readModelPool(runtime.db, runtime.identity.ownerPrincipalId), model),
-    onSessionFile: ({ sessionId, sessionFile }) => {
+    onSessionFile: ({ sessionId, sessionFile, conversationId }) => {
       registerSessionFile(sessions, {
         sessionId,
         principalId: runtime.identity.ownerPrincipalId,
+        ...(conversationId === undefined ? {} : { conversationId }),
         path: sessionFile,
       });
     },

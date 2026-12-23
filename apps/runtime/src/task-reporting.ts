@@ -11,7 +11,7 @@ import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
 import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
-import { aboutTask, workOf } from "./machine-names.ts";
+import { workOf } from "./machine-names.ts";
 import { readmeDraftAnswer } from "./peer-answers.ts";
 import { draftLocationMessageId, readmeTaskCard } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
@@ -30,7 +30,7 @@ type TaskSettledReport = Parameters<TaskDispatcherDeps["onSettled"]>[0] & { bloc
 /** Why a task another machine handed over did not start here, as that machine can say it in its own owner's words. */
 function notRunCode(reason: TaskSettledReport["reason"]): { code?: RouteRejectionCode } {
   if (reason?.code === "capability-busy" || reason?.code === "queue-full") return { code: "AT_CAPACITY" };
-  return reason?.code === "no-model" || reason?.code === "shutting-down" ? { code: "CAPABILITY_NOT_READY" } : {};
+  return reason?.code === "no-model" || reason?.code === "shutting-down" || reason?.code === "restarted-while-waiting" ? { code: "CAPABILITY_NOT_READY" } : {};
 }
 
 /** The caller looks up the stable location ID. Older drafts had a separate, single-text reply there. */
@@ -54,7 +54,7 @@ export function reportPinnedLocation(
   if (messageById(services.runtime.db, conversationId, messageId)) return;
   appendHostReply(services, {
     messageId, conversationId,
-    text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
+    text: ownerHostText(services.runtime).tasks.retainedCheckout(workOf(services.runtime.db, taskId), path, branch),
     at: services.conductor.now(),
   });
 }
@@ -80,7 +80,7 @@ export function taskDispatchReports(
       appendHostReply(services, {
         ...(id && !saved ? { messageId: id } : {}),
         conversationId,
-        text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
+        text: ownerHostText(services.runtime).tasks.retainedCheckout(workOf(services.runtime.db, taskId), path, branch),
         at: new Date().toISOString() as Instant,
       });
     },
@@ -93,7 +93,7 @@ export function taskDispatchReports(
       // Said ahead of the worker's own words, which may call it done.
       const branch = made !== undefined && madeReadmeDraft(services.runtime.db, made) ? managedBranchFor(taskId) : undefined;
       const draft = branch === undefined ? "" : hostText(language).tasks.readmeDraftOnly(branch) + " ";
-      const text = hostText(language).tasks.settled(outcome, aboutTask(services.runtime, taskId), draft + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
+      const text = hostText(language).tasks.settled(outcome, workOf(services.runtime.db, taskId), draft + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
       const review = outcome === "succeeded"
         ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
         : undefined;
@@ -150,7 +150,7 @@ export function taskDispatchReports(
       const at = new Date().toISOString() as Instant;
       appendHostReply(services, {
         conversationId,
-        text: ownerHostText(services.runtime).tasks.waitingApproval(aboutTask(services.runtime, taskId), message),
+        text: ownerHostText(services.runtime).tasks.waitingApproval(workOf(services.runtime.db, taskId), message),
         at,
       });
       // A task a peer handed over: its owner hears it waits here, and that only this node's owner decides.

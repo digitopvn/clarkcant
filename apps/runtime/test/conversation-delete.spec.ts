@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it } from "vitest";
 import { DEFAULT_EXECUTION_POLICY_CONFIG, type Instant, isPersonOnlyAppIntent, isPersonOnlyRoute } from "@clarkcant/contracts";
 import { setPreference } from "@clarkcant/core";
-import { type Database, MIGRATIONS, createConversation, getConversation, insertAttachment, insertBrokerArtifact, migrate, openDatabase, transaction } from "@clarkcant/storage";
+import { type Database, MIGRATIONS, createConversation, getConversation, insertAttachment, insertBrokerArtifact, listSessionFiles, migrate, openDatabase, transaction, upsertSessionFile } from "@clarkcant/storage";
 import { decideAppIntent, mintConfirmation, consumeConfirmation } from "../src/app-intents.ts";
 import { deleteConversation, grantConversationDeletion } from "../src/application/conversation-delete.ts";
 import { writeBlob } from "../src/blobs.ts";
@@ -81,6 +81,18 @@ it("reports locked bytes as pending and retries the durable cleanup without resu
   expect(getConversation(db, id)).toBeUndefined(); expect(existsSync(a.blobPath)).toBe(true);
   rmdirSync(a.blobPath); writeFileSync(a.blobPath, "released lock");
   expect(sweepConversationFileCleanup(deps())).toEqual({pending: 0}); expect(existsSync(a.blobPath)).toBe(false);
+});
+
+it("counts a session file it cannot remove yet as pending, and keeps its row until the file is gone", () => {
+  const path = join(dir, "sessions", "one.jsonl"); mkdirSync(join(path, "held"), {recursive: true});
+  upsertSessionFile(db, {sessionId: "sess_one", nodeId, principalId: owner, taskId: undefined, conversationId: id, path, byteSize: 0, ingestCursor: 0, lastIngestedAt: undefined, createdAt: AT, updatedAt: AT});
+  const result = remove();
+  expect(result).toMatchObject({deleted: true, pendingFiles: 1});
+  if (result.deleted) expect(result.readBack).not.toContain("session logs");
+  expect(listSessionFiles(db)).toHaveLength(1);
+  rmSync(path, {recursive: true}); writeFileSync(path, "released lock");
+  expect(sweepConversationFileCleanup(deps())).toEqual({pending: 0});
+  expect(existsSync(path)).toBe(false); expect(listSessionFiles(db)).toEqual([]);
 });
 
 it("keeps data while a widget action is aborting or a model turn still holds the conversation", () => {

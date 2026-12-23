@@ -2196,7 +2196,7 @@ What the node keeps:
   [conversation deletion](open-interfaces.md#conversation-deletion) releases them, their grants and attachments in one
   transaction. After commit, bytes no retained attachment, artifact, image, task evidence or message shares are removed.
   Failed file removals stay in a durable queue, retried at startup and on the 10-minute sweep; the result reports pending
-  cleanup. There is no Undo copy, so the quota is released immediately. Saved memory, independent resources, session logs
+  cleanup. There is no Undo copy, so the quota is released immediately. Saved memory, independent resources
   and audit history remain; this is not an erase-everything operation. Unfinished or uncertain work must be settled first.
 
 Tests: [artifacts.spec.ts](../packages/contracts/test/artifacts.spec.ts) for the rules,

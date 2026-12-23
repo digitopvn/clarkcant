@@ -284,7 +284,7 @@ export interface VoiceGatewayOptions {
     widgetContext?: () => string | undefined;
     widgetTarget?: ModelTurnInput["widgetTarget"];
     /** What the sentence points at, read again when the turn starts, and the host's word on how to use it. */
-    pointed?: { note: string; data: () => string };
+    pointed?: { note: string; data: () => string; things: NonNullable<ModelTurnInput["pointedAt"]> };
   }) => Promise<VoiceAnswerResult | undefined>;
   /** The sentence with a project name the owner corrected earlier put right, or nothing when there is none in it. */
   correctName?: (input: { conversationId: ConversationId; text: string }) => string | undefined;
@@ -2096,7 +2096,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         say(said);
         return;
       }
-      const pointed = meant?.kind === "data" ? { note: meant.note, data: meant.dataAtStart } : undefined;
+      const pointed = meant?.kind === "data" ? { note: meant.note, data: meant.dataAtStart, things: meant.pointedAt } : undefined;
       const resolveIntent = pointed || symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
         const resolved = resolveIntent({ text, conversationId: askIn, ...(openMiniApp === undefined ? {} : { openMiniApp }) });

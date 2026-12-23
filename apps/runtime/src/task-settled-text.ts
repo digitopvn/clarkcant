@@ -44,6 +44,8 @@ export type DispatchRefusal =
   /** A coding agent installed on this node: why it was not started, or did not finish. */
   | CodingAgentRefusal
   | { code: "shutting-down" }
+  /** The node went away while the task still waited for a place, so nothing of it ran. */
+  | { code: "restarted-while-waiting" }
   | { code: "queue-full"; running: number; waiting: number };
 
 /** Every reason a settled task's host-written message stands for: the conductor's, or this node's dispatcher's. */
@@ -109,6 +111,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return codingAgentProblemMessage(reason);
     case "shutting-down":
       return "this node is shutting down; the task was not run and can be retried once the node is back";
+    case "restarted-while-waiting":
+      return "this node restarted while the task was still waiting; the task was not run and can be retried";
     case "queue-full":
       return `this node already has ${String(reason.running)} task workers running and ${String(reason.waiting)} waiting, which is its limit; the task was not run and can be retried once one finishes`;
   }

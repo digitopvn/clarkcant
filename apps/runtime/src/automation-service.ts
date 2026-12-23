@@ -16,6 +16,7 @@ import {
 
 import { grantCovering, queueDelegate } from "./delegation.ts";
 import { type HostText, hostText, ownerHostText } from "./host-text.ts";
+import { peerName } from "./machine-names.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { ScheduledWait } from "./scheduled-project.ts";
@@ -295,7 +296,7 @@ export function startAutomationService(
           if (wait && run.reason !== why) setIntentRunState(deps.db, run.runId, "pending", now(), why);
           return;
         }
-        const text = words.parked(prepared.intent.summary, because, why, prepared.taskId);
+        const text = words.parked(prepared.intent.summary, because, why);
         say(prepared.intent.conversationId, text);
         tryRecordNodeNotice(services, {
           sourceKind: "automation",
@@ -316,7 +317,9 @@ export function startAutomationService(
       case "dispatch": {
         // Already marked started, together with the dispatch: from here the task is the dispatcher's to report. Left in
         // the inbox as well, because nobody asked for it just now: work that starts on its own is something to find.
-        const text = words.started(prepared.intent.summary, because, prepared.taskId, prepared.executionNodeId);
+        const { identity: { nodeId } } = services.runtime;
+        const elsewhere = prepared.executionNodeId === nodeId ? undefined : peerName(deps.db, prepared.executionNodeId, ownerHostText(services.runtime));
+        const text = words.started(prepared.intent.summary, because, elsewhere);
         say(prepared.intent.conversationId, text);
         tryRecordNodeNotice(services, {
           sourceKind: "automation",

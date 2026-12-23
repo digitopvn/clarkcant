@@ -100,7 +100,7 @@ describe("Remove", () => {
     // The vault's key wins over the environment's, so an environment key in use means nothing is saved here.
     expect(canRemoveCredential(FROM_ENVIRONMENT, "typesafe")).toBe(false);
     expect(canRemoveCredential(NONE, "typesafe")).toBe(false);
-    expect(drawRow(FROM_ENVIRONMENT)).toMatch(/<button type="button" class="cc-chip" disabled=""[^>]*data-credential-remove="typesafe"/);
+    expect(drawRow(FROM_ENVIRONMENT)).toMatch(/<button type="button" class="cc-action" data-tone="danger" disabled=""[^>]*data-credential-remove="typesafe"/);
     expect(drawRow(FROM_VAULT)).not.toMatch(/disabled=""[^>]*data-credential-remove="typesafe"/);
   });
 

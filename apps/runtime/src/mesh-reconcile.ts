@@ -27,6 +27,7 @@ import {
 } from "@clarkcant/storage";
 
 import { settleReconciledHere } from "./delegation.ts";
+import { settleLostResults } from "./delegation-handlers.ts";
 import { ownerHostText } from "./host-text.ts";
 import { peerName, quotedWork } from "./machine-names.ts";
 import { type PeerAnswer, askPeerTask } from "./mesh-peer-client.ts";
@@ -234,6 +235,8 @@ function takeAnswer(services: MeshServices, now: () => Instant, open: { route: H
   const at = now();
   if (!answer.ok) {
     const silenceChanged = markTaskSilence(db, { taskId, silent: true, at });
+    // The other machine turns this one away, or this one ended the pairing: nothing more will be heard of the task.
+    if (answer.code === "NODE_UNKNOWN") settleLostResults(services, now)({ peerNodeId: open.route.nodeId, taskId, unpaired: true });
     const last = lastWord(services, open.route, at);
     const text = answer.code === "NODE_UNKNOWN" ? `${say.rejected("NODE_UNKNOWN", label, false)} ${last}` : say.noAnswer(label, last);
     return { text: `${text} ${say.silentChoices}`, answered: false, silenceChanged };
@@ -358,6 +361,11 @@ export function watchMeshTasks(services: MeshServices, now: () => Instant, timin
     const answer = await askPeerTask({ db, identity: services.runtime.identity, ...client }, open.route.nodeId, taskId);
     // This node closed while the other one was answering: the next start asks again.
     if (!db.isOpen) return;
+    // Said with the task's outcome, once, and not as a machine that may come back on its own.
+    if (!answer.ok && answer.code === "NODE_UNKNOWN") {
+      takeAnswer(services, now, open, answer);
+      return;
+    }
     if (!answer.ok) {
       const since = failingSince.get(taskId) ?? nowMs;
       failingSince.set(taskId, since);
@@ -365,8 +373,7 @@ export function watchMeshTasks(services: MeshServices, now: () => Instant, timin
       const at = now();
       if (!markTaskSilence(db, { taskId, silent: true, at })) return;
       const last = lastWord(services, open.route, at);
-      const why = answer.code === "NODE_UNKNOWN" ? `${say.rejected("NODE_UNKNOWN", label, false)} ` : "";
-      tell(open.route, open.task.conversationId, `${why}${say.wentSilent({ label, work: quotedWork(open.task.goal), last })} ${say.silentChoices}`, say.silentTitle(label), at);
+      tell(open.route, open.task.conversationId, `${say.wentSilent({ label, work: quotedWork(open.task.goal), last })} ${say.silentChoices}`, say.silentTitle(label), at);
       return;
     }
     failingSince.delete(taskId);

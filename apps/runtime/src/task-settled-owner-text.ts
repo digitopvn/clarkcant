@@ -100,6 +100,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
       return codingAgentProblemText(reason, "en");
     case "shutting-down":
       return "ClarkCant on this machine is shutting down; the task was not run and can be retried once it is back";
+    case "restarted-while-waiting":
+      return "ClarkCant on this machine restarted while the task was still waiting; it was not run, and you can ask for it again";
     case "queue-full":
       return `this machine already has ${String(reason.running)} task workers running and ${String(reason.waiting)} waiting, which is its limit; the task was not run and can be retried once one finishes`;
   }
@@ -169,6 +171,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return codingAgentProblemText(reason, "vi");
     case "shutting-down":
       return "ClarkCant trên máy này đang tắt; việc chưa được chạy và có thể thử lại khi nó chạy lại";
+    case "restarted-while-waiting":
+      return "ClarkCant trên máy này khởi động lại khi việc còn đang chờ; việc chưa được chạy và bạn có thể yêu cầu lại";
     case "queue-full":
       return `máy này đã có ${String(reason.running)} worker đang chạy và ${String(reason.waiting)} việc đang chờ, là mức tối đa; việc chưa được chạy và có thể thử lại khi có một việc xong`;
   }

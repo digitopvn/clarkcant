@@ -45,6 +45,7 @@ import { writeBlob } from "./blobs.ts";
 import type { HostText } from "./host-text.ts";
 import { peerName, workOf } from "./machine-names.ts";
 import type { NodeIdentity } from "./node.ts";
+import { KEPT_BECAUSE } from "./peer-answers.ts";
 import { outboundPeerToken } from "./peers.ts";
 import type { TaskOutputFile } from "./task-dispatch.ts";
 
@@ -176,32 +177,32 @@ export function prepareDelegatedArtifacts(
   let total = 0;
   for (const output of outputs) {
     if (prepared.length >= DELEGATED_ARTIFACTS_MAX) {
-      left.push(`${output.name} (quá ${String(DELEGATED_ARTIFACTS_MAX)} tệp)`);
+      left.push(`${output.name} (${KEPT_BECAUSE.tooMany(String(DELEGATED_ARTIFACTS_MAX))})`);
       continue;
     }
     const mimeType = mimeTypeFor(output.name);
     if (!mimeTypePermitted(mimeType, RECEIVABLE_MIME_PREFIXES)) {
-      left.push(`${output.name} (loại ${mimeType} không được gửi về)`);
+      left.push(`${output.name} (${KEPT_BECAUSE.type(mimeType)})`);
       continue;
     }
     let bytes: Buffer;
     try {
       const size = statSync(output.path).size;
       if (size > DELEGATED_ARTIFACT_MAX_BYTES) {
-        left.push(`${output.name} (lớn hơn ${String(DELEGATED_ARTIFACT_MAX_BYTES)} byte)`);
+        left.push(`${output.name} (${KEPT_BECAUSE.tooLarge(String(DELEGATED_ARTIFACT_MAX_BYTES))})`);
         continue;
       }
       bytes = readFileSync(output.path);
     } catch {
-      left.push(`${output.name} (không còn đọc được)`);
+      left.push(`${output.name} (${KEPT_BECAUSE.unreadable()})`);
       continue;
     }
     if (createHash("sha256").update(bytes).digest("hex") !== output.sha256) {
-      left.push(`${output.name} (đã đổi sau khi việc ghi nó)`);
+      left.push(`${output.name} (${KEPT_BECAUSE.changed()})`);
       continue;
     }
     if (total + bytes.byteLength > budget) {
-      left.push(`${output.name} (vượt ${String(budget)} byte cho cả việc)`);
+      left.push(`${output.name} (${KEPT_BECAUSE.overTotal(String(budget))})`);
       continue;
     }
     const stored = writeBlob({ dataDir, bytes, extension: blobExtensionFor(output.name) });

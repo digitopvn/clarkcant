@@ -262,10 +262,10 @@ export function CredentialRowView({
         />
       </label>
 
-      <div className="cc-chip-row">
+      <div className="cc-command-actions">
         <button
           type="submit"
-          className="cc-chip"
+          className="cc-action"
           disabled={busy || draft.trim() === ""}
           data-credential-replace={entry.name}
         >
@@ -273,7 +273,8 @@ export function CredentialRowView({
         </button>
         <button
           type="button"
-          className="cc-chip"
+          className="cc-action"
+          data-tone="danger"
           disabled={busy || !canRemoveCredential(listing, entry.name)}
           data-credential-remove={entry.name}
           onClick={(event?: { currentTarget: Element }) => {

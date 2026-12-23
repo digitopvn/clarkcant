@@ -248,7 +248,7 @@ function blank() {
 }
 
 /** A rectangle of the person's screen, as their desktop app describes it after they drew the frame for this shot. */
-function captured(shotId: string | undefined, bytes = png(231, 0, 64), change: Record<string, unknown> = {}) {
+function captured(shotId: string | undefined, bytes = png(231, 0, 64), change: Record<string, unknown> = {}, remainingMs = 5 * 60_000) {
   const digest = digestSchema.parse("sha256:" + createHash("sha256").update(bytes).digest("hex"));
   const display = { displayId: "1", bounds: { x: 0, y: 0, width: 1280, height: 800 }, scaleFactor: 1, rotation: 0 as const };
   const ref = desktopContextRefSchema.parse({
@@ -259,7 +259,7 @@ function captured(shotId: string | undefined, bytes = png(231, 0, 64), change: R
     region: { rect: { x: 5, y: 6, width: 64, height: 64 }, unit: "px", origin: "top-left", scale: 1, width: 64, height: 64, digest, display, displaysRead: 1 },
     ...change,
   });
-  return { ref, contentBase64: bytes.toString("base64") };
+  return { ref, remainingMs, contentBase64: bytes.toString("base64") };
 }
 
 async function waitingShot(name = "Multix") {
@@ -345,13 +345,12 @@ describe("a dashboard that needs the person's own sign-in", () => {
       browser.request("POST", `/tasks/${taskId}/desktop-shot`, { version: 1, conversationId, shotId, ...picture }, { headers: { [COMPOSER_SURFACE_HEADER]: surface } });
     const { id, taskId, shot } = first;
     const good = captured(shot.shotId);
-    const past = new Date(Date.parse(node.services.conductor.now()) - 11 * 60_000).toISOString();
     const other = captured(shot.shotId, png(77, 0, 64));
     for (const [why, picture, status, code] of [
       ["taken for nothing in particular", captured(undefined), 409, "SHOT_MISMATCH"],
       ["taken for another shot", captured(second.shot.shotId), 409, "SHOT_MISMATCH"],
       ["not allowed to leave the desktop", captured(shot.shotId, undefined, { allowedOperations: ["preview"] }), 403, "CAPTURE_NOT_ALLOWED"],
-      ["expired", captured(shot.shotId, undefined, { observedAt: past }), 410, "CAPTURE_EXPIRED"],
+      ["expired", captured(shot.shotId, undefined, { handle: "dc_" + "0".repeat(32) }, 0), 410, "CAPTURE_EXPIRED"],
       ["other bytes than it says", { ...good, contentBase64: other.contentBase64 }, 409, "CAPTURE_CHANGED"],
       ["an empty screen", captured(shot.shotId, blank()), 422, "CAPTURE_REFUSED"],
       ["the homepage again", captured(shot.shotId, png(("https://multix.example.com".length * 7) % 200 + 13, 0, 64)), 422, "CAPTURE_REFUSED"],
@@ -382,6 +381,29 @@ describe("a dashboard that needs the person's own sign-in", () => {
     ]);
     // Nothing was stored or attached by itself.
     expect(allRows(node.services.runtime.db, "SELECT attachment_id FROM attachments")).toEqual([]);
+  });
+
+  it("counts the age of a picture on its own clock, however far the desktop's is from it", async () => {
+    const { id, taskId, shot } = await waitingShot();
+    const { conductor } = node.services;
+    const send = (picture: ReturnType<typeof captured>) =>
+      browser.request("POST", `/tasks/${taskId}/desktop-shot`, { version: 1, conversationId: id, shotId: shot.shotId, ...picture }, composer);
+    const clock = (minutes: number): string => new Date(Date.parse(conductor.now()) + minutes * 60_000).toISOString();
+    // A desktop that is ahead says this was only just taken, and that nothing of its time is left.
+    expect((await send(captured(shot.shotId, undefined, { handle: "dc_" + "0".repeat(32), observedAt: clock(20) }, 0))).json()["code"]).toBe("CAPTURE_EXPIRED");
+
+    // Sent again later, the same picture has the time it had when it first came, not that time over again.
+    const blankOne = captured(shot.shotId, blank(), {}, 60_000);
+    expect((await send(blankOne)).json()["code"]).toBe("CAPTURE_REFUSED");
+    const now = conductor.now;
+    vi.spyOn(conductor, "now").mockImplementation(() => new Date(Date.parse(now()) + 61_000).toISOString() as never);
+    expect((await send(blankOne)).json()["code"]).toBe("CAPTURE_EXPIRED");
+
+    // One that is behind says a fresh picture is long past.
+    const fresh = await send(captured(shot.shotId, undefined, { observedAt: clock(-20) }, 9 * 60_000));
+    expect(fresh.status, fresh.text).toBe(200);
+    // A minute old where it was taken, and not the twenty between the clocks.
+    expect(taskSummaryCardSchema.parse(fresh.json()["card"]).durationMs).toBeLessThan(2 * 60_000);
   });
 
   it("refuses the picture once the person takes the capture permission back", async () => {

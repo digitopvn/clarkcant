@@ -6,6 +6,7 @@ import {
   CODING_AGENT_INPUTS_MAX, RESOURCE_REFERENCE_LIMITS, instantSchema, sameReference, useOfReference, workspaceClientIdSchema, conversationIdSchema,
   type AttachmentRef, type Instant, type ResourceReference, type ResourceRefusalCode,
 } from "@clarkcant/contracts";
+import type { PointedThing } from "@clarkcant/core";
 import { getArtifact, getAttachment } from "@clarkcant/storage";
 
 import { extensionForMimeType } from "../artifact-transfer.ts";
@@ -64,12 +65,13 @@ export function chooseInputs(runtime: NodeRuntime, input: {
   conversationId: string;
   messageId: string;
   principalId: string;
-  /** What the turn bound besides attachments: references issued by this node, as they are. */
-  pointedAt: readonly ResourceReference[];
+  /** What the turn bound besides attachments: references issued by this node, as they are, and names without one. */
+  pointedAt: readonly PointedThing[];
   wanted: unknown;
   at: Instant;
 }): ChosenInputs {
-  const { conversationId, messageId, principalId, pointedAt, wanted, at } = input;
+  const { conversationId, messageId, principalId, wanted, at } = input;
+  const pointedAt = input.pointedAt.filter((one) => "handle" in one);
   const attached = attachmentRefsForMessage({ db: runtime.db, conversationId, messageId });
   const offered: (AttachmentRef | ResourceReference)[] = [
     ...attached, ...pointedAt.filter((one, index) => pointedAt.findIndex((other) => sameReference(one, other)) === index),
@@ -87,7 +89,7 @@ export function chooseInputs(runtime: NodeRuntime, input: {
       chosen.push(one);
     }
   }
-  const left: string[] = [];
+  const left = wanted === undefined ? input.pointedAt.flatMap((one) => ("handle" in one ? [] : [one.label])) : [];
   const inputs: AgentInput[] = [];
   for (const one of chosen) {
     const reference = "handle" in one ? one : attachmentReference(runtime, { attachment: one, conversationId, principalId, at });

@@ -256,7 +256,7 @@ export const desktopContextRefSchema = z
   });
 export type DesktopContextRef = z.infer<typeof desktopContextRefSchema>;
 
-/** The moment a reference stops working. The host decides; a client uses this to stop offering it. */
+/** The moment a reference stops working, on the clock of the desktop it is on and on no other. */
 export function desktopRefExpiresAt(ref: { observedAt: string; ttlMs: number }): number {
   return Date.parse(ref.observedAt) + ref.ttlMs;
 }
@@ -270,6 +270,8 @@ export const desktopShotRequestSchema = z.strictObject({
   conversationId: z.string().min(1).max(128),
   shotId: protectedShotIdSchema,
   ref: desktopContextRefSchema,
+  /** How long the reference still had when this was sent. The desktop's clock counts it, so the node never reads that clock. */
+  remainingMs: z.int().nonnegative(),
   contentBase64: z.string().min(1).max(Math.ceil((DESKTOP_SHOT_MAX_BYTES * 4) / 3) + 4),
 });
 export type DesktopShotRequest = z.infer<typeof desktopShotRequestSchema>;

@@ -644,7 +644,9 @@ The origin stays with the work it started:
   `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` and `expiresAt`. It says that this shot waits for
   the person. It is not a captured image. A desktop client captures a region with that `shotId`, so the reference
   carries it, and sends `POST /tasks/{taskId}/desktop-shot` with `version: 1`, `conversationId`, `shotId`, the unchanged
-  region reference as `ref` and the PNG as `contentBase64` (at most 8 MiB). The
+  region reference as `ref`, the milliseconds that reference still has on the desktop's own clock as `remainingMs`, and
+  the PNG as `contentBase64` (at most 8 MiB). The node counts that time down from when the picture first came and never
+  compares the two computers' time of day. The
   [host](../apps/runtime/src/desktop-shot.ts) answers `200` with a separate preview `card`. Sending the same picture
   again returns the same card. Refusals: `400 INVALID_SCHEMA`, `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` for a
   machine surface, `409` `SHOT_MISMATCH`, `CAPTURE_CHANGED`, `SHOT_TAKEN` or `SHOT_BUSY`, `410` `SHOT_NOT_WAITING` or
@@ -898,7 +900,11 @@ keys stay enabled; conversation-owned rows, attachments, all widget artifacts (i
 files), grants and cleanup jobs commit together. Physical files are removed only after commit; shared bytes stay.
 Locked files remain queued for startup/periodic cleanup, and `pendingFiles` says how many are still waiting.
 
-There is no Undo copy: deletion releases retained files and quota. Saved memory, independent resources, session logs
+The model's own session files for the conversation go the same way, with their rows and what was indexed from them. A
+file from before the node noted whose it was is recognised by the messages it answers; one that matches no conversation,
+or two, stays.
+
+There is no Undo copy: deletion releases retained files and quota. Saved memory, independent resources
 and append-only audit/replication history remain. The client starts a fresh conversation only after success. A lost
 network reply means the result is unknown, so reload before retrying. MCP, the WebSocket relay and `clarkcant api`
 refuse the delete route and confirmation with `403 PERSON_ONLY`; agent app intents cannot delete either.
