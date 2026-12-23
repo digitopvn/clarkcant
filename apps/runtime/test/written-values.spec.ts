@@ -5,7 +5,7 @@ import { writtenText } from "../src/written-values.ts";
 /** Whether a value stands in what somebody wrote, in the way either language writes it. */
 
 const holds = (text: string, value: string | number, type: "number" | "text" | "date" = typeof value === "number" ? "number" : "text", locale: "vi" | "en" = "vi") =>
-  writtenText(text, locale).holds(value, type);
+  writtenText(text, locale, "2026-02-01T09:00:00.000Z").holds(value, type);
 
 describe("finding a value in somebody's own words", () => {
   it.each([
@@ -17,6 +17,14 @@ describe("finding a value in somebody's own words", () => {
     ["thuê nhà 12 triệu", 12],
     ["vé 1tr2 một người", 1_200_000],
     ["vé 1 triệu 250 một người", 1_250_000],
+    ["vé 1 triệu 250.", 1_250_000],
+    ["vé 1tr2, ăn 500k", 1_200_000],
+    ["phòng 500k 2 đêm", 500_000],
+    ["phòng 500k 2 đêm", 2],
+    ["mua 5 triệu 3 cái", 5_000_000],
+    ["$5k 3 times", 5_000],
+    ["2 triệu 50 nghìn", 2_050_000],
+    ["1 tỷ 50 triệu", 1_050_000_000],
     ["cỡ 2 triệu rưỡi", 2_500_000],
     ["2 triệu 500 nghìn", 2_500_000],
     ["about 1.5 million", 1_500_000],
@@ -45,20 +53,34 @@ describe("finding a value in somebody's own words", () => {
     ["mã A12B", 12],
     ["ngày 3 tháng 4", 7],
     ["không có số nào", 0],
+    ["vé 1tr2, ăn 500k", 1_000_000],
+    ["2 triệu 50 nghìn", 2_500_000],
+    ["1 tỷ 50 triệu", 1_500_000_000],
+    ["tổng 1.500.000.000 đồng", 1_500_000_001],
   ])("does not read “%s” as holding %d", (text, value) => {
     expect(holds(text, value)).toBe(false);
   });
 
-  it("takes a name when every word of it was said, with or without tone marks", () => {
+  it("takes a name when it was said as a name, with or without tone marks", () => {
     expect(holds("So sánh khách sạn Sông Hương và Mường Thanh giúp tôi", "Khách sạn Mường Thanh")).toBe(true);
     expect(holds("so sanh khach san song huong", "Khách sạn Sông Hương")).toBe(true);
     expect(holds("So sánh khách sạn Sông Hương", "Khách sạn Hoà Bình")).toBe(false);
+    // Every word was said, but nobody said this name.
+    expect(holds("so sánh báo giá của Hoà Phát và Việt Đức", "Việt Đức")).toBe(true);
+    expect(holds("so sánh báo giá của Hoà Phát và Việt Đức", "Hoà Đức")).toBe(false);
+    expect(holds("so sánh báo giá của Hoà Phát và Việt Đức", "Việt Phát")).toBe(false);
+    expect(holds(`Giao tại kho trong ngày. ${"Điều khoản chung của hợp đồng này. ".repeat(20)} Khách hàng chịu phí, không miễn trừ.`, "Giao hàng miễn phí")).toBe(false);
   });
 
   it("finds a day however it was written, and not one the words leave open", () => {
     expect(holds("bay ngày 3 tháng 4 năm 2026", "2026-04-03", "date")).toBe(true);
     expect(holds("bay 3/4", "2026-04-03", "date")).toBe(true);
     expect(holds("bay 3/4", "2026-03-04", "date")).toBe(false);
+    // A year nobody said is only ever one close by.
+    expect(holds("bay 3/4", "2027-04-03", "date")).toBe(true);
+    expect(holds("bay 3/4", "1987-04-03", "date")).toBe(false);
+    expect(holds("sinh 3/4/1987", "1987-04-03", "date")).toBe(true);
+    expect(holds("bảo hành đến 3/4/31", "2031-04-03", "date")).toBe(true);
     expect(holds("bay 03-04-26 nhé", "2026-04-03", "date")).toBe(true);
     expect(holds("flying April 3rd", "2026-04-03", "date", "en")).toBe(true);
     expect(holds("flying on 25/4, back 3 May 2026", "2026-05-03", "date", "en")).toBe(true);
