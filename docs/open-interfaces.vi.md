@@ -228,7 +228,7 @@ công bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các
 **Màn hình.** `shape` là `phone`, `tablet` hoặc `desktop`. `tells` chỉ đúng trên nhiều nhất một màn hình: màn hình hiện thông
 báo vừa tới. Đây là thông tin hiện diện, chỉ giữ trong bộ nhớ và bị quên 75 giây sau khi trang ngừng báo. Nó không bắt đầu
 lượt nào, không duyệt gì và không mang vị trí, độ phóng hay lựa chọn. Chỉ màn hình của người dùng mới dùng được:
-[machine surface](#mcp) bị từ chối với `403 PERSON_ONLY`. Nội dung gửi nằm trong
+các [bề mặt máy](#mcp) bị từ chối với `403 PERSON_ONLY`. Nội dung gửi nằm trong
 `packages/contracts/src/workspace-screens.ts`.
 
 **Revision và cursor.** `revision` đếm số thay đổi đã thực hiện trên một cảnh, dùng để hiển thị và so sánh. Nó không cho
