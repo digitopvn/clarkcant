@@ -53,7 +53,8 @@ export async function acceptDesktopShot(
   const bytes = Buffer.from(contentBase64, "base64");
   const digest = `sha256:${createHash("sha256").update(bytes).digest("hex")}` as const;
   const { width, height } = ref.region;
-  if (bytes.length > DESKTOP_SHOT_MAX_BYTES || bytes.length !== ref.sizeBytes || digest !== ref.region.digest || ref.revision !== "region:" + digest) {
+  const claimed = ref.region.digest;
+  if (bytes.length > DESKTOP_SHOT_MAX_BYTES || bytes.length !== ref.sizeBytes || digest !== claimed || ref.revision !== "region:" + digest) {
     return refuse(409, "CAPTURE_CHANGED", "This is not the picture the desktop app described. Take it again.");
   }
   const earlier = taken.get(source);
@@ -67,7 +68,7 @@ export async function acceptDesktopShot(
   try {
     // Looked at beside the public pictures, so the homepage again, or an empty screen, is not a dashboard.
     const { inspectCaptures } = await import("@clarkcant/browser-playwright");
-    const looks = await inspectCaptures([...source.frames.map(({ artifact }) => artifact), { bytes, width, height, digest, contentType: "image/png" }], signal);
+    const looks = await inspectCaptures([...source.frames.map(({ artifact }) => artifact), { bytes, width, height, digest: claimed, contentType: "image/png" }], signal);
     const look = looks.at(-1);
     if (!look?.ok || look.sourceDigest !== digest) {
       return refuse(422, "CAPTURE_REFUSED", "This picture is blank, repeats another one or cannot be read. Take it again.");

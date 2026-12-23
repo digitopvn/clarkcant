@@ -7,6 +7,7 @@
  */
 
 import type {
+  DesktopShotRequest,
   AppearanceResponse,
   AutonomySettings,
   ChangelogView,
@@ -52,6 +53,7 @@ import type {
 } from "@clarkcant/contracts";
 
 import {
+  desktopShotRequestSchema,
   codingAgentCopiesResponseSchema,
   codingAgentsResponseSchema,
   COMPOSER_SURFACE_HEADER,
@@ -2872,6 +2874,11 @@ export class GatewayClient {
     deadline.throwIfAborted();
     if (Date.parse(recorded.expiresAt) <= Date.now()) throw new GatewayError(410, "PREVIEW_EXPIRED", "Screenshot expired");
     return png;
+  }
+
+  /** Hand over a picture of the person's own screen for the one shot it was captured for. The node answers with its card. */
+  async takeDesktopShot(taskId: string, request: DesktopShotRequest): Promise<void> {
+    await this.#call("POST", `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/desktop-shot`, desktopShotRequestSchema.parse(request));
   }
 
   /*
