@@ -6,7 +6,7 @@ import { inflateSync } from "node:zlib";
 import { afterEach, describe, expect, it } from "vitest";
 
 import { digestSchema } from "@clarkcant/contracts";
-import { allRows, getTask, listTaskArtifacts } from "@clarkcant/storage";
+import { allRows, getPeer, getTask, listTaskArtifacts } from "@clarkcant/storage";
 
 import { maskProtectedPng } from "../../../packs/browser-playwright/src/inspect-captures.ts";
 import { blobPathForDigest } from "../src/blobs.ts";
@@ -167,8 +167,17 @@ describe("screenshots taken on one machine for a README on another", { timeout: 
   });
 
   it.each([
-    // The machine with the README still asks for the second picture, and is refused; or it no longer asks at all.
-    ["here", 1, (home: MeshNode, gpu: MeshNode) => home.ask("POST", `/peers/${identityOf(gpu).nodeId}/revoke`)],
+    // Told that the pairing ended, the machine with the README stops there and then, and asks for nothing more.
+    ["here", 0, async (home: MeshNode, gpu: MeshNode) => {
+      const ended = await home.ask("POST", `/peers/${identityOf(gpu).nodeId}/revoke`);
+      await waitUntil(() => typeof getPeer(gpu.services.runtime.db, identityOf(home).nodeId)?.revokedAt === "string", "the other machine to hear of it");
+      return ended;
+    }],
+    // One that cannot be told goes on asking, and is refused.
+    ["here, out of reach of the other machine,", 1, (home: MeshNode, gpu: MeshNode) => {
+      home.services.runtime.db.prepare("UPDATE peers SET endpoint = 'http://127.0.0.1:9' WHERE peer_node_id = ?").run(identityOf(gpu).nodeId);
+      return home.ask("POST", `/peers/${identityOf(gpu).nodeId}/revoke`);
+    }],
     ["on the machine with the README", 0, (home: MeshNode, gpu: MeshNode) => gpu.ask("POST", `/peers/${identityOf(home).nodeId}/revoke`)],
   ] as const)("stop at the next picture when sharing is ended %s half way, and the README stays as it was", async (where, refused, end) => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: adds });
@@ -193,10 +202,10 @@ describe("screenshots taken on one machine for a README on another", { timeout: 
     expect(read(join(gpu.root, "README.md"))).toBe(README);
     expect(existsSync(join(gpu.root, "docs"))).toBe(false);
     expect([shots.overview, shots.dashboard].map(({ digest }) => pulled(network.seen, digest))).toEqual([1, refused]);
-    if (where === "here") {
+    if (where.startsWith("here")) {
       const asked = await fetch(`${home.base}/peers/artifacts/${encodeURIComponent(shots.dashboard.digest)}`, { headers: { authorization: `Bearer ${asGpu}` } });
       expect(asked.status).toBe(401);
-      expect(said(gpu, onGpu).at(-1)).toContain("dashboard.png");
     }
+    if (refused === 1) expect(said(gpu, onGpu).at(-1)).toContain("dashboard.png");
   });
 });
