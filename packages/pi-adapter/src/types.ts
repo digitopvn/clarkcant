@@ -42,6 +42,10 @@ export interface WorkerBrief {
    * a symlink inside an approved root cannot resolve outside it (see `apps/worker/test/worker.spec.ts`).
    */
   projectRoots: string[];
+  /** In an isolated file-only run, show the single approved project root as "." without moving the session. */
+  projectRelativePaths?: boolean;
+  /** Use only host-supplied text in an isolated, in-memory session without tools, roots or personalization. */
+  textOnly?: boolean;
   /** Capability refs the worker may call. Anything else is not registered. */
   allowedCapabilityRefs: string[];
   /**
@@ -150,6 +154,13 @@ export interface ToolDefinition {
    */
   promptSnippet?: string;
   /**
+   * Rules for when to reach for this tool, added to the system prompt's guidelines while the tool is active.
+   *
+   * The snippet says what a tool does; a guideline says when to prefer it. A model that knows a tool exists but not that
+   * it is the expected answer to a kind of question keeps answering that question in prose.
+   */
+  promptGuidelines?: readonly string[];
+  /**
    * JSON Schema of the result's `structuredContent`, declared to Pi as the tool's `outputSchema`.
    *
    * Pi hands a structured value to a program that calls the tool (a codemode script) only when the tool declares one;
@@ -157,7 +168,8 @@ export interface ToolDefinition {
    * No session this adapter creates turns codemode on, so today the value is carried and guarded but not read.
    */
   outputSchema?: Record<string, unknown>;
-  execute: (params: Record<string, unknown>) => Promise<{
+  /** Opaque caller-supplied identity, separate from the arguments. Treat SDK IDs as untrusted provider input. */
+  execute: (params: Record<string, unknown>, callId?: string) => Promise<{
     text: string;
     /**
      * The result as data, for a program that calls the tool, matching `outputSchema`.

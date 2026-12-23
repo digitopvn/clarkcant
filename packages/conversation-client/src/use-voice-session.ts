@@ -1,10 +1,18 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+
+import { VOICE_PROJECT_SELECTION_VERSION, type ComposerReference } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
+import type { VoiceAttachments } from "./attachments.ts";
+import { desktopBridge } from "./desktop-compact.ts";
 import type { MessageKey } from "./i18n/messages.ts";
+import type { LiveVoiceReply } from "./live-reply.ts";
+import type { VoiceProject } from "./voice-session.ts";
+import type { WebsiteEditSelection, WebsiteReviews, WebsiteReviewSelection } from "./website-reviews.ts";
 
 /** How often the conversation is re-read while a spoken turn runs, at most. */
 const VOICE_REFRESH_INTERVAL_MS = 400;
+type ProjectReference = Extract<ComposerReference, { kind: "project" }>;
 
 export interface VoiceSessionState {
   /**
@@ -14,14 +22,19 @@ export interface VoiceSessionState {
    * belongs here rather than behind a disabled control.
    */
   voiceOpen: boolean;
+  /** The first voice gesture is waiting for a conversation. Capture has not started yet. */
+  voiceOpening: boolean;
+  voiceReply: LiveVoiceReply | undefined;
+  setVoiceReply: (reply: LiveVoiceReply | undefined) => void;
   setVoiceOpen: (open: boolean) => void;
+  selectedFiles: VoiceAttachments | undefined;
+  selectedProject: VoiceProject | undefined;
+  openVoiceWithProject: () => void;
+  websiteReview: WebsiteReviewSelection | undefined;
+  websiteEdit: WebsiteEditSelection | undefined;
+  openVoiceWithFiles: (files: VoiceAttachments) => void;
   /**
-   * Whether this window is showing the compact surface only.
-   *
-   * A test hook, and named as one: `?cc-compact=1` puts a browser into the presentation the
-   * desktop window takes when it shrinks, so the browser suite can prove that surface without
-   * pretending to have a shell. Nothing changes it, because the real path into it is the window
-   * resizing rather than anything in the document.
+   * The browser-only voice bar preview. Desktop presentation never starts capture.
    */
   compactSurface: boolean;
   /**
@@ -50,7 +63,10 @@ export interface VoiceSessionState {
 export interface VoiceSessionDeps {
   client: GatewayClient;
   conversationId: string | undefined;
+  project: ProjectReference | undefined;
+  websiteReviews?: WebsiteReviews;
   onConversationCreated: (conversationId: string) => void;
+  watchNewStart: () => () => boolean;
   onOpenFailed: (message: string) => void;
   refreshTimeline: () => void;
   /**
@@ -64,14 +80,57 @@ export interface VoiceSessionDeps {
 export function useVoiceSession({
   client,
   conversationId,
+  project,
+  websiteReviews,
   onConversationCreated,
+  watchNewStart,
   onOpenFailed,
   refreshTimeline,
   t,
 }: VoiceSessionDeps): VoiceSessionState {
-  const [voiceOpen, setVoiceOpen] = useState(false);
+  // The selection belongs to this opening only. Closing or leaving its conversation discards it.
+  const [voice, setVoice] = useState<{
+    client: GatewayClient;
+    conversationId: string;
+    files?: VoiceAttachments;
+    project?: VoiceProject & { reference: ProjectReference };
+    websiteReview?: WebsiteReviewSelection;
+    websiteEdit?: WebsiteEditSelection;
+  }>();
+  // Home clears the visible conversation while ordinary voice finishes its read-back.
+  // A selection ends immediately on leaving its conversation or losing the original chip.
+  const voiceOpen = voice?.client === client &&
+    (voice.conversationId === conversationId || (!voice.files && !voice.project && conversationId === undefined)) &&
+    (!voice.project || voice.project.reference === project);
+  const [voiceReply, setVoiceReply] = useState<LiveVoiceReply>();
+  useLayoutEffect(() => {
+    // A reopened microphone gets a new socket, even in the same conversation.
+    setVoiceReply(undefined);
+  }, [voice]);
+  const activeProject = useRef<string | undefined>(undefined);
+  const setVoiceOpen = useCallback((open: boolean) => {
+    if (!open) setVoice(undefined);
+    else if (conversationId !== undefined) {
+      // Read at the opening gesture, before React mounts the overlay or microphone permission can delay capture.
+      const websiteReview = websiteReviews?.capture();
+      const websiteEdit = websiteReviews?.captureEdit();
+      setVoice((current) => current ?? {
+        client, conversationId, ...(websiteReview && { websiteReview }), ...(websiteEdit && { websiteEdit }),
+      });
+    }
+  }, [client, conversationId, websiteReviews]);
+  const openVoiceWithFiles = (files: VoiceAttachments): void => {
+    // A ready chip was already stored in this conversation, including one made for the first upload.
+    if (conversationId !== undefined && !voiceOpen) setVoice({ client, conversationId, files });
+  };
+  useLayoutEffect(() => {
+    // Retire the revision in the same commit that hides the overlay, before the next socket event.
+    activeProject.current = voiceOpen ? voice?.project?.selection.revision : undefined;
+    if (voice !== undefined && !voiceOpen) setVoice(undefined);
+    return () => { activeProject.current = undefined; };
+  }, [voice, voiceOpen]);
   const [compactSurface] = useState(
-    () => new URLSearchParams(window.location.search).get("cc-compact") === "1",
+    () => desktopBridge() === undefined && new URLSearchParams(window.location.search).get("cc-compact") === "1",
   );
   const voiceRefreshTimer = useRef<number | undefined>(undefined);
 
@@ -90,35 +149,74 @@ export function useVoiceSession({
     [],
   );
 
-  const openVoice = useCallback(async (): Promise<string | undefined> => {
-    if (conversationId !== undefined) {
-      setVoiceOpen(true);
-      return undefined;
-    }
-    try {
-      const target = (await client.createConversation("Conversation")).conversationId;
-      onConversationCreated(target);
-      setVoiceOpen(true);
-      return undefined;
-    } catch (cause) {
-      // Said where the person is looking, and the microphone stays off: a session that cannot
-      // answer is worse than an honest refusal.
-      const reason =
-        cause instanceof Error ? t("voice.openFailed").replace("{message}", cause.message) : t("voice.openFailedGeneric");
-      onOpenFailed(reason);
-      return reason;
-    }
-  }, [client, conversationId, onConversationCreated, onOpenFailed, t]);
+  const [creating, setCreating] = useState<Promise<string | undefined>>();
+  // A host switch remounts the conversation. The old request must never write through to the new one.
+  const emptyStart = useRef<{ client: GatewayClient } | undefined>(undefined);
+  useLayoutEffect(() => {
+    // Identity changes even if a deleted token is typed back before createConversation returns.
+    emptyStart.current = conversationId === undefined ? { client } : undefined;
+    return () => { emptyStart.current = undefined; };
+  }, [client, conversationId, project]);
 
-  /*
-   * The compact surface opens voice by itself.
-   *
-   * A desktop window shrinking to the voice bar is the same act as pressing the voice button, so
-   * it goes through the same path and gets a conversation to answer in.
-   */
+  const openVoice = useCallback(async (reference?: ProjectReference): Promise<string | undefined> => {
+    if (creating !== undefined) return creating;
+    const revision = reference && crypto.randomUUID();
+    const openAt = (target: string): void => {
+      if (reference && revision) {
+        const { projectId, label } = reference;
+        setVoice({
+          client, conversationId: target,
+          project: {
+            reference,
+            selection: { version: VOICE_PROJECT_SELECTION_VERSION, conversationId: target, projectId, label, revision },
+            current: () => activeProject.current === revision,
+          },
+        });
+      } else if (conversationId !== undefined) setVoiceOpen(true);
+      else setVoice({ client, conversationId: target });
+    };
+    if (conversationId !== undefined) {
+      openAt(conversationId);
+      return undefined;
+    }
+    const sameStart = watchNewStart();
+    const start = emptyStart.current;
+    const stillHere = () => emptyStart.current?.client === client && sameStart() && (!reference || emptyStart.current === start);
+    const pending = client.createConversation("Conversation")
+      .then(({ conversationId: target }) => {
+        if (!stillHere()) return t("voice.openFailedGeneric");
+        onConversationCreated(target);
+        openAt(target);
+        return undefined;
+      })
+      .catch((cause: unknown) => {
+        const reason =
+          cause instanceof Error ? t("voice.openFailed").replace("{message}", cause.message) : t("voice.openFailedGeneric");
+        if (stillHere()) onOpenFailed(reason);
+        return reason;
+      })
+      .finally(() => setCreating(undefined));
+    setCreating(pending);
+    return pending;
+  }, [client, conversationId, creating, watchNewStart, onConversationCreated, onOpenFailed, setVoiceOpen, t]);
+
+  // A rerender after End must not open another session, even in the browser preview.
+  const previewStarted = useRef(false);
   useEffect(() => {
-    if (compactSurface) void openVoice();
+    if (!compactSurface || previewStarted.current) return;
+    previewStarted.current = true;
+    void openVoice();
   }, [compactSurface, openVoice]);
 
-  return { voiceOpen, setVoiceOpen, compactSurface, openVoice, scheduleVoiceRefresh };
+  return {
+    voiceOpen, voiceOpening: creating !== undefined, setVoiceOpen, selectedFiles: voice?.files,
+    voiceReply: voiceOpen && voice?.conversationId === conversationId ? voiceReply : undefined,
+    setVoiceReply,
+    selectedProject: voice?.project,
+    openVoiceWithProject: () => {
+      if (project && !voiceOpen && !creating) void openVoice(project);
+    },
+    websiteReview: voice?.websiteReview, websiteEdit: voice?.websiteEdit,
+    openVoiceWithFiles, compactSurface, openVoice, scheduleVoiceRefresh,
+  };
 }

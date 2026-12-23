@@ -61,7 +61,81 @@ export const COMPOSER_CSS = `
   font: inherit; line-height: 1; padding: 0 2px;
 }
 .cc-chip-remove:hover { color: var(--cc-text); }
+.cc-tray[data-attachment-chips] { align-items: center; }
+.cc-attachment-list {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: var(--cc-space-xs);
+  width: 100%; max-height: min(32vh, 18rem); overflow-y: auto; scrollbar-width: thin;
+  list-style: none; padding: 0; margin: 0;
+}
+.cc-attachment-list:has(> :only-child) { display: flex; width: auto; min-width: 0; }
+.cc-attachment-list > .cc-tray-chip {
+  min-width: 0; flex-wrap: wrap; border-radius: var(--cc-radius-card); padding-block: var(--cc-space-xs);
+}
+.cc-chip-index { color: var(--cc-text-muted); font-variant-numeric: tabular-nums; }
+.cc-chip-preview { width: 72px; height: 44px; object-fit: contain; border-radius: var(--cc-radius-badge); }
+.cc-chip-info { display: flex; flex-direction: column; min-width: 0; flex: 1 1 3rem; overflow-wrap: anywhere; }
+.cc-chip-reason { flex-basis: 100%; overflow-wrap: anywhere; }
+.cc-attachment-list button {
+  display: grid; place-items: center; flex: none; width: 28px; height: 28px;
+  border: none; border-radius: var(--cc-radius-pill); background: none;
+  padding: 0; color: var(--cc-text-muted); cursor: pointer;
+}
+.cc-attachment-list button[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+.cc-attachment-list button:is(:hover, :active):not([aria-disabled="true"]) {
+  color: var(--cc-text); background: color-mix(in oklab, var(--cc-text) 9%, transparent);
+}
+@media (pointer: coarse) {
+  .cc-attachment-list button { width: 44px; height: 44px; }
+}
+@media (max-width: 560px) {
+  .cc-chip-move .cc-icon { transform: rotate(90deg); }
+}
+@media (max-width: 360px) {
+  .cc-chip-preview { width: 44px; }
+  .cc-chip-info { flex-basis: 2rem; }
+}
+.cc-photo {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(248px, 34%); gap: var(--cc-space-lg);
+  color: var(--cc-text); font-size: var(--cc-text-label);
+}
+.cc-photo-stage, .cc-photo-tools { display: flex; flex-direction: column; gap: var(--cc-space-sm); min-width: 0; }
+.cc-photo-tools { margin: 0; padding: 0; border: 0; }
+.cc-photo-meta, .cc-photo-actions { display: flex; align-items: center; gap: var(--cc-space-sm); }
+.cc-photo-meta { justify-content: space-between; font-variant-numeric: tabular-nums; }
+.cc-photo-meta bdi { min-width: 0; text-overflow: ellipsis; overflow: hidden; white-space: nowrap; font-weight: 600; }
+.cc-photo-meta span { flex: none; }
+.cc-photo-well {
+  display: grid; place-items: center; min-height: 9rem; flex: 1; border-radius: var(--cc-radius-card); overflow: hidden;
+  background: color-mix(in oklab, var(--cc-text) 6%, transparent);
+}
+.cc-photo-image { position: relative; max-width: 100%; overflow: hidden; }
+.cc-photo-image canvas { display: block; max-width: 100%; max-height: 47vh; touch-action: none; cursor: crosshair; }
+.cc-photo-selection {
+  position: absolute; pointer-events: none; outline: 1px solid white;
+  box-shadow: inset 0 0 0 1px #0009, 0 0 0 100vmax #0005;
+}
+.cc-photo-tools input[type="range"] { display: block; width: 100%; margin: 0; min-height: 32px; accent-color: var(--cc-accent); }
+.cc-photo-area { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--cc-space-sm); }
+.cc-photo-area input {
+  display: block; width: 100%; min-height: 34px; font: inherit; font-variant-numeric: tabular-nums; color: var(--cc-text);
+  padding-inline: var(--cc-space-sm); border-radius: var(--cc-radius-badge); background: var(--cc-elevated);
+  border: 1px solid var(--cc-border);
+}
+.cc-photo-actions button { flex: 1; }
+.cc-photo p { color: var(--cc-text-muted); margin: 0; overflow-wrap: anywhere; }
+.cc-photo-note { grid-column: 1 / -1; }
+@media (max-width: 670px) {
+  .cc-photo { grid-template-columns: minmax(0, 1fr); gap: var(--cc-space-md); }
+  .cc-photo-image canvas { max-height: 30vh; }
+  .cc-photo-tools input, .cc-photo .cc-action { min-height: 44px; }
+}
+.cc-reference-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--cc-space-xs); min-width: 0; }
 .cc-tray-chip[data-reference-chip] { border-color: color-mix(in oklab, var(--cc-accent) 45%, var(--cc-border)); }
+/* Why the files are still here after a command answered: quiet, under the files it is about. */
+.cc-tray-note {
+  margin: 0 auto var(--cc-space-xs); padding: 0 var(--cc-space-md); max-width: var(--cc-composer-max-width);
+  font-size: var(--cc-text-label); color: var(--cc-text-muted);
+}
 
 /*
  * The / and @ picker.
@@ -184,6 +258,18 @@ div.cc-attachment { flex-wrap: wrap; }
   animation: cc-glow-orbit var(--cc-motion-glow) linear infinite;
 }
 @keyframes cc-glow-orbit { to { transform: translate(-50%, -50%) rotate(1turn); } }
+/*
+ * Without a GPU, the light steps round about fifteen times a second instead of on every display frame.
+ *
+ * The rotation is already compositor-only; what costs is the frame itself. While any value keeps changing, the
+ * compositor produces a frame for every display frame, and with software compositing each one costs the CPU whatever
+ * it draws: about 0.6 of a core for this glow alone. A stepped timing function changes the value only 108 times a
+ * turn (fifteen a second at the default 7.2 s), so the frames in between are never made. The Orb already detects a
+ * software rasteriser, and a browser with no WebGL at all ("none", where the Orb shows its still gradient), and publishes
+ * either on its canvas, so the glow reads that rather than detecting anything itself.
+ * A GPU machine matches nothing here and keeps the smooth orbit, and reduced motion's "animation: none" still wins.
+ */
+:root:has(canvas[data-orb-renderer="software"], canvas[data-orb-renderer="none"]) .cc-composer-glow::before { animation-timing-function: steps(108); }
 
 .cc-composer {
   /* As wide as the column above it: the elevation and the pill shape are what mark it as the control,

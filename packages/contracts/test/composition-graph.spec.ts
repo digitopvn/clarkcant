@@ -7,6 +7,7 @@ import {
   MAX_GRAPH_STRING,
   applyGraphEvent,
   checkCompositionGraph,
+  graphCalculationValue,
   graphFeedState,
   graphFeedsReading,
   graphFilterLabels,
@@ -104,6 +105,53 @@ const run = (sectionId: string, event: string, payload: unknown, current = graph
   return applyGraphEvent(GRAPH, current, { sectionId, definitionId, event, payload });
 };
 
+describe("reversible numeric adjustments and named results", () => {
+  const source = { sectionId: "input-1", definitionId: "canvas.input@1", props: { kind: "slider", label: "Quantity", min: 1, max: 12 } };
+  const details = { sectionId: "details-1", definitionId: "canvas.details@1" };
+  const sections = [source, details];
+  const scale = { sectionId: details.sectionId, op: "scale", key: "units", label: "Volume", factor: 0.25, unit: "L" } as const;
+  const compare = { sectionId: details.sectionId, op: "compare", key: "units", label: "Packing", expected: 4, equal: "Fits", different: "Repack" } as const;
+  const adjust = { op: "adjust", key: "units", previous: "before" } as const;
+  const graph: CompositionGraph = {
+    state: { units: { type: "number", initial: 4 }, before: { type: "number", initial: 4 }, notes: { type: "string", initial: "" } },
+    on: [{ sectionId: source.sectionId, event: "input.change", steps: [adjust] }],
+    feed: [scale, compare],
+  };
+  const change = (value: unknown, current = graphValues(graph)) =>
+    applyGraphEvent(graph, current, { ...source, event: "input.change", payload: { value } });
+
+  it("recomputes both results from one value and restores only this input, including after a reload", () => {
+    expect(checkCompositionGraph(graph, sections)).toEqual([]);
+    const current = { ...graphValues(graph), notes: "Fragile" };
+    const applied = change(6, current);
+    expect(applied).toEqual({ ok: true, values: { units: 6, before: 4, notes: "Fragile" }, changed: ["units"] });
+    if (!applied.ok) return;
+    const reloaded = graphValues(graph, applied.values);
+    expect(graphFeedState(graph, reloaded, source)).toEqual({ value: 6 });
+    expect(graphCalculationValue(scale, Number(reloaded.units))).toBe(1.5);
+    expect(graphCalculationValue(compare, Number(reloaded.units))).toBe("Repack");
+    expect(change(6, reloaded)).toEqual({ ok: true, values: reloaded, changed: [] });
+    expect(change(reloaded.before, reloaded)).toEqual({ ok: true, values: { ...current, before: 6 }, changed: ["units", "before"] });
+    expect(graphCalculationValue(compare, 4)).toBe("Fits");
+  });
+
+  it("refuses an invalid or fabricated value, two writers, unsafe names and graph operations outside the catalog", () => {
+    for (const invalid of ["2", null, undefined, 1.5, 0, 13, Infinity, NaN]) expect(change(invalid).ok).toBe(false);
+    const problems = (patch: Record<string, unknown>) => checkCompositionGraph({ ...graph, ...patch }, sections).join(" ");
+    const rule = graph.on[0];
+    expect(problems({ on: [{ ...rule, steps: [{ ...adjust, previous: "units" }] }] })).toContain("distinct numeric");
+    expect(problems({ on: [rule, { ...rule, steps: [{ op: "set", key: "before", value: 3 }] }] })).toContain("only writer");
+    expect(problems({ feed: [{ ...scale, sectionId: source.sectionId }] })).toContain("reads nothing");
+    expect(problems({ feed: [{ ...scale, label: "Cost\u202e" }] })).not.toBe("");
+    expect(problems({ feed: [scale, { ...compare, label: " Volume " }] })).toContain("distinct label");
+    expect(problems({ feed: [{ ...scale, factor: Number.MAX_VALUE }] })).toContain("finite");
+    expect(problems({ feed: [{ ...scale, run: "invoke" }] })).not.toBe("");
+    expect(problems({ feed: [{ ...compare, expected: "4" }] })).not.toBe("");
+    expect(problems({ feed: [{ ...scale, key: "notes" }] })).toContain("adjust step");
+    expect(problems({ feed: [{ ...scale, op: "script" }] })).not.toBe("");
+  });
+});
+
 describe("checking a graph", () => {
   it("accepts a graph whose every rule, step and feed fits its leaf and its key", () => {
     expect(checkCompositionGraph(GRAPH, SECTIONS)).toEqual([]);
@@ -118,6 +166,24 @@ describe("checking a graph", () => {
     })).toEqual({ ok: true, values: { ...graphValues(GRAPH), galleryIndex: 2 }, changed: ["galleryIndex"] });
     // The field is the one the gallery stores, so a payload that names another is refused rather than guessed at.
     expect(run("gallery-1", "media.select", { index: 2 }).ok).toBe(false);
+  });
+
+  it("requires each picture to have a mapping or a fallback and keys to name actual pictures", () => {
+    const gallery = { sectionId: "gallery-1", definitionId: "canvas.gallery@1", props: { imageRefs: ["a", "b"] } };
+    const problems = (map: Record<string, string>, fallback?: string) => checkCompositionGraph({
+      state: { place: { type: "string", initial: "" } },
+      on: [{
+        sectionId: gallery.sectionId, event: "media.select",
+        steps: [{ op: "map-field", key: "place", field: "selectedIndex", map, fallback }],
+      }],
+      feed: [],
+    }, [gallery]);
+    expect(problems({ 0: "pier", 1: "quay" })).toEqual([]);
+    expect(problems({ 0: "pier" }, "")).toEqual([]);
+    expect(problems({ 0: "pier" }).join()).toContain("every picture");
+    for (const key of ["", "-1", "01", "1.5", "2", "1e0"]) {
+      expect(problems({ [key]: "pier" }, "").join()).toContain("picture index");
+    }
   });
 
   it("refuses an event a leaf does not emit, and says what it does emit", () => {
@@ -285,6 +351,120 @@ describe("applying an event", () => {
     expect(selected).toMatchObject({ ok: true, values: { selectedNode: "node-1" } });
     const toggled = run("tree-1", "tree.toggle", { nodeId: "node-1", expanded: true }, selected.ok ? selected.values : undefined);
     expect(toggled).toMatchObject({ ok: true, values: { toggledNode: "node-1", branchOpen: true } });
+  });
+
+  it("echoes a selected map feature and clears the linked list filter with it", () => {
+    const map = { sectionId: "map-1", definitionId: "canvas.map@1" };
+    const list = { sectionId: "list-1", definitionId: "canvas.list@1" };
+    const graph: CompositionGraph = {
+      ...GRAPH,
+      on: [{ sectionId: map.sectionId, event: "map.select", steps: [{ op: "select-field", key: "query", field: "selectedId" }] }],
+      feed: [{ sectionId: list.sectionId, op: "filter-equals", key: "query", field: "meta" }],
+    };
+    for (const selectedId of ["station", ""]) {
+      const result = applyGraphEvent(graph, graphValues(graph), { ...map, event: "map.select", payload: { selectedId } });
+      if (!result.ok) throw new Error(result.problem);
+      expect(graphFeedState(graph, result.values, map)).toEqual({ selectedId });
+      expect(graphFeedState(graph, result.values, list)).toEqual({ filters: selectedId ? { meta: selectedId } : {} });
+    }
+  });
+
+  it("restores a map point from a unique label without guessing from a shared label or a fallback", () => {
+    const map = { sectionId: "map-1", definitionId: "canvas.map@1" };
+    const graph: CompositionGraph = {
+      ...GRAPH,
+      on: [{
+        sectionId: map.sectionId,
+        event: "map.select",
+        steps: [{
+          op: "map-field", key: "query", field: "selectedId", fallback: "Other",
+          map: { "ha-noi": "Hà Nội", quay: "Đà Nẵng", bridge: "Đà Nẵng", airport: "Other", cleared: "" },
+        }],
+      }],
+    };
+    const result = applyGraphEvent(graph, graphValues(graph), { ...map, event: "map.select", payload: { selectedId: "ha-noi" } });
+    if (!result.ok) throw new Error(result.problem);
+    expect(result.values.query).toBe("Hà Nội");
+    expect(graphFeedState(graph, result.values, map)).toEqual({ selectedId: "ha-noi" });
+    for (const query of ["Đà Nẵng", "Other", "", "unknown", ["Hà Nội"]]) {
+      expect(graphFeedState(graph, { query }, map)).toEqual({ selectedId: "" });
+    }
+    expect(graphFeedState(graph, {}, map)).toEqual({ selectedId: "" });
+    const picked = { ...map, selectedId: "bridge" };
+    expect(graphFeedState(graph, { query: "Đà Nẵng" }, picked)).toEqual({ selectedId: "bridge" });
+    expect(graphFeedState(graph, { query: "" }, picked)).toEqual({ selectedId: "" });
+    expect(graphFeedState(graph, { query: "Hà Nội" }, picked)).toEqual({ selectedId: "ha-noi" });
+  });
+
+  it.each(["canvas.gallery@1", "canvas.carousel@1"])("checks and restores a linked picture in %s", (definitionId) => {
+    const pictures = { sectionId: "pictures", definitionId, props: { imageRefs: ["a", "b", "c", "d"] } };
+    const graph: CompositionGraph = {
+      state: { place: { type: "string", initial: "" } },
+      on: [{
+        sectionId: pictures.sectionId, event: "media.select",
+        steps: [{
+          op: "map-field", key: "place", field: "selectedIndex", fallback: "other",
+          map: { 0: "quay", 1: "depot", 2: "quay", 3: "other" },
+        }],
+      }],
+      feed: [],
+    };
+    const pick = (selectedIndex: unknown) => applyGraphEvent(graph, graphValues(graph), {
+      ...pictures, event: "media.select", payload: { selectedIndex },
+    });
+    const result = pick(1);
+    if (!result.ok) throw new Error(result.problem);
+    expect(result.values).toEqual({ place: "depot" });
+    expect(graphFeedState(graph, result.values, pictures)).toEqual({ selectedIndex: 1 });
+    for (const place of ["quay", "other", "", "unknown", ["depot"]]) {
+      expect(graphFeedState(graph, { place }, pictures)).toEqual({ selectedIndex: null });
+    }
+    const picked = { ...pictures, selectedIndex: 2 };
+    expect(graphFeedState(graph, { place: "quay" }, picked)).toEqual({ selectedIndex: 2 });
+    expect(graphFeedState(graph, { place: "" }, picked)).toEqual({ selectedIndex: null });
+    expect(graphFeedState(graph, { place: "depot" }, picked)).toEqual({ selectedIndex: 1 });
+    const shortened = { ...pictures, props: { imageRefs: ["a"] } };
+    expect(graphFeedState(graph, result.values, shortened)).toEqual({ selectedIndex: null });
+    for (const index of ["1", false, 0.5, -1, 4, Number.MAX_SAFE_INTEGER + 1, undefined]) {
+      expect(pick(index)).toMatchObject({ ok: false, problem: expect.stringContaining("selectedIndex") });
+    }
+  });
+
+  it("keeps an explicit carousel position through an empty fallback without inferring it on reload", () => {
+    const pictures = { sectionId: "pictures", definitionId: "canvas.carousel@1", props: { imageRefs: ["a", "b", "c"] } };
+    const graph: CompositionGraph = {
+      state: { place: { type: "string", initial: "" } },
+      on: [{
+        sectionId: pictures.sectionId, event: "media.select",
+        steps: [{ op: "map-field", key: "place", field: "selectedIndex", map: { 1: "depot" }, fallback: "" }],
+      }],
+      feed: [],
+    };
+    for (const selectedIndex of [0, 2]) {
+      const outcome = applyGraphEvent(graph, graphValues(graph), { ...pictures, event: "media.select", payload: { selectedIndex } });
+      if (!outcome.ok) throw new Error(outcome.problem);
+      expect(outcome.values).toEqual({ place: "" });
+      expect(graphFeedState(graph, outcome.values, { ...pictures, selectedIndex })).toEqual({ selectedIndex });
+      expect(graphFeedState(graph, outcome.values, pictures)).toEqual({ selectedIndex: null });
+      expect(graphFeedState(graph, { place: "depot" }, { ...pictures, selectedIndex })).toEqual({ selectedIndex: 1 });
+    }
+  });
+
+  it("requires a mapped selection to handle every point and clearing the map", () => {
+    const point = { id: "pier", label: "Pier", geometry: { type: "Point", coordinates: [101, 20] } };
+    const section = { sectionId: "map-1", definitionId: "canvas.map@1", props: { features: [point] } };
+    const problems = (map: Record<string, string>, fallback?: string) => checkCompositionGraph({
+      state: { place: { type: "string", initial: "" } },
+      on: [{
+        sectionId: section.sectionId, event: "map.select",
+        steps: [{ op: "map-field", key: "place", field: "selectedId", map, fallback }],
+      }],
+      feed: [],
+    }, [section]);
+    expect(problems({ pier: "Pier" }).join()).toContain("clear");
+    expect(problems({ "": "" }).join()).toContain("feature");
+    expect(problems({ pier: "Pier", "": "" })).toEqual([]);
+    expect(problems({ pier: "Pier" }, "")).toEqual([]);
   });
 
   it("accepts a diagram's selected node and refuses a field the event does not carry", () => {

@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { instantSchema, sequenceSchema } from "./primitives.ts";
+import { conversationIdSchema, instantSchema, messageIdSchema, sequenceSchema } from "./primitives.ts";
 import { actionProposalSchema, semanticViewSchema } from "./widgets.ts";
 
 /**
@@ -29,6 +29,65 @@ export const voiceStateSchema = z.enum([
   "failed",
 ]);
 export type VoiceState = z.infer<typeof voiceStateSchema>;
+
+/** A playback receipt describes this socket's audio queue only. It never authorizes a decision. */
+export const VOICE_PLAYBACK_VERSION = 1;
+
+/** Display events for the conversation that owns this socket. No host action can travel in a progress frame. */
+export const VOICE_PROGRESS_VERSION = 1;
+export const voiceProgressSchema = z.strictObject({
+  type: z.literal("voice-progress"),
+  version: z.literal(VOICE_PROGRESS_VERSION),
+  conversationId: conversationIdSchema,
+  turnId: messageIdSchema,
+  event: z.discriminatedUnion("type", [
+    z.strictObject({ type: z.literal("begin") }),
+    z.strictObject({ type: z.literal("revised") }),
+    z.strictObject({ type: z.literal("text-delta"), text: z.string() }),
+    z.strictObject({ type: z.literal("reasoning-delta"), text: z.string() }),
+    z.strictObject({
+      type: z.literal("tool-start"),
+      toolCallId: z.string(),
+      name: z.string(),
+      label: z.string(),
+      args: z.record(z.string(), z.unknown()),
+    }),
+    z.strictObject({
+      type: z.literal("tool-end"),
+      toolCallId: z.string(),
+      status: z.enum(["done", "failed"]),
+      result: z.string(),
+    }),
+    z.strictObject({ type: z.literal("end"), messageId: messageIdSchema.optional() }),
+  ]),
+});
+export type VoiceProgress = z.infer<typeof voiceProgressSchema>;
+
+/** A single local preview revision. No image, file authority or conversation travels with it. */
+export const photoEditBindingSchema = z.strictObject({
+  version: z.literal(1),
+  revision: z.uuid(),
+});
+export type PhotoEditBinding = z.infer<typeof photoEditBindingSchema>;
+
+const photoEditIntentSchema = z.union([
+  // Only open a selection tool. A voice result cannot start the provider or adopt its output.
+  z.strictObject({ kind: z.literal("select-removal"), brighten: z.boolean() }),
+  z.strictObject({
+    kind: z.literal("adjust"),
+    field: z.enum(["brightness", "contrast"]),
+    delta: z.int().min(-100).max(100).refine((value) => value !== 0),
+  }),
+  z.strictObject({ kind: z.enum(["undo", "redo", "before", "after", "clarify"]) }),
+]);
+export type PhotoEditIntent = z.infer<typeof photoEditIntentSchema>;
+
+/** A suggestion for the client to apply only if the same preview is still current. */
+export const photoEditResultSchema = photoEditBindingSchema.extend({
+  type: z.literal("photo-edit"),
+  edit: photoEditIntentSchema,
+});
+export type PhotoEditResult = z.infer<typeof photoEditResultSchema>;
 
 /**
  * Who currently controls a media device.
@@ -380,6 +439,14 @@ export const voiceCapabilitiesSchema = z.strictObject({
   note: z.string().max(300).optional(),
 });
 export type VoiceCapabilities = z.infer<typeof voiceCapabilitiesSchema>;
+
+/** A preview may only name the saved voice. Null uses the provider's own default. */
+export const voicePreviewSchema = z.strictObject({
+  version: z.literal(1),
+  voiceName: z.string().min(1).max(120).nullable(),
+});
+/** One complete sample, at most eight seconds of mono PCM16 at 24 kHz. */
+export const VOICE_PREVIEW_MAX_BYTES = 8 * 24_000 * 2;
 
 /* ------------------------------------------------------------------ *
  * Speech recognition: the ears, separate from the mouth

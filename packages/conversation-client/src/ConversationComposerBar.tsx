@@ -1,16 +1,20 @@
-import { useRef, type ReactElement, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, type RefObject } from "react";
 
 import { referenceToken } from "@clarkcant/contracts";
 
 import type { Timeline } from "./api.ts";
-import { formatFileSize, type AttachmentChip } from "./attachments.ts";
+import { formatFileSize, voiceAttachments, type AttachmentChip, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
+import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
+import { LocalPhotoEditor, canEditPhoto, type PhotoHistory } from "./LocalPhotoEditor.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
 import type { ActiveModel } from "./use-active-model.ts";
 import type { ComposerReferencesState } from "./use-composer-references.ts";
 import { modelSwitchShortcut } from "./use-model-alias.ts";
+import type { PhotoVoiceClient } from "./use-photo-voice.ts";
+import { useObjectUrls } from "./use-object-urls.ts";
 
 export interface ConversationComposerBarProps {
   composerWrap: RefObject<HTMLDivElement | null>;
@@ -20,6 +24,9 @@ export interface ConversationComposerBarProps {
   setDragging: (dragging: boolean) => void;
   addFiles: (files: readonly File[]) => Promise<void>;
   chips: readonly AttachmentChip[];
+  /** The files are still here because a command answered the last message, and commands carry no files. */
+  chipsKept?: boolean;
+  onMoveChip?: ((id: string, by: -1 | 1) => void) | undefined;
   onRemoveChip: (id: string) => void;
   /** The `/` and `@` picker, and the references chosen with it. */
   references?: ComposerReferencesState;
@@ -31,12 +38,157 @@ export interface ConversationComposerBarProps {
   /** Stops the reply being written. While a reply is being written, Send becomes Stop in the same place. */
   onStop: () => void;
   onOpenVoice: () => void;
+  voiceOpening?: boolean;
+  photoVoiceClient?: PhotoVoiceClient | undefined;
+  onOpenVoiceWithProject?: (() => void) | undefined;
+  onOpenVoiceWithFiles?: (files: VoiceAttachments) => void;
   modelAlias: string | undefined;
   modelNote: string;
   /** The model the next turn runs and its thinking level, drawn first on the statusline. */
   activeModel?: ActiveModel | null | undefined;
   error: string | undefined;
   messages: Timeline["messages"];
+}
+
+/**
+ * One of the composer's buttons drawn as a line icon, in the same box and stroke as the header's. The button's own label
+ * names it, so the icon is hidden from assistive technology, and it draws in the button's text colour so it follows the
+ * theme and forced colours.
+ */
+function LineIcon({ name, children }: { name: string; children: ReactNode }): ReactElement {
+  return (
+    <svg className="cc-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-icon={name}>
+      {children}
+    </svg>
+  );
+}
+
+/** A still first frame even for animated PNG, WebP or GIF. Only the preview is resized, to twice its display size. */
+async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
+  const frame = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  try {
+    signal.throwIfAborted();
+    const scale = Math.min(1, 144 / frame.width, 88 / frame.height);
+    canvas.width = Math.max(1, Math.round(frame.width * scale));
+    canvas.height = Math.max(1, Math.round(frame.height * scale));
+    const context = canvas.getContext("2d");
+    if (!context) throw new Error("Cannot draw an attachment preview");
+    context.drawImage(frame, 0, 0, canvas.width, canvas.height);
+  } finally {
+    frame.close();
+  }
+  const thumbnail = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve));
+  if (!thumbnail) throw new Error("Cannot encode an attachment preview");
+  return URL.createObjectURL(thumbnail);
+}
+
+function AttachmentList({
+  chips, onMoveChip, onRemoveChip, composerInput, preview, onEdit,
+}: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onRemoveChip" | "composerInput"> & {
+  preview: (id: string) => string | undefined;
+  onEdit: (chip: AttachmentChip) => void;
+}): ReactElement {
+  const t = useT();
+  const [movedId, setMovedId] = useState<string>();
+  const restoreFocus = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    // Reordering a keyed row can take its focused button out of the DOM and back in.
+    const target = restoreFocus.current;
+    restoreFocus.current = null;
+    target?.focus();
+    target?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [chips]);
+  const movedIndex = chips.findIndex((chip) => chip.id === movedId);
+  const moved = chips[movedIndex];
+  return (
+    <>
+      <ol className="cc-attachment-list" aria-label={t("composer.attachments.order")}>
+        {chips.map((chip, index) => {
+          const url = chip.localImage === undefined ? undefined : preview(chip.id);
+          const position = fillMessage(t("composer.attachments.position"), { index: index + 1, count: chips.length });
+          return (
+            <li key={chip.id} className="cc-tray-chip" data-attachment-chip={chip.filename} data-attachment-state={chip.state}>
+              {chips.length > 1 && <span className="cc-chip-index" aria-hidden="true">{index + 1}</span>}
+              {url !== undefined && (
+                <img className="cc-chip-preview" src={url} alt="" draggable={false} onError={(event) => { event.currentTarget.hidden = true; }} />
+              )}
+              <span className="cc-chip-info">
+                <bdi className="cc-chip-name" title={chip.filename}>{chip.filename}</bdi>
+                <span className="cc-chip-size">{formatFileSize(chip.sizeBytes)}</span>
+                {chip.state === "checking" && <span className="cc-chip-size">{t("composer.attachments.uploading")}</span>}
+              </span>
+              {canEditPhoto(chip) && (
+                <button
+                  type="button"
+                  data-photo-edit={chip.id}
+                  title={t("photo.title")}
+                  aria-label={fillMessage(t("photo.edit"), { name: chip.filename })}
+                  aria-description={position}
+                  onClick={() => onEdit(chip)}
+                >
+                  <LineIcon name="adjust">
+                    <path d="M4 7h5m4 0h7M4 17h9m4 0h3" />
+                    <circle cx="11" cy="7" r="2" /><circle cx="15" cy="17" r="2" />
+                  </LineIcon>
+                </button>
+              )}
+              {chips.length > 1 && onMoveChip !== undefined && ([-1, 1] as const).map((by) => {
+                const blocked = index + by < 0 || index + by >= chips.length;
+                const label = fillMessage(t(by < 0 ? "composer.attachments.earlier" : "composer.attachments.later"), { name: chip.filename });
+                return (
+                  <button
+                    key={by}
+                    type="button"
+                    className="cc-chip-move"
+                    aria-label={label}
+                    aria-description={position}
+                    title={label}
+                    aria-disabled={blocked}
+                    onClick={(event) => {
+                      if (blocked) return;
+                      restoreFocus.current = event.currentTarget;
+                      setMovedId(chip.id);
+                      onMoveChip(chip.id, by);
+                    }}
+                  >
+                    <LineIcon name={by < 0 ? "earlier" : "later"}>
+                      <path d={by < 0 ? "M15 18l-6-6 6-6" : "M9 6l6 6-6 6"} />
+                    </LineIcon>
+                  </button>
+                );
+              })}
+              <button
+                type="button"
+                className="cc-chip-remove"
+                aria-label={fillMessage(t("composer.attachments.remove"), { name: chip.filename })}
+                aria-description={chips.length > 1 ? position : undefined}
+                data-attachment-remove={chip.id}
+                onClick={(event) => {
+                  const row = event.currentTarget.closest("li");
+                  const next = row?.nextElementSibling ?? row?.previousElementSibling;
+                  if (next) restoreFocus.current = next.querySelector("[data-attachment-remove]");
+                  else composerInput.current?.focus();
+                  onRemoveChip(chip.id);
+                }}
+              >
+                <LineIcon name="remove"><path d="m6 6 12 12M18 6 6 18" /></LineIcon>
+              </button>
+              {chip.state === "failed" && <span className="cc-chip-reason">{chip.reason}</span>}
+            </li>
+          );
+        })}
+      </ol>
+      <span className="cc-sr-only" role="status">
+        {moved && (
+          <>
+            <bdi>{moved.filename}</bdi>{" · "}
+            {fillMessage(t("composer.attachments.position"), { index: movedIndex + 1, count: chips.length })}
+          </>
+        )}
+      </span>
+    </>
+  );
 }
 
 /**
@@ -54,15 +206,21 @@ export function ConversationComposerBar({
   setDragging,
   addFiles,
   chips,
+  chipsKept = false,
+  onMoveChip,
   onRemoveChip,
   references,
   draft,
   setDraft,
   placeholder,
   busy,
-  onSubmit,
+  onSubmit: send,
   onStop,
   onOpenVoice,
+  voiceOpening = false,
+  photoVoiceClient,
+  onOpenVoiceWithProject,
+  onOpenVoiceWithFiles,
   modelAlias,
   modelNote,
   activeModel,
@@ -70,9 +228,44 @@ export function ConversationComposerBar({
   messages,
 }: ConversationComposerBarProps): ReactElement {
   const t = useT();
+  const [editing, setEditing] = useState<AttachmentChip>();
+  // The chip object survives reordering. Sending, removal or replacement retires its local revisions.
+  const [histories] = useState(() => new WeakMap<AttachmentChip, PhotoHistory>());
+  const selected = editing && chips.includes(editing) && canEditPhoto(editing) ? editing : undefined;
+  useLayoutEffect(() => {
+    if (editing && !selected) setEditing(undefined);
+  }, [editing, selected]);
+  const [choosePhoto, setChoosePhoto] = useState(false);
+  const editPhoto = (chip: AttachmentChip) => {
+    setChoosePhoto(false);
+    setEditing(chip);
+  };
+  const onSubmit = () => {
+    const [only] = chips;
+    if (only && /^(?:chỉnh ảnh này|edit this photo)[.!]?$/iu.test(draft.normalize("NFC").trim())) {
+      if (chips.length === 1 && canEditPhoto(only) && !references?.live.length) {
+        setDraft("");
+        editPhoto(only);
+      } else {
+        setChoosePhoto(true);
+      }
+      return;
+    }
+    send();
+  };
+  const files = voiceAttachments(chips);
+  const fileCount = files?.attachmentIds.length ?? chips.length;
+  // The voice picker borrows the same still previews. Stored widget files have no local bytes to preview.
+  const images = new Map<string, Blob>();
+  for (const chip of chips) if (chip.localImage !== undefined) images.set(chip.id, chip.localImage);
+  const preview = useObjectUrls((id, signal) => thumbnailUrl(images.get(id)!, signal), [...images.keys()]);
   const mirror = useRef<HTMLDivElement>(null);
   useComposerMirror(composerInput, mirror, draft);
   return (
+    <>
+    {selected && (
+      <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} voiceClient={photoVoiceClient} onClose={() => setEditing(undefined)} />
+    )}
     <div
       className="cc-composer-wrap"
       ref={composerWrap}
@@ -110,48 +303,85 @@ export function ConversationComposerBar({
         // sending. Removing a chip also takes its token out of the draft, so the two never disagree.
         <ul className="cc-tray" data-reference-chips="true" aria-label={t("composer.references.chips")}>
           {references.live.map((entry) => (
-            <li
-              key={entry.key}
-              className="cc-tray-chip"
-              data-reference-chip={entry.ref.label}
-              data-reference-kind={entry.ref.kind}
-            >
-              <span className="cc-chip-name">{referenceToken(entry.ref)}</span>
-              <button
-                type="button"
-                className="cc-chip-remove"
-                aria-label={t("composer.references.remove").replace("{label}", referenceToken(entry.ref))}
-                data-reference-remove={entry.ref.label}
-                onClick={() => references.remove(entry.key)}
+            <li key={entry.key} className="cc-reference-row">
+              <span
+                className="cc-tray-chip"
+                data-reference-chip={entry.ref.label}
+                data-reference-kind={entry.ref.kind}
               >
-                ×
-              </button>
+                <span className="cc-chip-name">{referenceToken(entry.ref)}</span>
+                <button
+                  type="button"
+                  className="cc-chip-remove"
+                  aria-label={t("composer.references.remove").replace("{label}", referenceToken(entry.ref))}
+                  data-reference-remove={entry.ref.label}
+                  onClick={() => references.remove(entry.key)}
+                >
+                  ×
+                </button>
+              </span>
+              {onOpenVoiceWithProject && entry.ref.kind === "project" && references.live.length === 1 && !chips.length && (
+                <button
+                  type="button"
+                  className="cc-action"
+                  data-voice-project-open="true"
+                  aria-description={referenceToken(entry.ref)}
+                  disabled={busy || voiceOpening}
+                  onClick={onOpenVoiceWithProject}
+                >
+                  {t("composer.references.voiceProject")}
+                </button>
+              )}
             </li>
           ))}
         </ul>
       )}
       {chips.length === 0 ? null : (
-        <ul className="cc-tray" data-attachment-chips="true">
-          {chips.map((chip) => (
-            <li key={chip.id} className="cc-tray-chip" data-attachment-chip={chip.filename} data-attachment-state={chip.state}>
-              <span className="cc-chip-name">{chip.filename}</span>
-              <span className="cc-chip-size">{formatFileSize(chip.sizeBytes)}</span>
-              {/* The node's own sentence, shown where the file is: a refusal the person cannot read is
-                  indistinguishable from a click that did nothing. */}
-              {chip.state === "failed" ? <span className="cc-chip-reason">{chip.reason}</span> : null}
-              <button
-                type="button"
-                className="cc-chip-remove"
-                aria-label={`Bỏ ${chip.filename}`}
-                data-attachment-remove={chip.id}
-                onClick={() => onRemoveChip(chip.id)}
-              >
-                ×
-              </button>
-            </li>
-          ))}
-        </ul>
+        <div className="cc-tray" data-attachment-chips="true">
+          {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>{t("photo.choose")}</p>}
+          <AttachmentList chips={chips} onEdit={editPhoto} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview} />
+          {onOpenVoiceWithFiles !== undefined && (
+            <button
+              type="button"
+              className="cc-action"
+              data-voice-attachments-open="true"
+              disabled={files === undefined || busy}
+              aria-description={files === undefined ? undefined : files.filenames.join(", ")}
+              onClick={() => {
+                if (files !== undefined && !busy) onOpenVoiceWithFiles(files);
+              }}
+            >
+              {t(fileCount === 1 ? "composer.attachments.voiceOne" : "composer.attachments.voiceMany")
+                .replace("{count}", String(fileCount))}
+            </button>
+          )}
+          {onOpenVoiceWithFiles !== undefined && files !== undefined && fileCount > 1 && (
+            <button
+              type="button"
+              className="cc-action"
+              data-voice-picks-open="true"
+              disabled={busy}
+              aria-description={files.filenames.join(", ")}
+              onClick={() => {
+                const previews = new Map<string, string>();
+                for (const chip of chips) {
+                  const url = preview(chip.id);
+                  if (url !== undefined && chip.attachmentId !== undefined) previews.set(chip.attachmentId, url);
+                }
+                onOpenVoiceWithFiles({ ...files, pickWhileSpeaking: true, previews });
+              }}
+            >
+              {t("composer.attachments.pickWhileSpeaking")}
+            </button>
+          )}
+        </div>
       )}
+      {/* Beside the files it is about, so they are not mistaken for ones the last message carried. */}
+      {chipsKept && chips.length > 0 ? (
+        <p className="cc-tray-note" role="status" data-attachments-kept="true">
+          {t("composer.attachments.keptForCommand")}
+        </p>
+      ) : null}
       {/* The ring, drawn under the composer so the light travels around its edge rather than across it. */}
       <div className="cc-composer-shell">
         <span className="cc-composer-glow" aria-hidden="true" />
@@ -185,7 +415,9 @@ export function ConversationComposerBar({
             data-attachment-open="true"
             onClick={() => attachmentInput.current?.click()}
           >
-            +
+            <LineIcon name="paperclip">
+              <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+            </LineIcon>
           </button>
           <div className="cc-composer-field">
             <ComposerMirror draft={draft} mirror={mirror} />
@@ -204,6 +436,7 @@ export function ConversationComposerBar({
                 ? { "aria-activedescendant": composerOptionId(references.activeIndex) }
                 : {})}
               onChange={(event) => {
+                setChoosePhoto(false);
                 setDraft(event.target.value);
                 references?.track(event.currentTarget);
               }}
@@ -230,9 +463,14 @@ export function ConversationComposerBar({
             aria-label={t("composer.voice")}
             title={t("composer.voice")}
             data-voice-open="true"
+            disabled={voiceOpening}
             onClick={onOpenVoice}
           >
-            ◉
+            <LineIcon name="microphone">
+              <path d="M12 3a3 3 0 0 0-3 3v6a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3z" />
+              <path d="M19 10v2a7 7 0 0 1-14 0v-2" />
+              <path d="M12 19v3" />
+            </LineIcon>
           </button>
           {busy ? (
             <button
@@ -243,17 +481,23 @@ export function ConversationComposerBar({
               data-stop="true"
               onClick={onStop}
             >
-              ■
+              <LineIcon name="stop">
+                <rect x="6" y="6" width="12" height="12" rx="2" />
+              </LineIcon>
             </button>
           ) : (
             <button
               type="submit"
               className="cc-icon-btn"
               aria-label={t("composer.send")}
+              title={t("composer.send")}
               disabled={draft.trim() === "" || chips.some((chip) => chip.state === "checking")}
               data-send="true"
             >
-              ↑
+              <LineIcon name="arrow-up">
+                <path d="M12 19V5" />
+                <path d="m5 12 7-7 7 7" />
+              </LineIcon>
             </button>
           )}
         </form>
@@ -298,5 +542,6 @@ export function ConversationComposerBar({
         )}
       </div>
     </div>
+    </>
   );
 }

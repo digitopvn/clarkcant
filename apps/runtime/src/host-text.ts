@@ -34,6 +34,7 @@ export interface HostText {
     slotTitle: { trend: string; table: string; other: string };
     describeMetrics: (summary: string) => string;
     describeTrend: (total: number) => string;
+    describeSavedRows: (title: string, rows: number) => string;
     describeCalendar: (events: number) => string;
     describeImage: (alt: string) => string;
     templateTitle: { overview: string; focused: string; agenda: string };
@@ -68,13 +69,28 @@ export interface HostText {
   duration: (ms: number) => string;
   /** Receipts for decisions and for tasks. */
   tasks: {
+    gitTitle: string;
+    patchReviewTitle: string;
+    patchReviewSummary: string;
+    patchReviewFailed: string;
+    gitSummary: string;
+    gitWorkerUsage: (tokens?: number, estimatedCostUsd?: number) => string;
+    draftTitle: string;
+    draftFiles: string;
+    draftUndone: string;
+    undoDraftGoal: (name: string, count: number) => string;
+    draftSummary: (count: number) => string;
     refusedTilePolicy: string;
+    refusedPackageInstructions: string;
     refusedCapability: string;
     refusedCommand: string;
     /** `markers` is the project's markers already joined, or empty. */
     projectSessionOpened: (project: string, relPath: string, kind: string, markers: string) => string;
     stopped: (taskId: string) => string;
     stopRequested: (taskId: string) => string;
+    workNotFound: string;
+    workAmbiguous: string;
+    workStopFailed: string;
     approvalExpired: string;
     approvalDenied: string;
     approvalRerunning: string;
@@ -82,6 +98,7 @@ export interface HostText {
     settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", taskId: string, message: string) => string;
     waitingApproval: (taskId: string, message: string) => string;
     worktreeKept: (taskId: string, places: readonly { path: string; branch: string }[]) => string;
+    retainedCheckout: (taskId: string, path: string, branch: string) => string;
     worktreeKeptNoticeTitle: string;
     worktreeKeptNoticeBody: (taskId: string) => string;
     capabilityReady: (capabilityRef: string, taskId: string, executionNodeId: string) => string;
@@ -104,6 +121,7 @@ export interface HostText {
     parkedTitle: string;
     /** Why a run waits: nothing here can run the capability it needs yet. */
     waitingForCapability: (capabilityRef: string) => string;
+    scheduledWait: Record<import("./scheduled-project.ts").ScheduledWait, string>;
     /** Why a run is refused: the folder it would work in cannot be checked, or is a clone of another repository. */
     noOriginRemote: (path: string, repository: string) => string;
     wrongClone: (path: string, where: string, expected: string) => string;
@@ -198,6 +216,21 @@ export interface HostText {
     commandVerdict: (command: string, ended: "stopped" | "timed-out" | "exited", exitCode: number | null, durationMs: number) => string;
     /** A package install the card asks about; the risk tier is the lane's own identifier. */
     installCard: (name: string, version: string, riskTier: string) => string;
+    /** A widget dev session asking to run the package being developed, updating as its files change within this reach. */
+    devSessionCard: (name: string, version: string, riskTier: string) => string;
+    /**
+     * Said in the conversation when a widget dev session's new build reaches more than the one before it and the
+     * execution policy ran it without asking: what it added, so a wider reach is never taken in silence.
+     */
+    devSessionWidened: (name: string, generation: number, added: string) => string;
+    /** Why Clark may not watch a folder for a widget dev session, and what the person can do instead. */
+    devSessionRootNotOwned: (root: string, workspace: string) => string;
+    /** Why a widget dev session's build is not running: the person declined it in the inbox. */
+    devBuildDenied: string;
+    /** Why a widget dev session's build is not running: nobody answered the question about it in time. */
+    devBuildExpired: string;
+    /** Why a widget dev session's build is not running: the install was recorded, yet another generation runs. */
+    devBuildNotActive: string;
     /** A capability grant an install asks about separately. */
     grantCard: (ref: string, name: string, version: string) => string;
     /** A command's result when it printed nothing: a fact worth stating rather than an empty block. */
@@ -210,6 +243,8 @@ export interface HostText {
     didNotStart: (cause: string) => string;
     /** The map tile policy as the card and its row describe it, and the receipt once it is written. */
     mapTiles: MapTileWords;
+    /** Turning a package's instructions on or off in one project, as the card and the receipt say it. */
+    packageInstructions: PackageInstructionWords;
   };
   /**
    * The start screen's suggestions. `label` is the chip, `text` what pressing it sends, `source` the line under it.
@@ -298,6 +333,16 @@ export interface MapTileWords {
   setButNoKey: (origin: string) => string;
 }
 
+/** A package's instructions enabled or disabled in one project, in the person's words. */
+export interface PackageInstructionWords {
+  /** The card: `name` and `version` are the package's, `project` the folder. */
+  enable: (name: string, version: string, project: string) => string;
+  disable: (name: string, project: string) => string;
+  /** The receipts once the change Clark asked for was written. */
+  enabled: (name: string, project: string) => string;
+  disabled: (name: string, project: string) => string;
+}
+
 /** Where a person enters the tile key, as the settings screen names it in each language. */
 const VI_MAP_KEY_PLACE = "Cài đặt → Tiện ích → Ô bản đồ";
 const EN_MAP_KEY_PLACE = "Settings → Extensions → Map tiles";
@@ -315,6 +360,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   ask_user_question: "Ask the user a question",
   control_app: "Control the app",
   create_automation: "Create an automation",
+  develop_widget: "Develop a widget from a folder",
   find_project: "Find the project folder",
   find_runtime: "Find what is running",
   inspect_ui: "Look at the interface",
@@ -329,6 +375,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   read_context: "Read the context found",
   read_inbox: "Read the inbox",
   remember: "Remember something",
+  report_feedback: "Report a bug or request a feature",
   request_secret: "Ask the host for a secret",
   run_command: "Run a command",
   search_directory: "Search the package directory",
@@ -338,6 +385,8 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   show_changelog: "See what's new in Clark",
   show_view: "Show a view",
   start_browser_task: "Work in the browser",
+  draft_readme_images: "Draft a README with the selected images",
+  capture_project_homepage: "Capture a public homepage and optional guide for review",
   stop_work: "Stop running work",
   terminal_open: "Open a terminal",
   terminal_read: "Read the terminal",
@@ -387,6 +436,7 @@ const VI: HostText = {
     slotTitle: { trend: "Xu hướng theo ngày", table: "Bảng số liệu", other: "Dữ liệu" },
     describeMetrics: (summary) => `Chỉ số: ${summary}.`,
     describeTrend: (total) => `Xu hướng theo ngày, tổng ${total} task hoàn thành trong kỳ.`,
+    describeSavedRows: (title, rows) => `${title}. Dữ liệu đã lưu gồm ${rows} dòng.`,
     describeCalendar: (events) => `Lịch có ${events} sự kiện trong kỳ.`,
     describeImage: (alt) => `Hình ảnh đã nhập: ${alt}`,
     templateTitle: { overview: "Tổng quan", focused: "Xu hướng", agenda: "Lịch" },
@@ -426,7 +476,23 @@ const VI: HostText = {
   },
   duration: (ms) => (ms < 60_000 ? `${String(Math.max(1, Math.round(ms / 1_000)))} giây` : `${String(Math.round(ms / 60_000))} phút`),
   tasks: {
+    gitTitle: "Thay đổi trong Git",
+    patchReviewTitle: "Rà soát bản vá với Pi",
+    patchReviewSummary: "Pi đã đọc bản vá ở phiên bản ghi bên dưới. Hãy kiểm tra nhận xét trước khi sử dụng. Chưa có thay đổi nào được áp dụng.",
+    patchReviewFailed: "Không thể trả kết quả rà soát cho đúng phiên bản này. Tệp vẫn nguyên vẹn. Hãy đối chiếu lại và kiểm tra quyền truy cập cùng cấu hình mô hình.",
+    gitWorkerUsage: (tokens, usd) => {
+      const count = tokens ? `dùng ${tokens.toLocaleString("vi-VN")} token` : "chưa có số token";
+      const cost = usd ? `chi phí mô hình ước tính ${usd.toLocaleString("vi-VN", { maximumSignificantDigits: 4 })} USD` : "chưa có ước tính chi phí mô hình";
+      return `Lần chạy Pi này ${count}, ${cost}.`;
+    },
+    gitSummary: "Kiểm tra xem mã nguồn có thay đổi từ khi tác vụ kết thúc không. Kết quả đối chiếu không thay thế việc duyệt mã.",
+    draftTitle: "Bản nháp README.md",
+    draftFiles: "Các tệp đã thay đổi",
+    draftUndone: "Đã khôi phục README.md và xóa các ảnh vừa thêm trong bản sao riêng. Thư mục gốc vẫn giữ nguyên.",
+    undoDraftGoal: (name, count) => `Khôi phục README.md và xóa ${count} ảnh vừa thêm trong bản sao riêng của ${name}.`,
+    draftSummary: (count) => `Đã thêm ${count} ảnh và kiểm tra cách hiển thị ở chiều rộng 390 và 1280 px. Thư mục gốc vẫn giữ nguyên.`,
     refusedTilePolicy: "Đã từ chối đổi chính sách ô bản đồ. Không có gì thay đổi.",
+    refusedPackageInstructions: "Đã từ chối: hướng dẫn của gói không thay đổi.",
     refusedCapability: "Đã từ chối gọi capability đó. Không có gì được chạy.",
     refusedCommand: "Đã từ chối chạy lệnh đó. Không có gì được chạy.",
     projectSessionOpened: (project, relPath, kind, markers) =>
@@ -436,6 +502,9 @@ const VI: HostText = {
     stopped: (taskId) => `Đã dừng task ${taskId}. Không có việc nào đang chạy nên không còn gì đang chờ.`,
     stopRequested: (taskId) =>
       `Đã ghi nhận yêu cầu dừng task ${taskId}. Việc đang chạy vẫn có thể đang hoàn tất, nên task chưa được coi là đã dừng cho tới khi nơi chạy xác nhận.`,
+    workNotFound: "Không tìm thấy việc có mã này trên máy này.",
+    workAmbiguous: "Nhiều việc có cùng mã. Chưa gửi yêu cầu dừng. Hãy kiểm tra lại danh sách việc đang chạy.",
+    workStopFailed: "Chưa thể xác nhận yêu cầu dừng. Hãy kiểm tra trạng thái hiện tại trước khi thử lại.",
     approvalExpired: "Yêu cầu duyệt đã hết hạn trước khi được quyết định, nên việc này đã dừng và không chạy gì. Bạn có thể yêu cầu lại.",
     approvalDenied: "Đã từ chối. Việc này đã dừng và không chạy gì.",
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
@@ -448,6 +517,8 @@ const VI: HostText = {
     waitingApproval: (taskId, message) => `Đang chờ bạn duyệt (task ${taskId}): ${message}`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
+    retainedCheckout: (taskId, path, branch) =>
+      `Task ${taskId} để lại bản sao ở ${path} (nhánh ${branch}). Hãy kiểm tra nội dung trước khi dùng.`,
     worktreeKeptNoticeTitle: "Worktree còn thay đổi chưa commit",
     worktreeKeptNoticeBody: (taskId) =>
       `Task ${taskId} đã kết thúc nhưng để lại thay đổi chưa commit. Clark giữ nguyên, không xoá gì; vị trí có trong cuộc trò chuyện.`,
@@ -483,6 +554,14 @@ const VI: HostText = {
       `Việc tự động "${summary}" đã khớp ${because}, nhưng đang chờ: ${reason}. Task ${taskId} sẽ tiếp tục khi có thứ chạy được nó.`,
     parkedTitle: "Việc tự động đang chờ",
     waitingForCapability: (capabilityRef) => `đang chờ capability ${capabilityRef}`,
+    scheduledWait: {
+      scope: "hãy kiểm tra lịch và quyền đọc, ghi cục bộ cho một kho mã",
+      project: "hãy kiểm tra kho Git đã được lập chỉ mục và quyền truy cập thư mục",
+      model: "hãy chọn mô hình và cấu hình khóa nhà cung cấp cho tác vụ lập trình",
+      loading: "công cụ lập trình trên máy chưa nạp xong",
+      busy: "một tác vụ khác đang dùng kho mã hoặc công cụ lập trình",
+      policy: "chính sách hiện tại chưa cho phép đọc hoặc sửa dự án",
+    },
     noOriginRemote: (path, repository) => `${path} không có remote origin nên không thể đối chiếu với ${repository}`,
     wrongClone: (path, where, expected) => `${path} là bản clone của ${where}, không phải ${expected}`,
     notGitHubRemote: "một remote không phải repository GitHub",
@@ -564,6 +643,15 @@ const VI: HostText = {
             : `thoát với mã ${exitCode ?? "không rõ"} sau ${durationMs} ms`
       }.`,
     installCard: (name, version, riskTier) => `cài ${name} ${version} (${riskTier})`,
+    devSessionCard: (name, version, riskTier) =>
+      `chạy ${name} ${version} từ thư mục đang phát triển, tự cập nhật khi mã thay đổi trong cùng phạm vi truy cập (${riskTier})`,
+    devSessionWidened: (name, generation, added) =>
+      `Bản dựng ${String(generation)} của ${name} được truy cập nhiều hơn bản trước (${added}). Chính sách thực thi của bạn cho phép cài mà không hỏi, nên bản này đang chạy; mọi thay đổi đã được ghi lại.`,
+    devSessionRootNotOwned: (root, workspace) =>
+      `Clark chỉ tự phát triển widget trong không gian widget của mình (${workspace}) và trong những thư mục bạn đã chọn; ${root} không thuộc chỗ nào trong đó, nên chưa có gì được bắt đầu. Để phát triển thư mục đó ở đây, hãy tự chọn nó: bấm “Phát triển thư mục này” trên thẻ, hoặc gõ /develop rồi đến đường dẫn của thư mục.`,
+    devBuildDenied: "bạn đã từ chối chạy bản dựng này, nên bản trước vẫn chạy",
+    devBuildExpired: "không ai trả lời câu hỏi về bản dựng này kịp lúc, nên bản trước vẫn chạy",
+    devBuildNotActive: "việc cài đặt đã được ghi lại, nhưng bản dựng này không phải bản đang chạy",
     grantCard: (ref, name, version) => `cấp quyền ${ref} cho ${name} ${version}`,
     noOutput: "Không có output.",
     truncated: "\n… (đã cắt bớt)",
@@ -589,6 +677,13 @@ const VI: HostText = {
       setButNoKey: (origin) =>
         `Đã đặt nhà cung cấp ô ${origin}, nhưng chưa có khóa dùng được nên bản đồ vẫn chỉ dùng nền ngoại tuyến cho tới khi ` +
         `người dùng nhập khóa trong ${VI_MAP_KEY_PLACE}`,
+    },
+    packageInstructions: {
+      enable: (name, version, project) =>
+        `Bật hướng dẫn của gói ${name} ${version} cho dự án ${project}: các quy tắc của gói được nêu khi việc chạm tới dự án này, sau hướng dẫn riêng của dự án, và không cấp quyền nào`,
+      disable: (name, project) => `Tắt hướng dẫn của gói ${name} cho dự án ${project}`,
+      enabled: (name, project) => `Đã bật hướng dẫn của gói ${name} cho dự án ${project}; áp dụng từ lượt sau`,
+      disabled: (name, project) => `Đã tắt hướng dẫn của gói ${name} cho dự án ${project}; từ lượt sau không còn nêu nữa`,
     },
   },
   suggestions: {
@@ -682,6 +777,7 @@ const EN: HostText = {
     slotTitle: { trend: "Daily trend", table: "Figures", other: "Data" },
     describeMetrics: (summary) => `Metrics: ${summary}.`,
     describeTrend: (total) => `Daily trend, ${total} ${total === 1 ? "task" : "tasks"} completed in the period.`,
+    describeSavedRows: (title, rows) => `${title}. Saved data with ${rows} ${rows === 1 ? "row" : "rows"}.`,
     describeCalendar: (events) => `The calendar has ${events} ${events === 1 ? "event" : "events"} in the period.`,
     describeImage: (alt) => `Imported picture: ${alt}`,
     templateTitle: { overview: "Overview", focused: "Trend", agenda: "Calendar" },
@@ -730,7 +826,23 @@ const EN: HostText = {
     return `${String(minutes)} ${minutes === 1 ? "minute" : "minutes"}`;
   },
   tasks: {
+    gitTitle: "Git changes",
+    patchReviewTitle: "Pi patch review",
+    patchReviewSummary: "Pi read the patch at the revision below. Check the findings before using them. No changes were applied.",
+    patchReviewFailed: "The review could not return findings for this revision. The file was left alone. Compare again and check access and model settings.",
+    gitWorkerUsage: (tokens, usd) => {
+      const count = tokens ? `used ${tokens.toLocaleString("en-US")} ${tokens === 1 ? "token" : "tokens"}` : "has no token count";
+      const cost = usd ? `Estimated model cost is ${usd.toLocaleString("en-US", { maximumSignificantDigits: 4 })} USD.` : "No model cost estimate is available.";
+      return `This Pi run ${count}. ${cost}`;
+    },
+    gitSummary: "Check whether the code has changed since the task ended. This comparison does not replace a code review.",
+    draftTitle: "README.md draft",
+    draftFiles: "Changed files",
+    draftUndone: "Restored README.md and removed the added images in the separate checkout. Your original checkout is unchanged.",
+    undoDraftGoal: (name, count) => `Restore README.md and remove ${count === 1 ? "the added image" : "the " + count + " added images"} in the separate checkout for ${name}.`,
+    draftSummary: (count) => `Added ${count === 1 ? "one image" : count + " images"} and checked the layout at 390 and 1280 px. Your original checkout is unchanged.`,
     refusedTilePolicy: "Refused the map tile policy change. Nothing changed.",
+    refusedPackageInstructions: "Refused: the package's instructions were not changed.",
     refusedCapability: "Refused to call that capability. Nothing ran.",
     refusedCommand: "Refused to run that command. Nothing ran.",
     projectSessionOpened: (project, relPath, kind, markers) =>
@@ -740,6 +852,9 @@ const EN: HostText = {
     stopped: (taskId) => `Stopped task ${taskId}. Nothing was running, so nothing is left waiting.`,
     stopRequested: (taskId) =>
       `Noted the request to stop task ${taskId}. The running work may still be finishing, so the task is not counted as stopped until where it runs confirms it.`,
+    workNotFound: "No work with this ID was found on this node.",
+    workAmbiguous: "More than one item has this ID. No stop was sent. Check the current work list.",
+    workStopFailed: "Could not confirm the stop request. Check the current status before trying again.",
     approvalExpired: "The approval request expired before anyone decided, so this stopped and nothing ran. You can ask again.",
     approvalDenied: "Denied. This stopped and nothing ran.",
     approvalRerunning: "Approved. This is running again with the permission just granted.",
@@ -752,6 +867,8 @@ const EN: HostText = {
     waitingApproval: (taskId, message) => `Waiting for your approval (task ${taskId}): ${message}`,
     worktreeKept: (taskId, places) =>
       `Task ${taskId} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
+    retainedCheckout: (taskId, path, branch) =>
+      `Clark kept the checkout for task ${taskId} at ${path} (branch ${branch}). Check its contents before using it.`,
     worktreeKeptNoticeTitle: "A worktree still has uncommitted changes",
     worktreeKeptNoticeBody: (taskId) =>
       `Task ${taskId} ended but left uncommitted changes. Clark kept them and deleted nothing; where they are is in the conversation.`,
@@ -787,6 +904,14 @@ const EN: HostText = {
       `The automation "${summary}" matched ${because}, but is waiting: ${reason}. Task ${taskId} carries on once something can run it.`,
     parkedTitle: "An automation is waiting",
     waitingForCapability: (capabilityRef) => `waiting for capability ${capabilityRef}`,
+    scheduledWait: {
+      scope: "check the schedule and the read and local write permissions for one repository",
+      project: "check that the Git repository is indexed and its folder is accessible",
+      model: "choose a model and configure its provider key for coding tasks",
+      loading: "the local coding tools have yet to load",
+      busy: "another task is using the repository or coding tools",
+      policy: "the current policy does not allow reading or changing the project",
+    },
     noOriginRemote: (path, repository) => `${path} has no origin remote, so it cannot be checked against ${repository}`,
     wrongClone: (path, where, expected) => `${path} is a clone of ${where}, not ${expected}`,
     notGitHubRemote: "a remote that is not a GitHub repository",
@@ -868,6 +993,15 @@ const EN: HostText = {
             : `exited with code ${exitCode ?? "unknown"} after ${durationMs} ms`
       }.`,
     installCard: (name, version, riskTier) => `install ${name} ${version} (${riskTier})`,
+    devSessionCard: (name, version, riskTier) =>
+      `run ${name} ${version} from the folder being developed, updating as its code changes within the same reach (${riskTier})`,
+    devSessionWidened: (name, generation, added) =>
+      `Build ${String(generation)} of ${name} reaches more than the one before it (${added}). Your execution policy lets installs run without asking, so it is running now; the change is recorded.`,
+    devSessionRootNotOwned: (root, workspace) =>
+      `Clark develops widgets on its own only in its widget workspace (${workspace}) and in folders you chose; ${root} is neither, so nothing was started. To develop that folder here, choose it yourself: press "Develop this folder" on the card, or type /develop followed by the folder's path.`,
+    devBuildDenied: "you declined to run this build, so the previous one keeps running",
+    devBuildExpired: "nobody answered the question about this build in time, so the previous one keeps running",
+    devBuildNotActive: "the install was recorded, but this build is not the one running",
     grantCard: (ref, name, version) => `grant ${ref} to ${name} ${version}`,
     noOutput: "No output.",
     truncated: "\n… (truncated)",
@@ -893,6 +1027,13 @@ const EN: HostText = {
       setButNoKey: (origin) =>
         `Set the tile provider to ${origin}, but there is no usable key, so the map still uses only its offline base until ` +
         `the person enters a key in ${EN_MAP_KEY_PLACE}`,
+    },
+    packageInstructions: {
+      enable: (name, version, project) =>
+        `Turn on ${name} ${version}'s instructions for the project ${project}: its rules are stated when the work touches this project, after the project's own instructions, and grant nothing`,
+      disable: (name, project) => `Turn off ${name}'s instructions for the project ${project}`,
+      enabled: (name, project) => `Turned on ${name}'s instructions for the project ${project}; they apply from the next turn`,
+      disabled: (name, project) => `Turned off ${name}'s instructions for the project ${project}; they are not stated from the next turn`,
     },
   },
   suggestions: {

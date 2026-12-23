@@ -1,5 +1,8 @@
 import type { VoiceCapabilities, VoiceState, VoiceTranscriptFragment } from "@clarkcant/contracts";
 
+/** Speech boundaries in 16 kHz input samples from the start of the current provider stream. */
+export type VoiceActivity = { kind: "start" | "end"; sample: number } | { kind: "invalid" };
+
 /**
  * The seam every voice provider sits behind.
  *
@@ -13,6 +16,8 @@ import type { VoiceCapabilities, VoiceState, VoiceTranscriptFragment } from "@cl
  * in which it exists as short as the caller wants it to be.
  */
 export interface VoiceProviderAdapter {
+  /** A rejected input can contain a correction. Do not resume it through another transcript. */
+  readonly inputTooLong?: boolean;
   readonly provider: string;
   /**
    * What this provider can do, as it reports it.
@@ -21,6 +26,13 @@ export interface VoiceProviderAdapter {
    * and the surface then shows no selector rather than one that changes nothing.
    */
   readonly capabilities: VoiceCapabilities;
+  /**
+   * Which turn can still produce audio, even before the first frame.
+   * Microphone input wins if it overlaps a requested reading.
+   * Providers that report this notify listeners of "listening" when the turn
+   * clears, including when it produced no audio and the state did not change.
+   */
+  readonly pendingOutput?: "microphone" | "speech" | undefined;
   connect(input: { sessionId: string; tokenProvider: () => Promise<string> }): Promise<void>;
   disconnect(): Promise<void>;
   sendAudio(frame: Uint8Array): void;
@@ -49,6 +61,10 @@ export interface VoiceProviderAdapter {
    * latency is the whole experience.
    */
   onAudio(listener: (pcm16: Uint8Array) => void): () => void;
+  /** Discard queued output on barge-in. A normal turn ending leaves its audio to play out. */
+  onPlaybackInterrupted?(listener: () => void): () => void;
+  /** Activity arrives independently of transcripts, sometimes after a final fragment. */
+  onVoiceActivity?(listener: (event: VoiceActivity) => void): () => void;
   /** Provider events, already normalised to app shapes by this adapter. */
   onTranscript(listener: (fragment: VoiceTranscriptFragment) => void): () => void;
   onStateChange(listener: (state: VoiceState) => void): () => void;

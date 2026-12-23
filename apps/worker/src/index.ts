@@ -21,6 +21,7 @@
  */
 
 import { createHash } from "node:crypto";
+import { isAbsolute } from "node:path";
 
 import {
   type DataClass,
@@ -40,6 +41,17 @@ import type {
   WorkerUsage,
 } from "@clarkcant/pi-adapter";
 import { z } from "zod";
+import { writableFileSchema } from "./pinned-file.ts";
+import { driveSelectedEdit } from "./edit-steering.ts";
+export { editInstruction, editSignalSchema, sameEdit, type EditBinding, type EditKind } from "./edit-steering.ts";
+import {
+  CAPABILITY_PROJECT_CODE_CHANGE,
+  CAPABILITY_PROJECT_READ,
+  createPinnedFileTools,
+  LIST_PROJECT_FILES_TOOL,
+  READ_PROJECT_FILE_TOOL,
+  WRITE_PROJECT_FILE_TOOL,
+} from "./tools.ts";
 
 /** Evidence is capped by the contract; one slot is reserved for a truncation note. */
 const MAX_EVIDENCE = 64;
@@ -68,6 +80,8 @@ export const workerBriefEnvelopeSchema = z.strictObject({
    * what a person's request in the conversation has always been given.
    */
   writableRoots: z.array(z.string().min(1).max(1000)).max(64).optional(),
+  /** When present, only this existing file in the single checkout can be overwritten. */
+  writableFile: writableFileSchema.optional(),
   allowedCapabilityRefs: z.array(z.string().min(1).max(200)).max(256),
   maxWallClockMs: z.int().positive().optional(),
   maxTokens: z.int().positive().optional(),
@@ -108,7 +122,14 @@ export const workerBriefEnvelopeSchema = z.strictObject({
    * folders it was given. Guidance only — it grants nothing the rest of this brief does not.
    */
   instructions: z.string().min(1).max(8000).optional(),
-});
+}).refine((brief) => {
+  if (brief.writableFile === undefined) return !brief.taskId.startsWith("task_symbol_");
+  return brief.projectRoots.length === 1 && isAbsolute(brief.projectRoots[0]!) &&
+    brief.writableRoots?.length === 1 && brief.writableRoots[0] === brief.projectRoots[0] &&
+    brief.allowedCapabilityRefs.includes(CAPABILITY_PROJECT_CODE_CHANGE) &&
+    brief.allowedCapabilityRefs.every((ref) => ref === CAPABILITY_PROJECT_READ || ref === CAPABILITY_PROJECT_CODE_CHANGE) &&
+    !brief.hostChannels?.length && !brief.contextItems && brief.instructions === undefined;
+}, { path: ["writableFile"], error: "a selected file requires one matching checkout and file tools only" });
 
 // Derived from the schema rather than declared alongside it. Two declarations of the same shape
 // drift, and the drift only shows up as a run that misreports a field it read wrong.
@@ -151,6 +172,8 @@ export interface WorkerDeps {
    * a retry policy can be added later without touching the budget logic.
    */
   drive?: (sessionId: string, goal: string) => Promise<void>;
+  /** The parent opened the private addition channel for this selected-file worker. */
+  editChannel?: boolean;
   onEvent?: (event: WorkerEvent) => void;
   /**
    * Text that must never reach the run record, such as the provider key this worker was handed.
@@ -169,10 +192,17 @@ export interface WorkerDeps {
 
 export type WorkerStopReason = "settled" | "wall-clock-budget" | "token-budget" | "failed";
 
+const TOKEN_PARTS = ["inputTokens", "outputTokens", "cacheReadTokens", "cacheWriteTokens"] as const;
+
+/** Pi's session estimate is not a receipt. Context size is not part of what this run spent. */
+export type WorkerRunUsage = Pick<WorkerUsage, "turns" | "tokens" | (typeof TOKEN_PARTS)[number]> & {
+  estimatedCostUsd?: number;
+};
+
 export interface WorkerRunResult {
   record: RunRecord;
   sessionId: string;
-  usage: { turns: number; tokens?: number };
+  usage: WorkerRunUsage;
   stopReason: WorkerStopReason;
   /**
    * Capability refs the brief did not grant. Reported so a caller can see what the worker was
@@ -235,7 +265,7 @@ export function redactSecrets(text: string, secrets: readonly string[] = []): st
  */
 export function spentTokens(usage: WorkerUsage): number | undefined {
   if (usage.tokens !== undefined) return usage.tokens;
-  const parts = [usage.inputTokens, usage.outputTokens, usage.cacheReadTokens, usage.cacheWriteTokens].filter(
+  const parts = TOKEN_PARTS.map((name) => usage[name]).filter(
     (part): part is number => part !== undefined,
   );
   return parts.length === 0 ? undefined : parts.reduce((sum, part) => sum + part, 0);
@@ -255,9 +285,17 @@ export async function runWorker(
   const startedAt = now();
 
   // Rule 1: the brief reduces the tool set before anything is registered.
-  const permitted = deps.availableTools.filter((tool) =>
+  // Direct callers must enforce the same scope as the process entry point, even if given an ordinary root-wide writer.
+  if (envelope.writableFile !== undefined || envelope.taskId.startsWith("task_symbol_")) {
+    envelope = workerBriefEnvelopeSchema.parse(envelope);
+  }
+  const offered = deps.availableTools.filter((tool) =>
     envelope.allowedCapabilityRefs.includes(tool.capabilityRef),
   );
+  const permitted = envelope.writableFile === undefined ? offered :
+    (await createPinnedFileTools(envelope.projectRoots[0]!, envelope.writableFile)).filter(
+      ({ name, capabilityRef }) => offered.some((tool) => tool.name === name && tool.capabilityRef === capabilityRef),
+    );
   const withheld = new Set<string>();
   for (const tool of deps.availableTools) {
     if (!envelope.allowedCapabilityRefs.includes(tool.capabilityRef)) withheld.add(tool.capabilityRef);
@@ -350,8 +388,20 @@ export async function runWorker(
     },
   }));
   // The host narrows what these read to the model's ceiling; the brief's guard holds them to the boundary as well.
-  const contextTools = (deps.contextTools ?? []).filter((tool) => !permittedNames.has(tool.name));
+  const contextTools = envelope.writableFile === undefined
+    ? (deps.contextTools ?? []).filter((tool) => !permittedNames.has(tool.name)) : [];
   customTools.push(...contextTools);
+
+  // A single "." describes the whole run only when every active tool uses the same project folder.
+  const writesAtProjectRoot = envelope.writableRoots === undefined ||
+    (envelope.writableRoots.length === 1 && envelope.writableRoots[0] === envelope.projectRoots[0]);
+  const projectRelativePaths =
+    envelope.projectRoots.length === 1 &&
+    customTools.length > 0 &&
+    customTools.every(
+      ({ name }) => name === READ_PROJECT_FILE_TOOL || name === LIST_PROJECT_FILES_TOOL ||
+        (name === WRITE_PROJECT_FILE_TOOL && writesAtProjectRoot),
+    );
 
   // The goal and the guidance, checked before a session exists: a brief its model may not be sent is not run at all.
   const prompt = envelope.instructions === undefined ? envelope.goal : `${envelope.goal}\n\n${envelope.instructions}`;
@@ -369,6 +419,7 @@ export async function runWorker(
     projectRoots: envelope.projectRoots,
     allowedCapabilityRefs: envelope.allowedCapabilityRefs,
     customTools,
+    ...(projectRelativePaths ? { projectRelativePaths } : {}),
     ...(allowed === undefined ? {} : { toolResultGuard }),
     ...(envelope.maxWallClockMs === undefined ? {} : { maxWallClockMs: envelope.maxWallClockMs }),
     ...(envelope.maxTokens === undefined ? {} : { maxTokens: envelope.maxTokens }),
@@ -416,9 +467,10 @@ export async function runWorker(
   });
 
   // The goal first, then the project's guidance for it (`prompt`, above), so the request is what the run reads first.
-  const drive = deps.drive ?? ((id: string, goal: string) => deps.adapter.prompt(id, goal));
-
   let stopReason: WorkerStopReason = "settled";
+  const drive = deps.drive ?? ((id: string, goal: string) => deps.editChannel && envelope.writableFile
+    ? driveSelectedEdit(envelope, deps.adapter, id, goal, () => budgetStop !== undefined || stopReason !== "settled")
+    : deps.adapter.prompt(id, goal));
   try {
     const budgetMs = envelope.maxWallClockMs;
     if (budgetMs === undefined) {
@@ -456,7 +508,17 @@ export async function runWorker(
 
   const adapterUsage = deps.adapter.usage(handle.sessionId);
   const tokens = spentTokens(adapterUsage);
-  const usage = tokens === undefined ? { turns: adapterUsage.turns } : { turns: adapterUsage.turns, tokens };
+  const usage: WorkerRunUsage = { turns: adapterUsage.turns };
+  // Pi fills an unreported breakdown and an unpriced model with zeroes. Keep an explicit total from other adapters.
+  if (tokens !== undefined && (tokens !== 0 || adapterUsage.tokens !== undefined)) {
+    usage.tokens = tokens;
+    for (const name of TOKEN_PARTS) {
+      const part = adapterUsage[name];
+      if (part !== undefined) usage[name] = part;
+    }
+  }
+  const estimate = adapterUsage.costUsd;
+  if (estimate !== undefined && Number.isFinite(estimate) && estimate > 0) usage.estimatedCostUsd = estimate;
 
   // The last turn's spend is only known once it ends, so a session that settled past its budget is still stopped by it.
   if (stopReason === "settled" && envelope.maxTokens !== undefined && tokens !== undefined && tokens > envelope.maxTokens) {

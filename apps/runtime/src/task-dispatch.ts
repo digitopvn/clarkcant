@@ -10,6 +10,7 @@ import type {
   Instant,
   Principal,
   TaskId,
+  TaskRecord,
 } from "@clarkcant/contracts";
 import {
   DEFAULT_ALLOWED_DATA_CLASSES,
@@ -17,6 +18,8 @@ import {
   MODEL_DATA_CLASS_UNAVAILABLE,
   dataClassOfText,
   isTerminal,
+  runRecordSchema,
+  runIdSchema,
 } from "@clarkcant/contracts";
 import {
   acquireLease,
@@ -25,6 +28,7 @@ import {
   cancelTask,
   decideApproval,
   decideExecution,
+  decideScheduledEdit,
   executionIntentOf,
   turnOriginOfIntent,
   getCapability,
@@ -40,19 +44,36 @@ import {
   type PolicyDecision,
 } from "@clarkcant/core";
 import {
+  CONTROLLED_CODE_TASK,
+  READ_FILE_QUESTION,
+  captureManagedDiff,
+  checkManagedDiff,
   ensureManagedWorktree,
+  inspectionGit,
+  pinnedCheckoutLocation,
   removeEmptyTaskFolder,
   removeManagedWorktree,
+  verifyFreshManagedWorktree,
+  verifyEditCheckout,
+  verifyProjectRevision,
   workerCapabilitiesFor,
+  type ManagedDiffStatus,
   type ManagedWorktree,
 } from "@clarkcant/project-work";
-import { appendAuditEvent, getTask, oneRow, type Database } from "@clarkcant/storage";
+import { appendAuditEvent, getTask, oneRow, parseJson, recordRun, type Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
+import { isScheduledProject, scheduledCheckout, scheduledProjectWait, type ScheduledWait } from "./scheduled-project.ts";
+import { isSymbolEditTask, validSymbolEdit } from "./symbol-edit-scope.ts";
+import { currentReadmeSource, hasDraftGrant, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
+import { runWebsiteCapture, validWebsiteTask, PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
+import { websiteCaptureGoal } from "./website-capture-tool.ts";
+import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
+import { runReadmeUndo } from "./readme-undo.ts";
 import { signalTree, stopTree } from "./process-tree.ts";
 import { stopCommandsForTask } from "./run-command.ts";
 import { enforceSendBoundary, isDataClassUnavailable, modelName } from "./send-boundary.ts";
@@ -72,9 +93,12 @@ import {
   taskProfileDir,
 } from "./task-browser.ts";
 import { createWorkerCommandBroker, parseWorkerCommandRequest } from "./worker-command-broker.ts";
+import { auditPackageInstructions } from "./application/package-instructions.ts";
 import { type ConditionalInstructions, taskInstructions } from "./conditional-instructions.ts";
 import { type ContextBundles, type ContextReader, reportContextBundle } from "./context-bundle.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "./worker-process.ts";
+import { recordWorkerUsage } from "./worker-usage.ts";
+import { bindWorkerEdit, type RunningEdit } from "./worker-edit.ts";
 import type { WorkView } from "./work-supervisor.ts";
 
 /**
@@ -180,6 +204,8 @@ export interface WorkerModelLaunch {
  */
 export interface WorkerModelSource {
   available(): boolean;
+  /** Check local configuration only, without routing, prompting or claiming provider authentication. */
+  configuredForAttempt?(launch?: WorkerModelLaunch): boolean;
   /**
    * `work.dataClass` is how sensitive the task's own request reads: routing prefers a model allowed to receive it, and
    * never refuses the work for it.
@@ -195,6 +221,10 @@ export interface WorkerModelSource {
 
 export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
+  readmeImages?: ImageDraftHost;
+  websiteProjects?: ProjectFinderDeps;
+  /** Local project index for timers and explicit edits of a selected symbol. */
+  scheduledProjects?: ProjectFinderDeps;
   /**
    * The model a worker runs. Absent means the scripted adapter, which proves the wiring and settles every task as not
    * verified; a node wired for real (`bootstrap/runtime-bootstrap.ts`) always supplies it.
@@ -252,6 +282,8 @@ export interface TaskDispatcherDeps {
     /** Whether a worker was started for it; false for a task refused before one existed. Absent means it was. */
     ran?: boolean;
     outputs?: readonly TaskOutputFile[];
+    /** The separate checkout of a verified local README edit, for its host reply only. */
+    draftLocation?: Pick<ManagedWorktree, "path" | "branch">;
   }) => void;
   /**
    * Reported when the gate parks a dispatched run waiting for approval, instead of settling it.
@@ -318,6 +350,8 @@ type RootPlan =
   | { ok: false; refusal: DispatchRefusal };
 
 export interface TaskDispatcher {
+  /** Evaluate a local scheduled project before consuming its pending run. */
+  scheduledProjectWait?: (task: TaskRecord, resume?: () => void) => ScheduledWait | "checking" | undefined;
   /**
    * Queue one task for execution, honouring the concurrency cap. Never throws: failures settle the task
    * instead. Returns whether the task was actually queued - `false` when this node refused it outright
@@ -330,8 +364,8 @@ export interface TaskDispatcher {
     authorizedByApprovalId?: string;
   }): boolean;
   /**
-   * Stops every worker currently running (the whole process group, SIGTERM then SIGKILL) and fails anything still
-   * queued with a reason. Returns how many workers were stopped.
+   * Stops running tasks, including work performed by the host, and fails anything still queued with a reason.
+   * Returns the number of running tasks reached, counting each task once.
    */
   stopAll(): number;
   /**
@@ -349,6 +383,8 @@ export interface TaskDispatcher {
   reportPending(taskId: string): boolean;
   /** Running and queued tasks, as the node's work list shows them. */
   work(): WorkView[];
+  /** Live Pi sessions editing a single host-selected file. No history or task restart. */
+  runningEdits?(conversationId: string): readonly RunningEdit[];
   runningCount(): number;
   queuedCount(): number;
   /**
@@ -385,6 +421,26 @@ interface QueuedRun {
    * through every other check the gate applies, deny included.
    */
   authorizedByApprovalId?: string;
+}
+
+/** A missing route or an unreadable capability must never turn this edit into an unscoped worker run. */
+function readyForSymbolEdit(deps: TaskDispatcherDeps, task: TaskRecord, launch?: WorkerModelLaunch): boolean {
+  try {
+    const { conductor, scheduledProjects: projects, workerModel } = deps;
+    const owner = deps.ownerPrincipalId?.();
+    const edit = task.origin?.kind === "interactive" ? task.origin.symbolEdit : undefined;
+    if (!owner || !projects || projects.nodeId !== conductor.nodeId || projects.db !== conductor.db ||
+        !deps.worktreesDir || !deps.allowedDataClasses || launch?.toolCalls === false ||
+        task.state !== "running" || task.activeRunId !== undefined || !edit ||
+        !validSymbolEdit(conductor, projects, owner, task) || !verifyProject(projects, edit.pinnedBranch.projectId).ok) return false;
+    const ref = CONTROLLED_CODE_TASK.ref;
+    const runner = getCapability(conductor, ref, conductor.nodeId);
+    return runner?.ref === ref && runner.executionNodeId === conductor.nodeId && runner.providedBy === undefined &&
+      runner.effectCategory === "local-write" && runner.readiness.installed === true && runner.readiness.loaded === true &&
+      Boolean(runner.readiness.lastProbeAt) && workerModel?.configuredForAttempt?.(launch) === true;
+  } catch {
+    return false;
+  }
 }
 
 const DEFAULT_MAX_CONCURRENT = 2;
@@ -475,6 +531,33 @@ export function settlingEvidence<T extends { verdict: string }>(evidence: readon
   return evidence.find((piece) => piece.verdict !== "verified") ?? evidence.at(-1);
 }
 
+/** Host-only lookup. The revision is the one admitted to the worker, before settlement advanced the task. */
+export async function readTaskDiff(
+  deps: Pick<TaskDispatcherDeps, "conductor" | "ownedRoots" | "worktreesDir">,
+  input: { taskId: string; runId: string; taskRevision: number; repoPath: string },
+): Promise<ManagedDiffStatus> {
+  const { db, nodeId, now } = deps.conductor;
+  const task = getTask(db, input.taskId);
+  if (!deps.worktreesDir || task?.executionNodeId !== nodeId
+    || !task.resources?.some((resource) => resource.kind === "repository" && resource.path === input.repoPath)
+    || containingRoot(ownedResources(deps.ownedRoots()), input.repoPath) === undefined) {
+    return { status: "unavailable" };
+  }
+  const row = oneRow<{ document: string }>(
+    db, "SELECT document FROM runs WHERE task_id = ? AND run_id = ? AND task_revision = ?",
+    input.taskId, input.runId, input.taskRevision,
+  );
+  if (!row) return { status: "unavailable" };
+  const record = runRecordSchema.safeParse(parseJson(row.document, "runs.document"));
+  if (!record.success || record.data.executionNodeId !== nodeId) return { status: "unavailable" };
+  const { taskId, runId, taskRevision, repoPath } = input;
+  const selectedFile = task.origin?.kind === "interactive" ? task.origin.symbolEdit?.path : undefined;
+  return checkManagedDiff(record.data, {
+    taskId, runId, taskRevision, repoPath, worktreesDir: deps.worktreesDir(),
+    ...(selectedFile === undefined ? {} : { selectedFile }),
+  }, now);
+}
+
 /**
  * Build the dispatcher for one node.
  *
@@ -502,7 +585,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   const runWorker = deps.runWorker ?? runWorkerProcess;
 
   const queue: (QueuedRun & { queuedAt: string })[] = [];
-  const liveChildren = new Map<string, { taskId: string; child: ChildProcess }>();
+  const liveChildren = new Map<string, { taskId: string; child: ChildProcess; edit?: RunningEdit }>();
   /** The browser each running browser task was given, so a stop refuses its next action as it ends its worker. */
   const browsers = new Map<string, TaskBrowserBroker>();
   /** Everything a stop ends besides the worker: the commands it asked for, and its browser. */
@@ -558,24 +641,38 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     plan: { read: readonly string[]; write: readonly string[]; repositories: readonly string[]; scoped: boolean },
     capability: string,
     launch: WorkerModelLaunch | undefined,
+    taskId: string,
   ): string => {
     try {
       const instructions = deps.conditionalInstructions?.();
       if (instructions === undefined) return "";
       const write = [...(plan.scoped ? plan.write : plan.read), ...plan.repositories];
+      const principalId = deps.ownerPrincipalId?.();
       return taskInstructions(instructions, {
         read: [...plan.read, ...plan.repositories],
         write,
         capability,
         allowed: allowedFor(launch),
+        // A package's snippets in a task's brief are audited by package id and version, as in a conversation.
+        ...(principalId === undefined
+          ? {}
+          : {
+              onPackages: (outcomes) => {
+                auditPackageInstructions(
+                  { db: deps.conductor.db, nodeId: deps.conductor.nodeId, principalId, newId: deps.conductor.newId, now: at },
+                  outcomes,
+                  `task ${taskId}`,
+                );
+              },
+            }),
       });
     } catch {
       return "";
     }
   };
   let closing = false;
-  /** Tasks whose worker is running, by task id, with when it started — what `work()` lists. */
-  const active = new Map<string, { startedAt: string }>();
+  /** Admitted runs, including host drafts that never spawn a worker. */
+  const active = new Map<string, { startedAt: string; capture: AbortController; hostRun: boolean }>();
   /** Tasks a person stopped, so the report says "stopped" rather than a worker failure nobody caused. */
   const stopping = new Set<string>();
   /** Admitted tasks whose run has reported: the settlement is written, though the run may still be tidying up. */
@@ -590,6 +687,42 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const tracked = work.finally(() => inFlight.delete(tracked));
     inFlight.add(tracked);
     return tracked;
+  };
+
+  // Route with the same data ceiling as dispatch. Keep credentials only for the synchronous
+  // recheck and handoff, never in a saved run or a queue waiting for another worker.
+  const routing = new Set<string>();
+  let selected: { taskId: string; launch?: WorkerModelLaunch; wait?: ScheduledWait } | undefined;
+  const localWait = (task: TaskRecord, resume?: () => void): ScheduledWait | "checking" | undefined => {
+    const route = selected?.taskId === task.taskId ? selected : undefined;
+    const wait = scheduledProjectWait(deps, task, "pending", route?.launch);
+    if (wait) return wait;
+    if (closing || running >= maxConcurrent) return "busy";
+    if (route) return route.wait;
+    if (resume && !routing.has(task.taskId)) {
+      routing.add(task.taskId);
+      const check = async () => {
+        let launch: WorkerModelLaunch | undefined;
+        let wait: ScheduledWait = "model";
+        try {
+          launch = await deps.workerModel?.launch({ dataClass: dataClassOfText(task.goal) });
+        } catch (cause) {
+          if (isDataClassUnavailable(cause)) wait = "policy";
+        }
+        if (closing || !deps.conductor.db.isOpen) return;
+        selected = { taskId: task.taskId, ...(launch ? { launch } : { wait }) };
+        try {
+          resume();
+        } finally {
+          selected = undefined;
+        }
+      };
+      void track(check().catch(() => {
+        // Leave an unacknowledged run pending. Never log credentials or the task's private instructions.
+        process.stderr.write("automation: could not recheck the scheduled project route\n");
+      }).finally(() => routing.delete(task.taskId)));
+    }
+    return "checking";
   };
 
   const journal = (write: (journal: NonNullable<TaskDispatcherDeps["journal"]>) => void): void => {
@@ -638,9 +771,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
     reported.delete(job.taskId);
-    active.set(job.taskId, { startedAt: at() });
+    const capture = new AbortController();
+    const hostRun = task.origin?.kind === "interactive" && Boolean(task.origin.readmeImages || task.origin.readmeUndo || task.origin.websiteCapture);
+    active.set(job.taskId, { startedAt: at(), capture, hostRun });
     try {
-      await runAdmitted(job, task);
+      await runAdmitted(job, task, capture.signal);
     } finally {
       active.delete(job.taskId);
       reported.delete(job.taskId);
@@ -648,14 +783,21 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
   }
 
-  async function runAdmitted(job: QueuedRun, task: NonNullable<ReturnType<typeof getTask>>): Promise<void> {
+  async function runAdmitted(job: QueuedRun, task: NonNullable<ReturnType<typeof getTask>>, stopped: AbortSignal): Promise<void> {
     const runId = deps.conductor.newId("run");
+    // A selected-file worker has no shell, creates a fresh task-owned checkout and can
+    // write only there. Fence that checkout independently. Shared writers still take
+    // the exclusive capability lease. A damaged selection is refused below.
+    const edit = task.origin?.kind === "interactive" ? task.origin.symbolEdit : undefined;
+    const isolated = edit && job.capabilityRef === CONTROLLED_CODE_TASK.ref &&
+      job.executionNodeId === deps.conductor.nodeId && readyForSymbolEdit(deps, task);
     const lease = acquireLease(
       { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
       {
         resourceNodeId: job.executionNodeId,
-        resourceId: job.capabilityRef,
-        resourceKind: "capability",
+        resourceId: isolated ? `worktree:${job.taskId}` : job.capabilityRef,
+        resourceKind: isolated ? "worktree" : "capability",
+        ...(isolated && { holderRunId: runIdSchema.parse(runId) }),
         holderTaskId: job.taskId as TaskId,
         ttlMs: leaseTtlMs,
       },
@@ -684,6 +826,30 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (!deps.conductor.db.isOpen) return;
       releaseLease({ db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId }, leaseId);
     };
+
+    // A damaged binding (including a missing or null origin) cannot fall through to the ordinary
+    // interactive path, whose worker can have all project roots, conversation context and commands.
+    const symbolTask = isSymbolEditTask(task);
+    const editLocale = () => {
+      try {
+        const owner = deps.ownerPrincipalId?.();
+        return owner && preferredAppIntentLocale(deps.conductor, owner);
+      } catch {
+        // An unreadable owner or preference must not prevent reporting the refusal.
+        return undefined;
+      }
+    };
+    const editRefusal = (): DispatchRefusal => {
+      if (stopped.aborted) return { code: "stopped-before-start" };
+      return { code: "worker-failed", detail: editLocale() === "vi"
+        ? "Chưa xác nhận được bản sửa. Hãy kiểm tra tệp đã chọn, phiên bản dự án, mô hình và quyền truy cập."
+        : "No edit was confirmed. Check the selected file, project revision, model and permissions." };
+    };
+    if (symbolTask && !isolated) {
+      freeLease();
+      await refuse(job, editRefusal());
+      return;
+    }
 
     /*
      * A browser task is let onto exactly the sites the tool that created it checked against the person's own words and
@@ -720,15 +886,74 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
 
+    const scheduled = isScheduledProject(deps, task);
+    const changedSchedule = { code: "worker-failed", detail: "Check the timer, model, project access and execution policy." } as const;
+    if (scheduled && (job.capabilityRef !== CONTROLLED_CODE_TASK.ref || job.executionNodeId !== deps.conductor.nodeId ||
+        scheduledProjectWait(deps, task, "started"))) {
+      freeLease();
+      await refuse(job, changedSchedule);
+      return;
+    }
+
+    const pin = edit && plan.repositories[0] ? {
+      root: plan.repositories[0], pinnedBranch: edit.pinnedBranch, expectedHead: edit.head, signal: stopped,
+    } : undefined;
+    const reportPinnedCheckout = () => {
+      if (!pin || !deps.worktreesDir) return;
+      const location = pinnedCheckoutLocation({
+        repoPath: pin.root, taskId: job.taskId, worktreesDir: deps.worktreesDir(),
+        pinnedBranch: pin.pinnedBranch, freshAt: pin.expectedHead,
+      });
+      if (location) deps.onWorktreeKept?.({ taskId: job.taskId, conversationId: task.conversationId, ...location });
+    };
+    if (edit) {
+      try {
+        if (!pin) throw new Error("Missing selected repository.");
+        await verifyProjectRevision(pin);
+        if (stopped.aborted || !readyForSymbolEdit(deps, task)) throw new Error("Project access changed.");
+      } catch {
+        freeLease();
+        await refuse(job, editRefusal());
+        return;
+      }
+    }
+
+    const gallery = task.origin?.kind === "interactive" ? task.origin.readmeImages : undefined;
+    const undo = task.origin?.kind === "interactive" ? task.origin.readmeUndo : undefined;
+    const hostDraft = gallery || undo;
+    const website = task.origin?.kind === "interactive" ? task.origin.websiteCapture : undefined;
+    const websiteOwner = website && deps.ownerPrincipalId?.();
+    const invalidCapture = { code: "worker-failed", detail: "Check the public project website and capture permissions." } as const;
+    if ((website || job.capabilityRef === PUBLIC_HOMEPAGE.ref) &&
+      (!website || hostDraft || !websiteOwner || !deps.websiteProjects || job.executionNodeId !== deps.conductor.nodeId ||
+      job.capabilityRef !== PUBLIC_HOMEPAGE.ref || !validWebsiteTask(deps.conductor, task, websiteOwner, website) ||
+      getCapability(deps.conductor, job.capabilityRef, job.executionNodeId)?.effectCategory !== "media-capture")) {
+      freeLease();
+      await refuse(job, invalidCapture);
+      return;
+    }
+    const galleryHost = deps.readmeImages;
+    const invalidDraft = { code: "worker-failed", detail: "Check the selected images, project access and README revision." } as const;
+    const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
+    if (hostDraft && ((gallery && undo) || task.origin?.kind !== "interactive" || task.origin.turnOrigin !== "person" ||
+      task.origin.principalId !== deps.ownerPrincipalId?.() || !galleryHost || job.executionNodeId !== deps.conductor.nodeId ||
+      job.capabilityRef !== CONTROLLED_CODE_TASK.ref || plan.repositories.length !== 1 || task.resources?.length !== 1)) {
+      freeLease();
+      await refuse(job, invalidDraft);
+      return;
+    }
+
     /*
      * The model the worker runs, decided before the policy is asked about the task: a node with nothing to do the work
      * refuses it now, rather than asking a person to approve work that could never be done.
      */
     let launch: WorkerModelLaunch | undefined;
-    if (deps.workerModel !== undefined) {
+    if (!hostDraft && !website && deps.workerModel !== undefined) {
       let reason: string | undefined;
       try {
-        launch = await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
+        launch = scheduled && selected?.taskId === job.taskId
+          ? selected.launch
+          : await deps.workerModel.launch({ dataClass: dataClassOfText(task.goal) });
       } catch (cause) {
         // No model the worker could start on may receive the task: refused with what to change, and nothing is sent.
         if (isDataClassUnavailable(cause)) {
@@ -761,6 +986,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         return;
       }
     }
+    if (edit && (stopped.aborted || !launch || !readyForSymbolEdit(deps, task, launch))) {
+      freeLease();
+      await refuse(job, editRefusal());
+      return;
+    }
     const intent = executionIntentOf(task.origin);
     // Who asked for this task — a turn's origin, an automation, a peer — for the activity record of what it ran.
     const askedBy = turnOriginOfIntent(task.origin);
@@ -792,7 +1022,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
          * before the user tightened their policy would still wave a later run through it. Calling it here,
          * unconditionally, is what makes `deny` win over any grant this task ever collected.
          */
-        const policyDecision: PolicyDecision = decideExecution({
+        const policyDecision: PolicyDecision = scheduled ? decideScheduledEdit(policy, operationDigest) : decideExecution({
           policy,
           action: { kind: "effect", category: descriptor.effectCategory, operationDigest },
           // Whose intent the task carries out, from why it was created: a person asking in the conversation, an
@@ -830,10 +1060,24 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // parked reason and the line in the conversation are for this node's owner, in their interface language; the
           // effect a peer that handed this task over is told stays as it was, because its owner's language is not known.
           const effectIn = (locale: AppIntentLocale): string =>
-            browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
+            scheduled ? (locale === "vi"
+              ? `Đọc kho Git ${plan.repositories[0]} và sửa tệp trong một bản làm việc riêng cho lượt hẹn này.\n${task.goal}`
+              : `Read the Git repository ${plan.repositories[0]} and edit files in a separate checkout for this occurrence.\n${task.goal}`) :
+            website ? websiteCaptureGoal(website.name, website.origin, locale, website.guidePath, website.retake, website.alternateGuidePath) :
+            hostDraft || edit ? task.goal : browsing ? browserTaskApprovalText(browserSites, task.goal, locale) : describeCapabilityEffect(descriptor, locale);
           const locale = preferredAppIntentLocale({ db: deps.conductor.db, now: at }, principalId);
           const effectDescription = effectIn(locale);
-          const parkedReason = hostText(locale).approvals.needsApproval(effectDescription);
+          const approvalText = hostText(locale).approvals.needsApproval(effectDescription);
+          // The task's short status is bounded. The host inbox carries the full repository and goal.
+          const parkedReason = scheduled
+            ? locale === "vi" ? "Mở hộp thư để duyệt việc đọc và sửa kho Git cho lượt hẹn này."
+              : "Open the inbox to review reading and editing the Git repository for this occurrence."
+            : edit ? locale === "vi" ? "Mở hộp thư để duyệt bản sửa riêng cho tệp đã chọn."
+              : "Open the inbox to review the proposed edit to the selected file in a separate checkout."
+            : website && approvalText.length > 500
+              ? locale === "vi" ? "Mở hộp thư để kiểm tra địa chỉ và duyệt yêu cầu chụp trang web."
+                : "Open the inbox to check the addresses and approve the website capture."
+            : approvalText;
           // Park first, and only request the approval - and tell the conversation - if the park itself
           // lands. A task that is no longer `running` when this gate reaches it (stopped, or parked by some
           // other path in the meantime) must not gain an approval nobody can ever decide for real: an
@@ -882,20 +1126,84 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * Made after the gate, so a task the policy refuses or parks leaves nothing behind, and reused when it already
      * exists, so a task dispatched again after an approval continues from what it did.
      */
+    const writeOwner = (hostDraft || scheduled || edit) && deps.ownerPrincipalId?.();
+    const grant = writeOwner && admission ? {
+      task, principalId: writeOwner, leaseId, epoch: lease.lease.epoch,
+      deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
+      signal: stopped, granted: admission === "granted",
+    } : undefined;
+    const stillAuthorized = () => {
+      if (!scheduled && !edit) return true;
+      if (!launch || !grant) return false;
+      const digest = `sha256:task-effect:${job.taskId}:${job.capabilityRef}`;
+      try {
+        if (edit) {
+          if (!readyForSymbolEdit(deps, task, launch) ||
+              (grant.granted && !authorizingGrant(deps.conductor.db, grant.deps, job, digest))) return false;
+        } else if (scheduledProjectWait(deps, task, "started", launch, admission)) return false;
+        return hasDraftGrant(grant, digest);
+      } catch {
+        return false;
+      }
+    };
+    if (!stillAuthorized()) {
+      freeLease();
+      await refuse(job, edit ? editRefusal() : changedSchedule);
+      return;
+    }
+    const draftAdmission = grant && gallery ? { ...grant, request: gallery } : undefined;
+    const draftGit = async (args: readonly string[], cwd: string) => {
+      const allowed = edit ? stillAuthorized() : draftAdmission &&
+        mayWriteDraft(draftAdmission, `sha256:task-effect:${job.taskId}:${job.capabilityRef}`);
+      if (!allowed) throw new Error("The checkout is no longer authorized.");
+      return inspectionGit(args, cwd, stopped);
+    };
+    if (gallery) {
+      try {
+        if (!galleryHost || !draftAdmission) throw new Error("No local write admission.");
+        await currentReadmeSource(galleryHost, task, gallery, stopped);
+        stopped.throwIfAborted();
+      } catch {
+        freeLease();
+        await refuse(job, draftRefusal());
+        return;
+      }
+    }
+    const checkout = scheduled && plan.repositories[0]
+      ? await scheduledCheckout(plan.repositories[0], stopped, stillAuthorized).catch(() => undefined)
+      : undefined;
+    if (scheduled && !checkout) {
+      freeLease();
+      await refuse(job, changedSchedule);
+      return;
+    }
     const read = [...plan.read];
     const write = [...plan.write];
     const worktrees: ManagedWorktree[] = [];
-    for (const repository of plan.repositories) {
+    for (const repository of undo ? [] : plan.repositories) {
       const made =
         deps.worktreesDir === undefined
           ? ({ ok: false, refusal: { code: "no-worktree-place" } } as const)
-          : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId });
+          : await ensureManagedWorktree({ repoPath: repository, worktreesDir: deps.worktreesDir(), taskId: job.taskId,
+              ...(edit ? { git: draftGit, freshAt: edit.head, pinnedBranch: edit.pinnedBranch, signal: stopped }
+                : gallery ? { git: draftGit, freshAt: gallery.head, signal: stopped } : checkout) });
       if (!made.ok) {
         freeLease();
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
         // rather than at the next boot; the branch stays, with anything an earlier run of the task committed.
         await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
-        await refuse(job, "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
+        if (edit) {
+          await refuse(job, editRefusal());
+        } else if (gallery && "unverifiedLinks" in made && made.unverifiedLinks) {
+          await refuse(job, { code: "draft-links-unverified" });
+        } else {
+          await refuse(job, gallery ? draftRefusal() : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
+        }
+        // The checkout failed verification after creation. Report its location without trying to remove it.
+        if ("retained" in made && made.retained) {
+          if (pin) reportPinnedCheckout();
+          else deps.onWorktreeKept?.({ taskId: job.taskId, conversationId: task.conversationId, ...made.retained });
+        }
         return;
       }
       worktrees.push(made.worktree);
@@ -934,7 +1242,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     }
     const browser = openedBrowser;
 
-    const commandDeps = browsing || write.length === 0 ? undefined : deps.commandDeps?.();
+    const commandDeps = scheduled || edit || browsing || hostDraft || website || write.length === 0 ? undefined : deps.commandDeps?.();
     const broker =
       commandDeps === undefined
         ? undefined
@@ -999,8 +1307,56 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
      * the lease, the browser, the worktrees and the timer are still released below.
      */
     try {
-      const context = await taskContext(task, launch);
-      const instructions = browsing ? "" : instructionsFor(plan, job.capabilityRef, launch);
+      if (hostDraft || website) {
+        const tree = worktrees[0];
+        const budget = Math.min(maxWallClockMs ?? 60_000, 60_000);
+        const signal = AbortSignal.any([stopped, AbortSignal.timeout(budget)]);
+        const capture = website && deps.websiteProjects && admission && websiteOwner ? {
+          deps: deps.conductor, projects: deps.websiteProjects, task, request: website, principalId: websiteOwner,
+          runId, signal, leaseId, epoch: lease.lease.epoch, granted: admission === "granted",
+          // Leave time to recheck the pinned Git source and the public origin even if an optional guide stalls.
+          guideSignal: AbortSignal.any([signal, AbortSignal.timeout(Math.max(0, budget - 15_000))]),
+        } : undefined;
+        const draft = gallery && galleryHost && tree && draftAdmission ? {
+          ...draftAdmission, host: galleryHost, tree, runId, signal,
+        } : undefined;
+        const reversal = undo && galleryHost && grant ? { ...grant, host: galleryHost, runId, signal } : undefined;
+        const run = capture
+          ? () => runWebsiteCapture(capture)
+          : reversal ? () => runReadmeUndo(reversal)
+          : draft && (() => runReadmeImages(draft));
+        if (!run) {
+          await refuse(job, website ? invalidCapture : invalidDraft);
+          return;
+        }
+        journal((j) => j.taskStarted({ workId: job.taskId, conversationId: task.conversationId, title: task.goal }));
+        const result = await run().catch(() => capture
+          ? { kind: "screenshot" as const, verified: false, summary: invalidCapture.detail }
+          : { kind: "file-diff" as const, verified: false, summary: invalidDraft.detail });
+        const interrupted = stopped.aborted && !result.verified ? { code: "stopped-during-run" } as const : undefined;
+        const outcome = await runDispatchedTask(deps.conductor, {
+          taskId: job.taskId,
+          collectEvidence: async () => interrupted ? { ...result, summary: dispatchRefusalMessage(interrupted) } : result,
+        });
+        journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : outcome.outcome === "cancelled" ? "stopped" : "failed"));
+        const location = draft && result.verified && outcome.outcome === "succeeded"
+          ? { path: draft.tree.path, branch: draft.tree.branch } : undefined;
+        settle(job, outcome.outcome, outcome.message, true, undefined, outcome.reason ?? interrupted, location);
+        return;
+      }
+      if (edit) {
+        const tree = worktrees[0];
+        try {
+          if (!pin || !tree || tree.baseSha !== edit.head || !stillAuthorized()) throw new Error("Invalid checkout.");
+          await verifyProjectRevision(pin);
+          await verifyFreshManagedWorktree(tree, stopped);
+        } catch {
+          await refuse(job, editRefusal());
+          return;
+        }
+      }
+      const context = edit ? undefined : await taskContext(task, launch);
+      const instructions = browsing || edit ? "" : instructionsFor(plan, job.capabilityRef, launch, job.taskId);
       /*
        * The send boundary, on everything the worker is handed to send: the goal and the project guidance. Its retrieved
        * context is read on demand through a reader already narrowed to this model, and what its tools return is checked
@@ -1016,6 +1372,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           return;
         }
       }
+      if (!stillAuthorized() || (edit && wallClockExceeded)) {
+        await refuse(job, edit ? wallClockExceeded ? wallClockRefusal() : editRefusal() : changedSchedule);
+        return;
+      }
+      const startedAt = at();
       const result = await runWorker({
         nodeId: job.executionNodeId,
         brief: {
@@ -1027,7 +1388,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           // A browser task reads and writes no project: its worker is given the browser and nothing on this disk.
           projectRoots: browsing ? [] : read,
           ...(plan.scoped ? { writableRoots: browsing ? [] : write } : {}),
-          allowedCapabilityRefs: [...workerCapabilitiesFor(job.capabilityRef)],
+          ...(edit ? { writableFile: edit.path } : {}),
+          // Neither an explicit file edit nor a timer grants a command channel.
+          allowedCapabilityRefs: scheduled || edit
+            ? [CONTROLLED_CODE_TASK.ref, READ_FILE_QUESTION.ref] : [...workerCapabilitiesFor(job.capabilityRef)],
           ...(launch === undefined ? {} : { model: launch.model, allowedDataClasses: [...allowedFor(launch)] }),
           ...(maxTokens === undefined ? {} : { maxTokens }),
           ...(context === undefined ? {} : { contextItems: context.items }),
@@ -1065,7 +1429,23 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             }),
         ...(context === undefined ? {} : { onContext: async (raw: unknown) => context.answer(raw) }),
         onChild: (child) => {
-          liveChildren.set(runId, { taskId: job.taskId, child });
+          const handle = edit && pin && launch && child.connected ? bindWorkerEdit(
+            deps.conductor, child, {
+              version: 1, runId, taskId: job.taskId, taskRevision: task.revision, leaseEpoch: lease.lease.epoch,
+            }, task.conversationId, edit.path, async () => {
+              const signal = AbortSignal.any([stopped, AbortSignal.timeout(5_000)]);
+              await verifyProjectRevision({ ...pin, signal });
+              await verifyEditCheckout(worktrees[0]!, edit.path, signal);
+            },
+            (text) => !closing && !wallClockExceeded && !stopping.has(job.taskId) &&
+              liveChildren.get(runId)?.child === child && stillAuthorized() &&
+              !!oneRow(deps.conductor.db, `SELECT 1 FROM leases l JOIN leases_epochs e
+                ON e.resource_node_id = l.resource_node_id AND e.resource_id = l.resource_id AND e.current_epoch = l.epoch
+                WHERE l.lease_id = ? AND l.holder_run_id = ? AND l.holder_task_id = ? AND l.epoch = ?
+                AND l.released_at IS NULL AND l.expires_at > ?`, leaseId, runId, job.taskId, lease.lease.epoch, at()) &&
+              enforceSendBoundary({ path: "steer", model: launch.model, allowed: allowedFor(launch), texts: [text] }).ok,
+          ) : undefined;
+          liveChildren.set(runId, { taskId: job.taskId, child, ...(handle && { edit: handle }) });
           // Written once the worker exists, so the trail never says a worker started that never did.
           if (launch !== undefined) recordModelRun(job, runId, launch);
           // A stop, or a wall-clock budget, that ran out while the run was being prepared ends the worker as soon as it
@@ -1088,6 +1468,47 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // reported before then is reported without knowing whether one of its effects landed. A browser action the same.
       await broker?.idle();
       await browser?.idle();
+      // Once the worker and all its effects have ended, a slow host observation cannot exhaust its budget.
+      if (wallClockTimer !== undefined) clearTimeout(wallClockTimer);
+      liveChildren.delete(runId);
+
+      const report = result.record;
+      const matchesRun = report.runId === runId && report.taskId === job.taskId && report.taskRevision === task.revision
+        && report.leaseEpoch === lease.lease.epoch && report.executionNodeId === job.executionNodeId;
+      // The worker has already spent these tokens, including on a turn refused for exceeding the budget.
+      if (matchesRun && launch && result.adapter === "real" && result.model === modelName(launch.model) &&
+          task.executionNodeId === job.executionNodeId) {
+        recordWorkerUsage(deps.conductor, task.conversationId, report, result.usage);
+      }
+
+      let verifiedCheckout = false;
+      // Pin what the host actually saw, separately from the worker's claims and the single observation
+      // the conductor settles on. A diff cannot turn a failing test or an absent report into success.
+      if (job.capabilityRef === CONTROLLED_CODE_TASK.ref && worktrees.length > 0 && !wallClockExceeded && !stopping.has(job.taskId)) {
+        const output = result.outputs?.length === 1 ? result.outputs[0] : undefined;
+        const expectedEdit = edit && output ? { relativePath: edit.path, output } : undefined;
+        const matches = matchesRun && (!edit || expectedEdit !== undefined);
+        const signal = AbortSignal.any([stopped, AbortSignal.timeout(15_000)]);
+        const observations = [];
+        if (matches && (!edit || stillAuthorized())) {
+          for (const tree of worktrees) {
+            if (signal.aborted) break;
+            observations.push(await captureManagedDiff(expectedEdit ? { ...tree, expectedEdit } : tree, at, signal));
+          }
+        }
+        const current = getTask(deps.conductor.db, job.taskId);
+        if (current !== undefined) {
+          const currentRun = matches && !signal.aborted && !stopping.has(job.taskId) && current.revision === task.revision
+            && current.state === "running" && current.executionNodeId === job.executionNodeId;
+          verifiedCheckout = currentRun && observations.length === 1 && observations[0]?.verdict === "verified";
+          recordRun(deps.conductor.db, {
+            runId, taskId: job.taskId, taskRevision: task.revision, executionNodeId: job.executionNodeId,
+            leaseEpoch: lease.lease.epoch, startedAt, endedAt: at(),
+            evidence: currentRun ? observations
+              : [{ kind: "file-diff", verdict: "not-verified", observedAt: at(), summary: "The host could not verify the diff for this run." }],
+          });
+        }
+      }
 
       if (wallClockExceeded) {
         journal((j) => j.taskEnded(job.taskId, "failed"));
@@ -1114,14 +1535,28 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       const outcome = await runDispatchedTask(deps.conductor, {
         taskId: job.taskId,
         collectEvidence: async () => {
+          if (scheduled && !verifiedCheckout) {
+            return { kind: "exit-status", summary: "The host could not verify the scheduled task's checkout.", verified: false };
+          }
           const settling = settlingEvidence(result.record.evidence);
+          if (edit) {
+            const verified = verifiedCheckout && settling?.verdict === "verified" &&
+              result.record.evidence.some((piece) => piece.kind === "read-after-write") && stillAuthorized();
+            const vi = editLocale() === "vi";
+            const summary = verified
+              ? vi ? `Đã xác minh thay đổi trong ${edit.path} ở bản sao riêng. Hãy xem lại trước khi áp dụng.`
+                : `Verified an uncommitted change to ${edit.path} in the isolated checkout. Review it before applying it.`
+              : vi ? "Chưa xác minh được rằng chỉ tệp đã chọn thay đổi. Hãy kiểm tra bản sao riêng trước khi thử lại."
+                : "The host could not verify an edit to the selected file alone. Check the separate checkout before retrying.";
+            return { kind: "file-diff", verified, summary };
+          }
           if (settling === undefined) return undefined;
           return { kind: narrowEvidenceKind(settling.kind), summary: settling.summary, verified: settling.verdict === "verified" };
         },
       });
 
       journal((j) => j.taskEnded(job.taskId, outcome.outcome === "succeeded" ? "done" : "failed"));
-      const outputs = grantedOutputs(result.outputs ?? [], write);
+      const outputs = edit && !verifiedCheckout ? [] : grantedOutputs(result.outputs ?? [], write);
       settle(job, outcome.outcome, outcome.message, true, outputs, outcome.reason);
     } catch (cause) {
       // A worker ended by a signal — a person's stop, the wall-clock budget, a crash — rejects rather than returning,
@@ -1149,7 +1584,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       browsers.delete(job.taskId);
       liveChildren.delete(runId);
       freeLease();
-      await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
+      if (pin) reportPinnedCheckout();
+      else await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
     }
   }
 
@@ -1273,6 +1709,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     ran: boolean,
     outputs?: readonly TaskOutputFile[],
     reason?: TaskSettledReason,
+    draftLocation?: Pick<ManagedWorktree, "path" | "branch">,
   ): void {
     // Every path reports here straight after `runDispatchedTask` wrote the run's settlement, so from now on nothing this
     // run does can settle the task: an answer to one of its effects has to settle it itself.
@@ -1287,10 +1724,14 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       ...(reason === undefined ? {} : { reason }),
       ran,
       ...(outputs === undefined || outputs.length === 0 ? {} : { outputs }),
+      ...(draftLocation === undefined ? {} : { draftLocation }),
     });
   }
 
   return {
+    ...(deps.scheduledProjects ? {
+      scheduledProjectWait: localWait,
+    } : {}),
     dispatch(input) {
       // A delayed peer callback can arrive after shutdown closed storage. Boot recovery owns the persisted task.
       if (!deps.conductor.db.isOpen) return false;
@@ -1313,10 +1754,17 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return true;
     },
     stopAll() {
-      const stopped = liveChildren.size;
-      // Admitted and still being prepared: its worker is stopped as soon as it exists.
-      for (const taskId of active.keys()) stopping.add(taskId);
+      const stopped = new Set<string>();
+      for (const [taskId, entry] of active) {
+        if (reported.has(taskId)) continue;
+        stopped.add(taskId);
+        stopping.add(taskId);
+        // The host can confirm a stop before submission. Once submitted the effect ledger decides what is known.
+        if (entry.hostRun && !entry.capture.signal.aborted) cancelTask(deps.conductor, taskId, { executingHere: true });
+        entry.capture.abort();
+      }
       for (const { taskId, child } of liveChildren.values()) {
+        stopped.add(taskId);
         stopping.add(taskId);
         void stopTree(child);
         stopEffectsOf(taskId);
@@ -1324,7 +1772,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       // A queued task is failed with a reason rather than dropped: dropped, it would stay `dispatched` with nothing
       // behind it, which is the state this module exists to end.
       for (const job of queue.splice(0)) void track(refuse(job, { code: "stopped-before-start" }));
-      return stopped;
+      return stopped.size;
     },
     stop(taskId) {
       const queuedAt = queue.findIndex((job) => job.taskId === taskId);
@@ -1335,6 +1783,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       }
       if (!active.has(taskId)) return false;
       stopping.add(taskId);
+      active.get(taskId)?.capture.abort();
       for (const entry of liveChildren.values()) {
         if (entry.taskId === taskId) void stopTree(entry.child);
       }
@@ -1348,6 +1797,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     },
     reportPending(taskId) {
       return (active.has(taskId) && !reported.has(taskId)) || queue.some((job) => job.taskId === taskId);
+    },
+    runningEdits(conversationId) {
+      return [...liveChildren.values()].flatMap(({ edit }) =>
+        !closing && edit?.conversationId === conversationId && !stopping.has(edit.taskId) && edit.ready() ? [edit] : []);
     },
     work() {
       const view = (taskId: string, state: "running" | "queued", startedAt: string, position?: number): WorkView => {

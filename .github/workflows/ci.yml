@@ -101,6 +101,14 @@ jobs:
           'false'
         run: pnpm install --frozen-lockfile
 
+      # Again with dependencies installed: a check that needs one (the
+      # TypeScript parser) reports itself skipped in the step above.
+      - name: Repository invariants after install
+        if: >-
+          steps.scope.outcome != 'success' || steps.scope.outputs.full !=
+          'false'
+        run: node tools/check-invariants.mjs
+
       # The vector index needs a loadable extension, and whether it loads is a
       # property of the
       # platform rather than of the code: this repository is developed on darwin
@@ -137,6 +145,15 @@ jobs:
           'false'
         run: pnpm exec playwright install --with-deps chromium
 
+      # Ubuntu restricts user namespaces for executables outside its packaged browser paths.
+      # Grant only the downloaded headless shell this ability, on this disposable runner.
+      - name: Check the Chromium process sandbox for image verification
+        if: >-
+          runner.os == 'Linux' && (steps.scope.outcome != 'success' ||
+          steps.scope.outputs.full != 'false')
+        shell: bash
+        run: bash tools/ci-chromium-sandbox.sh
+
       # The tests create and remove thousands of SQLite databases, profiles and
       # scratch trees under os.tmpdir(). On the Windows runner that is the C:
       # drive, which measured 10 to 30 times slower than D: (a SQLite open,
@@ -159,6 +176,12 @@ jobs:
           "TEMP=$short" >> $env:GITHUB_ENV
           "TMP=$short" >> $env:GITHUB_ENV
           "Temporary files: $short (long form $long)"
+
+      - name: Configure the Docker Hub mirror on Linux
+        if: >-
+          runner.os == 'Linux' && (steps.scope.outcome != 'success' ||
+          steps.scope.outputs.full != 'false')
+        run: bash tools/ci-docker-cache.sh
 
       - name: Tests
         if: >-
@@ -269,6 +292,12 @@ jobs:
       - name: Install the browser the suite launches
         if: steps.scope.outcome != 'success' || steps.scope.outputs.full != 'false'
         run: pnpm exec playwright install --with-deps chromium
+
+      - name: Configure the Docker Hub mirror on Linux
+        if: >-
+          runner.os == 'Linux' && (steps.scope.outcome != 'success' ||
+          steps.scope.outputs.full != 'false')
+        run: bash tools/ci-docker-cache.sh
 
       # The inputs reach the shell through the environment, never through the
       # script text, so a manual run cannot inject a command. A repeat turns
@@ -527,7 +556,7 @@ jobs:
           cat "/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/cgroup.controllers"
 
           export PATH="$bin:$PATH"
-          nohup dockerd-rootless.sh > "$RUNNER_TEMP/dockerd-rootless.log" 2>&1 &
+          nohup dockerd-rootless.sh --registry-mirror=https://mirror.gcr.io > "$RUNNER_TEMP/dockerd-rootless.log" 2>&1 &
           export DOCKER_HOST="unix://$XDG_RUNTIME_DIR/docker.sock"
           for _ in $(seq 60); do docker info > /dev/null 2>&1 && break; sleep 1; done
           docker info --format '{{json .SecurityOptions}}'
@@ -607,6 +636,14 @@ jobs:
           [ -S "$XDG_RUNTIME_DIR/bus" ] || { echo "The runner user's systemd session has no bus; Podman would fall back to cgroupfs" >&2; exit 1; }
           export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
 
+          mkdir -p "$HOME/.config/containers/registries.conf.d"
+          cat > "$HOME/.config/containers/registries.conf.d/90-service-cache.conf" <<'EOF'
+          [[registry]]
+          location = "docker.io/library/node"
+          mirror-by-digest-only = true
+          [[registry.mirror]]
+          location = "mirror.gcr.io/library/node"
+          EOF
           podman system migrate
           podman version
           podman info --format '{{.Host.Security.Rootless}} {{json .Host.CgroupControllers}} {{.Host.CgroupManager}}'

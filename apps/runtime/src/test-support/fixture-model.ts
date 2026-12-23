@@ -13,6 +13,7 @@ import {
 import {
   HOST_API_VERSION,
   type ConductorDeps,
+  type ModelTurnInput,
   type ConductorEmit,
   type CoordinationDeps,
   advanceResolving,
@@ -32,8 +33,9 @@ import {
   setPreference,
 } from "@clarkcant/core";
 import { GALLERY, STATUS, TABLE, YOUTUBE } from "@clarkcant/data-canvas";
-import { FakePiAdapter, type WorkerEvent } from "@clarkcant/pi-adapter";
+import { DEFAULT_FAKE_SKILLS, FakePiAdapter, type WorkerEvent } from "@clarkcant/pi-adapter";
 
+import { readModelChoice } from "../application/model-choice.ts";
 import { providerAuthPort } from "../application/provider-sign-in.ts";
 import {
   getNotification,
@@ -48,7 +50,7 @@ import { fixturesFor } from "@clarkcant/widget-catalog";
 import { definitionDigest } from "@clarkcant/widget-host";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { artifactRefFromRecord } from "../artifact-broker.ts";
 import { createAskUserQuestionTool } from "../ask-user-question.ts";
@@ -58,7 +60,10 @@ import { attachmentRefsForLastUserMessage } from "../attachments.ts";
 import { blobsDir, readBlob } from "../blobs.ts";
 import { composeMiniApp } from "../compose-mini-app.ts";
 import { sweepUnknownEffects } from "../effect-notices.ts";
-import { referenceBrief, referencesForLastUserMessage } from "../composer-references.ts";
+import { referenceBrief, referencedWork, referencesForLastUserMessage, referencesForMessage } from "../composer-references.ts";
+import { auditPackageInstructions, packageInstructionsDepsOf } from "../application/package-instructions.ts";
+import { nodeConditionalInstructions } from "../bootstrap/model-bootstrap.ts";
+import { turnInstructions } from "../conditional-instructions.ts";
 import { QUESTION_TTL_MS, type InteractionDeps, createQuestion } from "../interactions.ts";
 import { sweepExpired } from "../expiry-notices.ts";
 import { checkForUpdates } from "../update-checks.ts";
@@ -79,7 +84,7 @@ import { type NodeServices } from "../services.ts";
 import { createTaskBrowserBroker, taskProfileDir } from "../task-browser.ts";
 import { buildViewCatalog } from "../view-catalog.ts";
 import { conversationUiContext } from "../widget-semantic.ts";
-import { conversationOfferedActions, createPerformWidgetActionTool, createPlaceWidgetTool } from "../widget-perform-tool.ts";
+import { OFFERED_BINDING_KEY, conversationOfferedActions, createPerformWidgetActionTool, createPlaceWidgetTool } from "../widget-perform-tool.ts";
 
 /** The job capability the reference image generator's button calls. */
 const IMAGE_GENERATE = "com.clarkcant.reference.image-generator.image.generate@1" as CapabilityRef;
@@ -273,6 +278,51 @@ function uiEchoModelTurn(conductor: () => NodeServices["conductor"]): Promise<Mo
 }
 
 /**
+ * A model turn that runs the model the person chose, read per turn from the node's stored choice the way the
+ * composition root wires it, built on first use. A fixture node has no provider, so a journey asks this turn which
+ * model answered: the reply names the model its session ran, which is what a choice made in `/model` has to change.
+ */
+let chosenModelTurn: Promise<ModelTurn | undefined> | undefined;
+
+function chosenModelEchoTurn(services: () => Pick<NodeServices, "runtime">): Promise<ModelTurn | undefined> {
+  chosenModelTurn ??= createModelTurn({
+    env: { CC_MODEL_PROVIDER: "fake", CC_MODEL_ID: "fake-model" },
+    cwd: process.cwd(),
+    adapter: new FakePiAdapter(),
+    model: () => readModelChoice(services().runtime.db, services().runtime.identity.ownerPrincipalId),
+  });
+  return chosenModelTurn;
+}
+
+/**
+ * A model turn whose provider answers with the prompt it was given, with the node's conditional instructions wired the
+ * way the composition root wires them: the projects' own and the installed packages' the person turned on, matched
+ * against what the message points at. A journey reads from the reply which instructions a turn was given.
+ */
+let instructionsEchoTurn: Promise<ModelTurn | undefined> | undefined;
+
+function instructionsEchoModelTurn(services: () => Pick<NodeServices, "runtime" | "conductor" | "projects">): Promise<ModelTurn | undefined> {
+  instructionsEchoTurn ??= createModelTurn({
+    env: { CC_MODEL_PROVIDER: "fake", CC_MODEL_ID: "fake-model" },
+    cwd: process.cwd(),
+    adapter: new FakePiAdapter(),
+    instructions: turnInstructions({
+      instructions: { active: (state) => nodeConditionalInstructions(process.env, services())?.active(state) ?? [] },
+      referenced: (conversationId, messageId) =>
+        referencedWork(
+          services().projects,
+          messageId === undefined
+            ? referencesForLastUserMessage({ db: services().runtime.db, conversationId })
+            : referencesForMessage({ db: services().runtime.db, conversationId, messageId }),
+        ),
+      onPackages: ({ conversationId, outcomes }) => {
+        auditPackageInstructions(packageInstructionsDepsOf(services()), outcomes, `conversation ${conversationId}`);
+      },
+    }),
+  });
+  return instructionsEchoTurn;
+}
+/**
  * The `control_app` call a scripted sentence stands for, if it is one.
  *
  * Two spellings: the original "go home" sentences the voice journey says, and `agent control_app <kind> [arg]`,
@@ -346,6 +396,8 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     channel?: "voice" | "chat";
     note?: string;
     data?: string;
+    dataAtStart?: () => string | undefined;
+    widgetTarget?: ModelTurnInput["widgetTarget"];
     origin?: TurnOrigin;
     /** The turn's interface language; the host-written parts of a scripted reply follow it. Vietnamese when absent. */
     locale?: AppIntentLocale;
@@ -437,6 +489,26 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     }
 
     /*
+     * Which instructions a turn is given, read from the prompt the production model turn built. Ahead of the reference
+     * brief below, because the question names the files it is about.
+     */
+    if (/^(?:hướng dẫn nào đang áp dụng|which instructions apply)\b/iu.test(input.text.trim())) {
+      const turn = await instructionsEchoModelTurn(deps.services);
+      if (turn === undefined) return undefined;
+      const reply = await turn.answer({
+        conversationId: input.conversationId as never,
+        principal: {
+          principalId: input.principal.principalId as never,
+          kind: "user",
+          nodeId: deps.services().runtime.identity.nodeId as never,
+        },
+        text: input.text,
+        messageId: input.messageId,
+        onEvent: (event) => input.emit?.(event),
+      });
+      return { text: reply.text, block: { type: "text", format: "plain", content: reply.text, streaming: false } };
+    }
+    /*
      * The references, as the turn would brief them.
      *
      * A fixture node has no model to follow a skill, so it answers with the reference section the model turn would have
@@ -494,6 +566,25 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * arrived, whether a second question with nothing changed was told nothing, and whether a later change came as a
      * delta.
      */
+    // Which model answered this turn: the session's own, after the turn resolved the person's stored choice.
+    if (/^(?:model nào đang trả lời|which model answers)\??$/iu.test(input.text.trim())) {
+      const turn = await chosenModelEchoTurn(deps.services);
+      if (turn === undefined) return undefined;
+      const reply = await turn.answer({
+        conversationId: input.conversationId as never,
+        principal: {
+          principalId: input.principal.principalId as never,
+          kind: "user",
+          nodeId: deps.services().runtime.identity.nodeId as never,
+        },
+        text: input.text,
+        messageId: input.messageId,
+        onEvent: (event) => input.emit?.(event),
+      });
+      const said = `Fixture: lượt này chạy trên ${reply.provider}/${reply.model}.`;
+      return { text: said, block: { type: "text", format: "plain", content: said, streaming: false } };
+    }
+
     if (/^(?:giao diện đang cho thấy gì|what does the ui show)\??$/iu.test(input.text.trim())) {
       const turn = await uiEchoModelTurn(() => deps.services().conductor);
       if (turn === undefined) return undefined;
@@ -2124,15 +2215,23 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     /*
      * Clark performing an action a widget in this conversation offers, through the `perform_widget_action` tool: the
      * spreadsheet's format on the range the person selected, and the text editor's replace on the text they selected.
-     * The binding is found the way the model finds it (the tool's list), and the editor's replacement is computed from
-     * the selection the host read from the widget's semantic document — what the model would see — never from the page.
+     * The binding is found the way the model finds it: typed, from the tool's list; spoken, from the focused widget's
+     * actions the host put in the turn's data — so a spoken turn that lost that data performs nothing. The editor's
+     * replacement is computed from the selection the host read from the widget's semantic document — what the model
+     * would see — never from the page.
      */
     const formatting = /^(?:format this as a percentage|định dạng phần trăm cho vùng này)$/iu.test(input.text.trim());
     const upper = /^(?:uppercase the selection|viết hoa đoạn đang chọn)$/iu.test(input.text.trim());
     if (formatting || upper) {
       const services = deps.services();
       const wanted = formatting ? "format" : "replaceSelection";
-      const target = conversationOfferedActions(services, input.conversationId).find((entry) => entry.action === wanted);
+      const offered = conversationOfferedActions(services, input.conversationId);
+      const spokenData = [input.data ?? "", input.dataAtStart?.() ?? ""].join("\n");
+      const spokenBinding = new RegExp(`^- ${OFFERED_BINDING_KEY}(\\S+), action ${wanted}:`, "mu").exec(spokenData)?.[1];
+      const target =
+        input.channel === "voice"
+          ? offered.find((entry) => entry.actionBindingId === spokenBinding)
+          : offered.find((entry) => entry.action === wanted);
       let performInput: Record<string, unknown> | undefined;
       if (target !== undefined && formatting) performInput = { format: "percent" };
       if (target !== undefined && upper) {
@@ -2142,6 +2241,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       }
       const tool = createPerformWidgetActionTool({
         services: deps.services,
+        widgetTarget: () => input.widgetTarget,
         conversationId: input.conversationId,
         onEvent: () => input.emit,
         channel: () => input.channel ?? "chat",
@@ -3127,8 +3227,10 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * side by side, both reporting the picture picked to one declared key; `quá sâu`, `widget lạ` and `liên kết sai` are
      * proposals the host refuses.
      */
-    const arranged = /^bố cục\s+(bảng điều khiển|đầy đủ|có liên kết|liên kết sai|quá sâu|widget lạ|thẻ trạng thái|ảnh)$/iu.exec(input.text.trim());
-    if (arranged !== null) {
+    const arranged = /^bố cục\s+(bảng điều khiển|đầy đủ|có liên kết|liên kết sai|quá sâu|widget lạ|thẻ trạng thái|ảnh|bản đồ|bản đồ nhóm|bản đồ ảnh|bản đồ nhiều ảnh)$/iu.exec(input.text.trim());
+    // A browser journey can propose its own graph over data it just measured. The catalog still compiles every leaf.
+    const suppliedLayout = /^bố cục JSON (\{.*\})$/iu.exec(input.text.trim())?.[1];
+    if (arranged !== null || suppliedLayout !== undefined) {
       const compose = deps.wiring.compose();
       if (compose === undefined) return undefined;
       const view = buildViewCatalog(deps.services().conductor, compose).find((entry) => entry.id === "canvas.overview@1");
@@ -3139,7 +3241,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         props,
         ...(label === undefined ? {} : { label }),
       });
-      const which = (arranged[1] ?? "").toLowerCase();
+      const which = (arranged?.[1] ?? "").toLowerCase();
       const wired = (node: Record<string, unknown>, on?: unknown[], feed?: unknown[]): Record<string, unknown> => ({
         ...node,
         ...(on === undefined ? {} : { on }),
@@ -3185,6 +3287,71 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
               more: "Thêm biểu đồ cột",
               bars: "Cột theo ngày",
             };
+      const grouped = which === "bản đồ nhóm";
+      const expenses = [
+        { id: "train", title: "Vé tàu", subtitle: "350.000 ₫", meta: "hanoi" },
+        { id: "car", title: "Thuê xe", subtitle: "250.000 ₫", meta: "danang" },
+      ];
+      const survey = {
+        kind: "stack",
+        children: [
+          ...(which === "bản đồ ảnh" ? [
+            {
+              ...leaf("canvas.gallery@1", { title: "Ảnh khảo sát" }),
+              pictureAlts: ["Khảo sát Hà Nội", "Khảo sát Đà Nẵng"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi", "1": "danang" } },
+              ] }],
+            },
+            {
+              ...leaf("canvas.carousel@1"),
+              pictureAlts: ["Khảo sát Hà Nội"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi" } },
+              ] }],
+            },
+          ] : []),
+          ...(which === "bản đồ nhiều ảnh" ? [
+            {
+              ...leaf("canvas.gallery@1"),
+              pictureAlts: ["Hà Nội gần", "Đà Nẵng gần", "Hà Nội xa"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi", "1": "danang", "2": "hanoi" } },
+              ] }],
+            },
+            {
+              ...leaf("canvas.carousel@1"),
+              pictureAlts: ["Hà Nội gần", "Đà Nẵng gần"],
+              on: [{ event: "media.select", steps: [
+                { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "hanoi", "1": "danang" } },
+              ] }],
+            },
+          ] : []),
+          wired(leaf("canvas.map@1", {
+            title: "Điểm khảo sát",
+            features: [
+              { id: "hanoi", label: "Hà Nội", geometry: { type: "Point", coordinates: [105.8542, 21.0285] } },
+              { id: "danang", label: "Đà Nẵng", geometry: { type: "Point", coordinates: [108.2022, 16.0544] } },
+              ...(grouped ? [{ id: "station", label: "Ga Hà Nội", geometry: { type: "Point", coordinates: [105.8412, 21.0245] } }] : []),
+            ],
+          }), [{ event: "map.select", steps: [grouped
+            ? { op: "map-field", key: "place", field: "selectedId", map: { hanoi: "hanoi", station: "hanoi", danang: "danang" }, fallback: "" }
+            : { op: "select-field", key: "place", field: "selectedId" }] }]),
+          ...(grouped ? [wired(leaf("canvas.search@1", { label: "Mã thành phố" }), [
+            { event: "query.change", steps: [{ op: "select-field", key: "place", field: "query" }] },
+          ])] : []),
+          wired(leaf("canvas.list@1", {
+            title: "Chi phí",
+            items: expenses,
+          }), undefined, [{ op: "filter-equals", field: "meta", key: "place" }]),
+          ...(which === "bản đồ ảnh" ? [wired(leaf("canvas.table@1", { datasetRef: "expenses" }),
+            undefined, [{ op: "filter-equals", field: "place", key: "place" }])] : []),
+          leaf("canvas.list@1", {
+            title: "Chưa có tọa độ",
+            items: [{ id: "printing", title: "In tài liệu", subtitle: "70.000 ₫" }],
+          }),
+        ],
+      };
       let nested: Record<string, unknown> = leaf("canvas.metrics@1");
       for (let level = 0; level < 6; level += 1) nested = { kind: "stack", children: [nested] };
       const layout: Record<string, unknown> =
@@ -3275,10 +3442,15 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
                             wired(leaf("canvas.carousel@1", { title: "Đang xem" }), pickPicture),
                           ],
                         }
+                      : which.startsWith("bản đồ") ? survey
                       : { kind: "grid", children: [leaf("canvas.metrics@1"), leaf("canvas.sparkle@1")] };
       try {
         const block = await view.build({
-          props: {
+          ...(which === "bản đồ ảnh" ? { statedDatasets: [{
+            name: "expenses", columns: ["item", "cost", "place"],
+            rows: expenses.map(({ title, subtitle, meta }) => ({ item: title, cost: subtitle, place: meta })),
+          }] } : {}),
+          props: suppliedLayout !== undefined ? JSON.parse(suppliedLayout) as Record<string, unknown> : {
             layout,
             title:
               which === "đầy đủ"
@@ -3289,7 +3461,9 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
                     ? "Tình hình hôm nay"
                     : which === "ảnh"
                       ? "Ảnh của tôi"
+                      : which.startsWith("bản đồ") ? "Khảo sát thực địa"
                       : "Bảng điều khiển",
+            ...(which.startsWith("bản đồ") ? { state: { place: { type: "string", initial: "" } } } : {}),
             ...(which === "có liên kết" || which === "liên kết sai" ? { state: linkedState } : {}),
             ...(which === "ảnh" ? { state: { picture: { type: "number", initial: 0 } } } : {}),
           },
@@ -3419,7 +3593,8 @@ export function arrangeModelNode(deps: { services: NodeServices; dataDir: string
       principalId: services.runtime.identity.ownerPrincipalId,
       key: "workspace.roots",
       scope: "global",
-      value: [dataDir],
+      // A background scan must retain the same absolute paths as the initial project registration.
+      value: [resolve(dataDir)],
       source: "user",
     },
   );
@@ -3472,8 +3647,19 @@ export function arrangeModelNode(deps: { services: NodeServices; dataDir: string
   const fakeProviderAuth = providerAuthPort(new FakePiAdapter());
   if (fakeProviderAuth !== undefined) services.providerAuth ??= fakeProviderAuth;
 
-  // The fake adapter's skills, for the composer's slash: the same list a node with the fake model would offer.
-  const skillSource = new FakePiAdapter();
+  // The fake adapter's skills, for the composer's slash: the same list a node with the fake model would offer, plus one
+  // that shares its name with the `/new` command, so a journey can choose a skill a command's name would shadow.
+  const skillSource = new FakePiAdapter({
+    skills: [
+      ...DEFAULT_FAKE_SKILLS,
+      {
+        name: "new",
+        description: "Phác thảo một ý tưởng mới thành vài gạch đầu dòng.",
+        source: "personal",
+        body: "Biến ý tưởng người dùng đưa ra thành ba gạch đầu dòng: vấn đề, cách làm, bước đầu tiên.",
+      },
+    ],
+  });
   services.skills ??= {
     list: () => skillSource.skills(),
     body: (name, revision) => skillSource.skillBody(name, revision),

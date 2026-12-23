@@ -131,5 +131,10 @@ jobs:
       - name: Install the browser the driver tests launch
         run: pnpm exec playwright install --with-deps chromium
 
+      - name: Check the Chromium process sandbox for image verification
+        if: runner.os == 'Linux'
+        shell: bash
+        run: bash tools/ci-chromium-sandbox.sh
+
       - name: Verify
         run: pnpm run verify

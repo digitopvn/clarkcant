@@ -51,16 +51,45 @@ export const IPC_CHANNELS = Object.freeze([
    * The detached widget window's channels.
    *
    * On the allowlist, and still not reachable by the shell: `reviewIpcCall` decides which *document* may use which
-   * channel, so being listed here is permission to be asked, not permission for any window to ask. Two of these are
-   * the conversation's verbs and two are the detached window's own, because detaching is an act of the conversation
+   * channel, so being listed here is permission to be asked, not permission for any window to ask. Some of these are
+   * the conversation's verbs and others are the detached window's own, because detaching is an act of the conversation
    * while asking for a bootstrap is only a detached window's business.
    */
   "desktop:detachWidget",
   "desktop:attachWidget",
   "desktop:updateAppearance",
+  // The shell says the installed packages changed, so a detached frame re-reads the document it runs.
+  "desktop:notifyPackagesChanged",
+  /*
+   * Clark's perform for the detached instance, handed from the conversation to the host, and the detached window's
+   * report of what its frame answered. The host pushes the perform itself (`detached:perform`), and the node decided it
+   * before either window saw it: neither window approves anything here.
+   */
+  "desktop:forwardWidgetPerform",
+  "detached:perform.report",
   "detached:bootstrap",
+  "detached:composition.read",
+  "detached:image.read",
   "detached:intent",
   "detached:release",
+  "detached:frame.read",
+  "detached:state.save",
+  "detached:semantic.publish",
+  "detached:dev.session",
+  "detached:artifacts.pick",
+  "detached:artifacts.describe",
+  "detached:artifacts.create",
+  "detached:artifacts.read",
+  "detached:artifacts.write",
+  "detached:artifacts.finalize",
+  "detached:artifacts.export",
+  "detached:artifacts.attach",
+  "detached:artifacts.discard",
+  "detached:jobs.get",
+  "detached:jobs.list",
+  "detached:jobs.cancel",
+  "detached:tokens.request",
+  "detached:tokens.end",
 ]);
 
 /**
@@ -70,7 +99,45 @@ export const IPC_CHANNELS = Object.freeze([
  * for a detached bootstrap could read a widget's composition without owning it, and a detached window that could
  * call `desktop:getSession` would hold the token this design exists to keep away from it.
  */
-export const DETACHED_WINDOW_CHANNELS = Object.freeze(["detached:bootstrap", "detached:intent", "detached:release"]);
+export const DETACHED_WINDOW_CHANNELS = Object.freeze([
+  "detached:bootstrap",
+  "detached:composition.read",
+  "detached:image.read",
+  "detached:intent",
+  "detached:release",
+  /*
+   * The relays an isolated widget's frame needs, each performed by the host with its own credential against the
+   * instance the window was opened for. None of them takes an id, a gateway or a token, and there is no generic
+   * "call the node" verb: a window that could name the path could reach the whole conversation.
+   */
+  "detached:frame.read",
+  "detached:state.save",
+  "detached:semantic.publish",
+  "detached:dev.session",
+  /*
+   * Files, jobs and browser tokens, the same way: one channel per verb, each bound to that instance. A pick and an export
+   * open the OS dialog parented to the detached window, and the bytes and the path stay in the main process.
+   */
+  "detached:artifacts.pick",
+  "detached:artifacts.describe",
+  "detached:artifacts.create",
+  "detached:artifacts.read",
+  "detached:artifacts.write",
+  "detached:artifacts.finalize",
+  "detached:artifacts.export",
+  "detached:artifacts.attach",
+  "detached:artifacts.discard",
+  "detached:jobs.get",
+  "detached:jobs.list",
+  "detached:jobs.cancel",
+  "detached:tokens.request",
+  "detached:tokens.end",
+  /*
+   * What the frame answered to a perform the host pushed. Only an id the host pushed is taken, and the host — not the
+   * window — reports it to the node.
+   */
+  "detached:perform.report",
+]);
 
 /**
  * Schemes `openExternal` will hand to the OS.
@@ -139,11 +206,63 @@ export function contentSecurityPolicy(input = {}) {
     "media-src 'self' blob:",
     "font-src 'self'",
     `connect-src ${sources(["'self'", app, node, dev], { webSockets: true })}`,
+    /*
+     * A widget that runs in its own frame is a document the node serves (`/frame/<grant>/...`), so the window may frame
+     * the node and the app's own origin (the same one, unless a dev server serves the app) and nothing else. Without this
+     * directive `default-src 'none'` refuses every isolated widget.
+     */
+    `frame-src ${sources(["'self'", app, node])}`,
     "form-action 'none'",
     "frame-ancestors 'none'",
     "base-uri 'none'",
     "object-src 'none'",
   ].join("; ");
+}
+
+/**
+ * The response headers the window's session hands on, with the window's policy applied.
+ *
+ * The window's policy is for the window's own documents. A framed document that brings its own policy keeps it: an
+ * isolated widget's document is served by the node with a policy written for it — a per-response script nonce, and
+ * `frame-ancestors` naming the app that may frame it — and the window's `frame-ancestors 'none'` and nonce-less
+ * `script-src` added on top would refuse that document outright, since every policy a response carries is enforced.
+ * A framed document with no policy of its own gets the window's, so nothing is framed with less than that.
+ *
+ * Only the node's widget-frame documents (`<node>/frame/<grant>/...`) keep their own policy, and only a policy that
+ * says something: an empty header is no policy at all, and a frame from anywhere else gets the window's policy as
+ * well as whatever it brought, since every policy a response carries is enforced.
+ *
+ * @param {{ resourceType?: string, url?: string | undefined, responseHeaders?: Record<string, string | string[]> }} details
+ * @param {string} policy
+ * @param {{ nodeOrigin?: string }} [frames]
+ */
+export function withContentSecurityPolicy(details, policy, frames = {}) {
+  const headers = { ...(details.responseHeaders ?? {}) };
+  if (details.resourceType === "subFrame" && isWidgetFrame(details.url, frames.nodeOrigin) && hasOwnPolicy(headers)) {
+    return headers;
+  }
+  return { ...headers, "Content-Security-Policy": [policy] };
+}
+
+/** Whether a response carries a Content-Security-Policy with at least one non-empty value. */
+function hasOwnPolicy(headers) {
+  return Object.entries(headers).some(([name, value]) => {
+    if (name.toLowerCase() !== "content-security-policy") return false;
+    const values = Array.isArray(value) ? value : [value];
+    return values.some((entry) => typeof entry === "string" && entry.trim() !== "");
+  });
+}
+
+/** Whether a URL is a widget-frame document the node serves. */
+function isWidgetFrame(value, nodeOrigin) {
+  const node = originOf(nodeOrigin);
+  if (node === undefined || typeof value !== "string") return false;
+  try {
+    const url = new URL(value);
+    return url.origin === node && url.pathname.startsWith("/frame/");
+  } catch {
+    return false;
+  }
 }
 
 /** The hosts a dev server may be on: this machine and nothing else. */

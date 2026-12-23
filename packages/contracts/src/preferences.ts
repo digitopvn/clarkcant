@@ -20,9 +20,11 @@
 
 import { z } from "zod";
 
+import { DECISION_PROVIDER_PREFERENCE, decisionProviderPreferenceSchema } from "./decision-provider.ts";
 import { GUARD_CLASSES, guardClassSchema, jevUnavailablePolicySchema } from "./execution.ts";
 import { MAP_TILE_POLICY_PREFERENCE, mapTilePolicySchema } from "./map-view.ts";
 import { orbPalettePreferenceSchema } from "./orb-palette.ts";
+import { PACKAGE_INSTRUCTIONS_PREFERENCE, packageInstructionsPreferenceSchema } from "./package-instructions.ts";
 import { effectCategorySchema, instantSchema } from "./primitives.ts";
 import {
   BUILTIN_CLARK_THEME_REF,
@@ -765,6 +767,19 @@ export const PREFERENCE_REGISTRY = {
     schema: personalInstructionsPreferenceSchema,
     normalize: normalizePersonalInstructions,
   },
+  /*
+   * Who fills the decision role on this node (`decision-provider.ts`), separate from the conversation model. `null`
+   * follows the node's environment (`CLARKCANT_DECISION_PROVIDER`). Read again for every decision, so a change applies
+   * from the next decision without a restart. Per node, because the credential it needs lives on the node. Written only
+   * by the person (`isPersonOnlyRoute`): it decides which third party a redacted intent is sent to.
+   */
+  [DECISION_PROVIDER_PREFERENCE]: {
+    key: DECISION_PROVIDER_PREFERENCE,
+    scope: "node",
+    applies: "immediate",
+    default: null,
+    schema: decisionProviderPreferenceSchema,
+  },
   "voice.provider": {
     key: "voice.provider",
     scope: "node",
@@ -826,6 +841,19 @@ export const PREFERENCE_REGISTRY = {
     applies: "immediate",
     default: null,
     schema: mapTilePolicySchema,
+  },
+  /*
+   * The projects where an installed package's conditional instructions apply (`package-instructions.ts`). Per node,
+   * because the projects are this machine's folders. Turned on by Clark as the execution policy decides, turned off the
+   * same way or by the person in Settings; a machine surface cannot write it directly (`isPersonOnlyRoute`), and a
+   * package never does.
+   */
+  [PACKAGE_INSTRUCTIONS_PREFERENCE]: {
+    key: PACKAGE_INSTRUCTIONS_PREFERENCE,
+    scope: "node",
+    applies: "next-turn",
+    default: [],
+    schema: packageInstructionsPreferenceSchema,
   },
 } as const satisfies Record<string, PreferenceDefinition>;
 

@@ -1,16 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import type { Instant } from "@clarkcant/contracts";
 import { applyTaskEvent, createTask } from "@clarkcant/core";
-import { ensureManagedWorktree } from "@clarkcant/project-work";
-import { allRows, createConversation, listNotifications } from "@clarkcant/storage";
+import { ensureManagedWorktree, managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
+import { allRows, appendMessage, createConversation, listNotifications, messagesSince, nextMessageSequence } from "@clarkcant/storage";
 
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
+import { indexDirectoryPath } from "../src/project-finder.ts";
+import { createReadmeImagesTool, readmeTaskId } from "../src/readme-images-tool.ts";
+import { draftLocationMessageId } from "../src/readme-review.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { createTaskDispatcher } from "../src/task-dispatch.ts";
+import { taskDispatchReports } from "../src/task-reporting.ts";
 import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
+import { png, storeSelectionFile } from "./fixtures/selected-images.ts";
 
 /**
  * What a node that stopped mid-task left in its worktree folder, tidied on the next boot.
@@ -20,6 +27,13 @@ import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
 
 const AT = "2026-09-29T09:00:00.000Z" as Instant;
 const CONVERSATION_ID = "conv_sweep";
+
+/**
+ * Each test spawns git dozens of times: repositories, worktrees, and a sweep that asks git about each of them. A spawn
+ * takes about 40 ms alone, but 150 to 350 ms (p99 near 2 s) while the full suite runs on a loaded Windows machine, and a
+ * test that takes 3 s alone took up to 21 s there. The budget is that worst case with room to spare.
+ */
+const { it, settled } = trackedTests(60_000);
 
 let dir: string;
 let services: NodeServices;
@@ -66,12 +80,73 @@ beforeEach(() => {
   repo = makeRepo(join(dir, "repo"));
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await settled();
   services.runtime.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  await removeTestDirectory(dir);
 });
 
 describe("the worktrees a stopped node left behind", () => {
+  it("keeps the verified README and its location together after restart, without silencing another checkout", async () => {
+    const { conductor, runtime: { db, identity: { nodeId, ownerPrincipalId: principalId } } } = services;
+    const conversationId = CONVERSATION_ID;
+    const messageId = "msg_image";
+    const worktreesDir = join(dir, "worktrees");
+    const projects = { ...conductor, roots: () => [dir], home: () => dir, ignore: () => [] };
+    const original = "# Example\n\nA short guide.\n";
+    writeFileSync(join(repo, "README.md"), original);
+    git(repo, ["add", "README.md"]);
+    git(repo, ["commit", "-m", "add guide"]);
+    expect(indexDirectoryPath(projects, repo).ok).toBe(true);
+    const attachment = storeSelectionFile({ db, dataDir: dir, principalId, conversationId }, "overview", png(120));
+    appendMessage(db, {
+      messageId, conversationId, authorNodeId: nodeId, authorPrincipalId: principalId,
+      role: "user", origin: "person", surface: "composer", delivery: "accepted", createdAt: conductor.now(),
+      blocks: [
+        { type: "text", format: "plain", content: "Add this image to the README for repo.", streaming: false },
+        { type: "attachment", attachment },
+      ],
+    }, nextMessageSequence(db, conversationId));
+    const dispatcher = createTaskDispatcher({
+      conductor, ...taskDispatchReports(services), ownerPrincipalId: () => principalId,
+      ownedRoots: projects.roots, projectRoots: projects.roots, worktreesDir: () => worktreesDir,
+      readmeImages: { dataDir: dir, projects },
+    });
+    try {
+      const tool = createReadmeImagesTool({
+        tasks: conductor, projects, conversationId, principalId, userMessageId: () => messageId,
+        origin: () => "person", signal: () => new AbortController().signal, dispatcher: () => dispatcher,
+      });
+      const reply = await tool.execute({ project: "repo" });
+      expect(await dispatcher.drain(45_000), reply.text).toBe(true);
+    } finally {
+      dispatcher.close();
+    }
+    const taskId = readmeTaskId(nodeId, principalId, conversationId, messageId);
+    const path = managedWorktreePath(worktreesDir, taskId, repo);
+    const branch = managedBranchFor(taskId);
+    services.runtime.close();
+    services = bootNodeServices({ dataDir: dir, label: "sweep node" });
+    const replies = () => messagesSince(services.runtime.db, conversationId, 0).filter((message) => message.role === "assistant");
+    expect(replies()).toMatchObject([{
+      messageId: draftLocationMessageId(taskId), blocks: [
+        { type: "task-summary-card", owner: "host", taskId, outcome: "succeeded", evidence: "verified", readmeReview: { conversationId } },
+        { type: "text", format: "plain", content: path, streaming: false },
+        { type: "text", format: "plain", content: branch, streaming: false },
+      ],
+    }]);
+    expect((await sweepTaskWorktrees(services, { worktreesDir })).kept).toEqual([{ taskId, path, branch }]);
+    expect(replies()).toHaveLength(1);
+    expect(readFileSync(join(repo, "README.md"), "utf8")).toBe(original);
+    expect(git(repo, ["status", "--porcelain"])).toBe("");
+    const other = await worktreeFor(taskId, makeRepo(join(dir, "other")));
+    writeFileSync(join(other.path, "readme.txt"), "keep this work\n");
+    await sweepTaskWorktrees(services, { worktreesDir });
+    await sweepTaskWorktrees(services, { worktreesDir });
+    expect(replies()).toHaveLength(2);
+    expect(replies()[1]!.blocks).toMatchObject([{ type: "text", content: expect.stringContaining(other.path) }]);
+  });
+
   it("removes a finished task's clean worktree and keeps its branch with what it committed", async () => {
     const taskId = taskIn("cancelled");
     const worktree = await worktreeFor(taskId);

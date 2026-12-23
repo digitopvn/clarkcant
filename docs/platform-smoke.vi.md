@@ -89,6 +89,11 @@ ranh giới đó trong container thật trên Linux với ba engine: Docker root
 cũng chạy trên runner macOS và Windows của CI, nhưng ở đó nó không tìm thấy engine nào nên skip các test chạy container
 thật. Vì vậy trên hai hệ điều hành này, các engine được **phủ bằng smoke nền tảng thủ công**, không phải bằng CI.
 
+Các máy chạy CI trên Linux thử tải [ảnh dịch vụ đã ghim](../apps/runtime/src/service-container.ts) từ
+[bộ nhớ đệm Docker Hub công khai của Google](https://cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images).
+Các engine kiểm tra cùng mã băm và có thể tải trực tiếp từ Docker Hub khi cần.
+[Cấu hình này](../.github/workflows/ci.yml) chỉ áp dụng cho CI. Bạn không cần cài đặt thêm trên máy cá nhân.
+
 **Vì sao không chạy trong CI.** Docker Desktop và Podman machine đều chạy Linux container bên trong một máy ảo Linux.
 Runner macOS do GitHub cung cấp chạy trên Apple silicon và không có ảo hóa lồng nhau, nên máy ảo đó không khởi động
 được. Docker trên runner Windows do GitHub cung cấp chỉ chạy Windows container, còn WSL 2, thứ cả hai engine dùng trên
@@ -133,6 +138,19 @@ engine ghi cho service đang chạy và yêu cầu nó là `none`. Podman machin
 Ghi lại vào PR hoặc vào mục này: hệ điều hành và phiên bản của nó, engine và phiên bản của engine, cùng output verbose
 của bộ test. Một lỗi là một finding cho change riêng của nó. Đừng chỉnh test cho vừa máy.
 
+## Lần đầu mở ứng dụng máy tính và ảnh nháp riêng tư
+
+Dùng hồ sơ mới chưa lưu vị trí cửa sổ. Kiểm tra ứng dụng khởi động với Orb im lặng và tiêu điểm bàn phím
+đặt trên Orb. Nhấn Enter để mở màn hình chào, sau đó thử thả ảnh PNG trực tiếp lên Orb khi đã thu nhỏ.
+Cả hai cách đều phải mở được cửa sổ mà không yêu cầu quyền micro hay tài khoản. Mở lại khi đã lưu vị trí
+cửa sổ và kiểm tra ứng dụng trở về cửa sổ bình thường.
+
+Trên màn hình chào, chọn **Chỉnh ảnh PNG**, thả tệp hoặc dán ảnh. Thử tối đa bốn ảnh PNG được hỗ trợ,
+mỗi ảnh không quá 8 MiB. Chỉnh một ảnh, xuất bản sao và kiểm tra ảnh gốc vẫn nguyên vẹn. Kiểm tra các thay đổi
+vẫn còn sau khi chọn **Bắt đầu** rồi mở và đóng Cài đặt trong cùng cửa sổ. Khay ảnh trên máy tách biệt với
+tệp đính kèm tin nhắn. Dán vào ô soạn tin vẫn đính kèm tệp. Kiểm tra khay không gửi ảnh đi và các chỉnh sửa
+tương ứng sẽ mất khi bỏ một ảnh, bỏ tất cả ảnh khỏi khay, tải lại trang hoặc đóng cửa sổ. Hãy xuất bản sao trước.
+
 ## Cửa sổ trên Linux: X11, Wayland gốc và Hyprland
 
 Các chế độ cửa sổ (normal, expanded, compact, orb), ghim, focus, thu nhỏ và toàn màn hình đều đi qua một bộ điều khiển
@@ -141,6 +159,21 @@ ngữ nghĩa trong desktop shell (`apps/desktop/src/window-controller.mjs`). She
 `window.session` và `window.backendReason`. Mỗi câu trả lời về cửa sổ còn liệt kê những phần đã yêu cầu hệ thống cửa
 sổ làm (`applied`) và những phần phiên này không làm được (`unsupported`), nên client không bao giờ hiển thị kích thước,
 vị trí hay ghim chưa hề xảy ra.
+
+Thử cửa sổ thật với một bản nháp có tệp đính kèm. Khi chưa mở phiên thoại, chọn **Thu nhỏ về Orb** trên thanh tiêu đề. Trong bản dựng hỗ trợ chọn chế độ cửa sổ theo tên, cuộc trò chuyện vẫn được giữ và Orb trở thành nút mở lại. Nhấn phím cách hoặc Enter hay chạm vào Orb. Kiểm tra đúng cuộc trò chuyện, bản nháp, tệp đính kèm và con trỏ trong ô soạn tin. Việc đổi kích thước không được yêu cầu quyền micro. Thử lại khi đang nói và dùng nút trên thanh thoại thu gọn để trở về mà không mở phiên mới. Bản ứng dụng cũ có thể chỉ hỗ trợ thanh thu gọn.
+
+Trong bản có nút **Cài đặt** trên Orb, nhấn Tab từ nút mở lại rồi nhấn Enter. Kiểm tra cửa sổ
+đủ rộng để thao tác trong Cài đặt và ô soạn tin không cản trở. Nhấn Escape để quay lại Orb.
+Tiêu điểm phải trở về nút Cài đặt và micro vẫn tắt. Khi phiên thoại đang chạy trên Orb hoặc
+thanh thu gọn, nói “Mở Settings”. Kiểm tra vẫn dùng được nút micro và nút Kết thúc. Thử đóng
+Cài đặt khi phiên thoại còn chạy, rồi thử kết thúc phiên trước khi đóng. Ở lần sau, Orb phải
+giữ im lặng. Nếu hệ điều hành từ chối mở rộng cửa sổ, kiểm tra lý do hiển thị và các nút còn
+dùng được. Nếu người dùng đã đổi chế độ cửa sổ, ưu tiên lựa chọn mới nhất.
+Thử cả trường hợp kích thước cửa sổ đã lưu quá nhỏ. Nếu cửa sổ khôi phục rộng dưới 320 hoặc
+cao dưới 360 điểm ảnh, kiểm tra lời giải thích và các nút ban đầu. Mở rộng, kéo cửa sổ lớn
+hơn rồi mở lại Cài đặt. Kiểm tra rằng tắt tiếng trả lời vẫn giữ nguyên trạng thái micro.
+
+So sánh kích thước và vị trí thực tế sau nhiều lần mở lại. Trên Windows ở mức thu phóng 150%, Electron 44.3.0 có thể làm tròn kích thước lệch một điểm ảnh độc lập với thiết bị trong lần mở lại đầu tiên. Hãy kiểm tra riêng xem sai lệch có tích lũy hay không.
 
 Mỗi loại phiên Linux hiện được gì:
 
@@ -172,8 +205,8 @@ pnpm install
 pnpm --filter @clarkcant/app-desktop run smoke
 # 2. Một cửa sổ thật dưới backend Hyprland; stderr sẽ nói nếu nó bỏ Hyprland giữa chừng.
 CLARKCANT_WINDOW_BACKEND=hyprland pnpm dev:desktop
-# 3. Dùng các nút compact, ghim và toàn màn hình trên dải điều khiển cửa sổ. Với chế độ orb và expanded, mở công cụ
-#    nhà phát triển (Ctrl+Shift+I) rồi chạy: await window.clarkcant.setWindowMode("orb"), sau đó "expanded" và "normal".
+# 3. Thử nút thu nhỏ về Orb, mở lại, ghim và toàn màn hình. Mở công cụ nhà phát triển (Ctrl+Shift+I) rồi thử
+#    await window.clarkcant.setWindowMode("compact"), sau đó "expanded" và "normal".
 #    Sau mỗi bước, ở terminal thứ hai, đọc xem Hyprland báo gì về cửa sổ:
 hyprctl clients -j | jq '.[] | select(.title == "clarkcant") | {floating, pinned, fullscreen, at, size}'
 ```

@@ -130,6 +130,17 @@ export const persistentIntentSchema = z
   .object({
     intentId: z.string().min(1).max(100),
     principalId: z.string().min(1).max(200),
+    /** Host-captured owner turn for a scoped local timer. Earlier requests have no such proof. */
+    localProjectRequest: z.strictObject({ version: z.literal(1), messageId: z.string().min(1).max(128) }).optional(),
+    /** Immutable target and creation identity, independent of later edits and their authorizing messages. */
+    namedProject: z.strictObject({
+      version: z.literal(1),
+      projectId: z.string().min(1).max(128),
+      repositoryId: z.string().regex(/^[0-9a-f]{64}$/),
+      creationKey: z.string().regex(/^[0-9a-f]{64}$/),
+    }).optional(),
+    /** Last instruction or state change for this local timer. Renaming it leaves its fired slots valid. */
+    localProjectRevision: z.number().int().positive().optional(),
     /** Where the person set it up, which is where it reports. */
     conversationId: z.string().min(1).max(200),
     /** What the person would say it does, in their words. The only part of it they ever need to read. */

@@ -6,6 +6,19 @@
  * Wrapped in its own CSS `@layer` so the concatenation order in styles.ts stays the visible,
  * intentional cascade order rather than an accident of import order.
  */
+import { SURFACE_PHASE_MARK, SURFACE_PHASES } from "@clarkcant/contracts";
+
+/**
+ * The mark before each phase's words, drawn by the stylesheet rather than written into the badge: the badge's text
+ * stays exactly its words for anything that reads it, and the empty alternative after the slash keeps a screen reader
+ * from reading the mark aloud. The first declaration is the fallback for an engine without alternative text. Static on
+ * purpose, so reduced motion has nothing to stop.
+ */
+const PHASE_MARK_CSS = SURFACE_PHASES.map(
+  (phase) =>
+    `.cc-badge[data-surface-phase="${phase}"]::before { content: "${SURFACE_PHASE_MARK[phase]} "; content: "${SURFACE_PHASE_MARK[phase]} " / ""; }`,
+).join("\n");
+
 export const CARDS_CSS = `
 @layer cards {
 /* Cards */
@@ -53,6 +66,16 @@ export const CARDS_CSS = `
   margin: 0; padding: var(--cc-space-xs) var(--cc-space-md);
   color: var(--cc-text-muted); font-size: var(--cc-text-label);
 }
+.cc-website-shots {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr));
+  gap: var(--cc-space-md); padding: 0; margin: 0; list-style: none;
+}
+.cc-website-shots li { display: flex; flex-direction: column; gap: var(--cc-space-xs); min-width: 0; }
+.cc-website-shots .cc-card-actions { justify-content: space-between; }
+.cc-website-shots .cc-card-preview img { max-height: 240px; }
+.cc-readme-preview { width: 100%; min-width: 0; margin: 0; padding: 0; list-style: none; }
+.cc-readme-preview li + li { margin-top: var(--cc-space-md); }
+.cc-readme-preview img { display: block; width: 100%; height: auto; }
 .cc-fields { display: grid; grid-template-columns: max-content 1fr; gap: var(--cc-space-xs) var(--cc-space-md); margin: 0; }
 .cc-fields dt { color: var(--cc-text-muted); }
 .cc-fields dd { margin: 0; }
@@ -83,6 +106,10 @@ button.cc-badge:hover, .cc-badge[role="button"]:hover { color: var(--cc-text); b
 .cc-badge[data-tone="danger"] { color: var(--cc-danger); border-color: color-mix(in oklab, var(--cc-danger) 45%, transparent); }
 .cc-badge[data-tone="ok"] { color: var(--cc-success); border-color: color-mix(in oklab, var(--cc-success) 45%, transparent); }
 .cc-freshness { font-size: var(--cc-text-label); color: var(--cc-text-muted); }
+/* The mark beside a state's words: a second, colour-free signal of how it went. */
+${PHASE_MARK_CSS}
+/* A live note's wrapper takes no space of its own; its regions stay mounted while empty. */
+.cc-live-note { display: contents; }
 .cc-widget-frame-document { display: block; width: 100%; border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-card); }
 .cc-widget-frame-document[hidden] { display: none; }
 /* A frame that could not load again: in place of the document, with the one way forward beside what failed. */
@@ -256,6 +283,11 @@ button.cc-badge:hover, .cc-badge[role="button"]:hover { color: var(--cc-text); b
 .cc-chart .bar { fill: var(--cc-accent); }
 .cc-chart .datum:hover .point { fill: var(--cc-accent); }
 .cc-chart .datum:hover .bar { fill: color-mix(in oklab, var(--cc-accent) 80%, var(--cc-text)); }
+/* Grouped bars: each series in its own tone, named beside the same tone in the legend above the plot. */
+.cc-chart .bar[data-slice-tone], .cc-bar-key .swatch { fill: var(--cc-slice, var(--cc-accent)); }
+.cc-chart .datum:hover .bar[data-slice-tone] { fill: color-mix(in oklab, var(--cc-slice, var(--cc-accent)) 80%, var(--cc-text)); }
+.cc-bar-legend-item { display: inline-flex; align-items: center; gap: var(--cc-space-xs); min-height: 24px; max-width: 100%; font-size: var(--cc-text-label); }
+.cc-bar-key { width: 12px; }
 /*
  * Area and scatter charts. Each series reads its tone from data-slice-tone and is told apart by its line pattern and
  * point shape too, so no series is known by colour alone. A point is a button: the focused one takes the focus colour,
@@ -486,9 +518,11 @@ label.cc-list-main { cursor: pointer; }
 /* A command card's row: its buttons sit together at the end, and what a press did or a sign-in needs reads below it. */
 .cc-command-actions { display: flex; flex-wrap: wrap; gap: var(--cc-space-xs); margin-inline-start: auto; }
 .cc-command-actions .cc-action { margin-inline-start: 0; }
-.cc-command-actions .cc-action[data-tone="danger"]:not(:disabled) { color: var(--cc-danger); }
+.cc-command-actions .cc-action[data-tone="danger"]:not(:disabled, [aria-disabled="true"]) { color: var(--cc-danger); }
 .cc-command-current { color: var(--cc-text-muted); font-size: var(--cc-text-label); }
-.cc-command-status, .cc-command-row .cc-sign-in { flex-basis: 100%; margin: 0; }
+.cc-command-status, .cc-command-outcome, .cc-command-row .cc-sign-in { flex-basis: 100%; margin: 0; }
+/* A row's outcome regions are always there, empty until a press; an empty one takes no room in the row. */
+.cc-command-outcome:not(:has(p)) { margin-block-start: calc(-1 * var(--cc-space-xs)); }
 .cc-command-status { font-size: var(--cc-text-label); color: var(--cc-text-muted); }
 .cc-command-status[data-result="failed"] { color: var(--cc-danger); }
 /* The changelog: one disclosure per release, its changes grouped by kind; the summary is a 44px target. */
@@ -502,6 +536,33 @@ label.cc-list-main { cursor: pointer; }
 .cc-changelog-commit { font-family: var(--cc-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: var(--cc-text-label); color: var(--cc-text-muted); }
 .cc-sign-in-code { font-family: var(--cc-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: var(--cc-text-body-md); user-select: all; }
 @media (pointer: coarse) { .cc-sign-in .cc-field-input { min-height: 44px; } }
+/* The model picker: search and provider side by side where there is room, stacked on a narrow screen; the list scrolls inside the card. */
+.cc-model-picker-filters { display: flex; flex-wrap: wrap; gap: var(--cc-space-sm); }
+.cc-model-picker-field { display: flex; flex-direction: column; gap: 2px; flex: 1 1 200px; min-width: 0; }
+.cc-model-picker-list { border: 0; margin: 0; padding: 0; min-width: 0; }
+.cc-model-picker-list legend { padding: 0; margin-block-end: var(--cc-space-xs); }
+.cc-model-picker-list .cc-list { max-height: min(50vh, 420px); overflow-y: auto; overscroll-behavior: contain; }
+.cc-model-picker-list .cc-list-item { padding-inline: var(--cc-space-xs); }
+.cc-model-picker-list .cc-badge { flex: none; }
+.cc-after-sign-in .cc-command-actions { margin-inline-start: 0; }
+
+.cc-feedback-form { display: flex; flex-direction: column; gap: var(--cc-space-xs); }
+/* What a feedback press came to and what can follow it: no room until it says something, and where focus waits after Try again or Check again. */
+.cc-feedback-press { display: contents; }
+.cc-feedback-press:has(p, button) { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-sm); width: 100%; min-width: 0; }
+.cc-feedback-kind { display: flex; flex-wrap: wrap; gap: var(--cc-space-sm); border: 0; margin: 0; padding: 0; }
+.cc-feedback-kind legend { padding: 0; margin-block-end: var(--cc-space-xs); }
+.cc-feedback-kind-option, .cc-feedback-include { display: inline-flex; align-items: center; gap: var(--cc-space-xs); }
+.cc-feedback-description { width: 100%; min-height: 6em; resize: vertical; font: inherit; }
+.cc-feedback-shared > summary, .cc-feedback-related > summary { cursor: pointer; font-size: var(--cc-text-label); color: var(--cc-text-muted); }
+.cc-feedback-diagnostics { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px var(--cc-space-sm); margin: var(--cc-space-xs) 0; font-size: var(--cc-text-label); }
+.cc-feedback-diagnostic { display: contents; }
+.cc-feedback-diagnostics dt { color: var(--cc-text-muted); }
+.cc-feedback-diagnostics dd { margin: 0; overflow-wrap: anywhere; }
+.cc-feedback-preview { border-inline-start: 2px solid var(--cc-border, currentColor); padding-inline-start: var(--cc-space-sm); }
+.cc-feedback-body { max-height: 16em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--cc-text-label); margin: 0; }
+.cc-feedback-handling, .cc-feedback-philosophy { margin-block-start: var(--cc-space-xs); }
+@media (pointer: coarse) { .cc-feedback-kind-option, .cc-feedback-include { min-height: 44px; } }
 
 .cc-tree-root, .cc-tree-group { list-style: none; margin: 0; padding: 0; min-width: 0; }
 .cc-tree-group { margin-inline-start: 12px; padding-inline-start: 12px; border-inline-start: 1px solid var(--cc-border); }

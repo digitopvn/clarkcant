@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  canPickFolder,
   desktopBridge,
   hasCloseControl,
   hasDesktopChrome,
   hasWindowControls,
+  pickFolderOnDesktop,
   readShellWindow,
   requestClose,
   requestFullScreen,
@@ -41,6 +43,22 @@ describe("whether there is a desktop shell at all", () => {
 });
 
 describe("asking the shell for a window mode", () => {
+  it("uses the named Orb verb only on a capable shell and respects the reply", async () => {
+    const modes: string[] = [];
+    const bridge = {
+      setCompactMode: async () => { throw new Error("the legacy channel has no Orb"); },
+      setWindowMode: async (mode: string) => {
+        modes.push(mode);
+        return { ok: true, mode: "orb", bounds: { x: 1, y: 2, width: 148, height: 148 }, alwaysOnTop: true };
+      },
+    };
+    expect(await requestWindowMode({ type: "enter-orb" }, scopeWith(bridge))).toMatchObject({
+      ok: true, mode: "orb", alwaysOnTop: true,
+    });
+    expect(modes).toEqual(["orb"]);
+    expect(await requestWindowMode({ type: "enter-orb" }, scopeWith({ setCompactMode: bridge.setCompactMode }))).toMatchObject({ ok: false });
+  });
+
   it("the compact state is derived from the shell's answer, not from the request", async () => {
     // The window reports what it actually has. If it says the window is still normal - because the OS refused,
     // or because the request never reached it - the client must believe the window rather than its own request.
@@ -182,9 +200,17 @@ describe("minimize and full screen", () => {
     const seen: unknown[] = [];
     const stop = subscribeWindowState((state) => seen.push(state), scope);
     push?.({ ok: true, fullScreen: true, minimized: false });
+    push?.({ ok: true, fullScreen: false, minimized: false, mode: "orb" });
+    push?.({ ok: true, fullScreen: false, minimized: true, mode: "other" });
+    push?.({ ok: true, fullScreen: false, minimized: false, mode: "compact" });
     push?.({ ok: true, fullScreen: "maybe" });
     push?.(null);
-    expect(seen).toEqual([{ fullScreen: true, minimized: false }]);
+    expect(seen).toEqual([
+      { fullScreen: true, minimized: false },
+      { fullScreen: false, minimized: false, mode: "orb" },
+      { fullScreen: false, minimized: true },
+      { fullScreen: false, minimized: false, mode: "compact" },
+    ]);
     stop();
     expect(unsubscribed).toBe(true);
   });
@@ -203,9 +229,10 @@ describe("the window strip's pin, mode and close", () => {
     expect(await readShellWindow(scope)).toEqual({ mode: "expanded", alwaysOnTop: true, fullScreen: true, pinnable: true });
   });
 
-  it("a mode the strip has no control for reads as a normal window", async () => {
+  it("keeps the Orb after a renderer reload and ignores unknown modes", async () => {
     const scope = scopeWith({ status: async () => ({ ok: true, window: { mode: "orb", alwaysOnTop: false } }) });
-    expect(await readShellWindow(scope)).toEqual({ mode: "normal", alwaysOnTop: false, fullScreen: false, pinnable: true });
+    expect(await readShellWindow(scope)).toEqual({ mode: "orb", alwaysOnTop: false, fullScreen: false, pinnable: true });
+    expect(await readShellWindow(scopeWith({ status: async () => ({ ok: true, window: { mode: "other" } }) }))).toBeUndefined();
   });
 
   it("a shell that cannot keep the window on top says so, so the strip can drop the pin", async () => {
@@ -236,5 +263,38 @@ describe("the window strip's pin, mode and close", () => {
       },
     });
     expect(await requestClose(scope)).toEqual({ ok: false, refused: "the desktop shell did not answer" });
+  });
+});
+
+describe("choosing a folder in the OS dialog", () => {
+  it("has no dialog in a browser, and fails rather than inventing a folder", async () => {
+    expect(canPickFolder({})).toBe(false);
+    expect(await pickFolderOnDesktop("Choose", {})).toEqual({ kind: "failed" });
+  });
+
+  it("answers the folder the person picked, or that they cancelled", async () => {
+    const titles: unknown[] = [];
+    const picked = scopeWith({
+      pickDirectory: async (input: unknown) => {
+        titles.push(input);
+        return { ok: true, path: "/home/me/timer" };
+      },
+    });
+    expect(canPickFolder(picked)).toBe(true);
+    expect(await pickFolderOnDesktop("Choose a folder", picked)).toEqual({ kind: "picked", path: "/home/me/timer" });
+    expect(titles).toEqual([{ title: "Choose a folder" }]);
+    expect(await pickFolderOnDesktop("x", scopeWith({ pickDirectory: async () => ({ ok: true, canceled: true }) }))).toEqual({ kind: "cancelled" });
+  });
+
+  it("reads the shell's answer as untrusted: a refusal, a throw or a malformed answer is a failure", async () => {
+    for (const answer of [{ ok: false, refused: "no portal" }, null, "C:/x", { ok: true }, { ok: true, path: "  " }, { ok: true, path: 7 }]) {
+      expect(await pickFolderOnDesktop("x", scopeWith({ pickDirectory: async () => answer }))).toEqual({ kind: "failed" });
+    }
+    const throws = scopeWith({
+      pickDirectory: async () => {
+        throw new Error("dialog unavailable");
+      },
+    });
+    expect(await pickFolderOnDesktop("x", throws)).toEqual({ kind: "failed" });
   });
 });

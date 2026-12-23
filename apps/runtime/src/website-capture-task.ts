@@ -1,0 +1,324 @@
+import { isDeepStrictEqual } from "node:util";
+
+import type { BrowserCaptureArtifact } from "@clarkcant/browser-playwright";
+import {
+  conversationIdSchema, instantSchema, taskSummaryCardSchema, type CapabilityDescriptor, type TaskRecord, type WebsiteReview,
+} from "@clarkcant/contracts";
+import { decideExecution, executionIntentOf, readExecutionPolicy, type TaskServiceDeps } from "@clarkcant/core";
+import { managedRepositoryId } from "@clarkcant/project-work";
+import { getTask, recordRun, type Database } from "@clarkcant/storage";
+
+import { preferredAppIntentLocale } from "./app-intents.ts";
+import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
+import { captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, stillCurrentWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
+import { ownsReadmeProject } from "./readme-images-tool.ts";
+import { captureRequest, type CaptureRequest, WEBSITE_CAPTURE_CAPABILITY, websiteCaptureGoal, websiteRetakeRequested } from "./website-capture-tool.ts";
+
+export const PUBLIC_HOMEPAGE: Omit<CapabilityDescriptor, "executionNodeId" | "readiness"> = {
+  ref: WEBSITE_CAPTURE_CAPABILITY,
+  summary: "Capture a public project homepage and optional guide in isolated browsers for local review",
+  resourceKinds: ["browser-profile"],
+  effectCategory: "media-capture",
+  supportsCancellation: true,
+  requiresConnection: false,
+  uiAffordances: ["shows-evidence"],
+};
+
+type Card = ReturnType<typeof taskSummaryCardSchema.parse>;
+type Frame = { pointer: NonNullable<Card["websitePreview"]>; artifact: BrowserCaptureArtifact };
+type Preview = { card: Card; request: CaptureRequest; frames: Frame[]; granted: boolean; capturedGuidePath?: string };
+
+// Keep bounded, volatile pixels separate from both the attachment store and durable evidence.
+const previews = new WeakMap<Database, Map<string, Preview>>();
+const previewLifetime = 10 * 60_000;
+
+function retain(db: Database, preview: Preview) {
+  const items = previews.get(db) ?? new Map<string, Preview>();
+  previews.set(db, items);
+  const id = preview.card.taskId;
+  let count = preview.frames.length;
+  for (const item of items.values()) count += item.frames.length;
+  for (const [key, item] of items) {
+    if (count <= 4) break;
+    items.delete(key);
+    count -= item.frames.length;
+  }
+  items.set(id, preview);
+  setTimeout(() => items.delete(id), Math.min(previewLifetime,
+    Math.max(0, Date.parse(preview.frames[0]!.pointer.expiresAt) - Date.parse(preview.card.updatedAt)))).unref();
+}
+
+export function websiteTaskCard(db: Database, taskId: string, conversationId: string) {
+  const item = previews.get(db)?.get(taskId);
+  return item?.frames[0]?.pointer.conversationId === conversationId ? item.card : undefined;
+}
+
+function checkedWebsiteRequest(deps: TaskServiceDeps, task: TaskRecord, principalId: string, request: CaptureRequest) {
+  const origin = task.origin;
+  const matches = origin?.kind === "interactive" && !origin.sites && !origin.readmeImages && !origin.readmeUndo &&
+    !task.resources?.length && task.homeNodeId === deps.nodeId && task.executionNodeId === deps.nodeId &&
+    origin.turnOrigin === "person" && origin.principalId === principalId && isDeepStrictEqual(origin.websiteCapture, request) &&
+    (["vi", "en"] as const).some((locale) => task.goal === websiteCaptureGoal(request.name, request.origin, locale, request.guidePath, request.retake, request.alternateGuidePath));
+  if (!matches || (request.alternateGuidePath && (!request.guidePath || request.retake ||
+    request.guidePath === request.alternateGuidePath))) return;
+  const { messageId, name, retake, guidePath } = request;
+  if (retake) {
+    return guidePath && websiteRetakeRequested(deps, task.conversationId, principalId, messageId, retake) === task.taskId
+      ? retake : undefined;
+  }
+  const asked = captureRequest(deps, task.conversationId, principalId, messageId, name, request.projectId);
+  return asked?.taskId === task.taskId && (!guidePath || asked.multiple) ? asked : undefined;
+}
+
+export function validWebsiteTask(deps: TaskServiceDeps, task: TaskRecord, principalId: string, request: CaptureRequest) {
+  return !!checkedWebsiteRequest(deps, task, principalId, request);
+}
+
+function permitted(deps: TaskServiceDeps, task: TaskRecord, principalId: string, granted: boolean) {
+  const policy = readExecutionPolicy(deps, principalId);
+  const intent = executionIntentOf(task.origin);
+  const operationDigest = `sha256:task-effect:${task.taskId}:${WEBSITE_CAPTURE_CAPABILITY}`;
+  const decision = (category: "read" | "media-capture") =>
+    decideExecution({ policy, intent, action: { kind: "effect", category, operationDigest } }).kind;
+  if (decision("read") !== "execute") return false;
+  const capture = decision("media-capture");
+  return capture === "execute" || (capture === "ask" && granted);
+}
+
+function projectOwned(projects: ProjectFinderDeps, taskId: string, request: CaptureRequest) {
+  const checked = verifyProject(projects, request.projectId);
+  return checked.ok && ownsReadmeProject(projects, checked.project.path) &&
+    managedRepositoryId(taskId, checked.project.path) === request.repositoryId;
+}
+
+export function websitePreviewBytes(
+  deps: TaskServiceDeps, projects: ProjectFinderDeps, principalId: string, taskId: string, binding: unknown,
+): Uint8Array | undefined {
+  try {
+    const preview = previews.get(deps.db)?.get(taskId);
+    const frame = preview?.frames.find(({ pointer }) => isDeepStrictEqual(pointer, binding));
+    if (!preview || !frame || Date.parse(frame.pointer.expiresAt) <= Date.parse(deps.now())) return;
+    const task = getTask(deps.db, taskId);
+    if (task?.state !== "succeeded" || task.conversationId !== frame.pointer.conversationId ||
+      !validWebsiteTask(deps, task, principalId, preview.request) || !permitted(deps, task, principalId, preview.granted) ||
+      !projectOwned(projects, taskId, preview.request)) return;
+    return frame.artifact.bytes;
+  } catch {
+    return;
+  }
+}
+
+/** The public grant is never a dashboard grant. Bind any separate local handoff to the
+ * original direct request and the still-readable host preview, never to a retake. */
+export function dashboardSource(
+  deps: TaskServiceDeps, projects: ProjectFinderDeps, principalId: string, taskId: string, conversationId: string,
+) {
+  const source = previews.get(deps.db)?.get(taskId);
+  const first = source?.frames[0]?.pointer;
+  if (!source || !first || source.request.retake || first.conversationId !== conversationId ||
+    !websitePreviewBytes(deps, projects, principalId, taskId, first)) return;
+  const asked = captureRequest(deps, conversationId, principalId, source.request.messageId, source.request.name, source.request.projectId);
+  const task = getTask(deps.db, taskId);
+  if (!asked?.dashboard || asked.taskId !== taskId || !task) return;
+  const policy = readExecutionPolicy(deps, principalId);
+  const intent = executionIntentOf(task.origin);
+  const operationDigest = `sha256:task-effect:${taskId}:browser.dashboard-review@1`;
+  const decision = (category: "read" | "media-capture") =>
+    decideExecution({ policy, intent, action: { kind: "effect", category, operationDigest } }).kind;
+  // The local operator must explicitly approve even an otherwise autonomous capture.
+  return decision("read") === "execute" && ["ask", "execute"].includes(decision("media-capture")) ? source : undefined;
+}
+
+/** Only the host supplies pixels and site metadata. The client may permute the two visible slots. */
+export function websiteReviewSource(
+  deps: TaskServiceDeps, projects: ProjectFinderDeps, principalId: string, review: WebsiteReview,
+) {
+  const source = previews.get(deps.db)?.get(review.taskId);
+  if (!source?.card.websiteShots || source.card.cardId !== review.cardId || !source.capturedGuidePath) return;
+  for (const { slot, digest } of review.shots) {
+    const pointer = source.card.websiteShots.find((shot) => shot.slot === slot)?.preview;
+    if (!pointer || pointer.conversationId !== review.conversationId || pointer.digest !== digest ||
+      !websitePreviewBytes(deps, projects, principalId, review.taskId, pointer)) return;
+  }
+  return source;
+}
+
+/** This card precedes any separate dashboard consent or README draft request. */
+export function websiteCaptureSummary(
+  vi: boolean, asked: { index: 0 | 1; unchanged: boolean } | { multiple: boolean; dashboard: boolean; readme: boolean },
+  { width, height }: Pick<BrowserCaptureArtifact, "width" | "height">, guide: "captured" | "unverified" | "none",
+) {
+  if ("index" in asked && asked.unchanged) return vi
+    ? `Đã chụp lại ảnh số ${asked.index + 1}. Ảnh mới giống hệt ảnh trước. Ảnh còn lại và hạn xem trước vẫn giữ nguyên.`
+    : `Retook screenshot ${asked.index + 1}. It is identical to the previous image. The other image and preview expiry are unchanged.`;
+  if ("index" in asked) return vi
+    ? `Đã chụp lại ảnh số ${asked.index + 1}. Ảnh còn lại và hạn xem trước vẫn giữ nguyên.`
+    : `Retook screenshot ${asked.index + 1}. The other image and preview expiry are unchanged.`;
+  let summary: string;
+  if (guide === "captured") {
+    summary = vi ? "Đã chụp trang chủ và trang hướng dẫn công khai. Cả hai ảnh chỉ có trong bộ nhớ tạm."
+      : "Captured the public homepage and guide in memory.";
+  } else if (guide === "unverified") {
+    summary = vi ? "Chỉ có ảnh trang chủ trong bộ nhớ tạm. Chưa xác minh được ảnh hướng dẫn riêng."
+      : "Only the homepage is available in memory. Could not verify a separate guide image.";
+  } else {
+    summary = vi ? `Đã chụp trang chủ công khai (${width} × ${height} px). Ảnh chỉ có trong bộ nhớ tạm.`
+      : `Captured the public homepage (${width} × ${height} px) in memory.`;
+    if (asked.multiple) summary += vi
+      ? " Không tìm thấy liên kết phù hợp đến trang hướng dẫn công khai."
+      : " No eligible public guide link was found.";
+  }
+  if (asked.dashboard) summary += vi
+    ? " Chưa chụp dashboard vì cần bạn xác nhận riêng."
+    : " The dashboard was not captured. It requires separate approval.";
+  if (asked.readme) summary += vi
+    ? " Chưa sửa README. Để tạo bản nháp, hãy gửi yêu cầu riêng kèm ảnh đã duyệt."
+    : " The README was not edited. For a draft, attach the reviewed images to a new request.";
+  return summary;
+}
+
+export async function runWebsiteCapture(input: {
+  deps: TaskServiceDeps; projects: ProjectFinderDeps; principalId: string; task: TaskRecord; request: CaptureRequest;
+  runId: string; leaseId: string; epoch: number; signal: AbortSignal; guideSignal: AbortSignal; granted: boolean;
+}) {
+  const { deps, projects, principalId, task, request, runId, signal, granted } = input;
+  const { taskId, conversationId } = task;
+  const { projectId, repository, repositoryId, branch, head, readmeDigest, origin } = request;
+  const expected: Website = { projectId, repository, repositoryId, branch, head, readmeDigest, origin };
+  const { retake, guidePath } = request;
+  const source = retake && websiteReviewSource(deps, projects, principalId, retake.review);
+  const currentSource = () => {
+    if (!retake) return true;
+    if (!source || source !== websiteReviewSource(deps, projects, principalId, retake.review)) return false;
+    const original = source.request;
+    return original.name === request.name && original.projectId === projectId && original.repository === repository &&
+      original.branch === branch && original.head === head && original.readmeDigest === readmeDigest &&
+      original.origin === origin && source.capturedGuidePath === guidePath;
+  };
+  const activeRequest = () => {
+    const live = getTask(deps.db, taskId);
+    if (signal.aborted || live?.state !== "running" || live.revision !== task.revision) return;
+    const asked = checkedWebsiteRequest(deps, live, principalId, request);
+    if (!asked || !permitted(deps, live, principalId, granted) || !projectOwned(projects, taskId, request) || !currentSource()) return;
+    const lease = deps.db.prepare(
+      "SELECT 1 FROM leases WHERE lease_id=? AND holder_task_id=? AND epoch=? AND released_at IS NULL AND expires_at>?",
+    ).get(input.leaseId, taskId, input.epoch, deps.now());
+    return lease ? asked : undefined;
+  };
+  const active = () => !!activeRequest();
+  const startedAt = deps.now();
+  const vi = preferredAppIntentLocale(deps, principalId) === "vi";
+  const failed = {
+    kind: "screenshot" as const, verified: false,
+    summary: retake
+      ? vi ? "Chưa thay ảnh nào. Hãy kiểm tra quyền và yêu cầu một cặp ảnh mới nếu bản xem trước đã hết hạn hoặc dự án đã thay đổi."
+        : "No image was replaced. Check access and request a fresh pair if the preview expired or the project changed."
+      : vi ? "Chưa xác minh được ảnh. Hãy kiểm tra quyền và trang chủ của dự án."
+      : "Could not verify a screenshot. Check access and the project homepage.",
+  };
+  const host = (target: Website): WebsiteCaptureHost => ({
+    withoutSidebar: retake?.withoutSidebar ?? false,
+    chartOnly: retake?.chartOnly ?? false,
+    projects, allowed: (site) => isDeepStrictEqual(site, target) && active(),
+    lookupPublicWebsite: (repo, stop) => repo === repository && active()
+      ? lookupPublicWebsite(repo, stop) : Promise.resolve(undefined),
+  });
+  const asked = activeRequest();
+  if (!asked) return failed;
+  const selected = retake?.review.shots[retake.index].slot ?? "overview";
+  const target = selected === "section" ? { ...expected, guidePath: guidePath! } : expected;
+  const result = selected === "section"
+    ? await captureProjectGuide(host(target), request.name, signal, taskId, guidePath!)
+    : await captureProjectHomepage(host(target), request.name, signal, taskId);
+  const limit = 8 * 1024 * 1024;
+  if (!result.ok && result.reason === "layout" && retake?.chartOnly && active()) {
+    return { ...failed, summary: vi
+      ? "Chưa thay ảnh nào. Không xác định được một biểu đồ duy nhất hiện đầy đủ trên trang. Hãy kiểm tra cặp ảnh ban đầu."
+      : "No image was replaced. I could not verify a single fully visible chart on that page. Check the original pair." };
+  }
+  if (!result.ok && result.reason === "layout" && retake?.withoutSidebar && active()) {
+    return { ...failed, summary: vi
+      ? "Chưa thay ảnh nào. Không xác minh được vùng chụp không có thanh bên. Hãy kiểm tra cặp ảnh ban đầu."
+      : "No image was replaced. I could not verify a crop without the sidebar. Check the original pair." };
+  }
+  if (!result.ok || !isDeepStrictEqual(result.site, target) || !active() || result.frame.bytes.length > limit) return failed;
+  const fresh = { ref: origin + (target.guidePath ?? ""), frame: result.frame, slot: selected };
+  const shots = [fresh];
+  let capturedGuidePath = source?.capturedGuidePath;
+  if (retake && source && guidePath) {
+    const other = retake.review.shots[retake.index === 0 ? 1 : 0];
+    const sibling = source.frames.find(({ pointer }) => pointer.digest === other.digest);
+    if (!sibling || sibling.artifact.bytes.length + result.frame.bytes.length > limit) return failed;
+    const { inspectCaptures } = await import("@clarkcant/browser-playwright");
+    const [one, two] = await inspectCaptures([result.frame, sibling.artifact], signal);
+    if (!one?.ok || !two?.ok || one.sourceDigest !== result.frame.digest || two.sourceDigest !== other.digest || !active()) return failed;
+    shots.splice(retake.index === 0 ? 1 : 0, 0, {
+      ref: origin + (other.slot === "section" ? guidePath : ""), frame: sibling.artifact, slot: other.slot,
+    });
+    const guide = { ...expected, guidePath };
+    if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
+  } else if (request.guidePath) {
+    const { guideSignal } = input;
+    for (const path of [request.guidePath, request.alternateGuidePath]) {
+      if (!path || guideSignal.aborted) break;
+      if (!active()) return failed;
+      const guide = { ...expected, guidePath: path };
+      const second = await captureProjectGuide(host(guide), request.name, guideSignal, taskId, path);
+      if (!active()) return failed;
+      // Only the two documents named before approval may be tried. A changed project or lost grant
+      // invalidates the review, even when we already have pixels for the homepage.
+      if (!second.ok) {
+        if (second.reason === "stopped" && guideSignal.aborted) break;
+        if (second.reason !== "layout" && second.reason !== "unavailable") return failed;
+        continue;
+      }
+      if (!isDeepStrictEqual(second.site, guide)) return failed;
+      if (result.frame.bytes.length + second.frame.bytes.length > limit) continue;
+      const { inspectCaptures } = await import("@clarkcant/browser-playwright");
+      const [first, next] = await inspectCaptures([result.frame, second.frame], guideSignal);
+      if (!active()) return failed;
+      if (first?.ok && next?.ok && first.sourceDigest === result.frame.digest && next.sourceDigest === second.frame.digest) {
+        shots.push({ ref: origin + path, frame: second.frame, slot: "section" });
+        capturedGuidePath = path;
+        break;
+      }
+    }
+    const guide = { ...expected, guidePath: capturedGuidePath ?? request.guidePath };
+    // Navigation can fail before the guide's own final check. Even a partial result must still
+    // describe the approved checkout and public origin after all browser and pixel work.
+    if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
+  }
+  const endedAt = deps.now();
+  const expiresAt = source?.frames[0]?.pointer.expiresAt ?? instantSchema.parse(new Date(Date.parse(endedAt) + previewLifetime).toISOString());
+  if (Date.parse(endedAt) >= Date.parse(expiresAt)) return failed;
+  const frames = shots.map(({ frame }): Frame => ({
+    pointer: { version: 1, conversationId: conversationIdSchema.parse(conversationId), digest: frame.digest,
+      width: frame.width, height: frame.height, expiresAt }, artifact: frame,
+  }));
+  const [first, second] = frames;
+  const outcome = "index" in asked
+    ? { index: asked.index, unchanged: asked.review.shots[asked.index].digest === result.frame.digest }
+    : asked;
+  let summary = websiteCaptureSummary(vi, outcome, result.frame, second ? "captured" : guidePath ? "unverified" : "none");
+  if (capturedGuidePath && capturedGuidePath !== guidePath) summary += vi
+    ? " Không xác minh được ảnh hướng dẫn đầu tiên nên đã dùng hướng dẫn thứ hai."
+    : " The first guide could not be verified, so the preview uses the second guide.";
+  const observed = retake ? [fresh] : shots;
+  const card = taskSummaryCardSchema.parse({
+    type: "task-summary-card", owner: "host", taskId, cardId: runId, outcome: "succeeded", evidence: "verified",
+    goal: second ? `Website · ${request.name}` : vi ? `Trang chủ · ${request.name}` : `Homepage · ${request.name}`,
+    changes: observed.map(({ ref }) => ({ target: ref, kind: "read" })), updatedAt: endedAt, summary,
+    durationMs: Date.parse(endedAt) - Date.parse(startedAt),
+    ...(second ? { websiteShots: shots.map(({ slot }, index) => ({ slot, preview: frames[index]!.pointer })) }
+      : { websitePreview: first!.pointer }),
+  });
+  recordRun(deps.db, {
+    runId, taskId, taskRevision: task.revision, executionNodeId: deps.nodeId,
+    leaseEpoch: input.epoch, startedAt, endedAt,
+    evidence: observed.map(({ ref, frame }) => ({
+      kind: "screenshot", ref, digest: frame.digest, verdict: "verified", summary, observedAt: endedAt,
+    })),
+  });
+  retain(deps.db, { card, request, frames, granted, ...(capturedGuidePath && { capturedGuidePath }) });
+  return { kind: "screenshot" as const, verified: true, summary };
+}

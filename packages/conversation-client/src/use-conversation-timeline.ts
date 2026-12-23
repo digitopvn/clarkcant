@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 
-import type { GatewayClient, ResolvedDataset, SnapshotPresentationResponse, Timeline } from "./api.ts";
+import { GatewayError, type GatewayClient, type ResolvedDataset, type SnapshotPresentationResponse, type Timeline } from "./api.ts";
 import { composedImageRefs } from "./mini-app-surface.tsx";
 import { mergeTimeline, olderPageCursor } from "./timeline-window.ts";
 import { PRESENTATION_RETENTION, instanceIdsOf, presentMessages, retainRecent } from "./presentation-retention.ts";
@@ -79,6 +79,7 @@ export function useConversationTimeline(
   client: GatewayClient,
   initialConversationId: string | undefined,
   onTimelineChange: ((timeline: Timeline) => void) | undefined,
+  onOpenFailed: (missing: boolean) => void,
 ): ConversationTimelineState {
   const [conversationId, setConversationId] = useState<string | undefined>(initialConversationId);
   const [timeline, setTimeline] = useState<Timeline | undefined>(undefined);
@@ -178,19 +179,24 @@ export function useConversationTimeline(
   }, [applyTimeline, client]);
 
   /* Load any existing conversation once, so a reload is not a new conversation. It opens on its newest page. */
+  const reportOpenFailure = useEffectEvent(onOpenFailed);
   useEffect(() => {
     if (initialConversationId === undefined) return;
     let cancelled = false;
+    const stillHere = () => !cancelled && shownConversation.current === initialConversationId;
+    const unavailable = (missing: boolean) => {
+      if (!stillHere() || held.current !== undefined) return;
+      setConversationId(undefined);
+      // Forget an invalid target, but keep the host's saved id across a transient connection failure.
+      reportOpenFailure(missing);
+    };
     client
       .timelinePage(initialConversationId, { kind: "latest" })
       .then((loaded) => {
-        if (!cancelled) applyTimeline(loaded);
+        if (loaded.conversationId !== initialConversationId) unavailable(true);
+        else if (stillHere()) applyTimeline(loaded);
       })
-      .catch(() => {
-        // A conversation that no longer exists is not an error the user needs to see; the
-        // next send creates a fresh one.
-        if (!cancelled) setConversationId(undefined);
-      });
+      .catch((cause: unknown) => unavailable(cause instanceof GatewayError && cause.status === 404));
     return () => {
       cancelled = true;
     };

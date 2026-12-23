@@ -196,6 +196,14 @@ describe("one state is published, chosen in a visible order", () => {
 });
 
 describe("windowModeFrom", () => {
+  it("keeps the reported desktop presentation independent of capture and focused pins", () => {
+    for (const desktopMode of ["compact", "orb", "expanded"] as const) {
+      for (const voiceOpen of [true, false]) {
+        expect(windowModeFrom({ desktopMode, compactSurface: false, voiceOpen, hasFocusedPin: true })).toBe(desktopMode);
+      }
+    }
+  });
+
   it("is normal when nothing else is true", () => {
     expect(windowModeFrom({ compactSurface: false, voiceOpen: false, hasFocusedPin: false })).toBe("normal");
   });

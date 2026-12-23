@@ -241,13 +241,15 @@ async function main(): Promise<number> {
 
   // Commands and the browser go to the host that started this process, over the channel it opened, and only when it
   // opened one. The brief's capabilities still decide which of the tools this run is offered.
-  const answers = (kind: "command" | "browser"): boolean => envelope.hostChannels === undefined || envelope.hostChannels.includes(kind);
+  const answers = (kind: "command" | "browser"): boolean =>
+    envelope.writableFile === undefined && (envelope.hostChannels === undefined || envelope.hostChannels.includes(kind));
   const commands = answers("command") ? processCommandChannel() : undefined;
   const browser = answers("browser") ? processBrowserChannel() : undefined;
   // What the host retrieved for this task is read through the same channel, on demand, and only when it retrieved any.
   const context = (envelope.contextItems ?? 0) > 0 ? processContextChannel() : undefined;
   const deps: WorkerDeps = {
     adapter,
+    editChannel: args.adapter === "real" && !!envelope.writableFile && process.connected === true,
     nodeId: args.nodeId,
     secrets,
     ...(context === undefined ? {} : { contextTools: [createContextTool(context, envelope.contextItems ?? 0)] }),

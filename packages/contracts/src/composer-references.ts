@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { slashCommandSchema } from "./slash-commands.ts";
+import { parseSlashCommand, slashCommandSchema } from "./slash-commands.ts";
 
 /**
  * What a person points at from the composer: a skill with `/`, and a project, a file, a service, a conversation, a
@@ -81,6 +81,29 @@ export const composerReferencesSchema = z.strictObject({
 });
 export type ComposerReferences = z.infer<typeof composerReferencesSchema>;
 
+/** One chosen project for the first spoken code lookup. The node verifies the label, identity and Git refs locally. */
+export const VOICE_PROJECT_SELECTION_VERSION = 1;
+export const voiceProjectSelectionSchema = z.strictObject({
+  version: z.literal(VOICE_PROJECT_SELECTION_VERSION),
+  conversationId: idSchema,
+  projectId: idSchema,
+  label: labelSchema,
+  revision: z.uuid(),
+});
+export type VoiceProjectSelection = z.infer<typeof voiceProjectSelectionSchema>;
+
+export const voiceProjectCheckSchema = z.strictObject({
+  type: z.literal("check-voice-project"),
+  requestId: z.uuid(),
+  revision: z.uuid(),
+});
+export const voiceProjectCurrentSchema = z.strictObject({
+  type: z.literal("voice-project-current"),
+  requestId: z.uuid(),
+  revision: z.uuid(),
+  current: z.boolean(),
+});
+
 /** The two characters that open the picker. */
 export const composerTriggerSchema = z.enum(["/", "@"]);
 export type ComposerTrigger = z.infer<typeof composerTriggerSchema>;
@@ -141,7 +164,17 @@ export const referenceBlockSchema = z.strictObject({
 });
 export type ReferenceBlock = z.infer<typeof referenceBlockSchema>;
 
-/** The token a reference is shown as in the draft: the trigger it was chosen with, then its label. */
+/** How a skill is named in words that cannot be read as a slash command: `/skill:<name>`, the form pi itself reads. */
+export const SKILL_TOKEN_PREFIX = "/skill:";
+
+/**
+ * The token a reference is shown as in the draft: the trigger it was chosen with, then its label.
+ *
+ * A skill whose `/<name>` would be read as one of the node's commands (`slash-commands.ts`) is written `/skill:<name>`
+ * instead, so a skill called `new` stays that skill when the message is sent, and a typed `/new` stays the command.
+ */
 export function referenceToken(reference: ComposerReference): string {
-  return `${reference.kind === "skill" ? "/" : "@"}${reference.label}`;
+  if (reference.kind !== "skill") return `@${reference.label}`;
+  const plain = `/${reference.label}`;
+  return parseSlashCommand(plain) === undefined ? plain : `${SKILL_TOKEN_PREFIX}${reference.label}`;
 }

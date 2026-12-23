@@ -1,11 +1,13 @@
-import { createServer, type Server } from "node:http";
-import { mkdtempSync, rmSync } from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { setTimeout as delay } from "node:timers/promises";
+import { afterAll, beforeAll, describe, expect } from "vitest";
 
 import { observationIdSchema, type AutomationAction } from "@clarkcant/contracts";
 
+import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { createDriver, type BrowserDriver, type ObserveResult } from "../src/driver.ts";
 
 /**
@@ -18,6 +20,9 @@ import { createDriver, type BrowserDriver, type ObserveResult } from "../src/dri
  */
 
 const ANSWER_TIMEOUT_MS = 1500;
+
+/** Each browser test already carries its own 60 s budget. */
+const { it, settled } = trackedTests(60_000);
 
 function page(body: string): string {
   return `<!doctype html><html><head><title>Fixture</title></head><body>${body}</body></html>`;
@@ -36,6 +41,11 @@ const PAGES: Record<string, string> = {
     `<button id="go" type="button">Send by script</button><script>document.querySelector("#go").addEventListener("click", () => { fetch("/hang", { method: "POST", body: "x" }).catch(() => undefined); });</script>`,
   ),
   "/quiet": page(`<button type="button" id="noop">Show more</button><a href="/ok-page">Next page</a>`),
+  "/waiting": page(`<button disabled onclick="fetch('/marker', { method: 'POST' })">Continue</button>
+    <script>fetch('/enable').then(() => {
+      document.querySelector('button').disabled = false;
+      setTimeout(() => fetch('/enabled'), 750);
+    })</script>`),
   "/ok-page": page(`<p>next</p>`),
 };
 
@@ -45,6 +55,17 @@ let origin: string;
 let otherOrigin: string;
 let dir: string;
 const hits: Record<string, number> = {};
+
+function holdResponse(path: "/pending" | "/enable" | "/enabled"): Promise<ServerResponse> {
+  return new Promise((resolve) => {
+    const hold = (request: IncomingMessage, response: ServerResponse) => {
+      if (request.url !== path) return;
+      server.off("request", hold);
+      resolve(response);
+    };
+    server.on("request", hold);
+  });
+}
 
 function listen(target: Server): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -65,6 +86,7 @@ beforeAll(async () => {
     const path = (request.url ?? "/").split("?")[0] ?? "/";
     hits[path] = (hits[path] ?? 0) + 1;
     request.resume();
+    if (path === "/pending" || path === "/enable" || path === "/enabled") return;
     if (path === "/hang") return; // never answered: the lost response
     if (path === "/ok") {
       response.writeHead(303, { location: "/ok-page" }).end();
@@ -118,11 +140,12 @@ beforeAll(async () => {
 });
 
 afterAll(async () => {
+  await settled();
   server.closeAllConnections();
   other.closeAllConnections();
   await new Promise<void>((resolve) => server.close(() => resolve()));
   await new Promise<void>((resolve) => other.close(() => resolve()));
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await removeTestDirectory(dir);
 });
 
 function action(driver: BrowserDriver, observed: ObserveResult, overrides: Partial<AutomationAction>): AutomationAction {
@@ -179,6 +202,65 @@ function refOf(observed: ObserveResult, name: string): string {
 }
 
 describe("a click is judged by the answer to what it sent", () => {
+  it("stops a pending navigation when the person takes control after the request left", async () => {
+    await onPage("/quiet", async (driver, observed) => {
+      const received = holdResponse("/pending");
+      const navigation = driver.act(action(driver, observed, {
+        operation: "navigate", arguments: { url: origin + "/pending" }, consequential: false,
+      }), { approvalGranted: false });
+      const response = await received;
+      driver.setHumanTakeover(true);
+      response.writeHead(200, { "content-type": "text/html" }).end(page("<button>Replacement</button>"));
+      const result = await navigation;
+      driver.setHumanTakeover(false);
+      const fresh = await driver.observe();
+      expect(fresh.url).toBe(origin + "/quiet");
+      expect(result).toMatchObject({ status: "unknown", requiresReobservation: true });
+      expect(hits["/pending"]).toBe(1);
+    });
+  });
+
+  it("cancels a waiting click before the control becomes enabled during takeover", async () => {
+    const enabling = holdResponse("/enable");
+    await onPage("/waiting", async (driver, observed) => {
+      const response = await enabling;
+      const click = driver.act(action(driver, observed, {
+        arguments: { elementRef: refOf(observed, "Continue") }, consequential: false,
+      }), { approvalGranted: false });
+      // Keep the button disabled while Playwright enters its actionability wait.
+      await delay(300);
+      driver.setHumanTakeover(true);
+      const enabled = holdResponse("/enabled");
+      response.writeHead(200).end("ok");
+      const result = await click;
+      // Leave the page running through the next retry. A rejected Playwright wait alone proves nothing.
+      (await enabled).writeHead(204).end();
+      expect(hits["/marker"] ?? 0).toBe(0);
+      expect(result).toMatchObject({ status: "unknown", verification: "not-observed", requiresReobservation: true });
+      expect(result).not.toHaveProperty("sentEffect");
+    });
+  });
+
+  it("keeps an interrupted submission uncertain without reading the person's page", async () => {
+    await onPage("/fetch-ok", async (driver, observed) => {
+      const takeover = (request: IncomingMessage) => {
+        if (request.url === "/saved") driver.setHumanTakeover(true);
+      };
+      server.on("request", takeover);
+      try {
+        const click = action(driver, observed, { arguments: { elementRef: refOf(observed, "Save by script") } });
+        const result = await driver.act(click, { approvalGranted: true });
+        expect(result).toMatchObject({ status: "unknown", verification: "not-observed", requiresReobservation: true });
+        expect(result.message).not.toContain("/saved");
+        driver.setHumanTakeover(false);
+        expect((await driver.act(click, { approvalGranted: true })).status).toBe("refused");
+        expect(hits["/saved"]).toBe(1);
+      } finally {
+        server.off("request", takeover);
+      }
+    });
+  });
+
   it("calls a form POST the server never answers unknown, and blocks sending it again until the page is observed", async () => {
     await onPage("/form-hang", async (driver, observed) => {
       const first = action(driver, observed, { arguments: { elementRef: refOf(observed, "Send application") } });

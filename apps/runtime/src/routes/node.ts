@@ -9,12 +9,12 @@ import { nowInstant } from "@clarkcant/contracts";
 
 import { DEFAULT_NARROWING, readAutonomySettings, saveAutonomySettings } from "../autonomy-settings.ts";
 import { cycleModelPool, readCurrentAlias, readModelPool, selectModelProfile, writeModelPool } from "../model-registry.ts";
-import { availableCredentials } from "../readiness.ts";
+import { availableCredentials, credentialSources } from "../readiness.ts";
 import { ownerLocale } from "../host-text.ts";
 import { toolsTab } from "../tool-catalogue.ts";
 import { type NodeServices } from "../services.ts";
 import { storeModelChoice } from "../application/model-choice.ts";
-import { readChangelog } from "../application/changelog.ts";
+import { clarkVersion, readChangelog } from "../application/changelog.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 
 /**
@@ -33,7 +33,7 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
 export interface NodeRouteDeps {
   services: Pick<
     NodeServices,
-    "runtime" | "model" | "currentModel" | "modelCatalogue" | "extensions" | "piSettings" | "turnControl"
+    "runtime" | "model" | "currentModel" | "modelCatalogue" | "extensions" | "piSettings" | "turnControl" | "providerAuth"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -60,6 +60,9 @@ export async function handleNodeRoutes(deps: NodeRouteDeps): Promise<GatewayResp
       // this node is configured for before it has answered anything. `null` means no model, which
       // is a state worth showing plainly: the node answers from scripts and capabilities only.
       model: liveModel(deps.services),
+      // The Clark version this node runs, so an app that cannot read one of its answers can say whether the node is
+      // newer than it, rather than only that the answer did not read. "unknown" when the build record cannot be read.
+      clarkVersion: clarkVersion(),
     });
   }
 
@@ -86,12 +89,13 @@ export async function handleNodeRoutes(deps: NodeRouteDeps): Promise<GatewayResp
   /*
    * A model a person chose.
    *
-   * Stored, and applied to sessions created afterwards: the model is resolved when a session is created, which is the
-   * only moment a choice can reach one, so the answer names that scope rather than implying a conversation already
-   * running changed underneath somebody. A conversation that is open keeps the model it started with.
+   * Stored, and read by the turn on every message: an open conversation switches to it from its next message, and a
+   * node that runs no model yet starts with it the next time it starts. The answer names which, rather than implying a
+   * change the person will not see.
    *
-   * The choice is still checked against the catalogue first: a stored model this installation cannot run would fail
-   * every later turn with a message about a provider rather than about the choice that caused it.
+   * The choice is checked first, against the catalogue and the sign-ins: a stored model this installation cannot run,
+   * or one whose provider is signed out, would fail every later turn with a message about a provider rather than about
+   * the choice that caused it.
    */
   if (segments.length === 1 && segments[0] === "model" && request.method === "POST") {
     const parsed = readJson(request);
@@ -101,17 +105,27 @@ export async function handleNodeRoutes(deps: NodeRouteDeps): Promise<GatewayResp
     if (provider === "" || id === "") {
       return fail(400, "INVALID_SCHEMA", "a model choice needs a provider and a model id");
     }
-    const catalogue = await (deps.services.modelCatalogue?.() ?? Promise.resolve([]));
+    const [catalogue, providerAuth] = await Promise.all([
+      deps.services.modelCatalogue?.() ?? Promise.resolve([]),
+      // A sign-in list that cannot be read leaves the choice checked against the catalogue alone, not refused.
+      deps.services.providerAuth?.providerAuth().catch(() => undefined),
+    ]);
     const stored = storeModelChoice(
-        {
-          db: runtime.db,
-          ownerPrincipalId: runtime.identity.ownerPrincipalId,
-          catalogue,
-          hasTurnControl: deps.services.turnControl !== undefined,
-        },
+      {
+        db: runtime.db,
+        ownerPrincipalId: runtime.identity.ownerPrincipalId,
+        catalogue,
+        hasTurnControl: deps.services.turnControl !== undefined,
+        ...(providerAuth === undefined ? {} : { providerAuth }),
+        locale: ownerLocale(runtime),
+      },
       { provider, id },
     );
-    if (!stored.ok) return fail(400, "INVALID_SCHEMA", stored.message);
+    if (!stored.ok) {
+      return stored.code === "provider-signed-out"
+        ? fail(409, "CAPABILITY_NOT_AUTHENTICATED", stored.message, { provider })
+        : fail(400, "INVALID_SCHEMA", stored.message);
+    }
     // When the choice takes effect, told rather than implied; the client turns either code into the
     // sentence beside the field.
     return json(200, { ok: true, stored: { provider, id }, applies: stored.applies });
@@ -279,12 +293,13 @@ export async function handleNodeRoutes(deps: NodeRouteDeps): Promise<GatewayResp
    * says nothing an operator could not read out of their own .env file. Names only, never values, and never a length.
    */
   if (segments.length === 1 && segments[0] === "readiness" && request.method === "GET") {
+    const held = { env: process.env, vault: credentialNames(runtime.db, runtime.identity.ownerPrincipalId) };
     return json(200, {
       model: deps.services.model !== null,
-      credentials: availableCredentials({
-        env: process.env,
-        vault: credentialNames(runtime.db, runtime.identity.ownerPrincipalId),
-      }),
+      credentials: availableCredentials(held),
+      // Where each key in effect comes from (`vault`, `environment` or `none`), so a card can say which one the node
+      // uses when both places hold one. A source, never a value.
+      sources: credentialSources(held),
     });
   }
 

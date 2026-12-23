@@ -26,6 +26,7 @@ import {
   turnOriginSchema,
   actionInvocationSchema,
   capabilityRefSchema,
+  composerReferencesSchema,
   conversationDeleteRequestSchema,
   commandEnvelopeSchema,
   graphSemanticState,
@@ -35,10 +36,11 @@ import {
   semanticProposalSchema,
   surfaceCompositionSpecSchema,
 } from "@clarkcant/contracts";
-import { readDirectory,
+import {
   activeGenerations,
   activePackageVersions,
   installedDirectoryEntries,
+  skippedAtInstallFor,
   notInstalledAsListedMessage,
   brokeredCapabilities,
   claimLiveOwner,
@@ -46,11 +48,15 @@ import { readDirectory,
   findIsolatedFrame,
   getActionBinding,
   getInstance,
+  FOLDER_RETRY,
   handleUserMessage,
+  type ConductorOutcome,
+  type UserMessageInput,
   settleApprovedInvokeJob,
   invocationPreflight,
   liveOwnerOf,
   liveStateOf,
+  matchAppIntent,
   applyWidgetStatePatch,
   FRAME_GRANT_LIFETIME_MS,
   mintFrameGrant,
@@ -88,6 +94,7 @@ import {
 import { type AppIntentDeps, decideAppIntent, mintConfirmation, preferredAppIntentLocale } from "../app-intents.ts";
 import { deleteConversation } from "../application/conversation-delete.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
+import { themeTargets } from "../application/appearance-intents.ts";
 import { activeGenerationWithResolvedGrants } from "../application/package-install.ts";
 import { NOTHING_TO_STOP_SAY, type StopTurnSource, stopTurnOnNode } from "../application/stop-turn.ts";
 import { bindingAvailability } from "../application/action-bindings.ts";
@@ -110,16 +117,29 @@ import {
   channelToolWords,
   parseChannelToolPayload,
 } from "../channels/channel-tool-gate.ts";
-import { resolveComposerReferences } from "../composer-references.ts";
-import { type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion } from "../interactions.ts";
+import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
+import {
+  type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
+} from "../interactions.ts";
+import { answerWorkQuestion, workCancellationTurn } from "../work-cancellation.ts";
+import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
 import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
+import { folderRetryId, isProjectToken, projectCorrection, verifiedLookupId } from "../local-project-turn.ts";
+import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
+import { projectAliasTurn } from "../project-alias-turn.ts";
+import { readmeImagesTurn } from "../readme-images-turn.ts";
+import { symbolEditAttempt } from "../symbol-edit-scope.ts";
+import { editAdditionTurn } from "../edit-addition.ts";
+import { symbolEditTurn } from "../symbol-edit-turn.ts";
+import { websiteCaptureTurn } from "../website-capture-turn.ts";
+import { websiteRetakeTurn } from "../website-retake.ts";
 import { type HostText, hostText, ownerHostText } from "../host-text.ts";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
 import { type OwnedResources, ownedResources } from "../preflight.ts";
-import { markProjectUsed, projectContext, resolveProject } from "../project-finder.ts";
+import { markProjectUsed, projectContext, resolveProject, verifiedProjectAnswer } from "../project-finder.ts";
 import { initialPrompt } from "../project-session.ts";
 import { retryableBackgroundRun } from "../notice-actions.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
@@ -131,16 +151,22 @@ import {
 } from "../application/capability-invoke.ts";
 import { isMapTilePolicyPayload, runApprovedMapTilePolicy } from "../application/map-tile-policy.ts";
 import {
+  isPackageInstructionsPayload,
+  packageInstructionsDepsOf,
+  runApprovedPackageInstructions,
+} from "../application/package-instructions.ts";
+import {
   deniedWidgetArtifactWriteLabel,
   isWidgetArtifactWritePayload,
   recordDeniedWidgetArtifactWrite,
   runApprovedWidgetArtifactWrite,
 } from "../application/machine-artifact-writes.ts";
 import { type NodeServices, buildTimeline } from "../services.ts";
-import { answerSlashCommand, slashCommandBlocks } from "../application/slash-commands.ts";
+import { answerSlashCommand, slashCommandBlocks, type SlashCommandAnswer } from "../application/slash-commands.ts";
 import { indexMessages, textOfMessage } from "../session-search.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 import { exportTableCsv } from "./table-export.ts";
+import { devSessionRunning, readNodeDirectory } from "../application/widget-dev-store.ts";
 
 /**
  * The conversation family: the thread, its messages, its turns, its questions and its approvals, plus
@@ -167,7 +193,21 @@ import { exportTableCsv } from "./table-export.ts";
  */
 export type ConversationServices = Pick<
   NodeServices,
-  "runtime" | "conductor" | "search" | "jev" | "projects" | "projectSessions" | "turnControl" | "hostControl" | "widgetPerforms" | "providerAuth"
+  | "taskDispatch"
+  | "runtime"
+  | "conductor"
+  | "search"
+  | "jev"
+  | "projects"
+  | "projectSessions"
+  | "turnControl"
+  | "hostControl"
+  | "widgetPerforms"
+  | "providerAuth"
+  | "currentModel"
+  | "feedbackGithub"
+  | "model"
+  | "modelCatalogue"
 >;
 
 /** What the conversation routes need. */
@@ -224,7 +264,7 @@ function frameOffscreen(
 }
 
 export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; identity: { nodeId: string } }, widgetId: string) {
-  const index = readDirectory({ env: process.env, dataDir: runtime.dataDir });
+  const index = readNodeDirectory(runtime.dataDir);
   /*
    * The version this node is running comes first. A directory lists every version it knows, and after a rollback the
    * newest listing is not what is installed: the frame must load the code of the active generation, or rolling back
@@ -259,6 +299,8 @@ export function locateIsolatedFrame(runtime: { dataDir: string; db: Database; id
     // A git/npm entry this node has fetched is served from its cache path exactly like a local package (H1); the
     // cache root here must match the one the install route fetched into.
     cacheRoot,
+    // A widget its generation's install skipped stays inert for that generation, here and for its browser tokens.
+    skippedAtInstallOf: skippedAtInstallFor(generations),
   });
   if (!found.ok) {
     // A widget whose running package is withheld is refused as not installed, rather than reported as unknown.
@@ -463,6 +505,7 @@ function resolveLiveWidget(
      * with it; never longer than the production lifetime, whatever the fixture holds.
      */
     const grantLifetimeMs = Math.min(services.frameGrantFixture?.lifetimeMs() ?? FRAME_GRANT_LIFETIME_MS, FRAME_GRANT_LIFETIME_MS);
+    const devSession = devSessionRunning(runtime.dataDir, isolated.packageId, isolated.version);
 
     return json(200, {
       kind: "isolated-frame",
@@ -474,6 +517,11 @@ function resolveLiveWidget(
       state: frameState.state,
       stateStatus: frameState.status,
       ephemeralStateKeys: isolated.definition.ephemeralStateKeys ?? [],
+      /*
+       * The widget dev session whose generation this frame runs, when one does, so the host can show the session's build
+       * status beside the frame (`GET /widget-dev/sessions/:id`). The frame itself is told nothing about it.
+       */
+      ...(devSession === undefined ? {} : { development: { sessionId: devSession.sessionId } }),
       frame: {
         /*
          * Relative to this node, served from the package path so the widget's own relative imports resolve, and
@@ -498,8 +546,10 @@ function resolveLiveWidget(
         /*
          * Which document the URL loads, without the grant. The grant changes on every read, so a client that compared
          * URLs would remount a running widget each time it re-read availability; this changes only when the code does.
+         * The generation is part of it: the same version installed again from other files (a widget dev session's next
+         * build, a reinstall of a re-packed local package) is other code, and only the frame remounts for it.
          */
-        document: `${isolated.packageId}@${isolated.version}/${isolated.entryPath}`,
+        document: `${isolated.packageId}@${isolated.version}/${isolated.entryPath}${generation === undefined ? "" : `#${generation.generationId}`}`,
         isolation: isolated.isolation,
         grantedCapabilities: capabilities.ready,
         unavailableCapabilities,
@@ -674,7 +724,7 @@ export function interactionDepsFor(
  * answer's shape: an utterance has already been matched against the question's own options before it arrives here.
  */
 export async function answerQuestionForNode(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects">,
   input: {
     conversationId: string;
     principal: { principalId: string; kind: "user"; nodeId: string };
@@ -683,12 +733,18 @@ export async function answerQuestionForNode(
     optionIds?: unknown;
     confirmed?: unknown;
     viaVoice?: boolean;
+    symbolSignal?: AbortSignal;
+    /** Only the local voice gateway holds this live restriction across the resumed turn. */
+    commandLimit?: { forbidden: boolean };
     at: Instant;
     /** Who answered (`TurnOrigin`), decided by the caller from the path the answer came on. Absent is the person. */
     origin?: TurnOrigin;
   },
-): Promise<{ ok: true; note: string } | { ok: false; code: string; message: string }> {
-  const answered = answerQuestion(interactionDepsFor(services, input.conversationId), input.questionId, {
+): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
+  const deps = interactionDepsFor(services, input.conversationId);
+  if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
+  if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
+  const answered = answerQuestion(deps, input.questionId, {
     text: input.text,
     optionIds: input.optionIds,
     confirmed: input.confirmed,
@@ -699,20 +755,45 @@ export async function answerQuestionForNode(
   /*
    * What the person sees, and what the model gets.
    *
-   * The visible message states the answer; the note carries the same sentence plus the instruction to carry on.
+   * The visible message states the answer. Ordinary questions add an instruction to carry on.
+   * A verified lookup card instead passes the host restriction independently of the answer's words.
    * The note travels to the model rather than into the transcript, for the same reason the command receipt does:
    * the transcript already says what happened, and saying it twice is what made a reader complain about a receipt
    * printed twice.
    */
-  await handleUserMessage(services.conductor, {
+  const lookup = input.questionId.startsWith(PROJECT_LOOKUP_QUESTION);
+  const { folder } = answered;
+  const owner = lookup && (input.origin ?? "person") === "person" &&
+    input.principal.principalId === services.runtime.identity.ownerPrincipalId && input.principal.nodeId === services.projects.nodeId;
+  const resolveFolder = () => {
+    const location = owner && folder && verifiedProjectAnswer(services.projects, folder);
+    const english = deps.language?.() === "en";
+    if (!location) return {
+      ...(owner ? { messageId: folderRetryId(services.projects, input.questionId) } : {}),
+      text: english
+        ? "I couldn't verify that folder. Please repeat the request with an indexed project in an approved folder."
+        : "Mình chưa xác minh được vị trí này. Hãy gửi lại yêu cầu với dự án đã lập chỉ mục trong thư mục được phép.",
+    };
+    return { messageId: verifiedLookupId(services.projects, FOLDER_RETRY, input.questionId), text: english
+      ? `Verified “${location}” in the approved folder. No work started.`
+      : `Đã xác minh “${location}” trong thư mục được phép. Chưa chạy tác vụ.` };
+  };
+  const outcome = await handleUserMessage(services.conductor, {
     conversationId: input.conversationId as never,
     principal: input.principal as never,
     text: answered.note,
-    note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.`,
+    ...(input.viaVoice && input.commandLimit ? { channel: "voice" as const, commandLimit: input.commandLimit } : {}),
+    ...(folder ? { resolveAccepted: resolveFolder } : lookup
+      ? {
+          projectLookupOnly: true as const,
+          ...(owner ? { projectLookupRetryId: folderRetryId(services.projects, input.questionId) } : {}),
+        }
+      : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,
     origin: input.origin ?? "person",
   });
-  return { ok: true, note: answered.note };
+  // Only the live session needs the result. Reading the latest message could pick up a different turn.
+  return { ok: true, note: answered.note, ...(lookup && input.viaVoice && input.commandLimit ? { lookup: outcome } : {}) };
 }
 
 /**
@@ -991,7 +1072,7 @@ function performsWidgets(request: GatewayRequest): boolean {
 
 export function appendHostReply(
   services: Pick<NodeServices, "runtime" | "conductor" | "search">,
-  input: { conversationId: string; text?: string; blocks?: MessageBlock[]; at: Instant },
+  input: { conversationId: string; text?: string; blocks?: MessageBlock[]; at: Instant; messageId?: string },
 ): { messageId: string } {
   const message = writeHostReply(services, input);
   indexHostReply(services, message);
@@ -1004,12 +1085,13 @@ export function appendHostReply(
  */
 export function writeHostReply(
   services: Pick<NodeServices, "runtime" | "conductor">,
-  input: { conversationId: string; text?: string; blocks?: MessageBlock[]; at: Instant },
+  /** `messageId` when the caller already captured something against the reply (a placed widget's snapshot). */
+  input: { conversationId: string; text?: string; blocks?: MessageBlock[]; at: Instant; messageId?: string },
 ): MessageRecord {
   const blocks: MessageBlock[] =
     input.blocks ?? [{ type: "text", format: "plain", content: input.text ?? "", streaming: false }];
   const message: MessageRecord = {
-    messageId: services.conductor.newId("msg") as MessageRecord["messageId"],
+    messageId: (input.messageId ?? services.conductor.newId("msg")) as MessageRecord["messageId"],
     conversationId: input.conversationId as MessageRecord["conversationId"],
     role: "assistant",
     blocks,
@@ -1031,9 +1113,10 @@ export function indexHostReply(services: Pick<NodeServices, "search">, message: 
  *
  * Shared by both message routes. The composer uses the streaming one, and the plain route was wired first - which
  * meant a typed "mở settings" reached the model instead of the registry until this was found. One function is what
- * keeps the next route from being the one that forgot to record the audit event.
+ * keeps the next route from being the one that forgot to record the audit event. The slash commands that are app
+ * intents (`/settings`, `/new`) are decided through it too, for the same reason.
  */
-function typedAppIntent(
+export function typedAppIntent(
   services: Pick<NodeServices, "runtime" | "conductor" | "turnControl">,
   conversationId: string,
   text: string,
@@ -1072,6 +1155,127 @@ function answerTypedIntent(
     if (!stopped) return NOTHING_TO_STOP_SAY;
   }
   return asked.readBack;
+}
+
+/**
+ * Whether a refused sentence named no command at all, as opposed to one the host recognised and turned down.
+ *
+ * Read again from the core matcher, which writes nothing, with the same themes the decision saw, so the wire answer
+ * stays a plain refusal and no sentence is compared across languages.
+ */
+function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, text: string): boolean {
+  const match = matchAppIntent(text, {
+    themeTargets: () => {
+      try {
+        return themeTargets(readThemeRegistry(themeRegistryDeps(services)));
+      } catch {
+        // The decision already said so and read no themes either; the same empty list gives the same match.
+        return [];
+      }
+    },
+  });
+  return match?.kind === "refused" && match.unplaced === true;
+}
+
+/**
+ * What a sent message is, before any turn machinery sees it: refused for a file it cannot carry, a command the host
+ * answers, or a message for a turn with the files it carries.
+ *
+ * Shared by both message routes, which differ only in how they say the answer. The files are read first, so a file
+ * that is not available refuses the message on every path.
+ *
+ * A host command, slash or typed, stays the host's whatever the composer still holds: `/new`, "mở settings" or
+ * "dừng lại" is about the app, never about a file, and Stop above all must not wait behind a turn. The one exception is
+ * `/background` with files: its request may be about them, and the background run carries only words, so the message
+ * is stored with its files and answered as a turn instead.
+ *
+ * A sentence shaped like a command that names none is not about the app. Without files it is answered "not
+ * understood"; with files it is about them, so it is stored with them and answered as a turn too. A command the host
+ * recognised and turned down (delete while a reply is running, a theme that is not installed, nothing waiting) stays
+ * the host's refusal: it was about the app, and it must not reach the turn decision that could interrupt a reply.
+ */
+async function readSentMessage(
+  services: ConversationServices,
+  principal: Principal,
+  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; origin: TurnOrigin; at: () => string },
+): Promise<
+  | { kind: "refused"; message: string }
+  | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
+  | { kind: "intent"; asked: Exclude<AppIntentResolution, { kind: "none" }>; said: string; messageId: string }
+  | {
+      kind: "message";
+      attachmentRefs: AttachmentRef[];
+      symbolEdit?: { selectionId?: string };
+      resolve?: UserMessageInput["resolveAccepted"];
+      correcting?: boolean;
+      checkCorrection?: (blocks: ReferenceBlock[]) => string | undefined;
+    }
+> {
+  const { conversationId, text, at } = input;
+  const attachments = resolveAttachmentRefs({
+    db: services.runtime.db,
+    principalId: services.runtime.identity.ownerPrincipalId,
+    conversationId,
+    ids: input.attachmentIds,
+  });
+  if (!attachments.ok) return { kind: "refused", message: attachments.message };
+  const attachedFiles = attachments.refs.length > 0;
+
+  // A slash command is the host's to answer, before any sentence matching: `/new` is a command, never a sentence.
+  const slash = parseSlashCommand(text);
+  // A bare `/background` has no request to be about the files, so it gets its usage hint like any other command.
+  if (slash !== undefined && slash.command === "background" && slash.argument !== "" && attachedFiles) {
+    return { kind: "message", attachmentRefs: attachments.refs };
+  }
+  if (slash !== undefined) {
+    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never });
+    const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
+    return { kind: "slash", answer, messageId: appended.messageId };
+  }
+
+  const alias = projectAliasTurn(services, principal.principalId, conversationId, text, input.references, input.origin === "person" && !attachedFiles);
+  if (alias) return { kind: "message", attachmentRefs: attachments.refs, resolve: alias.alias,
+    ...(alias.checkCorrection && { checkCorrection: alias.checkCorrection }) };
+  const addition = editAdditionTurn(services, principal.principalId, conversationId, text);
+  if (addition) return { kind: "message", attachmentRefs: attachments.refs, resolve: addition };
+  const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
+  if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
+  const asked = typedAppIntent(services, conversationId, text, at);
+  if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
+    const said = answerTypedIntent(services, conversationId, asked);
+    const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
+    return { kind: "intent", asked, said, messageId: appended.messageId };
+  }
+  // Capture the host reply before yielding to reference validation or a delayed stream.
+  // A later attempt on the same question is still a different correction.
+  const message = { kind: "message" as const, attachmentRefs: attachments.refs };
+  if (attachedFiles || input.origin !== "person" || !services.conductor.resolveProjectCorrection) return message;
+  // Reserve only a single target, using the same identity as resolveComposerReferences.
+  // This does not establish availability or trust the label. Check the resolved blocks again at acceptance.
+  const items = input.references === undefined ? [] : composerReferencesSchema.safeParse(input.references).data?.items;
+  if (!items) return message;
+  const [first] = items;
+  if (first && (!isProjectToken(text, first) || items.some((item) => referenceIdentity(item) !== referenceIdentity(first)))) return message;
+  const marker = (words: string, blocks: ReferenceBlock[]) =>
+    projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
+      principal, text: words, origin: input.origin, surface: "composer", referenceBlocks: blocks,
+    });
+  const original = marker(text, first ? [{ type: "reference", reference: first }] : []);
+  // An unprompted chip is an ordinary turn, but it cannot answer a prompt that appeared after Send.
+  if (!original && !first) return message;
+  return {
+    ...message,
+    correcting: original !== undefined,
+    checkCorrection(blocks) {
+      const current = marker(text.slice(0, 20_000), blocks);
+      if (!original && !current) return;
+      if (original && services.conductor.resolveProjectCorrection && current?.messageId === original.messageId &&
+          current.projectId === original.projectId && current.name === original.name) return;
+      return services.conductor.locale?.(principal.principalId) === "en"
+        ? "The conversation changed. I skipped that correction. Ask me to find the project again."
+        : "Cuộc trò chuyện đã thay đổi. Mình đã bỏ qua lời đính chính. Hãy yêu cầu tìm lại dự án.";
+    },
+  };
 }
 
 export async function handleConversationRoutes(deps: ConversationRouteDeps): Promise<GatewayResponse> {
@@ -1178,32 +1382,45 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     }
 
     /*
-     * A typed command to the application.
+     * A typed command to the application, and the files the message carries (`readSentMessage`).
      *
      * Checked before the turn machinery, because "mở settings" is not something to steer into a running answer. An
-     * intent is answered by the host and recorded with source "chat"; a command-shaped sentence that maps to nothing
-     * gets an honest "I did not understand" and no model turn at all, which is the issue's rule about not guessing;
-     * anything else falls through untouched and reaches the agent exactly as before.
+     * intent is answered by the host and recorded with source "chat", a recognised command the host turns down is answered by it too; a command-shaped sentence
+     * that maps to nothing gets an honest "I did not understand" and no model turn when it carries no files, and with
+     * files is about them, so it becomes a turn like anything else, which reaches the agent exactly as before
+     * (`/background` with a request and files too). The files are read first, so one
+     * that is not available refuses the message before anything is joined, stopped or started for it.
      */
-    // A slash command is the host's to answer, before any sentence matching: `/new` is a command, never a sentence.
-    const slash = parseSlashCommand(text);
-    if (slash !== undefined) {
-      const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never });
-      const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
-      return json(200, { accepted: true, messageId: appended.messageId, ...(answer.appIntent === undefined ? {} : { appIntent: answer.appIntent }) });
+    const sent = await readSentMessage(services, principal, {
+      conversationId,
+      text,
+      attachmentIds: parsed.value.attachmentIds,
+      references: parsed.value.references,
+      origin: composerSurface(request).origin,
+      at,
+    });
+    if (sent.kind === "refused") return fail(400, "ATTACHMENT_NOT_AVAILABLE", sent.message);
+    if (sent.kind === "slash") {
+      const { answer } = sent;
+      return json(200, { accepted: true, messageId: sent.messageId, ...(answer.appIntent === undefined ? {} : { appIntent: answer.appIntent }) });
     }
-
-    const asked = typedAppIntent(services, conversationId, text, at);
-    if (asked.kind !== "none") {
-      const said = answerTypedIntent(services, conversationId, asked);
-      const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
-      return json(200, { accepted: true, messageId: appended.messageId, appIntent: asked });
-    }
-
+    if (sent.kind === "intent") return json(200, { accepted: true, messageId: sent.messageId, appIntent: sent.asked });
+    const attachmentRefs = sent.attachmentRefs;
+    const attachedFiles = attachmentRefs.length > 0;
     // Checked before anything acts on the message, so a reference that no longer holds refuses the whole message by
     // name instead of a turn starting without the thing it was asked about.
     const references = await resolveComposerReferences(services, { value: parsed.value.references });
     if (!references.ok) return fail(400, "REFERENCE_NOT_AVAILABLE", references.message);
+
+    const hostTurn = sent.resolve ? { resolveAccepted: sent.resolve } : {
+      ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
+        ? websiteCaptureTurn(services, principal.principalId, text) : {}),
+      ...readmeImagesTurn(services, principal.principalId, text, attachmentRefs),
+      ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
+      ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
+      ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
+        ? workCancellationTurn(services, text) : {}),
+    };
 
     /*
      * A message sent while the assistant is still working.
@@ -1223,12 +1440,21 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
      * being created, or a model switch pending — has said nothing yet: this message is answered after it, as a turn of
      * its own, rather than stopping a first message the person has not seen answered.
      */
-    const answering = control !== undefined && (control.answering?.() ?? control.running()).includes(conversationId);
+    const answering = !sent.correcting && !hostTurn.resolveAccepted && !localProjectRequest(text) && control !== undefined &&
+      (control.answering?.() ?? control.running()).includes(conversationId) &&
+      projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, conversationId, {
+        principal, text, attachmentRefs, referenceBlocks: references.blocks, ...composerSurface(request),
+      }) === undefined;
     // A message that points at something is its own turn: its references are briefed into the turn it starts, and
     // joining a running answer or a background worker would carry its words without them.
     if (control !== undefined && answering && references.blocks.length > 0) {
       control.interrupt(conversationId);
     } else if (control !== undefined && answering) {
+      const current = control.watchAnswer?.(conversationId) ??
+        (() => (control.answering?.() ?? control.running()).includes(conversationId));
+      const changed = () => fail(409, "TURN_FAILED", services.conductor.locale?.(principal.principalId) === "en"
+        ? "The earlier reply ended. I skipped this message. Check the conversation before sending it again."
+        : "Lượt trả lời trước đã kết thúc. Mình đã bỏ qua tin nhắn này. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.");
       const decided = await decideTurnAction(
         {
           jev: services.jev.deps,
@@ -1236,6 +1462,8 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
         },
         { text, runningMs: control.runningMs?.(conversationId) ?? 0 },
       );
+      // Stop or another message can replace the run while the selector is deciding.
+      if (!current()) return changed();
       const action = decided.status === "decided" ? decided.action : "interrupt";
       /*
        * A steer joins only a turn of the same origin and channel. One the turn will not take — a program's message
@@ -1243,19 +1471,20 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
        * Stop still cancels it while it waits. It does not cut the running turn off: joining was what the decider chose,
        * and taking the running turn's place was not.
        *
-       * A message with attachments is not joined at all: a steer carries only its words, so it waits the same way, and
-       * is stored with its files and answered in a turn of its own that reads them.
+       * A steer and a background request carry only words. Attachments need their stored references and a website
+       * capture needs the accepted message id, so both wait for a turn of their own.
        */
-      if (action === "steer") {
-        const ids: unknown = parsed.value.attachmentIds;
-        const attachedFiles = Array.isArray(ids) && ids.length > 0;
-        if (!attachedFiles && (await control.steer(conversationId, text, composerSurface(request).origin))) {
+      const needsOwnTurn = attachedFiles || imageToolScope(text, "chat", []) === "website";
+      if (action === "steer" || (action === "background" && needsOwnTurn)) {
+        if (!needsOwnTurn && (await control.steer(conversationId, text, composerSurface(request).origin))) {
           return json(202, {
             accepted: true,
             resolution: "steered",
             ...(decided.status === "decided" ? {} : { reason: decided.reason }),
           });
         }
+        // A refused steer can have waited for preparation. Do not start a new prompt after Stop.
+        if (!current()) return changed();
       } else if (action === "background") {
         const started = startBackgroundWork(services, principal, () => at() as never, conversationId, text);
         if ("refusal" in started && started.busy === true) {
@@ -1296,13 +1525,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     }
 
     const at_ = at() as never;
-    const attachments = resolveAttachmentRefs({
-      db: services.runtime.db,
-      principalId: runtime.identity.ownerPrincipalId,
-      conversationId,
-      ids: parsed.value.attachmentIds,
-    });
-    if (!attachments.ok) return fail(400, "ATTACHMENT_NOT_AVAILABLE", attachments.message);
+
+    const stale = sent.checkCorrection?.(references.blocks);
+    if (stale) return fail(409, "TURN_FAILED", stale);
 
     // A `control_app` call this turn makes is otherwise silent on this route: there is no stream to carry
     // it, so it is collected here and reported in the response instead, for a caller of the plain HTTP
@@ -1315,8 +1540,9 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       principal,
       text: text.slice(0, 20_000),
       at: at_,
-      attachmentRefs: attachments.refs,
+      attachmentRefs,
       referenceBlocks: references.blocks,
+      ...hostTurn,
       // Only the demo path asks for a scripted sample; a real message never gets one.
       ...(parsed.value.demo === true ? { demo: true } : {}),
       ...composerSurface(request),
@@ -1363,61 +1589,41 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     }
 
     /*
-     * A typed command to the application, on the route the composer actually uses.
+     * A typed command to the application, on the route the composer actually uses, and the files the message carries.
      *
-     * The same registry and the same host answer as the non-streaming route; the difference is only where the
-     * decision travels, because this answer is a stream. A command is not a turn, so nothing is sent to the model
-     * and the frame carries the decision the page acts on.
+     * The same reading as the non-streaming route (`readSentMessage`): the files first, then a slash command or a typed
+     * intent the host answers, whatever files are attached, except `/background` with a request and files and a
+     * sentence that names no command and carries files, which both become a turn. The difference is only where the decision travels, because
+     * this answer is a stream. A command is not a turn, so nothing is sent to the model: its sentence is a delta so a
+     * client that renders replies renders this one too, and the `done` frame carries the record and the timeline the
+     * other routes would have returned, plus the decision when the page has something to do.
      */
-    /*
-     * A slash command, answered by the host as a message with a card (`slash-commands.ts`). The same frames as a typed
-     * intent: its sentence as a delta, then the record, plus the decision when the page has something to do.
-     */
-    const slash = parseSlashCommand(text);
-    if (slash !== undefined) {
-      const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never });
-      const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
+    const sent = await readSentMessage(services, principal, {
+      conversationId,
+      text,
+      attachmentIds: parsed.value.attachmentIds,
+      references: parsed.value.references,
+      origin: composerSurface(request).origin,
+      at,
+    });
+    if (sent.kind === "refused") return fail(400, "ATTACHMENT_NOT_AVAILABLE", sent.message);
+    if (sent.kind === "slash" || sent.kind === "intent") {
+      const said = sent.kind === "slash" ? sent.answer.text : sent.said;
+      const appIntent = sent.kind === "slash" ? sent.answer.appIntent : sent.asked;
       return {
         status: 200,
         body: null,
         stream: {
           contentType: "text/event-stream",
           run: async (send) => {
-            send(sse("delta", { text: answer.text }));
-            send(
-              sse("done", {
-                resolution: "app-intent",
-                taskId: null,
-                messageIds: [appended.messageId],
-                timeline: buildTimeline(services, { conversationId }),
-                ...(answer.appIntent === undefined ? {} : { appIntent: answer.appIntent }),
-              }),
-            );
-          },
-        },
-      };
-    }
-
-    const askedIntent = typedAppIntent(services, conversationId, text, at);
-    if (askedIntent.kind !== "none") {
-      const said = answerTypedIntent(services, conversationId, askedIntent);
-      const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
-      return {
-        status: 200,
-        body: null,
-        stream: {
-          contentType: "text/event-stream",
-          run: async (send) => {
-            // The sentence is a delta so a client that renders replies renders this one too, and the `done` frame
-            // carries the decision plus the timeline the other routes would have returned.
             send(sse("delta", { text: said }));
             send(
               sse("done", {
                 resolution: "app-intent",
                 taskId: null,
-                messageIds: [appended.messageId],
+                messageIds: [sent.messageId],
                 timeline: buildTimeline(services, { conversationId }),
-                appIntent: askedIntent,
+                ...(appIntent === undefined ? {} : { appIntent }),
               }),
             );
           },
@@ -1426,13 +1632,6 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     }
 
     const at_ = at() as never;
-    const attachments = resolveAttachmentRefs({
-      db: services.runtime.db,
-      principalId: runtime.identity.ownerPrincipalId,
-      conversationId,
-      ids: parsed.value.attachmentIds,
-    });
-    if (!attachments.ok) return fail(400, "ATTACHMENT_NOT_AVAILABLE", attachments.message);
     const references = await resolveComposerReferences(services, { value: parsed.value.references });
     if (!references.ok) return fail(400, "REFERENCE_NOT_AVAILABLE", references.message);
     return {
@@ -1440,22 +1639,34 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       body: null,
       stream: {
         contentType: "text/event-stream",
-        run: (send) =>
-          streamUserMessage(
+        run: async (send) => {
+          const stale = sent.checkCorrection?.(references.blocks);
+          if (stale) return send(sse("error", { code: "TURN_FAILED", message: stale }));
+          return streamUserMessage(
             services,
             {
               conversationId,
               principal,
               text: text.slice(0, 20_000),
               at: at_,
-              attachmentRefs: attachments.refs,
+              attachmentRefs: sent.attachmentRefs,
               referenceBlocks: references.blocks,
+              ...(sent.resolve ? { resolveAccepted: sent.resolve } : {
+                ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
+                  ? websiteCaptureTurn(services, principal.principalId, text) : {}),
+                ...readmeImagesTurn(services, principal.principalId, text, sent.attachmentRefs),
+                ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
+                ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
+                ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
+                  ? workCancellationTurn(services, text) : {}),
+              }),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),
               performsWidgets: performsWidgets(request),
             },
             send,
-          ),
+          );
+        },
       },
     };
   }
@@ -1812,7 +2023,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     // Strict: a proposal that names actions, or anything else a frame does not own, is refused whole.
     const proposal = semanticProposalSchema.safeParse(parsed.value.proposal);
     if (!proposal.success) {
-      return fail(400, "INVALID_SCHEMA", "a semantic proposal carries a summary, and optionally selectedIds and values, and nothing else");
+      return fail(400, "INVALID_SCHEMA", "a semantic proposal carries a summary and optionally selectedIds, values and the frame host selectionRef");
     }
     recordWidgetProposal(runtime.db, { instanceId, conversationId, proposal: proposal.data, at: nowInstant() });
     return json(200, { accepted: true });
@@ -1870,7 +2081,10 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       return json(200, { released: true, ownerSurface: null });
     }
 
-    const surface = parsed.value.surface === "pin" ? "pin" : "inline";
+    // Named, not folded into "inline": a detached window holds the lease too, and a competing claim is told which
+    // surface holds it so the conversation can say the widget is open in its own window.
+    const asked = parsed.value.surface;
+    const surface = asked === "pin" || asked === "detached" ? asked : "inline";
     const leaseMs = typeof parsed.value.leaseMs === "number" && parsed.value.leaseMs > 0 ? parsed.value.leaseMs : undefined;
     // Expired claims are cleared first so the reply distinguishes "somebody else is holding it"
     // from "somebody else held it until a moment ago".
@@ -2107,6 +2321,7 @@ export async function decideApprovalForNode(
 
   const capabilityCall = isCapabilityPayload(payload);
   const tilePolicyChange = isMapTilePolicyPayload(payload);
+  const instructionsChange = isPackageInstructionsPayload(payload);
   const artifactWrite = isWidgetArtifactWritePayload(payload);
   const widgetPerform = isWidgetPerformPayload(payload);
   const channelTool = parseChannelToolPayload(payload);
@@ -2120,6 +2335,8 @@ export async function decideApprovalForNode(
       ? hostText(locale).channels.toolRefused
       : tilePolicyChange
       ? say.refusedTilePolicy
+      : instructionsChange
+      ? say.refusedPackageInstructions
       : artifactWrite
         ? deniedWidgetArtifactWriteLabel(services, input.at)
         : widgetPerform
@@ -2172,6 +2389,29 @@ export async function decideApprovalForNode(
         approvalId: input.approvalId,
         principalId: services.runtime.identity.ownerPrincipalId,
       },
+    );
+    if (!written.ok) return { ok: false, code: written.code, message: written.message };
+    appendHostReply(services, { conversationId: input.conversationId, blocks: written.blocks, at: input.at });
+    appendAuditEvent(services.runtime.db, {
+      auditId: services.conductor.newId("audit"),
+      principalId: services.runtime.identity.ownerPrincipalId,
+      nodeId: services.runtime.identity.nodeId,
+      kind: "approval",
+      summary: written.description,
+      outcome: "done",
+      ref: input.approvalId,
+      ...askedByRecord,
+      at: input.at,
+    });
+    return { ok: true, outcome: written.description };
+  }
+
+  if (instructionsChange) {
+    // A package's instructions turned on or off for one project, which Clark may only propose: the grant writes it
+    // through the same preference Settings shows, after the payload is hashed again and the change checked again.
+    const written = runApprovedPackageInstructions(
+      { ...packageInstructionsDepsOf(services), now: () => input.at },
+      { payload, expectedDigest: decided.approval.operationDigest, approvalId: input.approvalId },
     );
     if (!written.ok) return { ok: false, code: written.code, message: written.message };
     appendHostReply(services, { conversationId: input.conversationId, blocks: written.blocks, at: input.at });
@@ -2530,6 +2770,7 @@ async function streamUserMessage(
     text: string;
     at: Instant;
     attachmentRefs?: readonly AttachmentRef[];
+    resolveAccepted?: UserMessageInput["resolveAccepted"];
     referenceBlocks?: readonly ReferenceBlock[];
     demo?: boolean;
     surface?: MessageSurface;
@@ -2547,6 +2788,7 @@ async function streamUserMessage(
       at: input.at,
       attachmentRefs: input.attachmentRefs ?? [],
       referenceBlocks: input.referenceBlocks ?? [],
+      ...(input.resolveAccepted ? { resolveAccepted: input.resolveAccepted } : {}),
       ...(input.demo === true ? { demo: true } : {}),
       ...(input.surface === undefined ? {} : { surface: input.surface }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),

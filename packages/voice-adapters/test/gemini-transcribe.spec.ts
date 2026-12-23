@@ -10,8 +10,11 @@ import {
   buildTranscribeSetupMessage,
   parseTranscribeMessage,
   transcribeVocabulary,
+  vocabularyBias,
 } from "../src/gemini-transcribe.ts";
+import type { VoiceActivity } from "../src/index.ts";
 import { containsCredential } from "../src/protocol.ts";
+import { focusContext } from "../src/utterance-settlement.ts";
 
 /**
  * The dedicated recognizer against protocol fixtures shaped like the documented Live transcription messages.
@@ -67,7 +70,7 @@ class FakeSocket implements LiveSocket {
 const CREDENTIAL = "test-transcribe-credential";
 const CONTEXT = buildRecognitionContext({ symbols: ["useVoiceSession"], packages: ["@clarkcant/voice-adapters"] });
 
-function harness(options: { maxReopens?: number; setupTimeoutMs?: number; carryTimeoutMs?: number } = {}) {
+function harness(options: { model?: string; maxReopens?: number; setupTimeoutMs?: number; carryTimeoutMs?: number } = {}) {
   const sockets: FakeSocket[] = [];
   const urls: string[] = [];
   let created: (() => void) | undefined;
@@ -93,7 +96,7 @@ function harness(options: { maxReopens?: number; setupTimeoutMs?: number; carryT
   return { adapter, sockets, urls, utterances, states, nextSocket };
 }
 
-async function started(options: { maxReopens?: number; carryTimeoutMs?: number } = {}) {
+async function started(options: { model?: string; maxReopens?: number; carryTimeoutMs?: number } = {}) {
   const h = harness(options);
   const socketCreated = h.nextSocket();
   const starting = h.adapter.start({ sessionId: "voice-1", tokenProvider: async () => CREDENTIAL, context: CONTEXT });
@@ -120,13 +123,69 @@ describe("the transcription setup", () => {
   it("sends canonical spellings only, most relevant first, never an alias, and never more than the bound", () => {
     const words = transcribeVocabulary(CONTEXT);
     expect(words.length).toBeLessThanOrEqual(GEMINI_TRANSCRIBE_MAX_VOCABULARY);
-    expect(words).toContain("useVoiceSession");
-    expect(words).toContain("pnpm");
-    // "pnp m" is a known mis-hearing of pnpm: biasing towards it would be the opposite of the point.
-    expect(words).not.toContain("pnp m");
-    expect(words.indexOf("useVoiceSession")).toBeLessThan(words.indexOf("Electron"));
+    expect(words).toContain("TypeScript");
+    expect(words).toContain("stale closure");
+    // "stale closer" is a known mis-hearing: biasing towards it would be the opposite of the point.
+    expect(words).not.toContain("stale closer");
+    expect(new Set(words.map((word) => word.toLowerCase())).size).toBe(words.length);
     expect(transcribeVocabulary(undefined)).toEqual([]);
     expect(transcribeVocabulary(CONTEXT, 3)).toHaveLength(3);
+  });
+
+  it("keeps project spellings local even when a retry focuses on their names", () => {
+    const projects = ["Multix", "multiX"];
+    const context = buildRecognitionContext({ repositories: projects });
+    const baseline = transcribeVocabulary(buildRecognitionContext({}));
+    expect(transcribeVocabulary(context)).toEqual(baseline);
+    expect(transcribeVocabulary(focusContext(context, projects))).toEqual(baseline);
+  });
+
+  // Measured on audio: with these terms in the vocabulary, "Jeff" came back as Jev, "claude opus 3" as claude-opus-4
+  // and setUser as getUser - and, with getUser withheld, as useState.
+  it("sends no term the recognizer could write over a different word the person said", () => {
+    const context = buildRecognitionContext({
+      symbols: ["getUser", "redactSecrets"],
+      models: ["claude-opus-4", "claude-sonnet-4-5", "gemini-3.5-transcribe-live", "gpt-5", "o3"],
+      issues: ["#468"],
+      branches: ["feat/468-code-switching-transcription"],
+      paths: ["apps/runtime/src/voice-session.ts"],
+      packages: ["@clarkcant/voice-adapters"],
+      tools: ["control_app"],
+      providers: ["Anthropic"],
+    });
+    const words = transcribeVocabulary(context);
+
+    // Names that real words and other names sound like.
+    for (const name of ["Jev", "Pi", "Zod"]) expect(words).not.toContain(name);
+    // A version is the part a bias would change, so a model goes as its family.
+    for (const numbered of ["claude-opus-4", "claude-sonnet-4-5", "gemini-3.5-transcribe-live", "gpt-5", "o3", "#468"]) {
+      expect(words).not.toContain(numbered);
+    }
+    expect(words).toEqual(expect.arrayContaining(["claude-opus", "claude-sonnet", "gpt"]));
+    expect(words.filter((word) => word.toLowerCase() === "gemini")).toHaveLength(1);
+    // Identifiers have real neighbours and stay on the node, where the normaliser restores an exact spoken form.
+    for (const identifier of ["getUser", "redactSecrets", "useEffect", "useState", "feat/468-code-switching-transcription", "apps/runtime/src/voice-session.ts", "@clarkcant/voice-adapters", "control_app", "git stash", "pnpm verify", "ClarkCant"]) {
+      expect(words).not.toContain(identifier);
+    }
+    // Glossary words, providers and acronyms still go.
+    expect(words).toEqual(expect.arrayContaining(["Anthropic", "Gemini", "TypeScript", "Playwright", "stale closure", "pnpm", "MCP", "API"]));
+  });
+
+  it("reads each rule from the term alone, so the same term is treated the same in every session", () => {
+    expect(vocabularyBias({ text: "claude-opus-4", kind: "model", weight: 1 })).toBe("claude-opus");
+    expect(vocabularyBias({ text: "gpt-5", kind: "model", weight: 1 })).toBe("gpt");
+    expect(vocabularyBias({ text: "o3", kind: "model", weight: 1 })).toBeUndefined();
+    expect(vocabularyBias({ text: "Jev", kind: "glossary", weight: 1 })).toBeUndefined();
+    expect(vocabularyBias({ text: "SSE", kind: "glossary", weight: 1 })).toBe("SSE");
+    expect(vocabularyBias({ text: "Playwright", kind: "glossary", weight: 1 })).toBe("Playwright");
+    expect(vocabularyBias({ text: "getUser", kind: "symbol", weight: 1 })).toBeUndefined();
+    expect(vocabularyBias({ text: "#468", kind: "issue", weight: 1 })).toBeUndefined();
+  });
+
+  it("cuts a digit from any term it sends, not only from a model id", () => {
+    // No glossary or provider term has a digit today; this pins what would happen to one.
+    expect(vocabularyBias({ text: "utf-8", kind: "glossary", weight: 1 })).toBe("utf");
+    expect(vocabularyBias({ text: "S3", kind: "provider", weight: 1 })).toBeUndefined();
   });
 });
 
@@ -151,6 +210,68 @@ describe("reading the provider's messages", () => {
 });
 
 describe("a transcription session", () => {
+  it.each(["interim", "final"])("never emits a truncated %s or accepts its suffix", async (stage) => {
+    const { socket, adapter, utterances, sockets } = await started();
+    const exact = "undo".padEnd(8000);
+    socket.deliver({ serverContent: { inputTranscription: { text: exact } } });
+    expect(utterances.map((u) => u.text.length)).toEqual([8000]);
+    const oversized = { text: exact + "actually redo" };
+    socket.deliver({ serverContent: stage === "interim"
+      ? { interimInputTranscription: oversized, inputTranscription: { text: "yes" } }
+      : { inputTranscription: oversized } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "yes" } } });
+    socket.drop(1000, "session limit");
+    await Promise.resolve();
+    expect(utterances.map((u) => u.text.length)).toEqual([8000]);
+    expect(adapter.state).toBe("failed");
+    expect(socket.closed).toBe(true);
+    expect(sockets).toHaveLength(1);
+  });
+
+  it("rejects an oversized blank interim before a final in the same frame", async () => {
+    const { socket, adapter, utterances } = await started();
+    socket.deliver({ serverContent: {
+      interimInputTranscription: { text: " ".repeat(8001) }, inputTranscription: { text: "undo" },
+    } });
+    expect(utterances).toEqual([]);
+    expect(adapter.state).toBe("failed");
+  });
+
+  it("checks the whole reopened sentence before emitting the new final", async () => {
+    const { socket, adapter, utterances, nextSocket } = await started({ carryTimeoutMs: 10 });
+    socket.deliver({ serverContent: { interimInputTranscription: { text: "a".repeat(7996) } } });
+    const reopened = nextSocket();
+    socket.drop(1000, "session limit");
+    const second = await reopened;
+    second.open();
+    second.deliver({ setupComplete: {} });
+    second.deliver({ serverContent: { inputTranscription: { text: "redo" } } });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(utterances.map((u) => u.isFinal)).toEqual([false]);
+    expect(adapter.state).toBe("failed");
+    expect(second.closed).toBe(true);
+  });
+
+  it("keeps activity independent of hypotheses and finals, including when they share a frame", async () => {
+    const { socket, adapter, utterances } = await started();
+    const activity: VoiceActivity[] = [];
+    const unsubscribe = adapter.onVoiceActivity((event) => activity.push(event));
+    socket.deliver({
+      voiceActivity: { type: "ACTIVITY_START", audioOffset: "0s" },
+      serverContent: { interimInputTranscription: { text: "choose" } },
+    });
+    socket.deliver({ serverContent: { inputTranscription: { text: "choose these", audioOffset: "0.1s" } } });
+    expect(activity).toEqual([{ kind: "start", sample: 0 }]);
+    expect(utterances.map((utterance) => [utterance.text, utterance.isFinal])).toEqual([["choose", false], ["choose these", true]]);
+
+    socket.deliver({ voiceActivity: { type: "ACTIVITY_END", audioOffset: "1.125s" } });
+    socket.deliver({ voiceActivity: { type: "UNKNOWN", audioOffset: "2s" } });
+    unsubscribe();
+    socket.deliver({ voiceActivity: null });
+    expect(activity).toEqual([{ kind: "start", sample: 0 }, { kind: "end", sample: 18_000 }, { kind: "invalid" }]);
+    expect(utterances).toHaveLength(2);
+  });
+
   it("keeps the credential in the connection URL and out of every message body", async () => {
     const { socket, urls, adapter } = await started();
     adapter.sendAudio(new Uint8Array([1, 2, 3, 4]));
@@ -158,7 +279,16 @@ describe("a transcription session", () => {
     expect(urls[0]).toContain(`key=${CREDENTIAL}`);
     for (const payload of socket.sent) expect(containsCredential(payload, CREDENTIAL)).toBe(false);
     const setup = socket.sentObjects()[0]?.["setup"] as Record<string, unknown>;
-    expect((setup["inputAudioTranscription"] as Record<string, unknown>)["customVocabulary"]).toContain("useVoiceSession");
+    expect((setup["inputAudioTranscription"] as Record<string, unknown>)["customVocabulary"]).toContain("TypeScript");
+  });
+
+  it.each([GEMINI_TRANSCRIBE_LIVE_MODEL, "gemini-transcribe-live-1"])("reports the configured model %s on setup and provider finals", async (model) => {
+    const { adapter, socket, utterances } = await started({ model });
+    expect(socket.sentObjects()[0]).toMatchObject({ setup: { model: `models/${model}` } });
+    socket.deliver({ serverContent: { inputTranscription: { text: "chuyển sang dev" } } });
+    expect(utterances).toMatchObject([{ model, provider: "gemini-transcribe", isFinal: true, settledBy: "provider", contextApplied: true }]);
+    await adapter.stop();
+    expect(socket.closed).toBe(true);
   });
 
   it("reports interim revisions and then one final per utterance, with fresh ids for the next", async () => {
@@ -284,6 +414,35 @@ describe("a transcription session", () => {
     await h.adapter.stop();
     await expect(starting).rejects.toThrow("stopped before it was listening");
     expect(socket.closed).toBe(true);
+    socket.open();
+    socket.deliver({ setupComplete: {}, serverContent: { inputTranscription: { text: "too late" } } });
+    expect(socket.sent).toEqual([]);
+    expect(h.utterances).toEqual([]);
+    expect(h.adapter.state).toBe("ended");
+  });
+
+  it("stops while the credential is pending and ignores an empty result after cancellation", async () => {
+    const h = harness();
+    let supply!: (value: string) => void;
+    const credential = new Promise<string>((resolve) => { supply = resolve; });
+    const starting = h.adapter.start({ sessionId: "voice-6", tokenProvider: () => credential });
+    await h.adapter.stop();
+    await expect(starting).rejects.toThrow("stopped before it was listening");
+    supply("");
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(h.sockets).toHaveLength(0);
+    expect(h.adapter.state).toBe("ended");
+  });
+
+  it("stays ended if stopped during a reopen", async () => {
+    const { adapter, socket, nextSocket, states } = await started();
+    const reopened = nextSocket();
+    socket.drop();
+    const pending = await reopened;
+    await adapter.stop();
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    expect(pending.closed).toBe(true);
+    expect(states.slice(-2)).toEqual(["reconnecting", "ended"]);
   });
 
   it("fails rather than reopening forever when the provider keeps closing", async () => {
@@ -300,6 +459,8 @@ describe("a transcription session", () => {
     socket.open();
     socket.deliver({ error: { message: "model not found" } });
     await expect(starting).rejects.toThrow("model not found");
+    expect(socket.closed).toBe(true);
+    socket.deliver({ setupComplete: {} });
     expect(refused.adapter.state).toBe("failed");
 
     const dropped = harness();

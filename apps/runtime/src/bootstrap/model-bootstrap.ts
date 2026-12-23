@@ -1,19 +1,27 @@
 import { join } from "node:path";
 
-import { type DataClass, instantSchema, type TurnOrigin } from "@clarkcant/contracts";
+import { type DataClass, type Instant, instantSchema, type TurnOrigin } from "@clarkcant/contracts";
 
 import { readPersonalInstructions, readThinkingLevel, readTurnTimeLimitMs } from "@clarkcant/core";
 import { SAMPLE_DATASET } from "@clarkcant/data-canvas/sample";
-import { credentialNames, getNotification, latestMessages, readPreference } from "@clarkcant/storage";
+import { credentialNames, getNotification, latestMessages } from "@clarkcant/storage";
 import { keyVariableFor } from "@clarkcant/pi-adapter";
 
 import { preferredAppIntentLocale } from "../app-intents.ts";
 import { capabilityInvokeDeps } from "../application/capability-invoke.ts";
+import { readModelChoice } from "../application/model-choice.ts";
 import { packageInstallDepsOf } from "../application/package-install.ts";
+import { auditPackageInstructions, enabledPackageInstructionSets, packageInstructionsDepsOf } from "../application/package-instructions.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
 import { attachmentRefsForLastUserMessage, attachmentRefsForMessage } from "../attachments.ts";
 import { createChannelToolGate } from "../channels/channel-tool-gate.ts";
-import { referenceBrief, referencedWork, referencesForLastUserMessage, referencesForMessage } from "../composer-references.ts";
+import {
+  referenceBrief,
+  referencedSkillIds,
+  referencedWork,
+  referencesForLastUserMessage,
+  referencesForMessage,
+} from "../composer-references.ts";
 import {
   type ConditionalInstructions,
   conditionalInstructionsFromEnv,
@@ -21,6 +29,7 @@ import {
   turnInstructions,
 } from "../conditional-instructions.ts";
 import { type BrowserTaskToolDeps, personTextOf } from "../browser-task-tool.ts";
+import { acceptedHomepageTarget } from "../homepage-launch.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
 import { readInbox } from "../inbox.ts";
 import { type InteractionDeps } from "../interactions.ts";
@@ -37,11 +46,12 @@ import { type BackgroundRoute, type ModelTurn, type ViewDescriptor, createModelT
 import type { Runtime } from "../node.ts";
 import { createNodeTools, type CommandToolDeps } from "../node-tools.ts";
 import { askPeerCapabilities } from "../peer-capabilities.ts";
-import { type ProjectFinderDeps, resolveProject } from "../project-finder.ts";
+import { type ProjectFinderDeps, resolveCommandFolder } from "../project-finder.ts";
 import { ownedResources } from "../preflight.ts";
 import type { RequestSecretDeps } from "../request-secret.ts";
 import type { SessionSearchDeps } from "../session-search.ts";
 import { registerSessionFile } from "../session-store.ts";
+import { keepStatedDataset } from "../stated-data.ts";
 import { type NodeServices } from "../services.ts";
 import { registerNodeTools } from "../tool-catalogue.ts";
 import { conversationUiContext } from "../widget-semantic.ts";
@@ -162,13 +172,16 @@ export function historySearchFor(
 }
 
 /** One reader of project instructions per node, so a conversation's turns and its tasks share the same cache. */
-const instructionReaders = new WeakMap<NodeServices, ConditionalInstructions>();
+const instructionReaders = new WeakMap<object, ConditionalInstructions>();
 
 /**
  * The node's conditional instructions (#433), read from the projects inside its approved roots; undefined with
  * `CLARKCANT_CONDITIONAL_INSTRUCTIONS=off`.
  */
-export function nodeConditionalInstructions(env: NodeJS.ProcessEnv, services: NodeServices): ConditionalInstructions | undefined {
+export function nodeConditionalInstructions(
+  env: NodeJS.ProcessEnv,
+  services: Pick<NodeServices, "runtime" | "conductor" | "projects">,
+): ConditionalInstructions | undefined {
   if (conditionalInstructionsFromEnv(env) === "off") return undefined;
   let reader = instructionReaders.get(services);
   if (reader === undefined) {
@@ -178,6 +191,15 @@ export function nodeConditionalInstructions(env: NodeJS.ProcessEnv, services: No
       // The reason says what to do: fix the file, or update ClarkCant for a version it does not read yet.
       onInvalid: ({ project, reason }) => {
         process.stderr.write(`${JSON.stringify({ event: "instructions-invalid", project, reason })}\n`);
+      },
+      // Installed packages' instructions, only in the projects the person turned them on for. Read on every ask, so a
+      // package turned off or uninstalled is gone from the next turn; one that cannot be read states nothing.
+      packages: () => {
+        try {
+          return enabledPackageInstructionSets(packageInstructionsDepsOf(services));
+        } catch {
+          return [];
+        }
       },
     });
     instructionReaders.set(services, reader);
@@ -318,13 +340,14 @@ export async function routeOrFallBack(
  * Build the model turn, or `undefined` when this node has no model.
  */
 export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<ModelTurn | undefined> {
-  const chosenModel = (): { provider: string; id: string } | undefined => {
-    const stored = readPreference(deps.runtime.db, deps.runtime.identity.ownerPrincipalId, "model", "node");
-    const [provider, id] = (stored ?? "").split("/");
-    return provider === undefined || provider === "" || id === undefined || id === ""
-      ? undefined
-      : { provider, id };
-  };
+  const chosenModel = (): { provider: string; id: string } | undefined =>
+    readModelChoice(deps.runtime.db, deps.runtime.identity.ownerPrincipalId);
+
+  // The references the message being answered carries, read from its stored row: by id when the turn knows it.
+  const referenceBlocksOf = (conversationId: string, messageId: string | undefined) =>
+    messageId === undefined
+      ? referencesForLastUserMessage({ db: deps.services().runtime.db, conversationId })
+      : referencesForMessage({ db: deps.services().runtime.db, conversationId, messageId });
 
   const context = contextWiring({
     env: deps.env,
@@ -338,6 +361,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
   const modelTurn = await createModelTurn({
     env: deps.env,
     cwd: process.cwd(),
+    homepageTarget: (input) => acceptedHomepageTarget(deps.runtime, input),
     model: chosenModel,
     fallbackModels: async () => await nodeFallbackModels(deps.services(), deps.env),
     // The interface language the person chose, for the errors a turn words itself (a failed model switch).
@@ -407,22 +431,32 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
     // instructions are read through the adapter this turn runs on, so they are the installation's words, checked
     // against the version the message named.
     references: {
+      workFor: referenceBlocksOf,
       briefFor: (conversationId, skillBody, messageId) =>
         referenceBrief({
-          blocks:
-            messageId === undefined
-              ? referencesForLastUserMessage({ db: deps.services().runtime.db, conversationId })
-              : referencesForMessage({ db: deps.services().runtime.db, conversationId, messageId }),
+          blocks: referenceBlocksOf(conversationId, messageId),
           projects: deps.services().projects,
           skillBody,
           notice: (noticeId) =>
             getNotification(deps.services().runtime.db, deps.services().runtime.identity.ownerPrincipalId, noticeId)?.notice,
         }),
+      skillsFor: (conversationId, messageId) => referencedSkillIds(referenceBlocksOf(conversationId, messageId)),
     },
     // The node registers the sample dataset itself, so this is the complete set it holds rather
     // than a guess. The model is told these names because a view over data that is not there
     // renders as nothing, which reads as a broken widget instead of a missing fact.
     datasetRefs: () => [SAMPLE_DATASET.datasetId],
+    // Rows the model gathered for a chart or a table, kept as the person's own dataset so `show_view` can draw them.
+    keepStatedDataset: (input) =>
+      keepStatedDataset(
+        {
+          db: deps.services().runtime.db,
+          nodeId: deps.services().runtime.identity.nodeId,
+          newId: (prefix) => deps.services().conductor.newId(prefix),
+          now: () => new Date().toISOString() as Instant,
+        },
+        input,
+      ),
     // Project guidance whose condition the conversation's work meets (#433): what its tool calls touched and what the
     // message points at. Off with `CLARKCANT_CONDITIONAL_INSTRUCTIONS=off`.
     ...(conditionalInstructionsFromEnv(deps.env) === "off"
@@ -433,12 +467,11 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
             // The turn's own message, so a turn that waited behind another one reads what it was asked, not what was
             // stored after it.
             referenced: (conversationId, messageId) =>
-              referencedWork(
-                deps.services().projects,
-                messageId === undefined
-                  ? referencesForLastUserMessage({ db: deps.services().runtime.db, conversationId })
-                  : referencesForMessage({ db: deps.services().runtime.db, conversationId, messageId }),
-              ),
+              referencedWork(deps.services().projects, referenceBlocksOf(conversationId, messageId)),
+            // Each package snippet stated or withheld is audited with the package id and version it came from.
+            onPackages: ({ conversationId, outcomes }) => {
+              auditPackageInstructions(packageInstructionsDepsOf(deps.services()), outcomes, `conversation ${conversationId}`);
+            },
           }),
         }),
     /*
@@ -478,9 +511,11 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
       const tools = createNodeTools({
         search: historySearchFor(deps.env, search, turn.allowed),
         projects,
+        beginProjectLookup: turn.beginProjectLookup,
         command,
         // Who asked for the turn, read per call: the command and terminal tools hand it to the execution policy.
         origin: turn.origin,
+        commandsForbidden: turn.commandsForbidden,
         // The main agent's app-control channel: the same contract and audit trail a click or a typed
         // command uses, with `source: "agent"` on the record so the two are never indistinguishable
         // after the fact. `onEvent` is read lazily because this tool list is built once per session, not
@@ -553,6 +588,10 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         // "From now on, when X happens, do Y": kept for the owner, reporting in the conversation it was set up in, and
         // given only folders this node owns — the same set the dispatcher checks again before a worker starts.
         automations: {
+          projects,
+          origin: turn.origin,
+          ...(turn.userMessageId && { userMessageId: turn.userMessageId }),
+          commandsForbidden: turn.commandsForbidden,
           db: deps.services().runtime.db,
           nodeId: deps.services().runtime.identity.nodeId,
           principalId: search.principalId,
@@ -569,9 +608,18 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         },
         // "Do this on example.com": a browser task, offered only where its worker runs a model (see the function).
         ...(browserTasks === undefined ? {} : { browserTasks }),
+        ...(turn.userMessageId && turn.signal && deps.services().taskDispatch ? {
+          readmeImages: {
+            tasks: deps.services().conductor, projects: deps.services().projects,
+            conversationId: turn.conversationId, principalId: search.principalId,
+            origin: turn.origin, userMessageId: turn.userMessageId, signal: turn.signal,
+            dispatcher: () => deps.services().taskDispatch,
+          },
+        } : {}),
         // The same action as the Settings buttons, so a spoken or typed "uninstall it" and a click are one path.
         packages: {
           packages: packageInstallDepsOf(deps.services()),
+          instructions: () => packageInstructionsDepsOf(deps.services()),
           connections: deps.services().connections,
           conversationId: turn.conversationId,
           channel: turn.channel,
@@ -590,9 +638,17 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         // bound, and each perform through the same widget-action path a press takes, asked of the page showing it.
         widgets: {
           place: { services: deps.services, conversationId: turn.conversationId, messageId: () => turn.messageId?.() },
+          // "Work on the widget in this folder with me": a live authoring session, shown and reloaded here.
+          develop: {
+            sessions: () => deps.services().widgetDev,
+            conversationId: turn.conversationId,
+            messageId: () => turn.messageId?.(),
+            origin: turn.origin,
+          },
           perform: {
             services: deps.services,
             conversationId: turn.conversationId,
+            widgetTarget: turn.widgetTarget,
             onEvent: turn.onEvent,
             channel: turn.channel,
             origin: turn.origin,
@@ -616,23 +672,14 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           newId: deps.services().conductor.newId,
           now: () => instantSchema.parse(new Date().toISOString()),
         },
-        // "Where should this go?" goes through the finder, which is where Jev decides when several folders
-        // could be meant. The model is told to look before it proposes, and an ambiguous answer comes back
-        // as a question rather than as a guess.
-        resolveFolder: async (intent) => {
-          const resolution = await resolveProject(projects, { intent });
-          if (resolution.status === "resolved") {
-            return { status: "resolved", cwd: resolution.project.path, relPath: resolution.relPath };
-          }
-          if (resolution.status === "clarify") {
-            return { status: "ask", message: resolution.question, options: resolution.options };
-          }
-          return {
-            status: "ask",
-            message: resolution.status === "rejected" ? resolution.message : resolution.question,
-            options: [],
-          };
+        // "Report this bug" or "I wish Clark could…": the same report service `/report` and the composer use. It
+        // prepares and shows; only the person's press on the host's card files it, so no turn origin is needed.
+        feedback: {
+          services: deps.services,
+          conversationId: turn.conversationId,
+          channel: turn.channel,
         },
+        resolveFolder: (intent) => resolveCommandFolder(projects, intent),
       });
       // Published for the Tools tab, from the same call that hands them to the model: a tab that built its own list
       // would be a second source of truth for what this node can do, and the first thing to drift from it.

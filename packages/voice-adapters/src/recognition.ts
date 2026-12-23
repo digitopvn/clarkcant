@@ -5,6 +5,8 @@ import type {
   VoiceState,
 } from "@clarkcant/contracts";
 
+import type { VoiceActivity } from "./provider.ts";
+
 /**
  * The ears, as a seam of their own.
  *
@@ -22,6 +24,8 @@ import type {
  * construction, so it does not sit in a field a logger can reach.
  */
 export interface SpeechRecognitionAdapter {
+  /** A rejected input can contain a correction. Do not resume it through another transcript. */
+  readonly inputTooLong?: boolean;
   readonly provider: string;
   readonly model: string;
   readonly capabilities: SpeechRecognitionCapabilities;
@@ -45,6 +49,8 @@ export interface SpeechRecognitionAdapter {
   setMuted(muted: boolean): void;
   /** Replace the context. Applied as `capabilities.contextUpdate` says, never silently dropped while claiming otherwise. */
   updateContext(context: RecognitionContext): void;
+  /** A reopened provider stream has a new sample origin. */
+  onVoiceActivity?(listener: (event: VoiceActivity) => void): () => void;
   onUtterance(listener: (utterance: RecognizedUtterance) => void): () => void;
   onStateChange(listener: (state: VoiceState) => void): () => void;
 }
@@ -63,5 +69,10 @@ export interface SpeechSynthesisAdapter {
     /** The provider's own voice name. Omitted: the provider's default. */
     voice?: string;
     tokenProvider: () => Promise<string>;
-  }): Promise<{ audio: Uint8Array; mimeType: string }>;
+  }): Promise<{
+    audio: Uint8Array;
+    mimeType: string;
+    /** The rate the clip is actually in, as the provider reported it; callers needing another rate resample. */
+    sampleRateHz: number;
+  }>;
 }

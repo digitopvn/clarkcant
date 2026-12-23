@@ -18,8 +18,8 @@ import { CONTINUE_PREFIXES, type HostText, hostText } from "./host-text.ts";
  * time one query takes and it cannot remember anything the person cannot also go and read. That is the same rule
  * the Memory tab follows - everything remembered is visible.
  *
- * Every suggestion is a sentence pressing it will send. A label that is not the text is a chip that lies about
- * what it does, which is why `text` is built here and not by the caller.
+ * The conversation offer points directly to the saved session via `ref`. Other chips send the sentence the
+ * node supplies in `text`, so their labels and wording stay together.
  *
  * The words are the host's, in the person's interface language (`language`, Vietnamese when none is named): the chip,
  * the sentence it sends and the line under it are written in the same language, so a chip never sends a sentence in

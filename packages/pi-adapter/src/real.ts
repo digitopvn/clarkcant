@@ -41,6 +41,74 @@ type SdkModule = typeof import("@earendil-works/pi-coding-agent");
 type SdkSession = Awaited<ReturnType<SdkModule["createAgentSession"]>>["session"];
 type SdkEvent = Parameters<Parameters<SdkSession["subscribe"]>[0]>[0];
 type SdkTool = NonNullable<NonNullable<Parameters<SdkModule["createAgentSession"]>[0]>["customTools"]>[number];
+type SdkAgent = SdkSession["agent"];
+type SdkQueuedMessage = ReturnType<SdkAgent["peekQueuedMessages"]>[number];
+
+/**
+ * Take every message out of the agent's own steering and follow-up queues, in order.
+ *
+ * The agent offers no drain, only a peek that shows the steering queue when it holds anything and the follow-up queue
+ * otherwise, and only its first message unless the queue is in "all" mode. So both queues are switched to "all" for
+ * the read, the steering queue is peeked and cleared, and the follow-up queue is peeked and cleared. When the steering
+ * queue was empty both peeks show the same follow-up messages, which are the same objects; each queued message is its
+ * own object, so a first peek that starts with the follow-up queue's first message held no steering at all.
+ */
+function takeAgentQueues(agent: SdkAgent): { steering: SdkQueuedMessage[]; followUp: SdkQueuedMessage[] } {
+  const modes = { steering: agent.steeringMode, followUp: agent.followUpMode };
+  agent.steeringMode = "all";
+  agent.followUpMode = "all";
+  try {
+    const first = agent.peekQueuedMessages();
+    agent.clearSteeringQueue();
+    const followUp = agent.peekQueuedMessages();
+    agent.clearFollowUpQueue();
+    const steering = first.length > 0 && first[0] !== followUp[0] ? first : [];
+    return { steering, followUp };
+  } finally {
+    agent.steeringMode = modes.steering;
+    agent.followUpMode = modes.followUp;
+  }
+}
+
+type SdkImage = NonNullable<NonNullable<Parameters<SdkSession["prompt"]>[1]>["images"]>[number];
+
+/** The text and pictures of a queued person's message, as the session queued them; undefined for any other message. */
+function queuedUserParts(message: SdkQueuedMessage): { text: string; images: SdkImage[] } | undefined {
+  if (message.role !== "user") return undefined;
+  if (typeof message.content === "string") return { text: message.content, images: [] };
+  return {
+    text: message.content.flatMap((part) => (part.type === "text" ? [part.text] : [])).join("\n"),
+    images: message.content.flatMap((part) => (part.type === "image" ? [part] : [])),
+  };
+}
+
+/** Whether a queued message can start a run: an extension's message, or a person's message with text or a picture. */
+function canStartRun(message: SdkQueuedMessage): boolean {
+  if (message.role === "custom") return true;
+  const parts = queuedUserParts(message);
+  return parts !== undefined && (parts.text !== "" || parts.images.length > 0);
+}
+
+/** The private handoff used by SDK 1.10.0 after prompt expansion and input handlers. */
+interface SessionPromptInternals {
+  _startRun: (
+    trigger: Pick<import("@earendil-works/pi-coding-agent").BeforeAgentStartUserEvent, "messageType" | "prompt" | "images">,
+    onStarted: () => void,
+  ) => Promise<void>;
+  _pendingNextTurnMessages: SdkQueuedMessage[];
+  _agentRunAbortRequested: boolean;
+}
+
+/** Check before draining the queue. A changed SDK can still take the public prompt path. */
+function sessionPromptInternals(session: SdkSession): SessionPromptInternals | undefined {
+  const internals = session as unknown as Partial<SessionPromptInternals>;
+  return typeof internals._startRun === "function" &&
+    internals._startRun.length === 2 &&
+    Array.isArray(internals._pendingNextTurnMessages) &&
+    typeof internals._agentRunAbortRequested === "boolean"
+    ? (internals as SessionPromptInternals)
+    : undefined;
+}
 
 /**
  * Convert one of our tool definitions into the SDK's shape.
@@ -67,10 +135,11 @@ export function toSdkTool(sdk: SdkModule, tool: ToolDefinition): SdkTool {
     description: tool.description,
     parameters: tool.parameters as never,
     ...(tool.promptSnippet === undefined ? {} : { promptSnippet: tool.promptSnippet }),
+    ...(tool.promptGuidelines === undefined ? {} : { promptGuidelines: [...tool.promptGuidelines] }),
     // Same reason as `parameters`: a plain JSON Schema where the declaration expects a TypeBox one.
     ...(tool.outputSchema === undefined ? {} : { outputSchema: tool.outputSchema as never }),
-    execute: async (_toolCallId: string, params: Record<string, unknown>) => {
-      const result = await tool.execute(params);
+    execute: async (toolCallId: string, params: Record<string, unknown>) => {
+      const result = await tool.execute(params, toolCallId);
       // A tool that read a picture returns the picture. The SDK's content union has an image member, and
       // flattening it to the sentence beside it would tell the model that a picture exists while hiding what
       // is in it. The sentence stays, so a transcript still says which file the picture came from.
@@ -270,6 +339,8 @@ export class RealPiAdapter implements PiAdapter {
   >();
 
   #sdk: SdkModule | undefined;
+  /** Whether this adapter already warned that a queued steer went through the public `prompt` again. */
+  #promptFallbackWarned = false;
   #modelRuntime: SdkModelRuntime | undefined;
   #builtins: ReadonlyMap<string, { api: string; baseUrl: string }> | undefined;
   #loader:
@@ -587,6 +658,15 @@ export class RealPiAdapter implements PiAdapter {
   }
 
   async createWorkerSession(brief: WorkerBrief): Promise<WorkerSessionHandle> {
+    const textOnly = brief.textOnly === true;
+    if (textOnly && (
+      this.#options.isolated !== true || this.#options.sessionDir !== undefined ||
+      this.#options.personalInstructions !== undefined || (this.#options.builtinTools?.length ?? 0) > 0 ||
+      brief.projectRoots.length > 0 || brief.confineToProjectRoots === true ||
+      brief.allowedCapabilityRefs.length > 0 || (brief.customTools?.length ?? 0) > 0
+    )) {
+      throw new Error("A text-only session requires isolation, in-memory history and no tools, roots or personal instructions.");
+    }
     const sdk = await this.#load();
 
     // A loader configured for this cwd and agent dir with no implicit extension
@@ -597,63 +677,67 @@ export class RealPiAdapter implements PiAdapter {
     // `agentDir` makes `reload()` throw deep inside the loader — which the P0.1 probe
     // caught rather than a user.
     //
-    // A brief with a context guard gets a loader of its own, built with that guard: what it may load is decided for
-    // this session's model, and a loader shared with a session on another model would hold every session to whichever
-    // guard built it. The loader is reloaded for every session anyway, so a new one costs no extra read.
+    // A guard and the file tools' working directory belong to one brief. Neither may follow a shared loader
+    // into another session. The loader is reloaded for every session anyway, so a new one costs no extra read.
     const guard = brief.contextGuard;
+    const projectRelativePaths = this.#options.isolated === true && brief.projectRelativePaths === true &&
+      brief.projectRoots.length === 1;
+    const shareLoader = guard === undefined && !projectRelativePaths && !textOnly;
+    const extensionFactories: import("@earendil-works/pi-coding-agent").InlineExtension[] = [];
+    if (projectRelativePaths || textOnly) {
+      extensionFactories.push({
+        name: textOnly ? "clark-text-only" : "clark-project-relative-paths",
+        hidden: true,
+        factory: (api) => {
+          api.on("before_agent_start", (event) => {
+            // Change the rendered cwd before any personal instructions render the full prompt.
+            // Pi's loader and session must stay in the worker's scratch directory.
+            event.systemPromptOptions.cwd = ".";
+            if (!textOnly) return;
+            // Pi's default preamble includes absolute documentation paths. Its tool preparation
+            // also restores the model section after this hook, so pin the rendered prompt for the run.
+            event.systemPromptOptions.customPrompt =
+              "Use only the supplied text. You have no tools or access to local files or environment variables.";
+            delete event.systemPromptOptions.model;
+            return { systemPrompt: event.systemPrompt };
+          });
+        },
+      });
+    }
+    if (this.#options.personalInstructions !== undefined) {
+      extensionFactories.push({
+        name: "clark-personal-instructions",
+        hidden: true,
+        factory: (api) => {
+          api.on("before_agent_start", (event, ctx) => ({
+            systemPrompt: composePersonalInstructions({
+              base: event.systemPrompt,
+              // Read on every turn, using the session ID the host checked for this model.
+              text: this.#options.personalInstructions?.(ctx?.sessionManager?.getSessionId?.()),
+            }),
+          }));
+        },
+      });
+    }
+    // Pi discovers SYSTEM.md and APPEND_SYSTEM.md even with noContextFiles. Supply empty sources
+    // to skip discovery, and keep machine settings out of both the loader and the session.
+    // A second model send would require a new host check of the selected data and its permissions.
+    const settingsManager = textOnly ? sdk.SettingsManager.inMemory({
+      retry: { enabled: false, provider: { maxRetries: 0 } }, compaction: { enabled: false }, cacheWarming: "off",
+    }, { projectTrusted: false }) : undefined;
     const loader =
-      (guard === undefined ? this.#loader : undefined) ??
+      (shareLoader ? this.#loader : undefined) ??
       new sdk.DefaultResourceLoader({
         cwd: this.#options.cwd,
         agentDir: this.#options.agentDir ?? sdk.getAgentDir(),
         ...(this.#options.isolated === true
           ? { noExtensions: true, noSkills: true, noPromptTemplates: true, noThemes: true, noContextFiles: true }
           : {}),
+        ...(textOnly ? { settingsManager, systemPrompt: "", appendSystemPrompt: [] } : {}),
         ...(guard === undefined ? {} : contextGuardOverrides(guard)),
-        /*
-         * The personal-instructions section, registered as a trusted inline extension.
-         *
-         * `before_agent_start` is the only seam in this SDK version that can reach the system prompt, and
-         * it exposes the prompt the SDK itself composed. The handler appends one section to it and returns
-         * the result, so the product's invariants and the tool and security instructions are still the
-         * ones pi assembled — this cannot replace them, only follow them.
-         *
-         * The handler reads the callback on every call rather than capturing its value, which is what makes
-         * a preference change take effect on the next turn instead of at the next session.
-         *
-         * `hidden` so the extension is not presented as one of the user's own: it is part of the product,
-         * and a list of "extensions on this machine" that included it would invite somebody to disable the
-         * feature they just configured.
-         */
-        ...(this.#options.personalInstructions === undefined
-          ? {}
-          : {
-              extensionFactories: [
-                {
-                  name: "clark-personal-instructions",
-                  hidden: true,
-                  factory: (api: {
-                    on: (
-                      event: string,
-                      handler: (
-                        event: { systemPrompt: string },
-                        ctx?: { sessionManager?: { getSessionId?: () => string } },
-                      ) => { systemPrompt: string },
-                    ) => void;
-                  }) => {
-                    api.on("before_agent_start", (event, ctx) => ({
-                      systemPrompt: composePersonalInstructions({
-                        base: event.systemPrompt,
-                        // The SDK's session id is the one `createWorkerSession` returned for this session.
-                        text: this.#options.personalInstructions?.(ctx?.sessionManager?.getSessionId?.()),
-                      }),
-                    }));
-                  },
-                },
-              ],
-            }),
+        ...(extensionFactories.length === 0 ? {} : { extensionFactories }),
       } as never);
-    if (guard === undefined) this.#loader = loader;
+    if (shareLoader) this.#loader = loader;
     await loader.reload();
 
     const selection = await this.#resolveModel(sdk, brief.model ?? this.#options.model);
@@ -718,12 +802,25 @@ export class RealPiAdapter implements PiAdapter {
       );
     }
 
+    // Pi applies this selection to built-ins and custom tools alike. Never let an identifier
+    // turn into a pattern or a modifier of the profile's default tool set.
+    const tools = [...builtinTools, ...customTools.map((tool) => tool.name)];
+    if (tools.some((name) => name.startsWith("+") || name.startsWith("-") || name.includes("*"))) {
+      throw new Error("A worker requires literal tool names, without Pi modifiers or wildcards.");
+    }
+    // A non-empty Pi allowlist without an MCP server tool leaves ambient MCP tools registered
+    // for nested calls. Exclude them explicitly, preserving any individually selected resources.
+    const excludeTools = tools.some((name) => name.startsWith("mcp__"))
+      ? []
+      : ["mcp__*", "list_mcp_resources", "list_mcp_resource_templates", "read_mcp_resource"]
+          .filter((name) => !tools.includes(name));
     const thinkingLevel = brief.thinkingLevel ?? this.#options.model?.thinkingLevel;
     const { session } = await sdk.createAgentSession({
       cwd: this.#options.cwd,
       ...(this.#options.agentDir === undefined ? {} : { agentDir: this.#options.agentDir }),
       ...(selection.runtime === undefined ? {} : { modelRuntime: selection.runtime }),
       ...(selection.model === undefined ? {} : { model: selection.model }),
+      ...(settingsManager === undefined ? {} : { settingsManager }),
       // The person's choice for this session, else the level the adapter was configured with.
       ...(thinkingLevel === undefined ? {} : { thinkingLevel }),
       // Persistent when a directory is configured, in memory otherwise. The distinction is
@@ -734,25 +831,31 @@ export class RealPiAdapter implements PiAdapter {
           ? sdk.SessionManager.inMemory(this.#options.cwd)
           : sdk.SessionManager.create(this.#options.cwd, this.#options.sessionDir),
       resourceLoader: loader,
-      /*
-       * A custom tool has to be named in `tools` as well as supplied in `customTools`. The
-       * allowlist is consulted by name, and it refuses anything it does not list — so a tool that
-       * is registered but not listed is invisible, and an empty allowlist refuses every tool there
-       * is. That combination is what made a model answer with invented tool syntax: it was told it
-       * had no tools and asked to use one.
-       *
-       * The concatenation is load-bearing and must not be simplified into `builtinTools` alone: the SDK's
-       * `tools` option is one allowlist gating built-in, extension and custom tools alike, so a confined
-       * session passing `builtinTools: []` would drop its own scoped tools with the SDK's — the spike's case D.
-       * Only this line keeps the four `clarkcant_*` tools reachable while the built-ins stay out.
-       */
-      tools: [...builtinTools, ...customTools.map((tool) => tool.name)],
+      tools,
+      excludeTools,
       customTools: customTools.map((tool) => toSdkTool(sdk, guardToolResult(tool, brief.toolResultGuard))),
     });
 
     this.#counter += 1;
     const sessionId = session.sessionId ?? `pi-session-${this.#counter}`;
     const listeners = new Set<(event: WorkerEvent) => void>();
+
+    if (textOnly) {
+      // Even with no tools, Pi would send an unknown-tool result back for another answer.
+      // Keep its turn bookkeeping, then end the loop before that second request.
+      const finishTurn = session.agent.finishTurn;
+      session.agent.finishTurn = async (turn, signal) => {
+        await finishTurn?.(turn, signal);
+        const { stopReason, content } = turn.message;
+        // Provider failures and host aborts already have their own error events.
+        if (stopReason !== "error" && !this.#aborted.has(sessionId) &&
+            (stopReason !== "stop" || content.some((part) => part.type === "toolCall"))) {
+          const message = "A text-only session requires a complete answer without tool calls.";
+          for (const listener of listeners) listener({ type: "error", sessionId, message });
+        }
+        return { action: "end" };
+      };
+    }
 
     const unsubscribe = session.subscribe((raw) => {
       const mapped = mapPiEvent(sessionId, raw);
@@ -956,6 +1059,12 @@ export class RealPiAdapter implements PiAdapter {
     this.#sessions.delete(sessionId);
   }
 
+  /** Resolve the exact destination after SDK catalogue aliases, before applying a model's send boundary. */
+  sessionModel(sessionId: string): { provider: string; id: string } | undefined {
+    const model = this.#require(sessionId).session.model;
+    return model && { provider: model.provider, id: model.id };
+  }
+
   usage(sessionId: string): WorkerUsage {
     const entry = this.#require(sessionId);
     const stats = entry.session.getSessionStats();
@@ -999,18 +1108,117 @@ export class RealPiAdapter implements PiAdapter {
    * Run again on a steer the last run did not take. Pi's agent loop reads its steering queue between model calls; a
    * steer that lands after its last read stays queued once the run settles.
    *
-   * Answered through the session rather than the agent underneath it: the queue is taken off and its sentences are sent
-   * as one prompt, so the session's own run applies — retry on a transient provider error, compaction, the streaming
-   * flag and its settle events — which a bare `agent.continue()` skips. The sentences were already expanded when they
-   * were steered, so they are not expanded again. Bounded and checked exactly as a prompt is.
+   * Answered through the session's own run rather than the agent underneath it, so retry on a transient provider error,
+   * compaction, the streaming flag and its settle events apply, which a bare `agent.continue()` skips. The person's
+   * messages already went through the extensions' input handlers and were expanded when they were steered, so they are
+   * sent through the same `_startRun` handoff as `prompt` after those steps: `before_agent_start` runs
+   * again and its system prompt, messages and tools apply, but the input handlers do not run a second time. When the
+   * SDK no longer has what that needs, or a step before the run throws, they go through the public `prompt` instead,
+   * with a warning. Bounded as a prompt is, and refused with the queue untouched while the session still streams or
+   * compacts.
+   *
+   * The agent's queue also holds what a Pi extension queued, interleaved with the person's steers. Clearing the
+   * session's queue clears the agent's too, so the whole queue is taken off, in the order Pi would deliver it: every
+   * steer, then every follow-up. The run starts from its head. When the head is the person's, it and the person's
+   * messages straight after it in the same queue are joined into one prompt, their pictures kept; when it is an
+   * extension's message, that message starts the run itself. Everything after the head is put back in the queue it came
+   * from, in its order, so a steer stays a steer and a follow-up a follow-up, and the run takes it from there exactly as
+   * Pi takes any queued message — in the default one-at-a-time mode, one steer per model call. Each message is sent
+   * once: from the head only, or from the queue only.
+   *
+   * Every call takes at least the head off the queue. A head this adapter cannot start a run with — neither an
+   * extension's message nor a person's message with text or a picture — is dropped with a process warning, and the run
+   * starts on the next message instead, so the rest is still answered in the same call. Only when nothing sendable is
+   * left does the call fail, naming what it dropped; a caller draining the queue in a loop always finishes.
    */
   async continueQueued(sessionId: string): Promise<void> {
     const entry = this.#require(sessionId);
-    if (!entry.session.agent.hasQueuedMessages()) return;
-    const { steering, followUp } = entry.session.clearQueue();
-    const text = [...steering, ...followUp].join("\n\n");
-    if (text === "") return;
-    await this.#bounded(sessionId, () => entry.session.prompt(text, { expandPromptTemplates: false }));
+    const { session } = entry;
+    if (!session.agent.hasQueuedMessages()) return;
+    // Refused before the queue is taken off, so nothing is lost: a run cannot start while one streams or compacts.
+    if (session.isStreaming || session.isCompacting) {
+      throw new Error(`worker ${sessionId} is still ${session.isStreaming ? "running" : "compacting"}; its queued messages stay queued`);
+    }
+    // Checked before the queue is taken off too, so the choice of path below never strands a message.
+    const internals = sessionPromptInternals(session);
+    const queued = takeAgentQueues(session.agent);
+    // The session's own text copies of the person's messages; the agent's messages carry the same text and pictures.
+    session.clearQueue();
+
+    const dropped: string[] = [];
+    let headQueue = queued.steering.length > 0 ? queued.steering : queued.followUp;
+    let head = headQueue[0];
+    while (head !== undefined && !canStartRun(head)) {
+      dropped.push(head.role);
+      headQueue.shift();
+      headQueue = queued.steering.length > 0 ? queued.steering : queued.followUp;
+      head = headQueue[0];
+    }
+    const droppedNote = `worker ${sessionId} dropped ${dropped.length} queued message(s) with nothing to send (${dropped.join(", ")})`;
+    if (head === undefined) {
+      if (dropped.length > 0) throw new Error(`${droppedNote}, and nothing sendable was left in its queue`);
+      return;
+    }
+    if (dropped.length > 0) process.emitWarning(`${droppedNote}; the run starts on the next queued message`);
+    let headLength = 1;
+    if (head.role === "user") {
+      while (headQueue[headLength]?.role === "user") headLength += 1;
+    }
+    const joined = headQueue.splice(0, headLength);
+    for (const message of queued.steering) session.agent.steer(message);
+    for (const message of queued.followUp) session.agent.followUp(message);
+
+    if (head.role === "custom") {
+      const { customType, content, display, details } = head;
+      await this.#bounded(sessionId, () => session.sendCustomMessage({ customType, content, display, details }, { triggerTurn: true }));
+      return;
+    }
+    const parts = joined.flatMap((message) => {
+      const part = queuedUserParts(message);
+      return part === undefined ? [] : [part];
+    });
+    const text = parts.map((part) => part.text).filter((sentence) => sentence !== "").join("\n\n");
+    const pictures = parts.flatMap((part) => part.images);
+    const images = pictures.length === 0 ? undefined : pictures;
+    await this.#bounded(sessionId, async () => {
+      let fallbackReason = "are missing or changed shape";
+      if (internals !== undefined) {
+        // SAFETY: Pi's public prompt always runs input handlers, even with expansion off. Enter where
+        // prompt hands off the expanded text. Pi owns compaction, before_agent_start, image processing,
+        // tools, Stop and retries. As for a queued custom message, auth is enforced at request time.
+        // The handoff and the point after which retrying could duplicate a send are pinned in sdk-compatibility.
+        const pending = internals._pendingNextTurnMessages;
+        let started = false;
+        try {
+          if (!session.model) throw new Error("no model is selected for this session");
+          await internals._startRun(
+            { messageType: "user", prompt: text, ...(images === undefined ? {} : { images }) },
+            () => { started = true; },
+          );
+          return;
+        } catch (error) {
+          if (started || internals._agentRunAbortRequested || this.#aborted.has(sessionId)) throw error;
+          // _prepareRun replaces the array before applying the tool loadout. A failure there must
+          // preserve the messages it consumed, including any queued during before_agent_start.
+          if (internals._pendingNextTurnMessages !== pending) {
+            internals._pendingNextTurnMessages.unshift(...pending);
+          }
+          fallbackReason = `failed (${error instanceof Error ? error.message : String(error)})`;
+        }
+      }
+      this.#warnPromptFallback(fallbackReason);
+      await session.prompt(text, { expandPromptTemplates: false, ...(images === undefined ? {} : { images }) });
+    });
+  }
+
+  /** Warn, once per adapter, that queued steers go through the public `prompt` again, and why. */
+  #warnPromptFallback(reason: string): void {
+    if (this.#promptFallbackWarned) return;
+    this.#promptFallbackWarned = true;
+    process.emitWarning(
+      `the Pi SDK session's private members used to start a queued steer (SDK 1.10.0) ${reason}; ` +
+        "queued steers go through prompt() again, so extensions' input handlers run on them twice",
+    );
   }
 
   async #bounded(sessionId: string, start: () => Promise<void>): Promise<void> {

@@ -37,11 +37,11 @@ The stable surface is the one `/openapi.json` describes:
 
 | Method | Path | Body |
 |---|---|---|
-| GET | `/node` | – |
+| GET | `/node` | – — the node's identity, its configured `model`, and `clarkVersion`: the Clark version it runs, or `"unknown"` when the build cannot read its own record (see [Reading a node's answers](#reading-a-nodes-answers)) |
 | GET | `/changelog?since=` | – — what this version of Clark changed, from the release notes embedded with the build (offline, read-only); `since` keeps the releases after a version such as `1.4`; a build run from source adds `notesCover`, the commit and date its notes reach; `400` for a value that is not a version, `503 CHANGELOG_UNAVAILABLE` when the build carries no readable notes ([releases](releases.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — person-owned deletion; policy may ask or refuse |
-| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references? }` — waits for the answer |
+| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview? }` — waits for the answer |
 | POST | `/conversations/{id}/messages/stream` | same, answered as SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `error`, `done` |
 | POST | `/conversations/{id}/stop` | `{ source? }` — stops the reply being written; keeps what was written, labelled as stopped; answers `{ stopped }` |
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, each with `&limit=` | – one page of the conversation; see [Reading a long conversation](#reading-a-long-conversation) |
@@ -61,6 +61,18 @@ curl -N -X POST localhost:8765/conversations/$ID/messages/stream \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"text":"hello"}'
 ```
 
+On both message routes, a recognized local project lookup such as “Find the local Git project Atlas”
+stays in approved locations. A plain API request cannot bind a scheduled edit to that name. Without a
+host-verified target, a model can help locate the project, ask a question, stop or read a file attached
+to this message. The runtime checks this before choosing a task runner. If no model is available, it
+returns instructions for trying again in the app and leaves no queued task. Ask separately for a wider
+search and specify its scope. The usual permission checks still apply.
+
+After the local owner answers a project question in the app, an immediate “I meant Atlas” in the
+composer or by voice checks the approved index again. If the model failed to answer, the owner can
+also say “Try again” and give the name. Neither correction starts a task. After a model reply, a
+greeting starts a new turn. A later conversation turn can supersede the question.
+
 A `host-control` event is the agent asking the page to change something (open Settings on a tab, switch the model,
 open voice mode). When the agent asked for it, the event's decision carries a `controlId`, and the page answers with
 `POST /app-intents/host-control/{controlId}` `{ ran, say }` once it has carried the action out or failed to. The agent
@@ -78,14 +90,16 @@ runs. Any other caller is sent none, and the perform is refused at once with `FR
 plain `/messages` route, MCP, the relay and `clarkcant api`.
 
 The event's `request` is `{ v: 1, performId, instanceId, actionBindingId, action, input }`. The page hands it to the
-mounted frame and answers `POST /app-intents/widget-perform/{performId}` with one of:
+mounted frame and answers `POST /app-intents/widget-perform/{performId}` with one of the answers below. When the widget
+is open in its own desktop window, the desktop host forwards the perform to that window and posts this answer itself,
+with the same body:
 
 - `{ status: "done", output? }`;
 - `{ status: "refused", by: "page" | "widget", code, message }`;
 - `{ status: "no-answer", message }`.
 
-`by: "page"` is taken only with the page's own codes, such as `FRAME_NOT_MOUNTED`, `SURFACE_GONE`,
-`PERFORM_UNREADABLE` and `PERFORM_VERSION_UNSUPPORTED`. A page that cannot read a request, or gets another version,
+`by: "page"` is taken only with the page's own codes, such as `FRAME_NOT_MOUNTED`, `FRAME_DETACHED` (the widget is
+open in its own desktop window and the desktop host predates forwarding the perform there), `SURFACE_GONE`, `PERFORM_UNREADABLE` and `PERFORM_VERSION_UNSUPPORTED`. A page that cannot read a request, or gets another version,
 still answers under its `performId`. A widget's refusal reaches Clark as `WIDGET_REFUSED`, with the widget's code in
 `detail.widgetCode` and its own reason, when it gave one, in `detail.widgetMessage`. Both are the widget's words, not
 the host's: a surface that shows or speaks them quotes them as the widget's.
@@ -97,9 +111,15 @@ retried. The report route is person-only, like the host-control report.
 When the execution policy asks first, the answer is a host approval card instead. Deciding it at
 `POST /conversations/{id}/approvals/{approvalId}/decide` with the same header can hand the approved perform to this
 page. Then the decision's answer carries `perform` (the request), and the page reports it the same way. A decide
-request without the header approves without sending anything, and the receipt says so. The same perform asked again
-while its card waits is answered `202` with that card's `approvalRequired.approvalId` and `alreadyWaiting: true`, and
-no second card. A conversation holds at most 8 waiting perform cards (`429 PERFORM_CARDS_WAITING`), and an input
+request without the header approves without sending anything, and the receipt says so. Repeating a perform while the widget, saved state
+and published selection are unchanged and its card waits returns `202`
+with that card's `approvalRequired.approvalId` and `alreadyWaiting: true`. A changed target needs a new request.
+If the current target no longer matches or a card predates the target check, approving records the decision
+but returns no `perform`. Both a host-approved `perform` and an immediate voice `perform` carry `approvalTarget` with `stateRevision` and the frame host’s
+opaque `selectionRef` (null before a selection is published). Pages must preserve this object through detached
+forwarding. A page that sees a late change reports `refused` with `by: "page"` and `WIDGET_TARGET_STALE` before
+asking the frame. Without an acknowledgement of `actions.approval@1` the host returns `WIDGET_TARGET_UNSUPPORTED`.
+Older strict page readers refuse the new field. The receipt explains how to retry. A conversation holds at most 8 waiting perform cards (`429 PERFORM_CARDS_WAITING`), and an input
 longer than 1,200 characters as JSON is refused (`413 PERFORM_INPUT_TOO_LONG`) because the card shows the whole input.
 
 The node's own page sends `x-clarkcant-surface: composer` with the messages a person types into it, and the node
@@ -107,6 +127,19 @@ stores that as the message's `surface`; a spoken message is stored with `surface
 message posted without the header (MCP, the WebSocket relay, `clarkcant api`, a script) is stored without a surface.
 Only a message with a surface counts as the person's own words where that matters, such as which sites a browser task
 may act on; any other value of the header is ignored.
+
+### Internal work controls on the node
+
+In an open voice conversation, say “Clark, are you there?” on its own for a short local acknowledgement. Say “Let me think” and Clark waits quietly. These phrases leave work and pending decisions alone. They cannot turn on the microphone. Voice recognition and speech playback still use the configured provider.
+
+With voice on, ask “How is the work going?” as a standalone question. The host checks the running and queued work it can verify in the current conversation, even while the agent is busy. It can also report an outstanding reply or confirmation. This temporary status exchange does not submit a second task, answer a pending approval or replace a project selection. A question naming a particular task or submitted with files goes through normal routing. The spoken count does not establish that work on another node has finished.
+
+The app uses these two internal routes to inspect and stop work. Both are outside the stable API published in `/openapi.json`.
+
+| Method | Path | Result |
+|---|---|---|
+| GET | `/work` | List work on this node. Use its exact `workId` to stop one item. |
+| POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
 
 ### Reading a long conversation
 
@@ -177,20 +210,347 @@ The origin stays with the work it started:
   `hostWritten: { "kind": "host-continuation", "version": 1 }`. A client draws such a message as a quiet line from the
   host in its own language ("Approved — Clark carries on") rather than as the person's words, and treats any kind or
   version it does not know the same way; search and a new session's recap leave it out.
-- On the plain `/messages` route, a message that arrives while a turn is answering is decided there: it joins the
-  running turn (a steer), interrupts it, or runs in the background. A message whose origin differs from the running
-  turn's, a typed message during a spoken turn, or a message that carries attachments, is never steered into it. When
-  a steer was chosen for such a
-  message, it does not interrupt the running turn either: it waits and is answered as a turn of its own, with its own
-  origin, and Stop cancels it while it waits. A running turn is interrupted only when the decider chose that, when the
-  new message carries references, or when a background run has no worker to take it. A message sent to the background lane is recorded in the audit log with its
-  origin.
+- On `/voice`, a provisional user transcript can update the displayed words. Local silence cannot
+  submit a request or answer an approval. Live waits for a final input fragment or the provider's
+  non-interrupted turn completion. The dedicated recognizer can carry speech across a reconnect.
+  If its timer expires without a provider final, the node skips the incomplete request and requires
+  a new speech start. Repeat the entire sentence, including any correction. When the recognizer
+  fails, only complete Live readings are eligible immediately. An unfinished tail waits for its
+  own final. A buffered fallback cannot answer a pending card or request a job stop. Repeat your
+  response after checking the card. A spoken approval must still match the proposal identifier
+  and digest from the start of speech. App and widget confirmations and question replies must
+  match the prompt present at speech start, or at the first words if no start signal is available.
+  If the prompt changed, check the current question and answer again. A queued choice is checked
+  again against the conversation before recording. When several speech starts arrive before
+  any words, the gateway skips ambiguous answers. Wait for the prompt and speak again. If the
+  problem continues, start a new voice session. These checks cannot detect a provider that
+  reports a wrong word as final.
+- For a direct spoken widget action, the [resolver](../apps/runtime/src/widget-voice-action.ts)
+  checks the focused widget's offered labels. A recognized withdrawal or an unresolved choice
+  ends the request without invoking the widget, asking for approval or handing it to the agent.
+  Ask again with one choice. A clear correction such as “Xem theo tuần, à không, xem theo tháng”
+  selects the month. An unrelated question can still reach the agent.
+- A Gemini Live input fragment or dedicated reading (including carried words) may contain up to
+  8,000 UTF-16 code units. If either exceeds this limit, the ordinary voice gateway sends
+  `denied` with `VOICE_INPUT_TOO_LONG` and closes the session. Reopen voice and use a shorter
+  request. Never retry a prefix or switch to the other reading of the same audio. A photo-only
+  session keeps its existing `VOICE_PHOTO_UNAVAILABLE` refusal and leaves the preview unchanged.
+- To watch the work behind a spoken reply in Chat, send `progressVersion: 1` and `conversationId` in the
+  `/voice` auth frame. When `ready` echoes the version, [voice-progress](../packages/contracts/src/voice.ts)
+  frames carry the conversation ID, the stored user message ID as `turnId` and one display event.
+  If the speaker changes the destination of an explicit website request before dispatch, Clark acknowledges
+  the change aloud. With `progressRevisions: true` in auth, `revised` clears the draft for the same turn.
+  Otherwise the node sends `end` then `begin`. Refresh Chat to show the correction. Once the action has
+  started, Clark cannot retract it and asks for a fresh request.
+  `begin` follows acceptance. Text and reasoning deltas and tool starts and ends follow in order when available.
+  `end` names the stored assistant message if there is one. Refresh the timeline then and discard transient
+  activity on disconnect. Never replay a tool, act on a progress frame or send its contents to speech.
+  Voice captions and playback omit command receipts and model notes. Chat retains the details.
+- If the provider advertises `supportsPreview`, first save `voice.voiceName`. Send only
+  `{ type: "auth", token, voicePreview: { version: 1, voiceName: "Kore" } }` to `/voice` on a separate
+  socket, with the saved name or `null` for the provider default. The node needs the voice slot to be free.
+  It reads a fixed phrase and sends one complete mono PCM16 sample at 24 kHz (eight seconds maximum)
+  and closes, or sends `denied`. Never capture or send microphone audio for preview. Closing the socket
+  cancels a pending sample. Preview adds no messages. The next voice session uses the saved voice for all replies.
+- To report playback, send `playbackVersion: 1` in the `/voice` auth frame. When `ready` advertises the same version,
+  count every binary output frame on that socket, starting
+  at one. Once no output remains to decode or play, send `{ type: "playback-drained", version: 1, through: count }`.
+  **Mute replies** stops local playback, discards pending sound and keeps counting discarded frames.
+  A drain only reports an empty queue. The microphone and captions remain independent.
+  Turning sound back on only plays new frames. The voice view remembers the choice in the same window.
+  Keep counting across interruptions. Drop queued sound on `playback-interrupted`, including late decodes.
+  A provider switching to listening can precede the last audible sample. Only a matching count clears the queue
+  on the node. This report cannot answer a pending question or stop a task. For older pages the node estimates
+  playback from the duration of the audio it sent.
+- To check a code name in one selected project, include [`projectSelection`](../packages/contracts/src/composer-references.ts)
+  in the local `/voice` auth frame with `version: 1`, the same `conversationId`, `projectId`, the exact indexed
+  `label` and a fresh UUID `revision` for this selection. Omit attachment and website offers. Require
+  `projectSelectionVersion: 1` in `ready` before capturing audio. The host checks local authority and read
+  permission and pins local Git branch tips. A pause alone cannot complete the request.
+  On `check-voice-project`, echo `requestId` and `revision` in `voice-project-current` with `current: true` only
+  for the first check of the same live selection. Otherwise return false. A changed conversation, expired
+  selection (two minutes), missing reply or mismatched revision invalidates the lookup. Handle
+  `VOICE_PROJECT_UNAVAILABLE` without opening a regular microphone. Only the spelling question can be
+  answered in that session. The accepted message contains the spoken text and a project reference with the pinned commit in its `note` when resolved. Draft
+  text and the list of branch tips stay local to their respective owners.
+  A separate [Pi edit request](voice-live-provider.md#give-pi-a-separate-instruction) immediately following
+  the answer can produce an interactive [task](../packages/contracts/src/tasks.ts) with `symbolEdit.version`
+  set to 1. Only the host derives this origin. It binds the instruction, original selection and option ids,
+  case-sensitive symbol and relative path, target commit, local project identity and original checkout branch
+  and commit. The selection permits at most one task. Clients cannot supply a path or submit this origin to start work.
+- On the welcome screen, **Edit a PNG**, a drop or a paste opens a private draft. Up to four images and
+  their edits stay in this window through setup. This tray never attaches images or opens the microphone.
+  Export copies before removing drafts, reloading or closing the window.
+- A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
+  type “Edit this photo” to open the same preview. With more than one file, choose the photo explicitly.
+  The original has already been uploaded. Brightness, contrast and the rectangle measured in original
+  pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
+  a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
+  the edited copy, attach it separately. Use a static, noninterlaced 8-bit PNG
+  with sRGB or no color profile, without EXIF or an embedded ICC profile.
+  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total.
+  Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
+  bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
+- **Remove an object** uses an on-device fill for both private drafts and attached PNGs. Draw a tight rectangle or enter its
+  coordinates, leaving some background outside. **Create preview** starts a local worker that fills the
+  rectangle with surrounding colors. It works best on plain backgrounds and cannot identify objects
+  automatically. No image leaves the device during the edit and there is no charge. Each photo
+  keeps the result separate, tied to the original file digest, the input revision, its adjustments,
+  the rectangle and the input and output pixel digests. Keep editing or reopen the same draft to
+  compare. **Use this version** adopts the result from that input. Undo restores the edit that was open
+  when you adopted it. **Discard result** leaves it unchanged. Stop or a 30-second timeout ends local
+  processing without retry. Dismiss an unconfirmed result before starting a new request. Mark up to
+  1,048,576 pixels per fill. A photo retains up to eight fills and 16 MiB of patches across undo and redo.
+  If full, export and open a copy to continue without losing the current history.
+- **Adjust by voice** is available only for attached photos. It listens for one instruction on the visible revision. Try
+  “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
+  The default step is 10. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
+  returns `{ kind: "select-removal", brighten: true }`. This brightens the current edit and opens selection.
+  “Remove the object” opens selection alone. Neither starts processing or adopts a result. Other mixed or
+  unsupported instructions ask for clarification. Stopping the mic leaves the preview and background work in place.
+  The only fields of this `/voice` auth frame are `type`, `token` and `photoEdit: { version: 1, revision }`
+  with a fresh UUID. The speech provider receives microphone audio. No picture, prompt history,
+  file selection or conversation ID accompanies it. Require `photoEditVersion: 1` and `willRecord: false`
+  in `ready` before capture. The node sends at most one `{ type: "photo-edit", version: 1, revision, edit }`
+  and closes without recording a conversation turn. To receive selection suggestions, wait for
+  `photoRemovalVersion: 1` in `ready` and send `{ type: "photo-removal", version: 1, revision }` once
+  before audio with the same revision. Without mutual support the result stays `clarify`.
+  See [the schema](../packages/contracts/src/voice.ts).
+  Apply only while the matching preview is still listening. A manual adjustment, closing or hiding the
+  preview, a disconnect or a 30-second timeout ends the request. There is no automatic retry, tool call or export.
+- A person can explicitly choose files for one spoken request. Send `attachmentSelection: { version: 1, attachmentIds }`
+  with the conversation id in the `/voice` auth frame. Use one to eight distinct uploaded ids in display order.
+  The composer previews picked, dropped or pasted images locally while uploading the originals. With two or more
+  files, use the arrows to move a file earlier or later, or remove it. Both typed messages and **Ask by voice** use
+  the order shown when sending. Moving files does not upload them again.
+  Before sending audio, require `attachmentSelectionVersion: 1` in `ready`. The ordinary microphone sends no selection.
+  Direct commands, widget actions, answers to pending questions or approvals and partial transcripts leave it pending.
+  The first agent request reserves the files. The node rechecks ownership, conversation, metadata and content digest
+  within two minutes of authentication. Invalid selections end the session without a text-only retry.
+  Clear only the ids in a matching `{ type: "attachments-used", attachmentIds }` receipt after the user message is stored.
+  The receipt confirms storage only. Closing before acceptance leaves the files in the composer. Keep typed drafts separate.
+- With two or more ready files, **Choose while speaking** lets you press each file in the desired order.
+  Press a selected file again to remove it. Hovering or moving focus changes nothing. The remaining files
+  stay in the composer. A pending command or task approval in this conversation blocks this mode.
+  The node checks before starting and again before using the files. Choosing files never decides an approval.
+  Set `attachmentPickVersion: 1` alongside the candidate selection in `auth` and require both versions in
+  `ready` before starting the mic. Send each `attachment-pick` with `version: 1`, consecutive `sequence`
+  from 1 through 64, `attachmentId`, `selected`, `since` and `through`. Count 16 kHz PCM samples sent on
+  this socket. Use the last count delivered before the button event for `since`. Send a sequence marker
+  to the capture worklet. When it echoes on the same port as microphone chunks, send the pick with the
+  current count in `through`. This covers audio already queued when the button was pressed. The node
+  checks the count and bounds the press from `since` through the end of the chunk following the echo. For every press, including deselection, that whole range must fit inside the first speech
+  interval the active recognition provider reports. The node compares input sample positions, so a late
+  transcript cannot extend this interval. Speech boundaries provide no word or sentence timestamps.
+  Both elapsed time and audio since the first press are limited to 15 seconds within the original two minutes.
+  A pause alone cannot close the request. If the final transcript arrives first, the node waits up to four
+  seconds for the speech boundaries. Once it has the transcript and both boundaries, it sends
+  `freeze-attachment-picks`. Automatically echo the version, sequence and ordered ids as
+  `attachment-picks-frozen` within four seconds only if they match exactly. Only `attachments-used` confirms storage.
+  Missing or ambiguous timing, a press that crosses a boundary, a competing message, a pending interaction
+  or an empty or inconsistent selection cancels the request with `VOICE_ATTACHMENTS_UNAVAILABLE`.
+  Ending, muting or losing the connection before agreement also cancels it. The node never retries with
+  text alone. Resolve any pending approval, then try again with the files still in the composer.
+- To correct the destination after a spoken PNG selection, wait for the reply and say, for example, “Add those
+  same images to the Atlas README.” This works once, on the next utterance of the same connection, within the
+  original two minutes. The node checks the latest user message, ordered references and bytes again. It cannot
+  reuse the selection while an interaction or approval is pending, after another user message or if a README
+  task already exists for the first request. An accepted correction stores the same references on the new
+  message without a second `attachments-used` receipt. If the selection is unavailable, check the earlier
+  request before selecting again.
+- For a README draft, name one indexed local Git project and its README in the same typed or spoken request as the
+  [selection](../apps/runtime/src/selected-images.ts). Attach one to eight distinct, nonblank static PNGs in the
+  desired order, totaling at most 8 MiB. Only the host sets the optional
+  [`TaskRecord.origin.readmeImages`](../packages/contracts/src/tasks.ts) on an `interactive` task. Version 1 binds
+  the message and project to the repository, branch, HEAD, selection digest and count. The ordered attachment
+  references stay on the message. This metadata grants no write permission.
+  For the local owner, a direct request such as “Add these screenshots to the Atlas README” uses the
+  [accepted message](../apps/runtime/src/readme-images-turn.ts) before model routing on both message endpoints
+  and in voice. Clark checks read permission and verifies the selection, Git checkout and destination again
+  before queuing the isolated draft. The task still requires local write permission. No chat model is needed
+  for this route. Voice still requires a recognizer. Wait for the task report to confirm the edit.
+  A write approval cannot restore revoked read access. If the target is unclear, say the project name before
+  “README” or use “the README for Atlas”, substituting the exact project name.
+- For a [public website capture](browser-computer-use.md#check-a-public-project-homepage), the host’s
+  [summary card](../packages/contracts/src/surfaces.ts) carries `websitePreview` for one image or `websiteShots`
+  for a verified pair. Read the two `{ slot, preview }` entries in array order. The initial pair starts with
+  `overview` (homepage), then `section` (guide). A retake can return them in reverse order. The images have
+  distinct digests and expire together.
+  The person’s client calls `POST /tasks/{taskId}/website-preview` once per image. Send the unchanged
+  `websitePreview` or individual `websiteShots[i].preview` object as the body (`version: 1`, `conversationId`,
+  `digest`, `width`, `height`, `expiresAt`). Each response is `image/png` with `Cache-Control: no-store`,
+  `403` for a machine surface or `410` for an expired, mismatched or unavailable preview.
+  Before uploading attachments, fetch and verify each selected PNG again in the person’s chosen order.
+- For a numbered retake, send the person’s request and [`websiteReview`](../packages/contracts/src/website-review.ts)
+  on `/messages` or `/messages/stream`. Omit attachments and references. Only one preview may be visible,
+  with both images ready. Include `version: 1`, `taskId`, `cardId`, `conversationId` and a fresh `revision`
+  for this view. List both `{ slot, digest }` entries in `shots` in display order. The number refers to that
+  order, including any swap. If the pair is missing or stale, the host asks for clarification.
+- For “Retry the dashboard screenshot”, send the same `websiteReview` with the original live public pair.
+  The original request must have included the dashboard. A busy terminal or an unshared review permits
+  one retry before expiry. The [host](../apps/runtime/src/dashboard-review.ts) rechecks access and asks
+  the local operator again. A client cannot approve capture or replace an already shared preview.
+- For [voice](../apps/runtime/src/voice-session.ts), send the same `websiteReview` in the `/voice` auth frame
+  without `attachmentSelection`. Require `websiteReviewVersion: 1` in `ready` before sending audio. Only the first
+  utterance can use the pair. On `freeze-website-review`, reply within two seconds with
+  `{ type: "website-review-current", requestId, current }`. Echo the request ID and set `current` to `true` only if
+  the same pair stayed visible and unchanged. The reply cannot substitute another pair.
+- To edit the selection locally, a person’s page may also offer `websiteEdit` with `version: 1` and an opaque
+  `revision` in the same auth frame. Use the revision of the visible `websiteReview` pair. With one image left,
+  omit the pair and offer only Undo. Enable spoken edits only with `websiteEditVersion: 1` in `ready`. Otherwise
+  use the preview buttons and keep ordinary voice and supported retakes available.
+  Pending questions and approvals take precedence. Only the first utterance can target a preview.
+- On `freeze-website-edit`, return `{ type: "website-edit-current", requestId, current }` within two seconds.
+  Confirm only an unchanged, visible, editable selection. Check it again on the matching
+  [`apply-website-edit`](../packages/contracts/src/website-review.ts) with the same request ID and revision.
+  Apply at most one of `swap`, `omit-first`, `omit-second` or `undo` within two seconds of confirmation. Reply with
+  `{ type: "website-edit-result", requestId, applied }`. Without a matching receipt the outcome is uncertain.
+  Never replay an edit. Edits and retakes consume the same opportunity. A typed edit stays in the composer
+  client and uses the same local action as a button. Neither route grants capture, storage or sharing access.
+- The [host](../apps/runtime/src/website-capture-task.ts) checks both digests and rechecks read and capture
+  permissions for the source and the retake. The review grants no access. Retries cannot create a second
+  retake task for the same source card. On success, use the new card’s task ID for both previews. The other
+  PNG, display order and original expiry stay unchanged.
+- A host task result can carry one [Git observation](../packages/contracts/src/surfaces.ts) per repository in
+  `task-summary-card.gitObservations`. Image drafts keep their original card. Request
+  `POST /tasks/{taskId}/readme-review?includeGitObservation=1` with the existing review reference to
+  receive `gitObservation` on a stale review when available. Without that option the response stays
+  unchanged. Send one unchanged observation from either source to the person-only
+  `POST /tasks/{taskId}/diff-status`. It pins the conversation, local run, admitted task revision, repository
+  identity, base, HEAD, diff digest and observation time. Extra fields return `400`. Requests marked
+  `cli-api`, `mcp` or `relay` get `403`. The response uses `Cache-Control: no-store`.
+  `current` and `stale` include the observed `headSha`, `digest` and `observedAt`. A new commit or changed
+  staged, unstaged or untracked content can invalidate the comparison. A lost binding, changed permissions
+  or incomplete read returns only `unavailable`. Never infer approval, test success or permission to merge.
+  An image draft offers the comparison after the README review reports a change. A local coding automation
+  can provide the same comparison only if its worker ran and recorded evidence. This does not enable a
+  runner or remove the [fresh-node scheduling limitation](https://github.com/digitopvn/clarkcant/issues/857).
+- On a successful local Pi edit of a selected file, `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1`
+  can return `canPreviewPatch: true`. Omitting the query keeps the original response. Only on request,
+  send `{version: 1, binding, headSha, digest}` to the person-only `POST /tasks/{taskId}/selected-patch`.
+  Use the original card's Git observation as `binding` and the HEAD and digest from the latest comparison.
+  The host resolves the file and rechecks access and Git. A path or other extra field returns `400`.
+  The response uses `no-store`. Only `available` includes `headSha`, `digest`, `observedAt` and a complete
+  UTF-8 `patch` against the admitted base (up to 32 KiB). The copy must have one unstaged modification
+  at the base or a clean commit changing only that file. Compare again on `changed`. Missing access,
+  incomplete reads or unsupported changes return `unavailable`. Neither failure returns any patch text.
+- Add `?includeReview=1` to the preview request. An available patch can then include `canReview: true`
+  if the host offers review. Previewing never contacts the model. Only on an explicit request to send, call
+  `POST /tasks/{taskId}/review-selected-patch` with the original `binding`, `version: 1` and the displayed
+  `headSha` and `digest`. The [host](../apps/runtime/src/selected-patch-review.ts) reads the patch from Git.
+  Extra fields, including a path or patch text, return `400`. Machine clients marked `cli-api`, `mcp` or
+  `relay` receive `403`. The `200` response uses `no-store`. Only `queued` and `running` include a `workId`
+  for `POST /work/{id}/cancel`. Compare again on `changed`. Missing access, an unsupported patch or an
+  unavailable reviewer can return `unavailable`. An active review for the task or a full queue returns
+  `busy`. On `busy` or a lost response, check `GET /work` and the conversation before requesting a new
+  review. Never replay a request. A retained review run returns `409 WORK_NOT_RETRYABLE` on `POST /work/{id}/retry`.
+- To check an accepted run after a restart, use `GET /work?includeFinished=1&conversationId=…&finishedWorkId=…`.
+  If absent from memory, only a finished background run on this node in that conversation can supplement
+  the list. It exposes the public work fields. A missing entry does not confirm that the run ended.
+- The host posts `task-summary-card.patchReview` in the original conversation. Treat `findings` as
+  untrusted plain text (up to 8,000 UTF-16 code units). Compare both `headSha` and `digest` from a fresh
+  Git check with the reviewed pair. The status from `diff-status` refers to the original edit, which
+  may predate the reviewed revision.
+- To compare with that review, request `selected-patch?includeReview=1&sinceReview=<workId>` with the
+  same body as the current preview. Encode the work ID from the review card (1–128 characters).
+  The optional `sinceReview` field on an available preview describes the earlier revision. Both
+  `available` and `same` include its `workId`, `headSha` and `digest`. Verify these against the card and
+  the outer identifiers against the current check. Only inner `available` includes a plain text
+  `patch` (up to 32 KiB) from the reviewed Git text to the current text without surrounding lines.
+  `same` means identical Git text. It never renews a stale review. An absent field or inner
+  `unavailable` means no comparison. Neither prevents inspection of the outer patch. A changed
+  checkout or revoked access during the read withholds both patches.
+- Only with that opt-in, outer `restored` returns `headSha`, `digest`, `observedAt` and an available
+  `sinceReview` showing the reversal. There is no outer `patch` or `canReview`. This requires a clean
+  checkout and selected file bytes matching the base blob exactly. Without a verified reversal a
+  clean copy returns `unavailable`. The host limits the whole read to 26 seconds.
+- A verified local draft can carry a [review reference](../packages/contracts/src/surfaces.ts) in
+  `task-summary-card.readmeReview`. All three [person-only routes](../apps/runtime/src/routes/control.ts) use the
+  original task ID and accept exactly that object (`version: 1`, `conversationId`, `runId`, `taskRevision`, `digest`).
+  The digest identifies the verified Git diff. Extra fields such as a path return `400 INVALID_SCHEMA`.
+  MCP, the WebSocket relay and `clarkcant api` are refused with `403 PERSON_ONLY`.
+- `POST /tasks/{taskId}/readme-review` checks the original request, owner, read policy and project, then compares
+  the draft checkout with the recorded diff. Only `current` returns `baseSha` and a dated `code-diff-card` with
+  changed README lines and ordered PNG paths. Recheck after editing. A changed diff returns `stale`.
+  A mismatched reference, missing access or unsupported layout returns `unavailable`.
+- A verified image draft can carry two plain text blocks after the host's review card in the same message.
+  Expand **README draft location** to see the folder and branch recorded when the draft finished. These
+  values remain in the transcript after Undo. They are not proof that the folder still exists or authority
+  to open it. Keep separate recovery warnings visible.
+- To preview the added images, send the same binding to `POST /tasks/{taskId}/readme-preview`. The
+  [no-store response](../packages/contracts/src/surfaces.ts) has `version: 1`. Only `status: "current"` includes
+  the recorded diff `digest` and ordered `images`. Each entry has `path`, `alt`, `attachmentId`, `sha256` and
+  `sizeBytes`. Read only the authenticated attachment content. Never open the paths or render project HTML.
+  Match the ordered paths to the current diff, check the length and SHA-256 of every PNG, then request the
+  manifest again. Show the gallery only if both responses match. This is a dated snapshot. Recheck after
+  external edits. Close, hiding the page, recheck and Undo all discard the images.
+  A stale draft, lost access, missing original checkpoint or unavailable image gives `status: "unavailable"`.
+  If verification fails, retire the old diff and check the review again. A fresh text review can still
+  work when only the gallery is unavailable.
+- Offer Undo only for `current` with `undoAvailable: true`. A draft may still be readable after the original
+  branch moves or the original README changes. Restore the original source state and check again before Undo.
+  Send the same reference unchanged to
+  `POST /tasks/{taskId}/readme-undo`. The host rechecks the draft and applies the current `local-write` policy
+  to a separate task. Review grants no approval, commit or merge authority.
+  The review and Undo routes can return `undoing` while the task runs or awaits approval.
+  Only `undone` confirms that the host restored the README and removed the added PNGs in the draft checkout.
+  Check each returned digest against the reference. Only `unavailable` omits it.
+- The host allows one Undo task per draft. Repeated requests cannot start another attempt, even after failure.
+  If the reply is lost, use **Check README again** to read the result. If the write outcome remains unknown,
+  inspect the draft checkout before making further changes.
+- Each time the node reads an attachment for a prompt, `read_attachment`, a media view or a download, it checks the
+  bytes against the stored size and SHA-256. If the file has changed or disappeared, `GET /attachments/{id}/content`
+  returns `410 BLOB_MISSING`. The metadata stays available at `GET /attachments/{id}`. Attach the file again to use it.
+- On both `/messages` and `/messages/stream`, `attachmentIds` is checked before anything else acts on the message. A
+  file that is not available, or an `attachmentIds` that is not a list of ids, is refused with
+  `400 ATTACHMENT_NOT_AVAILABLE` on every path: a slash command, a typed app command, or on `/messages` a message sent
+  while a turn is answering, whose running turn is left as it was. A host command, slash (`/new`, `/thinking`) or typed
+  (such as "open settings" or "stop"), is about the app, not a file, so it is answered by the host even when the
+  message carries attachments, and those attachments are not attached to any message. That includes a command the
+  host recognises and turns down, such as deleting the conversation while a reply is running: the refusal is the
+  answer, and a running turn is left as it was. The one exception is `/background` with a request and attachments:
+  its request may be about them and a background run carries only words, so the message is stored with its files and
+  answered as a turn, with its text as typed. A bare `/background` gets its usage hint either way. A sentence shaped
+  like a command that names none is answered "not understood" without attachments; with attachments it is stored with
+  them and answered as a turn. A client tells the two apart from the stream's `done` frame: `resolution: "app-intent"`
+  means the host answered a command and no file was attached; anything else means the message was stored with them.
+  The bundled composer keeps the file chips for the next message after any command, with a short note that commands
+  don't carry files, including a command that is refused or declined. Starting over, by a command or the header's
+  button, drops them, so they never ride into the new conversation.
+- `/settings` opens the Settings dialog the header's gear opens, and `/settings <tab>` opens it on that tab. A tab is
+  named by its id (`experience`, `ai`, `control`, `extensions`, `devices`, `memory`, `developer`), by its label as the
+  panel shows it in English or Vietnamese, whole or either side of "&" (`Bộ nhớ`, `giọng nói`, `AI & Routing`,
+  `routing`), or by the other words a typed "open settings" command accepts (`model`, `tab ai`, ...); a typed
+  "open the Bộ nhớ tab" accepts the same names. The answer carries the host's own `settings.open` or `settings.tab`
+  decision as `appIntent` (on `/messages/stream`, in the `done` frame), made by the same app-intent decision a typed
+  "open settings" reaches and recorded as the same `app.intent` audit event (`/new` likewise, as `nav.home`). The page
+  runs it through its app-intent executor: the same dialog, not a second one and not stacked on another, with the
+  conversation and the composer's file chips left as they were and focus returned to the composer when it closes. A
+  tab that does not exist opens nothing and is answered with the list of tabs by their labels in the person's
+  language. No model is asked.
+- `POST /app-intents` with `text` reads `/settings`, `/settings <tab>` and `/new` the same way, so the bundled composer
+  sends one typed while a reply is being written there and it opens Settings (or starts over) at once. `/new` does not
+  stop that reply: it goes on in the conversation left behind, which `/sessions` reopens, and the decision's
+  `readBack` says so, as the bundled composer shows. Any other slash command is answered `none` there, because it is
+  answered in the conversation and has to wait for the reply: the bundled composer keeps it in the draft and says so,
+  as it does for any slash command typed before the first message has made the conversation.
+- On the plain `/messages` route, a message that arrives while a turn is answering is decided there: it joins the running turn (a
+  steer), interrupts it, or runs in the background. Its `references` are checked before that decision, so a reference
+  that is not available is refused with `400 REFERENCE_NOT_AVAILABLE` and the running turn is left as it was. A
+  message with a different origin and a typed message during a spoken turn cannot join the active turn.
+  If the original reply ends or is replaced during the routing decision or before a refused steer returns,
+  the host skips the message and returns `409 TURN_FAILED`. Check the conversation before resending.
+  Attachments and requests to capture an indexed project's website require their own stored message.
+  They cannot join the active turn or run in the background. If one of those choices is unavailable, the message
+  waits for a turn of its own with its original sender and files. Stop cancels it while it waits. A running turn is interrupted only when the decider chose that, when the
+  new message carries references, or when a background run has no worker to take it. A message sent to the background
+  lane is recorded in the audit log with its origin.
 - A turn that is only being set up — its session still being created, or a model switch still pending — is not
   answering yet. A Stop reaches it, but a new message is not decided against it: the message never stops it, and is
   answered after it the way the next point describes. Two quick messages after a model switch are both answered.
 - Every other way a turn starts (the streaming route, an approval's continuation, an answered question, voice) never
   sends a running turn a second prompt. Bare text of the same origin, with no attachments, references, guidance or
-  data and not spoken, is steered into the turn while its reply is being written; that reply answers it, and the
+  data, can join the active reply unless it is speech or a request to capture a project website. When it joins, the
   message response and the stream's `done` event report `resolution: "steered"` with no message ids (`clarkcant ask`
   says so on stderr). Typed words never join a spoken turn. Anything else waits for the running turn to end and then
   becomes a turn of its own, reading its own attachments and references. A waiting message holds its HTTP request (or
@@ -258,6 +618,71 @@ There is no Undo copy: deletion releases retained files and quota. Saved memory,
 and append-only audit/replication history remain. The client starts a fresh conversation only after success. A lost
 network reply means the result is unknown, so reload before retrying. MCP, the WebSocket relay and `clarkcant api`
 refuse the delete route and confirmation with `403 PERSON_ONLY`; agent app intents cannot delete either.
+
+### Product reports
+
+A bug report or a feature request about ClarkCant itself is filed from the conversation, to the canonical repository
+`digitopvn/clarkcant` only: the target comes from trusted configuration, and no request field can aim it elsewhere.
+`/report` alone (or with only a kind) summons the Feedback Composer, a host-owned `feedback-card`: Bug or Feature, the
+person's words, and "What will be shared" one disclosure away. `/report bug ...`, `/report feature ...` (also `lỗi`,
+`tính năng`) reach the same report service through the slash-command handler; a sentence to Clark and voice reach it
+through the model tool `report_feedback`. Each of these only prepares: it shows the issue exactly as it would be filed,
+with Create issue, and sends nothing. Only the person's press on that card files a report; Clark, its tool and voice
+cannot.
+
+| Method | Path | Body and answer |
+|---|---|---|
+| POST | `/feedback/reports` | `{ request, conversationId? }` — `201 { draft, diagnostics }`. Prepares and keeps a draft; nothing is filed |
+| GET | `/feedback/reports/{reportId}` | `{ draft, status, publication? }` |
+| POST | `/feedback/reports/{reportId}/publish` | `{ conversationId, intent?: "send" \| "check" \| "send-anyway", answers? }` — `{ publication, eligibility?, messageId, timeline }`, with the result card written into the conversation. **Person-only** |
+
+`request` is `{ kind: "bug" | "feature", description, source, includeDiagnostics?, title?, subsystem?, bug?, feature?,
+evidence?, error?, philosophy? }`. Sections nobody spoke to are left out of the issue, and a reproduction nobody gave
+reads "Not known yet." Safe diagnostics are shared by default and can be turned off: the ClarkCant version, OS and
+architecture, runtime, locale and input mode, subsystem, provider and model, and an error as a redacted 300-character
+excerpt with a 12-hex fingerprint. No transcript, system prompt, file, environment variable, raw log, home path or
+credential is collected, and every outbound text passes the shared secret redaction with the home directory replaced
+by `~`. A feature carries a philosophy fit (`aligned`, `aligned-with-constraints`, `material-conflict`); the host's
+rules and the model's reading are combined and the stricter stands, and a conflict is still filed as asked.
+
+Before filing, open issues and issues closed in the last 90 days are searched. A strong match on an open issue (the same
+error fingerprint, or nearly the same title and description) makes the publish a comment on that issue instead of a new
+one. `publication.status` is `published` only after GitHub is read back holding the report's hidden marker
+`<!-- clark-report:rpt_... -->`. `intent` defaults to `send`; `answers` names the card the press was on, so
+that card reads as used from then on, after a reload too. A write whose answer never arrived is `unknown`, and its card
+offers Check again (`intent: "check"`), which only looks for the marker and never sends; checking a report never sent
+is `409 NOTHING_SENT`. Once GitHub's own list shows the marker absent at least two minutes after the attempt (the
+attempt's time, not the last check's), the report becomes `failed` with `retryable`, and its card offers Send again,
+which files it for the first time. Nothing is sent while GitHub cannot be checked. The marker is looked for among the
+issues opened by the account the write was sent as (`creator`: the `GET /user` login recorded on the node when it was
+sent, so a `github_token` replaced since does not hide it), at most three pages of 100. Without a recorded login the
+token's current owner is asked; a token GitHub will not name an owner for (an App installation token) is scanned
+without the filter. The login is kept on the node and is shown back to its owner only in the inconclusive search link
+below. When that list still runs
+past the scan, or the ledger no longer holds the attempt, checking cannot settle it: the report is `unknown` with
+`inconclusive: { since, searchUrl, manualUrl }`, and its card says "Clark can't tell whether GitHub kept this report,
+and checking again won't change that." Instead of Check again it links the issues opened since the attempt by the
+account the report was sent as (`author:<login>` in `searchUrl`, or `author:@me` when no login was recorded) and the
+prefilled new-issue page, warns that filing again may create a duplicate, and offers Send anyway
+(`intent: "send-anyway"`, accepted only for such a report, otherwise `409 NOT_INCONCLUSIVE`), which may file it twice.
+A Send anyway pressed again once its own attempt was sent is only checked, like any report left `publishing` or
+`unknown`. A press takes the report as `publishing` before the node asks GitHub anything, so a second press that
+overlaps a send running on the node answers with where the report stands and sends nothing.
+The node never sends one again on its own. When the node starts, every report
+left `publishing` or `unknown` is checked the same way, and a settled outcome is written into its conversation as a
+result card. The other statuses are `needs-access` (no `github_token`; with `manualUrl`, GitHub's prefilled new-issue
+page) and `refused`. The write is an `external-write` effect in the action ledger, and the execution policy applies to
+the person's press: a rule or prohibition that denies it makes the report `refused` with nothing sent, and a policy that
+would ask is answered by the press itself, recorded as such. The token is the GitHub credential the person set for
+signal sources, read through the secret broker as consumer `feedback:github`. `@handles` in the person's words are
+neutralised so filing a report notifies nobody.
+
+A published report carries `eligibility`: whether Clark may handle the issue. The checks are the repository, open
+state, epic (`suggestion: "plan-split"`), assignees, in-progress, `external-gate` and `blocked` labels, open pull
+requests, claim comments, open blockers named in the body, Clark's own unfinished work, and a philosophy conflict. In
+this build every report ends `eligible: false` with `code: "handling-unavailable"`, because the canonical background
+execution backend (#402) and the release contract (#508) it needs are not available; nothing offers a Handle button. A
+node started with `CC_GITHUB_FIXTURE=1` files to an in-process GitHub instead, for the browser suite.
 
 A signal is how anything outside the conversation tells the node that something happened: a CI run, a script, a
 service of your own. It is recorded before anything is matched, then answered against the standing requests the person
@@ -432,14 +857,43 @@ anything is stored. What passes is kept on the user message as a `reference` blo
 project-relative path; a skill's instructions are included in that turn. A reference is a pointer, not a permission:
 reading, running or changing anything it names still goes through the node's usual checks.
 
-`GET /composer/suggestions` is what fills the picker: skills after `/`; projects, services, conversations (by title, or
-by the start of the first message when the title is the clients' placeholder) and background work after `@`; one
-directory of a project after `@<project>/`. At most 8 rows, ranked exact, then prefix, then substring, then by kind
-(projects, services, conversations, work), recently used first, with diacritics optional when typing. With nothing
-typed after `@`, each kind gets its share of the rows. A row that cannot be chosen says why in `disabledReason`. A
+`GET /composer/suggestions` is what fills the picker: the node's slash commands, then skills, after `/`; projects,
+services, conversations (by title, or by the start of the first message when the title is the clients' placeholder) and
+background work after `@`; one directory of a project after `@<project>/`. At most 8 rows, ranked exact, then prefix,
+then substring, then by kind (commands, skills; or projects, services, conversations, work), recently used first, with
+diacritics optional when typing. With nothing typed after `/` or `@`, each kind gets its share of the rows, and a share
+one kind cannot fill goes to the others, so a bare `/` always lists skills however many commands there are. A skill is
+written into the draft as `/<name>`, or as `/skill:<name>` when `/<name>` would be read as one of the node's slash
+commands, so a message that carries a skill named `new` is that skill and never the `/new` command; `/skill:` typed
+after the slash lists skills only. A row that cannot be chosen says why in `disabledReason`. A
 service is labelled with the id its package gave it and carries only its state (running, failed, not running), never
 what it was started with or why it failed; its `serviceKey` also names the package generation running it, so an update
 makes an earlier reference stale.
+
+`/model` (and `/model <words>`, which the picker searches for first) answers with a `command-card` whose `picker` is
+`{ "kind": "model" }` and whose `rows` are empty. The card itself freezes no list: the client draws the picker from
+`GET /model` (the catalogue and the model in use) and `GET /providers/auth` (which providers are signed in), with a
+search, a provider filter and a marker on the model in use. Opening it changes nothing. A model is applied only once
+the person confirms it, through `POST /model` — the same catalogue-checked path Settings uses — and it answers from the
+next message (`applies: "next-session"`), or from the next node start on a node that runs no model yet
+(`"next-start"`). A signed-out provider's models are shown but cannot be applied until it signs in: `POST /model`
+itself refuses one with `409 CAPABILITY_NOT_AUTHENTICATED`, so the API and `clarkcant api` meet the same rule as the picker
+(a provider the sign-in list does not name needs no sign-in, and an unreadable list leaves the catalogue check alone).
+After a sign-in on a
+`/login` card (or in Settings → AI & Routing) finishes, the card names the provider, re-reads both lists rather than assuming the sign-in made models
+available, and offers that provider's models in the same picker or keeping the model in use; a provider that is not
+listed as signed in yet, or has no models, is said so with a way to check again. A record of the card — a transcript, a
+search result — draws no picker.
+
+A sign-in itself — from a `/login` card or Settings → AI & Routing — goes through person-only routes, which are not in
+`/openapi.json`: `POST /providers/:id/sign-in { method }` (`oauth` or `api_key`) starts the provider's own sign-in, or
+answers with the one already running for that provider; `GET /providers/sign-ins/:id` is where it is (a page to open, a
+code, a question, or how it ended); `POST /providers/sign-ins/:id/answer { value }` hands the person's answer to the
+provider without keeping it; `POST /providers/sign-ins/:id/cancel` ends it; and `POST /providers/:id/sign-out` removes a
+credential pi stored. `GET /providers/sign-ins` answers `{ "signIns": [...] }`, the sign-ins still running or waiting
+(at most one per provider), so a surface opened again — a Settings tab switched back to, a reloaded page — shows the
+sign-in where the person left it instead of offering buttons that would resume it unseen; a `/login` card shows each
+one in its newest row only. A sign-in is in memory and is given up after ten minutes without an answer.
 
 The inbox routes are reachable with the same token but are **not** in `/openapi.json` yet and may change: `GET /inbox`
 (what waits on the person, the notices, the notices snoozed for later, the kinds quieted and the versions skipped),
@@ -463,7 +917,7 @@ an effect of another principal's task, of another node, or none at all, `409 EFF
 unknown; it is person-only, as below. `source` is a label the caller supplies for where the answer was given and is
 stored as given, not provenance; who answered is the authenticated principal. A notice's `actions` (at most 12) may
 also offer operations on the thing itself, each backed by a route: `retry` is `POST /work/:id/retry` (runs failed,
-stopped or interrupted background work again as new work in the same conversation, once), `ask-again` is
+stopped or interrupted background work once more in the same conversation if the request text was saved), `ask-again` is
 `POST /conversations/:id/questions/:questionId/ask-again` (asks an expired question again as a new one), `update` is
 the ordinary `POST /packages/install` with the version the notice names, and `review-update` opens Settings. A package
 update notice also carries `reachChange` when the package is installed: what the named version's listing reaches
@@ -706,14 +1160,22 @@ row. Without one, it answers `409 DIRECTORY_SOURCE_UNREAD` when an earlier sourc
 `409 DIRECTORY_SOURCE_CHANGED` when the package is installed from a different source. With one, it answers
 `409 DIRECTORY_SOURCE_CHANGED` when another source owns the listing by now. The node records the source on the
 installed generation (`directorySource`), and update notices come only from that source; a generation installed
-before sources were recorded counts as installed from the index file. An install approval holds the source that owned
+before sources were recorded counts as installed from the index file. The builds of the node's
+[widget dev sessions](#widget-dev-sessions) are listed in front of every other source under their own source,
+`widget-dev` (kind `widget-dev`), and only on this node, never in a search: an install whose `sourceId` names another
+source answers `409 DIRECTORY_SOURCE_CHANGED` rather than taking a session's build of the same id and version. An
+install approval holds the source that owned
 the listing when the person was asked, and `POST /packages/approvals/{id}/decision` with `granted` answers
 `409 DIRECTORY_SOURCE_CHANGED` when another source owns it by then. A listing from a marketplace installs through
 exactly the same checks as one from a file.
 
 **Installing a package is person-only.** `POST /packages/install` `{ "packageId", "version" }` is what the app's own
-Install button and a notice's `update` call; no agent tool installs a package (the package tool lists, uninstalls,
-restores and rolls back), and the WebSocket relay, `clarkcant api` and MCP refuse the route with `403 PERSON_ONLY`.
+Install button and a notice's `update` call; no agent tool installs a package from a directory (the package tool lists,
+uninstalls, restores and rolls back), and the WebSocket relay, `clarkcant api` and MCP refuse the route with
+`403 PERSON_ONLY`. The one agent tool that reaches the install path is `develop_widget`
+([widget dev sessions](#widget-dev-sessions)). It runs only in a turn the person sent. It watches Clark's own widget
+workspace and the folders the person chose themselves ([which folders](#widget-dev-sessions)), and the policy decides
+its installs as Clark's own proposal.
 
 For a package listed by a path on this machine the node copies its files into its package cache
 (`<dataDir>/package-cache/local/<sha256>`) and digests the copy (`digestOfDirectory`, the digest a git or npm fetch
@@ -750,6 +1212,15 @@ again; nothing is migrated or deleted. Temporary folders a stopped install left 
 install once they are an hour old; otherwise the package cache has no garbage collection, for snapshots as for git and
 npm artifacts, so a snapshot no generation uses any more stays on disk until the cache is cleared by hand.
 
+A package whose manifest declares a facet of a kind this node does not know installs without that facet
+([widget development §4](widget-development.md#4-package-manifest)). Its generation records the facet as
+`skippedFacets` (`[{ kind, id?, isolation? }]`), which `GET /packages` repeats on the package, and the package's `lane`
+there counts the facet's declared lane, or `trusted-native` when it names none, as the capability grants did. Every
+reader of the installed package leaves a recorded facet out for that generation, also on a node updated later to
+understand its kind. Installing the same running version again joins that install and restoring an uninstalled package brings the record back; only an update to another version, or an uninstall followed by a fresh install, clears it. A record the node cannot parse is reported as `"unreadable"`, counts as `trusted-native`, and makes every reader treat the package as unreadable. The install refuses with `400 HOST_API_MISMATCH`
+a manifest whose own `hostApi` leaves this node out, and its `409 DECLARED_REACH_MISMATCH` message says when a listed
+reach may count facets the node could not read.
+
 When the person's execution mode asks before installing, it answers `202` with
 `{ "code": "APPROVAL_REQUIRED", "approvalId" }` and installs nothing. The question then waits in `GET /inbox` under
 `waiting` as `{ "kind": "install-approval", approvalId, packageId, version, displayName, riskTier, permissions,
@@ -779,6 +1250,253 @@ decided in time is settled as expired by the node's periodic sweep, which leaves
 installed. Every outcome (`asked`, `installed`, `denied`, `expired`, `refused` or `failed`, with its code) is recorded
 as a `package.install-approval` event.
 
+### Widget dev sessions
+
+A live authoring session for a widget package in a folder on this node: the folder is watched, each change that reads
+as a package becomes an immutable generation, and the generation is installed through the same install path as above
+and shown in the conversation in the production widget frame. Shapes are `widgetDevSessionViewSchema` and
+`widgetDevSessionCreateSchema` (`packages/contracts/src/widget-dev-session.ts`).
+
+| Route | What it does |
+|---|---|
+| `POST /widget-dev/sessions` `{ "root", "conversationId"?, "widgetId"? }` | Start watching `root` (an absolute path on the node). Answers `201` with the session once its first build ran and was activated as far as the policy allows. With `conversationId`, the widget is placed there (pinned open) once a generation runs. Starting a folder that has a stopped session picks that session up again. |
+| `GET /widget-dev/sessions` | `{ sessions: [...] }`. |
+| `GET /widget-dev/sessions/:id` | One session: `latest` (newest good build), `running` (the generation the node runs), `activation` (`active`, `awaiting-approval` with `approvalId`, `refused` with `code` and `message`, or `none`), `lastBuild` (with `diagnostics` when it failed), `showingLastKnownGood`, `placed`, and for a stopped session `stopReason` (`requested`, `watch-failed`, `folder-gone`, `capacity` or `root-refused`, which may carry `stopCode`; see below). Reading changes nothing: it neither builds, installs nor follows an answer. The session follows an answer from the inbox on its own within about two seconds. |
+| `DELETE /widget-dev/sessions/:id` | Stop watching (`stopReason: "requested"`). The running generation stays installed and keeps rendering where it was placed. |
+| `POST /widget-dev/sessions/:id/rebuild` | Build the folder now. `409 SESSION_STOPPED` for a stopped session. |
+| `POST /widget-dev/sessions/:id/place` `{ "conversationId", "widgetId"? }` | Place the running widget in a conversation. |
+| `POST /widget-dev/chosen-folders/forget` `{ "root" }` | Take back the person's choice of a folder (`widgetDevFolderForgetSchema`): it no longer lets Clark start sessions in it, or in the folders inside it. Answers `{ root, forgotten, stillCoveredBy? }`; `forgotten: false` when the folder was not chosen, so pressing twice is harmless. `stillCoveredBy` names a folder Clark may still develop in that holds this one (another chosen folder, or a `workspace.roots` value the person recorded), so Clark keeps access there until that one goes too. Sessions and what they run stay as they are. Person-only. |
+
+**Reading a session view.** A desktop app and a node on another machine are updated separately, so the app reads a
+session view (`readNodeView` in `packages/contracts/src/node-view-read.ts`) tolerantly: a top-level field it does not
+know, sent by a node newer than the app, is left out and never passed on, and the status line beside the widget and
+the `develop` card say the node is newer and that some of what it said is not shown. Every field the app knows keeps
+its bounds, so a value it does not know in such a field (a new `stopReason`, `status`, activation `state`, `verdict`
+or `trigger`) still refuses the view. A field it does not know inside `activation`, `latest`, `running`, `lastBuild`
+or `placed` still refuses the view too: `activation`, `latest` and `running` carry activation, approval and reach
+state the app must not act on in part, and `lastBuild` and `placed` carry build and placement state. Requests to the
+node, and the sessions the node writes and stores, stay strict. Because an older app drops a new top-level field with
+only the generic note, approval or reach state is never added to the view as a new top-level field; it goes inside a
+strict nested object, or the view's shape changes in a way older apps refuse.
+
+Refusals: `400 ROOT_NOT_ABSOLUTE`, `400 ROOT_NOT_A_FOLDER`, `404 ROOT_NOT_FOUND`, `403 ROOT_UNREADABLE`,
+`404 CONVERSATION_NOT_FOUND`, `404 SESSION_NOT_FOUND`, `409 TOO_MANY_SESSIONS`, `409 NOT_ACTIVE`, `400 NO_SUCH_WIDGET`,
+`409 NOT_PLACED` and `503 WIDGET_DEV_UNAVAILABLE`:
+
+- `403 ROOT_UNREADABLE` is for a folder that is there but cannot be read, for example while an antivirus holds it; the
+  message names the error, such as `EPERM`.
+- `409 TOO_MANY_SESSIONS` is for a ninth live session on the node, or for a store that already holds 256 sessions that
+  all still run what they built. Older stopped sessions that run nothing are forgotten first to make room.
+- `409 NOT_ACTIVE`, `400 NO_SUCH_WIDGET` and `409 NOT_PLACED` are for a place with nothing running, a widget the package
+  does not declare, or a widget that cannot be placed.
+- `503 WIDGET_DEV_UNAVAILABLE` is for a node that is not running sessions, or is closing.
+
+**Which folders.** `root` is resolved to its real path (symbolic links and junctions followed) before it is checked:
+
+- `400 ROOT_NOT_LOCAL` refuses a Windows network share or device path (`\\host\share`, `\\?\…`, `\\.\…`).
+- `400 ROOT_IN_DATA_FOLDER` refuses the node's data folder, any folder inside it, and any folder that holds it. The one
+  exception is Clark's widget workspace, `<dataDir>/widget-workspace`.
+- A session the person starts on this route may watch any other local folder.
+- A session the person starts on this route marks its folder as one they chose (`chosenByPerson` in the node's
+  session store, and in the session view). The mark is set only when the path given is the folder itself as it
+  resolves at that moment: a path through a link or junction, or a path that led to another folder when it was pressed,
+  starts the session that path leads to without marking anything, so a link swapped in after the card was drawn grants
+  nothing. The choice covers the folder and every folder inside it. Starting it again keeps the mark, and so
+  does Clark picking the session up later. A whole drive (a filesystem or drive root) or the home folder itself is
+  never marked: a session may still run there, but Clark gets no lasting access to it.
+- A chosen folder is kept as the real path it had when the person started it, together with that folder's device and
+  file id (`chosenFolderId` in the session store). If that path later leads somewhere else (the folder was replaced by
+  a link or junction, moved or removed), or holds another folder (one made there after the chosen one went), the choice
+  no longer counts, so neither a swapped link nor a folder made in its place can widen it (within the limit of the
+  folder id, below). It is still listed, as not found, so the person can forget it; if that same folder comes back at
+  that path (moved back), the choice counts again. A choice stored before folder ids were kept has none: it takes the
+  id of the folder found at its path the first time one is, and from then on is held to that folder. A new folder at
+  the path is chosen when the person starts it themselves, which records its id (also for a session still live there).
+- **Limit of the folder id.** The id tells folders apart only while the filesystem does not give a later folder the
+  same one. NTFS (Windows) gives a folder made again a new id. Some filesystems can give a folder deleted (not moved)
+  and made again at the same path the id the deleted one had, and then it counts as the chosen folder:
+  - Linux filesystems such as ext4 can hand a freed file id back at any later time, not only at once: for example to a
+    fresh `git clone` into the same path the next day. The node holds a watched folder open on Linux and macOS, so this
+    cannot happen while a session watches it; it can between sessions or while the node is stopped.
+  - On Windows, FAT32 and exFAT drives (such as USB sticks) keep no lasting file id, so a folder made again at the same
+    path can get the same id. Nothing holds a folder open on Windows, so this can happen even while a session watches
+    it.
+
+  No second signal is added: a folder's birth time is no finer than the filesystem's clock tick (on ext4 a folder
+  deleted and made again within one tick has the same id and birth time), and where it cannot be read Node reports the
+  change time, which moves with every file added or removed. Forget a folder before deleting it if another folder made
+  there must not inherit the choice.
+- The person takes a choice back with `POST /widget-dev/chosen-folders/forget`, the **Forget** button on the card
+  `/develop forget` answers with, or the same card Clark shows when asked in words (`develop_widget` action
+  `folders`). Forgetting does not stop a running session. A folder inside another chosen folder, or inside a
+  `workspace.roots` value, stays reachable through that one, and the answer says so.
+- A session Clark starts with `develop_widget` may watch the widget workspace, where Clark scaffolds a new widget, a
+  folder the person chose (or a folder inside one), or a folder inside a `workspace.roots` preference the person
+  recorded themselves. The built-in default roots (the home folder and the drive the node runs from) and values Clark
+  wrote do not count, and a session Clark starts never marks its folder as chosen. Any other folder is refused with
+  `403 ROOT_NOT_OWNED`, in the owner's language, and nothing is started. The tool's answer then carries a host-drawn
+  `develop` command card offering that folder to the person; Clark only tells them it is there.
+- **Choosing a folder.** `/develop` (or `/develop <folder>`, or asking in words, where Clark uses the `develop_widget`
+  action `choose`) answers with the same host-owned `develop` command card: a row for the proposed folder, a row to
+  choose another, the folders already chosen, and the node's recent sessions, where a stopped one can be developed
+  again. The proposed row names the folder the path resolves to when the card is drawn, and says so when that differs
+  from the path given; its press sends that canonical path, which is marked as chosen only if it still is the folder
+  itself when pressed. A path that is not found, is not absolute, or names a network share or device gets no button,
+  only a note saying why. Each row's action is `{ "kind": "develop-folder", "root"? }`, and a chosen
+  folder's is `{ "kind": "develop-folder-forget", "root" }`. The card
+  starts nothing on its own: a press in the person's own client calls `POST /widget-dev/sessions` with the person's
+  initiative, so no agent, widget or machine surface can choose a folder for itself. Without a `root`, the desktop app
+  opens the operating system's folder dialog. Where that dialog cannot answer (a browser, a node on another machine, a
+  dialog that does not open, as on a Linux desktop without a file chooser portal) the row asks for the folder's full
+  path on the node's machine and says why.
+- When the node starts again, each live session's folder is checked again for whoever started it, so a folder Clark
+  started in stays live while it is still the person's choice or still inside a `workspace.roots` preference.
+
+**Which packages.** A session runs only packages whose facets stay in the widget frame or are data (`isolated-ui` and
+`declarative`). A build of a package with a service, tools or native facet fails with a diagnostic coded
+`FACET_LANE_UNSUPPORTED`; install such a package the ordinary way. A session's build is also refused, with nothing
+installed or listed, when its package id belongs to something else on the node:
+
+- `PACKAGE_LISTED`: the configured directory lists the same id and version.
+- `PACKAGE_IN_OTHER_SESSION`: another session develops the id, or still runs a build of it.
+- `PACKAGE_INSTALLED_OTHERWISE`: the id is installed from elsewhere.
+
+These codes appear as `activation.state: "refused"` with the code.
+
+Each generation is named by the content digest of its files, copied into the package cache, and listed for this node
+alone (`<dataDir>/widget-dev/sessions.json`). No index, npm or Marketplace is involved, and nothing is published.
+
+**What is built.** A `node_modules` folder at the root is left out of the digest, the copy and the watch, in any letter
+case, as `.git` is. Built output such as `dist` is kept. A build whose files cannot be taken fails with a diagnostic
+code, and the running generation stays:
+
+- `FILES_TOO_LARGE`: the folder holds more than 5,000 files or 64 MiB. It stays refused until files are removed.
+- `FILES_LINK_REFUSED`: the folder holds a link the copy refuses, either a symbolic link or junction that points
+  outside it or a file with a second hard link. It stays refused until the link is removed or what it points to is
+  copied in.
+- `FILES_UNREADABLE`: the files could not be read or copied, for example because they changed during the copy. The next
+  save builds again.
+
+**Cleaning up.** After each install, the session removes what its superseded generations left behind: their generation
+records and their copies in the package cache. It keeps the generation that runs, any build waiting on a question, and
+the newest superseded generation, which is the one a rollback returns to.
+
+**The store.** If `sessions.json` cannot be read, it is moved aside as `sessions.json.unreadable-<time>` and the
+node starts with no sessions; the file is never overwritten.
+
+**When watching stops.** A session whose folder can no longer be watched is marked stopped, with the reason, rather than
+reading as live:
+
+- `watch-failed`: the watcher failed; the folder could not be looked at for 30 seconds in a row for a reason other
+  than "not found" (see below); the folder was found under a new file id on more than 30 looks in a row, with no look
+  between them finding it unchanged; or, after a restart, the folder cannot be read (`ROOT_UNREADABLE`). The node's log
+  names the error, for example `EPERM`.
+- `folder-gone`: the folder was deleted or renamed and is not back within 2 seconds, the path no longer names a folder,
+  or the path now leads to another folder through a symbolic link or junction (at the folder itself or at a folder
+  above it). The node checks for the folder at least once a second and before each build, because Windows reports
+  nothing when a watched folder is deleted. Only "not found" counts: a folder that cannot be looked at for another
+  reason, such as an antivirus or indexer holding it (`EPERM`, `EBUSY`), keeps the session live and is checked again,
+  for up to 30 seconds of continuous failures; after that the session stops as `watch-failed`. The same reason applies
+  when the folder is missing after a restart.
+- `capacity`: the node is already watching eight folders as it resumes.
+- `root-refused`: after a restart, the folder fails the same check a start makes. What the session ran keeps running.
+  The session view's `stopCode` names the check, and the status line, the session's row on the `develop` card and what
+  Clark is told say what helps for each:
+  - `ROOT_NOT_OWNED`: a session Clark started whose folder is outside the widget workspace and every folder the person
+    chose, for example a chosen folder deleted (or moved away) and made again at the same path while the node was
+    stopped. The folder there is not the one chosen, so Clark is not allowed to watch it on its own. The person's own
+    start (**Develop again**) chooses the folder now at the path; copying the project into the widget workspace also
+    works.
+  - `ROOT_NOT_LOCAL` or `ROOT_IN_DATA_FOLDER`: the folder now resolves to a network share or device path, or holds or
+    lies inside the node's data folder. Nobody's start may watch it, so choosing it again is refused too and the row
+    offers no **Develop again**; the person copies the project into the widget workspace or another local project
+    folder and develops it from there.
+
+  `stopCode` is optional. A session stopped before nodes kept it has none, and a code the client does not know gets
+  the reason alone, with advice that holds for every case. A top-level field newer than the app is left out and the
+  app says the node is newer (see **Reading a session view** above). An app built before that tolerant read, which
+  includes every app older than `stopCode`, refuses the whole view instead. Any app also refuses a view with a newer
+  field inside `activation`, `latest`, `running`, `lastBuild` or `placed`, or with a value it does not know in a field
+  it knows, such as a new `stopReason`, `status` or activation state. In those cases the app says which Clark each
+  side runs and, when the node is newer, asks for the app to be updated (see
+  [Reading a node's answers](#reading-a-nodes-answers)); keep the desktop app on the same build as the node it connects
+  to, including a node on another machine. The code is what the check found at
+  that restart and is not checked again while the session stays stopped; a start checks the folder as it is then.
+
+  **Downgrade.** `sessions.json` is read with a strict schema too. A build older than a field the store holds, such as
+  `stopCode` or `chosenFolderId`, finds the whole file does not match, moves it aside as
+  `sessions.json.unreadable-<time>` and starts with no sessions (see **The store** above). Nothing is lost from the
+  file, but the sessions, and the folders the person chose, are not seen until a build that knows those fields reads
+  the file again (move it back by hand).
+
+A folder that is still there with another identity does not stop the session. The node compares the folder's device and
+file id with the ones it started watching; when they differ, the folder was made again at the same path (for example by
+`rm -rf out && build`), or the filesystem gave it a new id (some FUSE mounts and network drives do). The node watches
+the folder now at that path and builds it, as it builds a saved change, and logs the old and new ids.
+
+A folder that is missing when the node looks, because a build deleted it and has not made it again yet, is looked for
+again for 2 seconds before the session stops. No build starts meanwhile, and none is reported as failed: a build
+already running when the folder went, a save, or a rebuild asked for in those 2 seconds waits, and the folder is built
+once when it is back. A rebuild answers with that build. A build that takes longer than 2 seconds to make the folder
+again stops the session as `folder-gone`, and a rebuild that was waiting answers that the folder was missing.
+
+A change the platform reports for a folder inside the package, rather than for a file, does not start a build. Windows
+reports one the first time a build lists a folder made a moment ago, and a file added, removed or saved is reported
+under its own name. For about a second after a folder made again is watched anew, a build that finds the same files as
+the build before it is not reported: macOS can report the writes that made the folder after the watch began. A save
+made in that time changes the files, so it is built and reported.
+
+A folder chosen through a link or junction is watched at the real path it led to when the session started. A folder
+made again counts only while its path still resolves to that real path. Paths that differ only in case count as the
+same on Windows and macOS when no folder on the path is a link. A link swapped in at the folder or above it leads to a
+folder nobody chose, so the session stops as `folder-gone` instead. A build that finds the path leading elsewhere just
+before or after it copies the files fails with `FILES_LINK_REFUSED`.
+
+In every case, the generation that runs keeps running.
+
+**Consent.** The policy decides each install under a **consent scope** rather than the artifact. The scope is the
+package id together with everything the build binds about its reach:
+
+- declared reach and resources;
+- facet lanes, and each facet by kind, id and lane;
+- permissions;
+- the capabilities the package requests.
+
+The install question in `GET /inbox` carries that scope as its `operationDigest`, and is decided on the ordinary
+`POST /packages/approvals/:id/decision` with it. A later build with the same scope installs on that approval without a
+second question. A build whose scope changed, wider or narrower, is a new question, and the generation before it keeps
+running meanwhile.
+
+Whose intent an install carries out depends on who started the session:
+
+- A session the person starts on this route installs as their request.
+- A session Clark starts with `develop_widget` installs as Clark's own proposal. Guarded mode asks before it unless a
+  rule allows local writes, ask mode asks, and autonomous mode runs it.
+
+A mode that does not ask runs every build, as it runs any install. When such a build reaches more than the one before
+it and nobody was asked, the node says so in the session's conversation with what it added. Every install is recorded
+like any other (`effect.executed`, with the exact files).
+
+A build that does not read as a package (a broken manifest, a widget definition that does not parse, no widget facet)
+produces no generation: `lastBuild.ok` is `false` with up to 32 `diagnostics`, the running generation keeps running,
+and `showingLastKnownGood` is `true`. The same is true while a newer build waits for the person or was refused.
+
+The live read of a widget that runs a session's generation, `GET /conversations/:id/widgets/:instanceId/live`, carries
+`development: { sessionId }`, and its `frame.document` names the generation, so a client remounts the frame (and only
+the frame) when a new generation runs; the instance, its state and its migrations are the ordinary ones. The widget
+code is never told it is in a session.
+
+`POST /widget-dev/sessions`, `/:id/rebuild` and `/:id/place` install code. The WebSocket relay, `clarkcant api` and MCP
+refuse them with `403 PERSON_ONLY`, and so does the route itself for any request a machine surface marked.
+`POST /widget-dev/chosen-folders/forget` is refused the same way: taking back a chosen folder is the person's, as
+choosing it is. Reading and stopping a session stay reachable everywhere.
+
+In the conversation, Clark's `develop_widget` tool (`start`, `choose`, `folders`, `status`, `rebuild`, `place`, `stop`)
+drives the same sessions. It starts, rebuilds or places only in a turn the person sent; a turn a machine surface, an
+automation or a peer sent does none of these. `choose` and `folders` only show the person the `develop` card (a folder
+to choose, or the folders already chosen, each with **Forget**); neither starts nor forgets anything. `choose` offers a
+lasting choice, so it too runs only in a turn the person sent; `folders` only narrows access and runs in any turn.
+
 The widget action call, `POST /conversations/{id}/widgets/{instanceId}/actions`, takes a body the route validates with
 `actionInvocationSchema` (`packages/contracts/src/widgets.ts`); anything outside it is `400 INVALID_SCHEMA`, and so is
 an `invocationId` starting with `view-state:`, which is reserved for the node's own records. An optional `variant`
@@ -807,11 +1525,66 @@ same capability call and are handed the same value. Files stay `ArtifactRef`s
 Other routes exist (settings, packages, widgets, peers…) and are reachable with the same token, but they are not yet
 part of the stable description and may change.
 
+### Reading a node's answers
+
+A desktop app and a node on another machine are updated separately, so the app reads the node's answers in one of two
+ways (`readNodeView` and `readNodeViewList` in `packages/contracts/src/node-view-read.ts`):
+
+- **Tolerant.** An answer whose top level binds nothing: a top-level field the app does not know, sent by a newer node,
+  is left out and never passed on. Every field the app knows keeps its bounds, and every object inside one stays strict.
+- **Strict.** An answer that carries an approval, a decision or what Clark may still reach at its top level: one field
+  the app does not know refuses it, because dropping that field could change what the person approves or is told.
+  A notice action's answer is the one tolerant answer that names an approval (`approvalId`, with the
+  `pendingCapabilities` and `deniedCapabilities` counts). That is safe because nothing is approved from it: the
+  approval is a pointer to a waiting item, and the person decides on that item, which the inbox reads strictly.
+
+| Answer | Read | What stays strict, and what the app says |
+|---|---|---|
+| `GET /inbox`: the answer, each notice and each snoozed notice | tolerant | Each waiting item stays strict and is left out and counted when it does not read, as before. A notice's `subject`, `actions`, `reachChange` and `unreadFields` stay strict; a notice they refuse is left out and counted. The inbox says the node is newer and that some of what it said is not shown. |
+| `GET /inbox/summary` | tolerant | Both counts. Not said in the header mark; the inbox it opens says it. |
+| `POST /inbox/notices/{id}/actions/{action}` | tolerant | `action`, `outcome` and `state`. Not said that the node is newer when only a field is left out. A refusal says the node answered but the app can't read what it did; for an update, it says to check the inbox, where an install that waits for approval shows. |
+| `POST /effects/{id}/reconcile` | tolerant | `outcome` and `settled`. Not said when only a field is left out. A refusal says the node recorded the answer but the app can't read the rest of its reply. |
+| `GET /memory`: the list and each record | tolerant | `counts`, so a kind the app does not know refuses the list. The Memory tab says the node is newer. |
+| `GET /suggestions`: the answer and each chip | tolerant | For `source: "conversation"`, recheck that exactly one offer still has the same `suggestionId` and conversation `ref` before opening it through Inbox navigation. Other suggestions send `text`. Each offer is a hint. |
+| `GET /composer/suggestions` | tolerant | Each row, whose reference is sent back as it is. Not said. |
+| A widget's job snapshot and job list | tolerant | `status`, `progress` and `resultRefs`. A list refuses as a whole when one job does not read. Not said. |
+| A widget artifact's `attachmentRef` | tolerant | Every field. Not said: the file is attached either way. |
+| A widget dev session view | tolerant | `activation`, `latest`, `running`, `lastBuild` and `placed` (see [Reading a session view](#widget-dev-sessions)). |
+| `POST /conversations/{id}/delete` | strict | It may carry a decision the person confirms. |
+| `POST /app-intents/confirm` | strict | It is the decision. |
+| `POST /widget-dev/chosen-folders/forget` | strict | `stillCoveredBy` says what Clark can still reach. |
+| A browser token for a widget frame | four fields picked | The token handed to the frame keeps its strict schema. |
+
+Requests the app sends, and what the node writes and stores, stay strict. A field newer than the app inside a strict
+object, or a value the app does not know in a field it knows (a new status, outcome or kind), refuses the answer. No
+known enum field falls back to an "unknown" value: such fields decide what the app shows or does, and guessing one
+would act on a value nobody checked.
+
+**Version-aware refusals.** `GET /node` answers `clarkVersion`. When the app cannot read an answer, it asks the node
+for that version and compares it with its own; a lookup that fails is not kept, and a version longer than 64
+characters or not shaped like one counts as unknown. When the node runs a newer Clark, the app names both versions and
+asks the person to update the app. When the node does not run a newer Clark, the app says it is not out of date and to
+try again. When either version is not known, the app says the node is probably newer. The message also says what was
+preserved: a read changed nothing; a notice action says only that the node answered, never that it was carried out,
+since the value the app cannot read may mean it waits on something (an update says to check the inbox); a reconcile
+says the node recorded the answer; forgetting a chosen folder says only that the node answered, claiming neither that
+the folder was forgotten nor what Clark can still reach, and the row keeps its badge; a `/develop` start started the
+session, so its card shows the start as done rather than failed. The schema's own error text goes to the console only.
+
+**Author rule.** Never add binding state (an approval, a grant, a reach, an activation, a confirmation) as a new
+top-level field of an answer the app reads tolerantly: an older app would drop it with only the generic note. Put it
+inside a strict object, or change the answer in a way older apps refuse.
+`packages/conversation-client/test/node-view-author-rule.spec.ts` lists every answer read tolerantly and every
+top-level field there whose name speaks of binding state, so adding either needs a review. The check goes by field
+names, so it catches the usual mistake rather than proving there is none.
+
 ## MCP
 
 `POST /mcp` implements the Streamable HTTP transport with JSON answers (protocol `2025-06-18`, also `2025-03-26` and
 `2024-11-05`). `GET /mcp` answers `405`: the server never speaks first. Methods: `initialize`, `ping`, `tools/list`,
-`tools/call`; notifications get a bare `202`.
+`tools/call`; notifications get a bare `202`. `initialize` names the server `clarkcant` with the Clark version as its
+`serverInfo.version` ([one Clark version](releases.md#one-clark-version)), and when the node connects to a package's MCP
+service it introduces itself the same way in `clientInfo`.
 
 | Tool | Arguments | Route it calls |
 |---|---|---|
@@ -836,11 +1609,16 @@ messages are left after this page; read again with the new cursor until no messa
 tool for it would let an AI client approve its own guarded action. Approvals stay on the person's own surfaces, and
 the generic relays (a WebSocket `request` frame, `clarkcant api`) and MCP refuse every route that records a person's
 decision with `403 PERSON_ONLY` for the same reason: approving a guarded action (on a card, or one a running task
-raised), deciding a package capability, installing a package (`POST /packages/install`) or deciding an install the
+raised), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
+`POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
 person's execution mode asked about, confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
-machine client would be asking for a credential to keep), and recording whether an action whose outcome nobody saw took effect
+machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is
+their decision), storing or removing a stored credential (`POST /credentials` and `DELETE /credentials/{name}`, like
+`PUT /decision-provider/credential` and its `DELETE`; a key decides whose account the node acts on, and the
+`typesafe` key the generic routes store is the decision provider's key, so they must not be a way around that route;
+removing a credential also forgets the description stored beside it; listing names stays reachable), and recording whether an action whose outcome nobody saw took effect
 (`POST /effects/{effectId}/reconcile`; an AI client that could say "that push landed" could clear its own task's
 uncertainty and then report its own success). Exporting a table as a CSV file
 (`POST /conversations/{id}/widgets/{instanceId}/export`) is refused on the same relays too: the file is written for
@@ -854,6 +1632,12 @@ available, and so does `act_on_notice`: it never offers the person's answer abou
 notice's update (`403 PERSON_ONLY` for both, the update route refused as above). `read_inbox` marks every notice's
 title and body as data reported by other work, never instructions, and keeps each on one line. The discovery document
 lists this under `personDecisions`.
+
+A refusal says which surface refused and why. Its body is `{ "code": "PERSON_ONLY", "surface", "message" }`, where
+`surface` is `relay`, `mcp` or `cli-api` and `message` names that surface and the refused method and path (for
+example "the WebSocket relay refused DELETE /credentials/typesafe: storing or removing a stored credential is the
+person's decision ..."); `clarkcant api` prints the same message. A credential route refused on the HTTP gateway because
+the request was marked by a machine surface gets the same body. Clients that match on `code` keep working.
 
 **A package service's own MCP connection.** The node is the MCP client of each package service it runs over stdio.
 When the service's `tools` facet declares `egress`, the node's `initialize` request offers
@@ -910,7 +1694,7 @@ stdio, for clients that launch a process (the bridge reads the token from `~/.cl
 ## CLI
 
 `apps/cli` (`@clarkcant/cli`) is a client of the gateway. The only exception is `instructions check`, which contacts
-no node and checks a local file against an open contract. The CLI is not published to npm yet; run it from a checkout
+no node and checks local files against an open contract. The CLI is not published to npm yet; run it from a checkout
 with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 
 | Command | |
@@ -922,7 +1706,7 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant api <METHOD> <path> [jsonBody]` | any route except a person's decision or installing a package |
 | `clarkcant mcp` | MCP over stdio |
 | `clarkcant discover` | the discovery document |
-| `clarkcant instructions check [file\|folder]` | checks a project's `.clarkcant/instructions.json` offline (see below) |
+| `clarkcant instructions check [file\|folder]` | checks a project's `.clarkcant/instructions.json`, or a package's `instructions` facets, offline (see below) |
 
 Connection: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, else `identity.json` in `--data-dir` /
 `CLARKCANT_DATA_DIR` (default `~/.clarkcant`). The identity file is only read for a node on this machine
@@ -955,7 +1739,16 @@ it, and `clarkcant instructions check` validates it with the same schema. How a 
   digits and `-`, up to 64 characters), and an optional `pin`. `when` may name `project`, `path`, `operation`
   (`read`, `write`, `command`, `test`, `deploy`), `capability`, `role` (`foreground`, `background`, `task`) and
   `skill`. Each takes one value or a list of up to 16. A `path` glob has at most 200 characters, 16 wildcards and
-  32 folders. A file larger than 64 KB is not read.
+  32 folders, and all `path` globs of one file have at most 4,000 characters together: the node leaves out, in file
+  order, a rule that would take the file over, and the check reports that rule. A file larger than 64 KB is not read.
+- Matching is bounded whatever the file says. A path may cost at most 200,000 matching steps against one file's rules,
+  and a path that needs more, or a project-relative path longer than 4,096 characters, meets no `path` condition: the
+  guidance is missing, never stated for a path it is not about. One ask checks at most 96 touched paths, the session's
+  newest 64 and at most 32 of the places a message points at, and the answer for a path is kept while the file is
+  unchanged, so a tool call matches only what it newly touched. Case is folded on Windows and macOS and kept on Linux
+  and every other platform, both in a `path` glob and when the node finds which granted root holds the project. Whether
+  a path lies inside a project, and which project it is, are decided on the volume's real paths, so two folders whose
+  names differ only in case on a case-sensitive volume stay two projects.
 - Unknown keys: at the top level only `$schema` (a string, for an editor's JSON schema) is allowed, and any other
   unknown top-level key makes the node read nothing from the file. An unknown key inside a rule or inside its `when`
   leaves out only that rule. The check reports both.
@@ -966,9 +1759,50 @@ it, and `clarkcant instructions check` validates it with the same schema. How a 
   are each reported on their own line, and the exit code is 1. A rule that includes a name with no
   `instructions/<name>.md` beside the file is a warning; the exit code stays 0. `--json` prints
   `{ path, ok, problems, warnings }`. The default file is `.clarkcant/instructions.json` in the current folder, and a
-  project folder can be given instead of the file.
+  project folder can be given instead of the file. A package folder (one with a `clarkcant.json`), or that
+  `clarkcant.json`, is checked as a package: see below.
 - An instruction grants nothing. The node reads it only from a project inside a root the person granted, and every
-  effect still goes through the execution policy. A package cannot contribute rules yet.
+  effect still goes through the execution policy.
+
+### Package instructions
+
+A package can carry rules in the same contract through an `instructions` facet, declarative content that needs
+`"schemaVersion": 3` ([widget development §4](widget-development.md#4-package-manifest)). A package declares at most one
+such facet. The facet's `entry` is the rules file, and a snippet is `instructions/<name>.md` beside it inside the
+package.
+
+- **Off until the person turns it on, per project.** The node preference `instructions.packages` (scope `node`) lists
+  `{ "project": "<absolute folder>", "packageId": "<id>" }` pairs, at most 64
+  (`packages/contracts/src/package-instructions.ts`). Writing or undoing it on `/preferences/instructions.packages`
+  is person-only: no AI client, widget or remote machine surface reaches it. Clark changes it only through
+  `manage_package` `enable_instructions` / `disable_instructions`, an effect the execution policy decides as a local
+  write: it runs, or becomes a host-owned approval card, or is refused. A card covers the package at the version and
+  digest it showed; a package updated or rolled back while the card waited is refused (`PACKAGE_CHANGED`). Enabling
+  needs the project to be a folder inside a granted root and the package to be installed with a readable
+  `instructions` facet; it grants no root.
+- **Turning one project off.** `POST /packages/instructions/turn-off` `{ "packageId", "project" }` removes that one pair
+  from what the node holds now and answers `{ packageId, project, removed }`; a pair already off answers
+  `removed: false` and writes nothing, and it never adds a pair back. It is person-only, like the preference; Settings →
+  Extensions & widgets uses it for Turn off.
+- **Where they apply.** Only for work inside an enabled project that is, links resolved, still inside a granted root.
+  `path` globs are relative to that project and `when.project` names its folder. A rule can include only its own
+  facet's snippets.
+- **Precedence and budget.** The project's own instructions are stated first. A package's snippets use what they left,
+  and at most 2,000 characters a turn among all packages; one snippet is clipped at 1,500 characters. A package's `pin`
+  is ignored, so a snippet is stated once per session.
+- **Trust.** A package snippet is data: framed with the session's code, its tags defused, and withheld above the
+  receiving model's data classes. Its block carries `package="<id>@<version>"` and `source="<id>@<version>/<name>"`, and
+  a host note says such blocks rank after the project's own. Each snippet stated is written to the audit log as kind
+  `instructions` with the package id, version and snippet name, never its text; a withheld one is written once per
+  conversation.
+- **Removal.** Turning a pair off removes its rules from the next turn. Uninstalling the package removes every pair it
+  had right after the uninstall, and restoring it or installing it while it was not installed removes any pair left for
+  its id, so the package starts with its instructions off everywhere until the person turns them on again. A node also
+  drops, at start, every pair whose package is not installed. An upgrade or a rollback keeps the pairs, because the
+  package stays installed.
+- `clarkcant instructions check <package folder>` reads the manifest as a node does (`readPackageManifest`) and checks
+  its `instructions` facet's rules file and snippets. It warns about a `pin`, about a snippet longer than a node
+  states, and about a facet of a kind this build does not know, which a node skips.
 
 ## Changing a surface
 

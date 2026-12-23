@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -11,6 +11,7 @@ import { createAutomationTools } from "../src/automation-tools.ts";
 import { startAutomationService, type AutomationService } from "../src/automation-service.ts";
 import { handleRequest, type GatewayDeps, type GatewayRequest, type GatewayResponse } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
  * Standing requests on a running node: set up in the conversation, fired by a signal over the wire, reported back.
@@ -60,9 +61,9 @@ beforeEach(() => {
   boot();
 });
 
-afterEach(() => {
+afterEach(async () => {
   shutdown();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  await removeTestDirectory(dir);
 });
 
 async function request(method: string, path: string, body?: unknown, token = services.runtime.identity.localToken): Promise<GatewayResponse> {
@@ -82,8 +83,9 @@ async function createConversation(): Promise<string> {
   return (response.body as { conversationId: string }).conversationId;
 }
 
-function tools(conversationId: string) {
+function tools(conversationId: string, commandsForbidden?: () => boolean) {
   const list = createAutomationTools({
+    ...(commandsForbidden && { commandsForbidden }),
     db: services.runtime.db,
     nodeId: services.runtime.identity.nodeId,
     principalId: services.runtime.identity.ownerPrincipalId,
@@ -455,6 +457,30 @@ describe("a task set up in the conversation", () => {
     service?.tick();
     service?.tick();
     expect(dispatched).toHaveLength(1);
+  });
+
+  it("keeps a command ban in force across scheduling and checks the current turn on every call", async () => {
+    const conversationId = await createConversation();
+    let restricted = false;
+    const { create } = tools(conversationId, () => restricted);
+    const task = {
+      summary: "Edit notes", schedule: { at: "2026-09-29T09:00:00.000Z" }, action: "task",
+      goal: "Document the project", allowedEffects: ["read", "local-write"],
+    };
+    restricted = true;
+    const folders = [{ path: project, access: "write" }];
+    for (const target of [
+      { folders }, { repositories: [project], executor: "node_other" }, { repositories: [project], folders },
+      { repositories: [project], allowedEffects: ["read"] },
+      { repositories: [project], schedule: undefined, topic: "github.issue.labeled" },
+    ]) {
+      expect((await create({ ...task, ...target })).text).toContain("No task scheduled");
+    }
+    expect((await request("GET", "/automations")).body).toMatchObject({ automations: [] });
+    expect((await create({ ...task, action: "remind", message: "Check notes" })).text).toContain("Set up.");
+    restricted = false;
+    expect((await create({ ...task, folders })).text).toContain("Set up.");
+    expect(((await request("GET", "/automations")).body as { automations: unknown[] }).automations).toHaveLength(2);
   });
 
   it("refuses what an automation may not be given", async () => {

@@ -1,4 +1,4 @@
-import { type RefObject, useCallback, useEffect, useRef } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from "react";
 
 import type {
   ComposerReference,
@@ -11,12 +11,15 @@ import type {
 
 import type { GatewayClient } from "../api.ts";
 import type { MessageKey } from "../i18n/messages.ts";
+import { nodeViewRefusalText } from "../node-view-refusal.ts";
 import type { SendOptions } from "../use-turn-send.ts";
 import { capabilitiesSay, noticeRefusalReason, noticeReference, snoozeUntil } from "./inbox-model.ts";
 
 export interface InboxNoticeActionsDeps {
   client: GatewayClient;
   busy: boolean;
+  /** Becomes false on a restart, another conversation or a new send, even if that send has already ended. */
+  watchTurn: () => () => boolean;
   inboxOpen: boolean;
   closeInbox: () => void;
   send: (text: string, options?: SendOptions) => Promise<void>;
@@ -65,6 +68,7 @@ export interface InboxNoticeActions {
 export function useInboxNoticeActions({
   client,
   busy,
+  watchTurn,
   inboxOpen,
   closeInbox,
   send,
@@ -108,12 +112,22 @@ export function useInboxNoticeActions({
     [closeInbox, insertReference],
   );
 
+  // The inbox can answer after another request, a new turn, or a switch that unmounted this conversation.
+  const lookup = useRef(0);
+  const busyNow = useRef(busy);
+  busyNow.current = busy;
+  useLayoutEffect(() => () => { lookup.current += 1; }, [client]);
+
   const askAboutLatestNotice = useCallback(async () => {
-    if (busy) throw new Error(t("inbox.ask.busy"));
+    if (busyNow.current) throw new Error(t("inbox.ask.busy"));
+    const request = ++lookup.current;
+    const sameTurn = watchTurn();
     const latest = (await client.inbox()).notices[0];
+    if (busyNow.current) throw new Error(t("inbox.ask.busy"));
+    if (lookup.current !== request || !sameTurn()) throw new Error(t("inbox.ask.changed"));
     if (latest === undefined) throw new Error(t("inbox.ask.none"));
     askClark(latest);
-  }, [busy, client, askClark, t]);
+  }, [watchTurn, client, askClark, t]);
 
   const reconcile = useCallback(
     async (effectId: string, outcome: "confirmed" | "failed", source: "click" | "chat" | "voice") => {
@@ -139,6 +153,10 @@ export function useInboxNoticeActions({
       try {
         answer = await client.actOnNotice(noticeId, action, { ...(until === undefined ? {} : { until }), source });
       } catch (cause) {
+        // The node answered, but this app cannot read what it did, so the sentence claims neither: an outcome newer than
+        // the app may mean the action waits on something. An update points at the inbox, where a waiting install shows.
+        const unread = nodeViewRefusalText(cause, t, "shell.nodeView.answered");
+        if (unread !== undefined) return action === "update" ? `${unread} ${t("shell.nodeView.checkInbox")}` : unread;
         // Worded from the node's code in the reader's language; a restore that fails leaves the notice dismissed.
         const reason = noticeRefusalReason(cause, t);
         throw new Error(t(action === "restore" ? "inbox.act.undoFailed" : "inbox.act.failed").replace("{reason}", reason), { cause });

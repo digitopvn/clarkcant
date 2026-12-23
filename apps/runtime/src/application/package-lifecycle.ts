@@ -1,7 +1,7 @@
 import { join } from "node:path";
 
 import { nowInstant, type DirectoryEntry, type PackageGeneration, type TurnOrigin } from "@clarkcant/contracts";
-import { readDirectory,
+import {
   decideExecution,
   declaredWidgetIds,
   listInstalledPackages,
@@ -18,6 +18,8 @@ import { readDirectory,
 } from "@clarkcant/core";
 
 import type { PackageInstallDeps } from "./package-install.ts";
+import { forgetPackageInstructionsQuietly } from "./package-instructions.ts";
+import { readNodeDirectory } from "./widget-dev-store.ts";
 
 /**
  * Uninstalling, restoring and rolling back a package, whoever asked.
@@ -154,7 +156,7 @@ export function changePackage(
     };
   }
 
-  const index = readDirectory({ env: process.env, dataDir: deps.runtime.dataDir });
+  const index = readNodeDirectory(deps.runtime.dataDir);
   const entries = index.kind === "configured" ? entriesOf(index.entries, input.packageId) : [];
   const core = installDeps(deps);
   const widgetIds = widgetIdsOf(entries, join(deps.runtime.dataDir, "package-cache"), packageGenerations(core, input.packageId));
@@ -173,6 +175,7 @@ export function changePackage(
   if (!outcome.ok) {
     return { kind: "refused", status: REFUSAL_STATUS[outcome.code], code: outcome.code, message: outcome.message };
   }
+
   // An uninstalled package's services stop, a restored or rolled-back one's start from the generation now active.
   deps.packagesChanged?.();
   // Tokens its frames hold were issued under code that is no longer running, so they are withdrawn with it.
@@ -195,6 +198,14 @@ export function changePackage(
       ...(input.origin === undefined ? {} : { origin: input.origin }),
     },
   );
+  /*
+   * An uninstalled package's instructions are forgotten right after it, and a restored one starts with none: installed
+   * again, under any source, it states nothing until the person decides again. A rollback keeps the package installed,
+   * so what the person turned on stays on. Last, and never failing the change: the cleanup above is what must run.
+   */
+  if (input.action !== "rollback") {
+    forgetPackageInstructionsQuietly({ db: deps.runtime.db, now: nowInstant }, { principalId, packageId: input.packageId, source: input.source });
+  }
   return {
     kind: "changed",
     action: input.action,

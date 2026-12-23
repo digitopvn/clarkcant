@@ -1,14 +1,17 @@
 import { describe, expect, it } from "vitest";
 
+import { BROKER_RELAY_VERBS } from "../src/detached-window.mjs";
 import {
   contentSecurityPolicy,
   createWindowOptions,
+  DETACHED_WINDOW_CHANNELS,
   IPC_CHANNELS,
   normalizeExternalUrl,
   reviewCredentialRequest,
   reviewDevServerUrl,
   reviewIpcCall,
   reviewNotificationTarget,
+  withContentSecurityPolicy,
 } from "../src/security.mjs";
 
 /**
@@ -86,6 +89,71 @@ describe("the content security policy leaves no execution primitive", () => {
     expect(policy).toContain("frame-ancestors 'none'");
     expect(policy).toContain("object-src 'none'");
     expect(policy).toContain("base-uri 'none'");
+  });
+
+  it("may frame the node, which serves isolated widgets, and nothing else", () => {
+    const frameSrc = (value: string) => value.split("; ").filter((directive) => directive.startsWith("frame-src"));
+    // Without the directive `default-src 'none'` refuses every isolated widget in the desktop window.
+    expect(frameSrc(contentSecurityPolicy({ appOrigin: "http://127.0.0.1:8765/", nodeOrigin: "http://127.0.0.1:8765" }))).toEqual([
+      "frame-src 'self' http://127.0.0.1:8765",
+    ]);
+    // Under a dev server the app and the node are two origins; frames come from the node.
+    const dev = contentSecurityPolicy({
+      appOrigin: "http://127.0.0.1:5173/?gateway=x",
+      nodeOrigin: "http://127.0.0.1:8765",
+      devOrigin: "http://127.0.0.1:5173",
+    });
+    expect(frameSrc(dev)).toEqual(["frame-src 'self' http://127.0.0.1:5173 http://127.0.0.1:8765"]);
+    expect(frameSrc(policy)).toEqual(["frame-src 'self'"]);
+  });
+});
+
+describe("the window's policy is applied to the window's documents", () => {
+  const POLICY = contentSecurityPolicy({ appOrigin: "http://127.0.0.1:8765/" });
+  const WIDGET_POLICY = "default-src 'none'; script-src 'nonce-abc' 'self'; frame-ancestors 'self'";
+
+  it("is set on the window's own document", () => {
+    const headers = withContentSecurityPolicy({ resourceType: "mainFrame", responseHeaders: { "content-type": ["text/html"] } }, POLICY);
+    expect(headers["Content-Security-Policy"]).toEqual([POLICY]);
+  });
+
+  const NODE = { nodeOrigin: "http://127.0.0.1:8765" };
+  const FRAME_URL = "http://127.0.0.1:8765/frame/grant_abc/widgets/main/index.html";
+
+  it("leaves a framed widget document its own policy, which the window's would refuse outright", () => {
+    const responseHeaders = { "content-security-policy": [WIDGET_POLICY] };
+    const headers = withContentSecurityPolicy({ resourceType: "subFrame", url: FRAME_URL, responseHeaders }, POLICY, NODE);
+    expect(headers).toEqual(responseHeaders);
+    expect(headers["Content-Security-Policy"]).toBeUndefined();
+  });
+
+  it("adds the window's policy to a framed document that is not one of the node's widget frames", () => {
+    const responseHeaders = { "content-security-policy": [WIDGET_POLICY] };
+    for (const url of [
+      "http://127.0.0.1:8765/conversations/c1",
+      "http://127.0.0.1:9999/frame/grant_abc/index.html",
+      "https://example.com/frame/grant_abc/index.html",
+      undefined,
+    ]) {
+      const headers = withContentSecurityPolicy({ resourceType: "subFrame", url, responseHeaders }, POLICY, NODE);
+      expect(headers["Content-Security-Policy"]).toEqual([POLICY]);
+    }
+    // No node known: no frame keeps its own policy alone.
+    const unknownNode = withContentSecurityPolicy({ resourceType: "subFrame", url: FRAME_URL, responseHeaders }, POLICY);
+    expect(unknownNode["Content-Security-Policy"]).toEqual([POLICY]);
+  });
+
+  it("adds the window's policy to a widget frame whose own policy is empty", () => {
+    for (const empty of [[""], ["   "], [], ""]) {
+      const responseHeaders = { "Content-Security-Policy": empty };
+      const headers = withContentSecurityPolicy({ resourceType: "subFrame", url: FRAME_URL, responseHeaders }, POLICY, NODE);
+      expect(headers["Content-Security-Policy"]).toEqual([POLICY]);
+    }
+  });
+
+  it("gives a framed document with no policy of its own the window's, so nothing is framed with less", () => {
+    const headers = withContentSecurityPolicy({ resourceType: "subFrame", responseHeaders: { "content-type": ["text/html"] } }, POLICY);
+    expect(headers["Content-Security-Policy"]).toEqual([POLICY]);
   });
 });
 
@@ -268,10 +336,12 @@ describe("IPC is answered only for the shell document (sender validation)", () =
       "desktop:closeWindow",
       "desktop:detachWidget",
       "desktop:focusWindow",
+      "desktop:forwardWidgetPerform",
       "desktop:getSession",
       "desktop:getStatus",
       "desktop:minimizeWindow",
       "desktop:notify",
+      "desktop:notifyPackagesChanged",
       "desktop:openExternal",
       "desktop:pickDirectory",
       "desktop:pickFile",
@@ -284,10 +354,87 @@ describe("IPC is answered only for the shell document (sender validation)", () =
       "desktop:setKeepRunning",
       "desktop:setWindowMode",
       "desktop:updateAppearance",
+      "detached:artifacts.attach",
+      "detached:artifacts.create",
+      "detached:artifacts.describe",
+      "detached:artifacts.discard",
+      "detached:artifacts.export",
+      "detached:artifacts.finalize",
+      "detached:artifacts.pick",
+      "detached:artifacts.read",
+      "detached:artifacts.write",
       "detached:bootstrap",
+      "detached:composition.read",
+      "detached:dev.session",
+      "detached:frame.read",
+      "detached:image.read",
       "detached:intent",
+      "detached:jobs.cancel",
+      "detached:jobs.get",
+      "detached:jobs.list",
+      "detached:perform.report",
       "detached:release",
+      "detached:semantic.publish",
+      "detached:state.save",
+      "detached:tokens.end",
+      "detached:tokens.request",
     ]);
+  });
+
+  it("lets only the detached document use each detached channel, and refuses it every desktop channel", () => {
+    const detachedUrl = "file:///Applications/clarkcant/shell.html?detached=1";
+    const relays = [
+      "detached:composition.read",
+      "detached:image.read",
+      "detached:frame.read",
+      "detached:state.save",
+      "detached:semantic.publish",
+      "detached:dev.session",
+      ...BROKER_RELAY_VERBS.map((verb) => `detached:${verb}`),
+    ];
+    expect(DETACHED_WINDOW_CHANNELS).toEqual(expect.arrayContaining(relays));
+    for (const channel of DETACHED_WINDOW_CHANNELS) {
+      expect(reviewIpcCall(sender(detachedUrl), channel, SHELL_URL, detachedUrl).allowed).toBe(true);
+      // The conversation's own document may not ask for them, nor may a frame inside the detached window.
+      expect(reviewIpcCall(sender(SHELL_URL), channel, SHELL_URL, detachedUrl).allowed).toBe(false);
+      expect(reviewIpcCall(sender(detachedUrl, frame(detachedUrl)), channel, SHELL_URL, detachedUrl).allowed).toBe(false);
+      // With no detached window open there is no document entitled to them at all.
+      expect(reviewIpcCall(sender(detachedUrl), channel, SHELL_URL, undefined).allowed).toBe(false);
+    }
+    for (const channel of IPC_CHANNELS.filter((name) => name.startsWith("desktop:"))) {
+      expect(reviewIpcCall(sender(detachedUrl), channel, SHELL_URL, detachedUrl).allowed).toBe(false);
+    }
+  });
+
+  it("offers no generic node call, no external link and no hand-over of a token to a detached window", () => {
+    for (const refused of ["detached:openExternal", "detached:node", "detached:getSession", "detached:pickDirectory", "detached:timeline"]) {
+      expect(IPC_CHANNELS).not.toContain(refused);
+    }
+    // Clark's performs reach a detached window as one report verb: the host pushes the perform itself, and there is no
+    // verb by which the window could ask for one or forward one.
+    expect(IPC_CHANNELS.filter((name) => /perform/i.test(name)).sort()).toEqual(["desktop:forwardWidgetPerform", "detached:perform.report"]);
+    // Every file, job and token relay names its own verb: none takes a path, a conversation or an instance to act on.
+    expect(IPC_CHANNELS.filter((name) => /^detached:(artifacts|jobs|tokens)\./.test(name)).sort()).toEqual(
+      BROKER_RELAY_VERBS.map((verb) => `detached:${verb}`).sort(),
+    );
+  });
+
+  it("lets only the conversation's document hand Clark's perform to the host, and only the detached document report it", () => {
+    const detachedUrl = "file:///Applications/clarkcant/shell.html?detached=1";
+    expect(reviewIpcCall(sender(SHELL_URL), "desktop:forwardWidgetPerform", SHELL_URL, detachedUrl).allowed).toBe(true);
+    // The detached window cannot hand a perform to itself, and a frame in either window can do neither.
+    expect(reviewIpcCall(sender(detachedUrl), "desktop:forwardWidgetPerform", SHELL_URL, detachedUrl).allowed).toBe(false);
+    expect(reviewIpcCall(sender(SHELL_URL, frame(SHELL_URL)), "desktop:forwardWidgetPerform", SHELL_URL, detachedUrl).allowed).toBe(false);
+    expect(reviewIpcCall(sender(detachedUrl), "detached:perform.report", SHELL_URL, detachedUrl).allowed).toBe(true);
+    expect(reviewIpcCall(sender(SHELL_URL), "detached:perform.report", SHELL_URL, detachedUrl).allowed).toBe(false);
+    expect(reviewIpcCall(sender(detachedUrl, frame(detachedUrl)), "detached:perform.report", SHELL_URL, detachedUrl).allowed).toBe(false);
+  });
+
+  it("lets only the conversation's document tell the desktop the packages changed", () => {
+    const detachedUrl = "file:///Applications/clarkcant/shell.html?detached=1";
+    expect(reviewIpcCall(sender(SHELL_URL), "desktop:notifyPackagesChanged", SHELL_URL, detachedUrl).allowed).toBe(true);
+    expect(reviewIpcCall(sender(detachedUrl), "desktop:notifyPackagesChanged", SHELL_URL, detachedUrl).allowed).toBe(false);
+    expect(reviewIpcCall(sender(SHELL_URL, frame(SHELL_URL)), "desktop:notifyPackagesChanged", SHELL_URL, detachedUrl).allowed).toBe(false);
   });
 });
 

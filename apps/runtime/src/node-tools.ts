@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
-import { join } from "node:path";
 
 import {
   ATTACHMENT_LIMITS,
   BUILTIN_CLARK_THEME_REF,
   ORB_PROFILE_NAMES,
+  SETTINGS_TABS,
+  SETTINGS_TAB_LABELS,
   appIntentSchema,
   attachmentIdSchema,
   colorSchemeSchema,
@@ -36,7 +37,7 @@ import {
 } from "@clarkcant/core";
 import type { Database } from "@clarkcant/storage";
 
-import { blobsDir, readBlob } from "./blobs.ts";
+import { attachmentRefFromRecord, readAttachmentBytes } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
 import { createAskUserQuestionTool } from "./ask-user-question.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "./request-secret.ts";
@@ -59,18 +60,23 @@ import {
   createPlaceWidgetTool,
 } from "./widget-perform-tool.ts";
 import { createManagePackageTool, type ManagePackageToolDeps } from "./manage-package-tool.ts";
+import { createDevelopWidgetTool, type DevelopWidgetToolDeps } from "./develop-widget-tool.ts";
 import { createMapTilesTool, type MapTilesToolDeps } from "./map-tiles-tool.ts";
+import { createFeedbackTool, type FeedbackToolDeps } from "./feedback-tool.ts";
 import { createReadInboxTool } from "./read-inbox-tool.ts";
 import { type ShowChangelogToolDeps, createShowChangelogTool } from "./show-changelog-tool.ts";
 import { type ActOnNoticeToolDeps, createActOnNoticeTool } from "./act-on-notice-tool.ts";
 import { type InspectUiDeps, createInspectUiTool } from "./inspect-ui-tool.ts";
 import { createTerminalTools } from "./terminal-tools.ts";
+import { COMMAND_LIMIT_REFUSAL } from "./turn-command-limit.ts";
 import type { TerminalRegistry } from "./terminal-sessions.ts";
 import { rememberMemory, type MemoryDeps } from "./memory.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
 import { createSearchHistoryTool } from "./session-search.ts";
 import { type AutomationToolDeps, createAutomationTools } from "./automation-tools.ts";
 import { type BrowserTaskToolDeps, createBrowserTaskTool } from "./browser-task-tool.ts";
+import { createReadmeImagesTool, type ReadmeImagesToolDeps } from "./readme-images-tool.ts";
+import { createWebsiteCaptureTool } from "./website-capture-tool.ts";
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
@@ -100,6 +106,7 @@ const COLOR_SCHEMES = colorSchemeSchema.options;
 export function createNodeTools(input: {
   search: SessionSearchDeps;
   projects: ProjectFinderDeps;
+  beginProjectLookup?: (projects?: ProjectFinderDeps) => () => void;
   /** Where a machine-wide search starts. Defaults to every drive, or the filesystem root. */
   roots?: () => readonly string[];
   /**
@@ -126,6 +133,8 @@ export function createNodeTools(input: {
    * executor.
    */
   command?: CommandToolDeps;
+  /** Read again after asynchronous checks, since the person may steer the running turn. */
+  commandsForbidden?: () => boolean;
 
   approvals?: () => CoordinationDeps;
   /**
@@ -141,7 +150,7 @@ export function createNodeTools(input: {
    * recovery, and the trail above answers who asked for what and how it ended.
    */
   effectAudit?: () => { deps: ExecutionAuditDeps; principalId: string; conversationId?: string };
-  /** Resolve a folder from the model's words, through the finder and its decider. */
+  /** Resolve a command folder from an exact name or a checked project location. */
   resolveFolder?: (intent: string) => Promise<
     | { status: "resolved"; cwd: string; relPath: string }
     | { status: "ask"; message: string; options: readonly string[] }
@@ -204,7 +213,7 @@ export function createNodeTools(input: {
    *
    * Absent means neither is registered: a turn with no conversation has nowhere to place a widget or one to act on.
    */
-  widgets?: { perform: PerformWidgetActionToolDeps; place: PlaceWidgetToolDeps };
+  widgets?: { perform: PerformWidgetActionToolDeps; place: PlaceWidgetToolDeps; develop?: DevelopWidgetToolDeps };
   /**
    * The node's terminals, when a turn may open or type into one.
    *
@@ -252,6 +261,7 @@ export function createNodeTools(input: {
    * Absent means `start_browser_task` is not registered: a node that runs no background task has no browser to give.
    */
   browserTasks?: BrowserTaskToolDeps;
+  readmeImages?: ReadmeImagesToolDeps;
   /**
    * The maps' tile policy (`map-tiles-tool.ts`), when this turn belongs to a node that holds one.
    *
@@ -267,12 +277,22 @@ export function createNodeTools(input: {
    */
   changelog?: ShowChangelogToolDeps;
   /**
+   * Product reports (`feedback-tool.ts`): a bug report or a feature request about ClarkCant, filed through the one
+   * service `/report` and the Feedback Composer use. Absent means `report_feedback` is not registered.
+   */
+  feedback?: FeedbackToolDeps;
+  /**
    * Who asked for the turn these tools run in (`TurnOrigin`), read at call time. Given to the command and terminal
    * tools, which share the node-wide command deps and so cannot carry a turn's value of their own.
    */
   origin?: () => TurnOrigin | undefined;
 }): ToolDefinition[] {
   const roots = input.roots ?? machineRoots;
+  const { beginProjectLookup } = input;
+  const limits = {
+    ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
+    ...(beginProjectLookup && { beginProjectLookup: () => beginProjectLookup(input.projects) }),
+  };
   return [
     createSearchHistoryTool(input.search),
     createSearchFilesTool(roots),
@@ -283,6 +303,7 @@ export function createNodeTools(input: {
       : [
           createRunCommandTool({
             ...input.command,
+            ...limits,
             ...(input.interactions === undefined ? {} : { interactions: input.interactions }),
             // The effect ledger, kept from main: `audit` above is the trail (who asked for what, and how it ended),
             // and this is the record of how far an external effect got, which is the question recovery asks.
@@ -295,6 +316,7 @@ export function createNodeTools(input: {
       ? []
       : createTerminalTools({
           ...input.command,
+          ...limits,
           ...(input.effectAudit === undefined ? {} : { effectAudit: input.effectAudit }),
           ...(input.resolveFolder === undefined ? {} : { resolveFolder: input.resolveFolder }),
           ...(input.origin === undefined ? {} : { origin: input.origin }),
@@ -307,7 +329,7 @@ export function createNodeTools(input: {
       nodeId: input.search.nodeId,
       now: input.search.now,
     }),
-    createFindProjectTool(input.projects),
+    createFindProjectTool(input.projects, limits.beginProjectLookup),
     ...(input.attachments === undefined
       ? []
       : [
@@ -335,14 +357,19 @@ export function createNodeTools(input: {
     ...(input.packages === undefined ? [] : [createManagePackageTool(input.packages)]),
     ...(input.capabilities === undefined ? [] : [createInvokeCapabilityTool(input.capabilities)]),
     ...(input.widgets === undefined ? [] : [createPlaceWidgetTool(input.widgets.place), createPerformWidgetActionTool(input.widgets.perform)]),
+    ...(input.widgets?.develop === undefined ? [] : [createDevelopWidgetTool(input.widgets.develop)]),
     ...(input.work === undefined ? [] : createWorkTools(input.work)),
     ...(input.inbox === undefined ? [] : [createReadInboxTool(input.inbox)]),
     ...(input.notices === undefined ? [] : [createActOnNoticeTool(input.notices)]),
     ...(input.ui === undefined ? [] : [createInspectUiTool(input.ui)]),
     ...(input.automations === undefined ? [] : createAutomationTools(input.automations)),
     ...(input.browserTasks === undefined ? [] : [createBrowserTaskTool(input.browserTasks)]),
+    ...(input.readmeImages === undefined ? [] : [
+      createReadmeImagesTool(input.readmeImages), createWebsiteCaptureTool(input.readmeImages),
+    ]),
     ...(input.mapTiles === undefined ? [] : [createMapTilesTool(input.mapTiles)]),
     ...(input.changelog === undefined ? [] : [createShowChangelogTool(input.changelog)]),
+    ...(input.feedback === undefined ? [] : [createFeedbackTool(input.feedback)]),
   ];
 }
 
@@ -494,7 +521,13 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
         },
         tab: {
           type: "string",
-          description: "Required only for kind \"settings.tab\": which Settings tab to open.",
+          enum: [...SETTINGS_TABS],
+          description:
+            "For settings.tab, open Settings directly at the requested tab. Use one of these ids. " +
+            SETTINGS_TABS.map((id) => {
+              const label = SETTINGS_TAB_LABELS[id];
+              return `${id} (${label.en} / ${label.vi})`;
+            }).join(", "),
         },
         modelAlias: {
           type: "string",
@@ -659,7 +692,8 @@ export function createReadAttachmentTool(input: {
     description:
       "Read a file the user attached to this conversation, by the attachment id you were given in the " +
       "prompt. Use it when a text file's content was too long to include, when you need to re-read it, or " +
-      "when the user asks about a picture they attached: an image comes back as the image itself, so answer " +
+      "when the user needs the visual content of a picture. For filenames and selected positions, use the " +
+      "numbered list in the prompt without reading file contents. An image comes back as the image itself, so answer " +
       "from what you see in it rather than from its file name. It only accepts an id from this conversation: " +
       "it cannot open any other file, and it takes no path.",
     parameters: {
@@ -688,21 +722,6 @@ export function createReadAttachmentTool(input: {
         return { text: "Không có tệp đính kèm nào với id đó trong cuộc hội thoại này." };
       }
 
-      // An image is handed over as an image: the model receives the picture itself, so a question about what is
-      // in it is answered from the picture rather than from its file name. The sentence beside it stays, because
-      // a transcript that shows only an image loses which file it came from.
-      if (record.kind === "image") {
-        const picture = readBlob({
-          dataDir: input.dataDir,
-          blobPath: join(blobsDir(input.dataDir), record.blobPath.split(/[/\\]/).at(-1) ?? ""),
-        });
-        if (!picture.ok) return { text: `${record.filename}: ${picture.message}` };
-        return {
-          text: `Ảnh “${record.filename}” (${record.mime}, ${record.sizeBytes} byte) ở dưới.`,
-          image: { mimeType: record.mime, dataBase64: Buffer.from(picture.bytes).toString("base64") },
-        };
-      }
-
       // Sound has no reader on this node. Its bytes decoded as text would be noise the model then describes, so the
       // answer says what the file is and that its content cannot be heard here.
       if (record.kind === "audio") {
@@ -711,11 +730,16 @@ export function createReadAttachmentTool(input: {
         };
       }
 
-      const blob = readBlob({
-        dataDir: input.dataDir,
-        blobPath: join(blobsDir(input.dataDir), record.blobPath.split(/[/\\]/).at(-1) ?? ""),
-      });
+      const blob = readAttachmentBytes(input.dataDir, attachmentRefFromRecord(record));
       if (!blob.ok) return { text: `${record.filename}: ${blob.message}` };
+
+      // The transcript names the file beside the picture, so the model knows which file it received.
+      if (record.kind === "image") {
+        return {
+          text: `Ảnh “${record.filename}” (${record.mime}, ${record.sizeBytes} byte) ở dưới.`,
+          image: { mimeType: record.mime, dataBase64: Buffer.from(blob.bytes).toString("base64") },
+        };
+      }
 
       // A PDF is read here rather than named: the issue this tool exists for asks for a file's content, and a PDF's
       // text can be recovered without a provider. What cannot be read comes back with the reason.
@@ -750,6 +774,9 @@ export function createReadAttachmentTool(input: {
  * restart, and so this module stays testable without a database, a node or a provider.
  */
 export interface CommandToolDeps {
+  commandsForbidden?: () => boolean;
+  /** Reserve the current message before the first await. Only a resolved folder releases this lookup. */
+  beginProjectLookup?: () => () => void;
   /**
    * Where an approval request is recorded. Only `confirm` needs it.
    *
@@ -928,8 +955,8 @@ export async function decideGuardrailForCommand(
 /**
  * Turn a finder's indecision into a question card.
  *
- * The options are the folders themselves, in the finder's own words, and the answer comes back as the label the
- * person saw — which is what the next turn needs to re-propose against. Returns nothing when the node cannot ask
+ * The options are the finder's relative locations. The turn binds them to the approved index before display.
+ * Returns nothing when the node cannot ask
  * or when the manager refuses the question, so the caller keeps its text fallback rather than inventing a card.
  */
 function askWhichFolder(
@@ -992,7 +1019,7 @@ const APPROVAL_PAYLOAD_MAX = 4000;
 export function createRunCommandTool(
   input: CommandToolDeps & {
     /**
-     * Resolve a folder from the model's words, through the finder and its decider.
+     * Resolve a command folder from an exact name or a checked project location.
      *
      * Injected rather than imported so the tool stays independent of the finder's machinery, and so a test
      * can drive the ambiguous case without a project index.
@@ -1009,9 +1036,9 @@ export function createRunCommandTool(
     description:
       "Run one shell command. Whether it runs immediately or waits for the user to approve the exact " +
       "command and folder depends on this node's execution policy, and the result of this call says which " +
-      "happened — read it before telling the user anything ran. Pass `where` with the " +
-      "place you intend in your own words — look for it first with find_project or search_files, because the " +
-      "folder is decided from what you find and the user sees it in the card. Pass `cwd` only when you " +
+      "happened — read it before telling the user anything ran. Pass a known full project name or saved alias directly " +
+      "in `where`. Use find_project for discovery only. If unclear, ask which approved folder " +
+      "to use and wait for a new message. Pass `cwd` only when you " +
       "already know the exact directory. Use it for work that needs a shell: git clone, a build, a test run.",
     parameters: {
       type: "object",
@@ -1022,7 +1049,7 @@ export function createRunCommandTool(
         where: {
           type: "string",
           description:
-            "Where to run it, in your own words, e.g. 'canh các dự án khác' or 'trong dự án vừa tìm thấy'. Sent to the project finder.",
+            "Full project name, saved alias, or a ~/ location shown by find_project relative to an approved root.",
         },
         cwd: { type: "string", description: "An exact directory, when you already know one." },
         why: { type: "string", description: "One sentence for the card: what this is for." },
@@ -1043,6 +1070,7 @@ export function createRunCommandTool(
     execute: async (
       params: Record<string, unknown>,
     ): Promise<{ text: string; hostCard?: Record<string, unknown>; hostBlocks?: Record<string, unknown>[] }> => {
+      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
       const command = typeof params.command === "string" ? params.command.trim() : "";
       if (command === "") return { text: "Cần một lệnh để chạy." };
 
@@ -1051,6 +1079,7 @@ export function createRunCommandTool(
 
       const where = typeof params.where === "string" ? params.where.trim() : "";
       if (cwd === undefined && where !== "" && input.resolveFolder !== undefined) {
+        const resolved = input.beginProjectLookup?.();
         const found = await input.resolveFolder(where);
         if (found.status === "ask") {
           /*
@@ -1066,6 +1095,8 @@ export function createRunCommandTool(
           const options = found.options.length === 0 ? "" : ` Có thể là: ${found.options.join(", ")}.`;
           return { text: `${found.message}${options} Hãy chọn một thư mục rồi đề xuất lại.` };
         }
+        resolved?.();
+        if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
         cwd = found.cwd;
         because = hostText(input.language?.()).approvals.foundFrom(where, found.relPath);
       }
@@ -1160,6 +1191,9 @@ export function createRunCommandTool(
         guarded = judgment.envelope;
       }
 
+      // A steer may have arrived during project resolution or the guardrail check. No
+      // approval or effect may be created on the strength of the earlier request.
+      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
       if (decision.kind === "ask") {
         if (input.approvals === undefined) {
           return {
@@ -1562,7 +1596,7 @@ export function createAskUserTool(
         }
         const shown = fitHead(title, FORM_TITLE_MAX);
         return {
-          text: `Đã gửi một biểu mẫu để hỏi người dùng: “${shown}”. Câu trả lời sẽ đến ở lượt kế tiếp — kết thúc lượt này.`,
+          text: `Đã chuẩn bị biểu mẫu “${shown}”. Hãy kết thúc lượt này để hệ thống kiểm tra và hiển thị nếu được phép.`,
           hostCard: { type: "form-card", owner: "host", formId: newId("form"), title: shown, fields },
         };
       }

@@ -1,4 +1,4 @@
-import type { Suggestion } from "@clarkcant/contracts";
+import { conversationIdSchema, type Suggestion } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
 
@@ -16,4 +16,15 @@ export async function fetchSuggestions(client: GatewayClient): Promise<Suggestio
   } catch {
     return [];
   }
+}
+
+/** The one recent session must still be the offer pressed. Its timestamp and translated words can change. */
+export function suggestedConversationId(pressed: Suggestion, offers: readonly Suggestion[]): string | undefined {
+  const candidates = offers.filter((item) => item.source === "conversation" || item.suggestionId === pressed.suggestionId);
+  const [only] = candidates;
+  if (
+    pressed.source !== "conversation" || candidates.length !== 1 || only?.source !== "conversation" ||
+    only.suggestionId !== pressed.suggestionId || only.ref !== pressed.ref
+  ) return undefined;
+  return conversationIdSchema.safeParse(pressed.ref).data;
 }

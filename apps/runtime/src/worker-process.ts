@@ -1,14 +1,16 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import type { RunRecord } from "@clarkcant/contracts";
-import type { WorkerBriefEnvelope, WrittenFile } from "@clarkcant/app-worker";
+import type { WorkerBriefEnvelope, WorkerRunUsage, WrittenFile } from "@clarkcant/app-worker";
 import { BUILTIN_PROFILES, buildEnvironment, type ExecutionProfile } from "@clarkcant/execution-supervisor";
 
 import { stopTree } from "./process-tree.ts";
+import { parseWorkerUsage } from "./worker-usage.ts";
 
 /**
  * The environment profile a worker child runs under.
@@ -169,7 +171,7 @@ export interface WorkerProcessResult {
    * never reports usage at all, so a caller enforcing a token budget can tell "spent nothing" apart
    * from "this adapter does not say".
    */
-  usage?: { turns: number; tokens?: number };
+  usage?: WorkerRunUsage;
   /**
    * The files the worker's tools wrote, each with the SHA-256 (hex) of its last write. Optional for the same reason as
    * `usage`: a fake result predating it has none to report.
@@ -196,7 +198,8 @@ export async function runWorkerProcess(options: WorkerProcessOptions): Promise<W
   const briefPath = join(directory, "brief.json");
 
   try {
-    const channel = options.onCommand !== undefined || options.onBrowser !== undefined || options.onContext !== undefined;
+    const channel = options.onCommand !== undefined || options.onBrowser !== undefined || options.onContext !== undefined ||
+      (options.adapter === "real" && options.brief.writableFile !== undefined);
     // The worker is told which kinds this host answers, so it offers only the tools that can work.
     const hostChannels = [
       ...(options.onCommand === undefined ? [] : (["command"] as const)),
@@ -327,7 +330,7 @@ export async function runWorkerProcess(options: WorkerProcessOptions): Promise<W
       throw new Error(`the worker exited with code ${String(result.code)}: ${result.stderr.trim() || "no detail given"}`);
     }
 
-    const parsed = parseWorkerOutput(result.stdout);
+    const parsed = parseWorkerOutput(result.stdout, options.brief.maxTokens);
     return {
       adapter: parsed.adapter,
       adapterVersion: parsed.adapterVersion,
@@ -340,8 +343,10 @@ export async function runWorkerProcess(options: WorkerProcessOptions): Promise<W
     };
   } finally {
     try {
-      // Retried, because on Windows a worker being stopped still holds its working directory for a moment.
-      rmSync(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+      // Retried, because on Windows a worker being stopped still holds its working directory for a moment. The promise
+      // form on purpose: on Windows `rmSync` reports a held directory as `EBUSY` or `EPERM` at once and never runs its
+      // retries, while `rm` waits `retryDelay` longer after each failed attempt (about 1.5 s over five), off the event loop.
+      await rm(directory, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
     } catch {
       // A temporary directory left behind (it holds the brief, never a key) is not worth replacing the run's own result
       // or error with.
@@ -356,7 +361,7 @@ interface WorkerOutput {
   stopReason: string;
   withheldCapabilities: string[];
   record: RunRecord;
-  usage: { turns: number; tokens?: number };
+  usage: WorkerRunUsage;
   outputs: WrittenFile[];
 }
 
@@ -370,7 +375,7 @@ const MAX_WORKER_OUTPUTS = 64;
  * two writes, would otherwise turn into a `SyntaxError` from the middle of a dispatch. An unreadable
  * record is reported as exactly that.
  */
-function parseWorkerOutput(stdout: string): WorkerOutput {
+function parseWorkerOutput(stdout: string, maxTokens?: number): WorkerOutput {
   const start = stdout.indexOf("{");
   if (start < 0) throw new Error("the worker printed no record");
 
@@ -396,7 +401,7 @@ function parseWorkerOutput(stdout: string): WorkerOutput {
       ? output.withheldCapabilities.filter((one): one is string => typeof one === "string")
       : [],
     record: output.record as RunRecord,
-    usage: parseUsage(output.usage),
+    usage: parseWorkerUsage(output.usage, maxTokens),
     outputs: parseOutputs(output.outputs),
   };
 }
@@ -417,18 +422,6 @@ function parseOutputs(value: unknown): WrittenFile[] {
     outputs.push({ path, sha256 });
   }
   return outputs;
-}
-
-/**
- * `usage` the same way every other field here is read: a caller-supplied ceiling has something to
- * compare against only when the number is real, so a malformed or absent field falls back to "no
- * turns, no token count" rather than throwing partway through an otherwise-readable record.
- */
-function parseUsage(value: unknown): { turns: number; tokens?: number } {
-  if (value === null || typeof value !== "object") return { turns: 0 };
-  const usage = value as { turns?: unknown; tokens?: unknown };
-  const turns = typeof usage.turns === "number" ? usage.turns : 0;
-  return typeof usage.tokens === "number" ? { turns, tokens: usage.tokens } : { turns };
 }
 
 export const WORKER_PROCESS_STATUS = "implemented-process-dispatch";

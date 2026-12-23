@@ -52,8 +52,8 @@ export interface WorkView {
 export interface WorkSource {
   kind: Exclude<WorkKind, "background">;
   list(): WorkView[];
-  /** Stop one, answering whether it was running. */
-  cancel(workId: string): boolean;
+  /** A signal accepted (true) is a request. Only an owner that verified the end may answer "stopped". */
+  cancel(workId: string): boolean | "requested" | "stopped";
 }
 
 /**
@@ -82,7 +82,7 @@ export interface WorkJournal {
     kind: "background";
     conversationId: string;
     title: string;
-    requestText: string;
+    requestText?: string;
     state: "queued" | "running";
     attempt: number;
     effectful: boolean;
@@ -96,8 +96,8 @@ export interface BackgroundSubmission {
   workId?: string;
   conversationId: string;
   title: string;
-  /** What was asked, kept so a run the node lost to a restart can be asked again. */
-  requestText: string;
+  /** Saved for automatic recovery and manual retry. Omit when the work requires a fresh request. */
+  requestText?: string;
   /** Re-runs after a restart so far. Zero for new work. */
   attempt?: number;
   /**
@@ -122,14 +122,14 @@ export type SubmitOutcome =
       queued: number;
     };
 
-export type CancelOutcome = "stopped" | "dequeued" | "already-ended" | "unknown";
+export type CancelOutcome = "requested" | "stopped" | "dequeued" | "already-ended" | "unknown" | "failed" | "ambiguous";
 
 export interface WorkSupervisor {
   /** Admit one background request: running now, queued for a place, or refused because the queue is full. */
   submitBackground(input: BackgroundSubmission): SubmitOutcome;
   /** Stop one piece of work, of any kind, by the id a listing showed. */
   cancel(workId: string): CancelOutcome;
-  /** Stop every background run and empty the queue, answering how many there were. */
+  /** Stop every background run and empty the queue, counting only new cancellations. */
   cancelBackground(reason?: "stopped" | "shutdown"): number;
   /** Stop every registered source of one kind. */
   cancelKind(kind: Exclude<WorkKind, "background">): number;
@@ -292,13 +292,14 @@ export function createWorkSupervisor(
       open.controller.abort(
         new WorkAbort(reason, reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng việc này"),
       );
-      return "stopped";
+      // The run can still be unwinding. Its settlement records the outcome, including a failed deadline.
+      return "requested";
     }
     return undefined;
   };
 
   const cancelBackground = (reason: "stopped" | "shutdown" = "stopped"): number => {
-    const open = [...queue, ...running.values()];
+    const open = [...queue, ...running.values()].filter((entry) => !entry.controller.signal.aborted);
     for (const entry of open) cancelOpen(entry.workId, reason);
     return open.length;
   };
@@ -347,11 +348,10 @@ export function createWorkSupervisor(
           kind: "background",
           conversationId: input.conversationId,
           title,
-          requestText: input.requestText,
+          ...(input.requestText === undefined ? {} : { requestText: input.requestText }),
           state: "queued",
           attempt: input.attempt ?? 0,
-          // A background worker has no project root and only read-only tools (`createWorkerSession`), so nothing it
-          // does can change anything outside this node. That is what makes it safe to run again after a restart.
+          // Background work is read-only. Recovery also requires a saved request.
           effectful: false,
           startedAt: now(),
         }),
@@ -365,13 +365,25 @@ export function createWorkSupervisor(
     },
 
     cancel(workId) {
-      const own = cancelOpen(workId, "stopped");
-      if (own !== undefined) return own;
-      if (store.get(workId) !== undefined) return "already-ended";
+      // Resolve before acting. Trying each source's cancel as a lookup can stop a different owner or an unlisted task.
+      const background = store.get(workId);
+      let owner: WorkSource | undefined;
       for (const source of sources) {
-        if (source.cancel(workId)) return "stopped";
+        for (const view of source.list()) {
+          if (view.workId !== workId) continue;
+          if (background !== undefined || owner !== undefined) return "ambiguous";
+          owner = source;
+        }
       }
-      return "unknown";
+      if (background !== undefined) return cancelOpen(workId, "stopped") ?? "already-ended";
+      if (owner === undefined) return "unknown";
+      try {
+        const result = owner.cancel(workId);
+        if (result === false) return "failed";
+        return result === true ? "requested" : result;
+      } catch {
+        return "failed";
+      }
     },
 
     cancelBackground,

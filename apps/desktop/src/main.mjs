@@ -23,19 +23,22 @@
 import { app, BrowserWindow, dialog, ipcMain, Notification, screen, shell, session } from "electron";
 import { randomUUID } from "node:crypto";
 
-import { startSmokeNode } from "./smoke-node.mjs";
+import { SMOKE_FRAME_PATH, startSmokeNode } from "./smoke-node.mjs";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { dirname, join } from "node:path";
-import { readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { readFile, stat } from "node:fs/promises";
 import { basename } from "node:path";
 import {
   MAX_PICK_BYTES,
   createFileHandles,
+  dispositionFilename,
   fileRefusal,
   mimeForFileName,
   replaceKeepsType,
   reviewPickFileRequest,
+  reviewSaveDialog,
   reviewSaveFileRequest,
   writeFileWhole,
 } from "./file-bridge.mjs";
@@ -43,20 +46,44 @@ import {
 import {
   contentSecurityPolicy,
   createWindowOptions,
+  DETACHED_WINDOW_CHANNELS,
   IPC_CHANNELS,
   normalizeExternalUrl,
   reviewCredentialRequest,
   reviewDevServerUrl,
   reviewIpcCall,
   reviewNotificationTarget,
+  withContentSecurityPolicy,
 } from "./security.mjs";
 import {
+  BROKER_RELAY_VERBS,
+  COMPOSER_SURFACE_HEADER,
+  DETACHED_LEASE,
+  DETACHED_PERFORM_LIMITS,
   detachedBootstrap,
+  detachedPerforms,
   detachedWindowOptions,
+  redactDevSessionView,
+  RELAY_LIMITS,
+  relayBudget,
+  relayPackagesChanged,
   reviewDetachedBootstrap,
+  reviewDetachedBrokerRequest,
+  reviewDetachedDevSession,
+  reviewDetachedFrameAnswer,
+  reviewDetachedFrameRead,
   reviewDetachedIntent,
   reviewDetachedAppearance,
+  reviewDetachedSemanticPublish,
+  reviewDetachedStateSave,
+  reviewForwardedPerform,
+  runRelay,
+  superviseDetachedWindow,
+  tokenSessions,
+  widgetPath,
 } from "./detached-window.mjs";
+import { readDetachedComposition, readDetachedImage } from "./detached-composition.mjs";
+import { createNodeCaller } from "./node-call.mjs";
 import { COMPACT_MIN_SIZE } from "./window-mode.mjs";
 import { createElectronGeometryController, withFallbackController } from "./window-controller.mjs";
 import { createHyprlandWindowController } from "./hyprland-window-controller.mjs";
@@ -154,6 +181,14 @@ let nodeOriginUrl = rendererUrl;
  */
 let nodeIdentityOverride;
 
+/**
+ * How often the detached window's lease is refreshed.
+ *
+ * The production value is `DETACHED_LEASE.refreshMs`; the smoke test shortens it so a real refresh, and a refused one,
+ * happen inside a run that lasts seconds rather than minutes.
+ */
+let detachedLeaseRefreshMs = DETACHED_LEASE.refreshMs;
+
 /** Closing the window stops the window, not the work. Default is to keep running. */
 let keepRunningOnWindowClose = true;
 
@@ -171,6 +206,9 @@ const EXPECTED_BRIDGE_METHODS = Object.freeze([
   "getSession",
   "minimizeWindow",
   "notify",
+  "notifyPackagesChanged",
+  "forwardWidgetPerform",
+  "onArtifactAttached",
   "onNotificationClicked",
   "onWidgetReattached",
   "openExternal",
@@ -309,15 +347,25 @@ function liveShellWindow() {
 
 
 /**
- * Whether the window is full screen or minimized, read off the window.
+ * The controller owns the mode. The OS owns full screen and minimize.
  *
  * Pushed to the renderer on every change as well as answered to a request, because the operating system can
  * change either one without asking the client: a keyboard shortcut, a click on the dock, a display going away.
  */
 function windowState(window) {
-  return { ok: true, fullScreen: window.isFullScreen(), minimized: window.isMinimized() };
+  return { ok: true, mode: windowController.currentMode(), fullScreen: window.isFullScreen(), minimized: window.isMinimized() };
 }
 
+// A mode can change without a resize (including a compositor clamping the requested size).
+// Publish the settled state for every caller, including spoken commands and notification clicks.
+async function publishWindowMode(request) {
+  const window = liveShellWindow();
+  const answer = await request;
+  if (answer.ok && window && window === liveShellWindow() && !window.webContents.isDestroyed()) {
+    window.webContents.send("desktop:windowStateChanged", windowState(window));
+  }
+  return answer;
+}
 
 /**
  * Answer a channel only after the call has passed review.
@@ -337,6 +385,13 @@ function handle(channel, handler) {
       // In development a refused bridge call is the usual reason a window shows "not connected", so say which.
       if (devMode) process.stderr.write(`ipc ${channel} refused: ${review.reason}\n`);
       return { ok: false, refused: review.reason };
+    }
+    /*
+     * A detached window's verb is answered only for the window the host opened, compared by the contents themselves
+     * rather than by address: another window that loaded the same URL is not the window the instance was handed to.
+     */
+    if (DETACHED_WINDOW_CHANNELS.includes(channel) && (detached === undefined || event.sender !== detached.window.webContents)) {
+      return { ok: false, refused: "this window is not showing a detached instance" };
     }
     return await handler(...args);
   });
@@ -388,31 +443,141 @@ function readNodeSession() {
  *
  * The host holds the credential so the detached renderer never does: the window asks for an action, and this
  * performs it. That is the whole reason a window with no token can still act — and the reason the token must not
- * travel with the bootstrap.
+ * travel with the bootstrap. A refusal keeps the node's `code` and details (`node-call.mjs`).
  */
-async function callNode(path, init) {
-  const session = readNodeSession();
-  if (!session.ok) return { ok: false, refused: session.refused };
+const callNode = createNodeCaller({ readSession: readNodeSession });
+
+/** The live-owner route of the instance a detached window shows. */
+function liveOwnerPath(open) {
+  return widgetPath(open, "/live-owner");
+}
+
+/** A node refusal as a relay answers it: the node's own code and details, so the window maps it as the shell would. */
+function relayRefusal(result) {
+  return { ok: false, refused: result.refused, code: result.code, details: result.details ?? {} };
+}
+
+/**
+ * Run one relay for the detached window under its budget, against the window that asked.
+ *
+ * The budget is the window's own, so a window reopened starts afresh; a call over it is refused at once. `run` gets the
+ * only node caller a relay uses, bound to the verb's time limit, so a node that never answers frees the slot with
+ * `NODE_TIMEOUT`. A call that settles after its window closed answers as refused, because what it would hand back
+ * belongs to a window that is gone.
+ */
+async function relayForDetached(verb, run) {
+  const open = detached;
+  if (open === undefined) return { ok: false, refused: "this window is not showing a detached instance" };
+  return runRelay(open.budget, verb, callNode, async (call) => {
+    const answer = await run(open, call);
+    if (detached !== open) return { ok: false, refused: "the widget window closed before the node answered", code: "WINDOW_CLOSED", details: {} };
+    return answer;
+  });
+}
+
+/**
+ * End every token session a detached window's frames were issued tokens under, so the node revokes what they were given.
+ *
+ * Run when the window closes — after the lease is released and before the conversation is told — and when a read shows
+ * the frame's document replaced, whose frame is remounted under a session of its own. The host's own cleanup, so it
+ * spends from no budget; each call is bounded in time, and a token whose revoke the node never hears lapses at its expiry.
+ */
+async function endTokenSessions(open) {
+  const sessions = open.tokens.drain();
+  await Promise.allSettled(
+    sessions.map((session) =>
+      callNode(widgetPath(open, `/browser-tokens/${encodeURIComponent(session)}`), {
+        method: "DELETE",
+        timeoutMs: RELAY_LIMITS.tokens.timeoutMs,
+      }),
+    ),
+  );
+}
+
+/** A desktop dialog's refusal (`fileRefusal`) as a relay answers it: marked, so the window words it as the desktop's. */
+function desktopRefusal(refusal) {
+  return { ...refusal, desktop: true };
+}
+
+/**
+ * Close the detached window, if one is open, and wait until its lease has been given back.
+ *
+ * Bounded: a node that does not answer the release must not hold the app open, and the lease lapses on its own.
+ */
+async function closeDetachedWindow() {
+  const open = detached;
+  if (open === undefined) return;
+  open.window.close();
+  await Promise.race([open.lease.released, new Promise((resolve) => setTimeout(resolve, 2_000))]);
+}
+
+/**
+ * The OS file picker, parented to the window that asked: the conversation's, or a detached widget window's.
+ *
+ * Answers the chosen file's bare name, the type its name says and its bytes, and — for this process only — its path, so
+ * the caller can remember it under a handle or for a later "replace". Every failure is a fixed code (`fileRefusal`):
+ * the error a file system gives names the path.
+ */
+async function pickFileIn(window, input) {
+  const review = reviewPickFileRequest(input);
+  if (!review.allowed) return fileRefusal("INVALID_REQUEST");
+  if (window === undefined || window.isDestroyed()) return fileRefusal("NO_WINDOW");
+  const outcome = await dialog.showOpenDialog(window, {
+    title: review.title,
+    properties: ["openFile"],
+    ...(review.filters.length === 0 ? {} : { filters: review.filters }),
+  });
+  if (outcome.canceled || outcome.filePaths.length === 0) return { ok: true, canceled: true };
+  const chosen = outcome.filePaths[0];
+  // A file that vanished, is locked or cannot be read answers with a code: the error's message names the path.
+  let bytes;
   try {
-    const response = await fetch(`${session.baseUrl}${path}`, {
-      method: init?.method ?? "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization: `Bearer ${session.token}`,
-      },
-      ...(init?.body === undefined ? {} : { body: JSON.stringify(init.body) }),
-    });
-    const body = await response.json().catch(() => undefined);
-    if (!response.ok) {
-      const reason = typeof body?.error?.message === "string" ? body.error.message : `status ${response.status}`;
-      return { ok: false, refused: `the node refused: ${reason}` };
-    }
-    return { ok: true, body };
-  } catch (error) {
-    // Named rather than swallowed: "the node is not answering" and "the node said no" are different, and only
-    // one of them is worth retrying.
-    return { ok: false, refused: `the node could not be reached (${error?.code ?? "unreachable"})` };
+    const info = await stat(chosen);
+    if (!info.isFile()) return fileRefusal("NOT_A_FILE");
+    if (info.size > MAX_PICK_BYTES) return fileRefusal("FILE_TOO_LARGE");
+    bytes = await readFile(chosen);
+  } catch (cause) {
+    return fileRefusal("READ_FAILED", cause);
   }
+  if (bytes.byteLength > MAX_PICK_BYTES) return fileRefusal("FILE_TOO_LARGE");
+  const name = basename(chosen);
+  return { ok: true, canceled: false, file: { name, mimeType: mimeForFileName(name), bytes }, path: chosen };
+}
+
+/**
+ * Save bytes where the person chooses, in dialogs parented to the window that asked.
+ *
+ * Save As always asks where. Given `replacePath` — a file this person picked earlier — it writes back over it instead,
+ * after asking, and only with bytes of that file's type. The answer is whether the file was saved and under which bare
+ * name, never where.
+ */
+async function saveFileIn(window, review, bytes, replacePath) {
+  if (window === undefined || window.isDestroyed()) return fileRefusal("NO_WINDOW");
+  let target;
+  if (replacePath !== undefined) {
+    target = replacePath;
+    // Replacing keeps the file's type: a PDF written over notes.md would no longer open as what its name says.
+    if (!replaceKeepsType(basename(target), review.mimeType)) return fileRefusal("REPLACE_TYPE_MISMATCH");
+    const confirm = await dialog.showMessageBox(window, {
+      type: "question",
+      title: review.dialog.replaceTitle,
+      message: review.dialog.replaceMessage.replace("{name}", basename(target)),
+      buttons: [review.dialog.cancel, review.dialog.replace],
+      defaultId: 0,
+      cancelId: 0,
+    });
+    if (confirm.response !== 1) return { ok: true, canceled: true };
+  } else {
+    const outcome = await dialog.showSaveDialog(window, { defaultPath: review.suggestedName, filters: review.filters });
+    if (outcome.canceled || outcome.filePath === undefined || outcome.filePath === "") return { ok: true, canceled: true };
+    target = outcome.filePath;
+  }
+  try {
+    await writeFileWhole(target, bytes, { createOnly: review.createOnly });
+  } catch (cause) {
+    return fileRefusal("WRITE_FAILED", cause);
+  }
+  return { ok: true, canceled: false, saved: true, name: basename(target) };
 }
 
 function registerHandlers() {
@@ -455,7 +620,7 @@ function registerHandlers() {
       // Out of the bar or the orb first, through the same controller as `desktop:restoreWindow`, so the two cannot
       // drift apart. A click while expanded leaves the window alone, as clicking any visible window would.
       try {
-        await windowController.restoreIfCollapsed();
+        await publishWindowMode(windowController.restoreIfCollapsed());
       } catch (cause) {
         process.stderr.write(`notification click: window not restored (${cause instanceof Error ? cause.message : String(cause)})\n`);
       }
@@ -491,33 +656,13 @@ function registerHandlers() {
    * this file later, and names it by the handle minted here; the path stays in `fileHandles`.
    */
   handle("desktop:pickFile", async (input) => {
-    const review = reviewPickFileRequest(input);
-    if (!review.allowed) return fileRefusal("INVALID_REQUEST");
-    const window = liveShellWindow();
-    if (window === undefined) return fileRefusal("NO_WINDOW");
-    const outcome = await dialog.showOpenDialog(window, {
-      title: review.title,
-      properties: ["openFile"],
-      ...(review.filters.length === 0 ? {} : { filters: review.filters }),
-    });
-    if (outcome.canceled || outcome.filePaths.length === 0) return { ok: true, canceled: true };
-    const chosen = outcome.filePaths[0];
-    // A file that vanished, is locked or cannot be read answers with a code: the error's message names the path.
-    let bytes;
-    try {
-      const info = await stat(chosen);
-      if (!info.isFile()) return fileRefusal("NOT_A_FILE");
-      if (info.size > MAX_PICK_BYTES) return fileRefusal("FILE_TOO_LARGE");
-      bytes = await readFile(chosen);
-    } catch (cause) {
-      return fileRefusal("READ_FAILED", cause);
-    }
-    if (bytes.byteLength > MAX_PICK_BYTES) return fileRefusal("FILE_TOO_LARGE");
-    const name = basename(chosen);
+    const picked = await pickFileIn(liveShellWindow(), input);
+    if (!picked.ok || picked.canceled) return picked;
+    const { name, mimeType, bytes } = picked.file;
     return {
       ok: true,
       canceled: false,
-      file: { name, mimeType: mimeForFileName(name), contentBase64: bytes.toString("base64"), handle: fileHandles.remember(chosen) },
+      file: { name, mimeType, contentBase64: bytes.toString("base64"), handle: fileHandles.remember(picked.path) },
     };
   });
 
@@ -533,32 +678,12 @@ function registerHandlers() {
     if (!review.allowed) return fileRefusal("INVALID_REQUEST");
     const window = liveShellWindow();
     if (window === undefined) return fileRefusal("NO_WINDOW");
-    let target;
+    let replacePath;
     if (review.replaceHandle !== undefined) {
-      target = fileHandles.pathFor(review.replaceHandle);
-      if (target === undefined) return fileRefusal("HANDLE_UNKNOWN");
-      // Replacing keeps the file's type: a PDF written over notes.md would no longer open as what its name says.
-      if (!replaceKeepsType(basename(target), review.mimeType)) return fileRefusal("REPLACE_TYPE_MISMATCH");
-      const confirm = await dialog.showMessageBox(window, {
-        type: "question",
-        title: review.dialog.replaceTitle,
-        message: review.dialog.replaceMessage.replace("{name}", basename(target)),
-        buttons: [review.dialog.cancel, review.dialog.replace],
-        defaultId: 0,
-        cancelId: 0,
-      });
-      if (confirm.response !== 1) return { ok: true, canceled: true };
-    } else {
-      const outcome = await dialog.showSaveDialog(window, { defaultPath: review.suggestedName, filters: review.filters });
-      if (outcome.canceled || outcome.filePath === undefined || outcome.filePath === "") return { ok: true, canceled: true };
-      target = outcome.filePath;
+      replacePath = fileHandles.pathFor(review.replaceHandle);
+      if (replacePath === undefined) return fileRefusal("HANDLE_UNKNOWN");
     }
-    try {
-      await writeFileWhole(target, Buffer.from(input.contentBase64, "base64"));
-    } catch (cause) {
-      return fileRefusal("WRITE_FAILED", cause);
-    }
-    return { ok: true, canceled: false, saved: true, name: basename(target) };
+    return saveFileIn(window, review, Buffer.from(input.contentBase64, "base64"), replacePath);
   });
   handle("desktop:requestCredential", async (input) => {
     const review = reviewCredentialRequest(input);
@@ -597,10 +722,10 @@ function registerHandlers() {
     // channel's own behaviour (a full-screen window ignores new bounds, so the voice bar would never appear).
     return action.type === "set-always-on-top"
       ? await windowController.setPinned(action.value === true)
-      : await windowController.setMode(action.type === "enter-compact" ? "compact" : "normal", {
+      : await publishWindowMode(windowController.setMode(action.type === "enter-compact" ? "compact" : "normal", {
           exitFullScreen: true,
           reassertPin: true,
-        });
+        }));
   });
 
   /*
@@ -610,7 +735,8 @@ function registerHandlers() {
    * ask for geometry off the edge of the screen or larger than the display. The answer reports what the window actually
    * has afterwards, read back off the window, and which parts this desktop could not honour at all.
    */
-  handle("desktop:setWindowMode", async (mode) => windowController.setMode(mode));
+  handle("desktop:setWindowMode", async (mode) =>
+    publishWindowMode(windowController.setMode(mode, { exitFullScreen: mode === "orb" })));
 
   /*
    * A named size, with the mode left alone.
@@ -627,7 +753,7 @@ function registerHandlers() {
    * The remembered bounds live in this process, so a reload that loses the renderer's idea of where the window
    * was does not also lose the window's own position.
    */
-  handle("desktop:restoreWindow", async () => windowController.restore());
+  handle("desktop:restoreWindow", async () => publishWindowMode(windowController.restore()));
 
   /*
    * Bring the window forward.
@@ -671,7 +797,7 @@ function registerHandlers() {
    * track of for us; entering it from the voice bar grows the conversation first, because a full-screen voice
    * bar is a very large empty strip.
    */
-  handle("desktop:setFullScreen", async (value) => windowController.setFullscreen(value));
+  handle("desktop:setFullScreen", async (value) => publishWindowMode(windowController.setFullscreen(value)));
 
   /** The window part of the status, or `null` when there is no window left to describe. */
   async function describeShellWindow() {
@@ -689,6 +815,7 @@ function registerHandlers() {
     contextIsolation: true,
     nodeIntegration: false,
     sandboxed: true,
+    supportsCreateOnlySave: true,
     keepRunningOnWindowClose,
     // Read off the window, so a renderer that reloaded learns what the window is rather than assuming the default:
     // the chrome's pin toggle assumed "not pinned" after a reload, and pressing it pinned a window that already was.
@@ -731,9 +858,15 @@ function registerHandlers() {
     );
     if (!reviewed.ok) return { ok: false, refused: reviewed.reason };
 
+    /*
+     * The detached window is the conversation's own document at `?detached=1`, so it frames what the conversation may
+     * frame under the same policy. In every real run that document is `rendererUrl`; the smoke test serves it from its
+     * stand-in node (`shellDocumentUrl`), and a window opened at the bundled posture document instead could frame nothing.
+     */
+    const detachedBase = shellDocumentUrl;
     let address;
     try {
-      address = new URL(rendererUrl);
+      address = new URL(detachedBase);
     } catch {
       // A shell not loaded from a URL has no address to open a child window at, and a refusal says so rather
       // than throwing inside a handler where nobody would see it.
@@ -749,7 +882,7 @@ function registerHandlers() {
 
     window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
     window.webContents.on("will-navigate", (event, target) => {
-      if (!target.startsWith(rendererUrl)) event.preventDefault();
+      if (!target.startsWith(detachedBase)) event.preventDefault();
     });
     /*
      * The same two listeners the shell window has, and for the same reason: a preload that fails to load is silent
@@ -766,36 +899,85 @@ function registerHandlers() {
 `);
     });
 
-    detached = { window, url, bootstrap: reviewed.bootstrap, conversationId, instanceId, ownerToken: randomUUID() };
-
+    const opened = {
+      window,
+      url,
+      bootstrap: reviewed.bootstrap,
+      conversationId,
+      instanceId,
+      ownerToken: randomUUID(),
+      lease: undefined,
+      // Every relay this window asks for spends from this, and it goes with the window.
+      budget: relayBudget(),
+      // The token sessions this window's frames were issued under, ended when it closes or its frame is replaced.
+      tokens: tokenSessions(),
+      // The file the person last picked in this window, so a save may write back over it. Never sent to the window.
+      picked: undefined,
+      /*
+       * Clark's performs pushed to this window and not yet answered. The host posts each report to the node, under the
+       * id the node sent; a window that cannot be sent anything any more is not pushed to.
+       */
+      performs: detachedPerforms({
+        send: (push) => {
+          if (window.isDestroyed() || window.webContents.isDestroyed()) return false;
+          window.webContents.send("detached:perform", push);
+          return true;
+        },
+        report: (performId, report) =>
+          callNode(`/app-intents/widget-perform/${encodeURIComponent(performId)}`, {
+            method: "POST",
+            body: report,
+            timeoutMs: DETACHED_PERFORM_LIMITS.reportTimeoutMs,
+          }),
+      }),
+    };
+    detached = opened;
     /*
-     * Closing the window is a reattach whether or not anybody clicked anything.
+     * Claimed after the window loads, and only if it is still open; refreshed for as long as it stays open, with the
+     * conversation's own numbers. A refresh refused because another surface holds the instance now means this window
+     * shows something it no longer owns, so it closes and the conversation takes the widget back — and is told, by
+     * its own claim, where the widget is shown instead.
      *
-     * An instance cannot be left ownerless by a window that simply disappeared, so the lease is released here and
-     * the shell is told to take the instance back. The close path and the explicit attach path are the same path.
+     * Closing the window is a reattach whether or not anybody clicked anything. An instance cannot be left ownerless
+     * by a window that simply disappeared, so the lease is released and the shell is told to take the instance back.
+     * The close path and the explicit attach path are the same path. The shell is told once the release has settled,
+     * or once its bound has passed: told earlier, its claim would meet this window's lease still in place; never told,
+     * the widget would stay read-only with no window open.
      */
-    window.on("closed", () => {
-      const closed = detached;
-      detached = undefined;
-      if (closed !== undefined) {
-        void callNode(`/conversations/${closed.conversationId}/widgets/${closed.instanceId}/live-owner`, {
-          method: "DELETE",
-          body: { ownerToken: closed.ownerToken },
-        });
-      }
-      shellWindow?.webContents.send("desktop:widgetReattached", { instanceRef: closed?.instanceId ?? "" });
+    opened.lease = superviseDetachedWindow({
+      window,
+      isCurrent: () => detached === opened,
+      claim: () =>
+        callNode(liveOwnerPath(opened), {
+          method: "POST",
+          body: { ownerToken: opened.ownerToken, surface: "detached", leaseMs: DETACHED_LEASE.leaseMs },
+        }),
+      release: () => callNode(liveOwnerPath(opened), { method: "DELETE", body: { ownerToken: opened.ownerToken } }),
+      // After the release and before the conversation is told: every token the window's frames were given is revoked.
+      afterRelease: () => endTokenSessions(opened),
+      refreshMs: detachedLeaseRefreshMs,
+      onClosed: () => {
+        if (detached === opened) detached = undefined;
+        // A perform the window took and never answered is reported now, so the node does not wait out its own bound.
+        opened.performs.abandon();
+      },
+      onEnded: () => {
+        // The conversation window may be the reason this one closed, and a destroyed window has no page to tell.
+        liveShellWindow()?.webContents.send("desktop:widgetReattached", { instanceRef: opened.instanceId });
+      },
     });
     window.once("ready-to-show", () => window.show());
-    await window.loadURL(url);
-
-    const claimed = await callNode(`/conversations/${conversationId}/widgets/${instanceId}/live-owner`, {
-      method: "POST",
-      body: { ownerToken: detached.ownerToken, surface: "detached" },
-    });
-    if (!claimed.ok) {
-      window.close();
-      return { ok: false, refused: claimed.refused };
+    try {
+      await window.loadURL(url);
+    } catch (cause) {
+      // A page that failed to load shows nothing and claims nothing. Closing it hands the widget back through the same
+      // path as any close, and the conversation says why the window did not open.
+      if (!window.isDestroyed()) window.close();
+      return { ok: false, refused: `the widget window did not load: ${cause instanceof Error ? cause.message : String(cause)}` };
     }
+
+    const claimed = await opened.lease.begin();
+    if (!claimed.ok) return { ok: false, refused: claimed.refused };
     return { ok: true, detached: { instanceRef: instanceId, title: reviewed.bootstrap.title } };
   });
 
@@ -822,6 +1004,16 @@ function registerHandlers() {
     return { ok: true, bootstrap: reviewed.bootstrap };
   });
 
+  handle("detached:composition.read", async (...args) => {
+    if (args.length !== 0) return { ok: false, refused: "a composition read takes no arguments" };
+    return relayForDetached("composition.read", (open, call) => readDetachedComposition(open, call, () => detached === open));
+  });
+
+  handle("detached:image.read", async (...args) => {
+    if (args.length !== 1) return { ok: false, refused: "an image read takes one import reference" };
+    return relayForDetached("image.read", (open, call) => readDetachedImage(open, call, () => detached === open, args[0]));
+  });
+
   /*
    * An action the detached window asked for, performed by the host.
    *
@@ -839,25 +1031,317 @@ function registerHandlers() {
       // A window that could act on an instance other than the one it shows would have reach beyond its own view.
       return { ok: false, refused: "this window may only act on the instance it is showing" };
     }
-    const bindings = detached.bootstrap.live?.bindings;
-    const binding = Array.isArray(bindings)
-      ? bindings.find((entry) => entry?.actionBindingId === intent.actionBindingId)
-      : undefined;
-    if (binding === undefined) return { ok: false, refused: "that action is not bound on this instance" };
-
-    const result = await callNode(`/conversations/${detached.conversationId}/widgets/${detached.instanceId}/actions`, {
-      method: "POST",
-      body: {
-        instanceId: detached.instanceId,
-        actionBindingId: intent.actionBindingId,
-        expectedRevision: intent.expectedRevision,
-        expectedBindingDigest: binding.bindingDigest,
-        input: intent.input ?? {},
-        invocationId: randomUUID(),
-      },
+    return relayForDetached("intent", async (open, call) => {
+      // The bindings of the newest read the host made, so a digest the node changed since the window opened is the one
+      // sent — and a binding the node no longer holds is refused here.
+      const bindings = open.bootstrap.live?.bindings;
+      const binding = Array.isArray(bindings)
+        ? bindings.find((entry) => entry?.actionBindingId === intent.actionBindingId)
+        : undefined;
+      if (binding === undefined) return { ok: false, refused: "that action is not bound on this instance", code: "ACTION_UNBOUND", details: {} };
+      const result = await call(widgetPath(open, "/actions"), {
+        method: "POST",
+        // A press in this window is the person's, as it is in the conversation.
+        headers: { [COMPOSER_SURFACE_HEADER]: "composer" },
+        body: {
+          instanceId: open.instanceId,
+          actionBindingId: intent.actionBindingId,
+          expectedRevision: intent.expectedRevision,
+          expectedBindingDigest: binding.bindingDigest,
+          input: intent.input ?? {},
+          // The frame's own key when it sent one, so its retry of a press is one effect; a fresh one per attempt otherwise.
+          invocationId: intent.invocationId ?? randomUUID(),
+        },
+      });
+      if (open.bootstrap.live?.kind === "composition") {
+        // A widget action can also return the conversation timeline. Only the next revision belongs here.
+        if (!result.ok) return { ok: false, refused: result.refused, code: result.code };
+        const revision = result.body?.revision;
+        return { ok: true, result: Number.isSafeInteger(revision) && revision >= 0 ? { revision } : {} };
+      }
+      if (!result.ok) return relayRefusal(result);
+      // Match the isolated frame transport without passing the surrounding conversation across IPC.
+      const approvalId = result.body?.approvalRequired?.approvalId;
+      const output = result.body?.output;
+      return {
+        ok: true,
+        result: {
+          ...(typeof approvalId === "string" ? { approvalRequired: { approvalId } } : {}),
+          ...(typeof output === "string" ? { output } : {}),
+        },
+      };
     });
-    if (!result.ok) return { ok: false, refused: result.refused };
-    return { ok: true, result: result.body };
+  });
+
+  /*
+   * The relays a widget in its own frame needs, each performed by the host with its own credential against the one
+   * instance this window was opened for. The window names no id and holds no token; the node re-authorizes every call.
+   */
+
+  /*
+   * A fresh read of the instance: a new grant in the frame URL every time, never a cached one. The answer is checked to
+   * be this instance, still in its own frame, with a URL on the node; the bindings the host resolves digests from and
+   * the dev session it reads are refreshed from it.
+   */
+  handle("detached:frame.read", async (raw) => {
+    const reviewed = reviewDetachedFrameRead(raw);
+    if (!reviewed.ok) return { ok: false, refused: reviewed.reason };
+    return relayForDetached("frame.read", async (open, call) => {
+      const session = readNodeSession();
+      if (!session.ok) return { ok: false, refused: session.refused, code: "NO_NODE_SESSION", details: {} };
+      const result = await call(widgetPath(open, "/live"), { method: "GET" });
+      if (!result.ok) return relayRefusal(result);
+      const answer = reviewDetachedFrameAnswer(result.body, { instanceId: open.instanceId, baseUrl: session.baseUrl });
+      if (!answer.ok) return { ok: false, refused: answer.reason, code: "FRAME_READ_REFUSED", details: {} };
+      /*
+       * A different document is a new generation of the widget: the window remounts its frame under a new token
+       * session, so whatever the old one was given is revoked now rather than when the window closes.
+       */
+      const before = open.bootstrap.live?.frame?.document;
+      if (before !== undefined && before !== answer.live.frame?.document) await endTokenSessions(open);
+      open.bootstrap = { ...open.bootstrap, live: answer.live };
+      return { ok: true, live: answer.live };
+    });
+  });
+
+  // A state write the frame made. No surface header: the widget wrote it, not the person.
+  handle("detached:state.save", async (raw) => {
+    const reviewed = reviewDetachedStateSave(raw);
+    if (!reviewed.ok) return { ok: false, refused: reviewed.reason };
+    return relayForDetached("state.save", async (open, call) => {
+      const result = await call(widgetPath(open, "/state"), { method: "POST", body: reviewed.write });
+      if (!result.ok) return relayRefusal(result);
+      return { ok: true, saved: result.body };
+    });
+  });
+
+  // What the frame says it shows, bounded in size, and in time as every relay is.
+  handle("detached:semantic.publish", async (raw) => {
+    const reviewed = reviewDetachedSemanticPublish(raw);
+    if (!reviewed.ok) return { ok: false, refused: reviewed.reason };
+    return relayForDetached("semantic.publish", async (open, call) => {
+      const result = await call(widgetPath(open, "/semantic"), {
+        method: "POST",
+        body: { proposal: reviewed.proposal },
+      });
+      if (!result.ok) return relayRefusal(result);
+      return { ok: true };
+    });
+  });
+
+  /*
+   * The status of the widget dev session whose build the frame runs: the session the host's newest read named, read
+   * only, and without the developer's folder path — in its own field or inside a build message — or where the session
+   * is placed. The conversation still shows those.
+   */
+  handle("detached:dev.session", async (raw) => {
+    const reviewed = reviewDetachedDevSession(raw);
+    if (!reviewed.ok) return { ok: false, refused: reviewed.reason };
+    return relayForDetached("dev.session", async (open, call) => {
+      const sessionId = open.bootstrap.live?.development?.sessionId;
+      if (typeof sessionId !== "string" || sessionId === "") {
+        return { ok: false, refused: "this widget is not running a widget dev session's build", code: "NO_DEV_SESSION", details: {} };
+      }
+      const result = await call(`/widget-dev/sessions/${encodeURIComponent(sessionId)}`, { method: "GET" });
+      if (!result.ok) return relayRefusal(result);
+      if (result.body === null || typeof result.body !== "object" || Array.isArray(result.body)) {
+        return { ok: false, refused: "the node's session status is not an object", code: "MALFORMED_RESPONSE", details: {} };
+      }
+      return { ok: true, view: redactDevSessionView(result.body) };
+    });
+  });
+
+  /*
+   * Files, jobs and browser tokens for the frame, each a verb of its own bound to the instance this window was opened
+   * for. The window names an artifact, a job or its frame's token session, never the instance or the conversation; the
+   * node checks this instance's grant on every call, as it does for the conversation's.
+   */
+
+  /** Register one file, job or token relay: reviewed, then run under the window's budget against its own instance. */
+  const brokerRelay = (verb, run) =>
+    handle(`detached:${verb}`, async (raw) => {
+      const reviewed = reviewDetachedBrokerRequest(verb, raw);
+      if (!reviewed.ok) return { ok: false, refused: reviewed.reason, code: "RELAY_REFUSED", details: {} };
+      return relayForDetached(verb, (open, call) => run(open, call, reviewed.payload));
+    });
+  const artifactPath = (open, artifactId, rest = "") => widgetPath(open, `/artifacts/${encodeURIComponent(artifactId)}${rest}`);
+  /** An answer naming an artifact: the reference the node gave, passed on. The window parses it as the shell does. */
+  const refAnswer = (result) => (result.ok ? { ok: true, artifactRef: result.body?.artifactRef } : relayRefusal(result));
+
+  /*
+   * A file the person picks for the widget, in the OS dialog parented to this window. The bytes go from the disk to the
+   * node without entering the renderer, and what comes back is the node's reference and the file's bare name — never
+   * its path, which this process keeps for a later "replace".
+   */
+  brokerRelay("artifacts.pick", async (open, call, payload) => {
+    const picked = await pickFileIn(open.window, payload);
+    if (!picked.ok) return desktopRefusal(picked);
+    if (picked.canceled) return { ok: true, canceled: true };
+    const { name, mimeType, bytes } = picked.file;
+    const result = await call(widgetPath(open, "/artifacts/pick"), {
+      method: "POST",
+      body: { accept: payload.accept ?? [], name, mimeType, contentBase64: bytes.toString("base64") },
+    });
+    if (!result.ok) return relayRefusal(result);
+    const ref = result.body?.artifactRef;
+    // Remembered as the node typed it, which is what decides whether a later file may be written over it.
+    open.picked = { path: picked.path, mimeType: typeof ref?.mimeType === "string" ? ref.mimeType : mimeType };
+    return { ok: true, canceled: false, artifactRef: ref, original: { name } };
+  });
+
+  brokerRelay("artifacts.describe", async (open, call, payload) =>
+    refAnswer(await call(artifactPath(open, payload.artifactId), { method: "GET" })),
+  );
+
+  brokerRelay("artifacts.create", async (open, call, payload) =>
+    refAnswer(await call(widgetPath(open, "/artifacts"), { method: "POST", body: payload })),
+  );
+
+  brokerRelay("artifacts.read", async (open, call, payload) => {
+    const query = `?offset=${String(payload.offset)}&length=${String(payload.length)}`;
+    const result = await call(artifactPath(open, payload.artifactId, `/content${query}`), { method: "GET" });
+    if (!result.ok) return relayRefusal(result);
+    return { ok: true, artifactRef: result.body?.artifactRef, contentBase64: result.body?.contentBase64, eof: result.body?.eof };
+  });
+
+  brokerRelay("artifacts.write", async (open, call, payload) =>
+    refAnswer(
+      await call(artifactPath(open, payload.artifactId, "/chunks"), {
+        method: "POST",
+        body: { offset: payload.offset, contentBase64: payload.chunkBase64 },
+      }),
+    ),
+  );
+
+  brokerRelay("artifacts.finalize", async (open, call, payload) =>
+    refAnswer(await call(artifactPath(open, payload.artifactId, "/finalize"), { method: "POST", body: {} })),
+  );
+
+  /*
+   * Save As, or writing back over the file the person picked in this window, in dialogs parented to it. The artifact is
+   * described through this instance first, so only a file the widget was given or made can be saved; the bytes come
+   * from the node to this process and go to the disk without entering the renderer.
+   */
+  brokerRelay("artifacts.export", async (open, call, payload) => {
+    const described = await call(artifactPath(open, payload.artifactId), { method: "GET" });
+    if (!described.ok) return relayRefusal(described);
+    const exported = await call(`/artifacts/${encodeURIComponent(payload.artifactId)}/export`, {
+      method: "POST",
+      body: { suggestedName: payload.suggestedName },
+      binary: true,
+    });
+    if (!exported.ok) return relayRefusal(exported);
+    // The type the node sent the bytes as, which is what the file is named and checked by.
+    const sent = exported.contentType.split(";")[0]?.trim().toLowerCase() ?? "";
+    const mimeType = sent === "" ? described.body?.artifactRef?.mimeType : sent;
+    const review = reviewSaveDialog({
+      mimeType,
+      suggestedName: dispositionFilename(exported.contentDisposition) ?? payload.suggestedName,
+      labels: payload.labels,
+    });
+    if (!review.allowed) return desktopRefusal(fileRefusal("INVALID_REQUEST"));
+    if (payload.replace === true && open.picked === undefined) return desktopRefusal(fileRefusal("HANDLE_UNKNOWN"));
+    const saved = await saveFileIn(open.window, review, exported.bytes, payload.replace === true ? open.picked.path : undefined);
+    return saved.ok ? saved : desktopRefusal(saved);
+  });
+
+  /*
+   * Offer a finalized file to the conversation. The conversation window is told, so the chip appears in its composer
+   * where the person decides whether to send it; this window only learns that it was attached.
+   */
+  brokerRelay("artifacts.attach", async (open, call, payload) => {
+    const result = await call(artifactPath(open, payload.artifactId, "/attach"), {
+      method: "POST",
+      body: payload.name === undefined ? {} : { name: payload.name },
+    });
+    if (!result.ok) return relayRefusal(result);
+    const attachmentRef = result.body?.attachmentRef;
+    // With the conversation it belongs to, so a shell now showing another one does not put the file in that composer.
+    liveShellWindow()?.webContents.send("desktop:artifactAttached", { conversationId: open.conversationId, attachmentRef });
+    return { ok: true, artifactRef: result.body?.artifactRef, attachmentRef };
+  });
+
+  brokerRelay("artifacts.discard", async (open, call, payload) => {
+    const result = await call(artifactPath(open, payload.artifactId), { method: "DELETE" });
+    return result.ok ? { ok: true } : relayRefusal(result);
+  });
+
+  const jobPath = (open, jobId) => widgetPath(open, `/jobs/${encodeURIComponent(jobId)}`);
+  brokerRelay("jobs.get", async (open, call, payload) => {
+    const result = await call(jobPath(open, payload.jobId), { method: "GET" });
+    return result.ok ? { ok: true, job: result.body?.job } : relayRefusal(result);
+  });
+  brokerRelay("jobs.list", async (open, call) => {
+    const result = await call(widgetPath(open, "/jobs"), { method: "GET" });
+    return result.ok ? { ok: true, jobs: result.body?.jobs } : relayRefusal(result);
+  });
+  brokerRelay("jobs.cancel", async (open, call, payload) => {
+    const result = await call(jobPath(open, payload.jobId), { method: "POST", body: {} });
+    return result.ok ? { ok: true } : relayRefusal(result);
+  });
+
+  /*
+   * A short-lived provider token for the frame mounted under `session`, offered only while the newest read declares
+   * browser tokens. The host records the session it issued under, so it can end it when the window closes or the frame is
+   * replaced; the value goes to the window for that frame and is kept nowhere here.
+   */
+  brokerRelay("tokens.request", async (open, call, payload) => {
+    const declared = open.bootstrap.live?.frame?.browserTokens;
+    if (!Array.isArray(declared) || declared.length === 0) {
+      return { ok: false, refused: "this widget declares no browser tokens", code: "TOKEN_NOT_DECLARED", details: {} };
+    }
+    if (!open.tokens.admits(payload.session)) {
+      return { ok: false, refused: "this window has issued tokens under too many frames", code: "TOKEN_BUSY", details: {} };
+    }
+    /*
+     * Recorded before the call, so the session is ended with the rest even when the window closes before the node
+     * answers. A token issued after that end lapses at its own expiry.
+     */
+    open.tokens.record(payload.session);
+    const result = await call(widgetPath(open, "/browser-tokens"), {
+      method: "POST",
+      body: { session: payload.session, request: payload.request },
+    });
+    return result.ok ? { ok: true, token: result.body?.token } : relayRefusal(result);
+  });
+
+  brokerRelay("tokens.end", async (open, call, payload) => {
+    const result = await call(widgetPath(open, `/browser-tokens/${encodeURIComponent(payload.session)}`), { method: "DELETE" });
+    if (!result.ok) return relayRefusal(result);
+    open.tokens.forget(payload.session);
+    return { ok: true };
+  });
+
+  /*
+   * The shell says the installed packages changed. The detached window re-reads its frame, so a widget whose package was
+   * updated or removed shows what the node now serves; nothing about the change travels with the signal. A burst of
+   * signals reaches the window once, after it settles, so the re-reads it causes stay inside the read budget.
+   */
+  const packagesChanged = relayPackagesChanged({ target: () => detached?.window });
+  handle("desktop:notifyPackagesChanged", async () => {
+    if (detached !== undefined) packagesChanged.signal();
+    return { ok: true };
+  });
+
+  /*
+   * Clark's perform for the detached instance, handed over by the conversation: pushed to the window showing that
+   * instance, which asks its frame. The node decided the perform before either window saw it; the conversation cannot
+   * name any other instance, and is answered at once whether the window took it, so it reports only a refusal.
+   */
+  handle("desktop:forwardWidgetPerform", async (raw) => {
+    const reviewed = reviewForwardedPerform(raw);
+    if (!reviewed.ok) return { ok: false, refused: reviewed.reason, code: "PERFORM_UNREADABLE" };
+    const open = detached;
+    if (open === undefined || reviewed.request.instanceId !== open.instanceId) {
+      return { ok: false, refused: "no widget window is showing that instance", code: "FRAME_NOT_MOUNTED" };
+    }
+    return open.performs.forward(reviewed.request);
+  });
+
+  // What the detached window's frame answered to a pushed perform, posted to the node by the host.
+  handle("detached:perform.report", async (raw) => {
+    if (detached === undefined) return { ok: false, refused: "this window is not showing a detached instance" };
+    return detached.performs.settle(raw);
   });
 
   handle("detached:release", async () => {
@@ -871,12 +1355,12 @@ function registerHandlers() {
 function applyContentSecurityPolicy() {
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     callback({
-      responseHeaders: {
-        ...details.responseHeaders,
-        "Content-Security-Policy": [
-          contentSecurityPolicy({ appOrigin: rendererUrl, nodeOrigin: nodeUrl, devOrigin }),
-        ],
-      },
+      responseHeaders: withContentSecurityPolicy(
+        details,
+        contentSecurityPolicy({ appOrigin: rendererUrl, nodeOrigin: nodeUrl, devOrigin }),
+        // Read per response: without `--node-url` the node is the origin the window is served from.
+        { nodeOrigin: nodeUrl ?? nodeOriginUrl },
+      ),
     });
   });
 }
@@ -927,6 +1411,13 @@ async function createShellWindow({ show = true, url } = {}) {
 
   // The window the conversation is in, remembered so a detached view can open beside it and hand back to it.
   shellWindow = window;
+  /*
+   * A detached widget does not outlive the conversation it came from. With the conversation window gone there is no
+   * page left to hand the instance back to, so the widget window closes too and its lease is given back on the way.
+   */
+  window.on("closed", () => {
+    if (shellWindow === window) void closeDetachedWindow();
+  });
   // Recorded before the load resolves, so a call arriving with the first paint is reviewed against the document
   // this window actually loaded rather than against the previous one.
   shellDocumentUrl = document;
@@ -953,6 +1444,10 @@ async function createShellWindow({ show = true, url } = {}) {
       const state = windowState(window);
       window.webContents.send("desktop:windowStateChanged", { ...state, fullScreen: fullScreenAfter[event] ?? state.fullScreen });
     });
+  }
+  // A new client starts silent. Keep any existing placement, even if the display it used is missing.
+  if (remembers && loadingClient && !smokeTest && !existsSync(windowPlacementPath())) {
+    await windowController.setMode("orb");
   }
   await window.loadURL(document);
 
@@ -983,7 +1478,11 @@ async function runSmokeTest() {
     const call = async (name, ...args) => {
       try { return await bridge[name](...args); } catch (error) { return { threw: String(error) }; }
     };
-    return {
+    const modes = [];
+    const unsubscribe = bridge?.onWindowStateChanged?.((state) => {
+      if (state.ok && state.mode !== modes.at(-1)) modes.push(state.mode);
+    });
+    const result = {
       bridgePresent: bridge !== null,
       bridgeMethods: bridge === null ? [] : Object.keys(bridge).sort(),
       nodeReachable: typeof window.require !== "undefined" || typeof window.process !== "undefined",
@@ -995,10 +1494,13 @@ async function runSmokeTest() {
       refusedNonBoolean: await call("setKeepRunningOnWindowClose", "yes"),
       compact: await call("setCompactMode", { type: "enter-compact" }),
       pinned: await call("setCompactMode", { type: "set-always-on-top", value: true }),
+      orb: await call("setWindowMode", "orb"),
       expanded: await call("setCompactMode", { type: "expand" }),
       refusedUnknownMode: await call("setCompactMode", { type: "become-a-toast" }),
       refusedNonBooleanFullScreen: await call("setFullScreen", "yes"),
     };
+    unsubscribe?.();
+    return { ...result, modes };
   })()`;
 
   // Read off the real window around the probe, so the compact checks compare Electron's own answers rather
@@ -1044,7 +1546,25 @@ async function runSmokeTest() {
        * are supposed to differ. What matters is that the shell exposes none of the detached window's own verbs.
        */
       "the shell bridge cannot reach the detached window's own channels",
-      !observed.bridgeMethods.some((name) => ["bootstrap", "intent", "release"].includes(name)),
+      !observed.bridgeMethods.some((name) =>
+        [
+          "bootstrap",
+          "compositionRead",
+          "imageRead",
+          "intent",
+          "release",
+          "frameRead",
+          "saveState",
+          "publishSemantic",
+          "devSession",
+          "artifacts",
+          "jobs",
+          "tokens",
+          "onPackagesChanged",
+          "onPerform",
+          "reportPerform",
+        ].includes(name),
+      ),
     ],
     ["Node is unreachable from the renderer", observed.nodeReachable === false],
     ["the shell reports its own posture", observed.status?.sandboxed === true],
@@ -1059,6 +1579,11 @@ async function runSmokeTest() {
         observed.compact.bounds.width < boundsBefore.width &&
         observed.compact.bounds.width >= COMPACT_MIN_SIZE.width &&
         observed.compact.mode === "compact",
+    ],
+    [
+      "the renderer sees compact, Orb and restore in order",
+      observed.orb?.mode === "orb" && observed.expanded?.mode === "normal" &&
+        observed.modes.slice(-3).join(",") === "compact,orb,normal",
     ],
     [
       "the minimum size Electron reports is the twenty by fifty floor",
@@ -1119,34 +1644,63 @@ async function runSmokeTest() {
     detachShell = await createShellWindow({ show: false, url: node.url });
     step = "install the reattach listener";
     await detachShell.webContents.executeJavaScript(
-      "window.__reattached = []; window.clarkcant.onWidgetReattached((payload) => window.__reattached.push(payload)); true",
+      "window.__reattached = []; window.__reattachedAt = []; " +
+        "window.clarkcant.onWidgetReattached((payload) => { window.__reattached.push(payload); window.__reattachedAt.push(Date.now()); }); " +
+        "window.__attached = []; window.clarkcant.onArtifactAttached((payload) => { window.__attached.push(payload); }); true",
     );
 
+    /*
+     * An isolated widget is a document the node serves into a sandboxed frame. The window's policy has to let the node
+     * be framed, and has to leave the framed document's own policy alone; either mistake leaves the frame blank, and
+     * only a real Chromium applying the real headers can tell.
+     */
+    step = "frame a widget document the stand-in serves";
+    const framed = await detachShell.webContents.executeJavaScript(`new Promise((resolve) => {
+      const frame = document.createElement("iframe");
+      frame.setAttribute("sandbox", "allow-scripts");
+      const timer = setTimeout(() => resolve({ loaded: false }), 3000);
+      window.addEventListener("message", (event) => {
+        if (event.source !== frame.contentWindow || event.data?.smokeFrame !== "ready") return;
+        clearTimeout(timer);
+        resolve({ loaded: true });
+      });
+      frame.src = ${JSON.stringify(SMOKE_FRAME_PATH)};
+      document.body.append(frame);
+    })`);
+    checks.push(["an isolated widget document served by the node loads and runs in the window", framed?.loaded === true]);
+
+    // Seconds rather than the production half minute, so a refresh and a refused refresh both happen in this run.
+    detachedLeaseRefreshMs = 150;
     step = "ask the host to detach";
-    const asked = await detachShell.webContents.executeJavaScript(
-      `window.clarkcant.detachWidget(${JSON.stringify({
+    const detachRequest = {
+      conversationId: "conv_smoke",
+      instanceId: "widget_smoke",
+      title: "Bang dieu khien",
+      appearance: appearance.initial,
+      live: {
+        kind: "composition",
+        compositionId: "comp_smoke",
         conversationId: "conv_smoke",
-        instanceId: "widget_smoke",
-        title: "Bang dieu khien",
-        appearance: appearance.initial,
-        live: {
-          compositionId: "comp_smoke",
-          readOnly: false,
-          revision: 1,
-          period: "week",
-          timezone: "Asia/Saigon",
-          state: {},
-          spec: { instanceId: "widget_smoke", catalogDigest: "sha256:smoke", sections: [], actions: [] },
-          bindings: [],
-          sections: [],
-          availability: {},
-        },
-      })})`,
-    );
+        readOnly: false,
+        revision: 1,
+        period: "week",
+        timezone: "Asia/Saigon",
+        state: {},
+        spec: { compositionId: "comp_smoke", instanceId: "widget_smoke", catalogDigest: "sha256:smoke", sections: [], actions: [] },
+        bindings: [],
+        // A reference in the shell's initial view cannot grant the detached window access to that image.
+        sections: [{ sectionId: "photos", slot: "pictures", definitionRef: { id: "canvas.gallery@1" }, props: { imageRefs: ["img_foreign"] } }],
+        availability: {},
+      },
+    };
+    const askToDetach = () =>
+      detachShell.webContents.executeJavaScript(`window.clarkcant.detachWidget(${JSON.stringify(detachRequest)})`);
+    const asked = await askToDetach();
 
     step = "read the claim the node was asked for";
     const claim = node.calls.find((call) => call.method === "POST");
     const opened = detached?.window;
+    const ownerToken = detached?.ownerToken;
     step = "ask the detached window what it received";
     const bootstrap =
       opened === undefined
@@ -1164,6 +1718,52 @@ async function runSmokeTest() {
             "(() => { const bridge = window.clarkcantDetached; " +
               "return bridge === undefined ? [] : Object.keys(bridge).sort(); })()",
           );
+    // The file, job and token verbs, one function each: no generic call among them.
+    const brokerVerbs =
+      opened === undefined
+        ? []
+        : await opened.webContents.executeJavaScript(
+            "(() => { const bridge = window.clarkcantDetached ?? {}; " +
+              "return ['artifacts', 'jobs', 'tokens'].flatMap((group) => Object.entries(bridge[group] ?? {})" +
+              ".map(([name, value]) => `${group}.${name}:${typeof value}`)).sort(); })()",
+          );
+
+    step = "read a composition and display only a photo the node still serves for it";
+    const picture = await opened.webContents.executeJavaScript(`(async () => {
+      const bridge = window.clarkcantDetached;
+      const foreign = await bridge.imageRead("img_foreign");
+      const current = await bridge.compositionRead();
+      const removed = await bridge.imageRead("img_removed");
+      const image = await bridge.imageRead("img_smoke");
+      if (!image.ok) return { image };
+      const url = URL.createObjectURL(new Blob([new Uint8Array(image.bytes)], { type: image.mimeType }));
+      try {
+        const photo = new Image();
+        photo.src = url;
+        await photo.decode();
+        return { foreign, current, removed, mimeType: image.mimeType, width: photo.naturalWidth };
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    })()`);
+    checks.push(
+      ["the detached host reconciles the right composition and keeps its session private",
+        picture.current?.live?.spec?.instanceId === "widget_smoke" && picture.current.live.revision === 2 &&
+        !JSON.stringify([bootstrap, picture]).includes("conv_smoke") && !JSON.stringify([bootstrap, picture]).includes(nodeIdentityOverride)],
+      ["a current import decodes, a removed one fails, and a reference supplied only by the renderer is never fetched",
+        picture.width === 1 && picture.mimeType === "image/png" && picture.foreign?.ok === false && picture.removed?.ok === false &&
+        node.relays.every((call) => call.method === "GET" && call.authorization === `Bearer ${nodeIdentityOverride}`) &&
+        node.relays.filter((call) => call.path.startsWith("/images/")).map((call) => call.path).join(",") === "/images/img_removed,/images/img_smoke"],
+    );
+
+    step = "choose a picture without handing the conversation to the detached renderer";
+    const picked = await opened.webContents.executeJavaScript(
+      'window.clarkcantDetached.intent({ instanceRef: "widget_smoke", actionBindingId: "pick_photo", expectedRevision: 2, input: {} })',
+    );
+    checks.push([
+      "the detached composition gets only its new revision from a successful action",
+      picked?.ok === true && picked.result?.revision === 3 && Object.keys(picked.result).length === 1,
+    ]);
 
     step = "subscribe to the detached appearance relay";
     await opened.webContents.executeJavaScript(
@@ -1221,6 +1821,14 @@ async function runSmokeTest() {
       ["unsubscribing also stops reference appearance events", JSON.stringify(events) === JSON.stringify(expectedEvents)],
     );
 
+    step = "wait for the host to refresh the detached lease";
+    const sameOwnerClaims = () =>
+      node.calls.filter((call) => call.method === "POST" && call.body["ownerToken"] === ownerToken && ownerToken !== undefined);
+    for (let attempt = 0; attempt < 40 && sameOwnerClaims().length < 3; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    const refreshes = sameOwnerClaims();
+
     step = "close the detached window";
     opened?.close();
     // The close handler releases the lease and messages the shell; neither is synchronous with `close()`.
@@ -1246,11 +1854,490 @@ async function runSmokeTest() {
       ],
       [
         "the detached window reaches only its own verbs and read-only appearance subscription",
-        JSON.stringify(verbs) === JSON.stringify(["bootstrap", "intent", "onAppearance", "release"]),
+        JSON.stringify(verbs) ===
+          JSON.stringify([
+            "artifacts",
+            "bootstrap",
+            "compositionRead",
+            "devSession",
+            "frameRead",
+            "imageRead",
+            "intent",
+            "jobs",
+            "onAppearance",
+            "onPackagesChanged",
+            "onPerform",
+            "publishSemantic",
+            "release",
+            "reportPerform",
+            "saveState",
+            "tokens",
+          ]),
+      ],
+      [
+        "the detached window's file, job and token verbs are exactly the relays the host answers",
+        JSON.stringify(brokerVerbs) === JSON.stringify(BROKER_RELAY_VERBS.map((verb) => `${verb}:function`).sort()),
       ],
       ["closing the window gives the lease back", release !== undefined],
       ["and the shell is told to take the instance back", Array.isArray(reattached) && reattached.length === 1],
+      [
+        "the detached claim asks for the conversation's lease length",
+        claim !== undefined && claim.body["leaseMs"] === DETACHED_LEASE.leaseMs,
+      ],
+      [
+        "the host keeps refreshing the detached lease with the same owner while the window is open",
+        refreshes.length >= 3 && refreshes.every((call) => call.body["surface"] === "detached"),
+      ],
     );
+
+    /*
+     * A refresh the node refuses because another surface holds the instance now: the window no longer owns what it
+     * shows, so the host closes it and the conversation is told to take the widget back.
+     */
+    step = "detach again, then lose the lease to another surface";
+    const askedAgain = await askToDetach();
+    const second = detached?.window;
+    node.control.refuseClaims = true;
+    for (let attempt = 0; attempt < 40 && second !== undefined && !second.isDestroyed(); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    node.control.refuseClaims = false;
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const reattachedAfterLoss = await detachShell.webContents.executeJavaScript("window.__reattached");
+    checks.push([
+      "a refresh refused as owned elsewhere closes the detached window and hands the widget back",
+      askedAgain?.ok === true && second !== undefined && second.isDestroyed() && detached === undefined &&
+        Array.isArray(reattachedAfterLoss) && reattachedAfterLoss.length === 2,
+    ]);
+
+    /*
+     * A widget in its own frame, detached. The window holds no credential, so every request its frame makes is a relay
+     * the host performs: this drives each one from the real detached renderer against the stand-in, and checks what
+     * reached the node — the bound path, the host's bearer and nobody else's, the composer mark on a press only.
+     */
+    step = "detach a widget that runs in its own frame";
+    const frameRequest = {
+      conversationId: "conv_smoke",
+      instanceId: "widget_frame_smoke",
+      title: "Bo dem",
+      appearance: appearance.initial,
+      live: {
+        kind: "isolated-frame",
+        instanceId: "widget_frame_smoke",
+        revision: 1,
+        readOnly: false,
+        frame: {
+          url: `${SMOKE_FRAME_PATH}?grant=shell`,
+          document: "build-1",
+          isolation: "sandboxed-frame",
+          grantedCapabilities: [],
+          allowedOrigins: [],
+        },
+        bindings: [{ actionBindingId: "refresh", label: "Refresh", effectCategory: "read", bindingDigest: "sha256:smoke-binding" }],
+        props: {},
+        stateRevision: 0,
+        stateVersion: 1,
+        state: {},
+        stateStatus: { kind: "writable" },
+        ephemeralStateKeys: [],
+        development: { sessionId: "dev_smoke" },
+      },
+    };
+    const askedFrame = await detachShell.webContents.executeJavaScript(
+      `window.clarkcant.detachWidget(${JSON.stringify(frameRequest)})`,
+    );
+    const frameWindow = detached?.window;
+    const inFrameWindow = (script) =>
+      frameWindow === undefined || frameWindow.isDestroyed()
+        ? Promise.resolve(undefined)
+        : frameWindow.webContents.executeJavaScript(script);
+    step = "read the frame through the host";
+    const beforeCompositionRead = node.relays.length;
+    const wrongLane = await inFrameWindow(
+      'Promise.all([window.clarkcantDetached.compositionRead(), window.clarkcantDetached.imageRead("img_smoke")])',
+    );
+    checks.push(["a detached frame cannot read a composition or its imports",
+      wrongLane?.length === 2 && wrongLane.every((answer) => answer?.ok === false) && node.relays.length === beforeCompositionRead]);
+    const frameRead = await inFrameWindow("window.clarkcantDetached.frameRead()");
+    const frameUrl = frameRead?.live?.frame?.url;
+    step = "mount the frame the read named in the detached window";
+    const frameMounted =
+      typeof frameUrl !== "string"
+        ? { loaded: false }
+        : await inFrameWindow(`new Promise((resolve) => {
+            const frame = document.createElement("iframe");
+            frame.setAttribute("sandbox", "allow-scripts");
+            const timer = setTimeout(() => resolve({ loaded: false }), 3000);
+            window.addEventListener("message", (event) => {
+              if (event.source !== frame.contentWindow || event.data?.smokeFrame !== "ready") return;
+              clearTimeout(timer);
+              resolve({ loaded: true });
+            });
+            frame.src = ${JSON.stringify(frameUrl)};
+            document.body.append(frame);
+          })`);
+    step = "relay a state write, a semantic publish and a press";
+    const saved = await inFrameWindow("window.clarkcantDetached.saveState({ expectedRevision: 0, patch: { count: 1 } })");
+    const foreign = await inFrameWindow(
+      "window.clarkcantDetached.saveState({ conversationId: 'conv_other', expectedRevision: 1, patch: { count: 2 } })",
+    );
+    const published = await inFrameWindow("window.clarkcantDetached.publishSemantic({ proposal: { summary: 'Counting to one' } })");
+    const pressed = await inFrameWindow(
+      "window.clarkcantDetached.intent({ instanceRef: 'widget_frame_smoke', actionBindingId: 'refresh', expectedRevision: 1, input: {}, invocationId: 'inv_smoke_frame' })",
+    );
+    step = "ask for a browser token under the first build's frame session";
+    const tokenRequest = { provider: "example.maps", scopes: ["tiles:read"] };
+    const firstSession = "smoke_session_build_one";
+    const firstToken = await inFrameWindow(
+      `window.clarkcantDetached.tokens.request(${JSON.stringify({ session: firstSession, request: tokenRequest })})`,
+    );
+    const namedInstance = await inFrameWindow(
+      `window.clarkcantDetached.tokens.request(${JSON.stringify({ session: "smoke_session_foreign", request: tokenRequest, instanceId: "widget_other" })})`,
+    );
+    step = "read the dev session, start a new build, and read both again";
+    const devBefore = await inFrameWindow("window.clarkcantDetached.devSession()");
+    node.control.build = 2;
+    const devAfter = await inFrameWindow("window.clarkcantDetached.devSession()");
+    const reread = await inFrameWindow("window.clarkcantDetached.frameRead()");
+    const tokenEnds = (session) =>
+      node.relays.filter((call) => call.method === "DELETE" && call.path.endsWith(`/browser-tokens/${session}`));
+    const firstEndedOnNewBuild = tokenEnds(firstSession).length === 1;
+
+    /*
+     * Files and jobs, relayed. The OS dialogs are stood in for — a smoke run has nobody to answer them — and record the
+     * window they were parented to, which must be the detached one rather than the conversation's.
+     */
+    step = "relay the frame's files, with the OS dialogs stood in for";
+    const realDialogs = { open: dialog.showOpenDialog, save: dialog.showSaveDialog, box: dialog.showMessageBox };
+    const dialogParents = [];
+    const scratch = join(tmpdir(), `clarkcant-smoke-${randomUUID()}`);
+    mkdirSync(scratch, { recursive: true });
+    const pickedPath = join(scratch, "picked.txt");
+    const savedPath = join(scratch, "saved.txt");
+    writeFileSync(pickedPath, "picked");
+    let files = {};
+    try {
+      dialog.showOpenDialog = async (parent) => {
+        dialogParents.push(parent);
+        return { canceled: false, filePaths: [pickedPath] };
+      };
+      dialog.showSaveDialog = async (parent) => {
+        dialogParents.push(parent);
+        return { canceled: false, filePath: savedPath };
+      };
+      dialog.showMessageBox = async (parent) => {
+        dialogParents.push(parent);
+        return { response: 1 };
+      };
+      const bridge = (script) => inFrameWindow(`window.clarkcantDetached.${script}`);
+      files = {
+        picked: await bridge("artifacts.pick({ accept: ['text/plain'] })"),
+        created: await bridge("artifacts.create({ mimeType: 'text/plain', name: 'notes.txt' })"),
+        written: await bridge("artifacts.write({ artifactId: 'art_smoke_made', offset: 0, chunkBase64: 'aGVsbG8=' })"),
+        finalized: await bridge("artifacts.finalize({ artifactId: 'art_smoke_made' })"),
+        read: await bridge("artifacts.read({ artifactId: 'art_smoke_made', offset: 0, length: 5 })"),
+        described: await bridge("artifacts.describe({ artifactId: 'art_smoke_made' })"),
+        exported: await bridge("artifacts.export({ artifactId: 'art_smoke_made', suggestedName: 'notes.txt' })"),
+        replaced: await bridge("artifacts.export({ artifactId: 'art_smoke_made', suggestedName: 'notes.txt', replace: true })"),
+        attached: await bridge("artifacts.attach({ artifactId: 'art_smoke_made' })"),
+        discarded: await bridge("artifacts.discard({ artifactId: 'art_smoke_made' })"),
+        pathNamed: await bridge("artifacts.read({ artifactId: '../../etc/passwd', offset: 0, length: 5 })"),
+        job: await bridge("jobs.get({ jobId: 'job_smoke' })"),
+        jobs: await bridge("jobs.list()"),
+        cancelled: await bridge("jobs.cancel({ jobId: 'job_smoke' })"),
+        savedBytes: readFileSync(savedPath, "utf8"),
+        pickedBytes: readFileSync(pickedPath, "utf8"),
+      };
+
+      step = "save a new copy through the shell and refuse a second copy at the same name";
+      const copyPath = join(scratch, "copy.txt");
+      dialog.showSaveDialog = async (parent) => ({ canceled: parent !== detachShell, filePath: copyPath });
+      const saveCopy = (contentBase64) => detachShell.webContents.executeJavaScript(
+        `window.clarkcant.saveFile(${JSON.stringify({ suggestedName: "copy.txt", mimeType: "text/plain", contentBase64, createOnly: true })})`,
+      );
+      const copy = await saveCopy("aGVsbG8=");
+      const collision = await saveCopy("Ynll");
+      checks.push([
+        "the shell saves a copy only under a new name",
+        observed.status?.supportsCreateOnlySave === true && copy?.saved === true && copy.name === "copy.txt" &&
+          collision?.refused === "WRITE_FAILED" && collision.errorCode === "EEXIST" && readFileSync(copyPath, "utf8") === "hello",
+      ]);
+    } finally {
+      dialog.showOpenDialog = realDialogs.open;
+      dialog.showSaveDialog = realDialogs.save;
+      dialog.showMessageBox = realDialogs.box;
+      rmSync(scratch, { recursive: true, force: true });
+    }
+    let attachedInShell = [];
+    for (let attempt = 0; attempt < 40 && attachedInShell.length === 0; attempt += 1) {
+      attachedInShell = await detachShell.webContents.executeJavaScript("window.__attached");
+      if (attachedInShell.length === 0) await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    step = "ask for a browser token under the new build's frame session";
+    const secondSession = "smoke_session_build_two";
+    const secondToken = await inFrameWindow(
+      `window.clarkcantDetached.tokens.request(${JSON.stringify({ session: secondSession, request: tokenRequest })})`,
+    );
+    step = "look for a credential in the detached window";
+    const heldInWindow = await inFrameWindow(
+      "JSON.stringify({ local: { ...localStorage }, session: { ...sessionStorage }, cookie: document.cookie })",
+    );
+    step = "read faster than the host relays";
+    // One after another, so it is the per-verb rate that refuses and not the cap on calls in flight.
+    const burst = await inFrameWindow(
+      "(async () => { const out = []; for (let i = 0; i < 14; i += 1) out.push(await window.clarkcantDetached.frameRead()); return out; })()",
+    );
+
+    /*
+     * Clark's perform on the detached frame: the conversation hands it to the host, the host pushes it to the detached
+     * window, the window reports, and the host posts the report to the node under the node's id. This page is the
+     * stand-in's, not the conversation client, so the window's answer is given here by hand.
+     */
+    step = "forward a perform from the conversation to the detached window";
+    await inFrameWindow("window.__performs = []; window.__stopPerforms = window.clarkcantDetached.onPerform((push) => window.__performs.push(push)); true");
+    const performRequest = (performId, instanceId = "widget_frame_smoke") => ({
+      v: 1,
+      performId,
+      instanceId,
+      actionBindingId: "act_smoke",
+      action: "format",
+      input: { format: "percent" },
+    });
+    const forwardPerform = (request) =>
+      detachShell.webContents.executeJavaScript(`window.clarkcant.forwardWidgetPerform(${JSON.stringify(request)})`);
+    const forwarded = await forwardPerform(performRequest("perform_smoke"));
+    const forwardedAgain = await forwardPerform(performRequest("perform_smoke"));
+    const forwardedElsewhere = await forwardPerform(performRequest("perform_smoke_other", "widget_other"));
+    const forwardedExtra = await forwardPerform({ ...performRequest("perform_smoke_extra"), conversationId: "conv_other" });
+    let pushes = [];
+    for (let attempt = 0; attempt < 40 && pushes.length === 0; attempt += 1) {
+      pushes = (await inFrameWindow("window.__performs")) ?? [];
+      if (pushes.length === 0) await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    step = "report the perform from the detached window";
+    const reportedPerform = await inFrameWindow(
+      "window.clarkcantDetached.reportPerform({ performId: 'perform_smoke', report: { status: 'done', output: 'formatted' } })",
+    );
+    const reportedTwice = await inFrameWindow(
+      "window.clarkcantDetached.reportPerform({ performId: 'perform_smoke', report: { status: 'done' } })",
+    );
+    const reportedUnknown = await inFrameWindow(
+      "window.clarkcantDetached.reportPerform({ performId: 'perform_never_pushed', report: { status: 'done' } })",
+    );
+    const reportedOversized = await inFrameWindow(
+      `window.clarkcantDetached.reportPerform({ performId: 'perform_smoke', report: { status: 'done', output: ${JSON.stringify("x".repeat(9_000))} } })`,
+    );
+    const performReports = () => node.relays.filter((call) => call.method === "POST" && call.path.startsWith("/app-intents/widget-perform/"));
+    for (let attempt = 0; attempt < 40 && performReports().length === 0; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+    const shellReportVerb = await detachShell.webContents.executeJavaScript("typeof window.clarkcant.reportPerform");
+    await inFrameWindow("window.__stopPerforms(); true");
+    checks.push(
+      [
+        "a perform for the detached instance reaches the detached window as its id, action and input only",
+        forwarded?.ok === true &&
+          pushes.length === 1 &&
+          JSON.stringify(Object.keys(pushes[0] ?? {}).sort()) === JSON.stringify(["action", "input", "performId"]) &&
+          pushes[0]?.performId === "perform_smoke" &&
+          pushes[0]?.input?.format === "percent",
+      ],
+      [
+        "a perform already waiting, one for another instance, and one carrying more than the contract are refused unpushed",
+        forwardedAgain?.ok === false &&
+          forwardedAgain.code === "PERFORM_IN_PROGRESS" &&
+          forwardedElsewhere?.ok === false &&
+          forwardedElsewhere.code === "FRAME_NOT_MOUNTED" &&
+          forwardedExtra?.ok === false &&
+          pushes.length === 1,
+      ],
+      [
+        "the detached window's report is posted to the node by the host, under the node's id, with the host's bearer",
+        reportedPerform?.ok === true &&
+          performReports().length === 1 &&
+          performReports()[0]?.path === "/app-intents/widget-perform/perform_smoke" &&
+          performReports()[0]?.body["output"] === "formatted" &&
+          performReports()[0]?.authorization === `Bearer ${nodeIdentityOverride}`,
+      ],
+      [
+        "a report for a perform the host is not waiting on, or larger than 8 KiB, is refused and never reaches the node",
+        reportedTwice?.ok === false &&
+          reportedUnknown?.ok === false &&
+          reportedUnknown.code === "PERFORM_NOT_EXPECTED" &&
+          reportedOversized?.ok === false &&
+          reportedOversized.code === "RELAY_REFUSED" &&
+          performReports().length === 1,
+      ],
+      ["the conversation window cannot report a perform itself", shellReportVerb === "undefined"],
+    );
+
+    const frameRelays = node.relays.filter((call) => call.path.includes("widget_frame_smoke") || call.path.startsWith("/widget-dev/"));
+    const relayed = (suffix) => frameRelays.find((call) => call.method === "POST" && call.path.endsWith(suffix));
+    const statePosts = frameRelays.filter((call) => call.method === "POST" && call.path.endsWith("/state"));
+    const answers = JSON.stringify([frameRead, saved, published, pressed, devBefore, devAfter, reread, burst]);
+    checks.push(
+      ["a widget that runs in its own frame opens in its own window", askedFrame?.ok === true && frameWindow !== undefined],
+      [
+        "the host reads the frame for the window, with a fresh grant on the node's own origin",
+        frameRead?.ok === true &&
+          typeof frameUrl === "string" &&
+          frameUrl.startsWith(node.url) &&
+          !frameUrl.includes("grant=shell"),
+      ],
+      ["the frame the read named loads and runs in the detached window", frameMounted?.loaded === true],
+      [
+        "every relay reaches only the bound instance's routes",
+        frameRelays.length > 0 &&
+          frameRelays.every(
+            (call) => call.path.startsWith("/conversations/conv_smoke/widgets/widget_frame_smoke/") || call.path === "/widget-dev/sessions/dev_smoke",
+          ),
+      ],
+      [
+        "the bearer reaches the node from the host only, and never the detached window",
+        frameRelays.every((call) => call.authorization === `Bearer ${nodeIdentityOverride}`) &&
+          !answers.includes(String(nodeIdentityOverride)) &&
+          typeof heldInWindow === "string" &&
+          !heldInWindow.includes(String(nodeIdentityOverride)),
+      ],
+      [
+        "a state write the frame made is committed by the node and answered to the window",
+        saved?.ok === true && saved.saved?.stateRevision === 1 && relayed("/state")?.surface === undefined,
+      ],
+      [
+        "a relay that names another conversation is refused, and the node never hears of it",
+        foreign?.ok === false && statePosts.length === 1 && !node.relays.some((call) => call.path.includes("conv_other")),
+      ],
+      ["what the frame shows is relayed without a surface mark", published?.ok === true && relayed("/semantic")?.surface === undefined],
+      [
+        "a press is relayed as the person's, with the frame's own key and the digest the host resolved",
+        pressed?.ok === true &&
+          pressed.result?.output === "refreshed" && Object.keys(pressed.result).length === 1 &&
+          relayed("/actions")?.surface === "composer" &&
+          relayed("/actions")?.body["invocationId"] === "inv_smoke_frame" &&
+          relayed("/actions")?.body["expectedBindingDigest"] === "sha256:smoke-binding",
+      ],
+      [
+        "the dev session's status reaches the window without the developer's folder",
+        devBefore?.ok === true &&
+          devBefore.view?.running?.generation === 1 &&
+          !("root" in devBefore.view) &&
+          !("placed" in devBefore.view) &&
+          !JSON.stringify(devBefore.view).includes("private-widget") &&
+          devBefore.view.lastBuild?.diagnostics?.[0]?.message === "./src/main.ts:3:7: Expected \";\"",
+      ],
+      [
+        "a new build is seen through the relays: the session's running digest and the frame's document both move",
+        devAfter?.ok === true &&
+          devAfter.view?.running?.digest === "sha256:build-2" &&
+          reread?.ok === true &&
+          reread.live?.frame?.document === "build-2",
+      ],
+      [
+        "reads faster than the host relays are refused rather than queued",
+        Array.isArray(burst) && burst.some((answer) => answer?.ok === false && answer.code === "RELAY_RATE_LIMITED"),
+      ],
+      [
+        "a browser token is relayed for the frame's session, and a request naming an instance is refused unsent",
+        firstToken?.ok === true &&
+          firstToken.token?.token === "smoke-browser-token" &&
+          namedInstance?.ok === false &&
+          !node.relays.some((call) => JSON.stringify(call.body).includes("smoke_session_foreign")),
+      ],
+      ["a read showing a new build ends the token session the old frame was issued under", firstEndedOnNewBuild],
+      [
+        "a pick opens the OS dialog over the detached window, and the window gets the node's reference and no path",
+        files.picked?.ok === true &&
+          files.picked.artifactRef?.artifactId === "art_smoke_picked" &&
+          files.picked.original?.name === "picked.txt" &&
+          !JSON.stringify(files.picked).includes(scratch) &&
+          dialogParents.length > 0 &&
+          dialogParents.every((parent) => parent === frameWindow),
+      ],
+      [
+        "the frame's file reads, writes and attaches are relayed to the bound instance's artifact routes",
+        files.created?.artifactRef?.artifactId === "art_smoke_made" &&
+          files.written?.ok === true &&
+          files.finalized?.artifactRef?.kind === "finalized" &&
+          files.read?.contentBase64 === Buffer.from("hello").toString("base64") &&
+          files.read?.eof === true &&
+          files.described?.ok === true &&
+          files.discarded?.ok === true &&
+          files.pathNamed?.ok === false,
+      ],
+      [
+        "an export is saved by the host, as Save As and over the file the person picked, without the bytes entering the window",
+        files.exported?.ok === true &&
+          files.exported.saved === true &&
+          files.replaced?.ok === true &&
+          files.replaced.saved === true &&
+          files.savedBytes === "hello" &&
+          files.pickedBytes === "hello" &&
+          !JSON.stringify([files.exported, files.replaced]).includes(scratch),
+      ],
+      [
+        "a file the frame attaches appears in the conversation window's composer, not only in the detached window",
+        files.attached?.ok === true &&
+          Array.isArray(attachedInShell) &&
+          attachedInShell.length === 1 &&
+          attachedInShell[0]?.conversationId === "conv_smoke" &&
+          attachedInShell[0]?.attachmentRef?.attachmentId === "att_smoke",
+      ],
+      [
+        "the frame's jobs are read and cancelled through the host",
+        files.job?.job?.jobId === "job_smoke" && Array.isArray(files.jobs?.jobs) && files.cancelled?.ok === true,
+      ],
+    );
+
+    step = "close the frame's window";
+    const releasesBefore = node.calls.filter((call) => call.method === "DELETE").length;
+    const reattachedBefore = (await detachShell.webContents.executeJavaScript("window.__reattachedAt")).length;
+    // A perform the window took and has not answered when it closes.
+    const forwardedBeforeClose = await forwardPerform(performRequest("perform_smoke_closing"));
+    frameWindow?.close();
+    for (let attempt = 0; attempt < 40 && detached !== undefined; attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    const closingReport = performReports().find((call) => call.path === "/app-intents/widget-perform/perform_smoke_closing");
+    checks.push([
+      "a perform the window had not answered when it closed is reported to the node as not answered",
+      forwardedBeforeClose?.ok === true && closingReport?.body["status"] === "no-answer",
+    ]);
+    const frameRelease = node.calls.filter((call) => call.method === "DELETE")[releasesBefore];
+    const reattachedAt = (await detachShell.webContents.executeJavaScript("window.__reattachedAt"))[reattachedBefore];
+    const secondEnded = tokenEnds(secondSession)[0];
+    checks.push(
+      [
+        "closing the frame's window gives the lease back before the conversation is told to take the widget back",
+        frameRelease !== undefined && typeof reattachedAt === "number" && frameRelease.at <= reattachedAt,
+      ],
+      [
+        "closing the frame's window ends its token session after the lease is given back and before the widget goes back",
+        secondToken?.ok === true &&
+          secondEnded !== undefined &&
+          frameRelease !== undefined &&
+          frameRelease.at <= secondEnded.at &&
+          typeof reattachedAt === "number" &&
+          secondEnded.at <= reattachedAt &&
+          tokenEnds(firstSession).length === 1,
+      ],
+    );
+
+    // The conversation window closing takes the detached window with it, and the lease is given back on the way.
+    step = "detach a third time, then close the conversation window";
+    const askedThird = await askToDetach();
+    const third = detached?.window;
+    const thirdOwner = detached?.ownerToken;
+    detachShell.close();
+    for (let attempt = 0; attempt < 40 && third !== undefined && !third.isDestroyed(); attempt += 1) {
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    checks.push([
+      "closing the conversation window closes the detached window and gives its lease back",
+      askedThird?.ok === true && third !== undefined && third.isDestroyed() && detached === undefined &&
+        node.calls.some((call) => call.method === "DELETE" && call.body["ownerToken"] === thirdOwner),
+    ]);
   } catch (error) {
     checks.push([
       `the detached-window phase ran to the end (it threw while trying to ${step}: ${
@@ -1259,7 +2346,8 @@ async function runSmokeTest() {
       false,
     ]);
   } finally {
-    detachShell?.close();
+    if (detachShell !== undefined && !detachShell.isDestroyed()) detachShell.close();
+    detachedLeaseRefreshMs = DETACHED_LEASE.refreshMs;
     shellDocumentUrl = previousDocument;
     nodeOriginUrl = previousOrigin;
     nodeIdentityOverride = undefined;
@@ -1301,6 +2389,18 @@ app.whenReady().then(async () => {
   app.on("activate", async () => {
     if (BrowserWindow.getAllWindows().length === 0) await createShellWindow();
   });
+});
+
+/*
+ * Quitting closes the detached window first and waits (bounded) for its lease to be given back, so the instance is
+ * not left held by a window that no longer exists until the lease lapses.
+ */
+let quittingAfterDetachedRelease = false;
+app.on("before-quit", (event) => {
+  if (detached === undefined || quittingAfterDetachedRelease) return;
+  event.preventDefault();
+  quittingAfterDetachedRelease = true;
+  void closeDetachedWindow().finally(() => app.quit());
 });
 
 app.on("window-all-closed", () => {

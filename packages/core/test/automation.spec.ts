@@ -325,6 +325,35 @@ describe("a signal that cannot be matched is tried again, then set aside", () =>
 });
 
 describe("timers fire once for each slot", () => {
+  it("does not carry a matched run or an unmatched delivery across a local project pause and resume", () => {
+    const intent = automation({
+      topic: undefined, match: [], schedule: { everyMinutes: 1 }, localProjectRequest: { version: 1, messageId: "msg_owner" },
+      do: {
+        kind: "task", goal: "Check the project", resources: [{ kind: "repository", path: "D:/work/repo" }],
+        allowedCategories: ["read", "local-write"],
+      },
+    });
+    const fire = () => {
+      clock += 60_000;
+      expect(fireDueTimers(deps).fired).toEqual([intent.intentId]);
+    };
+    fire();
+    const [matched] = matchDueSignals(deps).runs;
+    if (!matched) throw new Error("No matched timer");
+    fire(); // The second slot is durable but has not been matched when the user pauses the timer.
+    for (const state of ["paused", "active"] as const) {
+      expect(updateAutomation(deps, {
+        intentId: intent.intentId, principalId: PRINCIPAL,
+        change: { state, localProjectRequest: { version: 1, messageId: `msg_${state}` } },
+      }).ok).toBe(true);
+    }
+    expect(matchDueSignals(deps)).toMatchObject({ processed: 1, runs: [] });
+    expect(prepareIntentRun(deps, matched).kind).toBe("skipped");
+    expect(getTask(deps.db, matched.taskId)).toBeUndefined();
+    fire();
+    expect(matchDueSignals(deps).runs).toHaveLength(1);
+  });
+
   it("fires a due timer once, and moves on to the next slot ahead", () => {
     const intent = automation({ topic: undefined, match: [], schedule: { everyMinutes: 60 }, do: { kind: "remind", message: "Uống nước" } });
     expect(intent.when.topic).toBe("timer.fired");

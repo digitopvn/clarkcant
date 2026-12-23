@@ -89,6 +89,10 @@ boundary in real containers on Linux under three engines: rootful Docker (the `v
 on the macOS and Windows CI runners too, but there it finds no engine and skips its real-container tests. So on those
 two systems the engines are **covered by manual platform smoke**, not by CI.
 
+Linux CI runners try Google's [public Docker Hub cache](https://cloud.google.com/artifact-registry/docs/pull-cached-dockerhub-images)
+for the [pinned service image](../apps/runtime/src/service-container.ts). The engines check the same digest and can
+fall back to Docker Hub. This [runner configuration](../.github/workflows/ci.yml) affects only CI. No local setup is required.
+
 **Why not in CI.** Docker Desktop and Podman machine both run Linux containers inside a Linux virtual machine. The
 GitHub-hosted macOS runners run on Apple silicon without nested virtualization, so that virtual machine cannot start.
 The GitHub-hosted Windows runner's Docker runs Windows containers only, and WSL 2, which both engines use on Windows,
@@ -133,6 +137,20 @@ log driver for the running service and expects `none`. Podman machine reaches th
 Record in the PR or in this section: the operating system and its version, the engine and its version, and the verbose
 test output. A failure is a finding for its own change. Do not adjust the test to fit the machine.
 
+## First desktop launch and private photo drafts
+
+Use a fresh desktop profile with no saved window placement. Check that the client starts as a silent Orb with
+keyboard focus. Press Enter to open the welcome screen, then try dropping a PNG directly on the collapsed Orb.
+Both paths should reach a usable window without requesting a microphone or an account. Reopen with a saved window
+placement and check that the normal window returns.
+
+On the welcome screen choose **Edit a PNG**, drop a file or paste an image. Try up to four supported PNGs, each
+at most 8 MiB. Change one image, export a copy and verify the original is unchanged. Check that **Get started**
+and opening and closing Settings in the same window preserve the edits. The local tray is separate from message
+attachments. Pasting into the composer still attaches a file. Verify that the tray sends no photos and that
+removing a draft, clearing the tray, reloading or closing the window discards the corresponding local edits.
+Export copies first.
+
 ## Linux windows: X11, native Wayland and Hyprland
 
 The window modes (normal, expanded, compact, orb), the pin, focus, minimize and full screen go through one semantic
@@ -141,6 +159,21 @@ session (`apps/desktop/src/window-session.mjs`) and reports the choice in `deskt
 `window.session` and `window.backendReason`. Every window answer also lists the parts it asked the window system for
 (`applied`) and the parts this session cannot honour (`unsupported`), so the client never shows geometry or a pin that
 did not happen.
+
+Check the native window with a draft and an attached file. With voice closed, choose **Shrink to Orb** on the title bar. In builds with the named window modes, the conversation stays mounted and the Orb becomes the restore button. Press Space or Enter or activate the Orb by touch. Check that the same conversation, draft, attachment and composer focus return. Resizing must not request microphone access. Repeat with a running voice session and use its compact controls to return without opening another session. Older shells may offer the compact bar only.
+
+In builds with **Settings** on the Orb, press Tab from the restore button and press Enter.
+Check that Settings opens in a usable window while the composer stays out of the way. Press Escape.
+Verify that the window returns to the Orb and focus returns to Settings. No voice session should start.
+With voice already active in the Orb or compact bar, say “Open Settings”. Check that the microphone
+and End controls remain available. Try both dismissing Settings with voice still active and ending
+voice first. In the latter case the Orb should stay silent. If the window manager denies expansion,
+check for a visible reason and usable controls. A newer window action takes precedence over restoration.
+Also test a small remembered window. When the shell restores less than 320 pixels of width or
+360 of height, expect an explanation and a return to the original controls. Expand and resize
+the window, then reopen Settings. Check that muting replies leaves the microphone unchanged.
+
+Compare the actual restored bounds across several cycles. At 150% scale on Windows, Electron 44.3.0 can round a size by one device-independent pixel on the first restore. Check for cumulative movement separately.
 
 What each Linux session gets today:
 
@@ -173,8 +206,8 @@ pnpm install
 pnpm --filter @clarkcant/app-desktop run smoke
 # 2. A real window under the Hyprland backend; stderr says if it ever gives up on Hyprland.
 CLARKCANT_WINDOW_BACKEND=hyprland pnpm dev:desktop
-# 3. Use the window strip's compact, pin and full-screen buttons. For the orb and expanded modes, open the developer
-#    tools (Ctrl+Shift+I) and run: await window.clarkcant.setWindowMode("orb"), then "expanded" and "normal".
+# 3. Try the Orb, restore, pin and full-screen buttons. From developer tools (Ctrl+Shift+I), also exercise
+#    await window.clarkcant.setWindowMode("compact"), then "expanded" and "normal".
 #    After each step, in a second terminal, read what Hyprland reports for the window:
 hyprctl clients -j | jq '.[] | select(.title == "clarkcant") | {floating, pinned, fullscreen, at, size}'
 ```

@@ -23,6 +23,7 @@ import {
   MAX_COMPOSITION_SECTIONS,
   MAX_FORM_FIELDS,
   MAX_GRAPH_KEYS,
+  MAX_GRAPH_MAP_ENTRIES,
   MAX_GRID_COLUMNS,
   MAX_LAYOUT_DEPTH,
   MAX_LAYOUT_NODES,
@@ -158,11 +159,39 @@ import {
 } from "./application/action-bindings.ts";
 import { calendarViewBinding } from "./calendar-binding.ts";
 import { COMPOSITION_TEMPLATES, type ComposeDeps, type ComposeInput, composeMiniApp } from "./compose-mini-app.ts";
-import { composeLayout, layoutLeafWidgets } from "./compose-layout.ts";
+import { composeLayout, layoutLeafWidgets, pictureLimit } from "./compose-layout.ts";
+import { MAX_COMPOSED_PICTURES } from "./mini-app-data.ts";
 import { type MediaViewDeps, audioView, documentView } from "./media-views.ts";
 import { definitionDigest, validateProps } from "@clarkcant/widget-host";
 
 import type { ViewDescriptor } from "./model-turn.ts";
+
+const ADJUSTMENT_NOTES =
+  "For reversible calculations use a slider or number input with adjust as the only step on input.change. " +
+  "Give each input its own pair of number keys with the same initial value within the bounds and step. " +
+  "Place on and feed beside props. Give calculations unique labels. " +
+  "Replace example facts with the person's own numbers. Example props: " +
+  JSON.stringify({
+    state: { units: { type: "number", initial: 2 }, prior: { type: "number", initial: 2 } },
+    layout: {
+      kind: "stack",
+      children: [
+        {
+          kind: "widget", widget: "canvas.input@1",
+          props: { kind: "slider", label: "Units", min: 1, max: 10, step: 1 },
+          on: [{ event: "input.change", steps: [{ op: "adjust", key: "units", previous: "prior" }] }],
+        },
+        {
+          kind: "widget", widget: "canvas.details@1",
+          props: { items: [{ label: "Unit price", value: "3 USD" }, { label: "Target", value: "5 units" }] },
+          feed: [
+            { op: "scale", key: "units", label: "Cost", factor: 3, unit: "USD" },
+            { op: "compare", key: "units", label: "Fit", expected: 5, equal: "On target", different: "Off target" },
+          ],
+        },
+      ],
+    },
+  });
 
 /**
  * Build the catalog, or nothing when this node holds no widget definitions.
@@ -225,6 +254,7 @@ export function buildViewCatalog(
     (definition): ViewDescriptor => ({
     id: definition.id,
     label: definition.semanticDescription,
+    ...(SIMPLE_VIEW_NOTES[definition.id] === undefined ? {} : { notes: SIMPLE_VIEW_NOTES[definition.id] }),
 
     /**
      * Create a real instance and capture it.
@@ -280,35 +310,57 @@ export function buildViewCatalog(
   if (compose === undefined) return simple;
 
   const overview = OVERVIEW;
+  const leaves = layoutLeafWidgets(compose.registry);
+  const supportsAdjustments = compose.registry.has(overview.id) && leaves.includes(INPUT.id) && leaves.includes(DETAILS.id);
   return [
     ...simple,
     {
       id: overview.id,
       label: overview.semanticDescription,
+      supportsAdjustments,
       notes:
         `For the composed overview, pass props.templateId as one of: ${COMPOSITION_TEMPLATES.map((template) => template.templateId).join(", ")}, ` +
         `and props.period as "week" or "month". Naming a template is what skips the selector. ` +
         `To arrange it yourself, pass props.layout instead of a template: a tree of ` +
-        `{"kind":"widget","widget":"<one of ${layoutLeafWidgets(compose.registry).join(", ")}>","props":{...},"label":"..."}, ` +
+        `{"kind":"widget","widget":"<one of ${leaves.join(", ")}>","props":{...},"label":"..."}, ` +
         `{"kind":"divider"}, and containers {"kind":"stack"|"row"|"grid"|"card"|"tabs"|"split"|"collapsible","label":"...","children":[...]} ` +
         `(grid takes "columns" 1-${String(MAX_GRID_COLUMNS)}; collapsible needs a label and takes "open"; each tab needs a label; a split has two children). ` +
         `At most ${String(MAX_LAYOUT_DEPTH)} levels, ${String(MAX_LAYOUT_NODES)} nodes and ${String(MAX_COMPOSITION_SECTIONS)} widgets; ` +
-        `the node fills each widget with its own data. props.title names the surface. ` +
+        `the node supplies task rows and imported pictures. For your own rows use top-level data, e.g. {"photos":{"rows":[{"name":"Lake","bytes":120}]}}. ` +
+        `Give each table, bar, line or donut leaf props.datasetRef:"photos" using a name from this call. Several leaves can share it. ` +
+        `Name numeric fields in props.series on a bar or line. Never put datasets or rows in props. Templates only show host data. ` +
+        `Give each map leaf its own props.features with unique ids and known coordinates. props.title names the surface. ` +
+        `On a gallery or carousel leaf, put "pictureAlts":["exact import description",...] beside "props" to choose pictures in order. ` +
+        `Use only known descriptions, each once and unique among the person's newest ${String(MAX_COMPOSED_PICTURES)} imports. ` +
+        `Omit pictureAlts for newest first. Limits: ${String(pictureLimit(GALLERY))} per gallery, ${String(pictureLimit(CAROUSEL))} per carousel. Never supply imageRefs or alts in layout props. ` +
         `To connect widgets, declare props.state as {"<key>":{"type":"string"|"number"|"boolean"|"string-list","initial":...}} ` +
         `(at most ${String(MAX_GRAPH_KEYS)} keys) and give leaves "on" and "feed" lists. "on" entries are {"event":"...","steps":[...]}: ` +
         `canvas.search@1 emits query.change {query}, canvas.choice@1 choice.change {value}, canvas.input@1 input.change {value}, ` +
-        `canvas.list@1 selection.change {selected}, canvas.table@1 row.select {rowIds}, canvas.calendar@1 date.select {date}, canvas.timeline@1 timeline.select {selectedId}, canvas.tree@1 tree.select {selectedId} and tree.toggle {nodeId, expanded}, canvas.diagram@1 diagram.select {selectedId}, canvas.map@1 map.select {selectedId}. ` +
+        `canvas.list@1 selection.change {selected}, canvas.table@1 row.select {rowIds}, canvas.calendar@1 date.select {date}, canvas.timeline@1 timeline.select {selectedId}, canvas.tree@1 tree.select {selectedId} and tree.toggle {nodeId, expanded}, canvas.diagram@1 diagram.select {selectedId}, ` +
+        `canvas.map@1 map.select {selectedId} (feature id or "" when cleared). Use select-field to keep selectedId in a string key initialized to "". When mapping ids to labels, include fallback "" to clear. ` +
+        `Gallery and carousel leaves emit media.select {selectedIndex} (number from 0). To link pictures to a map, use map-field on selectedIndex with {"0":"<feature id>","1":"<another id>"} ` +
+        `in picture order to write the same key as map.select. Map every index (up to ${String(MAX_GRAPH_MAP_ENTRIES)} entries) or give a fallback. ` +
         `Steps: {"op":"select-field","key","field"}, {"op":"set","key","value"}, {"op":"toggle","key","field"?}, {"op":"copy","key","from"}, ` +
         `{"op":"append"|"remove","key","field"}, {"op":"map-field","key","field","map":{...},"fallback"?}, {"op":"take","key","field","count"}, {"op":"count","key","field"}. ` +
         `"feed" entries are {"op":"query","key"} for a table or list, or {"op":"filter-equals","field","key"} for a table column, ` +
         `a list's title/subtitle/meta, or a chart's "series". A choice or input is placed only with an "on" rule; ` +
-        `with no props.state, a search box narrows every table by itself.`,
+        `with no props.state, a search box narrows every table by itself.` +
+        (supportsAdjustments ? ` ${ADJUSTMENT_NOTES}` : ""),
       build: async (request) => {
         const templateId = request.props.templateId;
         const period = request.props.period;
+        for (const key of ["datasets", "data", "rows", "datasetRef"]) {
+          if (Object.hasOwn(request.props, key)) {
+            throw new Error(`Use top-level data instead of props.${key}, then name it in each table or chart leaf's props.datasetRef`);
+          }
+        }
+        if (request.statedDatasets !== undefined && (request.props.layout === undefined || templateId !== undefined)) {
+          throw new Error("A template only shows host data. To draw your rows, use props.layout without props.templateId");
+        }
         const common: ComposeInput = {
           conversationId: request.conversationId,
           messageId: request.messageId,
+          ...(request.toolCallId === undefined ? {} : { toolCallId: request.toolCallId }),
           principalId: request.principal.principalId,
           // The caption is the model's own sentence about what it is showing, and it is the only
           // free text the selector is offered. The user's raw message is not sent.
@@ -322,6 +374,7 @@ export function buildViewCatalog(
             : composeLayout(compose, {
                 ...common,
                 layout: request.props.layout,
+                ...(request.statedDatasets === undefined ? {} : { statedDatasets: request.statedDatasets }),
                 ...(typeof request.props.title === "string" ? { title: request.props.title } : {}),
                 ...(request.props.state === undefined ? {} : { state: request.props.state }),
               });
@@ -648,6 +701,29 @@ function artifactViews(deps: WidgetDeps): ViewDescriptor[] {
     },
   }));
 }
+
+/**
+ * What the model is told about the plainer charts' and the table's props.
+ *
+ * They had no notes, so a model that knew a bar chart existed did not know it could name the fields to draw, and a
+ * comparison of two models across benchmarks had no way to become one chart.
+ */
+const SIMPLE_VIEW_NOTES: Readonly<Record<string, string>> = {
+  "canvas.bar@1":
+    `props.datasetRef names the rows; each row is a category, labelled by its first field (or a field called name, ` +
+    `label or week). props.series lists 1-8 numeric fields as the rows spell them: one draws a bar per row, several ` +
+    `draw each row's bars side by side with a legend (e.g. one series per model, one row per benchmark). Optional ` +
+    `props.title and props.unit.`,
+  "canvas.line@1":
+    `props.datasetRef names the rows, in order along x; each row is labelled by its first field. props.series[0] is ` +
+    `the numeric field drawn as the line; for several lines over the same x use canvas.area@1. Optional props.title and props.unit.`,
+  "canvas.donut@1":
+    `props.datasetRef names the rows; each row is a slice, named by its first field and sized by its first numeric field. ` +
+    `Optional props.title.`,
+  "canvas.table@1":
+    `props.datasetRef names the rows. Optional props.columns (the fields in display order, or {key,label,type} objects) ` +
+    `and props.title.`,
+};
 
 /** What the model is told about each chart's props. */
 const XY_CHART_NOTES: Readonly<Record<string, string>> = {

@@ -8,6 +8,7 @@ import { decideGuardrailForCommand, type CommandToolDeps } from "./node-tools.ts
 import { containingRoot, preflightCommand, type CommandEnvelope } from "./preflight.ts";
 import { commandDigest } from "./run-command.ts";
 import { stripControlCharacters } from "./terminal-output.ts";
+import { COMMAND_LIMIT_REFUSAL } from "./turn-command-limit.ts";
 import type { TerminalCommandRecord, TerminalInfo, TerminalRegistry } from "./terminal-sessions.ts";
 
 /**
@@ -165,6 +166,7 @@ export function createTerminalTools(
     >;
   },
 ): ToolDefinition[] {
+  const restriction = input.commandsForbidden ? { commandsForbidden: input.commandsForbidden } : {};
   /** A terminal from another conversation is not this one's to type into or read. */
   const visible = (info: TerminalInfo): boolean =>
     info.conversationId === undefined || input.conversationId === undefined || info.conversationId === input.conversationId;
@@ -182,13 +184,13 @@ export function createTerminalTools(
       "in it and use full-screen programs. Optionally put a command on its prompt: with `run: true` it is run when " +
       "this node's execution policy allows it, otherwise it is only prefilled and the user presses Enter. Use this " +
       "when the user wants a terminal, a shell, or to watch/interact with a command; use run_command for a one-shot " +
-      "command whose output you only need to read.",
+      "command whose output you only need to read. Pass a known full project name or saved alias directly in `where`.",
     parameters: {
       type: "object",
       additionalProperties: false,
       properties: {
         cwd: { type: "string", description: "An exact directory, when you know it." },
-        where: { type: "string", description: "Where to open it, in your own words; sent to the project finder." },
+        where: { type: "string", description: "Full project name, saved alias, or a ~/ location shown by find_project relative to an approved root." },
         title: { type: "string", description: "A short title for the card." },
         command: { type: "string", description: "A command to put on the prompt." },
         run: { type: "boolean", description: "Run `command` instead of only prefilling it. Defaults to false." },
@@ -197,17 +199,23 @@ export function createTerminalTools(
     },
     promptSnippet: "terminal_open — open a real interactive terminal in the conversation, optionally prefilling or running a command",
     execute: async (params: Record<string, unknown>) => {
+      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+      // Reserve the folder before the PTY probe. A concurrent tool must not search while the probe waits.
+      const directory = typeof params.cwd === "string" ? params.cwd.trim() : "";
+      const where = typeof params.where === "string" ? params.where.trim() : "";
+      const resolved = !directory && where && input.resolveFolder ? input.beginProjectLookup?.() : undefined;
       const reason = await unavailable();
       if (reason !== undefined) return { text: reason };
       // A relative directory is read from where commands run by default, not from wherever the node was started.
-      let cwd = typeof params.cwd === "string" && params.cwd.trim() !== "" ? resolve(input.fallbackCwd(), params.cwd.trim()) : undefined;
-      const where = typeof params.where === "string" ? params.where.trim() : "";
+      let cwd = directory ? resolve(input.fallbackCwd(), directory) : undefined;
       if (cwd === undefined && where !== "" && input.resolveFolder !== undefined) {
         const found = await input.resolveFolder(where);
         if (found.status === "ask") {
           const options = found.options.length === 0 ? "" : ` Có thể là: ${found.options.join(", ")}.`;
           return { text: `${found.message}${options} Hỏi người dùng muốn mở ở đâu rồi gọi lại.` };
         }
+        resolved?.();
+        if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
         cwd = found.cwd;
       }
       if (cwd !== undefined && containingRoot(input.resources(), cwd) === undefined) {
@@ -227,13 +235,19 @@ export function createTerminalTools(
       }
 
       const title = typeof params.title === "string" && params.title.trim() !== "" ? params.title.trim() : undefined;
+      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
       const opened = await input.terminals.open({
         cwd,
+        ...restriction,
         ...(title === undefined ? {} : { title }),
         ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       });
       if (!opened.ok) return { text: `Không mở được terminal: ${opened.reason}` };
       const info = opened.info;
+      const leftEmpty = () => ({
+        text: `Opened terminal ${info.terminalId} without typing anything. ${COMMAND_LIMIT_REFUSAL}`,
+        hostBlocks: [terminalCard(input.newCardId, info, {})],
+      });
 
       if (gate === undefined) {
         return {
@@ -245,6 +259,7 @@ export function createTerminalTools(
       if (!wantsRun || gate.kind === "prefill") {
         // Prefill waits for the first prompt, so the line lands on the prompt rather than in the rc file's output.
         await input.terminals.ready(info.terminalId);
+        if (input.commandsForbidden?.()) return leftEmpty();
         const filled = input.terminals.prefill(info.terminalId, gate.envelope.command);
         const policyNote =
           wantsRun && gate.kind === "prefill"
@@ -258,7 +273,9 @@ export function createTerminalTools(
         };
       }
 
-      const result = await input.terminals.run(info.terminalId, gate.envelope.command, { waitMs: 30_000 });
+      if (input.commandsForbidden?.()) return leftEmpty();
+      const result = await input.terminals.run(info.terminalId, gate.envelope.command, { waitMs: 30_000, ...restriction });
+      if (result.status === "forbidden") return leftEmpty();
       if (result.status === "finished" || result.status === "running") gate.record();
       const card = terminalCard(input.newCardId, info, { ran: gate.envelope.command });
       if (result.status === "finished") {
@@ -300,6 +317,7 @@ export function createTerminalTools(
     },
     promptSnippet: "terminal_run — run one command in an open terminal and read its output",
     execute: async (params: Record<string, unknown>) => {
+      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
       const terminalId = typeof params.terminalId === "string" ? params.terminalId : "";
       const info = input.terminals.get(terminalId);
       if (info === undefined || info.status !== "running" || !visible(info)) {
@@ -313,6 +331,7 @@ export function createTerminalTools(
       const why = typeof params.why === "string" ? params.why.trim() : "";
       const gate = await gateCommand(input, { command, cwd: info.cwd, why });
       if (gate.kind === "refuse") return { text: gate.text };
+      if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
       if (gate.envelope.cwd !== info.cwd) {
         return { text: `Guardrail yêu cầu chạy trong ${gate.envelope.cwd}, khác thư mục của terminal này. Không có gì được gõ; dùng run_command hoặc mở terminal ở đó.` };
       }
@@ -330,7 +349,8 @@ export function createTerminalTools(
         };
       }
       const waitSeconds = typeof params.waitSeconds === "number" ? Math.max(1, Math.min(120, params.waitSeconds)) : 30;
-      const result = await input.terminals.run(terminalId, gate.envelope.command, { waitMs: waitSeconds * 1000 });
+      const result = await input.terminals.run(terminalId, gate.envelope.command, { waitMs: waitSeconds * 1000, ...restriction });
+      if (result.status === "forbidden") return { text: COMMAND_LIMIT_REFUSAL };
       if (result.status === "finished" || result.status === "running") gate.record();
       if (result.status === "finished") {
         input.audit?.({ summary: `terminal: ${gate.envelope.command}`, outcome: auditOutcome(result.record), ref: terminalId, ...originOf(input) });

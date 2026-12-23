@@ -58,6 +58,7 @@ import {
   type StdioMcpTransportOptions,
 } from "@clarkcant/mcp-adapters";
 
+import { clarkVersion } from "./application/changelog.ts";
 import {
   type ContainerEngineName,
   engineEnvironment,
@@ -895,7 +896,8 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
       }
       let manifest;
       try {
-        manifest = readPackage(root).manifest;
+        // Without what this generation's install skipped: a service nobody consented to is never started for it.
+        manifest = readPackage(root, { skippedAtInstall: generation.skippedFacets }).manifest;
       } catch (cause) {
         const why = cause instanceof Error ? cause.message : String(cause);
         markGeneration(generation.generationId, `the package's manifest could not be read: ${why}`);
@@ -1087,6 +1089,7 @@ export function createServiceHost(options: ServiceHostOptions): ServiceHost {
     try {
       connection = await connect({
         serverId: entry.key,
+        clientVersion: clarkVersion(),
         command: launch.command,
         args: launch.args,
         env: engineEnvironment(),

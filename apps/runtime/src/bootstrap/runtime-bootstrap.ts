@@ -1,11 +1,13 @@
 import { join } from "node:path";
 
 import { type Instant } from "@clarkcant/contracts";
-import { readDirectory, type CoordinationDeps, readExecutionPolicy } from "@clarkcant/core";
+import { type CoordinationDeps, readExecutionPolicy, type TaskServiceDeps } from "@clarkcant/core";
 import { RealPiAdapter } from "@clarkcant/pi-adapter";
-import { appendAuditEvent, readCredential } from "@clarkcant/storage";
+import { appendAuditEvent, getTask, readCredential } from "@clarkcant/storage";
 
 import { providerAuthPort } from "../application/provider-sign-in.ts";
+import { createWidgetDevSessions } from "../application/widget-dev-sessions.ts";
+import { readNodeDirectory } from "../application/widget-dev-store.ts";
 
 import { DEFAULT_NARROWING } from "../autonomy-settings.ts";
 import { contextBundlesFor } from "../context-bundle.ts";
@@ -42,13 +44,15 @@ import { type BrowserTokenAuditEvent, createBrowserTokenBroker } from "../browse
 import { sessionsDirectory } from "../session-store.ts";
 import { type NodeServices } from "../services.ts";
 import type { NodeWork } from "./work-bootstrap.ts";
+import type { WorkSource } from "../work-supervisor.ts";
 import { removeIdleTaskProfiles } from "../task-browser.ts";
-import { createTaskDispatcher } from "../task-dispatch.ts";
+import { createTaskDispatcher, stopTask, type TaskDispatcher } from "../task-dispatch.ts";
 import { ownerLocale } from "../host-text.ts";
 import { startUpdateCheckTimer } from "../update-checks.ts";
 import { buildViewCatalog } from "../view-catalog.ts";
 import { mediaPolicyFromEnv } from "../media-views.ts";
 import { nodeWorkerModel } from "../worker-model.ts";
+import { createPatchReviewer } from "../selected-patch-review.ts";
 import { type FixtureGates } from "./fixtures.ts";
 
 /**
@@ -114,6 +118,31 @@ export interface RuntimeBootstrapDeps {
 export interface RuntimeHandles {
   /** Stops the periodic update-check timer (§ update-checks.ts). A no-op on a fixture node, which never starts one. */
   stopUpdateChecks: () => void;
+  /**
+   * Stops watching widget dev folders and waits, bounded, for work their sessions already started, such as removing a
+   * superseded snapshot (`WidgetDevSessions.close`). Awaited before the database closes.
+   */
+  closeWidgetDev: () => Promise<void>;
+}
+
+/** Only a task held here is work on this node. A guessed id must never reach a parked task or a peer. */
+export function taskWorkSource(coordination: TaskServiceDeps, dispatcher: TaskDispatcher): WorkSource {
+  return {
+    kind: "task",
+    list: () => dispatcher.work(),
+    cancel(taskId) {
+      if (!dispatcher.holds(taskId)) return false;
+      // A repeated request while the worker exits must not send another signal or claim it already stopped.
+      const state = getTask(coordination.db, taskId)?.state;
+      if (state === "cancel_requested") return "requested";
+      if (state === "cancelled") return "stopped";
+      // A parked run or one tidying up after its report can no longer confirm a new request.
+      if (state === "waiting_approval" || !dispatcher.reportPending(taskId)) return false;
+      const outcome = stopTask(coordination, dispatcher, taskId);
+      if (!outcome.ok) return false;
+      return outcome.confirmed ? "stopped" : "requested";
+    },
+  };
 }
 
 /**
@@ -136,9 +165,11 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     deps.services.turnControl = {
       running: () => modelTurn.running(),
       answering: () => modelTurn.answering(),
+      watchAnswer: (conversationId) => modelTurn.watchAnswer(conversationId),
       interrupt: (conversationId) => modelTurn.interrupt(conversationId),
-      steer: (conversationId, text, origin) => modelTurn.steer(conversationId, text, origin),
+      steer: (conversationId, text, origin, voice) => modelTurn.steer(conversationId, text, origin, voice),
       runInBackground: (input) => modelTurn.runInBackground(input),
+      stopBackgroundSessions: (reason) => modelTurn.stopBackgroundSessions(reason),
       runningMs: (conversationId) => modelTurn.runningMs(conversationId),
     };
     // The same line, for the same reason: the adapter exists above this and the services below it.
@@ -291,19 +322,20 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * exports it for exactly this reason (`startBackgroundWork` uses the same shape).
    */
   if (!sessionFixture) {
+    const workerModel = nodeWorkerModel({
+      modelTurn,
+      candidates: () => workerModelCandidates(deps.services, modelTurn?.configuredModel()),
+      env: process.env,
+      storedCredential: (name) =>
+        readCredential(deps.services.runtime.db, deps.services.runtime.identity.ownerPrincipalId, name),
+    });
+    if (workerModel.available()) {
+      deps.services.reviewSelectedPatch = createPatchReviewer(deps.services, workerModel,
+        (model) => nodeAllowedDataClasses(deps.services, model));
+    }
     const dispatcher = createTaskDispatcher({
       conductor: deps.services.conductor,
-      // The worker runs this node's model, chosen the way background work is; with no model, a task is refused before a
-      // worker starts rather than run on a script that cannot do it.
-      workerModel: nodeWorkerModel({
-        modelTurn,
-        // Asked before a browser task is created: when the catalogue states that none of these can call tools, the
-        // task is refused with the setting to change instead of being started on a model that can only answer in words.
-        candidates: () => workerModelCandidates(deps.services, modelTurn?.configuredModel()),
-        env: process.env,
-        storedCredential: (name) =>
-          readCredential(deps.services.runtime.db, deps.services.runtime.identity.ownerPrincipalId, name),
-      }),
+      workerModel,
       projectRoots: () => deps.services.projects.roots(),
       ownedRoots: () =>
         ownedResources([...deps.services.projects.roots(), deps.services.runtime.dataDir, process.cwd()]).roots,
@@ -318,6 +350,9 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       conditionalInstructions: () => nodeConditionalInstructions(process.env, deps.services),
       // A task that changes a repository works in a worktree kept here, never in the person's own tree.
       worktreesDir: () => join(deps.services.runtime.dataDir, "worktrees"),
+      websiteProjects: deps.services.projects,
+      scheduledProjects: deps.services.projects,
+      readmeImages: { dataDir: deps.services.runtime.dataDir, projects: deps.services.projects },
       // The same command path the conversation uses, so a worker's command is decided and recorded the same way.
       commandDeps: () => wiring.command.deps,
       // A browser task's managed profile lives under the node's own data, one directory per task, removed when it ends.
@@ -333,7 +368,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       dispatcher.work().filter((work) => work.state === "running").map((work) => work.workId),
     );
     // Task workers are listed and stopped with everything else, by task id.
-    deps.work?.addSource({ kind: "task", list: () => dispatcher.work(), cancel: (taskId) => dispatcher.stop(taskId) });
+    deps.work?.addSource(taskWorkSource(deps.services.conductor, dispatcher));
     deps.services.conductor.runTask = (input) => dispatcher.dispatch(input);
   }
 
@@ -417,7 +452,8 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     engine: () => detectServiceEngine(),
     // The listing is read at each change rather than captured, so a directory edited while the node runs is followed.
     packageRoot: (generation) => {
-      const index = readDirectory({ env: process.env, dataDir: services.runtime.dataDir });
+      // The node's view, so a widget dev session's generation is found like any other installed package.
+      const index = readNodeDirectory(services.runtime.dataDir);
       if (index.kind !== "configured") return undefined;
       return packageRootFrom(index.entries, join(services.runtime.dataDir, "package-cache"))(generation);
     },
@@ -446,6 +482,15 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
   services.browserTokens = createBrowserTokenBroker({
     audit: browserTokenAudit(services),
     log: (line) => process.stderr.write(`${line}\n`),
+  });
+  /*
+   * Live widget authoring sessions, after the service host and token broker their installs tell. Sessions that were live
+   * when the node stopped watch their folders again, in the background: a folder that is gone stops its session.
+   */
+  const widgetDev = createWidgetDevSessions(() => services);
+  services.widgetDev = widgetDev;
+  void widgetDev.resume().catch((cause: unknown) => {
+    process.stderr.write(`widget dev: sessions not resumed — ${cause instanceof Error ? cause.message : String(cause)}\n`);
   });
 
   if (sessionFixture) {
@@ -577,6 +622,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
         // A task asked for while the pack was still loading has been waiting on it; it goes ahead now, once. This runs
         // after the entry point's recovery, which is synchronous after wiring, so a resumed task is never the one
         // recovery calls uncertain.
+        deps.services.automation?.kick();
         const resumed = resumeTasksWaitingOnCapability(deps.services);
         if (resumed.length > 0) {
           process.stderr.write(`resumed ${String(resumed.length)} task(s) that were waiting on the pack\n`);
@@ -617,7 +663,12 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
         "update check: periodic job started — installed packages/widgets against the directory index; the Pi SDK ships pinned with ClarkCant and is not checked\n",
   );
 
-  return { stopUpdateChecks: () => updateChecks?.stop() };
+  return {
+    stopUpdateChecks: () => {
+      updateChecks?.stop();
+    },
+    closeWidgetDev: () => widgetDev.close(),
+  };
 }
 
 /**

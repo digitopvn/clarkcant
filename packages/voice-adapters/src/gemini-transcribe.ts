@@ -1,6 +1,7 @@
 import {
   type Instant,
   type RecognitionContext,
+  type RecognitionTerm,
   type RecognizedUtterance,
   type SpeechRecognitionCapabilities,
   type VoiceState,
@@ -9,8 +10,10 @@ import {
 } from "@clarkcant/contracts";
 
 import { type LiveSocket, type LiveSocketFactory, globalSocketFactory } from "./gemini-live.ts";
-import { GEMINI_LIVE_ENDPOINT, asRecord, asString, buildAudioMessage, parseFrame } from "./protocol.ts";
+import { GEMINI_LIVE_ENDPOINT, asRecord, asString, buildAudioMessage, parseFrame, parseVoiceActivity } from "./protocol.ts";
+import type { VoiceActivity } from "./provider.ts";
 import type { SpeechRecognitionAdapter } from "./recognition.ts";
+import { NEAR_MATCHABLE_KINDS } from "./transcript-normalizer.ts";
 
 /**
  * Dedicated speech-to-text over Gemini's live transcription model.
@@ -91,25 +94,71 @@ export function buildAudioStreamEndMessage(): Record<string, unknown> {
 /**
  * The provider's custom vocabulary, from the canonical context.
  *
- * Canonical spellings only, most relevant first. Aliases stay local: an alias is a known mis-hearing, and biasing a
- * recognizer towards a mis-hearing is the opposite of the point.
+ * Canonical spellings, or a model id's spoken family derived from one, most relevant first. Aliases stay local: an
+ * alias is a known mis-hearing, and biasing a recognizer towards a mis-hearing is the opposite of the point. Terms that
+ * agree up to case are sent once, as the higher-weighted one, so a model family (`gemini`) can stand in for a provider
+ * (`Gemini`); the normaliser's casing rule restores the canonical case on the node.
+ *
+ * The vocabulary is a bias, not a hint the provider weighs against what it heard: measured on audio, it wrote a listed
+ * term over a different word the person said ("Jeff" as `Jev`, "claude opus 3" as `claude-opus-4`, `setUser` as
+ * `getUser`). The transcription model takes no instruction that could say "only when it was said" - the documented
+ * setup has the vocabulary, the language codes and the mode, and nothing else - and it reports no alternatives or
+ * confidence, so nothing after recognition can tell a substitution from what was said. What is sent is therefore
+ * limited to terms with no close real twin; see `vocabularyBias`. Everything else stays on the node, where the
+ * deterministic normaliser uses it only on evidence.
  */
 export function transcribeVocabulary(context: RecognitionContext | undefined, max = GEMINI_TRANSCRIBE_MAX_VOCABULARY): string[] {
   if (context === undefined) return [];
   const seen = new Set<string>();
   const words: string[] = [];
   for (const term of [...context.terms].sort((left, right) => right.weight - left.weight)) {
-    const key = term.text.toLowerCase();
+    const text = vocabularyBias(term);
+    if (text === undefined) continue;
+    const key = text.toLowerCase();
     if (seen.has(key)) continue;
     seen.add(key);
-    words.push(term.text);
+    words.push(text);
     if (words.length >= max) break;
   }
   return words;
 }
 
+/**
+ * What of a term may bias the recognizer, or nothing.
+ *
+ * A bias is a near-match made without evidence, so it gets only what the normaliser would itself correct on a slip:
+ * glossary words, providers and models (`NEAR_MATCHABLE_KINDS`).
+ *
+ * - Symbols, paths, branches, packages, tools, commands and issues are not sent. Their neighbours are other real names:
+ *   measured on audio, a spoken `setUser` came back as a listed `getUser`, and with `getUser` withheld, as a listed
+ *   `useState`. Their spelling is restored on the node instead, where the normaliser joins an exact spoken form ("use
+ *   effect") and never a near one.
+ * - A number is what a bias changes into another real reference, so a model id is sent as its spoken family before
+ *   the first numbered part (`claude-opus-4` as `claude-opus`), which helps the spelling without choosing a version.
+ *   The rule reads the term, not its kind: a glossary or provider term with a digit (none today) is cut the same way,
+ *   so a hypothetical `utf-8` would go as `utf` and `S3` not at all.
+ * - A short word that is not an acronym (`Jev`, `Pi`) is name-like: real words and names sound like it ("Jeff"), so it
+ *   is not sent. Acronyms are spelled letter by letter and have no such twin.
+ */
+export function vocabularyBias(term: RecognitionTerm): string | undefined {
+  if (!NEAR_MATCHABLE_KINDS.has(term.kind)) return undefined;
+  const text = term.text;
+  if (/\d/u.test(text)) {
+    const family: string[] = [];
+    for (const part of text.split("-")) {
+      if (/\d/u.test(part)) break;
+      family.push(part);
+    }
+    const spoken = family.join("-");
+    return /\p{L}{2}/u.test(spoken) ? spoken : undefined;
+  }
+  if (/^\p{L}{1,3}$/u.test(text) && text !== text.toUpperCase()) return undefined;
+  return text;
+}
+
 export type TranscribeEvent =
   | { kind: "ready" }
+  | { kind: "voiceActivity"; activity: VoiceActivity }
   | { kind: "interim"; text: string }
   | { kind: "final"; text: string }
   | { kind: "providerError"; message: string }
@@ -127,12 +176,15 @@ export function parseTranscribeMessage(raw: string): TranscribeEvent[] {
 
   const events: TranscribeEvent[] = [];
   if (frame["setupComplete"] !== undefined) events.push({ kind: "ready" });
+  if (frame["voiceActivity"] !== undefined) {
+    events.push({ kind: "voiceActivity", activity: parseVoiceActivity(frame["voiceActivity"]) });
+  }
   const server = asRecord(frame["serverContent"]);
   if (server !== undefined) {
     const interim = asString(asRecord(server["interimInputTranscription"])?.["text"]);
-    if (interim !== undefined && interim.trim() !== "") events.push({ kind: "interim", text: interim });
+    if (interim !== undefined && (interim.length > 8000 || interim.trim() !== "")) events.push({ kind: "interim", text: interim });
     const final = asString(asRecord(server["inputTranscription"])?.["text"]);
-    if (final !== undefined && final.trim() !== "") events.push({ kind: "final", text: final });
+    if (final !== undefined && (final.length > 8000 || final.trim() !== "")) events.push({ kind: "final", text: final });
     // A model turn, `turnComplete` or `generationComplete` carries nothing a transcriber needs.
     if (events.length === 0 && server["turnComplete"] === undefined && server["generationComplete"] === undefined && server["modelTurn"] === undefined) {
       events.push({ kind: "unrecognised", keys: Object.keys(server).map((key) => `serverContent.${key}`) });
@@ -192,6 +244,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   #context: RecognitionContext | undefined;
   #contextApplied = false;
   #state: VoiceState = "idle";
+  #inputTooLong = false;
   #stopped = false;
   #muted = false;
   #reopens = 0;
@@ -206,6 +259,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   #framesDropped = 0;
 
   readonly #utteranceListeners = new Set<(utterance: RecognizedUtterance) => void>();
+  readonly #activityListeners = new Set<(event: VoiceActivity) => void>();
   readonly #stateListeners = new Set<(state: VoiceState) => void>();
 
   constructor(options: GeminiTranscribeOptions = {}) {
@@ -234,13 +288,17 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     return this.#state;
   }
 
+  get inputTooLong(): boolean {
+    return this.#inputTooLong;
+  }
+
   /** Frames forwarded and frames refused, so "it heard nothing" can be told apart from "nothing was sent". */
   get audioFrameCounts(): { sent: number; dropped: number } {
     return { sent: this.#framesSent, dropped: this.#framesDropped };
   }
 
   async start(input: { sessionId: string; tokenProvider: () => Promise<string>; context?: RecognitionContext }): Promise<void> {
-    if (this.#tokenProvider !== undefined) {
+    if (this.#tokenProvider !== undefined || this.#stopped) {
       throw new Error("this recognizer is already started; create a new one for a new session");
     }
     this.#sessionId = input.sessionId;
@@ -251,6 +309,8 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
 
   async stop(): Promise<void> {
     this.#stopped = true;
+    this.#tokenProvider = undefined;
+    this.#context = undefined;
     const socket = this.#socket;
     this.#socket = undefined;
     this.#clearSetupTimer();
@@ -261,9 +321,9 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     // stopped waiting gets its connection closed.
     const pending = this.#pendingReady;
     this.#pendingReady = undefined;
+    pending?.reject(new Error("the recognizer was stopped before it was listening"));
     socket?.close();
     if (this.#state !== "failed") this.#setState("ended");
-    pending?.reject(new Error("the recognizer was stopped before it was listening"));
   }
 
   sendAudio(frame: Uint8Array): void {
@@ -303,6 +363,11 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     return () => this.#utteranceListeners.delete(listener);
   }
 
+  onVoiceActivity(listener: (event: VoiceActivity) => void): () => void {
+    this.#activityListeners.add(listener);
+    return () => this.#activityListeners.delete(listener);
+  }
+
   onStateChange(listener: (state: VoiceState) => void): () => void {
     this.#stateListeners.add(listener);
     listener(this.#state);
@@ -312,19 +377,20 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   async #open(): Promise<void> {
     const tokenProvider = this.#tokenProvider;
     if (tokenProvider === undefined) throw new Error("the recognizer was never started");
-    this.#setState(this.#reopens > 0 ? "reconnecting" : "connecting");
+    return new Promise<void>((resolve, reject) => {
+      this.#pendingReady = { resolve, reject };
+      this.#setState(this.#reopens > 0 ? "reconnecting" : "connecting");
+      if (this.#stopped) return;
+      void this.#connect(tokenProvider).catch((cause) => this.#rejectPending(cause));
+    });
+  }
 
+  async #connect(tokenProvider: () => Promise<string>): Promise<void> {
     const credential = await tokenProvider();
-    if (credential === "") {
-      this.#setState("failed");
-      throw new Error("no credential was provided for the transcription session");
-    }
-    if (this.#stopped) throw new Error("the recognizer was stopped before it was listening");
+    if (this.#stopped) return;
+    if (credential === "") throw new Error("no credential was provided for the transcription session");
     const vocabulary = transcribeVocabulary(this.#context);
     this.#readyAtMs = undefined;
-    const ready = new Promise<void>((resolve, reject) => {
-      this.#pendingReady = { resolve, reject };
-    });
     const socket = this.#createSocket(`${this.#endpoint}?key=${encodeURIComponent(credential)}`);
     this.#socket = socket;
     // A provider that accepts the connection and never completes setup must not hold the session open: past the
@@ -333,18 +399,19 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     this.#setupTimer = setTimeout(() => {
       this.#setupTimer = undefined;
       if (this.#socket !== socket || this.#readyAtMs !== undefined) return;
-      this.#socket = undefined;
-      socket.close();
       this.#rejectPending(new Error(`transcription setup did not complete within ${this.#setupTimeoutMs} ms`));
     }, this.#setupTimeoutMs);
 
     socket.onOpen(() => {
+      if (this.#socket !== socket) return;
       socket.send(JSON.stringify(buildTranscribeSetupMessage({ model: this.model, vocabulary })));
       this.#contextApplied = vocabulary.length > 0;
     });
     socket.onMessage((payload) => {
-      if (this.#socket !== socket) return;
-      for (const event of parseTranscribeMessage(payload)) this.#apply(event);
+      for (const event of parseTranscribeMessage(payload)) {
+        if (this.#socket !== socket) return;
+        this.#apply(event);
+      }
     });
     socket.onError((message) => {
       if (this.#socket !== socket) return;
@@ -355,8 +422,6 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
       this.#socket = undefined;
       this.#closed(info);
     });
-
-    await ready;
   }
 
   /**
@@ -386,6 +451,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
     this.#reopens += 1;
     this.#carry = this.#interim;
     this.#open().catch(() => {
+      if (this.#stopped) return;
       this.#backlog = [];
       this.#backlogBytes = 0;
       this.#setState("failed");
@@ -443,17 +509,29 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
   }
 
   /** A reading of the current utterance, after whatever a closed session had already heard of it. */
-  #withCarry(text: string): string {
+  #withCarry(text: string): string | undefined {
     const carry = this.#carry?.trim();
-    return carry === undefined || carry === "" ? text : `${carry} ${text.trim()}`;
+    const reading = carry === undefined || carry === "" ? text : `${carry} ${text.trim()}`;
+    if (text.length <= 8000 && reading.length <= 8000) return reading;
+    // A suffix can reverse the request. Do not retain the prefix for a later reconnect.
+    this.#inputTooLong = true;
+    this.#interim = undefined;
+    this.#carry = undefined;
+    this.#setState("failed");
+    void this.stop();
+    return undefined;
   }
 
   #rejectPending(cause: Error): void {
     const pending = this.#pendingReady;
     this.#pendingReady = undefined;
     if (pending === undefined) return;
-    this.#setState("failed");
     pending.reject(cause);
+    this.#clearSetupTimer();
+    const socket = this.#socket;
+    this.#socket = undefined;
+    socket?.close();
+    this.#setState("failed");
   }
 
   #apply(event: TranscribeEvent): void {
@@ -469,10 +547,15 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
         pending?.resolve();
         return;
       }
+      case "voiceActivity": {
+        for (const listener of this.#activityListeners) listener(event.activity);
+        return;
+      }
       case "interim": {
         // The reopened session is still in the carried sentence.
         this.#clearCarryTimer();
         const text = this.#withCarry(event.text);
+        if (text === undefined) return;
         this.#interim = text;
         this.#emit(text, false);
         return;
@@ -480,6 +563,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
       case "final": {
         this.#clearCarryTimer();
         const text = this.#withCarry(event.text);
+        if (text === undefined) return;
         this.#carry = undefined;
         this.#interim = undefined;
         this.#emit(text, true);
@@ -507,7 +591,7 @@ export class GeminiTranscribeLiveAdapter implements SpeechRecognitionAdapter {
       utteranceId: `${this.#sessionId}:s${this.#utterance}`,
       revision: this.#revision,
       isFinal,
-      text: text.slice(0, 8000),
+      text,
       ...(isFinal ? { settledBy } : {}),
       provider: this.provider,
       model: this.model,

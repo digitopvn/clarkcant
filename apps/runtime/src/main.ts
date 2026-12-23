@@ -17,6 +17,7 @@ import { applyEnvFile } from "@clarkcant/pi-adapter";
 
 import { createNodeServer } from "./server.ts";
 import { sweepTaskWorktrees } from "./worktree-sweep.ts";
+import { reconcileFeedbackAtStart } from "./routes/feedback.ts";
 import type { ViewDescriptor } from "./model-turn.ts";
 import { fixtureGatesFromEnv, loadFixtureComposition } from "./bootstrap/fixtures.ts";
 import { createNodeModelTurn } from "./bootstrap/model-bootstrap.ts";
@@ -36,6 +37,7 @@ import { detectContainerEngine } from "./container-engine.ts";
 import { listenOnUnixSocket, prepareSocketPath } from "./unix-socket.ts";
 import { registerNodeTools } from "./tool-catalogue.ts";
 import { createNodeTools } from "./node-tools.ts";
+import { configureDashboardReview } from "./dashboard-review.ts";
 import { bootNodeServices, type NodeServices } from "./services.ts";
 
 interface CliOptions {
@@ -44,6 +46,7 @@ interface CliOptions {
   port: number;
   label: string;
   allowPublicBind: boolean;
+  dashboardReview: string | undefined;
   /** When set, the node listens on a Unix socket instead of a port. */
   socket: string | undefined;
   /** When false, `./.env` is not read, so the node sees only the environment it was started with. */
@@ -62,6 +65,7 @@ function parseArgs(argv: string[]): CliOptions {
     label: get("label") ?? "local runtime",
     allowPublicBind: argv.includes("--allow-public-bind"),
     socket: get("socket"),
+    dashboardReview: get("dashboard-review"),
     readEnvFile: !argv.includes("--no-env-file"),
   };
 }
@@ -222,6 +226,12 @@ async function main(): Promise<void> {
         }),
   });
 
+  const dashboard = options.dashboardReview === undefined ? undefined
+    : await configureDashboardReview(services.runtime.db, options.dashboardReview);
+  if (options.dashboardReview !== undefined && !dashboard) {
+    process.stderr.write("Dashboard review disabled. Check the local configuration and interactive terminal.\n");
+  }
+
   /*
    * Publish what the node owns, and report what it is.
    *
@@ -234,6 +244,15 @@ async function main(): Promise<void> {
    */
   const work = attachNodeWork({ services, env: process.env, envLoaded: envFile.loaded });
 
+  /*
+   * An in-process GitHub for product reports, only when its gate is on, so the report journey files somewhere that is
+   * not the real repository. Absent, reports go to ClarkCant's repository with the person's own token.
+   */
+  if (fixtureGates.github) {
+    const github = fixtures?.createFakeGithub();
+    if (github !== undefined) services.feedbackGithub = github;
+    process.stderr.write("product reports: FIXTURE GitHub loaded — reports are kept in this process, not filed (CC_GITHUB_FIXTURE=1)\n");
+  }
   /*
    * The frame-grant lifetime a browser journey can shorten, only when its gate is on. Absent, the node mints every grant
    * with the production lifetime and has no route that could change it.
@@ -325,6 +344,14 @@ async function main(): Promise<void> {
     })
     .catch((cause: unknown) => {
       process.stderr.write(`could not sweep task worktrees: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+    });
+  // Product reports the previous process stopped in the middle of sending: found by their marker, never sent again.
+  void reconcileFeedbackAtStart(services)
+    .then((swept) => {
+      if (swept.checked > 0) process.stderr.write(`product reports left unsettled: ${String(swept.checked)} checked, ${String(swept.announced)} reported\n`);
+    })
+    .catch((cause: unknown) => {
+      process.stderr.write(`could not check unsettled product reports: ${cause instanceof Error ? cause.message : String(cause)}\n`);
     });
 
   // After recovery, so a task an automation started before the node stopped is already called uncertain rather than
@@ -509,6 +536,7 @@ async function main(): Promise<void> {
   let closing = false;
   // An exit before a stop's grace has run out would skip its SIGKILL, since no timer fires after exit: taken now.
   const killChildrenNow = (): void => {
+    dashboard?.stopDashboardReviewNow();
     killRunningCommandsNow();
     services.taskDispatch?.killAllNow();
   };
@@ -532,6 +560,11 @@ async function main(): Promise<void> {
     hardStop.unref();
     leaseSweeper.stop();
     runtimeHandles.stopUpdateChecks();
+    // Started now and awaited before the database closes: a snapshot a session is removing finishes, within its bound.
+    // Handled here, as it is made: it is awaited only after the steps below, and a rejection must not go unhandled until then.
+    const widgetDevClosed = runtimeHandles.closeWidgetDev().catch((cause: unknown) => {
+      process.stderr.write(`widget dev sessions did not close cleanly: ${cause instanceof Error ? cause.message : String(cause)}\n`);
+    });
     services.expirySweep?.stop();
     services.artifactSweep?.stop();
     effectNotices.stop();
@@ -553,6 +586,7 @@ async function main(): Promise<void> {
           work: work.supervisor,
           reason: "shutdown",
         });
+        if (dashboard && !await dashboard.drainDashboardReview(1_800)) dashboard.stopDashboardReviewNow();
         await work.supervisor.drain(1_500);
         // A child given SIGTERM gets its grace before the group is killed; exiting first would skip the second step.
         if (stopped.commands + stopped.tasks + stopped.jobs > 0) {
@@ -573,6 +607,7 @@ async function main(): Promise<void> {
         if (channelsStopped !== undefined && !(await channelsStopped)) {
           process.stderr.write("channel turns were still running at shutdown; closing anyway\n");
         }
+        await widgetDevClosed;
         await modelTurn?.dispose();
         // Every browser token still held is withdrawn where its provider allows, rather than left to lapse.
         await services.browserTokens?.close();

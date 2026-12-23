@@ -78,7 +78,8 @@ A package can have several facets:
 - tools/services;
 - skills;
 - recipes;
-- themes.
+- themes;
+- project instructions.
 
 A UI facet must update/activate independently of the Pi worker when no Pi facet has changed.
 
@@ -144,6 +145,7 @@ Each facet kind runs in exactly one lane, and the schema refuses any other pairi
 | `ui` | `isolated-ui` | A widget drawn in its own frame. `id` must equal the id inside `definition`. |
 | `tools` | `service` | A service the node runs in a container, speaking MCP over stdio, that declares every capability it provides. |
 | `skills`, `prompts`, `themes`, `setup` | `declarative` | Data a host reads and never runs. |
+| `instructions` | `declarative` | Conditional project instructions, stated as data only in projects the person enabled them for. Needs `schemaVersion` 3. |
 | `driver`, `voice` | `service` or `trusted-native` | Part of the vocabulary, so a listing can show the lane. No host runs one from a package yet. |
 
 The reader also refuses a manifest when:
@@ -155,7 +157,52 @@ The reader also refuses a manifest when:
   `project`);
 - a facet's `entry` or `definition` is outside the package (`..`, an absolute path, a drive letter) or is a URL;
 - a `tools` capability `ref` is not named under the package id (`<package id>.<name>@<major>`), or a tool or
-  capability is declared twice.
+  capability is declared twice;
+- an `instructions` facet is declared with `"schemaVersion": 2`.
+
+**Schema version 3.** `schemaVersion` is 2 for every package except one that carries an `instructions` facet, which
+needs 3; the tools write the lowest version a package needs, so a package without that facet stays installable on a
+host that reads only version 2. Such a host refuses a version 3 package as a whole, with a message that names the
+version, rather than install it without the facet. A host that reads version 3 validates the facet like any other.
+
+**Facet kinds a host does not know.** From the host that added this rule on, a host reads past a facet whose `kind` is
+a lowercase name (letters, digits and hyphens) it does not know (`readPackageManifest` in
+`packages/contracts/src/install.ts`). It installs the facets it knows and leaves that facet out. The facet is reported
+as declared but not understood by the author's tools (below), by `clarkcant instructions check`, in a listing's unread
+fields, and as `skippedFacets` on the package in `GET /packages`; the install answer and the install card do not show it
+yet. The node never runs, lists or grants anything for that facet. The generation records it (its kind, id and declared
+isolation), and every reader of an installed package leaves it out for that generation, so a host updated later to
+understand the kind still keeps the facet inert. Installing the same version again while it runs joins that install and keeps the record, and restoring an uninstalled package brings its record back; only an update to another version, or an uninstall followed by a fresh install, installs the package anew under new consent (as does reinstalling a package listed by a path whose files changed). A record the node cannot parse holds back every facet of the package, which is then read as unreadable.
+
+The facet's declared `isolation` counts toward the lane the package's requested capabilities are granted in, and a
+facet that names no known lane counts as `trusted-native`, so the facet can only make a grant harder. The lane decides
+how capabilities are granted, not whether the package installs. The package's lane in `GET /packages`, and a widget dev
+session's lane check, listing and consent scope, count the facet the same way.
+
+A listing that names such a kind in `facets` or `isolations` is read the same way, and the kind is named in the
+listing's unread fields. A listing left with no kind the host knows, in either list, is left out of the directory rather
+than making the directory unreadable. A listing's `declaredReach` cannot be checked against a facet the host cannot
+read: when it differs from the reach of the facets the host knows, the install is refused with
+`DECLARED_REACH_MISMATCH`, and the message says the package also declares facets this version does not understand, so
+updating ClarkCant may be the fix. The install checks the manifest's own `hostApi` as well as the listing's. Hosts from
+before this rule refuse such a package as a whole.
+
+Only the facet kind is tolerated. A known kind with a field or value the host does not accept, an unknown top-level
+field, a `schemaVersion` the host does not read, and a manifest whose facets are all of unknown kinds are still
+refused. So are a kind with an uppercase letter or an underscore, the version 1 kind `widget` in a version 2 or 3
+manifest (the message says to name it `ui`), and a skipped facet whose `id` repeats another facet's. A top-level field
+can qualify every facet (what the package reaches, the resources it runs with), so a host cannot tell that skipping one
+is safe; a facet is one part the host can decline as a whole. This gives the rule for changing the format:
+
+- a new facet kind is added within the current `schemaVersion`, and hosts from this rule on skip it;
+- a new field in an existing facet or at the top level needs a new `schemaVersion`, which an older host refuses with a
+  message that says to update ClarkCant;
+- a package whose purpose depends on a newer facet raises `hostApi.min`, so an older host does not list or install it.
+
+The author's tools stay strict: `clark widget test`, `clark theme test`, `pack` and `publish` fail a facet kind they do
+not know, since to an author it is more often a misspelling than a newer kind, and a listing made without it would
+describe less than the package holds. These checks catch a misspelled kind before it is published; a manifest written or
+packed by other means can still carry a kind a host skips. `clarkcant instructions check` warns about it.
 
 A `tools` facet declares its capabilities in the manifest, so consent can show them before any of the package's code
 runs. Installing the package is the consent to what it declares; each call is still decided by the execution policy.
@@ -193,6 +240,24 @@ disabled controls, the host's own cards (their edge, plain surface and buttons: 
 approval's Approve and Deny, the inbox's answers or Stop) and reduced motion, from the system or from
 Settings, are the host's whatever a theme says. It is selected as `package:<package id>#<theme id>`, and a
 theme-only package is a UI refresh, never a Pi restart. Installed themes appear under Settings → Experience → Theme.
+
+**How the node reads an instructions facet.** A package declares at most one `instructions` facet. Its `entry` is a rules file in the same open
+contract as a project's `.clarkcant/instructions.json` (`projectInstructionRuleSchema` in
+`packages/contracts/src/project-instructions.ts`; see [open interfaces](open-interfaces.md#package-instructions)), such
+as `{ "kind": "instructions", "id": "rules", "entry": "rules/instructions.json", "isolation": "declarative" }`. A snippet a
+rule includes is `instructions/<name>.md` beside that file (`rules/instructions/<name>.md` here), named by a plain name,
+so a rule cannot reach the host's files, a project's or another package's. The node reads both from the installed
+bytes through the same containment as a widget's files, under the project file's limits, and clips a snippet at 1,500
+characters (`packages/core/src/installed-instructions.ts`). Installing the package states nothing. The rules apply only
+in a project the person turned the package's instructions on for, by asking Clark (`manage_package`
+`enable_instructions`, which the execution policy decides) and only while that project is inside a root the person
+already granted. Within it, paths are relative to the project and `when.project` names its folder. A package's
+snippets are stated after the project's own, within their own slice of the turn's budget, framed with the session's
+code, withheld above the receiving model's data classes, labelled and audited with the package id and version, and
+never pinned: a rule's `pin` is ignored. A snippet grants nothing. Settings → Extensions & widgets lists the projects
+each package's instructions are on in, with Turn off. Uninstalling the package turns its instructions off everywhere, so
+installing or restoring it again starts with them off; an upgrade or rollback keeps them on where they were.
+`clarkcant instructions check <package folder>` validates the manifest and each facet's rules and snippets.
 
 **Reference packages.** [Pixel Arcade](../examples/themes/pixel-arcade/README.md) and
 [Neo Brutalism](../examples/themes/neo-brutalism/README.md) are generalized data-only packages, installed through
@@ -411,6 +476,32 @@ Every widget must have explicit fixtures for:
 Do not use a blank frame as loading or error.
 
 Do not keep stale rows under a live label when a refresh fails.
+
+Clark's built-in cards read these states through the shared status contract
+described in [DESIGN.md §8.3](../DESIGN.md#83-interaction-states). The contract
+is internal to the host today and is not exported through the widget SDK, but an
+isolated widget should follow the same rules so it reads like the cards around
+it:
+
+- show a figure nobody reported as unknown, unavailable or unsupported, never
+  as `0`, and name the source and as-of time of a figure that was reported;
+- never draw a result that is contradicted or unverified as a success;
+- say a change of state once, in a live region that exists before the change:
+  assertive for an error, polite otherwise, and nothing for content that was
+  already there when the widget mounted;
+- drop an answer for an earlier attempt when a newer one is on screen.
+
+The last rule, and the rule that a retry is offered only after a failure or a
+partial result, are helpers in the contract (`settleSurfaceStatus` and
+`canRetry`) that built-in cards adopt one surface at a time. Command-card rows
+and the credential card settle late answers through `settleSurfaceStatus`, and
+are the reference for that rule. Command-card rows and the feedback card are the
+reference for `canRetry`: they offer Try again only beside a failure whose press
+did not reach the node or timed out (`next: "retry"`), never beside a refusal
+the node decided or an answer they cannot read. The feedback card also offers it
+beside a publish that was sent and got no answer, which it says as not known
+(`partial`) rather than failed, next to Check again. When Try again goes away
+while its press runs, focus moves to the note that says what the press came to.
 
 ---
 
@@ -656,7 +747,7 @@ counts into a number. The graph is data the host owns and checks, built from thr
 - **State**: `props.state` on `canvas.overview@1`, at most 16 keys, each `{ "type": "string" | "number" | "boolean" |
   "string-list", "initial": … }`.
 - **On**: a leaf's `on` list. Each entry names an event its definition emits and the steps that write state:
-  `set`, `toggle`, `copy`, `append`, `remove`, `select-field`, `map-field`, `take` and `count`.
+  `set`, `toggle`, `copy`, `append`, `remove`, `select-field`, `map-field`, `adjust`, `take` and `count`.
 - **Feed**: a leaf's `feed` list. `{ "op": "query", "key" }` for a table or a list, `{ "op": "filter-equals",
   "field", "key" }` for a table column, a list's `title`, `subtitle` or `meta`, or a chart's `series`.
 
@@ -669,6 +760,7 @@ counts into a number. The graph is data the host owns and checks, built from thr
 | `canvas.table@1` | `row.select` | `rowIds` |
 | `canvas.calendar@1` | `date.select` | `date` |
 | `canvas.gallery@1`, `canvas.carousel@1` | `media.select` | `selectedIndex` |
+| `canvas.map@1` | `map.select` | `selectedId` |
 
 ```json
 {
@@ -684,7 +776,36 @@ counts into a number. The graph is data the host owns and checks, built from thr
 }
 ```
 
-What the host guarantees:
+#### Preview and undo a numeric edit
+
+Use `adjust` as the only step of a slider or number input. Give it two numeric keys with the same initial
+value. Only that input can write them. The following `canvas.overview@1` props let a person change the
+duration of a shot and see both the cost and whether the duration matches a known audio length.
+
+```json
+{
+  "state": { "seconds": { "type": "number", "initial": 5 }, "before": { "type": "number", "initial": 5 } },
+  "layout": { "kind": "stack", "children": [
+    { "kind": "widget", "widget": "canvas.input@1",
+      "props": { "kind": "slider", "label": "Shot length in seconds", "min": 1, "max": 15, "step": 1 },
+      "on": [{ "event": "input.change", "steps": [{ "op": "adjust", "key": "seconds", "previous": "before" }] }] },
+    { "kind": "widget", "widget": "canvas.details@1",
+      "props": { "items": [{ "label": "Rate", "value": "3 USD/s" }, { "label": "Audio", "value": "5 s" }] },
+      "feed": [
+        { "op": "scale", "key": "seconds", "label": "Shot cost", "factor": 3, "unit": "USD" },
+        { "op": "compare", "key": "seconds", "label": "Soundtrack", "expected": 5, "equal": "In sync", "different": "Out of sync" }
+      ] }
+  ] }
+}
+```
+
+Each calculation needs a unique label. `scale` multiplies by a fixed factor and can display a unit.
+`compare` checks numeric equality. It does not inspect media. A draft previews affected results locally.
+Escape discards it. In the current view, Apply sends only the new value. The host checks bounds, step and
+revision, and keeps one previous value per input across reloads. Undo swaps those two values without changing
+other inputs. A conversation snapshot allows local trials only. A view controlled elsewhere disables editing.
+
+#### Host guarantees
 
 - **A leaf never names another leaf.** It says which key it writes and which key it reads, so two widgets are
   connected only through a value the host holds and can check.
@@ -989,6 +1110,44 @@ the scatter plot's axis titles, refusals for a missing field and a value that is
 the node no longer holds said in Vietnamese, reduced
 motion, 390 px with touch in the light theme, and the library.
 
+### 8.6.1 Charts over rows a model gathered
+
+A chart draws a dataset by reference. When the numbers are ones a model has just gathered (a page it read, a
+benchmark comparison it was asked for), `show_view` takes them in `data`, under a name the props then use:
+
+    { "view": "canvas.bar@1",
+      "props": { "datasetRef": "bench", "series": ["Model A", "Model B"], "title": "Benchmark scores" },
+      "data": { "bench": { "rows": [ { "benchmark": "MMLU", "Model A": 88.1, "Model B": 86.4 },
+                                     { "benchmark": "GPQA", "Model A": 61.0, "Model B": 59.2 } ] } } }
+
+- The node keeps each named set as a dataset the person owns, labelled **saved data** (`cached`): never live, never
+  sample. Every `datasetRef` in the props that uses the name, at any depth, is pointed at it before the view is built.
+- At most 8 names, 500 rows and 32 fields each. A value is text (up to 500 characters), a finite number, true/false
+  or null; a number written as text (`"12%"`) stays text. `columns` may list fields in display order; one no row has is
+  refused, and so is a field named `__proto__`. Anything that does not fit is refused whole, with the reason, and
+  nothing is built.
+- With `props.layout`, put the rows in the same call's top-level `data`. Every table, bar, line and donut
+  leaf needs a `props.datasetRef` naming one of those sets. For example, a table and a bar chart can both name
+  `bench` from the example above. Bar and line charts use numeric fields named in `props.series`. A donut uses
+  the first numeric field in the first row. Every plotted field must contain a finite number in every row.
+  When a control lets the reader switch series, that rule covers all numeric columns it can select. The host
+  identifies the row and field of an invalid value. It refuses unknown or unused dataset names and saves the
+  rows and layout together. The saved revision includes field order so the default series cannot silently change.
+  Built-in templates use host data. Omit both `data` and the references to use host activity in a layout.
+- The conversation keeps the captured rows. The interactive view can filter the saved rows. If the source
+  disappears, changes or no longer belongs to this person, its section reports missing data.
+- The model is told, as a guideline beside the tool, to show a structured answer as a view in the same turn without
+  being asked (a chart for compared numbers, a table for several attributes, a diagram for a flow), to pass the numbers
+  it gathered rather than invent them, to say where they come from, and to prefer a view over writing a widget package.
+
+`canvas.bar@1` draws every field `props.series` names that the rows hold as numbers (up to 8). One series draws a bar
+per row; several draw each row's bars side by side, each series in its own tone with a legend naming it, every bar
+titled with its category, series and value, and the rows kept as a table underneath. A row is labelled by its first
+field (or a field called `name`, `label` or `week`).
+
+Tests: [stated-data.spec.ts](../apps/runtime/test/stated-data.spec.ts) and
+[chart-layout.spec.ts](../packages/conversation-client/test/chart-layout.spec.ts).
+
 ### 8.7 Calendar views
 
 `canvas.calendar@1` shows the events of a dataset in three views: a month, a week (Monday to Sunday) and an agenda,
@@ -1245,6 +1404,10 @@ responsive light/dark and reduced motion, plus the read-only Widget Library prev
 
 ### 8.11 Media widgets and semantic state
 
+The conversation client bypasses the browser cache when it reads an import. `GET /images/{id}` returns
+`Cache-Control: no-store` with the bytes. After deletion, reloading a gallery asks the node again and omits
+the removed picture. Deletion cannot recall bytes already displayed in an open page or saved elsewhere.
+
 `canvas.image@1` describes the supplied alt text and includes dimensions only when the owning node has them. Gallery and
 carousel state stores a bounded `selectedIndex`, counted from 0 (state version 2); an old version-1 state migrates to
 the first item, and an index is normalized against the current props. Gallery/carousel selection is written through
@@ -1259,8 +1422,11 @@ A composed layout lists a widget only when the node has a real source for it. Fo
 and now a gallery or carousel too: a `canvas.gallery@1` or `canvas.carousel@1` leaf shows the person's own imported
 pictures, newest first, the same references `/images` serves, cut to what the widget holds (48 for a gallery, 24 for a
 carousel). The set is the pictures present when the layout is composed: a picture imported later appears only in a
-newly composed layout, and one removed since is no longer drawn. The node fills `imageRefs` and `alts`; a model names only the widget, its title and its wiring, and any
-pictures it names are ignored. A layout that asks for one when the node holds no picture is refused with the reason,
+newly composed layout, and one removed since is no longer drawn. The node fills `imageRefs` and `alts` itself.
+A gallery or carousel can request an ordered subset by putting `pictureAlts` beside `props` on its layout leaf.
+Each description must match exactly one of the owner's newest 48 imports. Blank, repeated, missing or ambiguous
+descriptions stop composition. Use descriptions the person supplied or that are already in context. The host
+does not send a list of imports to the model. A layout that asks for one when the node holds no picture is refused with the reason,
 and a placed set whose pictures were all removed is shown as missing rather than as broken images. A video or a YouTube
 embed still has no source and is refused. Choosing a picture in a composed gallery or carousel emits `media.select`
 with `{ "selectedIndex" }`, the same field the widget stores, so a graph rule such as `select-field` into a declared
@@ -1270,6 +1436,14 @@ value is the stored index, counted from 0: the second picture is held and report
 semantic summary counts from 1 (`selectedNumber`, "showing picture 2 of 3"); a graph key fed by `media.select` does
 not, so a model reading one must add 1 to name the picture as a person counts it. An unwired gallery or carousel in a
 composed surface keeps its choice on the page only.
+
+To link pictures to a map, use a `media.select` step such as
+`{"op":"map-field","key":"place","field":"selectedIndex","map":{"0":"a","1":"b"}}`.
+Use the same string key for the map's feature ID and the cost list's filter. The host checks each index against
+that section's stored pictures before applying any fallback. Map keys are zero-based indices in the requested
+order. Cover every index or provide a fallback, with at most 20 map entries. A unique reverse match selects
+the picture when the place changes. Clearing the place clears its highlight. If several pictures share a place,
+the viewer can keep a matching explicit pick. Without one it leaves the choice open.
 
 `canvas.video@1` stores `status`, `position` and `duration` through the same host binding (state version 2; an old
 version-1 state migrates to paused at 0). Position writes go through one shared playback coalescer
@@ -1536,9 +1710,19 @@ provider runs offline-only until the person enters the key again for it. A widge
 
 The key never reaches the page, props, state, logs, the cache key, an error message or the model. The attribution line
 under the map names the tile origin and its attribution, and the map shows no "live" badge.
-`map.select` carries `{ selectedId }` (empty to clear) and `map.view` carries `{ center, zoom }`. The node checks both
+
+On a standalone map, `map.select` carries `{ selectedId }` (empty to clear) and `map.view` carries `{ center, zoom }`. The node checks both
 against the current props and keeps them as widget state. A pan is written 400 ms after it settles, so a run of key
-presses is one write. `map.select` is also a composition-graph event with a `selectedId` field.
+presses is one write.
+
+A `canvas.map@1` leaf in a `canvas.overview@1` layout uses its own `props.features` and the offline basemap.
+Pan and zoom stay local. To filter a sibling list, wire `map.select` to `select-field` on `selectedId`, store it in
+a string key initially set to `""`, and feed that key to `filter-equals` on the list's `meta` field. Use feature
+IDs as the list values. Escape on the focused map clears the filter. Keep items with unknown locations visible in
+a separate list without this feed. The host checks a live selection against the source map's features before
+updating the graph. History and unwired selections stay local. Reopening a live surface restores the point from
+its ID. With `map-field`, map every feature ID and the empty ID for clearing, or supply a fallback such as
+`"fallback": ""`. A label can identify the point only if it is unique, nonempty and distinct from the fallback.
 
 The map region is focusable and works by keyboard:
 
@@ -2077,12 +2261,28 @@ press one.
 puts a host-owned approval card in the conversation, and nothing is sent until the person approves it. The card shows
 the whole input: its description carries it for the inbox and a spoken question, and the card lays it out in full. An
 input longer than 1,200 characters as JSON is refused with `PERFORM_INPUT_TOO_LONG` instead of being shown in part.
-Asking again for the same action with the same input while its card waits returns that card's approval, not a second
-card, and a conversation holds at most 8 waiting perform cards (`PERFORM_CARDS_WAITING` after that). Approving asks
+Asking again for the same action and input while the widget, saved state and published selection are unchanged
+returns the waiting card. A conversation holds at most 8 waiting perform cards (`PERFORM_CARDS_WAITING` after that). Approving asks
 the frame then, but only if the screen you approve on still shows the widget; approving from the inbox, or from a page
 without the widget, is answered "approved, not performed", with nothing sent. The approval re-checks the card's payload
-against the decided digest (which covers the conversation, the widget, the binding, the action and the input), the
-binding, the input, the policy and the ledger. Neither the widget nor the model can approve.
+against the decided digest, the binding, the input, the policy and the ledger. The digest covers the conversation,
+widget, binding, action, input and a `targetDigest` covering the instance revision, saved state revision, all selected
+ids and the frame host's random `selectionRef`. The host renews the reference when the selection changes or the
+frame remounts. The card stores neither that reference nor additional selection ids. If the target has changed or an
+older card lacks this check, the node records the decision without sending the action. Check the selection and ask
+again. Reopen a widget that published selected ids from an older page without a reference. Only the person can approve.
+
+The host offers `actions.approval@1` alongside `actions.perform@1` in `init.extensions`. Only when offered, a
+supporting SDK replies with `approvalTarget: 1` in `ready` and includes `semanticSequence` in its publications.
+This keeps ordinary actions and publications compatible with older peers. Without that acknowledgement the host
+refuses a host-approved or spoken perform before posting it (`WIDGET_TARGET_UNSUPPORTED`). Update the bundled
+SDK and reopen the widget before asking again.
+
+Host-approved and immediate voice requests include `approvalTarget` for the frame host to check before dispatch,
+even if the new selection has yet to reach the node. The SDK counts its semantic publications on this mount.
+The host sends the last accepted `semanticSequence` and the state revision back in `action.perform`. A later
+publication, changed state or pending write can stop the call before the handler runs. The widget must publish
+selection changes promptly and check its own target again before applying a change after an asynchronous wait.
 
 **The frame does it.** The node sends a versioned `widget-perform` event (`v: 1`) only to a caller that said it can run
 one:
@@ -2113,8 +2313,15 @@ uncertain.
 **Not open means not performed.** A perform is refused with `FRAME_NOT_MOUNTED` in these cases:
 
 - no page is showing the widget;
-- the caller running the turn cannot reach a frame (the CLI, a relay, an older page, or a detached desktop window);
+- the caller running the turn cannot reach a frame (the CLI, a relay or an older page);
 - the frame is not mounted.
+
+A widget that is open in its own desktop window is asked there: the page hands the perform to the desktop host, which
+forwards it to that window and reports its answer (see [Pin / detach lifecycle](#11-pin--detach-lifecycle)). If the host refuses
+the hand-off, nothing is sent to either frame. The page answers with the host's code when it is one of the page's own
+(`PERFORM_IN_PROGRESS`, `PERFORM_BUSY`, `PERFORM_UNREADABLE`, `FRAME_NOT_MOUNTED`), and with `FRAME_NOT_MOUNTED` for any
+other refusal. A desktop app whose host predates this hand-off answers `FRAME_DETACHED`: reattach the widget to let
+Clark act on it.
 
 A page whose conversation changed before it could ask answers `SURFACE_GONE`. A page that cannot read the event
 answers `PERFORM_UNREADABLE`, or `PERFORM_VERSION_UNSUPPORTED` for another version. Nothing is queued for later and
@@ -2150,23 +2357,62 @@ auth frame. Otherwise the press is refused before anything is sent, and the pers
 whose session closed before the request went out is recorded as not sent, not as an unknown outcome. What the widget
 answers, after a direct press or a spoken yes, is read out as the widget's words ("The widget says: …"), on one line, in
 the person's language, with its quotes neutralised and bidi or zero-width controls removed. A press that fails on the
-node is said as failed, in the person's language, and the session goes on. The voice resolver matches labels, so a
-sentence that implies the arguments without naming the label, such as `format this as a percentage`, is not matched
-yet ([#444](https://github.com/digitopvn/clarkcant/issues/444)).
+node is said as failed, in the person's language, and the session goes on.
+
+The host remembers the focused widget when the speech provider reports a start, or at the first words if no start
+was reported. It checks the instance, revision, selection and offered bindings again before matching an action
+and when a queued press runs. A direct action that asks for a spoken confirmation keeps its original target.
+If the target has changed, Clark skips the press and asks the person to select again and repeat the request.
+When recognition switches providers, buffered words can span several requests. If a widget was in focus, Clark
+may skip those words and ask for the whole request again. The client still sends only the instance id for focus.
+The check includes the saved state revision and the frame’s selection reference. For example, saving a different
+image prompt after starting to say “Tạo ảnh” (generate image) invalidates that press even if the summary is unchanged. An unsaved
+draft is visible only to its editor. For an offered action that runs in the frame, the host and SDK check the
+selection again at delivery, including for an immediate voice request routed through the model.
+Approval cards follow their own decision path.
+
+For a spoken turn addressed to a focused widget, the host limits `perform_widget_action` to that widget.
+It checks the original target for both listing and performing, including when the model remembers a binding
+that no longer appears in the prompt. A different widget or a stale selection cannot receive the press or
+start a new approval. A later typed request uses its own context, even on a reused model session.
+
+The voice resolver matches labels only. A sentence that names none of the focused widget's labels, such as `format this
+as a percentage`, goes to Clark's voice turn like any other sentence, whatever the widget offers. When that widget
+offers actions Clark can perform and the session's page sent `widgetPerform: 1`, the turn's data also lists the widget
+and each offered action: its binding id, label, description and input schema. The list is read when the turn starts,
+so a turn that waited behind another one gets no focused actions if the widget was closed, lost focus or changed
+meanwhile. A description is listed only from the exact package generation its binding was placed from, while that generation runs:
+`place_widget` records it on each offered action's binding (`packageGeneration`), and the definition must still have
+the instance's version and digest and declare the action with the label and input schema the binding recorded. A
+look-alike package that copies the widget id, version, schemas and label runs as another generation and supplies no
+description; neither does a binding made before perform bindings recorded their generation. A reinstall, repair or
+widget dev-session rebuild at the same version also starts a new generation, so it too hides the descriptions until the
+widget is placed again. The widget
+id, labels, descriptions and schemas are the package's own words, each quoted on one line as data, never as instructions. Clark may then perform one through
+`perform_widget_action`, the same tool, schema, execution policy and host card as a typed request. A card it places is
+read out in the person's language. The host adds no matching rules, a package declares no phrasings, and neither the
+turn nor the widget can approve the action. Only when the node has no agent to answer is the sentence refused, in the
+person's language, by naming what the widget offers or by saying that no widget is open ([#444](https://github.com/digitopvn/clarkcant/issues/444)).
 
 Tests:
 
 - [widget-perform.spec.ts](../apps/runtime/test/widget-perform.spec.ts): the undeclared action, schema mismatch,
   unmounted frame, a caller that cannot perform, page and widget refusals, failure, timeout, Stop, the
-  uncertain-outcome guard, policy and the approval card, voice, the press lists, the tools and placement.
+  uncertain-outcome guard, policy and the approval card, voice, the press lists, the tools and placement. It also
+  covers a spoken sentence that names no label: the turn and its data, the card answered out loud, English, an
+  unfocused, changed or closed widget, no agent, and a package's words made inert.
+- [turn-control.spec.ts](../apps/runtime/test/turn-control.spec.ts): data read when a waiting turn starts.
 - [app-intents.spec.ts](../apps/runtime/test/app-intents.spec.ts): the page's report.
 - [frame-performs.spec.ts](../packages/conversation-client/test/frame-performs.spec.ts): the page's frame lookup and
   answers.
 - [session.spec.ts](../packages/widget-host/test/session.spec.ts) and
   [runtime.spec.ts](../packages/widget-sdk/test/runtime.spec.ts): the bridge.
 - The browser journey [widget-perform.spec.ts](../apps/web/e2e/widget-perform.spec.ts): formats a spreadsheet range
-  and replaces an editor's selection from what the person types in the composer. It also checks that a plain HTTP
-  stream and a closed widget are both refused with `FRAME_NOT_MOUNTED`.
+  and replaces an editor's selection from what the person types in the composer. It also formats a range from a
+  spoken sentence that names no label, through the voice socket. It also checks that a plain HTTP stream and a closed
+  widget are both refused with `FRAME_NOT_MOUNTED`.
+- The browser journey [voice-widget-action.spec.ts](../apps/web/e2e/voice-widget-action.spec.ts): a spoken sentence
+  that names none of a surface's labels reaches Clark's turn and leaves the surface unchanged.
 
 ---
 
@@ -2181,9 +2427,79 @@ The remaining surfaces are:
 - a historical inline snapshot; or
 - a read-only preview.
 
-Detach does not reset state/subscriptions/media.
+Detach keeps the instance's durable state: the widget starts in the new window, and again back in the conversation,
+from what it saved on the node. A composition moves as it is. A widget in its own frame is mounted again in the new
+window, so its view state (`ephemeralStateKeys`) and any playback position start over; it never plays in two places.
 
 Closing a detached window only moves presentation ownership; it does not delete the instance.
+
+A detached window holds the instance's live-owner lease as the `detached` surface and keeps it refreshed while it is
+open. It closes, and hands the instance back, when the conversation view that opened it goes away, when the
+conversation window closes, when the app quits, or when another surface has taken the lease. Handing the instance back waits for the node to confirm the release for at most a few seconds: a node that does
+not answer does not leave the widget read-only with no window open, and the window's lease then lapses on its own.
+
+A detached composition can display imported images, galleries and carousels. The desktop host checks each
+reference against the current live section and its saved definition before reading the image. Live picture
+sections list surviving imports as `{imageId, altText}` rows. The original indices and descriptions stay in
+`props`. The node refuses a selection if the import has gone. While it has pictures, the window rechecks on
+focus and every 15 seconds. It releases the removed picture's URL and keeps its text alternative. Older nodes
+that omit these rows cannot report a partial removal this way. A missed background check marks the view
+as stale until the next successful check. The window receives image bytes and the revision after a successful
+action. The conversation timeline and node credential stay with the host. After a refusal or an uncertain result, the window
+reads the current selection before sending another action. If that read fails, retry the read without replaying
+the action.
+
+A widget that runs in its own (isolated) frame can be detached on the desktop too. The window still holds no
+credential. The desktop host relays each request the frame makes, against the one instance it opened the window for
+and with its own token:
+
+- each read of the widget, with a fresh frame grant (a URL that lapses is renewed by reading again);
+- each state write, answered with what the node committed or with the state it holds;
+- each semantic publish;
+- each press, sent as the person's, as a press in the conversation is. The host resolves the binding's digest from its
+  own newest read;
+- each file request (`artifacts@1`). The person answers a pick or a save in the window's own chrome, as in the
+  conversation, and the host opens the OS dialog over the detached window. The bytes go between the disk and the node
+  through the host; the window learns the node's reference and the file's bare name, or whether it was saved, never a
+  path. "Replace original" writes over the file last picked in that window. A file the widget attaches goes into the
+  conversation window's composer;
+- each job read, list and cancel (`jobs@1`);
+- each browser token request (`tokens@1`), only when the widget's package declares browser tokens. The host ends every
+  token session the window's frames were issued under when the window closes, after the lease is given back and before
+  the conversation takes the widget back, and when a read shows a new build of the frame.
+
+The window names neither the conversation nor the instance. Its relays are bounded, and a frame that asks too fast is
+refused rather than queued (`RELAY_RATE_LIMITED`, `RELAY_BUSY`). A relay the node does not answer within 30 seconds
+(10 seconds for a semantic publish) ends with `NODE_TIMEOUT` and frees its place. A press waits 330 seconds instead,
+longer than the longest deadline the node sets on a service call or a workflow (300 seconds for a workflow), so the host
+does not give up on such a press while the node is still running it. An `agent` button runs a model turn, which has no
+such deadline, so a long turn can still outlast the wait. If a press times out, the widget is told it was sent and
+whether it took effect is unknown (`uncertain`), never that it was refused. A widget dev session's build status is shown in the window without the folder
+path, inside build messages too: the folder is replaced by `.`, so a file under it reads relative to the package. While
+the widget is detached, the conversation shows a note instead of a second frame.
+
+File, job and token relays have their own buckets, the same as a frame in the conversation, and a pick or a save holds
+one dialog open at a time. A widget gets the same answers and the same refusal codes in both windows.
+
+Clark's performs (`offeredActions`) reach a detached window too
+([#617](https://github.com/digitopvn/clarkcant/issues/617)). The conversation's page hands the perform to the host
+(`desktop:forwardWidgetPerform`), and only for the instance the window shows. The host pushes the window the perform's
+id, action, input and any `approvalTarget` (`detached:perform`). The window asks its frame as the conversation would and
+answers through `detached:perform.report` with the id and the widget's report. The host posts that report to the node
+(`POST /app-intents/widget-perform/:performId`) with its own token, so the window never holds one. The host refuses:
+
+- a report for a perform it never pushed, or one it already reported (`PERFORM_NOT_EXPECTED`);
+- a report larger than 8 KiB of UTF-8 JSON, or in any other shape (`RELAY_REFUSED`);
+- a perform already waiting (`PERFORM_IN_PROGRESS`), and a fifth while four wait (`PERFORM_BUSY`).
+
+The window has 7 seconds to answer, longer than the frame's own wait for the widget and shorter than the node's 8
+seconds. A perform it does not answer in time, or one still waiting when the window closes, is reported as not
+answered. A perform pushed before the window's page listens is held until it does, within those 7 seconds, and then
+answered, as not mounted if the frame is not open yet. The contract allows an `output` of 4,000 characters, which can
+encode to more than 8 KiB in Vietnamese or emoji, so the window cuts a long `output` between whole characters until
+its report fits. If the host still refuses a report, the window at once reports that the widget's answer could not be
+passed on, as not answered. A desktop app whose host predates this answers `FRAME_DETACHED` instead. A widget whose package is gone
+(`frame: null`) is not offered Detach; it shows its text alternative in the conversation.
 
 Audio/call/player must not duplicate playback when moving between surfaces.
 
@@ -2254,6 +2570,11 @@ it (`frame-ancestors 'self'`), plus the interface's origin when that is somewher
 `CC_APP_ORIGIN` names it (for example `http://127.0.0.1:5173` for `pnpm dev:web`; local setup
 writes this). The node checks `CC_APP_ORIGIN` at startup and refuses to start when it is not a
 bare `http(s)` origin. The request's `Host` header is never used.
+
+That includes the package's own files: a frame cannot `fetch` a file it ships, and a JSON module import is a fetch
+too. Data a widget ships goes in a JavaScript module it imports (`export const rows = [...]`). A widget that fetched
+its own file worked in an older dev host and failed with "Failed to fetch" once placed; the dev host now serves the
+same policy (§16).
 
 A short-lived, scoped browser token is the one exception to "a widget never holds a provider credential", and only
 where a package declares it (§14.3). Long-lived keys stay in the node: a service reaches its provider through the
@@ -2826,6 +3147,24 @@ A local isolated host with:
 `clark widget dev [dir] [--port N] [--builtin <id>]`: without `[dir]` it uses the current directory, and
 `--builtin <id>` views a catalog widget in the **same** host instead of a package on disk — details in 23.5.
 
+The dev host listens only on `127.0.0.1` and has no flag to expose it on the network. It answers only requests
+addressed to `127.0.0.1:<port>`, `localhost:<port>` or `[::1]:<port>`, and refuses any other `Host` with `403`. That
+blocks a website that points its own name at your machine (DNS rebinding) from reading the shell's state or driving
+it. Any request other than `GET`, `HEAD` or `OPTIONS` that names an `Origin` must come from one of those addresses
+too. With `--port 80` a browser leaves the port out, so the bare names `127.0.0.1`, `localhost` and `[::1]` are
+accepted on that port. Open the URL the dev host prints. A custom hostname, a tunnel or a proxy that forwards its own
+`Host` is refused.
+
+The frame's modules are served only under a path that carries the dev host's per-process nonce
+(`/dev/modules/<nonce>/`), and the frame's opaque `null` origin is answered only there and under the frame's own
+`/dev/frame/<nonce>/` path. Vite's bare `/@fs/`, `/@id/`, `/@vite/` and `/src/` paths answer `404`, and no module
+carries `Access-Control-Allow-Origin: *`. An installed CLI serves the release build's bundled frame runtimes under
+the same nonce, `/dev/frame/<nonce>/widget-runtime.js` for a package and `/dev/frame/<nonce>/catalog-runtime.js` for
+a catalog widget; the bare `/runtime/` paths answer `404`. A website, including one in its own sandboxed iframe,
+therefore cannot read your workspace through the dev host. In a checkout, Vite reads only the workspace's `packages/` and `node_modules/`,
+not the rest of the repository; an installed CLI reads only its own folder. A control change sent to `/dev/api/action` that is not `{ kind, value }` with a known `kind` is refused
+with `400`, and the shell keeps its state.
+
 For a package, the dev host performs the bridge's real `init` handshake. It sends the selected fixture's props and
 offers `artifacts@1` (§10.1). Its **File picker** control simulates the person's choice. It lists the files in the
 package's `fixtures/files/` and adds Cancel, and the next `pick` returns whichever is selected. It lists only files
@@ -2853,6 +3192,11 @@ validates every outcome against the widget bridge schema; malformed outcomes bec
 widget rendering and bridge handling only. It does not prove the service implementation works. The package frame gets
 the same widget SDK runtime used by the bridge, stays in an opaque-origin sandbox, and can load package modules only
 through the dev host.
+
+The entry document is served with the node's own policy (§14): a fresh nonce on the runtime script, `connect-src`
+from the manifest's `networkOrigins` (read on every load, so a newly declared origin takes effect on the next reload),
+`frame-ancestors 'self'`, `base-uri 'none'` and `sandbox allow-scripts`. What the dev host runs is what the node runs,
+so a widget that reaches the network or fetches its own files fails here, where it can be fixed, not after install.
 
 A binding to a capability declared with `"execution": { "kind": "job", "version": 1 }` takes a `job` fixture instead
 of an `outcome`, and every such binding needs one:
@@ -2884,6 +3228,73 @@ on a node, whichever button is chosen. The engine's capacity is not simulated. A
 **Provider issues** answers with a random `dev-simulated-…` value that opens nothing, and **Provider unavailable**
 answers `TOKEN_PROVIDER_UNAVAILABLE`. Every answer says it was simulated, and the log names the provider and outcome,
 never a value ([dev-resources.spec.ts](../packages/widget-cli/test/dev-resources.spec.ts)).
+
+#### Developing in the conversation
+
+The dev host simulates a node. To see the widget on the node itself, ask Clark to develop a widget ("build me a timer
+widget"), or call `POST /widget-dev/sessions` as the owner
+([open interfaces](open-interfaces.md#widget-dev-sessions)). The node watches the folder with the same build engine
+the dev host uses: every change that reads as a package becomes an immutable generation named by the digest of its
+files, is copied into the node's package cache and listed for this node alone, and is installed through the ordinary
+install path. Those listings name their own source, `widget-dev`, which the installed generation records, so pressing
+Install on a marketplace row that lists the same id and version is refused rather than installing the session's files.
+Nothing goes through npm, the Marketplace or a directory index, and nothing is published. A root
+`node_modules` folder is left out of each build; built output such as `dist` is kept.
+
+Clark develops widgets in its own widget workspace (`<dataDir>/widget-workspace`), where it scaffolds a new widget. To
+have Clark work on a widget project you already have, choose its folder yourself: type `/develop` (or
+`/develop <folder>`, or ask Clark), then press **Choose folder…** in the card that answers. The desktop app opens the
+system folder dialog; a browser, or a desktop app connected to a node on another machine, asks for the folder's full
+path on the node's machine instead. If Clark asks to develop a folder you have not chosen, nothing starts and the same
+card appears with **Develop this folder**. The card names the folder the path really leads to, and says so when that
+differs from the path given; a path that is not found gets no button. A press keeps the folder as your choice only if
+the path is still that folder itself when you press, so a link put in its place meanwhile gains nothing. Once you
+start a folder, Clark may work in it, and in every folder inside it, without asking again, until you take that back:
+type `/develop forget` (or ask Clark which folders it may use) and press **Forget** beside the folder. Forgetting does
+not stop a session that is running, and a folder inside another folder you chose stays reachable through that one (the
+answer says so). A chosen folder that is moved away is listed as not found, so you can still forget it; it counts again
+if that same folder is moved back, and a new folder at its path is chosen when you start developing it yourself. One
+limit: some filesystems can give a folder deleted (not moved) and made again at the same path the deleted folder's
+file id, and then it still counts as the one you chose. On Linux (ext4 and similar) a freed id can come back at any
+later time, for example to a fresh `git clone` into the same path the next day. On Windows, FAT32 and exFAT drives
+(such as USB sticks) can give a remade folder the same id, and nothing holds the folder open there, so this can happen
+even while a session watches it. Forget a folder before deleting it if a folder made there later must not inherit the
+choice. If a session Clark started stops after a restart because Clark is no longer allowed to watch its folder on its
+own (for example, it was deleted and made again), what it built keeps running; press **Develop again** on its row in
+the `/develop` card to choose the folder again. If the folder now leads to a network share or into the node's data
+folder, choosing it again is refused too, so the row has no button: copy the project into Clark's widget workspace or
+another folder on this machine, and develop it from there. Only a message you sent can make Clark show a folder to
+choose. A whole drive or your home folder can be developed for one session, but Clark never keeps access to it. The
+node's own data folder is never developed, and neither is a network share. A session runs widgets that stay in the
+frame and declarative data. A package with a service, tools or a native part is refused with a problem saying so;
+install that package the ordinary way.
+
+The widget appears in the conversation in the production frame, with the production sandbox, bridge, state and
+migrations. A new generation remounts only the frame; the instance and its state stay, and the state goes through the
+package's own migrations when the version changes. Beside the frame, the host says which build is on screen and, when
+it is not the newest, why: the new build failed (with the problems), it waits for the person in the inbox, or the policy
+refused it. "Showing the last successful build" is said exactly when that is what the conversation shows.
+
+The execution policy decides each install as it decides any other. A session Clark started is decided as Clark's own
+proposal, so guarded mode asks before its first install, while a session started on the owner's route is your request. When the
+mode asks, the first install is a question, and so is every build that changes what the package reaches: declared
+reach, resources, facet lanes, facets, permissions, or the capabilities it requests. A build that only changes code or UI
+reuses that answer and runs at once; when you approve a build in the inbox while newer ones are waiting, the build you
+approved is installed first, and the newest one after it when your answer covers what it reaches. A mode that does not
+ask runs every build. When such a build reaches more than the one before it, and nobody was asked about it, the
+conversation says so with what it added; a build you approved in the inbox was already shown to you with that. A build
+is also refused when its package id belongs to something else on the node: a listed package, another session, or a
+package installed the ordinary way.
+
+Stopping a session stops watching the folder; the last build keeps running where it was placed. When the node stops
+watching on its own, the status beside the frame says why. The watcher may have failed, or the folder may have been
+deleted or renamed; the node checks for the folder every second, since Windows reports nothing. The node may already
+watch as many folders as it can. After a restart, the folder may no longer be one the session may watch. A build whose
+folder is too large, or holds a link out of it, says so and what to change. Superseded builds are cleaned up as new ones install. The node keeps the build that
+runs and the one a rollback returns to.
+A session that does not install again, or a removal a held file or a closing node left over, is cleaned up at the
+next start of the node, before any folder is watched again. That start also removes builds that no session lists any
+more, when nothing runs them.
 
 ### test
 
@@ -3233,6 +3644,12 @@ This section states which parts of the document already have code, so that nobod
   option), dark/light/system, reduced motion, offline, read-only, semantic inspector, action log, capability
   simulator, and accessibility audit. The frame uses the host's actual sandbox (`allow-scripts`, no
   `allow-same-origin`), and the server refuses any path outside the package.
+- Widget dev sessions in the conversation (§16, "Developing in the conversation"): one build engine shared with the dev
+  host, immutable generations, last-known-good, policy-decided installs under a reach-bound consent scope, Clark-started
+  sessions confined to the widget workspace and project roots the person configured and decided as Clark's proposal, frame and data facets
+  only, cleanup of superseded builds, frame-only remount, and host-owned build status. Pinning a dev widget works, and so does detaching it into its own desktop window (§11),
+  which shows its build status without the folder path. The dev host's fixture, viewport, theme and reduced-motion
+  controls beside a node frame are not yet available.
 - Durable state for isolated widgets, declarative host-run migrations, and `ephemeralStateKeys` (§15).
 - Remove / restore / roll back a package from Settings and via `manage_package` in the conversation; data is kept.
 - Pending capability questions are answered in Settings (host-owned; the model cannot approve them). The frame only
@@ -3255,7 +3672,8 @@ This section states which parts of the document already have code, so that nobod
   path on this machine also carries `contentDigest`, the digest of its files when they were listed, which the button sends
   back so the install is refused if the files changed since; the row then shows that they changed and offers a new
   search instead of the same Install. The install copies the files into the package cache and the package runs from that
-  copy, so later edits to the path change nothing until it is installed again; the live editing loop is `clark widget dev`.
+  copy, so later edits to the path change nothing until it is installed again; the live editing loop is `clark widget dev`
+  or a widget dev session in the conversation (§16).
   A row also repeats the listing's `declaredReach` (what installing lets the package reach) and `widgetAppearance` claims, under the
   same schemas as the directory entry, so the row shows them before the Install press. A card that does not match its
   contract is left out of the reply and the node logs `host card dropped` with the card type and the failing field
@@ -3273,7 +3691,10 @@ This section states which parts of the document already have code, so that nobod
   `detachedWindowOptions`, `apps/web/src/App.tsx` serves `?detached=1`), and it is covered by
   `apps/desktop/test/detached-window.spec.ts` together with `apps/web/e2e/detach.spec.ts` — **not** by the
   conformance suite's `detach` check: the harness only runs on the in-browser dev host, and the dev host has no
-  detached window to drive. The ownership half (`detached` on the live-owner claim) is implemented.
+  detached window to drive. The ownership half (`detached` on the live-owner claim) is implemented. A widget in its
+  own frame detached for real is driven by the desktop smoke test (`pnpm --filter @clarkcant/app-desktop smoke`),
+  which mounts it from the host's read and relays a state write, a publish, a press and a dev-session read to a
+  stand-in node, and forwards Clark's perform to the window and posts its report.
 - Runtime for MCP Apps: the isolated-app path is implemented; MCP Apps have not yet been proven on that same path.
 
 ---
@@ -3466,7 +3887,14 @@ it `409 NOT_INSTALLED`. Installing the path again after an edit makes a new copy
 new plan and generation rather than joining the old one; a finished plan is joined only while the running generation's
 snapshot is that plan's artifact. A generation installed from a path before snapshots has no `snapshotDigest` and keeps
 reading its path until it is installed again. A snapshot sweeps `.tmp-*` and `.stale-*` folders older than an hour from
-the cache; nothing else collects unused cache entries yet, for snapshots as for git and npm artifacts.
+the cache. Widget dev sessions remove the snapshots they made once nothing runs, waits on or can roll back to them:
+after each install, and at boot before any folder is watched again, including snapshots that fell off a session's
+list (`orphaned-snapshots.json` in the session store's folder). A snapshot is never removed while a build or an
+install is placing or reusing it (`removeLocalSnapshot`). An install holds it until its generation is recorded, or
+until the install ends without one: it failed, was refused, or asks the person first. A session's newest build holds
+it until a newer build replaces it, the session stops, or the node closes. A snapshot taken while a removal runs waits
+for that removal to end, then puts its staged copy in place. Nothing else collects unused cache entries yet: a
+snapshot an ordinary install took, and git and npm artifacts, stay.
 
 `digestOfDirectory` uses `lstatSync`, not `statSync`: a symlink or hard link in the artifact is refused
 by name (`ARTIFACT_SYMLINK_ESCAPE`) rather than being followed or silently skipped, and the function never throws
@@ -3583,8 +4011,8 @@ The editor never discards the file the person picked. Ctrl+S (Cmd+S on macOS) sa
 calls `attachToConversation`.
 
 *Replace original* is offered only in the frame where the file was picked, and only until it is reloaded: the host
-keeps the desktop's handle for the picked file in memory beside that one frame and never persists it. After a reload,
-in a pinned copy or in a detached window, the desktop offers Save As.
+keeps the desktop's handle for the picked file in memory beside that one frame and never persists it. After a reload
+or in a pinned copy, the desktop offers Save As.
 
 **What Clark is shown.** The editor publishes a summary ("Editing notes.txt: 3 lines, with unsaved changes.") and the
 values `open`, `file`, `lines`, `dirty`, `selectionStart`, `selectionEnd`, `selectedChars` and `selectedText`. The

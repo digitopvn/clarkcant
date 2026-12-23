@@ -17,6 +17,9 @@ import {
   closeDatabase,
   createBackup,
   currentSchemaVersion,
+  findProjectByPath,
+  getProject,
+  listProjects,
   MIGRATIONS,
   migrate,
   type Migration,
@@ -35,14 +38,15 @@ import {
   verifyBackup,
   type ProjectRecord,
 } from "../src/index.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 let dir: string;
 
 beforeEach(() => {
   dir = mkdtempSync(join(tmpdir(), "clarkcant-storage-"));
 });
-afterEach(() => {
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+afterEach(async () => {
+  await removeTestDirectory(dir);
 });
 
 function freshDb() {
@@ -788,6 +792,53 @@ describe("searchProjects", () => {
       ...overrides,
     };
   }
+
+  it("keeps existing project aliases searchable without assigning them to a checkout during upgrade", () => {
+    const db = openDatabase({ path: ":memory:" });
+    try {
+      const version = 47;
+      migrate(db, MIGRATIONS.filter((migration) => migration.version < version));
+      const old = project({ aliases: ["Blue Cloud"], lastUsedAt: AT });
+      db.prepare(`INSERT INTO project_index (project_id, node_id, path, name, aliases, kind, mtime, last_used_at, indexed_at)
+                  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run(
+        old.projectId, old.nodeId, old.path, old.name, JSON.stringify(old.aliases), old.kind, old.mtime, AT, old.indexedAt,
+      );
+      db.prepare("INSERT INTO project_fts (name, aliases, path, kind, project_id) VALUES (?, ?, ?, ?, ?)")
+        .run(old.name, old.aliases.join(" "), old.path, old.kind, old.projectId);
+      const destination = join(dir, "before-alias-binding");
+      createBackup({ db, destination, now: () => AT });
+      expect(verifyBackup(destination)).toMatchObject({ ok: true, schemaVersion: version - 1, tableCounts: { project_index: 1 } });
+
+      expect(migrate(db).applied).toContain(version);
+      expect(getProject(db, old.projectId)).toStrictEqual(old);
+      expect(searchProjects(db, NODE_A, "Cloud")).toMatchObject([{ how: "search", project: old }]);
+      expect(migrate(db).applied).toEqual([]);
+    } finally {
+      closeDatabase(db);
+    }
+  });
+
+  it("round-trips the checkout binding through lookup and search, then clears it with the aliases", () => {
+    const db = freshDb();
+    try {
+      const bound = project({ aliases: ["Blue Cloud"], aliasRepositoryId: "repo_original", lastUsedAt: AT });
+      upsertProject(db, bound);
+      expect(getProject(db, bound.projectId)).toStrictEqual(bound);
+      expect(findProjectByPath(db, NODE_A, bound.path)).toStrictEqual(bound);
+      expect(listProjects(db, NODE_A)).toStrictEqual([bound]);
+      expect(searchProjects(db, NODE_A, "Blue Cloud")).toMatchObject([{ how: "alias", project: bound }]);
+      expect(searchProjects(db, NODE_A, "Cloud")).toMatchObject([{ how: "search", project: bound }]);
+      expect(searchProjects(db, NODE_A, "repo_original")).toEqual([]);
+
+      upsertProject(db, { ...bound, aliasRepositoryId: "repo_reselected", indexedAt: LATER, lastUsedAt: undefined });
+      expect(getProject(db, bound.projectId)).toStrictEqual({ ...bound, aliasRepositoryId: "repo_reselected", indexedAt: LATER });
+      upsertProject(db, project({ indexedAt: LATER }));
+      expect(getProject(db, bound.projectId)).toStrictEqual(project({ indexedAt: LATER, lastUsedAt: AT }));
+      expect(searchProjects(db, NODE_A, "Cloud")).toEqual([]);
+    } finally {
+      closeDatabase(db);
+    }
+  });
 
   it("matches by name via the FTS index, joined in a single query rather than one lookup per hit", () => {
     const db = freshDb();

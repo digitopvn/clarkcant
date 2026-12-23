@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { request as httpRequest } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -8,13 +9,15 @@ import { catalogEntry } from "@clarkcant/widget-catalog";
 
 import { runCli } from "../src/cli.ts";
 import { createDevArtifactBroker, readFixtureFiles, type DevFixtureFile } from "../src/dev-artifacts.ts";
-import { startDevHost } from "../src/dev-host.ts";
+import { declaredWidgetEvents } from "../src/dev-composition.ts";
+import { refusedRequest, startDevHost } from "../src/dev-host.ts";
 import { serviceStatus } from "../src/service-simulator.ts";
 import {
   DEV_VIEWPORTS,
   applyShellAction,
   auditFrame,
   initialState,
+  parseShellAction,
   renderShell,
   shellAttributes,
   type DevShellState,
@@ -197,12 +200,12 @@ describe("the accessibility audit", () => {
 });
 
 describe("the dev host server", () => {
-  async function started(): Promise<{ url: string; stop: () => Promise<void>; host: Awaited<ReturnType<typeof startDevHost>> }> {
+  async function started(): Promise<{ url: string; root: string; stop: () => Promise<void>; host: Awaited<ReturnType<typeof startDevHost>> }> {
     const root = await tempPackage();
     // Watching is off in tests: the reload path is asserted through the counter, not through the filesystem's
     // timing, which differs per platform.
     const host = await startDevHost({ root, port: 0, watchFiles: false });
-    return { url: host.url, stop: host.close, host };
+    return { url: host.url, root, stop: host.close, host };
   }
 
   it("serves the shell with the package's fixtures on it", async () => {
@@ -219,6 +222,87 @@ describe("the dev host server", () => {
       expect(html).toContain("Action log");
       expect(html).toContain("Semantic");
     } finally {
+      await stop();
+    }
+  });
+
+  it("keeps the last good build on screen when a change does not read as a package, and says so", async () => {
+    const { url, root, stop, host } = await started();
+    try {
+      const manifest = JSON.parse(readFileSync(join(root, "clarkcant.json"), "utf8")) as { facets: { kind: string; definition?: string }[] };
+      const definitionPath = join(root, manifest.facets.find((facet) => facet.kind === "ui")?.definition ?? "");
+      const definition = readFileSync(definitionPath, "utf8");
+      expect(host.build()?.ok).toBe(true);
+
+      writeFileSync(definitionPath, "{ not json");
+      const failed = await host.rebuild();
+
+      // No reload: the frame keeps the version that worked, and the shell is told what failed instead.
+      expect(failed?.ok).toBe(false);
+      expect(host.reloads()).toBe(0);
+      const reported = (await (await fetch(`${url}dev/api/build`)).json()) as { build: { ok: boolean; diagnostics: unknown[] } };
+      expect(reported.build.ok).toBe(false);
+      expect(reported.build.diagnostics.length).toBeGreaterThan(0);
+
+      writeFileSync(definitionPath, definition);
+      writeFileSync(join(root, "fixtures", "touched.json"), "{}");
+      const fixed = await host.rebuild();
+      expect(fixed?.ok).toBe(true);
+      expect(host.reloads()).toBe(1);
+    } finally {
+      await stop();
+    }
+  });
+
+  it("takes the failure off the shell when the files are put back to the version on screen", async () => {
+    const { url, root, stop, host } = await started();
+    const stream = await fetch(`${url}dev/events`, { headers: { accept: "text/event-stream" } });
+    const reader = stream.body?.getReader();
+    const decoder = new TextDecoder();
+    const builds: { ok: boolean }[] = [];
+    let buffered = "";
+    /** The `build` events the shell is sent, read until there are `count` of them. */
+    const readBuilds = async (count: number): Promise<{ ok: boolean }[]> => {
+      while (builds.length < count && reader !== undefined) {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        const timeout = new Promise<never>((_, reject) => {
+          timer = setTimeout(() => reject(new Error(`only ${String(builds.length)} build events`)), 2000);
+        });
+        const chunk = await Promise.race([reader.read(), timeout]).finally(() => clearTimeout(timer));
+        if (chunk.done) break;
+        buffered += decoder.decode(chunk.value, { stream: true });
+        let end = buffered.indexOf("\n\n");
+        while (end !== -1) {
+          const message = buffered.slice(0, end);
+          buffered = buffered.slice(end + 2);
+          const data = /^data: (.*)$/m.exec(message)?.[1];
+          if (message.startsWith("event: build") && data !== undefined) builds.push(JSON.parse(data) as { ok: boolean });
+          end = buffered.indexOf("\n\n");
+        }
+      }
+      return builds;
+    };
+    try {
+      const manifest = JSON.parse(readFileSync(join(root, "clarkcant.json"), "utf8")) as { facets: { kind: string; definition?: string }[] };
+      const definitionPath = join(root, manifest.facets.find((facet) => facet.kind === "ui")?.definition ?? "");
+      const definition = readFileSync(definitionPath, "utf8");
+
+      writeFileSync(definitionPath, "{ not json");
+      expect((await host.rebuild())?.ok).toBe(false);
+      expect((await readBuilds(1)).map((build) => build.ok)).toEqual([false]);
+
+      // The same bytes as the frame's version: no new generation and no reload, but the failure is over.
+      writeFileSync(definitionPath, definition);
+      expect((await host.rebuild())?.ok).toBe(true);
+      expect(host.reloads()).toBe(0);
+      expect((await readBuilds(2)).map((build) => build.ok)).toEqual([false, true]);
+
+      // With no failure before it, an unchanged build is sent as well: the shell follows the engine's last build, and
+      // a failure the dev host never reported (one released while watching stopped) still gets taken away.
+      expect((await host.rebuild())?.ok).toBe(true);
+      expect((await readBuilds(3)).map((build) => build.ok)).toEqual([false, true, true]);
+    } finally {
+      await reader?.cancel();
       await stop();
     }
   });
@@ -240,6 +324,42 @@ describe("the dev host server", () => {
       expect(entry.status).toBe(200);
       expect(await entry.text()).toContain("<!doctype html>");
       expect((await fetch(`${url}widgets/main/index.html`)).status).toBe(404);
+    } finally {
+      await stop();
+    }
+  });
+
+  it("serves the entry under the node's own policy, so what works here works once installed", async () => {
+    /*
+     * The dev host once served the entry with no policy, so a widget that fetched a file from its own package drew
+     * here and failed with "Failed to fetch" once placed, where `connect-src` reaches only what the manifest declares.
+     */
+    const { url, root, stop } = await started();
+    try {
+      const framePath = /<iframe[^>]+src="([^"]+)"/.exec(await (await fetch(url)).text())?.[1] ?? "";
+      const entry = await fetch(new URL(framePath, url));
+      const policy = entry.headers.get("content-security-policy") ?? "";
+      const nonce = /'nonce-([0-9a-f]+)'/.exec(policy)?.[1];
+      expect(nonce).toBeDefined();
+      expect(policy).toContain("connect-src 'none'");
+      expect(policy).toContain("sandbox allow-scripts");
+      expect(policy).toContain("frame-ancestors 'self'");
+      const html = await entry.text();
+      expect(html).toContain(`nonce="${nonce ?? ""}"`);
+      // `base-uri 'none'` would refuse one, and the entry's own URL already resolves its relative paths.
+      expect(html).not.toContain("<base");
+      // A file next to the entry is served without a document policy, as the node serves it.
+      const fixture = await fetch(new URL("../../fixtures/default.json", new URL(framePath, url)));
+      expect(fixture.headers.get("content-security-policy")).toBeNull();
+
+      const manifestPath = join(root, "clarkcant.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { permissions: Record<string, unknown> };
+      writeFileSync(
+        manifestPath,
+        JSON.stringify({ ...manifest, permissions: { ...manifest.permissions, networkOrigins: ["https://api.example.com"] } }),
+      );
+      const declared = await fetch(new URL(framePath, url));
+      expect(declared.headers.get("content-security-policy")).toContain("connect-src https://api.example.com");
     } finally {
       await stop();
     }
@@ -328,6 +448,40 @@ describe("the dev host server", () => {
     } finally {
       await stop();
     }
+  });
+
+  it("refuses JSON that names no shell control, and keeps answering for the state", async () => {
+    const { url, stop, host } = await started();
+    try {
+      host.apply({ kind: "viewport", value: "compact" });
+      const bodies = [{}, null, [], { kind: "not-a-control", value: "x" }, { kind: "viewport", value: { nested: true } }, { kind: "fixture", value: "default", reason: 3 }];
+      for (const body of bodies) {
+        const response = await fetch(`${url}dev/api/action`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        expect(response.status, JSON.stringify(body)).toBe(400);
+      }
+      // A bad action once left no state behind, and the next read of it took the whole dev host down.
+      expect(host.state().viewport).toBe("compact");
+      const state = await fetch(`${url}dev/api/state`);
+      expect(state.status).toBe(200);
+      expect(((await state.json()) as DevShellState).viewport).toBe("compact");
+    } finally {
+      await stop();
+    }
+  });
+
+  it("parses a shell control without a value, as the service-readiness control sends it", () => {
+    expect(parseShellAction({ kind: "service-readiness", capabilityRef: "x@1", status: "ready", reason: "" })).toEqual({
+      kind: "service-readiness",
+      value: "",
+      capabilityRef: "x@1",
+      status: "ready",
+      reason: "",
+    });
+    expect(parseShellAction({ kind: "service-restart", value: true })).toEqual({ kind: "service-restart", value: true });
   });
 
   it("inspects bounded semantic proposals and refuses a forged frame nonce", async () => {
@@ -466,6 +620,141 @@ describe("the dev host server", () => {
     }
   });
 
+  /*
+   * DNS rebinding: a website points its own name at 127.0.0.1 and talks to the dev host as a same-origin page. Its
+   * requests still name that website in `Host`, which `fetch` cannot forge, so these are sent with `node:http`.
+   */
+  function raw(
+    url: string,
+    path: string,
+    headers: Record<string, string>,
+    method = "GET",
+    body?: string,
+  ): Promise<{ status: number; text: string }> {
+    return new Promise((done, failed) => {
+      const sent = httpRequest(new URL(path, url), { method, headers }, (response) => {
+        let text = "";
+        response.setEncoding("utf8");
+        response.on("data", (chunk: string) => {
+          text += chunk;
+          // The stream never ends on its own; its first bytes are enough to know it was opened.
+          if (response.headers["content-type"]?.includes("text/event-stream") === true) response.destroy();
+        });
+        response.on("close", () => done({ status: response.statusCode ?? 0, text }));
+      });
+      sent.on("error", failed);
+      sent.end(body);
+    });
+  }
+
+  it("refuses every route to a request that names another host, so a rebound page reads and changes nothing", async () => {
+    const { url, stop, host } = await started();
+    try {
+      const nonce = ((await (await fetch(`${url}dev/api/state`)).json()) as { bridgeNonce: string }).bridgeNonce;
+      const foreign = { host: `rebind.attacker.test:${String(host.port)}` };
+      for (const path of ["/dev/api/state", "/dev/api/build", "/dev/events", "/", `/dev/frame/${nonce}/fixtures/default.json`]) {
+        const answer = await raw(url, path, foreign);
+        expect(answer.status, path).toBe(403);
+        expect(answer.text, path).not.toContain(nonce);
+      }
+      // Another port on loopback is another server's name, not this one's.
+      expect((await raw(url, "/dev/api/state", { host: `127.0.0.1:${String(host.port + 1)}` })).status).toBe(403);
+
+      const action = JSON.stringify({ kind: "viewport", value: "narrow-320" });
+      const posted = await raw(url, "/dev/api/action", { ...foreign, "content-type": "application/json" }, "POST", action);
+      expect(posted.status).toBe(403);
+      expect(host.state().viewport).not.toBe("narrow-320");
+    } finally {
+      await stop();
+    }
+  });
+
+  it("answers to each loopback name it listens on", async () => {
+    const { url, stop, host } = await started();
+    try {
+      for (const name of ["127.0.0.1", "localhost", "LocalHost", "[::1]"]) {
+        const answer = await raw(url, "/dev/api/state", { host: `${name}:${String(host.port)}` });
+        expect(answer.status, name).toBe(200);
+      }
+      expect((await raw(url, "/dev/events", { host: `localhost:${String(host.port)}` })).status).toBe(200);
+    } finally {
+      await stop();
+    }
+  });
+
+  it("refuses a change posted from another origin, and takes one from its own page", async () => {
+    const { url, stop, host } = await started();
+    try {
+      const loopback = { host: `127.0.0.1:${String(host.port)}`, "content-type": "application/json" };
+      const action = JSON.stringify({ kind: "viewport", value: "narrow-320" });
+      for (const origin of ["https://attacker.test", "null", `http://127.0.0.1:${String(host.port + 1)}`]) {
+        const answer = await raw(url, "/dev/api/action", { ...loopback, origin }, "POST", action);
+        expect(answer.status, origin).toBe(403);
+      }
+      expect(host.state().viewport).not.toBe("narrow-320");
+
+      const own = await raw(url, "/dev/api/action", { ...loopback, origin: `http://localhost:${String(host.port)}` }, "POST", action);
+      expect(own.status).toBe(200);
+      expect(host.state().viewport).toBe("narrow-320");
+    } finally {
+      await stop();
+    }
+  });
+
+  it("answers to the bare loopback names on port 80, where a browser leaves the port out", () => {
+    const at = (port: number, headers: Record<string, string>, method = "GET") => refusedRequest({ headers, method, socket: { localPort: port } });
+    expect(at(80, { host: "127.0.0.1" })).toBeUndefined();
+    expect(at(80, { host: "localhost" })).toBeUndefined();
+    expect(at(80, { host: "127.0.0.1:80" })).toBeUndefined();
+    expect(at(80, { host: "localhost", origin: "http://localhost" }, "POST")).toBeUndefined();
+    expect(at(80, { host: "attacker.test" })).toBeDefined();
+    expect(at(80, { host: "localhost", origin: "http://attacker.test" }, "POST")).toBeDefined();
+    // Any other port still has to be named: a bare name is the default port, which is another server's.
+    expect(at(5173, { host: "127.0.0.1" })).toBeDefined();
+    expect(at(5173, { host: "127.0.0.1:5173" })).toBeUndefined();
+  });
+
+  /*
+   * The frame is sandboxed, so its module requests carry `Origin: null`, and so does a website's own sandboxed
+   * iframe: the origin cannot tell them apart. The nonce in the path can. Each answer below is what a page that does
+   * not know the nonce gets, with the headers a browser's module request carries.
+   */
+  it("serves Vite's modules only under the frame's nonce, so another website reads no file through them", async () => {
+    const { url, stop } = await started();
+    try {
+      const nonce = ((await (await fetch(`${url}dev/api/state`)).json()) as { bridgeNonce: string }).bridgeNonce;
+      const frame = { origin: "null", "sec-fetch-dest": "script" };
+      // The frame's own runtime, which also starts Vite: its imports are rewritten under the nonce prefix.
+      const runtime = await fetch(`${url}dev/frame/${nonce}/widget-runtime.js`, { headers: frame });
+      const code = await runtime.text();
+      expect(runtime.status).toBe(200);
+      expect(runtime.headers.get("access-control-allow-origin")).toBe("null");
+      const imported = [...code.matchAll(/from\s+["'](\/[^"']+)["']/g)].map((match) => match[1] ?? "");
+      expect(imported.length).toBeGreaterThan(0);
+      for (const path of imported) expect(path.startsWith(`/dev/modules/${nonce}/`), path).toBe(true);
+      const dependency = await fetch(new URL(imported[0] ?? "", url), { headers: frame });
+      expect(dependency.status).toBe(200);
+      expect(dependency.headers.get("access-control-allow-origin")).toBe("null");
+
+      const repository = process.cwd().replaceAll("\\", "/");
+      for (const origin of ["https://attacker.test", "null"]) {
+        for (const path of [`/@fs/${repository}/pnpm-workspace.yaml`, "/@id/@vite/client", "/@vite/client", "/src/dev-frame-runtime.ts"]) {
+          const answer = await fetch(new URL(path, url), { headers: { origin, "sec-fetch-dest": "script" } });
+          const body = await answer.text();
+          expect(answer.headers.get("access-control-allow-origin"), `${origin} ${path}`).toBeNull();
+          expect(answer.status, `${origin} ${path}`).not.toBe(200);
+          expect(body, `${origin} ${path}`).not.toContain("wsToken");
+        }
+      }
+
+      // Under the nonce, Vite still reads only what a frame imports: the workspace packages, not the repository.
+      const outside = await fetch(new URL(`/dev/modules/${nonce}/@fs/${repository}/AGENTS.md`, url), { headers: frame });
+      expect(outside.status).toBe(403);
+    } finally {
+      await stop();
+    }
+  });
+
   it("refuses to start for a directory that is not a widget package", async () => {
     const empty = mkdtempSync(join(tmpdir(), "clark-devhost-empty-"));
     created.push(empty);
@@ -511,6 +800,26 @@ describe("the dev host serving a catalog widget", () => {
     }
   });
 
+  it.each(["canvas.gallery@1", "canvas.carousel@1"])("bounds the simulated picture selection by the %s fixture", async (builtin) => {
+    const { url, stop } = await started(builtin);
+    try {
+      const state = await (await fetch(`${url}dev/api/state`)).json() as { bridgeNonce: string; fixture: string };
+      const refs = catalogEntry(builtin)?.fixtures.find(({ id }) => id === state.fixture)?.props.imageRefs;
+      if (!Array.isArray(refs)) throw new Error("expected a picture fixture");
+      const example = declaredWidgetEvents(builtin, {}).find(({ name }) => name === "media.select")?.example;
+      expect(example).toEqual({ selectedIndex: 0 });
+      const simulate = (payload: unknown) => fetch(`${url}dev/api/composition-event`, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ nonce: state.bridgeNonce, name: "media.select", payload }),
+      });
+      expect((await simulate(example)).status).toBe(200);
+      expect((await simulate({ selectedIndex: refs.length })).status).toBe(400);
+    } finally {
+      await stop();
+    }
+  });
+
   it("hands the frame the fixture the shell is showing", async () => {
     const host = await startDevHost({ builtin: "canvas.line@1", port: 0, watchFiles: false });
     try {
@@ -536,12 +845,47 @@ describe("the dev host serving a catalog widget", () => {
       // The module the frame loads. Serving it is what makes the preview the production renderer rather than a
       // second implementation of it, so this is the assertion the option rests on. `Sec-Fetch-Dest` is what a
       // browser's own module request carries and a bare fetch does not, and Vite answers only the former.
-      const response = await fetch(`${url}src/catalog-runtime.tsx`, { headers: { "sec-fetch-dest": "script" } });
+      const page = await (await fetch(`${url}catalog-runtime.html`)).text();
+      const moduleUrl = /<script type="module" src="([^"]+)"><\/script>/.exec(page)?.[1] ?? "";
+      expect(moduleUrl).toMatch(/^\/dev\/modules\/[0-9a-f]{32}\/src\/catalog-runtime\.tsx$/);
+      const response = await fetch(new URL(moduleUrl, url), { headers: { origin: "null", "sec-fetch-dest": "script" } });
       const code = await response.text();
 
       expect(response.status).toBe(200);
       expect(response.headers.get("content-type")).toContain("javascript");
+      expect(response.headers.get("access-control-allow-origin")).toBe("null");
       expect(code).toContain("WidgetPreview");
+    } finally {
+      await stop();
+    }
+  });
+
+  it("hands Vite no module path without the frame's nonce, so another website reads no source", async () => {
+    const { url, stop } = await started("canvas.note@1");
+    try {
+      const repository = process.cwd().replaceAll("\\", "/");
+      for (const origin of ["https://attacker.test", "null"]) {
+        for (const path of ["/src/catalog-runtime.tsx", `/@fs/${repository}/pnpm-workspace.yaml`, "/@vite/client"]) {
+          const answer = await fetch(new URL(path, url), { headers: { origin, "sec-fetch-dest": "script" } });
+          await answer.text();
+          expect(answer.headers.get("access-control-allow-origin"), `${origin} ${path}`).toBeNull();
+          expect(answer.status, `${origin} ${path}`).toBe(404);
+        }
+      }
+    } finally {
+      await stop();
+    }
+  });
+
+  it("answers no opaque origin on the bare runtime path, which any website can name", async () => {
+    const { url, stop } = await started("canvas.note@1");
+    try {
+      for (const path of ["/runtime/catalog-runtime.js", "/runtime/dev-frame-runtime.js"]) {
+        const answer = await fetch(new URL(path, url), { headers: { origin: "null", "sec-fetch-dest": "script" } });
+        await answer.text();
+        expect(answer.headers.get("access-control-allow-origin"), path).toBeNull();
+        expect(answer.status, path).toBe(404);
+      }
     } finally {
       await stop();
     }

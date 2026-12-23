@@ -93,6 +93,7 @@ const DISPATCH_REFUSALS: Array<[DispatchRefusal, string]> = [
     { code: "no-worktree-place" },
     `refused: this node keeps no place for task worktrees, so a repository cannot be worked on; ${NEVER}`,
   ],
+  [{ code: "draft-links-unverified" }, "Git links could not be verified in the new checkout. No README edit was made."],
   [{ code: "worktree-failed", detail: "fatal: not a git repository" }, `refused: fatal: not a git repository; ${NEVER}`],
   [{ code: "no-browser" }, `refused: this node gives no task a browser; ${NEVER}`],
   [

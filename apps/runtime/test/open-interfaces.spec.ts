@@ -3,6 +3,7 @@ import { type Server } from "node:http";
 import { type AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WebSocket } from "ws";
@@ -10,8 +11,9 @@ import { WebSocket } from "ws";
 import { DEFAULT_EXECUTION_POLICY_CONFIG, type Instant } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, createInstance, pinInstance, writeRegisteredPreference } from "@clarkcant/core";
 import { TABLE } from "@clarkcant/data-canvas";
-import { appendMessage, getNotification, listArtifactsForConversation, listAuditEvents, nextMessageSequence } from "@clarkcant/storage";
+import { appendMessage, getNotification, listArtifactsForConversation, listAuditEvents, nextMessageSequence, readCredential } from "@clarkcant/storage";
 
+import { readClarkVersion } from "../../../tools/release/clark-version.mjs";
 import { attachApiSocket, type ApiSocket } from "../src/api-socket.ts";
 import { isWidgetArtifactWritePayload } from "../src/application/machine-artifact-writes.ts";
 import { isWidgetPerformPayload } from "../src/application/widget-actions.ts";
@@ -94,6 +96,13 @@ describe("discovery", () => {
     expect(response.status).toBe(200);
     const document = (await response.json()) as { openapi: string; paths: Record<string, unknown> };
     expect(document.openapi).toBe("3.1.0");
+    for (const route of ["/conversations/{conversationId}/messages", "/conversations/{conversationId}/messages/stream"]) {
+      expect(document.paths[route]).toMatchObject({
+        post: { requestBody: { content: { "application/json": { schema: { properties: {
+          websiteReview: { additionalProperties: false, required: ["version", "taskId", "cardId", "conversationId", "revision", "shots"] },
+        } } } } } },
+      });
+    }
     for (const path of [
       "/conversations",
       "/conversations/{conversationId}/messages",
@@ -173,7 +182,9 @@ describe("MCP endpoint", () => {
       params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "test", version: "1" } },
     });
     expect(initialized.status).toBe(200);
-    expect(initialized.body).toMatchObject({ id: 1, result: { protocolVersion: "2025-03-26", serverInfo: { name: "clarkcant" } } });
+    // The server introduces itself as this build of Clark: the one canonical version, not a literal of its own.
+    const clark = readClarkVersion(fileURLToPath(new URL("../../../", import.meta.url)));
+    expect(initialized.body).toMatchObject({ id: 1, result: { protocolVersion: "2025-03-26", serverInfo: { name: "clarkcant", version: clark } } });
 
     const unknownVersion = await mcp({ jsonrpc: "2.0", id: 2, method: "initialize", params: { protocolVersion: "1999-01-01" } });
     expect(unknownVersion.body).toMatchObject({ result: { protocolVersion: MCP_PROTOCOL_VERSIONS[0] } });
@@ -580,6 +591,14 @@ describe("WebSocket gateway", () => {
       "/packages/install",
       "//packages//install/",
       "/packages/install?packageId=com.example.x",
+      // A widget dev session installs a folder's package, and so do its rebuild and placement.
+      "/widget-dev/sessions",
+      "//widget-dev//sessions/",
+      "/widget-dev/sessions/wdev_x/rebuild",
+      "/widget-dev/sessions/wdev_x/place",
+      // Taking back which folders Clark may develop in is the person's, as choosing them is.
+      "/widget-dev/chosen-folders/forget",
+      "//widget-dev//chosen-folders//forget/",
       "/conversations/conv_x/delete",
       "//conversations//conv_x//delete/?ignored=1",
     ];
@@ -615,6 +634,37 @@ describe("WebSocket gateway", () => {
     client.send({ type: "request", id: "key", method: "GET", path: "/map-tiles/key" });
     expect(await client.next()).toMatchObject({ type: "response", id: "key", status: 200, body: { key: null } });
     client.close();
+  });
+
+  it("does not relay storing or removing a credential, says it was the relay that refused, and leaves the key as it was", async () => {
+    const owner = services.runtime.identity.ownerPrincipalId;
+    const saved = await fetch(`${base}/credentials`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token()}`, "content-type": "application/json" },
+      body: JSON.stringify({ fields: [{ name: "typesafe", value: "persons-key" }] }),
+    });
+    expect(saved.status).toBe(201);
+    const client = await openSocket();
+    client.send({ type: "auth", token: token() });
+    await client.next();
+    const refused: [string, string, unknown][] = [
+      ["DELETE", "/credentials/typesafe", undefined],
+      ["DELETE", "//credentials//typesafe/", undefined],
+      ["POST", "/credentials", { fields: [{ name: "typesafe", value: "relayed-key" }] }],
+      ["PUT", "/credentials", { fields: [{ name: "gemini", value: "relayed-key" }] }],
+    ];
+    for (const [index, [method, path, body]] of refused.entries()) {
+      client.send({ type: "request", id: index, method, path, ...(body === undefined ? {} : { body }) });
+      const frame = await client.next();
+      expect(frame, `${method} ${path}`).toMatchObject({ type: "response", id: index, status: 403, body: { code: "PERSON_ONLY", surface: "relay" } });
+      const message = (frame.body as { message: string }).message;
+      expect(message).toContain("WebSocket relay");
+      expect(message).toContain("person");
+      expect(message).not.toContain("relayed-key");
+    }
+    client.close();
+    expect(readCredential(services.runtime.db, owner, "typesafe")).toBe("persons-key");
+    expect(readCredential(services.runtime.db, owner, "gemini")).toBeUndefined();
   });
 
   it("echoes a numeric id as a number", async () => {

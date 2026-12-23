@@ -92,13 +92,16 @@ import {
   asJsonValue,
   insertPresentationBundle,
   findCompositionByInstance,
+  getDataset,
   getDatasetForPrincipal,
+  getLocalImage,
   insertSurfaceComposition,
   oneRow,
   parseJson,
   payloadDigest,
   toJson,
   transaction,
+  upsertDataset,
 } from "@clarkcant/storage";
 
 import { decideExecution } from "./execution-policy.ts";
@@ -554,6 +557,12 @@ export interface CompositeCaptureInput {
   templateId: string;
   templateVersion: string;
   sections: readonly CompiledSection[];
+  /** New saved datasets for this capture. Ids come from the host and ownership comes from the capture. */
+  statedDatasets?: readonly {
+    datasetId: string;
+    columns: readonly string[];
+    rows: readonly Record<string, string | number | boolean | null>[];
+  }[];
   /** How the sections are arranged, when a tree rather than a template's slots does it. Makes the spec version 2. */
   layout?: LayoutNode;
   /** The state the surface holds and how its leaves write and read it. Only beside a layout. */
@@ -768,6 +777,19 @@ export function captureCompositeSurface(
   const storedBundle: StoredPresentationBundle = { ...bundle, byteSize: bundleCheck.byteSize };
 
   transaction(deps.db, () => {
+    for (const { datasetId, columns, rows } of input.statedDatasets ?? []) {
+      // A capture may create data, never replace another view's rows or transfer their ownership.
+      if (getDataset(deps.db, datasetId) !== undefined) throw new Error("a new composition dataset id is already in use");
+      upsertDataset(deps.db, {
+        datasetId,
+        ownerPrincipalId: input.principalId,
+        originNodeId: deps.nodeId,
+        rowCount: rows.length,
+        freshness: "cached",
+        updatedAt: at,
+        document: { columns, rows },
+      });
+    }
     deps.db
       .prepare(
         `INSERT INTO widget_instances
@@ -2191,13 +2213,29 @@ function applyStateEvent(
   const sectionId = composition.actions.find((action) => action.actionBindingId === input.actionBindingId)?.sectionId;
   const section = composition.sections.find((candidate) => candidate.sectionId === sectionId);
   if (section === undefined) return { ok: false, problem: "the binding is not attached to a section of this surface" };
+  const event = String(input.input.event);
+  if (section.definitionRef.id === MAP_ID && event === "map.select") {
+    const problem = mapSelectionProblem(section.props, input.input.payload);
+    if (problem) return { ok: false, problem };
+  }
   const applied = applyGraphEvent(graph, graphValues(graph, input.stored), {
     sectionId: section.sectionId,
     definitionId: section.definitionRef.id,
-    event: String(input.input.event),
+    props: section.props,
+    event,
     payload: input.input.payload,
   });
-  return applied.ok ? { ok: true, values: applied.values } : { ok: false, problem: applied.problem };
+  if (!applied.ok) return { ok: false, problem: applied.problem };
+  if (event === "media.select") {
+    // The graph checked the index against the immutable layout. Removal can race a press without moving its revision.
+    const { selectedIndex } = input.input.payload as { selectedIndex: number };
+    const refs = section.props.imageRefs;
+    const ref: unknown = Array.isArray(refs) ? refs[selectedIndex] : undefined;
+    if (typeof ref !== "string" || getLocalImage(deps.db, ref, input.principalId) === undefined) {
+      return { ok: false, problem: "the selected picture is no longer available" };
+    }
+  }
+  return { ok: true, values: applied.values };
 }
 
 /**
@@ -2331,16 +2369,18 @@ function diagramSelectPatch(instance: WidgetInstance, input: Record<string, unkn
   return { ok: true, patch: typeof selectedId === "string" && selectedId !== "" ? { selectedId } : {} };
 }
 
-/**
- * The selection a map holds, checked against the features it was placed with. An empty id clears it; the view the map
- * shows is kept, because a selection merges into what was stored.
- */
+/** Both standalone and composed maps accept only their own feature ids or an empty id to clear. */
+function mapSelectionProblem(props: Record<string, unknown>, input: unknown): string | undefined {
+  const map = readMap(props);
+  if (map === undefined) return "the map selection was refused: the map's props do not describe a map";
+  const problems = mapSelectProblems(map, input);
+  return problems.length ? `the map selection was refused: ${problems.join("; ")}` : undefined;
+}
+
 function mapSelectPatch(instance: WidgetInstance, input: Record<string, unknown>): InputValidation {
   if (instance.definitionRef.id !== MAP_ID) return { ok: false, message: "only a map holds a map selection" };
-  const map = readMap(instance.props);
-  if (map === undefined) return { ok: false, message: "the map selection was refused: the map's props do not describe a map" };
-  const problems = mapSelectProblems(map, input);
-  if (problems.length > 0) return { ok: false, message: `the map selection was refused: ${problems.join("; ")}` };
+  const message = mapSelectionProblem(instance.props, input);
+  if (message) return { ok: false, message };
   const selectedId = input.selectedId as string;
   return { ok: true, patch: selectedId === "" ? {} : { selectedId } };
 }

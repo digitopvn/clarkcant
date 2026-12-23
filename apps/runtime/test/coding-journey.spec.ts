@@ -1,17 +1,21 @@
 import { execFileSync } from "node:child_process";
 import { createHash, createHmac, randomBytes } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { DEFAULT_EXECUTION_POLICY_CONFIG, type Instant, type MessageRecord } from "@clarkcant/contracts";
-import { registerCapability } from "@clarkcant/core";
-import { CONTROLLED_CODE_TASK, managedBranchFor, managedWorktreePath } from "@clarkcant/project-work";
+import {
+  DEFAULT_EXECUTION_POLICY_CONFIG, gitObservationResponseSchema, isPersonOnlyRoute, messageRecordSchema,
+  type Evidence, type Instant, type MessageRecord,
+} from "@clarkcant/contracts";
+import { EXECUTION_POLICY_PREFERENCE_KEY, registerCapability, setPreference, writeRegisteredPreference } from "@clarkcant/core";
+import { CONTROLLED_CODE_TASK, managedBranchFor, managedRepositoryId, managedWorktreePath } from "@clarkcant/project-work";
 import {
   allRows,
   appendAuditEvent,
   effectsForTask,
+  getTask,
   listAuditEvents,
   parseJson,
   type AuditKind,
@@ -26,10 +30,11 @@ import type { CommandToolDeps } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
 import { listRunningCommands } from "../src/run-command.ts";
 import { createSecretBroker } from "../src/secret-broker.ts";
-import { bootNodeServices, type NodeServices } from "../src/services.ts";
-import { createTaskDispatcher, type TaskDispatcher } from "../src/task-dispatch.ts";
+import { bootNodeServices, buildTimeline, type NodeServices } from "../src/services.ts";
+import { createTaskDispatcher, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { runWorkerProcess } from "../src/worker-process.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
  * A labelled issue, all the way to a draft pull request.
@@ -147,13 +152,13 @@ function ghCalls(): { args: string[]; cwd: string; token: string | null }[] {
     .map((line) => JSON.parse(line) as { args: string[]; cwd: string; token: string | null });
 }
 
-async function authed(method: string, path: string, body?: unknown) {
+async function authed(method: string, path: string, body?: unknown, headers: Record<string, string> = {}) {
   const deps: GatewayDeps = { services, now: () => new Date().toISOString() };
   return handleRequest(deps, {
     method,
     path,
     query: {},
-    headers: { authorization: `Bearer ${services.runtime.identity.localToken}` },
+    headers: { authorization: `Bearer ${services.runtime.identity.localToken}`, ...headers },
     body: body === undefined ? "" : JSON.stringify(body),
   });
 }
@@ -268,8 +273,16 @@ function writeScript(testCommand: string): string {
   return path;
 }
 
+function approveProjectRoot(root: string) {
+  setPreference(services.conductor, {
+    principalId: services.runtime.identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [root], source: "user",
+  });
+  expect(services.projects.roots()).toEqual([root]);
+}
+
 async function setUp(testCommand: string): Promise<{ conversationId: string; checkout: string; bare: string }> {
   const { checkout, bare } = makeCheckout();
+  approveProjectRoot(checkout);
   const bin = installGhShim();
   process.env.PATH = `${bin}${delimiter}${originalPath ?? ""}`;
   const script = writeScript(testCommand);
@@ -402,9 +415,54 @@ afterEach(async () => {
   } finally {
     process.env.PATH = originalPath;
     services.runtime.close();
-    rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    await removeTestDirectory(dir);
   }
 }, 40_000);
+
+function diffOfRun(taskId: string, repoPath: string) {
+  const db = services.runtime.db;
+  const [run] = allRows<{ run_id: string; task_revision: number }>(
+    db, "SELECT run_id, task_revision FROM runs WHERE task_id = ?", taskId,
+  );
+  if (!run) throw new Error("No local run was recorded");
+  const input = { taskId, repoPath, runId: run.run_id, taskRevision: run.task_revision };
+  return {
+    input,
+    inspect: (change: Partial<typeof input> = {}, roots = [dir]) => readTaskDiff(
+      { conductor: services.conductor, ownedRoots: () => roots, worktreesDir: () => join(dir, "worktrees") },
+      { ...input, ...change },
+    ),
+  };
+}
+
+/** Use the reference delivered with the original result, never a path or revision supplied by the client. */
+function reportedDiff(
+  { taskId, repoPath, runId, taskRevision }: ReturnType<typeof diffOfRun>["input"],
+  conversationId: string, report: string, outcome: "succeeded" | "failed", recorded: Evidence,
+) {
+  const message = buildTimeline(services, { conversationId }).messages
+    .map((entry) => messageRecordSchema.parse(entry))
+    .find((entry) => entry.role === "assistant" && entry.blocks.some((block) =>
+      block.type === "text" && block.format === "plain" && block.content === report));
+  const card = message?.blocks.find((block) => block.type === "task-summary-card");
+  const binding = card?.gitObservations?.[0];
+  if (!card || !binding) throw new Error("The task report has no Git observation");
+  expect(card).toMatchObject({ owner: "host", taskId, outcome });
+  expect(message?.blocks.some((block) => block.type === "code-diff-card")).toBe(false);
+  expect(JSON.stringify(card)).not.toMatch(/clarkcant-coding-journey-|diff --git|export const greet/);
+  expect(card.gitObservations).toEqual([{
+    version: 1, conversationId, runId, taskRevision, repositoryId: managedRepositoryId(taskId, repoPath),
+    baseSha: git(repoPath, ["rev-parse", "main"]), headSha: git(repoPath, ["rev-parse", managedBranchFor(taskId)]),
+    digest: recorded.digest, observedAt: recorded.observedAt,
+  }]);
+  const path = `/tasks/${taskId}/diff-status`;
+  const check = async (body: unknown = binding) => {
+    const response = await authed("POST", path, body);
+    expect(response).toMatchObject({ status: 200, cache: "no-store" });
+    return gitObservationResponseSchema.parse(response.body);
+  };
+  return { binding, path, check };
+}
 
 describe("a labelled issue becomes a draft pull request", () => {
   it("fixes, tests, commits, pushes and opens the pull request in the task's own worktree, and says so", async () => {
@@ -473,6 +531,55 @@ describe("a labelled issue becomes a draft pull request", () => {
     // The worktree is taken away once the task has settled; the branch stays.
     await waitUntil(() => (existsSync(join(dir, "worktrees", taskId)) ? undefined : true), 10_000);
     expect(git(checkout, ["branch", "--list", branch])).toContain(branch);
+    const diff = diffOfRun(taskId, checkout);
+    expect(diff.input.runId).toBe(effects[0]?.runId);
+    const captured = await diff.inspect();
+    expect(captured.status).toBe("current");
+    if (captured.status !== "current") throw new Error("Missing committed diff");
+    expect(captured.recorded.ref).toContain(`:${git(checkout, ["rev-parse", "main"])}:${git(checkout, ["rev-parse", branch])}`);
+    expect(captured.recorded.digest).toMatch(/^sha256:[a-f0-9]{64}$/);
+    expect(await diff.inspect({ taskRevision: diff.input.taskRevision + 1 })).toEqual({ status: "unavailable" });
+    expect(await diff.inspect({ runId: "another_run" })).toEqual({ status: "unavailable" });
+    expect(await diff.inspect({ repoPath: bare })).toEqual({ status: "unavailable" });
+    expect(await diff.inspect({}, [])).toEqual({ status: "unavailable" });
+
+    const task = getTask(services.runtime.db, taskId);
+    expect(task?.state).toBe("succeeded");
+    const { binding, path, check } = reportedDiff(diff.input, conversationId, report, "succeeded", captured.recorded);
+    expect(await check()).toMatchObject({ status: "current", headSha: binding.headSha, digest: binding.digest });
+    expect(isPersonOnlyRoute("POST", path)).toBe(true);
+    for (const surface of ["relay", "cli-api", "mcp"]) {
+      expect(await authed("POST", path, binding, { "x-clarkcant-surface": surface })).toMatchObject({
+        status: 403, body: { code: "PERSON_ONLY" },
+      });
+    }
+    expect(await authed("POST", path, { ...binding, repoPath: checkout })).toMatchObject({
+      status: 400, body: { code: "INVALID_SCHEMA" },
+    });
+    for (const altered of [
+      { conversationId: "conv_other" }, { runId: "run_other" }, { taskRevision: binding.taskRevision + 1 },
+      { repositoryId: "0".repeat(64) }, { digest: "sha256:" + "0".repeat(64) },
+      { baseSha: binding.headSha }, { headSha: binding.baseSha }, { observedAt: "2020-01-01T00:00:00.000Z" },
+    ]) expect(await check({ ...binding, ...altered })).toEqual({ status: "unavailable" });
+
+    approveProjectRoot(bare);
+    expect(await check()).toEqual({ status: "unavailable" });
+    approveProjectRoot(checkout);
+    for (const decision of ["deny", "execute"] as const) {
+      expect(writeRegisteredPreference(services.conductor, {
+        principalId: services.runtime.identity.ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+        value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "read", decision }] },
+      }).ok).toBe(true);
+      if (decision === "deny") expect(await check()).toEqual({ status: "unavailable" });
+    }
+
+    // The preserved branch can advance without changing the patch or touching the person's checkout.
+    const next = git(checkout, ["commit-tree", `${branch}^{tree}`, "-p", branch, "-m", "next"]);
+    git(checkout, ["update-ref", `refs/heads/${branch}`, next, binding.headSha]);
+    expect(await check()).toMatchObject({ status: "stale", headSha: next, digest: binding.digest });
+    expect(getTask(services.runtime.db, taskId)).toEqual(task);
+    git(checkout, ["branch", "-f", branch, "main"]);
+    expect(await diff.inspect()).toMatchObject({ status: "stale", recorded: captured.recorded });
   }, 120_000);
 
   it("reports a failing test as not done, and pushes nothing", async () => {
@@ -494,6 +601,28 @@ describe("a labelled issue becomes a draft pull request", () => {
     const worktree = managedWorktreePath(join(dir, "worktrees"), taskId, checkout);
     expect(kept).toContain(worktree);
     expect(readFileSync(join(worktree, "greet.mjs"), "utf8")).toContain("Hello, ${name}");
+    const diff = diffOfRun(taskId, checkout);
+    const captured = await diff.inspect();
+    expect(captured.status).toBe("current");
+    if (captured.status !== "current") throw new Error("Missing uncommitted diff");
+    const task = getTask(services.runtime.db, taskId);
+    expect(task?.state).toBe("failed");
+    const { binding, check } = reportedDiff(diff.input, conversationId, report, "failed", captured.recorded);
+    expect(await check()).toMatchObject({ status: "current", headSha: binding.headSha, digest: binding.digest });
+    const file = join(worktree, "new file.bin");
+    writeFileSync(file, Buffer.from([0, 1, 255]));
+    const changed = await diff.inspect();
+    expect(changed).toMatchObject({ status: "stale", recorded: captured.recorded });
+    if (changed.status !== "stale") throw new Error("Missing untracked diff");
+    writeFileSync(file, Buffer.from([0, 2, 255]));
+    const edited = await diff.inspect();
+    expect(edited.status).toBe("stale");
+    if (edited.status !== "stale") throw new Error("Missing edited diff");
+    expect(edited.live.digest).not.toEqual(changed.live.digest);
+    expect(edited.live.ref).toEqual(changed.live.ref);
+    expect(await check()).toMatchObject({ status: "stale", headSha: binding.headSha, digest: edited.live.digest });
+    expect(getTask(services.runtime.db, taskId)).toEqual(task);
+    expect(git(worktree, ["diff", "--cached"])).toBe("");
   }, 120_000);
 
   it("stops the command it is running when the task is stopped, and says it stopped", async () => {

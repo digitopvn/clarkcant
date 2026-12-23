@@ -4,11 +4,14 @@ import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
 
 import {
   attachmentReducer,
+  chipsAfterAnswer,
   clientAccepts,
   formatFileSize,
   nameForPastedFile,
   readyAttachmentIds,
+  readyChipIds,
   toBase64,
+  voiceAttachments,
   type AttachmentChip,
 } from "../src/attachments.ts";
 
@@ -78,6 +81,66 @@ describe("what the composer refuses before any upload", () => {
 });
 
 describe("the chip list", () => {
+  it("keeps the chosen order through late uploads and takes independent typed and spoken snapshots", () => {
+    const first = chip({ state: "ready", attachmentId: "att_z" });
+    const second = chip({ id: "chip_2" });
+    const third = chip({ id: "chip_3", state: "ready", attachmentId: "att_b" });
+    const original = [first, second, third];
+    const pending = attachmentReducer(original, { type: "move", id: second.id, by: -1 });
+    expect(voiceAttachments(pending)).toBeUndefined();
+    expect(original).toEqual([first, second, third]);
+    const stored = attachmentReducer(pending, { type: "stored", id: second.id, attachmentId: "att_a" });
+    const spoken = voiceAttachments(stored);
+    const typed = readyAttachmentIds(stored);
+    const changed = attachmentReducer(stored, { type: "move", id: first.id, by: 1 });
+    expect(readyAttachmentIds(changed)).toEqual(["att_a", "att_b", "att_z"]);
+    expect(typed).toEqual(["att_a", "att_z", "att_b"]);
+    expect(spoken?.attachmentIds).toEqual(typed);
+    expect(spoken?.chipIds).toEqual([second.id, first.id, third.id]);
+  });
+
+  it("ignores moves of removed files and moves beyond either end", () => {
+    const pair = [chip(), chip({ id: "chip_2" })];
+    expect(attachmentReducer(pair, { type: "move", id: "chip_1", by: -1 })).toBe(pair);
+    expect(attachmentReducer(pair, { type: "move", id: "chip_2", by: 1 })).toBe(pair);
+    expect(attachmentReducer(pair, { type: "move", id: "removed", by: 1 })).toBe(pair);
+  });
+
+  it("offers a voice request only when every visible file is ready", () => {
+    const ready = chip({ state: "ready", attachmentId: "att_1" });
+    expect(voiceAttachments([])).toBeUndefined();
+    for (const state of ["checking", "failed", "ready"] as const) {
+      expect(voiceAttachments([ready, chip({ id: "chip_2", state })])).toBeUndefined();
+    }
+  });
+
+  it("selects files in chip order and clears only the submitted chips, even with duplicate names and stored files", () => {
+    const first = chip({ state: "ready", attachmentId: "att_z" });
+    const second = { ...first, id: "chip_2", attachmentId: "att_a" };
+    const duplicate = { ...first, id: "chip_3" };
+    const chips = [first, second, duplicate];
+    const selection = voiceAttachments(chips)!;
+    expect(selection.attachmentIds).toEqual(["att_z", "att_a"]);
+    expect(selection.filenames).toEqual(["ghi-chu.md", "ghi-chu.md"]);
+    const later = { ...first, id: "chip_4" };
+    expect(attachmentReducer([...chips, later], { type: "sent", chipIds: selection.chipIds })).toEqual([later]);
+  });
+
+  it("clears only original copies of the files on a spoken receipt", () => {
+    const first = chip({ state: "ready", attachmentId: "att_z" });
+    const other = { ...first, id: "chip_2", attachmentId: "att_a" };
+    const duplicate = { ...first, id: "chip_3" };
+    const untouched = { ...other, id: "chip_4" };
+    const picked = { ...first, id: "chip_5", attachmentId: "att_b" };
+    const original = [first, other, duplicate, untouched, picked];
+    const { chipIds } = voiceAttachments(original)!;
+    const later = { ...first, id: "chip_6" };
+    const current = [...original, later];
+    expect(attachmentReducer(current, { type: "sent", chipIds, attachmentIds: [] })).toEqual(current);
+    expect(attachmentReducer(current, { type: "sent", chipIds, attachmentIds: ["att_b", "att_z"] }))
+      .toEqual([other, untouched, later]);
+  });
+
   it("a chip can be removed before the message is sent", () => {
     const added = attachmentReducer([], { type: "add", chips: [chip(), chip({ id: "chip_2", filename: "b.txt" })] });
     expect(added).toHaveLength(2);
@@ -93,7 +156,7 @@ describe("the chip list", () => {
     });
     expect(failed[0]).toMatchObject({ state: "failed", reason: "đó là tệp 30 MB, quá trần 25 MB" });
     // Kept across a send, because nothing was sent for it and its reason is the only explanation there is.
-    expect(attachmentReducer(failed, { type: "sent" })).toHaveLength(1);
+    expect(attachmentReducer(failed, { type: "sent", chipIds: [] })).toHaveLength(1);
   });
 
   it("an upload that finishes after its chip was removed does not bring it back", () => {
@@ -118,10 +181,64 @@ describe("the chip list", () => {
     let state = attachmentReducer([], { type: "add", chips: [chip(), chip({ id: "chip_2", filename: "b.txt" })] });
     state = attachmentReducer(state, { type: "stored", id: "chip_1", attachmentId: "att_1" });
     state = attachmentReducer(state, { type: "failed", id: "chip_2", reason: "bị từ chối" });
-    expect(attachmentReducer(state, { type: "sent" }).map((entry) => entry.id)).toEqual(["chip_2"]);
+    expect(attachmentReducer(state, { type: "sent", chipIds: readyChipIds(state) }).map((entry) => entry.id)).toEqual(["chip_2"]);
+  });
+
+  it("a send removes only the chips it carried, so a file attached while the reply ran stays", () => {
+    let state = attachmentReducer([], { type: "add", chips: [chip()] });
+    state = attachmentReducer(state, { type: "stored", id: "chip_1", attachmentId: "att_1" });
+    const carried = readyChipIds(state);
+    expect(carried).toEqual(["chip_1"]);
+    // Attached and stored while the reply to the first message was still being written.
+    state = attachmentReducer(state, { type: "add", chips: [chip({ id: "chip_2", filename: "b.txt" })] });
+    state = attachmentReducer(state, { type: "stored", id: "chip_2", attachmentId: "att_2" });
+    // And one still uploading when the reply ended.
+    state = attachmentReducer(state, { type: "add", chips: [chip({ id: "chip_3", filename: "c.txt" })] });
+    const after = attachmentReducer(state, { type: "sent", chipIds: carried });
+    expect(after.map((entry) => entry.id)).toEqual(["chip_2", "chip_3"]);
+    expect(readyAttachmentIds(after)).toEqual(["att_2"]);
+  });
+
+  it("the same stored file attached again while the reply ran stays, though it shares the attachment id", () => {
+    let state = attachmentReducer([], { type: "add", chips: [chip()] });
+    state = attachmentReducer(state, { type: "stored", id: "chip_1", attachmentId: "att_1" });
+    const carried = readyChipIds(state);
+    // A widget artifact attached a second time reuses the stored id rather than uploading the bytes again.
+    state = attachmentReducer(state, { type: "add", chips: [chip({ id: "chip_2" })] });
+    state = attachmentReducer(state, { type: "stored", id: "chip_2", attachmentId: "att_1" });
+    const after = attachmentReducer(state, { type: "sent", chipIds: carried });
+    expect(after.map((entry) => entry.id)).toEqual(["chip_2"]);
+    expect(readyAttachmentIds(after)).toEqual(["att_1"]);
+  });
+
+  it("a send that carried no files leaves every chip where it was", () => {
+    let state = attachmentReducer([], { type: "add", chips: [chip()] });
+    state = attachmentReducer(state, { type: "stored", id: "chip_1", attachmentId: "att_1" });
+    expect(attachmentReducer(state, { type: "sent", chipIds: [] })).toEqual(state);
+  });
+
+  it("leaving the conversation clears every chip, failed ones included", () => {
+    let state = attachmentReducer([], { type: "add", chips: [chip(), chip({ id: "chip_2", filename: "b.txt" })] });
+    state = attachmentReducer(state, { type: "failed", id: "chip_2", reason: "bị từ chối" });
+    expect(attachmentReducer(state, { type: "cleared" })).toEqual([]);
+    // An upload that lands after the conversation was left does not bring its chip back.
+    expect(attachmentReducer([], { type: "stored", id: "chip_1", attachmentId: "att_1" })).toEqual([]);
   });
 });
 
+describe("the chips after the node answered", () => {
+  it("a stored message carries its files, so they leave the composer", () => {
+    expect(chipsAfterAnswer({ resolution: "model" })).toBe("sent");
+    // `/background` with files, and a command-like sentence that names no command, are both stored as a turn.
+    expect(chipsAfterAnswer({ resolution: "model-failed" })).toBe("sent");
+  });
+
+  it("any command the host answered carries no files, so they are kept for the next message", () => {
+    // Whatever the command: one that leaves the conversation drops them in `restartSession` when it actually runs, and
+    // one that does not run (a declined delete, a Stop with nothing to stop) leaves them where they were.
+    expect(chipsAfterAnswer({ resolution: "app-intent" })).toBe("kept");
+  });
+});
 describe("a file with no name", () => {
   it("a pasted file without a name gets one derived from its type", () => {
     const at = new Date("2026-09-19T05:30:00.000Z");

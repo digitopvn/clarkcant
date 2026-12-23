@@ -1,6 +1,16 @@
 import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
 
-import { createOrbRenderer, orbPointerFromClient, type OrbOptions, type OrbPointerRect, type OrbPointerSample } from "./orb.ts";
+import {
+  createOrbFrameScheduler,
+  createOrbRenderer,
+  orbFrameBudget,
+  orbPointerFromClient,
+  orbRendererKind,
+  type OrbOptions,
+  type OrbPointerRect,
+  type OrbPointerSample,
+  type OrbRendererKind,
+} from "./orb.ts";
 import { orbFallbackBackground, type ResolvedOrbProfile } from "./orb-profile.ts";
 import { orbOptionsFromProfile } from "./orb-snapshot.ts";
 import { readDocumentAppearance, subscribeToDocumentTheme } from "./theme.ts";
@@ -16,7 +26,9 @@ import { usePlatformReducedMotion } from "./typewriter.ts";
  *     being spent for nothing;
  *   - it honours `prefers-reduced-motion` by drawing one frame and stopping, because an animated
  *     glow is exactly the kind of decoration that setting exists to turn off;
- *   - it renders a static fallback when WebGL is unavailable, rather than an empty box.
+ *   - it renders a static fallback when WebGL is unavailable, rather than an empty box;
+ *   - it draws less often, and at a lower resolution, when WebGL is drawn by the CPU rather than a GPU,
+ *     because there an orb animated at the display's rate takes several cores of an idle machine.
  *
  * The fallback is the element's own gradient background, which is why the class stays on the
  * canvas: with WebGL the canvas paints over it, and without WebGL it is what the user sees.
@@ -27,6 +39,8 @@ export interface OrbProps extends OrbOptions {
   appearanceRevision?: string;
   /** Rendered size. The orb is round, so this is both width and height. */
   size: number;
+  /** Scale applied by the enclosing stage as the orb moves between the hero and the composer. */
+  layoutScale?: number;
   /** Class applied alongside the orb's own, for the fallback background and layout. */
   className?: string;
   /** Describes the orb for a screen reader, which otherwise reads an empty canvas. */
@@ -98,6 +112,7 @@ export function readCanvasColor(element: Element): readonly number[] | undefined
 
 export function Orb({
   size,
+  layoutScale,
   className,
   label,
   pointerTarget,
@@ -108,6 +123,8 @@ export function Orb({
 }: OrbProps): ReactElement {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [failed, setFailed] = useState<string | undefined>(undefined);
+  // What draws the orb: a GPU, the CPU (the reduced frame budget), or nothing because there is no WebGL at all.
+  const [rendererKind, setRendererKind] = useState<OrbRendererKind | undefined>(undefined);
   const platformReducedMotion = usePlatformReducedMotion();
   /*
    * Either switch is enough. The profile carries the stored preference; the live query covers the platform switch,
@@ -137,6 +154,29 @@ export function Orb({
    */
   const effective: OrbOptions = { ...orbOptionsFromProfile(profile), ...options };
 
+  // Both the setup card and docking can change the orb's scale. A CSS transform leaves the canvas's layout
+  // box unchanged, so ResizeObserver cannot tell us when to match its buffer to the new size on screen.
+  const resizeRef = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (layoutScale === undefined) return;
+    const transition = canvasRef.current?.parentElement?.getAnimations().find(
+      (animation) => animation instanceof CSSTransition && animation.transitionProperty === "transform",
+    );
+    if (transition === undefined) {
+      // With reduced motion the stage changes size immediately.
+      resizeRef.current?.();
+      return;
+    }
+    let active = true;
+    const settled = (): void => {
+      if (active) resizeRef.current?.();
+    };
+    void transition.finished.then(settled, settled);
+    return () => {
+      active = false;
+    };
+  }, [layoutScale]);
+
   useEffect(() => {
     const canvas = canvasRef.current;
     if (canvas === null) return;
@@ -151,6 +191,7 @@ export function Orb({
       // Reported rather than swallowed: a caller that wants to know why there is no orb should be
       // able to find out, and the fallback is visible either way.
       setFailed(created.reason);
+      setRendererKind(orbRendererKind(created));
       return;
     }
     // A rebuild that succeeds after one that failed — a restored context, a theme change — is drawn by
@@ -158,9 +199,9 @@ export function Orb({
     setFailed(undefined);
 
     const renderer = created.renderer;
+    setRendererKind(orbRendererKind(created));
     renderer.resize();
 
-    let frameHandle = 0;
     let visible = true;
 
     /*
@@ -207,20 +248,23 @@ export function Orb({
     // leave the cached rect behind and the glow would answer a pointer position that has moved.
     window.addEventListener("scroll", invalidateRect, true);
 
+    /*
+     * Every animation frame on a GPU. Drawn by the CPU, the next frame waits out the budget's interval on a timer, so
+     * the shader runs a fraction as often and the compositor is left idle in between.
+     */
+    const frames = createOrbFrameScheduler(window, orbFrameBudget(renderer.software).minFrameIntervalMs);
     const loop = (time: number): void => {
       renderer.setPointer(sample);
       renderer.frame(time);
-      frameHandle = window.requestAnimationFrame(loop);
+      frames.request(loop, true);
     };
 
     const start = (): void => {
-      if (frameHandle !== 0 || reduceMotion) return;
-      frameHandle = window.requestAnimationFrame(loop);
+      if (frames.pending || reduceMotion) return;
+      frames.request(loop, false);
     };
     const stop = (): void => {
-      if (frameHandle === 0) return;
-      window.cancelAnimationFrame(frameHandle);
-      frameHandle = 0;
+      frames.cancel();
     };
 
     if (reduceMotion) {
@@ -233,8 +277,11 @@ export function Orb({
     const onResize = (): void => {
       renderer.resize();
       invalidateRect();
-      if (reduceMotion) renderer.frame(0);
+      // Redrawn at once: resizing the buffer clears it, and on the reduced budget the next frame can be 60 ms away,
+      // which shows as the orb blinking out while the window is resized.
+      renderer.frame(reduceMotion ? 0 : performance.now());
     };
+    resizeRef.current = onResize;
     window.addEventListener("resize", onResize);
 
     const observer = new IntersectionObserver(
@@ -251,6 +298,7 @@ export function Orb({
     return () => {
       stop();
       observer.disconnect();
+      resizeRef.current = null;
       window.removeEventListener("resize", onResize);
       window.removeEventListener("scroll", invalidateRect, true);
       if (target !== null) {
@@ -296,6 +344,9 @@ export function Orb({
       }}
       data-orb={failed === undefined ? "gl" : "fallback"}
       {...(failed === undefined ? {} : { "data-orb-reason": failed })}
+      // Published for diagnostics, tests and the composer glow: whether this orb is drawn on the CPU's budget, or
+      // whether the browser has no WebGL at all.
+      {...(rendererKind === undefined ? {} : { "data-orb-renderer": rendererKind })}
       /*
        * The resolved profile, published as state rather than kept internal.
        *

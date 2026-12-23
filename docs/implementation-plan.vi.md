@@ -3,7 +3,7 @@
 > [English](implementation-plan.md) (mặc định) · Tiếng Việt
 
 **Ngày:** 16/09/2026 · **Release mục tiêu:** v0.2 foundation beta.
-**Đây là kế hoạch**, chưa có app, provider smoke, signing, VPS deployment hoặc benchmark nào được xác nhận trong bộ tài liệu.
+**Đây là kế hoạch.** [Bảng đối chiếu](conformance-traceability.md) ghi lại hành vi đã kiểm thử và những điều kiện bên ngoài còn thiếu.
 
 ## 1. Nguyên tắc triển khai
 
@@ -14,6 +14,10 @@
 Không fork Pi, không viết lại browser/OS engine, không phát minh crypto/NAT, không microservice hóa từng module. Đặt contracts có schema, fake adapters/test fixtures và live-provider gates tách nhau. Không tự động gọi SaaS thật trong mọi PR.
 
 ## 2. Milestones và dependencies
+
+[ADR-005](research/adr-005-voice-first-workspace.vi.md) đối chiếu các kiểm tra nền tảng bên dưới với mục tiêu ưu tiên giọng nói. Sơ đồ giữ thứ tự triển khai nền tảng. Với [#783](https://github.com/digitopvn/clarkcant/issues/783), xác lập quy tắc sản phẩm và định danh không gian làm việc trước. Song song đó, kiểm chứng việc tạo và biến tấu công cụ trên máy cá nhân, truy cập máy chủ có xác thực và dùng giọng nói thật khi đóng chat. Dùng kết quả #209 về tính liên tục, #507 về năng lực thực thi, #764 về tương tác thời gian thực và #772/#778 về khả năng tiếp cận các điều khiển công việc.
+
+Thử khôi phục trên các máy độc lập và trở về chat hiện có khi tắt giao diện mới. Ghi riêng thiết bị, bản dựng, nhà cung cấp thật hay mô phỏng, kết quả lưu lại và số lần thực sự gây tác động cho mỗi [tình huống của #796](https://github.com/digitopvn/clarkcant/issues/796). So sánh cùng tác vụ cho lập trình viên và người dùng phổ thông, gồm cả công cụ chưa gặp. Không tự động bật tính năng.
 
 ```mermaid
 flowchart LR
@@ -124,9 +128,9 @@ Pair invite/identity verification, scoped grants, revoke/rotation. Capability ad
 
 Golden demo: desktop web/Electron client attaches home VPS A; A delegates build to B, asks read-only action on paired desktop. Each node uses own resources/credentials. Close desktop UI; jobs continue. Drop connection after external fixture effect; no duplicate rerun. Distinguish private-network adapter reachability from app pairing.
 
-Gate: local + two genuinely independent Linux runtimes/VPS, at least one realistic TLS/private-network deployment; no auth bypass just because IP is private. No automatic failover of unknown write task. One conversation home authority always.
+Điều kiện nghiệm thu gồm máy cục bộ và hai máy Linux hoặc VPS thực sự độc lập, trong đó ít nhất một trường hợp triển khai qua TLS hoặc mạng riêng thực tế. Vẫn phải xác thực trên mạng riêng. Không tự động chuyển một thao tác ghi chưa rõ kết quả sang máy khác. Giữ một nút chủ quản siêu dữ liệu của không gian làm việc và một nơi quyết định thứ tự tin nhắn cho mỗi hội thoại.
 
-## 8. P5 — Chat-driven install and lifecycle
+## 8. P5 — Cài đặt và vòng đời tính năng
 
 ### Work packages
 
@@ -146,7 +150,7 @@ Gate: package URL/digest changed invalidates approval; install scripts cannot ru
 
 Implement definition registry, instance/snapshot/pin storage, built-in catalog wrappers from widgets spec, action proposal compiler, server authoritative bindings, workflow bounds, semantic view for agent/voice.
 
-Two render paths: trusted catalog and isolated mini-app/MCP Apps adapter. User can generate composition; advanced custom note package generated in isolated workspace, preview/test/approve then install. Code never evaluated in privileged chat origin.
+Hai cách hiển thị gồm danh mục đáng tin cậy và ứng dụng nhỏ hoặc MCP Apps cách ly. Người dùng có thể tạo công cụ từ các thành phần, hoặc tạo gói ghi chú tùy chỉnh trong môi trường cách ly, xem trước, kiểm thử và phê duyệt rồi cài đặt. Tuyệt đối không chạy mã tùy chỉnh trong miền đặc quyền của ứng dụng chủ.
 
 Pin shelf is optional and compact. One active media owner per instance, snapshot fallback in timeline, no autoplay/camera on restore. Per-widget drafts/conflicts/version migrations, visible refresh policy, accessibility, quotas, independent error boundaries.
 
@@ -192,7 +196,7 @@ Security suite: auth origin/sender, SSRF/redirect, tokens audience, package supp
 
 | Scope ID | Phase | Proof |
 |---|---|---|
-| V01 | P1,P2,P6,P9 | Same chat UI/commands across desktop/web/voice |
+| V01 | P1,P2,P6,P9 | Giữ đầy đủ chức năng chat trên máy tính và web. Kiểm tra cùng thao tác khi đóng chat và khi không nói (UX-01, UX-02, UX-06, UX-16). |
 | V02 | P0,P1,P10 | Mac helper + Linux headless OCI/native clean install |
 | V03 | P2,P3,P4 | Tasks/sessions/concurrency/recovery |
 | V04 | P4 | Pair/revoke local+2 peers |
@@ -203,12 +207,12 @@ Security suite: auth origin/sender, SSRF/redirect, tokens audience, package supp
 | V09 | P3,P7 | Vault + actual OAuth/MCP/API-key readiness |
 | V10 | P7 | Live Calendar read/create/edit verified |
 | V11 | P6 | Rich catalog family component tests |
-| V12 | P6,P5 | Custom package + MCP App sandbox conformance |
+| V12 | P6,P5 | Giữ cách ly gói tùy chỉnh và MCP Apps. Tạo, chỉnh sửa, lưu và dùng lại công cụ với dữ liệu mới (UX-07–UX-10). |
 | V13 | P6,P9 | Pin persistence/no duplicate media |
 | V14 | P8 | Managed browser end-to-end |
 | V15 | P8 | Native Mac + Linux virtual display |
 | V16 | P7 | Quick play + guided setup + personalization undo |
-| V17 | P0,P9 | Live voice/correction/shared widgets |
+| V17 | P0,P9 | Dùng giọng nói thật khi đóng chat. Sửa đúng đối tượng một lần, giữ thao tác widget tương đương và phân biệt ngắt lời với dừng việc (UX-03–UX-05, UX-18). |
 | V18 | P3,P10 | Security/backups/upgrade/release evidence |
 
 ## 15. Acceptance matrix
@@ -287,10 +291,13 @@ Security suite: auth origin/sender, SSRF/redirect, tokens audience, package supp
 | T70 | Disk/budget/CPU limit reached | Stop new work safely, explain actual status |
 | T71 | Credentials copied between nodes implicitly | Prohibited; connection owner preserved |
 | T72 | Real vendor SDK unavailable/policy blocked | Functional fallback or unsupported, not fixture passed as integration |
+| T73 | Nói lệnh điều khiển ứng dụng rồi lặp lại bằng cách nhấn nút | Cả hai đều đưa phần Cài đặt về cùng trạng thái |
 
 Các tests không chứng minh an toàn tuyệt đối; chúng là release acceptance và regression boundaries có thể kiểm chứng.
 
 ## 16. Quality targets — chưa phải số đo
+
+Đây là mục tiêu của bản nền tảng. Báo cáo riêng [thử nghiệm không gian làm việc](https://github.com/digitopvn/clarkcant/issues/796) theo từng nhóm người dùng và cách tính thời gian của thử nghiệm. Mục tiêu đề xuất p95 là 1,5 giây từ khi người dùng nói xong đến phản hồi có nội dung đầu tiên.
 
 | Metric | Initial target / condition |
 |---|---|

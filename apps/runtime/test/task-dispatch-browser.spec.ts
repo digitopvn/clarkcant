@@ -1,5 +1,5 @@
 import { spawn, type SpawnOptions } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -21,7 +21,7 @@ import {
   writeRegisteredPreference,
 } from "@clarkcant/core";
 import { DEFAULT_MODEL_BUDGET, DEFAULT_WORKER_BUDGET } from "@clarkcant/pi-adapter";
-import { allRows, effectsForTask, getTask } from "@clarkcant/storage";
+import { allRows, effectsForTask, getTask, taskEventDocuments } from "@clarkcant/storage";
 
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { BROWSER_CAPABILITY, type TaskBrowserDriver, type TaskBrowserHost } from "../src/task-browser.ts";
@@ -29,6 +29,7 @@ import { createTaskDispatcher, type TaskDispatcherDeps, type WorkerModelSource }
 import { nodeWorkerModel } from "../src/worker-model.ts";
 import { runWorkerProcess, type WorkerProcessOptions } from "../src/worker-process.ts";
 import { STUB_MODEL, STUB_PROVIDER, startStubProvider, writeStubAgentDir, type StubProvider, type StubReply } from "./stub-model-provider.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
  * A task dispatched to the browser, end to end on one node.
@@ -54,9 +55,9 @@ beforeEach(() => {
   };
 });
 
-afterEach(() => {
+afterEach(async () => {
   services.runtime.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await removeTestDirectory(dir);
 });
 
 /**
@@ -501,6 +502,17 @@ describe("a task dispatched to the browser, on the node's model", () => {
     // The node's worker budget, not its per-turn one, and the run spent more than a turn's worth without being stopped.
     expect(run.given?.brief.maxTokens).toBe(DEFAULT_WORKER_BUDGET.maxTokens);
     expect((run.result as { usage?: { tokens?: number } }).usage?.tokens).toBeGreaterThan(DEFAULT_MODEL_BUDGET.maxTokens);
+    const events = taskEventDocuments(services.runtime.db, { taskId: run.taskId, kind: "worker.usage" });
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      version: 1, taskId: run.taskId, runId: run.given?.brief.runId, taskRevision: run.given?.brief.taskRevision,
+      executionNodeId: services.runtime.identity.nodeId, leaseEpoch: run.given?.brief.leaseEpoch,
+      inputTokens: usage.prompt * run.stub.requests.length, outputTokens: usage.completion * run.stub.requests.length,
+      tokens: (usage.prompt + usage.completion) * run.stub.requests.length,
+    });
+    // The test provider has no pricing. Its zero SDK cost does not show that the task was free.
+    expect(events[0]).not.toHaveProperty("estimatedCostUsd");
+    expect(JSON.stringify(events)).not.toContain(KEY);
 
     // What the model did is what settled the task: the lost submit is an unknown effect and the task is uncertain.
     expect(run.page.clicks).toHaveLength(1);
@@ -548,6 +560,8 @@ describe("a task dispatched to the browser, on the node's model", () => {
     expect(run.given?.brief.maxTokens).toBe(1_000);
     expect(run.settled[0]?.outcome).toBe("failed");
     expect(run.settled[0]?.message).toContain("token budget of 1000 was exceeded");
+    expect(taskEventDocuments(services.runtime.db, { taskId: run.taskId, kind: "worker.usage" }))
+      .toEqual([expect.objectContaining({ tokens: 5_000, inputTokens: 4_000, outputTokens: 1_000 })]);
   }, 90_000);
 
   it("ends the provider call when the person stops the task", async () => {
@@ -556,6 +570,7 @@ describe("a task dispatched to the browser, on the node's model", () => {
     await waitUntil(() => run.stub.closedByClient() > 0, 10_000);
     expect(run.stub.closedByClient()).toBe(1);
     expect(run.settled[0]?.message).toContain("stopped on request");
+    expect(taskEventDocuments(services.runtime.db, { taskId: run.taskId, kind: "worker.usage" })).toEqual([]);
   }, 90_000);
 
   it("keeps the key out of what comes back even when the provider's error quotes it and the quote is cut short", async () => {
@@ -576,6 +591,7 @@ describe("a task dispatched to the browser, on the node's model", () => {
     expect(worker?.output).toContain("Incorrect API key provided");
     expect(worker?.output).toContain("[redacted]");
     expect(run.settled[0]?.outcome).toBe("failed");
+    expect(taskEventDocuments(services.runtime.db, { taskId: run.taskId, kind: "worker.usage" })).toEqual([]);
     expect(JSON.stringify(allRows(services.runtime.db, "SELECT * FROM audit_log"))).not.toContain(prefix);
   }, 90_000);
 

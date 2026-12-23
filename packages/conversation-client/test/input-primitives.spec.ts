@@ -6,6 +6,7 @@ import { CHOICE, FORM, INPUT, LIST, SEARCH } from "@clarkcant/data-canvas";
 import { describe, expect, it } from "vitest";
 
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
+import { emitSurfaceIntent, type SurfaceIntent } from "../src/mini-app-surface.tsx";
 import { RENDERER_IDS, fieldProblemText } from "../src/renderers.tsx";
 
 /**
@@ -104,11 +105,18 @@ describe("inputs, forms, search and lists", () => {
     expect(wiring).not.toMatch(/\bkind\b|"invoke"|"agent"|"workflow"|capabilityRef/u);
   });
 
-  it("keeps a search query, a list selection, a calendar's view and a picked picture on the page inside a composed surface", () => {
-    const surface = readFileSync(join(SOURCE, "mini-app-surface.tsx"), "utf8");
-    expect(surface).toContain(
-      'const VIEW_EVENTS: ReadonlySet<string> = new Set(["query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle", "diagram.select", "media.select"]);',
-    );
-    expect(surface).toContain("if (VIEW_EVENTS.has(action)) return;");
+  it("keeps view events on the page and forwards a bound action from a composed surface", () => {
+    const sent: SurfaceIntent[] = [];
+    const receive = (intent: SurfaceIntent): void => { sent.push(intent); };
+    for (const action of [
+      "query.change", "selection.change", "calendar.view", "timeline.select", "tree.select", "tree.toggle",
+      "diagram.select", "media.select", "map.select", "map.view",
+    ]) {
+      emitSurfaceIntent(receive, { sectionId: "current", action, input: {} });
+    }
+    expect(sent).toEqual([]);
+    const pick = { sectionId: "calendar-1", action: "date.select", input: { date: "2026-12-17" } };
+    emitSurfaceIntent(receive, pick);
+    expect(sent).toEqual([pick]);
   });
 });

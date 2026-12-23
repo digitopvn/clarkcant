@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {
   DEFAULT_EXECUTION_POLICY_CONFIG,
@@ -24,6 +24,7 @@ import { ownedResources } from "../src/preflight.ts";
 import { listRunningCommands } from "../src/run-command.ts";
 import { createTaskDispatcher, type TaskDispatcher, type TaskDispatcherDeps } from "../src/task-dispatch.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "../src/worker-process.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
  * What a dispatched task may touch, decided from the task.
@@ -66,7 +67,7 @@ afterEach(async () => {
 
 function tempDir(prefix: string): string {
   const path = mkdtempSync(join(tmpdir(), prefix));
-  cleanup.push(() => rmSync(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 }));
+  cleanup.push(() => removeTestDirectory(path));
   return path;
 }
 
@@ -114,7 +115,7 @@ function testNode(): { runtime: Runtime; conductor: ConductorDeps } {
 function dispatchedTask(
   conductor: ConductorDeps,
   executionNodeId: string,
-  input: { origin?: IntentOrigin; resources?: TaskResource[] },
+  input: { taskId?: string; origin?: IntentOrigin; resources?: TaskResource[]; budget?: NonNullable<TaskRecord["budget"]> },
 ): TaskRecord {
   const task = createTask(conductor, {
     conversationId: CONVERSATION_ID,
@@ -190,6 +191,40 @@ function dispatcherFor(deps: TaskDispatcherDeps): TaskDispatcher {
 }
 
 describe("work nobody asked for in the conversation names what it may touch", () => {
+  it("never routes a damaged symbol edit as a general task with the owner's roots or command access", async () => {
+    const { conductor } = testNode();
+    const owned = tempDir("cc-scoped-owned-");
+    const routes: string[] = [];
+    const refusals: string[] = [];
+    const dispatcher = dispatcherFor({
+      conductor,
+      projectRoots: () => { routes.push("default roots"); return [owned]; },
+      ownedRoots: () => [owned],
+      workerModel: { available: () => true, launch: async () => { routes.push("model"); return undefined; } },
+      commandDeps: () => { routes.push("commands"); return commandDeps(owned); },
+      onSettled: (input) => {
+        if (input.outcome === "failed" && input.ran === false) refusals.push(input.taskId);
+      },
+    });
+    const origin = { kind: "interactive", principalId: PRINCIPAL.principalId, turnOrigin: "person" };
+    const damaged = [
+      { taskId: "task_symbol_missing", origin: null },
+      { taskId: "task_symbol_dropped", origin },
+      { taskId: "task_other", origin: { ...origin, symbolEdit: null } },
+      { taskId: "task_mixed", origin: { ...AUTOMATION, symbolEdit: {} } },
+    ];
+    for (const entry of damaged) {
+      const { taskId } = dispatchedTask(conductor, conductor.nodeId, { taskId: entry.taskId });
+      conductor.db.prepare("UPDATE tasks SET origin=? WHERE task_id=?").run(
+        entry.origin === null ? null : JSON.stringify(entry.origin), taskId,
+      );
+      dispatcher.dispatch({ taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: conductor.nodeId });
+      expect(await dispatcher.drain(5_000)).toBe(true);
+    }
+    expect(routes).toEqual([]);
+    expect(refusals).toEqual(damaged.map((entry) => entry.taskId));
+  });
+
   it("refuses an automation's task that named no folder, before any worker exists", async () => {
     const { runtime, conductor } = testNode();
     const owned = tempDir("cc-scoped-owned-");
@@ -334,6 +369,7 @@ describe("a repository is worked on in the task's own worktree", () => {
     const task = dispatchedTask(conductor, runtime.identity.nodeId, {
       origin: AUTOMATION,
       resources: [{ kind: "repository", path: repo }],
+      budget: { maxWallClockMs: 10_000, maxDelegationDepth: 4 },
     });
 
     // The model's one tool call: a command, which the worker cannot run itself and asks the host for.
@@ -352,6 +388,7 @@ describe("a repository is worked on in the task's own worktree", () => {
     const settled: { outcome: string; message: string }[] = [];
     const kept: string[] = [];
     let givenRoots: readonly string[] = [];
+    let advancedDuringInspection = false;
     const dispatcher = dispatcherFor({
       conductor,
       projectRoots: () => [owned],
@@ -361,14 +398,27 @@ describe("a repository is worked on in the task's own worktree", () => {
       onWorktreeKept: (input) => kept.push(input.path),
       onSettled: (input) => settled.push({ outcome: input.outcome, message: input.message }),
       timeoutMs: 30_000,
-      runWorker: (options) => {
+      runWorker: async (options) => {
         givenRoots = options.brief.projectRoots;
-        return runWorkerProcess({ ...options, scriptPath: scriptFile });
+        const result = await runWorkerProcess({ ...options, scriptPath: scriptFile });
+        // Let the worker return and its broker drain. Only the host is inspecting Git when the
+        // worker's original deadline passes on the next event-loop turn.
+        setImmediate(() => {
+          advancedDuringInspection = settled.length === 0;
+          vi.advanceTimersByTime(10_001);
+        });
+        return result;
       },
     });
-    dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
-    await waitUntil(() => settled.length > 0, 30_000);
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    try {
+      dispatcher.dispatch({ taskId: task.taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: runtime.identity.nodeId });
+      expect(await dispatcher.drain(30_000)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
 
+    expect(advancedDuringInspection).toBe(true);
     expect(settled[0]?.outcome).toBe("succeeded");
     // The worker was given the worktree, never the repository the person has open.
     expect(givenRoots).toHaveLength(1);

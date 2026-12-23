@@ -1,0 +1,312 @@
+=== AgentSession.prompt ===
+async prompt(text, options) {
+    if (this._isEmittingAgentSettled) {
+        this._deferredSettledActions.push(async () => await this.prompt(text, options));
+        return;
+    }
+    const expandPromptTemplates = options?.expandPromptTemplates ?? true;
+    const preflightResult = options?.preflightResult;
+    // Handle extension commands first (execute immediately, even during streaming)
+    // Extension commands manage their own LLM interaction via pi.sendMessage()
+    if (expandPromptTemplates && text.startsWith("/")) {
+        const handled = await this._tryExecuteExtensionCommand(text);
+        if (handled) {
+            // Extension command executed, no prompt to send
+            preflightResult?.("handled");
+            return;
+        }
+    }
+    if (this._compactionAbortController !== undefined || this._branchSummaryAbortController !== undefined) {
+        throw new Error("Cannot submit a prompt while compaction is in progress. Wait for compaction to finish and retry.");
+    }
+    // Reserve the context through async input hooks and auth checks so tree navigation cannot
+    // start meanwhile (#9154).
+    this._promptPreflightCount++;
+    let prepared;
+    try {
+        prepared = await this._preparePrompt(text, options);
+        if (!prepared)
+            return;
+        // A prompt sent while a run streams is queued into it, without requiring a model and auth.
+        if (this.isStreaming) {
+            await this._queuePrompt(prepared.text, prepared.images, options);
+            return;
+        }
+        await this._validateModelAndAuth();
+    }
+    finally {
+        this._promptPreflightCount--;
+    }
+    // Check again: validating auth and returning from the awaits above yield, so a prompt sent in
+    // the same tick may have started a run meanwhile (#12186). Starting a second run would fail in
+    // agent.prompt() after before_agent_start ran and nextTurn messages were consumed. No await
+    // separates this check from _startRun marking the run active, so only one prompt can start.
+    if (this.isStreaming) {
+        await this._queuePrompt(prepared.text, prepared.images, options);
+        return;
+    }
+    await this._startRun({ messageType: "user", prompt: prepared.text, images: prepared.images }, () => preflightResult?.("started"));
+}
+
+=== AgentSession._preparePrompt ===
+async _preparePrompt(text, options) {
+    const expandPromptTemplates = options?.expandPromptTemplates ?? true;
+    const preflightResult = options?.preflightResult;
+    // Emit input event for extension interception (before skill/template expansion)
+    const processedInput = await this._runInputHandlers(text, options?.images, options?.source ?? "interactive", this.isStreaming ? options?.streamingBehavior : undefined);
+    if (!processedInput) {
+        preflightResult?.("handled");
+        return undefined;
+    }
+    const { text: currentText, images: currentImages } = processedInput;
+    // Expand skill commands (/skill:name args) and prompt templates (/template args)
+    let expandedText = currentText;
+    if (expandPromptTemplates) {
+        expandedText = this._expandSkillCommand(expandedText);
+        expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
+    }
+    return { text: expandedText, images: currentImages };
+}
+
+=== AgentSession._queueUserInput ===
+async _queueUserInput(text, images, behavior, source) {
+    if (text.startsWith("/")) {
+        this._throwIfExtensionCommand(text);
+    }
+    const processedInput = await this._runInputHandlers(text, images, source, this.isStreaming ? behavior : undefined);
+    if (!processedInput)
+        return "handled";
+    let expandedText = this._expandSkillCommand(processedInput.text);
+    expandedText = expandPromptTemplate(expandedText, [...this.promptTemplates]);
+    if (behavior === "steer") {
+        await this._queueSteer(expandedText, processedInput.images);
+    }
+    else {
+        await this._queueFollowUp(expandedText, processedInput.images);
+    }
+    return "queued";
+}
+
+=== AgentSession._validateModelAndAuth ===
+async _validateModelAndAuth() {
+    if (!this.model) {
+        throw new Error(formatNoModelSelectedMessage());
+    }
+    const hasConfiguredAuth = this._modelRuntime.hasConfiguredAuth(this.model.provider) ||
+        (await this._modelRuntime.checkAuth(this.model.provider)) !== undefined;
+    if (!hasConfiguredAuth) {
+        const isOAuth = this._modelRuntime.isUsingOAuth(this.model.provider);
+        if (isOAuth) {
+            throw new Error(`Authentication failed for "${this.model.provider}". ` +
+                `Credentials may have expired or network is unavailable. ` +
+                `Run '/login ${this.model.provider}' to re-authenticate.`);
+        }
+        throw new Error(formatNoApiKeyFoundMessage(this.model.provider));
+    }
+}
+
+=== AgentSession._startRun ===
+async _startRun(trigger, onStarted) {
+    this._isAgentRunActive = true;
+    this._agentRunAbortRequested = false;
+    let messages;
+    try {
+        messages = await this._prepareRun(trigger);
+    }
+    catch (error) {
+        this._isAgentRunActive = false;
+        this._flushPendingBashMessages();
+        this._flushPendingCustomMessages();
+        this._resolveIdleWaitIfIdle();
+        throw error;
+    }
+    // Messages held while the run was starting go before its starting messages, as they would
+    // have while idle. No run exists yet, so they cannot split a tool call from its result.
+    this._flushPendingBashMessages();
+    this._flushPendingCustomMessages();
+    onStarted?.();
+    // Compaction before the prompt may have scheduled a retry; the new prompt replaces it.
+    this._failedResponse = undefined;
+    this._recordSelection();
+    // The run records the loadout in the transcript; restored tools that did not register by now
+    // are dropped, so a tool that never registers does not stay pending.
+    this._pendingToolNames.clear();
+    try {
+        await this.agent.prompt(messages);
+        while (!this._agentRunAbortRequested) {
+            if (await this._handlePostAgentRun()) {
+                if (this._agentRunAbortRequested)
+                    break;
+                await this.agent.continue();
+                continue;
+            }
+            if (this._agentRunAbortRequested || !(await this._runBeforeSettleBoundary()))
+                break;
+            if (this._agentRunAbortRequested)
+                break;
+            await this.agent.continue();
+        }
+    }
+    finally {
+        if (this._agentRunAbortRequested)
+            this._finishCancelledRetry();
+        this._failedResponse = undefined;
+        this._runSystemPromptOptions = undefined;
+        this._flushPendingBashMessages();
+        this._flushPendingCustomMessages();
+        await this._emitAgentSettled();
+    }
+}
+
+=== AgentSession._prepareRun ===
+async _prepareRun(trigger) {
+    // Check if we need to compact before sending (catches aborted responses).
+    // The starting message is sent below, so do not call agent.continue() here.
+    const lastAssistant = this._findLastAssistantMessage();
+    if (lastAssistant) {
+        await this._checkCompaction(lastAssistant, false);
+    }
+    const selectedToolsBefore = this._baseSystemPromptOptions.selectedTools;
+    const result = await this._extensionRunner.emitBeforeAgentStart(trigger, this._currentBaseSystemPromptOptions());
+    // Handlers may edit event.systemPromptOptions.selectedTools or call setActiveTools(),
+    // which updates the live loadout instead. An explicit edit wins; otherwise the live
+    // loadout is authoritative, so a setActiveTools() call is not undone here.
+    const handlerEditedTools = result.systemPromptOptions.selectedTools.length !== selectedToolsBefore.length ||
+        result.systemPromptOptions.selectedTools.some((name, index) => name !== selectedToolsBefore[index]);
+    if (!handlerEditedTools)
+        result.systemPromptOptions.selectedTools = this.getActiveToolNames();
+    const messages = [];
+    if (trigger.messageType === "custom") {
+        messages.push(trigger.message);
+    }
+    else {
+        // Normalize images after before_agent_start so extension-driven model selection
+        // determines the resize profile used for the request and history.
+        const normalized = await this._normalizePromptImages(trigger.images);
+        const text = normalized.hints.length > 0 ? `${trigger.prompt}\n\n${normalized.hints.join("\n")}` : trigger.prompt;
+        messages.push({
+            role: "user",
+            content: [{ type: "text", text }, ...normalized.images],
+            timestamp: Date.now(),
+        });
+    }
+    // Inject any pending "nextTurn" messages as context alongside the starting message
+    messages.push(...this._pendingNextTurnMessages);
+    this._pendingNextTurnMessages = [];
+    for (const msg of result.messages) {
+        messages.push({
+            role: "custom",
+            customType: msg.customType,
+            // Untyped extensions can pass null/missing content; normalize at ingestion.
+            content: msg.content ?? [],
+            display: msg.display,
+            details: msg.details,
+            timestamp: Date.now(),
+        });
+    }
+    const updateMessage = this._preparePromptAndToolLoadout(result.systemPromptOptions);
+    this._runSystemPromptOptions = result.systemPromptOptions;
+    if (updateMessage)
+        messages.unshift(updateMessage);
+    return messages;
+}
+
+=== AgentSession._flushPendingBashMessages ===
+_flushPendingBashMessages() {
+    if (this._pendingBashMessages.length === 0)
+        return;
+    for (const bashMessage of this._pendingBashMessages) {
+        this.sessionManager.appendMessage(bashMessage);
+    }
+    this._pendingBashMessages = [];
+    this._refreshFinalizedContext();
+}
+
+=== AgentSession._flushPendingCustomMessages ===
+_flushPendingCustomMessages() {
+    if (this._pendingCustomMessages.length === 0)
+        return;
+    const pending = this._pendingCustomMessages;
+    this._pendingCustomMessages = [];
+    for (const appMessage of pending) {
+        this._appendCustomMessage(appMessage);
+    }
+}
+
+=== AgentSession._normalizePromptImages ===
+async _normalizePromptImages(images) {
+    if (!images)
+        return { images: [], hints: [] };
+    const normalizedImages = [];
+    const hints = [];
+    for (const image of images) {
+        const processed = await processImage(Buffer.from(image.data, "base64"), image.mimeType, {
+            autoResizeImages: this.settingsManager.getImageAutoResize(),
+            resizeOptions: this._limitsModel()?.inputLimits?.images?.resize,
+        });
+        if (!processed.ok) {
+            hints.push(processed.message);
+            continue;
+        }
+        normalizedImages.push({ type: "image", data: processed.data, mimeType: processed.mimeType });
+        hints.push(...processed.hints);
+    }
+    return { images: normalizedImages, hints };
+}
+
+=== AgentSession._preparePromptAndToolLoadout ===
+_preparePromptAndToolLoadout(options, messages = this.agent.state.messages) {
+    options.selectedTools = this._applyToolLoadout(options.selectedTools).map((tool) => tool.name);
+    // The tool list and rules must match the declarations the request carries.
+    options.hiddenTools = [...this._hiddenDeclarations];
+    // The model may have changed since the options were built (setModel, cycleModel, extensions).
+    options.model = this._promptModel();
+    const sections = diffSystemPromptSections(getCurrentSystemMessage(messages)?.sections ?? {}, buildSystemPromptSections(options));
+    return sections ? { role: "system", content: "", sections, timestamp: Date.now() } : undefined;
+}
+
+=== ExtensionRunner.emitBeforeAgentStart ===
+async emitBeforeAgentStart(trigger, systemPromptOptions) {
+    const currentOptions = normalizeBuildSystemPromptOptions(systemPromptOptions);
+    const renderCurrentSystemPrompt = () => buildSystemPrompt(currentOptions);
+    const ctx = Object.defineProperties({}, Object.getOwnPropertyDescriptors(this.createContext()));
+    ctx.getSystemPrompt = () => {
+        this.assertActive();
+        return renderCurrentSystemPrompt();
+    };
+    const messages = [];
+    for (const { ext, handlers } of snapshotEventHandlers(this.extensions, "before_agent_start")) {
+        for (const handler of handlers) {
+            try {
+                const event = {
+                    ...trigger,
+                    type: "before_agent_start",
+                    get systemPrompt() {
+                        return renderCurrentSystemPrompt();
+                    },
+                    systemPromptOptions: currentOptions,
+                };
+                const handlerResult = await handler(event, ctx);
+                if (handlerResult) {
+                    const result = handlerResult;
+                    if (result.message)
+                        messages.push(result.message);
+                    if (result.systemPrompt !== undefined) {
+                        currentOptions.forceSystemPrompt = result.systemPrompt;
+                    }
+                }
+            }
+            catch (err) {
+                const message = err instanceof Error ? err.message : String(err);
+                const stack = err instanceof Error ? err.stack : undefined;
+                this.emitError({
+                    extensionPath: ext.path,
+                    event: "before_agent_start",
+                    error: message,
+                    stack,
+                });
+            }
+        }
+    }
+    return { messages, systemPromptOptions: currentOptions };
+}

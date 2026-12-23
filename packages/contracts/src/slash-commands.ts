@@ -10,13 +10,33 @@ import { instantSchema } from "./primitives.ts";
  * application is hidden behind a screen of its own, and nothing needs one. `/sessions` lists the work running in the
  * background and the conversations before this one, `/login` and `/logout` sign in to and out of AI providers,
  * `/thinking` sets how hard the next turn thinks, `/background` runs a request beside the conversation, `/new`
- * starts a conversation of its own while keeping this one, and `/changelog` shows what this version of Clark changed
- * (`/changelog 1.4`: what changed after 1.4).
+ * starts a conversation of its own while keeping this one, `/changelog` shows what this version of Clark changed
+ * (`/changelog 1.4`: what changed after 1.4), `/report` files a bug report or a feature request on ClarkCant itself
+ * (`/report bug …`, `/report feature …`; alone, it brings up the Feedback Composer), and `/develop` lets the person
+ * choose a folder to develop a widget from live in the conversation (`/develop <folder>`: that folder; `/develop forget`:
+ * the folders Clark may develop in because the person chose them, to take one back), and `/settings` opens the existing
+ * Settings dialog over the conversation (`/settings ai`: on that tab), through the same `settings.open` and `settings.tab`
+ * app intents the header's gear and "open settings" reach.
+ * `/model` brings up the model picker: every provider and model this node can run, which one is in use, which providers
+ * are signed in, and a choice that changes nothing until the person confirms it (`/model <words>`: the picker, searching
+ * for those words).
  *
  * The node is the one place that decides what a command means; the composer offers the same list after `/`, so a
  * command is something a person can find rather than something they have to know.
  */
-export const SLASH_COMMANDS = ["new", "sessions", "login", "logout", "thinking", "background", "changelog"] as const;
+export const SLASH_COMMANDS = [
+  "new",
+  "sessions",
+  "login",
+  "logout",
+  "thinking",
+  "background",
+  "changelog",
+  "report",
+  "develop",
+  "settings",
+  "model",
+] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;
 
@@ -57,6 +77,20 @@ export const commandCardActionSchema = z.discriminatedUnion("kind", [
   /** Starts the provider's own sign-in, in the card: a browser page, a code to type, or a key to paste. */
   z.strictObject({ kind: z.literal("provider-sign-in"), providerId: idSchema, method: z.enum(["oauth", "api_key"]) }),
   z.strictObject({ kind: z.literal("provider-sign-out"), providerId: idSchema }),
+  /**
+   * Starts a live widget dev session for a folder, as the person, through the person-only `POST /widget-dev/sessions`.
+   * `root` is the folder the card names: the one Clark suggested, the command's argument, or a stopped session's folder.
+   * Without it the page asks the person for one: the OS folder dialog on the desktop when the node runs on the same
+   * machine, and a typed path otherwise. A card never starts a session by itself; only the person's press does, and
+   * the folder they start is one Clark may then develop in as well.
+   */
+  z.strictObject({ kind: z.literal("develop-folder"), root: z.string().min(1).max(1000).optional() }),
+  /**
+   * Takes back the person's choice of a folder, through the person-only `POST /widget-dev/chosen-folders/forget`: Clark
+   * may no longer start sessions in it, or in the folders inside it, unless another folder Clark may use holds it (the
+   * answer names that one). Sessions and what they run are left as they are.
+   */
+  z.strictObject({ kind: z.literal("develop-folder-forget"), root: z.string().min(1).max(1000) }),
 ]);
 export type CommandCardAction = z.infer<typeof commandCardActionSchema>;
 
@@ -106,6 +140,13 @@ export const commandCardSchema = z.strictObject({
     .max(60),
   /** Said instead of rows when there is nothing to list, so an empty card still answers the command. */
   empty: z.string().min(1).max(500).optional(),
+  /**
+   * A host-owned control the page draws below the rows from what the node holds when it is drawn, rather than from a
+   * list frozen into the message. `model` is the model picker: the node's catalogue, the model in use, which providers
+   * are signed in, and a choice applied through `POST /model` only once the person confirms it. `query` is what the
+   * picker searches for first (`/model <words>`). A record of the card, without the page's handlers, draws no picker.
+   */
+  picker: z.strictObject({ kind: z.literal("model"), query: z.string().min(1).max(200).optional() }).optional(),
   updatedAt: instantSchema,
 });
 export type CommandCard = z.infer<typeof commandCardSchema>;

@@ -12,12 +12,23 @@ import type {
   ChangelogView,
   CompositionGraph,
   ConnectionStatus,
+  DecisionProviderId,
+  DecisionProviderSelection,
+  DecisionProviderView,
+  GitObservationBinding,
+  GitObservationResponse,
   GraphSemanticState,
   LayoutNode,
   MapTilePolicyView,
   ModelPool,
   ProviderAuthEntryView,
   ProviderSignInView,
+  ReadmeReviewBinding,
+  ReadmeReviewResponse,
+  ReadmeUndoResponse,
+  SelectedPatchRequest,
+  SelectedPatchResponse,
+  SelectedPatchReviewResponse,
   SseEvent,
   TableFilterValue,
   TableSort,
@@ -25,6 +36,7 @@ import type {
   WidgetDefinition,
   TimelinePageQuery,
   TimelineWindow,
+  WebsiteReview,
   WidgetFixture,
 } from "@clarkcant/contracts";
 
@@ -45,6 +57,14 @@ import {
   type AttachmentRef,
   composerSuggestionsResponseSchema,
   effectReconcileResponseSchema,
+  feedbackPrepareResponseSchema,
+  feedbackPublishResponseSchema,
+  gitObservationBindingSchema,
+  gitObservationResponseSchema,
+  type FeedbackPrepareResponse,
+  type FeedbackPublishResponse,
+  type FeedbackPublishIntent,
+  type FeedbackRequestInput,
   parseSseChunk,
   inboxResponseSchema,
   noticeSchema,
@@ -74,9 +94,35 @@ import {
   type SettingsTab,
   type Suggestion,
   type VoiceCapabilities,
+  type WidgetDevFolderForgetResult,
+  type WidgetDevSessionCreate,
+  type UnreadListingFields,
+  type WidgetDevSessionView,
+  type Notice,
+  compareReleaseVersions,
+  memoryRecordSchema,
+  readNodeView,
+  readNodeViewList,
+  readmeReviewBindingSchema,
+  readmeReviewResponseSchema,
+  readmeGalleryResponseSchema,
+  readmeUndoResponseSchema,
+  selectedPatchRequestSchema,
+  selectedPatchResponseSchema,
+  selectedPatchReviewResponseSchema,
+  websiteReviewSchema,
+  websiteReviewIntent,
+  semverSchema,
+  suggestionSchema,
+  taskIdSchema,
+  unreadFieldsAcross,
+  widgetDevFolderForgetResultSchema,
+  widgetDevSessionViewSchema,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
+import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
+import { playVoicePreview } from "./voice-preview.ts";
 
 import {
   type StartVoiceSessionOptions,
@@ -93,6 +139,22 @@ import {
   terminalSocketUrl,
 } from "./terminal-socket.ts";
 
+/**
+ * A widget dev session as this client read it. `unreadFields` is set when the node sent top-level fields this client does
+ * not know (a newer node): they were left out, and the surface says so rather than showing the session as complete.
+ */
+export type WidgetDevSessionRead = WidgetDevSessionView & { unreadFields?: UnreadListingFields };
+
+/** Where the key in effect for one credential comes from: the key saved in the node, its environment, or neither. */
+export type CredentialSource = "vault" | "environment" | "none";
+
+/** What `GET /readiness` answers. `sources` is absent from a node older than it. Names and sources, never values. */
+export interface NodeReadinessAnswer {
+  model: boolean;
+  credentials: string[];
+  sources?: Partial<Record<string, CredentialSource>>;
+}
+
 /** A press on a page the node recorded in its activity log: what was pressed, and the page's host and path. */
 export interface RecentEffectAction {
   verb: "click";
@@ -105,6 +167,11 @@ export interface GatewayClientOptions {
   token: string;
   /** Injected so tests and the E2E harness can substitute a transport. */
   fetchImpl?: typeof fetch;
+  /**
+   * The Clark version this app was built as. Compared with the node's own (`GET /node`) when an answer from the node does
+   * not read, so the app can say the node is newer than it rather than only that the answer did not read.
+   */
+  appVersion?: string;
 }
 /** What a live composed surface resolves to right now. */
 /**
@@ -199,6 +266,20 @@ export interface IsolatedFrameLiveResponse {
   stateStatus: FrameStateStatus;
   /** Keys the widget keeps as view state: never sent to the node, never stored. */
   ephemeralStateKeys: readonly string[];
+  /**
+   * The widget dev session whose build this frame runs, when one does: the host shows that session's build status
+   * beside the frame (`widgetDevSession`). The frame is told nothing about it.
+   */
+  development?: { sessionId: string };
+}
+
+/**
+ * A frame read with its grant's expiry in this client's clock (`urlExpiresAt`), counted from `sentAt`, the moment the
+ * request went out: the node starts the grant's lifetime later than that, so the deadline can only be early, never late.
+ */
+export function withFrameExpiry(live: IsolatedFrameLiveResponse, sentAt: number): IsolatedFrameLiveResponse {
+  if (live.frame === null || typeof live.frame.urlExpiresInMs !== "number") return live;
+  return { ...live, frame: { ...live.frame, urlExpiresAt: sentAt + live.frame.urlExpiresInMs } };
 }
 
 export type FrameStateStatus =
@@ -228,7 +309,7 @@ export interface LiveWidgetResponse {
   state: Record<string, unknown>;
   /** The graph's values as the node holds them, with a one-line summary; null when the surface has no graph. */
   semanticState: GraphSemanticState | null;
-  ownerSurface: "inline" | "pin" | null;
+  ownerSurface: "inline" | "pin" | "detached" | null;
   capturedAt: null;
   tombstone: null;
   period: "week" | "month";
@@ -702,6 +783,74 @@ export interface TableExportRequest {
   columns?: string[];
 }
 
+/*
+ * How the node's answers to a widget's file, job and token requests are read. Module functions rather than client
+ * methods, so a detached window that receives the same answers through the desktop host's relays reads them the same
+ * way, and refuses the same malformed ones.
+ */
+
+/** The artifact reference an answer carries, or a refusal when it carries none that parses. */
+export function readArtifactRef(body: { artifactRef?: unknown } | undefined): ArtifactRef {
+  const parsed = artifactRefSchema.safeParse(body?.artifactRef);
+  if (!parsed.success) throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered without a usable artifact reference");
+  return parsed.data;
+}
+
+/** A read of an artifact's range: its reference, the bytes, and whether the file ended. */
+export function readArtifactRange(body: { artifactRef?: unknown; contentBase64?: unknown; eof?: unknown } | undefined): {
+  artifactRef: ArtifactRef;
+  contentBase64: string;
+  eof: boolean;
+} {
+  if (typeof body?.contentBase64 !== "string" || typeof body.eof !== "boolean") {
+    throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered a read without its bytes");
+  }
+  return { artifactRef: readArtifactRef(body), contentBase64: body.contentBase64, eof: body.eof };
+}
+
+/** An attach: the artifact's reference and the attachment the composer shows. */
+export function readAttachedArtifact(body: { artifactRef?: unknown; attachmentRef?: unknown } | undefined): {
+  artifactRef: ArtifactRef;
+  attachmentRef: AttachmentRef;
+} {
+  // Tolerant of a newer node's field on the reference, which binds nothing; the file is attached either way.
+  const attachment = readNodeView(attachmentRefSchema, body?.attachmentRef);
+  if (!attachment.success) throw new GatewayError(502, "MALFORMED_RESPONSE", "the node attached the file but returned no attachment");
+  return { artifactRef: readArtifactRef(body), attachmentRef: attachment.data };
+}
+
+/** One job's snapshot, as the frame receives it. */
+export function readWidgetJob(body: { job?: unknown } | undefined): JobSnapshot {
+  // Tolerant of a newer node's top-level field, which is left out before the snapshot reaches the frame; `status`,
+  // `progress` and the result references stay strict.
+  const parsed = readNodeView(jobSnapshotWireSchema, body?.job);
+  if (!parsed.success) throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered without a usable job snapshot");
+  return parsed.data;
+}
+
+/** The jobs this widget's own bindings started, newest first. */
+export function readWidgetJobs(body: { jobs?: unknown } | undefined): JobSnapshot[] {
+  const parsed = readNodeViewList(jobSnapshotWireSchema, body?.jobs);
+  if (!parsed.success || parsed.data.length > JOB_LIST_LIMIT) {
+    throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered without a usable job list");
+  }
+  return parsed.data;
+}
+
+/** A browser token the node issued, under the name the frame reads its value by. */
+export function readBrowserToken(body: { token?: unknown } | undefined): BrowserToken {
+  const raw = body?.token;
+  const token = isRecord(raw) ? raw : {};
+  const parsed = browserTokenWireSchema.safeParse({
+    provider: token["provider"],
+    value: token["token"],
+    scopes: token["scopes"],
+    expiresAt: token["expiresAt"],
+  });
+  if (!parsed.success) throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered without a usable token");
+  return parsed.data;
+}
+
 /**
  * The file name a `Content-Disposition` header offers, preferring the RFC 5987 UTF-8 form.
  *
@@ -734,11 +883,15 @@ export class GatewayError extends Error {
    * one, carries the state the node holds, which is what lets the caller show it instead of guessing.
    */
   readonly details: Record<string, unknown>;
-  /** The node's sentence without the code in front of it, for a line a person reads rather than a log. */
+  /**
+   * The node's sentence, the same text as `message`. The code is never part of either: it is a fact for the program
+   * (`code`), and a sentence a person reads must not start with it, so any surface that shows `message` shows words.
+   * A wire that hands the refusal on with its code in front, as a widget is told, writes it itself (`codedMessage`).
+   */
   readonly reason: string;
 
   constructor(status: number, code: string, message: string, details: Record<string, unknown> = {}) {
-    super(`${code}: ${message}`);
+    super(message);
     this.name = "GatewayError";
     this.status = status;
     this.code = code;
@@ -747,8 +900,68 @@ export class GatewayError extends Error {
   }
 }
 
-/** `GET /inbox` as read: the response, and how many of its items did not match the contract and were left out. */
-export type InboxRead = InboxResponse & { unreadable?: number };
+/**
+ * A refusal as a widget's wire carries it, with the node's code in front (`CODE: why`), which is how a widget tells
+ * one refusal from another. Only for a program to read; a person reads `message`.
+ */
+export function codedMessage(cause: unknown): string {
+  if (cause instanceof GatewayError) return `${cause.code}: ${cause.reason}`;
+  return cause instanceof Error ? cause.message : String(cause);
+}
+
+/** The code a `NodeViewUnreadable` carries. */
+export const NODE_VIEW_UNREADABLE = "NODE_VIEW_UNREADABLE";
+
+/**
+ * An answer from the node that this app does not read: a field it knows with a value it does not (a new status), a
+ * newer field where nothing may be left out, or a shape it does not know at all. The usual cause is a node newer than
+ * the app, as when the desktop app talks to a node on another machine that was updated first.
+ *
+ * It carries both versions so a surface can say which case it is (`nodeViewRefusalText`): `nodeNewer` is true when the
+ * node runs a later Clark than the app, false when it does not, and undefined when either version is not known. The
+ * schema's own issues go to the console, never into the sentence: they are the contract's words, not the person's.
+ */
+export class NodeViewUnreadable extends GatewayError {
+  readonly nodeVersion: string | undefined;
+  readonly appVersion: string | undefined;
+  readonly nodeNewer: boolean | undefined;
+
+  constructor(versions: { node: string | undefined; app: string | undefined }, cause: unknown) {
+    const nodeNewer =
+      !isClarkVersion(versions.node) || !isClarkVersion(versions.app)
+        ? undefined
+        : compareReleaseVersions(versions.node, versions.app) > 0;
+    super(
+      502,
+      NODE_VIEW_UNREADABLE,
+      nodeNewer === true
+        ? `this app (Clark ${String(versions.app)}) cannot read the node's answer: the node runs Clark ${String(versions.node)}, which is newer; update the app`
+        : "this app cannot read the node's answer; the node may be newer than the app",
+    );
+    this.name = "NodeViewUnreadable";
+    this.cause = cause;
+    this.nodeVersion = versions.node;
+    this.appVersion = versions.app;
+    this.nodeNewer = nodeNewer;
+  }
+}
+
+/** The longest Clark version this app puts into a sentence; a longer one is treated as not known. */
+export const CLARK_VERSION_MAX = 64;
+
+/** A Clark version this app can name: a release version of bounded length. */
+function isClarkVersion(value: unknown): value is string {
+  return typeof value === "string" && value.length <= CLARK_VERSION_MAX && semverSchema.safeParse(value).success;
+}
+
+/** An answer the node gave as a JSON object, as opposed to a list, a value or nothing. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+/** `GET /inbox` as read: the response, how many of its items did not match the contract and were left out, and the
+ * top-level fields a newer node sent on the inbox or its notices that this app does not know and left out. */
+export type InboxRead = InboxResponse & { unreadable?: number; unreadFields?: UnreadListingFields };
 
 /**
  * `GET /inbox`, parsed item by item.
@@ -757,6 +970,12 @@ export type InboxRead = InboxResponse & { unreadable?: number };
  * then parsed on its own: one that does not match the contract (a newer node's field, or a node bug) is left out and
  * counted, rather than hiding every question and approval behind one bad row. Items that do parse are exactly what the
  * contract says, so no button is built from a field that was not there.
+ *
+ * A newer node's top-level field on the inbox itself, or on a notice, is left out and reported in `unreadFields`
+ * (`readNodeView`): a notice is a record whose actions the node works out, and everything inside it that binds (its
+ * subject, actions and reach change) stays strict. A waiting item is read strictly, field for field: it is an approval or
+ * a question, and one read without a field could ask the person to approve something other than what the node will run.
+ * Such an item is left out and counted instead, and stays answerable on its card in the conversation.
  */
 export function parseInboxResponse(raw: unknown): InboxRead {
   const body = typeof raw === "object" && raw !== null && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
@@ -767,7 +986,15 @@ export function parseInboxResponse(raw: unknown): InboxRead {
   if (body === undefined || !Array.isArray(waiting) || !Array.isArray(notices) || !Array.isArray(snoozed)) {
     return inboxResponseSchema.parse(raw);
   }
-  const envelope = inboxResponseSchema.parse({ ...body, waiting: [], notices: [], snoozed: [] });
+  const envelopeRead = readNodeView(inboxResponseSchema, { ...body, waiting: [], notices: [], snoozed: [] });
+  if (!envelopeRead.success) throw envelopeRead.error;
+  const envelope = envelopeRead.data;
+  const unreadFields: (UnreadListingFields | undefined)[] = [envelopeRead.unreadFields];
+  const readNotice = (item: unknown): { success: true; data: Notice } | { success: false; error: unknown } => {
+    const read = readNodeView(noticeSchema, item);
+    if (read.success) unreadFields.push(read.unreadFields);
+    return read;
+  };
   let unreadable = 0;
   const each = <T,>(items: unknown[], parse: (item: unknown) => { success: true; data: T } | { success: false; error: unknown }): T[] =>
     items.flatMap((item) => {
@@ -778,19 +1005,22 @@ export function parseInboxResponse(raw: unknown): InboxRead {
       console.error("inbox: an item does not match the contract and is not shown", result.error);
       return [];
     });
-  return {
+  const read: InboxRead = {
     ...envelope,
     waiting: each(waiting, (item) => waitingItemSchema.safeParse(item)),
-    notices: each(notices, (item) => noticeSchema.safeParse(item)),
-    snoozed: each(snoozed, (item) => noticeSchema.safeParse(item)),
+    notices: each(notices, readNotice),
+    snoozed: each(snoozed, readNotice),
     ...(unreadable === 0 ? {} : { unreadable }),
   };
+  const left = unreadFieldsAcross(unreadFields);
+  return left === undefined ? read : { ...read, unreadFields: left };
 }
 
 /** What a message carries besides its text. */
 export interface MessageOptions {
   demo?: boolean;
   attachmentIds?: readonly string[];
+  websiteReview?: WebsiteReview;
   /** What the person picked after `/` or `@`, whose tokens are still in the text. */
   references?: readonly ComposerReference[];
 }
@@ -801,9 +1031,12 @@ export interface MessageOptions {
  * Empty lists are omitted rather than sent: a node that predates a field validates it when it is present, and an empty
  * list is not worth an extra rule on either side.
  */
-function messageBody(text: string, options: MessageOptions): Record<string, unknown> {
+function messageBody(conversationId: string, text: string, options: MessageOptions): Record<string, unknown> {
+  const websiteReview = options.websiteReview?.conversationId === conversationId && !options.attachmentIds?.length
+    && typeof websiteReviewIntent(text) === "object" ? websiteReviewSchema.safeParse(options.websiteReview).data : undefined;
   return {
     text,
+    ...(websiteReview && { websiteReview }),
     ...(options.demo === true ? { demo: true } : {}),
     ...(options.attachmentIds === undefined || options.attachmentIds.length === 0
       ? {}
@@ -835,11 +1068,72 @@ export class GatewayClient {
   readonly #fetch: typeof fetch;
   readonly #packageListeners = new Set<() => void>();
   readonly #modelListeners = new Set<() => void>();
+  readonly #credentialListeners = new Set<() => void>();
+
+  readonly #appVersion: string | undefined;
+  /** The node's version as last asked: a lookup in flight, or one that answered. A failed lookup is never kept. */
+  #nodeVersion: { answer: Promise<string | undefined>; settled: boolean } | undefined;
 
   constructor(options: GatewayClientOptions) {
     this.#baseUrl = options.baseUrl.replace(/\/$/, "");
     this.#token = options.token;
     this.#fetch = options.fetchImpl ?? globalThis.fetch.bind(globalThis);
+    this.#appVersion = options.appVersion;
+  }
+
+  /** The desktop bridge may still be handing over this window’s session. Only the node can authenticate it. */
+  get hasToken(): boolean {
+    return this.#token.trim().length > 0;
+  }
+
+  /**
+   * The Clark version the node runs (`clarkVersion` on `GET /node`), or undefined when it does not say (a node from
+   * before it did, or a build that cannot read its own record), says something that is not a version of at most
+   * `CLARK_VERSION_MAX` characters, or cannot be asked. Only a version is kept, and concurrent askers share one lookup;
+   * a failed lookup is asked again next time, so one network blip does not pin "probably newer".
+   */
+  nodeVersion(): Promise<string | undefined> {
+    if (this.#nodeVersion !== undefined) return this.#nodeVersion.answer;
+    const entry: { answer: Promise<string | undefined>; settled: boolean } = { answer: Promise.resolve(undefined), settled: false };
+    entry.answer = this.#call<{ clarkVersion?: unknown }>("GET", "/node")
+      .then(
+        (node) => (isClarkVersion(node.clarkVersion) ? node.clarkVersion : undefined),
+        () => undefined,
+      )
+      .then((version) => {
+        entry.settled = true;
+        if (version === undefined && this.#nodeVersion === entry) this.#nodeVersion = undefined;
+        return version;
+      });
+    this.#nodeVersion = entry;
+    return entry.answer;
+  }
+
+  /**
+   * The error for an answer this app does not read, with both versions in it. The schema's issues go to the console for
+   * whoever debugs it; the error carries no text of theirs.
+   */
+  async #unreadable(cause: unknown): Promise<NodeViewUnreadable> {
+    console.error("the node's answer does not match this app's contract", cause);
+    // Asked again on every refusal, unless a lookup is in flight: the node may have updated itself at the same address
+    // since it was last asked, and a stale version would tell the person the wrong thing. Refusals are rare.
+    if (this.#nodeVersion?.settled === true) this.#nodeVersion = undefined;
+    return new NodeViewUnreadable({ node: await this.nodeVersion(), app: this.#appVersion }, cause);
+  }
+
+  /**
+   * Whether the node answers on this machine's loopback address, so a path the person picks in this machine's folder
+   * dialog names a folder on the node. A node reached over the network is on another machine, where that path means
+   * nothing; its folder is typed instead. A tunnel to another machine (SSH or a port forward) also answers on loopback;
+   * there a picked path names a folder on this machine, and the node, which checks every path on its own machine, says
+   * what it found there or that nothing is.
+   */
+  nodeOnThisMachine(): boolean {
+    try {
+      return ["127.0.0.1", "localhost", "[::1]"].includes(new URL(this.#baseUrl).hostname);
+    } catch {
+      return false;
+    }
   }
 
   /**
@@ -858,7 +1152,8 @@ export class GatewayClient {
       events: VoiceSessionEvents;
     } & Pick<
       StartVoiceSessionOptions,
-      "mediaDevices" | "createAudioContext" | "createSocket" | "onSampleRateFallback"
+      "mediaDevices" | "createAudioContext" | "createSocket" | "onSampleRateFallback" | "attachmentIds" | "pickWhileSpeaking"
+      | "project" | "websiteReview" | "websiteEdit" | "photoEdit" | "onPhotoEdit" | "signal" | "repliesMuted"
     >,
   ): Promise<VoiceSession> {
     return startVoiceSession({ ...options, nodeBaseUrl: this.#baseUrl, token: this.#token });
@@ -895,7 +1190,7 @@ export class GatewayClient {
    * and aborts the request. The body, which the caller reads, is not bounded. `signal` aborts the request at any point,
    * the body included.
    */
-  async #readBytes(path: string, signal?: AbortSignal): Promise<Response> {
+  async #readBytes(path: string, signal?: AbortSignal, init: { cache?: "no-store" } = {}): Promise<Response> {
     const controller = new AbortController();
     const abort = (): void => controller.abort(signal?.reason);
     if (signal?.aborted === true) abort();
@@ -915,6 +1210,7 @@ export class GatewayClient {
     try {
       return await Promise.race([
         this.#fetch(`${this.#baseUrl}${path}`, {
+          ...init,
           headers: { authorization: `Bearer ${this.#token}` },
           signal: controller.signal,
         }),
@@ -933,7 +1229,7 @@ export class GatewayClient {
     method: string,
     path: string,
     body?: unknown,
-    init: { keepalive?: true; signal?: AbortSignal; headers?: Record<string, string>; composer?: true } = {},
+    init: { keepalive?: true; signal?: AbortSignal; headers?: Record<string, string>; composer?: true; cache?: "no-store"; redirect?: "error" } = {},
   ): Promise<T> {
     const { headers: extraHeaders, composer, ...fetchInit } = init;
     const response = await this.#fetch(`${this.#baseUrl}${path}`, {
@@ -1038,7 +1334,14 @@ export class GatewayClient {
    */
   async suggestions(): Promise<Suggestion[]> {
     const body = await this.#call<unknown>("GET", "/suggestions");
-    return suggestionsResponseSchema.parse(body).items;
+    // Read known fields strictly and tolerate additions. Conversation navigation checks the offered identity
+    // again before opening it. Other chips send the node's text.
+    const envelope = readNodeView(suggestionsResponseSchema, { ...(isRecord(body) ? body : {}), items: [] });
+    const items = readNodeViewList(suggestionSchema, isRecord(body) ? body["items"] : undefined);
+    if (!isRecord(body) || !envelope.success || !items.success) {
+      throw await this.#unreadable(!envelope.success ? envelope.error : !items.success ? items.error : undefined);
+    }
+    return items.data;
   }
 
   /**
@@ -1049,14 +1352,21 @@ export class GatewayClient {
    * would be a blank panel with nothing to act on.
    */
   async listMemories(): Promise<
-    | { ok: true; items: MemoryRecord[]; counts: Record<string, number> }
-    | { ok: false; reason: string }
+    | { ok: true; items: MemoryRecord[]; counts: Record<string, number>; unreadFields?: UnreadListingFields }
+    | { ok: false; reason: string; cause?: NodeViewUnreadable }
   > {
     try {
       const body = await this.#call<unknown>("GET", "/memory");
-      const parsed = memoryListSchema.safeParse(body);
-      if (!parsed.success) return { ok: false, reason: "the node's answer was not a list of remembered things" };
-      return { ok: true, items: parsed.data.items, counts: parsed.data.counts };
+      // Tolerant of a newer node's fields on the list and on each record: a record binds nothing, and removing one names
+      // it by id alone. `counts` stays strict, so a kind this app does not know refuses the list.
+      const envelope = readNodeView(memoryListSchema, { ...(isRecord(body) ? body : {}), items: [] });
+      const items = readNodeViewList(memoryRecordSchema, isRecord(body) ? body["items"] : undefined);
+      if (!isRecord(body) || !envelope.success || !items.success) {
+        const cause = await this.#unreadable(!envelope.success ? envelope.error : !items.success ? items.error : undefined);
+        return { ok: false, reason: cause.reason, cause };
+      }
+      const unreadFields = unreadFieldsAcross([envelope.unreadFields, items.unreadFields]);
+      return { ok: true, items: items.data, counts: envelope.data.counts, ...(unreadFields === undefined ? {} : { unreadFields }) };
     } catch (cause) {
       return { ok: false, reason: cause instanceof Error ? cause.message : "the node did not answer" };
     }
@@ -1077,7 +1387,7 @@ export class GatewayClient {
     text: string,
     options: MessageOptions = {},
   ): Promise<SendMessageResult> {
-    return this.#call("POST", `/conversations/${conversationId}/messages`, messageBody(text, options));
+    return this.#call("POST", `/conversations/${conversationId}/messages`, messageBody(conversationId, text, options));
   }
 
   /**
@@ -1094,7 +1404,11 @@ export class GatewayClient {
     const params = new URLSearchParams({ trigger: input.trigger, q: input.query });
     if (input.conversationId !== undefined) params.set("conversationId", input.conversationId);
     const body = await this.#call<unknown>("GET", `/composer/suggestions?${params.toString()}`);
-    return composerSuggestionsResponseSchema.parse(body);
+    // The answer's own top level binds nothing and is read tolerantly; each row stays strict, since its reference is
+    // sent back as it is. What the top level left out is not said: the picker has no line for it.
+    const read = readNodeView(composerSuggestionsResponseSchema, body);
+    if (!read.success) throw await this.#unreadable(read.error);
+    return read.data;
   }
 
   /**
@@ -1137,7 +1451,7 @@ export class GatewayClient {
         // sends none.
         [WIDGET_PERFORM_HEADER]: String(WIDGET_PERFORM_VERSION),
       },
-      body: JSON.stringify(messageBody(text, options)),
+      body: JSON.stringify(messageBody(conversationId, text, options)),
       ...(listeners.signal === undefined ? {} : { signal: listeners.signal }),
     });
 
@@ -1316,6 +1630,10 @@ export class GatewayClient {
     return this.#call("GET", "/voice/capabilities");
   }
 
+  previewVoice(voiceName: string | null, signal: AbortSignal, onPlaying: () => void): Promise<void> {
+    return playVoicePreview({ nodeBaseUrl: this.#baseUrl, token: this.#token, voiceName, signal, onPlaying });
+  }
+
   /**
    * The registered preferences and their current values.
    *
@@ -1421,9 +1739,12 @@ export class GatewayClient {
     /**
      * When the choice takes effect.
      *
-     * `next-session` when the node already has a model turn to read it — the choice lands on the next conversation.
+     * `next-session` when the node already has a model turn to read it: the turn reads the choice on every message, so
+     * the current conversation switches to it from its next message (the wire name predates that and is kept).
      * `next-start` when it has none, which is the node that has never run a model: the choice is stored, and the node
      * starts with it next time. The copy beside the field says which, rather than promising the sooner of the two.
+     *
+     * A model whose provider is signed out is refused with a 409 `CAPABILITY_NOT_AUTHENTICATED` that says so.
      */
     applies: "next-session" | "next-start";
   }> {
@@ -1452,7 +1773,27 @@ export class GatewayClient {
    * length, and says not-found rather than success when there was nothing to forget.
    */
   async deleteCredential(name: string): Promise<{ ok: boolean; names: string[] }> {
-    return this.#call("DELETE", `/credentials/${encodeURIComponent(name)}`);
+    return this.#changingCredentials(this.#call<{ ok: boolean; names: string[] }>("DELETE", `/credentials/${encodeURIComponent(name)}`));
+  }
+
+  /**
+   * Called after this page saves or removes a credential, with no name and never a value.
+   *
+   * A surface that reports a key's state from elsewhere, such as the decision provider's TypeSafe card, reads its view
+   * again then instead of showing what it read before the change. Answers the function that stops listening.
+   */
+  onCredentialsChange(listener: () => void): () => void {
+    this.#credentialListeners.add(listener);
+    return () => {
+      this.#credentialListeners.delete(listener);
+    };
+  }
+
+  #changingCredentials<T>(call: Promise<T>): Promise<T> {
+    return call.then((result) => {
+      for (const listener of this.#credentialListeners) listener();
+      return result;
+    });
   }
 
   /** The providers pi can sign in to, and which are signed in. Never a credential. */
@@ -1463,6 +1804,11 @@ export class GatewayClient {
   /** Starts a provider's own sign-in; the answer is the sign-in to follow with `providerSignIn`. */
   async startProviderSignIn(providerId: string, method: "oauth" | "api_key"): Promise<ProviderSignInView> {
     return this.#call("POST", `/providers/${encodeURIComponent(providerId)}/sign-in`, { method });
+  }
+
+  /** The sign-ins the node is still running or waiting on, so a surface opened again shows the one it left. */
+  async runningProviderSignIns(): Promise<{ signIns: ProviderSignInView[] }> {
+    return this.#call("GET", "/providers/sign-ins");
   }
 
   async providerSignIn(signInId: string): Promise<ProviderSignInView> {
@@ -1480,6 +1826,26 @@ export class GatewayClient {
 
   async signOutProvider(providerId: string): Promise<{ providerId: string; signedOut: boolean }> {
     return this.#call("POST", `/providers/${encodeURIComponent(providerId)}/sign-out`, {});
+  }
+
+  /** Who answers Clark's decisions on this node, with which model, a key from where, and the last call. Never a key. */
+  async decisionProvider(): Promise<{ decisionProvider: DecisionProviderView }> {
+    return this.#call("GET", "/decision-provider");
+  }
+
+  /** The person's choice of decision provider, or `null` to follow the node's environment. Applies from the next decision. */
+  async chooseDecisionProvider(selection: DecisionProviderSelection | null): Promise<{ decisionProvider: DecisionProviderView }> {
+    return this.#call("PUT", "/decision-provider", { selection });
+  }
+
+  /** Stores a decision provider's key under its own vault name. The answer names the source, never the key. */
+  async saveDecisionCredential(provider: DecisionProviderId, value: string): Promise<{ decisionProvider: DecisionProviderView }> {
+    return this.#call("PUT", "/decision-provider/credential", { provider, value });
+  }
+
+  /** Removes a decision provider's stored key; not-found when there was none. */
+  async removeDecisionCredential(provider: DecisionProviderId): Promise<{ decisionProvider: DecisionProviderView }> {
+    return this.#call("DELETE", `/decision-provider/credential/${encodeURIComponent(provider)}`);
   }
 
   /**
@@ -1500,9 +1866,10 @@ export class GatewayClient {
    * What this node has already been told: whether it can run a model, and which credentials it already holds.
    *
    * Names only, never values. The first run reads this to skip questions the machine has already answered, and a client
-   * that asked for a value here would be asking for exactly the thing the asking exists to avoid.
+   * that asked for a value here would be asking for exactly the thing the asking exists to avoid. `sources` says where
+   * each key in effect comes from, so a card can say which one the node uses when both places hold one.
    */
-  readiness(): Promise<{ model: boolean; credentials: string[] }> {
+  readiness(): Promise<NodeReadinessAnswer> {
     return this.#call("GET", "/readiness");
   }
 
@@ -1683,8 +2050,7 @@ export class GatewayClient {
       "GET",
       `/conversations/${conversationId}/widgets/${instanceId}/live`,
     );
-    if (live.kind !== "isolated-frame" || live.frame === null || typeof live.frame.urlExpiresInMs !== "number") return live;
-    return { ...live, frame: { ...live.frame, urlExpiresAt: sentAt + live.frame.urlExpiresInMs } };
+    return live.kind === "isolated-frame" ? withFrameExpiry(live, sentAt) : live;
   }
 
   /** The immutable presentation a message captured. Never carries an action binding. */
@@ -1806,6 +2172,114 @@ export class GatewayClient {
     return this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/cancel`, {});
   }
 
+  /** Compare both identifiers. Edits in a checkout can change the diff without moving HEAD. */
+  async checkGitObservation(
+    taskId: string, binding: GitObservationBinding, signal: AbortSignal, options?: { includeSelectedPatch: true },
+  ): Promise<GitObservationResponse> {
+    if (!this.hasToken) return { status: "unavailable" };
+    const recorded = gitObservationBindingSchema.parse(binding);
+    const query = options?.includeSelectedPatch ? "?includeSelectedPatch=1" : "";
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/diff-status${query}`;
+    const answer = gitObservationResponseSchema.parse(await this.#call("POST", path, recorded, {
+      cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
+    }));
+    if (answer.status === "unavailable") return answer;
+    if (answer.canPreviewPatch && !options?.includeSelectedPatch) throw new Error("Unexpected patch capability");
+    const matches = answer.headSha === recorded.headSha && answer.digest === recorded.digest;
+    return matches === (answer.status === "current") ? answer : { status: "unavailable" };
+  }
+
+  /** Read the compared revision only. The saved binding may describe an earlier edit. */
+  async previewSelectedPatch(
+    taskId: string, request: SelectedPatchRequest, signal: AbortSignal, options?: { includeReview: true; sinceReview?: string },
+  ): Promise<SelectedPatchResponse> {
+    if (!this.hasToken) return { status: "unavailable" };
+    const selected = selectedPatchRequestSchema.parse(request);
+    let query = options?.includeReview ? "?includeReview=1" : "";
+    if (options?.sinceReview) query += `&sinceReview=${encodeURIComponent(options.sinceReview)}`;
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/selected-patch${query}`;
+    const answer = selectedPatchResponseSchema.parse(await this.#call("POST", path, selected, {
+      cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
+    }));
+    if (answer.status === "available" || answer.status === "restored") {
+      if (answer.status === "available" && answer.canReview && !options?.includeReview) throw new Error("Unexpected review capability");
+      if (answer.sinceReview && !options?.sinceReview) throw new Error("Unexpected review comparison");
+      if (answer.headSha !== selected.headSha || answer.digest !== selected.digest) return { status: "unavailable" };
+      if (answer.sinceReview && answer.sinceReview.status !== "unavailable" && answer.sinceReview.workId !== options?.sinceReview) {
+        return answer.status === "restored" ? { status: "unavailable" } : { ...answer, sinceReview: { status: "unavailable" } };
+      }
+    }
+    return answer;
+  }
+
+  /** Send the reference once. Only the host can resolve the file or dispatch its patch. */
+  async reviewSelectedPatch(taskId: string, request: SelectedPatchRequest): Promise<SelectedPatchReviewResponse> {
+    if (!this.hasToken) return { status: "unavailable" };
+    const selected = selectedPatchRequestSchema.parse(request);
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/review-selected-patch`;
+    return selectedPatchReviewResponseSchema.parse(await this.#call("POST", path, selected, {
+      cache: "no-store", redirect: "error", signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS),
+    }));
+  }
+
+  /** Read only the draft the host recorded on this task. A different digest cannot stand in for it. */
+  async reviewReadme(taskId: string, binding: ReadmeReviewBinding, signal?: AbortSignal): Promise<ReadmeReviewResponse> {
+    const recorded = readmeReviewBindingSchema.parse(binding);
+    const answer = readmeReviewResponseSchema.parse(
+      await this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/readme-review?includeGitObservation=1`, recorded, signal === undefined ? {} : { signal }),
+    );
+    if (answer.status !== "unavailable" && answer.digest !== recorded.digest) return { status: "unavailable" };
+    if (answer.status === "stale" && answer.gitObservation) {
+      const git = answer.gitObservation;
+      if (git.conversationId !== recorded.conversationId || git.runId !== recorded.runId ||
+          git.taskRevision !== recorded.taskRevision || git.digest !== recorded.digest ||
+          git.baseSha !== git.headSha) return { status: "unavailable" };
+    }
+    return answer;
+  }
+
+  /** Resolve the exact reviewed gallery, then check the draft again after the last PNG arrives. */
+  async previewReadme(taskId: string, binding: ReadmeReviewBinding, signal: AbortSignal) {
+    const recorded = readmeReviewBindingSchema.parse(binding);
+    const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/readme-preview`;
+    const read = async () => {
+      const result = readmeGalleryResponseSchema.parse(await this.#call("POST", path, recorded, {
+        cache: "no-store", redirect: "error", signal,
+      }));
+      return result.status === "current" && result.digest === recorded.digest ? result : undefined;
+    };
+    const snapshot = await read();
+    if (!snapshot) return;
+    const images = [];
+    for (const image of snapshot.images) {
+      signal.throwIfAborted();
+      const response = await this.#fetch(`${this.#baseUrl}/attachments/${encodeURIComponent(image.attachmentId)}/content`, {
+        headers: { authorization: `Bearer ${this.#token}` }, cache: "no-store", redirect: "error",
+        signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
+      });
+      if (!response.ok) {
+        await response.body?.cancel();
+        return;
+      }
+      const blob = await verifiedPreviewPng(response, { sizeBytes: image.sizeBytes, digest: image.sha256 }).catch(() => undefined);
+      if (!blob) return;
+      images.push({ path: image.path, alt: image.alt, blob });
+    }
+    if (JSON.stringify(await read()) !== JSON.stringify(snapshot)) return;
+    signal.throwIfAborted();
+    return { digest: snapshot.digest, images };
+  }
+
+  /** Ask the host to undo only the edit recorded on the original task. */
+  async undoReadme(taskId: string, binding: ReadmeReviewBinding, signal?: AbortSignal): Promise<ReadmeUndoResponse> {
+    const recorded = readmeReviewBindingSchema.parse(binding);
+    const answer = readmeUndoResponseSchema.parse(
+      await this.#call("POST", `/tasks/${encodeURIComponent(taskId)}/readme-undo`, recorded, signal === undefined ? {} : { signal }),
+    );
+    if (answer.status !== "unavailable" && answer.digest !== recorded.digest) return { status: "unavailable" };
+    return answer;
+  }
+
   /**
    * Decide an approval a dispatched task raised.
    *
@@ -1882,6 +2356,14 @@ export class GatewayClient {
    */
   changePackage(packageId: string, action: PackageChangeResponse["action"]): Promise<PackageChangeResponse> {
     return this.#changedPackages(this.#call("POST", `/packages/${encodeURIComponent(packageId)}/${action}`));
+  }
+
+  /**
+   * Turn one package's instructions off in one project. The node removes exactly that pair from what it stores now, so
+   * a list this screen read earlier never overwrites a change made since; a pair already off answers `removed: false`.
+   */
+  turnOffPackageInstructions(packageId: string, project: string): Promise<{ packageId: string; project: string; removed: boolean }> {
+    return this.#call("POST", "/packages/instructions/turn-off", { packageId, project });
   }
 
   /**
@@ -2012,6 +2494,45 @@ export class GatewayClient {
     );
   }
 
+  /** A live widget authoring session: its newest build, what runs, and whether that is the last good build. */
+  async widgetDevSession(sessionId: string): Promise<WidgetDevSessionRead> {
+    return this.#readDevSession(this.#call("GET", `/widget-dev/sessions/${encodeURIComponent(sessionId)}`));
+  }
+
+  /** Start developing the package in a folder on the node, placed in `conversationId` once a build of it runs. */
+  async startWidgetDevSession(input: WidgetDevSessionCreate): Promise<WidgetDevSessionRead> {
+    return this.#readDevSession(this.#call("POST", "/widget-dev/sessions", input));
+  }
+
+  /**
+   * Take back the person's choice of a folder: Clark may no longer start sessions in it. Person-only on the node.
+   *
+   * Read strictly: the answer says what Clark can still reach (`stillCoveredBy`), and one read without a newer field
+   * could tell the person Clark lost access it still has.
+   */
+  async forgetWidgetDevFolder(root: string): Promise<WidgetDevFolderForgetResult> {
+    const read = widgetDevFolderForgetResultSchema.safeParse(await this.#call("POST", "/widget-dev/chosen-folders/forget", { root }));
+    if (!read.success) throw await this.#unreadable(read.error);
+    return read.data;
+  }
+
+  /** A session view, read tolerantly: a newer node's top-level field is left out and said (`unreadFields`). */
+  async #readDevSession(answer: Promise<unknown>): Promise<WidgetDevSessionRead> {
+    const read = readNodeView(widgetDevSessionViewSchema, await answer);
+    if (!read.success) throw await this.#unreadable(read.error);
+    return read.unreadFields === undefined ? read.data : { ...read.data, unreadFields: read.unreadFields };
+  }
+
+  /** Build the session's folder now, rather than on its next save. */
+  async rebuildWidgetDevSession(sessionId: string): Promise<WidgetDevSessionRead> {
+    return this.#readDevSession(this.#call("POST", `/widget-dev/sessions/${encodeURIComponent(sessionId)}/rebuild`));
+  }
+
+  /** Stop watching the folder. What runs keeps running where it was placed. */
+  async stopWidgetDevSession(sessionId: string): Promise<WidgetDevSessionRead> {
+    return this.#readDevSession(this.#call("DELETE", `/widget-dev/sessions/${encodeURIComponent(sessionId)}`));
+  }
+
   claimLiveOwner(
     conversationId: string,
     instanceId: string,
@@ -2032,7 +2553,8 @@ export class GatewayClient {
    * revoke it; the runtime is the only thing that ever sees the token.
    */
   async imageObjectUrl(imageId: string, signal?: AbortSignal): Promise<string> {
-    const response = await this.#readBytes(`/images/${imageId}`, signal);
+    // Bypass any copy a previous node version let the browser cache before the import was removed.
+    const response = await this.#readBytes(`/images/${imageId}`, signal, { cache: "no-store" });
     if (!response.ok) {
       throw new GatewayError(response.status, "IMAGE_UNAVAILABLE", "that image could not be read");
     }
@@ -2117,12 +2639,39 @@ export class GatewayClient {
    * `FIRST_RESPONSE_TIMEOUT_MS` fails the read (see `#readBytes`).
    */
   async attachmentObjectUrl(attachmentId: string, signal?: AbortSignal): Promise<string> {
+    return URL.createObjectURL(await this.attachmentBlob(attachmentId, signal));
+  }
+
+  /** An attachment's bytes, through the authenticated client: what `attachmentObjectUrl` draws, and what a re-upload reads. */
+  async attachmentBlob(attachmentId: string, signal?: AbortSignal): Promise<Blob> {
     const response = await this.#readBytes(`/attachments/${encodeURIComponent(attachmentId)}/content`, signal);
     if (!response.ok) {
       throw new GatewayError(response.status, "ATTACHMENT_UNAVAILABLE", "that attachment could not be read");
     }
-    const blob = await response.blob();
-    return URL.createObjectURL(blob);
+    return response.blob();
+  }
+
+  /** A fresh, authenticated read for each preview or attachment. The response stays out of the HTTP cache. */
+  async websitePreview(taskId: string, binding: WebsitePreviewBinding, signal: AbortSignal): Promise<Blob> {
+    const recorded = websitePreviewSchema.parse(binding);
+    if (Date.parse(recorded.expiresAt) <= Date.now()) throw new GatewayError(410, "PREVIEW_EXPIRED", "Screenshot expired");
+    const deadline = AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]);
+    const response = await this.#fetch(`${this.#baseUrl}/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/website-preview`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },
+      body: JSON.stringify(recorded),
+      cache: "no-store",
+      redirect: "error",
+      signal: deadline,
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      throw new GatewayError(response.status, "PREVIEW_UNAVAILABLE", "Screenshot unavailable");
+    }
+    const png = await verifiedPreviewPng(response, recorded);
+    deadline.throwIfAborted();
+    if (Date.parse(recorded.expiresAt) <= Date.now()) throw new GatewayError(410, "PREVIEW_EXPIRED", "Screenshot expired");
+    return png;
   }
 
   /*
@@ -2141,10 +2690,7 @@ export class GatewayClient {
   }
 
   async getWidgetJob(conversationId: string, instanceId: string, jobId: string): Promise<JobSnapshot> {
-    const body = await this.#call<{ job?: unknown }>("GET", this.#jobPath(conversationId, instanceId, jobId));
-    const parsed = jobSnapshotWireSchema.safeParse(body.job);
-    if (!parsed.success) throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered without a usable job snapshot");
-    return parsed.data;
+    return readWidgetJob(await this.#call<{ job?: unknown }>("GET", this.#jobPath(conversationId, instanceId, jobId)));
   }
 
   async cancelWidgetJob(conversationId: string, instanceId: string, jobId: string): Promise<void> {
@@ -2153,13 +2699,12 @@ export class GatewayClient {
 
   /** The jobs this widget's own bindings started, newest first, as the node owns them. */
   async listWidgetJobs(conversationId: string, instanceId: string): Promise<JobSnapshot[]> {
-    const body = await this.#call<{ jobs?: unknown }>(
-      "GET",
-      `/conversations/${encodeURIComponent(conversationId)}/widgets/${encodeURIComponent(instanceId)}/jobs`,
+    return readWidgetJobs(
+      await this.#call<{ jobs?: unknown }>(
+        "GET",
+        `/conversations/${encodeURIComponent(conversationId)}/widgets/${encodeURIComponent(instanceId)}/jobs`,
+      ),
     );
-    const parsed = jobSnapshotWireSchema.array().max(JOB_LIST_LIMIT).safeParse(body.jobs);
-    if (!parsed.success) throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered without a usable job list");
-    return parsed.data;
   }
 
   #browserTokenPath(conversationId: string, instanceId: string, rest = ""): string {
@@ -2171,30 +2716,14 @@ export class GatewayClient {
    * mounted the frame asks, and the value goes to that frame and nowhere else.
    */
   async requestBrowserToken(conversationId: string, instanceId: string, session: string, request: TokenRequest): Promise<BrowserToken> {
-    const body = await this.#call<{ token?: { provider?: unknown; token?: unknown; scopes?: unknown; expiresAt?: unknown } }>(
-      "POST",
-      this.#browserTokenPath(conversationId, instanceId),
-      { session, request },
+    return readBrowserToken(
+      await this.#call<{ token?: unknown }>("POST", this.#browserTokenPath(conversationId, instanceId), { session, request }),
     );
-    const parsed = browserTokenWireSchema.safeParse({
-      provider: body.token?.provider,
-      value: body.token?.token,
-      scopes: body.token?.scopes,
-      expiresAt: body.token?.expiresAt,
-    });
-    if (!parsed.success) throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered without a usable token");
-    return parsed.data;
   }
 
   /** The frame mounted under `session` has gone: the node revokes what it was given. */
   async endBrowserTokens(conversationId: string, instanceId: string, session: string): Promise<void> {
     await this.#call("DELETE", this.#browserTokenPath(conversationId, instanceId, `/${encodeURIComponent(session)}`));
-  }
-
-  #artifactRef(body: { artifactRef?: unknown }): ArtifactRef {
-    const parsed = artifactRefSchema.safeParse(body.artifactRef);
-    if (!parsed.success) throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered without a usable artifact reference");
-    return parsed.data;
   }
 
   /** Store a file the person chose in host chrome, granted to this instance to read. Person-only on the node. */
@@ -2207,16 +2736,16 @@ export class GatewayClient {
     contentBase64: string;
   }): Promise<ArtifactRef> {
     const { conversationId, instanceId, ...body } = input;
-    return this.#artifactRef(await this.#call("POST", this.#artifactPath(conversationId, instanceId, "/pick"), body));
+    return readArtifactRef(await this.#call("POST", this.#artifactPath(conversationId, instanceId, "/pick"), body));
   }
 
   /** An artifact as this instance may see it: refused when its grant is missing, expired or revoked. */
   async describeWidgetArtifact(conversationId: string, instanceId: string, artifactId: string): Promise<ArtifactRef> {
-    return this.#artifactRef(await this.#call("GET", this.#artifactPath(conversationId, instanceId, `/${encodeURIComponent(artifactId)}`)));
+    return readArtifactRef(await this.#call("GET", this.#artifactPath(conversationId, instanceId, `/${encodeURIComponent(artifactId)}`)));
   }
 
   async createArtifact(conversationId: string, instanceId: string, input: { mimeType: string; name?: string }): Promise<ArtifactRef> {
-    return this.#artifactRef(await this.#call("POST", this.#artifactPath(conversationId, instanceId), input));
+    return readArtifactRef(await this.#call("POST", this.#artifactPath(conversationId, instanceId), input));
   }
 
   async readArtifactRange(
@@ -2226,14 +2755,12 @@ export class GatewayClient {
     range: { offset: number; length: number },
   ): Promise<{ artifactRef: ArtifactRef; contentBase64: string; eof: boolean }> {
     const query = `?offset=${String(range.offset)}&length=${String(range.length)}`;
-    const body = await this.#call<{ artifactRef?: unknown; contentBase64?: unknown; eof?: unknown }>(
-      "GET",
-      this.#artifactPath(conversationId, instanceId, `/${encodeURIComponent(artifactId)}/content${query}`),
+    return readArtifactRange(
+      await this.#call<{ artifactRef?: unknown; contentBase64?: unknown; eof?: unknown }>(
+        "GET",
+        this.#artifactPath(conversationId, instanceId, `/${encodeURIComponent(artifactId)}/content${query}`),
+      ),
     );
-    if (typeof body.contentBase64 !== "string" || typeof body.eof !== "boolean") {
-      throw new GatewayError(502, "MALFORMED_RESPONSE", "the node answered a read without its bytes");
-    }
-    return { artifactRef: this.#artifactRef(body), contentBase64: body.contentBase64, eof: body.eof };
   }
 
   async writeArtifactChunk(
@@ -2242,13 +2769,13 @@ export class GatewayClient {
     artifactId: string,
     chunk: { offset: number; contentBase64: string },
   ): Promise<ArtifactRef> {
-    return this.#artifactRef(
+    return readArtifactRef(
       await this.#call("POST", this.#artifactPath(conversationId, instanceId, `/${encodeURIComponent(artifactId)}/chunks`), chunk),
     );
   }
 
   async finalizeArtifact(conversationId: string, instanceId: string, artifactId: string): Promise<ArtifactRef> {
-    return this.#artifactRef(
+    return readArtifactRef(
       await this.#call("POST", this.#artifactPath(conversationId, instanceId, `/${encodeURIComponent(artifactId)}/finalize`), {}),
     );
   }
@@ -2266,9 +2793,7 @@ export class GatewayClient {
       // The widget's proposed name, passed on as it is: the node sanitizes it.
       options.name === undefined ? {} : { name: options.name },
     );
-    const attachment = attachmentRefSchema.safeParse(body.attachmentRef);
-    if (!attachment.success) throw new GatewayError(502, "MALFORMED_RESPONSE", "the node attached the file but returned no attachment");
-    return { artifactRef: this.#artifactRef(body), attachmentRef: attachment.data };
+    return readAttachedArtifact(body);
   }
 
   /** Give back an artifact this instance made. The node refuses one the person chose, or another widget's. */
@@ -2278,7 +2803,7 @@ export class GatewayClient {
 
   /** What the node holds for an artifact this principal owns: its reference, never where its bytes are. */
   async describeArtifact(artifactId: string): Promise<ArtifactRef> {
-    return this.#artifactRef(await this.#call("GET", `/artifacts/${encodeURIComponent(artifactId)}`));
+    return readArtifactRef(await this.#call("GET", `/artifacts/${encodeURIComponent(artifactId)}`));
   }
 
   /**
@@ -2405,6 +2930,12 @@ export class GatewayClient {
   async putCredential(input: {
     fields: { name: string; value: string; kind?: string; description?: string; consumer?: string }[];
   }): Promise<{ names: string[] }> {
+    return this.#changingCredentials(this.#storeCredential(input));
+  }
+
+  async #storeCredential(input: {
+    fields: { name: string; value: string; kind?: string; description?: string; consumer?: string }[];
+  }): Promise<{ names: string[] }> {
     const response = await this.#fetch(`${this.#baseUrl}/credentials`, {
       method: "POST",
       headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },
@@ -2476,7 +3007,9 @@ export class GatewayClient {
       body: JSON.stringify(deletionPermit === undefined ? {} : {deletionPermit}),
     });
     const body = await response.json();
+    // Read strictly: the answer may carry a confirmation the person decides on, which no field may be missing from.
     const parsed = conversationDeleteResultSchema.safeParse(body);
+    if (!parsed.success && response.ok) throw await this.#unreadable(parsed.error);
     if (!parsed.success) throw new GatewayError(response.status, "DELETE_UNCONFIRMED", "The deletion result could not be confirmed. Reload the conversation before trying again.");
     return parsed.data;
   }
@@ -2610,12 +3143,21 @@ export class GatewayClient {
    * one item that does not match leaves the rest readable.
    */
   async inbox(): Promise<InboxRead> {
-    return parseInboxResponse(await this.#call("GET", "/inbox"));
+    const body = await this.#call("GET", "/inbox");
+    try {
+      return parseInboxResponse(body);
+    } catch (cause) {
+      throw await this.#unreadable(cause);
+    }
   }
 
   /** The two counts the header mark polls, without the lists behind them. */
   async inboxSummary(): Promise<InboxSummary> {
-    return inboxSummarySchema.parse(await this.#call("GET", "/inbox/summary"));
+    // Two counts and nothing that binds: a newer node's field is left out. The mark has no room to say so; the inbox
+    // it opens does.
+    const read = readNodeView(inboxSummarySchema, await this.#call("GET", "/inbox/summary"));
+    if (!read.success) throw await this.#unreadable(read.error);
+    return read.data;
   }
 
   /** Marks the notices that were on screen as read; with no ids, every notice. */
@@ -2684,7 +3226,47 @@ export class GatewayClient {
     source: "click" | "chat" | "voice",
   ): Promise<EffectReconcileResponse> {
     const body = await this.#call<unknown>("POST", `/effects/${encodeURIComponent(effectId)}/reconcile`, { outcome, source });
-    return effectReconcileResponseSchema.parse(body);
+    // Recorded by the time this is read, so a newer node's field is left out rather than turning a done answer into a
+    // failure; `outcome` and `settled` keep their values strict.
+    const read = readNodeView(effectReconcileResponseSchema, body);
+    if (!read.success) throw await this.#unreadable(read.error);
+    return read.data;
+  }
+
+  /**
+   * Prepare a product report from the Feedback Composer: the exact title and body that would be filed, and the safe
+   * diagnostics as the person reads them. Nothing is filed.
+   */
+  async prepareFeedback(request: FeedbackRequestInput, conversationId?: string): Promise<FeedbackPrepareResponse> {
+    const body = await this.#call<unknown>("POST", "/feedback/reports", {
+      request,
+      ...(conversationId === undefined ? {} : { conversationId }),
+    });
+    // An answer this app cannot read is said as such (`NodeViewUnreadable`), never as the schema's own text.
+    const read = feedbackPrepareResponseSchema.safeParse(body);
+    if (!read.success) throw await this.#unreadable(read.error);
+    return read.data;
+  }
+
+  /**
+   * File a prepared report — the person's own Create issue — or find out what an earlier attempt came to. The result
+   * card is written into the conversation and comes back in the timeline.
+   */
+  async publishFeedback(
+    reportId: string,
+    conversationId: string,
+    options: { intent?: FeedbackPublishIntent; answers?: string } = {},
+  ): Promise<FeedbackPublishResponse & { timeline: Timeline }> {
+    const body = await this.#call<{ timeline: Timeline }>("POST", `/feedback/reports/${encodeURIComponent(reportId)}/publish`, {
+      conversationId,
+      ...(options.intent === undefined ? {} : { intent: options.intent }),
+      ...(options.answers === undefined ? {} : { answers: options.answers }),
+    });
+    // The node answered, so the report may have been filed: an answer this app cannot read is `NodeViewUnreadable`, which
+    // the card says as "not known whether it was filed", never as a failure with the schema's text.
+    const read = feedbackPublishResponseSchema.safeParse(body);
+    if (!read.success) throw await this.#unreadable(read.error);
+    return { ...read.data, timeline: body.timeline };
   }
 
   /** The same, from the inbox's list of quieted kinds, for a kind with no notice left to act from. */
@@ -2692,11 +3274,31 @@ export class GatewayClient {
     return this.#call("DELETE", `/inbox/suppressions/${encodeURIComponent(suppressionId)}`);
   }
 
+  /** Only a unique entry in the originating conversation can confirm the outcome of a background request. */
+  async backgroundWorkState(
+    conversationId: string, workId: string, signal: AbortSignal,
+  ): Promise<TerminalOverview["background"][number]["status"] | undefined> {
+    if (!this.hasToken || !conversationId || !workId) return;
+    const path = `/work?includeFinished=1&conversationId=${encodeURIComponent(conversationId)}&finishedWorkId=${encodeURIComponent(workId)}`;
+    const body = await this.#call<{ work?: unknown }>("GET", path, undefined, {
+      cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
+    });
+    if (!Array.isArray(body?.work)) return;
+    const matches = body.work.filter((entry: unknown): entry is Record<string, unknown> =>
+      typeof entry === "object" && entry !== null && "workId" in entry && entry.workId === workId);
+    const [entry] = matches;
+    if (matches.length !== 1 || entry?.kind !== "background" || entry.conversationId !== conversationId) return;
+    const { state } = entry;
+    if (state === "running" || state === "queued" || state === "done" || state === "failed" ||
+        state === "interrupted" || state === "stopped") return state;
+    return;
+  }
+
   /**
    * Stop one piece of work by the id a listing showed: a background request, a command the model ran, or a task
    * worker. The same stop the agent's `stop_work` reaches, so a button and a sentence end the same way.
    */
-  cancelWork(workId: string): Promise<{ workId: string; outcome: "stopped" | "dequeued" | "already-ended" }> {
+  cancelWork(workId: string): Promise<{ workId: string; outcome: "requested" | "stopped" | "dequeued" | "already-ended" }> {
     return this.#call("POST", `/work/${encodeURIComponent(workId)}/cancel`, {});
   }
 
@@ -2720,7 +3322,12 @@ export class GatewayClient {
         ...(options.source === undefined ? {} : { source: options.source }),
       },
     );
-    return noticeOperationResponseSchema.parse(body);
+    // Carried out by the time this is read, so a newer node's field is left out rather than turning a done answer into a
+    // failure. `action`, `outcome` and `state` keep their values strict: `approval-required` is what tells the person an
+    // install waits for them.
+    const read = readNodeView(noticeOperationResponseSchema, body);
+    if (!read.success) throw await this.#unreadable(read.error);
+    return read.data;
   }
 
   /** Runs background work that failed or was stopped again, once, as new work with the same words. */

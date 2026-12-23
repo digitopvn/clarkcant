@@ -12,21 +12,17 @@ import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { createModelTurn } from "../src/model-turn.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
-/**
- * A message the decider would join to the running turn, which that turn will not take.
- *
- * The decider is a model call, so it is replaced here by one that always says "steer": what is under test is what the
- * plain route does when the running turn refuses the join, not what the decider would choose.
- */
+// Hold the routing decision independently of the running Pi prompt.
+const decide = vi.hoisted(() => vi.fn(async () => "steer"));
 vi.mock("../src/jev-decider.ts", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../src/jev-decider.ts")>()),
-  decideTurnAction: async () => ({ status: "decided", action: "steer", confidence: 0.9, model: "test-decider" }),
+  decideTurnAction: async () => ({ status: "decided", action: await decide(), confidence: 0.9, model: "test-decider" }),
 }));
 
 const ENV = { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" } satisfies NodeJS.ProcessEnv;
 const AT = "2026-10-04T08:00:00.000Z";
 
-describe("a steer the running turn refuses on the plain route", () => {
+describe("steering a running turn on the plain route", () => {
   let dir: string;
   let services: NodeServices;
 
@@ -36,24 +32,20 @@ describe("a steer the running turn refuses on the plain route", () => {
   });
 
   /** A node whose model turn runs on the fake adapter, with its first run held until `open` is called. */
-  async function start() {
+  async function start(memoryBrief?: () => Promise<string>) {
     dir = mkdtempSync(join(tmpdir(), "clarkcant-refused-steer-"));
     services = bootNodeServices({ dataDir: dir, label: "test node" });
     const deps: GatewayDeps = { services, now: () => AT, newConversationId: () => "conv_refused_steer" };
     const adapter = new FakePiAdapter({ script: ["câu trả lời bằng giọng nói", "câu trả lời cho tin gõ"] });
     const steered = vi.spyOn(adapter, "steer");
-    const turn = await createModelTurn({ env: ENV, cwd: process.cwd(), adapter, model: () => ({ provider: "fake", id: "fake-model" }) });
+    const turn = await createModelTurn({
+      env: ENV, cwd: process.cwd(), adapter, model: () => ({ provider: "fake", id: "fake-model" }),
+      ...(memoryBrief && { memoryBrief }),
+    });
     if (turn === undefined) throw new Error("the model turn was not built");
     services.conductor.respondWithModel = (input) => turn.answer(input);
     const interrupted = vi.fn((conversationId: string) => turn.interrupt(conversationId));
-    services.turnControl = {
-      running: () => turn.running(),
-      answering: () => turn.answering(),
-      interrupt: interrupted,
-      steer: (conversationId, text, origin) => turn.steer(conversationId, text, origin),
-      runInBackground: (input) => turn.runInBackground(input),
-      runningMs: (conversationId) => turn.runningMs(conversationId),
-    };
+    services.turnControl = { ...turn, interrupt: interrupted };
     const call = (method: string, path: string, body?: unknown) =>
       handleRequest(deps, {
         method,
@@ -80,8 +72,79 @@ describe("a steer the running turn refuses on the plain route", () => {
       kind: "user",
       nodeId: services.runtime.identity.nodeId,
     };
-    return { steered, turn, interrupted, call, conversationId, principal, open: () => open() };
+    return { adapter, steered, turn, interrupted, call, conversationId, principal, open: () => open() };
   }
+
+  it("delivers a follow-up exactly once to the same running prompt", async () => {
+    const { adapter, steered, turn, interrupted, call, conversationId, principal, open } = await start();
+    const first = turn.answer({
+      conversationId: conversationId as ConversationId, principal, text: "Check the code", messageId: "msg_first", origin: "cli-api",
+    });
+    await vi.waitFor(() => expect(adapter.isProcessing("fake-session-1")).toBe(true));
+    const text = "Add unit tests too";
+    try {
+      expect(await call("POST", `/conversations/${conversationId}/messages`, { text }))
+        .toMatchObject({ status: 202, body: { accepted: true, resolution: "steered" } });
+      expect(steered.mock.calls).toEqual([["fake-session-1", text]]);
+      expect(interrupted).not.toHaveBeenCalled();
+    } finally {
+      open();
+    }
+    expect((await first).text).toContain(`[steered: ${text}]`);
+    expect(adapter.allPrompts()).toHaveLength(1);
+  });
+
+  it.each(["steer", "interrupt", "background"])("refuses a delayed %s after another run starts on the same session", async (action) => {
+    const { adapter, steered, turn, interrupted, call, conversationId, principal, open } = await start();
+    const answer = (messageId: string, text: string) => turn.answer({
+      conversationId: conversationId as ConversationId, principal, text, messageId, origin: "cli-api",
+    });
+    const first = answer("msg_first", "Check the code");
+    await vi.waitFor(() => expect(adapter.isProcessing("fake-session-1")).toBe(true));
+    let decideNow: (() => void) | undefined;
+    decide.mockImplementationOnce(() => new Promise((resolve) => { decideNow = () => resolve(action); }));
+    const delayed = call("POST", `/conversations/${conversationId}/messages`, { text: "Add unit tests too" });
+    await vi.waitFor(() => expect(decideNow).toBeDefined());
+    open();
+    await first;
+    const hold = adapter.holdAfterLastCheck("fake-session-1");
+    const second = answer("msg_second", "Explain the design");
+    await hold.reached;
+    try {
+      decideNow!();
+      expect(await delayed).toMatchObject({ status: 409, body: { code: "TURN_FAILED" } });
+      expect(steered).not.toHaveBeenCalled();
+      expect(interrupted).not.toHaveBeenCalled();
+      expect(turn.answering()).toEqual([conversationId]);
+    } finally {
+      hold.release();
+      await second;
+    }
+    expect(adapter.allPrompts()).toHaveLength(2);
+  });
+
+  it("does not turn a follow-up waiting for prompt preparation into a new request after Stop", async () => {
+    let release!: () => void;
+    const memory = new Promise<string>((resolve) => { release = () => resolve(""); });
+    const { adapter, steered, turn, call, conversationId, principal, open } = await start(() => memory);
+    const steering = vi.spyOn(services.turnControl!, "steer");
+    const first = turn.answer({
+      conversationId: conversationId as ConversationId, principal, text: "Check the code", messageId: "msg_first", origin: "cli-api",
+    });
+    await vi.waitFor(() => expect(turn.answering()).toEqual([conversationId]));
+    const delayed = call("POST", `/conversations/${conversationId}/messages`, { text: "Add unit tests too" });
+    try {
+      await vi.waitFor(() => expect(steering).toHaveBeenCalledOnce());
+      expect(await call("POST", `/conversations/${conversationId}/stop`, {})).toMatchObject({ body: { stopped: true } });
+    } finally {
+      release();
+      open();
+    }
+    expect((await first).stopped).toBe(true);
+    expect(await delayed).toMatchObject({ status: 409, body: { code: "TURN_FAILED" } });
+    expect(steered).not.toHaveBeenCalled();
+    expect(adapter.run).not.toHaveBeenCalled();
+  });
 
   it("waits for a turn of its own and does not cut off the spoken turn it could not join", async () => {
     const { steered, turn, interrupted, call, conversationId, principal, open } = await start();

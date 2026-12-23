@@ -49,6 +49,7 @@ export const MESSAGES_INBOX_VI = {
   "inbox.reachChange.narrower": "So với bản đang cài, bản này với tới ít hơn:",
   "inbox.reachChange.unchanged": "Bản này với tới đúng như bản đang cài.",
   "inbox.unreadable": "{n} mục trong hộp thư không đọc được nên không hiện ở đây. Các mục còn lại vẫn hiện đầy đủ.",
+  "inbox.nodeNewer": "Node này mới hơn ứng dụng này, nên một số thông tin trong hộp thư không được hiển thị. Hãy cập nhật ứng dụng để thấy đầy đủ.",
   "inbox.reachChange.unknown": "Không so sánh được với bản đang cài, nên chưa biết bản này thay đổi những gì.",
   "package.unreadFields.one":
     "Mục này có 1 thông tin mà bản Clark này không đọc được, nên những gì hiện ở đây có thể ít hơn điều mục này ghi. Hãy cập nhật Clark để xem đầy đủ.",
@@ -144,6 +145,7 @@ export const MESSAGES_INBOX_VI = {
   "inbox.action.conversationGone": "Hội thoại của thông báo này không còn nữa.",
   "inbox.ask.prompt": "Thông báo này nói gì, và nên làm gì tiếp?",
   "inbox.ask.busy": "Clark đang trả lời. Hỏi khi lượt này xong.",
+  "inbox.ask.changed": "Hội thoại hoặc yêu cầu đã thay đổi. Câu hỏi trước về thông báo chưa được gửi.",
   "inbox.ask.none": "Hộp thư chưa có thông báo nào để hỏi.",
   "inbox.context.full": "Tin nhắn đang soạn đã có đủ tham chiếu. Bỏ bớt một cái trong ô soạn rồi thử lại.",
   "inbox.action.copyDetails": "Sao chép chi tiết",
@@ -336,6 +338,7 @@ export const MESSAGES_INBOX_EN = {
   "inbox.reachChange.narrower": "Compared with the version installed, this one reaches less:",
   "inbox.reachChange.unchanged": "This version reaches the same as the one installed.",
   "inbox.unreadable": "{n} items in the inbox could not be read, so they are not shown here. Everything else is.",
+  "inbox.nodeNewer": "This node is newer than this app, so some of what it says in the inbox is not shown. Update the app to see everything.",
   "inbox.reachChange.unknown": "Could not compare with the installed version, so what this one changes is not known.",
   "package.unreadFields.one":
     "This listing has 1 detail this version of Clark cannot read, so what is shown here may be less than the listing says. Update Clark to see all of it.",
@@ -431,6 +434,7 @@ export const MESSAGES_INBOX_EN = {
   "inbox.action.conversationGone": "This notice's conversation no longer exists.",
   "inbox.ask.prompt": "What does this notice mean, and what should happen next?",
   "inbox.ask.busy": "Clark is replying. Ask once this turn ends.",
+  "inbox.ask.changed": "The conversation or request changed. Your earlier question about the notice wasn’t sent.",
   "inbox.ask.none": "There is no notice in the inbox to ask about.",
   "inbox.context.full": "The message being written already carries as many references as it can. Remove one from the composer and try again.",
   "inbox.action.copyDetails": "Copy details",

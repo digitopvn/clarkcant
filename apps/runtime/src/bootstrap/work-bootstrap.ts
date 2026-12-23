@@ -8,6 +8,7 @@ import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { noticeText } from "../notice-text.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
 import { machineBootId } from "../process-tree.ts";
+import { recoverReadmeTasks } from "../readme-task-recovery.ts";
 import { appendHostReply, startBackgroundWork } from "../routes/conversations.ts";
 import { createPackageJobHost, type PackageJobHost } from "../job-host.ts";
 import { listRunningCommands, setCommandJournal, stopCommand } from "../run-command.ts";
@@ -153,12 +154,6 @@ export function attachNodeWork(input: {
     cancel: (workId) => services.terminals.get(workId) !== undefined && services.terminals.kill(workId),
   });
 
-  const owner: Principal = {
-    principalId: principalId as Principal["principalId"],
-    kind: "user",
-    nodeId: nodeId as Principal["nodeId"],
-  };
-
   return {
     supervisor,
     journal,
@@ -166,28 +161,41 @@ export function attachNodeWork(input: {
     addSource: (source) => void supervisor.addSource(source),
     recover: () => {
       packageJobs.recover();
-      return recoverUnfinishedWork({
-        db: runtime.db,
-        nodeId,
-        nodeBootId: journal.nodeBootId,
-        machineBootId: machineBootId(),
-        now: () => nowInstant(),
-        newId: services.conductor.newId,
-        policyMode: () => readExecutionPolicy(coordination, principalId).mode,
-        report: (conversationId, text) => {
-          appendHostReply(services, { conversationId, text, at: nowInstant() });
-        },
-        text: ownerHostText(runtime),
-        rerun: (run) => {
-          const started = startBackgroundWork(services, owner, () => nowInstant(), run.conversationId, run.requestText, {
-            workId: run.workId,
-            attempt: run.attempt + 1,
-          });
-          return !("refusal" in started);
-        },
-        // A task a peer handed over is answered too, or that peer's own task would wait for an answer that never comes.
-        onUncertain: answerUncertain(services, () => nowInstant()),
-      });
+      return recoverNodeTasks(services, journal.nodeBootId);
     },
   };
+}
+
+/** Recover once after the runtime is wired, independently of installing process-wide work sources. */
+export function recoverNodeTasks(services: NodeServices, nodeBootId: string): WorkRecoveryReport {
+  const { runtime } = services;
+  const { ownerPrincipalId: principalId, nodeId } = runtime.identity;
+  const owner: Principal = {
+    principalId: principalId as Principal["principalId"],
+    kind: "user",
+    nodeId: nodeId as Principal["nodeId"],
+  };
+  recoverReadmeTasks(services);
+  return recoverUnfinishedWork({
+    db: runtime.db,
+    nodeId,
+    nodeBootId,
+    machineBootId: machineBootId(),
+    now: () => nowInstant(),
+    newId: services.conductor.newId,
+    policyMode: () => readExecutionPolicy(services.conductor, principalId).mode,
+    report: (conversationId, text) => {
+      appendHostReply(services, { conversationId, text, at: nowInstant() });
+    },
+    text: ownerHostText(runtime),
+    rerun: (run) => {
+      const started = startBackgroundWork(services, owner, () => nowInstant(), run.conversationId, run.requestText, {
+        workId: run.workId,
+        attempt: run.attempt + 1,
+      });
+      return !("refusal" in started);
+    },
+    // A task a peer handed over is answered too, or that peer's own task would wait for an answer that never comes.
+    onUncertain: answerUncertain(services, () => nowInstant()),
+  });
 }

@@ -1053,7 +1053,7 @@ describe("actions.perform@1", () => {
   function ready(overrides: Partial<FrameSessionInput> = {}) {
     const made = makeSession({ offeredActions: ["format"], ...overrides });
     made.session.init();
-    made.session.accept(fromFrame({ kind: "ready" }));
+    made.session.accept(fromFrame({ kind: "ready", approvalTarget: 1 }));
     return made;
   }
   const performOf = (posted: { kind: string; [key: string]: unknown }[]) => posted.find((message) => message.kind === "action.perform");
@@ -1061,6 +1061,51 @@ describe("actions.perform@1", () => {
   it("is advertised only to a frame whose widget offers actions", () => {
     expect(makeSession().session.init().extensions ?? []).not.toContain("actions.perform@1");
     expect(makeSession({ offeredActions: ["format"] }).session.init().extensions).toContain("actions.perform@1");
+  });
+
+  it("refuses an approval before posting to a legacy runtime while ordinary actions still work", async () => {
+    const { session, posted } = makeSession({ offeredActions: ["format"] });
+    expect(session.init().extensions).toContain("actions.approval@1");
+    session.accept(fromFrame({ kind: "ready" }));
+    const ordinary = { performId: "perf_legacy", action: "format", input: {} };
+    await expect(session.perform({ ...ordinary, approvalTarget: { stateRevision: 0, selectionRef: null } })).resolves.toMatchObject({
+      status: "refused", by: "host", code: "WIDGET_TARGET_UNSUPPORTED",
+    });
+    expect(performOf(posted)).toBeUndefined();
+    const answer = session.perform(ordinary);
+    expect(performOf(posted)).not.toHaveProperty("approvalTarget");
+    session.accept(fromFrame({ kind: "action.performed", performId: "perf_legacy", status: "done" }));
+    await expect(answer).resolves.toEqual({ status: "done" });
+  });
+
+  it("requires the original mount, exact selection and saved state before posting an approved action", async () => {
+    const refs: (string | undefined)[] = [];
+    const { session, posted } = ready({ stateRevision: 3, publishSemantic: (proposal) => refs.push(proposal.selectionRef) });
+    const publish = (id: string) => session.accept(fromFrame({ kind: "semantic.publish", summary: "sheet", selectedIds: [id] }));
+    publish("B2");
+    publish("B2");
+    expect(refs[0]).toMatch(/^[a-f0-9]{32}$/u);
+    expect(refs[1]).toBe(refs[0]);
+    const approved = { performId: "perf_1", action: "format", input: {}, approvalTarget: { stateRevision: 3, selectionRef: refs[0] ?? null } };
+    const refused = { status: "refused", by: "host", code: "WIDGET_TARGET_STALE" };
+    await expect(session.perform({ ...approved, approvalTarget: { ...approved.approvalTarget, stateRevision: 2 } })).resolves.toMatchObject(refused);
+    const other = ready({ stateRevision: 3 });
+    other.session.accept(fromFrame({ kind: "semantic.publish", summary: "sheet", selectedIds: ["B2"] }));
+    await expect(other.session.perform(approved)).resolves.toMatchObject(refused);
+    publish("C3");
+    // The SDK counted a rejected publish too. A subsequent valid one resynchronizes delivery.
+    expect(session.accept(fromFrame({ kind: "semantic.publish", semanticSequence: 4, summary: "", selectedIds: [] })).ok).toBe(false);
+    session.accept(fromFrame({ kind: "semantic.publish", semanticSequence: 5, summary: "sheet", selectedIds: ["B2"] }));
+    expect(refs[3]).not.toBe(refs[0]);
+    await expect(session.perform(approved)).resolves.toMatchObject(refused);
+    expect(performOf(posted)).toBeUndefined();
+    expect(performOf(other.posted)).toBeUndefined();
+
+    const answer = session.perform({ ...approved, approvalTarget: { stateRevision: 3, selectionRef: refs[3] ?? null } });
+    expect(performOf(posted)).toMatchObject({ approvalTarget: { stateRevision: 3, semanticSequence: 5 } });
+    expect(JSON.stringify(performOf(posted))).not.toContain(refs[3]);
+    session.accept(fromFrame({ kind: "action.performed", performId: "perf_1", status: "done" }));
+    await expect(answer).resolves.toMatchObject({ status: "done" });
   });
 
   it("sends the checked input and resolves with the frame's answer", async () => {

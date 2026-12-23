@@ -1,6 +1,13 @@
-import { type CSSProperties, type ReactElement, useMemo, useRef, useState } from "react";
+import { type CSSProperties, type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
-import type { NoticeOperationId, NoticeOperationSource, OrbProfileName } from "@clarkcant/contracts";
+import {
+  type NoticeOperationId,
+  type NoticeOperationSource,
+  type OrbProfileName,
+  attachmentRefSchema,
+  nodeIdSchema,
+  readNodeView,
+} from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
 import { agentStateFrom, windowModeFrom } from "./input-modality.ts";
@@ -8,6 +15,7 @@ import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { selectOrbProfileShown } from "./use-orb-profile.ts";
 import { Markdown } from "./markdown.tsx";
 import { Orb } from "./Orb.tsx";
+import { LocalPhotoTray, type LocalPhotos } from "./LocalPhotoTray.tsx";
 import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
@@ -15,17 +23,19 @@ import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx"
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
 import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
-import { DesktopChrome } from "./desktop-chrome.tsx";
+import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
 import { DotGrid } from "./dot-grid.tsx";
-import { ConversationHeader } from "./ConversationHeader.tsx";
+import { ConversationHeader, SettingsButton } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
-import { reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
+import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
 import { useInboxNoticeActions } from "./inbox/use-inbox-notice-actions.ts";
 import { useInboxNotifications } from "./inbox/use-inbox-notifications.ts";
 import { ConversationHeroEmptyState } from "./ConversationHeroEmptyState.tsx";
 import { ConversationComposerBar } from "./ConversationComposerBar.tsx";
 import { ConversationPinSurfaces } from "./ConversationPinSurfaces.tsx";
 import { ConversationLiveReplyRow } from "./ConversationLiveReplyRow.tsx";
+import { followScrollBehavior, scrollAsTranscript } from "./follow-bottom.ts";
+import { visibleVoiceReply } from "./live-reply.ts";
 import { JumpToLatest, VirtualTranscript } from "./VirtualTranscript.tsx";
 import { SurfaceViewStoreProvider, createSurfaceViewStore } from "./surface-view-state.tsx";
 import { NoticeUndoRow } from "./NoticeUndoRow.tsx";
@@ -50,6 +60,7 @@ import { useVoiceSession } from "./use-voice-session.ts";
 import { useAppIntentSurfaces } from "./use-app-intent-surfaces.ts";
 import { useTurnSend } from "./use-turn-send.ts";
 import { useBlockActions } from "./use-block-actions.ts";
+import { createWebsiteReviews } from "./website-reviews.ts";
 import { useComposerTextareaHeight } from "./use-composer-textarea-height.ts";
 import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
 
@@ -75,6 +86,7 @@ import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
  * pieces, each of which can be read, tested and changed on its own.
  */
 export interface ConversationProps {
+  localPhotos?: LocalPhotos;
   client: GatewayClient;
   /** Pre-existing conversation, or `undefined` to create one on first send. */
   conversationId?: string;
@@ -117,7 +129,7 @@ export interface ConversationProps {
    */
   needsModel?: boolean;
   /**
-   * Opens another conversation, from the inbox.
+   * Opens another conversation from the inbox, a command card or the start screen.
    *
    * The host owns which conversation is on screen, the way it owns remembering it, so switching is its job. Absent,
    * the inbox does not offer to open other conversations rather than offering a button that does nothing.
@@ -135,6 +147,7 @@ const PLACEHOLDER_PHRASE_KEYS = ["composer.placeholder.1", "composer.placeholder
 
 export function Conversation({
   client,
+  localPhotos,
   conversationId: initialConversationId,
   onTimelineChange,
   onConversationReady,
@@ -151,8 +164,10 @@ export function Conversation({
   const appearance = useAppearance(client);
   const localeState = useLocale();
   const { modelAlias, modelNote, cycleModel, selectModel } = useModelAlias(client, localeState.t);
-  const activeModel = useActiveModel(client);
-  const dynamicSuggestions = useDynamicSuggestions(client);
+  const active = useActiveModel(client);
+  const activeModel = active?.model;
+  const nodeId = active?.nodeId;
+  const waitingForNode = active === undefined;
 
   const {
     conversationId,
@@ -174,9 +189,25 @@ export function Conversation({
     instanceById,
     imageUrl,
     mediaUrls,
-  } = useConversationTimeline(client, initialConversationId, onTimelineChange);
+  } = useConversationTimeline(client, initialConversationId, onTimelineChange, (missing) => {
+    if (missing) onSessionReset?.();
+    appIntents.setIntentNotice(localeState.t("shell.hero.conversationUnavailable"));
+  });
   /** The view state of this conversation's transcript surfaces, for the session (`surface-view-state.tsx`). */
   const surfaceViews = useMemo(() => createSurfaceViewStore(), [conversationId]);
+  const pendingReviews = useMemo(() => createWebsiteReviews(conversationId), [client, conversationId]);
+  const websiteReviews = useMemo(() => {
+    if (waitingForNode) return { ...pendingReviews, waitingForNode };
+    // A retry after an outage must not replace an active in-memory preview or upload.
+    if (!pendingReviews.inUse() && conversationId && nodeId && nodeIdSchema.safeParse(nodeId).success) {
+      try {
+        return createWebsiteReviews(conversationId, { nodeId, storage: window.sessionStorage });
+      } catch {
+        // Some webviews deny access to session storage itself.
+      }
+    }
+    return pendingReviews;
+  }, [pendingReviews, conversationId, nodeId, waitingForNode]);
 
   const blocks = timeline?.messages ?? [];
   const pins = timeline?.pins ?? [];
@@ -198,6 +229,9 @@ export function Conversation({
   /** Bumped when a notice changed from outside the inbox panel (a sentence), so an open panel reads again. */
   const [inboxPanelRefresh, setInboxPanelRefresh] = useState(0);
   const [draft, setDraft] = useState("");
+  /** The draft as last drawn, for a send whose late answer has to know whether it was edited since (`readDraft`). */
+  const draftNow = useRef(draft);
+  draftNow.current = draft;
 
   /**
    * The control that opened the expanded live view.
@@ -229,6 +263,7 @@ export function Conversation({
     setDragging,
     addFiles,
     addStored,
+    carryOver,
   } = useAttachmentComposer({
     client,
     conversationId,
@@ -240,19 +275,44 @@ export function Conversation({
     t: localeState.t,
   });
 
+  /** The chips as last drawn, for a send whose late answer has to know which were attached since (`readChips`). */
+  const chipsNow = useRef(chips);
+  chipsNow.current = chips;
+  // Text edits invalidate the selection. Uploads separately check their exact chips in order.
+  useLayoutEffect(() => { websiteReviews.composerChanged(); }, [websiteReviews, draft]);
+
   const references = useComposerReferences({ client, conversationId, draft, setDraft, input: composerInput });
+
+  /*
+   * A file a widget in a detached window attached: the desktop hands it to this window, which owns the composer. Only
+   * into the conversation it was attached in — a window that has since moved to another one does not take it.
+   */
+  useEffect(() => {
+    const bridge = (window as unknown as { clarkcant?: { onArtifactAttached?: (listener: (payload: unknown) => void) => () => void } }).clarkcant;
+    if (typeof bridge?.onArtifactAttached !== "function") return;
+    return bridge.onArtifactAttached((payload) => {
+      const pushed = payload as { conversationId?: unknown; attachmentRef?: unknown } | undefined;
+      if (pushed === undefined || conversationId === undefined || pushed.conversationId !== conversationId) return;
+      const parsed = readNodeView(attachmentRefSchema, pushed.attachmentRef);
+      if (!parsed.success) return;
+      const { attachmentId, filename, mime, sizeBytes } = parsed.data;
+      addStored({ attachmentId, filename, mime, sizeBytes });
+    });
+  }, [addStored, conversationId]);
 
   const {
     busy,
     error,
     setError,
+    chipsKept,
     pendingUser,
     live,
     send,
     stop,
     restartSession,
+    watchNewStart,
     scroller,
-    followBottom,
+    followsBottomNow,
   } = useTurnSend({
     client,
     conversationId,
@@ -264,6 +324,8 @@ export function Conversation({
     setTimeline,
     chips,
     dispatchChips,
+    readChips: () => chipsNow.current,
+    carryChips: carryOver,
     chosenReferences: references.chosen,
     onReferencesSent: references.clear,
     beginHeroExit,
@@ -272,7 +334,10 @@ export function Conversation({
     setDatasets,
     setSnapshots,
     setPendingIntent: (decision) => appIntents.setPendingIntent(decision),
+    runIntent: (decision) => appIntents.runIntent(decision),
+    onNotice: (text) => appIntents.setIntentNotice(text),
     clearDraft: () => setDraft(""),
+    readDraft: () => draftNow.current,
     onSendFailed: (originalText) => setDraft(originalText),
   });
 
@@ -292,15 +357,28 @@ export function Conversation({
     }
   };
 
+  const soleReference = references.live.length === 1 && !chips.length ? references.live[0]?.ref : undefined;
   const {
     voiceOpen,
+    voiceOpening,
+    voiceReply: spoken,
+    setVoiceReply,
     setVoiceOpen,
+    selectedFiles,
+    selectedProject,
+    openVoiceWithProject,
+    websiteReview,
+    websiteEdit,
+    openVoiceWithFiles,
     compactSurface,
     openVoice,
     scheduleVoiceRefresh,
   } = useVoiceSession({
     client,
     conversationId,
+    project: soleReference?.kind === "project" && !busy && !actionRunning ? soleReference : undefined,
+    watchNewStart,
+    websiteReviews,
     onConversationCreated: (id) => {
       setConversationId(id);
       onConversationReady?.(id);
@@ -310,11 +388,40 @@ export function Conversation({
     t: localeState.t,
   });
 
+  const voiceReply = visibleVoiceReply(spoken, blocks);
+  // Both streams follow the same reader's choice. A spoken reply never owns the typed send's busy state.
+  useEffect(() => {
+    const node = scroller.current;
+    if (node === null || !followsBottomNow()) return;
+    scrollAsTranscript(node, { top: node.scrollHeight, behavior: followScrollBehavior(node) });
+  }, [followsBottomNow, live, pendingUser, scroller, timeline, voiceReply]);
+
+  const desktop = useDesktopWindow();
+  const orbSettings = useRef<HTMLButtonElement>(null);
+  const [settingsVoiceHost, setSettingsVoiceHost] = useState<HTMLDivElement | null>(null);
+  const switchGuard = {
+    busy,
+    voiceOpen: voiceOpen || voiceOpening,
+    draftNonEmpty: draft.trim() !== "",
+    hasAttachments: chips.length > 0,
+  };
+  const dynamicSuggestions = useDynamicSuggestions(
+    client,
+    heroPhase === "shown",
+    canOpenOtherConversation(switchGuard),
+    onOpenConversation,
+  );
   const appIntents = useAppIntentSurfaces({
+    requestMode: desktop.ask,
+    currentMode: desktop.currentMode,
+    windowMode: desktop.mode,
+    fullScreen: desktop.fullScreen,
     t: localeState.t,
     client,
     conversationId,
+    replying: busy,
     restartSession,
+    watchNewStart,
     attachmentInput,
     setVoiceOpen,
     // Reuses the same path the voice button already takes, so a `voice.open` intent - from a click, a
@@ -391,6 +498,7 @@ export function Conversation({
   const noticeActions = useInboxNoticeActions({
     client,
     busy,
+    watchTurn: watchNewStart,
     inboxOpen: appIntents.inboxOpen,
     closeInbox: () => appIntents.setInboxOpen(false),
     send,
@@ -433,13 +541,18 @@ export function Conversation({
     conversationId,
     timeline,
     applyTimeline,
+    refreshTimeline,
     setError,
-    send: (text) => void send(text),
+    send: (text, options) => void send(text, options),
+    websiteReviews,
+    replying: busy || actionRunning || voiceOpen,
     t: localeState.t,
     // An install the execution policy asked about waits in the inbox; the marketplace card leads there.
     openInbox: (target) => appIntents.clickIntent("inbox.open", { inboxTarget: target }),
     ...(onOpenConversation === undefined ? {} : { openConversation: onOpenConversation }),
     newConversation: restartSession,
+    addFiles,
+    chips,
   });
 
   const renderSurface = useSurfaceRenderer({
@@ -460,7 +573,21 @@ export function Conversation({
   });
 
   const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
+  const wasCollapsed = useRef(false);
+  const wasDesktopSettings = useRef(false);
+  useLayoutEffect(() => {
+    // Returning from Settings remounts the Orb buttons, so the modal's saved opener is gone.
+    if (!appIntents.desktopSettings && !voiceOpen) {
+      if (wasDesktopSettings.current && desktop.mode === "orb") orbSettings.current?.focus({ preventScroll: true });
+      if ((wasCollapsed.current || wasDesktopSettings.current) && !desktop.collapsed) {
+        composerInput.current?.focus({ preventScroll: true });
+      }
+    }
+    wasCollapsed.current = desktop.collapsed;
+    wasDesktopSettings.current = appIntents.desktopSettings;
+  }, [appIntents.desktopSettings, desktop.collapsed, desktop.mode, voiceOpen]);
   const windowMode = windowModeFrom({
+    desktopMode: desktop.mode,
     compactSurface,
     voiceOpen,
     hasFocusedPin: focusedInstanceId !== undefined,
@@ -479,7 +606,8 @@ export function Conversation({
   // must show the new language's phrases, not finish the cycle in the one that was active when it started.
   const placeholderPhrases = PLACEHOLDER_PHRASE_KEYS.map((key) => localeState.t(key));
   const placeholder = useTypewriterPlaceholder(placeholderPhrases, heroPhase === "shown" && draft === "");
-  const showTimeline = blocks.length > 0 || pendingUser !== undefined || busy;
+  const showTimeline = blocks.length > 0 || pendingUser !== undefined || busy || voiceReply !== undefined;
+  const newestVoice = voiceReply ? `${voiceReply.turnId}|${voiceReply.segments.length}` : "";
   // The Undo a dismissal by a sentence left, under the reply that said so: the last row with that message's id.
   const noticeUndo = appIntents.noticeUndo;
   const undoIndex = noticeUndo === undefined ? -1 : blocks.findLastIndex((message) => message.messageId === noticeUndo.afterMessageId);
@@ -503,14 +631,17 @@ export function Conversation({
       // narrower than the input it sits over - so it is taken out of the way instead, which is also what the
       // mode means: while the microphone is open, the thing you talk to is not the text box.
       data-voice-open={voiceOpen ? "true" : "false"}
-      data-compact={compactSurface ? "true" : "false"}
+      data-compact={desktop.collapsed || compactSurface ? "true" : "false"}
+      data-settings-window={appIntents.desktopSettings || undefined}
       data-input-modality={modality}
       data-agent-state={agentState}
       data-window-mode={windowMode}
       data-policy-mode={policyMode}
+      {...(!voiceOpen && (heroPhase === "shown" || desktop.collapsed) ? localPhotos?.zone : {})}
       ref={shell}
       style={{ "--cc-orb-dock": "720px" } as CSSProperties}
     >
+      {localPhotos?.editor}
       <ConversationHeader
         client={client}
         connection={connection.state}
@@ -540,6 +671,8 @@ export function Conversation({
       <div className="cc-body">
         <div className="cc-scroll" ref={scroller} tabIndex={-1}>
           <ConversationHeroEmptyState
+            localAction={localPhotos && !voiceOpen && !localPhotos.drafts.items.length && !localPhotos.drafts.invalid
+              ? <LocalPhotoTray photos={localPhotos} compact /> : null}
             heroPhase={heroPhase}
             heroOrb={heroOrb}
             needsModel={needsModel}
@@ -560,7 +693,7 @@ export function Conversation({
                   undoIndex={undoIndex}
                   undoRow={noticeUndoRow}
                   scroller={scroller}
-                  followBottom={followBottom}
+                  followsBottomNow={followsBottomNow}
                   hasOlder={hasOlder}
                   olderLoading={olderLoading}
                   olderFailed={olderFailed}
@@ -580,10 +713,13 @@ export function Conversation({
               )}
 
               {busy && <ConversationLiveReplyRow live={live} />}
+              {voiceReply && (
+                <ConversationLiveReplyRow key={voiceReply.turnId} live={voiceReply.segments} settled={!!voiceReply.messageId} />
+              )}
             </div>
           )}
           {showTimeline && (
-            <JumpToLatest scroller={scroller} newest={`${blocks.at(-1)?.messageId ?? ""}|${String(live.length)}|${pendingUser === undefined ? "" : "pending"}`} />
+            <JumpToLatest scroller={scroller} newest={`${blocks.at(-1)?.messageId ?? ""}|${String(live.length)}|${pendingUser === undefined ? "" : "pending"}|${newestVoice}`} />
           )}
         </div>
 
@@ -607,6 +743,9 @@ export function Conversation({
           }
         />
 
+        {localPhotos && !voiceOpen && (localPhotos.drafts.items.length > 0 || localPhotos.drafts.invalid) && (
+          <LocalPhotoTray photos={localPhotos} />
+        )}
         <ConversationComposerBar
           composerWrap={composerWrap}
           composerInput={composerInput}
@@ -615,13 +754,21 @@ export function Conversation({
           setDragging={setDragging}
           addFiles={addFiles}
           chips={chips}
-          onRemoveChip={(id) => dispatchChips({ type: "remove", id })}
+          chipsKept={chipsKept}
+          onMoveChip={selectedFiles === undefined ? (id, by) => dispatchChips({ type: "move", id, by }) : undefined}
+          onRemoveChip={(id) => {
+            if (selectedFiles?.chipIds.includes(id)) setVoiceOpen(false);
+            dispatchChips({ type: "remove", id });
+          }}
           references={references}
           draft={draft}
           setDraft={setDraft}
           placeholder={placeholder}
           busy={busy || actionRunning}
-          onSubmit={() => void send(draft)}
+          onSubmit={() => void send(draft, {
+            readWebsiteReview: () => websiteReviews.capture()?.review,
+            editWebsiteReview: (edit) => websiteReviews.captureEdit()?.apply(edit) ?? false,
+          })}
           onStop={() => {
             stopConversation();
             // Back to where the next message is written: the Stop button turns back into Send, which is disabled
@@ -629,6 +776,10 @@ export function Conversation({
             composerInput.current?.focus();
           }}
           onOpenVoice={() => void openVoice()}
+          onOpenVoiceWithFiles={openVoiceWithFiles}
+          onOpenVoiceWithProject={openVoiceWithProject}
+          voiceOpening={voiceOpening || voiceOpen}
+          photoVoiceClient={voiceOpening || voiceOpen ? undefined : client}
           modelAlias={modelAlias}
           modelNote={modelNote}
           activeModel={activeModel}
@@ -641,7 +792,14 @@ export function Conversation({
         The window's own chrome, when there is a window to be dragged and resized. It renders nothing in a
         browser, so this is one line rather than a branch around the whole conversation.
       */}
-      <DesktopChrome />
+      <DesktopControls
+        windowState={desktop}
+        voiceOpen={voiceOpen}
+        orbProfile={orbProfile}
+        notice={appIntents.intentNotice}
+        recovery={localPhotos?.recovery}
+        settingsButton={<SettingsButton orb ref={orbSettings} onClick={() => appIntents.clickIntent("settings.open")} />}
+      />
       {/* The field parts around the ball, a little wider than it, so the glass never has dots showing through it. */}
       <DotGrid
         clearing={
@@ -669,6 +827,7 @@ export function Conversation({
           >
             <Orb
               size={ORB_DRAW_SIZE}
+              layoutScale={orbPlacement.scale}
               radius={ORB_RADIUS}
               className="cc-empty-orb"
               label={localeState.t("shell.hero.orbLabel")}
@@ -705,6 +864,7 @@ export function Conversation({
 
       <SettingsPanel
         open={appIntents.uiCheckOpen}
+        voiceHostRef={voiceOpen && appIntents.desktopSettings ? setSettingsVoiceHost : undefined}
         {...(appIntents.settingsTab === undefined ? {} : { openAt: appIntents.settingsTab })}
         themeGalleryRequest={appIntents.themeGalleryRequest}
         onClose={() => appIntents.setUiCheckOpen(false)}
@@ -727,7 +887,7 @@ export function Conversation({
         onTimeline={applyTimeline}
         {...(onOpenConversation === undefined ? {} : { onOpenConversation })}
         onChanged={() => setInboxTick((tick) => tick + 1)}
-        switchGuard={{ busy, voiceOpen, draftNonEmpty: draft.trim() !== "", hasAttachments: chips.length > 0 }}
+        switchGuard={switchGuard}
         onAskClark={noticeActions.askClark}
         onAddToContext={noticeActions.addToContext}
         onReconcile={(effectId, outcome) => noticeActions.reconcile(effectId, outcome, "click")}
@@ -765,17 +925,33 @@ export function Conversation({
       {voiceOpen && (
         <VoiceOverlay
           client={client}
+          settingsHost={appIntents.uiCheckOpen && !desktop.collapsed ? settingsVoiceHost : null}
           startCollapsed={compactSurface}
+          onRestoreWindow={desktop.collapsed ? () => desktop.ask({ type: "expand" }) : undefined}
           {...(conversationId === undefined ? {} : { conversationId })}
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
+          onLiveReply={setVoiceReply}
+          {...(selectedProject && { selectedProject })}
+          {...(websiteReview && { websiteReview })}
+          {...(websiteEdit && { websiteEdit })}
+          {...(selectedFiles === undefined ? {} : {
+            selectedFiles,
+            onAttachmentsUsed: (attachmentIds: readonly string[]) =>
+              dispatchChips({ type: "sent", chipIds: selectedFiles.chipIds, attachmentIds }),
+          })}
           onAppIntent={appIntents.runIntent}
           onWidgetActionResult={appIntents.bumpLiveRefresh}
           {...(focusedInstanceId === undefined ? {} : { focusedInstanceId })}
           {...(orbProfile === undefined ? {} : { orbProfile })}
           onClose={({ focusComposer }) => {
             setVoiceOpen(false);
-            if (focusComposer) composerInput.current?.focus();
+            if (settingsVoiceHost) {
+              settingsVoiceHost.closest(".cc-modal")?.querySelector<HTMLButtonElement>(".cc-modal-head button")?.focus();
+              return;
+            }
+            if (desktop.collapsed && focusComposer) desktop.ask({ type: "expand" });
+            if (focusComposer || selectedFiles || selectedProject) composerInput.current?.focus();
           }}
         />
       )}

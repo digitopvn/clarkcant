@@ -32,7 +32,7 @@ import {
   type Timeline,
   type TimelineAction,
 } from "./api.ts";
-import { actionRefusalMessage, actionResultMessage, bindingUnavailableMessage } from "./action-messages.ts";
+import { actionRefusalMessage, actionResultMessage, bindingUnavailableMessage, pressMayHaveRun } from "./action-messages.ts";
 import { type SurfaceBlockRef } from "./blocks.tsx";
 import { type ArtifactFileHost, type MapTileHost, resolveRenderer, toRendererDataset } from "./renderers.tsx";
 import { createStateOnlyWriter, type StateOnlyWriter } from "./state-only-writes.ts";
@@ -54,13 +54,15 @@ import type { ObjectUrls } from "./use-object-urls.ts";
  */
 function toSurfaceViewFromSnapshot(captured: SnapshotPresentationResponse, revision: number): CompositeSurfaceView {
   const materialised = new Map(captured.sections.map((section) => [section.sectionId, section]));
-  const availability: Record<string, "live" | "missing"> = {};
+  const availability: Record<string, "live" | "cached" | "missing"> = {};
   const sections = captured.sections.map((section) => {
     const rows = materialised.get(section.sectionId)?.rows;
     // A region that declares no data reference needs none — a period selector and a save button
     // are complete on their own. Marking those "missing" because they carry no rows drew an empty
     // card where a working control belongs.
-    availability[section.sectionId] = section.dataRefs.length === 0 || rows !== undefined ? "live" : "missing";
+    const needsRows = section.dataRefs.length > 0 && rows === undefined;
+    const saved = section.dataRefs.some((ref) => ref.startsWith("stated_"));
+    availability[section.sectionId] = needsRows ? "missing" : saved ? "cached" : "live";
     return {
       sectionId: section.sectionId,
       slot: section.slot as CompositeSurfaceView["sections"][number]["slot"],
@@ -139,8 +141,21 @@ interface ActionRun {
  */
 export interface ViewQueue {
   inFlight: boolean;
+  /** In flight: the revision the write was sent at. Settled: the revision the node answered with. */
   revision?: number;
+  /** The selection a map write leaves at the node, including an empty id for no selection. */
+  mapSelection?: string;
   queued?: { action?: TimelineAction; view: Record<string, unknown>; onSettled?: (timeline: Timeline) => void }[];
+}
+
+function pendingMapSelection(queue: ViewQueue | undefined, instance: Timeline["instances"][number]): string | undefined {
+  if (!queue?.inFlight || queue.revision === undefined) return undefined;
+  // Another timeline read can show our write before its answer arrives. Only its very next revision
+  // with the same selection can be that write. The node removes selectedId when the person clears it.
+  const matchesWrite = instance.revision === queue.revision + 1 && (instance.state?.selectedId ?? "") === queue.mapSelection;
+  if (instance.revision > queue.revision && !matchesWrite) return undefined;
+  const queued = queue.queued?.find((entry) => entry.action?.viewOperation === MAP_SELECT_OPERATION);
+  return typeof queued?.view.selectedId === "string" ? queued.view.selectedId : queue.mapSelection;
 }
 
 /**
@@ -150,13 +165,17 @@ export interface ViewQueue {
  * that would release it never arrives: it is sent at once, with `keepalive`, at the revision the write in flight
  * produces if the node accepts it (a view write moves the revision by one). If that write is refused, so is this one,
  * and the node's own freshness window keeps what it reports honest.
+ *
+ * A change made after a write was answered but before the page drew that answer still holds the revision of the last
+ * render, one behind the node. It is sent at the revision the node answered with, so a quick second key press is not
+ * refused and the view is not put back to what it was before it.
  */
 export function planViewWrite(
   queue: ViewQueue | undefined,
   revision: number,
   leaving: boolean,
 ): { send: false } | { send: true; expectedRevision: number; keepalive: boolean } {
-  if (queue?.inFlight !== true) return { send: true, expectedRevision: revision, keepalive: leaving };
+  if (queue?.inFlight !== true) return { send: true, expectedRevision: Math.max(revision, queue?.revision ?? revision), keepalive: leaving };
   if (!leaving) return { send: false };
   return { send: true, expectedRevision: (queue.revision ?? revision) + 1, keepalive: true };
 }
@@ -363,7 +382,21 @@ export function useSurfaceRenderer({
         send(0).catch(() => undefined);
         return;
       }
-      viewQueues.current.set(instanceId, { inFlight: true, revision: plan.expectedRevision, ...(queue?.queued === undefined ? {} : { queued: queue.queued }) });
+      let mapSelection: unknown;
+      if (action.viewOperation === MAP_SELECT_OPERATION) mapSelection = view.selectedId;
+      if (action.viewOperation === MAP_VIEW_OPERATION) {
+        // A pan or zoom keeps the selection, even one the previous write saved before the page drew it.
+        mapSelection = queue?.revision === plan.expectedRevision
+          ? queue.mapSelection
+          : instanceById.get(instanceId)?.state?.selectedId ?? "";
+      }
+      const mapState = typeof mapSelection === "string" ? { mapSelection } : {};
+      viewQueues.current.set(instanceId, {
+        inFlight: true,
+        revision: plan.expectedRevision,
+        ...mapState,
+        ...(queue?.queued === undefined ? {} : { queued: queue.queued }),
+      });
       clearViewRefusal(instanceId);
       void client
         .invokeAction(
@@ -380,7 +413,7 @@ export function useSurfaceRenderer({
         )
         .then((result) => {
           const [next, ...rest] = viewQueues.current.get(instanceId)?.queued ?? [];
-          viewQueues.current.set(instanceId, { inFlight: false, ...(rest.length === 0 ? {} : { queued: rest }) });
+          viewQueues.current.set(instanceId, { inFlight: false, revision: result.revision, ...mapState, ...(rest.length === 0 ? {} : { queued: rest }) });
           if (next !== undefined) sendView(conversation, instanceId, datasetRef, next.action ?? action, result.revision, next.view, refused, next.onSettled);
           else { applyTimeline(result.timeline); onSettled?.(result.timeline); }
         })
@@ -389,7 +422,7 @@ export function useSurfaceRenderer({
           refuseView(conversation, instanceId, datasetRef, cause, refused);
         });
     },
-    [applyTimeline, clearViewRefusal, client, refuseView],
+    [applyTimeline, clearViewRefusal, client, instanceById, refuseView],
   );
 
   /*
@@ -612,6 +645,9 @@ export function useSurfaceRenderer({
             ? [MEDIA_VIEW_OPERATION]
             : viewOperation === undefined ? [] : [viewOperation];
       const viewRefusal = viewRefusals[instance.instanceId];
+      const mapSelection = definitionId === MAP_ID
+        ? pendingMapSelection(viewQueues.current.get(instance.instanceId), instance)
+        : undefined;
       // A player's own state-only writes are answered without a timeline, so the newest of the two is the node's view.
       const nodeState = stateWriter.nodeState(instance.instanceId, instance.stateRevision, instance.state);
       const widgetState: Record<string, unknown> | undefined =
@@ -619,6 +655,7 @@ export function useSurfaceRenderer({
         ? {
             // The view the node holds; the widget draws a change at once and adopts this when it moves.
             ...(nodeState ?? {}),
+            ...(mapSelection === undefined ? {} : { selectedId: mapSelection }),
             ...(definitionId === BOARD_ID && boundAction !== undefined ? { externalBound: true } : {}),
             ...(definitionId === BOARD_ID && actionRun?.message !== undefined ? { actionMessage: actionRun.message, actionTone: actionRun.tone } : {}),
             ...(viewRefusal === undefined ? {} : { message: viewRefusal.message, viewReset: viewRefusal.count }),
@@ -737,7 +774,7 @@ export function useSurfaceRenderer({
                               const input = result?.approvalRequired !== undefined
                                 ? { approvalId: result.approvalRequired.approvalId }
                                 : { outcome: result === undefined
-                                  ? cause instanceof GatewayError && cause.details.outcome === "uncertain" ? "uncertain" : "refused"
+                                  ? cause instanceof GatewayError && pressMayHaveRun(cause.details) ? "uncertain" : "refused"
                                   : result.outcome === "done" ? "done" : "uncertain",
                                   ...(settledInstance.state?.pendingMove && typeof settledInstance.state.pendingMove === "object" && typeof (settledInstance.state.pendingMove as { approvalId?: unknown }).approvalId === "string"
                                     ? { approvalId: (settledInstance.state.pendingMove as { approvalId: string }).approvalId }

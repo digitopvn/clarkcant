@@ -19,6 +19,11 @@ describe("what a node already has", () => {
     expect(availableCredentials({ env: { TYPESAFE_API_KEY: "" }, vault: [] })).toEqual([]);
   });
 
+  it("does not count another provider's key as the TypeSafe key, because Jev cannot use it", () => {
+    // It may count as the OpenRouter decision provider's key, which is what that variable is; never as TypeSafe's.
+    expect(availableCredentials({ env: { OPENROUTER_API_KEY: "set" }, vault: [] })).not.toContain("typesafe");
+  });
+
   it("reports names only, and only ones it knows how to look for", () => {
     const names = availableCredentials({ env: { SOMETHING_ELSE: "set" }, vault: ["unrelated"] });
     expect(names).toEqual([]);

@@ -16,7 +16,7 @@
  */
 
 import { type ProviderAuthPort, providerAuthPort } from "./application/provider-sign-in.ts";
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 
 import {
   type AttachmentRef,
@@ -27,11 +27,14 @@ import {
   type Instant,
   type MessageBlock,
   type Principal,
+  type ReferenceBlock,
   type TurnOrigin,
   type WidgetSemanticDoc,
   modelChangeNeedsGeneration,
+  questionCardBlockSchema,
   redactSecrets,
   uiContextNote,
+  voicePromptFor,
 } from "@clarkcant/contracts";
 
 import {
@@ -65,8 +68,21 @@ import {
 } from "@clarkcant/core";
 
 import { attachmentBrief } from "./attachments.ts";
-import { channelToolWords } from "./channels/channel-tool-gate.ts";
+import { fitHead } from "./card-text.ts";
+import { homepageLaunch, homepageNote, homepageProposal, type HomepageLaunch } from "./homepage-launch.ts";
+import { workStopTarget } from "./work-stop-target.ts";
+import { type VoiceAddition, voiceAddition } from "./voice-steering.ts";
+import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
+import { bindProjectOption, type ProjectFinderDeps } from "./project-finder.ts";
+import { readmePlacement } from "./readme-images-tool.ts";
+import { type ImageToolScope, imageToolScope, localProjectRequest, withheldForImages } from "./tool-disclosure.ts";
+import { FOCUSED_WIDGET_NOTE } from "./widget-perform-tool.ts";
+import { namedTimerFields } from "./scheduled-project-scope.ts";
+import { COMMAND_LIMIT_REFUSAL, allowedWithoutCommands, commandLimitNote, forbidsCommands } from "./turn-command-limit.ts";
+import { wordsBesideReferences } from "./composer-references.ts";
+import { canonicalJson, channelToolWords } from "./channels/channel-tool-gate.ts";
 import { hostText } from "./host-text.ts";
+import { type StatedDataset, type StatedDatasetInput, STATED_DATA_SCHEMA, bindStatedRefs, readStatedData } from "./stated-data.ts";
 import { type ContextReader, type ContextSource, readContextTool } from "./context-bundle.ts";
 import {
   type InstructionTouch,
@@ -118,6 +134,8 @@ export interface ViewDescriptor {
    * names it may use will invent one, and the refusal then costs the user a turn.
    */
   notes?: string;
+  /** The host can compose a numeric input with reversible changes and linked results. */
+  supportsAdjustments?: boolean;
   /**
    * What the model is told once the view is shown, when "it is sample data" would be wrong: a button shows no data,
    * and saying otherwise would have the model describe it as something it is not.
@@ -136,11 +154,15 @@ export interface ViewDescriptor {
 
 export interface ViewRequest {
   props: Record<string, unknown>;
+  /** Validated rows for this layout only. Kept with the composition after all its leaves have been checked. */
+  statedDatasets?: readonly StatedDataset[];
   caption: string;
   at: Instant;
   principal: Principal;
   /** The message this view will be captured into, allocated before the turn. */
   messageId: string;
+  /** The host's receipt for this call within the message. Direct placements have no receipt. */
+  toolCallId?: string;
   /** The conversation the turn belongs to, so a view can be persisted against it. */
   conversationId: string;
   /** Aborted when the turn is stopped, so a build in flight does not persist anything. */
@@ -153,7 +175,7 @@ export interface BackgroundRunInput {
   conversationId: string;
   principal: Principal;
   text: string;
-  /** The supervisor's id for this run, which a stop names. A fresh one is made when absent. */
+  /** The supervisor's id for this run, when it has one. */
   workId?: string;
   /** Aborted when the run is stopped, overruns its deadline or the node shuts down; the reason says which. */
   signal?: AbortSignal;
@@ -189,6 +211,12 @@ export type BackgroundRoute = { provider: string; id: string } | { fallback: Bac
 export const TURN_IDLE_MS = 30 * 60_000;
 export const MAX_IDLE_TURNS = 16;
 
+/** Host-only. Keep the original session's command limit by identity and the live answer observed at speech onset. */
+export interface VoiceSteerTarget {
+  commandLimit: NonNullable<ModelTurnInput["commandLimit"]>;
+  current: () => boolean;
+}
+
 export interface ModelTurn {
   /** What the node is configured to run on, recorded on the card for each reply. */
   selection: ModelSelection;
@@ -197,8 +225,7 @@ export interface ModelTurn {
   /** Whether a view catalog is available, so the interface can say so rather than guess. */
   viewCatalogSize: () => number;
   /**
-   * The conversations a Stop can reach: a turn answering, or one still being set up (a session being created or a model
-   * switch pending).
+   * The conversations a Stop can reach, including a pending setup or a provider retry.
    */
   running: () => string[];
   /**
@@ -207,13 +234,16 @@ export interface ModelTurn {
    * after the setup, so a quick second message never stops the first.
    */
   answering: () => string[];
+  /** Capture one running answer across an asynchronous routing decision, even if Pi reuses the session. */
+  watchAnswer: (conversationId: string) => () => boolean;
   /** Stops the running turn for a conversation, answering whether there was one. */
   interrupt: (conversationId: string) => boolean;
   /**
    * Adds a sentence to the running turn, answering whether it was added. A message whose origin differs from the
-   * running turn's is never added (absent is the person).
+   * running turn's is never added (absent is the person). True means accepted by Pi, not completed.
+   * An uncertain submission rejects. A spoken addition must never fall back to a fresh turn.
    */
-  steer: (conversationId: string, text: string, origin?: TurnOrigin) => Promise<boolean>;
+  steer: (conversationId: string, text: string, origin?: TurnOrigin, voice?: VoiceSteerTarget) => Promise<boolean>;
   /**
    * Runs one request in a worker of its own, answering with what that worker said.
    *
@@ -251,13 +281,13 @@ export interface ModelTurn {
   runningMs: (conversationId: string) => number | undefined;
 
   /**
-   * Stops every background worker this process started, answering how many there were.
+   * Stops remaining background workers, counting only cancellations this sweep starts.
    *
    * The other half of the emergency stop. A background request returns as soon as it is accepted, so this is the only
    * reference to a worker nobody is awaiting — without it a stop would reach the foreground and leave the rest
    * running, which is the shape of an emergency control that cannot be trusted.
    */
-  stopBackgroundSessions: () => Promise<number>;
+  stopBackgroundSessions: (reason?: "stop" | "shutdown") => Promise<number>;
 
   /**
    * The providers and models this node can run, read from the SDK's own catalogue.
@@ -308,6 +338,8 @@ export type ChannelToolGate = (call: {
   language: "vi" | "en";
 }) => { kind: "run" } | { kind: "held"; text: string; hostCard?: Record<string, unknown> };
 
+type VoiceAttempt = NonNullable<ReturnType<typeof voiceAttemptFor>>;
+
 interface Turn {
   sessionId: string;
   /** Text deltas since the last block, not yet turned into a segment. */
@@ -353,8 +385,11 @@ interface Turn {
    * reverse: a session is rebuilt at the turn boundary when the audience changes.
    */
   sessionAudience: SessionAudience;
-  /** Numbers the tool calls this turn made, so a start and an end can name the same widget. */
+  /** A fallback can start its own call sequence after the previous provider already persisted a view. */
+  providerAttempt: number;
+  /** Position within this attempt, for adapters that supply no call ID. */
   toolSequence: number;
+  toolOccurrences: Map<string, number>;
   unsubscribe: () => void;
   /** Aborted when the turn is stopped, so an in-flight build knows not to commit. */
   abort: AbortController;
@@ -416,6 +451,19 @@ interface Turn {
   registeredTools: readonly string[];
   /** The tools the session offers now, or undefined while it still offers everything it was created with. */
   activeTools: readonly string[] | undefined;
+  /** The session's progressive plan before any restriction specific to this message. */
+  plannedTools: readonly string[] | undefined;
+  imageScope: ImageToolScope | undefined;
+  homepage?: HomepageLaunch | undefined;
+  projectTimer: ModelTurnInput["projectTimer"];
+  widgetTarget: ModelTurnInput["widgetTarget"];
+  workStop?: ReturnType<typeof workStopTarget>;
+  /** Shared across retries of one message, never across messages on the same session. */
+  commandLimit: { forbidden: boolean };
+  /** Only an unscoped spoken run can take additions. A retry must not submit a requirement twice. */
+  voiceAdditions: Set<VoiceAddition["kind"]> | undefined;
+  voiceAttempt?: VoiceAttempt;
+  projectLookups: { unresolved: number; lookupOnly: boolean; projects?: ProjectFinderDeps; attachmentIds?: ReadonlySet<string> };
   /** Tools called during the turn that ran last, so the next turn keeps their families. */
   toolsUsed: Set<string>;
   /**
@@ -595,6 +643,35 @@ function untilAborted(signal: AbortSignal, settled: Promise<unknown>): Promise<"
   });
 }
 
+/** Keep live reasoning visible. Only release speculative words once this attempt can no longer be replaced. */
+function voiceAttemptFor(input: ModelTurnInput, stop: AbortSignal) {
+  const revision = input.channel === "voice" ? input.voiceRevision?.() : undefined;
+  if (!revision) return;
+  const blocked = new AbortController();
+  const signal = AbortSignal.any([stop, revision.signal, blocked.signal]);
+  let pending = "";
+  const flush = () => {
+    if (pending && !signal.aborted) input.onEvent?.({ type: "text-delta", text: pending });
+    pending = "";
+  };
+  const attempt = {
+    revision, blocked, signal, flush, dispatched: false,
+    request: {
+      ...input, text: revision.text,
+      onEvent(event: ModelTurnEvent): void {
+        if (signal.aborted) return;
+        if (event.type === "text-delta" && !attempt.dispatched) {
+          pending += event.text;
+          return;
+        }
+        if (event.type === "tool-start" && attempt.dispatched) flush();
+        input.onEvent?.(event);
+      },
+    },
+  };
+  return attempt;
+}
+
 function isTextDelta(event: WorkerEvent): event is WorkerEvent & { type: "text-delta"; delta: string } {
   return event.type === "text-delta";
 }
@@ -663,11 +740,15 @@ async function recapFor(
   conversationId: string,
   query: string,
   allowed: readonly DataClass[],
+  revisedMessageId?: string,
 ): Promise<{ text: string; earlier: string }> {
   if (options.history === undefined) return { text: "", earlier: "" };
   let messages: readonly HistoryMessage[];
   try {
     messages = await options.history(conversationId);
+    // Keep the original in history, but do not send a superseded destination back as guidance.
+    if (revisedMessageId) messages = messages.map((message) =>
+      message.messageId === revisedMessageId ? { ...message, text: query } : message);
   } catch {
     // A brief that cannot be read is not a reason to refuse the turn: the answer is still an answer, only a
     // less informed one, and failing here would turn a storage hiccup into a conversation that stops.
@@ -743,6 +824,136 @@ function flushReasoning(turn: Turn): void {
   });
 }
 
+const STALE_SPOKEN_REQUEST = "This spoken request is no longer current. Do not run it.";
+function canDispatch(turn: Turn, attempt: VoiceAttempt): boolean {
+  return turn.voiceAttempt === attempt && !turn.stopped && !turn.abort.signal.aborted && !attempt.signal.aborted;
+}
+
+/** Pi can propose tools before reading queued steers, or finish a reply while the person is still correcting it. */
+async function checkVoiceRevision(
+  turn: Turn, attempt: VoiceAttempt, tool?: { name: string; params: Record<string, unknown> },
+): Promise<boolean> {
+  if (!canDispatch(turn, attempt)) return false;
+  const { revision } = attempt;
+  try {
+    const decision = Promise.resolve(tool ? revision.beforeTool(tool.name, tool.params) : revision.beforeTool());
+    const allowed = await Promise.race([decision, untilAborted(turn.abort.signal, decision)]);
+    if (allowed === true && canDispatch(turn, attempt)) return true;
+  } catch {
+    // A failed check can authorize neither a tool nor a spoken completion.
+  }
+  // A duplicate proposal must not abort the first dispatch already accepted in the same batch.
+  if (!attempt.dispatched && !revision.dispatched?.()) attempt.blocked.abort();
+  return false;
+}
+
+const PROJECT_LOOKUP_TOOLS = new Set(["find_project", "ask_user", "ask_user_question", "stop_work"]);
+function offeredForLookup(scope: Turn["projectLookups"], name: string): boolean {
+  return PROJECT_LOOKUP_TOOLS.has(name) || (name === "read_attachment" && scope.attachmentIds !== undefined);
+}
+
+const PROJECT_LOOKUP_NOTE =
+  "Use find_project for a local folder lookup in approved roots. Ask for clarification if needed. " +
+  "Even after a match, do not search files, run commands or delegate.";
+
+function bindLookupQuestion(block: Record<string, unknown>): Record<string, unknown> {
+  const id = block.questionId;
+  if (block.type !== "question-card" || typeof id !== "string" || id.startsWith(PROJECT_LOOKUP_QUESTION)) return block;
+  return { ...block, questionId: PROJECT_LOOKUP_QUESTION + id };
+}
+
+// A provider can ask before calling the finder. A form cannot be offered until the final
+// lookup restriction is known, so its live receipt and the saved receipt settle together.
+function settleQuestionCards(turn: Turn, language: "en" | "vi", replied: boolean, emit: Turn["onEvent"]): void {
+  const { segments, projectLookups } = turn;
+  const { projects } = projectLookups;
+  const restricted = projectLookups.lookupOnly || projectLookups.unresolved > 0;
+  for (const [index, segment] of segments.entries()) {
+    if (segment.kind !== "host-card") continue;
+    if (restricted) segment.block = bindLookupQuestion(segment.block);
+    if (projects && segment.block.type === "question-card") {
+      const card = questionCardBlockSchema.safeParse(segment.block).data;
+      if (card?.questionId.startsWith(PROJECT_LOOKUP_QUESTION) && card.options.length) {
+        // A provider may offer one folder twice, with and without the finder's "~/" prefix.
+        const options = card.options.map((option) => bindProjectOption(projects, option))
+          .filter(({ id }, i, all) => all.findIndex((option) => option.id === id) === i);
+        const { prompt, questionType } = card;
+        segment.block = { ...card, options, voicePrompt: fitHead(voicePromptFor({ prompt, questionType, options }), 500) };
+      }
+    }
+    if (segment.block.type !== "form-card") continue;
+
+    const receipt = segments[index + 1];
+    const refused = !replied || turn.stopped
+      ? language === "en" ? "The form was not sent." : "Biểu mẫu chưa được gửi."
+      : !restricted ? undefined : language === "en"
+        ? "I couldn't use that form for this lookup. Please repeat the request with the exact project name in an approved folder."
+        : "Mình không thể dùng biểu mẫu đó để tìm dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
+    if (refused) segments[index] = { kind: "text", text: refused };
+    if (receipt?.kind !== "block" || receipt.block.type !== "tool-activity" || receipt.block.name !== "ask_user") continue;
+    const { toolCallId, result } = receipt.block;
+    if (refused) segments[index + 1] = { kind: "block", block: { ...receipt.block, status: "failed", result: refused } };
+    emit?.({ type: "tool-end", toolCallId, status: refused ? "failed" : "done", result: refused ?? result ?? "" });
+  }
+}
+
+/** The host assigns the receipt before dispatch, separately from the model's arguments. */
+type TurnTool = Omit<ToolDefinition, "execute"> & {
+  execute: (params: Record<string, unknown>, toolCallId: string) => ReturnType<ToolDefinition["execute"]>;
+};
+
+/** Keep provider input out of the 128-character receipt. A string ID and a numeric position never alias. */
+function toolReceipt(turn: Turn, name: string, params: Record<string, unknown>, sdkCallId?: string): string {
+  turn.toolSequence += 1;
+  const { provider, id } = turn.withheld.runs;
+  // Some adapters synthesize IDs from a position that resets in every model response.
+  // Include the view request so a retry of one of those views still identifies it in isolation.
+  const key = canonicalJson([provider, id, turn.providerAttempt, name, sdkCallId || turn.toolSequence,
+    name === "show_view" ? params : null]);
+  const digest = createHash("sha256").update(key).digest("hex");
+  const occurrence = (turn.toolOccurrences.get(digest) ?? 0) + 1;
+  turn.toolOccurrences.set(digest, occurrence);
+  return `${name.slice(0, 51)}-${digest}-${occurrence}`;
+}
+
+/** Recheck every live constraint after a voice hold, including a command limit set while speaking. */
+function toolRefusal(turn: Turn, tool: TurnTool, params: Record<string, unknown>): { text: string } | undefined {
+  if (turn.commandLimit.forbidden && !allowedWithoutCommands(tool.name, params)) return { text: COMMAND_LIMIT_REFUSAL };
+  if (turn.homepage && !homepageProposal(turn.homepage, tool.name, params)) {
+    return { text: turn.homepage.issued ? "The browser request was already submitted. Do not repeat it." :
+      "Not started: only the single host-specified browser command is available. " + homepageNote(turn.homepage) };
+  }
+  const { lookupOnly, unresolved } = turn.projectLookups;
+  const restrictedLookup = lookupOnly || unresolved > 0;
+  if (restrictedLookup) {
+    // A form is submitted as an unrelated message and has no question id to carry the scope.
+    if (tool.name === "ask_user" && Array.isArray(params.fields) && params.fields.length > 0) {
+      return { text: "Use ask_user_question to clarify the approved folder. Do not request a form." };
+    }
+    if (tool.name === "read_attachment" && (typeof params.attachmentId !== "string" ||
+      !turn.projectLookups.attachmentIds?.has(params.attachmentId))) {
+      return { text: "Only files attached to this project request can be read." };
+    }
+    if (!offeredForLookup(turn.projectLookups, tool.name)) {
+      return { text: lookupOnly ? PROJECT_LOOKUP_NOTE :
+        "The project lookup is unresolved. Ask which approved directory to use. Do not search more widely, run commands or delegate." };
+    }
+  }
+  if (turn.projectTimer) {
+    const { name, current } = turn.projectTimer;
+    if (tool.name !== "create_automation" || params.action !== "task" || typeof params.project !== "string" ||
+        params.project.trim().normalize().toLowerCase() !== name.normalize().toLowerCase() ||
+        !namedTimerFields(params) || !current()) {
+      return { text: "Only the exact approved local project timer is available. No action taken. Do not search or delegate." };
+    }
+  }
+  if (turn.imageScope && withheldForImages(turn.imageScope, tool.name)) {
+    if (turn.imageScope === "website") return { text: "Only the project's verified public homepage and an eligible same-site guide can be captured. Ask for clarification. Do not run another tool." };
+    return { text: "Use this message's attachments. Ask the person for any missing destination. Do not search or use a shell." };
+  }
+  return undefined;
+}
+
 /**
  * Wrap a tool so the transcript records what it was asked and what it answered.
  *
@@ -764,25 +975,46 @@ function flushReasoning(turn: Turn): void {
  */
 function withActivity(
   turn: Turn,
-  tool: ToolDefinition,
+  tool: TurnTool,
   rowLanguage: () => "vi" | "en",
   afterCall?: (name: string, params: Record<string, unknown>) => string,
   gate?: ChannelToolGate,
 ): ToolDefinition {
   return {
     ...tool,
-    execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
+    execute: async (params: Record<string, unknown>, sdkCallId?: string): Promise<{ text: string }> => {
+      const attempt = turn.voiceAttempt;
+      // The adapter can propose a tool synchronously as the prompt starts. Steers
+      // already waiting for that prompt must narrow the turn before its first call.
+      if (turn.preparing) await turn.preparing;
       // A call the model issued before it heard the stop is not run: stopping means nothing else happens.
       if (turn.stopped) return { text: "Người dùng đã dừng lượt này; công cụ không được chạy." };
+      const refusal = toolRefusal(turn, tool, params);
+      if (refusal) return refusal;
+      // Use only the platform command built from the host's catalog, including in the approval and audit trail.
+      if (turn.homepage) params = { command: turn.homepage.command };
+      const label = hostText(rowLanguage()).toolLabel(tool.name, tool.label);
+      const heldForVoice = attempt && channelHold(turn, tool.name, label, params, rowLanguage(), gate);
+      if (attempt && !heldForVoice) {
+        if (!await checkVoiceRevision(turn, attempt, { name: tool.name, params }) || !canDispatch(turn, attempt)) {
+          return { text: STALE_SPOKEN_REQUEST };
+        }
+        const changed = toolRefusal(turn, tool, params);
+        if (changed) return changed;
+        attempt.dispatched ||= attempt.revision.dispatched?.() ?? true;
+      }
+      const restrictedLookup = turn.projectLookups.lookupOnly || turn.projectLookups.unresolved > 0;
+      if (turn.homepage) turn.homepage.issued = true;
+      // Even an unexpected attempt that declines must not lead to a different checkout or capture.
+      if (tool.name === "draft_readme_images") turn.imageScope = "readme";
+      if (tool.name === "capture_project_homepage") turn.imageScope = "website";
       turn.toolsUsed.add(tool.name);
-      turn.toolSequence += 1;
-      const toolCallId = `${tool.name}-${turn.toolSequence}`;
+      const toolCallId = toolReceipt(turn, tool.name, params, sdkCallId);
       const startedAt = new Date().toISOString() as Instant;
       // Text written before the call belongs above it, and the call belongs above whatever the model
       // says next: flushing here is what keeps the transcript in the order the turn actually ran.
       flushText(turn);
       flushReasoning(turn);
-      const label = hostText(rowLanguage()).toolLabel(tool.name, tool.label);
       turn.onEvent?.({ type: "tool-start", toolCallId, name: tool.name, label, args: params });
 
       const record = (status: "done" | "failed", result: string): MessageBlock => ({
@@ -800,18 +1032,28 @@ function withActivity(
 
       try {
         // A participant's call beyond the conversation is decided before it runs: only what the owner opened runs.
-        const held = channelHold(turn, tool.name, label, params, rowLanguage(), gate);
-        const answer = held ?? (await tool.execute(params));
-        turn.onEvent?.({ type: "tool-end", toolCallId, status: "done", result: answer.text });
+        const held = attempt ? heldForVoice : channelHold(turn, tool.name, label, params, rowLanguage(), gate);
+        // A proposed id is not evidence that the person selected it. A missing id is a read-only
+        // request for the choices, even if the model is retrying or supplies two calls at once.
+        const unboundStop = !held && tool.name === "stop_work" && !turn.workStop?.take(params.workId);
+        if (attempt && !canDispatch(turn, attempt)) return { text: STALE_SPOKEN_REQUEST };
+        const answer = held ?? (await tool.execute(unboundStop ? {} : params, toolCallId));
+        // A nonzero command exit returns a receipt instead of throwing. The live step
+        // and the saved call must agree with the host's verdict for this run.
+        const status = (tool.name === "start_browser_task" && answer.text.startsWith("Not started:")) || answer.hostBlocks?.some((block) =>
+          block.type === "tool-activity" && block.name === tool.name && block.status === "failed") ? "failed" : "done";
+        if (answer.hostCard?.type !== "form-card" || tool.name !== "ask_user") {
+          turn.onEvent?.({ type: "tool-end", toolCallId, status, result: answer.text });
+        }
         // A card the host built during the call goes in before the call's own receipt: it is the thing the
         // user has to act on, and the receipt is the record that it was asked.
-        if (answer.hostCard !== undefined) {
-          turn.segments.push({ kind: "host-card", block: answer.hostCard });
-        }
-        for (const block of answer.hostBlocks ?? []) {
-          turn.segments.push({ kind: "host-card", block });
-        }
-        turn.segments.push({ kind: "block", block: record("done", answer.text) });
+        const appendCard = (block: Record<string, unknown>) => {
+          // A concurrent exact match can clear the pending check before this reply settles.
+          turn.segments.push({ kind: "host-card", block: restrictedLookup ? bindLookupQuestion(block) : block });
+        };
+        if (answer.hostCard !== undefined) appendCard(answer.hostCard);
+        for (const block of answer.hostBlocks ?? []) appendCard(block);
+        turn.segments.push({ kind: "block", block: record(status, answer.text) });
         // A participant's turn is never handed the owner's project instructions, which is what `afterCall` adds.
         const extra = held !== undefined || turn.channelAuthority?.standing === "participant" ? "" : (afterCall?.(tool.name, params) ?? "");
         return extra === "" ? answer : { ...answer, text: `${answer.text}\n\n${extra}` };
@@ -865,9 +1107,15 @@ function pathOf(params: Record<string, unknown>): string | undefined {
 function showViewParameters(
   views: readonly ViewDescriptor[],
   datasetRefs: readonly string[],
+  takesData: boolean,
 ): Record<string, unknown> {
-  const datasetNote =
+  const held =
     datasetRefs.length === 0
+      ? "This node holds no other datasets."
+      : `Other dataset references that exist: ${datasetRefs.join(", ")} (sample data: never present it as real).`;
+  const datasetNote = takesData
+    ? `A view that draws rows (a chart, a table, a calendar) takes props.datasetRef: name the rows you pass in data. ${held}`
+    : datasetRefs.length === 0
       ? "This node holds no datasets, so pass no dataset reference."
       : `Dataset references that exist: ${datasetRefs.join(", ")}. Use one of these or the view will render nothing.`;
   return {
@@ -892,11 +1140,37 @@ function showViewParameters(
       },
       props: {
         type: "object",
-        description: `Values for the view. These are rendered as sample data, not as live data. ${datasetNote}`,
+        description: `Values for the view. They are shown as what you stated, never as live data. ${datasetNote}`,
       },
+      ...(takesData ? { data: STATED_DATA_SCHEMA } : {}),
     },
   };
 }
+
+/**
+ * When to reach for `show_view`, in the system prompt's guidelines.
+ *
+ * The product promise is that a structured answer comes back as a small app, not a wall of text, and that the person
+ * never has to ask for it. A tool the model merely knows exists is not used for that: it answered a comparison as a
+ * markdown table and only drew a chart when told "as charts". This is the "when", stated once beside the tool.
+ */
+export const SHOW_VIEW_GUIDELINES: readonly string[] = [
+  "When an answer has structure, show it with show_view in the same turn without being asked: a bar or line chart for " +
+    "numbers compared across items or over time, canvas.table@1 for items compared on several attributes, a diagram for " +
+    "a flow or an architecture, a timeline for dated events. Call it once per view when an answer needs several. Keep " +
+    "the written reply to the takeaway; do not repeat every number the view shows.",
+  "Pass gathered numbers in show_view's top-level data. Name them in props.datasetRef on the view or each table or chart leaf in a layout. Never invent or round values " +
+    "to fill a chart, and say where the numbers come from in the caption or the reply.",
+  "Prefer show_view over place_widget or develop_widget for charts, tables and diagrams. Write a widget package only " +
+    "when no view can show what is needed.",
+];
+
+const ADJUSTMENT_GUIDELINE =
+  "For an interactive calculator or slider with linked results, build it here in one show_view call. " +
+  "Use canvas.overview@1 with props.layout and props.state. Wire canvas.input@1 via input.change and adjust for preview and undo. " +
+  "Feed the current key to canvas.details@1 with scale (fixed multiplier) or compare (exact equality). " +
+  "Use the supplied values and bounds. Ask only for essential missing facts. Keep working parts and explain unsupported steps. " +
+  "Never use status or progress cards as placeholders or to announce your own work.";
 
 /**
  * A turn limit in the unit a person says it in: "5 phút" or "1 s", never "300000 ms".
@@ -975,6 +1249,8 @@ export function createModelCatalogue(options: {
 export async function createModelTurn(options: {
   env: NodeJS.ProcessEnv;
   cwd: string;
+  /** Reads the exact accepted local message by id. Absent outside a host that can verify it. */
+  homepageTarget?: (input: ModelTurnInput) => string | undefined;
   /** Injected so a turn can be tested without a provider account. */
   adapter?: PiAdapter;
   /**
@@ -1034,6 +1310,14 @@ export async function createModelTurn(options: {
    */
   datasetRefs?: () => readonly string[];
   /**
+   * Keep rows the model gathered as a dataset the person owns, and say what it is called.
+   *
+   * Without it every chart and table could only draw a dataset the node already held, so the numbers a model had just
+   * researched could not be drawn at all: it answered in prose, or authored a whole widget package to show a bar chart.
+   * Absent, `show_view` takes no `data`.
+   */
+  keepStatedDataset?: (input: StatedDatasetInput) => string;
+  /**
    * Where a worker transcript is written.
    *
    * A conversation turn runs in this process, so its transcript is the one that lets a restart
@@ -1062,10 +1346,18 @@ export async function createModelTurn(options: {
     onEvent: () => ((event: ModelTurnEvent) => void) | undefined;
     /** See `Turn.channel`; read the same way and for the same reason. */
     channel: () => "voice" | "chat";
+    widgetTarget: () => ModelTurnInput["widgetTarget"];
     /** The message this turn's answer is being written as, read at call time: a widget placed now is captured against it. */
     messageId?: () => string | undefined;
+    /** The inbound message, distinct from the reply. A queued request owns its own selection. */
+    userMessageId?: () => string | undefined;
+    signal?: () => AbortSignal | undefined;
     /** See `Turn.origin`; read the same way and for the same reason. */
     origin: () => TurnOrigin | undefined;
+    /** Recheck after asynchronous preflight, including requests already underway when steered. */
+    commandsForbidden: () => boolean;
+    /** The finder binds displayed choices. Only a single exact live match settles this lookup. */
+    beginProjectLookup: (projects?: ProjectFinderDeps) => () => void;
     /** What the model answering this turn may be sent (#433), read at call time: a read tool withholds the rest. */
     allowed?: () => readonly DataClass[];
   }) => readonly ToolDefinition[];
@@ -1097,6 +1389,7 @@ export async function createModelTurn(options: {
     registered: readonly string[];
     current: readonly string[] | undefined;
     usedLastTurn: readonly string[];
+    focusedWidget?: boolean;
   }) => Promise<{ active: readonly string[] | undefined }>;
   /** Told when a tool plan could not be applied, so the session kept the tools it had; for telemetry only. */
   onToolDisclosureFailed?: (input: { conversationId: string; reason: string }) => void;
@@ -1107,12 +1400,18 @@ export async function createModelTurn(options: {
    * turn follows come from the installation that runs it rather than from anything a client sent.
    */
   references?: {
+    workFor?: (conversationId: string, messageId: string) => readonly ReferenceBlock[];
     /** `messageId` is read the same way as `attachments.refsFor`'s. */
     briefFor: (
       conversationId: string,
       skillBody: (name: string, revision: string) => Promise<PiSkillBody>,
       messageId: string | undefined,
     ) => Promise<string>;
+    /**
+     * The skills the same message names by reference, read the same way. The host includes them itself, so pi is not
+     * handed a leading `/skill:<name>` of theirs to expand again (`wordsBesideReferences`).
+     */
+    skillsFor?: (conversationId: string, messageId: string | undefined) => readonly string[];
   };
   /**
    * The widgets a person changed in this conversation, each with what it means now and its revision (#195).
@@ -1192,8 +1491,8 @@ export async function createModelTurn(options: {
    *
    * The choice comes first because it is the more specific statement and the one the UI collects. Without this the
    * picker was a control that stored a value nothing read unless the environment had already given the node a model —
-   * which is the same as a control that does nothing. `options.model` is still called per session below, so a pick
-   * made while the node is running reaches the next conversation.
+   * which is the same as a control that does nothing. `options.model` is still read on every turn below, so a pick
+   * made while the node is running reaches an open conversation from its next message.
    */
   const selection = options.model?.() ?? modelFromEnv(options.env);
   if (selection === undefined) return undefined;
@@ -1217,8 +1516,21 @@ export async function createModelTurn(options: {
   };
   /** The fallbacks, read when a refusal is first met and kept until the next one; the environment's model is last. */
   let fallbackChain: readonly ModelSelection[] = [];
-  const readFallbackChain = async (): Promise<readonly ModelSelection[]> => {
-    const pool = await (options.fallbackModels?.() ?? Promise.resolve([])).catch(() => []);
+  const readFallbackChain = async (
+    stop: AbortSignal, voiceRevision?: ModelTurnInput["voiceRevision"],
+  ): Promise<readonly ModelSelection[] | "stopped"> => {
+    if (stop.aborted) return "stopped";
+    const reading = (options.fallbackModels?.() ?? Promise.resolve([])).catch(() => []);
+    // A replacement can reuse an in-flight provider lookup. Cancellation without a replacement
+    // must release the answer even if the lookup has not returned.
+    let pool: readonly ModelSelection[] | "stopped";
+    do {
+      const revision = voiceRevision?.();
+      if (revision?.signal.aborted) return "stopped";
+      const signal = revision ? AbortSignal.any([stop, revision.signal]) : stop;
+      pool = await Promise.race([reading, untilAborted(signal, reading)]);
+    } while (pool === "stopped" && !stop.aborted && voiceRevision);
+    if (pool === "stopped" || voiceRevision?.().signal.aborted) return "stopped";
     const fromEnv = modelFromEnv(options.env);
     const seen = new Set<string>();
     return [...pool, ...(fromEnv === undefined ? [] : [fromEnv])].filter((model) => {
@@ -1246,8 +1558,20 @@ export async function createModelTurn(options: {
       conversationId: turn.conversationId,
       onEvent: () => turn.onEvent,
       channel: () => turn.channel,
+      widgetTarget: () => turn.widgetTarget,
       messageId: () => turn.messageId,
+      userMessageId: () => turn.userMessageId,
+      signal: () => turn.abort?.signal,
       origin: () => turn.origin,
+      commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden ||
+        turn.projectLookups.lookupOnly || turn.projectLookups.unresolved > 0,
+      beginProjectLookup: (projects) => {
+        // A session survives the message. Capture its counter before any asynchronous refresh.
+        const lookups = turn.projectLookups;
+        if (projects) lookups.projects = projects;
+        lookups.unresolved++;
+        return () => { lookups.unresolved--; };
+      },
       allowed: () => turn.allowed,
     }) ?? [];
   /*
@@ -1280,45 +1604,53 @@ export async function createModelTurn(options: {
    * Apply this turn's tool plan, when there is one.
    *
    * The adapter is only called when the set actually changes, because every change rebuilds the system prompt the
-   * provider caches. A plan that throws leaves the tools as they were: offering what the session already offers is
-   * always a safe answer.
+   * provider caches. A failed plan keeps the previous session plan. Turn-specific restrictions still apply.
    */
-  const discloseTools = async (turn: Turn, conversationId: string, text: string): Promise<void> => {
+  const discloseTools = async (turn: Turn, conversationId: string, text: string, focusedWidget: boolean): Promise<void> => {
     const usedLastTurn = [...turn.toolsUsed];
     turn.toolsUsed.clear();
-    if (options.toolDisclosure === undefined || turn.registeredTools.length === 0) return;
-    let active: readonly string[] | undefined;
-    try {
-      ({ active } = await options.toolDisclosure({
-        conversationId,
-        text,
-        registered: turn.registeredTools,
-        current: turn.activeTools,
-        usedLastTurn,
-      }));
-    } catch {
-      options.onToolDisclosureFailed?.({ conversationId, reason: "plan-failed" });
-      return;
+    if (turn.registeredTools.length === 0) return;
+    let planned = turn.plannedTools;
+    if (options.toolDisclosure !== undefined) {
+      try {
+        const plan = await options.toolDisclosure({
+          conversationId,
+          text,
+          registered: turn.registeredTools,
+          current: planned,
+          usedLastTurn,
+          ...(focusedWidget ? { focusedWidget } : {}),
+        });
+        planned = plan.active ?? planned ?? turn.registeredTools;
+      } catch {
+        options.onToolDisclosureFailed?.({ conversationId, reason: "plan-failed" });
+      }
     }
+    // Keep the session's plan intact. A temporary restriction ends at the next message, including
+    // when progressive disclosure is off or its planner returns no change.
+    const scope = turn.imageScope;
+    let baseline = scope === "website" ? turn.registeredTools : planned ?? turn.registeredTools;
+    if (turn.homepage) baseline = turn.registeredTools.filter((name) => name === "run_command");
+    if (turn.commandLimit.forbidden) {
+      // A mention of commands may have selected only the terminal family. Keep the
+      // safe setup path available, still subject to image and execution restrictions.
+      baseline = turn.registeredTools.filter((name) => allowedWithoutCommands(name) &&
+        (baseline.includes(name) || name === "find_project" || name === "create_automation" || name === "stop_work"));
+    }
+    if (turn.projectLookups.lookupOnly) baseline = turn.registeredTools.filter((name) => offeredForLookup(turn.projectLookups, name));
+    if (turn.projectTimer) baseline = turn.registeredTools.filter((name) => name === "create_automation");
+    const active = scope ? baseline.filter((name) => !withheldForImages(scope, name)) : baseline;
     const offered = turn.activeTools ?? turn.registeredTools;
-    if (active === undefined) {
-      turn.activeTools = offered;
-      return;
+    if (active !== offered && (active.length !== offered.length || active.some((name) => !offered.includes(name)))) {
+      try {
+        await adapter.setActiveTools(turn.sessionId, active);
+      } catch {
+        options.onToolDisclosureFailed?.({ conversationId, reason: "apply-failed" });
+        return;
+      }
     }
-    const same = active.length === offered.length && active.every((name) => offered.includes(name));
-    if (same) {
-      turn.activeTools = [...active];
-      return;
-    }
-    try {
-      await adapter.setActiveTools(turn.sessionId, active);
-    } catch {
-      // Applying is part of the plan: one that cannot be applied leaves the session offering what it offered, and the
-      // turn goes ahead with that rather than failing over a narrower prompt it never needed.
-      options.onToolDisclosureFailed?.({ conversationId, reason: "apply-failed" });
-      return;
-    }
-    turn.activeTools = [...active];
+    turn.plannedTools = planned;
+    turn.activeTools = active;
   };
   const budget = modelBudgetFromEnv(options.env);
   const turnLimitMs = (): number | undefined => options.turnLimitMs?.() ?? budget.maxWallClockMs;
@@ -1349,13 +1681,14 @@ export async function createModelTurn(options: {
   };
   const availability = await adapter.availability();
   const turns = new Map<string, Turn>();
-  /**
-   * Background workers this process started, by the work id the supervisor gave them.
-   *
-   * Held so a stop can reach a worker nobody is awaiting: a background request returns as soon as it is accepted, so
-   * the only reference to that session is the one kept here.
-   */
-  const backgroundSessions = new Map<string, string>();
+  // Keep a stop handle per worker, including sessions started without a supervisor ID.
+  const backgroundStops = new Set<(reason: string) => Promise<void>>();
+  const drainingWorkers = new Set<Promise<void>>();
+  async function stopBackground(reason: string) {
+    const workers = [...backgroundStops];
+    await Promise.all(workers.map((stop) => stop(reason)));
+    return workers.length;
+  }
 
   /*
    * Drop sessions nobody is using: every idle one past the idle limit, then the least recently used past the count.
@@ -1610,21 +1943,29 @@ export async function createModelTurn(options: {
     views: readonly ViewDescriptor[],
     viewById: ReadonlyMap<string, ViewDescriptor>,
     datasetRefs: readonly string[],
-  ): ToolDefinition {
+  ): TurnTool {
+    const keepDataset = options.keepStatedDataset;
+    const adjustable = viewById.get("canvas.overview@1")?.supportsAdjustments;
     return {
       name: SHOW_VIEW_TOOL,
       label: "Hiển thị một khung nhìn",
       description:
-        `Show a visual view in the conversation. Use the exact view name from the list. ` +
-        `The values you pass are shown as sample data, so never describe them as live. ` +
-        (datasetRefs.length === 0
-          ? "This node holds no datasets."
-          : `Available dataset references: ${datasetRefs.join(", ")}.`),
-      parameters: showViewParameters(views, datasetRefs),
+        `Show a visual view in the conversation: a chart, a table, a diagram, a card. Use the exact view name from the list. ` +
+        (adjustable ? "Build interactive calculators with sliders and undo directly in canvas.overview@1. " : "") +
+        `What you pass is shown as what you stated, never as live data. ` +
+        (keepDataset === undefined
+          ? datasetRefs.length === 0
+            ? "This node holds no datasets."
+            : `Available dataset references: ${datasetRefs.join(", ")}.`
+          : "Rows you gathered go in data, under a name that props.datasetRef then uses."),
+      parameters: showViewParameters(views, datasetRefs, keepDataset !== undefined),
       // Without this the SDK omits the tool from the system prompt's "Available tools" list, and a
       // model that cannot see its tools answers with invented tool syntax instead of calling one.
-      promptSnippet: "show_view — show a chart or table in the conversation",
-      execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
+      promptSnippet: adjustable
+        ? "show_view — build an interactive calculator or show a chart, table, diagram or card in the conversation"
+        : "show_view — show a chart, table, diagram or card in the conversation",
+      promptGuidelines: adjustable ? [ADJUSTMENT_GUIDELINE, ...SHOW_VIEW_GUIDELINES] : SHOW_VIEW_GUIDELINES,
+      execute: async (params, toolCallId): Promise<{ text: string }> => {
         const requested = typeof params.view === "string" ? params.view : "";
         const descriptor = viewById.get(requested);
         if (descriptor === undefined) {
@@ -1637,18 +1978,44 @@ export async function createModelTurn(options: {
           // instead of a view that would be captured against nothing.
           return { text: `The view "${requested}" could not be captured: the turn has no message yet.` };
         }
-        const props =
+        const stated = readStatedData(keepDataset === undefined ? undefined : params.data);
+        if (!stated.ok) return { text: `The view "${requested}" was not shown: ${stated.problem}.` };
+        if (keepDataset === undefined && params.data !== undefined) {
+          return { text: `The view "${requested}" was not shown: this node keeps no stated data, so pass no data.` };
+        }
+        const given =
           typeof params.props === "object" && params.props !== null
             ? (params.props as Record<string, unknown>)
             : {};
+        const overview = requested === "canvas.overview@1";
+        if (stated.datasets.length > 0 && given.layout !== undefined && !overview) {
+          return {
+            text: `The view "${requested}" was not shown: use this view on its own, not in a composed layout. To arrange several views use canvas.overview@1 with props.layout.`,
+          };
+        }
+        // Standalone views read by stored id during build. A layout resolves names only against this
+        // call, then captures its datasets and presentation together in the same transaction.
+        const kept = new Map<string, string>();
+        try {
+          if (!overview && keepDataset !== undefined) {
+            for (const dataset of stated.datasets) kept.set(dataset.name, keepDataset({ principalId: principal.principalId, dataset }));
+          }
+        } catch (cause) {
+          return {
+            text: `The view "${requested}" was not shown: the rows could not be kept: ${cause instanceof Error ? cause.message : String(cause)}.`,
+          };
+        }
+        const props = kept.size === 0 ? given : (bindStatedRefs(given, kept) as Record<string, unknown>);
         const caption = typeof params.caption === "string" ? params.caption : descriptor.label;
         try {
           const block = await descriptor.build({
             props,
+            ...(overview && stated.datasets.length > 0 ? { statedDatasets: stated.datasets } : {}),
             caption,
             at: new Date().toISOString() as Instant,
             principal,
             messageId: turn.messageId,
+            toolCallId,
             conversationId: turn.conversationId,
             signal: turn.abort.signal,
           });
@@ -1660,7 +2027,13 @@ export async function createModelTurn(options: {
             text: `The view "${requested}" could not be built: ${cause instanceof Error ? cause.message : String(cause)}.`,
           };
         }
-        return { text: descriptor.shownText ?? `Shown: ${requested}. It is sample data and is labelled that way.` };
+        return {
+          text:
+            descriptor.shownText ??
+            (stated.datasets.length > 0
+              ? `Shown: ${requested}, drawn from the rows you passed, labelled as saved data rather than live.`
+              : `Shown: ${requested}. It is labelled as what you stated, not as live data.`),
+        };
       },
     };
   }
@@ -1729,7 +2102,9 @@ export async function createModelTurn(options: {
       origin: undefined,
       channelAuthority: undefined,
       sessionAudience: "owner",
+      providerAttempt: 0,
       toolSequence: 0,
+      toolOccurrences: new Map(),
       unsubscribe: () => {},
       abort: new AbortController(),
       conversationId,
@@ -1747,6 +2122,13 @@ export async function createModelTurn(options: {
       uiSeen: new Map(),
       registeredTools: [],
       activeTools: undefined,
+      plannedTools: undefined,
+      imageScope: undefined,
+      projectTimer: undefined,
+      widgetTarget: undefined,
+      commandLimit: { forbidden: false },
+      voiceAdditions: undefined,
+      projectLookups: { unresolved: 0, lookupOnly: false },
       toolsUsed: new Set(),
       preparing: undefined,
       touched: [],
@@ -1923,6 +2305,7 @@ export async function createModelTurn(options: {
       turn.uiSeen.clear();
       // A new session starts with every tool its brief names, so a disclosure plan starts over with it.
       turn.activeTools = undefined;
+      turn.plannedTools = undefined;
       turn.sessionCreatedAtMs = Date.now();
       turn.answered = 0;
       turn.recentTexts = [];
@@ -2108,26 +2491,47 @@ export async function createModelTurn(options: {
    * meanwhile or its run has already settled. A steer on its way is recorded on the turn, so the turn does not end until
    * it has landed and been answered.
    */
-  async function steerInto(turn: Turn, text: string, origin: TurnOrigin | undefined): Promise<boolean> {
+  async function steerInto(
+    turn: Turn, text: string, origin: TurnOrigin | undefined, restrict: boolean, voice?: VoiceSteerTarget,
+  ): Promise<boolean> {
     if (!turn.inFlight || turn.sessionId === "") return false;
     if ((origin ?? "person") !== (turn.origin ?? "person")) return false;
-    await turn.preparing;
-    if (!turn.inFlight || turn.stopped || !turn.streaming) return false;
-    // A spoken turn is answered as speech: typed words never join it, they wait for a turn of their own. Read after the
-    // preparation, which is when the turn's channel is set.
-    if (turn.channel === "voice") return false;
+    if (voice && (origin !== "person" || voice.current() !== true)) return false;
+    // A capture needs its own accepted message id and tool restrictions, neither of which a steer can carry.
+    if (localProjectRequest(text) || imageToolScope(text, "chat", []) === "website") return false;
+    const run = turn.ended;
+    if (turn.preparing) await turn.preparing;
+    if (turn.ended !== run || !turn.inFlight || turn.stopped || !turn.streaming || turn.projectTimer || turn.homepage || turn.projectLookups.lookupOnly) return false;
+    // Preparation binds the channel, command limit and tool scope. Typed and spoken words cannot cross channels.
+    const addition = voice && voiceAddition(text);
+    if (voice) {
+      if (!addition || !turn.voiceAdditions || turn.voiceAdditions.has(addition.kind) ||
+        turn.channel !== "voice" || turn.commandLimit !== voice.commandLimit || turn.commandLimit.forbidden ||
+        turn.imageScope || turn.projectLookups.unresolved || voice.current() !== true) return false;
+      text = addition.instruction;
+    } else if (turn.channel === "voice") return false;
     // A sentence the running model may not receive does not join its run: it becomes a turn of its own, which refuses it
     // with the reason rather than sending it. `turn.allowed` is the ceiling this turn's preparation read for the model it
     // runs, and it still holds: a session's model cannot change mid-turn, only at the next turn boundary.
     const model = runningModel(turn.conversationId);
-    if (!enforceSendBoundary({ path: "steer", model, allowed: turn.allowed, texts: [text] }).ok) return false;
+    const sentence = restrict ? promptForTurn({ text, note: commandLimitNote() }) : text;
+    if (!enforceSendBoundary({ path: "steer", model, allowed: turn.allowed, texts: [sentence] }).ok) return false;
+    // Close dispatch before the adapter sees the steer. A subsequent sentence can
+    // never reopen it, even while the adapter is draining queued prompts.
+    turn.workStop?.revoke();
+    turn.commandLimit.forbidden ||= restrict;
+    // Reserve before submission. Losing the adapter's response is not permission to send it again.
+    if (addition) turn.voiceAdditions?.add(addition.kind);
     // Recorded in the same tick as the check above, so the turn's last look for queued steers cannot miss it.
-    const sending = adapter.steer(turn.sessionId, text);
+    const sending = adapter.steer(turn.sessionId, sentence);
     turn.steersPending.add(sending);
     try {
       await sending;
     } finally {
       turn.steersPending.delete(sending);
+    }
+    if (voice && (voice.current() !== true || turn.ended !== run || !turn.inFlight || turn.stopped)) {
+      throw new Error("Could not verify delivery to the original voice turn.");
     }
     return true;
   }
@@ -2137,34 +2541,22 @@ export async function createModelTurn(options: {
    * conversation, and replaced by a new one. A message records the scope when it arrives; one whose scope was aborted
    * while it waited was sent before the Stop, and never starts its turn.
    */
-  const stops = new Map<string, AbortController>();
-  /** How many messages of each conversation are in a turn, waiting included; the scope goes when none is. */
-  const stopHolders = new Map<string, number>();
+  const stops = new Map<string, { controller: AbortController; startedAtMs: number; holders: number }>();
   /** Set by `dispose`: from then on every message is stopped before it starts. */
   let shuttingDown = false;
-  const holdStopScope = (conversationId: string): (() => void) => {
-    stopHolders.set(conversationId, (stopHolders.get(conversationId) ?? 0) + 1);
-    let released = false;
-    return () => {
-      if (released) return;
-      released = true;
-      const left = (stopHolders.get(conversationId) ?? 1) - 1;
-      if (left > 0) {
-        stopHolders.set(conversationId, left);
-        return;
-      }
-      stopHolders.delete(conversationId);
-      stops.delete(conversationId);
+  const holdStopScope = (conversationId: string): { stop: AbortSignal; release: () => void } => {
+    if (shuttingDown) return { stop: AbortSignal.abort(), release: () => undefined };
+    const scope = stops.get(conversationId) ?? { controller: new AbortController(), startedAtMs: Date.now(), holders: 0 };
+    scope.holders++;
+    stops.set(conversationId, scope);
+    return {
+      stop: scope.controller.signal,
+      release: () => {
+        // A newer message may already hold a fresh scope after a Stop.
+        scope.holders--;
+        if (scope.holders === 0 && stops.get(conversationId) === scope) stops.delete(conversationId);
+      },
     };
-  };
-  const stopScope = (conversationId: string): AbortSignal => {
-    if (shuttingDown) return AbortSignal.abort();
-    let scope = stops.get(conversationId);
-    if (scope === undefined) {
-      scope = new AbortController();
-      stops.set(conversationId, scope);
-    }
-    return scope.signal;
   };
 
   /**
@@ -2173,6 +2565,23 @@ export async function createModelTurn(options: {
    * is let go once the adapter hands it over.
    */
   const setups = new Map<string, { controller: AbortController; startedAtMs: number }>();
+
+  // Retire only the claimed provider session. A revision has no authority to stop
+  // another answer, a queued message, or the conversation's shared Stop scope.
+  const stopTurn = (turn: Turn): void => {
+    if (turns.get(turn.conversationId) !== turn) return;
+    turn.stopped = true;
+    turns.delete(turn.conversationId);
+    turn.abort.abort();
+    if (!turn.inFlight) {
+      // The refused prompt already settled. No running turn remains to retire its tools and session.
+      turn.unsubscribe();
+      void disposeSession(turn.sessionId).catch(() => undefined);
+      return;
+    }
+    turn.stopping = adapter.abort(turn.sessionId, "người dùng đã dừng lượt này").catch(() => undefined);
+    turn.settleStop?.();
+  };
 
   type Claim =
     | { kind: "claimed"; turn: Turn; prepared: () => void; endRun: () => void }
@@ -2208,10 +2617,11 @@ export async function createModelTurn(options: {
 
     const controller = new AbortController();
     setups.set(conversationId, { controller, startedAtMs: Date.now() });
+    const setup = AbortSignal.any([controller.signal, stop]);
     const work = (async (): Promise<Claim> => {
-      const turn = await turnFor(conversationId, principal, controller.signal);
+      const turn = await turnFor(conversationId, principal, setup);
       // Ended while the session was being found: nothing is claimed, so nothing is left looking busy.
-      if (controller.signal.aborted) return { kind: "stopped" };
+      if (setup.aborted) return { kind: "stopped" };
       if (turn.inFlight) return { kind: "running", turn };
       // Running from here: a Stop reaches it, and a message steered meanwhile waits for `preparing` and then joins the
       // session that is actually prompted. The origin is the claim's, so a message arriving next is compared with it.
@@ -2226,6 +2636,8 @@ export async function createModelTurn(options: {
           done = true;
           turn.inFlight = false;
           turn.streaming = false;
+          turn.widgetTarget = undefined;
+          turn.voiceAdditions = undefined;
           resolve();
         };
       });
@@ -2252,7 +2664,7 @@ export async function createModelTurn(options: {
             timedOut = true;
             controller.abort();
           }, limitMs);
-    const outcome = Promise.race([work, untilAborted(controller.signal, settled)]);
+    const outcome = Promise.race([work, untilAborted(setup, settled)]);
     preparing.set(conversationId, outcome);
     try {
       const result = await outcome;
@@ -2272,7 +2684,11 @@ export async function createModelTurn(options: {
   }
 
   /** One message's turn; see `answer`, which holds the conversation's stop scope around it. */
-  const answerHeld = async (input: ModelTurnInput): Promise<ModelTurnReply> => {
+  const answerHeld = async (
+    received: ModelTurnInput, commandLimit: Turn["commandLimit"], projectLookups: Turn["projectLookups"], stop: AbortSignal,
+    providerAttempt: number, workStop: Turn["workStop"], homepage: HomepageLaunch | undefined, attempt?: VoiceAttempt,
+  ): Promise<ModelTurnReply> => {
+    let input = received;
     if (!availability.available) {
       throw new Error(
         `this node is configured for ${describe()} but that model is not reachable: ${availability.reason ?? "no reason given"}`,
@@ -2289,8 +2705,6 @@ export async function createModelTurn(options: {
      * message or a Stop arriving meanwhile must see a turn in flight: a second message is steered rather than started
      * alongside, and a Stop is honoured — the prompt below is then never sent.
      */
-    // The Stop scope this message arrived under: a Stop from here on means it never starts.
-    const stop = stopScope(input.conversationId);
     const stoppedBeforeStart = (): ModelTurnReply => ({
       text: "",
       segments: [],
@@ -2304,10 +2718,16 @@ export async function createModelTurn(options: {
     /*
      * Only bare words can join a running turn. A message with guidance (an approval's continuation, an answered
      * question), data, attachments or references is read for a prompt of its own, and a steer would carry its words
-     * without them; a spoken one is answered as speech, not folded into a typed reply.
+     * without them. A spoken message is answered as speech. A provider retry with a pending
+     * or failed project lookup must also keep its own dispatch limits.
      */
     const steerable =
-      (input.note ?? "") === "" && (input.data ?? "") === "" && input.attached !== true && input.channel !== "voice";
+      !projectLookups.lookupOnly && projectLookups.unresolved === 0 &&
+      !homepage && !input.projectTimer && !input.widgetTarget && (input.note ?? "") === "" &&
+      (input.data ?? "") === "" &&
+      input.dataAtStart === undefined &&
+      input.attached !== true &&
+      input.channel !== "voice";
     let claimed = await claimTurn(input.conversationId, input.principal, input.origin, stop);
     /*
      * A turn is already running. A second prompt on a session that is answering is refused by Pi, and it would make
@@ -2318,7 +2738,7 @@ export async function createModelTurn(options: {
     while (claimed.kind !== "claimed") {
       if (claimed.kind === "stopped") return stoppedBeforeStart();
       const running = claimed.turn;
-      if (steerable && (await steerInto(running, input.text, input.origin))) {
+      if (steerable && (await steerInto(running, input.text, input.origin, commandLimit.forbidden))) {
         return {
           text: "",
           segments: [],
@@ -2332,13 +2752,28 @@ export async function createModelTurn(options: {
       if ((await Promise.race([ended, untilAborted(stop, ended)])) === "stopped") return stoppedBeforeStart();
       claimed = await claimTurn(input.conversationId, input.principal, input.origin, stop);
     }
+    // Read now that this turn holds the conversation: what it describes may have changed while it waited. A hook that
+    // throws gives no data rather than an error here, before the run's `finally`, that would keep the conversation busy.
+    const atStart = ((): string => {
+      try {
+        return input.dataAtStart?.()?.trim() ?? "";
+      } catch {
+        return "";
+      }
+    })();
+    if (atStart !== "") input = { ...input, data: [input.data?.trim() ?? "", atStart].filter((part) => part !== "").join("\n\n") };
     const turn = claimed.turn;
     const preparedResolve = claimed.prepared;
     const endRun = claimed.endRun;
+    const cancelAttempt = () => stopTurn(turn);
     // Whatever ends this run below — a reply, a failure, a Stop, or a throw nobody planned for — ends it here too, so
     // the conversation never keeps a turn that nothing is running.
     let timer: NodeJS.Timeout | undefined;
     try {
+      if (stop.aborted || turn.stopped) {
+        cancelAttempt();
+        return stoppedBeforeStart();
+      }
       turn.startedAtMs = startedAt;
       // Cleared before the prompt rather than after, so a turn that throws still leaves the
       // buffer empty for the next one instead of prepending the previous reply to it.
@@ -2351,18 +2786,32 @@ export async function createModelTurn(options: {
       turn.onEvent = input.onEvent;
       turn.channel = input.channel ?? "chat";
       turn.origin = input.origin;
+      turn.workStop = workStop;
+      turn.commandLimit = commandLimit;
+      turn.projectLookups = projectLookups;
+      turn.projectTimer = input.projectTimer;
+      turn.widgetTarget = input.widgetTarget;
+      turn.homepage = undefined;
       turn.channelAuthority = input.channelAuthority;
+      turn.providerAttempt = providerAttempt;
       turn.toolSequence = 0;
+      turn.toolOccurrences.clear();
       turn.abort = new AbortController();
       turn.stopped = false;
       turn.stopping = undefined;
       const stopRequested = new Promise<void>((resolve) => {
         turn.settleStop = resolve;
       });
+      if (attempt) {
+        turn.voiceAttempt = attempt;
+        stop.addEventListener("abort", cancelAttempt, { once: true });
+      }
       // At the turn boundary, before anything is read: a rebuilt session is fresh, so the recap below briefs it. Any
       // failure of the policy is reuse, which is what the session would have done without it. The claim never hands
       // over a running turn, so the policy always sees one that is not.
-      const policy = await applySessionPolicy(turn, input.text, false).catch(() => undefined);
+      const deciding = applySessionPolicy(turn, input.text, false).catch(() => undefined);
+      const policy = await (attempt ? Promise.race([deciding, stopRequested]) : deciding);
+      if (attempt && turn.stopped) return stoppedBeforeStart();
       /*
        * A session holds whatever its earlier turns were given, so whose turn this is decides which session answers it.
        * A participant's turn never runs on a session made for the owner: it gets one made for a participant, and a
@@ -2407,18 +2856,30 @@ export async function createModelTurn(options: {
       try {
         // Read once, before the prompt, from the message the conductor has already stored — this turn's own message by
         // its id, never the newest one: a turn that waited may start after a later message was stored.
-        attachmentPart =
-          options.attachments === undefined
-            ? ""
-            : attachmentBrief({
-                refs: options.attachments.refsFor(input.conversationId, input.userMessageId),
-                dataDir: options.attachments.dataDir,
-              });
+        const refs = options.attachments?.refsFor(input.conversationId, input.userMessageId) ?? [];
+        turn.voiceAdditions = !attempt && input.channel === "voice" && input.origin === "person" && input.principal.kind === "user" &&
+          input.commandLimit && !input.attached && !refs.length && !input.widgetTarget && !input.data && !input.dataAtStart &&
+          !input.channelAuthority && !turn.workStop ? new Set() : undefined;
+        turn.imageScope = imageToolScope(input.text, turn.channel, refs);
+        // Without a host binding even a named timer can only look up the project.
+        // A file or @ reference adds context, never permission to search the machine.
+        // Pin the accepted message's file ids before the first provider call, including on fallback.
+        if (!projectLookups.lookupOnly && !turn.projectTimer && turn.imageScope !== "website" &&
+          !(turn.imageScope === "readme" && readmePlacement(input.text)) && localProjectRequest(input.text)) {
+          projectLookups.lookupOnly = true;
+          if (input.attached || refs.length) projectLookups.attachmentIds = new Set(refs.map((ref) => ref.attachmentId));
+        }
+        // A recognized lookup can use the selected image as context. Keep an earlier
+        // clarification's restrictions when this message only answers its question.
+        if (projectLookups.attachmentIds) turn.imageScope = undefined;
+        if (!refs.length && !turn.imageScope && !turn.workStop && !projectLookups.lookupOnly && !projectLookups.unresolved &&
+          !turn.commandLimit.forbidden) turn.homepage = homepage;
+        attachmentPart = options.attachments === undefined ? "" : attachmentBrief({ refs, dataDir: options.attachments.dataDir });
         // Side by side rather than one after another, so a turn waits for the slowest of them and not their sum.
-        [recap, memoryPart, referencePart] = await Promise.all([
+        const reading = Promise.all([
           // A participant's session starts without the conversation's history: the recap is the owner's thread, not theirs.
           fresh && !participant
-            ? recapFor(options, input.conversationId, input.text, allowed)
+            ? recapFor(options, input.conversationId, input.text, allowed, attempt && input.userMessageId)
             : Promise.resolve({ text: "", earlier: "" }),
           // Read fresh every turn, not captured once: a record the person deleted must stop being sent on the next
           // turn, which is what the Memory tab's promise to let them see the source and delete it has to mean.
@@ -2437,8 +2898,13 @@ export async function createModelTurn(options: {
                 (name, revision) => adapter.skillBody(name, revision),
                 input.userMessageId,
               ),
-          discloseTools(turn, input.conversationId, input.text),
+          // Only the host's voice guidance and a still-current offer establish focus. Never scan widget data for hints.
+          discloseTools(turn, input.conversationId, input.text,
+            input.channel === "voice" && atStart !== "" && input.note?.includes(FOCUSED_WIDGET_NOTE) === true),
         ]);
+        const prepared = await (attempt ? Promise.race([reading, stopRequested]) : reading);
+        if (!prepared) return stoppedBeforeStart();
+        [recap, memoryPart, referencePart] = prepared;
       } catch (cause) {
         // Nothing was sent: the turn was never running as far as anyone else is concerned.
         endRun();
@@ -2455,8 +2921,6 @@ export async function createModelTurn(options: {
         const sessionId = turn.sessionId;
         const metrics = turnMetrics({ adapter, sessionId, elapsedMs, model: runsOn().id });
         turn.lastUsedAtMs = Date.now();
-        turn.unsubscribe();
-        void (turn.stopping ?? Promise.resolve()).then(() => disposeSession(sessionId)).catch(() => undefined);
         return {
           text: "",
           segments: [],
@@ -2468,9 +2932,6 @@ export async function createModelTurn(options: {
           // The prompt was never sent.
           stoppedDetail: notStarted(),
         };
-      } finally {
-        preparedResolve();
-        turn.preparing = undefined;
       }
       // Built here rather than at the call, because `note` is optional under exactOptionalPropertyTypes: a
       // present key holding undefined is a different type from an absent key, and only one of them means
@@ -2478,8 +2939,22 @@ export async function createModelTurn(options: {
       // The session's instruction code, said once in the host's own guidance before any block can carry it: on the first
       // turn the session is prompted, and only while conditional instructions are on.
       const statesNonce = options.instructions !== undefined && !turn.nonceStated && !participant;
+      const imageNote = turn.imageScope === undefined || turn.imageScope === "local-search" ? ""
+        : turn.imageScope === "website"
+          ? "For a direct request to screenshot one named project's website, use only capture_project_homepage with the exact project name. " +
+            "If queued, acknowledge only the public views listed in the tool receipt for review. Mention other work only if requested and clearly say it has not started. " +
+            "Do not poll, use a shell, search, open another browser, or claim completion. If unclear or refused, ask for the exact project name in words."
+        : turn.imageScope === "readme" && (turn.activeTools ?? turn.registeredTools).includes("draft_readme_images")
+          ? "For a README image edit, use draft_readme_images directly with the project name the person gave. " +
+            "If queued, acknowledge the background task immediately without polling. If refused, ask for clarification. Never guess another checkout."
+          : "Use the selected attachments. If the destination is unclear, ask the person. Do not guess a project or search the machine.";
       const note = withRecap(
-        [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : ""].filter((part) => part !== "").join("\n\n"),
+        [recap.text, statesNonce ? instructionsNonceNote(turn.instructionNonce) : "", imageNote,
+          turn.homepage ? homepageNote(turn.homepage) : "",
+          projectLookups.lookupOnly ? PROJECT_LOOKUP_NOTE : "",
+          projectLookups.attachmentIds?.size ? "Use only the files attached to this request. For a question about their contents, read those files directly." : "",
+          turn.projectTimer ? "The host verified the named local project. Use create_automation with the exact project name from the request and only read and local-write effects. Do not use a path, search, or delegate." : "",
+          commandLimit.forbidden ? commandLimitNote() : ""].filter((part) => part !== "").join("\n\n"),
         input.note,
       );
       // What the session had been told before this prompt was put together, so a prompt that is not sent leaves the
@@ -2581,7 +3056,9 @@ export async function createModelTurn(options: {
       // What this run's system prompt is given of the person's instructions: the value checked above, for this session.
       pinPersonal(promptedSession, personal);
       const promptText = promptForTurn({
-        text: input.text,
+        text: participant
+          ? input.text
+          : wordsBesideReferences(input.text, options.references?.skillsFor?.(input.conversationId, input.userMessageId) ?? []),
         ...(note === undefined ? {} : { note }),
         ...(brief === "" ? {} : { brief }),
         ...(data === "" ? {} : { data }),
@@ -2621,12 +3098,21 @@ export async function createModelTurn(options: {
       // A Stop that arrived while the prompt was being prepared means the prompt is never sent.
       if (!turn.stopped) turn.streaming = true;
       const prompted = turn.stopped ? Promise.resolve() : runAndDrain();
+      preparedResolve();
+      turn.preparing = undefined;
       // A stop settles the race before the provider does, and whatever the provider says afterwards is already
       // answered; left unobserved, its rejection would surface as an unhandled one.
       prompted.catch(() => undefined);
 
       try {
         await Promise.race([prompted, deadline, stopRequested]);
+        // Keep the original claim and Stop listener while an unfinished correction can still
+        // replace a text-only answer or a reply based on lookups. An empty refusal can fail over.
+        if (attempt && !attempt.dispatched && !turn.stopped &&
+            (turn.pending.length || turn.segments.length || turn.reasoning.length)) {
+          if (timer !== undefined) clearTimeout(timer);
+          if (!await checkVoiceRevision(turn, attempt)) cancelAttempt();
+        }
       } catch (cause) {
         /*
          * A failed turn takes its session with it.
@@ -2673,6 +3159,7 @@ export async function createModelTurn(options: {
         turn.lastLatencyMs = Date.now() - startedAt;
         turn.recentTexts.push(input.text.slice(0, 2_000));
         if (turn.recentTexts.length > SESSION_POLICY_LIMITS.recentTexts) turn.recentTexts.shift();
+        settleQuestionCards(turn, language(), replied, input.onEvent);
       }
 
       // Trailing prose after the last view, and reasoning that never got closed by a later block.
@@ -2689,8 +3176,6 @@ export async function createModelTurn(options: {
       if (turn.stopped) {
         // Read before the session goes: the tokens a stopped turn spent are still worth reporting.
         const metrics = turnMetrics({ adapter, sessionId: promptedSession, elapsedMs, model: runsOn().id });
-        turn.unsubscribe();
-        void (turn.stopping ?? Promise.resolve()).then(() => disposeSession(promptedSession)).catch(() => undefined);
         // Stopped with nothing said yet is still an answer: the person asked for the stop, so it is not a failure.
         return { text, segments, provider: runsOn().provider, model: runsOn().id, elapsedMs, metrics, stopped: true };
       }
@@ -2744,8 +3229,22 @@ export async function createModelTurn(options: {
       };
     } finally {
       if (timer !== undefined) clearTimeout(timer);
+      if (attempt) {
+        stop.removeEventListener("abort", cancelAttempt);
+        delete turn.voiceAttempt;
+      }
+      if (turn.stopped) {
+        const sessionId = turn.sessionId;
+        turn.unsubscribe();
+        void (turn.stopping ?? Promise.resolve()).then(() => disposeSession(sessionId)).catch(() => undefined);
+      }
       endRun();
+      // A handoff normally keeps the Turn and its tool closures. A refused voice
+      // attempt must never see the next prompt's revision through those closures.
+      if (attempt && turn.refused) stopTurn(turn);
+      if (attempt && turns.get(turn.conversationId) !== turn) turn.stopped = true;
       preparedResolve();
+      turn.preparing = undefined;
       turn.settleStop = undefined;
       turn.onEvent = undefined;
     }
@@ -2762,16 +3261,18 @@ export async function createModelTurn(options: {
     skills: (): Promise<readonly PiSkill[]> => adapter.skills(),
     skillBody: (name: string, revision: string): Promise<PiSkillBody> => adapter.skillBody(name, revision),
 
-    /** The conversations a Stop can reach: answering, or still being set up. */
-    running: (): string[] => [
-      ...new Set([
-        ...[...turns.values()].filter((turn) => turn.inFlight).map((turn) => turn.conversationId),
-        ...setups.keys(),
-      ]),
-    ],
+    /** A Stop can also reach a message between attempts, while no session is answering or being set up. */
+    running: (): string[] => [...stops.keys()],
 
     /** The conversations whose turn is answering; a setup alone is not one. */
     answering: (): string[] => [...turns.values()].filter((turn) => turn.inFlight).map((turn) => turn.conversationId),
+
+    watchAnswer: (conversationId) => {
+      // A claim replaces the completion promise even when it keeps the same Turn and Pi session.
+      const turn = turns.get(conversationId);
+      const run = turn?.ended;
+      return () => !!turn && turns.get(conversationId) === turn && turn.inFlight && !turn.stopped && turn.ended === run;
+    },
 
     /**
      * Stops the running turn for a conversation, answering whether there was one.
@@ -2786,18 +3287,16 @@ export async function createModelTurn(options: {
      */
     interrupt: (conversationId: string): boolean => {
       // Every message waiting for this conversation was sent before the Stop: none of them starts its turn.
-      stops.get(conversationId)?.abort();
+      const scope = stops.get(conversationId);
+      if (scope === undefined) return false;
       stops.delete(conversationId);
+      scope.controller.abort();
       // A setup still finding or creating the session ends here, and lets that session go when it arrives.
       const setup = setups.get(conversationId);
       setup?.controller.abort();
       const turn = turns.get(conversationId);
-      if (turn === undefined || !turn.inFlight) return setup !== undefined;
-      turn.stopped = true;
-      turn.abort.abort();
-      turns.delete(conversationId);
-      turn.stopping = adapter.abort(turn.sessionId, "người dùng đã dừng lượt này").catch(() => undefined);
-      turn.settleStop?.();
+      if (turn === undefined || (!turn.inFlight && !turn.refused)) return true;
+      stopTurn(turn);
       return true;
     },
 
@@ -2811,16 +3310,16 @@ export async function createModelTurn(options: {
      * person, past "Ask me first", and would be recorded as the person's. A message of another origin answers false,
      * so the caller makes it a turn of its own with its own origin.
      */
-    steer: async (conversationId: string, text: string, origin?: TurnOrigin): Promise<boolean> => {
+    steer: async (conversationId, text, origin, voice) => {
       const turn = turns.get(conversationId);
-      return turn === undefined ? false : await steerInto(turn, text, origin);
+      return turn === undefined ? false : await steerInto(turn, text, origin, forbidsCommands(text), voice);
     },
 
     runningMs: (conversationId: string): number | undefined => {
       const turn = turns.get(conversationId);
       if (turn?.inFlight === true && turn.startedAtMs !== undefined) return Date.now() - turn.startedAtMs;
-      const setup = setups.get(conversationId);
-      return setup === undefined ? undefined : Date.now() - setup.startedAtMs;
+      const startedAt = setups.get(conversationId)?.startedAtMs ?? stops.get(conversationId)?.startedAtMs;
+      return startedAt === undefined ? undefined : Date.now() - startedAt;
     },
 
     workerModel: async (
@@ -2873,7 +3372,6 @@ export async function createModelTurn(options: {
 
     runInBackground: async (input: BackgroundRunInput): Promise<string> => {
       const signal = input.signal;
-      const workId = input.workId ?? `bg-${input.conversationId}-${String(Date.now())}`;
       signal?.throwIfAborted();
       // What the host retrieved for this request, read before the session exists because its one tool is part of how
       // the session is created. A retrieval that fails is a run without it, not a run that fails.
@@ -2971,17 +3469,27 @@ export async function createModelTurn(options: {
         model: runsOn,
         ...(input.maxTokens === undefined ? {} : { maxTokens: input.maxTokens }),
       });
-      backgroundSessions.set(workId, handle.sessionId);
       pinPersonal(handle.sessionId, personal);
       let said = "";
+      let providerFailed = false;
       const unsubscribe = adapter.subscribe(handle.sessionId, (event) => {
         if (event.type === "text-delta") said += event.delta;
+        if (event.type === "error") providerFailed = true;
       });
-      // The supervisor's stop, deadline and shutdown all arrive as this signal; the worker is aborted with the reason's
-      // own words so the adapter's record says why.
+      // The supervisor and the emergency backstop can reach the same worker in one turn.
+      // Keep the first reason and let shutdown join the abort before releasing the session.
+      const release = () => disposeSession(handle.sessionId).catch(() => undefined);
+      const stop = (reason: string): Promise<void> => {
+        if (!backgroundStops.delete(stop)) return Promise.resolve();
+        const draining = adapter.abort(handle.sessionId, reason).catch(() => undefined)
+          .then(release).finally(() => drainingWorkers.delete(draining));
+        drainingWorkers.add(draining);
+        return draining;
+      };
+      backgroundStops.add(stop);
       const onAbort = (): void => {
         const reason = signal?.reason instanceof Error ? signal.reason.message : "việc nền đã bị dừng";
-        void adapter.abort(handle.sessionId, reason).catch(() => undefined);
+        void stop(reason);
       };
       signal?.addEventListener("abort", onAbort, { once: true });
       try {
@@ -2991,12 +3499,16 @@ export async function createModelTurn(options: {
         await adapter.prompt(handle.sessionId, promptForTurn({ text: input.text, ...(data === "" ? {} : { data }) }));
         // A prompt that settles quietly after an abort is still a stopped run, not a result to report.
         signal?.throwIfAborted();
+        if (!backgroundStops.has(stop)) throw new DOMException("The background worker was stopped.", "AbortError");
+        // Pi can resolve a failed prompt after streaming partial text. Only a successful run may publish its reply.
+        // Provider diagnostics can echo credentials. The conversation and inbox persist this message.
+        if (providerFailed) throw new Error(language() === "vi"
+          ? "nhà cung cấp mô hình đã báo lỗi. Hãy thử lại hoặc chọn mô hình khác."
+          : "the model provider reported an error. Retry or choose another model.");
       } finally {
         signal?.removeEventListener("abort", onAbort);
         unsubscribe();
-        backgroundSessions.delete(workId);
-        // Disposed whatever happened: a worker nobody will ask again is a provider connection held open for nothing.
-        void disposeSession(handle.sessionId).catch(() => undefined);
+        if (backgroundStops.delete(stop)) void release();
       }
       return said.trim();
     },
@@ -3007,27 +3519,40 @@ export async function createModelTurn(options: {
      * The other half of the emergency stop. Aborted *and* disposed, in that order, because an abort that leaves the
      * session registered would let a later turn reach a worker the person has already stopped.
      */
-    stopBackgroundSessions: async (): Promise<number> => {
-      const started = [...backgroundSessions.entries()];
-      for (const [workId, sessionId] of started) {
-        backgroundSessions.delete(workId);
-        await adapter.abort(sessionId, "người dùng đã dừng công việc đang chạy").catch(() => undefined);
-        void disposeSession(sessionId).catch(() => undefined);
-      }
-      return started.length;
-    },
+    stopBackgroundSessions: (reason) => stopBackground(reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng công việc đang chạy"),
 
     async answer(input: ModelTurnInput): Promise<ModelTurnReply> {
       // The conversation's stop scope is held while this message is anywhere in its turn, waiting included, and let go
       // once nothing holds it: an idle conversation keeps no scope.
-      const release = holdStopScope(input.conversationId);
+      const { stop, release } = holdStopScope(input.conversationId);
+      const startedAt = Date.now();
       try {
         const tried: { model: string; reason: string }[] = [];
+        const commandLimit = input.channel === "voice" && input.commandLimit ? input.commandLimit : { forbidden: false };
+        commandLimit.forbidden ||= forbidsCommands(input.text);
+        const workStop = input.channelAuthority?.standing === "participant" || input.projectLookupOnly ? undefined
+          : workStopTarget(input, options.references?.workFor);
+        const projectLookups = { unresolved: 0, lookupOnly: input.projectLookupOnly === true };
+        const acceptedHomepage = options.homepageTarget?.(input);
+        const stopped = (): ModelTurnReply => {
+          const { provider, id } = runningModel(input.conversationId);
+          return { text: "", segments: [], provider, model: id, elapsedMs: Date.now() - startedAt, stopped: true };
+        };
         for (;;) {
+          // A provider retry and a correction both read the latest full request, under the
+          // same accepted message and Stop scope. Never retry an effect whose outcome is uncertain.
+          const attempt = voiceAttemptFor(input, stop);
+          if (attempt?.signal.aborted) return stopped();
+          const homepage = homepageLaunch(acceptedHomepage, attempt?.revision);
+          if (attempt) commandLimit.forbidden ||= forbidsCommands(attempt.request.text);
           let reply: ModelTurnReply;
           try {
-            reply = await answerHeld(input);
+            reply = await answerHeld(attempt?.request ?? input, commandLimit, projectLookups, attempt?.signal ?? stop,
+              tried.length, workStop, homepage, attempt);
           } catch (cause) {
+            if (attempt?.dispatched || homepage?.issued) throw cause;
+            if (attempt?.revision.signal.aborted) continue;
+            if (attempt?.signal.aborted) return stopped();
             /*
              * The fallback this refusal moved to may not receive what the message carries: the send boundary holds on a
              * fallback as on the chosen model, so nothing went to it. The person hears both — why the chosen model did
@@ -3043,7 +3568,9 @@ export async function createModelTurn(options: {
             if (!(cause instanceof ProviderRefusal)) throw cause;
             tried.push({ model: cause.model, reason: cause.reason });
             refusals.set(cause.model, { reason: cause.reason, untilMs: Date.now() + REFUSAL_COOLDOWN_MS });
-            fallbackChain = await readFallbackChain();
+            const chain = await readFallbackChain(stop, attempt && input.voiceRevision);
+            if (chain === "stopped" || stop.aborted) return stopped();
+            fallbackChain = chain;
             const next = chosenModel() ?? selection;
             // Nothing left that has not refused, or as many models as one message may cost: the person hears all of it.
             if (refusalOf(next) !== undefined || tried.length >= MAX_MODELS_PER_MESSAGE) {
@@ -3054,6 +3581,9 @@ export async function createModelTurn(options: {
             );
             continue;
           }
+          if (attempt?.revision.signal.aborted && !attempt.dispatched) continue;
+          if (attempt?.signal.aborted && !attempt.dispatched) return stopped();
+          attempt?.flush();
           // Answered on another model while the chosen one is paused: said on the reply, never left to be guessed.
           const preferred = options.model?.() ?? selection;
           const refusal = refusalOf(preferred);
@@ -3078,7 +3608,7 @@ export async function createModelTurn(options: {
       // Every message still waiting is stopped before it starts, and none that arrives now starts: nothing begins
       // during shutdown.
       shuttingDown = true;
-      for (const scope of stops.values()) scope.abort();
+      for (const scope of stops.values()) scope.controller.abort();
       stops.clear();
       // A setup still under way lets its session go when the adapter hands it over, rather than adopting it.
       for (const setup of setups.values()) setup.controller.abort();
@@ -3088,11 +3618,8 @@ export async function createModelTurn(options: {
         await disposeSession(turn.sessionId).catch(() => undefined);
       }
       turns.clear();
-      for (const [workId, sessionId] of [...backgroundSessions.entries()]) {
-        backgroundSessions.delete(workId);
-        await adapter.abort(sessionId, "node đang tắt").catch(() => undefined);
-        await disposeSession(sessionId).catch(() => undefined);
-      }
+      await stopBackground("node đang tắt");
+      await Promise.all(drainingWorkers);
     },
   };
 }

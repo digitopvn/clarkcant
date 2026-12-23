@@ -1,3 +1,5 @@
+import type { VoiceActivity } from "./provider.ts";
+
 /**
  * The Gemini Live wire, in one file.
  *
@@ -17,14 +19,8 @@
 export const GEMINI_LIVE_ENDPOINT =
   "wss://generativelanguage.googleapis.com/ws/google.ai.generativelanguage.v1beta.GenerativeService.BidiGenerateContent";
 
-/**
- * The model this repository pins.
- *
- * Measured, not remembered: `plans/reports/verification-260917-0957-gemini-live-handshake.md`
- * resolves it from the provider catalogue. Its extended-thinking sibling is a *different model
- * id* rather than a parameter, which is why no thinking field is ever sent.
- */
-export const DEFAULT_LIVE_MODEL = "gemini-3.8-live";
+/** Verified on BidiGenerateContent. An explicit model always wins, including on reconnect. */
+export const DEFAULT_LIVE_MODEL = "gemini-live-1";
 
 /** What the provider accepts as input: raw PCM16, 16 kHz, mono, little-endian. */
 export const LIVE_INPUT_MIME = "audio/pcm;rate=16000";
@@ -47,6 +43,10 @@ export const SILENCE_BEFORE_TURN_END_MS = 400;
 
 export type VoiceRole = "user" | "assistant" | "system";
 
+const USAGE_FIELDS = ["promptTokenCount", "responseTokenCount", "totalTokenCount"] as const;
+/** Counts from one Live frame. The provider may omit fields or report a different total. */
+export type GeminiLiveUsage = Partial<Record<typeof USAGE_FIELDS[number], number>>;
+
 /**
  * One provider message can carry several things at once — audio parts, a transcription update,
  * and the end of a turn — so parsing returns a list. Collapsing to a single event would silently
@@ -54,11 +54,13 @@ export type VoiceRole = "user" | "assistant" | "system";
  */
 export type LiveEvent =
   | { kind: "ready" }
+  | { kind: "voiceActivity"; activity: VoiceActivity }
   | { kind: "audio"; pcm16: Uint8Array; sampleRateHz: number }
   | { kind: "transcript"; role: VoiceRole; text: string; final: boolean }
   | { kind: "turnComplete" }
   | { kind: "interrupted" }
   | { kind: "waitingForInput" }
+  | { kind: "goAway"; timeLeftMs: number }
   | { kind: "providerError"; message: string }
   | { kind: "unrecognised"; keys: string[] };
 
@@ -87,8 +89,7 @@ export interface LiveSetupOptions {
  *   text answers in text, and the surface then looks broken rather than misconfigured.
  * - Both transcription configs are on, because the contract's intent routing consumes a
  *   transcript, and a transcript produced anywhere else would be a second, less accurate source.
- * - No thinking field. Extended thinking is chosen by model id, so a thinking parameter would
- *   either be ignored or contradict the pinned model.
+ * - Omit the thinking level to use fast turns on Gemini Live 1 and Gemini 4 Live.
  *
  * Automatic activity detection is left at its default, which is the measured-good configuration:
  * turn boundaries are the provider's job and the client streams continuously.
@@ -164,6 +165,31 @@ export function sampleRateFromMime(mimeType: string | undefined): number {
   return rate === undefined ? LIVE_OUTPUT_SAMPLE_RATE_HZ : Number.parseInt(rate, 10);
 }
 
+/** Gemini reports activity as a duration from the start of the input audio stream. */
+export function parseVoiceActivity(value: unknown): VoiceActivity {
+  const activity = asRecord(value);
+  const type = activity?.["type"];
+  if (type !== "ACTIVITY_START" && type !== "ACTIVITY_END") return { kind: "invalid" };
+
+  const duration = /^(\d+)(?:\.(\d{1,9}))?s$/u.exec(asString(activity?.["audioOffset"]) ?? "");
+  if (duration === null) return { kind: "invalid" };
+  // Round just the fractional second to avoid losing precision at a half-sample boundary.
+  const nanos = Number((duration[2] ?? "").padEnd(9, "0"));
+  const sample = Number(duration[1]) * LIVE_INPUT_SAMPLE_RATE_HZ + Math.round((nanos * LIVE_INPUT_SAMPLE_RATE_HZ) / 1e9);
+  if (!Number.isSafeInteger(sample)) return { kind: "invalid" };
+  return { kind: type === "ACTIVITY_START" ? "start" : "end", sample };
+}
+
+/** Bidi GoAway.timeLeft is a protobuf duration. An overflowing Node timer would fire after 1 ms. */
+function goAwayDelay(value: unknown): number | undefined {
+  const timeLeft = asString(asRecord(value)?.["timeLeft"]);
+  const duration = /^(\d{1,7})(?:\.(\d{1,9}))?s$/u.exec(timeLeft ?? "");
+  if (!duration) return undefined;
+  const nanos = Number((duration[2] ?? "").padEnd(9, "0"));
+  const ms = Number(duration[1]) * 1000 + Math.ceil(nanos / 1e6);
+  return ms <= 2_147_483_647 ? ms : undefined;
+}
+
 /**
  * Turn one raw provider frame into zero or more normalised events.
  *
@@ -171,9 +197,19 @@ export function sampleRateFromMime(mimeType: string | undefined): number {
  * being dropped, because a provider that starts sending a new field should show up in the log:
  * that is the difference between noticing an upgrade and living through an outage.
  */
-export function parseServerMessage(raw: string): LiveEvent[] {
+export function parseServerMessage(raw: string, onUsage?: (usage: GeminiLiveUsage) => void): LiveEvent[] {
   const frame = parseFrame(raw);
   if (frame === undefined) return [{ kind: "unrecognised", keys: ["unparseable"] }];
+
+  const metadata = onUsage && asRecord(frame["usageMetadata"]);
+  if (onUsage && metadata) {
+    const usage: GeminiLiveUsage = {};
+    for (const key of USAGE_FIELDS) {
+      const count = metadata[key];
+      if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) usage[key] = count;
+    }
+    if (Object.keys(usage).length) onUsage(usage);
+  }
 
   const failure = asRecord(frame["error"]);
   if (failure !== undefined) {
@@ -182,6 +218,9 @@ export function parseServerMessage(raw: string): LiveEvent[] {
 
   const events: LiveEvent[] = [];
   if (frame["setupComplete"] !== undefined) events.push({ kind: "ready" });
+  if (frame["voiceActivity"] !== undefined) {
+    events.push({ kind: "voiceActivity", activity: parseVoiceActivity(frame["voiceActivity"]) });
+  }
 
   const server = asRecord(frame["serverContent"]);
   if (server !== undefined) {
@@ -189,6 +228,11 @@ export function parseServerMessage(raw: string): LiveEvent[] {
     if (server["interrupted"] === true) events.push({ kind: "interrupted" });
     if (server["waitingForInput"] === true) events.push({ kind: "waitingForInput" });
     if (server["turnComplete"] === true) events.push({ kind: "turnComplete" });
+  }
+  // A notice does not end a turn. Preserve any real final or PCM in the same frame.
+  if (frame["goAway"] !== undefined) {
+    const timeLeftMs = goAwayDelay(frame["goAway"]);
+    if (timeLeftMs !== undefined) events.push({ kind: "goAway", timeLeftMs });
   }
 
   if (events.length === 0) {
@@ -225,14 +269,12 @@ function audioFrom(server: Record<string, unknown>): LiveEvent[] {
 /**
  * Transcription fields of a server message.
  *
- * Interim and final are separate fields on the wire and both matter: the interim one is what
- * makes the surface update while the user is still speaking, and the final one is what can be
- * trusted after the turn. Interim input is emitted at the same index the final will arrive at,
- * so a caller that keeps every fragment sees the interim replaced rather than appended.
+ * Only committed input belongs in the append-only fragment stream. An interim hypothesis
+ * replaces prior guesses and cannot be made final by silence, interruption or a turn boundary.
+ * The dedicated recognizer has its own replacing interim channel.
  */
 function transcriptsFrom(server: Record<string, unknown>): LiveEvent[] {
   const fields: Array<[string, VoiceRole]> = [
-    ["interimInputTranscription", "user"],
     ["inputTranscription", "user"],
     ["outputTranscription", "assistant"],
   ];
@@ -241,12 +283,12 @@ function transcriptsFrom(server: Record<string, unknown>): LiveEvent[] {
   for (const [field, role] of fields) {
     const record = asRecord(server[field]);
     const text = asString(record?.["text"]);
-    if (text === undefined || text === "") continue;
+    if (!text && record?.["finished"] !== true) continue;
     // `finished` is the provider saying this utterance is whole. It is the only end-of-utterance signal
     // that does not depend on the model producing a turn: a session whose model has been told to stay
     // quiet still finishes transcribing, while a boundary read from the model's turn never arrives - and
     // that is exactly how a sentence was heard and then lost.
-    events.push({ kind: "transcript", role, text, final: record?.["finished"] === true });
+    events.push({ kind: "transcript", role, text: text ?? "", final: record?.["finished"] === true });
   }
   return events;
 }

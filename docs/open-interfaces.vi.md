@@ -38,11 +38,11 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 
 | Method | Path | Body |
 |---|---|---|
-| GET | `/node` | – |
+| GET | `/node` | – — danh tính của node, `model` đã cấu hình, và `clarkVersion`: phiên bản Clark node đang chạy, hoặc `"unknown"` khi bản build không đọc được hồ sơ của chính nó (xem [Đọc câu trả lời của node](#đọc-câu-trả-lời-của-node)) |
 | GET | `/changelog?since=` | – — phiên bản Clark này thay đổi gì, đọc từ ghi chú phát hành đi kèm bản build (không cần mạng, chỉ đọc); `since` chỉ giữ các phiên bản sau một phiên bản như `1.4`; bản chạy từ mã nguồn có thêm `notesCover`, commit và ngày mà ghi chú dừng lại; `400` khi giá trị không phải phiên bản, `503 CHANGELOG_UNAVAILABLE` khi bản build không có ghi chú đọc được ([phát hành](releases.vi.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — xoá trên bề mặt của người dùng; policy có thể hỏi hoặc từ chối |
-| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references? }` — chờ câu trả lời |
+| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview? }` — chờ câu trả lời |
 | POST | `/conversations/{id}/messages/stream` | như trên, trả về dạng SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `error`, `done` |
 | POST | `/conversations/{id}/stop` | `{ source? }` — dừng câu trả lời đang viết; giữ phần đã viết, gắn nhãn đã dừng; trả về `{ stopped }` |
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, mỗi kiểu kèm `&limit=` | – một trang của hội thoại; xem [Đọc một hội thoại dài](#đọc-một-hội-thoại-dài) |
@@ -62,6 +62,19 @@ curl -N -X POST localhost:8765/conversations/$ID/messages/stream \
   -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' -d '{"text":"xin chào"}'
 ```
 
+Ở cả hai đường gửi tin nhắn, khi nhận ra yêu cầu tìm dự án cục bộ như “Tìm dự án Git Atlas”,
+Clark chỉ tìm trong các thư mục đã được phép. Chỉ nêu tên dự án qua API thông thường chưa đủ để
+lên lịch sửa tệp. Khi máy chủ chưa xác minh đích, mô hình có thể tìm dự án, hỏi lại, dừng hoặc đọc
+tệp đính kèm trong chính tin nhắn đó. Clark kiểm tra giới hạn này trước khi chọn công cụ chạy tác vụ.
+Nếu chưa có mô hình, Clark hướng dẫn thử lại trong ứng dụng và không đưa tác vụ vào hàng đợi.
+Muốn tìm rộng hơn, hãy gửi yêu cầu riêng và nêu rõ phạm vi. Clark vẫn kiểm tra quyền như thường lệ.
+
+Sau khi chủ máy trả lời câu hỏi về dự án trong ứng dụng, có thể gõ hoặc nói ngay “Ý mình là Atlas”
+để Clark kiểm tra lại danh sách dự án trong phạm vi được phép. Nếu mô hình gặp lỗi khi trả lời,
+chủ máy cũng có thể nói “Thử lại” rồi nêu tên dự án. Cả hai cách đính chính đều không khởi chạy
+tác vụ. Sau khi mô hình trả lời, lời chào sẽ bắt đầu lượt mới. Khi cuộc trò chuyện đã chuyển sang
+lượt khác, câu hỏi trước có thể hết hiệu lực.
+
 Event `host-control` là agent yêu cầu trang thay đổi một thứ gì đó (mở Settings ở một tab, đổi model, mở chế độ
 giọng nói). Khi do agent yêu cầu, decision của event mang một `controlId`, và trang trả lời bằng
 `POST /app-intents/host-control/{controlId}` `{ ran, say }` sau khi đã thực hiện xong hoặc không thực hiện được.
@@ -79,14 +92,16 @@ khác không được gửi event nào, và lần thực hiện bị từ chối
 `/messages` thường, MCP, relay và `clarkcant api`.
 
 `request` của event là `{ v: 1, performId, instanceId, actionBindingId, action, input }`. Trang chuyển nó cho frame
-đang được mount và trả lời bằng `POST /app-intents/widget-perform/{performId}` với một trong các dạng:
+đang được mount và trả lời bằng `POST /app-intents/widget-perform/{performId}` với một trong các dạng dưới đây. Khi
+widget đang mở trong cửa sổ desktop riêng, host desktop chuyển lần perform tới cửa sổ đó và tự gửi câu trả lời này, với
+cùng nội dung:
 
 - `{ status: "done", output? }`;
 - `{ status: "refused", by: "page" | "widget", code, message }`;
 - `{ status: "no-answer", message }`.
 
-`by: "page"` chỉ được chấp nhận với các mã của chính trang, như `FRAME_NOT_MOUNTED`, `SURFACE_GONE`,
-`PERFORM_UNREADABLE` và `PERFORM_VERSION_UNSUPPORTED`. Trang không đọc được yêu cầu, hoặc nhận một phiên bản khác, vẫn
+`by: "page"` chỉ được chấp nhận với các mã của chính trang, như `FRAME_NOT_MOUNTED`, `FRAME_DETACHED` (widget đang
+mở trong cửa sổ desktop riêng và host desktop cũ hơn cơ chế chuyển lần perform tới đó), `SURFACE_GONE`, `PERFORM_UNREADABLE` và `PERFORM_VERSION_UNSUPPORTED`. Trang không đọc được yêu cầu, hoặc nhận một phiên bản khác, vẫn
 trả lời theo `performId` của nó. Lời từ chối của widget tới Clark dưới dạng `WIDGET_REFUSED`, với mã của widget trong
 `detail.widgetCode` và lý do của chính widget, khi widget có nêu, trong `detail.widgetMessage`. Cả hai là lời của
 widget, không phải của host: bề mặt nào hiển thị hoặc đọc chúng lên đều trích dẫn chúng như lời của widget.
@@ -98,9 +113,17 @@ và không được thử lại. Route báo cáo chỉ dành cho người dùng,
 Khi chính sách thực thi muốn hỏi trước, câu trả lời là một thẻ phê duyệt của host. Khi quyết định thẻ đó tại
 `POST /conversations/{id}/approvals/{approvalId}/decide` với cùng header, lần thực hiện đã được duyệt có thể được chuyển
 cho trang này. Khi đó câu trả lời của quyết định mang `perform` (yêu cầu), và trang báo cáo theo cùng cách. Một yêu cầu
-quyết định không có header thì phê duyệt mà không gửi gì, và biên nhận nói rõ điều đó. Cùng lần thực hiện đó được yêu
-cầu lại trong lúc thẻ của nó còn chờ thì được trả `202` với `approvalRequired.approvalId` của thẻ đó và
-`alreadyWaiting: true`, không có thẻ thứ hai. Một hội thoại giữ tối đa 8 thẻ perform đang chờ
+quyết định không có header thì phê duyệt mà không gửi gì, và biên nhận nói rõ điều đó. Nếu widget, trạng thái đã lưu
+và vùng chọn đã báo cho host vẫn giữ nguyên,
+yêu cầu lặp lại khi thẻ còn chờ trả về `202` với `approvalRequired.approvalId` của thẻ đó và `alreadyWaiting: true`.
+Nếu đích thay đổi, cần yêu cầu mới. Nếu đích hiện tại không còn khớp hoặc thẻ cũ chưa có thông tin kiểm tra đích,
+host ghi nhận quyết định duyệt nhưng không trả về `perform`. Yêu cầu `perform` đã duyệt và lệnh `perform` chạy ngay qua giọng nói đều mang `approvalTarget` gồm
+`stateRevision` và mã `selectionRef` do host của frame tạo (null khi chưa báo vùng chọn). Trang phải giữ nguyên
+đối tượng này khi chuyển lệnh sang cửa sổ tách riêng. Nếu phát hiện thay đổi muộn, trang báo `refused` với
+`by: "page"` và `WIDGET_TARGET_STALE` trước khi hỏi frame. Nếu thiếu xác nhận hỗ trợ `actions.approval@1`, host trả về
+`WIDGET_TARGET_UNSUPPORTED`. Trình đọc cũ kiểm tra chặt sẽ từ chối trường mới.
+Biên nhận hướng dẫn cách thử lại.
+Một hội thoại giữ tối đa 8 thẻ perform đang chờ
 (`429 PERFORM_CARDS_WAITING`), và input dài hơn 1.200 ký tự khi viết dạng JSON bị từ chối (`413 PERFORM_INPUT_TOO_LONG`)
 vì thẻ hiện toàn bộ input.
 
@@ -109,6 +132,19 @@ này thành `surface` của tin nhắn; một tin nhắn nói bằng giọng đ�
 gửi không kèm header (MCP, relay WebSocket, `clarkcant api`, một script) được lưu mà không có surface. Chỉ tin nhắn có
 surface mới được tính là lời của chính người dùng ở những chỗ điều đó quan trọng, chẳng hạn các trang mà một việc trên
 trình duyệt được phép thao tác; mọi giá trị khác của header đều bị bỏ qua.
+
+### Điều khiển công việc nội bộ trên máy
+
+Khi đang trò chuyện bằng giọng nói, hãy gọi riêng “Clark ơi” để nghe câu đáp ngắn. Khi bạn nói “Để mình nghĩ”, Clark sẽ im lặng chờ. Các câu này không thay đổi công việc hay quyết định đang chờ và không thể bật micro. Phần nhận dạng và phát giọng nói vẫn dùng nhà cung cấp đã cấu hình.
+
+Khi đã bật giọng nói, hãy hỏi riêng “Đang làm tới đâu rồi?”. Ngay cả khi tác nhân đang bận, máy kiểm tra những việc đang chạy hoặc chờ mà máy xác minh được trong cuộc trò chuyện hiện tại. Clark cũng có thể báo đang xử lý câu trả lời hoặc chờ xác nhận. Lượt hỏi tiến độ chỉ hiển thị tạm thời, không giao thêm việc, trả lời thay người dùng hay thay đổi dự án đã chọn. Câu hỏi nêu tên một việc cụ thể hoặc gửi kèm tệp vẫn theo luồng xử lý thông thường. Số việc được đọc lên không xác nhận rằng công việc trên máy khác đã kết thúc.
+
+Ứng dụng dùng hai đường dẫn nội bộ này để xem và dừng công việc. Chúng nằm ngoài API ổn định được công bố trong `/openapi.json`.
+
+| Phương thức | Đường dẫn | Kết quả |
+|---|---|---|
+| GET | `/work` | Liệt kê công việc trên máy này. Dùng đúng `workId` trong danh sách để dừng một việc. |
+| POST | `/work/{id}/cancel` | Trả về `200 { workId, outcome }` với `requested`, `stopped`, `dequeued` hoặc `already-ended`. `requested` cho biết bên thực thi đã nhận yêu cầu. Đọc lại danh sách công việc hoặc trạng thái tác vụ để xác nhận kết quả. Mã không tồn tại trả về `404 WORK_NOT_FOUND`. Nếu mã trùng, máy trả về `409 WORK_AMBIGUOUS` và không gửi lệnh dừng. Nếu không xác nhận được yêu cầu, máy trả về `409 WORK_STOP_FAILED`. |
 
 ### Đọc một hội thoại dài
 
@@ -181,19 +217,363 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `hostWritten: { "kind": "host-continuation", "version": 1 }`. Client vẽ tin nhắn như vậy thành một dòng lặng lẽ của
   host bằng ngôn ngữ của chính client ("Đã duyệt — Clark tiếp tục") thay vì lời của người dùng, và xử lý y như vậy với
   mọi kind hoặc version nó không biết; tìm kiếm và phần tóm tắt cho phiên mới đều bỏ qua nó.
-- Trên route `/messages` thường, một tin nhắn tới khi có lượt đang trả lời được quyết định ngay tại đó: nhập (steer) vào
-  lượt đang chạy, ngắt lượt đó, hoặc chạy nền. Một tin nhắn có nguồn gốc khác với lượt đang chạy, một tin nhắn gõ
-  trong lúc đang có lượt nói bằng giọng, hoặc một tin nhắn có tệp đính kèm, không bao giờ được nhập (steer) vào lượt đó. Khi steer được chọn cho một tin
-  nhắn như vậy, nó cũng không ngắt lượt đang chạy: nó chờ và được trả lời thành một lượt riêng với nguồn gốc của chính
-  nó, và Stop hủy được nó trong lúc chờ. Lượt đang chạy chỉ bị ngắt khi bộ quyết định chọn ngắt, khi tin nhắn mới có
-  tham chiếu, hoặc khi chạy nền mà không có worker nào nhận. Tin nhắn được chuyển sang làn chạy nền được ghi vào nhật ký audit cùng nguồn
-  gốc.
+- Với `/voice`, trang có thể hiện bản chép tạm để người nói theo dõi. Khoảng lặng trên máy
+  không thể gửi yêu cầu hoặc trả lời câu hỏi phê duyệt. Live chờ đoạn cuối của lời nói hoặc
+  tín hiệu kết thúc lượt không bị ngắt từ nhà cung cấp. Bộ nhận dạng riêng có thể nối tiếp câu
+  khi kết nối lại. Nếu hết thời gian chờ mà chưa có bản chép cuối, máy bỏ qua yêu cầu còn dở
+  và chờ tín hiệu bắt đầu nói mới. Hãy nói lại cả câu, kể cả phần đính chính. Khi bộ nhận dạng
+  gặp lỗi, máy chỉ xử lý ngay những câu Live đã chốt. Phần còn dở phải chờ tín hiệu kết thúc
+  của chính câu đó. Bản chép dự phòng trong bộ đệm không được trả lời thẻ đang chờ hoặc yêu cầu
+  dừng tác vụ. Hãy kiểm tra thẻ rồi trả lời lại. Mã và giá trị băm của đề nghị phê duyệt phải
+  khớp với lúc bắt đầu nói. Khi bạn xác nhận lệnh ứng dụng, thao tác trên widget hoặc trả lời
+  câu hỏi, Clark đối chiếu với câu hỏi lúc bạn bắt đầu nói. Nếu không có tín hiệu bắt đầu,
+  Clark dùng thời điểm nhận được những từ đầu tiên. Nếu câu hỏi đã đổi, hãy xem câu hỏi
+  hiện tại và trả lời lại. Trước khi ghi nhận lựa chọn đã xếp hàng, Clark đối chiếu lại với
+  cuộc trò chuyện. Nếu nhận nhiều tín hiệu bắt đầu nói trước khi có chữ, Clark bỏ qua câu
+  trả lời có thời điểm bắt đầu không rõ. Hãy chờ Clark hỏi xong rồi trả lời lại. Nếu vẫn
+  gặp lỗi, hãy mở phiên thoại mới. Cơ chế này không phát hiện được từ mà nhà cung cấp đã
+  nghe sai và chốt.
+- Với lệnh thoại trực tiếp trên widget, [bộ xử lý](../apps/runtime/src/widget-voice-action.ts)
+  đối chiếu câu nói với nhãn thao tác của widget đang được chọn. Nếu nhận ra bạn rút lại lệnh
+  hoặc chưa chọn rõ một thao tác, Clark dừng ở đó, không gọi widget, yêu cầu phê duyệt hay
+  chuyển lệnh cho agent. Hãy nói lại một lựa chọn. Câu “Xem theo tuần, à không, xem theo tháng”
+  chọn tháng. Câu hỏi không liên quan vẫn có thể chuyển cho agent.
+- Mỗi đoạn nhận dạng đầu vào của Gemini Live hoặc bản chép của bộ nhận dạng riêng (kể cả
+  phần nối từ phiên trước) có thể dài tối đa 8.000 đơn vị mã UTF-16. Nếu vượt giới hạn này,
+  cổng thoại thông thường gửi `denied` với mã `VOICE_INPUT_TOO_LONG` và kết thúc phiên.
+  Hãy mở lại mic và nói ngắn hơn. Không tự gửi lại phần đầu câu hoặc chuyển sang bản chép
+  khác của cùng đoạn âm thanh. Phiên chỉ dùng để sửa ảnh vẫn báo `VOICE_PHOTO_UNAVAILABLE`
+  và giữ nguyên ảnh xem trước.
+- Để theo dõi tiến độ trong Chat khi nói với Clark, gửi `progressVersion: 1` và `conversationId` trong khung
+  xác thực của `/voice`. Khi `ready` trả về cùng phiên bản, mỗi khung [voice-progress](../packages/contracts/src/voice.ts)
+  chứa mã hội thoại, `turnId` là mã tin nhắn đã lưu của người dùng và một sự kiện để hiển thị.
+  Nếu người nói đổi đích của yêu cầu mở trang web trước khi gửi lệnh, Clark xác nhận bằng giọng nói.
+  Khi khung xác thực có `progressRevisions: true`, sự kiện `revised` xóa bản nháp của cùng lượt đó.
+  Nếu thiếu tùy chọn này, máy chủ gửi `end` rồi `begin`. Tải lại Chat để hiện câu sửa. Nếu lệnh đã
+  chạy, Clark không thể thu hồi và sẽ đề nghị bạn nói lại yêu cầu.
+  Sau khi nhận yêu cầu, máy chủ gửi `begin`, rồi lần lượt gửi từng phần văn bản, suy luận và thời điểm bắt đầu
+  hoặc kết thúc mỗi lần gọi công cụ nếu có. Khung `end` kèm mã phản hồi đã lưu nếu có. Lúc đó hãy tải lại lịch sử.
+  Xóa tiến độ tạm khi ngắt kết nối. Không chạy lại công cụ, thực thi lệnh hay đọc thành tiếng nội dung khung tiến độ.
+  Phụ đề và lời thoại bỏ qua biên nhận chạy lệnh và ghi chú về mô hình. Chat vẫn giữ các chi tiết này.
+- Nếu nhà cung cấp báo có `supportsPreview`, hãy lưu `voice.voiceName` trước. Mở kết nối riêng đến
+  `/voice` và chỉ gửi `{ type: "auth", token, voicePreview: { version: 1, voiceName: "Kore" } }` với tên
+  giọng đã lưu hoặc `null` để dùng mặc định của nhà cung cấp. Máy chủ cần có kênh thoại trống. Máy chủ
+  đọc một câu cố định, gửi một mẫu PCM16 đơn kênh ở 24 kHz (tối đa tám giây) rồi đóng kết nối, hoặc
+  gửi `denied`. Không thu hoặc gửi âm thanh từ mic khi nghe thử. Đóng kết nối để hủy mẫu đang chờ.
+  Nghe thử không tạo tin nhắn. Phiên thoại tiếp theo dùng giọng đã lưu cho mọi câu trả lời.
+- Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
+  đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
+  bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.
+  **Tắt tiếng Clark** ngắt phát ngay trên máy, bỏ âm thanh đang chờ và vẫn đếm các khung đã bỏ.
+  Biên nhận chỉ cho biết hàng đợi đã hết. Micro và phụ đề hoạt động độc lập với loa.
+  Bật tiếng lại chỉ phát các khung mới. Màn hình thoại nhớ lựa chọn trong cùng cửa sổ.
+  Tiếp tục đếm qua các lần ngắt. Khi nhận `playback-interrupted`, bỏ âm thanh đang chờ, kể cả phần giải mã xong muộn.
+  Nhà cung cấp có thể chuyển sang nghe khi loa vẫn đang phát. Chỉ số đếm khớp mới báo cho máy biết hàng đợi đã hết.
+  Biên nhận này không thể trả lời câu hỏi đang chờ hay dừng tác vụ. Với trang cũ, máy ước tính thời gian phát dựa trên
+  độ dài âm thanh đã gửi.
+- Để tra tên mã trong một dự án đã chọn, gửi [`projectSelection`](../packages/contracts/src/composer-references.ts)
+  trong frame xác thực `/voice` trên máy với `version: 1`, cùng `conversationId`, `projectId`, `label` chính xác
+  trong chỉ mục và `revision` là UUID mới cho lần chọn này. Không gửi kèm lựa chọn tệp hoặc trang web. Chỉ
+  thu âm khi `ready` có `projectSelectionVersion: 1`. Máy kiểm tra quyền quản lý hội thoại, quyền đọc và ghi
+  nhận commit đầu mỗi nhánh Git cục bộ. Khoảng lặng chưa đủ để kết thúc yêu cầu.
+  Khi nhận `check-voice-project`, gửi lại `requestId` và `revision` trong `voice-project-current`. Chỉ đặt
+  `current: true` ở lần kiểm tra đầu tiên nếu lựa chọn vẫn còn nguyên. Trường hợp khác trả về false. Hội
+  thoại thay đổi, lựa chọn hết hạn sau hai phút, thiếu phản hồi hoặc sai phiên bản đều làm lần tra cứu mất
+  hiệu lực. Khi nhận `VOICE_PROJECT_UNAVAILABLE`, không tự mở mic thông thường. Phiên này chỉ cho trả lời
+  câu hỏi chọn cách viết. Tin nhắn đã nhận chứa lời nói và tham chiếu dự án kèm mã commit đã xác định trong trường `note`. Bản nháp ở lại trên thiết bị
+  soạn tin và danh sách commit ở lại trên máy giữ kho Git.
+  [Lệnh giao Pi sửa](voice-live-provider.vi.md#giao-việc-riêng-cho-pi) ngay sau câu trả lời có thể tạo
+  [tác vụ](../packages/contracts/src/tasks.ts) tương tác với `symbolEdit.version` bằng 1. Chỉ máy chủ xác định
+  nguồn tác vụ này. Máy gắn lệnh với mã lựa chọn ban đầu, mã phương án, tên phân biệt hoa thường, đường dẫn
+  tương đối, commit đích, định danh dự án và nhánh cùng commit đang mở ở thư mục gốc. Mỗi lựa chọn tạo tối đa
+  một tác vụ. Máy khách không thể truyền đường dẫn hoặc gửi nguồn tác vụ này để bắt đầu công việc.
+- Trên màn hình chào, chọn **Chỉnh ảnh PNG**, thả hoặc dán ảnh để mở bản nháp riêng tư. Cửa sổ này giữ
+  tối đa bốn ảnh cùng các chỉnh sửa trong lúc thiết lập. Khay này không đính kèm ảnh hay mở micro.
+  Hãy xuất bản sao trước khi bỏ ảnh, tải lại trang hoặc đóng cửa sổ.
+- Ảnh PNG trong ô soạn tin có nút chỉnh sửa sau khi tải lên. Khi có đúng một tệp và không có tham chiếu
+  khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Nếu có nhiều tệp, hãy chọn ảnh cụ thể.
+  Bản gốc đã được tải lên. Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
+  trên thiết bị này. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
+  Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
+  bản đã chỉnh, hãy đính kèm riêng bản sao. Hãy dùng PNG tĩnh 8 bit, không xen kẽ,
+  màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC.
+  Giới hạn là 8 MiB, 8.192 pixel mỗi cạnh và 16.777.216 pixel tổng cộng.
+  Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
+  Bản desktop cũ hoặc nơi lưu không hỗ trợ thao tác này sẽ từ chối lưu. Khi dùng trình duyệt,
+  tệp được tải xuống theo cài đặt của trình duyệt.
+- **Xóa vật thể** chạy trên thiết bị cho cả ảnh nháp riêng tư và PNG đính kèm. Khoanh sát vật thể hoặc nhập tọa độ,
+  chừa một phần nền bên ngoài. **Tạo bản xem thử** bắt đầu lấp vùng khoanh bằng màu xung quanh trong
+  tiến trình nền. Công cụ phù hợp với nền đơn giản và chưa tự nhận diện vật thể. Quá trình chỉnh không
+  gửi ảnh ra ngoài và không tính phí. Kết quả được giữ riêng theo từng ảnh, gắn với mã băm tệp gốc,
+  phiên bản đầu vào, các điều chỉnh, vùng khoanh và mã băm điểm ảnh trước và sau khi xử lý. Bạn có thể
+  tiếp tục chỉnh hoặc mở lại cùng bản nháp để so sánh. **Dùng bản này** áp dụng kết quả theo phiên bản
+  đầu vào đã chọn. Hoàn tác khôi phục bản đang chỉnh ngay trước khi áp dụng. **Bỏ kết quả** giữ nguyên
+  bản đang chỉnh. Khi bạn bấm dừng hoặc quá 30 giây, thiết bị dừng xử lý và không tự thử lại.
+  Nếu chưa xác nhận được kết quả, đóng thông báo trước khi tạo yêu cầu mới.
+  Mỗi lần khoanh tối đa 1.048.576 điểm ảnh. Mỗi ảnh giữ tối đa tám lần lấp vùng và 16 MiB dữ liệu vùng
+  đã lấp, tính cả hoàn tác và làm lại. Khi đầy, xuất rồi mở bản sao để tiếp tục và giữ nguyên lịch sử cũ.
+- **Chỉnh bằng giọng nói** chỉ dùng cho ảnh đính kèm. Tính năng này nghe một lệnh cho bản đang xem. Thử nói
+  “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Xem ảnh gốc”, “Xem bản sửa”, “Hoàn tác” hoặc “Làm lại”.
+  Mức thay đổi mặc định là 10. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
+  bên cạnh” trả về `{ kind: "select-removal", brighten: true }`, tăng độ sáng và mở công cụ khoanh vùng.
+  “Xóa vật thể” chỉ mở công cụ khoanh vùng. Cả hai lệnh đều chưa chạy xử lý hoặc áp dụng kết quả.
+  Với lệnh ghép khác hoặc lệnh chưa hỗ trợ, Clark sẽ hỏi lại. Dừng mic vẫn giữ bản xem trước và công việc nền.
+  Frame xác thực `/voice` chỉ có `type`, `token` và `photoEdit: { version: 1, revision }` với UUID mới.
+  Dịch vụ nhận dạng nhận âm thanh từ mic. Yêu cầu không kèm ảnh, lịch sử trò chuyện, danh sách tệp
+  hay mã hội thoại. Chỉ mở mic khi `ready` có `photoEditVersion: 1` và `willRecord: false`.
+  Node gửi tối đa một `{ type: "photo-edit", version: 1, revision, edit }` rồi đóng kết nối, không lưu
+  lượt hội thoại. Muốn nhận gợi ý khoanh vùng, đợi `photoRemovalVersion: 1` trong `ready` rồi gửi
+  `{ type: "photo-removal", version: 1, revision }` đúng một lần với cùng mã phiên bản trước khi gửi
+  âm thanh. Nếu một bên chưa hỗ trợ, kết quả vẫn là `clarify`.
+  Xem [cấu trúc dữ liệu](../packages/contracts/src/voice.ts). Chỉ áp dụng kết quả khi
+  bản xem trước tương ứng vẫn đang nghe. Chỉnh thủ công, đóng hoặc ẩn bản xem trước, mất kết nối
+  hoặc hết 30 giây đều dừng yêu cầu. Không tự thử lại, gọi công cụ hay xuất ảnh.
+- Người dùng có thể chọn tệp cho một yêu cầu bằng giọng nói. Gửi `attachmentSelection: { version: 1, attachmentIds }`
+  cùng mã hội thoại trong frame xác thực của `/voice`. Dùng từ một đến tám mã tệp đã tải lên, không trùng, theo thứ tự
+  hiển thị. Ô soạn hiển thị ảnh thu nhỏ từ thiết bị khi bạn chọn, thả hoặc dán ảnh và tải bản gốc lên hội thoại.
+  Nếu có từ hai tệp, bạn có thể dùng các mũi tên để đưa từng tệp lên trước hoặc ra sau, hoặc bỏ tệp không muốn gửi.
+  Tin nhắn bằng chữ và **Hỏi bằng giọng nói** đều dùng thứ tự hiển thị lúc gửi. Đổi thứ tự không làm tệp tải lên lần nữa.
+  Trước khi gửi âm thanh, kiểm tra `ready` có `attachmentSelectionVersion: 1`. Nút mic thông thường không gửi tệp.
+  Lệnh ứng dụng, thao tác trên widget, câu trả lời cho yêu cầu xác nhận, câu hỏi đang chờ và bản chép lời tạm thời đều
+  giữ nguyên tệp đã chọn. Yêu cầu đầu tiên gửi cho agent sẽ dùng các tệp này. Trong hai phút kể từ khi xác thực, node
+  kiểm tra lại chủ sở hữu, hội thoại, thông tin tệp và mã băm nội dung. Nếu tệp không hợp lệ, phiên kết thúc mà không
+  tự gửi lại riêng phần lời. Chỉ bỏ các mã tệp khớp với biên nhận `{ type: "attachments-used", attachmentIds }` sau khi
+  lưu tin nhắn người dùng. Biên nhận chỉ xác nhận việc lưu. Đóng trước khi nhận tin nhắn thì ô soạn vẫn giữ tệp.
+  Bản nháp gõ bằng chữ luôn được giữ riêng.
+- Khi có ít nhất hai tệp sẵn sàng, bấm **Chọn tệp khi nói** rồi chọn từng tệp theo thứ tự mong muốn.
+  Chọn lại để bỏ tệp. Di chuột hay chuyển tiêu điểm không thay đổi thứ tự. Các tệp còn lại vẫn ở ô soạn tin.
+  Nếu hội thoại này có lệnh hay tác vụ đang chờ duyệt, bạn chưa thể dùng chế độ này. Node kiểm tra trước
+  khi bắt đầu và kiểm tra lại trước khi dùng tệp. Việc chọn tệp không thể thay cho quyết định duyệt.
+  Gửi `attachmentPickVersion: 1` cùng danh sách tệp trong `auth` và kiểm tra cả hai phiên bản trong `ready`
+  trước khi mở mic. Mỗi `attachment-pick` có `version: 1`, `sequence` liên tiếp từ 1 đến 64, `attachmentId`,
+  `selected`, `since` và `through`. Đếm số mẫu PCM 16 kHz đã gửi qua kết nối này. Dùng số mẫu đã chuyển
+  trước sự kiện bấm nút làm `since`. Gửi số thứ tự đến luồng thu âm. Khi nhận lại số thứ tự trên cùng
+  cổng truyền âm thanh, gửi lựa chọn kèm số mẫu hiện tại trong `through`. Cách này tính cả những khối
+  đã thu nhưng còn chờ chuyển khi người dùng bấm. Node đối chiếu số mẫu và lấy khoảng từ `since` đến
+  hết khối âm thanh sau khi nhận lại số thứ tự. Với mỗi lần bấm, kể cả
+  khi bỏ chọn, toàn bộ khoảng đó phải nằm trong đoạn có tiếng nói đầu tiên do nhà cung cấp dịch vụ nhận dạng
+  xác định. Node đối chiếu vị trí mẫu âm thanh đầu vào nên bản chép lời đến muộn không thể kéo dài đoạn này.
+  Mốc bắt đầu và kết thúc đoạn nói không cho biết thời điểm của từng từ hay từng câu.
+  Trong thời hạn hai phút ban đầu, cả thời gian thực và lượng âm thanh tính từ lần bấm đầu đều không được
+  vượt quá 15 giây. Khoảng lặng không tự chốt yêu cầu. Nếu bản chép lời cuối cùng đến trước, node chờ tối đa
+  bốn giây để nhận đủ hai mốc. Khi có cả bản chép lời và hai mốc, node gửi `freeze-attachment-picks`.
+  Ứng dụng tự gửi lại phiên bản, số thứ tự và danh sách mã theo đúng thứ tự trong `attachment-picks-frozen`
+  trong vòng bốn giây nếu khớp hoàn toàn. Chỉ `attachments-used` xác nhận đã lưu.
+  Nếu thiếu mốc, mốc không rõ ràng, khoảng bấm vượt qua một mốc, có tin nhắn khác hay tương tác đang chờ,
+  hoặc danh sách trống hay không khớp, node hủy yêu cầu với mã `VOICE_ATTACHMENTS_UNAVAILABLE`.
+  Kết thúc, tắt mic hoặc mất kết nối trước khi hai bên thống nhất cũng hủy yêu cầu. Node không tự gửi lại
+  riêng phần lời. Hãy xử lý yêu cầu đang chờ duyệt nếu có, rồi thử lại với các tệp vẫn còn trong ô soạn tin.
+- Để sửa đích sau khi gửi ảnh PNG bằng giọng nói, hãy đợi Clark trả lời rồi nói, chẳng hạn “Thêm mấy ảnh vừa rồi
+  vào README của Atlas.” Bạn có thể dùng lại ảnh một lần ở lượt nói kế tiếp trên cùng kết nối trong thời hạn hai
+  phút ban đầu. Node kiểm tra lại tin nhắn gần nhất của người dùng, thứ tự tệp và nội dung từng ảnh. Không dùng lại
+  ảnh khi có tương tác hoặc yêu cầu duyệt đang chờ, đã có tin nhắn khác của người dùng hoặc đã có tác vụ README
+  cho yêu cầu đầu tiên.
+  Nếu chấp nhận câu sửa, node lưu lại các tham chiếu trên tin nhắn mới và không gửi thêm biên nhận
+  `attachments-used`. Nếu không thể dùng lại ảnh, hãy kiểm tra yêu cầu trước rồi chọn lại ảnh.
+- Để tạo bản nháp README, hãy nêu tên một dự án Git cục bộ đã được lập chỉ mục, nhắc đến README và đính kèm
+  [ảnh đã chọn](../apps/runtime/src/selected-images.ts) trong cùng một yêu cầu bằng chữ hoặc giọng nói. Gửi từ một
+  đến tám ảnh PNG tĩnh theo thứ tự mong muốn, không trùng, không trống, tổng dung lượng tối đa 8 MiB. Chỉ host mới đặt
+  trường tùy chọn [`TaskRecord.origin.readmeImages`](../packages/contracts/src/tasks.ts) trên tác vụ `interactive`.
+  Phiên bản 1 gắn tin nhắn và dự án với kho mã, nhánh, HEAD, mã băm của lựa chọn và số ảnh. Các tham chiếu đến
+  tệp đính kèm vẫn nằm trên tin nhắn theo đúng thứ tự. Thông tin này không cấp quyền ghi.
+  Khi chủ máy yêu cầu trực tiếp, chẳng hạn “Thêm mấy ảnh này vào README của Atlas”, Clark dùng
+  [tin nhắn đã nhận](../apps/runtime/src/readme-images-turn.ts) trước khi định tuyến đến mô hình ở cả hai
+  API gửi tin nhắn và khi dùng giọng nói. Clark kiểm tra quyền đọc rồi xác minh lại ảnh đã chọn, kho Git
+  và dự án đích trước khi xếp hàng tạo bản nháp trong bản sao riêng. Tác vụ vẫn cần quyền ghi cục bộ.
+  Luồng này không cần mô hình trò chuyện. Giọng nói vẫn cần bộ nhận dạng. Chờ báo cáo để xác nhận kết quả.
+  Duyệt quyền ghi không khôi phục quyền đọc đã thu hồi. Nếu chưa rõ đích, hãy nói “README của Atlas”
+  và thay Atlas bằng tên chính xác của dự án.
+- Khi [chụp trang web công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án),
+  [thẻ kết quả](../packages/contracts/src/surfaces.ts) của host có trường `websitePreview` nếu có một ảnh hoặc
+  `websiteShots` nếu có hai ảnh đã xác minh. Đọc hai phần tử `{ slot, preview }` theo thứ tự trong mảng.
+  Ban đầu, `overview` (trang chủ) đứng trước `section` (trang hướng dẫn). Sau khi chụp lại, thứ tự có thể
+  đảo ngược. Hai ảnh có mã băm khác nhau và hết hạn cùng lúc.
+  Ứng dụng của người dùng gọi `POST /tasks/{taskId}/website-preview` riêng cho từng ảnh. Gửi nguyên đối tượng
+  `websitePreview` hoặc từng `websiteShots[i].preview` trong phần thân yêu cầu (`version: 1`, `conversationId`,
+  `digest`, `width`, `height`, `expiresAt`). Mỗi lần gọi trả về `image/png` với `Cache-Control: no-store`,
+  mã `403` khi máy yêu cầu hoặc `410` khi ảnh đã hết hạn, không khớp hay không còn khả dụng.
+  Trước khi tải tệp đính kèm lên, hãy đọc và kiểm tra lại từng ảnh PNG theo thứ tự người dùng đã chọn.
+- Khi người dùng yêu cầu chụp lại ảnh theo số thứ tự, gửi yêu cầu kèm
+  [`websiteReview`](../packages/contracts/src/website-review.ts) qua `/messages` hoặc `/messages/stream`.
+  Không gửi kèm tệp hay tham chiếu. Chỉ được có một bản xem trước trên màn hình và cả hai ảnh phải sẵn sàng.
+  Gửi `version: 1`, `taskId`, `cardId`, `conversationId` và mã `revision` mới cho lần xem này. Liệt kê hai
+  phần tử `{ slot, digest }` trong `shots` theo thứ tự hiển thị. Số thứ tự tính theo vị trí hiện tại, kể cả
+  khi người dùng đã đổi chỗ hai ảnh. Nếu thiếu cặp ảnh hoặc cặp ảnh không còn hợp lệ, host sẽ hỏi lại.
+- Với câu “Thử lại ảnh dashboard”, gửi cùng đối tượng `websiteReview` cho cặp ảnh công khai ban đầu còn hạn.
+  Yêu cầu ban đầu phải bao gồm dashboard. Khi máy bận hoặc lần duyệt trước kết thúc mà chưa chia sẻ,
+  người dùng được thử lại một lần trước khi ảnh hết hạn. [Host](../apps/runtime/src/dashboard-review.ts)
+  kiểm tra lại quyền và hỏi lại người vận hành tại máy. Ứng dụng khách không thể tự duyệt việc chụp ảnh
+  hay thay thế bản xem trước đã chia sẻ.
+- Với [giọng nói](../apps/runtime/src/voice-session.ts), gửi cùng đối tượng `websiteReview` khi xác thực
+  qua `/voice`, không kèm `attachmentSelection`. Chỉ gửi âm thanh khi `ready` có `websiteReviewVersion: 1`.
+  Chỉ lượt nói đầu tiên được dùng cặp ảnh này. Khi nhận `freeze-website-review`, hãy trả lời trong hai giây
+  bằng `{ type: "website-review-current", requestId, current }`. Gửi lại đúng mã yêu cầu và chỉ đặt `current`
+  thành `true` nếu cặp ảnh vẫn hiển thị liên tục và không thay đổi. Phản hồi này không thể chọn cặp ảnh khác.
+- Để sửa danh sách ngay trên trang, ứng dụng của người dùng có thể gửi thêm `websiteEdit` với `version: 1`
+  và mã `revision` trong cùng khung xác thực. Dùng mã phiên bản của cặp ảnh `websiteReview` đang hiển thị.
+  Khi còn một ảnh, bỏ trường chứa cặp ảnh và chỉ cho phép hoàn tác. Kiểm tra `websiteEditVersion: 1` trong
+  `ready` trước khi bật tính năng sửa bằng lời. Nếu máy chủ chưa hỗ trợ, hãy dùng nút dưới ảnh. Phiên thoại
+  và các lệnh chụp lại đã được hỗ trợ vẫn dùng được. Câu hỏi và yêu cầu phê duyệt đang chờ được ưu tiên.
+  Chỉ lượt nói đầu tiên có thể thao tác trên bản xem trước.
+- Khi nhận `freeze-website-edit`, trả lời bằng `{ type: "website-edit-current", requestId, current }` trong hai giây.
+  Chỉ xác nhận khi danh sách vẫn hiển thị, chưa thay đổi và cho phép sửa. Kiểm tra lại khi nhận
+  [`apply-website-edit`](../packages/contracts/src/website-review.ts) có cùng mã yêu cầu và phiên bản.
+  Trong hai giây kể từ khi xác nhận, thực hiện tối đa một thao tác `swap`, `omit-first`, `omit-second` hoặc `undo`.
+  Trả về `{ type: "website-edit-result", requestId, applied }`. Nếu thiếu phản hồi khớp, kết quả chưa xác định.
+  Không tự gửi lại. Lệnh sửa và chụp lại dùng chung một lượt. Lệnh gõ trong ô soạn tin dùng cùng thao tác
+  cục bộ với nút bấm. Cả hai cách đều không cấp quyền chụp, lưu hay chia sẻ ảnh.
+- [Host](../apps/runtime/src/website-capture-task.ts) kiểm tra cả hai mã băm và kiểm tra lại quyền đọc,
+  quyền chụp cho cả tác vụ gốc lẫn tác vụ chụp lại. `websiteReview` không cấp quyền truy cập. Mỗi thẻ nguồn
+  chỉ cho phép một tác vụ chụp lại, kể cả khi gửi lại yêu cầu. Nếu thành công, dùng mã tác vụ trên thẻ mới
+  để xem cả hai ảnh. Ảnh PNG còn lại, thứ tự hiển thị và hạn xem ban đầu đều được giữ nguyên.
+- Kết quả tác vụ do máy chủ ghi có thể kèm một [mốc Git](../packages/contracts/src/surfaces.ts) cho mỗi kho
+  trong `task-summary-card.gitObservations`. Bản nháp có ảnh giữ nguyên thẻ cũ. Gửi tham chiếu xem lại đến
+  `POST /tasks/{taskId}/readme-review?includeGitObservation=1` để nhận `gitObservation` khi bản nháp
+  đã thay đổi và vẫn còn đủ bằng chứng. Nếu bỏ tùy chọn này, phản hồi giữ nguyên định dạng cũ.
+  Để đối chiếu, gửi nguyên một mốc từ một trong hai nguồn đến API dành riêng cho người dùng
+  `POST /tasks/{taskId}/diff-status`. Mục này xác định cuộc trò chuyện, lần chạy cục bộ, phiên bản tác vụ khi
+  được nhận, kho, commit gốc, HEAD, mã băm thay đổi và thời điểm ghi nhận. Trường thừa trả `400`. Yêu cầu có
+  dấu `cli-api`, `mcp` hoặc `relay` nhận `403`. Phản hồi dùng `Cache-Control: no-store`.
+  `current` và `stale` kèm `headSha`, `digest` và `observedAt` tại lần kiểm tra. Commit mới, thay đổi đã hoặc
+  chưa đưa vào vùng chờ và tệp Git chưa theo dõi đều có thể làm kết quả cũ mất hiệu lực. Khi mất tham chiếu,
+  thiếu quyền hoặc không đọc đủ, chỉ trả `unavailable`. Không suy ra mã đã được duyệt, kiểm thử đã qua hoặc
+  đã có quyền gộp. Với bản nháp có ảnh, tùy chọn này xuất hiện khi việc kiểm tra README báo có thay đổi.
+  Tác vụ lập trình tự động trên máy chỉ có kết quả đối chiếu khi đã chạy và lưu được bằng chứng.
+  [Giới hạn hẹn giờ trên máy mới](https://github.com/digitopvn/clarkcant/issues/857) vẫn còn.
+- Sau khi Pi sửa thành công một tệp đã chọn trên máy, `POST /tasks/{taskId}/diff-status?includeSelectedPatch=1`
+  có thể trả thêm `canPreviewPatch: true`. Bỏ tùy chọn này để giữ phản hồi cũ. Khi người dùng yêu cầu xem,
+  gửi `{version: 1, binding, headSha, digest}` đến API dành riêng cho người dùng `POST /tasks/{taskId}/selected-patch`.
+  Dùng nguyên mốc Git trên thẻ gốc làm `binding`, lấy HEAD và mã băm từ lần đối chiếu mới nhất.
+  Clark tự xác định tệp rồi kiểm tra lại quyền và Git. Trường thừa như đường dẫn sẽ trả `400`.
+  Phản hồi dùng `no-store`. Chỉ `available` kèm `headSha`, `digest`, `observedAt` và bản vá UTF-8 đầy đủ
+  trong `patch` so với commit gốc (tối đa 32 KiB). Ở commit gốc, bản sao chỉ được có một tệp sửa chưa đưa
+  vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Hãy đối chiếu lại khi nhận
+  `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
+  Cả hai trường hợp đều không trả nội dung bản vá.
+- Thêm `?includeReview=1` vào yêu cầu xem bản vá. Nếu máy chủ hỗ trợ rà soát, phản hồi `available`
+  sẽ kèm `canReview: true`.
+  Xem bản vá không gọi mô hình. Chỉ khi người dùng yêu cầu gửi bản vá đang hiển thị, hãy gọi
+  `POST /tasks/{taskId}/review-selected-patch` với `binding` gốc, `version: 1` cùng `headSha` và `digest`
+  của bản đang xem. [Máy chủ](../apps/runtime/src/selected-patch-review.ts) tự đọc bản vá từ Git.
+  Trường thừa như đường dẫn hoặc nội dung bản vá sẽ trả `400`. Yêu cầu có dấu `cli-api`, `mcp` hoặc
+  `relay` nhận `403`. Phản hồi `200` dùng `no-store`. Chỉ `queued` và `running` kèm `workId` để dừng qua
+  `POST /work/{id}/cancel`. Hãy đối chiếu lại khi nhận `changed`. Thiếu quyền, bản vá ngoài phạm vi hoặc
+  dịch vụ rà soát chưa sẵn sàng có thể dẫn đến `unavailable`. Nếu tác vụ đã có yêu cầu rà soát đang chờ
+  hoặc đang chạy, hay hàng đợi đã đầy, API trả `busy`. Khi nhận `busy` hoặc mất phản hồi, hãy xem `GET /work`
+  và cuộc trò chuyện trước khi tạo yêu cầu mới. Không tự gửi lại. Với lần rà soát còn trong nhật ký,
+  `POST /work/{id}/retry` trả `409 WORK_NOT_RETRYABLE`.
+- Để kiểm tra lượt đã nhận sau khi máy chủ khởi động lại, dùng `GET /work?includeFinished=1&conversationId=…&finishedWorkId=…`.
+  Nếu bộ nhớ không còn lượt đó, máy chủ chỉ bổ sung các trường công khai của tác vụ nền đã kết thúc trên
+  máy này trong đúng cuộc trò chuyện. Thiếu thông tin chưa đủ để kết luận tác vụ đã kết thúc.
+- Máy chủ đăng `task-summary-card.patchReview` ở cuộc trò chuyện ban đầu. Hãy coi `findings` là văn bản
+  thuần chưa được kiểm chứng (tối đa 8.000 đơn vị mã UTF-16). Đối chiếu cả `headSha` và `digest` từ lần
+  kiểm tra Git mới với hai giá trị của bản đã rà soát. Trạng thái từ `diff-status` đối chiếu với bản sửa
+  gốc, có thể cũ hơn bản đã rà soát.
+- Để so sánh với lần rà soát đó, gọi `selected-patch?includeReview=1&sinceReview=<workId>` với
+  nội dung yêu cầu như khi xem bản vá hiện tại. Mã hóa giá trị `workId` từ thẻ nhận xét (1–128 ký tự)
+  cho URL. Trường tùy chọn `sinceReview` trong kết quả xem trước thành công mô tả phiên bản cũ.
+  Cả `available` và `same` đều trả `workId`, `headSha` và `digest` của bản đó. Đối chiếu ba giá trị
+  này với thẻ và các mã bên ngoài với lần kiểm tra hiện tại. Chỉ `available` bên trong có `patch`
+  dạng văn bản thuần (tối đa 32 KiB) ghi những dòng đã đổi trong Git kể từ lần rà soát, không kèm
+  dòng xung quanh. `same` nghĩa là văn bản trong Git giống nhau. Nhận xét cũ vẫn chỉ áp dụng cho
+  phiên bản cũ. Nếu thiếu trường này hoặc bên trong trả `unavailable`, bạn vẫn xem được bản vá
+  bên ngoài nhưng không có so sánh. Nếu bản làm việc thay đổi hoặc mất quyền khi đang đọc, máy
+  chủ không trả bản vá nào.
+- Chỉ khi yêu cầu so sánh, trạng thái bên ngoài `restored` có thể trả `headSha`, `digest`, `observedAt`
+  và `sinceReview` ở trạng thái `available` với các dòng đã hoàn tác. Bên ngoài không có `patch`
+  hay `canReview`. Bản làm việc phải sạch và nội dung tệp phải khớp từng byte với đối tượng Git gốc.
+  Khi không xác minh được phần hoàn tác, bản sao sạch trả `unavailable`. Máy chủ giới hạn toàn bộ
+  lượt đọc trong 26 giây.
+- Bản nháp cục bộ đã xác minh có thể kèm [tham chiếu để xem thay đổi](../packages/contracts/src/surfaces.ts)
+  trong `task-summary-card.readmeReview`. Cả [ba API dành riêng cho người dùng](../apps/runtime/src/routes/control.ts)
+  đều dùng mã tác vụ gốc và chỉ nhận đúng đối tượng này (`version: 1`, `conversationId`, `runId`, `taskRevision`,
+  `digest`). Trường `digest` là mã băm của bản diff Git đã xác minh. Nếu gửi thêm trường như đường dẫn, bạn sẽ nhận
+  `400 INVALID_SCHEMA`. Yêu cầu qua MCP, WebSocket relay hoặc `clarkcant api` bị từ chối với mã `403 PERSON_ONLY`.
+- `POST /tasks/{taskId}/readme-review` kiểm tra yêu cầu ban đầu, chủ sở hữu, chính sách đọc và dự án rồi đối chiếu
+  thư mục làm việc riêng với bản diff đã lưu. Chỉ `current` trả về mã commit gốc `baseSha` cùng `code-diff-card`
+  có thời điểm kiểm tra, các dòng README đã đổi và đường dẫn ảnh PNG theo thứ tự. Hãy kiểm tra lại sau khi sửa.
+  Nếu bản diff đã đổi, kết quả là `stale`. Nếu tham chiếu không khớp, thiếu quyền hoặc cấu trúc không được hỗ trợ,
+  kết quả là `unavailable`.
+- Với bản nháp có ảnh đã được xác minh, sau thẻ kiểm tra của máy chủ có thể có hai khối văn bản thuần trong
+  cùng tin nhắn. Mở **Vị trí bản nháp README** để xem thư mục và nhánh được ghi lại khi tạo xong bản nháp.
+  Sau khi hoàn tác, hai giá trị này vẫn còn trong cuộc trò chuyện. Chúng không xác nhận thư mục còn tồn tại
+  hay cấp quyền mở thư mục. Luôn hiển thị các cảnh báo khôi phục riêng.
+- Để xem trước ảnh vừa thêm, gửi nguyên tham chiếu đến `POST /tasks/{taskId}/readme-preview`.
+  [Phản hồi](../packages/contracts/src/surfaces.ts) dùng `version: 1` và `Cache-Control: no-store`.
+  Chỉ `status: "current"` trả về mã băm `digest` của bản diff và danh sách `images` theo thứ tự. Mỗi mục có
+  `path`, `alt`, `attachmentId`, `sha256` và `sizeBytes`. Chỉ tải nội dung tệp đính kèm qua API có xác thực.
+  Không mở đường dẫn hay chạy HTML của dự án. Đối chiếu thứ tự đường dẫn với bản diff, kiểm tra dung lượng
+  và SHA-256 của từng PNG rồi lấy lại danh sách. Chỉ hiển thị khi hai phản hồi khớp nhau. Ảnh phản ánh thời
+  điểm đã ghi trên thẻ. Hãy kiểm tra lại sau khi sửa ở nơi khác. Bỏ ảnh khi đóng, ẩn trang, kiểm tra lại
+  hoặc hoàn tác. Bản nháp đã đổi, mất quyền đọc, thiếu bản gốc để đối chiếu hoặc ảnh không còn khả dụng
+  đều cho `status: "unavailable"`. Khi không xác minh được ảnh, bỏ bản so sánh cũ và kiểm tra lại. Nếu chỉ
+  thiếu ảnh, vẫn có thể xem phần thay đổi vừa được xác minh.
+- Chỉ hiển thị nút hoàn tác khi nhận `current` kèm `undoAvailable: true`. Có thể vẫn xem được bản nháp khi nhánh
+  hoặc README gốc đã thay đổi. Sau khi dự án trở về trạng thái ban đầu, hãy kiểm tra lại trước khi hoàn tác.
+  Gửi nguyên tham chiếu trên đến
+  `POST /tasks/{taskId}/readme-undo`. Host kiểm tra lại bản nháp và áp dụng chính sách `local-write` hiện hành cho
+  một tác vụ riêng. Xem thay đổi không cấp quyền phê duyệt, tạo commit hay gộp mã.
+  API xem thay đổi và API hoàn tác đều có thể trả về `undoing` khi tác vụ đang chạy hoặc chờ duyệt. Chỉ `undone` mới xác nhận host
+  đã khôi phục README và xóa các ảnh PNG vừa thêm trong bản sao riêng. Hãy đối chiếu mã băm trong phản hồi
+  với tham chiếu. Chỉ `unavailable` không kèm mã băm.
+- Mỗi bản nháp chỉ có một tác vụ hoàn tác. Gửi lại yêu cầu sẽ không chạy lại tác vụ, kể cả khi tác vụ thất bại.
+  Nếu mất phản hồi, chọn **Kiểm tra lại README** để xem kết quả. Nếu vẫn chưa rõ kết quả ghi, hãy
+  kiểm tra thư mục làm việc riêng trước khi sửa tiếp.
+- Mỗi lần đọc tệp đính kèm để đưa vào lời nhắc, chạy `read_attachment`, hiển thị nội dung hoặc tải xuống, node đối chiếu
+  dữ liệu với kích thước và mã băm SHA-256 đã lưu. Nếu tệp đã thay đổi hoặc bị mất, `GET /attachments/{id}/content`
+  trả về `410 BLOB_MISSING`. Vẫn có thể xem thông tin tệp qua `GET /attachments/{id}`. Hãy đính kèm lại tệp để sử dụng.
+- Trên cả `/messages` và `/messages/stream`, `attachmentIds` được kiểm tra trước mọi thứ khác xử lý tin nhắn. Một tệp
+  không còn dùng được, hoặc một `attachmentIds` không phải danh sách id, bị từ chối với `400 ATTACHMENT_NOT_AVAILABLE`
+  trên mọi đường đi: lệnh gạch chéo (slash command), lệnh ứng dụng gõ bằng chữ, hay trên `/messages` một tin nhắn gửi
+  trong lúc có lượt đang trả lời, khi đó lượt đang chạy được giữ nguyên. Một lệnh của host, dù là lệnh gạch chéo
+  (`/new`, `/thinking`) hay lệnh gõ bằng chữ (như "mở cài đặt" hay "dừng lại"), nói về ứng dụng chứ không về tệp, nên
+  vẫn được host trả lời kể cả khi tin nhắn có tệp đính kèm, và các tệp đó không được gắn vào tin nhắn nào. Điều này
+  gồm cả một lệnh mà host nhận ra rồi từ chối, như xoá cuộc trò chuyện khi đang có câu trả lời chạy: lời từ chối là câu
+  trả lời, và lượt đang chạy được giữ nguyên. Ngoại lệ duy nhất là `/background` có yêu cầu và có tệp đính kèm: yêu
+  cầu của nó có thể nói về các tệp đó và việc chạy nền chỉ mang theo chữ, nên tin nhắn được lưu cùng tệp của nó và
+  được trả lời thành một lượt, với đúng phần chữ đã gõ. Một `/background` không kèm yêu cầu luôn nhận hướng dẫn cách
+  dùng. Một câu trông giống
+  lệnh nhưng không khớp lệnh nào sẽ được trả lời là "không hiểu" khi không có tệp đính kèm; khi có tệp đính kèm, nó
+  được lưu cùng các tệp đó và được trả lời thành một lượt. Client phân biệt hai trường hợp qua frame `done` của luồng:
+  `resolution: "app-intent"` nghĩa là host đã trả lời một lệnh và không tệp nào được gắn; mọi giá trị khác nghĩa là
+  tin nhắn đã được lưu cùng các tệp. Ô soạn thảo đi kèm giữ lại các chip tệp cho tin nhắn tiếp theo sau bất kỳ lệnh nào,
+  với một ghi chú ngắn rằng lệnh không mang theo tệp, kể cả một lệnh bị từ chối hoặc bị huỷ. Bắt đầu lại, bằng lệnh hay
+  bằng nút trên thanh đầu trang, sẽ bỏ các chip đó, nên chúng không bao giờ theo sang cuộc trò chuyện mới.
+- `/settings` mở hộp thoại Settings mà nút bánh răng trên thanh đầu trang mở, và `/settings <tab>` mở nó ở tab đó.
+  Một tab được gọi bằng id của nó (`experience`, `ai`, `control`, `extensions`, `devices`, `memory`, `developer`), bằng
+  nhãn của nó đúng như bảng Settings hiển thị bằng tiếng Anh hoặc tiếng Việt, cả nhãn hay từng phần hai bên dấu "&"
+  (`Bộ nhớ`, `giọng nói`, `AI & Routing`, `routing`), hoặc bằng những từ khác mà lệnh gõ "mở cài đặt" chấp nhận
+  (`model`, `tab ai`, ...); câu gõ "mở tab bộ nhớ" cũng nhận đúng những tên đó. Câu trả lời mang quyết định
+  `settings.open` hoặc `settings.tab` của chính host trong `appIntent` (trên `/messages/stream` là trong frame `done`),
+  do cùng quyết định app intent mà câu gõ "mở cài đặt" đi tới đưa ra, và được ghi thành cùng sự kiện kiểm toán
+  `app.intent` (`/new` cũng vậy, dưới dạng `nav.home`). Trang chạy quyết định đó qua bộ thực thi app intent của nó: vẫn
+  là hộp thoại đó, không phải hộp thoại thứ hai và không chồng lên hộp thoại khác, cuộc trò chuyện và các chip tệp
+  trong ô soạn thảo giữ nguyên, và khi đóng thì focus trở về ô soạn thảo. Một tab không tồn tại thì không mở gì cả và
+  được trả lời bằng danh sách các tab theo nhãn của chúng trong ngôn ngữ của người dùng. Không model nào được hỏi.
+- `POST /app-intents` với `text` đọc `/settings`, `/settings <tab>` và `/new` theo cùng cách đó, nên ô soạn thảo đi kèm
+  gửi lệnh gõ trong lúc câu trả lời đang được viết tới đó và Settings mở ra (hoặc bắt đầu lại) ngay. `/new` không dừng
+  câu trả lời đó: nó tiếp tục được viết trong cuộc trò chuyện vừa rời đi, mở lại được bằng `/sessions`, và `readBack`
+  của quyết định nói rõ điều này, như ô soạn thảo đi kèm hiển thị. Mọi lệnh gạch chéo khác được trả lời `none` ở đó,
+  vì nó được trả lời trong cuộc trò chuyện và phải chờ câu trả lời xong: ô soạn thảo đi kèm giữ nó trong bản nháp và
+  nói rõ điều đó, giống như với mọi lệnh gạch chéo gõ trước khi tin nhắn đầu tiên tạo xong cuộc trò chuyện.
+- Trên route `/messages` thường, một tin nhắn tới khi có lượt đang trả lời được quyết định ngay tại đó: nhập (steer) vào lượt
+  đang chạy, ngắt lượt đó, hoặc chạy nền. `references` của nó được kiểm tra trước quyết định đó, nên một tham chiếu
+  không còn dùng được bị từ chối với `400 REFERENCE_NOT_AVAILABLE` và lượt đang chạy được giữ nguyên. Một tin nhắn có
+  nguồn khác hoặc tin nhắn gõ khi đang nói sẽ không nhập vào lượt đang chạy.
+  Nếu lượt ban đầu kết thúc hoặc bị thay thế trong lúc chọn cách xử lý hay đang chờ kết quả nhập tin bị từ chối,
+  máy chủ bỏ qua tin nhắn và trả về `409 TURN_FAILED`. Hãy kiểm tra cuộc trò chuyện trước khi gửi lại.
+  Tin nhắn có tệp đính kèm và yêu cầu
+  chụp trang web của dự án đã lập chỉ mục cần được lưu riêng. Cả hai đều không thể nhập vào lượt đang chạy hoặc
+  chuyển sang chạy nền. Nếu bộ quyết định chọn cách xử lý không dùng được, tin nhắn sẽ chờ đến lượt riêng
+  và giữ nguyên nguồn gốc cùng các tệp đính kèm. Bạn có thể bấm Dừng trong lúc chờ. Lượt đang chạy chỉ bị ngắt khi bộ quyết định chọn ngắt, khi tin nhắn mới có tham chiếu,
+  hoặc khi chạy nền mà không có worker nào nhận. Tin nhắn được chuyển sang làn chạy nền được ghi vào nhật ký audit cùng
+  nguồn gốc.
 - Một lượt chỉ đang được chuẩn bị — phiên của nó còn đang được tạo, hoặc việc đổi model còn chưa xong — thì chưa trả
   lời. Stop vẫn chạm tới nó, nhưng tin nhắn mới không được quyết định dựa trên nó: tin nhắn đó không bao giờ dừng nó, và
   được trả lời sau nó như mục tiếp theo mô tả. Hai tin nhắn gửi liên tiếp ngay sau khi đổi model đều được trả lời.
 - Mọi cách khác để bắt đầu một lượt (route streaming, phần tiếp tục sau khi duyệt, một câu hỏi đã được trả lời, giọng
   nói) không bao giờ gửi prompt thứ hai cho một lượt đang chạy. Văn bản thuần cùng nguồn gốc, không có tệp đính kèm, tham
-  chiếu, chỉ dẫn hay dữ liệu và không phải lời nói, được nhập (steer) vào lượt đó trong lúc câu trả lời đang được viết;
+  chiếu, chỉ dẫn hay dữ liệu có thể nhập vào lượt đang chạy, trừ lời nói và yêu cầu chụp trang web dự án. Khi đó,
   câu trả lời đó trả lời luôn tin nhắn này, và phản hồi của tin nhắn cùng event `done` của stream báo
   `resolution: "steered"` và không có message id nào (`clarkcant ask` báo điều này trên stderr). Chữ gõ không bao giờ
   nhập vào một lượt nói. Mọi tin nhắn khác chờ lượt đang chạy kết thúc rồi trở thành một lượt riêng, đọc tệp đính kèm và
@@ -264,6 +644,69 @@ Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp 
 và lịch sử kiểm toán/đồng bộ chỉ ghi thêm vẫn còn. Client chỉ chuyển sang hội thoại mới khi xoá thành công. Mất phản hồi
 mạng nghĩa là chưa rõ kết quả, nên tải lại trước khi thử lại. MCP, relay WebSocket và `clarkcant api` từ chối route xoá
 cùng route xác nhận bằng `403 PERSON_ONLY`; app intent do agent yêu cầu cũng không được xoá.
+
+### Báo lỗi và đề xuất tính năng
+
+Báo lỗi hoặc đề xuất tính năng cho chính ClarkCant được gửi từ hội thoại, và chỉ tới repo chuẩn `digitopvn/clarkcant`:
+đích đến lấy từ cấu hình tin cậy, không trường nào trong yêu cầu đổi được nó. `/report` một mình (hoặc chỉ kèm loại)
+gọi Feedback Composer, một `feedback-card` do host sở hữu: Lỗi hay Tính năng, lời của người dùng, và mục "Những gì sẽ
+được chia sẻ" mở ra khi cần. `/report bug ...`, `/report feature ...` (hoặc `lỗi`, `tính năng`) đi tới cùng service
+báo cáo qua bộ xử lý lệnh slash; một câu nói với Clark và giọng nói đi tới đó qua công cụ model `report_feedback`. Các
+cách này chỉ chuẩn bị: chúng hiện issue đúng như sẽ được gửi, kèm nút Create issue, và không gửi gì. Chỉ cú bấm của
+người dùng trên thẻ đó mới gửi báo cáo; Clark, công cụ của nó và giọng nói đều không thể.
+
+| Method | Path | Body và phản hồi |
+|---|---|---|
+| POST | `/feedback/reports` | `{ request, conversationId? }` — `201 { draft, diagnostics }`. Chuẩn bị và lưu bản nháp; chưa gửi gì |
+| GET | `/feedback/reports/{reportId}` | `{ draft, status, publication? }` |
+| POST | `/feedback/reports/{reportId}/publish` | `{ conversationId, intent?: "send" \| "check" \| "send-anyway", answers? }` — `{ publication, eligibility?, messageId, timeline }`, kèm thẻ kết quả ghi vào hội thoại. **Chỉ người dùng** |
+
+`request` là `{ kind: "bug" | "feature", description, source, includeDiagnostics?, title?, subsystem?, bug?, feature?,
+evidence?, error?, philosophy? }`. Phần nào không ai nói tới thì bị bỏ khỏi issue, và bước tái hiện không ai đưa ra
+được ghi "Not known yet." Chẩn đoán an toàn được chia sẻ mặc định và có thể tắt: phiên bản ClarkCant, hệ điều hành và
+kiến trúc, runtime, ngôn ngữ và cách nhập, phần liên quan, provider và model, cùng lỗi dưới dạng trích đoạn 300 ký tự
+đã che bí mật với dấu vân 12 ký tự hex. Không thu thập transcript, system prompt, tệp, biến môi trường, log thô, đường
+dẫn thư mục home hay thông tin đăng nhập, và mọi văn bản gửi ra ngoài đều qua bộ che bí mật dùng chung, thư mục home
+được thay bằng `~`. Đề xuất tính năng kèm mức phù hợp triết lý (`aligned`, `aligned-with-constraints`,
+`material-conflict`); luật của host và đánh giá của model được kết hợp, mức chặt hơn được giữ, và yêu cầu xung đột vẫn
+được gửi đúng như người dùng nói.
+
+Trước khi gửi, các issue đang mở và issue đóng trong 90 ngày gần nhất được tìm. Khớp mạnh với một issue đang mở (cùng
+dấu vân lỗi, hoặc gần như cùng tiêu đề và mô tả) thì bình luận vào issue đó thay vì tạo issue mới.
+`publication.status` chỉ là `published` sau khi đọc lại GitHub và thấy dấu ẩn `<!-- clark-report:rpt_... -->` của báo
+cáo. `intent` mặc định là `send`; `answers` nêu thẻ mà cú bấm nằm trên, để từ đó thẻ ấy hiện là đã dùng, kể cả sau
+khi tải lại. Lần ghi không nhận được phản hồi là `unknown`, và thẻ của nó có nút Kiểm tra lại (`intent: "check"`), chỉ
+tìm dấu và không bao giờ gửi; kiểm tra một báo cáo chưa từng gửi trả `409 NOTHING_SENT`. Khi danh sách của chính GitHub
+cho thấy không có dấu ít nhất hai phút sau lần thử (tính từ lúc thử gửi, không phải lần kiểm tra gần nhất), báo cáo
+chuyển thành `failed` kèm `retryable`, và thẻ có nút Gửi lại, gửi nó lần đầu tiên. Không gửi gì khi chưa kiểm tra được
+GitHub. Dấu được tìm trong các issue do tài khoản đã gửi lần ghi đó mở (`creator`: login từ `GET /user` được node
+ghi lại lúc gửi, nên thay `github_token` sau đó cũng không làm mất báo cáo), tối đa ba trang 100 mục. Khi không có login
+được ghi lại, node hỏi chủ hiện tại của token; token mà GitHub không cho biết chủ (như token cài đặt của GitHub App) thì
+được quét không lọc. Login được giữ trên node và chỉ hiện lại cho chính chủ của nó trong liên kết tìm kiếm của trường
+hợp không thể ngã ngũ bên dưới. Khi danh
+sách đó vẫn dài hơn phạm vi đọc, hoặc sổ hiệu ứng không còn ghi lần thử, việc kiểm tra không thể ngã ngũ: báo cáo là
+`unknown` kèm `inconclusive: { since, searchUrl, manualUrl }`, và thẻ ghi "Clark không thể biết GitHub đã giữ báo cáo
+này hay chưa, và kiểm tra lại cũng không thay đổi được điều đó." Thay cho Kiểm tra lại, thẻ dẫn tới các issue mà tài khoản
+đã gửi báo cáo mở từ lần thử (`author:<login>` trong `searchUrl`, hoặc `author:@me` khi không có login được ghi lại) và
+trang tạo issue đã điền sẵn, cảnh báo rằng gửi lại có thể tạo bản trùng, và có nút Vẫn gửi
+(`intent: "send-anyway"`, chỉ nhận cho báo cáo như vậy, nếu không thì `409 NOT_INCONCLUSIVE`), có thể gửi nó hai lần.
+Một lần Vẫn gửi được bấm lại sau khi chính lần thử của nó đã đi thì chỉ được kiểm tra, như mọi báo cáo còn ở `publishing`
+hay `unknown`. Một cú bấm nhận báo cáo ở trạng thái `publishing` trước khi node hỏi GitHub bất cứ điều gì, nên cú bấm thứ
+hai chồng lên một lần gửi đang chạy trên node sẽ trả lời báo cáo đang ở đâu và không gửi gì.
+Node không bao giờ tự gửi lại. Khi node khởi động, mọi báo cáo còn ở `publishing` hay `unknown` được kiểm tra theo cùng cách, và kết quả đã ngã
+ngũ được ghi vào hội thoại của nó thành thẻ kết quả. Các trạng thái khác là `needs-access` (chưa có `github_token`; kèm
+`manualUrl`, trang tạo issue của GitHub đã điền sẵn) và `refused`. Lần ghi là một hiệu ứng `external-write` trong sổ
+hiệu ứng, và policy thực thi áp dụng cho cú bấm của người dùng: luật hay lệnh cấm từ chối thì báo cáo là `refused` và
+không gửi gì, còn policy lẽ ra sẽ hỏi thì chính cú bấm là câu trả lời, và được ghi lại như vậy. Token là thông tin đăng
+nhập GitHub người dùng đã đặt cho nguồn signal, đọc qua secret broker với consumer `feedback:github`. Các `@handle`
+trong lời người dùng được vô hiệu hoá để việc gửi báo cáo không thông báo cho ai.
+
+Báo cáo đã gửi kèm `eligibility`: Clark có được tự xử lý issue hay không. Các kiểm tra gồm repo, trạng thái mở, epic
+(`suggestion: "plan-split"`), người được giao, nhãn in-progress, `external-gate` và `blocked`, pull request đang mở,
+bình luận nhận việc, issue chặn còn mở được nêu trong nội dung, việc dở dang của chính Clark, và xung đột triết lý.
+Trong bản này mọi báo cáo đều kết thúc `eligible: false` với `code: "handling-unavailable"`, vì backend chạy nền chuẩn
+(#402) và hợp đồng phát hành (#508) mà nó cần chưa có; không có nút Handle nào. Node khởi động với `CC_GITHUB_FIXTURE=1`
+gửi tới một GitHub trong tiến trình thay vì repo thật, dành cho bộ test trình duyệt.
 
 Signal là cách mọi thứ bên ngoài hội thoại báo cho node biết một việc vừa xảy ra: một lần chạy CI, một script, một
 dịch vụ của riêng bạn. Signal được ghi lại trước khi đối chiếu bất cứ thứ gì, rồi mới đối chiếu với những yêu cầu lâu
@@ -439,13 +882,44 @@ tham chiếu đó, trước khi bất cứ thứ gì được lưu. Những gì 
 Tham chiếu là con trỏ, không phải quyền: đọc, chạy hay thay đổi thứ nó trỏ tới vẫn đi qua các bước kiểm tra thường lệ
 của node.
 
-`GET /composer/suggestions` là thứ lấp đầy bộ chọn: kỹ năng sau `/`; dự án, dịch vụ, hội thoại (theo tiêu đề, hoặc theo
-phần đầu tin nhắn đầu tiên khi tiêu đề chỉ là tên mặc định của client) và việc nền sau `@`; một thư mục của dự án sau
-`@<dự án>/`. Tối đa 8 dòng, xếp theo khớp chính xác, rồi khớp đầu, rồi khớp một phần, rồi theo loại (dự án, dịch vụ, hội
-thoại, việc nền), thứ dùng gần đây lên trước, gõ dấu hay không đều được. Khi chưa gõ gì sau `@`, mỗi loại đều có phần
-dòng của mình. Dòng không chọn được sẽ nói lý do trong `disabledReason`. Dịch vụ được gọi bằng id mà gói của nó đặt và
+`GET /composer/suggestions` là thứ lấp đầy bộ chọn: các lệnh gạch chéo của node, rồi đến kỹ năng, sau `/`; dự án, dịch
+vụ, hội thoại (theo tiêu đề, hoặc theo phần đầu tin nhắn đầu tiên khi tiêu đề chỉ là tên mặc định của client) và việc nền
+sau `@`; một thư mục của dự án sau `@<dự án>/`. Tối đa 8 dòng, xếp theo khớp chính xác, rồi khớp đầu, rồi khớp một phần,
+rồi theo loại (lệnh, kỹ năng; hoặc dự án, dịch vụ, hội thoại, việc nền), thứ dùng gần đây lên trước, gõ dấu hay không đều
+được. Khi chưa gõ gì sau `/` hoặc `@`, mỗi loại đều có phần dòng của mình, và phần một loại không dùng hết thì nhường cho
+các loại khác, nên `/` trống luôn liệt kê kỹ năng dù node có bao nhiêu lệnh. Kỹ năng được ghi vào bản nháp thành
+`/<tên>`, hoặc thành `/skill:<tên>` khi `/<tên>` sẽ bị đọc thành một lệnh gạch chéo của node, nên tin nhắn mang kỹ năng
+tên `new` là kỹ năng đó chứ không bao giờ là lệnh `/new`; gõ `/skill:` sau dấu gạch chéo thì chỉ liệt kê kỹ năng. Dòng
+không chọn được sẽ nói lý do trong
+`disabledReason`. Dịch vụ được gọi bằng id mà gói của nó đặt và
 chỉ mang trạng thái (đang chạy, đang lỗi, chưa chạy), không bao giờ kèm thứ nó được khởi động cùng hay lý do nó lỗi;
 `serviceKey` của nó còn gắn với thế hệ gói đang chạy nó, nên một bản cập nhật làm tham chiếu cũ hết hiệu lực.
+
+`/model` (và `/model <từ khoá>`, là thứ bộ chọn tìm trước tiên) trả lời bằng một `command-card` có `picker` là
+`{ "kind": "model" }` và `rows` rỗng. Bản thân thẻ không đóng băng danh sách nào: client vẽ bộ chọn từ `GET /model`
+(danh mục model và model đang dùng) và `GET /providers/auth` (provider nào đã đăng nhập), có ô tìm kiếm, bộ lọc theo
+provider và dấu đánh dấu model đang dùng. Mở thẻ không thay đổi gì. Một model chỉ được áp dụng khi người dùng xác nhận,
+qua `POST /model` — cùng đường kiểm tra theo danh mục mà phần Cài đặt dùng — và nó trả lời từ tin nhắn tiếp theo
+(`applies: "next-session"`), hoặc từ lần khởi động node sau với node chưa chạy model nào (`"next-start"`). Model của
+provider chưa đăng nhập vẫn được hiện nhưng không áp dụng được cho tới khi provider đó đăng nhập: chính `POST /model`
+từ chối model đó bằng `409 CAPABILITY_NOT_AUTHENTICATED`, nên API và `clarkcant api` gặp cùng quy tắc với bộ chọn (provider
+không có trong danh sách đăng nhập thì không cần đăng nhập, và khi không đọc được danh sách thì chỉ kiểm tra theo danh
+mục). Khi một lần đăng nhập
+trên thẻ `/login` (hoặc trong Cài đặt → AI & Định tuyến) hoàn tất, thẻ nêu tên provider, đọc lại cả hai danh sách thay vì cho rằng đăng nhập là đã có model,
+rồi đề nghị chọn model của provider đó ngay trong cùng bộ chọn, hoặc giữ model đang dùng; provider chưa hiện là đã đăng
+nhập, hoặc không có model nào, được nói rõ kèm cách kiểm tra lại. Bản ghi của thẻ — trong bản ghi hội thoại, trong kết
+quả tìm kiếm — không vẽ bộ chọn.
+
+Bản thân việc đăng nhập — từ thẻ `/login` hay Cài đặt → AI & Định tuyến — đi qua các route chỉ dành cho người dùng, không
+có trong `/openapi.json`: `POST /providers/:id/sign-in { method }` (`oauth` hoặc `api_key`) bắt đầu lần đăng nhập của
+chính provider, hoặc trả về lần đang chạy cho provider đó; `GET /providers/sign-ins/:id` cho biết nó đang ở đâu (một
+trang cần mở, một mã, một câu hỏi, hoặc nó kết thúc ra sao); `POST /providers/sign-ins/:id/answer { value }` chuyển câu
+trả lời của người dùng tới provider mà không giữ lại; `POST /providers/sign-ins/:id/cancel` kết thúc nó; và
+`POST /providers/:id/sign-out` xoá thông tin đăng nhập pi đã lưu. `GET /providers/sign-ins` trả về `{ "signIns": [...] }`,
+các lần đăng nhập vẫn đang chạy hoặc đang chờ (tối đa một cho mỗi provider), để một bề mặt được mở lại — một tab Cài đặt
+được chuyển về, một trang được tải lại — hiện lần đăng nhập đúng chỗ người dùng để lại, thay vì đưa ra các nút sẽ âm thầm
+tiếp tục nó; thẻ `/login` chỉ hiện mỗi lần đăng nhập ở hàng mới nhất. Lần đăng nhập nằm trong bộ nhớ và bị bỏ sau mười
+phút không có câu trả lời.
 
 Các route hộp thư gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi: `GET /inbox`
 (những gì đang chờ người dùng, các thông báo, các thông báo đang hoãn, các loại đang tắt báo và các phiên bản đã bỏ
@@ -472,7 +946,7 @@ thành hai nút: `404 RESOURCE_NOT_FOUND` với effect thuộc task của princi
 `source` là nhãn do bên gọi gửi để cho biết câu trả lời được đưa ra ở đâu và được lưu đúng như vậy, không phải
 nguồn gốc đã xác minh; ai trả lời là principal đã xác thực. `actions` của một thông báo (tối đa 12) cũng có thể đưa
 ra thao tác trên chính thứ được nói tới, mỗi thao tác có route thật phía sau: `retry` là `POST /work/:id/retry` (chạy
-lại một lần việc nền bị lỗi, bị dừng hoặc bị gián đoạn thành việc mới trong cùng hội thoại), `ask-again` là
+lại một lần việc nền bị lỗi, bị dừng hoặc bị gián đoạn trong cùng hội thoại nếu còn lưu nội dung yêu cầu), `ask-again` là
 `POST /conversations/:id/questions/:questionId/ask-again` (hỏi lại một câu hỏi đã hết hạn thành câu hỏi mới),
 `update` là `POST /packages/install` thông thường với phiên bản mà thông báo nêu, và `review-update` mở Cài đặt.
 Thông báo cập nhật gói còn mang `reachChange` khi gói đã được cài: phạm vi tiếp cận mà listing của phiên bản được nêu
@@ -713,14 +1187,20 @@ nguồn mà người dùng đã chọn khi bấm Cài trên một dòng. Không 
 nguồn đứng trước không đọc được, và `409 DIRECTORY_SOURCE_CHANGED` khi gói đang được cài từ một nguồn khác. Có nó,
 route trả `409 DIRECTORY_SOURCE_CHANGED` khi giờ đây một nguồn khác sở hữu listing đó. Node ghi nguồn lên generation
 đã cài (`directorySource`), và thông báo cập nhật chỉ đến từ chính nguồn đó; generation được cài trước khi nguồn được
-ghi lại được coi là cài từ file index. Một yêu cầu chấp thuận cài đặt giữ nguồn sở hữu listing lúc người dùng được hỏi,
+ghi lại được coi là cài từ file index. Các bản build của [phiên phát triển widget](#phiên-phát-triển-widget) trên node được
+liệt kê trước mọi nguồn khác dưới nguồn riêng của chúng, `widget-dev` (kind `widget-dev`), và chỉ trên node này, không
+bao giờ xuất hiện trong kết quả tìm kiếm: một lần cài có `sourceId` chỉ tới nguồn khác sẽ trả
+`409 DIRECTORY_SOURCE_CHANGED` thay vì lấy bản build của phiên có cùng id và version. Một yêu cầu chấp thuận cài đặt giữ nguồn sở hữu listing lúc người dùng được hỏi,
 và `POST /packages/approvals/{id}/decision` với `granted` trả `409 DIRECTORY_SOURCE_CHANGED` khi lúc đó một nguồn khác
 đã sở hữu listing. Một listing từ marketplace được cài qua đúng những bước kiểm tra như listing từ file.
 
 **Cài một gói chỉ dành cho người dùng.** `POST /packages/install` `{ "packageId", "version" }` là route mà nút Cài
-của chính ứng dụng và thao tác `update` của một thông báo gọi; không tool nào của agent cài gói (tool quản lý gói chỉ
-liệt kê, gỡ, khôi phục và quay lại bản trước), và relay WebSocket, `clarkcant api` cùng MCP từ chối route này với
-`403 PERSON_ONLY`.
+của chính ứng dụng và thao tác `update` của một thông báo gọi; không tool nào của agent cài gói từ thư mục (tool quản lý
+gói chỉ liệt kê, gỡ, khôi phục và quay lại bản trước), và relay WebSocket, `clarkcant api` cùng MCP từ chối route này với
+`403 PERSON_ONLY`. Tool duy nhất của agent đi tới đường cài là `develop_widget`
+([phiên phát triển widget](#phiên-phát-triển-widget)). Tool này chỉ chạy trong một lượt do chính người dùng gửi. Nó
+theo dõi không gian widget riêng của Clark và những thư mục chính người dùng đã chọn
+([thư mục nào](#phiên-phát-triển-widget)), và chính sách quyết định các lần cài của nó như đề xuất của chính Clark.
 
 Với một gói được liệt kê bằng đường dẫn trên máy này, node sao chép các tệp của nó vào bộ nhớ đệm gói
 (`<dataDir>/package-cache/local/<sha256>`) và tính digest của bản sao (`digestOfDirectory`, cùng digest mà một lần
@@ -758,6 +1238,15 @@ chuyển đổi hay bị xoá. Các thư mục tạm mà một lần cài bị d
 xoá khi chúng đã cũ hơn một giờ; ngoài ra bộ nhớ đệm gói không có cơ chế dọn rác, với snapshot cũng như với artifact git
 và npm, nên một snapshot không còn generation nào dùng vẫn nằm trên đĩa cho tới khi bộ nhớ đệm được xoá bằng tay.
 
+Gói có manifest khai báo một facet thuộc loại mà node này không biết sẽ được cài mà không có facet đó
+([phát triển widget §4](widget-development.vi.md#4-package-manifest)). Generation của nó ghi facet đó vào
+`skippedFacets` (`[{ kind, id?, isolation? }]`), `GET /packages` lặp lại trường này trên gói, và `lane` của gói ở đó tính
+cả lane mà facet khai báo, hoặc `trusted-native` khi facet không nêu lane nào, giống như lúc cấp capability. Mọi nơi đọc
+gói đã cài đều để facet đã ghi ra ngoài trong generation đó, kể cả trên một node sau này được cập nhật để hiểu loại ấy,
+Cài lại cùng version đang chạy sẽ nhập vào lần cài đó, còn khôi phục một gói đã gỡ thì mang bản ghi trở lại; chỉ một lần cập nhật lên version khác, hoặc gỡ rồi cài mới, mới xoá bản ghi. Bản ghi mà node không phân tích được được báo là `"unreadable"`, được tính là `trusted-native`, và khiến mọi nơi đọc coi gói là không đọc được. Bước cài từ chối với `400 HOST_API_MISMATCH` manifest mà chính `hostApi` của
+nó không bao gồm node này, và thông báo `409 DECLARED_REACH_MISMATCH` nói rõ khi phạm vi tiếp cận trong listing có thể
+tính cả những facet node không đọc được.
+
 Khi chế độ thực thi của người dùng yêu cầu hỏi trước khi cài, route trả `202` với
 `{ "code": "APPROVAL_REQUIRED", "approvalId" }` và không cài gì. Câu hỏi đó chờ trong `GET /inbox`, ở `waiting`, dưới
 dạng `{ "kind": "install-approval", approvalId, packageId, version, displayName, riskTier, permissions, description,
@@ -784,6 +1273,261 @@ generationId, state, pendingCapabilities, deniedCapabilities }`. Quyết định
 `409 APPROVAL_EXPIRED`. Approval không ai quyết định kịp được lượt quét định kỳ của node chốt là hết hạn, kèm một thông
 báo rằng chưa có gì được cài. Mọi kết quả (`asked`, `installed`, `denied`, `expired`, `refused` hoặc `failed`, kèm mã)
 đều được ghi thành một sự kiện `package.install-approval`.
+
+### Phiên phát triển widget
+
+Một phiên soạn trực tiếp cho một gói widget nằm trong một thư mục trên node này: thư mục được theo dõi, mỗi thay đổi đọc
+được thành một gói trở thành một generation bất biến, và generation đó được cài qua đúng đường cài ở trên rồi hiện trong
+cuộc hội thoại bằng frame widget dùng trong bản chính thức. Dạng dữ liệu là `widgetDevSessionViewSchema` và
+`widgetDevSessionCreateSchema` (`packages/contracts/src/widget-dev-session.ts`).
+
+| Route | Tác dụng |
+|---|---|
+| `POST /widget-dev/sessions` `{ "root", "conversationId"?, "widgetId"? }` | Bắt đầu theo dõi `root` (đường dẫn tuyệt đối trên node). Trả `201` kèm phiên sau khi lần dựng đầu tiên đã chạy và đã được kích hoạt trong phạm vi chính sách cho phép. Có `conversationId` thì widget được đặt vào đó (ghim mở) ngay khi một generation chạy. Bắt đầu một thư mục đã có phiên bị dừng sẽ tiếp tục chính phiên đó. |
+| `GET /widget-dev/sessions` | `{ sessions: [...] }`. |
+| `GET /widget-dev/sessions/:id` | Một phiên: `latest` (bản dựng tốt mới nhất), `running` (generation node đang chạy), `activation` (`active`, `awaiting-approval` kèm `approvalId`, `refused` kèm `code` và `message`, hoặc `none`), `lastBuild` (kèm `diagnostics` khi lỗi), `showingLastKnownGood`, `placed`, và với phiên đã dừng là `stopReason` (`requested`, `watch-failed`, `folder-gone`, `capacity` hoặc `root-refused`, lý do có thể kèm `stopCode`; xem bên dưới). Việc đọc không thay đổi gì: nó không dựng, không cài và không theo một câu trả lời. Phiên tự theo câu trả lời từ hộp thư trong khoảng hai giây. |
+| `DELETE /widget-dev/sessions/:id` | Dừng theo dõi (`stopReason: "requested"`). Generation đang chạy vẫn được cài và vẫn hiển thị ở nơi nó đã được đặt. |
+| `POST /widget-dev/sessions/:id/rebuild` | Dựng thư mục ngay. `409 SESSION_STOPPED` với phiên đã dừng. |
+| `POST /widget-dev/sessions/:id/place` `{ "conversationId", "widgetId"? }` | Đặt widget đang chạy vào một cuộc hội thoại. |
+| `POST /widget-dev/chosen-folders/forget` `{ "root" }` | Thu hồi lựa chọn một thư mục của người dùng (`widgetDevFolderForgetSchema`): lựa chọn đó không còn cho Clark bắt đầu phiên trong thư mục đó, hay trong các thư mục bên trong nó, nữa. Trả `{ root, forgotten, stillCoveredBy? }`; `forgotten: false` khi thư mục chưa được chọn, nên bấm hai lần cũng không sao. `stillCoveredBy` nêu một thư mục Clark vẫn được phát triển và chứa thư mục này (một thư mục khác đã chọn, hoặc một giá trị `workspace.roots` người dùng đã ghi), nên Clark vẫn có quyền ở đó cho tới khi thư mục đó cũng bị thu hồi. Các phiên và những gì chúng chạy vẫn giữ nguyên. Chỉ người dùng được gọi. |
+
+**Đọc view của phiên.** Ứng dụng desktop và một node trên máy khác được cập nhật riêng, nên ứng dụng đọc view của phiên
+(`readNodeView` trong `packages/contracts/src/node-view-read.ts`) một cách khoan dung: một trường ở cấp trên cùng mà
+nó không biết, do một node mới hơn ứng dụng gửi, bị bỏ qua và không bao giờ được chuyển tiếp, còn dòng trạng thái cạnh
+widget và thẻ `develop` nói rằng node mới hơn và một số điều node gửi không được hiển thị. Mọi trường ứng dụng biết vẫn
+giữ nguyên các giới hạn của nó, nên một giá trị ứng dụng không biết trong một trường như vậy (một `stopReason`,
+`status`, `state` của activation, `verdict` hay `trigger` mới) vẫn làm view bị từ chối. Một trường lạ nằm trong
+`activation`, `latest`, `running`, `lastBuild` hoặc `placed` cũng vẫn làm view bị từ chối: `activation`, `latest` và
+`running` mang trạng thái kích hoạt, phê duyệt và phạm vi truy cập mà ứng dụng không được hành động dựa trên một phần
+của chúng, còn `lastBuild` và `placed` mang trạng thái bản dựng và vị trí đặt widget. Các yêu cầu gửi tới node, và các
+phiên node ghi và lưu, vẫn chặt. Vì một ứng dụng cũ hơn bỏ qua một trường mới ở cấp trên cùng và chỉ kèm lời báo
+chung, trạng thái phê duyệt hay phạm vi truy cập không bao giờ được thêm vào view thành một trường mới ở cấp trên cùng;
+nó nằm trong một đối tượng lồng nhau đọc chặt, hoặc dạng của view đổi theo cách mà ứng dụng cũ hơn từ chối.
+
+Các lần từ chối: `400 ROOT_NOT_ABSOLUTE`, `400 ROOT_NOT_A_FOLDER`, `404 ROOT_NOT_FOUND`, `403 ROOT_UNREADABLE`,
+`404 CONVERSATION_NOT_FOUND`, `404 SESSION_NOT_FOUND`, `409 TOO_MANY_SESSIONS`, `409 NOT_ACTIVE`, `400 NO_SUCH_WIDGET`,
+`409 NOT_PLACED` và `503 WIDGET_DEV_UNAVAILABLE`:
+
+- `403 ROOT_UNREADABLE` dành cho thư mục vẫn còn đó nhưng không đọc được, chẳng hạn khi phần mềm diệt virus đang giữ nó;
+  thông báo ghi rõ lỗi, ví dụ `EPERM`.
+- `409 TOO_MANY_SESSIONS` dành cho phiên đang chạy thứ chín trên node, hoặc cho kho lưu đã giữ 256 phiên mà phiên nào
+  cũng vẫn đang chạy bản đã dựng. Các phiên đã dừng cũ hơn và không còn chạy gì sẽ bị quên trước để lấy chỗ.
+- `409 NOT_ACTIVE`, `400 NO_SUCH_WIDGET` và `409 NOT_PLACED` dành cho lần đặt khi chưa có gì chạy, khi gói không khai báo
+  widget đó, hoặc khi widget không đặt được.
+- `503 WIDGET_DEV_UNAVAILABLE` dành cho node không chạy phiên phát triển, hoặc đang đóng.
+
+**Thư mục nào.** `root` được phân giải thành đường dẫn thật (đi theo liên kết tượng trưng và junction) trước khi kiểm:
+
+- `400 ROOT_NOT_LOCAL` từ chối đường dẫn chia sẻ mạng hoặc đường dẫn thiết bị của Windows (`\\host\share`, `\\?\…`,
+  `\\.\…`).
+- `400 ROOT_IN_DATA_FOLDER` từ chối thư mục dữ liệu của node, mọi thư mục nằm trong nó và mọi thư mục chứa nó. Ngoại lệ
+  duy nhất là không gian widget của Clark, `<dataDir>/widget-workspace`.
+- Một phiên người dùng bắt đầu trên route này được theo dõi mọi thư mục cục bộ khác.
+- Một phiên người dùng bắt đầu trên route này đánh dấu thư mục của nó là thư mục họ đã chọn (`chosenByPerson` trong kho
+  phiên của node, và trong view của phiên). Dấu này chỉ được đặt khi đường dẫn đưa ra chính là thư mục đó như nó được
+  phân giải lúc ấy: một đường dẫn qua liên kết hoặc junction, hay một đường dẫn đã dẫn tới thư mục khác lúc được bấm,
+  vẫn bắt đầu phiên ở nơi đường dẫn đó dẫn tới nhưng không đánh dấu gì, nên một liên kết bị tráo sau khi thẻ được vẽ
+  không cấp quyền gì. Lựa chọn này gồm thư mục đó và mọi thư mục bên trong nó. Bắt đầu lại phiên đó vẫn giữ dấu này, và
+  Clark tiếp tục phiên đó về sau cũng vậy. Cả một ổ đĩa (gốc của hệ thống tệp hoặc của ổ đĩa) hay chính thư mục home
+  không bao giờ được đánh dấu: một phiên vẫn có thể chạy ở đó, nhưng Clark không giữ quyền lâu dài với nó.
+- Một thư mục đã chọn được giữ dưới đường dẫn thật nó có lúc người dùng bắt đầu, cùng với mã thiết bị và mã tệp của chính
+  thư mục đó (`chosenFolderId` trong kho phiên). Nếu về sau đường dẫn đó dẫn tới nơi khác (thư mục bị thay bằng một
+  liên kết hoặc junction, bị chuyển đi hoặc bị xoá), hoặc chứa một thư mục khác (được tạo ở đó sau khi thư mục đã chọn
+  không còn), lựa chọn không còn được tính, nên cả một liên kết bị tráo lẫn một thư mục được tạo vào chỗ đó đều không mở
+  rộng được nó (trong giới hạn của mã thư mục, xem bên dưới). Nó vẫn được liệt kê, với trạng thái không tìm thấy, để
+  người dùng thu hồi; nếu chính thư mục đó trở lại đúng đường dẫn đó (được chuyển về), lựa chọn lại được tính. Một lựa
+  chọn được lưu từ trước khi mã thư mục được giữ thì không có mã: nó nhận mã của thư mục được tìm thấy ở đường dẫn đó vào
+  lần đầu tiên có thư mục ở đó, và từ đó chỉ gắn với thư mục ấy. Một thư mục mới ở đường dẫn đó được chọn khi chính
+  người dùng bắt đầu nó, và lần bắt đầu ấy ghi lại mã của nó (kể cả với một phiên vẫn đang chạy ở đó).
+- **Giới hạn của mã thư mục.** Mã này chỉ phân biệt được các thư mục khi hệ thống tệp không cấp lại đúng mã đó cho một
+  thư mục tạo sau. NTFS (Windows) cấp mã mới cho một thư mục được tạo lại. Một số hệ thống tệp có thể cấp cho một thư
+  mục bị xoá (không phải bị chuyển đi) rồi được tạo lại ở cùng đường dẫn đúng mã của thư mục đã xoá, và khi đó nó được
+  tính là thư mục đã chọn:
+  - Các hệ thống tệp trên Linux như ext4 có thể cấp lại một mã tệp đã được giải phóng vào bất kỳ lúc nào về sau, không
+    chỉ ngay lập tức: chẳng hạn cho một lần `git clone` mới vào cùng đường dẫn vào ngày hôm sau. Trên Linux và macOS
+    node giữ thư mục đang theo dõi ở trạng thái mở, nên điều này không xảy ra khi có phiên đang theo dõi nó; nó có thể
+    xảy ra giữa các phiên hoặc khi node đang dừng.
+  - Trên Windows, ổ FAT32 và exFAT (chẳng hạn USB) không giữ mã tệp lâu dài, nên một thư mục được tạo lại ở cùng đường
+    dẫn có thể nhận cùng mã. Trên Windows không có gì giữ thư mục ở trạng thái mở, nên điều này có thể xảy ra ngay cả khi
+    có phiên đang theo dõi nó.
+
+  Không có tín hiệu thứ hai nào được thêm vào: thời điểm tạo của thư mục không mịn hơn một nhịp đồng hồ của hệ thống
+  tệp (trên ext4, một thư mục bị xoá rồi tạo lại trong cùng một nhịp có cùng mã và cùng thời điểm tạo), và ở nơi không
+  đọc được nó, Node trả về thời điểm thay đổi, vốn đổi mỗi khi có tệp được thêm hay xoá. Hãy thu hồi một thư mục trước
+  khi xoá nó nếu không muốn một thư mục khác tạo ở đó thừa hưởng lựa chọn.
+- Người dùng thu hồi một lựa chọn bằng `POST /widget-dev/chosen-folders/forget`, nút **Thu hồi** trên thẻ mà
+  `/develop forget` trả về, hoặc cùng thẻ đó do Clark hiện khi được hỏi bằng lời (thao tác `folders` của
+  `develop_widget`). Thu hồi không dừng phiên đang chạy. Một thư mục nằm trong một thư mục đã chọn khác, hoặc trong một
+  giá trị `workspace.roots`, vẫn được dùng qua thư mục đó, và câu trả lời nói rõ điều này.
+- Một phiên Clark bắt đầu bằng `develop_widget` được theo dõi không gian widget, nơi Clark dựng khung một widget mới,
+  một thư mục người dùng đã chọn (hoặc một thư mục nằm trong đó), hoặc một thư mục nằm trong tùy chọn `workspace.roots`
+  do chính người dùng ghi. Các thư mục gốc mặc định có sẵn (thư mục home và ổ đĩa node đang chạy) và giá trị do Clark ghi
+  đều không được tính, và một phiên Clark bắt đầu không bao giờ đánh dấu thư mục của nó là đã chọn. Mọi thư mục khác bị
+  từ chối với `403 ROOT_NOT_OWNED`, bằng ngôn ngữ của chủ máy, và không có gì được bắt đầu. Khi đó câu trả lời của tool
+  mang một thẻ lệnh `develop` do host vẽ, mời người dùng phát triển thư mục đó; Clark chỉ báo cho họ biết thẻ ở đó.
+- **Chọn một thư mục.** `/develop` (hoặc `/develop <thư mục>`, hoặc hỏi bằng lời, khi đó Clark dùng thao tác `choose`
+  của `develop_widget`) trả về cùng thẻ lệnh `develop` do host sở hữu: một dòng cho thư mục được đề xuất, một dòng để
+  chọn thư mục khác, các thư mục đã được chọn, và các phiên gần đây của node, trong đó phiên đã dừng có thể được phát
+  triển lại. Dòng đề xuất nêu thư mục mà đường dẫn dẫn tới lúc thẻ được vẽ, và nói rõ khi nó khác đường dẫn được đưa ra;
+  lần bấm gửi đường dẫn chuẩn đó, và nó chỉ được đánh dấu là đã chọn nếu lúc bấm nó vẫn chính là thư mục đó. Đường dẫn
+  không tìm thấy, không đầy đủ, hoặc trỏ tới thư mục chia sẻ qua mạng hay thiết bị thì không có nút, chỉ có một ghi chú
+  nói lý do. Thao tác của mỗi dòng là `{ "kind": "develop-folder", "root"? }`, còn
+  của một thư mục đã chọn là `{ "kind": "develop-folder-forget", "root" }`. Thẻ tự nó không
+  bắt đầu gì: một lần bấm trong chính client của người dùng gọi `POST /widget-dev/sessions` với quyền chủ động của người
+  dùng, nên không agent, widget hay bề mặt máy nào tự chọn được thư mục cho mình. Khi không có `root`, ứng dụng desktop
+  mở hộp chọn thư mục của hệ điều hành. Ở nơi hộp đó không trả lời được (trình duyệt, node chạy trên máy khác, hộp chọn
+  không mở được như trên một desktop Linux không có file chooser portal), dòng đó hỏi đường dẫn đầy đủ của thư mục trên
+  máy đang chạy node và nói rõ lý do.
+- Khi node khởi động lại, thư mục của mỗi phiên đang chạy được kiểm lại theo người đã bắt đầu phiên, nên một thư mục
+  Clark bắt đầu vẫn chạy chừng nào nó còn là lựa chọn của người dùng hoặc còn nằm trong tùy chọn `workspace.roots`.
+
+**Gói nào.** Một phiên chỉ chạy các gói có facet nằm trong frame widget hoặc là dữ liệu (`isolated-ui` và
+`declarative`). Lần dựng một gói có facet dịch vụ, công cụ hoặc native sẽ lỗi với một chẩn đoán mang mã
+`FACET_LANE_UNSUPPORTED`; hãy cài gói như vậy theo cách thông thường. Lần dựng của một phiên cũng bị từ chối, không cài
+và không liệt kê gì, khi id gói của nó thuộc về một thứ khác trên node:
+
+- `PACKAGE_LISTED`: thư mục gói đã cấu hình liệt kê cùng id và phiên bản.
+- `PACKAGE_IN_OTHER_SESSION`: một phiên khác đang phát triển id đó, hoặc vẫn đang chạy một bản dựng của nó.
+- `PACKAGE_INSTALLED_OTHERWISE`: id đó đã được cài từ nơi khác.
+
+Các mã này xuất hiện dưới dạng `activation.state: "refused"` kèm mã.
+
+Mỗi generation được đặt tên theo digest nội dung các tệp của nó, được sao chép vào bộ nhớ đệm gói và chỉ được liệt kê
+cho riêng node này (`<dataDir>/widget-dev/sessions.json`). Không có index, npm hay Marketplace nào tham gia, và không có
+gì được phát hành.
+
+**Những gì được dựng.** Thư mục `node_modules` ở gốc bị loại khỏi digest, bản sao và việc theo dõi, với mọi kiểu chữ hoa
+thường, giống như `.git`. Đầu ra đã dựng như `dist` vẫn được giữ. Một lần dựng không lấy được các tệp sẽ lỗi với một
+mã chẩn đoán, và generation đang chạy vẫn giữ nguyên:
+
+- `FILES_TOO_LARGE`: thư mục chứa hơn 5.000 tệp hoặc 64 MiB. Lần dựng vẫn bị từ chối cho tới khi bớt tệp.
+- `FILES_LINK_REFUSED`: thư mục chứa một liên kết mà bước sao chép từ chối, tức một liên kết tượng trưng hoặc junction
+  trỏ ra ngoài thư mục, hoặc một tệp có liên kết cứng thứ hai. Lần dựng vẫn bị từ chối cho tới khi xoá liên kết hoặc
+  chép thứ nó trỏ tới vào thư mục.
+- `FILES_UNREADABLE`: không đọc hoặc sao chép được các tệp, chẳng hạn vì chúng thay đổi trong lúc sao chép. Lần lưu tiếp
+  theo sẽ dựng lại.
+
+**Dọn dẹp.** Sau mỗi lần cài, phiên xóa những gì các generation đã bị thay thế để lại: bản ghi generation và bản sao của
+chúng trong bộ nhớ đệm gói. Phiên giữ generation đang chạy, mọi bản dựng đang chờ một câu hỏi, và generation bị thay thế
+mới nhất, tức generation mà thao tác quay lại bản trước sẽ trở về.
+
+**Kho lưu.** Nếu không đọc được `sessions.json`, tệp được chuyển sang một bên thành
+`sessions.json.unreadable-<thời điểm>` và node bắt đầu mà không có phiên nào; tệp không bao giờ bị ghi đè.
+
+**Khi việc theo dõi dừng.** Một phiên mà thư mục không còn theo dõi được sẽ được đánh dấu là đã dừng, kèm lý do, thay vì
+vẫn hiện là đang chạy:
+
+- `watch-failed`: bộ theo dõi bị lỗi; thư mục không xem được liên tục trong 30 giây vì một lý do khác "không tìm
+  thấy" (xem bên dưới); thư mục mang một file id mới ở hơn 30 lần xem liên tiếp, không có lần xem nào ở giữa thấy nó
+  không đổi; hoặc, sau một lần khởi động lại, thư mục không đọc được (`ROOT_UNREADABLE`). Nhật ký của node ghi rõ lỗi, ví
+  dụ `EPERM`.
+- `folder-gone`: thư mục đã bị xoá hoặc đổi tên và không trở lại trong vòng 2 giây, đường dẫn không còn là một thư mục,
+  hoặc đường dẫn giờ dẫn tới một thư mục khác qua một liên kết tượng trưng hay junction (ở chính thư mục hoặc ở một
+  thư mục phía trên nó). Node kiểm tra thư mục ít nhất mỗi giây một lần và trước mỗi lần dựng, vì Windows không báo gì
+  khi một thư mục đang được theo dõi bị xoá. Chỉ lỗi "không tìm thấy" mới được tính: một thư mục không xem được vì lý
+  do khác, chẳng hạn phần mềm diệt virus hoặc trình lập chỉ mục đang giữ nó (`EPERM`, `EBUSY`), vẫn giữ phiên đang chạy
+  và được kiểm tra lại, tối đa 30 giây lỗi liên tục; sau đó phiên dừng với lý do `watch-failed`. Lý do này cũng dùng
+  khi thư mục không còn sau một lần khởi động lại.
+- `capacity`: node đã theo dõi tám thư mục lúc tiếp tục các phiên.
+- `root-refused`: sau một lần khởi động lại, thư mục không qua được bước kiểm mà một lần bắt đầu thực hiện. Những gì
+  phiên đã chạy vẫn tiếp tục chạy. `stopCode` trong view của phiên cho biết bước kiểm nào, và dòng trạng thái, dòng của
+  phiên trên thẻ `develop` cùng những gì Clark được báo đều nói điều gì giúp được trong từng trường hợp:
+  - `ROOT_NOT_OWNED`: một phiên do Clark bắt đầu có thư mục nằm ngoài không gian widget và mọi thư mục người dùng đã
+    chọn, chẳng hạn một thư mục đã chọn bị xoá (hay bị chuyển đi) rồi được tạo lại ở cùng đường dẫn trong lúc node dừng.
+    Thư mục ở đó không phải thư mục đã chọn, nên Clark không được phép tự theo dõi nó. Chính lần bắt đầu của người dùng
+    (**Phát triển lại**) chọn thư mục đang ở đường dẫn đó; chép dự án vào không gian widget cũng được.
+  - `ROOT_NOT_LOCAL` hoặc `ROOT_IN_DATA_FOLDER`: thư mục giờ dẫn tới một thư mục chia sẻ qua mạng hoặc đường dẫn thiết
+    bị, hoặc chứa hay nằm trong thư mục dữ liệu của node. Không lần bắt đầu nào được theo dõi nó, nên chọn lại nó cũng
+    bị từ chối và dòng đó không có nút **Phát triển lại**; người dùng chép dự án vào không gian widget hoặc một thư mục
+    dự án khác trên máy rồi phát triển từ đó.
+
+  `stopCode` không bắt buộc. Một phiên dừng từ trước khi node giữ trường này thì không có nó, và một mã client không
+  biết chỉ được nói bằng lý do, kèm lời khuyên đúng cho mọi trường hợp. Một trường ở cấp trên cùng mới hơn ứng dụng thì
+  bị bỏ qua và ứng dụng nói rằng node mới hơn (xem **Đọc view của phiên** ở trên). Một ứng dụng dựng trước cách đọc
+  khoan dung đó, bao gồm mọi ứng dụng cũ hơn `stopCode`, thì từ chối cả view. Mọi ứng dụng cũng từ chối một view có
+  trường mới hơn nằm trong `activation`, `latest`, `running`, `lastBuild` hoặc `placed`, hoặc có một giá trị ứng dụng
+  không biết trong một trường nó biết, chẳng hạn một `stopReason`, `status` hay trạng thái kích hoạt mới. Trong những
+  trường hợp đó, ứng dụng nói mỗi bên đang chạy Clark phiên bản nào và, khi node mới hơn, đề nghị cập nhật ứng dụng
+  (xem [Đọc câu trả lời của node](#đọc-câu-trả-lời-của-node)); hãy giữ ứng dụng desktop ở cùng bản dựng với node mà nó
+  kết nối tới, kể cả một node trên máy khác.
+  Mã này là điều bước kiểm tìm thấy ở lần khởi động lại đó và không được kiểm lại khi phiên vẫn dừng; một lần bắt đầu
+  kiểm thư mục như nó đang có lúc ấy.
+
+  **Hạ phiên bản.** `sessions.json` cũng được đọc bằng một schema chặt. Một bản dựng cũ hơn một trường mà kho đang giữ,
+  chẳng hạn `stopCode` hay `chosenFolderId`, thấy cả tệp không khớp, chuyển nó sang
+  `sessions.json.unreadable-<thời điểm>` và khởi động không có phiên nào (xem **Kho lưu** ở trên). Tệp không mất gì,
+  nhưng các phiên, và các thư mục người dùng đã chọn, không được thấy cho tới khi một bản dựng biết các trường đó đọc
+  lại tệp (chuyển nó về bằng tay).
+
+Một thư mục vẫn còn đó nhưng mang định danh khác không làm phiên dừng. Node so sánh device và file id của thư mục với
+những giá trị lúc bắt đầu theo dõi; khi chúng khác nhau, thư mục đã được tạo lại ở cùng đường dẫn (chẳng hạn bởi
+`rm -rf out && build`), hoặc hệ thống tệp đã cấp cho nó một id mới (một số ổ FUSE và ổ mạng làm vậy). Node theo dõi thư
+mục hiện nằm ở đường dẫn đó và dựng nó, giống như khi dựng một thay đổi đã lưu, và ghi id cũ lẫn id mới vào nhật ký.
+
+Một thư mục không có ở đó khi node xem, vì một lần dựng đã xoá nó mà chưa tạo lại, sẽ được tìm lại trong 2 giây trước
+khi phiên dừng. Trong lúc đó không có lần dựng mới nào bắt đầu, và không lần dựng nào bị báo là thất bại: một lần dựng
+đang chạy khi thư mục biến mất, một lần lưu, hoặc một lần dựng lại được yêu cầu trong 2 giây đó sẽ chờ, và thư mục được
+dựng một lần khi nó trở lại. Một lần dựng lại sẽ trả về chính lần dựng đó. Một lần dựng cần lâu hơn 2 giây để tạo lại
+thư mục sẽ làm phiên dừng với lý do `folder-gone`, và một lần dựng lại đang chờ sẽ trả lời rằng thư mục đã không còn.
+
+Một thay đổi mà nền tảng báo cho một thư mục bên trong gói, thay vì cho một tệp, không khởi động lần dựng nào. Windows
+báo một thay đổi như vậy vào lần đầu một lần dựng liệt kê một thư mục vừa được tạo, còn một tệp được thêm, xoá hay lưu
+thì được báo bằng chính tên của nó. Trong khoảng một giây sau khi một thư mục được tạo lại bắt đầu được theo dõi lại,
+một lần dựng thấy các tệp giống hệt lần dựng trước sẽ không được báo: macOS có thể báo những lần ghi đã tạo ra thư mục
+sau khi việc theo dõi bắt đầu. Một lần lưu trong khoảng đó làm thay đổi tệp, nên vẫn được dựng và được báo.
+
+Một thư mục được chọn qua một liên kết hay junction được theo dõi ở đường dẫn thật mà nó dẫn tới lúc phiên bắt đầu. Một
+thư mục được tạo lại chỉ được tính khi đường dẫn của nó vẫn phân giải về đúng đường dẫn thật đó. Trên Windows và macOS,
+hai đường dẫn chỉ khác nhau về chữ hoa chữ thường được coi là một khi không có thư mục nào trên đường dẫn là liên kết.
+Một liên kết được tráo vào ở thư mục hoặc phía trên nó dẫn tới một thư mục không ai chọn, nên phiên dừng với lý do
+`folder-gone`. Một lần dựng thấy đường dẫn dẫn tới nơi khác ngay trước hoặc ngay sau khi chép tệp sẽ thất bại với
+`FILES_LINK_REFUSED`.
+
+Trong mọi trường hợp, generation đang chạy vẫn tiếp tục chạy.
+
+**Sự đồng ý.** Chính sách quyết định mỗi lần cài theo một **phạm vi đồng ý** thay vì theo artifact. Phạm vi là id gói
+cùng mọi thứ bản dựng ràng buộc về phạm vi tiếp cận của nó:
+
+- reach đã khai báo và tài nguyên;
+- lane của facet, và từng facet theo loại, id và lane;
+- quyền;
+- các capability mà gói yêu cầu.
+
+Câu hỏi cài trong `GET /inbox` mang phạm vi đó làm `operationDigest`, và được quyết định bằng
+`POST /packages/approvals/:id/decision` thông thường với giá trị đó. Một lần dựng sau có cùng phạm vi được cài theo
+approval đó mà không hỏi lần hai. Một lần dựng có phạm vi đã đổi, rộng hơn hay hẹp hơn, là một câu hỏi mới, và
+generation trước nó vẫn chạy trong lúc chờ.
+
+Ý định mà một lần cài thực hiện tùy vào người bắt đầu phiên:
+
+- Một phiên người dùng bắt đầu trên route này cài như yêu cầu của chính họ.
+- Một phiên Clark bắt đầu bằng `develop_widget` cài như đề xuất của chính Clark. Chế độ có kiểm soát hỏi trước, trừ khi
+  một quy tắc cho phép ghi cục bộ; chế độ luôn hỏi thì hỏi; chế độ tự chủ thì chạy.
+
+Một chế độ không hỏi thì chạy mọi lần dựng, như với mọi lần cài. Khi một lần dựng như vậy tiếp cận nhiều hơn lần trước
+và không ai được hỏi, node nói điều đó trong cuộc hội thoại của phiên kèm những gì nó thêm vào. Mỗi lần cài được ghi lại
+như mọi lần cài khác (`effect.executed`, kèm đúng các tệp).
+
+Một lần dựng không đọc được thành gói (manifest hỏng, định nghĩa widget không parse được, không có facet widget) không
+tạo generation nào: `lastBuild.ok` là `false` kèm tối đa 32 `diagnostics`, generation đang chạy vẫn chạy, và
+`showingLastKnownGood` là `true`. Điều này cũng đúng khi một lần dựng mới hơn đang chờ người dùng hoặc đã bị từ chối.
+
+Lần đọc trực tiếp của một widget đang chạy generation của một phiên, `GET /conversations/:id/widgets/:instanceId/live`,
+mang `development: { sessionId }`, và `frame.document` của nó nêu tên generation, nên client mount lại frame (và chỉ
+frame) khi một generation mới chạy; instance, state và migration của nó là những thứ thông thường. Mã widget không bao
+giờ được cho biết nó đang ở trong một phiên.
+
+`POST /widget-dev/sessions`, `/:id/rebuild` và `/:id/place` cài mã. Relay WebSocket, `clarkcant api` và MCP từ chối
+chúng với `403 PERSON_ONLY`, và chính route cũng từ chối như vậy với mọi yêu cầu được một bề mặt máy đánh dấu.
+`POST /widget-dev/chosen-folders/forget` cũng bị từ chối như vậy: thu hồi một thư mục đã chọn là việc của người dùng,
+giống như chọn nó. Đọc và dừng một phiên vẫn gọi được ở mọi nơi.
+
+Trong cuộc hội thoại, tool `develop_widget` của Clark (`start`, `choose`, `folders`, `status`, `rebuild`, `place`,
+`stop`) điều khiển cùng các phiên đó. Tool chỉ bắt đầu, dựng lại hoặc đặt widget trong một lượt do người dùng gửi; một
+lượt do bề mặt máy, tác vụ tự động hoặc máy ngang hàng gửi không làm được những việc này. `choose` và `folders` chỉ cho
+người dùng thấy thẻ `develop` (một thư mục để chọn, hoặc các thư mục đã chọn, mỗi thư mục có nút **Thu hồi**); cả hai
+đều không bắt đầu hay thu hồi gì. `choose` đưa ra một lựa chọn lâu dài nên cũng chỉ chạy trong lượt do người dùng gửi;
+`folders` chỉ thu hẹp quyền và chạy được trong mọi lượt.
 
 Lời gọi action của widget, `POST /conversations/{id}/widgets/{instanceId}/actions`, nhận một body được route kiểm bằng
 `actionInvocationSchema` (`packages/contracts/src/widgets.ts`); body nằm ngoài schema nhận `400 INVALID_SCHEMA`, và một
@@ -813,11 +1557,68 @@ trường này thấy đúng phản hồi như trước.
 Các route khác (settings, packages, widgets, peers…) vẫn gọi được với cùng token nhưng chưa thuộc mô tả ổn định và
 có thể thay đổi.
 
+### Đọc câu trả lời của node
+
+Ứng dụng desktop và một node trên máy khác được cập nhật riêng, nên ứng dụng đọc câu trả lời của node theo một trong hai
+cách (`readNodeView` và `readNodeViewList` trong `packages/contracts/src/node-view-read.ts`):
+
+- **Khoan dung.** Câu trả lời mà cấp trên cùng không ràng buộc điều gì: một trường ở cấp trên cùng mà ứng dụng không
+  biết, do một node mới hơn gửi, bị bỏ qua và không bao giờ được chuyển tiếp. Mọi trường ứng dụng biết vẫn giữ nguyên
+  các giới hạn của nó, và mọi đối tượng nằm trong một trường như vậy vẫn được đọc chặt.
+- **Chặt.** Câu trả lời mang một phê duyệt, một quyết định hay điều Clark còn truy cập được ngay ở cấp trên cùng: chỉ
+  một trường ứng dụng không biết cũng làm nó bị từ chối, vì bỏ trường đó có thể đổi điều người dùng phê duyệt hay điều
+  họ được cho biết. Câu trả lời của một hành động trên thông báo là câu trả lời khoan dung duy nhất có nêu một phê
+  duyệt (`approvalId`, cùng hai con số `pendingCapabilities` và `deniedCapabilities`). Điều đó an toàn vì không có gì
+  được phê duyệt từ câu trả lời này: phê duyệt chỉ là con trỏ tới một mục đang chờ, và người dùng quyết định trên mục
+  đó, mục mà hộp thư đọc chặt.
+
+| Câu trả lời | Cách đọc | Phần vẫn chặt, và điều ứng dụng nói |
+|---|---|---|
+| `GET /inbox`: câu trả lời, từng thông báo và từng thông báo đang tạm ẩn | khoan dung | Từng mục đang chờ vẫn chặt, và bị bỏ ra rồi được đếm khi không đọc được, như trước. `subject`, `actions`, `reachChange` và `unreadFields` của một thông báo vẫn chặt; thông báo bị chúng từ chối thì bị bỏ ra và được đếm. Hộp thư nói rằng node mới hơn và một số điều node gửi không được hiển thị. |
+| `GET /inbox/summary` | khoan dung | Cả hai con số. Dấu đếm trên thanh đầu không nói; hộp thư mà nó mở thì nói. |
+| `POST /inbox/notices/{id}/actions/{action}` | khoan dung | `action`, `outcome` và `state`. Không nói rằng node mới hơn khi chỉ có một trường bị bỏ qua. Một lần từ chối nói rằng node đã trả lời nhưng ứng dụng không đọc được node đã làm gì; với một bản cập nhật, nó đề nghị xem hộp thư, nơi hiện bản cài đang chờ phê duyệt. |
+| `POST /effects/{id}/reconcile` | khoan dung | `outcome` và `settled`. Không nói khi chỉ có một trường bị bỏ qua. Một lần từ chối nói rằng node đã ghi nhận câu trả lời nhưng ứng dụng không đọc được phần node trả lời thêm. |
+| `GET /memory`: danh sách và từng mục | khoan dung | `counts`, nên một loại ứng dụng không biết làm danh sách bị từ chối. Thẻ Bộ nhớ nói rằng node mới hơn. |
+| `GET /suggestions`: câu trả lời và từng gợi ý | khoan dung | Với `source: "conversation"`, hãy kiểm tra lại để bảo đảm vẫn chỉ có một gợi ý với cùng `suggestionId` và `ref` của cuộc trò chuyện trước khi mở qua cơ chế của hộp thư. Các gợi ý khác gửi `text`. Mỗi gợi ý chỉ mang tính tham khảo. |
+| `GET /composer/suggestions` | khoan dung | Từng dòng, vì tham chiếu của dòng được gửi lại nguyên vẹn. Không nói. |
+| Ảnh chụp và danh sách job của một widget | khoan dung | `status`, `progress` và `resultRefs`. Cả danh sách bị từ chối khi một job không đọc được. Không nói. |
+| `attachmentRef` của một artifact widget | khoan dung | Mọi trường. Không nói: tệp vẫn được đính kèm. |
+| View của một phiên phát triển widget | khoan dung | `activation`, `latest`, `running`, `lastBuild` và `placed` (xem [Đọc view của phiên](#phiên-phát-triển-widget)). |
+| `POST /conversations/{id}/delete` | chặt | Câu trả lời có thể mang một quyết định người dùng xác nhận. |
+| `POST /app-intents/confirm` | chặt | Câu trả lời chính là quyết định. |
+| `POST /widget-dev/chosen-folders/forget` | chặt | `stillCoveredBy` nói Clark còn truy cập được ở đâu. |
+| Token trình duyệt cho khung widget | chỉ lấy bốn trường | Token trao cho khung vẫn giữ schema chặt. |
+
+Các yêu cầu ứng dụng gửi, và những gì node ghi và lưu, vẫn chặt. Một trường mới hơn ứng dụng nằm trong một đối tượng
+đọc chặt, hoặc một giá trị ứng dụng không biết trong một trường nó biết (một trạng thái, kết quả hay loại mới), làm câu
+trả lời bị từ chối. Không trường enum đã biết nào chuyển sang giá trị "không rõ": những trường đó quyết định điều
+ứng dụng hiển thị hay làm, và đoán một giá trị là hành động dựa trên điều chưa ai kiểm.
+
+**Từ chối có nêu phiên bản.** `GET /node` trả về `clarkVersion`. Khi ứng dụng không đọc được một câu trả lời, nó hỏi node
+phiên bản đó và so với phiên bản của chính nó; một lần hỏi thất bại không được giữ lại, và một phiên bản dài hơn 64 ký
+tự hay không có dạng phiên bản được coi là không rõ. Khi node chạy Clark mới hơn, ứng dụng nêu cả hai phiên bản và đề
+nghị người dùng cập nhật ứng dụng. Khi node không chạy Clark mới hơn, ứng dụng nói rằng nó không bị cũ và đề nghị thử
+lại. Khi không biết một trong hai phiên bản, ứng dụng nói rằng có lẽ node mới hơn. Lời báo cũng nói điều gì được giữ
+nguyên: một lần đọc không thay đổi gì; một hành động trên thông báo chỉ nói rằng node đã trả lời, không bao giờ nói rằng
+nó đã được thực hiện, vì giá trị ứng dụng không đọc được có thể nghĩa là nó đang chờ điều gì đó (một bản cập nhật đề
+nghị xem hộp thư); một lần đối chiếu nói rằng node đã ghi nhận câu trả lời; bỏ chọn một thư mục chỉ nói rằng node đã trả lời, không nói thư mục đã được bỏ chọn hay Clark còn truy cập được ở đâu, và dòng đó giữ nhãn cũ; một lần bắt đầu `/develop` đã bắt đầu phiên, nên thẻ của nó hiện lần bắt đầu là đã xong chứ không phải thất bại. Nội dung lỗi của
+schema chỉ được ghi ra console.
+
+**Quy tắc cho người viết.** Không bao giờ thêm trạng thái ràng buộc (một phê duyệt, một quyền được cấp, một phạm vi truy
+cập, một lần kích hoạt, một xác nhận) thành một trường mới ở cấp trên cùng của câu trả lời mà ứng dụng đọc khoan dung:
+một ứng dụng cũ hơn sẽ bỏ nó và chỉ kèm lời báo chung. Hãy đặt nó trong một đối tượng đọc chặt, hoặc đổi câu trả lời
+theo cách mà ứng dụng cũ hơn từ chối. `packages/conversation-client/test/node-view-author-rule.spec.ts` liệt kê mọi câu
+trả lời được đọc khoan dung và mọi trường ở cấp trên cùng của chúng có tên nói về trạng thái ràng buộc, nên thêm một
+trong hai đều cần được xem xét. Phép kiểm dựa vào tên trường, nên nó bắt được lỗi thường gặp chứ không chứng minh
+rằng không còn lỗi nào.
+
 ## MCP
 
 `POST /mcp` hiện thực transport Streamable HTTP, trả lời bằng JSON (protocol `2025-06-18`, cùng `2025-03-26` và
 `2024-11-05`). `GET /mcp` trả `405`: server không bao giờ chủ động gửi trước. Method: `initialize`, `ping`,
-`tools/list`, `tools/call`; notification nhận `202` không có body.
+`tools/list`, `tools/call`; notification nhận `202` không có body. `initialize` xưng tên server là `clarkcant`, với phiên bản Clark
+làm `serverInfo.version` ([một phiên bản Clark](releases.vi.md#một-phiên-bản-clark)), và khi node kết nối tới service MCP
+của một gói, nó tự giới thiệu theo cùng cách trong `clientInfo`.
 
 | Tool | Tham số | Route được gọi |
 |---|---|---|
@@ -842,10 +1643,16 @@ sau trang này vẫn còn tin nhắn; hãy đọc lại với cursor mới cho �
 nó sẽ cho phép client AI tự duyệt hành động bị guard của chính nó. Approval chỉ nằm trên bề mặt của người dùng, và
 các relay tổng quát (frame `request` qua WebSocket, `clarkcant api`) cùng MCP từ chối mọi route ghi nhận quyết định
 của con người với `403 PERSON_ONLY` vì cùng lý do đó: duyệt hành động bị guard (trên thẻ, hoặc do một task đang
-chạy raise ra), quyết định capability của package, cài một gói (`POST /packages/install`) hoặc quyết định một lần
+chạy raise ra), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
+`/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
 cài mà chế độ thực thi của người dùng đã hỏi, xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
-của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), và ghi nhận một thao tác không ai thấy kết quả đã có hiệu lực hay chưa (`POST /effects/{effectId}/reconcile`;
+của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm
+(`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), lưu hoặc gỡ một credential đã lưu (`POST /credentials` và
+`DELETE /credentials/{name}`, giống `PUT /decision-provider/credential` và `DELETE` của nó; một khoá quyết định node
+hành động trên tài khoản của ai, và khoá `typesafe` mà các route chung lưu chính là khoá của nhà cung cấp quyết định, nên
+chúng không được là đường vòng qua route đó; gỡ một credential cũng xoá phần mô tả lưu bên cạnh nó; liệt kê tên vẫn dùng
+được), và ghi nhận một thao tác không ai thấy kết quả đã có hiệu lực hay chưa (`POST /effects/{effectId}/reconcile`;
 một client AI nói được "lần push đó đã thành công" thì có thể tự gỡ trạng thái chưa rõ của task của chính nó rồi tự
 báo là đã xong). Xuất một bảng ra file CSV
 (`POST /conversations/{id}/widgets/{instanceId}/export`) cũng bị các relay đó từ chối: file được viết cho người đang
@@ -859,6 +1666,12 @@ nó không bao giờ đưa ra câu trả lời của người dùng về một t
 thông báo (`403 PERSON_ONLY` cho cả hai, route cập nhật bị từ chối như trên). `read_inbox` đánh dấu tiêu đề và nội
 dung của mọi thông báo là dữ liệu do việc khác báo lại, không bao giờ là chỉ dẫn, và giữ mỗi thông báo trên một dòng.
 Discovery document ghi điều này ở mục `personDecisions`.
+
+Một lời từ chối nói rõ bề mặt nào đã từ chối và vì sao. Thân của nó là `{ "code": "PERSON_ONLY", "surface", "message" }`,
+trong đó `surface` là `relay`, `mcp` hoặc `cli-api`, còn `message` nêu tên bề mặt đó cùng phương thức và đường dẫn bị từ
+chối (ví dụ "the WebSocket relay refused DELETE /credentials/typesafe: storing or removing a stored credential is the
+person's decision ..."); `clarkcant api` in ra đúng thông điệp đó. Một route credential bị gateway HTTP từ chối vì
+yêu cầu mang dấu của một bề mặt máy cũng nhận cùng thân đó. Client so khớp theo `code` vẫn chạy như cũ.
 
 **Kết nối MCP riêng của service trong package.** Node là MCP client của mỗi service trong package mà nó chạy qua
 stdio. Khi facet `tools` của service khai báo `egress`, request `initialize` của node đề nghị
@@ -915,7 +1728,7 @@ socket `/voice` và `/terminal`:
 ## CLI
 
 `apps/cli` (`@clarkcant/cli`) là client của gateway. Ngoại lệ duy nhất là `instructions check`: lệnh này không liên
-lạc với node nào mà kiểm tra một tệp cục bộ theo một hợp đồng mở. CLI chưa được publish lên npm; chạy từ checkout bằng
+lạc với node nào mà kiểm tra các tệp cục bộ theo một hợp đồng mở. CLI chưa được publish lên npm; chạy từ checkout bằng
 `node apps/cli/src/main.ts` hoặc `pnpm clarkcant`.
 
 | Lệnh | |
@@ -927,7 +1740,7 @@ lạc với node nào mà kiểm tra một tệp cục bộ theo một hợp đ�
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |
 | `clarkcant mcp` | MCP qua stdio |
 | `clarkcant discover` | discovery document |
-| `clarkcant instructions check [file\|folder]` | kiểm tra ngoại tuyến tệp `.clarkcant/instructions.json` của một dự án (xem bên dưới) |
+| `clarkcant instructions check [file\|folder]` | kiểm tra ngoại tuyến tệp `.clarkcant/instructions.json` của một dự án, hoặc các facet `instructions` của một gói (xem bên dưới) |
 
 Kết nối: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, nếu không thì đọc `identity.json` trong
 `--data-dir` / `CLARKCANT_DATA_DIR` (mặc định `~/.clarkcant`). File identity chỉ được đọc cho node trên chính máy
@@ -960,7 +1773,17 @@ này, và `clarkcant instructions check` cũng dùng đúng schema đó để ki
   thường, chữ số và `-`, tối đa 64 ký tự), và `pin` không bắt buộc. `when` có thể nêu `project`, `path`, `operation`
   (`read`, `write`, `command`, `test`, `deploy`), `capability`, `role` (`foreground`, `background`, `task`) và `skill`.
   Mỗi trường nhận một giá trị hoặc một danh sách tối đa 16 giá trị. Một glob `path` có tối đa 200 ký tự, 16 ký tự đại
-  diện và 32 thư mục. Tệp lớn hơn 64 KB không được đọc.
+  diện và 32 thư mục, và mọi glob `path` của một tệp cộng lại có tối đa 4.000 ký tự: node bỏ qua, theo thứ tự trong
+  tệp, quy tắc làm tệp vượt mức này, và lệnh kiểm tra báo quy tắc đó. Tệp lớn hơn 64 KB không được đọc.
+- Việc so khớp luôn có giới hạn, dù tệp viết gì. Một đường dẫn tốn tối đa 200.000 bước so khớp với các quy tắc của một
+  tệp; đường dẫn cần nhiều hơn, hoặc đường dẫn tương đối với dự án dài quá 4.096 ký tự, không thỏa điều kiện `path` nào:
+  hướng dẫn có thể bị thiếu, nhưng không bao giờ được nêu cho một đường dẫn mà nó không nói tới. Mỗi lần hỏi chỉ kiểm
+  tra tối đa 96 đường dẫn được chạm: 64 đường dẫn gần nhất của session và tối đa 32 chỗ mà tin nhắn trỏ tới, và kết quả
+  cho một đường dẫn được giữ lại khi tệp không đổi, nên một tool call chỉ so khớp những gì nó mới chạm tới. Chữ hoa
+  thường được gộp trên Windows và macOS và giữ nguyên trên Linux và mọi nền tảng khác, cả trong glob `path` lẫn khi node
+  tìm root đã cấp chứa dự án. Việc một đường dẫn có nằm trong một dự án hay không, và đó là dự án nào, được quyết định
+  theo đường dẫn thật trên ổ đĩa, nên trên một ổ phân biệt chữ hoa thường, hai thư mục có tên chỉ khác nhau về chữ hoa
+  thường vẫn là hai dự án.
 - Khóa lạ: ở cấp cao nhất chỉ cho phép `$schema` (một chuỗi, dành cho JSON schema của trình soạn thảo), và mọi khóa lạ
   khác ở cấp cao nhất khiến node không đọc gì từ tệp. Một khóa lạ bên trong một quy tắc hoặc bên trong `when` của nó chỉ
   làm bỏ qua quy tắc đó. Lệnh kiểm tra báo cả hai trường hợp.
@@ -971,9 +1794,49 @@ này, và `clarkcant instructions check` cũng dùng đúng schema đó để ki
   không hợp lệ đều được báo trên một dòng riêng, và mã thoát là 1. Một quy tắc include một tên không có
   `instructions/<name>.md` nằm cạnh tệp chỉ là cảnh báo; mã thoát vẫn là 0. `--json` in
   `{ path, ok, problems, warnings }`. Tệp mặc định là `.clarkcant/instructions.json` trong thư mục hiện tại, và có thể
-  truyền thư mục dự án thay cho tệp.
+  truyền thư mục dự án thay cho tệp. Một thư mục gói (thư mục có `clarkcant.json`), hoặc chính tệp `clarkcant.json`
+  đó, được kiểm tra như một gói: xem bên dưới.
 - Một hướng dẫn không cấp quyền gì. Node chỉ đọc nó từ một dự án nằm trong root mà người dùng đã cấp, và mọi tác động
-  vẫn đi qua chính sách thực thi. Hiện một gói chưa thể đóng góp quy tắc.
+  vẫn đi qua chính sách thực thi.
+
+### Package instructions
+
+Một gói có thể mang quy tắc theo cùng hợp đồng này qua một facet `instructions`, là nội dung khai báo và cần
+`"schemaVersion": 3` ([widget development §4](widget-development.vi.md#4-package-manifest)). Một gói khai báo tối đa một
+facet như vậy. `entry` của facet là tệp quy tắc, và mỗi đoạn hướng dẫn là `instructions/<name>.md` nằm cạnh tệp đó, bên
+trong gói.
+
+- **Tắt cho tới khi người dùng bật, theo từng dự án.** Preference của node `instructions.packages` (scope `node`) liệt
+  kê các cặp `{ "project": "<thư mục tuyệt đối>", "packageId": "<id>" }`, tối đa 64 cặp
+  (`packages/contracts/src/package-instructions.ts`). Việc ghi hoặc hoàn tác preference này trên
+  `/preferences/instructions.packages` chỉ dành cho con người: không AI client, widget hay bề mặt máy từ xa nào chạm
+  tới được. Clark chỉ thay đổi nó qua `manage_package` `enable_instructions` / `disable_instructions`, một tác động mà
+  chính sách thực thi quyết định như một thao tác ghi cục bộ: nó chạy, hoặc trở thành một thẻ phê duyệt do host sở hữu,
+  hoặc bị từ chối. Một thẻ chỉ bao gói ở đúng phiên bản và digest mà nó đã hiển thị; gói được cập nhật hoặc quay lui
+  trong lúc thẻ chờ sẽ bị từ chối (`PACKAGE_CHANGED`). Để bật, dự án phải là một thư mục nằm trong root đã cấp và gói
+  phải được cài với một facet `instructions` đọc được; việc bật không cấp root nào.
+- **Tắt cho một dự án.** `POST /packages/instructions/turn-off` `{ "packageId", "project" }` bỏ đúng cặp đó khỏi những
+  gì node đang giữ và trả về `{ packageId, project, removed }`; một cặp đã tắt trả về `removed: false` và không ghi gì,
+  và route này không bao giờ thêm lại một cặp. Route chỉ dành cho con người, như preference; Cài đặt → Tiện ích & widget
+  dùng nó cho nút Tắt.
+- **Nơi áp dụng.** Chỉ cho công việc bên trong một dự án đã bật mà, sau khi phân giải liên kết, vẫn nằm trong root đã
+  cấp. Glob `path` tính tương đối với dự án đó và `when.project` là tên thư mục của nó. Một quy tắc chỉ include được các
+  đoạn hướng dẫn của chính facet của nó.
+- **Thứ tự ưu tiên và ngân sách.** Hướng dẫn riêng của dự án được nêu trước. Các đoạn hướng dẫn của gói dùng phần còn
+  lại, và tối đa 2.000 ký tự mỗi lượt cho tất cả các gói; một đoạn bị cắt ở 1.500 ký tự. `pin` của một gói bị bỏ qua,
+  nên mỗi đoạn được nêu một lần mỗi session.
+- **Tin cậy.** Đoạn hướng dẫn của gói là dữ liệu: được bao bằng mã của session, các thẻ của nó bị vô hiệu hoá, và bị giữ
+  lại khi vượt quá các lớp dữ liệu của model nhận. Khối của nó mang `package="<id>@<version>"` và
+  `source="<id>@<version>/<name>"`, và một ghi chú của host nói rằng các khối như vậy xếp sau hướng dẫn riêng của dự án.
+  Mỗi đoạn được nêu đều được ghi vào nhật ký audit với kind `instructions`, kèm id gói, phiên bản và tên đoạn, không
+  bao giờ kèm nội dung; một đoạn bị giữ lại được ghi một lần mỗi hội thoại.
+- **Gỡ bỏ.** Tắt một cặp sẽ bỏ các quy tắc của nó khỏi lượt kế tiếp. Gỡ cài đặt gói sẽ xoá mọi cặp của gói ngay sau khi
+  gỡ cài đặt, và khôi phục gói hoặc cài gói khi nó chưa được cài sẽ xoá mọi cặp còn sót lại cho id đó, nên gói bắt đầu
+  với hướng dẫn tắt ở mọi nơi cho tới khi người dùng bật lại. Khi khởi động, node cũng bỏ mọi cặp có gói không được cài.
+  Nâng cấp hoặc quay lui giữ nguyên các cặp, vì gói vẫn được cài.
+- `clarkcant instructions check <thư mục gói>` đọc manifest theo cách node đọc (`readPackageManifest`), rồi kiểm tra
+  tệp quy tắc và các đoạn hướng dẫn của facet `instructions`. Lệnh cảnh báo khi có `pin`, khi một đoạn dài hơn mức node
+  nêu, và khi có facet thuộc loại mà bản build này không biết (node sẽ bỏ qua facet đó).
 
 ## Thay đổi một bề mặt
 

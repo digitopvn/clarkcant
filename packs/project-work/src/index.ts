@@ -135,7 +135,31 @@ export function workerCapabilitiesFor(ref: string): readonly string[] {
  * execution policy at dispatch time in `apps/runtime/src/task-dispatch.ts` — rather than by this
  * package, which only declares what a worker is allowed to be granted.
  */
-export * from "./managed-worktree.ts";
+export {
+  ensureManagedWorktree,
+  inspectReadmeSource,
+  inspectionGit,
+  findManagedWorktrees,
+  managedBaseSha,
+  managedBranchFor,
+  managedRepositoryId,
+  managedWorktreePath,
+  pinnedCheckoutLocation,
+  removeEmptyTaskFolder,
+  removeManagedWorktree,
+  verifyFreshManagedWorktree,
+  verifyEditCheckout,
+  type FoundWorktree,
+  type ManagedWorktree,
+  type ManagedWorktreeOutcome,
+  type RemoveOutcome,
+} from "./managed-worktree.ts";
+export { captureProjectRevision, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
+export * from "./worktree-diff.ts";
+export { compareReviewedPatches } from "./reviewed-changes.ts";
+export * from "./readme-gallery.ts";
+export { planReadmeImages } from "./readme-placement.ts";
+export { discoverSymbolLocations, inspectSymbolLocations, snapshotSymbolBranches } from "./symbol-locations.ts";
 export * from "./worktree.ts";
 
 export const EXECUTION_STATUS = "descriptors-real-implementations-supplied-by-worker";

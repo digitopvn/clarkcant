@@ -18,15 +18,27 @@ import {
   type Timeline,
 } from "./api.ts";
 import { useT } from "./i18n/locale-context.tsx";
+import { liveActionRefusal, nodeDecidedRefusal } from "./node-view-refusal.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS, type MessageKey } from "./i18n/messages.ts";
 import { MiniAppSurface, STATE_EVENT_OPERATION, type CompositeSurfaceView, actionForIntent, composedImageRefs } from "./mini-app-surface.tsx";
 import { type FrameSource, WidgetFrame } from "./WidgetFrame.tsx";
-import { useWidgetArtifactHost } from "./widget-artifacts.tsx";
-import type { AppearanceSnapshot, AttachmentRef } from "@clarkcant/contracts";
+import {
+  frameHostCallbacks,
+  frameJobBroker,
+  frameTokenBroker,
+  offersBrowserTokens,
+  shellJobTransport,
+  shellTokenTransport,
+} from "./frame-host-callbacks.ts";
+import { type DetachedPerformHandoff, markFrameDetached } from "./frame-performs.ts";
+import { shellArtifactFiles, useWidgetArtifactHost } from "./widget-artifacts.tsx";
+import { WidgetDevStatus } from "./widget-dev-status.tsx";
+import type { AppearanceSnapshot, AttachmentRef, WidgetPerformRequest } from "@clarkcant/contracts";
 import { readAppearanceSnapshot } from "./appearance.ts";
 import { useImageUrls } from "./use-image-urls.ts";
 import { offscreenPlayback } from "./offscreen-playback.ts";
+import { type LiveLeaseRefresh, refreshLiveLease } from "./live-lease-refresh.ts";
 
 export interface MenuBarPopoverProps {
   nodeLabel: string;
@@ -216,7 +228,14 @@ interface ShellDetachBridge {
     live: unknown;
     appearance?: AppearanceSnapshot | undefined;
   }): Promise<{ ok: boolean; refused?: string }>;
+  /** Close the detached window, which hands the instance back. Optional for a shell built before it existed. */
+  attachWidget?(): Promise<unknown>;
   onWidgetReattached?(callback: (payload: { instanceRef?: string }) => void): (() => void) | void;
+  /**
+   * Hand Clark's perform for the detached instance to the host, which pushes it to the window and reports what its frame
+   * answered. Optional for a shell built before it existed; such a shell answers the perform as detached.
+   */
+  forwardWidgetPerform?(request: WidgetPerformRequest): Promise<DetachedPerformHandoff>;
 }
 
 function shellDetachBridge(): ShellDetachBridge | undefined {
@@ -237,6 +256,20 @@ function shellDetachBridge(): ShellDetachBridge | undefined {
   return candidate as unknown as ShellDetachBridge;
 }
 
+/**
+ * Whether this read can be shown in a detached window.
+ *
+ * A composition can: the window draws it and relays each press to the host. A widget in its own frame can too, while it
+ * has a frame: the window runs it, and the desktop host relays its reads, state writes, what it shows and its presses
+ * with the host's own credential, which the window never holds. A frame whose package is gone (`frame: null`) has only
+ * its text left, which the conversation already shows, so it is not offered. A kind added later stays in the
+ * conversation until the window can draw it.
+ */
+export function canShowDetached(live: LiveWidgetResponse | IsolatedFrameLiveResponse | undefined): boolean {
+  if (live?.kind === "composition") return true;
+  return live?.kind === "isolated-frame" && live.frame !== null;
+}
+
 export function PinnedLiveSurface({
   client,
   conversationId,
@@ -253,11 +286,15 @@ export function PinnedLiveSurface({
    * Files for a widget in its own frame: requests the node answers against this instance's grant, and a pick or a save
    * the person answers in host chrome drawn beside the frame (`widget-artifacts.tsx`).
    */
-  const artifactHost = useWidgetArtifactHost({ client, conversationId, instanceId, widgetTitle: title, onAttach: onAttachArtifact });
+  const artifactFiles = useMemo(() => shellArtifactFiles(client, conversationId, instanceId), [client, conversationId, instanceId]);
+  const artifactHost = useWidgetArtifactHost({ files: artifactFiles, widgetTitle: title, onAttach: onAttachArtifact });
   const panel = useRef<HTMLDivElement>(null);
   const closeButton = useRef<HTMLButtonElement>(null);
   const [live, setLive] = useState<LiveWidgetResponse | IsolatedFrameLiveResponse | undefined>(undefined);
   const [ownership, setOwnership] = useState<"claiming" | "owner" | "elsewhere" | "error">("claiming");
+  // Read by the periodic re-claim, whose callback outlives the render that created it.
+  const ownershipNow = useRef(ownership);
+  ownershipNow.current = ownership;
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | undefined>(undefined);
   /*
@@ -277,11 +314,36 @@ export function PinnedLiveSurface({
   const [keepPlaying, setKeepPlaying] = useState(false);
   const ownerToken = useRef<string>(newOwnerToken());
   /*
+   * Whether this surface handed its instance to a detached window that is still open. While it is, the window holds
+   * the lease and this surface does not refresh it; and if this surface goes away first (another conversation opened,
+   * the pin closed), it closes the window, because nothing else would be left to take the instance back.
+   */
+  const detachedHere = useRef(false);
+  /*
+   * The same fact as `detachedHere`, for rendering: while the widget is in its own window this surface does not run a
+   * second copy of its frame — two frames would write the same state from two places — and Clark's performs for it go
+   * to the window through the host, which reports what the frame there answered.
+   */
+  const [detachedOpen, setDetachedOpen] = useState(false);
+  useEffect(() => {
+    if (!detachedOpen) return undefined;
+    const forward = shellDetachBridge()?.forwardWidgetPerform;
+    return markFrameDetached(instanceId, forward === undefined ? undefined : (request) => forward(request));
+  }, [detachedOpen, instanceId]);
+  /*
+   * Whether this surface is between letting the lease go and hearing whether the detached window took it. The
+   * periodic re-claim is paused for that stretch too: landing after the release, it would hold the widget again and
+   * the window's own claim would be refused.
+   */
+  const handingOff = useRef(false);
+  const leaseRefresh = useRef<LiveLeaseRefresh | undefined>(undefined);
+  /*
    * Graph events go to the node one at a time, each against the revision the one before it produced, and the surface is
    * re-read once they have all landed. Sent together they would race for one revision; re-read after each, a query typed
    * on would flicker back through every value it passed on the way.
    */
-  const graphQueue = useRef<{ chain: Promise<void>; pending: number; revision: number }>({ chain: Promise.resolve(), pending: 0, revision: -1 });
+  const graphQueue = useRef({ chain: Promise.resolve(), pending: 0, revision: -1, submitted: 0 });
+  const [graphReadThrough, setGraphReadThrough] = useState(0);
   const latestRevision = useRef(-1);
   if (live !== undefined && "revision" in live) latestRevision.current = live.revision;
 
@@ -303,13 +365,23 @@ export function PinnedLiveSurface({
     return () => observer.disconnect();
   }, []);
 
-  const load = useCallback(async (): Promise<void> => {
+  /** Re-reads the surface; answers whether the read succeeded, so a caller recovering from `error` knows it may. */
+  const load = useCallback(async (): Promise<boolean> => {
+    const queue = graphQueue.current;
+    const submitted = queue.pending === 0 ? queue.submitted : undefined;
     try {
       const resolved = await client.liveWidget(conversationId, instanceId);
+      // A pick can arrive during the previous pick's refresh. The queue reads again after the last write,
+      // so an earlier read must leave the newer choice and everything it filters on screen.
+      if (submitted !== queue.submitted) return true;
       setLive((previous) => keepMountedFrame(previous, resolved));
+      setGraphReadThrough(submitted);
+      return true;
     } catch (cause) {
+      if (submitted !== queue.submitted) return false;
       setNotice(cause instanceof Error ? cause.message : String(cause));
       setOwnership("error");
+      return false;
     }
   }, [client, conversationId, instanceId]);
 
@@ -370,7 +442,7 @@ export function PinnedLiveSurface({
         // Refused means another surface holds it. This one still renders, read-only, and says so.
         setOwnership("elsewhere");
         setNotice(
-          cause instanceof Error && cause.message.includes("ALREADY_OWNED")
+          cause instanceof GatewayError && cause.code === "ALREADY_OWNED"
             ? t("shell.live.ownedElsewhere")
             : cause instanceof Error
               ? cause.message
@@ -381,19 +453,42 @@ export function PinnedLiveSurface({
     };
 
     void claim();
-    const timer = setInterval(() => {
-      void client
-        .claimLiveOwner(conversationId, instanceId, {
+    const ownedElsewhere = t("shell.live.ownedElsewhere");
+    const refresh = refreshLiveLease({
+      claim: () =>
+        client.claimLiveOwner(conversationId, instanceId, {
           ownerToken: ownerToken.current,
           surface: "pin",
           leaseMs: CLAIM_REFRESH_MS * 3,
-        })
-        .catch(() => undefined);
-    }, CLAIM_REFRESH_MS);
+        }),
+      // Handing off to, or held by, a detached window: re-claiming here would take the widget out from under it.
+      paused: () => handingOff.current || detachedHere.current,
+      onOwner: () => {
+        if (cancelled) return;
+        if (ownershipNow.current !== "error") {
+          setOwnership("owner");
+          setNotice((current) => (current === ownedElsewhere ? undefined : current));
+          return;
+        }
+        /*
+         * Holding the lease does not make a widget the surface could not read readable, so a surface in error reads it
+         * again first, and becomes the owner — with the error notice gone — only once that read succeeds. Without this
+         * one failed read left the widget read-only until the surface was mounted again.
+         */
+        void load().then((read) => {
+          if (!read || cancelled || handingOff.current || detachedHere.current) return;
+          setOwnership("owner");
+          setNotice(undefined);
+        });
+      },
+      refreshMs: CLAIM_REFRESH_MS,
+    });
+    leaseRefresh.current = refresh;
 
     return () => {
       cancelled = true;
-      clearInterval(timer);
+      refresh.stop();
+      if (leaseRefresh.current === refresh) leaseRefresh.current = undefined;
       // Best effort: the lease is what makes a failed release recoverable.
       void client.releaseLiveOwner(conversationId, instanceId, ownerToken.current).catch(() => undefined);
     };
@@ -458,34 +553,55 @@ export function PinnedLiveSurface({
    */
   const detach = useCallback(async (): Promise<void> => {
     const bridge = shellDetachBridge();
-    if (bridge === undefined || live === undefined) return;
+    if (bridge === undefined || !canShowDetached(live) || handingOff.current) return;
+    handingOff.current = true;
     try {
-      await client.releaseLiveOwner(conversationId, instanceId, ownerToken.current);
-    } catch (cause) {
-      setNotice(cause instanceof Error ? cause.message : String(cause));
-      return;
+      // A re-claim already on its way would land after the release below and hold the widget again. Bounded, so a
+      // node that never answers does not leave Detach waiting with nothing on screen.
+      await leaseRefresh.current?.settled();
+      try {
+        await client.releaseLiveOwner(conversationId, instanceId, ownerToken.current);
+      } catch (cause) {
+        setNotice(cause instanceof Error ? cause.message : String(cause));
+        return;
+      }
+      /*
+       * A bridge call that throws (the window closed while it was loading, the page failed to load) is a window that did
+       * not open, said the same way as a refusal: the person is told, and the lease is taken back.
+       */
+      let answer: { ok: boolean; refused?: string };
+      try {
+        answer = await bridge.detachWidget({
+          conversationId,
+          instanceId,
+          ...(title === undefined ? {} : { title }),
+          live,
+          appearance: readAppearanceSnapshot(),
+        });
+      } catch (cause) {
+        answer = { ok: false, ...(cause instanceof Error && cause.message !== "" ? { refused: cause.message } : {}) };
+      }
+      if (!answer.ok) {
+        setNotice(answer.refused ?? t("shell.live.detachFailed"));
+        await client
+          .claimLiveOwner(conversationId, instanceId, {
+            ownerToken: ownerToken.current,
+            surface: "pin",
+            leaseMs: CLAIM_REFRESH_MS * 3,
+          })
+          .then(() => setOwnership("owner"))
+          .catch(() => undefined);
+        return;
+      }
+      detachedHere.current = true;
+      setDetachedOpen(true);
+      // Nothing plays here while the frame runs in its own window, so no "still playing" chrome is left behind.
+      setKeepPlaying(false);
+      setOwnership("elsewhere");
+      setNotice(t("shell.live.detachedOpen"));
+    } finally {
+      handingOff.current = false;
     }
-    const answer = await bridge.detachWidget({
-      conversationId,
-      instanceId,
-      ...(title === undefined ? {} : { title }),
-      live,
-      appearance: readAppearanceSnapshot(),
-    });
-    if (!answer.ok) {
-      setNotice(answer.refused ?? t("shell.live.detachFailed"));
-      await client
-        .claimLiveOwner(conversationId, instanceId, {
-          ownerToken: ownerToken.current,
-          surface: "pin",
-          leaseMs: CLAIM_REFRESH_MS * 3,
-        })
-        .then(() => setOwnership("owner"))
-        .catch(() => undefined);
-      return;
-    }
-    setOwnership("elsewhere");
-    setNotice(t("shell.live.detachedOpen"));
   }, [client, conversationId, instanceId, live, title, t]);
 
   /*
@@ -500,6 +616,8 @@ export function PinnedLiveSurface({
     if (bridge?.onWidgetReattached === undefined) return;
     // A shell older than the unsubscribe returns nothing; there is nothing to remove then.
     const unsubscribe = bridge.onWidgetReattached(() => {
+      detachedHere.current = false;
+      setDetachedOpen(false);
       void client
         .claimLiveOwner(conversationId, instanceId, {
           ownerToken: ownerToken.current,
@@ -518,7 +636,23 @@ export function PinnedLiveSurface({
     return typeof unsubscribe === "function" ? unsubscribe : undefined;
   }, [client, conversationId, instanceId, load]);
 
-  const detachAvailable = shellDetachBridge() !== undefined;
+  /*
+   * Leaving with the widget still detached closes its window.
+   *
+   * The window is a view this surface opened, and this surface is the one listening to take the instance back. Once it
+   * is gone - another conversation opened, the pin closed - a window left open would hold the lease with nobody to hand
+   * it back to. Closing it releases the lease; the conversation shows the widget again when it is next opened.
+   */
+  useEffect(
+    () => () => {
+      if (!detachedHere.current) return;
+      detachedHere.current = false;
+      void shellDetachBridge()?.attachWidget?.().catch(() => undefined);
+    },
+    [],
+  );
+
+  const detachAvailable = shellDetachBridge() !== undefined && canShowDetached(live);
 
   const head =
     onClose === undefined ? undefined : (
@@ -526,8 +660,9 @@ export function PinnedLiveSurface({
         {/* Named, so the open view says which widget it is rather than starting with a bare Close. */}
         {title !== undefined && <span className="cc-live-title">{title}</span>}
         {/*
-          Offered only to the surface holding the lease, and only where a second window exists to detach into. A
-          button that could not hand the instance over would be a control whose action does not exist.
+          Offered only to the surface holding the lease, only where a second window exists to detach into, and only
+          for a widget that window can run (`canShowDetached`). A button that could not hand the instance over would
+          be a control whose action does not exist.
         */}
         {detachAvailable && ownership === "owner" && (
           <button
@@ -608,7 +743,14 @@ export function PinnedLiveSurface({
         aria-label={displayMode === "expanded" ? t("shell.live.expandedAria").replace("{title}", title ?? instanceId) : undefined}
       >
         {head}
-        {playbackAllowed && frame !== null && (
+        {/*
+          A widget dev session's build: which one is on screen and why it is not the newest, drawn by the host. A new
+          running build re-reads this surface, which remounts only the frame.
+        */}
+        {live.development !== undefined && (
+          <WidgetDevStatus client={client} sessionId={live.development.sessionId} onRunningChange={() => void load()} />
+        )}
+        {playbackAllowed && frame !== null && !detachedOpen && (
           <button
             type="button"
             className="cc-icon-btn"
@@ -687,7 +829,12 @@ export function PinnedLiveSurface({
           No frame means the package is gone: what the widget said about itself is what is left to show, and it is
           shown as text rather than as an empty box or a frame that would fail to load.
         */}
-        {frame === null ? (
+        {detachedOpen ? (
+          // The frame runs in its own window now; this one says where, rather than running a second copy.
+          <p className="cc-freshness" data-live-notice="true" data-widget-detached="true" role="status" style={{ margin: 0 }}>
+            {t("shell.live.detachedOpen")}
+          </p>
+        ) : frame === null ? (
           <p data-widget-text-fallback="true" style={{ margin: 0 }}>
             {live.textFallback ?? title ?? instanceId}
           </p>
@@ -704,39 +851,34 @@ export function PinnedLiveSurface({
           stateRevision={live.stateRevision}
           ephemeralStateKeys={live.ephemeralStateKeys}
           /*
-           * Every durable write goes to the node and is answered from there: the widget is told its state was saved
-           * only when the node committed it, and a refusal comes back with what the node holds. A read-only frame is
-           * wired the same way on purpose — the node is what refuses, so there is one answer to "may this be written".
+           * State writes, what the widget says it shows, and presses: mapped to the widget's answers in one place shared
+           * with the detached window (`frame-host-callbacks.ts`). A read-only frame is wired the same way on purpose —
+           * the node is what refuses, so there is one answer to "may this be written". Every press goes through the
+           * same route a click in the conversation takes, against the same instance, digest and revision — so a widget
+           * in a frame is not a second way to reach an effect.
            */
-          persistState={async (write) => {
-            try {
-              const saved = await client.saveWidgetState(conversationId, instanceId, write);
-              return { ok: true, stateRevision: saved.stateRevision, state: saved.state };
-            } catch (cause) {
-              if (cause instanceof GatewayError) {
-                const committed = cause.details["state"];
-                const revision = cause.details["stateRevision"];
-                return {
-                  ok: false,
-                  code: cause.code,
-                  message: typeof cause.details["message"] === "string" ? cause.details["message"] : cause.message,
-                  ...(typeof revision === "number" ? { stateRevision: revision } : {}),
-                  ...(typeof committed === "object" && committed !== null && !Array.isArray(committed)
-                    ? { state: committed as Record<string, unknown> }
-                    : {}),
-                };
-              }
-              return { ok: false, code: "STATE_NOT_SAVED", message: cause instanceof Error ? cause.message : String(cause) };
-            }
-          }}
-          /*
-           * What the widget says it shows, for the next turn and for voice. The frame waits on it only before a press
-           * the widget makes, which may read it; otherwise a publish that does not arrive leaves the widget out of the
-           * next turn's note, and changes nothing on screen.
-           */
-          publishSemantic={async (proposal, signal) => {
-            await client.publishWidgetSemantic(conversationId, instanceId, proposal, signal);
-          }}
+          {...frameHostCallbacks({
+            transport: {
+              saveState: (write) => client.saveWidgetState(conversationId, instanceId, write),
+              publishSemantic: async (proposal, signal) => {
+                await client.publishWidgetSemantic(conversationId, instanceId, proposal, signal);
+              },
+              invokeAction: (press, binding) =>
+                client.invokeAction(conversationId, instanceId, {
+                  actionBindingId: press.actionBindingId,
+                  expectedRevision: press.expectedRevision,
+                  expectedBindingDigest: binding.bindingDigest,
+                  input: press.input,
+                  invocationId: press.invocationId,
+                }),
+            },
+            bindings: live.bindings,
+            t,
+            // The conversation is where an approval card, or anything else the action said, appears.
+            onTimeline,
+            // A refusal may be the service having stopped; re-reading shows why without waiting for the next poll.
+            onPressRefused: () => void load(),
+          })}
           contextBindings={live.bindings.flatMap((entry) =>
             entry.contextRefs !== undefined && entry.contextRefs.length > 0 ? [entry.actionBindingId] : [],
           )}
@@ -755,52 +897,6 @@ export function PinnedLiveSurface({
                 ],
           )}
           revision={live.revision}
-          /*
-           * The frame asks; this authorizes and performs. Every invocation goes through the same route a click in
-           * the conversation takes, against the same instance, digest and revision — so a widget in a frame is not a
-           * second way to reach an effect.
-           */
-          invokeAction={async (intent) => {
-            try {
-              /*
-               * The digest comes from the binding the frame named, not from a composition. A frame has no
-               * composition, and the node re-authorizes against exactly this value — so sending the wrong one is
-               * refused rather than papered over.
-               */
-              const binding = live.bindings.find((entry) => entry.actionBindingId === intent.actionBindingId);
-              if (binding === undefined) {
-                return { status: "refused", message: t("shell.live.actionUnbound") };
-              }
-              const result = await client.invokeAction(conversationId, instanceId, {
-                actionBindingId: intent.actionBindingId,
-                expectedRevision: intent.expectedRevision,
-                expectedBindingDigest: binding.bindingDigest,
-                input: intent.input,
-                invocationId: intent.invocationId,
-              });
-              // The conversation is where an approval card, or anything else the action said, appears.
-              onTimeline(result.timeline);
-              if (result.approvalRequired !== undefined) {
-                /*
-                 * Nothing ran yet, so the widget is not told it succeeded: the outcome waits on the person, on a card
-                 * the host drew in the conversation and the frame cannot reach.
-                 */
-                return { status: "uncertain", message: t("shell.live.actionAwaitingApproval") };
-              }
-              return {
-                status: "accepted",
-                message: t("shell.live.actionSent"),
-                ...(result.output === undefined ? {} : { output: result.output }),
-              };
-            } catch (cause) {
-              // A refusal may be the service having stopped; re-reading shows why without waiting for the next poll.
-              void load();
-              return {
-                status: "refused",
-                message: cause instanceof Error ? cause.message : t("shell.live.actionRefusedGeneric"),
-              };
-            }
-          }}
           chrome={{
             focus: () => panel.current?.focus(),
             resize: () => undefined,
@@ -808,44 +904,11 @@ export function PinnedLiveSurface({
             openExternal: () => undefined,
           }}
           artifacts={artifactHost.broker}
-          jobs={async (request) => {
-            try {
-              if (request.op === "list") return { status: "ok", jobs: await client.listWidgetJobs(conversationId, instanceId) };
-              if (request.op === "cancel") await client.cancelWidgetJob(conversationId, instanceId, request.jobId);
-              const job = await client.getWidgetJob(conversationId, instanceId, request.jobId);
-              return { status: "ok", job };
-            } catch (cause) {
-              return {
-                status: "refused",
-                code: cause instanceof GatewayError ? cause.code : "JOB_UNAVAILABLE",
-                message: cause instanceof Error ? cause.message : "the job is unavailable to this widget",
-              };
-            }
-          }}
-          tokens={
-            frame.browserTokens === undefined
-              ? undefined
-              : {
-                  request: async (request, session) => {
-                    try {
-                      return { status: "ok", token: await client.requestBrowserToken(conversationId, instanceId, session, request) };
-                    } catch (cause) {
-                      return {
-                        status: "refused",
-                        code: cause instanceof GatewayError ? cause.code : "TOKEN_UNAVAILABLE",
-                        message: cause instanceof Error ? cause.message : "no token is available to this widget",
-                      };
-                    }
-                  },
-                  // The frame is gone either way; a failed revoke still lapses at the token's own expiry.
-                  release: (session) => {
-                    void client.endBrowserTokens(conversationId, instanceId, session).catch(() => undefined);
-                  },
-                }
-          }
+          jobs={frameJobBroker(shellJobTransport(client, conversationId, instanceId))}
+          tokens={offersBrowserTokens(frame) ? frameTokenBroker(shellTokenTransport(client, conversationId, instanceId)) : undefined}
         />
         )}
-        {frame !== null && artifactHost.chrome}
+        {frame !== null && !detachedOpen && artifactHost.chrome}
       </div>
     );
   }
@@ -871,18 +934,20 @@ export function PinnedLiveSurface({
       )}
       <MiniAppSurface
         view={view}
+        graphReadThrough={graphReadThrough}
         title={title}
         busy={busy}
         imageUrl={imageUrl}
         onIntent={
           readOnly
             ? undefined
-            : (intent) => {
+            : (intent, onSettled) => {
                 const action = actionForIntent(live.spec.actions, intent);
-                if (action === undefined) return;
+                if (action === undefined) return onSettled?.("refused");
                 if (intent.action === STATE_EVENT_OPERATION) {
                   const queue = graphQueue.current;
                   queue.pending += 1;
+                  queue.submitted += 1;
                   queue.chain = queue.chain.then(async () => {
                     try {
                       const result = await client.invokeAction(conversationId, instanceId, {
@@ -892,12 +957,15 @@ export function PinnedLiveSurface({
                         input: intent.input,
                         invocationId: newOwnerToken(),
                       });
-                      queue.revision = result.revision;
+                      if (Number.isSafeInteger(result.revision)) {
+                        queue.revision = result.revision;
+                        onSettled?.("accepted");
+                      } else {
+                        onSettled?.("unknown");
+                      }
                     } catch (cause: unknown) {
-                      // The node kept what it holds; the re-read below shows it, so the page does not keep a value the
-                      // node refused.
-                      const message = cause instanceof Error ? cause.message : String(cause);
-                      setNotice(message.includes("REVISION_MISMATCH") ? t("shell.live.revisionMismatch") : message);
+                      onSettled?.(nodeDecidedRefusal(cause) ? "refused" : "unknown");
+                      setNotice(liveActionRefusal(cause, t));
                     } finally {
                       queue.pending -= 1;
                       if (queue.pending === 0) await load();
@@ -923,12 +991,7 @@ export function PinnedLiveSurface({
                     return load();
                   })
                   .catch((cause: unknown) => {
-                    const message = cause instanceof Error ? cause.message : String(cause);
-                    setNotice(
-                      message.includes("REVISION_MISMATCH")
-                        ? t("shell.live.revisionMismatch")
-                        : message,
-                    );
+                    setNotice(liveActionRefusal(cause, t));
                     return load();
                   })
                   .finally(() => setBusy(false));
@@ -945,7 +1008,7 @@ export function PinnedLiveSurface({
  * Kept next to the pin because it is the pin's read path: history uses the bundle, and this uses
  * current records. Both produce the same view shape, so there is one renderer.
  */
-export function toSurfaceViewFromLive(live: LiveWidgetResponse, readOnly: boolean): CompositeSurfaceView {
+export function toSurfaceViewFromLive(live: Omit<LiveWidgetResponse, "conversationId">, readOnly: boolean): CompositeSurfaceView {
   return {
     compositionId: live.compositionId,
     instanceId: live.spec.instanceId,
@@ -989,7 +1052,7 @@ export function toSurfaceViewFromLive(live: LiveWidgetResponse, readOnly: boolea
  * What a frame whose state cannot be written says about it: what happened, that the data is kept, and what the
  * person can do. Never the internal status name.
  */
-function frameStateNotice(status: FrameStateStatus, t: (key: MessageKey) => string): string {
+export function frameStateNotice(status: FrameStateStatus, t: (key: MessageKey) => string): string {
   switch (status.kind) {
     case "offline":
       return t("shell.live.stateOffline");

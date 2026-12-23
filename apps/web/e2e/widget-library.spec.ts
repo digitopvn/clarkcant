@@ -8,9 +8,7 @@ import { expect, test, type Page } from "@playwright/test";
  *
  * The claims here are the ones that cannot be checked by reading the source.
  *
- *   - The library is a surface *beside* the conversation, not a destination that replaces it. AGENTS.md
- *     allows the conversation to remain the primary surface, so the composer has to still be mounted
- *     while the library is open.
+ *   - Opening the library from chat preserves the conversation and keeps its composer mounted.
  *   - A preview is the production renderer. The way to check that is not to look for a class name but
  *     to check that the *unavailable* path, which only the real renderer emits, is absent for a widget
  *     whose dataset the fixture supplies.
@@ -189,6 +187,24 @@ test("a click anywhere on a card opens it, even on a control drawn inside its pr
     () => (document.activeElement?.closest(".cc-widget-card-preview") ?? null) !== null,
   );
   expect(focusedInsidePreview).toBe(false);
+});
+
+test("the library stays centered and on screen while opening", async ({ page }) => {
+  await openExtensions(page);
+  // Hold the actual entrance halfway through. A drawer animation can replace the centering
+  // transform and put the card under the pointer outside the viewport until the last frame.
+  await page.addStyleTag({ content: "[data-widget-library] { animation-play-state: paused; }" });
+  await page.locator("[data-widget-library-open='browse']").click();
+  const position = await page.locator("[data-widget-library='true']").evaluate((dialog) => {
+    const [entrance] = dialog.getAnimations();
+    if (!entrance?.effect) throw new Error("the library has no entrance to inspect");
+    entrance.currentTime = Number(entrance.effect.getComputedTiming().duration) / 2;
+    const rect = dialog.getBoundingClientRect();
+    return { centerOffset: rect.left + rect.width / 2 - innerWidth / 2, top: rect.top, bottom: innerHeight - rect.bottom };
+  });
+  expect(Math.abs(position.centerOffset)).toBeLessThan(1);
+  expect(position.top).toBeGreaterThanOrEqual(0);
+  expect(position.bottom).toBeGreaterThanOrEqual(0);
 });
 
 test("a data-backed widget renders instead of reporting its dataset unavailable", async ({ page }) => {

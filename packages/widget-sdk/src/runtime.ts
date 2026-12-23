@@ -1,4 +1,5 @@
 import {
+  ACTIONS_APPROVAL_EXTENSION,
   ACTIONS_PERFORM_EXTENSION,
   PERFORM_OUTPUT_MAX_CHARS,
   APPEARANCE_EXTENSION,
@@ -99,6 +100,8 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
   let revision = 0;
   /** The state revision: what a state write is checked against. A different counter, moved by a different thing. */
   let stateRevision = 0;
+  /** Count every publish on this mount, including a repeated or empty selection. */
+  let semanticSequence = 0;
   /**
    * The one state write the host has not answered yet.
    *
@@ -218,7 +221,7 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
     extensions = new Set(message.extensions ?? []);
     if (extensions.has(APPEARANCE_EXTENSION) && message.appearance !== undefined) setAppearance(message.appearance);
     status = "ready";
-    send({ kind: "ready", nonce });
+    send({ kind: "ready", nonce, ...(extensions.has(ACTIONS_APPROVAL_EXTENSION) ? { approvalTarget: 1 as const } : {}) });
     for (const handler of mountHandlers) handler();
   };
 
@@ -416,7 +419,15 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
       return;
     }
     try {
-      const output = await handler(freezeSnapshot(structuredClone(message.input)));
+      const input = freezeSnapshot(structuredClone(message.input));
+      // A publish or optimistic write may have crossed the host's request in transit.
+      const target = message.approvalTarget;
+      if (target !== undefined && (!extensions.has(ACTIONS_APPROVAL_EXTENSION) || pendingWrite !== undefined ||
+        target.stateRevision !== stateRevision || target.semanticSequence !== semanticSequence)) {
+        answer({ status: "refused", code: "WIDGET_TARGET_STALE", message: "The widget changed. Check the selection and ask again." });
+        return;
+      }
+      const output = await handler(input);
       if (output !== undefined && carriesToken(output)) {
         answer({ status: "failed", code: "TOKEN_NOT_ALLOWED", message: TOKEN_LEAK.slice("TOKEN_NOT_ALLOWED: ".length) });
         return;
@@ -700,8 +711,10 @@ export function createWidgetRuntime(deps: RuntimeDeps): WidgetRuntime {
       publish: (summary, selectedIds, values) => {
         requireReady("publish semantic");
         if (carriesToken({ summary, selectedIds, values })) throw new Error(TOKEN_LEAK);
+        semanticSequence += 1;
         send({
           kind: "semantic.publish",
+          ...(extensions.has(ACTIONS_APPROVAL_EXTENSION) ? { semanticSequence } : {}),
           nonce: speakingNonce(),
           summary,
           selectedIds,

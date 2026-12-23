@@ -12,7 +12,7 @@
  * them in chunks of a known size — so the main thread is not woken for every 128-sample quantum.
  */
 
-/** Frames per posted chunk. 2048 at 16 kHz is about 43 ms: fine for streaming, coarse for overhead. */
+/** Input samples per posted chunk. At 16 kHz this covers 128 ms, or about 43 ms at 48 kHz. */
 const CHUNK_SAMPLES = 2048;
 
 class CaptureProcessor extends AudioWorkletProcessor {
@@ -20,6 +20,9 @@ class CaptureProcessor extends AudioWorkletProcessor {
     super();
     this.chunk = new Float32Array(CHUNK_SAMPLES);
     this.filled = 0;
+    // The same port preserves order with chunks already posted but still queued on the page.
+    // Only the sequence crosses the audio thread. It never learns which file was chosen.
+    this.port.onmessage = ({ data }) => this.port.postMessage({ pick: data.pick });
   }
 
   process(inputs) {

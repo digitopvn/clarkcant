@@ -1,4 +1,4 @@
-import { MAP_TILE_KEY_OFFLINE_REASONS, PERSON_ONLY_REFUSAL, TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_PAGE_MAX_LIMIT } from "@clarkcant/contracts";
+import { MAP_TILE_KEY_OFFLINE_REASONS, PERSON_ONLY_REFUSAL, TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_PAGE_MAX_LIMIT, websiteReviewSchema } from "@clarkcant/contracts";
 
 /**
  * The node's open interfaces, described in the formats other tools already read.
@@ -94,6 +94,10 @@ const messageBody = {
         properties: {
           text: { type: "string", minLength: 1, maxLength: 20_000 },
           attachmentIds: { type: "array", items: { type: "string" } },
+          websiteReview: {
+            ...websiteReviewSchema.toJSONSchema(),
+            description: "Current composer screenshot pair for a numbered retake. The slots and digests must be distinct. This conveys no permission.",
+          },
           references: {
             type: "object",
             description:
@@ -168,7 +172,7 @@ export function openApiDocument(): Record<string, unknown> {
       [OPENAPI_PATH]: {
         get: { summary: "This document", security: [], responses: { "200": ok("OpenAPI 3.1") } },
       },
-      "/node": { get: { summary: "The node and its configured model", responses: { "200": ok("Node"), ...refusals } } },
+      "/node": { get: { summary: "The node, its configured model and the Clark version it runs (clarkVersion)", responses: { "200": ok("Node"), ...refusals } } },
       "/changelog": {
         get: {
           summary: "What this version of Clark changed, from the release notes embedded with the build",

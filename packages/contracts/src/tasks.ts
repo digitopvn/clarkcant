@@ -1,7 +1,8 @@
 import { z } from "zod";
 
-import { effectCategorySchema, instantSchema } from "./primitives.ts";
+import { digestSchema, effectCategorySchema, instantSchema, taskIdSchema } from "./primitives.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
+import { websiteReviewSchema } from "./website-review.ts";
 
 /**
  * Task and run lifecycle.
@@ -302,6 +303,8 @@ export const runRecordSchema = z.strictObject({
 });
 export type RunRecord = z.infer<typeof runRecordSchema>;
 
+const publicGuidePath = z.string().max(180).regex(/^\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*\/?$/i).optional();
+
 /**
  * Why a task exists, carried from the moment it is created (#197).
  *
@@ -321,6 +324,64 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
      * the dispatcher uses this list and never reads sites back out of the goal's text.
      */
     sites: z.array(z.string().min(1).max(300)).min(1).max(8).optional(),
+    /** Public homepage and an optional guide on the same origin. No storage or model transfer is implied. */
+    websiteCapture: z.strictObject({
+      version: z.literal(1),
+      messageId: z.string().min(1).max(128),
+      name: z.string().min(1).max(100),
+      projectId: z.string().min(1).max(128),
+      repository: z.string().min(1).max(141),
+      repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
+      readmeDigest: digestSchema,
+      retake: z.strictObject({
+        review: websiteReviewSchema,
+        index: z.union([z.literal(0), z.literal(1)]),
+        withoutSidebar: z.boolean(),
+        chartOnly: z.literal(true).optional(),
+      }).optional(),
+      guidePath: publicGuidePath,
+      /** Only a new multiple-image request can authorize this second documented candidate. */
+      alternateGuidePath: publicGuidePath,
+      branch: z.string().min(1).max(255),
+      head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+      origin: z.string().regex(/^https:\/\/[a-z0-9.-]+$/).max(300),
+    }).optional(),
+    /** A new operation that may reverse only the confirmed changes of one earlier draft. */
+    readmeUndo: z.strictObject({
+      version: z.literal(1),
+      taskId: taskIdSchema,
+      runId: z.string().min(1).max(128),
+      taskRevision: z.int().nonnegative(),
+      digest: digestSchema,
+    }).optional(),
+    /** A person's separate instruction to Pi, bound to a single answered code-name question. */
+    symbolEdit: z.strictObject({
+      version: z.literal(1),
+      messageId: z.string().min(1).max(128),
+      selectionId: z.string().min(1).max(128),
+      optionId: z.string().regex(/^[\w-]{43}_[0-7]$/),
+      symbol: z.string().regex(/^[a-z_][a-z0-9_]{2,79}$/i),
+      path: z.string().min(1).max(240),
+      head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+      pinnedBranch: z.strictObject({
+        projectId: z.string().min(1).max(128),
+        repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
+        branch: z.string().min(1).max(255),
+        sourceBranch: z.string().min(1).max(255),
+        sourceHead: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+      }),
+    }).optional(),
+    /** A local README draft. Ordered attachment references remain on the person's message. */
+    readmeImages: z.strictObject({
+      version: z.literal(1),
+      messageId: z.string().min(1).max(128),
+      projectId: z.string().min(1).max(128),
+      repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
+      branch: z.string().min(1).max(255),
+      head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+      selection: z.string().regex(/^[a-f0-9]{64}$/),
+      count: z.number().int().min(1).max(8),
+    }).optional(),
     /**
      * Who asked for the turn that started this task (`TurnOrigin`): the person, or a program on one of the node's
      * machine surfaces. Absent on tasks created before it was recorded, which are read as the person's.

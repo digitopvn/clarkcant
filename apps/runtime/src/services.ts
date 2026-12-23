@@ -24,6 +24,7 @@ import {
   type UnreadableSnapshot,
 } from "@clarkcant/storage";
 import { readCredential } from "@clarkcant/storage";
+import { DECISION_CREDENTIAL_NAMES, type DecisionProviderSelection } from "@clarkcant/contracts";
 import type { ModelCatalogue } from "@clarkcant/pi-adapter";
 import type { ProviderAuthPort } from "./application/provider-sign-in.ts";
 import { FAMILY_BY_DEFINITION, WIDGETS as CATALOG_WIDGETS } from "@clarkcant/data-canvas";
@@ -37,6 +38,7 @@ import {
 } from "@clarkcant/widget-host";
 
 import { bindingAvailability } from "./application/action-bindings.ts";
+import { forgetUninstalledPackageInstructions } from "./application/package-instructions.ts";
 import { withCalendarViewBinding } from "./calendar-binding.ts";
 import { loadLocalEmbedder } from "./embeddings-local.ts";
 import { readModelPool } from "./model-registry.ts";
@@ -47,8 +49,10 @@ import type { ServiceHost } from "./service-host.ts";
 import type { PackageConnectionBroker } from "./package-connections.ts";
 import type { PackageJobHost } from "./job-host.ts";
 import type { BrowserTokenBroker } from "./browser-token-broker.ts";
+import { PUBLIC_HOMEPAGE } from "./website-capture-task.ts";
 import { BROWSER_TASK_CAPABILITY, BROWSER_TASK_NOT_ROUTABLE } from "./task-browser.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
+import type { createPatchReviewer } from "./selected-patch-review.ts";
 import type { ChannelService } from "./channels/channel-service.ts";
 import {
   type VectorIndexService,
@@ -64,6 +68,7 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 
 import { type ComposeDeps } from "./compose-mini-app.ts";
 import { type ProjectFinderDeps } from "./project-finder.ts";
+import { resolveLocalProject, resolveProjectCorrection } from "./local-project-turn.ts";
 import { type ProjectSessionStarter, createProjectSessionStarter } from "./project-session.ts";
 import { loadProjectWorkPack as loadPack, type PackLoadResult } from "./pack-load.ts";
 import {
@@ -74,10 +79,11 @@ import {
 } from "./jev-decider.ts";
 import type { RuntimeCandidate } from "./runtime-candidates.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
-import type { BackgroundRunInput } from "./model-turn.ts";
+import type { BackgroundRunInput, VoiceSteerTarget } from "./model-turn.ts";
 import { createTerminalRegistry, type TerminalRegistry } from "./terminal-sessions.ts";
 import { createHostControlAcks, type HostControlAcks } from "./host-control-acks.ts";
 import { createWidgetPerformAcks, type WidgetPerformAcks } from "./widget-perform-acks.ts";
+import type { WidgetDevSessions } from "./application/widget-dev-sessions.ts";
 import { createPiSessionWatcher, defaultPiSessionRoots, type PiSessionWatcher } from "./pi-session-watch.ts";
 import {
   type SessionStoreDeps,
@@ -92,9 +98,10 @@ import {
   type JevTelemetry,
   createFetchTransport,
   createJevBudget,
-  jevConfigFromEnv,
 } from "./jev-selector.ts";
+import { liveDecisionConfig, readDecisionSelection } from "./decision-config.ts";
 import type { StoredCredential } from "./decision-provider.ts";
+import type { FeedbackGithub } from "./application/feedback-github.ts";
 
 /**
  * Composition root.
@@ -134,6 +141,11 @@ export interface NodeServices {
   hostControl: HostControlAcks;
   /** The page's reports on actions Clark asked a widget's frame to perform, held per node like hostControl. */
   widgetPerforms: WidgetPerformAcks;
+  /**
+   * Live widget authoring sessions on this node (`/widget-dev/sessions`, `develop_widget`). Assigned after boot, beside
+   * the service host its installs tell; absent on a node that has not started it, which the routes answer as unavailable.
+   */
+  widgetDev?: WidgetDevSessions;
   piSessions: PiSessionWatcher;
   conductor: ConductorDeps;
   /**
@@ -219,11 +231,15 @@ export interface NodeServices {
      * Absent, `running()` stands in.
      */
     answering?(): string[];
+    /** Whether the exact answer observed before an asynchronous decision is still running. */
+    watchAnswer?(conversationId: string): () => boolean;
     interrupt(conversationId: string): boolean;
     /** Answers false, without adding it, when the message's origin differs from the running turn's (absent is the person). */
-    steer(conversationId: string, text: string, origin?: TurnOrigin): Promise<boolean>;
+    steer(conversationId: string, text: string, origin?: TurnOrigin, voice?: VoiceSteerTarget): Promise<boolean>;
     /** Runs one request in a worker of its own, answering with what it said. Honours `input.signal`. */
     runInBackground(input: BackgroundRunInput): Promise<string>;
+    /** Stop workers the supervisor did not already signal. */
+    stopBackgroundSessions?(reason?: "stop" | "shutdown"): Promise<number>;
     /** How long the conversation's running turn has gone on, when the control can tell. */
     runningMs?(conversationId: string): number | undefined;
   };
@@ -281,6 +297,8 @@ export interface NodeServices {
    * scripted journey never asked to see.
    */
   taskDispatch?: TaskDispatcher;
+  /** Only a configured node can accept an explicit review of a selected-file patch. */
+  reviewSelectedPatch?: ReturnType<typeof createPatchReviewer>;
   /**
    * The periodic sweep that notices an approval or question left unanswered past its deadline.
    *
@@ -348,6 +366,12 @@ export interface NodeServices {
    * runs it.
    */
   updateCheckFixture?: { run(): Promise<{ packageUpdates: number }> };
+  /**
+   * Where product reports are filed (`application/product-feedback.ts`). Absent on a real node, which files to
+   * ClarkCant's own repository with the person's `github_token`; present only in a test, or on a node started with
+   * `CC_GITHUB_FIXTURE=1` (`test-support/fake-github.ts`), where it is an in-process GitHub that reaches no network.
+   */
+  feedbackGithub?: FeedbackGithub;
 }
 
 /**
@@ -399,8 +423,14 @@ export function newId(prefix: string): string {
  * node asked a provider to decide, and it holds no request body, so nothing here needs retention
  * or redaction at rest. It is also the counter the tests read.
  */
-function buildJevRuntime(options: RuntimeOptions, storedCredential?: StoredCredential): JevRuntime {
-  const config: JevConfig = { ...jevConfigFromEnv(process.env, storedCredential), ...(options.jev?.config ?? {}) };
+function buildJevRuntime(
+  options: RuntimeOptions,
+  storedCredential?: StoredCredential,
+  selection?: () => DecisionProviderSelection | null,
+): JevRuntime {
+  // The credential and the provider are read per decision, so a key or a provider chosen in Settings applies without a
+  // restart.
+  const config: JevConfig = liveDecisionConfig(process.env, storedCredential, options.jev?.config, selection);
   const telemetry: JevTelemetry[] = [];
   let providerCalls = 0;
 
@@ -443,10 +473,13 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
   // Opened by the entry point when it needs the choice before this container exists; see `RuntimeOptions.runtime`.
   const runtime = options.runtime ?? bootRuntime(options);
   const nodeId = runtime.identity.nodeId;
-  // The key a person typed into the interface, so the decider uses it without a restart. Read from the vault here
-  // rather than passed in as a value, because the point of storing one is that the node is already running.
-  const jevRuntime = buildJevRuntime(options, () =>
-    readCredential(runtime.db, runtime.identity.ownerPrincipalId, "typesafe"),
+  // The key a person typed into the interface, so the decider uses it without a restart. Read from the vault at each
+  // decision rather than passed in as a value, because the point of storing one is that the node is already running.
+  // The provider chosen in Settings is read the same way, at each decision, so choosing one needs no restart either.
+  const jevRuntime = buildJevRuntime(
+    options,
+    (provider) => readCredential(runtime.db, runtime.identity.ownerPrincipalId, DECISION_CREDENTIAL_NAMES[provider]),
+    () => readDecisionSelection({ db: runtime.db, now: () => nowInstant() }, runtime.identity.ownerPrincipalId),
   );
   const catalog = registerCatalog(
     new CatalogRegistry(),
@@ -474,10 +507,10 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
   }
   // The browser is registered so the dispatcher's policy gate can read its effect category, and never usable: only a
   // browser task the person asked for is dispatched to it, never a message the conductor routes on its own.
-  registerCapability(
+  for (const capability of [BROWSER_TASK_CAPABILITY, PUBLIC_HOMEPAGE]) registerCapability(
     { db: runtime.db, nodeId },
     {
-      ...BROWSER_TASK_CAPABILITY,
+      ...capability,
       executionNodeId: nodeId as never,
       readiness: {
         installed: false,
@@ -508,6 +541,18 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     newId,
   } satisfies WidgetDeps & { db: Runtime["db"]; nodeId: string };
 
+  /*
+   * A package's instructions pairs are forgotten right after it is uninstalled; one that stopped or failed in between
+   * left pairs for a package that is no longer here. They go now, before any turn, so installing or restoring that id
+   * later never states its rules again without a new decision. A failure here is said, and the node still starts.
+   */
+  try {
+    forgetUninstalledPackageInstructions({ ...base, principalId: runtime.identity.ownerPrincipalId });
+  } catch (error) {
+    process.stderr.write(
+      `${JSON.stringify({ event: "package-instructions-boot-cleanup-failed", reason: error instanceof Error ? error.message : String(error) })}\n`,
+    );
+  }
   // Where a turn and a composed surface learn the person's interface language: Settings' `experience.language`, read
   // when they are written, so the words the host puts in a conversation are in the language the person reads.
   const localeOf = (principalId: string): AppIntentLocale => preferredAppIntentLocale({ db: runtime.db, now: base.now }, principalId);
@@ -516,6 +561,10 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     ...base,
     sampleRecipes: QUICK_PLAY_RECIPES,
     locale: localeOf,
+    resolveProjectCorrection: (input, locale) =>
+      resolveProjectCorrection(projects, runtime.identity.ownerPrincipalId, input, locale),
+    resolveLocalProject: (input, message, locale) =>
+      resolveLocalProject(projects, runtime.identity.ownerPrincipalId, input, message, locale),
     ...(options.respondWithModel === undefined ? {} : { respondWithModel: options.respondWithModel }),
     // Forwarded explicitly: accepting an option in the API and not wiring it into the conductor is
     // how a test seam silently does nothing.

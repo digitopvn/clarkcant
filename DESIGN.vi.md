@@ -3,17 +3,16 @@
 > [English](DESIGN.md) (mặc định) · Tiếng Việt
 
 > Trạng thái: canonical design direction cho UI/UX.
-> Cập nhật: 2026-10-05.
-> Phạm vi: web, desktop, conversation client, voice, host-owned cards, built-in widgets, custom widgets và marketplace.
+> Cập nhật: 2026-12-16.
+> Phạm vi: web, máy tính, giọng nói, vùng thao tác trực tiếp, chat, thẻ của ứng dụng chủ, widget tích hợp, widget tùy chỉnh và kho ứng dụng.
 
 ## 0. North Star
 
 ClarkCant phải cảm thấy **đơn giản hơn hệ thống đang chạy bên dưới**.
 
-Người dùng chỉ cần học hai thứ:
+**Một Clark, một không gian làm việc liền mạch.** Giọng nói là cách tương tác chính. Người dùng có thể thao tác trực tiếp với kết quả và mở khung chat đầy đủ chức năng khi cần. Họ không bắt buộc phải có mic hay mở bản ghi hội thoại.
 
-1. **Một khung hội thoại duy nhất** — nơi giao việc, xem kết quả, thao tác widget, thay đổi cài đặt, quản lý integrations và điều khiển app.
-2. **Một voice agent duy nhất** — cùng Clark, cùng context, cùng actions, không phải một sản phẩm khác.
+[ADR-005](docs/research/adr-005-voice-first-workspace.vi.md) mô tả mục tiêu. Giữ khả năng tương thích với giao diện hội thoại hiện có. Xem [bảng đối chiếu](docs/conformance-traceability.md) để biết hành vi đã kiểm thử.
 
 Pi session, Jev routing/decision, memory, node topology, tool registry, capability host, worker, package generation và policy engine là hạ tầng. Chúng không được biến thành navigation model mà user phải học.
 
@@ -23,20 +22,19 @@ Luật sản phẩm quan trọng nhất:
 
 Nếu một tác vụ có thể được diễn đạt bằng chat hoặc voice thì user không nên phải tìm đúng tab, đúng tool hoặc đúng node trước.
 
+AI phải làm ClarkCant đơn giản hơn theo thời gian, không phải phức tạp hơn: đơn giản đến mức ai cũng mở lên dùng được ngay mà không phải học thêm bất kỳ khái niệm hay thuật ngữ mới nào. Một tính năng cần thêm một từ mới mới hiểu được thì chưa hoàn thiện. Khi model và công cụ tốt lên, bề mặt sản phẩm phải gọn lại, không phải phình ra.
+
 ---
 
 ## 1. Design principles bắt buộc
 
-### 1.1 Conversation is the app
+### 1.1 Luôn có thể tiếp cận công việc
 
-- Không thêm sidebar cố định chỉ để chứa navigation.
-- Không thêm session picker vào main UI. Các phiên trước và phiên chạy nền được gọi ra khi cần (`/sessions` hoặc hỏi Clark), và hiện thành một tin nhắn của agent kèm widget danh sách.
-- Không biến widgets thành một dashboard song song.
-- Mục tiêu không phải là giấu đi, mà là gọi ra được. Mọi thứ user có thể cần — phiên, đăng nhập/đăng xuất provider, model và thinking, cài đặt, chẩn đoán — đều gọi ra được bằng chat, voice hoặc slash command, và hiện thành tin nhắn của agent kèm widget UI (một mini app). Slash command, lời nói và voice cùng quy về một typed action.
-- Câu trả lời nào cần cấu trúc thì được ghép thành mini app: khi được nhờ so sánh benchmark của hai model, Clark nghiên cứu rồi trả lời bằng bảng, biểu đồ và sơ đồ ghép nối thành một bề mặt mạch lạc, không phải một bức tường chữ.
-- Settings là surface phụ, mở trên conversation và đóng lại về đúng vị trí cũ.
-- Marketplace có thể có browser surface, nhưng phải mở từ chat/settings và không trở thành home screen thứ hai.
-- Mọi action quan trọng phải có đường chat và voice tương đương.
+- Khi đóng chat, dùng Orb hoặc điều khiển trực tiếp để gọi lại phiên cũ, việc đang chạy, đăng nhập, lựa chọn mô hình và mức suy luận, cài đặt hoặc chẩn đoán. Giữ thanh tiêu đề của chat, yêu cầu bằng ngôn ngữ tự nhiên và các lệnh như `/sessions`, `/settings <tab>`.
+- Hiển thị kết quả ngay nơi người dùng làm việc. Khung trên vùng làm việc, mục ghim, cửa sổ tách rời và tin nhắn chat có thể cùng tham chiếu một widget. Đổi chế độ xem vẫn giữ bản nháp và lựa chọn. Đóng khung không hủy tác vụ.
+- Cho phép mô tả công cụ mới, kết hợp các nguồn đã cấp quyền, sửa từng phần, lưu và biến tấu với dữ liệu khác. Ví dụ, nhóm khảo sát có thể ghép bản đồ với ghi chú kiểm tra, sửa bộ lọc rồi dùng lại ở địa điểm khác. Thử những cách kết hợp mới với cả lập trình viên lẫn người dùng phổ thông.
+- Cài đặt và kho ứng dụng là giao diện phụ. Khi đóng, trả người dùng về đúng vị trí và tiêu điểm cũ. Tránh thanh điều hướng cố định, bộ chọn phiên và bảng điều khiển song song.
+- Giọng nói, văn bản, lệnh, con trỏ, cảm ứng và bàn phím đều gọi cùng thao tác có kiểu xác định. Chỉ ứng dụng chủ hoặc nền tảng được hiển thị yêu cầu đặc quyền.
 
 ### 1.2 Progressive disclosure
 
@@ -142,6 +140,8 @@ prefers-reduced-motion luôn thắng preference animation: Orb vẫn hiện như
 
 Khi không có WebGL, Orb vẫn hiện dưới dạng gradient tĩnh bằng màu của preset đã chọn (gradient gốc với Clark), và Settings nói rõ máy này không vẽ được Orb nhưng lựa chọn vẫn được lưu. Khi đó, dòng trạng thái của bản xem trước báo là ảnh tĩnh chứ không báo đang chuyển động.
 
+Khi WebGL được vẽ bằng CPU thay vì GPU (SwiftShader trong Chromium và Electron, llvmpipe của Mesa trên Linux, Microsoft Basic Render Driver trên Windows, Apple Software Renderer trên macOS), Orb vẫn chuyển động nhưng vẽ theo một ngân sách thấp hơn: cách nhau ít nhất 50 ms giữa hai khung hình, vào một drawing buffer bằng một nửa kích thước hiển thị, rồi trình duyệt phóng lên. Một Orb nhỏ, như Orb trên thanh tiêu đề, vẫn giữ nguyên độ phân giải. Renderer nhận ra trường hợp này từ tên của WebGL renderer, và một cái tên nó không nhận ra thì được coi là GPU, nên máy có GPU vẫn vẽ mọi khung hình của màn hình ở độ phân giải đầy đủ như trước. Nếu không có điều này, riêng Orb chuyển động đã chiếm từ ba đến bảy nhân CPU của một trang đang rảnh. Không có cài đặt nào cho việc này và màn hình cũng không thông báo gì. Reduced motion vẫn thắng: Orb ở chế độ reduced motion chỉ vẽ một khung hình, dù thứ gì đang vẽ nó. Vệt sáng quanh composer cũng theo cùng tín hiệu này: khi Orb báo `software`, hoặc `none` khi trình duyệt hoàn toàn không có WebGL và Orb hiển thị gradient tĩnh, vệt sáng vẫn chạy quanh composer nhưng chỉ dịch chuyển khoảng mười lăm lần mỗi giây ở tốc độ mặc định thay vì theo từng khung hình của màn hình, và reduced motion vẫn tắt nó.
+
 Trên nền sáng, Orb giữ thân kính sẫm của chính nó. Phần lõi là ánh sáng được cộng vào thân kính, nên ở đó thân kính không thể là màu nền của trang: ánh sáng cộng vào một nền gần trắng chỉ có thể cháy thành một đĩa trắng trơn. Vì vậy ở chủ đề sáng, thân kính là chính khối cầu kính sẫm, nhuốm màu vỏ, giống như ở chủ đề tối, và phần lõi của mọi preset (dải quang phổ, các lớp xà cừ, các sợi plasma) hiện ra như trên nền tối. Càng gần viền, kính càng mang màu của trang và của vỏ, giống như mép một quả cầu thủy tinh phản chiếu căn phòng sáng xung quanh, và quầng sáng bên ngoài là một vầng màu thay vì một vòng xám. Cách này khớp với gradient tĩnh hiện ra khi không có WebGL, vốn cũng là một quả cầu kính sẫm. Shader tự suy ra độ sáng của bề mặt từ màu nền được truyền vào, nên chủ đề tối hiển thị đúng như trước, và một chủ đề mới sau này cũng tự có thân kính phù hợp từ màu nền của nó.
 
 ---
@@ -152,8 +152,8 @@ Trên nền sáng, Orb giữ thân kính sẫm của chính nó. Phần lõi là
 
 Desktop host cần hỗ trợ bốn presentation modes, tất cả điều khiển được bằng click, keyboard, chat và voice:
 
-1. normal — conversation đầy đủ.
-2. expanded — conversation rộng/cao hơn cho task nhiều nội dung.
+1. normal — không gian làm việc có thể mở chat đầy đủ.
+2. expanded — thêm chỗ cho tác vụ nhiều nội dung hoặc chat.
 3. compact — thanh nhỏ cho composer/voice status/pinned widget controls.
 4. orb — minimal icon/orb luôn sẵn sàng gọi Clark.
 
@@ -172,10 +172,10 @@ Không cho widget tự gọi generic Electron IPC.
 
 ### 2.2 Pin vs detach
 
-- **Pin:** giữ widget trong không gian conversation; là presentation preference.
+- **Ghim:** giữ widget trong tầm tay khi đổi chế độ xem, chỉ là tùy chọn hiển thị.
 - **Detach:** đưa cùng logical widget instance sang host-owned floating window.
 - **Inline snapshot:** lịch sử bất biến.
-- **Một live owner:** inline/pin/detached không được tạo nhiều effect owners cho cùng instance.
+- **Một nơi điều khiển:** cùng một widget chỉ có một nơi được thực hiện tác động, dù hiện trên vùng làm việc, trong chat, ở mục ghim hay cửa sổ riêng.
 - Detach không tạo session mới.
 - Close detached window không xóa widget state.
 - Voice có thể focus widget đang pin/detach bằng semantic ID và label.
@@ -187,9 +187,30 @@ không gateway URL, không conversation id — và điều đó được làm đ
 resolve binding digest từ composition nó đã đưa — nên cửa sổ không thể đưa một digest mà node sẽ chấp nhận cho binding
 khác.
 
+Widget chạy trong khung riêng cũng tách ra theo cùng cách. Cửa sổ mount đúng frame sandbox mà hội thoại dùng, và mọi
+lần đọc, ghi state, publish semantic và bấm của frame đều là một relay có giới hạn do host thực hiện cho instance mà nó
+đã mở cửa sổ này. Frame được mount mới, nên state bền được giữ còn view state và vị trí phát bắt đầu lại. Trong lúc
+widget đang tách, hội thoại hiện một ghi chú ở chỗ của nó thay vì một frame thứ hai. Tệp, job và browser token hoạt
+động trong cửa sổ giống hệt trong hội thoại: mỗi thứ là một relay của host cho đúng instance đó, nên cửa sổ không bao
+giờ giữ token, và tệp được đính kèm sẽ hiện trong hội thoại.
+
+Các lần perform của Clark cũng tới được cửa sổ này
+([#617](https://github.com/digitopvn/clarkcant/issues/617)). Khi bạn nhờ Clark trong hội thoại, bằng chữ hay bằng giọng
+nói, thao tác trên một widget đã tách, widget đó được sửa ngay trong cửa sổ của nó. Hội thoại giao lần perform cho host.
+Host chỉ đẩy cho cửa sổ id, action và input của lần perform, rồi tự gửi báo cáo của cửa sổ lên node. Host từ chối báo cáo
+cho một lần perform nó chưa từng đẩy, báo cáo lớn hơn 8 KiB, và hơn bốn lần perform cùng chờ một lúc. Lần perform mà cửa
+sổ không trả lời kịp, hoặc vẫn đang chờ khi cửa sổ đóng, được báo là không có trả lời. Ứng dụng desktop có host cũ hơn
+bản này vẫn từ chối với `FRAME_DETACHED`, mã này nhắc người dùng gắn widget lại.
+
 Lease **chuyển** chứ không nhân bản: shell release trước, host claim surface `detached`, và khi cửa sổ đóng thì host
 release rồi shell claim lại — nên không có thời điểm nào có hai owner. Đóng cửa sổ cũng chính là đường reattach, kể cả
 khi người dùng chỉ bấm nút đóng của hệ điều hành.
+
+Host giữ claim đó còn hiệu lực bằng chính các con số của hội thoại (làm mới mỗi 30 giây, lease 90 giây), và node ghi
+nhận nó là `detached`, nên một claim cạnh tranh được biết widget đang mở trong cửa sổ riêng. Khi cửa sổ đang mở, hội
+thoại không tự làm mới lease của mình. Một lần làm mới bị từ chối vì một bề mặt khác đã giữ instance sẽ đóng cửa sổ.
+Cửa sổ không bao giờ sống lâu hơn hội thoại đã mở nó: đóng phần hiển thị đó (mở hội thoại khác, đóng pin), đóng cửa sổ
+hội thoại hoặc thoát ứng dụng đều đóng cửa sổ detached, và lease của nó được trả lại trên đường đóng.
 
 ### 2.3 Wake phrase
 
@@ -281,11 +302,15 @@ Root conversation surface nên có state machine hiển thị bằng data attrib
     data-window-mode    = normal | expanded | compact | orb
     data-policy-mode    = autonomous | guarded | ask
 
-Trên chính canvas của Orb, ba attribute nữa công bố **profile đã resolve** chứ không phải preference thô:
+Trên chính canvas của Orb, thêm vài attribute nữa công bố **profile đã resolve** chứ không phải preference thô:
 
     data-orb          = gl | fallback
     data-orb-profile  = clark | calm | jelly | glass | pearl | plasma | custom
     data-orb-motion   = full | reduced
+    data-orb-renderer = gpu | software | none   (gpu và software khi data-orb = gl; none khi không có WebGL)
+
+`data-orb-renderer` cho biết Orb đang vẽ theo ngân sách khung hình nào; `software` là ngân sách thấp hơn mô tả ở §1
+cho WebGL được vẽ bằng CPU, còn `none` là Orb dự phòng trên trình duyệt hoàn toàn không có WebGL context; Orb dự phòng vì bất kỳ lý do nào khác không công bố giá trị nào. Nó không đổi `data-orb-motion`: một ngân sách không phải là reduced motion.
 
 `data-orb-motion` là giá trị **sau khi** reduced-motion đã thắng, nên một surface đọc được sự thật đã resolve
 thay vì phải suy lại từ preference và có thể suy sai. Việc resolve (clamp, preset, reduced-motion) nằm ở một
@@ -332,12 +357,12 @@ Onboarding mới nên có tối đa hai khoảnh khắc.
 
 **A. Welcome**
 - ClarkCant + orb.
-- Một câu: “Nói điều bạn muốn làm.”
+- Một câu: “Nói hoặc gõ điều bạn muốn làm.”
 - CTA Bắt đầu.
 - Secondary text nhỏ: “Clark mặc định tự thực thi việc bạn giao. Có thể đổi trong Settings.”
 
 **B. First useful action**
-- vào thẳng conversation;
+- hiển thị Orb cùng các cách nói, gõ hoặc chọn thao tác. Người dùng có thể gõ và thao tác trực tiếp mà không cần mở chat hay cấp quyền dùng mic.
 - nếu model chưa có, sample/local capabilities vẫn dùng được;
 - khi user cần model thật, inline setup card xuất hiện đúng lúc;
 - khi user mở voice lần đầu, inline/host setup voice xuất hiện đúng lúc;
@@ -378,7 +403,9 @@ Onboarding/setup checkpoint phải resumable. Đóng app giữa OAuth/key setup 
 
 ---
 
-## 6. Main conversation UX
+## 6. Khung chat
+
+Các tương tác dưới đây áp dụng khi mở chat. Giữ lịch sử, bản nháp, tệp đính kèm và lệnh dùng được khi tắt giọng nói. Mở chat để tiếp tục cùng công việc mà không lặp lại thao tác.
 
 ### 6.1 Header
 
@@ -407,7 +434,7 @@ Giữ orb + prompt, nhưng suggestion chips nên là **dynamic recent intents** 
 
 Mỗi chip phải cho biết nếu là demo/sample.
 
-Hero biến mất khi user bắt đầu làm việc, nhưng logo/home cho phép về lại.
+Hero biến mất khi user bắt đầu làm việc, nhưng logo/home cho phép về lại. Logo, và `/new` gõ khi một câu trả lời đang được viết, có hiệu lực ngay qua cùng một đường: câu trả lời đó tiếp tục trong hội thoại vừa rời (với `/new`, lời đọc lại của node nói rõ điều này và chỉ tới `/sessions`), và những gì user gõ tiếp theo thuộc về hội thoại mới, không bị đối chiếu với hội thoại cũ hay bị xoá khi bản ghi của node tới. Nếu không báo được cho node, trang tự nói rằng hội thoại vừa rời vẫn được giữ, việc rời đi không dừng câu trả lời của nó, và `/sessions` mở lại nó; lỗi được ghi vết, không hiện thành lỗi tra cứu lệnh. Cả hai lời nhắn này chỉ được nói khi trang vẫn đang ở hội thoại mới và chưa có gì được gửi trong đó; lời nào tới muộn hơn sẽ bị bỏ, chỉ để lại vết, và thay vào đó trang chỉ nói điều vẫn còn đúng: hội thoại vừa rời vẫn được giữ, cùng câu trả lời của nó, và `/sessions` mở lại nó (không nói gì nếu user đã quay lại chính hội thoại đó). Một câu gõ yêu cầu hội thoại mới khi đang có câu trả lời sẽ chờ node đọc, vì chỉ node đọc câu; nếu ô soạn thảo đã được sửa sau khi nhấn Enter, lần khởi động lại do câu trả lời đó mang tới vẫn giữ nguyên phần chữ đã sửa. Các tệp đính kèm sau khi nhấn Enter cũng đi cùng, dù phần chữ có được sửa hay không: chúng được lưu lại vào hội thoại mới, vì một tệp đã lưu thuộc về hội thoại mà nó được tải lên, và tệp nào còn đang tải lên khi câu trả lời tới sẽ được lưu vào đó từ chính dữ liệu đang tải, chứ không bị bỏ đi. Tệp nào không đọc lại hay lưu lại được sẽ ở lại thành một chip lỗi nói rõ lý do, bằng ngôn ngữ của user. Khi được yêu cầu bằng giọng nói, việc về màn hình bắt đầu có hiệu lực ngay khi quyết định của node tới, qua cùng một executor.
 
 ### 6.3 Composer
 
@@ -427,10 +454,11 @@ Bắt buộc:
   một danh sách do textarea điều khiển như combobox (mũi tên để di chuyển, Enter để thêm, Tab để mở project hay thư mục,
   Escape để đóng danh sách mà giữ nguyên bản nháp; chọn bằng chuột hay chạm cũng được). Lựa chọn ghi token vào bản nháp
   và hiện thành chip cạnh chip tệp; xoá token hay chip là bỏ luôn reference, nên tin nhắn không bao giờ mang theo thứ
-  người dùng không nhìn thấy. Reference là con trỏ, không phải quyền: node kiểm lại lúc gửi, và nếu nó đã cũ thì từ chối
-  lượt gửi, nói rõ reference nào, đồng thời giữ nguyên bản nháp. Khi bộ gõ đang ghép một chữ, Enter của nó chỉ để hoàn
-  tất chữ đó: không chọn dòng nào và không gửi. Shift+Enter xuống dòng dù danh sách đang mở hay đóng. Đây là tính năng
-  bổ trợ, không phải navigation chính.
+  người dùng không nhìn thấy. Skill trùng tên với một lệnh gạch chéo được ghi là `/skill:<tên>`, cả trên dòng của nó lẫn
+  trong bản nháp, nên chọn nó luôn gọi skill đó, còn gõ `/new` thì luôn chạy lệnh. Reference là con trỏ, không phải
+  quyền: node kiểm lại lúc gửi, và nếu nó đã cũ thì từ chối lượt gửi, nói rõ reference nào, đồng thời giữ nguyên bản
+  nháp. Khi bộ gõ đang ghép một chữ, Enter của nó chỉ để hoàn tất chữ đó: không chọn dòng nào và không gửi. Shift+Enter
+  xuống dòng dù danh sách đang mở hay đóng. Đây là tính năng bổ trợ, không phải navigation chính.
 - Markdown cơ bản được đánh dấu ngay khi gõ — đậm, nghiêng, gạch ngang, code inline, khối code, tiêu đề, danh sách,
   trích dẫn và liên kết — cú pháp vẫn hiện nhưng nhạt đi, nên thứ được gửi chính là thứ người dùng thấy và vẫn sửa
   như văn bản thường. Ô nhập vẫn là textarea gốc (con trỏ, vùng chọn, undo, kiểm tra chính tả và bộ gõ không đổi)
@@ -701,12 +729,12 @@ chưa có.
 
 ## 7. Voice agent UX
 
-Voice là cùng Clark, không phải tab Settings hoặc app con.
+Cho phép bắt đầu từ Orb khi đóng chat. Nếu chưa dùng được giọng nói, giải thích lý do và giữ cách nhập văn bản, điều khiển trực tiếp cùng trạng thái công việc. Việc thu âm phải có sự đồng ý rõ ràng, có chỉ báo và có thể thu hồi. Thiết bị không hoạt động giữ im lặng khi nhận kết quả.
 
 ### 7.1 Entry
 
-- mic button trong composer;
-- Hey Clark;
+- nút trên Orb hoặc nút mic ở ô soạn thảo,
+- Hey Clark nếu đã bật trên thiết bị,
 - configurable shortcut;
 - chat command “bật voice”.
 
@@ -716,7 +744,7 @@ Voice surface có 3 mức:
 
 1. **Expanded:** orb, live state, transcript, waveform, controls.
 2. **Compact voice bar:** trạng thái + mute + end + expand.
-3. **Orb mode:** chỉ visual listening/speaking indicator; transcript mở khi user yêu cầu.
+3. **Chế độ Orb:** hiển thị trạng thái âm thanh thực, luôn cho phép tắt mic và kết thúc ngay trên thiết bị, mở bản ghi khi được yêu cầu.
 
 ### 7.3 Voice commands điều khiển app
 
@@ -745,7 +773,9 @@ Widget đang focus publish semantic summary:
 - available local actions;
 - available effect actions.
 
-Clark có thể nói “chọn ngày mai trên lịch” và gọi local view action, hoặc “tạo event ngày mai” và gọi server effect action.
+Gắn cụm “cái này” với lựa chọn, thiết bị, cảnh và phiên bản ngay lúc nói. Bản ghi đến trễ hoặc bố cục thay đổi không được làm đổi đối tượng. Đánh dấu mục dự định thao tác và hỏi lại khi tham chiếu đã cũ hoặc chưa rõ. Chỉ thực hiện một lần theo ý định cuối cùng sau khi sửa.
+
+Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ.
 
 ---
 
@@ -794,6 +824,81 @@ Mọi widget phải định nghĩa:
 - read-only snapshot;
 - disabled action reason.
 
+Các miniapp dựng sẵn đọc state machine của riêng mình qua một hợp đồng trạng
+thái dùng chung (`packages/contracts/src/surface-status.ts`). Mỗi miền giữ
+nguyên machine của nó; hợp đồng chỉ quyết định một trạng thái trông thế nào, có
+được đọc thành tiếng không, có thử lại được không, và còn mới hay không.
+
+- **Phase.** `loading`, `empty`, `pending`, `needs-action`, `success`,
+  `partial`, `error`, `unavailable`, `cancelled`. Mỗi phase có một tông màu và
+  một ký hiệu chữ, nên `partial` không bao giờ xanh ở thẻ này mà vàng ở thẻ kia,
+  và không trạng thái nào chỉ được nói bằng màu. Ký hiệu do stylesheet vẽ với
+  văn bản thay thế rỗng; chữ trong badge chỉ là lời của chính miền đó.
+- **Không bao giờ coi thất bại là thành công.** Một task báo thành công nhưng
+  bằng chứng mâu thuẫn là `error`; thành công mà chưa có bằng chứng xác nhận là
+  `partial`. Trạng thái mà bản dựng này không biết được vẽ trơn, không đoán.
+- **Thiếu không phải là 0.** Một giá trị là `reported` (kèm nguồn, `official`
+  hoặc `inferred`, và thời điểm), `unknown`, `unavailable` (kèm lý do) hoặc
+  `unsupported`. Thời lượng hay chỉ số bị thiếu thì được bỏ ra hoặc nói là chưa
+  rõ.
+- **Snapshot hay live.** Thẻ của host là snapshot và không bao giờ cũ. Một view
+  live mang `observedAt` và khoảng thời gian hết hạn; quá hạn thì nó giữ nguyên
+  những gì đã hiện và nói rõ đã cũ bao lâu.
+- **Thông báo.** Kết quả của một lần bấm được đặt trong một live region có sẵn
+  trước khi kết quả tới: `error` là assertive, mọi thay đổi phase khác là
+  polite; cùng phase lặp lại, `loading`, hay bất cứ gì đã có trên màn hình lúc
+  mount (tải lại trang, cuộn ngược) đều không được thông báo.
+- **Hủy không phải là thất bại.** Một lần đăng nhập do người dùng hủy được đọc
+  là `cancelled`, một câu trả lời mà ứng dụng này không đọc được là `partial`, và
+  một lời từ chối nói lý do của node bằng lời của người dùng, không bao giờ ở
+  dạng `CODE: message`. Client giữ mã của node tách khỏi câu của nó, nên một
+  bề mặt có sẵn hiện lời từ chối thì chỉ hiện lời; chỉ đường truyền tới widget
+  mới đặt mã ở đầu, để chương trình của widget đọc.
+- **Câu trả lời đến muộn và thử lại.** `settleSurfaceStatus` của hợp đồng bỏ
+  qua câu trả lời cho một lần thử trước và giữ kết quả đầu tiên của một lần thử,
+  nên cả một "vẫn đang chạy" đến muộn lẫn một kết quả đến sau đều không thay được
+  nó. Các dòng của thẻ lệnh và thẻ thông tin xác thực đều chốt mọi lần bấm qua
+  helper này, mỗi lần bấm là một lần thử mới; một dòng hiện lần bấm mới nhất
+  trong các nút của nó. Một bề mặt mà lần thử lại có thể trả về đúng câu trả lời
+  cũ sẽ đi qua `pending` trước, nên cùng một thất bại hai lần được nói hai lần.
+  `canRetry` chỉ đề nghị thử lại khi phase là `error` hoặc `partial` và miền nêu
+  rõ `retry` hoặc `check-again`.
+- **Chỉ đề nghị thử lại khi thử lại có ích.** Một lần bấm không tới được node
+  hoặc không có câu trả lời kịp thời (lỗi mạng, hết thời gian chờ, một chặng
+  chuyển tiếp hoặc node tạm thời không sẵn sàng) nêu `retry`, và thẻ đặt nút
+  **Thử lại** cạnh thất bại đó: các dòng của thẻ lệnh (`/thinking`, `/login`,
+  `/logout`, `/develop` và Quên) và thẻ góp ý. Thử lại gửi đúng lần bấm đó qua
+  đúng con đường cũ, dùng được bằng chuột và bàn phím như chính lần bấm, và bằng
+  giọng nói khi nói lại cùng lệnh; node trả lời an toàn cho mỗi lần bấm như vậy
+  ở lần thứ hai. Node nhận một báo cáo cho một lần gửi trước khi hỏi GitHub bất
+  cứ điều gì, nên một lần gửi thứ hai chồng lên lần đầu sẽ thấy báo cáo đang được
+  gửi và chỉ nói nó đang ở đâu, còn một báo cáo node đã gửi thì chỉ được kiểm
+  tra, không bao giờ bị gửi lại; điều này cũng đúng với Vẫn gửi. Một lời từ chối
+  do node quyết định (chính sách, xung đột, lỗi của chính node) và một câu trả
+  lời mà ứng dụng này không đọc được thì không có gì để lặp lại, vì gửi lại chỉ
+  nhận về đúng câu trả lời cũ, và lời của chúng không nói "bạn có thể thử lại".
+  Khi nút Thử lại hoặc Kiểm tra lại biến mất trong lúc lần bấm chạy, tiêu điểm
+  bàn phím chuyển sang ghi chú lần bấm của thẻ, nơi nói lần bấm đó ra sao. Trình hiển thị
+  terminal không tải được mã của nó cũng không đề nghị Thử lại, vì trình duyệt
+  giữ thất bại đó suốt vòng đời của trang; thông báo của nó nói rằng tải lại ứng
+  dụng sẽ tải lại trình hiển thị.
+- **Chưa biết đã gửi hay chưa.** Khi node trả lời lần bấm Tạo issue mà ứng dụng
+  này không đọc được câu trả lời, báo cáo có thể đã được gửi lên hoặc chưa. Thẻ
+  nói đúng điều đó, ở dạng `partial` và không bao giờ là "thất bại" kèm chữ của
+  schema, dùng câu mở đầu cho câu trả lời node không đọc được cùng câu về phiên
+  bản, và đề nghị **Kiểm tra lại**, chỉ hỏi node báo cáo đang ở đâu. Điều đó
+  cũng đúng mỗi khi lần gửi đã đi và thứ quay về không phải là lời từ chối do
+  chính node quyết định (một mã 4xx do node viết): mất kết nối, hết thời gian
+  chờ, chặng chuyển tiếp trả 408, 429, 502, 503 hoặc 504 (kể cả trang lỗi HTML
+  của nó), hay lỗi 500 của chính node, có thể xảy ra sau khi đã ghi lên GitHub
+  thành công. Node có thể đã gửi rồi, nên thẻ không bao giờ nói "chưa gửi được";
+  thẻ nói chưa biết kết quả, kèm Kiểm tra lại, và kèm Thử lại khi gửi lại lần
+  bấm đó có thể đi tới nơi. Một lần bấm rơi vào lúc node vẫn đang gửi báo cáo
+  được báo đúng như vậy bằng ngôn ngữ của người dùng. Một lần Kiểm tra lại không đi tới nơi vẫn để
+  báo cáo ở trạng thái chưa biết, kèm lý do, vì kiểm tra không bao giờ gửi gì.
+  Chỉ câu trả lời của chính node rằng nó chưa từng gửi báo cáo mới nói báo cáo
+  chưa có trên GitHub.
+
 ### 8.4 Local vs effect actions
 
 Local view actions không cần hỏi:
@@ -821,7 +926,7 @@ UI phải nhìn khác nhau đủ để user hiểu “đang xem” vs “đang l
 
 Hiện repo đã có: overview/layout, metrics, filter, line/bar/donut, table, calendar, image, carousel, gallery, YouTube/video, CTA và note fixture.
 
-Đây là nền tốt nhưng chưa đủ cho “làm mọi thứ trong conversation”.
+Danh mục cung cấp các thành phần để người dùng tự ghép và biến tấu công cụ.
 
 ### 9.1 P0 — phải bổ sung
 
@@ -1132,7 +1237,7 @@ Package không được tự thay global app theme hoặc global shortcuts nếu
 
 ## 11. Settings redesign
 
-Settings vẫn là modal/surface trên conversation. Không biến thành admin console.
+Mở Cài đặt trên chế độ xem hiện tại và khôi phục trạng thái cùng tiêu điểm khi đóng.
 
 Sáu nhóm, đặt tên theo việc user muốn làm chứ không theo bộ phận của hệ thống:
 
@@ -1261,6 +1366,31 @@ Không hiển thị contrast debugging cho consumer; đưa vào Developer sectio
 ### 11.2 AI & Routing
 
 - Current model as searchable picker.
+- Đăng nhập nhà cung cấp (đã ship): ngay dưới ô chọn nhà cung cấp và model, liệt kê mọi nhà cung cấp mà pi có thể
+  dùng để trả lời, dù đã đăng nhập hay chưa, chỉ với những cách đăng nhập pi công bố cho nhà cung cấp đó — đăng nhập
+  tài khoản (OAuth) khi pi có, API key khi pi nhận. Nhà cung cấp đã đăng nhập cho biết thông tin đăng nhập đến từ
+  đâu: do pi lưu, biến môi trường của node (.env hoặc shell), được trao lúc khởi động, models.json của pi, hoặc khoá
+  pi tự tìm thấy. Chỉ thông tin đăng nhập do pi lưu mới có Đăng xuất (và Thay API key / Đăng nhập lại); các loại khác
+  nói rõ không đăng xuất được ở đây và phải gỡ ở đâu. Đây là cùng một capability mà `/login` và `/logout` trả lời
+  trong cuộc trò chuyện — cùng route của node, cùng sổ đăng nhập và cùng đường đi phía client — nên quá trình đăng
+  nhập hiện ngay trong hàng (trang của nhà cung cấp để mở, một mã, ô mật khẩu cho khoá) với trạng thái đang chạy,
+  thất bại và hoàn tất, và những gì người dùng nhập đi thẳng tới pi, không bao giờ hiện lại. Đăng nhập hoặc đăng
+  xuất xong thì danh sách nhà cung cấp và danh mục model được đọc lại. Node không có pi nói rằng ở đây không có gì
+  để đăng nhập; danh sách pi không đọc được thì nói lý do và có nút Thử lại.
+- Nhà cung cấp quyết định (đã ship): cạnh mục Đăng nhập nhà cung cấp và tách biệt với mô hình trò chuyện, cho biết ai
+  trả lời những quyết định nhỏ, có kiểu của Clark. Mục này hiện provider và model đang có hiệu lực, một nhãn cho biết
+  ai đã chọn chúng (Cài đặt, môi trường hay mặc định), trạng thái — sẵn sàng, chỉ cục bộ, cấu hình sai, chưa có khoá,
+  hoặc đã tắt — kèm lý do của chính bộ quyết định và việc cần làm, và lần gọi gần nhất kể từ khi node khởi động. Một
+  segmented control cho chọn Theo môi trường, TypeSafe Jev, Cloudflare Clef và OpenRouter; Cloudflare có thêm lựa
+  chọn model và ô account id, OpenRouter có ô model slug được ghim, chỉ được lưu khi đã nhập slug (router như
+  `openrouter/auto` bị từ chối kèm lý do của node). Mỗi provider có một thẻ key cho biết key đến từ đâu (lưu trên
+  thẻ, lưu trong Thông tin xác thực với TypeSafe, môi trường, hoặc chưa có); thẻ Cloudflare và OpenRouter có ô mật
+  khẩu, Lưu/Thay và Gỡ cho key lưu trên thẻ; key đã nhập được xoá khỏi ô sau khi lưu và không bao giờ hiện lại. Key
+  TypeSafe chỉ có một control: dòng `typesafe` trong danh sách Thông tin xác thực (mục 11.6), nên thẻ TypeSafe chỉ tới
+  đó bằng nút Mở Thông tin xác thực thay vì có ô thứ hai. Nút này đưa focus vào ô key của dòng đó, không bao giờ vào
+  nút Gỡ, và chuyển sang tiêu đề của danh sách khi không tìm thấy dòng. Khi lưu hoặc gỡ một credential ở đó, thẻ đọc
+  lại node, nên không bao giờ hiện trạng thái key đã cũ. Mã lý do mà client chưa biết được diễn đạt thành lý do chung đã dịch, không bao giờ là mã thô. Mọi thao tác ghi đều đi qua các route decision-provider của node và thẻ vẽ lại từ
+  câu trả lời; mỗi thay đổi nói rõ là áp dụng từ quyết định tiếp theo, và không có gì đòi khởi động lại.
 - Favorites/recent models.
 - Shortcut order cho model cycling.
 - Automatic routing by Jev toggle.
@@ -1348,9 +1478,21 @@ Host-owned credential UI:
 
 - name;
 - purpose;
-- connected/not connected;
+- connected/not connected, đọc từ chính danh sách tên của node (`GET /readiness`). Khi đọc thất bại, mục nói trạng
+  thái chưa rõ và có nút Kiểm tra lại; không bao giờ hiện thành "chưa kết nối";
+- khoá nào đang được dùng, theo `sources` của node, không hiện giá trị nào: "Đang dùng: khoá đã lưu ở đây." hoặc
+  "Đang dùng: khoá từ biến môi trường của node. Khoá lưu ở đây sẽ được dùng thay cho khoá đó." Không nói gì khi chưa
+  có khoá nào được dùng hoặc node không báo nguồn;
 - Replace;
-- Remove.
+- Remove, chỉ dùng được khi có khoá đã lưu ở đây (khoá từ biến môi trường không gỡ được trong Settings). Gỡ xong, mục
+  nói đã gỡ khoá đã lưu ở đây, rồi dòng đó cho biết khoá nào (nếu có) đang được dùng.
+
+Mỗi lần bấm được nói một lần trong một live note (đang lưu hoặc đang gỡ, rồi kết quả), và một lỗi lặp lại y hệt vẫn
+được nói lại. Mục đọc lại danh sách mỗi khi trang này lưu hoặc gỡ một khoá ở bất kỳ đâu, kể cả thẻ thông tin xác thực
+trong cuộc trò chuyện, và sau một lần bấm thất bại, vì node có thể đã làm xong trước khi câu trả lời bị mất. Khi các
+lần đọc chồng nhau trả lời không theo thứ tự, chỉ kết quả của lần đọc mới nhất được áp dụng. Control nào biến mất hoặc
+bị khoá trong lúc bấm cũng không làm tiêu điểm rơi ra trang: Replace trả tiêu điểm về ô nhập khoá, Remove về dòng của
+nó, Kiểm tra lại về mục.
 
 Không render stored value.
 
@@ -1455,7 +1597,8 @@ Không dùng generic “Something went wrong” nếu backend có bounded reason
 
 - Minimum target nên hướng tới 40–44 px cho primary touch controls; token 24 px chỉ dùng dense desktop affordance có spacing đủ.
 - Focus visible.
-- Full keyboard path.
+- Dùng được hoàn toàn bằng bàn phím, có danh sách theo thứ tự với nhãn rõ ràng để thay cho điều hướng theo vị trí và kéo thả. Giữ tiêu điểm khi đổi bố cục.
+- Khi đóng chat và từ chối quyền dùng mic, người dùng trình đọc màn hình vẫn có thể chọn, chỉnh sửa, xem kết quả và dừng việc.
 - Text alternatives cho charts/images/complex widgets.
 - State không chỉ bằng màu.
 - Voice transcript accessible.
@@ -1529,8 +1672,8 @@ Target cảm nhận:
 
 Một UI change không complete nếu câu trả lời cho bất kỳ câu nào sau đây là “không”:
 
-1. User có thể hoàn thành bằng chat hoặc voice không?
-2. Main conversation vẫn là surface chính không?
+1. Người dùng có hoàn thành được khi đóng chat và trong tình huống riêng khi không thể nói không?
+2. Mở lại chat có khôi phục đúng công việc, lịch sử và bản nháp mà không lặp lại tác động không?
 3. Có tránh thêm navigation concept mới không cần thiết không?
 4. Control có phản hồi press/focus/loading/error rõ không?
 5. Transition có mượt và có lý do không?

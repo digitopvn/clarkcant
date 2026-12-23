@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,6 +11,7 @@ import { allRows } from "@clarkcant/storage";
 
 import { createNodeTools } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
+import { indexDirectoryPath, resolveCommandFolder } from "../src/project-finder.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
 /**
@@ -140,6 +141,9 @@ describe("the command tool obeys the execution policy", () => {
     policy?: Partial<ExecutionPolicyConfig>;
     audit?: boolean;
     ledger?: boolean;
+    commandsForbidden?: () => boolean;
+    beginProjectLookup?: () => () => void;
+    resolveFolder?: (intent: string) => ReturnType<typeof resolveCommandFolder>;
   } = {}): ToolDefinition {
     const deps = {
       db: services.runtime.db,
@@ -155,6 +159,9 @@ describe("the command tool obeys the execution policy", () => {
     const tools = createNodeTools({
       search: services.search,
       projects: services.projects,
+      ...(options.commandsForbidden && { commandsForbidden: options.commandsForbidden }),
+      ...(options.resolveFolder && { resolveFolder: options.resolveFolder }),
+      ...(options.beginProjectLookup && { beginProjectLookup: options.beginProjectLookup }),
       command: {
         // Present, so the ask path has somewhere to record a decision. The refusal that happens when a
         // node has no decision route at all is its own case, covered where the whole deps shape is visible.
@@ -190,6 +197,51 @@ describe("the command tool obeys the execution policy", () => {
   function executedEffects(): string[] {
     return allRows<{ kind: string }>(services.runtime.db, "SELECT kind FROM events").map((row) => row.kind);
   }
+
+  it.each(["autonomous", "ask"] as const)("rechecks the turn before a command or approval after resolving a folder (%s)", async (mode) => {
+    let forbidden = false;
+    const tool = commandTool({
+      policy: { mode }, ledger: true, commandsForbidden: () => forbidden,
+      resolveFolder: async () => ({ status: "resolved", cwd: dir, relPath: "." }),
+    });
+    const pending = tool.execute({ command, where: "my project" });
+    forbidden = true;
+    const result = await pending;
+    expect(result.hostCard).toBeUndefined();
+    expect(result.text).toContain("does not allow commands");
+    expect(executedEffects()).toEqual([]);
+  });
+
+  it("releases only the pending folder check before executing a resolved command", async () => {
+    let pending = 0;
+    const tool = commandTool({
+      ledger: true, commandsForbidden: () => pending !== 0,
+      beginProjectLookup: () => { pending++; return () => { pending--; }; },
+      resolveFolder: async () => {
+        expect(pending).toBe(1);
+        return { status: "resolved", cwd: dir, relPath: "." };
+      },
+    });
+    const result = await tool.execute({ command, where: "the approved checkout" });
+    expect(result.text).toContain(RAN);
+    expect(pending).toBe(0);
+    expect(executedEffects()).toEqual(["effect.executed"]);
+  });
+
+  it("runs only in the named project after a similar name was refused", async () => {
+    const projects = { ...services.projects, roots: () => [dir] };
+    const path = join(dir, "Cedar-team");
+    mkdirSync(path);
+    expect(indexDirectoryPath(projects, path).ok).toBe(true);
+    const tool = commandTool({ ledger: true, resolveFolder: (intent) => resolveCommandFolder(projects, intent) });
+    const print = `node -e "process.stdout.write('working-in-' + require('node:path').basename(process.cwd()))"`;
+    const unsure = await tool.execute({ command: print, where: "Cedar" });
+    expect(unsure.text).not.toContain("working-in-");
+    expect(executedEffects()).toEqual([]);
+    const chosen = await tool.execute({ command: print, where: "~/Cedar-team" });
+    expect(chosen.text).toContain("working-in-Cedar-team");
+    expect(executedEffects()).toEqual(["effect.executed"]);
+  });
 
   it("runs a command the default policy allows, with no card anywhere", async () => {
     // The change this refactor exists for: the default is Autonomous, so a command a person asked for runs, and what

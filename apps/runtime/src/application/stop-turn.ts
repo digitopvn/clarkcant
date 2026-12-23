@@ -41,7 +41,7 @@ export function stopConversationTurn(
   if (stopped) {
     const what = [
       ...(interrupted ? ["lượt trả lời"] : []),
-      ...(actions > 0 ? [`${String(actions)} thao tác của widget`] : []),
+      ...(actions > 0 ? [`${String(actions)} thao tác trong cuộc trò chuyện`] : []),
     ].join(" và ");
     // Written only for a stop that stopped something: a no-op is not an event, and a row for every idle press would
     // bury the ones that explain why a reply ended early.

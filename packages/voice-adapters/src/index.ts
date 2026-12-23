@@ -26,8 +26,8 @@ import {
  *   that depends on a remote node acknowledging it is not a mute button.
  */
 
-export type { VoiceProviderAdapter } from "./provider.ts";
-export { DEFAULT_LIVE_MODEL } from "./protocol.ts";
+export type { VoiceActivity, VoiceProviderAdapter } from "./provider.ts";
+export { DEFAULT_LIVE_MODEL, type GeminiLiveUsage } from "./protocol.ts";
 export {
   GeminiLiveAdapter,
   globalSocketFactory,
@@ -66,13 +66,14 @@ export {
   vocabularyFromText,
   vocabularyTerm,
 } from "./coding-vocabulary.ts";
-export { type NormalizationResult, normalizeTranscript } from "./transcript-normalizer.ts";
+export { type NormalizationResult, normalizeTranscript, spokenSymbolCollisions } from "./transcript-normalizer.ts";
 export {
   DEFAULT_RETRY_TIMEOUT_MS,
   LOW_CONFIDENCE_THRESHOLD,
   type SettledUtterance,
   type UtteranceRetry,
   UtteranceAudioBuffer,
+  VoiceInputTooLongError,
   focusContext,
   preferAlternative,
   recognizerRetry,

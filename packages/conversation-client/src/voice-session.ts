@@ -1,8 +1,37 @@
-import { type AppIntentDecision, type VoiceState, WIDGET_PERFORM_VERSION, appIntentDecisionSchema, readWidgetPerformRequest } from "@clarkcant/contracts";
+import {
+  type AppIntentDecision,
+  type PhotoEditBinding,
+  type PhotoEditIntent,
+  type VoiceAttachmentSelection,
+  type VoiceProgress,
+  type VoiceProjectSelection,
+  type VoiceState,
+  VOICE_ATTACHMENT_PICK_LIMIT,
+  VOICE_ATTACHMENT_PICK_VERSION,
+  VOICE_ATTACHMENT_SELECTION_VERSION,
+  VOICE_PLAYBACK_VERSION,
+  VOICE_PROGRESS_VERSION,
+  WIDGET_PERFORM_VERSION,
+  appIntentDecisionSchema,
+  conversationIdSchema,
+  photoEditBindingSchema,
+  photoEditResultSchema,
+  readWidgetPerformRequest,
+  voiceAttachmentFreezeSchema,
+  voiceAttachmentSelectionSchema,
+  voiceProgressSchema,
+  voiceProjectCheckSchema,
+  voiceProjectCurrentSchema,
+  voiceProjectSelectionSchema,
+  websiteEditBindingSchema,
+  websiteEditRequestSchema,
+  websiteReviewSchema,
+} from "@clarkcant/contracts";
 
 import type { WidgetPerformEvent } from "./frame-performs.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
+import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
 
 /**
  * The browser's half of a live voice session.
@@ -20,18 +49,22 @@ import { CATALOGS } from "./i18n/messages.ts";
  * because an engine is allowed to ignore the request; when that happens a linear resampler runs
  * as a fallback and the caller is told, so a quality problem is visible instead of mysterious.
  *
- * ## Why the worklet is built from a string
- *
- * An `AudioWorklet` needs a module URL. A separate file would have to be emitted by whatever
- * bundles this package, and `?url` imports are bundler-specific; a blob URL is not, works
- * unchanged under `vite preview` and under test, and keeps the processor beside the code that
- * loads it. The cost is that this one string is not type-checked, which is why it is kept as small
- * as it is: it accumulates frames and posts them.
+ * File gestures use the PCM sample count after resampling. The worklet can still be accumulating
+ * the next chunk, so this identifies a sent audio boundary, not the exact instant of speech.
  */
 
 /** Provider-facing formats, mirrored from the adapter. The node re-checks them. */
 const INPUT_SAMPLE_RATE_HZ = 16000;
 const OUTPUT_SAMPLE_RATE_HZ = 24000;
+const WEBSITE_EDIT_TIMEOUT_MS = 2000;
+
+/** Live replies and the one-shot voice preview share the same mono PCM format. */
+export function voicePlaybackBuffer(context: AudioContext, pcm: Int16Array): AudioBuffer {
+  const buffer = context.createBuffer(1, pcm.length, OUTPUT_SAMPLE_RATE_HZ);
+  const channel = buffer.getChannelData(0);
+  for (let index = 0; index < pcm.length; index += 1) channel[index] = pcm[index]! / 32768;
+  return buffer;
+}
 
 export interface VoiceTranscriptUpdate {
   role: "user" | "assistant" | "system";
@@ -41,7 +74,17 @@ export interface VoiceTranscriptUpdate {
 
 export interface VoiceSessionEvents {
   onState(state: VoiceState): void;
+  /** Older nodes can still carry ordinary speech and numbered retakes. */
+  onWebsiteEditUnavailable?(): void;
   onTranscript(update: VoiceTranscriptUpdate): void;
+  /** Display-only work on an accepted spoken turn. Speech and controls have their own frames. */
+  onProgress?(frame: VoiceProgress): void;
+  /** A native button press can still be waiting for release before the click changes the file order. */
+  isAttachmentPickPending?(): boolean;
+  /** The first request's file order is fixed. Storage still needs a separate receipt. */
+  onPicksFrozen?(): void;
+  /** Only the matching receipt for this request, once, in the order the person chose. */
+  onAttachmentsUsed?(attachmentIds: readonly string[]): void;
   /**
    * Called once per audio frame received and scheduled for playback.
    *
@@ -110,12 +153,36 @@ export interface VoiceSessionEvents {
   onEnded(recordedMessages: number): void;
 }
 
+export interface VoiceProject {
+  readonly selection: Readonly<VoiceProjectSelection>;
+  /** Whether the original chip has stayed selected in the conversation that opened voice. */
+  readonly current: () => boolean;
+}
+
 export interface StartVoiceSessionOptions {
+  /** Suppress output before even the first audio frame can arrive. */
+  repliesMuted?: boolean;
   /** The node's base URL, as the client already uses it for HTTP. */
   nodeBaseUrl: string;
   token: string;
   /** Omitted when the user has not started a conversation yet; the node then records nothing. */
   conversationId?: string;
+  /** Omitted for ordinary voice, even when there are files waiting in the composer. */
+  attachmentIds?: readonly string[];
+  /** The initial files are candidates. Only explicitly picked ones may be used. */
+  pickWhileSpeaking?: boolean;
+  /** Only the dedicated project action opts in to one spoken code lookup. */
+  project?: VoiceProject;
+  /** The one visible pair at open, plus a local check run only when the node finalizes a retake. */
+  websiteReview?: WebsiteReviewSelection;
+  /** Local edits can include Undo after an omission, when there is no pair to retake. */
+  websiteEdit?: WebsiteEditSelection;
+  /** One spoken edit for a local preview. Exclusive of conversation and other selections. */
+  photoEdit?: PhotoEditBinding;
+  /** Synchronous. Apply only if the preview that opened this session is still current. */
+  onPhotoEdit?: (edit: PhotoEditIntent) => void;
+  /** Cancel while opening, or at any time while the one-shot photo microphone is active. */
+  signal?: AbortSignal;
   events: VoiceSessionEvents;
   /** Injection points, so this module is testable without a browser. */
   mediaDevices?: Pick<MediaDevices, "getUserMedia">;
@@ -130,6 +197,10 @@ export interface VoiceSession {
   /** Whether the transcript of this session will be stored by the node. */
   readonly willRecord: boolean;
   setMuted(muted: boolean): void;
+  /** Silence local playback only. The microphone, transcript and turn remain live. */
+  setRepliesMuted(muted: boolean): void;
+  /** Toggle one candidate in selection order. A false result leaves the selection unchanged. */
+  pickAttachment?(attachmentId: string, eventTime?: number): boolean;
   /**
    * Say which widget the person is looking at, or that none is.
    *
@@ -141,6 +212,11 @@ export interface VoiceSession {
   end(): Promise<void>;
 }
 
+function sameAttachmentIds(expected: readonly string[], received: unknown): boolean {
+  return Array.isArray(received) && received.length === expected.length
+    && expected.every((id, index) => id === received[index]);
+}
+
 /**
  * Open a voice session.
  *
@@ -149,6 +225,55 @@ export interface VoiceSession {
  * button that appears to work while nothing is captured is the failure mode this avoids.
  */
 export async function startVoiceSession(options: StartVoiceSessionOptions): Promise<VoiceSession> {
+  options.signal?.throwIfAborted();
+  const onPhotoEdit = options.onPhotoEdit;
+  const photoEdit = options.photoEdit === undefined ? undefined : photoEditBindingSchema.safeParse(options.photoEdit).data;
+  if ((options.photoEdit !== undefined || onPhotoEdit !== undefined)
+    && (!photoEdit || typeof onPhotoEdit !== "function" || options.conversationId !== undefined
+      || options.attachmentIds || options.pickWhileSpeaking || options.project || options.websiteReview || options.websiteEdit)) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]);
+  }
+  const project = options.project;
+  const projectSelection = project && voiceProjectSelectionSchema.safeParse(project.selection).data;
+  if (project && (!projectSelection || projectSelection.conversationId !== options.conversationId
+    || options.attachmentIds || options.pickWhileSpeaking || options.websiteReview || options.websiteEdit || !project.current())) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.projectUnavailable"]);
+  }
+  let projectAvailable = !!projectSelection;
+  const selection = options.attachmentIds === undefined
+    ? undefined
+    : voiceAttachmentSelectionSchema.safeParse({ version: VOICE_ATTACHMENT_SELECTION_VERSION, attachmentIds: options.attachmentIds });
+  if ((selection !== undefined && (!selection.success || !options.conversationId))
+    || (options.pickWhileSpeaking && (selection?.data?.attachmentIds.length ?? 0) < 2)) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.filesInvalid"]);
+  }
+  const websiteReview = options.websiteReview && websiteReviewSchema.safeParse(options.websiteReview.review).data;
+  if (options.websiteReview && (selection || !websiteReview || websiteReview.conversationId !== options.conversationId)) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.reviewInvalid"]);
+  }
+  const edit = options.websiteEdit;
+  let websiteEdit = edit && websiteEditBindingSchema.safeParse({ version: 1, revision: edit.revision }).data;
+  if (edit && (selection || !conversationIdSchema.safeParse(options.conversationId).success || !websiteEdit
+    || (websiteReview && websiteReview.revision !== websiteEdit.revision))) {
+    throw new Error(CATALOGS[readStoredLocale()]["voice.reviewInvalid"]);
+  }
+  const reviewCurrent = options.websiteReview?.current;
+  let reviewAvailable = true;
+  let frozenEdit: { requestId: string; deadline: number } | undefined;
+  const discardReview = (): void => {
+    reviewAvailable = false;
+    frozenEdit = undefined;
+  };
+  let pendingFiles: VoiceAttachmentSelection | undefined = selection?.data;
+  let picks = options.pickWhileSpeaking ? {
+    ids: new Set<string>(), sequence: 0, through: 0,
+    frames: [] as { at: number; through: number }[],
+    pending: [] as { sequence: number; since: number; attachmentId: string; selected: boolean }[],
+    firstAt: undefined as number | undefined,
+    lastAt: 0,
+  } : undefined;
+  // In pick mode even an exact echo of all candidates is meaningless until the freeze is acknowledged.
+  let expectedReceipt = picks === undefined ? pendingFiles?.attachmentIds : undefined;
   const events = options.events;
   const mediaDevices = options.mediaDevices ?? navigator.mediaDevices;
   const createAudioContext =
@@ -157,6 +282,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
 
   let state: VoiceState = "connecting";
   let muted = false;
+  let repliesMuted = options.repliesMuted === true;
   let closed = false;
 
   const setState = (next: VoiceState): void => {
@@ -176,21 +302,40 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
    * error, so the session looks connected, reports "listening", and captures nothing. That is
    * exactly what happened the first time this was run; see the session report.
    */
-  const context = createAudioContext(INPUT_SAMPLE_RATE_HZ);
-  const resumption = context.state === "running" ? Promise.resolve() : context.resume();
+  let startingContext: AudioContext | undefined;
+  let resumption: Promise<void>;
+  try {
+    startingContext = createAudioContext(INPUT_SAMPLE_RATE_HZ);
+    resumption = startingContext.state === "running" ? Promise.resolve() : startingContext.resume();
+  } catch (error) {
+    // The transport does not own either resource until the opening handlers are installed.
+    socket.close();
+    void startingContext?.close().catch(() => undefined);
+    throw error;
+  }
+  const context = startingContext;
 
   let stream: MediaStream | undefined;
   let capture: AudioWorkletNode | undefined;
   let ended: (() => void) | undefined;
   /** Sending is gated on this, so nothing is transmitted before the node has accepted the session. */
   let capturing = false;
+  let captureStarted = false;
 
   /** Scheduled playback, kept so barge-in can silence the queue rather than talk over the user. */
   const playing = new Set<AudioBufferSourceNode>();
+  let playbackGeneration = 0;
   let nextPlaybackAt = 0;
   let framesReceived = 0;
+  let reportPlayback = false;
+  let receiveProgress = false;
+  let receivedThrough = 0;
+  let decoding = 0;
 
   const stopPlayback = (): void => {
+    // A Blob received before the interruption can finish decoding during the next reply.
+    playbackGeneration += 1;
+    decoding = 0;
     for (const source of playing) {
       try {
         source.stop();
@@ -203,11 +348,14 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     nextPlaybackAt = 0;
   };
 
-  const play = (pcm: Int16Array): void => {
-    const buffer = context.createBuffer(1, pcm.length, OUTPUT_SAMPLE_RATE_HZ);
-    const channel = buffer.getChannelData(0);
-    for (let index = 0; index < pcm.length; index += 1) channel[index] = pcm[index]! / 32768;
+  const reportDrained = (): void => {
+    if (!closed && reportPlayback && socket.readyState === WebSocket.OPEN) {
+      socket.send(JSON.stringify({ type: "playback-drained", version: VOICE_PLAYBACK_VERSION, through: receivedThrough }));
+    }
+  };
 
+  const play = (pcm: Int16Array): void => {
+    const buffer = voicePlaybackBuffer(context, pcm);
     const source = context.createBufferSource();
     source.buffer = buffer;
     source.connect(context.destination);
@@ -217,38 +365,87 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     source.start(startAt);
     nextPlaybackAt = startAt + buffer.duration;
     playing.add(source);
-    source.onended = () => playing.delete(source);
+    source.onended = () => {
+      // A stopped source can finish after another reply has started. Only the live queue can drain.
+      if (playing.delete(source) && !playing.size && !decoding) reportDrained();
+    };
     framesReceived += 1;
     events.onAudioFrame?.(framesReceived);
     events.onLevel?.({ source: "agent", level: rmsLevel(pcm) });
   };
 
-  const finish = async (recordedMessages: number): Promise<void> => {
+  const stopCapture = (): void => {
+    capturing = false;
+    picks = undefined;
+    projectAvailable = false;
+    discardReview();
+    capture?.disconnect();
+    capture = undefined;
+    for (const track of stream?.getTracks() ?? []) track.stop();
+    stream = undefined;
+  };
+
+  let abortSession: (() => void) | undefined;
+  const finish = async (recordedMessages?: number): Promise<void> => {
     if (closed) return;
     closed = true;
-    capturing = false;
+    if (abortSession) options.signal?.removeEventListener("abort", abortSession);
+    stopCapture();
     stopPlayback();
-    capture?.disconnect();
-    for (const track of stream?.getTracks() ?? []) track.stop();
     await context.close().catch(() => undefined);
-    events.onEnded(recordedMessages);
+    if (photoEdit) setState(recordedMessages === undefined ? "failed" : "ended");
+    if (recordedMessages !== undefined) events.onEnded(recordedMessages);
     ended?.();
   };
 
+  let closing: Promise<void> | undefined;
+  const closeSession = (recordedMessages?: number): Promise<void> => {
+    closing = finish(recordedMessages);
+    socket.close();
+    return closing;
+  };
+
+  let ready = false;
+  let photoRemoval = false;
   const opened = new Promise<void>((resolve, reject) => {
-    const fail = (message: string): void => {
+    const fail = (message = CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]): void => {
+      if (closed) return;
+      void closeSession();
       events.onError(message);
       reject(new Error(message));
     };
+    // Audio activation can reject before the gateway answers or before microphone permission.
+    void resumption.catch(() => fail());
+    abortSession = () => {
+      void closeSession(photoEdit && capturing ? 0 : undefined);
+      reject(options.signal?.reason);
+    };
+    options.signal?.addEventListener("abort", abortSession, { once: true });
 
     socket.addEventListener("open", () => {
+      if (closed) return;
+      if (photoEdit) {
+        socket.send(JSON.stringify({ type: "auth", token: options.token, photoEdit }));
+        return;
+      }
+      if (project && !project.current()) {
+        fail(CATALOGS[readStoredLocale()]["voice.projectUnavailable"]);
+        return;
+      }
       // The first frame is the credential. It is not in the URL: URLs land in access logs, proxy
       // logs and browser history.
       socket.send(
         JSON.stringify({
           type: "auth",
           token: options.token,
+          playbackVersion: VOICE_PLAYBACK_VERSION,
+          ...(events.onProgress && options.conversationId && { progressVersion: VOICE_PROGRESS_VERSION, progressRevisions: true }),
           ...(options.conversationId === undefined ? {} : { conversationId: options.conversationId }),
+          ...(pendingFiles === undefined ? {} : { attachmentSelection: pendingFiles }),
+          ...(projectSelection && { projectSelection }),
+          ...(websiteReview && { websiteReview }),
+          ...(websiteEdit && { websiteEdit }),
+          ...(picks === undefined ? {} : { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION }),
           // This page can hand a perform of this version to a mounted frame and report back; the node sends none otherwise.
           ...(events.onWidgetPerform === undefined ? {} : { widgetPerform: WIDGET_PERFORM_VERSION }),
         }),
@@ -256,19 +453,154 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     });
 
     socket.addEventListener("message", (event) => {
+      if (closed) return;
+      const control = typeof event.data === "string" ? safeJson(event.data) : undefined;
+      if (photoEdit && control?.["type"] !== "ready") {
+        // Nothing on this socket may play audio, dispatch an app command or start a second edit.
+        const result = photoEditResultSchema.safeParse(control).data;
+        if (!result || result.revision !== photoEdit.revision || (result.edit.kind === "select-removal" && !photoRemoval)
+          || !capturing || muted || context.state !== "running"
+          || !stream?.getTracks().some((track) => track.readyState === "live" && track.enabled && !track.muted)
+          || options.signal?.aborted || socket.readyState !== WebSocket.OPEN) {
+          fail();
+          return;
+        }
+        void closeSession(0);
+        onPhotoEdit?.(result.edit);
+        return;
+      }
       if (typeof event.data !== "string") {
-        void audioFrom(event.data).then((pcm) => play(pcm));
+        // End can still be waiting for the node's recorded message count.
+        if (captureStarted && !capturing) return;
+        const generation = playbackGeneration;
+        receivedThrough += 1;
+        if (repliesMuted) {
+          reportDrained();
+          return;
+        }
+        decoding += 1;
+        void audioFrom(event.data).then((pcm) => {
+          if (generation !== playbackGeneration) return;
+          decoding -= 1;
+          play(pcm);
+        });
         return;
       }
 
-      const control = safeJson(event.data);
+      if (project && (control?.["type"] === "denied" || control?.["type"] === "error")
+        && control["code"] === "VOICE_PROJECT_UNAVAILABLE") {
+        const message = CATALOGS[readStoredLocale()]["voice.projectUnavailable"];
+        if (control["type"] === "denied") events.onRefused?.({ code: "VOICE_PROJECT_UNAVAILABLE", message });
+        fail(message);
+        return;
+      }
       switch (control?.["type"]) {
         case "ready": {
+          if (photoEdit && (ready || control["photoEditVersion"] !== photoEdit.version || control["willRecord"] !== false)) {
+            fail();
+            return;
+          }
+          if (ready) return;
+          if (projectSelection && control["projectSelectionVersion"] !== projectSelection.version) {
+            fail(CATALOGS[readStoredLocale()]["voice.projectUnsupported"]);
+            return;
+          }
+          if (project && !project.current()) {
+            fail(CATALOGS[readStoredLocale()]["voice.projectUnavailable"]);
+            return;
+          }
+          if (websiteEdit && control["websiteEditVersion"] !== websiteEdit.version) {
+            websiteEdit = undefined;
+            events.onWebsiteEditUnavailable?.();
+          }
+          if (websiteReview && control["websiteReviewVersion"] !== websiteReview.version) {
+            fail(CATALOGS[readStoredLocale()]["voice.reviewUnsupported"]);
+            return;
+          }
+          if (pendingFiles !== undefined && control["attachmentSelectionVersion"] !== VOICE_ATTACHMENT_SELECTION_VERSION) {
+            fail(CATALOGS[readStoredLocale()]["voice.filesUnsupported"]);
+            return;
+          }
+          if (picks && control["attachmentPickVersion"] !== VOICE_ATTACHMENT_PICK_VERSION) {
+            fail(CATALOGS[readStoredLocale()]["voice.picksUnsupported"]);
+            return;
+          }
+          ready = true;
+          if (photoEdit && control["photoRemovalVersion"] === 1) {
+            photoRemoval = true;
+            socket.send(JSON.stringify({ type: "photo-removal", ...photoEdit }));
+          }
+          reportPlayback = control["playbackVersion"] === VOICE_PLAYBACK_VERSION;
+          receiveProgress = control["progressVersion"] === VOICE_PROGRESS_VERSION && !!events.onProgress;
           willRecord = control["willRecord"] === true;
-          setState("listening");
-          void beginCapture().then(resolve).catch((cause: unknown) => {
+          void beginCapture(() => fail()).then(resolve).catch((cause: unknown) => {
             fail(cause instanceof Error ? cause.message : "the microphone could not be opened");
           });
+          return;
+        }
+        case "check-voice-project": {
+          if (!projectSelection || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          // Even a malformed check consumes the opening. A later request cannot claim another utterance.
+          const available = projectAvailable;
+          projectAvailable = false;
+          const check = voiceProjectCheckSchema.safeParse(control).data;
+          if (!check) return;
+          const current = available && check.revision === projectSelection.revision
+            && !muted && !options.signal?.aborted && project?.current() === true;
+          socket.send(JSON.stringify(voiceProjectCurrentSchema.parse({ ...check, type: "voice-project-current", current })));
+          return;
+        }
+        case "freeze-website-review":
+        case "freeze-website-edit": {
+          const editing = control["type"] === "freeze-website-edit";
+          if (!(editing ? websiteEdit : websiteReview) || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          // Retaking and editing share one opening gesture. A second freeze cannot renew it.
+          const available = reviewAvailable;
+          discardReview();
+          const requestId = websiteEditRequestSchema.shape.requestId.safeParse(control["requestId"]).data;
+          if (!requestId || Object.keys(control).length !== 2) return;
+          const check = editing ? edit?.current : reviewCurrent;
+          const current = available && !muted && !options.signal?.aborted && check?.() === true;
+          if (editing && current) frozenEdit = { requestId, deadline: performance.now() + WEBSITE_EDIT_TIMEOUT_MS };
+          socket.send(JSON.stringify({ type: editing ? "website-edit-current" : "website-review-current", requestId, current }));
+          return;
+        }
+        case "apply-website-edit": {
+          if (!websiteEdit || !edit || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          const pending = frozenEdit;
+          discardReview();
+          const requestId = websiteEditRequestSchema.shape.requestId.safeParse(control["requestId"]).data;
+          if (!requestId) return;
+          const request = websiteEditRequestSchema.safeParse(control).data;
+          const applied = !!request && pending?.requestId === requestId && request.revision === websiteEdit.revision
+            && performance.now() < pending.deadline && !muted && !options.signal?.aborted
+            && edit.current() && edit.apply(request.edit) === true;
+          socket.send(JSON.stringify({ type: "website-edit-result", requestId, applied }));
+          return;
+        }
+        case "freeze-attachment-picks": {
+          if (!picks || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          const request = voiceAttachmentFreezeSchema.safeParse(control);
+          const attachmentIds = [...picks.ids];
+          // A correction may already be crossing the wire. Never confirm an earlier or reordered selection.
+          if (!request.success || request.data.sequence !== picks.sequence || picks.pending.length || events.isAttachmentPickPending?.()
+            || picks.firstAt === undefined || performance.now() - picks.firstAt > 15_000
+            || !sameAttachmentIds(attachmentIds, request.data.attachmentIds)) {
+            fail(CATALOGS[readStoredLocale()]["voice.picksChanged"]);
+            return;
+          }
+          socket.send(JSON.stringify({ ...request.data, type: "attachment-picks-frozen" }));
+          expectedReceipt = request.data.attachmentIds;
+          picks = undefined;
+          events.onPicksFrozen?.();
+          return;
+        }
+        case "attachments-used": {
+          // End stops input immediately. A stored turn can still be acknowledged before the socket ends.
+          if (pendingFiles && captureStarted && expectedReceipt && sameAttachmentIds(expectedReceipt, control["attachmentIds"])) {
+            pendingFiles = undefined;
+            events.onAttachmentsUsed?.(expectedReceipt);
+          }
           return;
         }
         case "denied": {
@@ -285,12 +617,22 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
             ...(typeof control["credentialName"] === "string" ? { credentialName: control["credentialName"] } : {}),
           });
           fail(typeof control["message"] === "string" ? control["message"] : "the node refused the voice session");
-          socket.close();
           return;
         }
         case "state": {
           const reported = control["state"];
-          if (typeof reported === "string") setState(reported as VoiceState);
+          // A provider may report listening before the node accepts files or the browser grants microphone access.
+          if (capturing && typeof reported === "string") setState(reported as VoiceState);
+          return;
+        }
+        case "playback-interrupted": {
+          stopPlayback();
+          return;
+        }
+        case "voice-progress": {
+          if (!receiveProgress || !capturing || socket.readyState !== WebSocket.OPEN) return;
+          const frame = voiceProgressSchema.safeParse(control).data;
+          if (frame && frame.conversationId === options.conversationId) events.onProgress?.(frame);
           return;
         }
         case "transcript": {
@@ -335,10 +677,15 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           return;
         }
         case "ended": {
+          if (!capturing) reject(new Error(CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]));
           void finish(typeof control["recordedMessages"] === "number" ? control["recordedMessages"] : 0);
           return;
         }
         case "error": {
+          if (pendingFiles !== undefined && control["code"] === "VOICE_ATTACHMENTS_UNAVAILABLE") {
+            fail(typeof control["message"] === "string" ? control["message"] : CATALOGS[readStoredLocale()]["voice.filesInvalid"]);
+            return;
+          }
           events.onAnswerFailed?.({
             code: typeof control["code"] === "string" ? control["code"] : "VOICE_ERROR",
             message:
@@ -354,20 +701,23 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     });
 
     socket.addEventListener("close", () => {
+      if (photoEdit) return fail();
       if (!closed) {
+        if (!capturing) reject(new Error(CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]));
         setState("failed");
         void finish(0);
       }
     });
 
     socket.addEventListener("error", () => {
+      if (photoEdit) return fail();
       if (!closed) events.onError("the voice connection to the node failed");
     });
   });
 
   let willRecord = false;
 
-  async function beginCapture(): Promise<void> {
+  async function beginCapture(onDeviceLost: () => void): Promise<void> {
     stream = await mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
@@ -379,7 +729,19 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       },
     });
 
+    // Permission can arrive after cancellation. Release the newly granted tracks without connecting them.
+    if (closed) {
+      stopCapture();
+      return;
+    }
+    if (photoEdit) {
+      for (const track of stream.getTracks()) {
+        track.onended = onDeviceLost;
+        track.onmute = onDeviceLost;
+      }
+    }
     await resumption;
+    if (closed) return;
     // Asked again, because the first request may have been made before the node answered and a
     // context that stayed suspended would capture nothing while reporting that it was listening.
     if (context.state !== "running") await context.resume().catch(() => undefined);
@@ -393,13 +755,29 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     }
 
     await context.audioWorklet.addModule(CAPTURE_WORKLET_URL);
+    if (closed) return;
     capture = new AudioWorkletNode(context, "cc-capture");
     let captureFrames = 0;
-    capture.port.onmessage = (event: MessageEvent<{ frame: Float32Array }>) => {
+    capture.port.onmessage = (event: MessageEvent<{ frame: Float32Array } | { pick: number }>) => {
       if (!capturing || muted || socket.readyState !== WebSocket.OPEN) return;
+      if ("pick" in event.data) {
+        if (!picks || picks.pending[0]?.sequence !== event.data.pick) return;
+        // All earlier PCM deliveries on the audio thread precede this echo. The next chunk
+        // now bounds the activation even when the main thread had a backlog of worklet messages.
+        socket.send(JSON.stringify({
+          type: "attachment-pick", version: VOICE_ATTACHMENT_PICK_VERSION,
+          ...picks.pending.shift(), through: picks.through,
+        }));
+        return;
+      }
       const pcm = toPcm16(event.data.frame, context.sampleRate);
       if (pcm.length === 0) return;
       socket.send(pcm);
+      if (picks) {
+        picks.through += pcm.length;
+        picks.frames.push({ at: performance.now(), through: picks.through });
+        if (picks.frames.length > 64) picks.frames.shift();
+      }
       captureFrames += 1;
       events.onCaptureFrame?.(captureFrames);
       events.onLevel?.({ source: "microphone", level: rmsLevel(event.data.frame) });
@@ -413,9 +791,15 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     silent.gain.value = 0;
     capture.connect(silent).connect(context.destination);
     capturing = true;
+    captureStarted = true;
+    setState("listening");
   }
 
-  await opened;
+  try {
+    await opened;
+  } finally {
+    if (!photoEdit && abortSession) options.signal?.removeEventListener("abort", abortSession);
+  }
 
   return {
     get state() {
@@ -424,22 +808,70 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
     get willRecord() {
       return willRecord;
     },
+    pickAttachment(attachmentId: string, eventTime?: number): boolean {
+      if (!picks || !capture || !capturing || muted || socket.readyState !== WebSocket.OPEN
+        || picks.sequence >= VOICE_ATTACHMENT_PICK_LIMIT || !pendingFiles?.attachmentIds.some((id) => id === attachmentId)) return false;
+      // Two presses in the same audio chunk look identical to the node. A delayed correction
+      // must invalidate the earlier selection, even if its freeze is already on the way.
+      const now = performance.now();
+      const at = eventTime ?? now;
+      if (!Number.isFinite(at) || at < picks.lastAt || at > now) {
+        void closeSession();
+        events.onError(CATALOGS[readStoredLocale()]["voice.picksChanged"]);
+        return false;
+      }
+      const selected = !picks.ids.has(attachmentId);
+      // A DOM click can itself have waited in the event queue. Only count chunks already
+      // delivered before its timestamp. Zero is a conservative bound if history ran out.
+      const since = eventTime === undefined ? picks.through :
+        picks.frames.findLast(({ at }) => at < eventTime)?.through ?? 0;
+      picks.firstAt ??= at;
+      picks.lastAt = at;
+      picks.sequence += 1;
+      picks.pending.push({ sequence: picks.sequence, since, attachmentId, selected });
+      capture.port.postMessage({ pick: picks.sequence });
+      if (selected) picks.ids.add(attachmentId);
+      else picks.ids.delete(attachmentId);
+      return true;
+    },
+    setRepliesMuted(next: boolean): void {
+      if (closed || repliesMuted === next) return;
+      repliesMuted = next;
+      if (!next || (!playing.size && !decoding)) return;
+      stopPlayback();
+      reportDrained();
+    },
     setMuted(next: boolean): void {
+      if (photoEdit) {
+        if (next && !closed) void closeSession(0);
+        return;
+      }
       muted = next;
+      // Mute cancels an unresolved selection. Never acknowledge a freeze racing the mute frame.
+      if (muted) {
+        picks = undefined;
+        projectAvailable = false;
+        discardReview();
+      }
       // Both layers: the track stops producing and the sender stops sending. A mute that depends
       // on one of them is a mute that fails when that one is the broken one.
       for (const track of stream?.getTracks() ?? []) track.enabled = !next;
       if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "mute", muted: next }));
     },
     focus(instanceId: string | undefined): void {
-      if (socket.readyState !== WebSocket.OPEN) return;
+      if (photoEdit || socket.readyState !== WebSocket.OPEN) return;
       // Saying "nothing is focused" explicitly is not the same as never saying anything: a person who closes the
       // surface must stop being able to drive it out loud, and the node cannot tell "closed it" from "has not said
       // anything yet" unless the frame arrives.
       socket.send(JSON.stringify(instanceId === undefined ? { type: "focus" } : { type: "focus", instanceId }));
     },
     async end(): Promise<void> {
-      if (!closed && socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "end" }));
+      if (closed) return closing;
+      if (photoEdit) return closeSession(0);
+      // Release both audio directions locally before waiting for the node.
+      stopCapture();
+      stopPlayback();
+      if (socket.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: "end" }));
       // Resolved by the node's acknowledgement, or by the socket closing. A wait with no timeout
       // would hang the UI on a node that has gone away.
       await Promise.race([

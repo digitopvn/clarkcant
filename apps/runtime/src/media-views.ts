@@ -31,10 +31,9 @@ import {
 } from "@clarkcant/storage";
 import { definitionDigest, validateProps } from "@clarkcant/widget-host";
 
-import { join } from "node:path";
-
 import { storedBytesForPrincipal } from "./artifact-broker.ts";
-import { blobsDir, readBlob, removeBlob, writeBlob } from "./blobs.ts";
+import { attachmentRefFromRecord, readAttachmentBytes } from "./attachments.ts";
+import { readBlob, removeBlob, writeBlob } from "./blobs.ts";
 import { type FetchedAudio, checkAudioBytes, fetchAudio } from "./media-fetch.ts";
 import type { ViewDescriptor, ViewRequest } from "./model-turn.ts";
 import { countPdfPages, extractPdfText } from "./pdf-text.ts";
@@ -136,7 +135,7 @@ function heldSource(db: Database, dataDir: string, request: ViewRequest, source:
   }
   const record = getAttachment(db, source.value, request.principal.principalId);
   if (record === undefined || record.conversationId !== request.conversationId) return missing;
-  const blob = readBlob({ dataDir, blobPath: join(blobsDir(dataDir), record.blobPath.split(/[/\\]/).at(-1) ?? "") });
+  const blob = readAttachmentBytes(dataDir, attachmentRefFromRecord(record));
   if (!blob.ok) return mediaRefusal("not-found", blob.message);
   return { ref: hostFileRef("attachment", record.attachmentId), name: record.filename, mimeType: record.mime, bytes: blob.bytes };
 }

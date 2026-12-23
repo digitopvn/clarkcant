@@ -1,11 +1,14 @@
 import { useEffect, useState, type ReactElement } from "react";
 
 import { SearchSelect } from "../search-select.tsx";
-import type { GatewayClient } from "../api.ts";
+import { fillMessage } from "../i18n/fill-message.ts";
+import { GatewayError, type GatewayClient } from "../api.ts";
 import { PERSONAL_INSTRUCTIONS_MAX_CHARS, THINKING_LEVELS, type ModelPool, type ModelRole } from "@clarkcant/contracts";
 import type { MessageKey } from "../i18n/messages.ts";
 import { InlineStatus, SegmentedControl, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import { CredentialsSection, type CredentialEntry } from "./controls/credentials-manager-section.tsx";
+import { DecisionProviderSection } from "./controls/decision-provider-section.tsx";
+import { ProviderSignInSection } from "./controls/provider-sign-in-section.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { modelSwitchShortcut } from "../use-model-alias.ts";
@@ -76,18 +79,24 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
 
   useEffect(() => {
     let cancelled = false;
-    void client
-      .model()
-      .then((answer) => {
-        if (!cancelled) setCatalogue(answer.catalogue);
-      })
-      .catch(() => {
-        // An empty list rather than an error: the question this section answers is what can be chosen, and a
-        // failure to read the list is not something the person in front of the panel can act on.
-        if (!cancelled) setCatalogue([]);
-      });
+    const read = (): void => {
+      void client
+        .model()
+        .then((answer) => {
+          if (!cancelled) setCatalogue(answer.catalogue);
+        })
+        .catch(() => {
+          // An empty list rather than an error: the question this section answers is what can be chosen, and a
+          // failure to read the list is not something the person in front of the panel can act on.
+          if (!cancelled) setCatalogue([]);
+        });
+    };
+    read();
+    // Signing in to or out of a provider changes what can be chosen, so the catalogue is read again then.
+    const stop = client.onModelChange(read);
     return () => {
       cancelled = true;
+      stop();
     };
   }, [client]);
 
@@ -112,11 +121,18 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
         setModelStatus(
           `${t("settings.ai.model.status.saved")} ${provider}/${id}. ` +
             (answer.applies === "next-session"
-              ? t("settings.ai.model.status.appliesNextSession")
+              ? t("settings.ai.model.status.appliesNextMessage")
               : t("settings.ai.model.status.appliesNextRestart")),
         ),
       )
-      .catch(() => setModelStatus(t("settings.ai.model.status.saveFailed")));
+      // A refusal the node explains, such as a signed-out provider, is shown in its words; anything else stays generic.
+      .catch((error: unknown) =>
+        setModelStatus(
+          error instanceof GatewayError && error.status === 409
+            ? fillMessage(t("settings.ai.model.status.refused"), { reason: error.reason })
+            : t("settings.ai.model.status.saveFailed"),
+        ),
+      );
   };
 
   return (
@@ -207,6 +223,10 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
           </p>
         )}
       </section>
+
+      <ProviderSignInSection client={client} />
+      {/* The decision role, separate from the conversation model above: who answers Clark's typed decisions. */}
+      <DecisionProviderSection client={client} />
 
       <CredentialsSection client={client} entries={CREDENTIAL_ENTRIES} />
 

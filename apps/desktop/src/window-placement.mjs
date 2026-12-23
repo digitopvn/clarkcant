@@ -86,7 +86,7 @@ export function restoredPlacement(saved, workAreas) {
   };
 }
 
-function sameBounds(a, b) {
+export function sameBounds(a, b) {
   return a.x === b.x && a.y === b.y && a.width === b.width && a.height === b.height;
 }
 

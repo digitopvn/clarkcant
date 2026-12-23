@@ -1,18 +1,21 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import type { Instant, MessageRecord, MessageSurface } from "@clarkcant/contracts";
 import { setPreference } from "@clarkcant/core";
+import { FakePiAdapter } from "@clarkcant/pi-adapter";
 import { getTask } from "@clarkcant/storage";
 
 import { browserTaskToolDepsFor } from "../src/bootstrap/model-bootstrap.ts";
 import { createBrowserTaskTool, personTextOf } from "../src/browser-task-tool.ts";
+import { createModelTurn } from "../src/model-turn.ts";
 import { createNodeTools } from "../src/node-tools.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, type TaskDispatcher, type TaskDispatcherDeps } from "../src/task-dispatch.ts";
 import { nodeWorkerModel } from "../src/worker-model.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
  * The model's way to start a browser task: which sites the task may act on come only from what the person wrote, and
@@ -34,9 +37,9 @@ beforeEach(() => {
     .run(conversationId, services.runtime.identity.nodeId, AT, AT);
 });
 
-afterEach(() => {
+afterEach(async () => {
   services.runtime.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+  await removeTestDirectory(dir);
 });
 
 type Job = Parameters<TaskDispatcher["dispatch"]>[0];
@@ -96,6 +99,29 @@ function tasksInConversation(): { task_id: string; goal: string }[] {
 }
 
 describe("start_browser_task", () => {
+  it("records a managed browser refusal as failed when the person only named a service", async () => {
+    const text = "Mở trang web Google";
+    const { tool, jobs } = toolFor(text);
+    const adapter = new FakePiAdapter({ script: [{
+      callTool: { name: tool.name, params: { goal: text, urls: ["https://www.google.com/"] } },
+    }] });
+    const turn = await createModelTurn({
+      env: { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" },
+      cwd: dir, adapter, extraTools: () => [tool],
+    });
+    const ended: string[] = [];
+    const reply = await turn!.answer({
+      conversationId: conversationId as never, messageId: "reply", text, origin: "person",
+      principal: { principalId: services.runtime.identity.ownerPrincipalId as never, kind: "user", nodeId: services.runtime.identity.nodeId as never },
+      onEvent: (event) => { if (event.type === "tool-end") ended.push(event.status); },
+    });
+    expect(jobs).toEqual([]);
+    expect(reply.segments).toContainEqual(expect.objectContaining({
+      kind: "block", block: expect.objectContaining({ status: "failed", result: expect.stringMatching(/^Not started:/u) }),
+    }));
+    expect(ended).toEqual(["failed"]);
+  });
+
   it("starts a task on the site the person named and hands it to the browser capability", async () => {
     const { tool, jobs } = toolFor("Điền đơn ở https://www.Shop.example/apply giúp mình nhé");
     const result = await tool.execute({ goal: "Điền đơn ứng tuyển", urls: ["https://shop.example/apply"] });

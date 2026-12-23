@@ -1,0 +1,171 @@
+import { advanceEffect, type EffectRecord, type TaskRecord } from "@clarkcant/contracts";
+import {
+  decideExecution, executionIntentOf, markEffectUnknown, prepareEffect, readExecutionPolicy, type TaskServiceDeps,
+} from "@clarkcant/core";
+import {
+  CONTROLLED_CODE_TASK, inspectionGit, inspectReadmeSource, planReadmeImages, prepareReadmeGallery,
+  type ManagedWorktree,
+} from "@clarkcant/project-work";
+import { effectsForTask, getTask, recordRun, transaction, upsertEffect } from "@clarkcant/storage";
+
+import { attachmentBytesMatch } from "./attachments.ts";
+import { verifyProject, verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
+import {
+  currentReadmeSelection, mayReadDraft, ownsReadmeProject, readmeDestination, readmeRequest, type ImageRequest,
+} from "./readme-images-tool.ts";
+import { recordReadmeRecovery } from "./readme-recovery.ts";
+import { readSelectedImages } from "./selected-images.ts";
+
+export interface ImageDraftHost {
+  projects: ProjectFinderDeps;
+  dataDir: string;
+}
+
+export function ownedReadmeSourcePath(host: ImageDraftHost, task: TaskRecord, request: ImageRequest, access: "review" | "write") {
+  const resource = task.resources?.[0];
+  const verify = access === "review" ? verifyProjectLocation : verifyProject;
+  const checked = verify(host.projects, request.projectId);
+  if (task.resources?.length !== 1 || resource?.kind !== "repository" || !checked.ok ||
+    checked.project.path !== resource.path || !ownsReadmeProject(host.projects, resource.path)) {
+    throw new Error("The repository is unavailable.");
+  }
+  return resource.path;
+}
+
+export async function currentReadmeSource(host: ImageDraftHost, task: TaskRecord, request: ImageRequest, signal: AbortSignal) {
+  // A local-write approval can outlive the owner's permission to read the source.
+  if (task.origin?.kind !== "interactive" || !mayReadDraft(host.projects, task.origin.principalId, task.taskId)) {
+    throw new Error("Reading the README source is no longer allowed.");
+  }
+  const path = ownedReadmeSourcePath(host, task, request, "write");
+  const source = await inspectReadmeSource(path, task.taskId, signal);
+  if (source.repositoryId !== request.repositoryId || source.head !== request.head || source.branch !== request.branch) {
+    throw new Error("The selected checkout changed.");
+  }
+  return source;
+}
+
+export interface DraftGrant {
+  task: TaskRecord; deps: TaskServiceDeps; principalId: string;
+  leaseId: string; epoch: number; signal: AbortSignal; granted: boolean;
+}
+
+type DraftAdmission = DraftGrant & { request: ImageRequest };
+
+export function mayWriteDraft(input: DraftAdmission, operationDigest: string): boolean {
+  const { task, request, deps, principalId } = input;
+  if (!mayReadDraft(deps, principalId, task.taskId)) return false;
+  const selected = readmeRequest(deps, task.conversationId, request.messageId, principalId);
+  return selected?.taskId === task.taskId && selected.selection === request.selection && selected.count === request.count &&
+    currentReadmeSelection(deps, task.conversationId, principalId, selected.refs) &&
+    readmeDestination(deps, selected.text, selected.count) === request.projectId &&
+    hasDraftGrant(input, operationDigest);
+}
+
+export function hasDraftGrant(input: DraftGrant, operationDigest: string): boolean {
+  const { task, signal, deps, principalId } = input;
+  const { taskId } = task;
+  const live = getTask(deps.db, taskId);
+  const decision = decideExecution({
+    policy: readExecutionPolicy(deps, principalId),
+    action: { kind: "effect", category: "local-write", operationDigest },
+    intent: executionIntentOf(task.origin),
+  });
+  return (decision.kind === "execute" || (decision.kind === "ask" && input.granted)) &&
+    !signal.aborted && live?.state === "running" && live.revision === task.revision &&
+    live.executionNodeId === deps.nodeId && Boolean(deps.db.prepare(
+      "SELECT 1 FROM leases WHERE lease_id=? AND holder_task_id=? AND epoch=? AND released_at IS NULL AND expires_at>?",
+    ).get(input.leaseId, taskId, input.epoch, deps.now()));
+}
+
+/** Only the host writes reviewed bytes. Neither a worker shell nor a model receives the checkout or the blob store. */
+export async function runReadmeImages(input: DraftAdmission & { host: ImageDraftHost; tree: ManagedWorktree; runId: string }) {
+  const { host, task, tree, request, signal, deps, principalId } = input;
+  const { conversationId } = task;
+  const startedAt = deps.now();
+  const failure = (summary: string) => ({ kind: "file-diff" as const, summary, verified: false });
+  const changed = "Check the selected files and repository again. No draft edit was confirmed.";
+  if (tree.repositoryId !== request.repositoryId || tree.baseSha !== request.head || tree.reused ||
+    await inspectionGit(["rev-parse", "--verify", "HEAD"], tree.path, signal) !== request.head ||
+    await inspectionGit(["status", "--porcelain"], tree.path, signal)) return failure(changed);
+  if (!mayReadDraft(deps, principalId, task.taskId)) return failure(changed);
+  const selection = await readSelectedImages({
+    db: deps.db, nodeId: deps.nodeId, dataDir: host.dataDir, principalId, conversationId, messageId: request.messageId, signal,
+  });
+  if (!selection.ok) return failure(selection.reason);
+  const source = await currentReadmeSource(host, task, request, signal);
+  const plan = planReadmeImages(source.text, selection.images.map(({ ref, bytes }) =>
+    ({ filename: ref.filename, digest: ref.sha256, bytes })));
+  const draft = await prepareReadmeGallery(tree, plan.heading, plan.images, signal);
+  const normalized = (text: string) => text.replaceAll("\r\n", "\n");
+  if (normalized(draft.before) !== normalized(source.text) || normalized(draft.after) !== normalized(plan.after)) return failure(changed);
+  // The gallery checks the very same Markdown and image bytes on disk after Git returns.
+  // Check the proposed render first, while an unreadable or hidden image can still stop the entire edit.
+  const { verifyReadmeImages } = await import("@clarkcant/browser-playwright");
+  const preview = await verifyReadmeImages(draft.after, plan.images, signal);
+  if (!preview.ok) return failure(preview.reason === "unavailable"
+    ? "Chromium could not open the offline README preview. No edit was applied."
+    : "The selected images could not be verified in this README layout. No edit was applied.");
+  const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ` +
+    `The offline preview verified them at ${preview.widths.join(" and ")} px. The source checkout is unchanged.`;
+  return changeReadmeDraft(input, {
+    draft, startedAt, summary, operation: "apply",
+    authorized: (digest) => mayWriteDraft(input, digest),
+    checkInputs: async () => {
+      const allowed = await currentReadmeSource(host, task, request, signal);
+      return allowed.text === source.text && mayReadDraft(deps, principalId, task.taskId) &&
+        attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal);
+    },
+  });
+}
+
+export async function changeReadmeDraft(input: DraftGrant & { runId: string }, change: {
+  draft: Awaited<ReturnType<typeof prepareReadmeGallery>>;
+  operation: "apply" | "undo";
+  startedAt: ReturnType<TaskServiceDeps["now"]>;
+  summary: string;
+  checkInputs: () => Promise<boolean>;
+  authorized: (digest: string) => boolean;
+}) {
+  const { task, deps, signal, runId } = input;
+  const { taskId } = task;
+  const { draft, startedAt, summary, operation, authorized } = change;
+  const changed = "The requested README change was not confirmed. Check the separate checkout before trying again.";
+  const failure = () => ({ kind: "file-diff" as const, summary: changed, verified: false });
+  let opened: EffectRecord | undefined;
+  const result = await draft.change(operation, async (effect) => {
+    return await change.checkInputs() && authorized(effect.digest);
+  }, signal, (effect) => {
+    opened = transaction(deps.db, () => {
+      if (effectsForTask(deps.db, taskId).length || !authorized(effect.digest)) return;
+      const prepared = prepareEffect(deps, {
+        taskId, runId, executorNodeId: deps.nodeId, category: "local-write", capabilityRef: CONTROLLED_CODE_TASK.ref,
+        intent: task.goal, operationDigest: effect.digest, externalSupportsDedup: false,
+      });
+      const submitted = advanceEffect(prepared, { to: "submitted", at: deps.now() });
+      if (!submitted.ok) throw new Error("The edit could not be recorded.");
+      upsertEffect(deps.db, submitted.effect);
+      if (operation === "apply") recordReadmeRecovery(deps.db, submitted.effect, draft);
+      return submitted.effect;
+    });
+    return opened !== undefined;
+  });
+  if (!opened) return failure();
+  const done = result === (operation === "apply" ? "applied" : "undone");
+  const ending = result === "unknown" ? { to: "unknown" as const, reason: "Check the local README draft before retrying." }
+    : done ? { to: "confirmed" as const, evidence: summary }
+    : { to: "failed" as const, evidence: changed };
+  // Reconciliation needs the task's effect.unknown event. If it is already uncertain, still settle the ledger row below.
+  if (ending.to === "unknown" && markEffectUnknown(deps, opened.effectId, ending.reason).ok) return failure();
+  const settled = advanceEffect(opened, { ...ending, at: deps.now() });
+  if (!settled.ok) throw new Error("The edit could not be settled.");
+  transaction(deps.db, () => {
+    upsertEffect(deps.db, settled.effect);
+    if (done) recordRun(deps.db, {
+      runId, taskId, taskRevision: task.revision, executionNodeId: deps.nodeId,
+      leaseEpoch: input.epoch, startedAt, endedAt: deps.now(), evidence: [draft.observation],
+    });
+  });
+  if (!done) return failure();
+  return { kind: "file-diff" as const, summary, verified: true };
+}

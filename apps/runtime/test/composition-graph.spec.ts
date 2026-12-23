@@ -220,6 +220,48 @@ describe("a person changing a linked surface", () => {
     expect(live.semanticState?.values).toEqual({ metric: "completed", query: "" });
   });
 
+  it("stores only validated adjustments and the actual prior value, rejecting stale undo and forged facts", async () => {
+    const source = leaf("canvas.input@1", { label: "Seconds", kind: "slider", min: 2, max: 20, step: 2 }, {
+      on: [{ event: "input.change", steps: [{ op: "adjust", key: "duration", previous: "prior" }] }],
+    });
+    const details = leaf("canvas.details@1", { items: [{ label: "Rate", value: "9 USD/s" }] }, {
+      feed: [
+        { op: "scale", key: "duration", label: "Cost", factor: 9, unit: "USD" },
+        { op: "compare", key: "duration", label: "Audio", expected: 6, equal: "In sync", different: "Check audio" },
+      ],
+    });
+    const layout = { kind: "stack", children: [source, details] };
+    const state = { duration: { type: "number", initial: 6 }, prior: { type: "number", initial: 6 } };
+    const outcome = composeLayout(compose, {
+      conversationId: CONVERSATION, messageId: "msg_adjust", principalId: owner, intent: "", layout, state,
+    });
+    expect(outcome).toMatchObject({ ok: true });
+    const spec = findCompositionByMessage(db(), "msg_adjust", owner);
+    if (!spec) throw new Error("no composition stored");
+    const { instanceId } = spec;
+    const path = `/conversations/${CONVERSATION}/widgets/${instanceId}`;
+    const read = async () => (await call("GET", path + "/live")).body as Live;
+    const adjust = (live: Live, invocationId: string, payload: unknown) => {
+      const binding = eventBinding(live, "input-1");
+      return call("POST", path + "/actions", {
+        instanceId, invocationId, actionBindingId: binding.actionBindingId, expectedRevision: live.revision,
+        expectedBindingDigest: binding.bindingDigest, input: { event: "input.change", payload },
+      });
+    };
+    const initial = await read();
+    expect((await adjust(initial, "inv_off_grid", { value: 5 })).status).toBe(400);
+    expect((await adjust(initial, "inv_negative", { value: -2 })).status).toBe(400);
+    expect((await adjust(initial, "inv_extra", { value: 8, cost: 1, prior: 20 })).status).toBe(400);
+    expect((await read()).revision).toBe(initial.revision);
+    expect((await adjust(initial, "inv_longer", { value: 8 })).status).toBe(200);
+    const longer = await read();
+    expect(longer.semanticState?.values).toEqual({ duration: 8, prior: 6 });
+    expect((await adjust(initial, "inv_stale_undo", { value: 6 })).status).toBe(409);
+    expect((await adjust(longer, "inv_undo", { value: 6 })).status).toBe(200);
+    expect((await read()).semanticState?.values).toEqual({ duration: 6, prior: 8 });
+    expect(findBundleForMessage(db(), "msg_adjust", owner)?.composition.graph?.state).toEqual(state);
+  });
+
   it("applies an event again on the node and keeps it across a reload, under the surface's revision", async () => {
     const { instanceId, live } = await seed();
     const choice = live.spec.graph?.on[0]?.sectionId ?? "";
@@ -250,6 +292,40 @@ describe("a person changing a linked surface", () => {
       invocationId: "inv_choice_stale",
     });
     expect(stale.status).toBe(409);
+  });
+
+  it("accepts only a feature from the bound map, restores it on reload and lets the person clear it", async () => {
+    const map = (id: string, key: string) => leaf("canvas.map@1", {
+      features: [{ id, label: id, geometry: { type: "Point", coordinates: [105.85, 21.03] } }],
+    }, { on: [{ event: "map.select", steps: [{ op: "select-field", key, field: "selectedId" }] }] });
+    const outcome = composeLayout(compose, {
+      conversationId: CONVERSATION, messageId: "msg_places", principalId: owner, intent: "",
+      layout: { kind: "stack", children: [map("station", "first"), map("museum", "second")] },
+      state: { first: { type: "string", initial: "" }, second: { type: "string", initial: "" } },
+    });
+    expect(outcome.ok).toBe(true);
+    const spec = findCompositionByMessage(db(), "msg_places", owner);
+    if (!spec) throw new Error("no map composition stored");
+    const { instanceId } = spec;
+    const path = `/conversations/${CONVERSATION}/widgets/${instanceId}`;
+    const read = async () => (await call("GET", path + "/live")).body as Live;
+    const select = (live: Live, invocationId: string, payload: unknown) => {
+      const binding = eventBinding(live, "map-1");
+      return call("POST", path + "/actions", {
+        instanceId, invocationId, actionBindingId: binding.actionBindingId, expectedRevision: live.revision,
+        expectedBindingDigest: binding.bindingDigest, input: { event: "map.select", payload },
+      });
+    };
+    const initial = await read();
+    expect((await select(initial, "inv_foreign", { selectedId: "museum" })).status).toBe(400);
+    expect((await select(initial, "inv_extra_camera", { selectedId: "station", zoom: 10 })).status).toBe(400);
+    expect((await read()).revision).toBe(initial.revision);
+    expect((await select(initial, "inv_select", { selectedId: "station" })).status).toBe(200);
+    const reloaded = await read();
+    expect(reloaded.state.graph).toEqual({ first: "station", second: "" });
+    expect((await select(initial, "inv_stale_clear", { selectedId: "" })).status).toBe(409);
+    expect((await select(reloaded, "inv_clear", { selectedId: "" })).status).toBe(200);
+    expect((await read()).state.graph).toEqual({ first: "", second: "" });
   });
 
   it("keeps the picture a composed gallery picked, gives it to the carousel beside it, and says it to the model", async () => {
@@ -301,21 +377,45 @@ describe("a person changing a linked surface", () => {
     const reloaded = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
     expect(reloaded.semanticState?.values).toMatchObject({ picture: 2 });
 
-    // A picked picture that is not a number is not what the surface declared, and is refused.
-    const wrong = await call("POST", `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, {
+    for (const [index, selectedIndex] of ["two", "1", -1, 0.5, 3].entries()) {
+      const wrong = await call("POST", `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, {
+        instanceId,
+        actionBindingId: binding.actionBindingId,
+        expectedRevision: reloaded.revision,
+        expectedBindingDigest: binding.bindingDigest,
+        input: { event: "media.select", payload: { selectedIndex } },
+        invocationId: `inv_picture_invalid_${String(index)}`,
+      });
+      expect(wrong.status, String(selectedIndex)).toBe(400);
+    }
+    const unchanged = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
+    expect(unchanged.revision).toBe(reloaded.revision);
+    expect(unchanged.semanticState?.values).toMatchObject({ picture: 2 });
+
+    // A deletion changes the available rows, never the positions the graph uses. A stale click cannot select the hole.
+    deleteLocalImage(db(), "image_graph_1", owner, AT);
+    const partial = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
+    const pictures = {
+      props: { imageRefs: ["image_graph_2", "image_graph_1", "image_graph_0"], alts: ["Ngọn hải đăng", "Cánh đồng", "Bến cảng"] },
+      rows: [{ imageId: "image_graph_2", altText: "Ngọn hải đăng" }, { imageId: "image_graph_0", altText: "Bến cảng" }],
+    };
+    expect(partial).toMatchObject({ revision: reloaded.revision, availability: live.availability, sections: [pictures, pictures] });
+    const removed = await call("POST", `/conversations/${CONVERSATION}/widgets/${instanceId}/actions`, {
       instanceId,
       actionBindingId: binding.actionBindingId,
-      expectedRevision: reloaded.revision,
+      expectedRevision: partial.revision,
       expectedBindingDigest: binding.bindingDigest,
-      input: { event: "media.select", payload: { selectedIndex: "two" } },
-      invocationId: "inv_picture_text",
+      input: { event: "media.select", payload: { selectedIndex: 1 } },
+      invocationId: "inv_picture_removed",
     });
-    expect(wrong.status).toBe(400);
+    expect(removed.status).toBe(400);
+    expect(removed.body).toMatchObject({ code: "INVALID_INPUT" });
 
-    // Pictures the person removed are not drawn as broken images: the set says it is missing.
-    for (const index of [0, 1, 2]) deleteLocalImage(db(), `image_graph_${String(index)}`, owner, AT);
+    for (const index of [0, 2]) deleteLocalImage(db(), `image_graph_${String(index)}`, owner, AT);
     const emptied = (await call("GET", `/conversations/${CONVERSATION}/widgets/${instanceId}/live`)).body as Live;
     expect(emptied.availability).toEqual({ "pictures-1": "missing", "pictures-2": "missing" });
+    expect(emptied.revision).toBe(reloaded.revision);
+    expect(emptied.semanticState?.values).toMatchObject({ picture: 2 });
   });
 
   it("refuses an event its rules do not allow, and keeps nothing of it", async () => {
@@ -357,5 +457,8 @@ describe("a person changing a linked surface", () => {
     expect(overview?.notes).toContain("props.state");
     expect(overview?.notes).toContain("choice.change");
     expect(overview?.notes).toContain("filter-equals");
+    expect(overview?.notes).toContain('"op":"adjust"');
+    expect(overview?.notes).toContain('"op":"scale"');
+    expect(overview?.notes).toContain('"op":"compare"');
   });
 });

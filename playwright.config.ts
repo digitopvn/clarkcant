@@ -1,7 +1,9 @@
-import { defineConfig, devices } from "@playwright/test";
-import { join } from "node:path";
+import { chromium, defineConfig, devices } from "@playwright/test";
+import { statSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 
 import { ensureLocalTls } from "./apps/runtime/src/test-support/media-fixtures.ts";
+import { chromiumTestArgs } from "./tools/chromium-test-args.ts";
 
 /**
  * End-to-end configuration.
@@ -40,12 +42,23 @@ const NPM_REGISTRY_PORT = Number(process.env.CC_E2E_NPM_REGISTRY_PORT ?? 8878);
  */
 const MEDIA_PORT = Number(process.env.CC_E2E_MEDIA_PORT ?? 8884);
 const MEDIA_TLS = ensureLocalTls(join(process.cwd(), ".data", "e2e-media-tls"));
-/**
- * `--no-env-file` keeps a developer's local `.env` out of the node this suite starts, so a provider key in that file
- * cannot make the node report a credential CI's node does not have. Left off for a live-provider run, which is the one
- * case that wants a real key and may keep it in `.env`.
- */
-const NODE_ENV_FILE_FLAG = process.env.CC_LIVE_PROVIDER_TEST === "1" ? "" : " --no-env-file";
+const LIVE_PROVIDER = process.env.CC_LIVE_PROVIDER_TEST === "1";
+const VOICE_WAV = LIVE_PROVIDER ? process.env.CC_LIVE_VOICE_WAV?.trim() : undefined;
+if (VOICE_WAV && process.env.CC_LIVE_PROVIDER !== "1") {
+  throw new Error("Set CC_LIVE_PROVIDER=1 to allow sending the selected microphone recording to the live provider.");
+}
+if (VOICE_WAV && (!isAbsolute(VOICE_WAV) || !/\.wav$/i.test(VOICE_WAV) || !statSync(VOICE_WAV, { throwIfNoEntry: false })?.isFile())) {
+  throw new Error("CC_LIVE_VOICE_WAV must be an absolute path to an existing WAV file.");
+}
+// A recording uses Live transcription unless this run explicitly requests the dedicated
+// recognizer. Never inherit the node's regular choice from the shell or a local .env.
+const WAV_RECOGNIZER = process.env.CC_LIVE_VOICE_RECOGNIZER?.trim() ?? "";
+if (VOICE_WAV && WAV_RECOGNIZER && !["gemini-transcribe", "gemini-transcribe-live-1"].includes(WAV_RECOGNIZER)) {
+  throw new Error("CC_LIVE_VOICE_RECOGNIZER must be gemini-transcribe, gemini-transcribe-live-1 or unset.");
+}
+const NODE_ENV_FILE_FLAG = LIVE_PROVIDER && !VOICE_WAV ? "" : " --no-env-file";
+// Failure reports can include the whole conversation as an accessibility snapshot.
+if (LIVE_PROVIDER) process.env.PLAYWRIGHT_NO_COPY_PROMPT = "1";
 
 // Published so a test can point the client at the node this run started, rather than at the
 // default the client would otherwise assume.
@@ -57,6 +70,8 @@ process.env.CC_E2E_MEDIA_KEY = MEDIA_TLS.keyPath;
 
 export default defineConfig({
   testDir: "./apps/web/e2e",
+  // A supplied recording must never become the microphone of an unrelated test.
+  ...(VOICE_WAV ? { testMatch: "**/voice-live-provider.spec.ts" } : {}),
   fullyParallel: false,
   forbidOnly: Boolean(process.env.CI),
   retries: process.env.CI ? 1 : 0,
@@ -89,7 +104,14 @@ export default defineConfig({
           // A synthetic microphone and an auto-accepted permission prompt. Without these the voice
           // spec cannot run at all in CI, and a voice feature verified only by hand is a voice
           // feature verified only when someone remembers to.
-          args: ["--use-fake-ui-for-media-stream", "--use-fake-device-for-media-stream"],
+          // On Windows, also Playwright's own disabled features plus Chromium's local-port randomization, whose
+          // collisions fail loopback connects with ERR_NO_BUFFER_SPACE (tools/chromium-test-args.ts).
+          args: [
+            "--use-fake-ui-for-media-stream",
+            "--use-fake-device-for-media-stream",
+            ...(VOICE_WAV ? [`--use-file-for-fake-audio-capture=${VOICE_WAV}%noloop`] : []),
+            ...(await chromiumTestArgs(chromium)),
+          ],
         },
       },
     },
@@ -123,8 +145,14 @@ export default defineConfig({
       env: {
         // For live-provider tests: if CC_LIVE_PROVIDER_TEST is set, disable fixtures so the real provider is used.
         // Otherwise, use fixtures for predictable testing.
-        ...(process.env.CC_LIVE_PROVIDER_TEST === "1"
-          ? {}
+        ...(LIVE_PROVIDER
+          ? {
+              // The audio journey cannot inject a finished sentence, even by accident.
+              CC_LIVE_PROVIDER_TEST: VOICE_WAV ? "0" : "1",
+              CC_VOICE_FIXTURE: "0",
+              CC_MODEL_FIXTURE: "0",
+              ...(VOICE_WAV ? { CC_VOICE_RECOGNIZER: WAV_RECOGNIZER } : {}),
+            }
           : {
               CC_VOICE_FIXTURE: "1",
               CC_MODEL_FIXTURE: "1",
@@ -149,6 +177,11 @@ export default defineConfig({
                */
               CC_UPDATE_CHECK_FIXTURE: "1",
               /*
+               * `CC_GITHUB_FIXTURE` files product reports (`/report`, the Feedback Composer) to an in-process GitHub, so
+               * the report journey never reaches the real repository and needs no token.
+               */
+              CC_GITHUB_FIXTURE: "1",
+              /*
                * Every variable `apps/runtime/src/readiness.ts` counts as a configured credential, blanked. Playwright
                * starts this node with the developer's shell environment underneath `env`, so a provider key exported
                * locally made the node report a credential CI's node does not have, and the credentials specs failed
@@ -157,9 +190,17 @@ export default defineConfig({
               GEMINI_API_KEY: "",
               TYPESAFE_API_KEY: "",
               OPENROUTER_API_KEY: "",
+              /*
+               * The decision provider's environment, blanked for the same reason: the decision provider journey asserts
+               * what the card says on a node that follows an environment naming no provider, no account id and no token.
+               * `CLARKCANT_JEV_ENABLED` is left alone, because a blank value there reads as switched off.
+               */
+              CLOUDFLARE_API_TOKEN: "",
+              CLOUDFLARE_ACCOUNT_ID: "",
+              CLARKCANT_DECISION_PROVIDER: "",
+              CLARKCANT_DECISION_MODEL: "",
+              CLARKCANT_JEV_LOCAL_ONLY: "",
             }),
-        // Pass through the live-provider test flag if set, so the test endpoint is available.
-        ...(process.env.CC_LIVE_PROVIDER_TEST === "1" ? { CC_LIVE_PROVIDER_TEST: "1" } : {}),
         /*
          * A directory the install journey can resolve against. Without one the route refuses with NO_DIRECTORY, which
          * is the honest answer for a node nobody configured — but it would mean the only install journey a browser

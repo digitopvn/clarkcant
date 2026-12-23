@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 
-import { type Instant, nowInstant } from "@clarkcant/contracts";
+import { type Instant, isPersonOnlyRoute, machineSurfaceOf, nowInstant, personOnlyRefusal } from "@clarkcant/contracts";
 import { verifyFrameGrant } from "@clarkcant/core";
 
 import { peerDelegationHandlers, settleLostResults } from "./delegation-handlers.ts";
@@ -9,7 +9,7 @@ import { receivePeerNotice } from "./peer-notices.ts";
 import { receivePeerSkip } from "./peer-skip.ts";
 import { type PairingDeps } from "./peers.ts";
 import { type NodeServices } from "./services.ts";
-import { type GatewayRequest, type GatewayResponse, bearer, fail, tokenMatches } from "./routes/http.ts";
+import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, bearer, fail, readJson, tokenMatches } from "./routes/http.ts";
 import { handlePairingRoutes, handlePeerUplinkRoutes } from "./routes/peers.ts";
 import { handlePublicRoutes } from "./routes/public.ts";
 import { handleNodeRoutes } from "./routes/node.ts";
@@ -17,10 +17,13 @@ import { handleVoiceRoutes } from "./routes/voice.ts";
 import { handleFrameGrantFixtureRoutes } from "./routes/frame-grant-fixture.ts";
 import { handleBrowserTokenFixtureRoutes, handleBrowserTokenRoutes } from "./routes/browser-tokens.ts";
 import { handleUpdateCheckFixtureRoutes } from "./routes/update-check-fixture.ts";
+import { dashboardPreviewBytes } from "./dashboard-review.ts";
+import { websitePreviewBytes } from "./website-capture-task.ts";
 import { handleControlRoutes } from "./routes/control.ts";
 import { handleTerminalRoutes } from "./routes/terminals.ts";
 import { handleProviderRoutes } from "./routes/providers.ts";
 import { handleCredentialRoutes } from "./routes/credentials.ts";
+import { handleDecisionProviderRoutes } from "./routes/decision-provider.ts";
 import { handleRecordReadRoutes } from "./routes/record-read.ts";
 import { handleMiniAppDataRoutes } from "./routes/mini-app-data.ts";
 import { handleMemoryRoutes, handleSearchRoutes } from "./routes/search-memory.ts";
@@ -34,9 +37,11 @@ import { handlePreferenceRoutes } from "./routes/preferences.ts";
 import { handlePackageRoutes } from "./routes/packages.ts";
 import { handleConnectionCallback, handleConnectionRoutes } from "./routes/package-connections.ts";
 import { handleThemeRoutes } from "./routes/themes.ts";
+import { handleWidgetDevRoutes } from "./routes/widget-dev-sessions.ts";
 import { handleComposerRoutes } from "./routes/composer.ts";
 import { handleInboxRoutes } from "./routes/inbox.ts";
 import { handleEffectRoutes } from "./routes/effects.ts";
+import { handleFeedbackRoutes } from "./routes/feedback.ts";
 import { handleSignalRoutes } from "./routes/signals.ts";
 import { handleGithubSignalRoute } from "./routes/github-signals.ts";
 import { handleWebhookSignalRoute } from "./routes/webhook-signals.ts";
@@ -267,6 +272,20 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const updateCheckFixtureResponse = await handleUpdateCheckFixtureRoutes({ services, request, segments });
   if (updateCheckFixtureResponse !== undefined) return updateCheckFixtureResponse;
 
+  if (request.method === "POST" && segments.length === 3 && segments[0] === "tasks" && segments[2] === "website-preview") {
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, request.method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
+    const body = readJson(request);
+    if (!body.ok) return body.response;
+    const bytes = websitePreviewBytes(services.conductor, services.projects, services.runtime.identity.ownerPrincipalId,
+      segments[1] ?? "", body.value) ?? dashboardPreviewBytes(services, segments[1] ?? "", body.value);
+    if (!bytes) return fail(410, "PREVIEW_NOT_FOUND", "This preview is no longer available.");
+    return { status: 200, body: null, binary: { bytes, contentType: "image/png", cache: "no-store" } };
+  }
+
   const controlResponse = await handleControlRoutes({ services, request, segments, at });
   if (controlResponse !== undefined) return controlResponse;
 
@@ -320,6 +339,10 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const effectResponse = handleEffectRoutes({ services, request, segments, at });
   if (effectResponse !== undefined) return effectResponse;
 
+  // Product reports from the host's Feedback Composer. Publishing is person-only: see `isPersonOnlyRoute`.
+  const feedbackResponse = await handleFeedbackRoutes({ services, request, segments, at });
+  if (feedbackResponse !== undefined) return feedbackResponse;
+
   // What the composer offers after / or @. Read only; a reference is checked again when the message is sent.
   const composerResponse = await handleComposerRoutes({ services, request, segments });
   if (composerResponse !== undefined) return composerResponse;
@@ -342,13 +365,25 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     });
   }
 
+  // Storing or removing a key is the person's (`isPersonOnlyRoute`). The relays and MCP refuse it before it gets here;
+  // a request a machine surface marked is refused here too, so the vault does not rely on every surface remembering.
+  const credentialSurface = segments[0] === "credentials" ? machineSurfaceOf(request.headers[SURFACE_HEADER]) : undefined;
+  if (credentialSurface !== undefined && isPersonOnlyRoute(request.method, request.path)) {
+    const refusal = personOnlyRefusal(credentialSurface, request.method, request.path);
+    return fail(403, refusal.code, refusal.message, { surface: refusal.surface });
+  }
   const credentialResponse = handleCredentialRoutes({ services, request, segments });
   if (credentialResponse !== undefined) return credentialResponse;
+  // Who answers Clark's typed decisions, and its key. Writes are person-only: see `isPersonOnlyRoute`.
+  const decisionProviderResponse = handleDecisionProviderRoutes({ services, request, segments, at });
+  if (decisionProviderResponse !== undefined) return decisionProviderResponse;
 
   const connectionResponse = await handleConnectionRoutes({ services, request, segments });
   if (connectionResponse !== undefined) return connectionResponse;
   const packageResponse = await handlePackageRoutes({ services, request, segments });
   if (packageResponse !== undefined) return packageResponse;
+  const widgetDevResponse = await handleWidgetDevRoutes({ services, request, segments });
+  if (widgetDevResponse !== undefined) return widgetDevResponse;
 
   const themeResponse = handleThemeRoutes({ services, request, segments });
   if (themeResponse !== undefined) return themeResponse;

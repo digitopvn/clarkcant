@@ -36,7 +36,7 @@ import {
   settleInvokeAction,
   writeViewState,
 } from "@clarkcant/core";
-import { appendAuditEvent, asJsonValue, hasUnsettledEffect, listConversationInstanceIds, payloadDigest, transaction } from "@clarkcant/storage";
+import { appendAuditEvent, asJsonValue, getWidgetSemantic, hasUnsettledEffect, listConversationInstanceIds, payloadDigest, transaction } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "../app-intents.ts";
 
@@ -121,10 +121,8 @@ function agentActionText(instance: WidgetInstance, label: string, input: Record<
 /**
  * The revision and binding digest a spoken action is checked against, read from the node's own state.
  *
- * A click brings a cursor: the revision it saw, and the digest of the binding it was shown. A spoken sentence brings
- * nothing at all, so there is nothing to trust and nothing to be stale relative to - the node reads what it holds.
- * That is also why this refuses an action the instance no longer announces: the sentence was matched against a view
- * the page sent, and the page's view may be older than the instance.
+ * The voice gateway checks its speech-start snapshot just before a direct press. Read the current cursor
+ * synchronously for the shared invocation path and refuse actions the instance no longer offers.
  */
 export function widgetActionTarget(
   services: Pick<NodeServices, "conductor">,
@@ -193,6 +191,7 @@ function statusOf(code: string): number {
     case "SERVICE_CANCELLED":
     case "WORKFLOW_STOPPED":
     case "FRAME_NOT_MOUNTED":
+    case "FRAME_DETACHED":
     case "FRAME_NOT_READY":
     case "SURFACE_GONE":
     case "PERFORM_IN_PROGRESS":
@@ -949,9 +948,25 @@ export interface WidgetActionOptions {
 /** How long a person has to answer the card a perform's policy asked for: as long as any other host card. */
 const PERFORM_APPROVAL_TTL_MS = 15 * 60_000;
 
-/** What one perform's digest covers: the conversation it was asked in, the widget, the binding as it was, the action and the input. */
+/** The instance, durable state and live selection move independently. Never publish a guessable digest of cell ids. */
+function performTarget(services: WidgetActionServices, instanceId: string, revision: number) {
+  const db = services.runtime.db;
+  const proposal = getWidgetSemantic(db, instanceId)?.proposal;
+  const selectedIds = proposal?.selectedIds ?? [];
+  const selectionRef = proposal?.selectionRef ?? null;
+  // A selected range from an older page has no frame reference to check at delivery.
+  if (selectionRef === null && selectedIds.length > 0) return undefined;
+  const stateRevision = readWidgetStateRow(db, instanceId)?.revision ?? 0;
+  return {
+    digest: payloadDigest(asJsonValue({ revision, stateRevision, selectionRef, selectedIds })),
+    guard: { stateRevision, selectionRef },
+  };
+}
+
+/** Older cards have no target digest. Their payloads can still be verified, but they cannot authorize a press. */
 interface PerformOperation {
   conversationId: string;
+  targetDigest?: string;
   instanceId: string;
   actionBindingId: string;
   bindingDigest: string;
@@ -1113,6 +1128,7 @@ async function runPerform(
   perform: WidgetPerformer,
   origin: TurnOrigin | undefined,
   askedBy: PerformAsker,
+  approvalTarget?: WidgetPerformRequest["approvalTarget"],
 ): Promise<WidgetActionResult> {
   const { checked, proposal, label } = target;
   const limits = bindingLimits(checked.binding);
@@ -1150,6 +1166,7 @@ async function runPerform(
       perform(
         {
           v: WIDGET_PERFORM_VERSION,
+          ...(approvalTarget === undefined ? {} : { approvalTarget }),
           performId,
           instanceId: request.instanceId,
           actionBindingId: request.actionBindingId,
@@ -1249,6 +1266,7 @@ interface PerformApprovalPayload {
   instanceId: string;
   actionBindingId: string;
   bindingDigest: string;
+  targetDigest: string;
   action: string;
   label: string;
   input: Record<string, unknown>;
@@ -1287,6 +1305,7 @@ async function invokePerformAction(
   services: WidgetActionServices,
   request: WidgetActionRequest,
   options: WidgetActionOptions,
+  source: "voice" | "agent",
   origin?: TurnOrigin,
 ): Promise<WidgetActionResult> {
   const target = checkPerform(services, request);
@@ -1298,8 +1317,10 @@ async function invokePerformAction(
 
   const now = (): Instant => new Date().toISOString() as Instant;
   const policy = readExecutionPolicy({ db: services.runtime.db, now }, services.runtime.identity.ownerPrincipalId);
+  const observed = performTarget(services, request.instanceId, checked.instance.revision);
   const operationDigest = performDigest({
     conversationId: request.conversationId,
+    ...(observed && { targetDigest: observed.digest }),
     instanceId: request.instanceId,
     actionBindingId: request.actionBindingId,
     bindingDigest: checked.binding.bindingDigest,
@@ -1317,6 +1338,7 @@ async function invokePerformAction(
     return refusal("POLICY_REFUSED", `${decided.reason}. Nothing was sent to the widget.`, { outcome: "refused" });
   }
   if (decided.kind === "ask") {
+    if (!observed) return unverifiableSelection();
     // The person chose to be asked: a host-owned card, answered by them alone. Nothing is sent until they approve, and
     // then only to the screen they approve on, if it still shows the widget.
     const at = now();
@@ -1358,6 +1380,7 @@ async function invokePerformAction(
     const locale = preferredAppIntentLocale({ db: services.runtime.db, now }, services.runtime.identity.ownerPrincipalId);
     const payload: PerformApprovalPayload = {
       kind: "widget-perform",
+      targetDigest: observed.digest,
       instanceId: request.instanceId,
       actionBindingId: request.actionBindingId,
       bindingDigest: checked.binding.bindingDigest,
@@ -1433,7 +1456,13 @@ async function invokePerformAction(
       }),
     };
   }
-  return runPerform(services, request, target, perform, origin, askedBy);
+  // Voice may still see the old selection while a newer one is on its way from the frame.
+  if (source === "voice" && !observed) return unverifiableSelection();
+  return runPerform(services, request, target, perform, origin, askedBy, source === "voice" ? observed?.guard : undefined);
+}
+
+function unverifiableSelection(): WidgetActionResult {
+  return refusal("WIDGET_TARGET_STALE", "This selection cannot be verified. Reopen the widget, select again and repeat the request.", { outcome: "refused" });
 }
 
 /**
@@ -1463,7 +1492,7 @@ export async function runApprovedPerform(
   } catch {
     return { ok: false, code: "APPROVAL_PAYLOAD_UNREADABLE", message: "the approved payload is not readable" };
   }
-  const { instanceId, actionBindingId, bindingDigest, action, label } = parsed;
+  const { instanceId, actionBindingId, bindingDigest, targetDigest, action, label } = parsed;
   const performInput = parsed.input;
   // Who asked, as the host wrote it on its own card: the person approved it either way, and the record keeps who asked.
   const askedBy: PerformAsker = parsed.askedBy === "person-voice" ? "person-voice" : "clark";
@@ -1481,6 +1510,7 @@ export async function runApprovedPerform(
   }
   const shownDigest = performDigest({
     conversationId: input.conversationId,
+    ...(targetDigest === undefined ? {} : { targetDigest }),
     instanceId,
     actionBindingId,
     bindingDigest,
@@ -1496,6 +1526,14 @@ export async function runApprovedPerform(
       ok: true,
       label,
       result: refusal("BINDING_STALE", `the widget no longer offers “${label}” as it did when the card was shown. Nothing was sent.`, { outcome: "refused" }),
+    };
+  }
+  const current = performTarget(services, instanceId, cursor.revision);
+  if (current === undefined || targetDigest !== current.digest) {
+    return {
+      ok: true,
+      label,
+      result: refusal("WIDGET_TARGET_STALE", "The original widget version and selection could not be verified. Nothing was sent.", { outcome: "refused" }),
     };
   }
   const request: WidgetActionRequest = {
@@ -1524,7 +1562,7 @@ export async function runApprovedPerform(
     auditPerform(services, request, label, "refused", decided.reason, input.origin, askedBy);
     return { ok: true, label, result: refusal("POLICY_REFUSED", `${decided.reason}. Nothing was sent to the widget.`, { outcome: "refused" }) };
   }
-  return { ok: true, label, result: await runPerform(services, request, target, input.perform, input.origin, askedBy) };
+  return { ok: true, label, result: await runPerform(services, request, target, input.perform, input.origin, askedBy, current.guard) };
 }
 
 /**
@@ -1547,11 +1585,40 @@ export function performReceipt(locale: "vi" | "en", rawLabel: string, result: Wi
       succeeded: false,
     };
   }
+  if (result.code === "WIDGET_TARGET_UNSUPPORTED") {
+    return {
+      text: locale === "en"
+        ? `Approved “${label}”. Nothing was sent. Update and reopen the widget so it can check your selection, then ask again.`
+        : `Đã duyệt “${label}”. Không có gì được gửi. Hãy cập nhật và mở lại tiện ích để kiểm tra được vùng chọn, rồi yêu cầu lại.`,
+      succeeded: false,
+    };
+  }
+  if (result.code === "WIDGET_REFUSED" && result.detail?.["widgetCode"] === "WIDGET_TARGET_STALE") {
+    // This is the widget's report, never a host guarantee that nothing was sent.
+    return {
+      text: locale === "en"
+        ? `Approved “${label}”. The widget reports the target changed. Check the result and selection before asking again.`
+        : `Đã duyệt “${label}”. Tiện ích báo đích đã thay đổi. Hãy kiểm tra kết quả và vùng chọn trước khi yêu cầu lại.`,
+      succeeded: false,
+    };
+  }
+  if (result.code === "WIDGET_TARGET_STALE") {
+    return {
+      text: locale === "en"
+        ? `Approved “${label}”. I couldn't verify the original widget and selection. Nothing was sent. Check the selection and ask again.`
+        : `Đã duyệt “${label}”. Mình không xác minh được tiện ích và vùng chọn ban đầu. Không có gì được gửi. Hãy kiểm tra vùng chọn rồi yêu cầu lại.`,
+      succeeded: false,
+    };
+  }
   const why =
     result.code === "FRAME_NOT_MOUNTED" || result.code === "SURFACE_GONE"
       ? locale === "en"
         ? "the screen you approved on does not show the widget now"
         : "màn hình bạn duyệt lúc này không hiện widget đó"
+      : result.code === "FRAME_DETACHED"
+        ? locale === "en"
+          ? "the widget is open in its own window; reattach it to let Clark act on it"
+          : "widget đang mở trong cửa sổ riêng; hãy gắn lại vào cuộc trò chuyện để Clark thao tác được"
       : result.code === "WIDGET_REFUSED"
         ? locale === "en"
           ? "the widget refused it"
@@ -1632,7 +1699,7 @@ export async function invokeWidgetAction(
     if (source === "click") {
       return refusal("NOT_AUTHORIZED", "an action a widget offers to Clark is performed by Clark, not pressed. Nothing was sent.");
     }
-    return invokePerformAction(services, request, options, origin);
+    return invokePerformAction(services, request, options, source, origin);
   }
 
   // Read at the invocation rather than captured, so a mode the user changed applies to the next action they take

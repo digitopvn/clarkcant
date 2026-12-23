@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import type { VoiceCapabilities } from "@clarkcant/contracts";
 
@@ -10,6 +10,7 @@ import type { GatewayClient } from "../api.ts";
 import { InlineStatus, SettingsRow } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
+import type { MessageKey } from "../i18n/messages.ts";
 
 /**
  * Devices & Voice: how Clark hears and speaks.
@@ -126,6 +127,46 @@ function VoicePicker({ client, prefs }: { client: GatewayClient; prefs: Preferen
   const t = useT();
   const [capabilities, setCapabilities] = useState<VoiceCapabilities | undefined>(undefined);
   const [problem, setProblem] = useState<string | undefined>(undefined);
+  const current = prefs.text("voice.voiceName", "");
+  const preview = useRef<AbortController | undefined>(undefined);
+  const [state, setState] = useState<"idle" | "loading" | "playing" | "error">("idle");
+  const [error, setError] = useState<MessageKey>("settings.voice.previewFailed");
+
+  useEffect(() => {
+    setState("idle");
+    return () => {
+      preview.current?.abort();
+      preview.current = undefined;
+    };
+  }, [client, current]);
+
+  function stopPreview() {
+    preview.current?.abort();
+    preview.current = undefined;
+    setState("idle");
+  }
+
+  function togglePreview() {
+    if (preview.current) return stopPreview();
+    if (!capabilities?.supportsPreview) return;
+    const controller = new AbortController();
+    preview.current = controller;
+    setState("loading");
+    void client.previewVoice(current || null, controller.signal, () => {
+      if (!controller.signal.aborted) setState("playing");
+    }).then(() => {
+      if (!controller.signal.aborted) stopPreview();
+    }).catch((cause: unknown) => {
+      if (controller.signal.aborted) return;
+      preview.current = undefined;
+      const code = cause instanceof Error ? cause.message : "";
+      setError(code === "VOICE_SESSION_BUSY" ? "settings.voice.previewBusy"
+        : code === "VOICE_NOT_CONFIGURED" ? "settings.voice.previewCredential"
+        : code === "VOICE_SELECTION_UNAVAILABLE" ? "settings.voice.previewSelection"
+        : "settings.voice.previewFailed");
+      setState("error");
+    });
+  }
 
   useEffect(() => {
     let cancelled = false;
@@ -156,7 +197,9 @@ function VoicePicker({ client, prefs }: { client: GatewayClient; prefs: Preferen
     return <p className="cc-panel-note">{t("settings.common.loading")}</p>;
   }
 
-  const current = prefs.text("voice.voiceName", "");
+  const running = state === "loading" || state === "playing";
+  const saving = prefs.isPending("voice.voiceName");
+  const pending = saving || !prefs.preference("voice.voiceName");
 
   return (
     <div data-voice-capabilities={capabilities.provider}>
@@ -185,6 +228,7 @@ function VoicePicker({ client, prefs }: { client: GatewayClient; prefs: Preferen
             <span>{t("settings.voice.label")}</span>
             <SearchSelect
               name="voice"
+              pending={pending}
               placeholder={t("settings.voice.placeholder")}
               value={current}
               options={capabilities.voices.map((voice) => ({
@@ -192,13 +236,15 @@ function VoicePicker({ client, prefs }: { client: GatewayClient; prefs: Preferen
                 label: voice.label,
                 ...(voice.locale === undefined ? {} : { note: voice.locale }),
               }))}
-              onChange={(next) => prefs.write("voice.voiceName", next)}
+              onChange={(next) => {
+                stopPreview();
+                prefs.write("voice.voiceName", next);
+              }}
               emptyNote={t("settings.voice.noMatches")}
             />
           </label>
-          {/* Said plainly, because the registry declares it: a session already speaking does not change voice. */}
-          <p className="cc-panel-note" data-voice-applies="true">
-            {t("settings.voice.appliesNote")}
+          <p className="cc-panel-note" data-voice-applies="true" role="status" data-voice-saving={saving || undefined}>
+            {t(saving ? "settings.voice.saving" : "settings.voice.appliesNote")}
           </p>
         </>
       )}
@@ -212,12 +258,19 @@ function VoicePicker({ client, prefs }: { client: GatewayClient; prefs: Preferen
           type="button"
           className="cc-chip"
           data-voice-preview="true"
-          disabled={!capabilities.supportsPreview}
+          data-voice-preview-state={state}
+          disabled={!capabilities.supportsPreview || (pending && !running)}
+          onClick={togglePreview}
           title={capabilities.supportsPreview ? undefined : (capabilities.note ?? t("settings.voice.previewUnsupported"))}
         >
-          {t("settings.voice.preview")}
+          {t(running ? "settings.voice.stopPreview" : "settings.voice.preview")}
         </button>
-        {capabilities.supportsPreview ? null : (
+        {capabilities.supportsPreview ? (
+          <span role="status" className="cc-setting-desc" data-tone={state === "error" ? "error" : undefined}>
+            {state === "error" ? t(error) : state === "loading" ? t("settings.voice.previewLoading")
+              : state === "playing" ? t("settings.voice.previewPlaying") : null}
+          </span>
+        ) : (
           // Same provider/node-worded note as above; only marked out-of-scope when the provider actually
           // supplied one, since the fallback translated text still belongs to this file's coverage.
           <span

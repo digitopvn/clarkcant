@@ -1,11 +1,14 @@
 /// <reference lib="dom" />
 /// <reference lib="dom.iterable" />
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
+import { isDeepStrictEqual } from "node:util";
 
 import {
   type AutomationAction,
   type AutomationTarget,
   type Observation,
+  automationActionSchema,
   observationIdSchema,
 } from "@clarkcant/contracts";
 import {
@@ -18,7 +21,24 @@ import {
   type Response,
 } from "playwright";
 
+import {
+  REF_ATTRIBUTE,
+  capturePng,
+  readLayout,
+  refuseCapture,
+  type BrowserCaptureRegion,
+  type BrowserCaptureResult,
+  type CaptureObservation,
+} from "./capture.ts";
 import { SUPPORTED_OPERATIONS, managedProfileDescriptor, resolveLocator, reviewAction } from "./index.ts";
+import { captureInProcess, protectedPage, type ProtectedDocumentInput } from "./protected-process.ts";
+
+export type { BrowserCaptureArtifact, BrowserCaptureRegion, BrowserCaptureResult, BrowserCaptureSource } from "./capture.ts";
+
+/** Trusted host only. The operator owns sign-in. Handback never authorizes retention or transfer. */
+export function captureProtectedDocument(input: ProtectedDocumentInput): Promise<BrowserCaptureResult> {
+  return captureInProcess(input, new URL("./protected-child.ts", import.meta.url));
+}
 
 /**
  * Playwright-backed browser driver.
@@ -48,7 +68,13 @@ import { SUPPORTED_OPERATIONS, managedProfileDescriptor, resolveLocator, reviewA
 export interface DriverProfile {
   target: AutomationTarget;
   allowedOrigins: string[];
+  /** Exactly one public document. No cookies from another session, input, active content or foreign assets. */
+  publicDocument?: string;
   downloadRoot?: string;
+  /** Ask sites for their reduced-motion layout before the first navigation. */
+  reducedMotion?: boolean;
+  /** Device pixels per CSS pixel in the managed browser. */
+  deviceScaleFactor?: number;
 }
 
 /**
@@ -71,6 +97,10 @@ export interface ObservedElement {
 
 export interface ObserveResult {
   observation: Observation;
+  /** Bounded, untrusted hints in viewport CSS pixels. Use only with this observation's screenshot action. */
+  captureRegions?: BrowserCaptureRegion[];
+  /** Control boxes from the same layout, used only to avoid cropping through a button or link. */
+  captureControls?: BrowserCaptureRegion["bounds"][];
   /** What each stamped reference is, in the order the page lists them. */
   elements: ObservedElement[];
   /** Where the page is now, so a caller can hold it to the declared origins. */
@@ -90,8 +120,6 @@ export interface ActResult {
    */
   sentEffect?: boolean;
 }
-
-const REF_ATTRIBUTE = "data-cc-ref";
 
 /** How long a click waits for the answers to the requests it sent, unless the profile says otherwise. */
 const DEFAULT_ANSWER_TIMEOUT_MS = 5000;
@@ -118,6 +146,7 @@ function watchClickRequests(
   page: Page,
   /** Requests the driver stops before they leave (`BrowserDriver.#blocks`): they send nothing and are not waited on. */
   blocks: (request: Request) => boolean,
+  current: () => boolean,
 ): {
   settle: (timeoutMs: number) => Promise<ClickAnswer>;
   stop: () => void;
@@ -144,6 +173,7 @@ function watchClickRequests(
     }
   };
   const onRequest = (request: Request): void => {
+    if (!current()) return;
     // A redirect is the same submission answered with "go there": the first request has its answer.
     const from = request.redirectedFrom();
     if (from !== null && pending.delete(from)) statuses.push(302);
@@ -166,7 +196,7 @@ function watchClickRequests(
     pending.delete(request);
   };
   const onFailed = (request: Request): void => {
-    if (blocks(request)) return;
+    if (!current() || blocks(request)) return;
     if (pending.delete(request)) failures.push(request.failure()?.errorText ?? "the request failed");
   };
   page.on("request", onRequest);
@@ -188,7 +218,7 @@ function watchClickRequests(
     async settle(timeoutMs) {
       await sleep(REQUEST_GRACE_MS);
       const deadline = Date.now() + timeoutMs;
-      while (pending.size > 0 && Date.now() < deadline) await sleep(50);
+      while (current() && pending.size > 0 && Date.now() < deadline) await sleep(50);
       stop();
       if (pending.size > 0) return { kind: "no-answer", pending: pending.size };
       const [failure] = failures;
@@ -201,9 +231,20 @@ function watchClickRequests(
 export class BrowserDriver {
   readonly #profile: DriverProfile;
   readonly #profileDir: string;
+  readonly #protected: boolean;
   #context: BrowserContext | undefined;
   #page: Page | undefined;
+  #session: CDPSession | undefined;
+  #captureObservation: CaptureObservation | undefined;
+  #captureGeneration = 0;
+  #publicLoaded = false;
+  /** The browser start under way, shared by every caller that needs the page meanwhile and awaited by `close`. */
+  #launching: Promise<Page> | undefined;
+  #closed = false;
   #epoch = 0;
+  #commands = new AbortController();
+  readonly #pendingDocuments = new Set<string>();
+  #leaseActive = false;
   #observations = new Map<string, Observation>();
   #stopped = false;
   #humanTakeover = false;
@@ -223,12 +264,21 @@ export class BrowserDriver {
   constructor(input: {
     profile: DriverProfile;
     profileDir: string;
+    [protectedPage]?: { page: Page; session: CDPSession };
     answerTimeoutMs?: number;
     /** Chromium `--host-resolver-rules` entries (`MAP host address`) that fix where a named site is found. */
     hostResolverRules?: readonly string[];
   }) {
     this.#profile = input.profile;
     this.#profileDir = input.profileDir;
+    const bound = input[protectedPage];
+    this.#protected = !!bound;
+    if (bound) {
+      this.#page = bound.page;
+      this.#context = bound.page.context();
+      this.#session = bound.session;
+      bound.page.on("framenavigated", () => this.#invalidateCapture());
+    }
     this.#answerTimeoutMs = input.answerTimeoutMs ?? DEFAULT_ANSWER_TIMEOUT_MS;
     this.#hostResolverRules = input.hostResolverRules ?? [];
   }
@@ -241,7 +291,7 @@ export class BrowserDriver {
     return this.#epoch;
   }
 
-  /** Bumped on navigation, so a plan captured before it is refused rather than replayed. */
+  /** Bumped on navigation or return from human control, when the page may have changed. */
   get targetVersion(): string {
     return this.#targetVersion;
   }
@@ -299,38 +349,96 @@ export class BrowserDriver {
    * somewhere undeclared with `204 No Content`: a navigation answered that way does not happen, so the page stays where
    * it was. Only documents are held, through the page's own DevTools session, so a page's other requests are never
    * waited on — Playwright's `route` holds every request until the page's own thread is free to describe it, which
-   * delays a submission a busy page sent. Redirect hops are held too.
+   * delays a submission a busy page sent. Redirect hops are held too. The public-document profile cannot
+   * submit anything. Hold its subresources too, permitting only static assets from this exact origin.
    */
   async #stopForeignDocuments(page: Page, context: BrowserContext): Promise<void> {
     const session: CDPSession = await context.newCDPSession(page);
+    const document = this.#profile.publicDocument ? new URL(this.#profile.publicDocument) : undefined;
+    let started = false;
     session.on("Fetch.requestPaused", (event) => {
-      const answer = this.#documentAllowed(event.request.url)
-        ? session.send("Fetch.continueRequest", { requestId: event.requestId })
+      const { requestId } = event;
+      if (event.responseStatusCode !== undefined || event.responseErrorReason !== undefined) {
+        // An interrupted navigation can race stopLoading. A stale response must never replace the
+        // person's page, even if the server has already received the request.
+        const answer = this.#pendingDocuments.delete(requestId)
+          ? session.send("Fetch.continueRequest", { requestId })
+          : session.send("Fetch.fulfillRequest", { requestId, responseCode: 204 });
+        answer.catch(() => undefined);
+        return;
+      }
+      let allowed = this.#documentAllowed(event.request.url);
+      if (document) {
+        const url = URL.parse(event.request.url);
+        const main = event.resourceType === "Document";
+        allowed = !event.redirectedRequestId && !!url && !url.username && !url.password && url.origin === document.origin &&
+          event.request.method === "GET" && (main ? !started && url.href === document.href :
+            ["Stylesheet", "Font", "Image"].includes(event.resourceType));
+        if (main && allowed) started = true;
+      }
+      const interceptResponse = allowed && event.resourceType === "Document" && !this.#humanTakeover && !this.#stopped;
+      if (interceptResponse) this.#pendingDocuments.add(requestId);
+      const answer = allowed
+        ? session.send("Fetch.continueRequest", { requestId, interceptResponse })
+        : document ? session.send("Fetch.failRequest", { requestId: event.requestId, errorReason: "BlockedByClient" })
         : session.send("Fetch.fulfillRequest", { requestId: event.requestId, responseCode: 204 });
       // A request whose page closed or navigated on meanwhile has nobody left to answer.
       answer.catch(() => undefined);
     });
-    await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document", requestStage: "Request" }] });
+    await session.send("Fetch.enable", {
+      patterns: [{ urlPattern: "*", ...(document ? {} : { resourceType: "Document" as const }), requestStage: "Request" }],
+    });
+    this.#session = session;
+    // Even a page-initiated reload at the same URL replaces the document the host saw.
+    page.on("framenavigated", () => {
+      this.#publicLoaded = false;
+      this.#invalidateCapture();
+    });
   }
 
-  async #ensurePage(): Promise<Page> {
-    if (this.#page) return this.#page;
-    mkdirSync(this.#profileDir, { recursive: true });
-    const context = await chromium.launchPersistentContext(this.#profileDir, {
+  /**
+   * The page, starting the browser the first time. Callers that arrive while it is starting share that one start, and
+   * `close` waits for it: a browser still starting when the driver was closed is closed as soon as it is up, never
+   * handed out, and nothing is started after a close.
+   */
+  #ensurePage(): Promise<Page> {
+    if (this.#closed) return Promise.reject(new Error("this browser driver was closed; no browser will be started"));
+    if (this.#page) return Promise.resolve(this.#page);
+    this.#launching ??= this.#launch().finally(() => {
+      this.#launching = undefined;
+    });
+    return this.#launching;
+  }
+
+  async #launch(): Promise<Page> {
+    const isolated = this.#profile.publicDocument !== undefined;
+    if (!isolated) mkdirSync(this.#profileDir, { recursive: true });
+    const context = await chromium.launchPersistentContext(isolated ? "" : this.#profileDir, {
       headless: true,
-      ...(this.#hostResolverRules.length === 0
-        ? {}
-        : { args: [`--host-resolver-rules=${this.#hostResolverRules.join(",")}`] }),
+      ...(isolated ? {
+        chromiumSandbox: true, javaScriptEnabled: false, serviceWorkers: "block" as const,
+        acceptDownloads: false, reducedMotion: "reduce" as const, timeout: 10_000,
+      } : {}),
+      ...(this.#profile.reducedMotion ? { reducedMotion: "reduce" as const } : {}),
+      ...(this.#profile.deviceScaleFactor === undefined ? {} : { deviceScaleFactor: this.#profile.deviceScaleFactor }),
+      args: [
+        // An HTTP proxy would resolve the hostname itself instead of using the checked address.
+        ...(isolated ? ["--proxy-server=direct://"] : []),
+        ...(this.#hostResolverRules.length ? [`--host-resolver-rules=${this.#hostResolverRules.join(",")}`] : []),
+      ],
     });
     this.#context = context;
-    const [existing] = context.pages();
-    const page = existing ?? (await context.newPage());
+    let page: Page;
     /*
      * One page. A script cannot open a window, and a new tab that opens anyway (a link's `target`) is closed at once.
      * The page's documents are held to the declared sites before they load; where the page ended up is still checked
-     * after every navigation and before every observation. A page these could not be set up on is never handed out.
+     * after every navigation and before every observation. A page these could not be set up on is never handed out,
+     * and a browser whose page could not even be opened is closed here, so it does not keep holding the profile while
+     * the next call starts another one on it.
      */
     try {
+      const [existing] = context.pages();
+      page = existing ?? (await context.newPage());
       await context.addInitScript(() => {
         window.open = () => null;
       });
@@ -338,6 +446,9 @@ export class BrowserDriver {
         if (opened !== page) void opened.close().catch(() => undefined);
       });
       await this.#stopForeignDocuments(page, context);
+      // Closed while it was starting: the close is waiting on this start, so the browser is shut here, before it
+      // returns, rather than left running with nobody holding it.
+      if (this.#closed) throw new Error("this browser driver was closed while its browser was starting");
     } catch (cause) {
       this.#context = undefined;
       await context.close().catch(() => undefined);
@@ -359,6 +470,23 @@ export class BrowserDriver {
     return url;
   }
 
+  /** Cancel both Playwright's wait and the load on this managed page. */
+  async #navigate(page: Page, url: string, signal: AbortSignal): Promise<Response | null> {
+    const session = this.#session;
+    if (!session) throw new Error("the managed browser session is unavailable");
+    const cancel = () => {
+      void session.send("Page.stopLoading").catch(() => undefined);
+    };
+    signal.addEventListener("abort", cancel, { once: true });
+    try {
+      return await page.goto(url, this.#profile.publicDocument
+        ? { waitUntil: "load", timeout: 15_000, signal }
+        : { waitUntil: "domcontentloaded", signal });
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+  }
+
   /**
    * Start a fresh lease epoch.
    *
@@ -366,9 +494,9 @@ export class BrowserDriver {
    * local stop effective against a plan that was captured before it.
    */
   startLease(): number {
-    this.#epoch += 1;
     this.#stopped = false;
-    this.#observations.clear();
+    this.#leaseActive = true;
+    this.#advanceEpoch();
     return this.#epoch;
   }
 
@@ -378,15 +506,74 @@ export class BrowserDriver {
    */
   stop(reason: string): { epoch: number; reason: string } {
     this.#stopped = true;
-    this.#epoch += 1;
-    this.#observations.clear();
+    this.#leaseActive = false;
+    this.#advanceEpoch();
     return { epoch: this.#epoch, reason };
   }
 
-  /** A human taking the keyboard pauses agent input rather than racing them. */
+  /** Fence both sides of the handoff. A request made while paused must not become valid on release. */
   setHumanTakeover(active: boolean): void {
+    if (this.#humanTakeover === active) return;
     this.#humanTakeover = active;
-    if (active) this.#observations.clear();
+    this.#advanceEpoch();
+    if (!active) this.#bumpTargetVersion();
+  }
+
+  #advanceEpoch(): void {
+    this.#epoch += 1;
+    this.#pendingDocuments.clear();
+    this.#observations.clear();
+    this.#invalidateCapture();
+    // Cancel Playwright's own waits as well as invalidating their results. A disabled button could
+    // otherwise become actionable and submit while the person is already in control.
+    this.#commands.abort();
+    this.#commands = new AbortController();
+  }
+
+  #controlRefusal(epoch: number): ActResult | undefined {
+    let message: string;
+    if (this.#closed) message = "this browser driver was closed";
+    else if (this.#stopped) message = "a stop was requested on this target";
+    else if (this.#humanTakeover) message = "the user has takeover of this target";
+    else if (epoch !== this.#epoch) message = "the browser lease changed; observe again";
+    else return;
+    return { status: "refused", verification: "not-applicable", message, requiresReobservation: false };
+  }
+
+  #assertControl(epoch: number): void {
+    const refusal = this.#controlRefusal(epoch);
+    if (refusal) throw new Error(refusal.message);
+  }
+
+  /** After dispatch a missing observation is not evidence that nothing was sent. */
+  #interruptedAction(actionId: string, sentEffect = false): ActResult {
+    this.#unresolved.add(actionId);
+    return {
+      status: "unknown",
+      verification: "not-observed",
+      message: "the browser could not verify the action; the page must be observed before retrying",
+      requiresReobservation: true,
+      ...(sentEffect && { sentEffect: true }),
+    };
+  }
+
+  /** Check between page operations and before releasing either data or a browser error to the caller. */
+  async #readPage<T>(read: (page: Page, check: () => void) => Promise<T>): Promise<T> {
+    const epoch = this.#epoch;
+    const check = () => this.#assertControl(epoch);
+    check();
+    try {
+      const page = await this.#ensurePage();
+      check();
+      return await read(page, check);
+    } finally {
+      check();
+    }
+  }
+
+  #invalidateCapture(): void {
+    this.#captureGeneration += 1;
+    this.#captureObservation = undefined;
   }
 
   /**
@@ -396,14 +583,27 @@ export class BrowserDriver {
    * still the one that was planned against. The screenshot is a reference, not bytes: the
    * policy layer decides retention, and raw frames never enter the event log.
    */
-  async observe(): Promise<ObserveResult> {
-    // Re-observing is how an unknown outcome stops being unknown, so it is the only thing that
-    // clears the retry block.
-    this.#unresolved.clear();
-    const page = await this.#ensurePage();
-    await this.#leaveIfOutside(page);
+  observe(): Promise<ObserveResult> {
+    return this.#readPage((page, check) => this.#observe(page, check));
+  }
 
-    const elements: ObservedElement[] = await page.evaluate((attribute: string) => {
+  async #observe(page: Page, check: () => void): Promise<ObserveResult> {
+    await this.#leaveIfOutside(page);
+    check();
+    if (this.#profile.publicDocument && !this.#publicLoaded && page.url() !== "about:blank") {
+      await page.goto("about:blank");
+      check();
+    }
+
+    this.#invalidateCapture();
+    const generation = this.#captureGeneration;
+    // Bracket reference collection so a concurrent layout change never becomes the baseline for an earlier view.
+    // A page too large to verify can still be observed for ordinary DOM actions.
+    const measure = () => this.#session && readLayout(this.#session, this.#profile.publicDocument !== undefined).catch(() => undefined);
+    const before = await measure();
+    check();
+    // Protected captures need only viewport geometry. Never collect labels or stamp input references there.
+    const elements = this.#protected ? [] : await page.evaluate((attribute: string) => {
       const selector = 'a[href], button, input, select, textarea, [role], [data-testid]';
       const nodes = [...document.querySelectorAll(selector)].slice(0, 500);
       let index = 0;
@@ -433,6 +633,7 @@ export class BrowserDriver {
         return { ref, tag, role: element.getAttribute("role"), name, type, submits };
       });
     }, REF_ATTRIBUTE);
+    check();
 
     const refs = elements.map((element) => element.ref);
     const containsSensitiveInput = await page.evaluate(() => {
@@ -440,9 +641,10 @@ export class BrowserDriver {
       if (active === null) return false;
       return active.getAttribute("type") === "password";
     });
+    check();
 
     const observation: Observation = {
-      observationId: observationIdSchema.parse(`obs_${Date.now().toString(36)}_${refs.length}`),
+      observationId: observationIdSchema.parse(`obs_${randomUUID()}`),
       targetId: this.#profile.target.targetId,
       leaseEpoch: this.#epoch,
       capturedAt: new Date().toISOString() as Observation["capturedAt"],
@@ -458,53 +660,147 @@ export class BrowserDriver {
       containsSensitiveInput,
     };
 
+    check();
+    const after = before && await measure();
+    check();
+    const title = this.#protected ? "" : await page.title();
+    check();
+    // Only a completed observation can clear the retry block for an unknown outcome.
+    this.#unresolved.clear();
     this.#observations.set(observation.observationId, observation);
-    return { observation, elements, url: page.url(), title: await page.title() };
+    if (
+      before && after && generation === this.#captureGeneration &&
+      (!this.#profile.publicDocument || (this.#publicLoaded && page.url() === this.#profile.publicDocument)) &&
+      isDeepStrictEqual(before.layout, after.layout)
+    ) {
+      // Retain only the latest geometry, separate from the mutable observation returned to the caller.
+      this.#captureObservation = {
+        observation: structuredClone(observation),
+        version: this.#targetVersion,
+        ...after,
+      };
+    }
+    const current = this.#captureObservation;
+    const captureRegions = current?.observation.observationId === observation.observationId &&
+      current.layout.stable && !containsSensitiveInput && page.frames().length === 1
+      ? structuredClone(current.layout.regions)
+      : [];
+    const captureControls = this.#profile.publicDocument && current && captureRegions.length
+      ? elements.flatMap(({ ref, tag, role }) => {
+          const bounds = current.elements.get(ref);
+          return bounds && (tag === "a" || tag === "button" || role === "button" || role === "link") &&
+            bounds.width > 0 && bounds.height > 0 ? [{ ...bounds }] : [];
+        })
+      : undefined;
+    return { observation, elements, url: page.url(), title, captureRegions, ...(captureControls && { captureControls }) };
   }
 
-  /**
-   * Perform one action.
-   *
-   * The policy check runs before anything touches the page, so a refused action has no
-   * observable side effect at all.
-   */
   /**
    * Capture the frame as bytes.
    *
    * Deliberately separate from `observe`, and for the reason that function's own comment gives: raw frames never
    * enter the event log, so an observation carries a reference and the bytes are fetched only when somebody is
-   * actually looking at a screen. A takeover preview is that occasion — and the bytes belong to whoever asked for
-   * them now, not to an observation recorded earlier that nobody retained.
+   * actually looking at a screen. A person can preview the page before taking control. Once they do, no preview
+   * may expose what they see or enter.
    */
-  async capturePreview(): Promise<{
+  capturePreview(): Promise<{
     bytes: Uint8Array;
     contentType: "image/png";
     viewport: { width: number; height: number };
   }> {
-    const page = await this.#ensurePage();
-    const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
-    const bytes = await page.screenshot({ type: "png" });
-    return { bytes, contentType: "image/png", viewport };
+    if (this.#profile.publicDocument) return Promise.reject(new Error("Public capture requires an artifact grant."));
+    return this.#readPage(async (page, check) => {
+      const viewport = await page.evaluate(() => ({ width: window.innerWidth, height: window.innerHeight }));
+      check();
+      const bytes = await page.screenshot({ type: "png", signal: this.#commands.signal });
+      return { bytes, contentType: "image/png", viewport };
+    });
   }
 
-  async act(action: AutomationAction, options: { approvalGranted: boolean }): Promise<ActResult> {
-    // A stop and a human takeover outrank every operation, including navigation.
-    if (this.#stopped) {
+  /**
+   * Trusted host only. A capture grant applies to this screenshot action, independently of input approval.
+   * Bytes stay in memory for local review. Never put this result on the worker channel or in an event.
+   */
+  async captureArtifact(
+    action: AutomationAction,
+    options: { approvalGranted: boolean; captureAllowed: boolean },
+  ): Promise<BrowserCaptureResult> {
+    if (options.captureAllowed !== true) return refuseCapture("the host has not granted capture", false);
+    const parsed = automationActionSchema.safeParse(action);
+    if (!parsed.success || parsed.data.operation !== "screenshot") return refuseCapture("invalid screenshot action", false);
+    const request = parsed.data;
+    const observed = this.#captureObservation;
+    const decision = reviewAction(request, {
+      observation: observed?.observation,
+      currentLeaseEpoch: this.#epoch,
+      currentTargetVersion: this.#targetVersion,
+      humanTakeover: this.#humanTakeover,
+      stopRequested: this.#stopped,
+      approvalGranted: options.approvalGranted === true,
+    });
+    if (!decision.allowed) {
+      // These two contract messages quote caller-supplied values. Keep them out of screenshot receipts.
+      if (decision.code === "TARGET_STALE" || decision.code === "OBSERVATION_EXPIRED") {
+        return refuseCapture("this screenshot no longer refers to the current observation; observe again");
+      }
+      return refuseCapture(decision.message, decision.code !== "STALE_LEASE_EPOCH");
+    }
+    const page = this.#page;
+    const session = this.#session;
+    if (
+      !observed || !page || !session || this.#closed || !this.#leaseActive ||
+      observed.version !== this.#targetVersion || this.#unresolved.has(request.actionId)
+    ) {
+      return refuseCapture("a current observation and active lease are required for capture");
+    }
+    const url = page.url();
+    if (!/^https?:\/\//.test(url) || !this.#pageAllowed(url)) return refuseCapture("no declared origin is available for capture");
+    const stillCurrent = () =>
+      this.#captureObservation === observed && this.#targetVersion === observed.version &&
+      !this.#closed && !page.isClosed() && page.url() === url && this.#pageAllowed(url) && options.captureAllowed === true;
+    try {
+      const result = await capturePng({
+        page, session, observed, args: request.arguments, origin: new URL(url).origin, stillCurrent,
+        staticDocument: this.#profile.publicDocument !== undefined || this.#protected,
+        protectedViewport: this.#protected,
+      });
+      return stillCurrent() ? result : refuseCapture("capture was interrupted; observe again");
+    } catch {
+      // Playwright errors can include the page URL, selectors, or text.
+      return { ok: false, status: "failed", message: "the browser could not verify the screenshot", requiresReobservation: true };
+    }
+  }
+
+  async act(action: AutomationAction, options: { approvalGranted: boolean; captureAllowed?: boolean }): Promise<ActResult> {
+    if (this.#profile.publicDocument && action.operation !== "screenshot" &&
+      (action.operation !== "navigate" || action.arguments.url !== this.#profile.publicDocument)) {
+      return { status: "refused", verification: "not-applicable", message: "Public capture is read-only.", requiresReobservation: false };
+    }
+    if (action.operation === "screenshot") {
+      const result = await this.captureArtifact(action, {
+        approvalGranted: options.approvalGranted,
+        captureAllowed: options.captureAllowed === true,
+      });
+      if (!result.ok) {
+        return {
+          status: result.status,
+          verification: "not-observed",
+          message: result.message,
+          requiresReobservation: result.requiresReobservation,
+        };
+      }
       return {
-        status: "refused",
-        verification: "not-applicable",
-        message: "a stop was requested on this target; no further action will be sent",
+        status: "applied",
+        verification: "observed-applied",
+        message: "screenshot captured for the observation",
         requiresReobservation: false,
       };
     }
-    if (this.#humanTakeover) {
-      return {
-        status: "refused",
-        verification: "not-applicable",
-        message: "the user has takeover of this target; agent input is paused",
-        requiresReobservation: false,
-      };
-    }
+    // Navigation has no observation. It must still belong to the same lease, even after a quick handoff.
+    const epoch = action.leaseEpoch;
+    const paused = this.#controlRefusal(epoch);
+    if (paused) return paused;
+    const { signal } = this.#commands;
 
     if (this.#unresolved.has(action.actionId)) {
       return {
@@ -539,13 +835,29 @@ export class BrowserDriver {
         };
       }
 
-      const page = await this.#ensurePage();
+      let dispatched = false;
       try {
-        await page.goto(url, { waitUntil: "domcontentloaded" });
+        const page = await this.#ensurePage();
+        this.#assertControl(epoch);
+        dispatched = true;
+        if (this.#profile.publicDocument) {
+          this.#publicLoaded = false;
+          this.#invalidateCapture();
+        }
+        const response = await this.#navigate(page, url, signal);
+        this.#assertControl(epoch);
+        if (this.#profile.publicDocument) {
+          if (response?.status() !== 200 || page.url() !== url ||
+            !/^text\/html(?:;|$)/i.test(response.headers()["content-type"] ?? "")) {
+            throw new Error("The requested public page was unavailable.");
+          }
+          this.#publicLoaded = true;
+        }
         // Navigation replaces every reference stamped on the previous document.
         this.#bumpTargetVersion();
         // Where the page ended, not where it was sent: a redirect or a script may have moved it on.
         const left = await this.#leaveIfOutside(page);
+        this.#assertControl(epoch);
         if (left !== undefined) {
           return {
             status: "refused",
@@ -561,7 +873,8 @@ export class BrowserDriver {
           requiresReobservation: true,
         };
       } catch (cause) {
-        return {
+        if (dispatched && signal.aborted) return this.#interruptedAction(action.actionId);
+        return this.#controlRefusal(epoch) ?? {
           status: "refused",
           verification: "not-applicable",
           message: cause instanceof Error ? cause.message : String(cause),
@@ -607,19 +920,14 @@ export class BrowserDriver {
       };
     }
 
-    const page = await this.#ensurePage();
-
+    let filling = false;
     try {
+      const page = await this.#ensurePage();
+      this.#assertControl(epoch);
       switch (action.operation) {
-        case "screenshot":
-          return {
-            status: "applied",
-            verification: "not-applicable",
-            message: "screenshot captured for the observation",
-            requiresReobservation: false,
-          };
         case "read-dom": {
           const left = await this.#leaveIfOutside(page);
+          this.#assertControl(epoch);
           if (left !== undefined) {
             return {
               status: "refused",
@@ -628,8 +936,8 @@ export class BrowserDriver {
               requiresReobservation: true,
             };
           }
-          const text = (await page.textContent("body")) ?? "";
-          return {
+          const text = (await page.textContent("body", { signal })) ?? "";
+          return this.#controlRefusal(epoch) ?? {
             status: "applied",
             verification: "observed-applied",
             message: text.slice(0, 2000),
@@ -653,7 +961,9 @@ export class BrowserDriver {
           const locator = page.locator(`[${REF_ATTRIBUTE}="${resolution.elementRef}"]`);
           // The count check is the staleness guard: a ref that is no longer in the document
           // means the element was replaced and the plan must be re-derived.
-          if ((await locator.count()) === 0) {
+          const count = await locator.count();
+          this.#assertControl(epoch);
+          if (count === 0) {
             return {
               status: "refused",
               verification: "not-observed",
@@ -662,11 +972,14 @@ export class BrowserDriver {
             };
           }
           if (action.operation === "click") {
-            return await this.#click(page, locator, action, resolution.elementRef);
+            return await this.#click(page, locator, action, resolution.elementRef, epoch);
           }
-          await locator.first().fill(String(action.arguments.value ?? ""), { timeout: 5000 });
+          filling = true;
+          await locator.first().fill(String(action.arguments.value ?? ""), { timeout: 5000, signal });
+          this.#assertControl(epoch);
           // Reading the page back is what turns "the click landed" into an outcome claim.
           const stillThere = (await locator.count()) > 0;
+          this.#assertControl(epoch);
           return {
             status: "applied",
             verification: stillThere ? "observed-applied" : "not-observed",
@@ -683,6 +996,8 @@ export class BrowserDriver {
           };
       }
     } catch (cause) {
+      const interrupted = this.#controlRefusal(epoch);
+      if (interrupted) return filling ? this.#interruptedAction(action.actionId) : interrupted;
       const message = cause instanceof Error ? cause.message : String(cause);
       // A timeout is an unknown outcome, never a failed one: the action may have landed.
       const timedOut = /timeout/i.test(message);
@@ -713,6 +1028,7 @@ export class BrowserDriver {
     locator: Locator,
     action: AutomationAction,
     elementRef: string,
+    epoch: number,
   ): Promise<ActResult> {
     /*
      * Where the click would take the page, when the markup says: a link's address, or the address a submit control
@@ -734,6 +1050,7 @@ export class BrowserDriver {
         return override !== null && override !== "" ? new URL(override, document.baseURI).href : node.form.action;
       })
       .catch(() => null);
+    this.#assertControl(epoch);
     if (destination !== null && !destination.startsWith("javascript:") && !this.#pageAllowed(destination)) {
       return {
         status: "refused",
@@ -743,11 +1060,13 @@ export class BrowserDriver {
       };
     }
 
-    const watch = watchClickRequests(page, (request) => this.#blocks(request));
+    const current = () => !this.#controlRefusal(epoch);
+    const watch = watchClickRequests(page, (request) => this.#blocks(request), current);
     try {
-      await locator.first().click({ timeout: 5000 });
+      await locator.first().click({ timeout: 5000, signal: this.#commands.signal });
     } catch (cause) {
       watch.stop();
+      if (!current()) return this.#interruptedAction(action.actionId, watch.sent() > 0);
       // Broken after it sent something: whatever the error says, the submission left, and nothing says it was not kept.
       if (watch.sent() > 0) {
         this.#unresolved.add(action.actionId);
@@ -764,11 +1083,13 @@ export class BrowserDriver {
     }
     const answer = await watch.settle(this.#answerTimeoutMs);
     const sentEffect = watch.sent() > 0;
+    if (!current()) return this.#interruptedAction(action.actionId, sentEffect);
     const left = this.#pageAllowed(page.url()) ? undefined : page.url();
     if (left !== undefined) {
       // The page got somewhere undeclared some way the browser did not stop. It is taken back, so nothing further is
       // read from or done on a page this profile was never allowed to be on.
       await page.goto("about:blank").catch(() => undefined);
+      if (!current()) return this.#interruptedAction(action.actionId, sentEffect);
     }
     // A new document replaced every reference the plan was made against.
     if (watch.navigated() || left !== undefined) this.#bumpTargetVersion();
@@ -822,10 +1143,11 @@ export class BrowserDriver {
         };
       }
       case "none": {
-        const stillThere = left === undefined && (await locator.count()) > 0;
+        const count = left === undefined ? await locator.count().catch(() => undefined) : 0;
+        if (count === undefined || !current()) return this.#interruptedAction(action.actionId, sentEffect);
         return {
           status: "applied",
-          verification: stillThere ? "observed-applied" : "not-observed",
+          verification: count > 0 ? "observed-applied" : "not-observed",
           message: `click on ${elementRef} completed; it sent nothing that carries an effect${leftNote}`,
           requiresReobservation: left !== undefined,
           sentEffect: false,
@@ -845,38 +1167,48 @@ export class BrowserDriver {
    * reference from the given observation, so a name that matches a different element after a
    * re-render simply will not be found and the caller re-observes.
    */
-  async findRefByName(observation: Observation, name: string): Promise<string> {
-    const page = await this.#ensurePage();
-    const ref = await page.evaluate(
-      (input: { attribute: string; wanted: string }) => {
-        const nodes = [...document.querySelectorAll(`[${input.attribute}]`)];
-        for (const node of nodes) {
-          const element = node as HTMLElement;
-          const label =
-            element.getAttribute("aria-label") ??
-            element.getAttribute("name") ??
-            (element.textContent ?? "").trim();
-          if (label.includes(input.wanted)) return element.getAttribute(input.attribute);
-        }
-        return null;
-      },
-      { attribute: REF_ATTRIBUTE, wanted: name },
-    );
-    if (ref === null) throw new Error(`no element matching "${name}" is present in this observation`);
-    if (!observation.elementRefs.includes(ref)) {
-      // A name that now resolves to a different element means the document moved on; the
-      // caller must re-observe rather than act on a reference it never saw.
-      throw new Error(
-        `"${name}" now resolves to ${ref}, which is not part of observation ${observation.observationId}; observe again`,
+  findRefByName(observation: Observation, name: string): Promise<string> {
+    const retained = this.#observations.get(observation.observationId);
+    if (!retained) return Promise.reject(new Error("the observation is no longer retained; observe again"));
+    return this.#readPage(async (page, check) => {
+      const ref = await page.evaluate(
+        (input: { attribute: string; wanted: string }) => {
+          const nodes = [...document.querySelectorAll(`[${input.attribute}]`)];
+          for (const node of nodes) {
+            const element = node as HTMLElement;
+            const label =
+              element.getAttribute("aria-label") ??
+              element.getAttribute("name") ??
+              (element.textContent ?? "").trim();
+            if (label.includes(input.wanted)) return element.getAttribute(input.attribute);
+          }
+          return null;
+        },
+        { attribute: REF_ATTRIBUTE, wanted: name },
       );
-    }
-    return ref;
+      check();
+      if (ref === null) throw new Error(`no element matching "${name}" is present in this observation`);
+      if (!retained.elementRefs.includes(ref)) {
+        throw new Error(`"${name}" now resolves to ${ref}, which is not part of observation ${retained.observationId}; observe again`);
+      }
+      return ref;
+    });
   }
 
+  /**
+   * Close the browser, and for good: a start still under way is waited for and its browser closed, and nothing is
+   * started afterwards. A closed driver is not reopened; a caller that needs a browser again makes a new driver.
+   */
   async close(): Promise<void> {
+    this.#closed = true;
+    this.#pendingDocuments.clear();
+    this.#commands.abort();
+    this.#invalidateCapture();
+    await this.#launching?.catch(() => undefined);
     await this.#context?.close();
     this.#context = undefined;
     this.#page = undefined;
+    this.#session = undefined;
   }
 }
 
@@ -886,12 +1218,27 @@ export function createDriver(input: {
   nodeId: string;
   allowedOrigins: string[];
   profileDir: string;
+  /** Use a fresh disposable profile that can only load this document and its own passive assets. */
+  publicDocument?: string;
   downloadRoot?: string;
+  reducedMotion?: boolean;
+  deviceScaleFactor?: number;
   /** How long a click waits for the answers to what it sent before calling the outcome unknown. */
   answerTimeoutMs?: number;
   /** Chromium `--host-resolver-rules` entries (`MAP host address`) that pin where each named site is found. */
   hostResolverRules?: readonly string[];
 }): { ok: true; driver: BrowserDriver } | { ok: false; refused: string } {
+  const scale = input.deviceScaleFactor;
+  if (input.publicDocument !== undefined) {
+    const page = URL.parse(input.publicDocument);
+    if (!page || !["http:", "https:"].includes(page.protocol) || page.username || page.password || page.search || page.hash ||
+      input.allowedOrigins.length !== 1 || input.allowedOrigins[0] !== page.origin || page.href !== input.publicDocument) {
+      return { ok: false, refused: "Choose one exact public document on the approved origin." };
+    }
+  }
+  if (scale !== undefined && (!Number.isFinite(scale) || scale < 1 || scale > 3)) {
+    return { ok: false, refused: "the managed device scale must be between 1 and 3" };
+  }
   for (const rule of input.hostResolverRules ?? []) {
     // One rule each, never a list smuggled into one: the switch takes a comma-separated list.
     if (!/^MAP [A-Za-z0-9.-]+ (?:\d{1,3}(?:\.\d{1,3}){3}|\[[0-9A-Fa-f:.]+\])$/u.test(rule)) {
@@ -910,6 +1257,9 @@ export function createDriver(input: {
       profile: {
         target,
         allowedOrigins: input.allowedOrigins,
+        ...(input.publicDocument === undefined ? {} : { publicDocument: input.publicDocument }),
+        ...(input.reducedMotion === true ? { reducedMotion: true } : {}),
+        ...(scale === undefined ? {} : { deviceScaleFactor: scale }),
         ...(input.downloadRoot === undefined ? {} : { downloadRoot: input.downloadRoot }),
       },
       profileDir: input.profileDir,

@@ -1,10 +1,11 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { chooseShell, createTerminalRegistry, type TerminalRegistry } from "../src/terminal-sessions.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
  * The terminal registry against a real shell in a real pseudo-terminal.
@@ -28,7 +29,7 @@ beforeEach(() => {
 afterEach(async () => {
   await stopAndWait(registry);
   // A killed shell's children can still be letting go of the directory for a moment on macOS.
-  rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
+  await removeTestDirectory(dir);
 });
 
 /** Kill every shell and wait until each has exited, so nothing is still writing into the directory being removed. */
@@ -66,7 +67,34 @@ async function openShell(): Promise<string> {
   return opened.info.terminalId;
 }
 
+it("does not start a shell after a steer while the terminal driver loads", async () => {
+  let forbidden = false;
+  let spawned = false;
+  const guarded = createTerminalRegistry({
+    dataDir: dir,
+    loadPty: async () => ({
+      ok: true,
+      spawn: () => { spawned = true; throw new Error("The shell must not start"); },
+    }),
+  });
+  const opening = guarded.open({ cwd: dir, commandsForbidden: () => forbidden });
+  forbidden = true;
+  expect((await opening).ok).toBe(false);
+  expect(spawned).toBe(false);
+});
+
 describe.skipIf(process.platform === "win32")("a terminal on this node", () => {
+  it("checks the agent's restriction after waiting for a prompt and leaves the person's keyboard alone", async () => {
+    const id = await openShell();
+    let forbidden = false;
+    const run = registry.run(id, "echo forbidden", { commandsForbidden: () => forbidden });
+    forbidden = true;
+    expect(await run).toEqual({ status: "forbidden" });
+    expect(registry.commands(id)).toHaveLength(0);
+    expect(registry.write(id, "echo mine")).toBe(true);
+    expect(registry.prefill(id, "something else").ok).toBe(false);
+  });
+
   it("runs a command and reports its output and exit code from the shell's own marks", async () => {
     const id = await openShell();
     expect(registry.get(id)?.integration).toBe("osc133");

@@ -1,0 +1,170 @@
+import { describe, expect, it } from "vitest";
+
+import { intentOriginSchema } from "../src/tasks.ts";
+import { websiteEditBindingSchema, websiteEditRequestSchema, websiteShotEditIntent, websiteRetakeIntent, websiteReviewIntent, websiteReviewSchema } from "../src/website-review.ts";
+
+describe("editing the local screenshot selection", () => {
+  it.each([
+    ["Swap the screenshots.", "swap"],
+    ["Clark, please switch the two screenshots!", "swap"],
+    ["Đổi chỗ hai ảnh chụp màn hình.", "swap"],
+    ["Đảo thứ tự hai ảnh màn hình nhé!".normalize("NFD"), "swap"],
+    ["Omit the first screenshot.", "omit-first"],
+    ["Remove screenshot number 2.", "omit-second"],
+    ["Bỏ ảnh chụp màn hình thứ hai.", "omit-second"],
+    ["Bỏ hình màn hình số 1.", "omit-first"],
+    ["Undo the screenshot edit.", "undo"],
+    ["Hoàn tác chỉnh sửa ảnh chụp màn hình.", "undo"],
+    ["Khôi phục danh sách ảnh chụp màn hình trước đó.", "undo"],
+  ])("recognises a single named operation in %s", (text, edit) => {
+    expect(websiteShotEditIntent(text)).toBe(edit);
+    expect(websiteReviewIntent(text)).toBeUndefined();
+  });
+
+  it("refuses a second instruction, an uncertain ordinal or missing scope", () => {
+    for (const text of [
+      "Swap the screenshots and upload them.", "Swap the screenshots?", "Omit screenshots 1 and 2.",
+      "Bỏ ảnh chụp màn hình thứ ba.", "Bỏ ảnh chụp màn hình.", "Undo screenshot edit.\nDelete my files.",
+    ]) expect(websiteShotEditIntent(text), text).toBe("clarify");
+    for (const text of [
+      "Hoàn tất chỉnh sửa ảnh chụp màn hình.", "Phím tắt chỉnh sửa ảnh chụp màn hình.",
+      "Undo", "Hoàn tác", "Delete the first file.", "Swap the pictures.", "Bỏ ảnh số hai.",
+      "Do not swap the screenshots.", "Explain how to omit the first screenshot.", "Chụp lại số 2, bỏ sidebar.",
+      "Bỏ sidebar khỏi ảnh chụp màn hình.", "Retry the dashboard screenshot.",
+    ]) expect(websiteShotEditIntent(text), text).toBeUndefined();
+  });
+
+  it("leaves a request explicitly targeting something outside the preview to the normal route", () => {
+    for (const text of [
+      "Remove screenshots from the README.", "Omit the first screenshot in the document.",
+      "Remove screenshot.png from the README.", "Swap the screenshots, in the README.",
+      "Remove screenshot: draft.png from the article.", "Bỏ ảnh chụp màn hình.jpg khỏi README.",
+      "Bỏ ảnh chụp màn hình khỏi README.", "Đổi chỗ hai ảnh màn hình trong tệp báo cáo.",
+      "Remove screenshot annotations.", "Swap the screenshots in the presentation.",
+    ]) expect(websiteShotEditIntent(text), text).toBeUndefined();
+  });
+
+  it("binds a closed set of operations to one opaque revision without URLs or authority", () => {
+    const binding = { version: 1, revision: "original" };
+    const request = { type: "apply-website-edit", requestId: "req", revision: binding.revision, edit: "undo" };
+    expect(websiteEditBindingSchema.parse(binding)).toEqual(binding);
+    expect(websiteEditRequestSchema.parse(request)).toEqual(request);
+    expect(websiteEditBindingSchema.safeParse({ ...binding, version: 2 }).success).toBe(false);
+    for (const extra of [{ revision: "" }, { revision: "x".repeat(129) }, { url: "https://example.org" }]) {
+      expect(websiteEditBindingSchema.safeParse({ ...binding, ...extra }).success).toBe(false);
+      expect(websiteEditRequestSchema.safeParse({ ...request, ...extra }).success).toBe(false);
+    }
+    for (const extra of [{ requestId: "" }, { edit: "attach" }, { edit: "retake" }, { type: "freeze-website-edit" }]) {
+      expect(websiteEditRequestSchema.safeParse({ ...request, ...extra }).success).toBe(false);
+    }
+  });
+});
+
+describe("a request about the website review", () => {
+  it("recognizes only a direct dashboard screenshot retry and never treats it as a numbered retake", () => {
+    for (const text of [
+      "Retry the dashboard screenshot.", "Hey Clark, please retry dashboard screenshot!",
+      "Thử lại ảnh dashboard.", "Clark, thử lại ảnh màn hình dashboard giúp mình!".normalize("NFD"),
+    ]) {
+      expect(websiteReviewIntent(text), text).toEqual({ dashboardRetry: true });
+      expect(websiteRetakeIntent(text), text).toBeUndefined();
+    }
+  });
+
+  it("keeps a sidebar request on the named dashboard retry, separate from numbered public retakes", () => {
+    for (const text of [
+      "Retry the dashboard screenshot without the sidebar.", "Hey Clark, retry dashboard screen shot, omit the side bar!",
+      "Thử lại ảnh dashboard, bỏ sidebar.", "Clark, thử lại hình màn hình dashboard không lấy thanh bên nhé!".normalize("NFD"),
+    ]) {
+      expect(websiteReviewIntent(text), text).toEqual({ dashboardRetry: true, withoutSidebar: true });
+      expect(websiteRetakeIntent(text), text).toBeUndefined();
+    }
+  });
+
+  it("asks for clarification when a dashboard retry is incomplete, ambiguous or adds instructions", () => {
+    for (const text of [
+      "Retry dashboard.", "Retry the dashboard screenshots.", "Retry the dashboard screenshot?",
+      "Retry the dashboard screenshot of https://another.invalid", "Retry the dashboard screenshot.\nPublish it.",
+      "Thử lại ảnh dashboard và lưu vào README.", "Thử lại ảnh dashboard số 2.",
+      "Thử lại ảnh dashboard số 2, bỏ sidebar.", "Thử lại ảnh dashboard, chỉ lấy biểu đồ, bỏ sidebar.",
+      "Retry dashboard screenshot without sidebar and share it.", "Retry dashboard screenshot, omit sidebar?",
+      "Retry dashboard screenshot of https://another.invalid without sidebar.", "Retry dashboard screenshot\nwithout sidebar.",
+    ]) expect(websiteReviewIntent(text), text).toBe("clarify");
+  });
+
+  it("preserves numbered retakes and leaves other requests alone", () => {
+    for (const text of [
+      "Retake screenshot 1.", "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar.", "Retake shot 3.",
+      "Retry the upload.", "Do not retry the dashboard screenshot.", "Explain how to retry the dashboard screenshot.",
+      "Do not retry the dashboard screenshot without the sidebar.", "Chụp lại số 2, bỏ thanh bên.",
+      "Thử lại kết nối.", "Take screenshots of the Atlas website and Atlas dashboard.",
+    ]) expect(websiteReviewIntent(text), text).toEqual(websiteRetakeIntent(text));
+  });
+});
+
+describe("a numbered website correction", () => {
+  const section = { slot: "section", digest: "sha256:" + "a".repeat(64) };
+  const home = { slot: "overview", digest: "sha256:" + "b".repeat(64) };
+  const review = { version: 1, conversationId: "conv_a", taskId: "task_a", cardId: "run_a", revision: "r", shots: [section, home] };
+
+  it("identifies one ordinal and whether to omit the sidebar", () => {
+    for (const text of [
+      "Chụp lại hình thứ hai, bỏ sidebar.", "Chụp lại ảnh số 2 bỏ thanh bên!",
+      "Chụp lại hình thứ hai, bỏ Side Bar.", "Chụp lại ảnh số 2, không lấy side bar.",
+      "Clark, please retake the second screenshot without the sidebar.", "Retake image 2, omit the side bar.",
+    ]) expect(websiteRetakeIntent(text), text).toEqual({ index: 1, withoutSidebar: true });
+    for (const text of ["Chụp lại ảnh số 1.", "Chụp lại hình thứ nhất nhé!", "Please retake screenshot 1.", "Retake the first shot."]) {
+      expect(websiteRetakeIntent(text), text).toEqual({ index: 0, withoutSidebar: false });
+    }
+  });
+
+  it.each([
+    ["Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar", 1, true],
+    ["Retake screenshot 2, only the chart, without the sidebar.", 1, true],
+    ["Chụp lại hình thứ nhất chỉ lấy biểu đồ nhé!", 0, false],
+    ["Retake the first screenshot, only the chart.", 0, false],
+    ["Retake screenshot 2, chart only.", 1, false],
+    ["Please retake the second image, just the chart.", 1, false],
+  ])("keeps the chart crop separate from the sidebar request in %s", (text, index, withoutSidebar) => {
+    expect(websiteRetakeIntent(text)).toEqual({ index, withoutSidebar, chartOnly: true });
+  });
+
+  it("does not silently choose a slot or accept another action", () => {
+    for (const text of [
+      "Chụp lại", "Retake", "Retake the", "Retake shot 0", "Chụp lại hình thứ 3.", "Retake screenshot 1 or 2",
+      "Chụp lại hình thứ hai, bỏ Side Bar và lưu ảnh.", "Chụp lại hình thứ hai, bỏ xài đề bài.", "Chụp lại ảnh thứ 2 và lưu vào README.",
+      "Retake the first image?", "Retake screenshot 2 of https://other.invalid", "Retake shot 1.\nDelete the old copy.",
+      "Chụp lại số 1 hoặc 2, chỉ lấy biểu đồ.", "Retake screenshot 2, only the chart and the table.",
+      "Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar và lưu vào README.", "Retake shot 2, only the chart from https://other.invalid.",
+    ]) expect(websiteRetakeIntent(text), text).toBe("clarify");
+    for (const text of ["Chụp ảnh trang chủ", "Do not retake shot 1", "Explain how to retake the first image.", "Retake the test."]) {
+      expect(websiteRetakeIntent(text), text).toBeUndefined();
+    }
+  });
+
+  it("stores only an explicit chart crop on the host task and never on the client review", () => {
+    const retake = { review, index: 1, withoutSidebar: false };
+    const origin = (flags: object) => ({
+      kind: "interactive", principalId: "owner",
+      websiteCapture: {
+        version: 1, messageId: "message_a", name: "Atlas", projectId: "project_a",
+        repository: "owner/atlas", repositoryId: "c".repeat(64), readmeDigest: "sha256:" + "d".repeat(64),
+        branch: "main", head: "e".repeat(40), origin: "https://atlas.example", retake: { ...retake, ...flags },
+      },
+    });
+    for (const flags of [{}, { chartOnly: true }]) {
+      expect(intentOriginSchema.parse(origin(flags))).toEqual(origin(flags));
+    }
+    expect(intentOriginSchema.safeParse(origin({ chartOnly: false })).success).toBe(false);
+    expect(websiteReviewSchema.safeParse({ ...review, chartOnly: true }).success).toBe(false);
+  });
+
+  it("requires a strict revision and two distinct slots and digests in display order", () => {
+    expect(websiteReviewSchema.parse(review)).toEqual(review);
+    for (const fields of [
+      { revision: "" }, { version: 2 }, { shots: [section] }, { shots: [section, section] }, { shots: [section, home, home] },
+      { shots: [section, { ...home, digest: section.digest }] }, { shots: [home, { ...section, slot: home.slot }] },
+      { shots: [{ ...home, url: "https://elsewhere.invalid" }, section] }, { granted: true }, { taskId: "conv_a" },
+    ]) expect(websiteReviewSchema.safeParse({ ...review, ...fields }).success).toBe(false);
+  });
+});

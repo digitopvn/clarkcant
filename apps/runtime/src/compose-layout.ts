@@ -19,6 +19,9 @@ import {
   checkLayout,
   clipWithMarker,
   describeLayout,
+  mapText,
+  normalizeTableColumns,
+  readMap,
   readStatusCard,
   readTimeline,
   statusCardText,
@@ -43,7 +46,8 @@ import {
   rowsBySlotOf,
 } from "./compose-mini-app.ts";
 import { hostText } from "./host-text.ts";
-import { publishMiniAppData } from "./mini-app-data.ts";
+import { MAX_COMPOSED_PICTURES, publishMiniAppData } from "./mini-app-data.ts";
+import type { StatedDataset, StatedLayoutDataset } from "./stated-data.ts";
 
 /**
  * Composing a surface from a layout tree a model proposed.
@@ -65,7 +69,7 @@ export const LAYOUT_TEMPLATE_VERSION = "1";
 
 /** What a model writes for one node. A leaf names a catalog widget; containers nest. */
 export type ProposedLayoutNode =
-  | { kind: "widget"; widget: string; props: Record<string, unknown>; label?: string; on?: unknown[]; feed?: unknown[] }
+  | { kind: "widget"; widget: string; props: Record<string, unknown>; label?: string; pictureAlts?: string[]; on?: unknown[]; feed?: unknown[] }
   | { kind: "divider" }
   | { kind: LayoutContainerKind; label?: string; columns?: number; open?: boolean; children: ProposedLayoutNode[] };
 
@@ -88,8 +92,9 @@ const SLOT_BY_FAMILY: Readonly<Record<string, CompositionSlot>> = {
   list: "list",
   // A status, progress or details card shows what the model wrote in its props; it reads nothing from the node.
   status: "status",
-  // So does a timeline: its entries are its props.
+  // A timeline's entries and a map's features also come from their props.
   timeline: "timeline",
+  map: "map",
 };
 
 /** The media widgets the node has a source for: the newest imported image, or the person's imported pictures as a set. */
@@ -99,11 +104,45 @@ const PICTURE_SLOT_BY_DEFINITION: Readonly<Record<string, CompositionSlot>> = {
   "canvas.carousel@1": "pictures",
 };
 
-/** How many pictures a gallery or carousel holds, from its own props schema, so a set is cut to fit rather than refused. */
-function pictureLimit(definition: { propsSchema?: unknown }): number {
+/** How many pictures a gallery or carousel holds, from its own props schema. */
+export function pictureLimit(definition: { propsSchema?: unknown }): number {
   const schema = definition.propsSchema as { properties?: { imageRefs?: { maxItems?: unknown } } } | undefined;
   const max = schema?.properties?.imageRefs?.maxItems;
   return typeof max === "number" && Number.isInteger(max) && max > 0 ? max : 1;
+}
+
+/** Choose from this person's entire published set. Only the default newest-first set may be truncated. */
+function picturesForLeaf(
+  pictures: NonNullable<CompileInput["pictureRefs"]>,
+  alts: string[] | undefined,
+  limit: number,
+  where: string,
+  problems: string[],
+): CompileInput["pictureRefs"] {
+  if (pictures.length === 0) {
+    problems.push(`${where} asks for pictures, and there is no imported image on this node to show`);
+    return undefined;
+  }
+  if (alts === undefined) return pictures.slice(0, limit);
+  if (alts.length > limit) {
+    problems.push(`${where} pictureAlts exceeds this widget's limit of ${String(limit)} pictures`);
+    return undefined;
+  }
+  if (new Set(alts).size !== alts.length) {
+    problems.push(`${where} pictureAlts must not repeat a description`);
+    return undefined;
+  }
+  const selected = [];
+  for (const [index, alt] of alts.entries()) {
+    const matches = pictures.filter((picture) => picture.altText === alt);
+    if (matches.length !== 1) {
+      const reason = matches.length === 0 ? "does not match a recent import" : "is ambiguous among recent imports";
+      problems.push(`${where} pictureAlts[${String(index)}] ${reason}. Use an exact, unique description`);
+      return undefined;
+    }
+    selected.push(...matches);
+  }
+  return selected;
 }
 
 /** The widgets a layout leaf may name, for the model's instructions and for a refusal that lists them. */
@@ -173,7 +212,7 @@ function readWiring(value: unknown, name: "on" | "feed", max: number, where: str
 }
 
 const NODE_KEYS: Readonly<Record<string, readonly string[]>> = {
-  widget: ["kind", "widget", "props", "label", "on", "feed"],
+  widget: ["kind", "widget", "props", "label", "pictureAlts", "on", "feed"],
   divider: ["kind"],
   container: ["kind", "label", "columns", "open", "children"],
 };
@@ -211,12 +250,27 @@ function readNode(value: unknown, where: string, problems: string[]): ProposedLa
       problems.push(`${where} has props that are not an object`);
       return undefined;
     }
+    const pictureAlts = node.pictureAlts;
+    if (pictureAlts !== undefined) {
+      if (PICTURE_SLOT_BY_DEFINITION[node.widget.trim()] !== "pictures") {
+        problems.push(`${where} allows pictureAlts only on a gallery or carousel`);
+        return undefined;
+      }
+      if (
+        !Array.isArray(pictureAlts) || pictureAlts.length === 0 || pictureAlts.length > MAX_COMPOSED_PICTURES ||
+        pictureAlts.some((alt) => typeof alt !== "string" || alt.trim() === "")
+      ) {
+        problems.push(`${where} pictureAlts must list 1 to ${String(MAX_COMPOSED_PICTURES)} nonblank descriptions`);
+        return undefined;
+      }
+    }
     const on = readWiring(node.on, "on", MAX_GRAPH_RULES, where, problems);
     const feed = readWiring(node.feed, "feed", MAX_GRAPH_FEEDS, where, problems);
     return {
       kind: "widget",
       widget: node.widget.trim(),
       props: (node.props ?? {}) as Record<string, unknown>,
+      ...(pictureAlts === undefined ? {} : { pictureAlts }),
       ...(label === undefined ? {} : { label }),
       ...(on === undefined ? {} : { on }),
       ...(feed === undefined ? {} : { feed }),
@@ -259,6 +313,8 @@ export interface CompileLayoutInput {
   proposal: unknown;
   registry: CatalogRegistry;
   rowsBySlot: Partial<Record<CompositionSlot, Record<string, unknown>[]>>;
+  /** Only the names validated in this request, with the opaque ids the host reserved for them. */
+  statedDatasets?: ReadonlyMap<string, StatedLayoutDataset>;
   initialState: CompileInput["initialState"];
   imageRef?: { imageId: string; altText: string };
   /** The person's imported pictures, newest first, for a gallery or carousel leaf. */
@@ -327,22 +383,44 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
       problems.push(`${where} asks for an image, and there is no imported image on this node to show`);
       return undefined;
     }
-    if (slot === "pictures" && (input.pictureRefs ?? []).length === 0) {
-      problems.push(`${where} asks for pictures, and there is no imported image on this node to show`);
+    // Resolve pictures once so the props, stored rows and text describe exactly the same ordered set.
+    let pictures: CompileInput["pictureRefs"];
+    if (slot === "pictures") {
+      pictures = picturesForLeaf(input.pictureRefs ?? [], node.pictureAlts, pictureLimit(entry.definition), where, problems);
+      if (pictures === undefined) return undefined;
+    }
+    const requested = { ...fixedRegionProps(recipe, slot, input.locale), ...node.props };
+    const readsRows = slot === "table" || slot === "trend";
+    const name = node.props.datasetRef;
+    const stated = typeof name === "string" ? input.statedDatasets?.get(name) : undefined;
+    const hasStatedData = (input.statedDatasets?.size ?? 0) > 0;
+    if (readsRows && (name !== undefined || hasStatedData) && stated === undefined) {
+      problems.push(`${where} (${node.widget}) needs props.datasetRef naming a dataset in this call's top-level data`);
       return undefined;
     }
-
-    // A set is cut once, to what this widget holds, so its props, its stored rows and its text all name the same pictures.
-    const limit = slot === "pictures" ? pictureLimit(entry.definition) : undefined;
-    const props = leafProps(slot, { ...fixedRegionProps(recipe, slot, input.locale), ...node.props }, {
-      ...input,
-      ...(limit === undefined ? {} : { pictureRefs: (input.pictureRefs ?? []).slice(0, limit) }),
-    });
+    if (!readsRows && name !== undefined) {
+      problems.push(`${where} (${node.widget}) cannot use stated data. Remove props.datasetRef or use a table, bar, line or donut leaf`);
+      return undefined;
+    }
+    const props: Record<string, unknown> = stated === undefined
+      ? leafProps(slot, requested, pictures === undefined ? input : { ...input, pictureRefs: pictures })
+      : {
+          ...(slot === "table" ? { columns: stated.columns } : {}),
+          ...requested,
+          datasetRef: stated.datasetId,
+        };
     // Held to the whole schema — ranges, enums and item shapes — the same check every stored instance passes.
     const validation = validateProps(entry.definition, props);
     if (!validation.ok) {
       problems.push(`${where} (${entry.definition.id}) has props that do not fit its schema: ${validation.problems.join(", ")}`);
       return undefined;
+    }
+    if (stated !== undefined) {
+      const problem = statedLeafProblem(node, stated, props);
+      if (problem !== undefined) {
+        problems.push(`${where} (${node.widget}) with data.${stated.name}: ${problem}`);
+        return undefined;
+      }
     }
     const meaning = primitivePropsProblems(entry.definition.id, props);
     if (meaning.length > 0) {
@@ -360,7 +438,7 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
     const sectionId = `${slot}-${String(count)}`;
     for (const rule of node.on ?? []) on.push({ ...(rule as Record<string, unknown>), sectionId });
     for (const entry of node.feed ?? []) feed.push({ ...(entry as Record<string, unknown>), sectionId });
-    const rows = limit === undefined ? input.rowsBySlot[slot] : input.rowsBySlot[slot]?.slice(0, limit);
+    const rows = stated?.rows ?? pictures ?? input.rowsBySlot[slot];
     sections.push({
       sectionId,
       slot,
@@ -368,13 +446,21 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
       props,
       dataRefs: props.datasetRef === undefined ? [] : [String(props.datasetRef)],
       ...(rows === undefined ? {} : { rows }),
-      textAlternative: sectionText(entry.definition, slot, props, rows, input.locale),
+      textAlternative: stated === undefined
+        ? sectionText(entry.definition, slot, props, rows, input.locale)
+        : hostText(input.locale).miniApp.describeSavedRows(String(props.title || hostText(input.locale).miniApp.slotTitle.other), stated.rows.length),
     });
     return { kind: "widget", sectionId, ...(node.label === undefined ? {} : { label: node.label }) };
   };
 
   const layout = place(proposal, "layout");
   if (layout === undefined || problems.length > 0) return { ok: false, problems };
+  for (const dataset of input.statedDatasets?.values() ?? []) {
+    if (!sections.some((section) => section.dataRefs.includes(dataset.datasetId))) {
+      problems.push(`data.${dataset.name} is unused. Name it in a table or chart leaf's props.datasetRef or remove it`);
+    }
+  }
+  if (problems.length > 0) return { ok: false, problems };
   if (sections.length === 0) return { ok: false, problems: ["the layout places no widget"] };
   if (sections.length > MAX_COMPOSITION_SECTIONS) {
     return { ok: false, problems: [`the layout places ${String(sections.length)} widgets; at most ${String(MAX_COMPOSITION_SECTIONS)} are allowed`] };
@@ -395,6 +481,51 @@ export function compileLayout(input: CompileLayoutInput): CompileLayoutResult {
     textAlternative: clipWithMarker(describeLayout(layout, (sectionId) => textOf.get(sectionId) ?? ""), SNAPSHOT_TEXT_LIMIT),
     ...(graph.graph === undefined ? {} : { graph: graph.graph }),
   };
+}
+
+/** Refuse a missing field before a chart can fall back to a different numeric column. */
+function statedLeafProblem(
+  node: Extract<ProposedLayoutNode, { kind: "widget" }>,
+  dataset: StatedDataset,
+  props: Record<string, unknown>,
+): string | undefined {
+  if (node.widget === "canvas.table@1") {
+    const columns = normalizeTableColumns(props.columns, dataset.rows);
+    if (columns.length === 0) return "the table has no columns to show";
+    const missing = columns.find(({ key }) => !dataset.columns.includes(key));
+    if (missing !== undefined) return `column "${missing.key}" is missing from the rows`;
+    for (const feed of node.feed ?? []) {
+      const { op, field } = feed as Record<string, unknown>;
+      if (op === "filter-equals" && typeof field === "string" && !dataset.columns.includes(field)) {
+        return `filter field "${field}" is missing from the rows`;
+      }
+    }
+    return undefined;
+  }
+  const first = dataset.rows[0] ?? {};
+  const numeric = Object.keys(first).find((key) => typeof first[key] === "number") ?? "value";
+  const series = Array.isArray(props.series) ? props.series as string[] : [];
+  if (node.widget === "canvas.line@1" && series.length > 1) return "a line chart draws one series. Use a bar chart for multiple series";
+  const fields = new Set(series);
+  if (fields.size === 0) {
+    // Match defaultLineSeries in the renderer. Bar and donut always default to the first numeric field.
+    const countsRuns = typeof props.unit === "string" && (props.unit.includes("lần") || props.unit.includes("runs"));
+    fields.add(node.widget === "canvas.line@1" && countsRuns && typeof first.runs === "number" ? "runs" : numeric);
+  }
+  // A series feed can select any column with at least one number, even after the first render.
+  if (node.feed?.some((feed) => (feed as Record<string, unknown>).field === "series")) {
+    for (const key of dataset.columns) {
+      if (dataset.rows.some((row) => typeof row[key] === "number")) fields.add(key);
+    }
+  }
+  for (const key of fields) {
+    const index = dataset.rows.findIndex((row) => !Number.isFinite(row[key]));
+    if (index !== -1) return `rows[${String(index)}].${key} must be a finite numeric field for this chart`;
+  }
+  if (node.widget === "canvas.donut@1" && series.length > 0 && (series.length !== 1 || series[0] !== numeric)) {
+    return `a donut uses the first numeric field in rows[0] ("${numeric}")`;
+  }
+  return undefined;
 }
 
 /**
@@ -425,7 +556,7 @@ function graphOf(
   return problems.length > 0 ? { ok: false, problems } : { ok: true, graph: graph as CompositionGraph };
 }
 
-/** A leaf's text alternative: a status card or a timeline says what its props say, any other region what its rows hold. */
+/** A leaf's text alternative comes from its stated content or the rows the host supplied. */
 function sectionText(
   definition: Parameters<typeof describeSection>[0],
   slot: CompositionSlot,
@@ -436,6 +567,10 @@ function sectionText(
   if (slot === "timeline") {
     const timeline = readTimeline(props);
     if (timeline !== undefined) return timelineText(timeline, SECTION_TEXT_LIMIT);
+  }
+  if (slot === "map") {
+    const map = readMap(props);
+    if (map !== undefined) return mapText(map, SECTION_TEXT_LIMIT);
   }
   const kind = STATUS_CARD_KIND[definition.id];
   const card = kind === undefined ? undefined : readStatusCard(kind, props);
@@ -481,6 +616,7 @@ function slotFor(definitionId: string, family: string, wired: boolean, where: st
 
 export interface ComposeLayoutInput extends ComposeInput {
   layout: unknown;
+  statedDatasets?: readonly StatedDataset[];
   title?: string;
   /** The surface state the model declared, unread until the graph is checked. */
   state?: unknown;
@@ -505,11 +641,15 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
   const period = input.period ?? "week";
   const locale = composeLocale(deps, input.principalId);
   const published = publishMiniAppData(dataDepsOf(deps), { principalId: input.principalId, period, timezone, locale });
+  const statedDatasets = new Map(
+    input.statedDatasets?.map((dataset) => [dataset.name, { ...dataset, datasetId: deps.newId("stated") }]),
+  );
 
   const compiled = compileLayout({
     proposal: input.layout,
     registry: deps.registry,
     rowsBySlot: rowsBySlotOf(published),
+    statedDatasets,
     initialState: { period, timezone },
     ...(published.imageRefs[0] === undefined ? {} : { imageRef: published.imageRefs[0] }),
     pictureRefs: published.pictureRefs,
@@ -524,6 +664,7 @@ export function composeLayout(deps: ComposeDeps, input: ComposeLayoutInput): Com
     templateId: LAYOUT_TEMPLATE_ID,
     templateVersion: LAYOUT_TEMPLATE_VERSION,
     sections: compiled.sections,
+    statedDatasets: [...statedDatasets.values()],
     layout: compiled.layout,
     ...(compiled.graph === undefined ? {} : { graph: compiled.graph }),
     period,

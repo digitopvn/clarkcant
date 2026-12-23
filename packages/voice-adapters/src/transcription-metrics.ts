@@ -45,6 +45,17 @@ export interface TranscriptScore {
   preservation: Partial<Record<BenchmarkTermKind, { preserved: number; total: number; rate: number }>>;
   /** Utterances whose hypothesis equals the reference after whitespace is collapsed. */
   exactUtteranceRate: number;
+  /**
+   * Utterances whose hypothesis equals the reference once whitespace is collapsed, case is folded over the whole
+   * utterance, and trailing `. , ! ? ; : …` are dropped.
+   *
+   * A real recognizer capitalises the first word and closes the sentence with a full stop, which the strict measure
+   * counts as a miss on every utterance. Case is folded everywhere, not only on the first word, so this measure also
+   * forgives identifier casing (`useeffect` for `useEffect`); the case-sensitive technical term error rate is what
+   * still counts that. Punctuation inside the utterance and every other character must match, so it sits beside the
+   * strict measure rather than replacing it.
+   */
+  audioExactUtteranceRate: number;
 }
 
 /** Words for WER: lower case, punctuation at the edges of a word dropped, punctuation inside one (a path) kept. */
@@ -87,14 +98,21 @@ export function characterErrorRate(reference: string, hypothesis: string): numbe
   return editDistance(expected, characters(hypothesis)) / expected.length;
 }
 
-/** Whether `term` appears in `text` exactly, case included, not as part of a longer word. */
-export function termPreserved(term: string, text: string): boolean {
+// Code separators can join two words into one target. A sentence-ending period still delimits the target.
+const LEFT_CONTINUATION = /(?:[\p{L}\p{M}\p{N}_$/@#\\+-]|[\p{L}\p{M}\p{N}][.:]|\?\.|::)$/u;
+const RIGHT_CONTINUATION = /^(?:[\p{L}\p{M}\p{N}_$/@#\\+-]|[.:][\p{L}\p{M}\p{N}]|\?\.|::)/u;
+
+/** A vocabulary component can be spoken within a longer name, but is not an exact target on its own. */
+export function termPreserved(term: string, text: string, boundary: "identifier" | "word" = "identifier"): boolean {
+  if (term === "") return false;
   const haystack = text.normalize("NFC");
   const needle = term.normalize("NFC");
   for (let at = haystack.indexOf(needle); at !== -1; at = haystack.indexOf(needle, at + 1)) {
-    const before = haystack[at - 1];
-    const after = haystack[at + needle.length];
-    if ((before === undefined || !/[\p{L}\p{N}_]/u.test(before)) && (after === undefined || !/[\p{L}\p{N}_]/u.test(after))) return true;
+    const left = haystack.slice(0, at);
+    const right = haystack.slice(at + needle.length);
+    if (boundary === "word") {
+      if (!/[\p{L}\p{M}\p{N}_]$/u.test(left) && !/^[\p{L}\p{M}\p{N}_]/u.test(right)) return true;
+    } else if (!LEFT_CONTINUATION.test(left) && !RIGHT_CONTINUATION.test(right)) return true;
   }
   return false;
 }
@@ -105,6 +123,7 @@ export function scoreTranscripts(items: readonly ScoredTranscript[]): Transcript
   let characterEdits = 0;
   let referenceCharacters = 0;
   let exact = 0;
+  let audioTolerantExact = 0;
   let termsTotal = 0;
   let termsLost = 0;
   const preservation: TranscriptScore["preservation"] = {};
@@ -116,7 +135,8 @@ export function scoreTranscripts(items: readonly ScoredTranscript[]): Transcript
     const expected = characters(item.reference);
     characterEdits += editDistance(expected, characters(item.hypothesis));
     referenceCharacters += expected.length;
-    if (collapse(item.reference) === collapse(item.hypothesis)) exact += 1;
+    if (strictExact(item.reference, item.hypothesis)) exact += 1;
+    if (audioExact(item.reference, item.hypothesis)) audioTolerantExact += 1;
     for (const term of item.terms) {
       const kept = termPreserved(term.text, item.hypothesis);
       termsTotal += 1;
@@ -136,7 +156,19 @@ export function scoreTranscripts(items: readonly ScoredTranscript[]): Transcript
     technicalTermErrorRate: termsTotal === 0 ? 0 : termsLost / termsTotal,
     preservation,
     exactUtteranceRate: items.length === 0 ? 0 : exact / items.length,
+    audioExactUtteranceRate: items.length === 0 ? 0 : audioTolerantExact / items.length,
   };
+}
+
+/** Equal once whitespace is collapsed, and in nothing else. */
+export function strictExact(reference: string, hypothesis: string): boolean {
+  return collapse(reference) === collapse(hypothesis);
+}
+
+/** Equal once whitespace is collapsed, the whole utterance is lower-cased and trailing `. , ! ? ; : …` are dropped. */
+export function audioExact(reference: string, hypothesis: string): boolean {
+  const fold = (text: string): string => collapse(text).toLowerCase().replace(/[\s.,!?;:…]+$/u, "");
+  return fold(reference) === fold(hypothesis);
 }
 
 function collapse(text: string): string {

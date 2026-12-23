@@ -1,4 +1,6 @@
+import { execFileSync } from "node:child_process";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page, type Request } from "@playwright/test";
@@ -62,6 +64,21 @@ function nextMessage(page: Page): Promise<Request> {
   return page.waitForRequest((request) => request.method() === "POST" && /\/messages(\/stream)?$/u.test(request.url()));
 }
 
+test("a bare slash lists the person's skills beside the node's commands", async ({ page }) => {
+  await openApp(page);
+  await composer(page).click();
+  await page.keyboard.type("/");
+
+  await expect(picker(page)).toBeVisible();
+  // However many commands the node has, its skills are not pushed out of the first list.
+  await expect(picker(page).locator('[data-reference-kind="command"][data-reference-option="new"]')).toBeVisible();
+  await expect(option(page, "release-notes")).toBeVisible();
+  await expect(option(page, "review")).toBeVisible();
+  await expect(picker(page).locator('[data-reference-kind="skill"]')).toHaveCount(3);
+  await page.keyboard.press("Escape");
+  await expect(composer(page)).toHaveValue("/");
+});
+
 test("a skill chosen after a slash with the keyboard is sent, shown and briefed to the turn", async ({ page }) => {
   await openApp(page);
   await composer(page).click();
@@ -100,6 +117,44 @@ test("a skill chosen after a slash with the keyboard is sent, shown and briefed 
   await expect(reply).toContainText("Tham chiếu là con trỏ, không phải quyền");
   // The message was sent: its chip went with it.
   await expect(page.locator("[data-reference-chips]")).toHaveCount(0);
+});
+
+test("a skill named like a command is invoked when its row is chosen, and the command does not run", async ({ page }) => {
+  await openApp(page);
+  await composer(page).click();
+  await page.keyboard.type("/new");
+
+  // The fixture node has a skill called `new` beside the `/new` command: both rows, the command first.
+  const commandRow = picker(page).locator('[data-reference-kind="command"][data-reference-option="new"]');
+  const skillRow = picker(page).locator('[data-reference-kind="skill"][data-reference-option="new"]');
+  await expect(commandRow).toContainText("/new");
+  // The skill's row shows what choosing it writes, which no command can be read from.
+  await expect(skillRow).toContainText("/skill:new");
+
+  await skillRow.click();
+  await expect(composer(page)).toHaveValue("/skill:new ");
+  await expect(page.locator('[data-reference-chip="new"]')).toContainText("/skill:new");
+
+  await page.keyboard.type("một app ghi chú");
+  const sent = nextMessage(page);
+  await page.keyboard.press("Enter");
+  const request = await sent;
+  const body = request.postDataJSON() as { text: string; references?: { items: { kind: string; skillId?: string }[] } };
+  expect(body.text).toBe("/skill:new một app ghi chú");
+  expect(body.references?.items).toEqual([expect.objectContaining({ kind: "skill", skillId: "new", label: "new" })]);
+
+  // The turn was briefed with the skill's instructions: the skill was invoked.
+  const reply = page.locator('.cc-row[data-role="assistant"]').last();
+  await expect(reply).toContainText("Fixture: lượt này được đưa phần tham chiếu sau.");
+  await expect(reply).toContainText('<skill name="new">');
+  await expect(reply).toContainText("ba gạch đầu dòng");
+  // And `/new` did not run: no host answer, no move to a fresh conversation.
+  const answered = (await (await request.response())?.text()) ?? "";
+  expect(answered).not.toContain("nav.home");
+  await expect(page.locator(".cc-row").filter({ hasText: /Đã mở cuộc trò chuyện mới|Started a new conversation/u })).toHaveCount(0);
+  const userRow = page.locator('.cc-row[data-role="user"]').last();
+  await expect(userRow).toContainText("một app ghi chú");
+  await expect(userRow.locator('[data-reference-block="new"]')).toContainText("/skill:new");
 });
 
 test("a file inside a project is reached by opening folders with Tab and sent with Enter", async ({ page }) => {
@@ -159,6 +214,181 @@ test("Escape closes the picker and leaves the draft as it was", async ({ page })
   await expect(picker(page)).toHaveCount(0);
 });
 
+/** Keep the approved fixture on main. Only dev has both spellings of the spoken name. */
+function demoGit(...args: string[]) {
+  return execFileSync("git", args, {
+    cwd: DEMO, windowsHide: true, encoding: "utf8",
+    env: {
+      PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, WINDIR: process.env.WINDIR,
+      GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null",
+      GIT_AUTHOR_NAME: "Test", GIT_COMMITTER_NAME: "Test",
+      GIT_AUTHOR_EMAIL: "test@example.invalid", GIT_COMMITTER_EMAIL: "test@example.invalid",
+    },
+  }).trim();
+}
+
+test("a local project alias follows the chosen repository across reload and can be removed", async ({ page }) => {
+  const metadata = join(DEMO, ".git");
+  mkdirSync(metadata);
+  try {
+    demoGit("init", "--initial-branch=main");
+    demoGit("add", ".");
+    demoGit("commit", "-m", "initial");
+    await openApp(page);
+    const reply = page.locator('.cc-row[data-role="assistant"]').last();
+    async function ask(command: string) {
+      await composer(page).fill("@demo");
+      await option(page, "demo-app").click();
+      await expect(page.locator('[data-reference-chip="demo-app"]')).toBeVisible();
+      await composer(page).press("End");
+      await page.keyboard.insertText(command);
+      await expect(composer(page)).toHaveValue("@demo-app " + command);
+      const sent = nextMessage(page);
+      await composer(page).press("Enter");
+      expect((await (await sent).response())?.status()).toBe(200);
+    }
+    await ask("thêm tên gọi Đám Mây");
+    await expect(reply).toContainText("Đã thêm tên gọi “Đám Mây” cho demo-app");
+    await page.reload();
+    await ask("list project aliases");
+    await expect(reply).toContainText("Tên gọi của demo-app gồm “Đám Mây”");
+    await ask("bỏ tên gọi Đám Mây");
+    await expect(reply).toContainText("Đã bỏ tên gọi “Đám Mây” cho demo-app");
+    await ask("xem tên gọi");
+    await expect(reply).toContainText("demo-app chưa có tên gọi khác");
+
+    async function lookup() {
+      await composer(page).fill("Tìm dự án đám mây trên máy này.");
+      const sent = nextMessage(page);
+      await composer(page).press("Enter");
+      expect((await (await sent).response())?.status()).toBe(200);
+    }
+    await lookup();
+    await expect(reply).toContainText("chưa xác minh");
+    await ask("nhớ dự án này là “Đám Mây”");
+    await expect(reply).toContainText("bỏ tên gọi Đám Mây");
+    await page.reload();
+    await lookup();
+    await expect(reply).toContainText("Đã tìm thấy dự án Git “Đám Mây” tại “workspace/demo-app”");
+    await ask("bỏ tên gọi Đám Mây");
+    await expect(reply).toContainText("Đã bỏ tên gọi “Đám Mây” cho demo-app");
+    await lookup();
+    await expect(reply).toContainText("chưa xác minh");
+    expect(demoGit("status", "--porcelain")).toBe("");
+  } finally {
+    await rm(metadata, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  }
+});
+
+// Chromium keeps recording while Git checks the branch. The fixture treats each second of
+// PCM16 at 16 kHz as another utterance, which would interrupt the lookup.
+async function limitMicrophoneToOneUtterance(page: Page) {
+  let remaining = 32_000;
+  const userFinals: unknown[] = [];
+  await page.routeWebSocket(`ws://127.0.0.1:${NODE_PORT}/voice`, (socket) => {
+    const server = socket.connectToServer();
+    socket.onMessage((frame) => {
+      if (typeof frame === "string") return server.send(frame);
+      if (remaining === 0) return;
+      const audio = frame.subarray(0, remaining);
+      remaining -= audio.byteLength;
+      server.send(audio);
+    });
+    server.onMessage((frame) => {
+      socket.send(frame);
+      if (typeof frame !== "string") return;
+      const message = JSON.parse(frame) as Record<string, unknown>;
+      if (message["type"] === "transcript" && message["role"] === "user" && message["final"] === true) {
+        userFinals.push(message["text"]);
+      }
+    });
+  });
+  return userFinals;
+}
+
+test("the project microphone checks the corrected branch and keeps the unsent draft through a spelling choice", async ({ page, request }) => {
+  await checkProjectBranch(page, request, "Giao Claude sửa get user ID trên main, à không, nhánh dev.");
+});
+
+test("the project microphone checks chi nhánh against the selected project and keeps the original words", async ({ page, request }) => {
+  await checkProjectBranch(page, request, "Sửa get user ID chi nhánh dev.");
+});
+
+async function checkProjectBranch(page: Page, request: APIRequestContext, words: string) {
+  const created: string[] = [];
+  try {
+    // This node already indexed demo-app. Add only temporary directories, never replace an existing checkout.
+    for (const path of [join(DEMO, ".git"), join(DEMO, "names")]) {
+      mkdirSync(path);
+      created.push(path);
+    }
+    demoGit("init", "--initial-branch=main");
+    writeFileSync(join(DEMO, "names", "account.ts"), "export function getUserId() { return 1; }\n");
+    demoGit("add", ".");
+    demoGit("commit", "-m", "initial");
+    demoGit("checkout", "-qb", "dev");
+    writeFileSync(join(DEMO, "names", "legacy.ts"), "export const getUserID = () => 2;\n");
+    demoGit("add", "names/legacy.ts");
+    demoGit("commit", "-m", "include older spelling");
+    const revision = demoGit("rev-parse", "dev");
+    demoGit("checkout", "-q", "main");
+
+    const userFinals = await limitMicrophoneToOneUtterance(page);
+    await openApp(page);
+    // No earlier conversation supplied either spelling.
+    await expect(page.locator('.cc-row[data-role="user"]')).toHaveCount(0);
+
+    const projectMic = page.locator("[data-voice-project-open]");
+    await composer(page).fill("Bản nháp cho @demo");
+    await expect(option(page, "demo-app")).toHaveAttribute("data-reference-kind", "project");
+    await expect(projectMic).toHaveCount(0);
+    await option(page, "demo-app").click();
+    const draft = "Bản nháp cho @demo-app ";
+    await expect(composer(page)).toHaveValue(draft);
+    await expect(projectMic).toHaveAccessibleDescription("@demo-app");
+    await expect(page.locator('button[data-voice-open="true"]')).toBeVisible();
+
+    const scripted = await request.post(`${GATEWAY}/voice-fixture/words`, { headers: authorized(), data: { words } });
+    expect(scripted.status()).toBe(200);
+    await projectMic.click();
+    await expect(page.locator("[data-voice-project]")).toHaveText("@demo-app");
+    await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+    const card = page.locator('[data-host-card="question"]');
+    await expect(card).toContainText("demo-app trên nhánh dev", { timeout: 20_000 });
+    await page.locator("[data-voice-end]").click();
+    await expect(composer(page)).toBeFocused();
+    expect(userFinals).toEqual([words]);
+    await expect(composer(page)).toHaveValue(draft);
+
+    const spoken = page.locator('.cc-row[data-role="user"]').filter({ hasText: words });
+    await expect(spoken.locator('[data-reference-block="demo-app"]')).toContainText("@demo-app");
+    await expect(card.locator("[data-question-option]")).toHaveText(["1. getUserId names/account.ts", "2. getUserID names/legacy.ts"]);
+    const response = page.waitForResponse((reply) => reply.request().method() === "POST" && reply.url().endsWith("/answer"));
+    await card.getByRole("button", { name: "2. getUserID names/legacy.ts", exact: true }).click();
+    await expect(card).toHaveAttribute("data-question-outcome", "answered");
+    await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText(
+      `getUserID · names/legacy.ts · demo-app · dev (${revision.slice(0, 12)})`,
+    );
+    expect(await (await response).json()).toMatchObject({ timeline: { metadata: { taskCount: 0 } } });
+    await expect(composer(page)).toHaveValue(draft);
+    await expect(page.locator('[data-reference-chip="demo-app"]')).toBeVisible();
+    expect(demoGit("branch", "--show-current")).toBe("main");
+    expect(demoGit("status", "--porcelain")).toBe("");
+    expect(demoGit("rev-parse", "dev")).toBe(revision);
+
+    // A later instruction can never silently switch back to main when dev has advanced.
+    demoGit("branch", "-f", "dev", "main");
+    await page.locator('[data-reference-remove="demo-app"]').click();
+    await composer(page).fill("Giao Pi sửa tệp vừa chọn để trả về số ba.");
+    await composer(page).press("Enter");
+    await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText("Chưa bắt đầu sửa", { timeout: 15_000 });
+    expect(demoGit("worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+    expect(demoGit("status", "--porcelain")).toBe("");
+  } finally {
+    await Promise.all(created.map((path) => rm(path, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })));
+  }
+}
+
 test("the pointer chooses a row and opens a folder, and removing a chip takes its token out", async ({ page }) => {
   await openApp(page);
   await composer(page).click();
@@ -172,7 +402,8 @@ test("the pointer chooses a row and opens a folder, and removing a chip takes it
   await expect(page.locator('[data-reference-chip="demo-app/docs"]')).toBeVisible();
   await expect(composer(page)).toBeFocused();
 
-  await page.keyboard.type("và /");
+  // A bare slash fills the capped list with host commands first, so the skill is narrowed to by name.
+  await page.keyboard.type("và /rel");
   await option(page, "release-notes").click();
   await expect(composer(page)).toHaveValue("@demo-app/docs và /release-notes ");
   await expect(page.locator("[data-reference-chip]")).toHaveCount(2);

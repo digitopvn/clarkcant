@@ -4,16 +4,36 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { type Instant, LAYOUT_COMPOSITION_SCHEMA_VERSION, MAX_LAYOUT_DEPTH } from "@clarkcant/contracts";
-import { appendMessage, findBundleForMessage, findCompositionByMessage, insertLocalImage, type Database } from "@clarkcant/storage";
+import {
+  type ConversationId,
+  type Instant,
+  type Principal,
+  LAYOUT_COMPOSITION_SCHEMA_VERSION,
+  MAP_ID,
+  MAX_LAYOUT_DEPTH,
+  MAX_MAP_VERTICES,
+  SECTION_TEXT_LIMIT,
+} from "@clarkcant/contracts";
+import type { ModelTurnEvent } from "@clarkcant/core";
+import { FakePiAdapter, type WorkerEvent } from "@clarkcant/pi-adapter";
+import {
+  type Database,
+  appendMessage,
+  findBundleForMessage,
+  findCompositionByInstance,
+  findCompositionByMessage,
+  getPresentationBundle,
+  insertLocalImage,
+  tombstonePresentationBundle,
+} from "@clarkcant/storage";
 import { definitionDigest } from "@clarkcant/widget-host";
 
-import { type ComposeDeps } from "../src/compose-mini-app.ts";
+import { type ComposeDeps, rowsBySlotOf } from "../src/compose-mini-app.ts";
 import { compileLayout, composeLayout } from "../src/compose-layout.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
-import { rowsBySlotOf } from "../src/compose-mini-app.ts";
 import { publishMiniAppData } from "../src/mini-app-data.ts";
-import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { createModelTurn } from "../src/model-turn.ts";
+import { bootNodeServices, buildTimeline, type NodeServices } from "../src/services.ts";
 import { buildViewCatalog } from "../src/view-catalog.ts";
 
 /**
@@ -121,10 +141,8 @@ describe("compiling a proposed layout", () => {
     expect(result.textAlternative).toContain("Chi tiết theo ngày:");
   });
 
-  it("puts the host's data reference over one a model wrote", () => {
-    const result = compile(leaf("canvas.metrics@1", { datasetRef: "inline:someone-else" }));
-    expect(result.ok).toBe(true);
-    if (result.ok) expect(result.sections[0]?.props.datasetRef).toBe("inline:metrics:week");
+  it.each(["canvas.metrics@1", "canvas.calendar@1"])("refuses an explicit source on %s even without top-level data", (widget) => {
+    expect(problemsOf(leaf(widget, { datasetRef: "inline:someone-else" }))).toContain("props.datasetRef");
   });
 
   it("refuses a tree past the bounds, before reading any of it", () => {
@@ -166,15 +184,49 @@ describe("compiling a proposed layout", () => {
   });
 });
 
+describe("placing a map in a layout", () => {
+  const point = { id: "hanoi", label: "Hà Nội", geometry: { type: "Point", coordinates: [105.8342, 21.0278] } };
+
+  it("keeps the features and a bounded, readable alternative in history without adding actions", () => {
+    const features = Array.from({ length: 50 }, (_, index) => ({ ...point, id: `place-${String(index)}` }));
+    const props = { title: "Places", features };
+    const outcome = composeLayout(compose, {
+      conversationId: CONVERSATION,
+      messageId: "msg_map",
+      principalId: PRINCIPAL,
+      intent: "",
+      layout: leaf(MAP_ID, props),
+    });
+    expect(outcome).toMatchObject({ ok: true });
+    const bundle = findBundleForMessage(db(), "msg_map", PRINCIPAL);
+    expect(bundle?.composition.actions).toEqual([]);
+    const section = bundle?.sections[0];
+    expect(section).toMatchObject({ sectionId: "map-1", slot: "map", definitionRef: { id: MAP_ID }, props, dataRefs: [] });
+    expect(section?.textAlternative).toContain("Places:\n- Hà Nội (point) — lat 21.0278, lon 105.8342");
+    expect(section?.textAlternative).toContain("… (shortened)");
+    expect(section?.textAlternative.length).toBeLessThanOrEqual(SECTION_TEXT_LIMIT);
+  });
+
+  it("refuses invalid geometry, ambiguous feature ids and URLs even in otherwise valid text fields", () => {
+    const invalid = { ...point, geometry: { type: "Point", coordinates: [181, 21] } };
+    const line = { ...point, geometry: { type: "LineString", coordinates: Array.from({ length: MAX_MAP_VERTICES + 1 }, () => [105, 21]) } };
+    expect(problemsOf(leaf(MAP_ID, { features: [invalid] }))).toContain("longitude");
+    expect(problemsOf(leaf(MAP_ID, { features: [line] }))).toContain(`at most ${String(MAX_MAP_VERTICES)} positions`);
+    expect(problemsOf(leaf(MAP_ID, { features: [point, point] }))).toContain("feature ids repeat");
+    expect(problemsOf(leaf(MAP_ID, { features: [point], tileUrl: "https://tiles.example/" }))).toContain("tileUrl");
+    expect(problemsOf(leaf(MAP_ID, { features: [{ ...point, description: "https://example.test/" }] }))).toContain("map props carry no URLs");
+  });
+});
+
 describe("placing the person's pictures in a layout", () => {
   /** Imported pictures, oldest first, so the newest is the last one named here. */
-  function importPictures(count: number): string[] {
+  function importPictures(count: number, descriptions: string[] = [], ownerPrincipalId: string = PRINCIPAL): string[] {
     const ids: string[] = [];
     for (let index = 0; index < count; index += 1) {
-      const imageId = `image_layout_${String(index).padStart(2, "0")}`;
+      const imageId = `image_layout_${ownerPrincipalId}_${String(index).padStart(2, "0")}`;
       insertLocalImage(db(), {
         imageId,
-        ownerPrincipalId: PRINCIPAL,
+        ownerPrincipalId,
         nodeId: services.runtime.identity.nodeId,
         artifactId: `art_${imageId}`,
         mimeType: "image/png",
@@ -182,7 +234,7 @@ describe("placing the person's pictures in a layout", () => {
         width: 1,
         height: 1,
         digest: `sha256:${imageId}`,
-        altText: `Picture ${String(index)}`,
+        altText: descriptions[index] ?? `Picture ${String(index)}`,
         blobPath: `unused-${imageId}`,
         createdAt: new Date(Date.parse(AT) + index * 1000).toISOString() as Instant,
       });
@@ -225,6 +277,73 @@ describe("placing the person's pictures in a layout", () => {
     expect(carousel?.textAlternative).not.toContain("Picture 5");
     expect(gallery?.rows).toHaveLength(30);
     expect(gallery?.textAlternative).toContain("Hình ảnh đã nhập: Picture 29; Picture 28");
+  });
+
+  it("stores each leaf's chosen imports in order, including pictures older than the carousel's default set", async () => {
+    const ids = importPictures(30, ["Cầu tàu", "Đồng lúa", "Hải đăng"]);
+    const overview = buildViewCatalog(services.conductor, compose).find((view) => view.id === "canvas.overview@1");
+    if (overview === undefined) throw new Error("no composed view");
+    const pick = { op: "map-field", key: "place", field: "selectedIndex", map: { "0": "pier", "1": "lighthouse" } };
+    const layout = {
+      kind: "stack",
+      children: [
+        {
+          ...leaf("canvas.carousel@1", { title: "Bờ biển", imageRefs: ["image_someone_else"], alts: ["Wrong"] }),
+          pictureAlts: ["Cầu tàu", "Hải đăng"],
+          on: [{ event: "media.select", steps: [pick] }],
+        },
+        { ...leaf("canvas.gallery@1"), pictureAlts: ["Đồng lúa"] },
+      ],
+    };
+    await overview.build({
+      props: { layout, state: { place: { type: "string", initial: "" } } },
+      caption: "",
+      at: AT,
+      principal: { principalId: PRINCIPAL, kind: "user", nodeId: services.runtime.identity.nodeId as never },
+      messageId: "msg_chosen_pictures",
+      conversationId: CONVERSATION,
+    });
+    const bundle = findBundleForMessage(db(), "msg_chosen_pictures", PRINCIPAL);
+    expect(bundle?.sections[0]?.props).toEqual({ title: "Bờ biển", imageRefs: [ids[0], ids[2]], alts: ["Cầu tàu", "Hải đăng"] });
+    expect(bundle?.sections[0]?.rows).toEqual([{ imageId: ids[0], altText: "Cầu tàu" }, { imageId: ids[2], altText: "Hải đăng" }]);
+    expect(bundle?.sections[0]?.textAlternative).toBe("Hình ảnh đã nhập: Cầu tàu; Hải đăng");
+    expect(bundle?.sections[1]?.props).toEqual({ imageRefs: [ids[1]], alts: ["Đồng lúa"] });
+    expect(bundle?.sections[1]?.rows).toEqual([{ imageId: ids[1], altText: "Đồng lúa" }]);
+    expect(bundle?.sections[1]?.textAlternative).toBe("Hình ảnh đã nhập: Đồng lúa");
+    expect(bundle?.composition.graph?.on).toEqual([{ sectionId: "pictures-1", event: "media.select", steps: [pick] }]);
+    expect(JSON.stringify(bundle)).not.toContain("pictureAlts");
+  });
+
+  it("refuses invalid, missing or ambiguous choices without substituting recent pictures", () => {
+    const ids = importPictures(49, ["Outside the published set", "Harbor", "Harbor"]);
+    const gallery = (pictureAlts: unknown) => ({ ...leaf("canvas.gallery@1"), pictureAlts });
+    for (const invalid of [null, "Picture 3", [], [" "], [3], [ids[3]], ["picture 3"], ["Picture 3", "Missing"], ["Outside the published set"]]) {
+      expect(problemsOf(gallery(invalid))).toContain("pictureAlts");
+    }
+    expect(problemsOf(gallery(["Harbor"]))).toContain("ambiguous");
+    expect(problemsOf(gallery(["Picture 3", "Picture 3"]))).toContain("repeat");
+    expect(problemsOf({ ...leaf("canvas.metrics@1"), pictureAlts: ["Picture 3"] })).toContain("gallery or carousel");
+    const many = Array.from({ length: 49 }, (_, index) => `Picture ${String(index)}`);
+    expect(problemsOf(gallery(many))).toContain("48");
+    expect(problemsOf({ ...leaf("canvas.carousel@1"), pictureAlts: many.slice(3, 28) })).toContain("24");
+  });
+
+  it("only matches the requesting person's descriptions and keeps no partial layout on a miss", () => {
+    const [own] = importPictures(1, ["Station"]);
+    importPictures(2, ["Station", "Beach"], "prin_other");
+    const gallery = { ...leaf("canvas.gallery@1"), pictureAlts: ["Station"] };
+    const result = compile(gallery);
+    expect(result).toMatchObject({ ok: true, sections: [{ props: { imageRefs: [own] } }] });
+    const outcome = composeLayout(compose, {
+      principalId: PRINCIPAL,
+      conversationId: CONVERSATION,
+      messageId: "msg_other_picture",
+      intent: "",
+      layout: { kind: "stack", children: [gallery, { ...gallery, pictureAlts: ["Beach"] }] },
+    });
+    expect(outcome).toMatchObject({ ok: false, code: "COMPILE_FAILED", problems: [expect.stringContaining("layout.2 pictureAlts[0]")] });
+    expect(findCompositionByMessage(db(), "msg_other_picture", PRINCIPAL)).toBeUndefined();
+    expect(findBundleForMessage(db(), "msg_other_picture", PRINCIPAL)).toBeUndefined();
   });
 
   it("refuses a gallery or carousel when the node holds no picture to show", () => {
@@ -275,6 +394,28 @@ describe("storing a proposed layout", () => {
     expect(count("surface_compositions")).toBe(1);
   });
 
+  it("recovers a layout without a tool receipt beside an older list, and respects removal of its bundle", async () => {
+    const messageId = "msg_legacy";
+    const list = buildViewCatalog(services.conductor).find((view) => view.id === "canvas.list@1");
+    if (list === undefined) throw new Error("no list view");
+    await list.build({
+      conversationId: CONVERSATION,
+      messageId,
+      principal: { principalId: PRINCIPAL, kind: "user", nodeId: services.runtime.identity.nodeId } as Principal,
+      props: { items: [{ id: "a", title: "A" }] },
+      at: AT,
+      caption: "",
+    });
+    const request = { conversationId: CONVERSATION, messageId, principalId: PRINCIPAL, intent: "", layout: DASHBOARD };
+    const first = composeLayout(compose, request);
+    if (!first.ok) throw new Error(first.message);
+    expect(composeLayout(compose, request)).toEqual(first);
+    expect(tombstonePresentationBundle(db(), first.bundleId, "source removed", AT)).toBe(true);
+    expect(composeLayout(compose, request)).toMatchObject({ ok: false, code: "PERSIST_FAILED" });
+    expect(count("surface_compositions")).toBe(1);
+    expect(count("presentation_bundles")).toBe(1);
+  });
+
   it("gives each filter in a tree its own binding", () => {
     const outcome = composeLayout(compose, {
       conversationId: CONVERSATION,
@@ -320,10 +461,186 @@ describe("storing a proposed layout", () => {
 });
 
 describe("a model proposing a layout through show_view", () => {
+  async function runViews(messageId: string, adapter: FakePiAdapter, events: ModelTurnEvent[] = []) {
+    const { nodeId, ownerPrincipalId } = services.runtime.identity;
+    const principal = { kind: "user", principalId: ownerPrincipalId, nodeId } as Principal;
+    const turn = await createModelTurn({
+      env: { CC_MODEL_PROVIDER: "test-provider", CC_MODEL_ID: "test-model" },
+      cwd: dir,
+      adapter,
+      fallbackModels: async () => [{ provider: "other-provider", id: "other-model" }],
+      views: () => buildViewCatalog(services.conductor, compose),
+    });
+    if (turn === undefined) throw new Error("no model turn");
+    try {
+      const reply = await turn.answer({
+        conversationId: CONVERSATION as ConversationId, messageId, principal, text: "Show the views",
+        onEvent: (event) => events.push(event),
+      });
+      return reply.segments.flatMap((segment) => segment.kind === "block" ? [segment.block] : []);
+    } finally {
+      await turn.dispose();
+    }
+  }
+
+  function showViews(messageId: string, calls: Record<string, unknown>[]) {
+    return runViews(messageId, new FakePiAdapter({ script: [{ callTools: calls.map((params) => ({ name: "show_view", params })) }] }));
+  }
+
+  const table = leaf("canvas.table@1");
+  const map = leaf(MAP_ID, {
+    features: [{ id: "hanoi", label: "Hà Nội", geometry: { type: "Point", coordinates: [105.8342, 21.0278] } }],
+  });
+  const showLayout = (layout: Record<string, unknown>, toolCallId?: string) => ({
+    name: "show_view", params: { view: "canvas.overview@1", props: { layout } },
+    ...(toolCallId === undefined ? {} : { toolCallId }),
+  });
+
+  it.each([undefined, "call-1"])("isolates a fallback's map from a refused provider's table (SDK call ID %s)", async (sdkId) => {
+    class RefuseAfterView extends FakePiAdapter {
+      listener?: (event: WorkerEvent) => void;
+      refused = false;
+
+      override subscribe(sessionId: string, listener: (event: WorkerEvent) => void) {
+        this.listener = listener;
+        return super.subscribe(sessionId, listener);
+      }
+
+      override async prompt(sessionId: string, text: string) {
+        if (this.refused) return super.prompt(sessionId, text);
+        this.refused = true;
+        await this.callToolResult(sessionId, "show_view", showLayout(table).params, sdkId);
+        const message = "provider unavailable after displaying the table";
+        this.listener?.({ type: "error", sessionId, message });
+        throw new Error(message);
+      }
+    }
+    const adapter = new RefuseAfterView({ script: [{ callTool: showLayout(map, sdkId) }] });
+    const events: ModelTurnEvent[] = [];
+    const blocks = await runViews("msg_fallback", adapter, events);
+    const surface = blocks.find((block) => block.type === "surface");
+    const { ownerPrincipalId } = services.runtime.identity;
+    const spec = findCompositionByInstance(db(), surface!.snapshot.instanceId!, ownerPrincipalId);
+    expect(spec?.sections[0]?.definitionRef.id).toBe(MAP_ID);
+    const starts = events.filter((event) => event.type === "tool-start").map((event) => event.toolCallId);
+    const ends = events.filter((event) => event.type === "tool-end");
+    expect(new Set(starts).size).toBe(2);
+    expect(ends[0]?.result).toContain("Shown: canvas.overview@1");
+    expect(ends.map((event) => event.toolCallId)).toEqual(starts);
+    expect(blocks.find((block) => block.type === "tool-activity")?.toolCallId).toBe(starts[1]);
+  });
+
+  it("keeps separate captures when a provider reuses its first call ID across responses", async () => {
+    const calls = [showLayout(table, "toolcall-0"), showLayout(map, "toolcall-0"), showLayout(table, "toolcall-0")];
+    const run = (callTools: typeof calls) => runViews("msg_reused", new FakePiAdapter({ script: [{ callTools }] }));
+    const first = await run(calls);
+    const surfaces = first.filter((block) => block.type === "surface");
+    expect(new Set(surfaces.map((view) => view.snapshot.snapshotId)).size).toBe(3);
+    expect(new Set(first.filter((b) => b.type === "tool-activity").map((b) => b.toolCallId)).size).toBe(3);
+    const replay = await run(calls);
+    expect(replay.filter((block) => block.type === "surface")).toEqual(surfaces);
+    const mapOnly = await run([calls[1]!]);
+    expect(mapOnly.filter((block) => block.type === "surface")).toEqual([surfaces[1]]);
+  });
+
+  it("replays SDK calls by identity even when they arrive in reverse order", async () => {
+    const calls = [showLayout(table, "private".repeat(50) + "1"), showLayout(map, "private".repeat(50) + "2")];
+    const run = (callTools: typeof calls) => runViews("msg_reordered", new FakePiAdapter({ script: [{ callTools }] }));
+    const first = await run(calls);
+    const replay = await run([...calls].reverse());
+    const surfaces = first.filter((block) => block.type === "surface");
+    expect(surfaces).toHaveLength(2);
+    expect(replay.filter((block) => block.type === "surface")).toEqual([...surfaces].reverse());
+    const ids = first.filter((block) => block.type === "tool-activity").map((block) => block.toolCallId);
+    expect(new Set(ids).size).toBe(2);
+    for (const id of ids) {
+      expect(id).not.toContain("private");
+      expect(id.length).toBeLessThanOrEqual(128);
+    }
+    expect(replay.filter((block) => block.type === "tool-activity").map((block) => block.toolCallId)).toEqual([...ids].reverse());
+    expect(tombstonePresentationBundle(db(), surfaces[1]!.snapshot.bundleRef!, "source removed", AT)).toBe(true);
+    const removed = await run([calls[1]!]);
+    expect(removed.find((block) => block.type === "surface")).toBeUndefined();
+    expect(removed.find((block) => block.type === "tool-activity")?.result).toContain("no longer available");
+  });
+
+  it("reuses each composition when a fresh session repeats a turn's calls in order", async () => {
+    const calls = [
+      { view: "canvas.overview@1", props: { templateId: "focused" } },
+      { view: "canvas.overview@1", props: { layout: DASHBOARD } },
+    ];
+    const first = (await showViews("msg_repeat", calls)).filter((block) => block.type === "surface");
+    const replay = (await showViews("msg_repeat", calls)).filter((block) => block.type === "surface");
+    expect(first).toHaveLength(2);
+    expect(first[0]!.snapshot.instanceId).not.toBe(first[1]!.snapshot.instanceId);
+    expect(replay).toEqual(first);
+  });
+
+  it("keeps a list and two layouts distinct across a failed call, a restart and replay", async () => {
+    const messageId = "msg_mixed";
+    const { nodeId, ownerPrincipalId } = services.runtime.identity;
+    const blocks = await showViews(messageId, [
+      { view: "canvas.list@1", props: { items: [{ id: "a", title: "Hà Nội" }] } },
+      { view: "canvas.overview@1", props: { layout: table } },
+      { view: "canvas.overview@1", props: { layout: leaf("canvas.unknown@1") } },
+      { view: "canvas.overview@1", props: { layout: map } },
+    ]);
+    const surfaces = blocks.filter((block) => block.type === "surface");
+    const receipts = blocks.filter((block) => block.type === "tool-activity");
+    expect(new Set(surfaces.map(({ snapshot }) => snapshot.snapshotId)).size).toBe(3);
+    expect(surfaces).toHaveLength(3);
+    expect(receipts.map((receipt) => receipt.result)).toEqual([
+      expect.stringContaining("Shown: canvas.list@1"),
+      expect.stringContaining("Shown: canvas.overview@1"),
+      expect.stringContaining("could not be built"),
+      expect.stringContaining("Shown: canvas.overview@1"),
+    ]);
+    appendMessage(db(), {
+      conversationId: CONVERSATION, messageId, authorNodeId: nodeId, role: "assistant", delivery: "accepted", createdAt: AT, blocks,
+    }, 1);
+    services.runtime.close();
+    services = bootNodeServices({ dataDir: dir, label: "test node" });
+    compose = services.compose;
+    const timeline = buildTimeline(services, { conversationId: CONVERSATION });
+    expect(timeline.messages[0]).toMatchObject({ messageId, blocks });
+    expect(timeline.instances).toHaveLength(3);
+    expect(timeline.snapshots).toHaveLength(3);
+    // The receipt identifies the call even if the replays arrive in a different order.
+    for (const [layout, block, receipt] of [[map, surfaces[2]!, receipts[3]!], [table, surfaces[1]!, receipts[1]!]] as const) {
+      const { snapshot } = block;
+      const spec = findCompositionByInstance(db(), snapshot.instanceId!, ownerPrincipalId);
+      expect(spec?.sections[0]?.definitionRef.id).toBe(layout.widget);
+      const bundle = getPresentationBundle(db(), snapshot.bundleRef!, ownerPrincipalId);
+      expect(bundle?.snapshotId).toBe(snapshot.snapshotId);
+      expect(bundle?.composition).toEqual(spec);
+      const replay = composeLayout(compose, {
+        conversationId: CONVERSATION,
+        messageId,
+        principalId: ownerPrincipalId as Principal["principalId"],
+        toolCallId: receipt.toolCallId,
+        intent: "",
+        layout,
+      });
+      expect(replay).toMatchObject({
+        ok: true,
+        block,
+        instanceId: snapshot.instanceId,
+        snapshotId: snapshot.snapshotId,
+        bundleId: snapshot.bundleRef,
+        compositionId: spec?.compositionId,
+      });
+    }
+    expect(buildTimeline(services, { conversationId: CONVERSATION }).snapshots).toHaveLength(3);
+  });
+
   it("is told the tree's grammar, its bounds and the widgets a leaf may name", () => {
     const overview = buildViewCatalog(services.conductor, compose).find((view) => view.id === "canvas.overview@1");
     expect(overview?.notes).toContain("props.layout");
     expect(overview?.notes).toContain("canvas.table@1");
+    expect(overview?.notes).toMatch(/<one of [^>]*canvas\.map@1/u);
+    expect(overview?.notes).toContain("canvas.map@1 map.select {selectedId}");
+    expect(overview?.notes).toContain("pictureAlts");
+    expect(overview?.notes).toContain("media.select {selectedIndex}");
     expect(overview?.notes).not.toContain("canvas.action@1");
     expect(overview?.notes).toContain(`At most ${String(MAX_LAYOUT_DEPTH)} levels`);
   });

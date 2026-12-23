@@ -51,7 +51,7 @@ describe("durable package job host", () => {
     expect(supervisor.list()).toContainEqual(expect.objectContaining({ workId: "job_active", kind: "job", state: "running" }));
     expect(() => host.start({ job: job("job_second"), run: async () => ({ content: "must not run" }) })).toThrow(/limit/);
 
-    expect(supervisor.cancel("job_active")).toBe("stopped");
+    expect(supervisor.cancel("job_active")).toBe("requested");
     await flush();
     expect(signal?.aborted).toBe(true);
     expect(host.get("job_active", { ownerPrincipalId: "prin_1", instanceId: "winst_1", actionBindingId: "binding_1", packageGeneration: "generation_1" })?.status).toBe("cancelled");
@@ -76,7 +76,7 @@ describe("durable package job host", () => {
     host.start({ job: { ...job("job_other"), packageId: "pkg_2" as never }, scope: { packageId: "pkg_2", maxActive: 1 }, run: pending });
     await flush();
     expect(host.canAdmit({ packageId: "pkg_2", maxActive: 1 })).toBe(false);
-    expect(supervisor.cancel("job_first")).toBe("stopped");
+    expect(supervisor.cancel("job_first")).toBe("requested");
     await flush();
     expect(host.canAdmit(scope)).toBe(true);
   });

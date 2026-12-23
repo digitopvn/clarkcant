@@ -70,7 +70,7 @@ Ví dụ UI copy (giả định, không package thật):
 
 > “Để làm việc này, tui cần thêm công cụ lịch. Nó sẽ chạy trên VPS của anh, chỉ đọc lịch của tài khoản anh chọn. Chưa được tạo hoặc sửa sự kiện. Kết nối Google sẽ mở trong trình duyệt. Cài và kết nối chứ?”
 
-Summary ngắn; nút “Chi tiết” trong cùng chat hiển thị nguồn, publisher, exact version/digest, dependencies, target node, quyền filesystem/network/native code, dữ liệu gửi đi và chi phí/download khi có. Không bịa dung lượng hoặc miễn phí nếu chưa đo/verify.
+Summary ngắn; nút “Chi tiết” trong phần thiết lập của ứng dụng chủ hiển thị nguồn, publisher, exact version/digest, dependencies, target node, quyền filesystem/network/native code, dữ liệu gửi đi và chi phí/download khi có. Không bịa dung lượng hoặc miễn phí nếu chưa đo/verify.
 
 Consent ký vào plan digest. Source/version/permissions/node thay đổi thì phải re-review. User từ chối thì task không retry nag liên tục; đề xuất cách khác có giới hạn rõ.
 
@@ -141,7 +141,7 @@ Store `connectionRef`, provider, actual account ID, resource selections, granted
 - API key: host-owned secure field, masked entry, encrypted transport trực tiếp tới vault node; chỉ connectionRef/status vào chat.
 - MCP OAuth: capability-negotiated protected-resource metadata/authorization requirements; không giả mọi server có DCR/auto-client registration. Validate token audience; không pass-through upstream token sang server khác [R08–R09].
 
-**Conversation-led không đồng nghĩa nhúng toàn bộ auth trong conversation.** Google installed-app OAuth yêu cầu supported external browser flow; embedded user agents có thể bị từ chối [R18]. App giải thích ngắn, mở đúng nơi, nhận callback rồi tiếp tục chat tự động.
+**Giữ bước cấp quyền trong giao diện đáng tin cậy của nhà cung cấp.** Google installed-app OAuth yêu cầu supported external browser flow; embedded user agents có thể bị từ chối [R18]. App giải thích ngắn, mở đúng nơi, nhận callback rồi quay lại chế độ xem ban đầu.
 
 Native Google flow không được giả hỗ trợ incremental authorization giống web flow. Bắt đầu read-only nếu đủ; khi cần quyền mới, adapter thực hiện authorization/reauthorization đúng client type, verify actual returned scopes; không giả union được grant tự động. Một user có thể chỉ cấp một phần scopes [R18–R20].
 
@@ -174,7 +174,7 @@ Chọn connector API trực tiếp làm first-party reference để không phụ
 7. “Ghim lại”: tạo pin cho instance; đề xuất on-open refresh, optional standing read refresh budget.
 8. “Dời sự kiện này sang chiều mai”: resolve event, timezone, conflicts; draft preview; request additional auth if needed; **explicit mutation confirmation** trong reference beta.
 9. Execute với concurrency/version handling khi API hỗ trợ; verify result. Timeout không blindly repeat create/update.
-10. Token expired/revoked → preserve widget snapshot/drafts, guide reconnect trong chat.
+10. Token expired/revoked → preserve widget snapshot/drafts, hướng dẫn kết nối lại ngay trong chế độ xem hiện tại.
 
 ### Refresh semantics
 
@@ -224,7 +224,7 @@ Persist checkpoint per user/node/connection/plan. Restart hoặc đóng browser 
 
 ## 8. Personalization giống Pi
 
-Tài nguyên nhỏ, có scope và composable: user preferences, aliases, skills, recipes, packages, widget templates, pinned instances và theme tokens. Defaults tốt, cấu hình nâng cao discover bằng chat.
+Tài nguyên nhỏ, có scope và composable: user preferences, aliases, skills, recipes, packages, widget templates, pinned instances và theme tokens. Defaults tốt, có thể mở cấu hình nâng cao từ vùng làm việc và chat.
 
 User trực tiếp “trả lời ngắn”, “dùng repo X khi nói website” là consent cho thay đổi cụ thể đó; app báo và có undo. Không infer thêm sensitive memory hay silent behavioral profile. Cấu hình gắn source/scope/revision; project instructions không thể mở rộng security ceiling.
 
@@ -236,7 +236,7 @@ Ví dụ: “Tạo nút trên calendar để tìm giờ trống 30 phút” → 
 
 Một install/auth task có một system card cập nhật tại chỗ, không spam 30 messages. Trạng thái gồm cần quyết định, đang tải, đang xác minh, cần đăng nhập, sẵn sàng, blocked. User có thể hỏi chi tiết bất kỳ lúc nào.
 
-Có back/skip/cancel, clear resume, giữ input draft. Native OS/security surfaces là ngoại lệ hợp lý của chat-first; không bắt người dùng cài app bằng hội thoại trước khi có binary.
+Cho phép quay lại, bỏ qua, hủy và tiếp tục, đồng thời giữ bản nháp. Người dùng có thể thiết lập khi đóng chat và không cần nói. Thực hiện cài đặt và các bước cấp quyền bắt buộc trên giao diện đáng tin cậy của hệ điều hành hoặc nhà cung cấp.
 
 Core không hiện “connected” khi chỉ auth thành công nhưng capability probe fail. User có thể nói “gỡ kết nối này”, “xem app nào đang có quyền đọc lịch”, “thu hồi quyền của VPS B”; action hoàn thành có verified state.
 

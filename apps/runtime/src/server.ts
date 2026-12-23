@@ -311,6 +311,7 @@ function writeResult(response: ServerResponse, result: GatewayResponse, warn: (l
   }
 
   headers["content-type"] = "application/json";
+  if (result.cache === "no-store") headers["cache-control"] = "no-store";
   response.writeHead(result.status, headers);
   response.end(`${JSON.stringify(result.body)}\n`);
 }

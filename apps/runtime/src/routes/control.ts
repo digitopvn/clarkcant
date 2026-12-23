@@ -1,13 +1,19 @@
-import { type Principal, nowInstant } from "@clarkcant/contracts";
+import {
+  gitObservationBindingSchema, type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal,
+  readmeReviewBindingSchema, selectedPatchRequestSchema,
+} from "@clarkcant/contracts";
+import { getWorkRun } from "@clarkcant/storage";
 
 import { performEmergencyStop } from "../application/emergency-stop.ts";
+import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
+import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
 import { ownerHostText } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
 import { answerApprovalDecision } from "../delegation-handlers.ts";
 import { decideTaskApprovalForNode, stopTask } from "../task-dispatch.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { appendHostReply, retryBackgroundWork, startBackgroundWork } from "./conversations.ts";
-import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
+import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
 
 /**
  * The routes that start, stop and answer for work that is running.
@@ -28,7 +34,7 @@ import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from 
 export interface ControlRouteDeps {
   services: Pick<
     NodeServices,
-    "runtime" | "conductor" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "terminals" | "serviceHost" | "peerDelivery"
+    "runtime" | "conductor" | "projects" | "controlSessions" | "search" | "turnControl" | "taskDispatch" | "reviewSelectedPatch" | "terminals" | "serviceHost" | "peerDelivery"
   >;
   request: GatewayRequest;
   segments: string[];
@@ -125,16 +131,28 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
   if (segments.length === 1 && segments[0] === "work" && request.method === "GET") {
     const conversationId = request.query["conversationId"];
     const includeFinished = request.query["includeFinished"] === "1";
-    return json(200, {
-      limit: nodeWork().backgroundLimit(),
-      work: nodeWork().list({ ...(conversationId === undefined ? {} : { conversationId }), includeFinished }),
-    });
+    const finishedWorkId = request.query["finishedWorkId"];
+    const work = nodeWork().list({ ...(conversationId === undefined ? {} : { conversationId }), includeFinished });
+    // After a restart only the journal knows how a run ended. Never infer live work from it or return its retry text.
+    if (includeFinished && conversationId && finishedWorkId && !work.some((item) => item.workId === finishedWorkId)) {
+      const run = getWorkRun(runtime.db, finishedWorkId);
+      if (run?.workId === finishedWorkId && run.nodeId === runtime.identity.nodeId &&
+          run.conversationId === conversationId && run.kind === "background" && run.endedAt &&
+          (run.state === "done" || run.state === "failed" || run.state === "stopped" || run.state === "interrupted")) {
+        const { workId, kind, title, state, startedAt, endedAt } = run;
+        work.push({ workId, kind, title, state, conversationId, startedAt, endedAt });
+        work.sort((left, right) => right.startedAt.localeCompare(left.startedAt));
+      }
+    }
+    return json(200, { limit: nodeWork().backgroundLimit(), work });
   }
 
   if (segments.length === 3 && segments[0] === "work" && segments[2] === "cancel" && request.method === "POST") {
     const workId = decodeURIComponent(segments[1] ?? "");
     const outcome = nodeWork().cancel(workId);
-    if (outcome === "unknown") return fail(404, "WORK_NOT_FOUND", "không có việc nào mang mã này trên node này", { workId });
+    if (outcome === "unknown") return fail(404, "WORK_NOT_FOUND", ownerHostText(runtime).tasks.workNotFound, { workId });
+    if (outcome === "ambiguous") return fail(409, "WORK_AMBIGUOUS", ownerHostText(runtime).tasks.workAmbiguous, { workId });
+    if (outcome === "failed") return fail(409, "WORK_STOP_FAILED", ownerHostText(runtime).tasks.workStopFailed, { workId });
     return json(200, { workId, outcome });
   }
 
@@ -162,6 +180,47 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       state: retried.state,
       ...(retried.position === undefined ? {} : { position: retried.position }),
     });
+  }
+
+  if (segments.length === 3 && segments[0] === "tasks" && request.method === "POST" &&
+    (segments[2] === "diff-status" || segments[2] === "selected-patch" || segments[2] === "review-selected-patch" || segments[2] === "readme-review" || segments[2] === "readme-preview" || segments[2] === "readme-undo")) {
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, request.method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
+    const body = readJson(request);
+    if (!body.ok) return body.response;
+    if (segments[2] === "diff-status") {
+      const binding = gitObservationBindingSchema.safeParse(body.value);
+      if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the Git reference on the task result.");
+      const result = await checkGitObservation(services, segments[1] ?? "", binding.data, request.query.includeSelectedPatch === "1");
+      return { status: 200, cache: "no-store", body: result };
+    }
+    if (segments[2] === "selected-patch" || segments[2] === "review-selected-patch") {
+      const target = selectedPatchRequestSchema.safeParse(body.value);
+      if (!target.success) return fail(400, "INVALID_SCHEMA", "Compare the task's Git revisions before opening the patch.");
+      const taskId = segments[1] ?? "";
+      if (segments[2] === "review-selected-patch") {
+        const result = await services.reviewSelectedPatch?.(taskId, target.data);
+        return { status: 200, cache: "no-store", body: result ?? { status: "unavailable" } };
+      }
+      const since = request.query.includeReview === "1" ? request.query.sinceReview : undefined;
+      if (since !== undefined && (!since.length || since.length > 128)) {
+        return fail(400, "INVALID_SCHEMA", "Use the work ID on the selected review.");
+      }
+      const preview = await previewSelectedPatch(services, taskId, target.data, { sinceReview: since });
+      const offer = request.query.includeReview === "1" && services.reviewSelectedPatch && preview.status === "available";
+      return { status: 200, cache: "no-store", body: offer ? { ...preview, canReview: true } : preview };
+    }
+    const binding = readmeReviewBindingSchema.safeParse(body.value);
+    if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the review reference on the draft task.");
+    if (segments[2] === "readme-preview") {
+      return { status: 200, cache: "no-store", body: await previewReadmeDraft(services, segments[1] ?? "", binding.data) };
+    }
+    if (segments[2] === "readme-undo") return json(200, await undoReadmeDraft(services, segments[1] ?? "", binding.data));
+    const review = await reviewReadmeDraft(services, segments[1] ?? "", binding.data, request.query.includeGitObservation === "1");
+    return { status: 200, cache: "no-store", body: review };
   }
 
   /*

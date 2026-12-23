@@ -1,15 +1,34 @@
-import { useEffect, useState, type ReactElement } from "react";
+import { useEffect, useRef, useState, type ReactElement } from "react";
 
 import {
   attachmentRefSchema,
   changelogCardSchema,
   commandCardSchema,
+  feedbackCardSchema,
   modelNoteSchema,
   referenceBlockSchema,
   referenceToken,
   type AttachmentRef,
   type CommandCardAction,
+  type DiagnosticLine,
+  type FeedbackDraft,
+  type FeedbackPublication,
+  type FeedbackPublishIntent,
+  type FeedbackRequestInput,
   type ProviderSignInView,
+  type ReadmeReviewBinding,
+  type ReadmeReviewResponse,
+  type SurfacePhase,
+  APPROVAL_PHASE,
+  CONNECTION_NEXT_ACTION,
+  CONNECTION_PHASE,
+  RECONNECT_PHASE,
+  SYSTEM_CARD_PHASE,
+  TASK_OVERVIEW_PHASE,
+  TASK_PROGRESS_PHASE,
+  taskIdSchema,
+  taskSummaryCardSchema,
+  taskSummaryPhase,
 } from "@clarkcant/contracts";
 
 import { CodeBlock, Markdown, linkedText } from "./markdown.tsx";
@@ -19,16 +38,23 @@ import { downloadObjectUrl } from "./download.ts";
 import { useAttachmentUrls } from "./use-attachment-urls.ts";
 import { type ObjectUrls, useObjectUrls } from "./use-object-urls.ts";
 import type { GatewayClient } from "./api.ts";
-import { useT } from "./i18n/locale-context.tsx";
+import { fillMessage } from "./i18n/fill-message.ts";
+import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { useSurfaceViewState } from "./surface-view-state.tsx";
-import { TerminalCardBlock } from "./terminal-card.tsx";
+import { TerminalCardBlock, type TerminalFirstState } from "./terminal-card.tsx";
 import { CommandCardBlock } from "./command-card.tsx";
+import type { ModelPickerPort } from "./model-picker.tsx";
 import { ChangelogCardBlock } from "./changelog-card.tsx";
+import { FeedbackCardBlock } from "./feedback-card.tsx";
 import { PackageReach, readReach } from "./package-reach.tsx";
 import { askedByKey } from "./turn-origin-words.ts";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
 import { UnreadListingFieldsNote, readUnreadFields } from "./unread-listing-fields.tsx";
+import { WebsitePreview, type WebsitePreviewActions } from "./website-preview.tsx";
+import { GitObservation, GitObservations, type GitObservationActions } from "./git-observations.tsx";
+import { ReadmePreview, type ReadmePreviewReader } from "./readme-preview.tsx";
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "./i18n/messages.ts";
+import { LiveNote, PhaseBadge, phaseOf } from "./surface-status.tsx";
 
 /**
  * The Vietnamese catalog lookup, used as the default for cards that accept `t` as a prop rather than
@@ -331,17 +357,6 @@ export function ArtifactBlock({
     </div>
   );
 }
-const CARD_TONE: Record<string, string> = {
-  "needs-decision": "warn",
-  blocked: "danger",
-  failed: "danger",
-  ready: "ok",
-  done: "ok",
-  working: "",
-  downloading: "",
-  verifying: "",
-  "needs-sign-in": "warn",
-};
 
 /**
  * A turn's duration as a person reads a wait.
@@ -490,9 +505,7 @@ export function SystemCardBlock({
     <section className="cc-card" data-host-card="system" data-owner="host" data-status={status} data-subject={subject}>
       <header className="cc-card-head">
         <span className="cc-card-title">{title}</span>
-        <span className="cc-badge" data-tone={CARD_TONE[status] ?? ""}>
-          {cardStatusLabel(status, t)}
-        </span>
+        <PhaseBadge phase={phaseOf(SYSTEM_CARD_PHASE, status)}>{cardStatusLabel(status, t)}</PhaseBadge>
       </header>
       <div className="cc-card-body">
         <p style={{ margin: 0 }}>{detail}</p>
@@ -546,7 +559,12 @@ export interface PackageInstallState {
 /** How a question the agent asked stopped waiting, as the node recorded it in the transcript. */
 export type QuestionOutcome = "answered" | "cancelled" | "expired" | "asked-again";
 
-export interface BlockActions {
+/**
+ * Also the model picker's reads and choices (`ModelPickerPort`): the picker a `/model` card draws, and a `/login` card
+ * offers after a sign-in. Absent in a snapshot, where no picker is drawn.
+ */
+export interface BlockActions extends ModelPickerPort {
+  websitePreview?: WebsitePreviewActions;
   onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied" }) => void;
   /**
    * A secret the person typed, on its way to the node and nowhere else.
@@ -558,8 +576,13 @@ export interface BlockActions {
     requestId: string;
     fields: { name: string; value: string; kind?: string; description?: string; consumer?: string }[];
   }) => void;
-  /** What the node said about the last submission for one request, in words a reader can act on. */
-  credentialStatus?: { requestId: string; message: string };
+  /**
+   * Where the last submission for each request stands, keyed by request id, in words a reader can act on. The phase is
+   * carried rather than read back from the words, so a failure stays a failure in any language; `attempt` counts
+   * submissions, so a save that fails twice is said twice and an answer for an earlier submission of the same card never
+   * replaces a newer one. One entry per card, so two cards saving at once each keep their own answer.
+   */
+  credentialStatus?: Readonly<Record<string, CredentialSaveStatus>>;
   /** Which approval is waiting on the node, so its own card says so rather than all of them. */
   decidingApprovalId?: string;
   /**
@@ -656,6 +679,14 @@ export interface BlockActions {
   onTaskStop?: (input: { taskId: string }) => void;
   /** What the node said about each stop request, keyed by task id. */
   taskStop?: Readonly<Record<string, TaskStopState>>;
+  gitObservation?: GitObservationActions;
+  /** Only available while the displayed timeline belongs to the active conversation. */
+  readmeReview?: {
+    conversationId: string;
+    read: GatewayClient["reviewReadme"];
+    preview?: GatewayClient["previewReadme"];
+    undo: GatewayClient["undoReadme"];
+  };
   /**
    * Open an artifact from the snapshot of it in the transcript.
    *
@@ -678,6 +709,12 @@ export interface BlockActions {
    */
   onTerminalShare?: (input: { text: string }) => void;
   /**
+   * Whether a terminal card mounting now announces the state it first settles on (`TerminalAnnouncements`): only for a
+   * terminal a message that arrived while the person was here opened, and only until that state has been told once. Any
+   * other terminal card was drawn again (from history, or by a scroll back), so its first state is shown and not said.
+   */
+  terminalFirstState?: TerminalFirstState;
+  /**
    * A button on a slash command's card (`command-card`): open a conversation, choose a thinking level, sign in to or
    * out of a provider. Carried out through the capability the rest of the app uses for the same thing; absent in a
    * snapshot, where the card shows what it listed and offers nothing to press.
@@ -690,13 +727,106 @@ export interface BlockActions {
   /** The person's answer to what a sign-in asks. Sent to the node and dropped from the card at once. */
   onSignInAnswer?: (input: { key: string; signInId: string; value: string }) => void;
   onSignInCancel?: (input: { key: string; signInId: string }) => void;
+  /**
+   * A `/login` row drawn again — the page reloaded, the row scrolled back — asks for a sign-in the node still runs for
+   * its provider, so the row shows it rather than nothing. Each running sign-in is shown in one row only.
+   */
+  onSignInReattach?: (input: { key: string; providerId: string }) => void;
+  /**
+   * Rows of a `/develop` card that ask for a folder's path in words, keyed `cardId/rowId/actionId`: in a browser, for a
+   * node on another machine, or when the folder dialog did not open. The value says why, so the card can say it.
+   */
+  folderEntries?: Readonly<Record<string, FolderEntryReason>>;
+  /** The path the person typed for such a row: starts the session as theirs, as the dialog's answer would. */
+  onFolderEntrySubmit?: (input: { cardId: string; rowId: string; actionId: string; root: string }) => void;
+  onFolderEntryCancel?: (input: { key: string }) => void;
+  /**
+   * The Feedback Composer's Preview (`feedback-card`): prepare the report and show the issue exactly as it would be
+   * filed. Nothing is filed. Absent in a snapshot, where the composer is drawn as a record.
+   */
+  onFeedbackPreview?: (input: { cardId: string; request: FeedbackRequestInput }) => void;
+  /**
+   * Create issue on the composer, Send again on a result (`intent: "send"`, the default), Check again (`"check"`,
+   * which only finds out and never sends), or Send anyway on an outcome checking cannot settle (`"send-anyway"`, which
+   * may file twice): the person's own press, through the person-only publish route. With
+   * `reportId` it acts on that report; with `request` it prepares the report first, unless the preview — or an earlier
+   * press that did not get through — already did for the same words.
+   */
+  onFeedbackCreate?: (input: { cardId: string; request?: FeedbackRequestInput; reportId?: string; intent?: FeedbackPublishIntent }) => void;
+  /** What each feedback card's press came to, keyed by card id. */
+  feedback?: Readonly<Record<string, FeedbackCardState>>;
+  /**
+   * Feedback cards a later result card answers. Messages are never rewritten, so a used composer or an older result
+   * still reads as pressable in storage; the answer in the transcript is what says otherwise, including after a reload.
+   */
+  answeredFeedbackCards?: readonly string[];
 }
 
-/** What one press on a command card came to. */
-export type CommandActionState =
+/** Where a press on a feedback card stands. The outcome itself arrives as a new result card in the transcript. */
+export type FeedbackCardState =
+  | { status: "preparing" }
+  | { status: "prepared"; requestKey: string; draft: FeedbackDraft; diagnostics: DiagnosticLine[] }
+  | { status: "publishing"; intent: FeedbackPublishIntent }
+  | { status: "done"; publication: FeedbackPublication }
+  /**
+   * `reportId`: the report the press prepared or acted on, so pressing again acts on it rather than a new one. `next`
+   * is `retry` only when the same press, sent again, can go through (`retryableFailure`); `press` and `intent` say which
+   * press that is, so Try again repeats it rather than guessing.
+   */
+  | {
+      status: "failed";
+      message: string;
+      reportId?: string;
+      requestKey?: string;
+      next?: "retry";
+      press?: "preview" | "create";
+      intent?: FeedbackPublishIntent;
+    }
+  /**
+   * Whether `reportId` was filed is not known: the node answered a publish in words this app cannot read, the publish
+   * was sent and came back with anything but a refusal the node decided, or a check did not go through. Not a failure and not a success; Check again asks
+   * the node where the report stands, and sends nothing. `next` is `retry` when the publish itself may be pressed again
+   * (`press` and `intent` say which), which the node answers for a report it already holds without filing it twice.
+   */
+  | {
+      status: "unknown";
+      message: string;
+      reportId: string;
+      requestKey?: string;
+      next?: "retry";
+      press?: "create";
+      intent?: FeedbackPublishIntent;
+    };
+
+/** A secret's save on a credential card: on its way, kept, or refused. Never the value itself. */
+export interface CredentialSaveStatus {
+  requestId: string;
+  phase: "pending" | "success" | "error";
+  message: string;
+  attempt: number;
+}
+
+/** Why a row asks for a folder's path in words rather than in the OS dialog. */
+export type FolderEntryReason = "browser" | "remote-node" | "dialog-failed";
+
+/**
+ * What one press on a command card came to.
+ *
+ * `attempt` orders presses: a row shows the latest press among its buttons, and an answer for an earlier press that
+ * arrives late is dropped rather than replacing the newer one (`settleCommandAction`). Absent reads as the first.
+ */
+export type CommandActionState = (
   | { status: "pending" }
   | { status: "done"; message: string }
-  | { status: "failed"; message: string };
+  /**
+   * `next: "retry"`: the press did not reach the node or got no answer in time, and sending it again is safe, so the
+   * row offers Try again (`canRetry`). `root`: the folder a `/develop` start was for, so Try again starts that folder
+   * again rather than asking for one.
+   */
+  | { status: "failed"; message: string; next?: "retry"; root?: string }
+  /** The node answered, but this app cannot read what it did: neither success nor failure is claimed. */
+  | { status: "unknown"; message: string }
+) & { attempt?: number };
 
 /**
  * What the node said about a browser session after a verb was applied to it.
@@ -954,6 +1084,15 @@ export function ApprovalCardBlock({
   const decided = approvalId !== "" && actions?.decidedApprovals?.includes(approvalId) === true;
   const denied = decided && actions?.deniedApprovals?.includes(approvalId) === true;
   const canDecide = decision === "pending" && !decided && approvalId !== "" && actions?.onApprovalDecide !== undefined;
+  // How the card ended, from what this session decided first and then from the record; `undefined` while it still asks.
+  const shownDecision: "granted" | "denied" | "expired" | undefined =
+    denied || decision === "denied"
+      ? "denied"
+      : decided || decision === "granted"
+        ? "granted"
+        : decision === "expired"
+          ? "expired"
+          : undefined;
 
   return (
     <section className="cc-card" data-host-card="approval" data-owner="host" data-decision={decision} data-approval-id={approvalId}>
@@ -1022,16 +1161,31 @@ export function ApprovalCardBlock({
         ) : (
           // What was decided, in words: a granted card says approved, and one read back from history says what its record
           // says rather than the wire's value.
-          <span className="cc-badge" data-approval-decision={denied ? "denied" : decided ? "answered" : decision}>
-            {denied || decision === "denied"
+          <PhaseBadge
+            phase={shownDecision === undefined ? undefined : APPROVAL_PHASE[shownDecision]}
+            data-approval-decision={denied ? "denied" : decided ? "answered" : decision}
+          >
+            {shownDecision === "denied"
               ? t("blocks.approval.denied")
-              : decided || decision === "granted"
+              : shownDecision === "granted"
                 ? t("blocks.approval.granted")
-                : decision === "expired"
+                : shownDecision === "expired"
                   ? t("blocks.approval.expired")
                   : t("blocks.approval.decided")}
-          </span>
+          </PhaseBadge>
         )}
+        {/*
+          The press, answered: said once in a live region while the decision is on its way and when it lands, and never
+          for a card drawn from history, whose decision is old news.
+        */}
+        <LiveNote
+          phase={deciding ? "pending" : decided ? (denied ? "cancelled" : "success") : undefined}
+          // The badge above already shows the decision; the note is for a screen reader, so it is not drawn twice.
+          className="cc-sr-only"
+          data-approval-live="true"
+        >
+          {deciding ? t("blocks.approval.running") : decided ? (denied ? t("blocks.approval.denied") : t("blocks.approval.granted")) : undefined}
+        </LiveNote>
       </div>
     </section>
   );
@@ -1068,19 +1222,27 @@ function isTilePolicyPayload(payload: string): boolean {
 
 export function ConnectionCardBlock({ block }: { block: Record<string, unknown> }): ReactElement | null {
   const t = useT();
+  const locale = useLocale();
   if (block.owner !== "host") return null;
   const provider = typeof block.provider === "string" ? block.provider : "connection";
   const status = typeof block.status === "string" ? block.status : "unconfigured";
   const account = typeof block.account === "string" ? block.account : undefined;
   const missing = Array.isArray(block.missingScopes) ? (block.missingScopes as string[]) : [];
+  const phase = phaseOf(CONNECTION_PHASE, status);
+  const next = Object.hasOwn(CONNECTION_NEXT_ACTION, status)
+    ? CONNECTION_NEXT_ACTION[status as keyof typeof CONNECTION_NEXT_ACTION]
+    : undefined;
+  const statusKey = `blocks.connection.status.${status}`;
+  const lastProbeAt = typeof block.lastProbeAt === "string" ? block.lastProbeAt : undefined;
+  const lastProbeResult = typeof block.lastProbeResult === "string" ? block.lastProbeResult : undefined;
+  const probeKey = `blocks.connection.lastProbe.${lastProbeResult ?? ""}`;
 
   return (
     <section className="cc-card" data-host-card="connection" data-owner="host" data-status={status}>
       <header className="cc-card-head">
         <span className="cc-card-title">{provider}</span>
-        <span className="cc-badge" data-tone={status === "connected" ? "ok" : status === "revoked" ? "danger" : "warn"}>
-          {status}
-        </span>
+        {/* In the reader's words; a state this build has no words for is shown as sent, never dropped. */}
+        <PhaseBadge phase={phase}>{statusKey in MESSAGES_VI ? t(statusKey as MessageKey) : status}</PhaseBadge>
       </header>
       <div className="cc-card-body">
         {/* A partial grant is stated, never smoothed over into "connected". */}
@@ -1090,6 +1252,22 @@ export function ConnectionCardBlock({ block }: { block: Record<string, unknown> 
         {missing.length > 0 && (
           <p className="cc-freshness" style={{ margin: 0 }} data-missing-scopes="true">
             {t("blocks.connection.missingScopesLabel")}: {missing.join(", ")}
+          </p>
+        )}
+        {/* The card is a snapshot of the connection, so it says when the connection was last checked and how. */}
+        {lastProbeAt !== undefined && probeKey in MESSAGES_VI && (
+          <p className="cc-freshness" style={{ margin: 0 }} data-connection-probe={lastProbeResult}>
+            <time dateTime={lastProbeAt}>{t(probeKey as MessageKey).replace("{time}", () => readableInstant(lastProbeAt, locale))}</time>
+          </p>
+        )}
+        {next === "sign-in" && (
+          <p className="cc-freshness" style={{ margin: 0 }} data-connection-next="sign-in">
+            {t("blocks.connection.next.signIn")}
+          </p>
+        )}
+        {next === "reconnect" && (
+          <p className="cc-freshness" style={{ margin: 0 }} data-connection-next="reconnect">
+            {t("blocks.connection.next.reconnect")}
           </p>
         )}
       </div>
@@ -1132,7 +1310,8 @@ export function CredentialCardBlock({
   // store, so a credential card scrolled far enough away to be unmounted forgets what was typed into it.
   const [values, setValues] = useState<Record<string, string>>({});
   const complete = fields.length > 0 && fields.every((field) => (values[field.name] ?? "") !== "");
-  const status = actions?.credentialStatus?.requestId === requestId ? actions.credentialStatus.message : undefined;
+  const saves = actions?.credentialStatus;
+  const status = saves !== undefined && Object.hasOwn(saves, requestId) ? saves[requestId] : undefined;
 
   return (
     <section className="cc-card" data-host-card="credential" data-owner="host">
@@ -1215,11 +1394,13 @@ export function CredentialCardBlock({
             </div>
           </form>
         )}
-        {status !== undefined && (
-          <p className="cc-freshness" data-credential-status="true" style={{ margin: 0 }}>
-            {status}
-          </p>
-        )}
+        {/*
+          What became of the save, said once: saving, then the node's receipt naming what it kept, or the failure.
+          Each submission passes through saving, so a second identical failure is a change of phase and is said again.
+        */}
+        <LiveNote phase={status?.phase} data-credential-status="true">
+          {status?.message}
+        </LiveNote>
         {/* The value is entered in a host-owned field; it never enters the transcript. */}
         <p className="cc-freshness" style={{ margin: 0 }}>
           {t("blocks.credential.notInTranscript")}
@@ -1249,17 +1430,17 @@ const STEP_MARK: Record<string, string> = {
   skipped: "—",
 };
 
-const TASK_STATUS_TONE: Record<string, string> = {
-  // Quoted because a hyphen in an unquoted key is a subtraction, not a property name.
-  "needs-decision": "warn",
-  blocked: "danger",
-  failed: "danger",
-  cancelled: "",
-  done: "ok",
-  succeeded: "ok",
-  queued: "",
-  working: "",
-};
+// Read from the schema, so a state added to the task summary cannot drift from what the card recognises.
+const TASK_OUTCOMES = taskSummaryCardSchema.shape.outcome.options;
+const TASK_EVIDENCE = taskSummaryCardSchema.shape.evidence.options;
+
+function isTaskOutcome(value: string): value is (typeof TASK_OUTCOMES)[number] {
+  return (TASK_OUTCOMES as readonly string[]).includes(value);
+}
+
+function isTaskEvidence(value: string): value is (typeof TASK_EVIDENCE)[number] {
+  return (TASK_EVIDENCE as readonly string[]).includes(value);
+}
 
 /**
  * A task status in the reader's words. A status this build has no words for is shown as sent rather than hidden, so
@@ -1268,6 +1449,11 @@ const TASK_STATUS_TONE: Record<string, string> = {
 function taskStatusLabel(status: string, t: (key: MessageKey) => string): string {
   const key = `blocks.taskStatus.${status}`;
   return key in MESSAGES_VI ? t(key as MessageKey) : status;
+}
+
+function changeKindLabel(kind: string, t: (key: MessageKey) => string): string {
+  const key = `blocks.changes.${kind}`;
+  return key in MESSAGES_VI ? t(key as MessageKey) : kind;
 }
 
 /** A runtime identifier such as "task_muuej1j4c11811c" or "node_343a…": a lowercase prefix, then an opaque id. */
@@ -1352,9 +1538,7 @@ export function TaskProgressCardBlock({
     <section className="cc-card" data-host-card="task-progress" data-owner="host" data-status={status}>
       <header className="cc-card-head">
         <span className="cc-card-title">{goal}</span>
-        <span className="cc-badge" data-tone={TASK_STATUS_TONE[status] ?? ""}>
-          {taskStatusLabel(status, t)}
-        </span>
+        <PhaseBadge phase={phaseOf(TASK_PROGRESS_PHASE, status)}>{taskStatusLabel(status, t)}</PhaseBadge>
       </header>
       <div className="cc-card-body">
         {steps.length > 0 && (
@@ -1406,18 +1590,29 @@ export function TaskProgressCardBlock({
             </button>
           </div>
         ) : null}
-        {stopState === undefined || stopState.status === "pending" ? null : stopState.status === "failed" ? (
-          <p className="cc-freshness" data-task-stop-error="true">
+        {/*
+          What the Stop press did, in a live region: a confirmed stop is an ending, a stop that is only requested is still
+          on its way, and a refused one is an error the person can press again.
+        */}
+        {stopState === undefined || stopState.status === "pending" ? (
+          <LiveNote
+            phase={stopState === undefined ? undefined : "pending"}
+            className="cc-sr-only"
+            data-task-stop-pending="true"
+          >
+            {stopState === undefined ? undefined : t("blocks.task.stopSending")}
+          </LiveNote>
+        ) : stopState.status === "failed" ? (
+          <LiveNote phase="error" data-task-stop-error="true">
             {stopState.message}
-          </p>
+          </LiveNote>
         ) : (
-          <p
-            className="cc-freshness"
-            data-task-stop-outcome={stopState.state}
-            data-task-stop-confirmed={String(stopState.confirmed)}
+          <LiveNote
+            phase={stopState.confirmed ? "cancelled" : "pending"}
+            data-task-stop-outcome={stopState.state} data-task-stop-confirmed={String(stopState.confirmed)}
           >
             {stopState.confirmed ? t("blocks.task.stoppedConfirmed") : t("blocks.task.stopRequested")}
-          </p>
+          </LiveNote>
         )}
       </div>
     </section>
@@ -1433,10 +1628,12 @@ export function TaskProgressCardBlock({
  */
 export function TaskSummaryCardBlock({
   block,
+  actions,
   t = defaultT,
   locale = "vi",
 }: {
   block: Record<string, unknown>;
+  actions?: BlockActions;
   t?: (key: MessageKey) => string;
   locale?: string;
 }): ReactElement | null {
@@ -1444,17 +1641,28 @@ export function TaskSummaryCardBlock({
   const goal = fieldText(block.goal);
   const outcome = fieldText(block.outcome, "not-verified");
   const evidence = fieldText(block.evidence, "not-verified");
-  const durationMs = typeof block.durationMs === "number" ? block.durationMs : 0;
+  // A duration the node did not report is left out, not shown as zero seconds.
+  const durationMs = typeof block.durationMs === "number" ? block.durationMs : undefined;
   const changes = listOf(block.changes);
   const summary = fieldText(block.summary);
+  // The badge reads outcome and evidence together, so a run that says it succeeded against contradicting evidence is
+  // never drawn as a success. An outcome or verdict this build does not know is drawn plain.
+  const phase = isTaskOutcome(outcome) && isTaskEvidence(evidence) ? taskSummaryPhase(outcome, evidence) : undefined;
+  const recorded = block.readmeReview === undefined ? undefined : taskSummaryCardSchema.safeParse(block).data;
+  const review = actions?.readmeReview;
+  const git = actions?.gitObservation;
 
   return (
-    <section className="cc-card" data-host-card="task-summary" data-owner="host" data-outcome={outcome}>
+    <section
+      className="cc-card"
+      data-host-card="task-summary"
+      data-owner="host"
+      data-outcome={outcome}
+      data-surface-phase={phase ?? "unknown"}
+    >
       <header className="cc-card-head">
         <span className="cc-card-title">{goal}</span>
-        <span className="cc-badge" data-tone={TASK_STATUS_TONE[outcome] ?? ""}>
-          {taskStatusLabel(outcome, t)}
-        </span>
+        <PhaseBadge phase={phase}>{taskStatusLabel(outcome, t)}</PhaseBadge>
       </header>
       <div className="cc-card-body">
         <p style={{ margin: 0 }}>{summary}</p>
@@ -1462,20 +1670,186 @@ export function TaskSummaryCardBlock({
           <span className="cc-badge" data-tone={evidence === "verified" ? "ok" : evidence === "contradicted" ? "danger" : "warn"}>
             {evidenceLabel(evidence, t)}
           </span>
-          <span className="cc-freshness">{readableDuration(durationMs, locale, t("settings.ai.turnCap.seconds"))}</span>
+          {durationMs !== undefined && (
+            <span className="cc-freshness">{readableDuration(durationMs, locale, t("settings.ai.turnCap.seconds"))}</span>
+          )}
         </p>
+        {outcome === "succeeded" && evidence === "contradicted" ? (
+          <p className="cc-freshness" style={{ margin: 0 }} data-task-summary-warning="contradicted">
+            {t("blocks.taskSummary.contradicted")}
+          </p>
+        ) : outcome === "succeeded" && evidence !== "verified" ? (
+          <p className="cc-freshness" style={{ margin: 0 }} data-task-summary-warning="unverified">
+            {t("blocks.taskSummary.unverified")}
+          </p>
+        ) : null}
         {changes.length > 0 && (
           <ul className="cc-changes">
             {changes.map((change, index) => (
               <li key={index} data-change-kind={fieldText(change.kind)}>
-                <span className="cc-change-kind">{fieldText(change.kind)}</span>
+                <span className="cc-change-kind">{changeKindLabel(fieldText(change.kind), t)}</span>
                 <code>{fieldText(change.target)}</code>
               </li>
             ))}
           </ul>
         )}
+        {block.readmeReview === undefined && block.gitObservations !== undefined && git &&
+          <GitObservations block={block} actions={git} t={t} locale={locale} />}
+        {recorded?.readmeReview !== undefined && review?.conversationId === recorded.readmeReview.conversationId &&
+          taskIdSchema.safeParse(recorded.taskId).success && (
+            <ReadmeReview
+              key={JSON.stringify([recorded.cardId, recorded.taskId, recorded.readmeReview])}
+              taskId={recorded.taskId}
+              binding={recorded.readmeReview}
+              comparison={git?.conversationId === recorded.readmeReview.conversationId &&
+                recorded.cardId === recorded.readmeReview.runId && git.contains(block) ? git.read : undefined}
+              actions={review}
+              t={t}
+              locale={locale}
+            />
+          )}
+        {(block.websitePreview !== undefined || block.websiteShots !== undefined) && actions?.websitePreview && (
+          <WebsitePreview block={block} actions={actions.websitePreview} t={t} locale={locale} />
+        )}
       </div>
     </section>
+  );
+}
+
+type ReviewAction = "read" | "undo" | "recheck-after-preview";
+type ReviewState = (ReadmeReviewResponse & { previewUnavailable?: true }) | { status: "idle" | "pending" | "sending" | "unknown" | "failed" };
+
+const REVIEW_PHASE: Record<ReviewState["status"], SurfacePhase | undefined> = {
+  idle: undefined,
+  pending: "pending",
+  sending: "pending",
+  undoing: "pending",
+  undone: "success",
+  unknown: "partial",
+  current: "success",
+  stale: "partial",
+  unavailable: "unavailable",
+  failed: "error",
+};
+
+/** The snapshot lives only in this mounted card. A new binding gets a fresh component, even in the same row. */
+function ReadmeReview({
+  taskId, binding, actions, comparison, t, locale,
+}: {
+  taskId: string;
+  comparison: GitObservationActions["read"] | undefined;
+  binding: ReadmeReviewBinding;
+  actions: NonNullable<BlockActions["readmeReview"]>;
+  t: (key: MessageKey) => string;
+  locale: string;
+}): ReactElement {
+  const [review, setReview] = useState<ReviewState>({ status: "idle" });
+  const request = useRef<AbortController | undefined>(undefined);
+  useEffect(() => () => request.current?.abort(), []);
+
+  async function press(action: ReviewAction): Promise<void> {
+    if (request.current !== undefined) return;
+    const controller = new AbortController();
+    request.current = controller;
+    setReview({ status: action === "undo" ? "sending" : "pending" });
+    try {
+      const run = action === "undo" ? actions.undo : actions.read;
+      const result = await run(taskId, binding, controller.signal);
+      if (!controller.signal.aborted) {
+        setReview(action === "recheck-after-preview" && result.status === "current"
+          ? { ...result, previewUnavailable: true } : result);
+      }
+    } catch {
+      // A lost reply may follow a completed write. Offer a fresh read, never replay the write.
+      if (!controller.signal.aborted) setReview({ status: action === "undo" ? "unknown" : "failed" });
+    } finally {
+      request.current = undefined;
+    }
+  }
+
+  const preview = actions.preview;
+  return (
+    <>
+      <ReadmeReviewView
+        review={review}
+        onPress={press}
+        onPreview={preview && ((signal) => preview(taskId, binding, signal))}
+        t={t}
+        locale={locale}
+      />
+      {review.status === "stale" && review.gitObservation && comparison && (
+        <GitObservation taskId={taskId} binding={review.gitObservation} ordinal={1}
+          multiple={false} read={comparison} t={t} locale={locale} />
+      )}
+    </>
+  );
+}
+
+export function ReadmeReviewView({
+  review, onPress, onPreview, t, locale,
+}: {
+  review: ReviewState;
+  onPress: (action: ReviewAction) => void;
+  onPreview?: ReadmePreviewReader | undefined;
+  t: (key: MessageKey) => string;
+  locale: string;
+}): ReactElement {
+  const checkButton = useRef<HTMLButtonElement>(null);
+  const digest = "digest" in review ? review.digest.replace("sha256:", "").slice(0, 12) : "";
+  const phase = review.status === "current" && review.card.truncated ? "partial" : REVIEW_PHASE[review.status];
+  return (
+    <>
+      <div className="cc-card-actions">
+        <button
+          ref={checkButton}
+          type="button"
+          className="cc-action"
+          data-readme-review={review.status}
+          aria-disabled={review.status === "pending" || review.status === "sending"}
+          onClick={() => onPress("read")}
+        >
+          {review.status === "idle" ? t("blocks.readmeReview.open") : t("blocks.readmeReview.check")}
+        </button>
+        {review.status === "current" && review.undoAvailable === true && (
+          <button
+            type="button"
+            className="cc-action"
+            data-readme-undo="true"
+            onClick={() => {
+              // This button disappears with the snapshot as soon as the request starts.
+              checkButton.current?.focus();
+              onPress("undo");
+            }}
+          >
+            {t("blocks.readmeReview.undo")}
+          </button>
+        )}
+        {review.status === "current" && onPreview && !review.card.truncated && review.card.files.length > 1 && (
+          review.previewUnavailable
+            ? <LiveNote phase="unavailable">{t("blocks.readmePreview.unavailable")}</LiveNote>
+            : <ReadmePreview
+                key={review.card.updatedAt}
+                review={review}
+                read={onPreview}
+                t={t}
+                onUnavailable={(focused) => {
+                  if (focused) checkButton.current?.focus();
+                  onPress("recheck-after-preview");
+                }}
+              />
+        )}
+        <LiveNote phase={phase}>
+          {review.status === "current"
+            ? fillMessage(t("blocks.readmeReview.snapshot"), {
+                at: readableInstant(review.card.updatedAt, locale),
+                digest,
+                base: review.baseSha.slice(0, 12),
+              })
+            : review.status === "idle" ? null : fillMessage(t(`blocks.readmeReview.${review.status}`), { digest })}
+        </LiveNote>
+      </div>
+      {review.status === "current" && <CodeDiffCardBlock block={review.card} t={t} snapshotOnly />}
+    </>
   );
 }
 
@@ -1508,19 +1882,23 @@ export function TaskOverviewCardBlock({
         <span className="cc-badge">{tasks.length}</span>
       </header>
       <div className="cc-card-body">
-        <p className="cc-freshness" style={{ margin: 0 }} data-unfinished-count={unfinished}>
-          {unfinished === 0
-            ? t("blocks.taskOverview.noneRunning")
-            : t("blocks.taskOverview.unfinishedCount").replace("{count}", String(unfinished))}
-        </p>
+        {tasks.length === 0 ? (
+          <p className="cc-freshness" style={{ margin: 0 }} data-surface-phase="empty" data-task-overview-empty="true">
+            {t("blocks.taskOverview.empty")}
+          </p>
+        ) : (
+          <p className="cc-freshness" style={{ margin: 0 }} data-unfinished-count={unfinished}>
+            {unfinished === 0
+              ? t("blocks.taskOverview.noneRunning")
+              : t("blocks.taskOverview.unfinishedCount").replace("{count}", String(unfinished))}
+          </p>
+        )}
         <ul className="cc-task-list">
           {tasks.map((task, index) => {
             const status = fieldText(task.status, "queued");
             return (
               <li key={index} data-task-status={status}>
-                <span className="cc-badge" data-tone={TASK_STATUS_TONE[status] ?? ""}>
-                  {taskStatusLabel(status, t)}
-                </span>
+                <PhaseBadge phase={phaseOf(TASK_OVERVIEW_PHASE, status)}>{taskStatusLabel(status, t)}</PhaseBadge>
                 <span>{fieldText(task.goal)}</span>
                 <span className="cc-freshness">{readableInstant(fieldText(task.updatedAt), locale)}</span>
               </li>
@@ -1542,9 +1920,11 @@ export function TaskOverviewCardBlock({
 export function CodeDiffCardBlock({
   block,
   t = defaultT,
+  snapshotOnly = false,
 }: {
   block: Record<string, unknown>;
   t?: (key: MessageKey) => string;
+  snapshotOnly?: boolean;
 }): ReactElement | null {
   if (block.owner !== "host") return null;
   const summary = fieldText(block.summary);
@@ -1585,8 +1965,10 @@ export function CodeDiffCardBlock({
               <div className="cc-diff-file-head">
                 <code>{fieldText(file.path)}</code>
                 <span className="cc-freshness">
-                  <span data-diff-additions={additions}>+{additions}</span>{" "}
-                  <span data-diff-deletions={deletions}>−{deletions}</span>
+                  {snapshotOnly && hunks.length === 0 && fieldText(file.path).endsWith(".png")
+                    ? t("blocks.changes.created")
+                    : <><span data-diff-additions={additions}>+{additions}</span>{" "}
+                      <span data-diff-deletions={deletions}>−{deletions}</span></>}
                 </span>
               </div>
               {hunks.map((hunk, hunkIndex) => (
@@ -1599,6 +1981,11 @@ export function CodeDiffCardBlock({
                         <span className="cc-diff-gutter" aria-hidden="true">
                           {kind === "add" ? "+" : kind === "remove" ? "−" : " "}
                         </span>
+                        {(kind === "add" || kind === "remove") && (
+                          <span className="cc-sr-only" style={{ userSelect: "none" }}>
+                            {kind === "add" ? t("blocks.diff.lineAdded") : t("blocks.diff.lineRemoved")}{" "}
+                          </span>
+                        )}
                         <code>{fieldText(line.text)}</code>
                       </div>
                     );
@@ -1627,14 +2014,16 @@ export function CodeDiffCardBlock({
           put it beyond the plain-function tests the other renderers rely on. Saying that is better
           than shipping a button whose only effect is on a number.
         */}
-        <div className="cc-card-actions" data-card-actions="code-diff">
-          <button type="button" className="cc-action" disabled data-action="open-in-editor">
-            {t("blocks.diff.openInEditor")}
-          </button>
-          <span className="cc-freshness" data-action-blocked-reason="true">
-            {t("blocks.diff.noEditorCapability")}
-          </span>
-        </div>
+        {!snapshotOnly && (
+          <div className="cc-card-actions" data-card-actions="code-diff">
+            <button type="button" className="cc-action" disabled data-action="open-in-editor">
+              {t("blocks.diff.openInEditor")}
+            </button>
+            <span className="cc-freshness" data-action-blocked-reason="true">
+              {t("blocks.diff.noEditorCapability")}
+            </span>
+          </div>
+        )}
       </div>
     </section>
   );
@@ -1721,9 +2110,9 @@ export function ReconnectCardBlock({
     <section className="cc-card" data-host-card="reconnect" data-owner="host" data-status={status}>
       <header className="cc-card-head">
         <span className="cc-card-title">{t("blocks.reconnect.lostTo").replace("{node}", nodeLabel)}</span>
-        <span className="cc-badge" data-tone={status === "failed" ? "danger" : "warn"}>
-          {status}
-        </span>
+        <PhaseBadge phase={phaseOf(RECONNECT_PHASE, status)}>
+          {phaseOf(RECONNECT_PHASE, status) === undefined ? status : t(`blocks.reconnect.status.${status}` as MessageKey)}
+        </PhaseBadge>
       </header>
       <div className="cc-card-body">
         <dl className="cc-fields">
@@ -1985,7 +2374,7 @@ export function renderBlock(
         <TaskProgressCardBlock key={index} block={block} t={t} locale={locale} {...(actions === undefined ? {} : { actions })} />
       );
     case "task-summary-card":
-      return <TaskSummaryCardBlock key={index} block={block} t={t} locale={locale} />;
+      return <TaskSummaryCardBlock key={index} block={block} t={t} locale={locale} {...(actions === undefined ? {} : { actions })} />;
     case "task-overview-card":
       return <TaskOverviewCardBlock key={index} block={block} t={t} locale={locale} />;
     case "code-diff-card":
@@ -2019,6 +2408,13 @@ export function renderBlock(
       // Read through the contract, like the command card: a card that does not match it draws nothing.
       const card = changelogCardSchema.safeParse(block);
       return card.success ? <ChangelogCardBlock key={index} block={card.data} t={t} /> : null;
+    }
+    case "feedback-card": {
+      // Read through the contract, like the command card: a card that does not match it draws nothing.
+      const card = feedbackCardSchema.safeParse(block);
+      return card.success ? (
+        <FeedbackCardBlock key={index} block={card.data} t={t} {...(actions === undefined ? {} : { actions })} />
+      ) : null;
     }
     case "terminal-session-card":
       return (
@@ -2611,9 +3007,9 @@ export function ControlSessionCardBlock({
       )}
       <header className="cc-card-head">
         <span className="cc-card-title">{label}</span>
-        <span className="cc-badge" data-tone={stopped ? "" : "ok"}>
+        <PhaseBadge phase={stopped ? "cancelled" : "pending"}>
           {stopped ? t("blocks.session.stopped") : t("blocks.session.running")}
-        </span>
+        </PhaseBadge>
       </header>
       <div className="cc-card-body">
         <dl className="cc-fields">
@@ -2668,23 +3064,31 @@ export function ControlSessionCardBlock({
           question — which is what a duplicate marker caught in the browser, and a reader would have seen the same
           thing twice.
         */}
+        {/*
+          The notice sits in a live region so a press that was answered is heard; a stop that was already on the card
+          when it mounted (a reload) is shown and not announced.
+        */}
         {state?.status === "failed" ? (
-          <p className="cc-freshness" data-control-error="true">
+          <LiveNote phase="error" data-control-error="true">
             {state.message}
-          </p>
+          </LiveNote>
         ) : !running ? (
-          <p className="cc-freshness" data-control-notice="stopped">
+          <LiveNote phase="cancelled" data-control-notice="stopped">
             {state?.status === "stopped" ? t("blocks.session.stoppedByYou") : t("blocks.session.stoppedOther")}
-          </p>
+          </LiveNote>
         ) : state?.status === "taken-over" ? (
           /*
            * What takeover actually did. Not "you have control" alone: the user needs to know the agent's already
            * planned action was refused, because that is the part that makes the browser theirs.
            */
-          <p className="cc-freshness" data-control-notice="taken-over">
+          <LiveNote phase="success" data-control-notice="taken-over">
             {t("blocks.session.takenOverNotice")}
-          </p>
-        ) : null}
+          </LiveNote>
+        ) : (
+          <LiveNote phase={busy ? "pending" : undefined} className="cc-sr-only" data-control-pending="true">
+            {busy ? t("blocks.session.switching") : undefined}
+          </LiveNote>
+        )}
       </div>
     </section>
   );

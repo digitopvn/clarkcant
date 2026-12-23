@@ -3,17 +3,16 @@
 > English (default) · [Tiếng Việt](DESIGN.vi.md)
 
 > Status: canonical design direction for UI/UX.
-> Updated: 2026-10-05.
-> Scope: web, desktop, conversation client, voice, host-owned cards, built-in widgets, custom widgets and marketplace.
+> Updated: 2026-12-16.
+> Scope: web, desktop, voice, canvas, chat, host-owned cards, built-in widgets, custom widgets and marketplace.
 
 ## 0. North Star
 
 ClarkCant must feel **simpler than the system running underneath it**.
 
-The user only needs to learn two things:
+**One Clark, one continuous workspace.** Voice is the primary interaction. People can manipulate results on the canvas and open a fully functional chat view whenever they want. A microphone and an open transcript are both optional.
 
-1. **One conversation frame** — where you hand off work, see results, operate widgets, change settings, manage integrations and control the app.
-2. **One voice agent** — the same Clark, same context, same actions, not a separate product.
+[ADR-005](docs/research/adr-005-voice-first-workspace.md) defines the target. The existing conversation client remains the compatibility baseline. See [conformance](docs/conformance-traceability.md) for tested behavior.
 
 Pi sessions, Jev routing/decisions, memory, node topology, tool registry, capability host, workers, package generations and the policy engine are infrastructure. They must not turn into a navigation model the user has to learn.
 
@@ -23,20 +22,19 @@ The most important product rule:
 
 If a task can be expressed in chat or voice, the user should not have to find the right tab, the right tool or the right node first.
 
+AI should make ClarkCant simpler over time, not more complex: simple enough that anyone can open it and use it without learning a single new concept or term. A feature that needs a new word to be understood is not finished. As models and tools get better, the surface should shrink, not grow.
+
 ---
 
 ## 1. Mandatory design principles
 
-### 1.1 Conversation is the app
+### 1.1 Work stays within reach
 
-- Do not add a fixed sidebar just to hold navigation.
-- Do not add a session picker to the main UI. Past and background sessions are summoned instead (`/sessions` or asking), and arrive as an agent message with a list widget.
-- Do not turn widgets into a parallel dashboard.
-- Hidden is not the goal; summonable is. Everything the user may need — sessions, provider sign-in/out, model and thinking, settings, diagnostics — can be called up in chat, by voice or with a slash command, and appears as an agent message with widget UIs (a mini app). Slash commands, words and voice converge on the same typed action.
-- Answers that benefit from structure are composed as a mini app: asked to compare two models' benchmarks, Clark researches and replies with tables, charts and diagrams wired into one coherent surface, not a wall of text.
-- Settings is a secondary surface, opened over the conversation and closed back to where it was.
-- The marketplace may have a browser surface, but it must open from chat/settings and must not become a second home screen.
-- Every important action must have an equivalent chat and voice path.
+- With chat closed, use the Orb or direct controls to summon past sessions, running work, sign-in, model and thinking choices, settings or diagnostics. Keep the chat header, natural-language requests and slash commands such as `/sessions` and `/settings <tab>`.
+- Show a result where the person is working. A canvas frame, pin, detached window and chat message can refer to one widget. Changing views preserves drafts and selection. Closing a frame never cancels its task.
+- Let people describe a new tool, combine approved sources, change one part, save it and remix it with different data. For example, a field team could combine a map and inspection notes, change the filters and reuse the tool at another site. Test unfamiliar combinations with developers and general users.
+- Keep settings and marketplace secondary. Return to the original view and focus. Avoid fixed navigation, session pickers and parallel dashboards.
+- Route voice, text, slash commands, pointer, touch and keyboard through the same typed actions. Keep privileged prompts in trusted host or platform UI.
 
 ### 1.2 Progressive disclosure
 
@@ -142,6 +140,8 @@ prefers-reduced-motion always wins over the animation preference: the Orb still 
 
 Without WebGL, the Orb stays visible as a still gradient in the chosen preset's colours (the shipped gradient for Clark), and Settings says that the machine cannot draw it and that the choice is still saved. The preview's status then reads as still rather than animating.
 
+When WebGL is drawn by the CPU rather than a GPU (SwiftShader in Chromium and Electron, Mesa's llvmpipe on Linux, the Microsoft Basic Render Driver on Windows, the Apple Software Renderer on macOS), the Orb stays animated but draws on a reduced budget: at least 50 ms between frames, into a drawing buffer half the size it is shown at, which the browser scales up. A small Orb, such as the one in the header, keeps its full resolution. The renderer recognises this from the WebGL renderer's name, and a name it does not recognise is treated as a GPU, so a GPU-backed machine draws every display frame at full resolution exactly as before. Without this, the animated Orb alone took three to seven CPU cores of an idle page. There is no setting for it and nothing on screen announces it. Reduced motion still wins over it: a reduced-motion Orb draws one frame whatever renders it. The composer's glow follows the same signal: while the Orb reports `software`, or `none` when the browser has no WebGL at all and the Orb shows its still gradient, its light still travels round the composer but moves about fifteen times a second at the default speed instead of on every display frame, and reduced motion still stops it.
+
 On a light surface the Orb keeps its own deep glass. The interior is light added to the glass body, so the body cannot be the page colour there: light added to a near-white page clips to a blank white disc. On the light theme the body is therefore the same dark, shell-tinted glass sphere the dark theme shows, and every preset's interior (the band, the nacre layers, the plasma filaments) reads as it does on dark. Towards the silhouette the glass takes on the page and shell colours, the way a glass ball's edge reflects a bright room, and the outer glow is a tinted aura rather than a grey ring. This matches the still gradient shown without WebGL, which is also a deep glass ball. The shader derives the surface's lightness from the page colour it is given, so the dark theme renders exactly as before, and a future theme gets the right body from its own canvas colour.
 
 ---
@@ -152,8 +152,8 @@ On a light surface the Orb keeps its own deep glass. The interior is light added
 
 The desktop host needs to support four presentation modes, all controllable by click, keyboard, chat and voice:
 
-1. normal — full conversation.
-2. expanded — wider/taller conversation for content-heavy tasks.
+1. normal — workspace with optional full chat.
+2. expanded — more space for content-heavy work or chat.
 3. compact — a small bar for composer/voice status/pinned widget controls.
 4. orb — a minimal icon/orb always ready to summon Clark.
 
@@ -172,10 +172,10 @@ Widgets must not call generic Electron IPC themselves.
 
 ### 2.2 Pin vs detach
 
-- **Pin:** keeps the widget inside the conversation space; it's a presentation preference.
+- **Pin:** keeps a widget within reach across workspace views as a presentation preference.
 - **Detach:** moves the same logical widget instance into a host-owned floating window.
 - **Inline snapshot:** an immutable history.
-- **One live owner:** inline/pin/detached must not create multiple effect owners for the same instance.
+- **One live owner:** canvas, inline, pinned and detached views share one effect owner per instance.
 - Detach does not create a new session.
 - Closing a detached window does not delete widget state.
 - Voice can focus a pinned/detached widget by semantic ID and label.
@@ -187,9 +187,32 @@ The consequence is that the window **cannot invoke an action itself**: intent go
 the host performs it with its own token and resolves the binding digest itself from the composition it handed out — so
 the window can't hand back a digest that the node would accept for a different binding.
 
+A widget in its own frame detaches the same way. The window mounts the same sandboxed frame the conversation does, and
+every read, state write, semantic publish and press the frame makes is a bounded relay the host performs against the
+instance it opened the window for. The frame is mounted afresh, so durable state carries over while view state and
+playback position restart. While it is detached, the conversation shows a note in its place rather than a second frame.
+Files, jobs and browser tokens work in the window the same way they do in the conversation: each is a host relay for
+that one instance, so the window never holds a token, and an attached file appears in the conversation.
+
+Clark's performs reach the window too
+([#617](https://github.com/digitopvn/clarkcant/issues/617)). Asking Clark in the conversation, by text or by voice, to
+act on a detached widget edits it in its window. The conversation hands the perform to the host. The host pushes the
+window only the perform's id, action and input, and it posts the window's report to the node itself. The host refuses a
+report for a perform it never pushed, a report over 8 KiB, and more than four performs waiting at once. A perform that
+the window does not answer in time, or that is still waiting when the window closes, is reported as not answered. A
+desktop app whose host is older than this still refuses with `FRAME_DETACHED`, which tells the person to reattach the
+widget.
+
 The lease **moves** rather than duplicates: the shell releases first, the host claims the `detached` surface, and when
 the window closes the host releases and the shell claims it back — so there is never a moment with two owners. Closing
 the window is itself the reattach path, even when the user just presses the OS close button.
+
+The host keeps that claim alive with the conversation's own numbers (refresh every 30 s, 90 s lease), and the node
+records it as `detached`, so a competing claim is told the widget is open in its own window. While the window is open,
+the conversation does not refresh a lease of its own. A refresh refused because another surface now holds the instance
+closes the window. The window never outlives the conversation that opened it: closing that view (another conversation,
+the pin closed), closing the conversation window or quitting closes the detached window, and its lease is given back
+on the way.
 
 ### 2.3 Wake phrase
 
@@ -282,11 +305,15 @@ The root conversation surface should have a state machine expressed via data att
     data-window-mode    = normal | expanded | compact | orb
     data-policy-mode    = autonomous | guarded | ask
 
-On the Orb's own canvas, three more attributes publish the **resolved profile** rather than the raw preference:
+On the Orb's own canvas, more attributes publish the **resolved profile** rather than the raw preference:
 
     data-orb          = gl | fallback
     data-orb-profile  = clark | calm | jelly | glass | pearl | plasma | custom
     data-orb-motion   = full | reduced
+    data-orb-renderer = gpu | software | none   (gpu and software while data-orb = gl; none when there is no WebGL)
+
+`data-orb-renderer` says which frame budget the Orb is drawn on; `software` is the reduced budget described in §1
+for WebGL drawn by the CPU, and `none` is a fallback Orb on a browser with no WebGL context at all; a fallback for any other reason publishes no value. It does not change `data-orb-motion`: a budget is not reduced motion.
 
 `data-orb-motion` is the value **after** reduced-motion has already won, so a surface reads the resolved truth
 instead of having to re-derive it from the preference and potentially get it wrong. The resolution (clamp, preset,
@@ -333,12 +360,12 @@ The new onboarding should have at most two moments.
 
 **A. Welcome**
 - ClarkCant + orb.
-- One sentence: "Say what you want to do."
+- One sentence: "Say or type what you want to do."
 - CTA Get started.
 - Small secondary text: "Clark executes what you ask by default. You can change this in Settings."
 
 **B. First useful action**
-- go straight into the conversation;
+- show the Orb with visible ways to speak, type or choose an action. Typing and direct controls need neither chat nor microphone access.
 - if no model is configured yet, sample/local capabilities still work;
 - when the user needs a real model, an inline setup card appears at the right time;
 - when the user opens voice for the first time, inline/host voice setup appears at the right time;
@@ -379,7 +406,9 @@ Onboarding/setup checkpoints must be resumable. Closing the app mid-OAuth/key se
 
 ---
 
-## 6. Main conversation UX
+## 6. Chat view
+
+The following interactions apply when chat is open. Keep its history, drafts, attachments and commands usable without voice. Opening chat returns to the same work without repeating any action.
 
 ### 6.1 Header
 
@@ -407,7 +436,7 @@ Keep orb + prompt, but the suggestion chips should be **dynamic recent intents**
 
 Each chip must indicate if it's a demo/sample.
 
-The hero disappears once the user starts working, but the logo/home lets them return to it.
+The hero disappears once the user starts working, but the logo/home lets them return to it. The logo, and `/new` typed while a reply is being written, take effect at once through the same path: that reply goes on in the conversation left behind (for `/new`, the node's read-back says so and points to `/sessions`), and what the user types next belongs to the new conversation, never checked against the old one or cleared when the node's record arrives. If the node cannot be told, the page says itself that the conversation left behind is kept, that leaving did not stop its reply, and that `/sessions` reopens it; the failure is traced, not shown as a lookup error. Either remark is said only while the page is still on the new conversation with nothing sent in it; one that arrives later is dropped with a trace, and in its place the page says only what still holds: the conversation left behind is kept, with its reply, and `/sessions` reopens it (nothing is said if the user is already back in that conversation). A typed sentence asking for a new conversation during a reply waits for the node's reading, since only the node reads sentences; if the composer was edited after Enter, the restart that answer brings keeps the edited text. Files attached after Enter go with it whether or not the text was edited: they are stored again in the new conversation, because a stored file belongs to the conversation it was uploaded into, and one still uploading when the answer lands is stored there from the bytes it was uploading rather than dropped. One that cannot be read back or stored again stays as a failed chip saying why, in the user's language. Asked for by voice, going home takes effect the moment the node's decision arrives, through the same executor.
 
 ### 6.3 Composer
 
@@ -427,10 +456,11 @@ Required:
   the textarea drives as a combobox (arrows move, Enter adds, Tab opens a project or folder, Escape closes the list and
   keeps the draft; pointer and touch choose too). A choice writes its token into the draft and shows as a chip beside
   the file chips; deleting the token or the chip drops the reference, so a message never carries one the person cannot
-  see. A reference is a pointer, not a permission: the node checks it again at send time and refuses the send by name,
-  keeping the draft, when it has gone stale. While an input method is composing a word, its Enter finishes the word:
-  it neither chooses a row nor sends. Shift+Enter starts a new line with the list open or closed. This is an
-  enhancement, not the primary navigation.
+  see. A skill whose name is also a slash command's is written `/skill:<name>`, in its row and in the draft, so choosing
+  it always invokes the skill and a typed `/new` always runs the command. A reference is a pointer, not a permission:
+  the node checks it again at send time and refuses the send by name, keeping the draft, when it has gone stale. While
+  an input method is composing a word, its Enter finishes the word: it neither chooses a row nor sends. Shift+Enter
+  starts a new line with the list open or closed. This is an enhancement, not the primary navigation.
 - basic Markdown is marked while it is typed — strong, emphasis, strike, inline code, fenced code, headings, lists,
   quotes and links — with its syntax kept visible but quiet, so what is sent is what is seen and still edited as plain
   text. The field stays a native textarea (caret, selection, undo, spell-check and input methods unchanged) over a
@@ -717,12 +747,12 @@ route doesn't exist yet.
 
 ## 7. Voice agent UX
 
-Voice is the same Clark, not a Settings tab or a sub-app.
+Start from the Orb with chat closed. If speech is unavailable, explain why and keep text and direct controls available with the current work intact. Capture must be explicit, visible and revocable. An inactive device stays silent when a result arrives.
 
 ### 7.1 Entry
 
-- mic button in the composer;
-- Hey Clark;
+- Orb control or mic button in the composer,
+- Hey Clark when enabled locally,
 - configurable shortcut;
 - chat command "turn on voice".
 
@@ -732,7 +762,7 @@ The voice surface has 3 levels:
 
 1. **Expanded:** orb, live state, transcript, waveform, controls.
 2. **Compact voice bar:** status + mute + end + expand.
-3. **Orb mode:** just a visual listening/speaking indicator; transcript opens when the user asks.
+3. **Orb mode:** indicate the actual audio state, keep local mute and end within reach and show a transcript on request.
 
 ### 7.3 App-control voice commands
 
@@ -761,7 +791,9 @@ The focused widget publishes a semantic summary:
 - available local actions;
 - available effect actions.
 
-Clark can say "select tomorrow on the calendar" and call a local view action, or "create an event tomorrow" and call a server effect action.
+Bind “this” to the selection, client, scene and revision at speech time. A late transcript or reflow cannot retarget an action. Highlight the intended item and clarify a stale or ambiguous reference. Only the final corrected intent may act, once.
+
+Interrupting speech stops playback. Cancelling a task names the run and reports the actual outcome. Keep emergency Stop separate and available through the host.
 
 ---
 
@@ -810,6 +842,78 @@ Every widget must define:
 - read-only snapshot;
 - disabled action reason.
 
+Built-in miniapps read their own state machines through one shared status
+contract (`packages/contracts/src/surface-status.ts`). Each domain keeps its
+machine; the contract only decides how a state looks, whether it is said aloud,
+whether it can be retried, and whether it is still current.
+
+- **Phases.** `loading`, `empty`, `pending`, `needs-action`, `success`,
+  `partial`, `error`, `unavailable`, `cancelled`. One tone and one text mark per
+  phase, so `partial` is never green on one card and amber on the next, and no
+  state is told by colour alone. The mark is drawn by the stylesheet with an
+  empty alternative text; the badge's text is only the domain's own words.
+- **Never a failure as a success.** A task that reports success against
+  contradicting evidence is `error`; success without verified evidence is
+  `partial`. A state this build does not know is drawn plain, never guessed.
+- **Missing is not zero.** A value is `reported` (with its source, `official` or
+  `inferred`, and an as-of time), `unknown`, `unavailable` (with a reason) or
+  `unsupported`. A missing duration or metric is left out or said as unknown.
+- **Snapshot or live.** A host card is a snapshot and is never stale. A live
+  view carries `observedAt` and a stale window, and past it keeps what it showed
+  and says how old it is.
+- **Announcements.** What a press answered goes in a live region that exists
+  before the answer arrives: `error` is assertive, any other change of phase is
+  polite, and the same phase again, `loading`, or anything already on screen at
+  mount (a reload, a scroll back) is not announced.
+- **A cancel is not a failure.** A sign-in the person cancelled reads
+  `cancelled`, a reply this app cannot read reads `partial`, and a refusal says
+  the node's reason in the person's words, never `CODE: message`. The client
+  keeps the node's code apart from its sentence, so a built-in surface that
+  shows a refusal shows words; only a widget's wire puts the code in front, for
+  the widget's program to read.
+- **Late answers and retry.** The contract's `settleSurfaceStatus` drops an
+  answer for an earlier attempt and keeps the first outcome of an attempt, so
+  neither a late "still working" nor a later outcome replaces it. Command-card
+  rows and the credential card settle every press through it, each press being
+  a new attempt; a row shows its latest press among its buttons. A surface
+  whose retry repeats the same answer passes through `pending` first, so the
+  same failure twice is said twice. `canRetry` offers a retry only for `error`
+  or `partial` when the domain names `retry` or `check-again`.
+- **Try again only where it can help.** A press that did not reach the node or
+  got no answer in time (a network failure, a timeout, a relay or the node
+  briefly unavailable) names `retry`, and the card offers **Try again** beside
+  the failure: command-card rows (`/thinking`, `/login`, `/logout`, `/develop`
+  and Forget) and the feedback card. Try again sends the same press through the
+  same path, reachable by pointer and keyboard like the press itself, and by
+  voice as the same command spoken again; each of those presses is one the node
+  answers safely a second time. The node takes a report for one send before it
+  asks GitHub anything, so a second publish that overlaps the first finds it
+  being sent and only says where it stands, and a report the node already sent
+  is checked, never sent again; this holds for Send anyway too. A refusal the
+  node decided (policy, a conflict, its own failure) and an answer this app
+  cannot read offer nothing to repeat, because sending them again would bring
+  the same answer back, and their words do not say "you can try again". When
+  Try again or Check again goes away while its press runs, keyboard focus moves
+  to the card's press note, which says what the press came to. A terminal view
+  whose code did not load offers no Try again either, because the browser keeps
+  that failure for the page's life; its notice says that reloading the app loads
+  it again.
+- **Filed or not is not known.** When the node answers Create issue and this app
+  cannot read the answer, the report may have been filed or not. The card says
+  exactly that, as `partial` and never as "failed" with the schema's text, using
+  the node-view refusal lead and the version sentence, and offers **Check
+  again**, which only asks the node where the report stands. The same holds
+  whenever the publish was sent and what came back is not a refusal the node
+  decided (a 4xx it wrote): a dropped connection, a timeout, a relay's 408, 429,
+  502, 503 or 504 (its HTML error page too), or the node's own 500, which can
+  follow a GitHub write that went through. The node may have filed it, so the
+  card never says "not filed"; it says the outcome is not known yet, with Check
+  again, and with Try again where sending the press again can go through. A
+  press that lands while the node is still sending the report is told so in the
+  person's language. A Check again that does not go through keeps the report
+  not known, with the reason, because a check never files anything. Only the
+  node's own answer that it never sent the report says it is not on GitHub.
+
 ### 8.4 Local vs effect actions
 
 Local view actions don't need to ask:
@@ -837,7 +941,7 @@ The UI must look different enough for the user to tell "viewing" apart from "doi
 
 The repo currently has: overview/layout, metrics, filter, line/bar/donut, table, calendar, image, carousel, gallery, YouTube/video, CTA and a note fixture.
 
-This is a good foundation but not enough for "do everything inside the conversation."
+The catalog supplies building blocks for tools people can compose and remix.
 
 ### 9.1 P0 — must add
 
@@ -1151,7 +1255,7 @@ A package must not change the global app theme or global shortcuts on its own wi
 
 ## 11. Settings redesign
 
-Settings remains a modal/surface over the conversation. It doesn't turn into an admin console.
+Open Settings over the current workspace view and restore its state and focus on close.
 
 Six groups, named for what the user wants to do, not for the parts of the system:
 
@@ -1277,6 +1381,30 @@ Don't show contrast debugging to consumers; put it in the Developer section.
 ### 11.2 AI & Routing
 
 - Current model as a searchable picker.
+- Provider sign-in (shipped): under the provider and model picker, every provider pi can answer with, signed in or
+  not, with only the ways in pi advertises for it — an account sign-in (OAuth) when pi offers one, an API key when pi
+  takes one. A signed-in provider says where its credential comes from: stored by pi, the node's environment (.env
+  or the shell), handed over at startup, pi's models.json, or pi's own fallback. Only a credential pi stored offers
+  Sign out (and Replace API key / Sign in again); the others say they cannot be signed out here and where to remove
+  them. It is the same capability `/login` and `/logout` answer with in the conversation — the same node routes,
+  sign-in registry and client path — so the sign-in is followed in the row (the provider's page to open, a code, a
+  password field for a key) with loading, failure and done states, and what is typed goes straight to pi and is
+  never shown back. A finished sign-in or sign-out reads the provider list and the model catalogue again. A node
+  without pi says there is nothing to sign in to here; a list pi could not read says why and offers Try again.
+- Decision provider (shipped): beside Provider sign-in and separate from the conversation model, who answers Clark's
+  small typed decisions. It shows the provider and model in effect, a badge for what chose them (Settings, the
+  environment, or the default), the status — ready, local-only, misconfigured, no key, or off — with the decider's own
+  reason and what to do about it, and the last call since the node started. A segmented control offers Follow
+  environment, TypeSafe Jev, Cloudflare Clef and OpenRouter; Cloudflare adds its model choice and an account-id field,
+  OpenRouter a pinned model-slug field that is saved only once a slug is entered (a router such as `openrouter/auto`
+  is refused with the node's reason). Each provider has a key card that says where its key comes from (saved on its
+  card, saved in Credentials for TypeSafe, the environment, or none); Cloudflare's and OpenRouter's have a password
+  field, Save/Replace and Remove for a key saved on the card, and a typed key is cleared once stored and never shown
+  back. The TypeSafe key has one control, its `typesafe` row in the Credentials list (11.6), so the TypeSafe card
+  points there with Go to Credentials instead of a second field. The button focuses that row's key field, never a
+  Remove button, and falls back to the list's heading when the row is missing. Saving or removing a credential there
+  makes the card read the node again, so it never shows a stale key state. A reason code the client does not know is worded as a translated generic reason, never as a raw code. Every write goes to the node's decision-provider routes and the card redraws from
+  the answer; each change says it applies from the next decision, and nothing asks for a restart.
 - Favorites/recent models.
 - Shortcut order for model cycling.
 - Automatic routing by Jev toggle.
@@ -1365,9 +1493,20 @@ Host-owned credential UI:
 
 - name;
 - purpose;
-- connected/not connected;
+- connected/not connected, read from the node's own list of names (`GET /readiness`). A failed read says the state is
+  not known and offers Check again; it is never shown as "not connected";
+- which key is in use, from the node's `sources`, without either value: "In use: the key saved here." or "In use: a
+  key from the node's environment. A key saved here would take its place." Nothing is said when no key is in use or
+  the node does not report a source;
 - Replace;
-- Remove.
+- Remove, available only while a key is saved here (a key from the environment cannot be removed from Settings).
+  Removing says it removed the key saved here, and the row then shows which key, if any, is in use.
+
+Each press is said once in a live note (saving or removing, then the outcome), and a second identical failure is said
+again. The section reads the list again whenever this page saves or removes a key anywhere, including a credential card
+in the conversation, and after a failed press, since the node may have applied it before its answer was lost. When
+overlapping reads answer out of order, only the newest is applied. A control that goes away or is held during its press
+never drops focus to the page: Replace returns focus to the key field, Remove to its row, Check again to the section.
 
 Never renders the stored value.
 
@@ -1472,7 +1611,8 @@ Don't use a generic "Something went wrong" if the backend has a bounded reason.
 
 - Minimum target should aim for 40–44 px for primary touch controls; the 24 px token is only for dense desktop affordances with enough spacing.
 - Focus visible.
-- Full keyboard path.
+- Full keyboard path, including a linear, labelled alternative to spatial navigation and dragging. Preserve focus after reflow.
+- With chat closed and the microphone denied, let a screen-reader user select, edit, inspect results and stop work.
 - Text alternatives for charts/images/complex widgets.
 - State never communicated by color alone.
 - Voice transcript accessible.
@@ -1546,8 +1686,8 @@ Perceived targets:
 
 A UI change is not complete if the answer to any of the following is "no":
 
-1. Can the user accomplish it via chat or voice?
-2. Is the main conversation still the primary surface?
+1. Can the user finish with chat closed, and separately without speaking?
+2. Does reopening chat restore the same work, history and drafts without repeating effects?
 3. Does it avoid adding an unnecessary new navigation concept?
 4. Does the control give clear press/focus/loading/error feedback?
 5. Is the transition smooth and purposeful?

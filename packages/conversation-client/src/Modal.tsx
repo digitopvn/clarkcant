@@ -35,7 +35,7 @@ export interface ModalProps {
 
 /** Elements a modal is allowed to move focus between. */
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+  'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, [tabindex]:not([tabindex="-1"]):not(:disabled)';
 
 /**
  * Where focus goes when the dialog closes.

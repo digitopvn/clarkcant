@@ -1,14 +1,20 @@
-import { readFileSync, readdirSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import {
+  type BigIntStats, closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readSync, realpathSync, statSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, relative, resolve, sep } from "node:path";
 
+import { managedRepositoryId } from "@clarkcant/project-work";
 import { disambiguate } from "@clarkcant/core";
-import { type Instant, redactSecrets } from "@clarkcant/contracts";
+import { type Instant, type QuestionOption, redactSecrets } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import { isWithinRoot, looksLikePath } from "./path-roots.ts";
+import { mentionsProject, projectNameMatcher } from "./project-name.ts";
 import {
   type Database,
   type ProjectKind,
+  type ProjectMatch,
   type ProjectRecord,
   findProjectByPath,
   getProject,
@@ -128,6 +134,8 @@ const MEDIA_EXTENSIONS = [...IMAGE_EXTENSIONS, ".mp4", ".mov", ".mkv", ".mp3", "
 
 export interface ScanOptions {
   roots: readonly string[];
+  /** Only a previously indexed Git repository can be both a search root and a project. */
+  isIndexedGitRoot?: (path: string) => boolean;
   /** Additional ignored directory names, from the user's own preferences. */
   ignore?: readonly string[];
   maxDepth?: number;
@@ -192,10 +200,37 @@ function extensionOf(name: string): string {
   return dot <= 0 ? "" : name.slice(dot).toLowerCase();
 }
 
+const MAX_GIT_CONFIG_BYTES = 64n * 1024n;
+
+/** A marker can identify a project without authorizing a read through a link or a worktree pointer. */
+function readGitConfig(path: string): string | undefined {
+  const git = join(realpathSync.native(path), ".git");
+  if (!lstatSync(git).isDirectory()) return;
+  const file = join(git, "config");
+  const info = lstatSync(file, { bigint: true });
+  if (!info.isFile() || info.nlink !== 1n || info.size > MAX_GIT_CONFIG_BYTES || realpathSync.native(file) !== file) return;
+
+  // Check both the descriptor and its current path before reading. O_NOFOLLOW alone
+  // cannot guard a replaced parent directory and is unavailable on Windows.
+  const unchanged = (stats: BigIntStats) => stats.isFile() && stats.nlink === 1n &&
+    stats.dev === info.dev && stats.ino === info.ino && stats.size === info.size && stats.ctimeNs === info.ctimeNs;
+  const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!unchanged(fstatSync(fd, { bigint: true })) || realpathSync.native(file) !== file ||
+        !unchanged(lstatSync(file, { bigint: true }))) return;
+    const bytes = Buffer.alloc(Number(info.size));
+    if (readSync(fd, bytes) !== bytes.length || !unchanged(fstatSync(fd, { bigint: true }))) return;
+    return bytes.toString("utf8");
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** The origin remote, read from `.git/config`. The one file this scanner opens, and only for its URL. */
 export function readGitRemote(path: string): string | undefined {
   try {
-    const config = readFileSync(join(path, ".git", "config"), "utf8");
+    const config = readGitConfig(path);
+    if (config === undefined) return;
     const remoteSection = /\[remote "origin"\]([^[]*)/.exec(config);
     const url = remoteSection === null ? undefined : /\n\s*url\s*=\s*(\S+)/.exec(remoteSection[1] ?? "");
     return url?.[1];
@@ -278,12 +313,15 @@ export async function scanProjects(options: ScanOptions): Promise<ScanOutcome> {
 
     const hasMarker = markers.length > 0;
     const kind = kindFrom({ markers, extensionCounts });
-    const isRootItself = options.roots.some((root) => resolve(root) === resolve(path));
+    const isRootItself = options.roots.some((root) => resolve(root) === key);
 
-    // A directory is a candidate when something marks it as one, or when it holds enough media to be
-    // a folder a user would name. An unmarked, unremarkable directory is not indexed: a home
-    // directory has hundreds, and offering them is noise rather than help.
-    if (!isRootItself && (hasMarker || (kind === "media" && extensionCounts.size > 0))) {
+    // Home and drive roots are search locations. A repository registered at the root itself
+    // stays a project, so a refresh keeps its identity and stops before indexing its packages.
+    const candidate = isRootItself
+      ? entries.some((entry) => entry.name === ".git" && entry.isDirectory() && !entry.isSymbolicLink()) &&
+        options.isIndexedGitRoot?.(key)
+      : hasMarker || (kind === "media" && extensionCounts.size > 0);
+    if (candidate) {
       let mtime: number;
       try {
         mtime = statSync(path).mtimeMs;
@@ -294,8 +332,8 @@ export async function scanProjects(options: ScanOptions): Promise<ScanOutcome> {
       }
       const remote = markers.includes(".git") ? readGitRemote(path) : undefined;
       projects.push({
-        path,
-        name: basename(path),
+        path: isRootItself ? key : path,
+        name: basename(key),
         kind,
         markers,
         mtime,
@@ -373,16 +411,26 @@ export interface RefreshOutcome {
   durationMs: number;
 }
 
+const INDEX_ROW_LIMIT = 10_000;
+const PROJECT_PROBE_LIMIT = 64;
+
 /** Refresh the index. Incremental by directory mtime unless `full` is set. */
 export async function refreshProjectIndex(
   deps: ProjectFinderDeps,
   options: { full?: boolean; signal?: AbortSignal } = {},
 ): Promise<RefreshOutcome> {
   const roots = deps.roots();
-  const known = new Map(listProjects(deps.db, deps.nodeId, 10_000).map((project) => [project.path, project]));
+  const unregisteredGitRoots: string[] = [];
 
   const scan = await scanProjects({
     roots,
+    isIndexedGitRoot: (path) => {
+      if (findProjectByPath(deps.db, deps.nodeId, path)) return true;
+      // An explicit registration can land after we visit the root but before the walk finishes.
+      // Including its path in the prune set preserves that row without creating one on discovery.
+      unregisteredGitRoots.push(path);
+      return false;
+    },
     ignore: deps.ignore(),
     ...(options.signal === undefined ? {} : { signal: options.signal }),
     // Between roots, not between entries: yielding per entry would make the scan an order of
@@ -392,15 +440,15 @@ export async function refreshProjectIndex(
     },
   });
 
+  // The walk yields. Read names and registrations once it finishes, before the synchronous write loop.
+  const known = new Map(listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT).map((project) => [project.path, project]));
   const at = deps.now();
   let kept = 0;
   for (const project of scan.projects) {
-    // Read again at write time when the snapshot misses: the walk yields, so a project indexed on request can land
-    // after the snapshot was taken, and a fresh id for its path would break the (node_id, path) constraint.
     const existing = known.get(project.path) ?? findProjectByPath(deps.db, deps.nodeId, project.path);
-    // Incremental: a directory whose mtime has not moved is already indexed, and re-writing it would
-    // churn the search index for nothing. A name or marker change moves the directory's mtime.
-    if (options.full !== true && existing !== undefined && existing.mtime === project.mtime) {
+    // Replacing .git/config can invalidate a cached origin without changing the project directory's mtime.
+    if (options.full !== true && existing !== undefined && existing.mtime === project.mtime &&
+        existing.gitRemote === project.gitRemote) {
       kept += 1;
       continue;
     }
@@ -410,6 +458,7 @@ export async function refreshProjectIndex(
       path: project.path,
       name: project.name,
       aliases: existing?.aliases ?? [],
+      ...(existing?.aliasRepositoryId === undefined ? {} : { aliasRepositoryId: existing.aliasRepositoryId }),
       gitRemote: project.gitRemote,
       markers: project.markers,
       kind: project.kind,
@@ -427,7 +476,7 @@ export async function refreshProjectIndex(
   // last-use times a rescan cannot reconstruct.
   const removed =
     (options.full === true || !scan.truncated) && !scan.stoppedEarly
-      ? pruneProjects(deps.db, deps.nodeId, scan.projects.map((project) => project.path))
+      ? pruneProjects(deps.db, deps.nodeId, [...scan.projects.map((project) => project.path), ...unregisteredGitRoots])
       : 0;
 
   return {
@@ -440,43 +489,151 @@ export async function refreshProjectIndex(
   };
 }
 
-/**
- * Candidates for a query, from the cache.
- *
- * Cache first, always. A miss triggers a refresh by the caller rather than a scan inside the read
- * path, so a search never waits on a filesystem walk.
- */
+/** Check the spelling before touching the filesystem. The same root must also own the real target. */
+function inspectProjectDirectory(roots: readonly string[], path: string) {
+  const outside = {
+    ok: false, code: "OUTSIDE_APPROVED_ROOTS", message: "that directory is not inside an approved root",
+  } as const;
+  const containing = roots.filter((root) => isWithinRoot(root, path));
+  if (containing.length === 0) return outside;
+  try {
+    const physical = realpathSync.native(path);
+    const root = containing.find((candidate) => {
+      try {
+        return isWithinRoot(realpathSync.native(candidate), physical);
+      } catch {
+        return false;
+      }
+    });
+    if (root === undefined) return outside;
+    const stats = statSync(physical);
+    if (!stats.isDirectory()) {
+      return { ok: false, code: "NOT_A_DIRECTORY", message: "that path is not a directory" } as const;
+    }
+    return { ok: true, physical, root, stats } as const;
+  } catch {
+    return { ok: false, code: "PATH_MISSING", message: "there is no directory at that path" } as const;
+  }
+}
+
+type ProjectQuery = { query: string; kind?: ProjectKind; limit?: number };
+
+/** Check only the bounded search results. Looking up a candidate never walks the directory tree. */
 export function findProjectCandidates(
   deps: ProjectFinderDeps,
-  input: { query: string; kind?: ProjectKind; limit?: number },
+  input: ProjectQuery,
 ): { candidates: ProjectCandidate[]; source: "cache" | "empty" } {
-  const limit = input.limit ?? 8;
-  const matches = searchProjects(deps.db, deps.nodeId, input.query, limit * 2);
+  const { candidates } = currentProjectCandidates(deps, input);
+  return { candidates, source: candidates.length === 0 ? "empty" : "cache" };
+}
 
-  // Recent use is a signal even when the query does not match the name: "the project I was in" is a
-  // real request, and the plan ranks recent-use above a fuzzy name match.
-  // Recent use is a different signal from a match, and it is labelled as one. Calling it a search hit
-  // made an unmatched query indistinguishable from a matched one, and the caller then opened whatever
-  // directory had been used last — "the project I was in" and "a project that does not exist" looked
-  // the same, and the second one silently opened the wrong directory.
-  const recent =
-    matches.length === 0
-      ? listProjects(deps.db, deps.nodeId, limit)
+// The storage queries apply LIMIT before the finder can check the roots. Widen the
+// metadata window only when excluded rows crowd out the requested number of hits.
+function* cachedProjectMatches(deps: ProjectFinderDeps, query: string, size: number) {
+  const seen = new Set<string>();
+  let recent = false;
+  for (;;) {
+    const hits: ProjectMatch[] = recent ? [] : searchProjects(deps.db, deps.nodeId, query, size);
+    // Recent use can prompt a question on a miss. It never makes a directory a name match.
+    recent = hits.length === 0;
+    const rows = recent
+      ? listProjects(deps.db, deps.nodeId, size)
           .filter((project) => project.lastUsedAt !== undefined)
           .map((project) => ({ project, score: undefined, how: "recent" as const }))
-      : [];
+      : hits;
+    for (const row of rows) {
+      if (seen.has(row.project.projectId)) continue;
+      seen.add(row.project.projectId);
+      yield row;
+    }
+    if (rows.length < size || size >= INDEX_ROW_LIMIT) return;
+    size = Math.min(INDEX_ROW_LIMIT, size * 4);
+  }
+}
 
-  const combined = [...matches, ...recent]
-    .filter((match) => input.kind === undefined || match.project.kind === input.kind)
-    .map((match) => toCandidate(deps, match.project, match.score, match.how));
+type CandidateMatch = { candidate: ProjectCandidate; names: string[]; aliasRepositoryId: string | undefined };
 
-  const deduped = new Map(combined.map((candidate) => [candidate.id, candidate]));
-  const ranked = rankProjectCandidates([...deduped.values()]).slice(0, limit);
-  return { candidates: ranked, source: ranked.length === 0 ? "empty" : "cache" };
+function currentProjectCandidates(deps: ProjectFinderDeps, input: ProjectQuery): {
+  candidates: ProjectCandidate[];
+  matches: CandidateMatch[];
+  recovery: Exclude<ProjectResolution, { status: "resolved" }> | undefined;
+} {
+  const limit = input.limit ?? 8;
+  const window = Math.max(1, Math.min(INDEX_ROW_LIMIT, limit * 2));
+  const probeLimit = Math.max(PROJECT_PROBE_LIMIT, window);
+  const roots = deps.roots();
+  const available: CandidateMatch[] = [];
+  type Refusal = Extract<ProjectResolution, { status: "rejected" }>;
+  const staleNames = new Map<string, Refusal>();
+  let probes = 0;
+  let rejected: Refusal | undefined;
+  for (const { project, score, how } of cachedProjectMatches(deps, input.query, window)) {
+    if (input.kind !== undefined && project.kind !== input.kind) continue;
+    // An unchecked row might be the only live match or a second checkout with the same name.
+    if (probes >= probeLimit) {
+      return {
+        candidates: [],
+        matches: [],
+        recovery: {
+          status: "ask-for-directory",
+          question: "Tui chưa kiểm tra được hết các thư mục khớp. Bạn cho tui đường dẫn thư mục cần dùng được không?",
+        },
+      };
+    }
+    const names = [project.name, ...project.aliases].map((name) => name.normalize().toLowerCase());
+    const checked = inspectProjectDirectory(roots, project.path);
+    if (!checked.ok) {
+      // An unrelated recent suggestion cannot turn an unindexed name into a rejected match.
+      if (how !== "recent") {
+        const refusal = { status: "rejected", code: checked.code, message: checked.message } as const;
+        rejected ??= refusal;
+        for (const name of names) if (mentionsProject(input.query, name)) staleNames.set(name, refusal);
+      }
+      // A lexical refusal did no filesystem work. It must not consume the probe budget.
+      if (!roots.some((root) => isWithinRoot(root, project.path))) continue;
+    } else if (!aliasBindingCurrent(project)) {
+      // A stale full-text hit can have come from an alias. Only the directory's own name survives.
+      const [canonical, ...aliases] = names;
+      const refusal = { status: "rejected", code: "PROJECT_UNKNOWN", message: "the project checkout changed" } as const;
+      for (const alias of aliases) if (mentionsProject(input.query, alias)) staleNames.set(alias, refusal);
+      if (canonical && mentionsProject(input.query, canonical)) {
+        available.push({
+          candidate: toCandidate(checked.root, project, score, how), names: [canonical], aliasRepositoryId: undefined,
+        });
+      }
+    } else {
+      available.push({
+        candidate: toCandidate(checked.root, project, score, how), names, aliasRepositoryId: project.aliasRepositoryId,
+      });
+    }
+    probes++;
+    if (available.length >= window) break;
+  }
+
+  // A live checkout supersedes a stale homonym. When another word in the request also
+  // names a stale project, ask about full live mentions only, even if just one remains.
+  const current = staleNames.size === 0
+    ? available
+    : available.filter((item) => item.names.some((name) => mentionsProject(input.query, name)));
+  const candidates = rankProjectCandidates(current.map((item) => item.candidate)).slice(0, limit);
+  for (const [name, refusal] of staleNames) {
+    if (current.some((item) => item.names.includes(name))) continue;
+    if (candidates.length === 0) return { candidates, matches: current, recovery: refusal };
+    return {
+      candidates,
+      matches: current,
+      recovery: {
+        status: "clarify",
+        question: "Bạn muốn dùng thư mục nào?",
+        options: candidates.slice(0, 5).map((candidate) => candidate.relPath),
+      },
+    };
+  }
+  return { candidates, matches: current, recovery: candidates.length === 0 ? rejected : undefined };
 }
 
 function toCandidate(
-  deps: ProjectFinderDeps,
+  root: string,
   project: ProjectRecord,
   score: number | undefined,
   // The declaration's own union, so a signal added to the type cannot be silently left out here —
@@ -486,7 +643,7 @@ function toCandidate(
   return {
     id: project.projectId,
     name: project.name,
-    relPath: relativePaths(deps, project.path),
+    relPath: relativeProjectPath(root, project.path),
     kind: project.kind,
     markers: project.markers,
     lastUsedAt: project.lastUsedAt,
@@ -506,9 +663,12 @@ function toCandidate(
  * user's home is.
  */
 export function relativePaths(deps: ProjectFinderDeps, path: string): string {
-  const roots = deps.roots().map((root) => resolve(root));
-  const containing = roots.find((root) => isWithinRoot(root, path));
-  const relativeToRoot = relative(containing ?? deps.home(), path);
+  const containing = deps.roots().find((root) => isWithinRoot(root, path));
+  return containing === undefined ? "" : relativeProjectPath(containing, path);
+}
+
+function relativeProjectPath(root: string, path: string): string {
+  const relativeToRoot = relative(root, path);
   // Forward slashes, always.
   //
   // This value is read by a person and by the model — it is what a question offers as a choice and what
@@ -538,6 +698,23 @@ export function rankProjectCandidates(candidates: readonly ProjectCandidate[]): 
   });
 }
 
+/** Call after confirming the path is inside the approved roots. Older imported names
+ * without a checkout binding retain their existing semantics. */
+export function aliasBindingCurrent(project: ProjectRecord): boolean {
+  if (project.aliasRepositoryId === undefined) return true;
+  try {
+    return lstatSync(join(project.path, ".git")).isDirectory() &&
+      managedRepositoryId(project.projectId, project.path) === project.aliasRepositoryId;
+  } catch {
+    return false;
+  }
+}
+
+export function matchesProjectName(project: ProjectRecord, name: string): boolean {
+  const key = name.normalize().toLowerCase();
+  return [project.name, ...project.aliases].some((word) => word.normalize().toLowerCase() === key);
+}
+
 export type ProjectVerification =
   | { ok: true; project: ProjectRecord }
   | { ok: false; code: "PROJECT_UNKNOWN" | "PATH_MISSING" | "OUTSIDE_APPROVED_ROOTS" | "LEASED"; message: string };
@@ -549,29 +726,25 @@ export type ProjectVerification =
  * the approved list since the scan. Starting a session in a path outside the approved roots is the
  * failure this refuses.
  */
-export function verifyProject(deps: ProjectFinderDeps, projectId: string): ProjectVerification {
+export function verifyProjectLocation(deps: ProjectFinderDeps, projectId: string): ProjectVerification {
   const project = getProject(deps.db, projectId);
   if (project === undefined || project.nodeId !== deps.nodeId) {
     return { ok: false, code: "PROJECT_UNKNOWN", message: "that project is not indexed on this node" };
   }
 
-  const roots = deps.roots();
-  if (!roots.some((root) => isWithinRoot(root, project.path))) {
-    return {
-      ok: false,
-      code: "OUTSIDE_APPROVED_ROOTS",
-      message: "that directory is no longer inside an approved root",
-    };
+  const checked = inspectProjectDirectory(deps.roots(), project.path);
+  if (!checked.ok) {
+    return checked.code === "NOT_A_DIRECTORY" ? { ...checked, code: "PATH_MISSING" } : checked;
   }
 
-  try {
-    if (!statSync(project.path).isDirectory()) {
-      return { ok: false, code: "PATH_MISSING", message: "that directory is no longer a directory" };
-    }
-  } catch {
-    return { ok: false, code: "PATH_MISSING", message: "that directory is no longer on disk" };
-  }
+  return { ok: true, project: aliasBindingCurrent(project) ? project : { ...project, aliases: [] } };
+}
 
+/** Starting a session also requires the source checkout to be free of other writers. */
+export function verifyProject(deps: ProjectFinderDeps, projectId: string): ProjectVerification {
+  const checked = verifyProjectLocation(deps, projectId);
+  if (!checked.ok) return checked;
+  const { project } = checked;
   const live = deps.db
     .prepare(
       "SELECT lease_id FROM leases WHERE released_at IS NULL AND expires_at > ? AND resource_id = ? LIMIT 1",
@@ -596,6 +769,20 @@ export type ProjectResolution =
   | { status: "clarify"; question: string; options: string[] }
   | { status: "ask-for-directory"; question: string }
   | { status: "rejected"; code: string; message: string };
+
+// The selector sees directory labels, never the local evidence behind an alias.
+// A full-text hit can also come from part of an alias, without an exact mention.
+function aliasEvidence(matches: CandidateMatch[], candidates: ProjectCandidate[], query: string) {
+  const mentions = projectNameMatcher(query);
+  return matches.flatMap(({ candidate, names: [canonical, ...aliases], aliasRepositoryId }) => {
+    if (!aliases.length || candidate.how === "recent" || !candidates.includes(candidate)) return [];
+    const mentioned = aliases.filter(mentions);
+    // "Atlas Nimbus" can name an alias of Atlas. A mention of Atlas alone still
+    // works independently of its aliases, including when they are suspended.
+    if (canonical && mentions(canonical) && mentioned.every((name) => canonical.includes(name))) return [];
+    return [{ id: candidate.id, aliasRepositoryId, names: mentioned.length ? mentioned : aliases, mentioned }];
+  });
+}
 
 /**
  * A path the user typed, if their words contain one.
@@ -651,31 +838,15 @@ export function indexDirectoryPath(
   raw: string,
 ): { ok: true; projectId: string } | { ok: false; code: string; message: string } {
   const path = resolve(expandHome(raw, deps.home()));
-  const roots = deps.roots().map((root) => resolve(root));
-  if (!roots.some((root) => isWithinRoot(root, path))) {
-    return {
-      ok: false,
-      code: "OUTSIDE_APPROVED_ROOTS",
-      message: "that directory is not inside a root this node is allowed to use",
-    };
-  }
-
-  let stats;
-  try {
-    stats = statSync(path);
-  } catch {
-    return { ok: false, code: "PATH_MISSING", message: "there is no directory at that path" };
-  }
-  if (!stats.isDirectory()) {
-    return { ok: false, code: "NOT_A_DIRECTORY", message: "that path is not a directory" };
-  }
+  const checked = inspectProjectDirectory(deps.roots(), path);
+  if (!checked.ok) return checked;
 
   const existing = findProjectByPath(deps.db, deps.nodeId, path);
   if (existing !== undefined) return { ok: true, projectId: existing.projectId };
 
   let entries: { name: string; isDirectory: () => boolean }[];
   try {
-    entries = readdirSync(path, { withFileTypes: true });
+    entries = readdirSync(checked.physical, { withFileTypes: true });
   } catch {
     return { ok: false, code: "PATH_UNREADABLE", message: "that directory could not be read" };
   }
@@ -695,10 +866,10 @@ export function indexDirectoryPath(
     path,
     name: basename(path),
     aliases: [],
-    gitRemote: markers.includes(".git") ? readGitRemote(path) : undefined,
+    gitRemote: markers.includes(".git") ? readGitRemote(checked.physical) : undefined,
     markers,
     kind: kindFrom({ markers, extensionCounts }),
-    mtime: stats.mtimeMs,
+    mtime: checked.stats.mtimeMs,
     lastUsedAt: undefined,
     indexedAt: deps.now(),
   });
@@ -742,15 +913,18 @@ export async function resolveProject(
     };
   }
 
-  let { candidates } = findProjectCandidates(deps, { query: usableIntent, ...(input.kind === undefined ? {} : { kind: input.kind }) });
+  const query = { query: usableIntent, ...(input.kind === undefined ? {} : { kind: input.kind }) };
+  let result = currentProjectCandidates(deps, query);
 
   // A miss on a cold index is a scan, not a failure. The scan is awaited here because the caller is
   // about to answer the user; the *background* refresh on mount is the one that must not block.
-  if (candidates.length === 0) {
+  if (!result.recovery && result.candidates.length === 0) {
     await refreshProjectIndex(deps, { full: false });
-    candidates = findProjectCandidates(deps, { query: usableIntent, ...(input.kind === undefined ? {} : { kind: input.kind }) }).candidates;
+    result = currentProjectCandidates(deps, query);
   }
 
+  if (result.recovery) return result.recovery;
+  const { candidates } = result;
   if (candidates.length === 0) {
     return {
       status: "ask-for-directory",
@@ -759,9 +933,40 @@ export async function resolveProject(
     };
   }
 
+  const aliases = aliasEvidence(result.matches, candidates, usableIntent);
+  const recheckAliases = (): Exclude<ProjectResolution, { status: "resolved" }> | undefined => {
+    if (!aliases.length) return undefined;
+    const current = currentProjectCandidates(deps, query);
+    if (current.recovery) return current.recovery;
+    for (const original of aliases) {
+      const match = current.matches.find(({ candidate }) => candidate.id === original.id);
+      if (!match || match.candidate.how === "recent" || match.aliasRepositoryId !== original.aliasRepositoryId ||
+          !original.names.every((name) => match.names.includes(name, 1))) {
+        return {
+          status: "rejected",
+          code: "PROJECT_UNKNOWN",
+          message: "The project alias or checkout changed. Choose the project again.",
+        };
+      }
+      for (const name of original.mentioned) {
+        const sameName = current.matches.filter((item) => item.names.includes(name));
+        if (sameName.length > 1) {
+          return {
+            status: "clarify",
+            question: "Bạn muốn dùng thư mục nào?",
+            options: sameName.slice(0, 5).map((item) => item.candidate.relPath),
+          };
+        }
+      }
+    }
+    return undefined;
+  };
+
   const pick = (id: string, mode: ProjectResolutionMode): ProjectResolution => {
     const verified = verifyProject(deps, id);
     if (!verified.ok) return { status: "rejected", code: verified.code, message: verified.message };
+    const changed = recheckAliases();
+    if (changed) return changed;
     return {
       status: "resolved",
       project: verified.project,
@@ -805,19 +1010,20 @@ export async function resolveProject(
         kind: candidate.kind,
         markers: candidate.markers,
       })),
-      verify: (id) => verifyProject(deps, id).ok,
+      verify: (id) => verifyProject(deps, id).ok && !recheckAliases(),
     });
     if (decision.status === "selected") {
       const chosen = candidates.find((candidate) => candidate.id === decision.id);
       return chosen === undefined ? pick(decision.id, "jev") : resolve(chosen, "jev");
     }
-    if (decision.status === "none" || decision.status === "fallback") {
-      const asked = disambiguate(candidates.map((candidate) => ({ id: candidate.id, label: candidate.relPath })));
-      if (asked.resolved) {
-        const chosen = candidates.find((candidate) => candidate.id === asked.id);
-        return chosen === undefined ? pick(asked.id, "rank") : resolve(chosen, "rank");
-      }
-      return { status: "clarify", question: asked.question, options: asked.options };
+    const changed = recheckAliases();
+    if (changed) return changed;
+    // The roots may have changed while the selector was deciding. A clarification also
+    // discloses directory names, so check each option again before handing it to the caller.
+    for (const candidate of candidates) {
+      const checked = verifyProjectLocation(deps, candidate.id);
+      if (!checked.ok) return { status: "rejected", code: checked.code, message: checked.message };
+      candidate.relPath = relativePaths(deps, checked.project.path);
     }
   }
 
@@ -829,6 +1035,61 @@ export async function resolveProject(
     return chosen === undefined ? pick(asked.id, "rank") : resolve(chosen, "rank");
   }
   return { status: "clarify", question: asked.question, options: asked.options };
+}
+
+/** A command can run immediately. Only a verified folder can release the turn's lookup guard. */
+export async function resolveCommandFolder(deps: ProjectFinderDeps, intent: string) {
+  const ask = (options: string[] = [], message = "Bạn muốn dùng thư mục được phép nào?") => {
+    // Different roots can show the same relative label. A reply could not bind it to one folder.
+    if (options.some((label) => !indexedFolderOption(deps, label))) {
+      return { status: "ask", message: "Bạn cho biết đường dẫn chính xác đến thư mục cần dùng nhé.", options: [] } as const;
+    }
+    return { status: "ask", message, options } as const;
+  };
+  const location = intent.trim().replace(/^(["'])(.+)\1$/u, "$2");
+  const name = location.replace(/^(?:(?:in (?:the )?)?(?:project|repository|repo)|(?:trong )?(?:dự án|kho git))\s+/iu, "");
+  const matches = (project: ProjectRecord) => matchesProjectName(project, location) || matchesProjectName(project, name);
+  const choose = (id: string, byName: boolean) => {
+    const checked = verifyProject(deps, id);
+    if (!checked.ok) return ask([], checked.message);
+    if (byName && !matches(checked.project)) return ask();
+    return { status: "resolved", cwd: checked.project.path, relPath: relativePaths(deps, checked.project.path) } as const;
+  };
+
+  // In find_project results ~/ means an indexed location under an approved root, even when home is also a root.
+  if (location.startsWith("~")) {
+    const folder = indexedFolder(deps, location, false);
+    return folder ? choose(folder.projectId, false) : ask();
+  }
+  if (looksLikePath(location)) {
+    const indexed = indexDirectoryPath(deps, location);
+    return indexed.ok ? choose(indexed.projectId, false) : ask([], indexed.message);
+  }
+  if (!location || location.length > 300 || redactSecrets(location) !== location || pathFromIntent(location)) return ask();
+
+  // Use full names and current aliases before considering search rank. Suggestions can crowd out a
+  // namesake, and full-text search may discard a short name or match only part of a longer one.
+  const lookup = () => {
+    const rows = listProjects(deps.db, deps.nodeId, INDEX_ROW_LIMIT + 1);
+    if (rows.length > INDEX_ROW_LIMIT) return ask();
+    const named = rows.filter(matches);
+    if (named.length > PROJECT_PROBE_LIMIT) return ask();
+    const exact = named.flatMap(({ projectId }) => {
+      const checked = verifyProjectLocation(deps, projectId);
+      return checked.ok && matches(checked.project) ? [checked.project] : [];
+    });
+    if (exact.length === 1 && exact[0]) return choose(exact[0].projectId, true);
+    if (exact.length) return ask(exact.slice(0, 5).map((item) => relativePaths(deps, item.path)));
+
+    const { candidates, recovery } = currentProjectCandidates(deps, { query: location });
+    if (recovery) return ask(recovery.status === "clarify" ? recovery.options : []);
+    if (candidates.length) return ask(candidates.slice(0, 5).map((item) => item.relPath));
+    return undefined;
+  };
+  const cached = lookup();
+  if (cached) return cached;
+  const scan = await refreshProjectIndex(deps, { full: false });
+  return scan.truncated || scan.stoppedEarly ? ask() : lookup() ?? ask();
 }
 
 /** Record a use, which is what makes recent-use a real signal on the next question. */
@@ -846,11 +1107,76 @@ export function projectContext(project: ProjectRecord): string {
 }
 
 export function findProjectById(deps: ProjectFinderDeps, projectId: string): ProjectRecord | undefined {
-  return getProject(deps.db, projectId);
+  const checked = verifyProjectLocation(deps, projectId);
+  return checked.ok ? checked.project : undefined;
 }
 
 export function findProjectAtPath(deps: ProjectFinderDeps, path: string): ProjectRecord | undefined {
-  return findProjectByPath(deps.db, deps.nodeId, path);
+  const project = findProjectByPath(deps.db, deps.nodeId, path);
+  return project && inspectProjectDirectory(deps.roots(), project.path).ok ? project : undefined;
+}
+
+function folderOption(roots: readonly string[], project: ProjectRecord): QuestionOption | undefined {
+  const checked = inspectProjectDirectory(roots, project.path);
+  if (!checked.ok) return;
+  // A refresh can keep the index row when a different directory replaces this
+  // one. Bind both identities, without storing a machine path on the card.
+  const { dev, ino, birthtimeMs } = checked.stats;
+  const identity = [project.projectId, checked.physical, dev, ino, birthtimeMs];
+  const id = "folder_" + createHash("sha256").update(JSON.stringify(identity)).digest("base64url");
+  return { id, label: relativeProjectPath(checked.root, project.path) };
+}
+
+/** A project chip identifies the row even when two roots share a displayed location. */
+export function indexedFolderOptionById(deps: ProjectFinderDeps, projectId: string) {
+  const project = getProject(deps.db, projectId);
+  return project?.nodeId === deps.nodeId ? folderOption(deps.roots(), project) : undefined;
+}
+
+// A relative location may occur under more than one root. Never pick a winner by
+// search rank, by root order or by silently indexing a new folder on an answer.
+function indexedFolder(deps: ProjectFinderDeps, input: string, typed: boolean) {
+  // On a lookup card "~/" is the finder's approved-root prefix, including when
+  // copied into a text answer. Expanding it against home could select a sibling.
+  const location = input.replace(/^~[\\/]/u, "");
+  if (!location || location.startsWith("~") || location.split(/[\\/]/u).includes("..")) return;
+  const roots = deps.roots();
+  const absolute = looksLikePath(location);
+  if (absolute && (!typed || input !== location)) return;
+  const paths = absolute ? [resolve(location)] : roots.map((root) => resolve(root, location));
+  let match: { option: QuestionOption; projectId: string } | undefined;
+  for (const path of new Set(paths)) {
+    const project = findProjectByPath(deps.db, deps.nodeId, path);
+    if (!project) continue;
+    if (match) return;
+    const option = folderOption(roots, project);
+    if (!option || (!absolute && option.label !== location.split(sep).join("/"))) return;
+    match = { option, projectId: project.projectId };
+  }
+  return match;
+}
+
+export function indexedProjectIdAtLocation(deps: ProjectFinderDeps, location: string) {
+  return indexedFolder(deps, location, true)?.projectId;
+}
+
+export function indexedFolderOption(deps: ProjectFinderDeps, location: string) {
+  return indexedFolder(deps, location, false)?.option;
+}
+
+/** Convert the finder's display spelling into a host choice before a card is stored. */
+export function bindProjectOption(deps: ProjectFinderDeps, option: QuestionOption): QuestionOption {
+  const folder = indexedFolderOption(deps, option.label);
+  return folder ? { ...option, ...folder } : option;
+}
+
+/** Only the typed path or the exact stored choice can resolve this answer. */
+export function verifiedProjectAnswer(deps: ProjectFinderDeps, answer: { location: string; optionId?: string }) {
+  const location = answer.optionId === undefined ? answer.location.replace(/^(["'])(.+)\1$/u, "$2") : answer.location;
+  if (!location) return;
+  const folder = indexedFolder(deps, location, answer.optionId === undefined)?.option;
+  if (answer.optionId !== undefined && folder?.id !== answer.optionId) return;
+  return folder?.label;
 }
 
 /**
@@ -859,15 +1185,14 @@ export function findProjectAtPath(deps: ProjectFinderDeps, path: string): Projec
  * The tool returns names and relative paths, never absolute ones: the model is choosing a directory
  * to work in, and a home path in a prompt is a path in a log.
  */
-export function createFindProjectTool(deps: ProjectFinderDeps): ToolDefinition {
+export function createFindProjectTool(deps: ProjectFinderDeps, beginLookup?: () => () => void): ToolDefinition {
   return {
     name: "find_project",
     label: "Tìm thư mục project",
     description:
-      "Find a project or folder on this machine by name, alias or topic. Returns names and paths " +
-      "relative to the home directory. Use it when the user names a project without giving a path. " +
-      "Pass refresh: true when you can see a folder on disk that this tool does not know yet — that rebuilds " +
-      "the index from the machine's folders first, and a full scan takes a while.",
+      "Find a project or folder by name, alias or topic within approved roots. ~/ marks a path relative to an approved root. " +
+      "Use it when the user names a project without giving a path. Pass refresh: true to rescan approved roots. " +
+      "If the result asks for clarification, ask the person for the approved directory and wait for a new message.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -878,12 +1203,14 @@ export function createFindProjectTool(deps: ProjectFinderDeps): ToolDefinition {
         refresh: {
           type: "boolean",
           description:
-            "Rebuild the index from the machine before searching, when you can see something this tool does not know.",
+            "Rebuild the index from approved folders before searching.",
         },
       },
     },
     promptSnippet: "find_project — locate a project directory on this machine",
     execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
+      // A miss, exception or ambiguous result keeps the current message in clarification.
+      const resolved = beginLookup?.();
       const query = typeof params.query === "string" ? params.query : "";
       if (query.trim() === "") return { text: "No query was given." };
       const kind =
@@ -891,34 +1218,36 @@ export function createFindProjectTool(deps: ProjectFinderDeps): ToolDefinition {
           ? params.kind
           : undefined;
 
-      /*
-       * A rebuild on request.
-       *
-       * The index is built at startup, so anything created since then — a clone, most often — is invisible to
-       * this tool until the node restarts. The model is the one that can see the disk, through search_files, so
-       * the model is the one that should be able to say "look again". Opt-in, because a scan of every drive is
-       * slow enough that doing it on every lookup would be worse than a stale index.
-       */
+      // A checkout created since startup may need a fresh scan of the approved roots.
       let rebuilt: string | undefined;
       if (params.refresh === true) {
         const outcome = await refreshProjectIndex(deps, {});
-        rebuilt =
-          `Rebuilt the index: ${outcome.scanned} scanned, ${outcome.kept} already known, ${outcome.removed} gone` +
-          (outcome.truncated || outcome.stoppedEarly ? " — the scan stopped early, so it is still partial" : "");
+        rebuilt = `Rebuilt the index: ${outcome.scanned} scanned, ${outcome.kept} already known, ${outcome.removed} gone`;
+        if (outcome.truncated || outcome.stoppedEarly) {
+          return { text: rebuilt + " — the scan stopped early. Ask for the approved directory path." };
+        }
       }
       const prefix = rebuilt === undefined ? "" : `${rebuilt}\n`;
 
-      const { candidates } = findProjectCandidates(deps, { query, ...(kind === undefined ? {} : { kind }) });
+      const { candidates, recovery } = currentProjectCandidates(deps, { query, ...(kind === undefined ? {} : { kind }) });
+      if (recovery?.status === "ask-for-directory") {
+        return { text: prefix + "The lookup was incomplete. Ask for the approved directory path." };
+      }
+      if (recovery?.status === "clarify") {
+        return { text: prefix + "Ask which approved directory to use before continuing.\n" + recovery.options.join("\n") };
+      }
       if (candidates.length === 0) {
-        return {
-          text:
-            prefix +
-            `No indexed directory matches "${query}". The index holds ${listProjects(deps.db, deps.nodeId).length} directories.`,
-        };
+        return { text: prefix + "No approved indexed directory matches. Ask which approved directory to use." };
       }
       const lines = candidates.map(
         (candidate) => `- ${candidate.name} (${candidate.kind}) at ~/${candidate.relPath}`,
       );
+      // The index uses "alias" for an exact name or alias. A sole text-search hit
+      // (e.g. Archive-notes for Archive) is still just a suggestion.
+      if (candidates.length !== 1 || candidates[0]?.how !== "alias") {
+        return { text: prefix + "Ask which approved directory to use before continuing.\n" + lines.join("\n") };
+      }
+      resolved?.();
       return { text: `${prefix}${candidates.length} match(es):\n${lines.join("\n")}` };
     },
   };

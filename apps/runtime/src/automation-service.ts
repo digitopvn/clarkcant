@@ -10,12 +10,15 @@ import {
   type TaskServiceDeps,
 } from "@clarkcant/core";
 import { GITHUB_PROVIDER, githubRepositoryFromRemote, remoteMatchesRepository } from "@clarkcant/signal-sources";
-import { getPersistentIntent, getSignalDelivery, getTask, setIntentRunState } from "@clarkcant/storage";
+import {
+  getIntentRunByTask, getPersistentIntent, getSignalDelivery, getTask, nextTimerFireAfter, setIntentRunState,
+} from "@clarkcant/storage";
 
 import { grantCovering, queueDelegate } from "./delegation.ts";
 import { type HostText, hostText, ownerHostText } from "./host-text.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
+import type { ScheduledWait } from "./scheduled-project.ts";
 import type { NodeServices } from "./services.ts";
 
 /**
@@ -30,7 +33,7 @@ import type { NodeServices } from "./services.ts";
  * task says it started, and its own result is reported there by the dispatcher when it settles, the same as any task.
  */
 
-export type AutomationServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "peerDelivery">;
+export type AutomationServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "peerDelivery" | "taskDispatch">;
 
 export interface AutomationService {
   /** Run a tick soon, rather than waiting for the interval: after a signal arrives or an automation changes. */
@@ -154,6 +157,8 @@ export function startAutomationService(
     newId: services.conductor.newId,
   };
   const delegation = { db: deps.db, identity: services.runtime.identity, now, newId: services.conductor.newId };
+  const intervalMs = options.intervalMs ?? DEFAULT_INTERVAL_MS;
+  let wakeup: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let kicked = false;
   let polling = false;
@@ -207,11 +212,24 @@ export function startAutomationService(
       }
     }
 
+    const localWait = services.taskDispatch?.scheduledProjectWait;
+    let wait: ScheduledWait | "checking" | undefined;
     let prepared: ReturnType<typeof prepareIntentRun>;
     try {
       const trigger = triggerBrief(signal);
       prepared = prepareIntentRun(deps, run, {
         sourceRef: because,
+        ...(localWait && signal?.source.kind === "timer" && !action?.executor &&
+            action?.resources.some((resource) => resource.kind === "repository") ? {
+          localTimerAttempt: (task) => {
+            wait = localWait(task, () => {
+              if (stopped) return;
+              const current = getIntentRunByTask(deps.db, run.taskId);
+              if (current?.state === "pending" && current.runId === run.runId) start(current);
+            });
+            return !wait && services.conductor.runTask !== undefined;
+          },
+        } : {}),
         // The executor rebuilds this from the signal's fields itself; it is told what started it, not handed text.
         ...(trigger === undefined || action?.executor !== undefined ? {} : { trigger }),
         ...(action?.executor === undefined || intent === undefined
@@ -270,11 +288,14 @@ export function startAutomationService(
         return;
       }
       case "parked": {
-        // Left pending, so every tick looks again and the task goes on once something can run it. Said once.
-        if (!prepared.newlyParked) return;
-        // Only a run parked just now is told, and that is always one waiting for a capability: worded here, in the owner's
-        // language, rather than the task's own record of it.
-        const text = words.parked(prepared.intent.summary, because, words.waitingForCapability(prepared.capabilityRef), prepared.taskId);
+        if (wait === "checking") return;
+        const why = wait ? words.scheduledWait[wait] : words.waitingForCapability(prepared.capabilityRef);
+        // Keep the current reason available through list_automations without repeating the initial notice.
+        if (!prepared.newlyParked && (!wait || run.reason)) {
+          if (wait && run.reason !== why) setIntentRunState(deps.db, run.runId, "pending", now(), why);
+          return;
+        }
+        const text = words.parked(prepared.intent.summary, because, why, prepared.taskId);
         say(prepared.intent.conversationId, text);
         tryRecordNodeNotice(services, {
           sourceKind: "automation",
@@ -289,7 +310,7 @@ export function startAutomationService(
           dedupKey: `automation:${run.runId}:waiting`,
           at: now(),
         });
-        setIntentRunState(deps.db, run.runId, "pending", now(), prepared.reason);
+        setIntentRunState(deps.db, run.runId, "pending", now(), wait ? why : prepared.reason);
         return;
       }
       case "dispatch": {
@@ -342,12 +363,25 @@ export function startAutomationService(
       });
   };
 
-  const tick = (): void => {
+  // A wakeup only asks the normal durable path to check again. It never owns a slot or polls an external source.
+  const runLocal = (): void => {
     if (stopped) return;
-    kicked = false;
-    poll();
+    clearTimeout(wakeup);
+    wakeup = undefined;
     try {
-      fireDueTimers(deps);
+      // Use the same cutoff for both reads. A slot that comes due during the scan needs an immediate follow-up,
+      // while a slot the scan could not advance must wait for periodic recovery instead of spinning.
+      const cutoff = now();
+      fireDueTimers({ ...deps, now: () => cutoff });
+      const next = nextTimerFireAfter(deps.db, cutoff, intervalMs);
+      if (next !== undefined) {
+        const due = Date.parse(next);
+        const delay = due - Date.parse(now());
+        if (due > Date.parse(cutoff) && delay < intervalMs) {
+          wakeup = setTimeout(runLocal, Math.max(1, delay));
+          wakeup.unref();
+        }
+      }
       const matched = matchDueSignals(deps);
       for (const dead of matched.dead) {
         const words = ownerHostText(services.runtime).automation;
@@ -370,7 +404,14 @@ export function startAutomationService(
     }
   };
 
-  const timer = setInterval(tick, options.intervalMs ?? DEFAULT_INTERVAL_MS);
+  const tick = (): void => {
+    if (stopped) return;
+    kicked = false;
+    poll();
+    runLocal();
+  };
+
+  const timer = setInterval(tick, intervalMs);
   timer.unref();
 
   const service: AutomationService = {
@@ -383,6 +424,7 @@ export function startAutomationService(
     stop() {
       stopped = true;
       clearInterval(timer);
+      clearTimeout(wakeup);
     },
   };
   return service;

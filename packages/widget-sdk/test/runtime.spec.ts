@@ -899,6 +899,99 @@ describe("actions.perform@1", () => {
   const performed = (bus: ReturnType<typeof channel>) => bus.sent.filter((message) => (message as { kind?: string }).kind === "action.performed");
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
+  function sheet() {
+    const bus = channel();
+    const rejections: string[] = [];
+    const api = createWidgetRuntime({ endpoint: bus.endpoint, onRejected: (r) => rejections.push(r.code) }).api();
+    const seen: unknown[] = [];
+    api.actions.offer("format", (input) => {
+      seen.push(input);
+      return "formatted";
+    });
+    bus.deliver(initMessage({ extensions: ["actions.perform@1", "actions.approval@1"], revision: 7, stateRevision: 4 }));
+    expect(bus.sent[0]).toEqual({ kind: "ready", nonce: NONCE, approvalTarget: 1 });
+    const request = { kind: "action.perform", nonce: NONCE, action: "format", input: { format: "percent" } };
+    return { api, bus, request, seen, rejections };
+  }
+
+  it("keeps ready and semantic messages readable by a host without the approval extension", () => {
+    const bus = channel();
+    const api = createWidgetRuntime({ endpoint: bus.endpoint }).api();
+    bus.deliver(initMessage({ extensions: ["actions.perform@1"] }));
+    api.semantic.publish("Sheet", ["B2"]);
+    expect(bus.sent).toEqual([
+      { kind: "ready", nonce: NONCE },
+      { kind: "semantic.publish", nonce: NONCE, summary: "Sheet", selectedIds: ["B2"] },
+    ]);
+  });
+
+  it("checks every publish before starting an approved handler, even a repeated or empty selection", async () => {
+    const { api, bus, request, seen } = sheet();
+    api.semantic.publish("Selected cells", ["private-cell-id"]);
+    const queued = { ...request, performId: "first", approvalTarget: { stateRevision: 4, semanticSequence: 1 } };
+    // The host already posted its request, but the frame can publish again before delivery.
+    api.semantic.publish("Selected cells", ["private-cell-id"]);
+    bus.deliver(queued);
+    api.semantic.publish("Selection cleared", []);
+    expect(bus.sent.at(-1)).toMatchObject({ kind: "semantic.publish", semanticSequence: 3 });
+    bus.deliver({ ...request, performId: "second", approvalTarget: { stateRevision: 4, semanticSequence: 2 } });
+    expect(seen).toEqual([]);
+    bus.deliver({ ...request, performId: "current", approvalTarget: { stateRevision: 4, semanticSequence: 3 } });
+    expect(seen).toEqual([request.input]);
+    await flush();
+    expect(performed(bus)).toEqual([
+      expect.objectContaining({ performId: "first", status: "refused", code: "WIDGET_TARGET_STALE" }),
+      expect.objectContaining({ performId: "second", status: "refused", code: "WIDGET_TARGET_STALE" }),
+      expect.objectContaining({ performId: "current", status: "done", output: "formatted" }),
+    ]);
+    expect(JSON.stringify(performed(bus))).not.toContain("private-cell-id");
+  });
+
+  it("refuses an approved perform during an optimistic write and after its revision advances", async () => {
+    const { api, bus, request, seen } = sheet();
+    const approvalTarget = { stateRevision: 4, semanticSequence: 0 };
+    const write = api.state.update(4, { tab: "new" });
+    bus.deliver({ ...request, performId: "pending", approvalTarget });
+    bus.deliver({ kind: "state", nonce: NONCE, state: { tab: "new" }, revision: 5 });
+    await write;
+    bus.deliver({ ...request, performId: "committed", approvalTarget });
+    bus.deliver({ ...request, performId: "ahead", approvalTarget: { stateRevision: 5, semanticSequence: 1 } });
+    expect(seen).toEqual([]);
+    bus.deliver({ ...request, performId: "current", approvalTarget: { stateRevision: 5, semanticSequence: 0 } });
+    await flush();
+    expect(seen).toEqual([request.input]);
+    expect(performed(bus)).toEqual([
+      expect.objectContaining({ performId: "pending", status: "refused", code: "WIDGET_TARGET_STALE" }),
+      expect.objectContaining({ performId: "committed", status: "refused", code: "WIDGET_TARGET_STALE" }),
+      expect.objectContaining({ performId: "ahead", status: "refused", code: "WIDGET_TARGET_STALE" }),
+      expect.objectContaining({ performId: "current", status: "done" }),
+    ]);
+  });
+
+  it("rejects malformed approval targets without falling back to an unguarded perform", () => {
+    const { bus, request, seen, rejections } = sheet();
+    const targets = [
+      { stateRevision: 4 },
+      { stateRevision: -1, semanticSequence: 0 },
+      { stateRevision: 4, semanticSequence: 0.5 },
+      { stateRevision: 4, semanticSequence: 0, selectionRef: "private" },
+    ];
+    for (const approvalTarget of targets) bus.deliver({ ...request, performId: "invalid", approvalTarget });
+    expect(rejections).toEqual(targets.map(() => "SCHEMA_INVALID"));
+    expect(seen).toEqual([]);
+    expect(performed(bus)).toEqual([]);
+  });
+
+  it("still dispatches an unguarded perform while a state write is pending", async () => {
+    const { api, bus, request, seen } = sheet();
+    const write = api.state.update(4, { tab: "new" });
+    bus.deliver({ ...request, performId: "ordinary" });
+    expect(seen).toEqual([request.input]);
+    bus.deliver({ kind: "state", nonce: NONCE, state: { tab: "new" }, revision: 5 });
+    await write;
+    expect(performed(bus)).toEqual([expect.objectContaining({ performId: "ordinary", status: "done" })]);
+  });
+
   it("runs the offered handler with the host's input and answers with what it said", async () => {
     const bus = channel();
     const runtime = createWidgetRuntime({ endpoint: bus.endpoint });

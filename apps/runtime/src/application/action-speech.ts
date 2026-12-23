@@ -29,6 +29,14 @@ interface StepLike {
 }
 
 const REFUSALS: Record<string, { vi: string; en: string }> = {
+  WIDGET_TARGET_STALE: {
+    vi: "Hãy mở lại tiện ích nếu cần, kiểm tra vùng chọn rồi nói lại yêu cầu.",
+    en: "Reopen the widget if needed. Check your selection and ask again.",
+  },
+  WIDGET_TARGET_UNSUPPORTED: {
+    vi: "Hãy cập nhật và mở lại tiện ích để kiểm tra được vùng chọn rồi nói lại yêu cầu.",
+    en: "Update and reopen the widget so it can check your selection, then ask again.",
+  },
   TURN_IN_PROGRESS: { vi: "Clark đang trả lời; chờ xong rồi thử lại nhé.", en: "Clark is still replying; try again when it finishes." },
   REVISION_MISMATCH: { vi: "Nút này vừa thay đổi; bạn thử lại nhé.", en: "This button just changed; try again." },
   BINDING_STALE: {
@@ -95,6 +103,11 @@ export function spokenActionRefusal(label: string, refusal: SpokenRefusal, local
       ? `“${label}” chưa xong, nhưng nó chỉ đọc nên không có gì bị thay đổi; bạn thử lại được.`
       : `“${label}” did not finish, but it only reads, so nothing changed; you can try again.`;
   }
+  if (refusal.code === "WIDGET_REFUSED" && detail.widgetCode === "WIDGET_TARGET_STALE") {
+    return locale === "vi"
+      ? `Tiện ích báo đích của “${label}” đã thay đổi. Hãy kiểm tra kết quả và vùng chọn trước khi yêu cầu lại.`
+      : `The widget reports the target for “${label}” changed. Check the result and selection before asking again.`;
+  }
   const known = REFUSALS[refusal.code];
   const why = known === undefined ? "" : ` ${known[locale]}`;
   return locale === "vi"
@@ -145,6 +158,11 @@ export function spokenActionWaiting(
 export function spokenApprovalDecided(decision: "granted" | "denied", locale: SpeechLocale): string {
   if (decision === "denied") return locale === "vi" ? "Đã từ chối. Không có gì được chạy." : "Refused. Nothing was run.";
   return locale === "vi" ? "Đã duyệt." : "Approved.";
+}
+
+/** The question voice asks about an approval card an agent turn placed, read from the card's own description. */
+export function spokenApprovalQuestion(description: string, locale: SpeechLocale): string {
+  return locale === "vi" ? `${description}. Bạn cho phép chạy hay là không?` : `${description}. Do you allow it to run, or not?`;
 }
 
 /** What voice says when a spoken widget action failed before it could answer: nothing is claimed about the widget. */

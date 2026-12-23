@@ -1,5 +1,5 @@
 import { randomBytes } from "node:crypto";
-import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingHttpHeaders, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -46,6 +46,7 @@ import {
   type ServiceHost,
   type ServiceLauncher,
 } from "../src/service-host.ts";
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
  * The service host and the one gate every caller goes through, against the notes package's real service.
@@ -129,7 +130,7 @@ function start(
   return host;
 }
 
-function activate(generationId = GENERATION, version = "1.0.0"): void {
+function activate(generationId = GENERATION, version = "1.0.0", extra: Record<string, unknown> = {}): void {
   const at = new Date(Date.UTC(2026, 8, 29, 6, 0, counter++)).toISOString();
   db.prepare("UPDATE package_generations SET superseded_at = ? WHERE package_id = ? AND superseded_at IS NULL").run(at, PACKAGE);
   const generation = {
@@ -142,6 +143,7 @@ function activate(generationId = GENERATION, version = "1.0.0"): void {
     activatedAt: at,
     uiOnlyFacets: [],
     grantedCapabilities: [],
+    ...extra,
   };
   db.prepare(
     `INSERT INTO package_generations
@@ -230,7 +232,7 @@ afterEach(async () => {
   await host?.stopAll();
   host = undefined;
   db.close();
-  rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  await removeTestDirectory(dir);
 });
 
 describe("the resource profile a service runs in", () => {
@@ -354,6 +356,23 @@ describe("the effect a service call is decided under", () => {
     expect(serviceEffectCategory("local-write", { name: "t", inputSchema: {}, annotations: { destructiveHint: true } })).toBe("destructive");
     // A read-only claim does not lower what the manifest declared.
     expect(serviceEffectCategory("external-write", { name: "t", inputSchema: {}, annotations: { readOnlyHint: true } })).toBe("external-write");
+  });
+});
+
+describe("a service its install skipped", () => {
+  it("does not start a tools facet the generation recorded as skipped, nor any facet when that record cannot be read", async () => {
+    for (const [index, skippedFacets] of [[{ kind: "tools", id: "com.example.notes.service", isolation: "service" }], [{ kind: "Tools" }]].entries()) {
+      activate(`${PACKAGE}@1.0.0:skipped_${String(index)}`, "1.0.0", { skippedFacets });
+      const serviceHost = start();
+      await serviceHost.reconcile();
+      expect(serviceHost.status(), JSON.stringify(skippedFacets)).toEqual([]);
+      expect(readiness(ADD)).toBeUndefined();
+      await serviceHost.stopAll();
+      uninstall();
+    }
+    // The same generation without the record starts it, so the record is what held it back.
+    activate();
+    await running(start());
   });
 });
 
@@ -1218,11 +1237,12 @@ describe("a service that reaches a provider through the host", () => {
     expect(readiness(DEFINE)?.blockedReason).toBeUndefined();
     expect(pidOf()).toBe(pid);
 
+    // Taking the key back forgets its description with it, so the package reads as never given one, not signed in.
     deleteCredential(db, PRINCIPAL, "LOOKUP_API_KEY");
     serviceHost.refreshAuthentication?.(LOOKUP);
     expect(readiness(DEFINE)).toMatchObject({
       authenticated: false,
-      blockedReason: "the secret LOOKUP_API_KEY has no value on this node",
+      blockedReason: "the secret LOOKUP_API_KEY has not been provided on this node",
     });
   });
 

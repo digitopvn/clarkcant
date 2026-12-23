@@ -50,7 +50,7 @@ import {
   readDocumentPage,
 } from "@clarkcant/contracts";
 import { ARTIFACT_VIEWER_KIND, AUDIO, CALENDAR, CAROUSEL, DIAGRAM, DOCUMENT, GALLERY, IMAGE, STATUS_CARD_KIND, TIMELINE, TREE, VIDEO, YOUTUBE } from "@clarkcant/data-canvas";
-import { type WidgetDeps, getActionBinding, getInstance, liveStateOf, semanticViewOf } from "@clarkcant/core";
+import { type WidgetDeps, getActionBinding, getInstance, liveStateOf, readWidgetStateRow, semanticViewOf } from "@clarkcant/core";
 import {
   findCompositionByInstance,
   getDatasetForPrincipal,
@@ -61,6 +61,7 @@ import {
 } from "@clarkcant/storage";
 
 import { readMapTilePolicy } from "./map-tiles.ts";
+import { statedLayoutRows } from "./stated-data.ts";
 
 /**
  * What a widget a person changed means now, built from what this node holds (#195).
@@ -115,6 +116,7 @@ export function buildWidgetSemantic(
     const graph = graphSemanticState(composition.graph, body.graph);
     const period = typeof body.period === "string" ? body.period : composition.initialState.period;
     const selectedDate = typeof body.selectedDate === "string" ? body.selectedDate : composition.initialState.selectedDate;
+    const saved = statedLayoutRows(deps.db, instance.ownerPrincipalId, composition);
     return normalizeSemanticDoc({
       instanceId,
       definitionId,
@@ -123,6 +125,7 @@ export function buildWidgetSemantic(
       summary: `${composition.templateId} view of ${String(composition.sections.length)} part(s)`,
       // The graph's own keys win over the view's: they are what the model declared for this surface.
       values: { period, ...(selectedDate === undefined ? {} : { selectedDate }), ...(graph?.values ?? {}) },
+      freshness: saved.size === 0 ? "live" : [...saved.values()].includes(undefined) ? "unknown" : "cached",
       availableActions,
     });
   }
@@ -417,6 +420,29 @@ export function focusedSemanticView(deps: SemanticDeps, instanceId: string): Sem
     action.requiresApproval && getActionBinding(deps, action.actionBindingId)?.proposal.kind === "perform" ? { ...action, requiresApproval: false } : action,
   );
   return withSemanticState(deps, { ...view, availableActions });
+}
+
+/**
+ * What a spoken request could address when it began. Selection proposals can
+ * change without a data revision, and a replacement binding can keep its id.
+ * Keep this on the host, separate from the semantic view sent to a caller.
+ */
+export function voiceWidgetTarget(deps: SemanticDeps, instanceId: string) {
+  const instance = getInstance(deps, instanceId);
+  if (!instance) return undefined;
+  const view = focusedSemanticView(deps, instanceId);
+  if (!view) return undefined;
+  const proposal = getWidgetSemantic(deps.db, instanceId)?.proposal;
+  return {
+    view,
+    revision: instance.revision,
+    // A saved draft can change action inputs without changing the public summary or instance.
+    stateRevision: readWidgetStateRow(deps.db, instanceId)?.revision ?? 0,
+    selectionRef: proposal?.selectionRef,
+    // The spoken summary clips long ids and shows only the first 20 selections.
+    selectedIds: proposal?.selectedIds,
+    bindingDigests: view.availableActions.map(({ actionBindingId }) => getActionBinding(deps, actionBindingId)?.bindingDigest),
+  };
 }
 
 /** The widgets a person changed in a conversation, newest first, each as it means now. */

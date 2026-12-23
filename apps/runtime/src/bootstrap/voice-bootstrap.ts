@@ -1,10 +1,20 @@
 import { randomUUID } from "node:crypto";
 import type { Server } from "node:http";
 
-import { type VoiceCapabilities, describeAppIntent, voicePromptFor } from "@clarkcant/contracts";
-import { handleUserMessage, recordAppIntentEvent } from "@clarkcant/core";
+import {
+  type MessageBlock,
+  type VoiceCapabilities,
+  type VoiceProgress,
+  VOICE_PROGRESS_VERSION,
+  describeAppIntent,
+  messageIdSchema,
+  redactSecrets,
+  voicePromptFor,
+} from "@clarkcant/contracts";
+import { type ConductorOutcome, handleUserMessage, recordAppIntentEvent } from "@clarkcant/core";
 import { credentialNames, readCredential } from "@clarkcant/storage";
 import {
+  GEMINI_TRANSCRIBE_LIVE_MODEL,
   GeminiTranscribeLiveAdapter,
   type VoiceProviderAdapter,
   recognizerRetry,
@@ -39,21 +49,34 @@ import {
 import type { WidgetPerformer } from "../application/widget-actions.ts";
 import { carryOutSpokenStop } from "../application/stop-turn.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
-import { pendingForConversation } from "../interactions.ts";
-import { availableCredentials } from "../readiness.ts";
-import { indexMessages, textOfMessage } from "../session-search.ts";
+import { cancelQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "../interactions.ts";
+import { redactLocalPaths } from "../model-turn.ts";
+import { credentialSources } from "../readiness.ts";
+import { voiceCredential } from "../voice-live-check.ts";
+import { indexMessages } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
-import { accumulateAnswerText } from "../voice-answer.ts";
+import { accumulateAnswerText, spokenAnswer } from "../voice-answer.ts";
+import { imageClarification } from "../voice-image-correction.ts";
+import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
+import { readmeImagesTurn } from "../readme-images-turn.ts";
+import { symbolEditAttempt } from "../symbol-edit-scope.ts";
+import { symbolEditTurn } from "../symbol-edit-turn.ts";
+import { websiteCaptureTurn } from "../website-capture-turn.ts";
+import { websiteRetakeTurn } from "../website-retake.ts";
+import { spokenWorkOption, workCancellationTurn } from "../work-cancellation.ts";
 import { voiceRecognitionContext } from "../voice-vocabulary.ts";
 import {
   type PendingVoiceInteraction,
   VOICE_ANSWER_NOTE,
   VOICE_CREDENTIAL_NAME,
+  type VoiceAnswerResult,
   type VoiceFrameSink,
   type VoiceGatewayOptions,
+  type VoiceQuestionResult,
   attachVoiceGateway,
 } from "../voice-session.ts";
-import { NO_FOCUSED_SURFACE_SAY, type VoiceWidgetApproval, type VoiceWidgetRun } from "../widget-voice-action.ts";
+import { FOCUSED_WIDGET_NOTE, focusedWidgetActionsContext } from "../widget-perform-tool.ts";
+import { actionGoneSay, noFocusedSurfaceSay, type VoiceWidgetApproval, type VoiceWidgetRun } from "../widget-voice-action.ts";
 
 /**
  * The voice socket, and everything a live session needs to reach the rest of the node.
@@ -168,14 +191,9 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     deps.services.voiceLiveUtterance = voiceLiveUtterance;
   }
 
-  const credential = (): string | undefined =>
-    voiceFixture
-      ? "fixture-credential"
-      : // The vault first, then the environment. A key typed into the credential card is a key the person
-        // expects to be used, and an environment variable that happens to be absent must not make that
-        // expectation false. Read at open time rather than cached, so the next attempt after typing one finds it.
-        deps.env["GEMINI_API_KEY"] ??
-        readCredential(deps.services.runtime.db, deps.services.runtime.identity.ownerPrincipalId, VOICE_CREDENTIAL_NAME);
+  const storedVoiceCredential = (): string | undefined =>
+    readCredential(deps.services.runtime.db, deps.services.runtime.identity.ownerPrincipalId, VOICE_CREDENTIAL_NAME);
+  const credential = nodeVoiceCredential({ fixture: voiceFixture, env: deps.env, stored: storedVoiceCredential });
 
   const voice = attachVoiceGateway({
     server: deps.server,
@@ -183,103 +201,18 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     credential,
     ...(scripted === undefined ? {} : { createAdapter: () => scripted.createAdapter() }),
     ...(voiceModel === undefined ? {} : { model: voiceModel }),
+    prepareReply: deps.env.CC_VOICE_PREPARE_REPLY === "1",
+    acknowledgeRequests: true,
     ...(voiceLiveUtterance === undefined ? {} : { voiceLiveUtterance }),
+    ...(deps.env.CC_VOICE_LOG_USAGE === "1" && {
+      onLiveUsage: (role, { promptTokenCount, responseTokenCount, totalTokenCount }) => {
+        const counters = { promptTokenCount, responseTokenCount, totalTokenCount };
+        console.error(`voice: usage ${role} ${JSON.stringify(counters)}`);
+      },
+    }),
     ...recognitionWiring({ services: deps.services, env: deps.env, credential, fixture: voiceFixture }),
-    /**
-     * What a finished sentence does.
-     *
-     * It becomes a message in the conversation and the agent answers it, with whatever tools the
-     * answer needs. The words that come back are what the voice session reads aloud, which is why the
-     * live model is told not to answer anything itself: this is the only answer in the room.
-     */
-    answer: async ({ conversationId, text, at: spokenAt, onText, onAppIntent, onWidgetPerform }) => {
-      const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
-      const outcome = await handleUserMessage(deps.services.conductor, {
-        conversationId: conversationId as never,
-        principal: {
-          principalId: deps.services.runtime.identity.ownerPrincipalId as never,
-          kind: "user",
-          nodeId: deps.services.runtime.identity.nodeId as never,
-        },
-        text,
-        at: spokenAt as never,
-        // Spoken turns are answered briefly: the session has to read the answer out loud.
-        note: VOICE_ANSWER_NOTE,
-        // `source: "voice"` on a `control_app` call this turn makes: the tool reads this the same way
-        // `model-bootstrap.ts` does for a typed turn, off the same `Turn.channel` field.
-        channel: "voice",
-        // What the person said, heard on their own voice surface: it counts as their words (`MessageRecord.surface`).
-        surface: "voice",
-        // And it is the person who asked.
-        origin: "person",
-        // The voice surface is a caller holding an open stream like any other, so it gets the same
-        // events the typed path gets. Text is forwarded, accumulated: the surface replaces what it shows, so a
-        // frame has to carry the answer so far rather than the fragment that just arrived. `accumulateAnswerText`
-        // holds the measurement that made this a function of its own. A `host-control` event — the app-control
-        // tool's decision — is forwarded separately, over the wire frame the browser already knows how to run.
-        ...(forwardText === undefined && onAppIntent === undefined && onWidgetPerform === undefined
-          ? {}
-          : {
-              emit: (event) => {
-                forwardText?.(event);
-                if (event.type === "host-control" && onAppIntent !== undefined) {
-                  // The voice surface reports what it did, like the typed stream's page does.
-                  deps.services.hostControl.expect(event.decision);
-                  onAppIntent(event.decision);
-                }
-                if (event.type === "widget-perform" && onWidgetPerform !== undefined) {
-                  // Same canonical path as a typed turn: the page showing the widget asks its frame and reports back. A
-                  // closed socket sent nothing, so the turn's wait hears "nobody to ask", not an unknown outcome.
-                  deliverToVoiceFrame(deps.services, onWidgetPerform, event.request);
-                }
-              },
-            }),
-      });
-      // Indexed where the messages were just written, for the same reason the typed route does it:
-      // a sentence that was spoken is a message like any other, and search must not disagree with the
-      // conversation about what was said.
-      indexMessages(deps.services.search, { conversationId, messages: outcome.messages, at: spokenAt });
-
-      const reply = outcome.messages
-        .filter((message) => message.role === "assistant")
-        .map((message) => textOfMessage(message))
-        .join("\n\n")
-        .trim();
-      /*
-       * A turn can end with something waiting for an answer: an operation to approve, or a question card. The voice
-       * session asks out loud either way, and needs enough of the card to phrase it — the digest for an approval,
-       * the options for a question — because it sends its answer back through the same function the button does.
-       */
-      let pending: PendingVoiceInteraction | undefined;
-      for (const block of outcome.messages.flatMap((message) => message.blocks)) {
-        if (block.type === "approval-card" && block.decision === "pending") {
-          pending = {
-            kind: "approval",
-            approvalId: block.approvalId,
-            digest: block.operationDigest,
-            description: block.operationDescription,
-          };
-          break;
-        }
-        if (block.type === "question-card" && block.status === "waiting") {
-          pending = {
-            kind: "question",
-            questionId: block.questionId,
-            questionType: block.questionType,
-            prompt: block.prompt,
-            options: block.options.map((option) => ({ id: option.id, label: option.label })),
-            allowOther: block.allowOther,
-            voicePrompt: block.voicePrompt,
-          };
-          break;
-        }
-      }
-      return {
-        reply,
-        recordedMessages: outcome.messages.length,
-        ...(pending === undefined ? {} : { pendingInteraction: pending }),
-      };
-    },
+    /** What a finished sentence does (`answerSpokenSentence`). */
+    answer: (input) => answerSpokenSentence(deps.services, input),
     /** Carry out what the user just said yes or no to, and only while the card still waits (`spokenApprovalWiring`). */
     ...spokenApprovalWiring(deps.services),
     /**
@@ -289,23 +222,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
      * first, but the same function. By the time this is called the session has already matched the words against
      * the question's own options, so nothing here has to be lenient about speech.
      */
-    answerQuestion: async ({ conversationId, questionId, text, optionIds, confirmed }) => {
-      const result = await answerQuestionForNode(deps.services, {
-        conversationId,
-        questionId,
-        principal: {
-          principalId: deps.services.runtime.identity.ownerPrincipalId,
-          kind: "user",
-          nodeId: deps.services.runtime.identity.nodeId,
-        },
-        ...(text === undefined ? {} : { text }),
-        ...(optionIds === undefined ? {} : { optionIds }),
-        ...(confirmed === undefined ? {} : { confirmed }),
-        viaVoice: true,
-        at: new Date().toISOString() as never,
-      });
-      return result.ok ? { ok: true, message: "Đã ghi câu trả lời." } : { ok: false, message: result.message };
-    },
+    answerQuestion: (input) => answerSpokenQuestion(deps.services, input),
     /**
      * What this conversation is still waiting on, in the shape the voice session reads.
      *
@@ -315,18 +232,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
      */
     pendingFor: (voiceConversationId) => {
       const question = pendingForConversation(interactionDepsFor(deps.services, voiceConversationId)).at(-1);
-      if (question === undefined) return undefined;
-      return {
-        kind: "question",
-        questionId: question.questionId,
-        questionType: question.questionType,
-        prompt: question.prompt,
-        options: question.options.map((option) => ({ id: option.id, label: option.label })),
-        allowOther: question.allowOther,
-        // Derived from the options that are actually offered, the same way the card derives it, so what is heard
-        // cannot drift from what is on screen.
-        voicePrompt: voicePromptFor(question),
-      };
+      return question && voiceQuestion(question);
     },
     /**
      * What a spoken sentence means to the application.
@@ -379,6 +285,8 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
     },
     /** Run a widget action the person asked for out loud (`spokenWidgetAction`). */
     widgetAction: (input) => spokenWidgetAction(deps.services, input),
+    /** The focused widget's offered actions, for a sentence that named none of them (`focusedWidgetActionsContext`). */
+    focusedWidgetContext: ({ conversationId, instanceId }) => focusedWidgetActionsContext(deps.services, conversationId, instanceId),
   });
   /*
    * Published to the settings route, from the same object the voice sessions use.
@@ -395,19 +303,264 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
    * be refused" on a node whose credential card had just been filled in — a line that was not merely unhelpful but
    * wrong about what this node would do.
    */
-  const voiceHasCredential = availableCredentials({
-    env: process.env,
+  // Which key a session would open on, by source and never by value, so an operator with a key in both places can
+  // read which one is in effect.
+  const voiceKeySource = credentialSources({
+    env: deps.env,
     vault: credentialNames(deps.services.runtime.db, deps.services.runtime.identity.ownerPrincipalId),
-  }).includes(VOICE_CREDENTIAL_NAME);
+  })[VOICE_CREDENTIAL_NAME];
   process.stderr.write(
     voiceFixture
       ? "voice: FIXTURE provider loaded — audio and transcripts on /voice are scripted, not model output\n"
-      : voiceHasCredential
-        ? `voice: live voice sessions available on /voice (model ${voiceModel ?? "the pinned default"})\n`
+      : voiceKeySource === "vault" || voiceKeySource === "environment"
+        ? `voice: live voice sessions available on /voice (model ${voiceModel ?? "the pinned default"}; key from the ${voiceKeySource})\n`
         : "voice: no credential for the live provider, so a voice session will be refused by name rather than failing silently\n",
   );
 
   return { capabilities: () => voice.capabilities(), close: () => voice.close() };
+}
+
+export async function answerSpokenQuestion(
+  services: NodeServices,
+  { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
+): Promise<VoiceQuestionResult> {
+  const workChoice = questionId.startsWith(WORK_QUESTION);
+  if (cancel && (workChoice || questionId.startsWith(SYMBOL_QUESTION))) {
+    const deps = interactionDepsFor(services, conversationId);
+    const ok = cancelQuestion(deps, questionId);
+    const en = deps.language?.() === "en";
+    if (ok && workChoice) return { ok, message: en ? "Skipped. I didn't cancel any jobs." : "Đã bỏ qua. Mình không hủy việc nào." };
+    return { ok, message: ok
+      ? en ? "Skipped. No work started." : "Đã bỏ qua. Chưa chạy tác vụ."
+      : en ? "This question is closed." : "Câu hỏi đã đóng." };
+  }
+  if (workChoice && text !== undefined && optionIds === undefined && confirmed === undefined) {
+    optionIds = spokenWorkOption(conversationId, questionId, text);
+    text = undefined;
+  }
+  const result = await answerQuestionForNode(services, {
+    conversationId,
+    questionId,
+    principal: {
+      principalId: services.runtime.identity.ownerPrincipalId,
+      kind: "user",
+      nodeId: services.runtime.identity.nodeId,
+    },
+    ...(text === undefined ? {} : { text }),
+    ...(optionIds === undefined ? {} : { optionIds }),
+    ...(confirmed === undefined ? {} : { confirmed }),
+    viaVoice: true,
+    ...(symbolSignal ? { symbolSignal } : {}),
+    origin: "person",
+    commandLimit,
+    at: new Date().toISOString() as never,
+  });
+  if (!result.ok) return { ok: false, message: result.message };
+  if (result.lookup) return spokenLookupResult(result.lookup, interactionDepsFor(services, conversationId).language?.() === "en");
+  return { ok: true, message: workChoice || questionId.startsWith(SYMBOL_QUESTION) ? result.note : "Đã ghi câu trả lời." };
+}
+
+type VoiceQuestion = Extract<PendingVoiceInteraction, { kind: "question" }>;
+
+/** Use the stored prompt on reconnect. Never send job titles to the reader. */
+export function voiceQuestion(card: Omit<VoiceQuestion, "kind" | "voicePrompt"> & { voicePrompt?: string }): VoiceQuestion {
+  const { questionId, prompt, questionType, allowOther, options } = card;
+  const workChoice = questionId.startsWith(WORK_QUESTION);
+  return {
+    kind: "question", questionId, prompt, questionType, allowOther,
+    options: options.map(({ id, label }, index) => ({ id, label: workChoice ? String(index + 1) : label })),
+    voicePrompt: workChoice ? card.voicePrompt ?? prompt : questionId.startsWith(PROJECT_LOOKUP_QUESTION)
+      ? redactSecrets(redactLocalPaths(voicePromptFor({ prompt, questionType, options })))
+      : voicePromptFor(card),
+  };
+}
+
+function hostQuestion(blocks: readonly MessageBlock[]): VoiceQuestion | undefined {
+  const next = blocks.findLast((block) => block.type === "question-card" && block.status === "waiting" &&
+    (block.questionId.startsWith(PROJECT_LOOKUP_QUESTION) || block.questionId.startsWith(WORK_QUESTION)));
+  return next?.type === "question-card" ? voiceQuestion(next) : undefined;
+}
+
+/** Read only the owner's reply or a scoped choice. Tool results and provider diagnostics stay off the voice channel. */
+function spokenLookupResult(outcome: ConductorOutcome, english: boolean): VoiceQuestionResult {
+  const lookup = { recordedMessages: outcome.messages.length };
+  if (outcome.stopped) return { ok: true, message: "", lookup };
+  const blocks = outcome.messages.flatMap((message) => message.role === "assistant" ? message.blocks : []);
+  const question = hostQuestion(blocks);
+  if (question) return { ok: true, message: question.voicePrompt, lookup: { ...lookup, question } };
+  const reply = blocks.flatMap((block) => block.type === "text" ? [block.content] : []).join("\n").trim();
+  const retry = english
+    ? "I saved your answer but couldn't finish the lookup. Please repeat the request with the exact project name in an approved folder."
+    : "Mình đã ghi câu trả lời nhưng chưa tìm xong dự án. Hãy gửi lại yêu cầu kèm tên chính xác của dự án trong thư mục được phép.";
+  return { ok: true, message: reply ? redactSecrets(redactLocalPaths(reply)) : retry, lookup };
+}
+
+type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>>[0];
+
+/**
+ * What a finished sentence does.
+ *
+ * It becomes a message in the conversation and the agent answers it, with whatever tools the
+ * answer needs. The words that come back are what the voice session reads aloud, which is why the
+ * live model is told not to answer anything itself: this is the only answer in the room.
+ *
+ * A sentence said with a widget focused that named none of its labels may carry that widget's offered
+ * actions (`widgetContext`), read when the turn starts: they go in the turn's data, as the package's own
+ * words, and the host's note says how they may be used — through `perform_widget_action`, the typed path,
+ * and nothing else.
+ */
+export async function answerSpokenSentence(
+  services: NodeServices,
+  { conversationId, text, at: spokenAt, commandLimit, voiceRevision, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
+): Promise<VoiceAnswerResult> {
+  const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
+  // Bind the live row to the stored user message. Local voice replies can overlap
+  // this work, so a final transcript cannot stand in for the end of the turn.
+  let turnId: VoiceProgress["turnId"] | undefined;
+  const progress = (event: VoiceProgress["event"]) => {
+    if (turnId) onProgress?.({ type: "voice-progress", version: VOICE_PROGRESS_VERSION, conversationId, turnId, event });
+  };
+  const clarification = voiceProject ? undefined : imageClarification(text, attachmentRefs);
+  // Another client can open a new retry while this sentence waits. An ordinary
+  // acknowledgement of a verified result cannot answer that later prompt.
+  let conductor = services.conductor;
+  if (independentOfLookup) {
+    conductor = { ...conductor };
+    delete conductor.resolveProjectCorrection;
+  }
+  const outcome = await handleUserMessage(clarification === undefined ? conductor : {
+    ...conductor,
+    composeFromIntent: async () => ({
+      text: clarification, block: { type: "text", format: "plain", content: clarification, streaming: false },
+    }),
+  }, {
+    conversationId: conversationId as never,
+    principal: {
+      principalId: services.runtime.identity.ownerPrincipalId as never,
+      kind: "user",
+      nodeId: services.runtime.identity.nodeId as never,
+    },
+    text,
+    at: spokenAt as never,
+    ...(voiceRevision && { voiceRevision }),
+    ...(commandLimit ? { commandLimit } : {}),
+    ...(!clarification && !voiceProject && !attachmentRefs?.length && !websiteReview
+      ? websiteCaptureTurn(services, services.runtime.identity.ownerPrincipalId, text, symbolSignal) : {}),
+    ...(clarification || voiceProject ? {} : readmeImagesTurn(services, services.runtime.identity.ownerPrincipalId, text, attachmentRefs)),
+    ...(voiceProject ? {} : websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview)),
+    ...(voiceProject || (!attachmentRefs?.length && !websiteReview && !clarification)
+      ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal, voiceProject) : {}),
+    ...(voiceProject ? {} : symbolEditTurn(services, services.runtime.identity.ownerPrincipalId, text,
+      symbolEdit ?? symbolEditAttempt(services.conductor, conversationId, text), symbolSignal)),
+    ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? workCancellationTurn(services, text) : {}),
+    ...(attachmentRefs === undefined ? {} : { attachmentRefs }),
+    onAccepted: (message) => {
+      if (onProgress) turnId = messageIdSchema.safeParse(message.messageId).data;
+      progress({ type: "begin" });
+      if (attachmentRefs) onAttachmentsUsed?.(message.blocks.flatMap((block) =>
+        block.type === "attachment" ? [block.attachment.attachmentId] : []), message.messageId);
+    },
+    // Spoken turns are answered briefly: the session has to read the answer out loud.
+    note: widgetContext === undefined ? VOICE_ANSWER_NOTE : `${VOICE_ANSWER_NOTE} ${FOCUSED_WIDGET_NOTE}`,
+    // The focused widget's offered actions are the package's words, so they travel as data, never in the note; read
+    // when the turn starts, after any turn it waited behind, and left out if that widget is no longer focused by then.
+    ...(widgetContext === undefined ? {} : { dataAtStart: widgetContext }),
+    ...(widgetTarget && { widgetTarget }),
+    // `source: "voice"` on a `control_app` call this turn makes: the tool reads this the same way
+    // `model-bootstrap.ts` does for a typed turn, off the same `Turn.channel` field.
+    channel: "voice",
+    // What the person said, heard on their own voice surface: it counts as their words (`MessageRecord.surface`).
+    surface: "voice",
+    // And it is the person who asked.
+    origin: "person",
+    // The voice surface is a caller holding an open stream like any other, so it gets the same
+    // events the typed path gets. Text is forwarded, accumulated: the surface replaces what it shows, so a
+    // frame has to carry the answer so far rather than the fragment that just arrived. `accumulateAnswerText`
+    // holds the measurement that made this a function of its own. A `host-control` event — the app-control
+    // tool's decision — is forwarded separately, over the wire frame the browser already knows how to run.
+    ...(forwardText === undefined && onProgress === undefined && onAppIntent === undefined && onWidgetPerform === undefined
+      ? {}
+      : {
+          emit: (event) => {
+            forwardText?.(event);
+            if (event.type === "text-delta" || event.type === "reasoning-delta" ||
+              event.type === "tool-start" || event.type === "tool-end") progress(event);
+            if (event.type === "host-control" && onAppIntent !== undefined) {
+              // The voice surface reports what it did, like the typed stream's page does.
+              services.hostControl.expect(event.decision);
+              onAppIntent(event.decision);
+            }
+            if (event.type === "widget-perform" && onWidgetPerform !== undefined) {
+              // Same canonical path as a typed turn: the page showing the widget asks its frame and reports back. A
+              // closed socket sent nothing, so the turn's wait hears "nobody to ask", not an unknown outcome.
+              deliverToVoiceFrame(services, onWidgetPerform, event.request);
+            }
+          },
+        }),
+  }).catch((cause: unknown) => {
+    progress({ type: "end" });
+    throw cause;
+  });
+  const assistant = outcome.messages.filter((message) => message.role === "assistant");
+  if (turnId) progress({ type: "end", messageId: messageIdSchema.safeParse(assistant.at(-1)?.messageId).data });
+  // Indexed where the messages were just written, for the same reason the typed route does it:
+  // a sentence that was spoken is a message like any other, and search must not disagree with the
+  // conversation about what was said.
+  indexMessages(services.search, { conversationId, messages: outcome.messages, at: spokenAt });
+
+  if (outcome.stopped) return { reply: "", recordedMessages: outcome.messages.length };
+  const blocks = assistant.flatMap((message) => message.blocks);
+  const question = hostQuestion(blocks);
+  // The session sends the prompt itself. A separate searchable summary would repeat raw labels and host diagnostics.
+  if (question) return {
+    reply: "",
+    recordedMessages: outcome.messages.length,
+    pendingInteraction: question,
+  };
+  const reply = spokenAnswer(blocks, conductor.locale?.(services.runtime.identity.ownerPrincipalId) === "en");
+  /*
+   * A turn can end with something waiting for an answer: an operation to approve, or a question card. The voice
+   * session asks out loud either way, and needs enough of the card to phrase it — the digest for an approval,
+   * the options for a question — because it sends its answer back through the same function the button does.
+   */
+  let pending: PendingVoiceInteraction | undefined;
+  for (const block of outcome.messages.flatMap((message) => message.blocks)) {
+    if (block.type === "approval-card" && block.decision === "pending") {
+      pending = {
+        kind: "approval",
+        approvalId: block.approvalId,
+        digest: block.operationDigest,
+        description: block.operationDescription,
+      };
+      break;
+    }
+    if (block.type === "question-card" && block.status === "waiting") {
+      pending = voiceQuestion(block);
+      break;
+    }
+  }
+  return {
+    reply,
+    recordedMessages: outcome.messages.length,
+    ...(pending === undefined ? {} : { pendingInteraction: pending }),
+  };
+}
+
+/**
+ * The key a voice session and the dedicated recognizer open on.
+ *
+ * The vault first, then the environment (`voiceCredential`): a key typed into the credential card is the key the person
+ * expects to be used, and an older variable in the environment must not quietly answer instead. Read at open time
+ * rather than cached, so the next attempt after typing one finds it. The scripted fixture never reaches a provider, so
+ * it gets a placeholder rather than a key.
+ */
+export function nodeVoiceCredential(input: {
+  fixture: boolean;
+  env: Record<string, string | undefined>;
+  stored: () => string | undefined;
+}): () => string | undefined {
+  return () =>
+    input.fixture ? "fixture-credential" : voiceCredential({ env: input.env, vaultCredential: input.stored() }).value;
 }
 
 type SpokenWidgetActionInput = Parameters<NonNullable<VoiceGatewayOptions["widgetAction"]>>[0];
@@ -419,15 +572,18 @@ type SpokenApprovalInput = Parameters<NonNullable<VoiceGatewayOptions["decideApp
  */
 /** The operator setting that opts a node into the dedicated recognizer. Unset: the live session's transcription. */
 export const VOICE_RECOGNIZER_ENV = "CC_VOICE_RECOGNIZER";
-const DEDICATED_RECOGNIZERS = ["gemini-transcribe"] as const;
+const DEDICATED_RECOGNIZERS = new Map([
+  ["gemini-transcribe", GEMINI_TRANSCRIBE_LIVE_MODEL],
+  ["gemini-transcribe-live-1", "gemini-transcribe-live-1"],
+]);
 
 /**
  * How a node hears the person: the session vocabulary always, the dedicated recognizer when the operator chose it.
  *
  * Not a setting in the interface. Which recognizer hears best is a measurement - the benchmark harness exists to make
  * it - and a person should not be asked to choose between providers they cannot evaluate. Until audio measurements
- * decide, the live session's own transcription stays the default and the dedicated recognizer is an operator opt-in
- * (`CC_VOICE_RECOGNIZER=gemini-transcribe`). It uses the same credential the live session does, read the same way.
+ * decide, the live session's own transcription stays the default. A dedicated recognizer uses the same credential
+ * the live session does, and the same transcription model for the initial reading and any retry.
  *
  * The scripted fixture provider never gets a real recognizer: a fixture session must not reach a provider.
  */
@@ -438,19 +594,21 @@ export function recognitionWiring(input: {
   fixture: boolean;
 }): Pick<VoiceGatewayOptions, "recognitionContext" | "createRecognizer" | "utteranceRetry" | "onRecognition"> {
   const { services } = input;
-  const recognitionContext: VoiceGatewayOptions["recognitionContext"] = ({ conversationId }) =>
+  const recognitionContext: VoiceGatewayOptions["recognitionContext"] = ({ conversationId, projectId }) =>
     voiceRecognitionContext(services, {
       conversationId,
+      ...(projectId && { projectId }),
       locale: preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId),
     });
   const onRecognition = (provenance: RecognitionProvenance): void => {
-    process.stderr.write(`${describeRecognition(provenance)}\n`);
+    console.error(describeRecognition(provenance));
   };
   const chosen = input.env[VOICE_RECOGNIZER_ENV]?.trim();
   if (chosen === undefined || chosen === "" || input.fixture) return { recognitionContext, onRecognition };
-  if (!(DEDICATED_RECOGNIZERS as readonly string[]).includes(chosen)) {
+  const model = DEDICATED_RECOGNIZERS.get(chosen);
+  if (model === undefined) {
     process.stderr.write(
-      `voice: ${VOICE_RECOGNIZER_ENV} names no recognizer this node has (known: ${DEDICATED_RECOGNIZERS.join(", ")}), so the live session's transcription is used\n`,
+      `voice: ${VOICE_RECOGNIZER_ENV} names no recognizer this node has (known: ${[...DEDICATED_RECOGNIZERS.keys()].join(", ")}), so the live session's transcription is used\n`,
     );
     return { recognitionContext, onRecognition };
   }
@@ -459,13 +617,13 @@ export function recognitionWiring(input: {
     if (key === undefined || key === "") throw new Error("no credential for the recognizer");
     return key;
   };
-  process.stderr.write("voice: the dedicated recognizer (gemini-transcribe) hears the person; the live session stays the voice\n");
+  process.stderr.write(`voice: the dedicated recognizer (${chosen}) hears the person; the live session stays the voice\n`);
   return {
     recognitionContext,
     onRecognition,
-    createRecognizer: () => new GeminiTranscribeLiveAdapter(),
+    createRecognizer: () => new GeminiTranscribeLiveAdapter({ model }),
     // A retry is one utterance on a fresh connection, so it is not reopened: it either answers in time or is skipped.
-    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ maxReopens: 0 }), tokenProvider }),
+    utteranceRetry: recognizerRetry({ createRecognizer: () => new GeminiTranscribeLiveAdapter({ model, maxReopens: 0 }), tokenProvider }),
   };
 }
 
@@ -606,22 +764,22 @@ async function runSpokenWidgetAction(
   services: NodeServices,
   { conversationId, action, focused, onWidgetPerform }: SpokenWidgetActionInput,
 ): Promise<VoiceWidgetRun> {
+  const locale = preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId);
   const instanceId = focused?.instanceId;
-  if (instanceId === undefined) return { ok: false, say: NO_FOCUSED_SURFACE_SAY };
+  if (instanceId === undefined) return { ok: false, say: noFocusedSurfaceSay(locale) };
 
   const target = widgetActionTarget(services, instanceId, action.actionBindingId);
   if (target === undefined) {
     // The page's view was older than the instance, or the action is gone. Either way this is a refusal and not a
     // guess: invoking a binding the instance no longer announces is exactly what the digest check exists for.
-    return { ok: false, say: "Widget đang mở không còn hành động đó nữa. Bạn mở lại rồi thử lại giúp tôi nhé." };
+    return { ok: false, say: actionGoneSay(locale) };
   }
   if (target.kind === "perform" && onWidgetPerform === undefined) {
     // An action the widget offers runs in the frame on the screen that shows it. A session whose page did not say it
     // can hand one to a frame and report back has no way to reach it, so the press is refused before anything is sent.
-    const performLocale = preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId);
     return {
       ok: false,
-      say: performLocale === "vi"
+      say: locale === "vi"
         ? `Tôi không bấm “${action.label}” bằng giọng nói được. Bạn nhờ Clark làm việc đó trong cuộc trò chuyện nhé; chưa có gì được gửi.`
         : `I can't press “${action.label}” by voice. Ask Clark to do it in the conversation instead; nothing was sent.`,
     };
@@ -650,7 +808,6 @@ async function runSpokenWidgetAction(
     { askedBy: "person-voice", ...(onWidgetPerform === undefined ? {} : { perform: voicePerformer(services, onWidgetPerform) }) },
   );
 
-  const locale = preferredAppIntentLocale(appIntentDepsFor(services), services.runtime.identity.ownerPrincipalId);
   // Said from the code and details in the person's language: a call that may have run is never "could not do it".
   if (!result.ok) return { ok: false, say: spokenActionRefusal(action.label, { code: result.code, ...(result.detail === undefined ? {} : { detail: result.detail }) }, locale) };
   if (result.body.outcome === "background") {

@@ -1,19 +1,20 @@
-import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { randomBytes } from "node:crypto";
-import { readFileSync, statSync, watch, type FSWatcher } from "node:fs";
-import { dirname, extname, join, normalize, resolve, sep } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { extname, join, normalize, resolve, sep } from "node:path";
 
 import type { ViteDevServer } from "vite";
-import { closeDevModuleServer, createDevModuleServer } from "./dev-module-server.ts";
+import { closeDevModuleServer, createDevModuleServer, widgetModuleAllowList } from "./dev-module-server.ts";
 import { browserRuntime, sendPrebundledRuntime } from "./package-assets.ts";
 
-import type { BrowserTokenDeclaration, ResourceRequest } from "@clarkcant/contracts";
-import { readPackage } from "@clarkcant/core";
+import type { BrowserTokenDeclaration, ResourceRequest, WidgetDevBuild } from "@clarkcant/contracts";
+import { readPackage, startDevEngine, widgetDocumentPolicy, type DevEngine } from "@clarkcant/core";
 import { widgetToHostSchema } from "@clarkcant/widget-sdk";
 import { catalogFrameHtml, catalogTarget } from "./catalog-target.ts";
 import {
   applyShellAction,
   initialState,
+  parseShellAction,
   renderDetachedShell,
   renderShell,
   type DevShellAction,
@@ -87,6 +88,14 @@ export interface DevHost {
   apply: (action: DevShellAction) => DevShellState;
   /** Reload notifications sent so far, so a test can prove the watcher fired without a browser. */
   reloads: () => number;
+  /**
+   * The latest build of the package folder (`startDevEngine`, the engine a conversation's dev session runs on), or
+   * `undefined` for a catalog widget. A failed build sends no reload: the frame keeps the last version that read as a
+   * package, and the shell says so.
+   */
+  build: () => WidgetDevBuild | undefined;
+  /** Read the folder again now, as a change would, and say what the build did. `undefined` for a catalog widget. */
+  rebuild: () => Promise<WidgetDevBuild | undefined>;
   /** What the simulated `artifacts@1` did — picks, creates, finalizes, exports, attaches — by name and size only. */
   artifactEvents: () => readonly DevArtifactEvent[];
   /** What the simulated `jobs@1` did — starts, steps, endings, cancels — by job id and status. */
@@ -115,13 +124,51 @@ function contentType(path: string): string {
   }
 }
 
-/** Only this host's own sandboxed frame may use the opaque-origin CORS exception. */
-function isPackageFrameRequest(request: IncomingMessage, framePrefix: string): boolean {
-  const host = request.headers.host;
-  return request.headers.origin === "null"
-    && host !== undefined
-    && request.url?.startsWith(`${framePrefix}/`) === true
-    && (host.startsWith("127.0.0.1:") || host.startsWith("localhost:"));
+/**
+ * Only this host's own sandboxed frame may use the opaque-origin CORS exception.
+ *
+ * `Origin: null` cannot tell the frame apart from a website's own sandboxed iframe, which sends the same. What tells
+ * them apart is the path: the frame's files and modules are served only under prefixes carrying this process's
+ * nonce, which reaches no page but the shell this host renders. Called after `refusedRequest`, which has already
+ * held `Host` to this host's loopback names.
+ */
+function isOwnFrameRequest(request: IncomingMessage, prefixes: readonly string[]): boolean {
+  const url = request.url ?? "";
+  return request.headers.origin === "null" && prefixes.some((prefix) => url.startsWith(`${prefix}/`));
+}
+
+/**
+ * Why a request is refused before it reaches any route, or `undefined` when it may be answered.
+ *
+ * Binding to `127.0.0.1` keeps other machines out, but not other websites. A page can point its own hostname at
+ * `127.0.0.1` (DNS rebinding) and then, as a same-origin page, read the shell's state with the bridge nonce, open the
+ * event stream and post controls. Its requests still carry its own name in `Host`, so only the loopback names this
+ * host listens on, with the port the request arrived on, are answered, the way Vite's `server.allowedHosts` refuses
+ * any other name. A state-changing request that names its `Origin` must come from one of those same addresses: a
+ * browser always names it on a cross-site `POST`, and the shell's own requests are same-origin. The sandboxed frame
+ * (`Origin: null`) never posts here; the shell relays what it says.
+ *
+ * A browser leaves the scheme's default port out of both headers, so on port 80 the bare loopback names are this
+ * host's too.
+ */
+export function refusedRequest(request: {
+  headers: IncomingHttpHeaders;
+  method?: string | undefined;
+  socket: { localPort?: number | undefined };
+}): string | undefined {
+  const port = request.socket.localPort;
+  const authorities = ["127.0.0.1", "localhost", "[::1]"].flatMap((name) =>
+    port === 80 ? [`${name}:80`, name] : [`${name}:${String(port ?? "")}`],
+  );
+  if (!authorities.includes(request.headers.host?.toLowerCase() ?? "")) {
+    return "refused: this dev host answers only to its loopback address\n";
+  }
+  const origin = request.headers.origin;
+  const safe = request.method === "GET" || request.method === "HEAD" || request.method === "OPTIONS";
+  if (!safe && origin !== undefined && !authorities.some((authority) => origin.toLowerCase() === `http://${authority}`)) {
+    return "refused: a change to this dev host must come from its own page\n";
+  }
+  return undefined;
 }
 
 /**
@@ -279,6 +326,62 @@ window.addEventListener("load", () => void audit());
 /* Reload on change, so an author sees the edit rather than having to remember to refresh. */
 const events = new EventSource("/dev/events");
 events.addEventListener("reload", () => location.reload());
+
+/*
+ * A build that failed leaves the frame on the last version that read as a package. Said beside the frame, in the
+ * shell's own chrome, so old code is never mistaken for the files as they are now.
+ */
+function showBuild(build) {
+  let status = document.querySelector("[data-dev-build]");
+  if (build === null || build === undefined || build.ok) {
+    status?.remove();
+    return;
+  }
+  if (status === null) {
+    status = document.createElement("section");
+    status.setAttribute("data-dev-build", "");
+    status.setAttribute("role", "status");
+    status.style.whiteSpace = "pre-line";
+    document.querySelector("main")?.prepend(status);
+  }
+  const lines = build.diagnostics.map((item) => (item.path === undefined ? "" : item.path + ": ") + item.message);
+  status.textContent = "Bản dựng mới lỗi — đang hiện bản dựng thành công gần nhất.\\n" + lines.join("\\n");
+}
+/*
+ * The build state is asked for once the stream is open, because a build reported before then was sent to no one. The
+ * answer and the stream's events travel on separate connections, in no fixed order. The stream is registered before the
+ * answer is served, so any event on it is at least as new as the answer: once one has arrived, the answer is old news
+ * and is left unshown. Stream events are always shown, so no clock decides what is current.
+ *
+ * Each opening is counted, so only the answer to the latest one counts, and only while no event has come since it.
+ *
+ * The stream opens again when the dev host went away and came back, most likely restarted on the same port. The answer
+ * names the process by its bridge nonce. A new process has a new frame address and nonce, and a start build it
+ * reported to no one, so the page is reloaded rather than left on the old process's frame looking current. A stream
+ * that reopened on the same process, such as one that is still closing, only asks again.
+ */
+let opens = 0;
+let streamedOn = 0;
+events.addEventListener("build", (event) => {
+  streamedOn = opens;
+  showBuild(JSON.parse(event.data));
+});
+events.addEventListener("open", () => {
+  const asked = ++opens;
+  void fetch("/dev/api/build")
+    .then((response) => response.json())
+    .then((body) => {
+      if (body.bridgeNonce !== state.bridgeNonce) {
+        location.reload();
+        return;
+      }
+      if (asked !== opens) return;
+      if (streamedOn !== asked) showBuild(body.build);
+      // Said once the answer is handled, shown or not, so a reader of the page can tell the shell is in step.
+      document.body.dataset.devBuildSynced = "true";
+    })
+    .catch(() => undefined);
+});
 
 /* The frame speaks the bridge; a dev host shows what it said rather than silently accepting it. */
 window.addEventListener("message", (event) => {
@@ -574,6 +677,18 @@ interface ShellSource {
 
 /** The widget-cli package directory, which is Vite's root when the frame is a catalog widget. */
 
+/**
+ * The origins the manifest lets the widget reach, read per request so a newly declared origin takes effect on the next
+ * reload. A manifest that cannot be read mid-edit declares nothing, which narrows the policy rather than widening it.
+ */
+function declaredOrigins(root: string): readonly string[] {
+  try {
+    return readPackage(root).manifest.permissions?.networkOrigins ?? [];
+  } catch {
+    return [];
+  }
+}
+
 function packageSource(requested: string): ShellSource {
   const root = resolve(requested);
   const pkg = readPackage(root);
@@ -668,6 +783,13 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
   let semanticPublishTimes: number[] = [];
   const bridgeNonce = randomBytes(16).toString("hex");
   const framePrefix = `/dev/frame/${bridgeNonce}`;
+  /*
+   * Vite's base: every module the frame imports (`/@fs/`, `/@id/`, `/@vite/`, prebundled dependencies and sources) is
+   * served and rewritten under it, and nothing outside it reaches Vite. Without the nonce a website could name a
+   * module path itself; with it, only a page this host rendered knows where the modules are.
+   */
+  const modulePrefix = `/dev/modules/${bridgeNonce}`;
+  const ownFramePrefixes = [framePrefix, modulePrefix];
   let restartTimer: ReturnType<typeof setTimeout> | undefined;
   let vitePromise: Promise<ViteDevServer> | undefined;
   // Read on every pick, so switching the shell's picker control changes what the next pick returns.
@@ -686,6 +808,7 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
     return grant.status === "degraded" ? grant.reason : undefined;
   };
   let reloadCount = 0;
+  let engine: DevEngine | undefined;
   /*
    * One lease store per dev host process, over the same claimLiveOwner/releaseLiveOwner the runtime calls
    * (dev-lease.ts). A dev host shows one widget instance, so one store, closed with the server.
@@ -707,14 +830,19 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
 
   const getVite = async (): Promise<ViteDevServer> => {
     if (vite !== undefined) return vite;
-    vitePromise ??= createDevModuleServer(true, server, port, {
+    vitePromise ??= createDevModuleServer(server, port, {
       isolatedCache: true,
+      base: `${modulePrefix}/`,
+      allow: widgetModuleAllowList(),
       // This middleware-only catalog server has no HTML entry to scan. Discovering dependencies from the whole
-      // workspace source graph stalls cold-start optimization, so prebundle only React's runtime entry points. An
-      // installed CLI serves self-contained bundles that import nothing, so there is nothing to prebundle.
+      // workspace source graph stalls cold-start optimization, so prebundle only React's runtime entry points and the
+      // CommonJS highlighter the catalog's renderer imports, which a browser cannot load as it is. An installed CLI
+      // serves self-contained bundles that import nothing, so there is nothing to prebundle.
       optimizeDeps: {
         noDiscovery: true,
-        include: browserRuntime("dev-frame-runtime").prebundled ? [] : ["react", "react-dom/client"],
+        include: browserRuntime("dev-frame-runtime").prebundled
+          ? []
+          : ["react", "react-dom/client", "@clarkcant/conversation-client > highlight.js/lib/common"],
       },
     }).then(
       (created) => {
@@ -730,6 +858,13 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
   };
 
   const server: Server = createServer(async (request, response) => {
+    // Every path, the frame's and Vite's included: the shell page, the stream and `/dev/api/*` all lead to the nonce.
+    const refusal = refusedRequest(request);
+    if (refusal !== undefined) {
+      response.writeHead(403, { "content-type": "text/plain; charset=utf-8" });
+      response.end(refusal);
+      return;
+    }
     const url = new URL(request.url ?? "/", "http://localhost");
     const path = url.pathname;
     const framePath = path.startsWith(`${framePrefix}/`) ? path.slice(framePrefix.length) : undefined;
@@ -743,6 +878,14 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
       response.write(": connected\n\n");
       clients.add(response);
       request.on("close", () => clients.delete(response));
+      return;
+    }
+
+    if (path === "/dev/api/build") {
+      response.writeHead(200, { "content-type": "application/json", "cache-control": "no-store" });
+      response.end(
+        JSON.stringify({ build: engine?.lastBuild() ?? null, generation: engine?.latest()?.generation ?? null, bridgeNonce }),
+      );
       return;
     }
 
@@ -845,7 +988,10 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
         const name = (parsed as { name?: unknown }).name;
         const rawPayload = (parsed as { payload?: unknown }).payload;
         if (typeof name === "string" && declaredCompositionEvents(source.definitionId).some((event) => event.name === name)) {
-          const result = validateCompositionEvent(source.definitionId, name, rawPayload);
+          const props = root === undefined
+            ? catalogTarget({ definitionId: source.definitionId, fixtureId: state.fixture })?.fixture.props
+            : source.fixtureProps[state.fixture];
+          const result = validateCompositionEvent(source.definitionId, name, rawPayload, props);
           response.writeHead(result.ok ? 200 : 400, { "content-type": "application/json", "cache-control": "no-store" });
           response.end(JSON.stringify(result));
           return;
@@ -975,20 +1121,24 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
         if (body.length > 8_192) request.destroy();
       });
       request.on("end", () => {
+        let action: DevShellAction | undefined;
         try {
-          const action = JSON.parse(body) as DevShellAction;
-          state = applyShellAction(state, action, { fixtures, capabilities, serviceCapabilities: source.serviceCapabilities, files });
-          if (action.kind === "service-restart") {
-            if (restartTimer !== undefined) clearTimeout(restartTimer);
-            restartTimer = undefined;
-            restarting = true;
-            if (options.serviceRestart !== "held") restartTimer = setTimeout(finishServiceRestart, 2_000);
-          }
+          action = parseShellAction(JSON.parse(body));
         } catch {
-          // A malformed action leaves the state alone and is reported, rather than resetting the shell.
+          action = undefined;
+        }
+        // A malformed action leaves the state alone and is reported, rather than resetting the shell.
+        if (action === undefined) {
           response.writeHead(400, { "content-type": "application/json" });
-          response.end(JSON.stringify({ error: "action must be JSON" }));
+          response.end(JSON.stringify({ error: "action must be JSON naming a shell control: { kind, value }" }));
           return;
+        }
+        state = applyShellAction(state, action, { fixtures, capabilities, serviceCapabilities: source.serviceCapabilities, files });
+        if (action.kind === "service-restart") {
+          if (restartTimer !== undefined) clearTimeout(restartTimer);
+          restartTimer = undefined;
+          restarting = true;
+          if (options.serviceRestart !== "held") restartTimer = setTimeout(finishServiceRestart, 2_000);
         }
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify(state));
@@ -1073,19 +1223,33 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
       return;
     }
 
+    // The frame's module scripts are CORS requests from an opaque origin; answer that origin for this frame alone.
+    if (isOwnFrameRequest(request, ownFramePrefixes)) {
+      response.setHeader("access-control-allow-origin", "null");
+      response.setHeader("vary", "Origin");
+    }
+
     if (framePath === "/widget-runtime.js") {
-      if (isPackageFrameRequest(request, framePrefix)) {
-        response.setHeader("access-control-allow-origin", "null");
-        response.setHeader("vary", "Origin");
-      }
       const runtime = browserRuntime("dev-frame-runtime");
       if (sendPrebundledRuntime(response, runtime.url)) return;
       const moduleServer = await getVite();
-      request.url = runtime.url;
+      request.url = `${modulePrefix}${runtime.url}`;
       moduleServer.middlewares(request, response, () => {
         response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
         response.end("widget runtime module not found\n");
       });
+      return;
+    }
+
+    /*
+     * An installed CLI's catalog runtime, under the nonce like the package frame's runtime above: the frame's opaque
+     * origin is answered only under the nonce, and a bare `/runtime/` path is one any website can name. A checkout's
+     * catalog frame loads its runtime from Vite instead, so there this path names nothing.
+     */
+    if (framePath === "/catalog-runtime.js" && root === undefined) {
+      if (sendPrebundledRuntime(response, browserRuntime("catalog-runtime").url)) return;
+      response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      response.end("catalog runtime module not found\n");
       return;
     }
 
@@ -1160,7 +1324,13 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
      */
     if (path === "/catalog-runtime.html" && root === undefined) {
       response.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
-      response.end(catalogFrameHtml({ definitionId: source.definitionId, fixtureId: state.fixture }, browserRuntime("catalog-runtime").url));
+      const runtime = browserRuntime("catalog-runtime");
+      response.end(
+        catalogFrameHtml(
+          { definitionId: source.definitionId, fixtureId: state.fixture },
+          runtime.prebundled ? `${framePrefix}/catalog-runtime.js` : `${modulePrefix}${runtime.url}`,
+        ),
+      );
       return;
     }
 
@@ -1189,32 +1359,25 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
       return;
     }
 
-    if (root === undefined) {
-      /*
-       * A catalog widget has no package files to serve: its module graph belongs to Vite, which resolves the
-       * workspace's sources the way the app's own build does. Handing the request over rather than answering it is
-       * what keeps the preview the production renderer instead of a second implementation of it. An installed CLI's
-       * catalog runtime is already that graph, bundled, and is served as it is.
-       */
-      if (sendPrebundledRuntime(response, path)) return;
-      const moduleServer = await getVite();
-      moduleServer.middlewares(request, response, () => {
-        response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
-        response.end("not found\n");
-      });
-      return;
-    }
-
-    if (path.startsWith("/@fs/") || path.startsWith("/@id/") || path.startsWith("/node_modules/.vite/")) {
-      if (isPackageFrameRequest(request, framePrefix)) {
-        response.setHeader("access-control-allow-origin", "null");
-        response.setHeader("vary", "Origin");
-      }
+    /*
+     * The frame's module graph belongs to Vite, which resolves the workspace's sources the way the app's own build
+     * does. Handing the request over rather than answering it is what keeps a catalog preview the production renderer
+     * instead of a second implementation of it. Only requests under the nonce prefix are handed over: Vite in
+     * middleware mode would serve a bare `/@fs/` path too, and that path is one any website can name.
+     */
+    if (path.startsWith(`${modulePrefix}/`)) {
       const moduleServer = await getVite();
       moduleServer.middlewares(request, response, () => {
         response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
         response.end("module not found\n");
       });
+      return;
+    }
+
+    if (root === undefined) {
+      // A catalog widget has no package files to serve; its runtime is served under the nonce, above.
+      response.writeHead(404, { "content-type": "text/plain; charset=utf-8" });
+      response.end("not found\n");
       return;
     }
 
@@ -1238,25 +1401,28 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
     }
     try {
       if (!statSync(candidate).isFile()) throw new Error("not a file");
-      // Sandboxed package frames have an opaque (`null`) origin and module scripts use CORS fetches. Permit that
-      // exact origin for files already confined under this package root; never reflect a website's arbitrary origin.
-      if (isPackageFrameRequest(request, framePrefix)) {
-        response.setHeader("access-control-allow-origin", "null");
-        response.setHeader("vary", "Origin");
-      }
-      response.writeHead(200, { "content-type": contentType(candidate) });
       const contents = readFileSync(candidate);
       if (candidate === resolve(root, source.entryUrl.slice(1)) && extname(candidate) === ".html") {
+        /*
+         * The node's own policy, so a widget that works here works where it is installed. Without it the dev host ran
+         * what the node refuses: a widget that fetched a file from its own package drew here and failed with "Failed
+         * to fetch" once installed, where `connect-src` reaches only the origins the manifest declares. No `<base>`
+         * either, which the policy's `base-uri 'none'` would refuse: the frame is already served from the entry's own
+         * directory, so relative paths resolve the same without one.
+         */
+        const nonce = randomBytes(16).toString("hex");
         const html = contents.toString("utf8");
-        const entryDirectory = `${framePrefix}${dirname(source.entryUrl)}/`;
-        const base = `<base href="${entryDirectory}">`;
-        const runtime = `<script type="module" src="${framePrefix}/widget-runtime.js"></script>`;
-        const injection = `${base}\n  ${runtime}`;
+        const runtime = `<script type="module" nonce="${nonce}" src="${framePrefix}/widget-runtime.js"></script>`;
         const prepared = /<head\b[^>]*>/i.test(html)
-          ? html.replace(/<head\b[^>]*>/i, (head) => `${head}\n  ${injection}`)
-          : `${injection}\n${html}`;
+          ? html.replace(/<head\b[^>]*>/i, (head) => `${head}\n  ${runtime}`)
+          : `${runtime}\n${html}`;
+        response.writeHead(200, {
+          "content-type": contentType(candidate),
+          "content-security-policy": widgetDocumentPolicy({ frameAncestors: "'self'", nonce, allowedOrigins: declaredOrigins(root) }),
+        });
         response.end(prepared);
       } else {
+        response.writeHead(200, { "content-type": contentType(candidate) });
         response.end(contents);
       }
     } catch {
@@ -1265,18 +1431,30 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
     }
   });
 
-  let watcher: FSWatcher | undefined;
-  if (root !== undefined && options.watchFiles !== false) {
-    try {
-      watcher = watch(root, { recursive: true }, () => {
-        reloadCount += 1;
-        for (const client of clients) client.write("event: reload\ndata: {}\n\n");
-      });
-    } catch {
-      // A platform without recursive watching still gets a working host; it just needs a manual refresh, and the
-      // shell is not told a reload happened because none did.
-      watcher = undefined;
-    }
+  /*
+   * The same engine a conversation's dev session runs on: every change is read as a package, and only one that reads
+   * as a new generation reloads the shell. A change that does not read is a failed build the shell shows beside the
+   * frame, which keeps the last version that worked rather than loading files that cannot run. A platform without
+   * recursive watching still gets a working host; it needs a manual refresh, and the shell is not told a reload happened.
+   * Files put back to the bytes of the frame's version build as unchanged, and every reported unchanged build is sent
+   * on: after a failure it takes the failure away, and otherwise it says again that the frame is current, which the shell
+   * shows as it already does. Sending each one keeps the shell in step with the engine's own last build, with no second
+   * copy here of whether the last build failed.
+   */
+  if (root !== undefined) {
+    engine = startDevEngine({
+      root,
+      watch: options.watchFiles !== false,
+      onBuild: (event) => {
+        if (event.kind === "generation") {
+          reloadCount += 1;
+          for (const client of clients) client.write("event: reload\ndata: {}\n\n");
+          return;
+        }
+        for (const client of clients) client.write(`event: build\ndata: ${JSON.stringify(event.build)}\n\n`);
+      },
+    });
+    await engine.ready;
   }
 
   const port = await new Promise<number>((resolvePort) => {
@@ -1295,19 +1473,25 @@ export async function startDevHost(options: DevHostOptions): Promise<DevHost> {
       return state;
     },
     reloads: () => reloadCount,
+    build: () => engine?.lastBuild(),
+    rebuild: async () => (engine === undefined ? undefined : (await engine.rebuild("rebuild")).build),
     artifactEvents: () => artifacts.events(),
     jobEvents: () => jobs.events(),
     tokenEvents: () => tokens.events(),
     finishServiceRestart,
     close: async () => {
-      watcher?.close();
+      engine?.close();
       if (restartTimer !== undefined) clearTimeout(restartTimer);
       for (const client of clients) client.end();
       clients.clear();
       lease.close();
       const activeVite = await vitePromise?.catch(() => undefined);
       await closeDevModuleServer(activeVite);
-      await new Promise<void>((done) => server.close(() => done()));
+      await new Promise<void>((done) => {
+        server.close(() => done());
+        // A shell's stream that reconnected over a kept-alive connection while this closed would hold the server open.
+        server.closeAllConnections();
+      });
     },
   };
 }

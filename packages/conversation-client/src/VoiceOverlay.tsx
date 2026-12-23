@@ -1,15 +1,20 @@
-import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { type ReactElement, type RefObject, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 
-import type { AppIntentDecision, VoiceState } from "@clarkcant/contracts";
+import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceProgress, type VoiceState } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "./api.ts";
+import type { VoiceAttachments } from "./attachments.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
+import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
+import { applyVoiceProgress, type LiveVoiceReply } from "./live-reply.ts";
 import { Orb } from "./Orb.tsx";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
-import type { VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
+import type { VoiceProject, VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
+import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
 
 /**
  * Voice, as its own screen.
@@ -75,16 +80,16 @@ const STATE_WORD_KEYS: Record<VoiceState, MessageKey> = {
  * (or corrected) replaces its interim reading, so one thing said is one line. A final without words only closes the
  * line in progress, and is nothing to show on its own.
  *
- * A final settles the speaker's latest unsettled line wherever it is: the other side can start answering before the
- * person's sentence is settled, and that answer between the two must not leave the interim reading on screen beside
- * the final one. A non-final update only continues the trailing line, so the start of a new reading never overwrites
- * an earlier line that was cut off.
+ * A corrected user transcript can arrive after the answer starts. An assistant final, though, can be a local
+ * reply to a new question while the earlier answer is still streaming. Never fold it across that question.
  */
 export function foldTranscriptUpdate(
   current: readonly VoiceTranscriptUpdate[],
   update: VoiceTranscriptUpdate,
 ): VoiceTranscriptUpdate[] {
-  const at = update.final ? current.findLastIndex((line) => line.role === update.role) : current.length - 1;
+  const at = update.final
+    ? current.findLastIndex((line) => line.role === update.role || (update.role === "assistant" && line.role === "user" && line.final))
+    : current.length - 1;
   const line = at >= 0 ? current[at] : undefined;
   const empty = update.text.trim() === "";
   if (line !== undefined && line.role === update.role && !line.final) {
@@ -96,11 +101,116 @@ export function foldTranscriptUpdate(
   return [...current, update];
 }
 
+/** Keep the live region mounted between replies. An interim or a new request clears the prior outcome. */
+export function VoiceReviewOutcome({ latest, problem, nativeCollapsed }: {
+  latest: VoiceTranscriptUpdate | undefined;
+  problem: string | undefined;
+  nativeCollapsed?: boolean;
+}): ReactElement {
+  const message = problem ?? (latest?.role === "assistant" && latest.final ? latest.text : undefined);
+  return (
+    <p
+      className={nativeCollapsed ? "cc-sr-only" : "cc-voice-review-outcome"}
+      role="status"
+      aria-atomic="true"
+      tabIndex={message && !nativeCollapsed ? 0 : undefined}
+    >
+      {message}
+    </p>
+  );
+}
+
+type VoiceFiles = Pick<VoiceAttachments, "attachmentIds" | "filenames" | "pickWhileSpeaking" | "previews">;
+
+function VoiceFilePicker({ files, noteId, listening, frozen, presses, onPick }: {
+  files: VoiceFiles;
+  noteId: string;
+  listening: boolean;
+  frozen: boolean;
+  presses: RefObject<Set<number | "Space">>;
+  onPick: (id: string, eventTime: number) => boolean;
+}): ReactElement {
+  const t = useT();
+  const [picks, setPicks] = useState<string[]>([]);
+  const [changes, setChanges] = useState(0);
+  const limit = changes >= VOICE_ATTACHMENT_PICK_LIMIT;
+  const disabled = !listening || frozen || limit;
+  // Keep activation on native click. A drag can end outside the picker without clicking anything.
+  useEffect(() => {
+    const held = presses.current;
+    const release = (event: PointerEvent) => { held.delete(event.pointerId); };
+    window.addEventListener("pointerup", release, true);
+    window.addEventListener("pointercancel", release, true);
+    return () => {
+      window.removeEventListener("pointerup", release, true);
+      window.removeEventListener("pointercancel", release, true);
+      held.clear();
+    };
+  }, [presses]);
+  return (
+    <>
+      <p className="cc-voice-sub" role="status" id={noteId} data-voice-attachments="pending">
+        {t(frozen ? "voice.picksFrozen" : limit ? "voice.picksLimit" : "voice.pickFiles")}
+      </p>
+      <div className="cc-voice-picks" role="group" aria-labelledby={noteId}>
+        {files.attachmentIds.map((id, index) => {
+          const position = picks.indexOf(id);
+          const url = files.previews?.get(id);
+          return (
+            <button
+              key={id}
+              type="button"
+              className="cc-action cc-voice-pick"
+              autoFocus={index === 0}
+              aria-pressed={position >= 0}
+              aria-disabled={disabled}
+              onPointerDown={(event) => {
+                if (!disabled && event.button === 0) presses.current.add(event.pointerId);
+              }}
+              onKeyDown={(event) => {
+                if (!disabled && event.key === " ") presses.current.add("Space");
+              }}
+              onKeyUp={(event) => {
+                if (event.key === " ") presses.current.delete("Space");
+              }}
+              onBlur={() => { presses.current.delete("Space"); }}
+              aria-description={fillMessage(t("composer.attachments.position"), {
+                index: position >= 0 ? position + 1 : index + 1,
+                count: position >= 0 ? picks.length : files.attachmentIds.length,
+              })}
+              onClick={(event) => {
+                if (disabled || !onPick(id, event.timeStamp)) return;
+                setChanges((n) => n + 1);
+                setPicks((current) => current.includes(id) ? current.filter((pick) => pick !== id) : [...current, id]);
+              }}
+            >
+              <span aria-hidden="true">{position >= 0 ? position + 1 : "+"}</span>
+              {url !== undefined && <img className="cc-chip-preview" src={url} alt="" draggable={false} />}
+              <bdi>{files.filenames[index]}</bdi>
+            </button>
+          );
+        })}
+        <span className="cc-sr-only" role="status">
+          {picks.length > 0 && (
+            <>{t("composer.attachments.order")} · <bdi>{picks.map((id) => files.filenames[files.attachmentIds.indexOf(id)]).join(", ")}</bdi></>
+          )}
+        </span>
+      </div>
+    </>
+  );
+}
+
 export interface VoiceOverlayProps {
   /** Absent when this surface has no node to talk to; it can then only describe the gap. */
   client?: GatewayClient;
   /** Omitted before the first message of a conversation; the node then records nothing. */
   conversationId?: string;
+  /** The files chosen at open, independent of later changes in the composer. */
+  selectedFiles?: VoiceFiles;
+  selectedProject?: VoiceProject;
+  websiteReview?: WebsiteReviewSelection;
+  websiteEdit?: WebsiteEditSelection;
+  onAttachmentsUsed?: (attachmentIds: readonly string[]) => void;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
   /**
@@ -111,14 +221,10 @@ export interface VoiceOverlayProps {
    * be told to read it again.
    */
   onAnswered?: () => void;
-  /**
-   * Called while a spoken turn is still running, so the conversation behind the overlay can show the message
-   * and the answer as they arrive rather than all at once at the end.
-   *
-   * Separate from `onAnswered` because the two have different weights: this one fires per transcript update
-   * and the caller is expected to throttle it, while `onAnswered` fires once and is the end of the turn.
-   */
+  /** A throttled read for legacy transcripts and a follow-up if the immediate read misses the answer. */
   onProgress?: () => void;
+  /** The same live row Chat uses for a typed turn, independent of the spoken transcript. */
+  onLiveReply?: (reply: LiveVoiceReply | undefined) => void;
   /**
    * A decision the node made about a command spoken during this session.
    *
@@ -147,6 +253,10 @@ export interface VoiceOverlayProps {
    * be put into it too - without pretending to have a shell, and without the test inventing a second bar.
    */
   startCollapsed?: boolean | undefined;
+  /** Present while the native window is collapsed. Restoring it never reopens the voice socket. */
+  onRestoreWindow?: (() => void) | undefined;
+  /** The Settings dialog can take the controls without taking ownership of the session. */
+  settingsHost?: HTMLDivElement | null;
   requires?: string;
   unblockedBy?: string;
   /**
@@ -158,16 +268,40 @@ export interface VoiceOverlayProps {
   orbProfile?: ResolvedOrbProfile | undefined;
 }
 
+// Keep the choice for this window, including when site storage is disabled.
+// Opening another session is still an explicit action.
+const quietWindows = new WeakMap<Window, boolean>();
+const quietKey = "cc_quiet_replies";
+
+function readQuietPreference(): boolean {
+  if (typeof window === "undefined") return false;
+  const current = quietWindows.get(window);
+  if (current !== undefined) return current;
+  try {
+    return window.sessionStorage.getItem(quietKey) === "1";
+  } catch {
+    return false;
+  }
+}
+
 export function VoiceOverlay({
   client,
   conversationId,
+  selectedFiles,
+  selectedProject,
+  websiteReview,
+  websiteEdit,
+  onAttachmentsUsed,
   onClose,
   onAnswered,
   onProgress,
+  onLiveReply,
   onAppIntent,
   onWidgetActionResult,
   focusedInstanceId,
   startCollapsed = false,
+  onRestoreWindow,
+  settingsHost,
   requires,
   unblockedBy,
   orbProfile,
@@ -177,12 +311,40 @@ export function VoiceOverlay({
   const effectiveUnblockedBy = unblockedBy ?? t("voice.defaultUnblockedBy");
   const [state, setState] = useState<VoiceState>("connecting");
   const [muted, setMuted] = useState(false);
+  const [repliesMuted, setRepliesMuted] = useState(readQuietPreference);
+  const [soundReady, setSoundReady] = useState(false);
+  const [filesUsed, setFilesUsed] = useState<readonly string[]>();
+  const [picksFrozen, setPicksFrozen] = useState(false);
+  const pickPresses = useRef(new Set<number | "Space">());
+  const fileNoteId = useId();
+  const projectNoteId = useId();
+  const endButton = useRef<HTMLButtonElement>(null);
   /**
    * Whether the session is out of the way.
    *
    * The session keeps running while it is collapsed: this hides the body, not the microphone.
    */
-  const [collapsed, setCollapsed] = useState(startCollapsed);
+  // A full-screen voice surface or a native Orb hides the review. Restoring it cannot revive a spoken reference.
+  const [minimized, setMinimized] = useState(startCollapsed || !!websiteReview || !!websiteEdit);
+  const reviewCovered = useRef(false);
+  const nativeCollapsed = onRestoreWindow !== undefined;
+  const collapsed = minimized || nativeCollapsed;
+  const expandButton = useRef<HTMLButtonElement>(null);
+  useLayoutEffect(() => {
+    if (nativeCollapsed) {
+      reviewCovered.current = true;
+      expandButton.current?.focus({ preventScroll: true });
+    }
+  }, [nativeCollapsed]);
+  const wasInSettings = useRef(false);
+  useEffect(() => {
+    // The portal replaced the original voice button. Restore focus after the modal's
+    // cleanup, unless another dialog took its place.
+    if (wasInSettings.current && !settingsHost && !document.activeElement?.closest('[aria-modal="true"]')) {
+      expandButton.current?.focus({ preventScroll: true });
+    }
+    wasInSettings.current = !!settingsHost;
+  }, [settingsHost]);
   const [problem, setProblem] = useState<string | undefined>(undefined);
   /**
    * The credential the node refused the session for, when it refused for one.
@@ -192,6 +354,7 @@ export function VoiceOverlay({
    */
   const [needsKey, setNeedsKey] = useState<string | undefined>(undefined);
   const [keyDraft, setKeyDraft] = useState("");
+  const [editUnavailable, setEditUnavailable] = useState(false);
   const [keyStatus, setKeyStatus] = useState<string | undefined>(undefined);
   /**
    * A sentence the agent could not answer.
@@ -232,29 +395,18 @@ export function VoiceOverlay({
   /** Rolling levels, newest last. A ref because it is read per frame and only summarised into bars. */
   const levels = useRef<number[]>(new Array(WAVEFORM_BARS).fill(0));
 
+  const opening = useRef<AbortController | undefined>(undefined);
   const endSession = useCallback((): void => {
+    opening.current?.abort();
     const session = sessionRef.current;
     sessionRef.current = undefined;
+    setSoundReady(false);
     void session?.end().catch(() => undefined);
     setMuted(false);
   }, []);
 
-  // A surface that unmounts mid-session must not leave the microphone open: leaving the voice view is
-  // the moment the recording stops, whether the user ended it or navigated away.
-  useEffect(() => endSession, [endSession]);
-
-  const startingRef = useRef(false);
-  const start = useCallback((): void => {
-    /*
-     * One session per request, guarded synchronously.
-     *
-     * `sessionRef` is only assigned once the session has actually opened, so a second call arriving while the first
-     * was still connecting passed the check and opened a second socket. In development React mounts an effect twice,
-     * which made that the rule rather than the exception: measured in a real browser, one click produced two voice
-     * sessions, the second refused `VOICE_SESSION_BUSY`, with the surface still reading that it was listening. The guard
-     * is therefore set before anything is awaited, and cleared wherever an attempt ends.
-     */
-    if (client === undefined || startingRef.current || sessionRef.current !== undefined) return;
+  const start = (signal: AbortSignal): void => {
+    if (client === undefined || signal.aborted) return;
     /*
      * A session with no conversation cannot answer.
      *
@@ -267,32 +419,68 @@ export function VoiceOverlay({
       setState("failed");
       return;
     }
-    startingRef.current = true;
     setProblem(undefined);
     setAnswerProblem(undefined);
     setRecordedMessages(undefined);
     setUtterances([]);
     levels.current = new Array(WAVEFORM_BARS).fill(0);
     setState("connecting");
+    setSoundReady(false);
+
+    // Only this socket can advance its row. A status question or an interruption may
+    // finish a spoken transcript while the original work is still running.
+    let liveReply: LiveVoiceReply | undefined;
+    const clearReply = () => {
+      if (signal.aborted || !liveReply) return;
+      liveReply = undefined;
+      onLiveReply?.(undefined);
+    };
 
     void client
       .openVoiceSession({
-        ...(conversationId === undefined ? {} : { conversationId }),
+        conversationId,
+        repliesMuted,
+        signal,
+        ...(selectedProject && { project: selectedProject }),
+        ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
+        ...(selectedFiles?.pickWhileSpeaking ? { pickWhileSpeaking: true } : {}),
+        ...(websiteReview && !selectedFiles && {
+          websiteReview: { review: websiteReview.review, current: () => !reviewCovered.current && websiteReview.current() },
+        }),
+        ...(websiteEdit && !selectedFiles && {
+          websiteEdit: { ...websiteEdit, current: () => !reviewCovered.current && websiteEdit.current() },
+        }),
         events: {
           onState: setState,
+          ...(onLiveReply && {
+            onProgress: (frame: VoiceProgress) => {
+              if (signal.aborted) return;
+              const next = applyVoiceProgress(liveReply, frame);
+              if (next === liveReply) return;
+              liveReply = next;
+              onLiveReply(next);
+              // Both the original words and each accepted correction belong to the stored timeline.
+              if (frame.event.type === "begin" || frame.event.type === "revised" || frame.event.type === "end") onAnswered?.();
+              if (frame.event.type === "end") onProgress?.();
+            },
+          }),
+          onWebsiteEditUnavailable: () => setEditUnavailable(true),
+          isAttachmentPickPending: () => pickPresses.current.size > 0,
+          onPicksFrozen: () => setPicksFrozen(true),
+          onAttachmentsUsed: (attachmentIds) => {
+            // The receipt only clears the original chip ids, even when the overlay has just closed.
+            onAttachmentsUsed?.(attachmentIds);
+            if (signal.aborted) return;
+            setFilesUsed(attachmentIds);
+            onAnswered?.();
+          },
           onTranscript: (update) => {
             // A transcript means the path is working again, so a failure from an earlier sentence is
             // no longer news.
             setAnswerProblem(undefined);
             setUtterances((current) => foldTranscriptUpdate(current, update));
-            //
-            // The conversation is re-read as the turn runs, not only when it ends.
-            //
-            // It used to be read once, at the end, on the reasoning that a stored message is the record and a
-            // delta is not. True, and beside the point: someone who has just spoken sees nothing at all until
-            // the whole turn finishes, which reads as the interface having ignored them. The caller throttles
-            // this, so "as it arrives" costs a handful of reads per turn rather than one per token.
-            onProgress?.();
+            // Older nodes and commands without a progress stream still rely on throttled reads.
+            if (!liveReply || liveReply.messageId) onProgress?.();
             if (update.role === "assistant" && update.final) onAnswered?.();
           },
           onLevel: ({ level: heard }) => {
@@ -319,10 +507,10 @@ export function VoiceOverlay({
           },
           onAudioFrame: (received) => setFrames((current) => ({ ...current, heard: received })),
           onError: (message) => {
+            clearReply();
             setProblem(message);
             setState("failed");
             sessionRef.current = undefined;
-            startingRef.current = false;
           },
           onRefused: (refusal) => {
             // Only the refusal that has something to do about it sets this: the name comes from the node, so the field
@@ -332,10 +520,10 @@ export function VoiceOverlay({
             }
           },
           onEnded: (count) => {
+            clearReply();
             setRecordedMessages(count);
             setState("ended");
             sessionRef.current = undefined;
-            startingRef.current = false;
             // A sentence the agent could not answer is still written, by the fallback, when the session
             // closes. Asking once more here is what makes that visible without a reload.
             onAnswered?.();
@@ -343,27 +531,50 @@ export function VoiceOverlay({
         },
       })
       .then((session) => {
+        if (signal.aborted) {
+          void session.end().catch(() => undefined);
+          return;
+        }
         sessionRef.current = session;
+        setSoundReady(true);
         // Before the first captured audio leaves the page: the session resolves in the same turn capture starts, and
         // the frames go out on this socket in order, so the node knows the focus before it can hear a sentence.
         session.focus(focusedRef.current);
-        startingRef.current = false;
         setState(session.state);
       })
       .catch((cause: unknown) => {
+        if (signal.aborted) return;
         // The node's refusal is worded for a person, so it is shown as it arrived.
         setProblem(cause instanceof Error ? cause.message : t("voice.startFailedGeneric"));
         setState("failed");
         sessionRef.current = undefined;
-        startingRef.current = false;
       });
-  }, [client, conversationId, onAnswered, t]);
+  };
 
-  // Opening the view is the act of starting to talk: the button that opened it said "voice", and a
-  // surface that then waits for a second confirmation is a step nobody asked for.
+  // The owner unmounts this overlay on a conversation switch. Home can clear the visible id
+  // during an ordinary spoken command. Keep its socket alive to deliver the read-back.
+  // During React's development effect replay the first signal is already cancelled by the microtask.
   useEffect(() => {
-    start();
-  }, [start]);
+    const controller = new AbortController();
+    opening.current = controller;
+    queueMicrotask(() => start(controller.signal));
+    return endSession;
+  }, [client, endSession]);
+
+  const toggleReplies = (): void => {
+    const session = sessionRef.current;
+    if (!session) return;
+    const next = !repliesMuted;
+    session.setRepliesMuted(next);
+    setRepliesMuted(next);
+    quietWindows.set(window, next);
+    try {
+      if (next) window.sessionStorage.setItem(quietKey, "1");
+      else window.sessionStorage.removeItem(quietKey);
+    } catch {
+      // The current window can still remember the choice.
+    }
+  };
 
   const toggleMute = useCallback((): void => {
     const next = !muted;
@@ -372,8 +583,19 @@ export function VoiceOverlay({
   }, [muted]);
 
   const live = state === "listening" || state === "speaking" || state === "thinking" || state === "connecting" || state === "reconnecting";
+  const fileState = filesUsed ? "used" : live ? "pending" : "kept";
+  const picking = selectedFiles?.pickWhileSpeaking && fileState === "pending";
+  useEffect(() => {
+    // The focused choice disappears on a receipt or a failed selection. Keep Escape and Tab in the voice surface.
+    if (selectedFiles?.pickWhileSpeaking && !picking && document.activeElement === document.body) {
+      endButton.current?.focus();
+    }
+  }, [picking, selectedFiles]);
+  const filenames = selectedFiles === undefined ? [] : filesUsed === undefined ? selectedFiles.filenames
+    : filesUsed.map((id) => selectedFiles.filenames[selectedFiles.attachmentIds.indexOf(id)]);
   const latestUser = [...utterances].reverse().find((utterance) => utterance.role === "user");
   const latestAgent = [...utterances].reverse().find((utterance) => utterance.role === "assistant");
+  const compactReview = collapsed && !!websiteEdit;
 
   if (client === undefined) {
     return (
@@ -393,6 +615,112 @@ export function VoiceOverlay({
     );
   }
 
+  const status = (
+    <div className="cc-voice-status">
+      <span className="cc-dot" data-state={muted ? "connecting" : live ? "ready" : "offline"} aria-hidden="true" />
+      <span data-voice-state-label={state}>{muted && live ? t("voice.micOff") : t(STATE_WORD_KEYS[state])}</span>
+    </div>
+  );
+  const controls = (
+    <footer className="cc-voice-controls">
+      <button
+        type="button"
+        className="cc-voice-action"
+        data-voice-mute="true"
+        data-muted={muted ? "true" : "false"}
+        aria-label={muted ? t("voice.unmute") : t("voice.mute")}
+        onClick={toggleMute}
+        disabled={!live || state === "connecting"}
+      >
+        <span className="cc-voice-action-icon" aria-hidden="true">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round">
+            <rect x="9" y="2" width="6" height="13" rx="3" />
+            <path d="M5 10v2a7 7 0 0 0 14 0v-2M12 19v3M9 22h6" />
+            {muted && <path d="M3 3l18 18" />}
+          </svg>
+        </span>
+        <span className="cc-voice-action-text">{muted ? t("voice.unmute") : t("voice.mute")}</span>
+      </button>
+      {!nativeCollapsed && (
+        <button
+          type="button"
+          className="cc-voice-action"
+          data-voice-reply-sound="true"
+          aria-pressed={repliesMuted}
+          aria-label={t("voice.quietReplies")}
+          title={t("voice.quietReplies")}
+          disabled={!live || !soundReady}
+          onClick={toggleReplies}
+        >
+          <span className="cc-voice-action-icon" aria-hidden="true">
+            <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M3 9h4l5-4v14l-5-4H3Z" />
+              <path d={repliesMuted ? "m16 9 6 6m0-6-6 6" : "M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"} />
+            </svg>
+          </span>
+          <span className="cc-voice-action-text">{t("voice.quietReplies")}</span>
+        </button>
+      )}
+      {!settingsHost && (
+        <button
+          type="button"
+          className="cc-voice-action"
+          data-voice-minimize="true"
+          ref={expandButton}
+          aria-pressed={collapsed}
+          aria-expanded={!collapsed}
+          aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
+          onClick={() => {
+            if (collapsed) reviewCovered.current = true;
+            setMinimized(!collapsed);
+            onRestoreWindow?.();
+          }}
+        >
+          <span className="cc-voice-action-icon" aria-hidden="true">{collapsed ? "▣" : "▭"}</span>
+          <span className="cc-voice-action-text">{collapsed ? t("voice.expand") : t("voice.collapse")}</span>
+        </button>
+      )}
+      <button
+        type="button"
+        className="cc-voice-action cc-voice-action-end"
+        data-voice-end="true"
+        ref={endButton}
+        autoFocus={!settingsHost && (!!selectedProject || (selectedFiles !== undefined && !picking))}
+        aria-label={t("voice.end")}
+        onClick={() => {
+          endSession();
+          onClose({ focusComposer: false });
+        }}
+      >
+        <span className="cc-voice-action-icon" aria-hidden="true">✕</span>
+        <span className="cc-voice-action-text">{t("voice.end")}</span>
+      </button>
+      {!settingsHost && (
+        <button
+          type="button"
+          className="cc-voice-action"
+          data-voice-type-instead="true"
+          onClick={() => {
+            endSession();
+            onClose({ focusComposer: true });
+          }}
+        >
+          <span className="cc-voice-action-icon" aria-hidden="true">⌨</span>
+          <span className={compactReview ? "cc-sr-only" : undefined}>{t("voice.typeInstead")}</span>
+        </button>
+      )}
+    </footer>
+  );
+  if (settingsHost) {
+    return createPortal(
+      <div role="group" aria-label={t("voice.dialogLabel")} data-voice-state={state}>
+        {status}
+        {controls}
+      </div>,
+      settingsHost,
+    );
+  }
+
   return (
     <div className="cc-voice-scrim" role="presentation" data-voice-collapsed={collapsed ? "true" : "false"}>
       <section
@@ -400,6 +728,14 @@ export function VoiceOverlay({
         role="dialog"
         aria-modal="true"
         aria-label={t("voice.dialogLabel")}
+        aria-describedby={selectedProject ? projectNoteId : selectedFiles ? fileNoteId : undefined}
+        onKeyDown={(event) => {
+          if (event.key === "Escape") {
+            event.preventDefault();
+            endSession();
+            onClose({ focusComposer: true });
+          }
+        }}
         data-voice-state={state}
         data-voice-level={level.toFixed(2)}
         data-voice-capture-frames={frames.captured}
@@ -408,12 +744,13 @@ export function VoiceOverlay({
         <header className="cc-voice-head">
           <div className="cc-brand">
             <Orb size={22} className="cc-orb" label="" {...(orbProfile === undefined ? {} : { profile: orbProfile })} />
-            <span>ClarkCant</span>
+            {selectedProject ? (
+              <bdi id={projectNoteId} data-voice-project="true" title={`@${selectedProject.selection.label}`}>
+                @{selectedProject.selection.label}
+              </bdi>
+            ) : <span>ClarkCant</span>}
           </div>
-          <div className="cc-voice-status">
-            <span className="cc-dot" data-state={muted ? "connecting" : live ? "ready" : "offline"} aria-hidden="true" />
-            <span data-voice-state-label={state}>{muted && live ? t("voice.micOff") : t(STATE_WORD_KEYS[state])}</span>
-          </div>
+          {status}
         </header>
 
         <div className="cc-voice-body">
@@ -427,7 +764,9 @@ export function VoiceOverlay({
           </div>
 
           <h1 className="cc-voice-headline">
-            {state === "failed"
+            {state === "connecting"
+              ? t("voice.state.connecting")
+              : state === "failed"
               ? t("voice.headline.failed")
               : state === "ended"
                 ? t("voice.headline.ended")
@@ -435,7 +774,27 @@ export function VoiceOverlay({
                   ? t("voice.micOff")
                   : t("voice.headline.listening")}
           </h1>
-          <p className="cc-voice-sub">{muted ? t("voice.sub.muted") : t("voice.sub.active")}</p>
+          {selectedProject && live && !muted && !latestUser && (
+            <p className="cc-voice-sub" role="status">{t("voice.projectHint")}</p>
+          )}
+          {live && state !== "connecting" && ((!picking && !selectedProject) || muted) && <p className="cc-voice-sub">{muted ? t("voice.sub.muted") : t("voice.sub.active")}</p>}
+          {picking ? (
+            <VoiceFilePicker
+              files={selectedFiles}
+              noteId={fileNoteId}
+              listening={state === "listening" && !muted && frames.captured > 0}
+              frozen={picksFrozen}
+              presses={pickPresses}
+              onPick={(id, eventTime) => sessionRef.current?.pickAttachment?.(id, eventTime) === true}
+            />
+          ) : selectedFiles !== undefined && (
+            <p className="cc-voice-sub" role="status" id={fileNoteId} data-voice-attachments={fileState}>
+              {t(filenames.length === 1 ? "voice.fileOne" : "voice.fileMany")
+                .replace("{count}", String(filenames.length))}
+              {" · "}<bdi>{filenames.join(", ")}</bdi>{" · "}
+              {t(fileState === "used" ? "voice.filesUsed" : fileState === "pending" ? "voice.filesPending" : "voice.filesKept")}
+            </p>
+          )}
 
           <div className="cc-voice-wave" data-voice-wave="true" aria-hidden="true">
             {bars.map((height, index) => (
@@ -446,8 +805,8 @@ export function VoiceOverlay({
           </div>
 
           {problem !== undefined && (
-            <p className="cc-voice-problem" data-voice-problem="true">
-              {problem} — {effectiveUnblockedBy}
+            <p className="cc-voice-problem" role="alert" data-voice-problem="true">
+              {problem}{!selectedFiles && !selectedProject ? ` — ${effectiveUnblockedBy}` : null}
             </p>
           )}
           {needsKey !== undefined && client !== undefined && (
@@ -495,6 +854,7 @@ export function VoiceOverlay({
               </button>
             </form>
           )}
+          {editUnavailable && !compactReview && <p role="status">{t("voice.editUnavailable")}</p>}
           {keyStatus !== undefined && (
             <p className="cc-freshness" data-voice-key-status="true">
               {keyStatus}
@@ -502,8 +862,8 @@ export function VoiceOverlay({
           )}
 
           {problem === undefined && answerProblem !== undefined && (
-            <p className="cc-voice-problem" data-voice-answer-problem="true">
-              {t("voice.answerProblem").replace("{message}", answerProblem)}
+            <p className="cc-voice-problem" role="alert" data-voice-answer-problem="true">
+              {live ? t("voice.answerProblem").replace("{message}", answerProblem) : answerProblem}
             </p>
           )}
 
@@ -512,7 +872,7 @@ export function VoiceOverlay({
               “{latestUser.text === "" ? "…" : latestUser.text}”
             </p>
           )}
-          {problem === undefined && latestAgent !== undefined && (
+          {!compactReview && problem === undefined && latestAgent !== undefined && (
             <p className="cc-voice-transcript-agent" data-voice-transcript-agent="true">
               {latestAgent.text}
             </p>
@@ -537,57 +897,14 @@ export function VoiceOverlay({
           )}
         </div>
 
-        <footer className="cc-voice-controls">
-          <button
-            type="button"
-            className="cc-voice-action"
-            data-voice-mute="true"
-            data-muted={muted ? "true" : "false"}
-            aria-label={muted ? t("voice.unmute") : t("voice.mute")}
-            onClick={toggleMute}
-            disabled={!live}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">{muted ? "🎙" : "🔇"}</span>
-            <span className="cc-voice-action-text">{muted ? t("voice.unmute") : t("voice.mute")}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-voice-action"
-            data-voice-minimize="true"
-            aria-pressed={collapsed}
-            aria-expanded={!collapsed}
-            aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
-            onClick={() => setCollapsed((current) => !current)}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">{collapsed ? "▣" : "▭"}</span>
-            <span className="cc-voice-action-text">{collapsed ? t("voice.expand") : t("voice.collapse")}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-voice-action cc-voice-action-end"
-            data-voice-end="true"
-            aria-label={t("voice.end")}
-            onClick={() => {
-              endSession();
-              onClose({ focusComposer: false });
-            }}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">✕</span>
-            <span className="cc-voice-action-text">{t("voice.end")}</span>
-          </button>
-          <button
-            type="button"
-            className="cc-voice-action"
-            data-voice-type-instead="true"
-            onClick={() => {
-              endSession();
-              onClose({ focusComposer: true });
-            }}
-          >
-            <span className="cc-voice-action-icon" aria-hidden="true">⌨</span>
-            {t("voice.typeInstead")}
-          </button>
-        </footer>
+        {compactReview && (
+          <VoiceReviewOutcome
+            latest={utterances.at(-1)}
+            problem={problem ?? answerProblem ?? (editUnavailable && !utterances.length ? t("voice.editUnavailable") : undefined)}
+            nativeCollapsed={nativeCollapsed}
+          />
+        )}
+        {controls}
       </section>
     </div>
   );

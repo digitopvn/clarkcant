@@ -37,7 +37,9 @@ export interface StubProvider {
   close: () => Promise<void>;
 }
 
-export async function startStubProvider(script: (index: number) => StubReply): Promise<StubProvider> {
+export async function startStubProvider(
+  script: (index: number, messages: unknown) => StubReply | Promise<StubReply>,
+): Promise<StubProvider> {
   const requests: StubRequest[] = [];
   let closedByClient = 0;
   const open = new Set<ServerResponse>();
@@ -45,12 +47,12 @@ export async function startStubProvider(script: (index: number) => StubReply): P
   const server = createServer((req: IncomingMessage, res: ServerResponse) => {
     const chunks: Buffer[] = [];
     req.on("data", (chunk: Buffer) => chunks.push(chunk));
-    req.on("end", () => {
+    req.on("end", async () => {
       if (req.method !== "POST" || req.url?.endsWith("/chat/completions") !== true) {
         res.writeHead(404).end();
         return;
       }
-      let body: { model?: unknown; tools?: unknown } = {};
+      let body: { model?: unknown; tools?: unknown; messages?: unknown } = {};
       try {
         body = JSON.parse(Buffer.concat(chunks).toString("utf8")) as typeof body;
       } catch {
@@ -66,7 +68,8 @@ export async function startStubProvider(script: (index: number) => StubReply): P
         model: typeof body.model === "string" ? body.model : undefined,
         tools,
       });
-      const reply = script(index);
+      const reply = await script(index, body.messages);
+      if (res.destroyed) return;
       if (reply.kind === "reject") {
         res
           .writeHead(reply.status, { "content-type": "application/json" })

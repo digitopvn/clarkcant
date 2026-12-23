@@ -1,12 +1,20 @@
-import type { Instant, MessageBlock } from "@clarkcant/contracts";
+import { createHash } from "node:crypto";
 
+import type { Instant, MessageBlock, MessageRecord } from "@clarkcant/contracts";
+
+import { getTask, messageById } from "@clarkcant/storage";
+
+import { offerDashboardReview } from "./dashboard-review.ts";
 import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
+import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
+import { draftLocationMessageId, readmeTaskCard } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 import type { TaskDispatcherDeps } from "./task-dispatch.ts";
+import { websiteTaskCard } from "./website-capture-task.ts";
 import { taskSettledText } from "./task-settled-text.ts";
 
 /**
@@ -14,6 +22,32 @@ import { taskSettledText } from "./task-settled-text.ts";
  * what came back with the peer's answer.
  */
 type TaskSettledReport = Parameters<TaskDispatcherDeps["onSettled"]>[0] & { blocks?: readonly MessageBlock[] };
+
+/** The caller looks up the stable location ID. Older drafts had a separate, single-text reply there. */
+export function hasDraftLocation(message: MessageRecord | undefined, location: { taskId: string; path: string; branch: string }) {
+  if (message?.role !== "assistant") return false;
+  const [card, path, branch] = message.blocks;
+  if (message.blocks.length === 1 && card?.type === "text") return true;
+  return message.blocks.length === 3 && card?.type === "task-summary-card" && card.owner === "host" &&
+    card.taskId === location.taskId && card.outcome === "succeeded" && card.evidence === "verified" &&
+    card.readmeReview?.conversationId === message.conversationId && card.readmeReview.runId === card.cardId &&
+    path?.type === "text" && path.content === location.path && branch?.type === "text" && branch.content === location.branch;
+}
+
+/** Share a receipt across settlement and crash recovery so a restart does not repeat it. */
+export function reportPinnedLocation(
+  services: Pick<NodeServices, "runtime" | "conductor" | "search">,
+  location: { taskId: string; conversationId: string; path: string; branch: string },
+) {
+  const { taskId, conversationId, path, branch } = location;
+  const messageId = "msg_" + createHash("sha256").update("pinned-location:1:" + taskId).digest("hex");
+  if (messageById(services.runtime.db, conversationId, messageId)) return;
+  appendHostReply(services, {
+    messageId, conversationId,
+    text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
+    at: services.conductor.now(),
+  });
+}
 
 /**
  * How a dispatched task is reported, where the person asked for it.
@@ -26,26 +60,53 @@ export function taskDispatchReports(
 ): Pick<TaskDispatcherDeps, "onWorktreeKept" | "onWaitingApproval"> & { onSettled: (input: TaskSettledReport) => void } {
   return {
     onWorktreeKept: ({ taskId, conversationId, path, branch }) => {
+      const task = getTask(services.runtime.db, taskId);
+      if (task?.origin?.kind === "interactive" && task.origin.symbolEdit) {
+        return reportPinnedLocation(services, { taskId, conversationId, path, branch });
+      }
+      const id = task?.origin?.kind === "interactive" && task.origin.readmeImages ? draftLocationMessageId(taskId) : undefined;
+      const saved = id ? messageById(services.runtime.db, conversationId, id) : undefined;
+      if (task?.state === "succeeded" && hasDraftLocation(saved, { taskId, path, branch })) return;
       appendHostReply(services, {
+        ...(id && !saved ? { messageId: id } : {}),
         conversationId,
-        text: ownerHostText(services.runtime).tasks.worktreeKept(taskId, [{ path, branch }]),
+        text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
         at: new Date().toISOString() as Instant,
       });
     },
-    onSettled: ({ taskId, conversationId, outcome, message, reason, ran, outputs, blocks }: TaskSettledReport) => {
+    onSettled: ({ taskId, conversationId, outcome, message, reason, ran, outputs, blocks, draftLocation }: TaskSettledReport) => {
       const at = new Date().toISOString() as Instant;
       // Read once, so the line in the conversation and the notice are in the same language, all the way through: the
       // host's own words are worded from their reason, never passed through under a title in another language.
       const language = ownerLocale(services.runtime);
       const text = hostText(language).tasks.settled(outcome, taskId, taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
-      // What came back with it — the files a peer sent — shown right after the words that say it.
-      appendHostReply(services, {
-        conversationId,
-        ...(blocks === undefined || blocks.length === 0
-          ? { text }
-          : { blocks: [{ type: "text", format: "plain", content: text, streaming: false }, ...blocks] }),
-        at,
-      });
+      const review = outcome === "succeeded"
+        ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
+        : undefined;
+      const task = outcome === "succeeded" || outcome === "failed" ? getTask(services.runtime.db, taskId) : undefined;
+      const origin = outcome === "succeeded" ? task?.origin : undefined;
+      const git = task?.state === outcome && ran ? gitObservationCard(services, task, conversationId) : undefined;
+      const restored = origin?.kind === "interactive" && origin.readmeUndo ? hostText(language).tasks.draftUndone : undefined;
+      const report: MessageBlock = review ?? { type: "text", format: "plain", content: restored ?? text, streaming: false };
+      // Store the verified result and both literal values together. A crash before cleanup must not leave
+      // a result without its location. A failure or a recovery without the original checkout stays explicit.
+      if (review?.readmeReview && draftLocation && !git && !blocks?.length) {
+        appendHostReply(services, {
+          conversationId, messageId: draftLocationMessageId(taskId), at,
+          blocks: [
+            review,
+            { type: "text", format: "plain", streaming: false, content: draftLocation.path },
+            { type: "text", format: "plain", streaming: false, content: draftLocation.branch },
+          ],
+        });
+      } else {
+        appendHostReply(services, { conversationId, blocks: [report, ...(git ? [git] : []), ...(blocks ?? [])], at });
+      }
+      if (review && origin?.kind === "interactive" && origin.websiteCapture && !origin.websiteCapture.retake) {
+        void offerDashboardReview(services, taskId, conversationId, language).catch(() => {
+          process.stderr.write("The dashboard review could not be reported.\n");
+        });
+      }
       // The pointer for a person who is not looking at that conversation. A task with an effect whose outcome is unknown
       // is reported as that effect, under the same key: it is the one thing the person has to do something about, and
       // the effect sweep would otherwise say it a second time.
@@ -55,7 +116,7 @@ export function taskDispatchReports(
       } catch (cause) {
         process.stderr.write(`inbox: could not read the effects of task ${taskId} (${cause instanceof Error ? cause.message : String(cause)})\n`);
       }
-      tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message, ...(reason === undefined ? {} : { reason }), at, language }));
+      tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? restored ?? message, ...(reason === undefined ? {} : { reason }), at, language }));
       // A task a peer handed over is answered there too, which is how its own task settles.
       const { runtime, conductor } = services;
       // The files its worker wrote go back with the answer, read now, before the task's worktree is taken away.

@@ -4,6 +4,7 @@ import { attachmentRefSchema } from "./attachments.ts";
 import { referenceBlockSchema, referenceToken } from "./composer-references.ts";
 import { changelogCardSchema } from "./release-notes.ts";
 import { commandCardSchema } from "./slash-commands.ts";
+import { feedbackCardSchema } from "./feedback.ts";
 import { declaredReachSchema } from "./declared-reach.ts";
 import {
   DIRECTORY_VERSION_MAX,
@@ -14,7 +15,7 @@ import {
   widgetAppearanceClaimsSchema,
 } from "./directory.ts";
 import { directorySourceKindSchema, facetKindSchema } from "./install.ts";
-import { instantSchema, platformSchema } from "./primitives.ts";
+import { attachmentIdSchema, conversationIdSchema, digestSchema, instantSchema, platformSchema } from "./primitives.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
 import { widgetSnapshotSchema } from "./widgets.ts";
 
@@ -614,6 +615,109 @@ export const taskProgressCardSchema = z.strictObject({
   cancellable: z.boolean(),
 });
 
+/** A pointer to one observed draft. It carries neither a checkout path nor any right to write. */
+export const readmeReviewBindingSchema = z.strictObject({
+  version: z.literal(1),
+  conversationId: conversationIdSchema,
+  runId: z.string().min(1).max(128),
+  taskRevision: z.int().nonnegative(),
+  digest: digestSchema,
+});
+export type ReadmeReviewBinding = z.infer<typeof readmeReviewBindingSchema>;
+
+const gitObjectIdSchema = z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/);
+
+/** Recorded Git state for one managed repository. No checkout path or permission to act. */
+export const gitObservationBindingSchema = readmeReviewBindingSchema.extend({
+  repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
+  baseSha: gitObjectIdSchema,
+  headSha: gitObjectIdSchema,
+  observedAt: instantSchema,
+});
+export type GitObservationBinding = z.infer<typeof gitObservationBindingSchema>;
+
+export const gitObservationResponseSchema = z.union([
+  z.strictObject({ status: z.literal("unavailable") }),
+  z.strictObject({
+    status: z.enum(["current", "stale"]), headSha: gitObjectIdSchema,
+    digest: digestSchema, observedAt: instantSchema,
+    /** Opt-in hint only. Opening the observed patch checks access and both Git identifiers again. */
+    canPreviewPatch: z.literal(true).optional(),
+  }),
+]);
+export type GitObservationResponse = z.infer<typeof gitObservationResponseSchema>;
+
+export const selectedPatchRequestSchema = z.strictObject({
+  version: z.literal(1),
+  binding: gitObservationBindingSchema,
+  headSha: gitObjectIdSchema,
+  digest: digestSchema,
+});
+export type SelectedPatchRequest = z.infer<typeof selectedPatchRequestSchema>;
+
+const selectedPatchText = z.string().min(1).max(32 * 1024).refine((text) => new TextEncoder().encode(text).length <= 32 * 1024);
+const reviewedRevision = z.strictObject({
+  workId: z.string().min(1).max(128), headSha: gitObjectIdSchema, digest: digestSchema,
+});
+
+/** The inner identifiers describe the review. The outer preview identifies the current revision. */
+const availableChanges = reviewedRevision.extend({ status: z.literal("available"), patch: selectedPatchText });
+export const changesSinceReviewSchema = z.discriminatedUnion("status", [
+  z.strictObject({ status: z.literal("unavailable") }),
+  reviewedRevision.extend({ status: z.literal("same") }),
+  availableChanges,
+]);
+export type ChangesSinceReview = z.infer<typeof changesSinceReviewSchema>;
+
+export const selectedPatchResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("restored"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
+    sinceReview: availableChanges,
+  }),
+  z.strictObject({ status: z.literal("unavailable") }),
+  z.strictObject({ status: z.literal("changed") }),
+  z.strictObject({
+    status: z.literal("available"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
+    patch: selectedPatchText,
+    sinceReview: changesSinceReviewSchema.optional(),
+    canReview: z.literal(true).optional(),
+  }),
+]);
+export type SelectedPatchResponse = z.infer<typeof selectedPatchResponseSchema>;
+
+export const selectedPatchReviewResponseSchema = z.union([
+  z.strictObject({ status: z.enum(["changed", "unavailable", "busy"]) }),
+  z.strictObject({ status: z.enum(["queued", "running"]), workId: z.string().min(1).max(128) }),
+]);
+export type SelectedPatchReviewResponse = z.infer<typeof selectedPatchReviewResponseSchema>;
+
+/** Findings describe one read. They are untrusted text and never authorize an action. */
+export const selectedPatchReviewSchema = z.strictObject({
+  version: z.literal(1),
+  workId: z.string().min(1).max(128),
+  headSha: gitObjectIdSchema,
+  digest: digestSchema,
+  observedAt: instantSchema,
+  model: z.string().min(1).max(256),
+  findings: z.string().trim().min(1).max(8000),
+  tokens: z.int().positive(),
+  estimatedCostUsd: z.number().positive().optional(),
+});
+export type SelectedPatchReview = z.infer<typeof selectedPatchReviewSchema>;
+
+/** A host-only pointer. The local preview expires and no pixels are stored in the message. */
+const websitePreviewBinding = z.strictObject({
+  version: z.literal(1),
+  conversationId: conversationIdSchema,
+  digest: digestSchema,
+  width: z.int().positive().max(16384),
+  height: z.int().positive().max(16384),
+  expiresAt: instantSchema,
+});
+
+const overviewShot = z.strictObject({ slot: z.literal("overview"), preview: websitePreviewBinding });
+const sectionShot = z.strictObject({ slot: z.literal("section"), preview: websitePreviewBinding });
+
 /**
  * A task that has finished.
  *
@@ -623,6 +727,11 @@ export const taskProgressCardSchema = z.strictObject({
  */
 export const taskSummaryCardSchema = z.strictObject({
   type: z.literal("task-summary-card"),
+  readmeReview: readmeReviewBindingSchema.optional(),
+  gitObservations: z.array(gitObservationBindingSchema).min(1).max(8).optional(),
+  patchReview: selectedPatchReviewSchema.optional(),
+  websitePreview: websitePreviewBinding.optional(),
+  websiteShots: z.union([z.tuple([overviewShot, sectionShot]), z.tuple([sectionShot, overviewShot])]).optional(),
   owner: z.literal("host"),
   cardId: z.string().min(1).max(128),
   taskId: z.string().min(1).max(128),
@@ -715,6 +824,48 @@ export const codeDiffCardSchema = z.strictObject({
   truncated: z.boolean(),
   updatedAt: instantSchema,
 });
+
+const readmeEndStates = [
+  z.strictObject({ status: z.literal("undoing"), digest: digestSchema }),
+  z.strictObject({ status: z.literal("undone"), digest: digestSchema }),
+  z.strictObject({ status: z.literal("unavailable") }),
+] as const;
+const staleDraft = z.strictObject({ status: z.literal("stale"), digest: digestSchema });
+
+export const readmeUndoResponseSchema = z.discriminatedUnion("status", [...readmeEndStates, staleDraft]);
+export type ReadmeUndoResponse = z.infer<typeof readmeUndoResponseSchema>;
+
+export const readmeReviewResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({
+    status: z.literal("current"), digest: digestSchema, baseSha: gitObjectIdSchema,
+    card: codeDiffCardSchema,
+    undoAvailable: z.boolean().optional(),
+  }),
+  ...readmeEndStates,
+  staleDraft.extend({ gitObservation: gitObservationBindingSchema.optional() }),
+]);
+export type ReadmeReviewResponse = z.infer<typeof readmeReviewResponseSchema>;
+
+// This is a fresh response to the owner's review binding. Paths and alt text are display data.
+// Only the authenticated attachment reader may turn one of these references into pixels.
+const readmeGalleryImages = z.array(z.strictObject({
+  path: z.string().max(220).regex(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/),
+  alt: z.string().min(1).max(512).regex(/^[\p{L}\p{M}\p{N} ]+$/u),
+  attachmentId: attachmentIdSchema,
+  sha256: digestSchema,
+  sizeBytes: z.int().min(45).max(8 * 1024 * 1024),
+})).min(1).max(8).refine((images) =>
+  images.reduce((sum, image) => sum + image.sizeBytes, 0) <= 8 * 1024 * 1024 &&
+  new Set(images.map((image) => image.path.toLowerCase())).size === images.length &&
+  new Set(images.map((image) => image.attachmentId)).size === images.length &&
+  new Set(images.map((image) => image.sha256)).size === images.length,
+);
+
+export const readmeGalleryResponseSchema = z.discriminatedUnion("status", [
+  z.strictObject({ version: z.literal(1), status: z.literal("current"), digest: digestSchema, images: readmeGalleryImages }),
+  z.strictObject({ version: z.literal(1), status: z.literal("unavailable") }),
+]);
+export type ReadmeGalleryResponse = z.infer<typeof readmeGalleryResponseSchema>;
 
 /**
  * Choosing which project a task may touch.
@@ -885,6 +1036,7 @@ export const messageBlockSchema = z.discriminatedUnion("type", [
   formCardSchema,
   commandCardSchema,
   changelogCardSchema,
+  feedbackCardSchema,
 ]);
 export type MessageBlock = z.infer<typeof messageBlockSchema>;
 
@@ -913,6 +1065,7 @@ export const HOST_OWNED_BLOCK_TYPES = [
   "form-card",
   "command-card",
   "changelog-card",
+  "feedback-card",
   "browser-session-card",
   "computer-session-card",
   "terminal-session-card",

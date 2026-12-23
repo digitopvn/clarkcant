@@ -2,22 +2,26 @@ import {
   type AppIntentDecision,
   type ChangelogCard,
   type CommandCard,
+  type FeedbackCard,
+  type FeedbackKind,
   type Instant,
   type MessageBlock,
   type Principal,
   type SlashCommand,
   type TypedSlashCommand,
   THINKING_LEVELS,
+  appIntentNotUnderstood,
 } from "@clarkcant/contracts";
 import { readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
 import { appendAuditEvent, getConversation, listConversations } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
-import { startBackgroundWork } from "../routes/conversations.ts";
+import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelog.ts";
+import { composeFeedback, feedbackComposeCard } from "./product-feedback.ts";
 
 /**
  * The host's answers to the composer's slash commands.
@@ -29,11 +33,13 @@ import { CHANGELOG_FALLBACK_URL, changelogCard, readChangelog } from "./changelo
  */
 
 type Locale = "vi" | "en";
-type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "providerAuth">;
+type SlashServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "turnControl" | "providerAuth" | "currentModel" | "feedbackGithub" | "widgetDev" | "model" | "modelCatalogue">;
 
 export interface SlashCommandAnswer {
   text: string;
-  card?: CommandCard | ChangelogCard;
+  card?: CommandCard | FeedbackCard | ChangelogCard;
+  /** Host-owned blocks after the card, such as the approval card a report waits on when the policy asks first. */
+  extraBlocks?: MessageBlock[];
   /** Present when the page has something to do as well, such as `/new` leaving for a fresh conversation. */
   appIntent?: AppIntentDecision;
 }
@@ -46,6 +52,10 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   thinking: { vi: "Đặt mức suy nghĩ cho lượt sau", en: "Set how hard the next turn thinks" },
   background: { vi: "Chạy một yêu cầu ở chế độ nền", en: "Run a request in the background" },
   changelog: { vi: "Phiên bản này của Clark có gì mới", en: "What this version of Clark changed" },
+  report: { vi: "Báo lỗi hoặc đề xuất tính năng cho ClarkCant", en: "Report a bug or request a feature for ClarkCant" },
+  develop: { vi: "Phát triển widget từ một thư mục bạn chọn", en: "Develop a widget from a folder you choose" },
+  settings: { vi: "Mở Settings, hoặc mở ở một tab: /settings ai", en: "Open Settings, or open it on a tab: /settings ai" },
+  model: { vi: "Chọn model trả lời từ tin nhắn sau", en: "Choose the model that answers from your next message" },
 };
 
 /** What the composer's picker says beside a command, in the person's language. */
@@ -57,6 +67,7 @@ export function slashCommandBlocks(answer: SlashCommandAnswer): MessageBlock[] {
   return [
     { type: "text", format: "plain", content: answer.text, streaming: false },
     ...(answer.card === undefined ? [] : [answer.card as MessageBlock]),
+    ...(answer.extraBlocks ?? []),
   ];
 }
 
@@ -80,13 +91,8 @@ export async function answerSlashCommand(
   const { command, argument } = input.typed;
 
   switch (command) {
-    case "new": {
-      const readBack = say(
-        "Đã mở cuộc trò chuyện mới. Cuộc này vẫn được giữ; mở lại bất cứ lúc nào bằng /sessions.",
-        "Started a new conversation. This one is kept; reopen it any time with /sessions.",
-      );
-      return { text: readBack, appIntent: { kind: "intent", intent: { kind: "nav.home" }, requiresConfirmation: false, readBack } };
-    }
+    case "new":
+      return appIntentAnswer(services, input, locale);
 
     case "sessions":
       return sessionsAnswer(services, input.conversationId, say, card);
@@ -97,8 +103,8 @@ export async function answerSlashCommand(
         const levels = [null, ...THINKING_LEVELS] as const;
         return {
           text: say(
-            `Mức suy nghĩ hiện tại: ${current ?? "mặc định của model"}. Chọn mức cho các lượt sau.`,
-            `Thinking level now: ${current ?? "the model's default"}. Choose one for the turns that follow.`,
+            `Mức suy nghĩ hiện tại: ${current ?? "tự động (model dùng mức mặc định của nó)"}. Chọn mức cho các lượt sau.`,
+            `Thinking level now: ${current ?? "auto (the model uses its own default)"}. Choose one for the turns that follow.`,
           ),
           card: card("thinking", {
             title: say("Mức suy nghĩ", "Thinking level"),
@@ -108,7 +114,8 @@ export async function answerSlashCommand(
             ),
             rows: levels.map((level) => ({
               rowId: level ?? "default",
-              label: level ?? say("Mặc định của model", "Model default"),
+              // Auto is no level at all: nothing is sent, and the model thinks at its own default.
+              label: level ?? say("Tự động (mặc định của model)", "Auto (model default)"),
               ...((level ?? undefined) === current ? { current: true } : {}),
               actions:
                 (level ?? undefined) === current
@@ -119,7 +126,7 @@ export async function answerSlashCommand(
         };
       }
       const wanted = argument.toLowerCase();
-      const level = ["default", "auto", "mặc định", "mac dinh"].includes(wanted)
+      const level = ["auto", "default", "tự động", "tu dong", "mặc định", "mac dinh"].includes(wanted)
         ? null
         : (THINKING_LEVELS as readonly string[]).includes(wanted)
           ? (wanted as (typeof THINKING_LEVELS)[number])
@@ -127,8 +134,8 @@ export async function answerSlashCommand(
       if (level === undefined) {
         return {
           text: say(
-            `Không có mức suy nghĩ “${argument}”. Các mức: ${THINKING_LEVELS.join(", ")}, hoặc default. Gõ /thinking để chọn từ danh sách.`,
-            `There is no thinking level "${argument}". Levels: ${THINKING_LEVELS.join(", ")}, or default. Type /thinking to choose from a list.`,
+            `Không có mức suy nghĩ “${argument}”. Các mức: ${THINKING_LEVELS.join(", ")}, hoặc auto để model tự dùng mức mặc định. Gõ /thinking để chọn từ danh sách.`,
+            `There is no thinking level "${argument}". Levels: ${THINKING_LEVELS.join(", ")}, or auto for the model's own default. Type /thinking to choose from a list.`,
           ),
         };
       }
@@ -137,7 +144,10 @@ export async function answerSlashCommand(
       return {
         text:
           level === null
-            ? say("Đã trả mức suy nghĩ về mặc định của model, từ lượt sau.", "The thinking level is back to the model's default from the next turn.")
+            ? say(
+                "Đã đặt mức suy nghĩ về tự động: từ lượt sau, model dùng mức mặc định của nó.",
+                "Thinking is back to auto: from the next turn, the model uses its own default.",
+              )
             : say(`Đã đặt mức suy nghĩ ${level}, từ lượt sau.`, `Thinking level set to ${level} from the next turn.`),
       };
     }
@@ -183,7 +193,127 @@ export async function answerSlashCommand(
 
     case "changelog":
       return changelogAnswer(services, argument, say, input.at);
+    case "report":
+      return reportAnswer(services, input.conversationId, argument, input.at, say);
+    case "develop":
+      return developAnswer(services, argument, locale, say);
+    case "settings":
+      return appIntentAnswer(services, input, locale);
+    case "model":
+      return modelAnswer(services, argument, say, card);
   }
+}
+
+/**
+ * `/settings`, `/settings <tab>` and `/new`: the commands that are app intents.
+ *
+ * `/settings` opens the Settings the header's gear opens, `/settings <tab>` opens it on that tab, and `/new` leaves
+ * for a fresh conversation. The answer is the host's own decision, made by the same `decideAppIntent` that "open
+ * settings" typed or spoken reaches, so it is read the same way, writes the same audit record, and the page runs it
+ * through the same executor onto the same dialog: no second screen, nothing a model chose, and the conversation and
+ * the draft stay where they were. A tab that does not exist opens nothing and is refused by name, listing the tabs by
+ * their labels. `/new` reads back the same sentence on both paths, saying where the conversation being left is kept.
+ */
+function appIntentAnswer(
+  services: SlashServices,
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant },
+  locale: Locale,
+): SlashCommandAnswer {
+  const typed = `/${input.typed.command} ${input.typed.argument}`.trim();
+  const decision = typedAppIntent(services, input.conversationId, typed, input.at);
+  switch (decision.kind) {
+    case "refused":
+      return { text: decision.say };
+    case "intent":
+      return { text: decision.readBack, appIntent: decision };
+    default:
+      // Neither command asks first, and both are app intents; anything else would be a decision this answer cannot
+      // carry out, so it says so rather than claiming the screen changed.
+      return { text: appIntentNotUnderstood(locale) };
+  }
+}
+
+/**
+ * `/model` and `/model <words>`: the model picker, as a host-owned card. Nothing is chosen here, and opening the card
+ * changes nothing: the page draws the picker from the node's catalogue and sign-ins when it is shown, and a choice goes
+ * through `POST /model`, checked against the catalogue, only once the person confirms it.
+ */
+function modelAnswer(services: SlashServices, argument: string, say: Say, card: CardOf): SlashCommandAnswer {
+  if (services.modelCatalogue === undefined) {
+    return {
+      text: say(
+        "Node này không có danh sách model để chọn, nên chưa đổi được model ở đây. Không có gì bị thay đổi.",
+        "This node has no model catalogue to choose from, so the model cannot be changed here. Nothing was changed.",
+      ),
+    };
+  }
+  const current = services.currentModel?.() ?? services.model ?? undefined;
+  const query = argument.slice(0, 200);
+  return {
+    text:
+      current === undefined
+        ? say(
+            "Chưa có model nào chạy trên node này. Chọn một model bên dưới; không có gì thay đổi cho tới khi bạn xác nhận.",
+            "No model runs on this node yet. Choose one below; nothing changes until you confirm.",
+          )
+        : say(
+            `Model đang dùng: ${current.provider}/${current.id}. Chọn model khác bên dưới; không có gì thay đổi cho tới khi bạn xác nhận.`,
+            `Model in use: ${current.provider}/${current.id}. Choose another below; nothing changes until you confirm.`,
+          ),
+    card: card("model", {
+      title: say("Chọn model", "Choose a model"),
+      detail: say(
+        "Model bạn chọn trả lời từ tin nhắn tiếp theo. Model của provider chưa đăng nhập thì chưa dùng được: đăng nhập bằng /login trước.",
+        "The model you choose answers from your next message. A signed-out provider's models cannot be used yet: sign in with /login first.",
+      ),
+      rows: [],
+      picker: { kind: "model", ...(query === "" ? {} : { query }) },
+    }),
+  };
+}
+
+/**
+ * `/develop`, `/develop <folder>` and `/develop forget`: the card the person chooses a folder to develop a widget from, or
+ * takes a choice back on. Nothing starts here;
+ * a press on the card starts the session through the person-only route, as the person.
+ */
+function developAnswer(services: SlashServices, argument: string, locale: Locale, say: Say): SlashCommandAnswer {
+  if (services.widgetDev === undefined) {
+    return {
+      text: say(
+        "Node này không chạy phiên phát triển widget, nên chưa phát triển được widget từ một thư mục ở đây.",
+        "This node is not running widget dev sessions, so a widget cannot be developed from a folder here.",
+      ),
+    };
+  }
+  // `/develop forget`: the folders Clark may develop in because the person chose them, each with a way to take that back.
+  // A folder is always an absolute path, so the word never names one.
+  if (argument.toLowerCase() === "forget") {
+    const chosen = services.widgetDev.marked().length;
+    return {
+      text:
+        chosen === 0
+          ? say("Bạn chưa chọn thư mục nào cho Clark, nên không có gì để thu hồi.", "You have not chosen any folder for Clark, so there is nothing to forget.")
+          : say(
+              "Đây là những thư mục Clark được phát triển vì bạn đã chọn chúng. Bấm “Thu hồi” ở thư mục nào thì Clark không tự bắt đầu phiên ở đó nữa, trừ khi nó nằm trong một thư mục khác Clark vẫn được dùng.",
+              "These are the folders Clark may develop in because you chose them. Press \"Forget\" on one and Clark no longer starts sessions there on its own, unless it lies inside another folder Clark may still use.",
+            ),
+      card: services.widgetDev.folderCard({ locale, only: "chosen" }),
+    };
+  }
+  return {
+    text:
+      argument === ""
+        ? say(
+            "Chọn thư mục chứa widget. Clark sẽ theo dõi nó, dựng lại mỗi lần bạn lưu và hiện widget ngay tại đây.",
+            "Choose the folder that holds the widget. Clark watches it, rebuilds on every save and shows the widget right here.",
+          )
+        : say(
+            "Bấm “Phát triển thư mục này” để Clark bắt đầu theo dõi thư mục đó, hoặc chọn một thư mục khác.",
+            "Press \"Develop this folder\" to have Clark start watching it, or choose another folder.",
+          ),
+    card: services.widgetDev.folderCard({ ...(argument === "" ? {} : { proposed: argument }), locale }),
+  };
 }
 
 /** `/changelog` and `/changelog 1.4`: the release notes embedded with this build, as the host-owned card. */
@@ -222,6 +352,53 @@ function changelogAnswer(services: SlashServices, argument: string, say: Say, at
         ? say(`Bản này không ghi nhận phiên bản nào sau ${view.since}.`, `This build records no release after ${view.since}.`)
         : say(`Đây là những gì thay đổi sau ${view.since}.`, `Here is what changed after ${view.since}.`);
   return { text: `${installed} ${what}`, card: changelogCard(view, { cardId: services.conductor.newId("card"), at: at() }) };
+}
+
+/** The kind a `/report` argument starts with, and the words after it. */
+export function reportArgument(argument: string): { kind?: FeedbackKind; text: string } {
+  const match = /^(bug|lỗi|loi|feature|feat|tính năng|tinh nang)(?=\s|$)\s*/iu.exec(argument.trim());
+  if (match === null) return { text: argument.trim() };
+  const word = (match[1] ?? "").toLowerCase();
+  const kind: FeedbackKind = word === "bug" || word === "lỗi" || word === "loi" ? "bug" : "feature";
+  return { kind, text: argument.trim().slice(match[0].length).trim() };
+}
+
+/**
+ * `/report`: alone, or with only a kind, the Feedback Composer; with a kind and words, the report prepared through the
+ * same service as every other way of reporting and shown as it would be filed. Nothing is sent: the person's Create
+ * issue on that card files it. Words without a kind open the composer with them, so the person picks Bug or Feature
+ * rather than Clark guessing.
+ */
+async function reportAnswer(
+  services: SlashServices,
+  conversationId: string,
+  argument: string,
+  at: () => Instant,
+  say: Say,
+): Promise<SlashCommandAnswer> {
+  const { kind, text } = reportArgument(argument);
+  if (kind === undefined || text === "") {
+    return {
+      text: say(
+        "Kể Clark nghe lỗi bạn gặp hoặc tính năng bạn muốn. Bạn xem trước đúng những gì sẽ được chia sẻ trước khi tạo issue.",
+        "Tell Clark about the bug you hit or the feature you want. You see exactly what will be shared before the issue is created.",
+      ),
+      card: feedbackComposeCard(services, {
+        ...(kind === undefined ? {} : { kind }),
+        ...(text === "" ? {} : { description: text }),
+        source: "slash",
+        at,
+      }),
+    };
+  }
+  const composed = await composeFeedback(services, {
+    request: { kind, description: text.slice(0, 4000), source: "slash", includeDiagnostics: true },
+    conversationId,
+    at,
+  });
+  if (!composed.ok) return { text: composed.text };
+  const [draft, ...rest] = composed.blocks;
+  return { text: composed.text, card: draft as FeedbackCard, extraBlocks: rest };
 }
 
 type Say = (vi: string, en: string) => string;

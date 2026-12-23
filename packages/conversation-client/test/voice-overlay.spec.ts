@@ -1,7 +1,132 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 
-import { WAVEFORM_BARS, foldTranscriptUpdate, waveformBars } from "../src/VoiceOverlay.tsx";
+import { GatewayClient } from "../src/api.ts";
+import { LocaleProvider } from "../src/i18n/locale-context.tsx";
+import { CATALOGS } from "../src/i18n/messages.ts";
+import { VoiceOverlay, VoiceReviewOutcome, WAVEFORM_BARS, foldTranscriptUpdate, waveformBars } from "../src/VoiceOverlay.tsx";
 import { rmsLevel, type VoiceTranscriptUpdate } from "../src/voice-session.ts";
+
+it.each(["en", "vi"] as const)("shows the selected project and describes one read-only lookup in %s", (locale) => {
+  const selection = {
+    version: 1, conversationId: "conv_code", projectId: "proj_first", label: "Atlas", revision: crypto.randomUUID(),
+  } as const;
+  const markup = renderToStaticMarkup(createElement(LocaleProvider, {
+    value: { locale, setLocale: () => undefined, t: (key) => CATALOGS[locale][key] },
+    children: createElement(VoiceOverlay, {
+      client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+      conversationId: selection.conversationId,
+      selectedProject: { selection, current: () => true },
+      onClose: () => undefined,
+    }),
+  }));
+  const id = /aria-describedby="([^"]+)"/u.exec(markup)?.[1];
+  expect(markup).toContain(`<bdi id="${id}" data-voice-project="true" title="@Atlas">@Atlas</bdi>`);
+  expect(markup).toContain(CATALOGS[locale]["voice.projectHint"]);
+  expect(markup).not.toContain(selection.projectId);
+  expect(markup).not.toContain(selection.revision);
+  expect(markup).not.toContain("data-voice-attachments");
+});
+
+it("does not offer to change reply sound before the audio session can apply it", () => {
+  const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
+    client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+    conversationId: "conv_sound",
+    onClose: () => undefined,
+  }));
+  const toggle = /<button\b[^>]*data-voice-reply-sound="true"[^>]*>/u.exec(markup)?.[0];
+  expect(toggle).toContain("disabled");
+});
+
+it("keeps the visible screenshot in view when only an edit can be undone", () => {
+  const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
+    client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+    conversationId: "conv_site",
+    websiteEdit: { revision: "rev_1", current: () => true, apply: () => true },
+    onClose: () => undefined,
+  }));
+  expect(markup).toContain('data-voice-collapsed="true"');
+  expect(markup).toContain('<p class="cc-voice-review-outcome" role="status" aria-atomic="true"></p>');
+  expect(markup).toContain(`<span class="cc-sr-only">${CATALOGS.vi["voice.typeInstead"]}</span>`);
+  expect(markup).not.toContain("rev_1");
+});
+
+describe("the compact screenshot review", () => {
+  it("leaves an ordinary minimized session unchanged", () => {
+    const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
+      client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+      conversationId: "conv_site", startCollapsed: true, onClose: () => undefined,
+    }));
+    expect(markup).not.toContain("cc-voice-review-outcome");
+    expect(markup).not.toContain(`<span class="cc-sr-only">${CATALOGS.vi["voice.typeInstead"]}</span>`);
+  });
+
+  const outcome = (latest: VoiceTranscriptUpdate, problem?: string) =>
+    renderToStaticMarkup(createElement(VoiceReviewOutcome, { latest, problem }));
+
+  it.each(["Swapped the screenshots.", "Mình chưa xác nhận được thay đổi.", "I didn’t change the screenshots."])(
+    "announces the final reply as received (%s)", (text) => {
+      const markup = outcome({ role: "assistant", final: true, text });
+      expect(markup).toContain('role="status" aria-atomic="true"');
+      expect(markup).toContain(text);
+    },
+  );
+
+  it("keeps interim updates and user speech out of the live region and gives errors priority", () => {
+    expect(outcome({ role: "assistant", final: false, text: "Swapped" })).not.toContain("Swapped");
+    expect(outcome({ role: "user", final: true, text: "Swap screenshots" })).not.toContain("Swap screenshots");
+    const failure = outcome({ role: "assistant", final: true, text: "Swapped." }, "Connection failed.");
+    expect(failure).toContain("Connection failed.");
+    expect(failure).not.toContain("Swapped.");
+  });
+
+  it("keeps the native Orb controls clear and still announces the outcome", () => {
+    const markup = renderToStaticMarkup(createElement(VoiceReviewOutcome, {
+      latest: { role: "assistant", final: true, text: "Check the preview." }, nativeCollapsed: true, problem: undefined,
+    }));
+    expect(markup).toContain('<p class="cc-sr-only" role="status" aria-atomic="true">Check the preview.</p>');
+  });
+});
+
+describe("the selected file announcement", () => {
+  it.each(["en", "vi"] as const)("offers unselected files while connecting and describes how to correct a pick in %s", (locale) => {
+    const markup = renderToStaticMarkup(createElement(LocaleProvider, {
+      value: { locale, setLocale: () => undefined, t: (key) => CATALOGS[locale][key] },
+      children: createElement(VoiceOverlay, {
+        client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+        conversationId: "conv_files",
+        selectedFiles: { attachmentIds: ["att_z", "att_a"], filenames: ["nháp.txt", "b.txt"], pickWhileSpeaking: true },
+        onClose: () => undefined,
+      }),
+    }));
+    expect(markup).toContain(CATALOGS[locale]["voice.pickFiles"]);
+    expect(markup).not.toContain(CATALOGS[locale]["voice.filesPending"]);
+    expect(markup.match(/aria-pressed="false" aria-disabled="true"/gu)).toHaveLength(2);
+    expect(markup).toContain("<bdi>nháp.txt</bdi>");
+    expect(markup).toContain("<bdi>b.txt</bdi>");
+    expect(markup).not.toContain("att_z");
+  });
+
+  it.each(["en", "vi"] as const)("names the files, their count, and the single use in %s", (locale) => {
+    const markup = renderToStaticMarkup(createElement(LocaleProvider, {
+      value: { locale, setLocale: () => undefined, t: (key) => CATALOGS[locale][key] },
+      children: createElement(VoiceOverlay, {
+        client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
+        conversationId: "conv_files",
+        selectedFiles: { attachmentIds: ["att_z", "att_a"], filenames: ["nháp.txt", "b.txt"] },
+        onClose: () => undefined,
+      }),
+    }));
+    const note = /<p[^>]*data-voice-attachments="pending"[^>]*>.*?<\/p>/u.exec(markup)?.[0];
+    expect(note).toContain('role="status"');
+    expect(note).toContain(CATALOGS[locale]["voice.fileMany"].replace("{count}", "2"));
+    expect(note).toContain("nháp.txt, b.txt");
+    expect(note).toContain(CATALOGS[locale]["voice.filesPending"]);
+    expect(markup).not.toContain("att_z");
+    expect(markup).not.toContain("att_a");
+  });
+});
 
 /**
  * What the voice screen shows when somebody speaks.
@@ -107,6 +232,24 @@ describe("folding a streamed answer into the transcript", () => {
   it("starts a new line when the speaker changes", () => {
     const heard = [{ role: "user" as const, text: "tôi nói", final: false }];
     expect(foldTranscriptUpdate(heard, partial("và"))).toEqual([...heard, partial("và")]);
+  });
+
+  it("keeps a local progress answer after its question while the original reply is still streaming", () => {
+    const request = { role: "user" as const, text: "Kiểm tra dự án", final: true };
+    const question = { ...request, text: "Đến đâu rồi?" };
+    const before = [request, partial("Mình đang đọc"), question];
+    const status = done("Vẫn đang kiểm tra.");
+    const answered = foldTranscriptUpdate(before, status);
+    expect(answered).toEqual([...before, status]);
+    const resumed = foldTranscriptUpdate(answered, partial("Mình đang đọc tệp."));
+    expect(foldTranscriptUpdate(resumed, done("Đã kiểm tra xong."))).toEqual([...answered, done("Đã kiểm tra xong.")]);
+  });
+
+  it("keeps an early acknowledgment separate from the draft and the final answer", () => {
+    const start = [{ role: "user" as const, text: "Check the project", final: true }, done("I’ll check.")];
+    const draft = foldTranscriptUpdate(start, partial("The project"));
+    expect(draft).toEqual([...start, partial("The project")]);
+    expect(foldTranscriptUpdate(draft, done("The project builds."))).toEqual([...start, done("The project builds.")]);
   });
 
   it("settles the line in progress with its final, so an interim and its correction are one line, not two", () => {

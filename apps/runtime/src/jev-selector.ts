@@ -1,5 +1,6 @@
 import {
   type CompositionSlot,
+  type DecisionReasonCode,
   type MiniAppSelection,
   checkSelectionAgainstCandidates,
   noulVerdict,
@@ -15,7 +16,14 @@ import {
   sanitizeIntent,
   stateLooksRedacted,
 } from "./mini-app-candidates.ts";
-import { type DecisionConfig, JEV_POLICY_VERSION, decisionCallRefusal, decisionConfigFromEnv } from "./decision-config.ts";
+import {
+  type DecisionConfig,
+  JEV_POLICY_VERSION,
+  currentDecisionConfig,
+  decisionCallRefusal,
+  decisionCallRefusalDetail,
+  decisionConfigFromEnv,
+} from "./decision-config.ts";
 import {
   DEFAULT_DECISION_PROVIDER,
   type DecisionProviderId,
@@ -113,6 +121,8 @@ export interface JevTelemetry {
   /** The enum that was selected, when there was one. Never free text from a model. */
   selection?: string;
   reason?: string;
+  /** The reason as a code a Settings card words in the person's language. */
+  reasonCode?: DecisionReasonCode;
   /** Which provider was asked. Absent means TypeSafe, so a line from a default node reads exactly as it always has. */
   provider?: DecisionProviderId;
 }
@@ -184,15 +194,33 @@ export interface ChoiceAnswerValue {
   substantive: boolean;
 }
 
+/**
+ * Who a call was made to: the provider and pinned model of the one configuration reading the call itself used.
+ *
+ * Provenance records this rather than reading the configuration again after the call, because the person may switch the
+ * provider while a decision is in flight, and a second reading would then name a provider or model that never answered.
+ * `provider` is absent for TypeSafe, as in telemetry, so a record from a default node reads as it always has.
+ */
+export interface DecidedBy {
+  model: string;
+  provider?: DecisionProviderId;
+}
+
 export type ChoiceOutcome =
-  | { status: "answered"; value: ChoiceAnswerValue }
-  | { status: "abstained"; reason: string }
-  | { status: "unavailable"; reason: string };
+  | { status: "answered"; value: ChoiceAnswerValue; decidedBy: DecidedBy }
+  | { status: "abstained"; reason: string; decidedBy?: DecidedBy }
+  | { status: "unavailable"; reason: string; decidedBy?: DecidedBy };
 
 export type NoulOutcome =
-  | { status: "answered"; probability: number; verdict: "on" | "off" | "uncertain" }
-  | { status: "abstained"; reason: string }
-  | { status: "unavailable"; reason: string };
+  | { status: "answered"; probability: number; verdict: "on" | "off" | "uncertain"; decidedBy: DecidedBy }
+  | { status: "abstained"; reason: string; decidedBy?: DecidedBy }
+  | { status: "unavailable"; reason: string; decidedBy?: DecidedBy };
+
+/** The provider and model one configuration reading names, in the form provenance records them. */
+export function decidedByOf(config: JevConfig): DecidedBy {
+  const provider = recordedDecisionProvider(config);
+  return provider === undefined ? { model: config.model } : { model: config.model, provider };
+}
 
 interface CallInput {
   state: JevSelectionState | Record<string, unknown> | string;
@@ -201,11 +229,11 @@ interface CallInput {
 }
 
 /** Why a call could not be made, without saying anything about the request contents. */
-function refusalReason(deps: JevDeps, budget: JevBudget): string | undefined {
-  const refused = jevCallRefusal(deps.config);
+function refusalReason(deps: JevDeps, budget: JevBudget): { code: DecisionReasonCode; reason: string } | undefined {
+  const refused = decisionCallRefusalDetail(deps.config);
   if (refused !== undefined) return refused;
   if (remainingBudget(deps, budget) <= 0) {
-    return "the selector budget for this turn was exhausted before the call";
+    return { code: "budget-exhausted", reason: "the selector budget for this turn was exhausted before the call" };
   }
   return undefined;
 }
@@ -218,6 +246,23 @@ function refusalReason(deps: JevDeps, budget: JevBudget): string | undefined {
  * why the deadline is an AbortSignal rather than a race against a promise that keeps running.
  */
 async function callProvider(
+  callerDeps: JevDeps,
+  input: CallInput,
+): Promise<CallResult> {
+  // One reading of the configuration for the whole call, so a provider switch mid-call cannot pair one provider's key
+  // with another's endpoint (currentDecisionConfig), and so what is recorded names the provider that was asked.
+  const deps: JevDeps = { ...callerDeps, config: currentDecisionConfig(callerDeps.config) };
+  const decidedBy = decidedByOf(deps.config);
+  return { ...(await callWith(deps, input)), decidedBy };
+}
+
+type CallResult = (
+  | { ok: true; response: SystemOneResponse }
+  | { ok: false; status: "abstained" | "unavailable"; reason: string }
+) & { decidedBy: DecidedBy };
+
+/** The call itself, on the one configuration reading `callProvider` took. */
+async function callWith(
   deps: JevDeps,
   input: CallInput,
 ): Promise<{ ok: true; response: SystemOneResponse } | { ok: false; status: "abstained" | "unavailable"; reason: string }> {
@@ -227,7 +272,7 @@ async function callProvider(
   const questionCount = Object.keys(input.questions).length;
 
   // Nothing was sent. Only the reason is recorded, never any part of the request.
-  const refuse = (reason: string): { ok: false; status: "unavailable"; reason: string } => {
+  const refuse = (reasonCode: DecisionReasonCode, reason: string): { ok: false; status: "unavailable"; reason: string } => {
     emit(deps, {
       event: "refusal",
       requestId,
@@ -237,11 +282,12 @@ async function callProvider(
       status: "unavailable",
       questionCount,
       reason,
+      reasonCode,
     });
     return { ok: false, status: "unavailable", reason };
   };
 
-  if (refused !== undefined) return refuse(refused);
+  if (refused !== undefined) return refuse(refused.code, refused.reason);
 
   const body = { state: input.state, model: deps.config.model, questions: input.questions };
   /*
@@ -251,6 +297,7 @@ async function callProvider(
   const requestBytes = serialisedBytes(body);
   if (requestBytes === undefined || requestBytes > MAX_DECISION_REQUEST_BYTES) {
     return refuse(
+      "request-too-large",
       requestBytes === undefined
         ? "the decision request could not be serialised, so it was not sent"
         : `the decision request was ${requestBytes} bytes, over the ${MAX_DECISION_REQUEST_BYTES}-byte ceiling, so it was not sent`,
@@ -269,7 +316,7 @@ async function callProvider(
    * A hit is not sent redacted - redaction already ran and missed it - it is not sent at all, and the caller falls
    * back as it would for any provider failure. Nothing of the value is recorded.
    */
-  if (carriesCredential(body)) return refuse("the decision request still carried a credential, so it was not sent");
+  if (carriesCredential(body)) return refuse("request-carried-credential", "the decision request still carried a credential, so it was not sent");
 
   const transport = deps.transport ?? createFetchTransport();
   const startedAt = now();
@@ -312,6 +359,7 @@ async function callProvider(
         status: "unavailable",
         questionCount,
         reason,
+        reasonCode: reasonCodeForStatus(response.status),
       });
       return { ok: false, status: "unavailable", reason };
     }
@@ -337,12 +385,14 @@ async function callProvider(
         status: "unavailable",
         questionCount,
         reason,
+        reasonCode: "response-shape",
       });
       return { ok: false, status: "unavailable", reason };
     }
 
     const usage = answered.usage;
-    const drift = answered.model !== deps.config.model;
+    const adapter = decisionProviderFor(providerOf(deps.config));
+    const drift = !(adapter.answersAs?.(deps.config.model, answered.model) ?? answered.model === deps.config.model);
     // The id is the provider's text, so it is bounded before it is recorded or repeated in a reason.
     const answeredModel = answered.model.slice(0, MAX_RECORDED_MODEL_LENGTH);
     emit(deps, {
@@ -354,7 +404,9 @@ async function callProvider(
       status: "answered",
       questionCount,
       ...(usage === undefined ? {} : { inputTokens: usage.input_tokens, outputTokens: usage.output_tokens }),
-      ...(drift ? { reason: `the provider answered with ${answeredModel}, not the pinned ${deps.config.model}` } : {}),
+      ...(drift
+        ? { reason: `the provider answered with ${answeredModel}, not the pinned ${deps.config.model}`, reasonCode: "model-drift" as const }
+        : {}),
     });
 
     if (drift) {
@@ -385,6 +437,7 @@ async function callProvider(
       status: "unavailable",
       questionCount,
       reason,
+      reasonCode: aborted ? "deadline" : cause instanceof EndpointRefusedError ? "endpoint-refused" : "call-failed",
     });
     void cause;
     return { ok: false, status: "unavailable", reason };
@@ -399,6 +452,25 @@ function serialisedBytes(value: unknown): number | undefined {
     return Buffer.byteLength(JSON.stringify(value) ?? "", "utf8");
   } catch {
     return undefined;
+  }
+}
+
+/** `reasonForStatus` as a code: a refused key, a refused request, a rate limit, an overload, or another HTTP status. */
+function reasonCodeForStatus(status: number): DecisionReasonCode {
+  switch (status) {
+    case 401:
+    case 403:
+      return "provider-rejected-key";
+    case 400:
+    case 404:
+    case 422:
+      return "provider-rejected-request";
+    case 429:
+      return "provider-rate-limited";
+    case 529:
+      return "provider-overloaded";
+    default:
+      return "provider-http-error";
   }
 }
 
@@ -440,27 +512,28 @@ export async function askChoice(
     questions: { [questionId]: { type: "choice", instructions: request.instructions, criteria } },
     budget: request.budget,
   });
-  if (!result.ok) return { status: result.status, reason: result.reason };
+  const { decidedBy } = result;
+  if (!result.ok) return { status: result.status, reason: result.reason, decidedBy };
 
   const answer = result.response.answers[questionId];
   if (answer === undefined || answer.type !== "choice") {
-    return { status: "abstained", reason: `the provider returned no Choice answer for ${questionId}` };
+    return { status: "abstained", reason: `the provider returned no Choice answer for ${questionId}`, decidedBy };
   }
   if (!criteria[answer.choice] && !Object.hasOwn(criteria, answer.choice)) {
-    return { status: "abstained", reason: `the provider chose ${answer.choice}, which was not an option` };
+    return { status: "abstained", reason: `the provider chose ${answer.choice}, which was not an option`, decidedBy };
   }
 
   const probabilities: Record<string, number> = {};
   for (const [option, probability] of Object.entries(answer.probabilities)) {
     if (!Object.hasOwn(criteria, option)) continue;
     if (!Number.isFinite(probability) || probability < 0 || probability > 1) {
-      return { status: "abstained", reason: `the probability for ${option} was not a value in [0,1]` };
+      return { status: "abstained", reason: `the probability for ${option} was not a value in [0,1]`, decidedBy };
     }
     probabilities[option] = probability;
   }
   const missing = options.filter((option) => probabilities[option] === undefined);
   if (missing.length > 0) {
-    return { status: "abstained", reason: `the distribution omitted ${missing.join(", ")}` };
+    return { status: "abstained", reason: `the distribution omitted ${missing.join(", ")}`, decidedBy };
   }
 
   const ranked = Object.entries(probabilities).sort((a, b) => b[1] - a[1]);
@@ -479,6 +552,7 @@ export async function askChoice(
       margin,
       substantive: answer.choice !== NONE_OPTION,
     },
+    decidedBy,
   };
 }
 
@@ -505,20 +579,22 @@ export async function askNoul(
     },
     budget: request.budget,
   });
-  if (!result.ok) return { status: result.status, reason: result.reason };
+  const { decidedBy } = result;
+  if (!result.ok) return { status: result.status, reason: result.reason, decidedBy };
 
   const answer = result.response.answers[questionId];
   if (answer === undefined || answer.type !== "noul") {
-    return { status: "abstained", reason: `the provider returned no Noul answer for ${questionId}` };
+    return { status: "abstained", reason: `the provider returned no Noul answer for ${questionId}`, decidedBy };
   }
   if (!Number.isFinite(answer.noul) || answer.noul < 0 || answer.noul > 1) {
-    return { status: "abstained", reason: "the Noul answer was not a probability in [0,1]" };
+    return { status: "abstained", reason: "the Noul answer was not a probability in [0,1]", decidedBy };
   }
 
   return {
     status: "answered",
     probability: answer.noul,
     verdict: noulVerdict(answer.noul, { on: deps.config.noulOnFloor, off: deps.config.noulOffFloor }),
+    decidedBy,
   };
 }
 
@@ -527,7 +603,16 @@ export async function askNoul(
  * ------------------------------------------------------------------ */
 
 export type TemplateSelectionOutcome =
-  | { status: "selected"; templateId: string; templateVersion: string; confidence: number | undefined; margin: number | undefined; probedAt: number }
+  | {
+      status: "selected";
+      templateId: string;
+      templateVersion: string;
+      confidence: number | undefined;
+      margin: number | undefined;
+      probedAt: number;
+      /** Who chose it; absent when there was one candidate and no call was made. */
+      decidedBy?: DecidedBy;
+    }
   | { status: "abstained"; reason: string }
   | { status: "unavailable"; reason: string };
 
@@ -576,6 +661,7 @@ export async function selectTemplate(
       status: "unavailable",
       questionCount: 1,
       reason: sizeCheck.message,
+      reasonCode: "state-too-large",
     });
     return { status: "unavailable", reason: sizeCheck.message };
   }
@@ -650,6 +736,7 @@ export async function selectTemplate(
     confidence: outcome.value.confidence ?? outcome.value.top,
     margin: outcome.value.margin,
     probedAt: (deps.now ?? Date.now)(),
+    decidedBy: outcome.decidedBy,
   };
 }
 

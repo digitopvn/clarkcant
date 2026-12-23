@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "description": "Vietnamese-English correction and identifier diagnostics. Only branch names are scored as exact terms. The two same-sounding symbols need a user choice.",
+  "context": {"symbols":["getUserId","getUserID"],"branches":["dev","main"],"repositories":["WestLab"],"languageHints":["vi-VN","en-US"]},
+  "utterances": [
+    {"id":"simple-case","categories":[],"reference":"Sửa get user ID trên nhánh dev.","terms":[{"text":"dev","kind":"branch"}],"recognizers":{}},
+    {"id":"correction","categories":[],"reference":"Giao Claude sửa get user ID trên main, à không, nhánh dev.","terms":[{"text":"main","kind":"branch"},{"text":"dev","kind":"branch"}],"recognizers":{}},
+    {"id":"ask-pi-en","categories":[],"reference":"Ask Pi to edit the selected file to return null if the profile is missing.","terms":[],"recognizers":{}},
+    {"id":"chi-branch","categories":[],"reference":"Sửa get user ID chi nhánh dev.","terms":[{"text":"dev","kind":"branch"}],"recognizers":{}}
+  ]
+}

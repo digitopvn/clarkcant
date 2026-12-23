@@ -48,6 +48,8 @@ import {
   eventsOnDay,
   fieldFromProps,
   type FormField,
+  type GraphCalculation,
+  graphCalculationValue,
   isEmptyValue,
   isKnownTimeZone,
   isOnDay,
@@ -164,6 +166,8 @@ import {
 } from "./map-layout.ts";
 import type { SaveOutcome } from "./download.ts";
 import {
+  barGroups,
+  barSeries,
   CHART_HEIGHT,
   CHART_PAD,
   type ChartGeometry,
@@ -260,6 +264,15 @@ export interface RendererProps {
   /** Resolved by the host from an opaque reference; `undefined` means unavailable. */
   dataset?: RendererDataset | undefined;
   state?: Record<string, unknown> | undefined;
+  /** Only a validated composition supplies an editable number and the facts that depend on it. */
+  adjustment?: {
+    current: number;
+    previous: number;
+    calculations: GraphCalculation[];
+    snapshot: boolean;
+    commit: ((value: number) => void) | undefined;
+  } | undefined;
+  calculatedFacts?: { feed: GraphCalculation; value: number }[] | undefined;
   /** Reports the revision the user saw, so a stale action is refused server-side. */
   /**
    * `leaving` marks a write sent as the page goes away: the host sends it at once, with `keepalive`. `stateOnly` marks a
@@ -274,6 +287,8 @@ export interface RendererProps {
    * component must not know how a node is addressed.
    */
   imageUrl?: ((imageRef: string) => string | undefined) | undefined;
+  /** A live read can withdraw a picture while its previous URL is still cached until the next effect. */
+  availablePictures?: ReadonlySet<unknown> | undefined;
   /**
    * A player's source, read on request: its state, and a way to ask for the bytes.
    *
@@ -579,8 +594,9 @@ function BarChart({ props, dataset, state }: RendererProps): ReactElement {
   }
 
   const choice = chosenSeries(state, dataset.rows);
-  const seriesKey =
-    choice.series ?? Object.keys(dataset.rows[0] ?? {}).find((key) => typeof dataset.rows[0]?.[key] === "number") ?? "value";
+  const series = barSeries(props, dataset.rows, choice.series);
+  if (series.length > 1) return <GroupedBarChart title={title} dataset={dataset} series={series} choice={choice} measure={measure} width={width} />;
+  const seriesKey = series[0] ?? "value";
   const points = chartPoints(dataset.rows, seriesKey, (row) => label(row, CATEGORY_KEYS));
   const values = points.map((point) => point.value);
   const geometry = chartGeometry(width, values);
@@ -628,6 +644,100 @@ function BarChart({ props, dataset, state }: RendererProps): ReactElement {
         </div>
         <span className="cc-sr-only" data-chart-summary="true">
           {chartSummary(points)}
+        </span>
+        <TextAlternative rows={dataset.rows} />
+      </>
+    </Frame>
+  );
+}
+
+/**
+ * Bars for several series side by side in each category: "A and B on each benchmark" drawn as one chart.
+ *
+ * Each series keeps its slot in every group, so a missing value is a gap rather than the next series sliding into its
+ * place. The legend names each series beside its tone, every bar's title says its category, series and value, and the
+ * rows stay a table underneath, so no value is known by colour alone.
+ */
+function GroupedBarChart({
+  title,
+  dataset,
+  series,
+  choice,
+  measure,
+  width,
+}: {
+  title: string;
+  dataset: NonNullable<RendererProps["dataset"]>;
+  series: readonly string[];
+  choice: { requested?: string; series?: string; label?: string };
+  measure: (element: HTMLElement | null) => void;
+  width: number;
+}): ReactElement {
+  const t = useT();
+  const groups = barGroups(dataset.rows, series, (row) => label(row, CATEGORY_KEYS));
+  const values = groups.flatMap((group) => group.values.filter((value): value is number => value !== undefined));
+  const geometry = chartGeometry(width, values);
+  const slot = geometry.plotWidth / Math.max(groups.length, 1);
+  const groupWidth = Math.min(slot * 0.8, 56 * series.length);
+  const barWidth = Math.max(groupWidth / series.length - 2, 2);
+  const stride = labelStride(groups.length, geometry.plotWidth);
+  const zero = geometry.zero;
+  const summary = groups
+    .map((group) => `${group.label}: ${series.map((key, index) => `${key} ${group.values[index] ?? "-"}`).join(", ")}`)
+    .join("; ");
+
+  return (
+    <Frame title={title} dataset={dataset} role="chart">
+      <>
+        <SeriesNote choice={choice} />
+        <ul className="cc-xy-legend" aria-label={fillMessage(t("widgets.xyChart.legend"), { title })} data-bar-legend="true">
+          {series.map((key, index) => (
+            <li key={key} className="cc-bar-legend-item">
+              <svg className="cc-xy-key cc-bar-key" viewBox="0 0 12 12" aria-hidden="true" data-slice-tone={index % DONUT_TONES}>
+                <rect className="swatch" x={1} y={1} width={10} height={10} rx={2} />
+              </svg>
+              <span className="cc-xy-legend-name">{key}</span>
+            </li>
+          ))}
+        </ul>
+        <div ref={measure} className="cc-chart-box">
+          <svg className="cc-chart" viewBox={`0 0 ${width} ${CHART_HEIGHT}`} role="img" aria-label={`${title}: ${series.join(", ")}`} data-bar-series={series.length}>
+            <ChartGrid geometry={geometry} />
+            {groups.map((group, groupIndex) => {
+              const center = geometry.left + groupIndex * slot + slot / 2;
+              const start = center - groupWidth / 2;
+              return (
+                <g key={groupIndex} className="datum">
+                  {group.values.map((value, index) => {
+                    if (value === undefined) return null;
+                    const y = geometry.scaleY(value);
+                    return (
+                      <rect
+                        key={series[index]}
+                        className="bar"
+                        data-slice-tone={index % DONUT_TONES}
+                        x={start + index * (groupWidth / series.length) + 1}
+                        y={Math.min(y, zero)}
+                        width={barWidth}
+                        height={Math.abs(zero - y)}
+                        rx={2}
+                      >
+                        <title>{`${group.label} · ${series[index] ?? ""}: ${value}`}</title>
+                      </rect>
+                    );
+                  })}
+                  {groupIndex % stride === 0 && (
+                    <text className="label" x={center} y={CHART_HEIGHT - 6} textAnchor="middle">
+                      {group.label}
+                    </text>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
+        <span className="cc-sr-only" data-chart-summary="true">
+          {summary}
         </span>
         <TextAlternative rows={dataset.rows} />
       </>
@@ -1639,7 +1749,15 @@ function Metrics({ props, dataset }: RendererProps): ReactElement {
               <li key={String(row.id ?? index)} className="cc-metric" data-metric={String(row.id ?? index)}>
                 <span className="cc-metric-label">{String(row.label ?? "")}</span>
                 <span className="cc-metric-value">
-                  {typeof value === "number" ? value : "—"}
+                  {/* The dash is for the eye; a screen reader hears that the figure is unknown, not a bare dash. */}
+                  {typeof value === "number" ? (
+                    value
+                  ) : (
+                    <span data-metric-unknown="true">
+                      <span aria-hidden="true">—</span>
+                      <span className="cc-sr-only">{t("widgets.metrics.unknown")}</span>
+                    </span>
+                  )}
                   {unit !== "" && typeof value === "number" ? <span className="cc-metric-unit">{unit}</span> : null}
                 </span>
                 {hint !== undefined && <span className="cc-metric-hint">{hint}</span>}
@@ -2261,7 +2379,7 @@ function pictureAlts(value: unknown, count: number): string[] {
 }
 
 /** Several pictures seen one at a time, with the controls a keyboard can reach. */
-function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererProps): ReactElement {
+function Carousel({ props, imageUrl, availablePictures, state, onAction, onStateChange }: RendererProps): ReactElement {
   const t = useT();
   const refs = pictureRefs(props.imageRefs);
   const alts = pictureAlts(props.alts, refs.length);
@@ -2274,36 +2392,50 @@ function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererP
   };
   const ref = refs[current];
   const alt = alts[current] ?? "";
-  const url = ref === undefined ? undefined : imageUrl?.(ref);
+  // Missing imports leave holes. Navigation must keep the original indices the graph knows.
+  const urls = refs.map((picture) => availablePictures?.has(picture) === false ? undefined : imageUrl?.(picture));
+  const url = urls[current];
+  const available = urls.flatMap((entry, position) => entry === undefined ? [] : [position]);
+  const previous = available.findLast((position) => position < current) ?? available.at(-1);
+  const next = available.find((position) => position > current) ?? available[0];
 
   return (
     <Frame title={String(props.title ?? t("widgets.carousel.title"))} dataset={undefined} role="media">
-      {refs.length === 0 || url === undefined ? (
+      {previous === undefined || next === undefined ? (
         <Unavailable
           reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
-        <div className="cc-carousel" data-carousel-index={current}>
-          <figure className="cc-image">
-            <img src={url} alt={alt} loading="lazy" decoding="async" data-image-ref={ref} />
-            <figcaption className="cc-freshness">{alt}</figcaption>
-          </figure>
-          {refs.length > 1 && (
-          <div className="cc-carousel-controls">
-            <button
-              type="button"
-              aria-label={t("widgets.carousel.previous")}
-              onClick={() => select(current <= 0 ? refs.length - 1 : current - 1)}
-            >
-              ‹
-            </button>
-            <span className="cc-freshness" aria-live="polite">
-              {current + 1}/{refs.length}
-            </span>
-            <button type="button" aria-label={t("widgets.carousel.next")} onClick={() => select((current + 1) % refs.length)}>
-              ›
-            </button>
-          </div>
+        <div className="cc-carousel" data-carousel-index={current < 0 ? undefined : current}>
+          {current >= 0 && (url === undefined ? (
+            <Unavailable reason={t("widgets.image.notLoaded").replace("{alt}", alt)} />
+          ) : (
+            <figure className="cc-image">
+              <img src={url} alt={alt} loading="lazy" decoding="async" data-image-ref={ref} />
+              <figcaption className="cc-freshness">{alt}</figcaption>
+            </figure>
+          ))}
+          {/* A linked selection can be cleared again. Keep the button that restored its only picture focused. */}
+          {(refs.length > 1 || state?.linkedPicture === true) && (
+            <div className="cc-carousel-controls">
+              <button
+                type="button" aria-label={t("widgets.carousel.previous")}
+                aria-disabled={previous === current || undefined}
+                onClick={() => { if (previous !== current) select(previous); }}
+              >
+                ‹
+              </button>
+              <span className="cc-freshness" aria-live="polite">
+                {current < 0 ? t("widgets.carousel.noSelection") : `${String(current + 1)}/${String(refs.length)}`}
+              </span>
+              <button
+                type="button" aria-label={t("widgets.carousel.next")}
+                aria-disabled={next === current || undefined}
+                onClick={() => { if (next !== current) select(next); }}
+              >
+                ›
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -2318,7 +2450,8 @@ function Carousel({ props, imageUrl, state, onAction, onStateChange }: RendererP
  * the picture it holds did not move.
  */
 function useStoredSelection(state: Record<string, unknown> | undefined, count: number): [number, (next: number) => void] {
-  const stored = readMediaSelection(state, count).selectedIndex;
+  // Only a linked surface can explicitly clear a picture. Missing state still opens at the first picture.
+  const stored = state?.selectedIndex === null ? -1 : readMediaSelection(state, count).selectedIndex;
   const storedKey = `${String(stored)}#${String(state?.viewReset ?? 0)}`;
   const [selected, setSelected] = useState(stored);
   const [syncedKey, setSyncedKey] = useState(storedKey);
@@ -2326,7 +2459,8 @@ function useStoredSelection(state: Record<string, unknown> | undefined, count: n
     setSyncedKey(storedKey);
     setSelected(stored);
   }
-  return [selected, setSelected];
+  // The surface already applies its graph optimistically and can refuse a pick without changing the saved place.
+  return [state?.linkedPicture === true ? stored : selected, setSelected];
 }
 
 /** Why the node refused this widget's last change, said beside it; the widget already draws what the node holds. */
@@ -2340,14 +2474,15 @@ function ViewMessage({ state, name }: { state: Record<string, unknown> | undefin
 }
 
 /** The same pictures as a grid, for when seeing them together is the point. */
-function Gallery({ props, imageUrl, state, onAction, onStateChange }: RendererProps): ReactElement {
+function Gallery({ props, imageUrl, availablePictures, state, onAction, onStateChange }: RendererProps): ReactElement {
   const t = useT();
   const refs = pictureRefs(props.imageRefs);
   const alts = pictureAlts(props.alts, refs.length);
   const [selectedIndex, setSelectedIndex] = useStoredSelection(state, refs.length);
   const shown = refs.flatMap((ref, index) => {
-    const url = imageUrl?.(ref);
-    return url === undefined ? [] : [{ ref, url, alt: alts[index] ?? "" }];
+    const removed = availablePictures?.has(ref) === false;
+    const url = removed ? undefined : imageUrl?.(ref);
+    return !removed && url === undefined ? [] : [{ ref, index, url, alt: alts[index] ?? "" }];
   });
 
   return (
@@ -2357,28 +2492,35 @@ function Gallery({ props, imageUrl, state, onAction, onStateChange }: RendererPr
           reason={t("widgets.image.notLoaded").replace("{alt}", alts.filter((entry) => entry !== "").join(" · "))}
         />
       ) : (
-        <ul className="cc-gallery" data-gallery-count={shown.length}>
+        <ul className="cc-gallery" data-gallery-count={shown.filter((picture) => picture.url !== undefined).length}>
           {shown.map((picture) => {
-            const index = refs.indexOf(picture.ref);
-            const selected = index === selectedIndex;
+            const { index, url, alt } = picture;
+            const label = alt || fillMessage(t("widgets.gallery.pictureOf"), { number: String(index + 1), count: String(refs.length) });
+            // Keep the same button when a focused picture disappears. It can be left with Tab but no longer acts.
+            const missing = url === undefined;
             return (
             <li key={picture.ref}>
               <figure className="cc-image">
                 {/* The button holds only the picture: a figure and its caption are not phrasing content. */}
                 <button
                   type="button"
-                  className="cc-gallery-select"
-                  aria-label={picture.alt || fillMessage(t("widgets.gallery.pictureOf"), { number: String(index + 1), count: String(refs.length) })}
-                  aria-pressed={selected}
+                  className={missing ? "cc-gallery-missing cc-freshness" : "cc-gallery-select"}
+                  aria-label={missing ? undefined : label}
+                  aria-pressed={missing ? undefined : index === selectedIndex}
+                  aria-disabled={missing || undefined}
+                  tabIndex={missing ? -1 : undefined}
                   onClick={() => {
+                    if (missing) return;
                     setSelectedIndex(index);
                     onStateChange?.({ selectedIndex: index });
                     onAction?.("media.select", { selectedIndex: index });
                   }}
                 >
-                  <img src={picture.url} alt={picture.alt} loading="lazy" decoding="async" data-image-ref={picture.ref} />
+                  {missing ? t("widgets.image.notLoaded").replace("{alt}", label) : (
+                    <img src={url} alt={alt} loading="lazy" decoding="async" data-image-ref={picture.ref} />
+                  )}
                 </button>
-                {picture.alt !== "" && <figcaption className="cc-freshness">{picture.alt}</figcaption>}
+                {!missing && alt !== "" && <figcaption className="cc-freshness">{alt}</figcaption>}
               </figure>
             </li>
             );
@@ -3447,6 +3589,7 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
 function StandaloneField({
   props,
   state,
+  adjustment,
   onAction,
   onStateChange,
   event,
@@ -3469,6 +3612,7 @@ function StandaloneField({
       </Frame>
     );
   }
+  if (adjustment) return <AdjustmentField field={field} adjustment={adjustment} controlId={controlId} />;
   const problem = checkFieldValue(field, value);
   return (
     <div className="cc-card" data-widget-role={role}>
@@ -3498,6 +3642,89 @@ function ChoiceControl(props: RendererProps): ReactElement {
 
 function InputControl(props: RendererProps): ReactElement {
   return <StandaloneField {...props} event="input.change" role="input" />;
+}
+
+function calculatedText(feed: GraphCalculation, input: number, locale: string): string {
+  const result = graphCalculationValue(feed, input);
+  if (result === undefined) return "—";
+  if (typeof result === "string") return result;
+  const amount = new Intl.NumberFormat(locale, { maximumSignificantDigits: 15 }).format(result);
+  return feed.op === "scale" && feed.unit !== undefined ? `${amount} ${feed.unit}` : amount;
+}
+
+/** Dragging changes a draft only. Apply and Undo both send exactly one ordinary, revisioned input event. */
+function AdjustmentField({ field, adjustment, controlId }: {
+  field: FormField;
+  adjustment: NonNullable<RendererProps["adjustment"]>;
+  controlId: string;
+}): ReactElement {
+  const t = useT();
+  const locale = useLocale();
+  const { current, previous, calculations, snapshot, commit } = adjustment;
+  const form = useRef<HTMLFormElement>(null);
+  const [draft, setDraft] = useSurfaceViewState<{ base: number; value: unknown } | undefined>("adjustment", undefined);
+  // A change from another client replaces an obsolete preview. A sibling changing its own key does not.
+  if (draft !== undefined && draft.base !== current) setDraft(undefined);
+  const value = draft?.base === current ? draft.value : current;
+  const dirty = value !== current;
+  const issue = checkFieldValue({ ...field, required: true }, value);
+  const valid = issue === undefined && typeof value === "number" && calculations.every((feed) => graphCalculationValue(feed, value) !== undefined);
+  const reset = () => {
+    form.current?.querySelector("input")?.focus({ preventScroll: true });
+    setDraft(undefined);
+  };
+  return (
+    <div className="cc-card" data-widget-role="input">
+      <form ref={form} className="cc-card-body" noValidate
+        onSubmit={(event) => {
+          event.preventDefault();
+          if (!dirty || !valid || !commit) return;
+          reset();
+          commit(value);
+        }}
+        onKeyDown={(event) => {
+          if (event.key !== "Escape" || !dirty) return;
+          event.preventDefault();
+          event.stopPropagation();
+          reset();
+        }}
+      >
+        <FieldControl field={field} value={value} controlId={controlId} disabled={!commit}
+          error={issue ? fieldProblemText(t, issue) : valid ? undefined : t("widgets.adjustment.overflow")}
+          onChange={(next) => setDraft({ base: current, value: next })}
+          onBlur={() => { if (!dirty) setDraft(undefined); }}
+        />
+        {snapshot && <p className="cc-field-help">{t("widgets.adjustment.local")}</p>}
+        <div role="status" className="cc-details-box" data-adjustment-preview="">
+          {dirty && valid && (
+            <>
+              <p className="cc-field-help">{t("widgets.adjustment.preview").replace("{value}", String(current))}</p>
+              <dl className="cc-details">
+                {calculations.map((feed) => (
+                  <div key={feed.label} className="cc-details-row">
+                    <dt>{feed.label}</dt>
+                    <dd>{calculatedText(feed, current, locale)} → {calculatedText(feed, value, locale)}</dd>
+                  </div>
+                ))}
+              </dl>
+            </>
+          )}
+        </div>
+        {dirty ? (
+          <div className="cc-card-actions">
+            <button className="cc-action" data-emphasis="primary" type="submit" disabled={!valid || !commit}>{t("widgets.adjustment.apply")}</button>
+            <button className="cc-action" type="button" onClick={reset}>{t("widgets.adjustment.cancel")}</button>
+          </div>
+        ) : previous !== current && commit && (
+          <div className="cc-card-actions">
+            <button className="cc-action" type="button" onClick={() => { reset(); commit(previous); }}>
+              {t("widgets.adjustment.undo").replace("{value}", String(previous))}
+            </button>
+          </div>
+        )}
+      </form>
+    </div>
+  );
 }
 
 /** How long typing has to pause before a search settles. */
@@ -4867,7 +5094,11 @@ function MapCanvas({ map, title, state, onAction, onStateChange, mapTiles }: Ren
       case "p": case "P": select(stepFeature(map.features, selectedId, -1), true); break;
       case "Escape":
         if (selectedId === undefined) handled = false;
-        else select(undefined, false);
+        else {
+          // Clear the map first. A second Escape can close the expanded surface containing it.
+          event.stopPropagation();
+          select(undefined, false);
+        }
         break;
       default: handled = false;
     }
@@ -5454,8 +5685,9 @@ function ProgressCardView({ props, statedAt, sample }: RendererProps): ReactElem
   );
 }
 
-function DetailsCardView({ props, statedAt, sample }: RendererProps): ReactElement {
+function DetailsCardView({ props, calculatedFacts, statedAt, sample }: RendererProps): ReactElement {
   const t = useT();
+  const locale = useLocale();
   const content = useMemo(() => readStatusCard("details", props), [props]);
   const title = typeof props.title === "string" && props.title !== "" ? props.title : t("widgets.details.title");
   if (content?.kind !== "details") {
@@ -5478,6 +5710,24 @@ function DetailsCardView({ props, statedAt, sample }: RendererProps): ReactEleme
             </div>
           ))}
         </dl>
+        {calculatedFacts && calculatedFacts.length > 0 && (
+          <>
+            <p className="cc-field-help">{t("widgets.adjustment.calculated")}</p>
+            <dl className="cc-details" aria-live="polite">
+              {calculatedFacts.map(({ feed, value }) => (
+                <div key={feed.label} className="cc-details-row" data-calculated-item={feed.label}>
+                  <dt>{feed.label}</dt>
+                  <dd>
+                    <strong>{calculatedText(feed, value, locale)}</strong>
+                    <div className="cc-field-help">
+                      {String(value)} {feed.op === "scale" ? `× ${String(feed.factor)}` : `${value === feed.expected ? "=" : "≠"} ${String(feed.expected)}`}
+                    </div>
+                  </dd>
+                </div>
+              ))}
+            </dl>
+          </>
+        )}
       </div>
       <Provenance asOf={content.card.asOf} stated={false} statedAt={statedAt} sample={sample} />
     </Frame>

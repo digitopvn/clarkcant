@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -9,6 +9,7 @@ import { FakePiAdapter } from "@clarkcant/pi-adapter";
 import { messagesSince } from "@clarkcant/storage";
 
 import { type ProviderAuthPort, ProviderSignIns, providerAuthPort } from "../src/application/provider-sign-in.ts";
+import { createWidgetDevSessions } from "../src/application/widget-dev-sessions.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
@@ -61,6 +62,17 @@ async function createConversation(title: string): Promise<string> {
   const response = await call("POST", "/conversations", { title });
   expect(response.status).toBe(201);
   return (response.body as { conversationId: string }).conversationId;
+}
+
+/** The app-intent audit records written so far, as the kind, the tab when there is one, and where the request came from. */
+function appIntentRecords(): { kind: string; tab?: string; source: string }[] {
+  const rows = services.runtime.db.prepare("SELECT document FROM events WHERE kind = ? ORDER BY source_sequence").all("app.intent") as {
+    document: string;
+  }[];
+  return rows.map((row) => {
+    const document = JSON.parse(row.document) as { kind: string; tab?: string; source: string };
+    return { kind: document.kind, ...(document.tab === undefined ? {} : { tab: document.tab }), source: document.source };
+  });
 }
 
 /** Sends the command and answers with the host's reply: its sentence and its card, if it carries one. */
@@ -129,6 +141,27 @@ describe("slash commands in a conversation", () => {
     expect(high?.actions).toEqual([]);
   });
 
+  it("names the unset level auto, in the same words as the statusline, without making it a level of its own", async () => {
+    const id = await createConversation("suy nghĩ");
+    const vi = await command(id, "/thinking");
+    expect(vi.text).toContain("tự động");
+    expect(vi.card?.rows.find((row) => row.rowId === "default")?.label).toBe("Tự động (mặc định của model)");
+
+    expect((await call("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
+    const en = await command(id, "/thinking");
+    expect(en.text).toContain("Thinking level now: auto");
+    const auto = en.card?.rows.find((row) => row.rowId === "default");
+    expect(auto?.label).toBe("Auto (model default)");
+    expect(auto?.current).toBe(true);
+    // The explicit efforts keep their own names, and choosing auto still clears the level rather than sending "auto".
+    expect(en.card?.rows.map((row) => row.rowId)).toEqual(["default", "off", "minimal", "low", "medium", "high", "xhigh", "max"]);
+
+    await command(id, "/thinking high");
+    const cleared = await command(id, "/thinking auto");
+    expect(cleared.text).toBe("Thinking is back to auto: from the next turn, the model uses its own default.");
+    expect((await command(id, "/thinking")).card?.rows.find((row) => row.current === true)?.rowId).toBe("default");
+  });
+
   it("refuses an unknown thinking level by naming the ones there are", async () => {
     const id = await createConversation("suy nghĩ");
     const { text, card } = await command(id, "/thinking turbo");
@@ -136,6 +169,108 @@ describe("slash commands in a conversation", () => {
     expect(card).toBeUndefined();
     expect(text).toContain("turbo");
     expect(text).toContain("high");
+  });
+
+  it("answers /settings with the host's own decision to open Settings, on a tab when one is named", async () => {
+    const id = await createConversation("cài đặt");
+    const plain = await command(id, "/settings");
+    expect(plain.body["appIntent"]).toEqual({ kind: "intent", intent: { kind: "settings.open" }, requiresConfirmation: false, readBack: "Tôi mở Settings nhé." });
+    expect(plain.text).toBe("Tôi mở Settings nhé.");
+    expect(plain.card).toBeUndefined();
+
+    // A tab by its id, by its Vietnamese words with or without marks, and after the word "tab".
+    for (const [argument, tab] of [["ai", "ai"], ["thiết bị", "devices"], ["Kiem Soat", "control"], ["tab memory", "memory"]] as const) {
+      const named = await command(id, `/settings ${argument}`);
+      expect(named.body["appIntent"]).toMatchObject({ kind: "intent", intent: { kind: "settings.tab", tab }, requiresConfirmation: false });
+    }
+
+    // The command is not stored as the person's message, and the conversation keeps everything it had.
+    expect(messagesSince(services.runtime.db, id, 0, 40).filter((message) => message.role === "user")).toHaveLength(0);
+  });
+
+  it("refuses a Settings tab that does not exist by naming the ones there are, and opens nothing", async () => {
+    const id = await createConversation("cài đặt");
+    const { body, text } = await command(id, "/settings billing");
+
+    expect(body["appIntent"]).toBeUndefined();
+    expect(text).toContain("billing");
+    // Named by the labels the Vietnamese panel shows, not by ids the person never sees.
+    expect(text).toContain("Trải nghiệm, AI & Định tuyến, Kiểm soát, Tiện ích, Thiết bị & Giọng nói, Bộ nhớ, Nhà phát triển");
+    expect(appIntentRecords()).toEqual([]);
+  });
+
+  it("opens the tab a Vietnamese or English label word names", async () => {
+    const id = await createConversation("cài đặt");
+    for (const [argument, tab] of [["bộ nhớ", "memory"], ["giọng nói", "devices"], ["routing", "ai"], ["AI & Routing", "ai"], ["Nhà phát triển", "developer"]] as const) {
+      const named = await command(id, `/settings ${argument}`);
+      expect(named.body["appIntent"], argument).toMatchObject({ kind: "intent", intent: { kind: "settings.tab", tab } });
+    }
+    expect((await command(id, "/settings bộ nhớ")).text).toBe("Tôi mở Settings ở tab Bộ nhớ nhé.");
+  });
+
+  it("writes the same app-intent record for /settings and /new as typed \"open settings\" does", async () => {
+    const id = await createConversation("cài đặt");
+    await command(id, "mở cài đặt");
+    await command(id, "/settings");
+    await command(id, "/settings bộ nhớ");
+    await command(id, "/new");
+    expect(appIntentRecords()).toEqual([
+      { kind: "settings.open", source: "chat" },
+      { kind: "settings.open", source: "chat" },
+      { kind: "settings.tab", tab: "memory", source: "chat" },
+      { kind: "nav.home", source: "chat" },
+    ]);
+  });
+
+  it("answers /settings sent while a reply is being written through the same decision, and leaves other commands to the conversation", async () => {
+    const id = await createConversation("cài đặt");
+    const ask = async (text: string) => (await call("POST", "/app-intents", { text, source: "chat", conversationId: id })).body as { decision: Record<string, unknown> };
+
+    expect((await ask("/settings")).decision).toMatchObject({ kind: "intent", intent: { kind: "settings.open" } });
+    expect((await ask("/settings giọng nói")).decision).toMatchObject({ kind: "intent", intent: { kind: "settings.tab", tab: "devices" } });
+    expect((await ask("/new")).decision).toMatchObject({ kind: "intent", intent: { kind: "nav.home" } });
+    const refused = (await ask("/settings billing")).decision;
+    expect(refused["kind"]).toBe("refused");
+    expect(refused["say"]).toContain("Bộ nhớ");
+    // Not an app intent: the composer keeps it and says it waits for the reply.
+    expect((await ask("/thinking high")).decision).toEqual({ kind: "none" });
+    expect(appIntentRecords()).toEqual([
+      { kind: "settings.open", source: "chat" },
+      { kind: "settings.tab", tab: "devices", source: "chat" },
+      { kind: "nav.home", source: "chat" },
+    ]);
+  });
+
+  it("says on /new that the conversation left is kept, and, during a reply, that the reply goes on there", async () => {
+    const id = await createConversation("trước");
+    const sent = await command(id, "/new");
+    expect(sent.text).toBe("Đã mở cuộc trò chuyện mới. Cuộc trước vẫn được giữ; mở lại bất cứ lúc nào bằng /sessions.");
+    expect(sent.body["appIntent"]).toMatchObject({ readBack: sent.text });
+
+    // Clark is still answering in this conversation: the turn is not stopped, and the read-back says where it goes on.
+    services.turnControl = { running: () => [id] } as unknown as NonNullable<NodeServices["turnControl"]>;
+    const ask = async (text: string) => (await call("POST", "/app-intents", { text, source: "chat", conversationId: id })).body as { decision: Record<string, unknown> };
+    expect((await ask("/new")).decision).toMatchObject({
+      kind: "intent",
+      intent: { kind: "nav.home" },
+      readBack: "Đã mở cuộc trò chuyện mới. Clark vẫn đang viết nốt câu trả lời ở cuộc trước, cuộc đó vẫn được giữ; mở lại bất cứ lúc nào bằng /sessions.",
+    });
+    expect((await call("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
+    expect((await ask("/new")).decision["readBack"]).toBe(
+      "Started a new conversation. Clark is still finishing the reply in the previous one, which is kept; reopen it any time with /sessions.",
+    );
+  });
+
+  it("reads /settings back in English when the person's language is English", async () => {
+    const id = await createConversation("settings");
+    expect((await call("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
+
+    const { body, text } = await command(id, "/settings devices");
+    expect(text).toBe("Opening Settings on the Devices & Voice tab.");
+    expect(body["appIntent"]).toMatchObject({ intent: { kind: "settings.tab", tab: "devices" }, readBack: text });
+    expect((await command(id, "/settings nowhere")).text).toBe(
+      'Settings has no tab "nowhere". Tabs: Experience, AI & Routing, Control, Extensions, Devices & Voice, Memory, Developer. Type /settings to open Settings.',
+    );
   });
 
   it("asks for the request when /background has none", async () => {
@@ -165,6 +300,52 @@ describe("slash commands in a conversation", () => {
     expect(fake).toBeDefined();
     expect(fake?.actions).toEqual([]);
     expect(fake?.note ?? "").not.toBe("");
+  });
+
+  it("says plainly on /develop when the node is not running widget dev sessions", async () => {
+    const id = await createConversation("phát triển");
+    const { text, card } = await command(id, "/develop");
+
+    expect(card).toBeUndefined();
+    expect(text.length).toBeGreaterThan(0);
+  });
+
+  it("offers on /develop to choose a folder, and on /develop <folder> to develop that one, with the sessions there are", async () => {
+    services.widgetDev = createWidgetDevSessions(() => services, { watch: false });
+    try {
+      const id = await createConversation("phát triển");
+      const plain = await command(id, "/develop");
+      expect(plain.card).toMatchObject({ command: "develop", owner: "host" });
+      expect(plain.card?.rows.map((row) => row.rowId)).toEqual(["choose"]);
+      expect(plain.card?.rows[0]?.actions).toEqual([expect.objectContaining({ tone: "primary", action: { kind: "develop-folder" } })]);
+
+      const typed = join(dir, "projects", "đồng hồ");
+      mkdirSync(typed, { recursive: true });
+      // The card names the folder as it resolves on the node.
+      const folder = realpathSync.native(typed);
+      const named = await command(id, `/develop ${typed}`);
+      expect(named.card?.rows.map((row) => row.rowId)).toEqual(["proposed", "choose"]);
+      expect(named.card?.rows[0]).toMatchObject({ label: folder, actions: [{ action: { kind: "develop-folder", root: folder } }] });
+      // The card only offers: nothing starts until the person presses it.
+      expect(services.widgetDev.list()).toEqual([]);
+    } finally {
+      await services.widgetDev.close();
+    }
+  });
+
+  it("lists on /develop forget the folders Clark may develop in because the person chose them, and says when there are none", async () => {
+    services.widgetDev = createWidgetDevSessions(() => services, { watch: false });
+    try {
+      const id = await createConversation("thu hồi");
+      const { text, card } = await command(id, "/develop Forget");
+      expect(card).toMatchObject({ command: "develop", owner: "host", rows: [] });
+      expect(card?.empty ?? "").not.toBe("");
+      expect(text.length).toBeGreaterThan(0);
+      // The word is the command's, not a folder: nothing is offered to develop.
+      expect(card?.rows.some((row) => row.rowId === "proposed")).toBe(false);
+    } finally {
+      await services.widgetDev.close();
+    }
   });
 });
 
@@ -301,6 +482,20 @@ describe("provider sign-in routes", () => {
     expect(listed.providers.find((entry) => entry.providerId === "fake-other")?.configured).toBe(false);
   });
 
+  it("lists the sign-ins still running, so a surface opened again shows the one it left, and drops one once it ends", async () => {
+    const started = await call("POST", "/providers/fake-other/sign-in", { method: "oauth" });
+    const { signInId } = started.body as ProviderSignInView;
+    await waitFor(signInId, "waiting");
+
+    const listed = await call("GET", "/providers/sign-ins");
+    expect(listed.status).toBe(200);
+    const running = (listed.body as { signIns: ProviderSignInView[] }).signIns;
+    expect(running).toEqual([expect.objectContaining({ signInId, providerId: "fake-other", method: "oauth", state: "waiting" })]);
+
+    await call("POST", `/providers/sign-ins/${signInId}/cancel`, {});
+    expect(((await call("GET", "/providers/sign-ins")).body as { signIns: ProviderSignInView[] }).signIns).toEqual([]);
+  });
+
   it("refuses to sign out of a key that comes from the environment, saying where it lives", async () => {
     const response = await call("POST", "/providers/fake/sign-out", {});
     expect(response.status).toBe(409);
@@ -316,6 +511,7 @@ describe("provider sign-in routes", () => {
     expect(isPersonOnlyRoute("GET", "/providers/auth")).toBe(false);
     expect(isPersonOnlyRoute("POST", "/providers/fake/sign-in")).toBe(true);
     expect(isPersonOnlyRoute("POST", "/providers/fake/sign-out")).toBe(true);
+    expect(isPersonOnlyRoute("GET", "/providers/sign-ins")).toBe(true);
     expect(isPersonOnlyRoute("GET", "/providers/sign-ins/x")).toBe(true);
     expect(isPersonOnlyRoute("POST", "/providers/sign-ins/x/answer")).toBe(true);
   });

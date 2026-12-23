@@ -79,7 +79,7 @@ describe("the work supervisor admits background work against a per-node limit", 
     const b = submit(supervisor, "conv-a", second.run);
     if (!a.accepted || !b.accepted) throw new Error("both should be admitted");
 
-    expect(supervisor.cancel(a.workId)).toBe("stopped");
+    expect(supervisor.cancel(a.workId)).toBe("requested");
     await flush();
 
     expect(first.aborted()).toBeInstanceOf(WorkAbort);
@@ -87,6 +87,20 @@ describe("the work supervisor admits background work against a per-node limit", 
     const states = Object.fromEntries(supervisor.list({ includeFinished: true }).map((view) => [view.workId, view.state]));
     expect(states[a.workId]).toBe("stopped");
     expect(states[b.workId]).toBe("running");
+  });
+
+  it("counts a running worker and a queued worker only once across overlapping stops", async () => {
+    const supervisor = createWorkSupervisor({ now: () => AT, backgroundLimit: () => 1 });
+    const first = heldRun();
+    const second = heldRun();
+    submit(supervisor, "conv-a", first.run);
+    submit(supervisor, "conv-a", second.run);
+
+    expect(supervisor.cancelBackground()).toBe(2);
+    expect(supervisor.cancelBackground("shutdown")).toBe(0);
+    await flush();
+    expect(first.aborted()).toMatchObject({ cause_: "stopped" });
+    expect(supervisor.background()).toMatchObject({ running: 0, queued: 0 });
   });
 
   it("refuses in words when the queue is full, and names what is running", () => {
@@ -217,6 +231,27 @@ describe("the work supervisor admits background work against a per-node limit", 
 
     expect(moves).toEqual(["opened:queued:false", "running", "done"]);
   });
+
+  it("keeps work stoppable without sending a request text field to the journal", async () => {
+    const opened: Parameters<WorkJournal["opened"]>[0][] = [];
+    const moves: string[] = [];
+    const journal: WorkJournal = {
+      opened: (entry) => opened.push(entry),
+      moved: (_workId, state) => moves.push(state),
+    };
+    const supervisor = createWorkSupervisor({ now: () => AT, journal });
+    const held = heldRun();
+    const run = supervisor.submitBackground({ conversationId: "conv-a", title: "Review selected change", run: held.run });
+    if (!run.accepted) throw new Error("review should run");
+
+    expect(supervisor.cancel(run.workId)).toBe("requested");
+    await flush();
+
+    expect(opened[0]).toMatchObject({ workId: run.workId, state: "queued" });
+    expect(opened[0]).not.toHaveProperty("requestText");
+    expect(held.aborted()).toMatchObject({ cause_: "stopped" });
+    expect(moves).toEqual(["running", "stopped"]);
+  });
 });
 
 describe("the work supervisor lists and stops every kind of work through one path", () => {
@@ -242,8 +277,24 @@ describe("the work supervisor lists and stops every kind of work through one pat
 
     expect(supervisor.list().map((view) => view.kind).sort()).toEqual(["background", "command"]);
     expect(supervisor.list({ conversationId: "conv-a" }).map((view) => view.workId)).toEqual(["cmd-1"]);
-    expect(supervisor.cancel("cmd-1")).toBe("stopped");
+    expect(supervisor.cancel("cmd-1")).toBe("requested");
     expect(stopped).toEqual(["cmd-1"]);
+  });
+
+  it("does not signal either owner of an ambiguous id", async () => {
+    const supervisor = createWorkSupervisor({ now: () => AT });
+    const held = heldRun();
+    const background = submit(supervisor, "conv-a", held.run);
+    if (!background.accepted) throw new Error("background should run");
+    const stopped: string[] = [];
+    supervisor.addSource(source("task", [
+      { workId: background.workId, kind: "task", title: "report", state: "running", startedAt: AT },
+    ], stopped));
+    expect(supervisor.cancel(background.workId)).toBe("ambiguous");
+    expect(stopped).toEqual([]);
+    expect(held.aborted()).toBeUndefined();
+    held.release();
+    await flush();
   });
 
   it("unregisters a source", () => {

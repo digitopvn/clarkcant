@@ -4,6 +4,11 @@ import { DatabaseSync } from "node:sqlite";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { widgetInstanceSchema, widgetSnapshotSchema } from "../../../packages/contracts/src/index.ts";
+import { PRESENTATION_RETENTION } from "../../../packages/conversation-client/src/presentation-retention.ts";
+import { definitionDigest } from "../../../packages/widget-host/src/index.ts";
+import { IMAGE } from "../../../packs/data-canvas/src/index.ts";
+
 /**
  * A conversation far longer than one timeline page, in a real browser against a real node.
  *
@@ -27,10 +32,16 @@ const FOLD_AT = 1_100;
 /** Generous for a 720px screen with a screen of rows mounted on either side; the history holds 1,200. */
 const MOUNTED_BOUND = 90;
 
+function identity(): { localToken: string; nodeId: string; ownerPrincipalId: string } {
+  const parsed = JSON.parse(readFileSync(join(DATA_DIR, "identity.json"), "utf8")) as Record<string, unknown>;
+  const { localToken, nodeId, ownerPrincipalId } = parsed;
+  if (typeof localToken !== "string" || localToken === "") throw new Error("no local token for the e2e node");
+  if (typeof nodeId !== "string" || typeof ownerPrincipalId !== "string") throw new Error("the e2e node's identity names no node or owner");
+  return { localToken, nodeId, ownerPrincipalId };
+}
+
 function token(): string {
-  const parsed = JSON.parse(readFileSync(join(DATA_DIR, "identity.json"), "utf8")) as { localToken?: unknown };
-  if (typeof parsed.localToken !== "string" || parsed.localToken === "") throw new Error("no local token for the e2e node");
-  return parsed.localToken;
+  return identity().localToken;
 }
 
 async function api<T>(method: string, path: string, body?: unknown): Promise<T> {
@@ -50,10 +61,23 @@ function wording(sequence: number): string {
   return `Tin nhắn số ${String(sequence)}. ${filler}`.trim();
 }
 
-/** A conversation with `MESSAGES` stored messages, written straight into the node's store in one transaction. */
-async function seedConversation(): Promise<{ conversationId: string; idOf: (sequence: number) => string }> {
+interface SeededMessage {
+  role: "user" | "assistant";
+  blocks: Record<string, unknown>[];
+}
+
+/**
+ * A conversation with `count` stored messages, written straight into the node's store in one transaction.
+ *
+ * `write` gives each message its role and blocks, and may write the records a block names (an instance, a snapshot)
+ * through the same open store, so a message and what it draws land together.
+ */
+async function seed(
+  count: number,
+  write: (input: { db: DatabaseSync; sequence: number; messageId: string; createdAt: string }) => SeededMessage,
+  run = Date.now().toString(36),
+): Promise<{ conversationId: string; idOf: (sequence: number) => string }> {
   const conversation = await api<{ conversationId: string }>("POST", "/conversations", { title: "long conversation" });
-  const run = Date.now().toString(36);
   const idOf = (sequence: number): string => `msg_long_${run}_${String(sequence)}`;
   const db = new DatabaseSync(join(DATA_DIR, "node.sqlite"));
   try {
@@ -62,14 +86,10 @@ async function seedConversation(): Promise<{ conversationId: string; idOf: (sequ
        VALUES (?, ?, ?, ?, NULL, 'accepted', ?, ?, ?)`,
     );
     db.exec("BEGIN");
-    for (let sequence = 1; sequence <= MESSAGES; sequence += 1) {
+    for (let sequence = 1; sequence <= count; sequence += 1) {
       const messageId = idOf(sequence);
-      const role = sequence % 2 === 1 ? "user" : "assistant";
       const createdAt = new Date(Date.UTC(2026, 9, 1, 0, 0, sequence)).toISOString();
-      const blocks =
-        sequence === FOLD_AT
-          ? [{ type: "reasoning", content: "Suy luận được ghi lại cho hàng có thể mở ra." }, { type: "text", format: "markdown", content: wording(sequence) }]
-          : [{ type: "text", format: "markdown", content: wording(sequence) }];
+      const { role, blocks } = write({ db, sequence, messageId, createdAt });
       insert.run(
         messageId,
         conversation.conversationId,
@@ -93,6 +113,30 @@ async function seedConversation(): Promise<{ conversationId: string; idOf: (sequ
     db.close();
   }
   return { conversationId: conversation.conversationId, idOf };
+}
+
+/** A conversation of `MESSAGES` text messages, one of them holding a fold a person can open. */
+async function seedConversation(): Promise<{ conversationId: string; idOf: (sequence: number) => string }> {
+  return seed(MESSAGES, ({ sequence }) => ({
+    role: sequence % 2 === 1 ? "user" : "assistant",
+    blocks:
+      sequence === FOLD_AT
+        ? [{ type: "reasoning", content: "Suy luận được ghi lại cho hàng có thể mở ra." }, { type: "text", format: "markdown", content: wording(sequence) }]
+        : [{ type: "text", format: "markdown", content: wording(sequence) }],
+  }));
+}
+
+/**
+ * Every row of it is mounted: no spacer stands for a row, so no estimate of a row's height catching up with what was
+ * measured moves the view, and the moves a test makes are the only ones.
+ */
+const SHORT_MESSAGES = 40;
+
+async function seedShortConversation(): Promise<{ conversationId: string; idOf: (sequence: number) => string }> {
+  return seed(SHORT_MESSAGES, ({ sequence }) => ({
+    role: sequence % 2 === 1 ? "user" : "assistant",
+    blocks: [{ type: "text", format: "markdown", content: wording(sequence) }],
+  }));
 }
 
 async function openConversation(page: Page, conversationId: string): Promise<void> {
@@ -533,4 +577,728 @@ test("a row that arrived is announced once, and not again when it is mounted aga
   await expect(row(page, asked.messageId)).toHaveAttribute("aria-live", "off");
   await expect(row(page, asked.messageId)).toHaveAttribute("data-enter", "none");
   await expect(row(page, answered.messageId)).not.toHaveAttribute("aria-live", "off");
+});
+
+test("an answer drawn before the browser reports a scroll up does not take the reader back down", async ({ page }) => {
+  const { conversationId } = await seedConversation();
+  await openConversation(page, conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-total", "200");
+  // The scripted proposal: a card whose answer, once decided, is a message more in the transcript.
+  await page.locator("[data-composer]").fill("chạy lệnh thử");
+  await page.locator("[data-send]").click();
+  const card = page.locator('[data-host-card="approval"][data-decision="pending"]').last();
+  await expect(card).toBeVisible({ timeout: 20_000 });
+  await settle(page);
+
+  // The decision's answer is held, so it arrives at a moment this test chooses.
+  let release = (): void => undefined;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let answered = false;
+  await page.route("**/approvals/*/decide", async (route) => {
+    await held;
+    await route.continue();
+    answered = true;
+  });
+  await card.locator("[data-deny]").click();
+  // The reader is at the bottom, following, and the browser has said so.
+  await scroller(page).evaluate((node) => node.scrollTo({ top: node.scrollHeight, behavior: "instant" }));
+  await settle(page);
+
+  // A browser reports a scroll on its next frame, so an answer can be drawn between a scroll and its report: what a
+  // reader's scroll up, or a `scrollIntoView` before a press, looks like when the answer lands in that gap. The report
+  // is held back here until the answer is drawn.
+  await holdScrollReports(page);
+  await scroller(page).evaluate((node) => node.scrollTo({ top: node.scrollTop - 900, behavior: "instant" }));
+  const reading = await rowBeingRead(page);
+  release();
+  await expect.poll(() => answered).toBe(true);
+  await expect(page.locator('[data-tool-name="decide_approval"]').last()).toBeAttached({ timeout: 20_000 });
+  await settle(page);
+  expect(Math.abs((await topOf(page, reading.id)) - reading.top)).toBeLessThanOrEqual(2);
+
+  // Once the scroll is reported, the answer counts as arrived below the reader, so the way back to it is offered.
+  await releaseScrollReports(page);
+  await expect(page.locator("[data-jump-latest]")).toBeVisible();
+});
+
+/** How far the view is above the bottom of the transcript. */
+async function distanceToBottom(page: Page): Promise<number> {
+  return scroller(page).evaluate((node) => Math.max(0, node.scrollHeight - node.scrollTop - node.clientHeight));
+}
+
+/**
+ * Hold back every scroll report until `releaseScrollReports`: a browser reports a scroll on its next frame, and this is
+ * what a page looks like when something is drawn inside that gap.
+ */
+async function holdScrollReports(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    // SAFETY: a switch this spec reads; nothing in the application reads it.
+    const holder = window as unknown as { __holdScrollReports?: boolean };
+    holder.__holdScrollReports = true;
+    document.addEventListener(
+      "scroll",
+      (event) => {
+        if (holder.__holdScrollReports === true) event.stopImmediatePropagation();
+      },
+      { capture: true },
+    );
+  });
+}
+
+async function releaseScrollReports(page: Page): Promise<void> {
+  await scroller(page).evaluate((node) => {
+    (window as unknown as { __holdScrollReports?: boolean }).__holdScrollReports = false;
+    node.dispatchEvent(new Event("scroll"));
+  });
+}
+
+/**
+ * Collapse the rows just above the screen, at least 200px of them, as folds closing or pictures failing to load would,
+ * and return how far that moved the view up: the transcript keeps the row being read in place, so the view goes up with
+ * what shrank.
+ *
+ * With `growBelow`, the streamed reply below is made taller by more than that in the same task, so the two changes land
+ * in one layout and the view is never at the bottom for the browser to pull up: the move is the transcript's own.
+ */
+async function collapseRowsAbove(page: Page, { growBelow = false } = {}): Promise<number> {
+  const before = await scroller(page).evaluate((node) => node.scrollTop);
+  const collapsed = await scroller(page).evaluate((node, grow) => {
+    const top = node.getBoundingClientRect().top;
+    const above = [...node.querySelectorAll<HTMLElement>("[data-row-id]")].filter((slot) => slot.getBoundingClientRect().bottom <= top);
+    // Every height is read before anything is changed: a read after a change would lay the page out in between.
+    const hidden: HTMLElement[] = [];
+    let height = 0;
+    for (const slot of above.reverse()) {
+      const content = slot.querySelector<HTMLElement>(".cc-row");
+      if (content === null) continue;
+      height += content.getBoundingClientRect().height;
+      hidden.push(content);
+      if (height >= 200) break;
+    }
+    const live = grow ? node.querySelector<HTMLElement>("[data-live]") : null;
+    if (grow && live === null) throw new Error("no reply is being written");
+    for (const content of hidden) content.style.display = "none";
+    if (live !== null) live.style.paddingBottom = `${String(height + 200)}px`;
+    return height;
+  }, growBelow);
+  expect(collapsed).toBeGreaterThanOrEqual(200);
+  await settle(page);
+  return before - (await scroller(page).evaluate((node) => node.scrollTop));
+}
+
+test("rows above the screen collapsing while a reply arrives do not stop the transcript following it", async ({ page }) => {
+  const { conversationId } = await seedConversation();
+  await scriptReply(page);
+  await openConversation(page, conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-total", "200");
+  await startReply(page);
+
+  // The rows above collapse, and the reply goes on, before the browser reports the moves that kept the row being read in
+  // place. Those moves are the transcript's, not the reader's: the reader never left the bottom.
+  await holdScrollReports(page);
+  expect(await collapseRowsAbove(page)).toBeGreaterThan(48);
+  await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+  for (const marker of ["đoạn một", "đoạn hai", "đoạn ba", "đoạn bốn"]) {
+    await growReply(page, marker);
+    await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+  }
+
+  // Once the moves are reported, the reader is still following: the reply keeps being followed as it grows.
+  await releaseScrollReports(page);
+  await growReply(page, "đoạn năm");
+  await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+});
+
+test("more of the reply arriving while the transcript glides down to it is followed too", async ({ page }) => {
+  const { conversationId } = await seedConversation();
+  await scriptReply(page);
+  await openConversation(page, conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-total", "200");
+  await startReply(page);
+
+  // The reply grows and the transcript glides down to it. A step of the glide is reported while the view is still more
+  // than the slack from the bottom, and more of the reply lands before the glide ends: the reader never left the bottom.
+  const reportedAt = await page.evaluate(async (texts) => {
+    // SAFETY: the seam installed by `scriptReply`.
+    const seam = (window as unknown as { __scriptedReply: { push: (frame: string) => void } }).__scriptedReply;
+    const node = document.querySelector<HTMLElement>(".cc-scroll");
+    if (node === null) throw new Error("no transcript");
+    const distance = (): number => node.scrollHeight - node.scrollTop - node.clientHeight;
+    const start = node.scrollTop;
+    // Listened to after the transcript's own listeners, so a step heard here has been reported to them.
+    const reported = new Promise<number>((resolve, reject) => {
+      let firstMove: { top: number; remaining: number } | undefined;
+      const timer = setTimeout(() => {
+        node.removeEventListener("scroll", onScroll);
+        const geometry = { start, top: node.scrollTop, viewport: node.clientHeight, remaining: distance(), firstMove: firstMove ?? null };
+        reject(new Error(`no step of the glide was reported far from the bottom (${JSON.stringify(geometry)})`));
+      }, 5_000);
+      const onScroll = (): void => {
+        const top = node.scrollTop;
+        if (top <= start) return;
+        const remaining = distance();
+        firstMove ??= { top, remaining };
+        if (remaining <= 48) return;
+        node.removeEventListener("scroll", onScroll);
+        clearTimeout(timer);
+        resolve(remaining);
+      };
+      node.addEventListener("scroll", onScroll);
+    });
+    seam.push(`event: delta\ndata: ${JSON.stringify({ text: texts[0] })}\n\n`);
+    const at = await reported;
+    seam.push(`event: delta\ndata: ${JSON.stringify({ text: texts[1] })}\n\n`);
+    return at;
+  }, [glideParagraph(), paragraph("đoạn hai")]);
+  expect(reportedAt).toBeGreaterThan(48);
+  await expect(page.locator("[data-live]")).toContainText("đoạn hai");
+  await settle(page);
+  await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+});
+
+test("a reader's small scroll up while the transcript glides down to the reply is not taken back down", async ({ page }) => {
+  const { conversationId } = await seedConversation();
+  await scriptReply(page);
+  await openConversation(page, conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-total", "200");
+  await startReply(page);
+  await holdScrollReports(page);
+  await page.evaluate(() => {
+    (window as unknown as { __holdScrollReports?: boolean }).__holdScrollReports = false;
+  });
+
+  // The reply grows and the transcript glides down to it. A step of the glide is reported while the view is still more
+  // than the slack from the bottom; then the reader scrolls up by less than the slack, and more of the reply is drawn
+  // before the browser reports that scroll. The reader left the bottom, however little.
+  const reading = await page.evaluate(async (texts) => {
+    // SAFETY: the seam installed by `scriptReply`.
+    const seam = (window as unknown as { __scriptedReply: { push: (frame: string) => void } }).__scriptedReply;
+    const holder = window as unknown as { __holdScrollReports?: boolean };
+    const node = document.querySelector<HTMLElement>(".cc-scroll");
+    if (node === null) throw new Error("no transcript");
+    const distance = (): number => node.scrollHeight - node.scrollTop - node.clientHeight;
+    const start = node.scrollTop;
+    // Listened to after the transcript's own listeners, so a step heard here has been reported to them.
+    const stepped = new Promise<void>((resolve, reject) => {
+      let firstMove: { top: number; remaining: number } | undefined;
+      const timer = setTimeout(() => {
+        node.removeEventListener("scroll", onScroll);
+        const geometry = { start, top: node.scrollTop, viewport: node.clientHeight, remaining: distance(), firstMove: firstMove ?? null };
+        reject(new Error(`no step of the glide was reported far from the bottom (${JSON.stringify(geometry)})`));
+      }, 5_000);
+      const onScroll = (): void => {
+        const top = node.scrollTop;
+        if (top <= start) return;
+        const remaining = distance();
+        firstMove ??= { top, remaining };
+        if (remaining <= 48) return;
+        node.removeEventListener("scroll", onScroll);
+        clearTimeout(timer);
+        resolve();
+      };
+      node.addEventListener("scroll", onScroll);
+    });
+    seam.push(`event: delta\ndata: ${JSON.stringify({ text: texts[0] })}\n\n`);
+    await stepped;
+    holder.__holdScrollReports = true;
+    node.scrollTo({ top: node.scrollTop - 30, behavior: "instant" });
+    const top = node.getBoundingClientRect().top;
+    let read: { id: string; top: number } | undefined;
+    for (const slot of node.querySelectorAll<HTMLElement>("[data-row-id]")) {
+      const rect = slot.getBoundingClientRect();
+      if (rect.bottom > top + 1) {
+        read = { id: slot.dataset.rowId ?? "", top: rect.top - top };
+        break;
+      }
+    }
+    if (read === undefined) throw new Error("no row is on screen");
+    seam.push(`event: delta\ndata: ${JSON.stringify({ text: texts[1] })}\n\n`);
+    return read;
+  }, [glideParagraph(), paragraph("đoạn hai")]);
+  await expect(page.locator("[data-live]")).toContainText("đoạn hai");
+  // A follow would glide, so the view is read once it has stopped moving.
+  await scroller(page).evaluate(
+    (node) =>
+      new Promise<void>((resolve) => {
+        let last = node.scrollTop;
+        let still = 0;
+        const check = (): void => {
+          still = node.scrollTop === last ? still + 1 : 0;
+          last = node.scrollTop;
+          if (still >= 10) resolve();
+          else requestAnimationFrame(check);
+        };
+        requestAnimationFrame(check);
+      }),
+  );
+  expect(Math.abs((await topOf(page, reading.id)) - reading.top)).toBeLessThanOrEqual(2);
+
+  // Reported, the scroll up still stands: more of the reply does not take the reader down either.
+  await releaseScrollReports(page);
+  await growReply(page, "đoạn ba");
+  expect(Math.abs((await topOf(page, reading.id)) - reading.top)).toBeLessThanOrEqual(2);
+});
+
+test("a reader who scrolls up while rows above collapse is not taken back down", async ({ page }) => {
+  const { conversationId } = await seedConversation();
+  await scriptReply(page);
+  await openConversation(page, conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-total", "200");
+  await startReply(page);
+
+  // The same layout moves, then the reader's own scroll up on top of them, none of it reported when the reply grows.
+  await holdScrollReports(page);
+  expect(await collapseRowsAbove(page)).toBeGreaterThan(48);
+  for (const marker of ["đoạn một", "đoạn hai", "đoạn ba"]) {
+    await growReply(page, marker);
+    await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+  }
+  await scroller(page).evaluate((node) => node.scrollTo({ top: node.scrollTop - 300, behavior: "instant" }));
+  const reading = await rowBeingRead(page);
+  await growReply(page, "đoạn bốn");
+  expect(Math.abs((await topOf(page, reading.id)) - reading.top)).toBeLessThanOrEqual(2);
+
+  // Reported, the scroll up still stands: more of the reply does not take the reader down either.
+  await releaseScrollReports(page);
+  await growReply(page, "đoạn năm");
+  expect(Math.abs((await topOf(page, reading.id)) - reading.top)).toBeLessThanOrEqual(2);
+});
+
+test("a row above shrinking in the frame the reply grows below is the transcript's move, not the reader's", async ({ page }) => {
+  const { conversationId } = await seedShortConversation();
+  await scriptReply(page);
+  await openConversation(page, conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-mounted", String(SHORT_MESSAGES));
+  await startReply(page);
+
+  // In one task, rows above collapse and the reply below grows by more than they lost, so both land in the same layout.
+  // There is room below, so the browser does not pull the view up: the transcript scrolls up itself to keep the row
+  // being read in place, and none of it is reported before more of the reply arrives.
+  await holdScrollReports(page);
+  const reading = await rowBeingRead(page);
+  expect(await collapseRowsAbove(page, { growBelow: true })).toBeGreaterThan(48);
+  expect(Math.abs((await topOf(page, reading.id)) - reading.top)).toBeLessThanOrEqual(2);
+  expect(await distanceToBottom(page)).toBeGreaterThan(48);
+
+  for (const marker of ["đoạn một", "đoạn hai"]) {
+    await growReply(page, marker);
+    await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+  }
+});
+
+test("the transcript growing taller under a reader following the reply does not stop the following", async ({ page }) => {
+  const { conversationId } = await seedShortConversation();
+  await scriptReply(page);
+  await openConversation(page, conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-mounted", String(SHORT_MESSAGES));
+  // Held 300px shorter than it would be, as a docked panel or an open soft keyboard would hold it.
+  await scroller(page).evaluate((node) => {
+    node.style.maxHeight = `${String(node.clientHeight - 300)}px`;
+  });
+  await startReply(page);
+
+  // The constraint goes, and the transcript gets taller without being drawn again: the browser pulls the view up to the
+  // bottom that came closer, and the reply goes on before that move is reported.
+  await holdScrollReports(page);
+  const before = await scroller(page).evaluate((node) => node.scrollTop);
+  await scroller(page).evaluate((node) => node.style.removeProperty("max-height"));
+  await settle(page);
+  expect(before - (await scroller(page).evaluate((node) => node.scrollTop))).toBeGreaterThan(48);
+
+  for (const marker of ["đoạn một", "đoạn hai"]) {
+    await growReply(page, marker);
+    await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+  }
+});
+
+test("the transcript's own scroll to the bottom does not hide a reader's scroll up right after it", async ({ page }) => {
+  // Reduced motion: the follow is one instant move, the case a smooth glide reports frame by frame.
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { conversationId } = await seedConversation();
+  await scriptReply(page);
+  await openConversation(page, conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-total", "200");
+  await startReply(page);
+
+  // The reply grows and the transcript follows it down; then the reader scrolls up by as much, before either move is
+  // reported. Measured from the last report the view did not move, but the reader left the bottom.
+  await holdScrollReports(page);
+  const before = await scroller(page).evaluate((node) => node.scrollTop);
+  await growReply(page, "đoạn một");
+  await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+  const followed = (await scroller(page).evaluate((node) => node.scrollTop)) - before;
+  expect(followed).toBeGreaterThan(2 * 48);
+  await scroller(page).evaluate((node, by) => node.scrollTo({ top: node.scrollTop - by, behavior: "instant" }), followed);
+  const reading = await rowBeingRead(page);
+
+  await growReply(page, "đoạn hai");
+  expect(Math.abs((await topOf(page, reading.id)) - reading.top)).toBeLessThanOrEqual(2);
+});
+
+test("a reader who scrolls up inside a live reply taller than the screen stays where they put the view", async ({ page }) => {
+  // Reduced motion: each follow is one instant move, so the reply is followed up to its height without a glide (#701).
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  const { conversationId } = await seedConversation();
+  await scriptReply(page);
+  await openConversation(page, conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-total", "200");
+  await startReply(page);
+  // The reply grows taller than the screen, followed all the way.
+  const replyIsTaller = (): Promise<boolean> =>
+    scroller(page).evaluate((node) => (node.querySelector("[data-live]")?.getBoundingClientRect().height ?? 0) > node.clientHeight);
+  for (let part = 1; part <= 40 && !(await replyIsTaller()); part += 1) {
+    await growReply(page, `đoạn ${String(part)}`);
+    await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+  }
+  expect(await replyIsTaller()).toBe(true);
+
+  // The reader scrolls up inside the reply, and the browser reports it. The transcript's window follows the screen: it
+  // mounts rows above, then the browser stops drawing them off screen and they shrink, which pulls the view up to the
+  // bottom unless the place is held.
+  const replyTop = (): Promise<number> =>
+    scroller(page).evaluate((node) => {
+      const reply = node.querySelector<HTMLElement>("[data-live]");
+      if (reply === null) throw new Error("no reply is being written");
+      return reply.getBoundingClientRect().top - node.getBoundingClientRect().top;
+    });
+  const before = await replyTop();
+  await scrollBy(page, -300);
+  await settle(page);
+  const placed = await replyTop();
+  expect(Math.abs(placed - before - 300)).toBeLessThanOrEqual(2);
+  expect(await distanceToBottom(page)).toBeGreaterThanOrEqual(298);
+
+  // More of the reply lands below the reader: what they are reading does not move.
+  for (const marker of ["phần một", "phần hai"]) {
+    await growReply(page, marker);
+    await settle(page);
+    expect(Math.abs((await replyTop()) - placed)).toBeLessThanOrEqual(2);
+  }
+  expect(await distanceToBottom(page)).toBeGreaterThan(300);
+});
+
+/** Send a question and let the reply start, with the reader following it at the bottom. */
+async function startReply(page: Page): Promise<void> {
+  const composer = page.locator("[data-composer]");
+  await composer.click();
+  await composer.fill("một câu hỏi mới");
+  await composer.press("Enter");
+  await frame(page, "delta", { text: "Bắt đầu trả lời." });
+  await expect(page.locator("[data-live]")).toBeVisible();
+  await expect.poll(() => distanceToBottom(page)).toBeLessThanOrEqual(2);
+}
+
+/** Several lines more of the streamed reply, under `marker`. */
+function paragraph(marker: string): string {
+  return ` ${marker}: ${"Một dòng nữa của câu trả lời đang được viết ra. ".repeat(12)}`;
+}
+
+/** Grow the reply several hundred pixels on desktop, within one screen, so even a late scroll report can land mid-glide. */
+function glideParagraph(): string {
+  return paragraph("đoạn một").repeat(3);
+}
+
+/** Several lines more of the streamed reply, drawn. */
+async function growReply(page: Page, marker: string): Promise<void> {
+  await frame(page, "delta", { text: paragraph(marker) });
+  await expect(page.locator("[data-live]")).toContainText(marker);
+  await settle(page);
+}
+
+/*
+ * Pictures in a long conversation.
+ *
+ * Every message below draws an imported image the way a placed `canvas.image@1` does: a surface block naming its
+ * instance, the instance and the snapshot the message keeps, all written into the node's store. The picture bytes are
+ * answered for those references by the page's network layer, each tagged with its reference after the image's end, so
+ * every object URL the page makes can be traced back to the picture it holds. The authenticated read, the object URL,
+ * the renderer and what the conversation keeps or lets go are the production path.
+ */
+
+/** One page of the timeline: the whole conversation is held, so every read here is a picture's, not a page's. */
+const PICTURE_MESSAGES = 200;
+/** A one-pixel PNG; what is counted is which pictures are held, not what they show. */
+const PIXEL_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=", "base64");
+const PICTURE_TAG = "#picture:";
+
+interface PictureConversation {
+  conversationId: string;
+  idOf: (sequence: number) => string;
+  refOf: (sequence: number) => string;
+  instanceOf: (sequence: number) => string;
+  /** The picture a mounted row draws, from its message id. */
+  refOfRow: (messageId: string) => string;
+}
+
+/** A conversation of `PICTURE_MESSAGES` messages, each drawing its own imported picture. */
+async function seedPictureConversation(): Promise<PictureConversation> {
+  const owner = identity();
+  const packageDigest = definitionDigest(IMAGE);
+  const run = Date.now().toString(36);
+  const refOf = (sequence: number): string => `img_long_${run}_${String(sequence)}`;
+  const instanceOf = (sequence: number): string => `winst_long_${run}_${String(sequence)}`;
+  const seeded = await seed(PICTURE_MESSAGES, ({ db, sequence, messageId, createdAt }) => {
+    const imageRef = refOf(sequence);
+    const alt = `Ảnh số ${String(sequence)}`;
+    const instance = widgetInstanceSchema.parse({
+      instanceId: instanceOf(sequence),
+      definitionRef: { id: IMAGE.id, version: IMAGE.version, packageDigest },
+      ownerNodeId: owner.nodeId,
+      ownerPrincipalId: owner.ownerPrincipalId,
+      revision: 1,
+      presentationRevision: 1,
+      dataRevision: 1,
+      actionBindingRevision: 1,
+      props: { imageRef, alt, title: alt },
+      dataRefs: [],
+      connectionRefs: [],
+      actionBindingIds: [],
+      lifecycle: "ready",
+    });
+    const snapshot = widgetSnapshotSchema.parse({
+      snapshotId: `wsnap_${instance.instanceId}`,
+      instanceId: instance.instanceId,
+      messageId,
+      capturedRevision: instance.revision,
+      capturedAt: createdAt,
+      textAlternative: alt,
+      presentationRef: `catalog:${IMAGE.id}`,
+      stale: false,
+    });
+    db.prepare(
+      `INSERT INTO widget_instances
+         (instance_id, definition_id, definition_version, package_digest, owner_node_id, owner_principal_id,
+          revision, presentation_revision, data_revision, action_binding_revision, lifecycle, document, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      instance.instanceId,
+      instance.definitionRef.id,
+      instance.definitionRef.version,
+      instance.definitionRef.packageDigest,
+      instance.ownerNodeId,
+      instance.ownerPrincipalId,
+      instance.revision,
+      instance.presentationRevision,
+      instance.dataRevision,
+      instance.actionBindingRevision,
+      instance.lifecycle,
+      JSON.stringify(instance),
+      createdAt,
+    );
+    db.prepare(
+      `INSERT INTO widget_snapshots (snapshot_id, instance_id, message_id, captured_revision, captured_at, stale, document)
+       VALUES (?, ?, ?, ?, ?, 0, ?)`,
+    ).run(snapshot.snapshotId, instance.instanceId, messageId, snapshot.capturedRevision, snapshot.capturedAt, JSON.stringify(snapshot));
+    return {
+      role: "assistant",
+      blocks: [
+        { type: "text", format: "markdown", content: wording(sequence) },
+        { type: "surface", definitionRef: { id: IMAGE.id, version: IMAGE.version }, snapshot },
+        { type: "widget-ref", instanceId: instance.instanceId, displayMode: "inline", textAlternative: alt },
+      ],
+    };
+  }, run);
+  const prefix = seeded.idOf(0).slice(0, -1);
+  return {
+    conversationId: seeded.conversationId,
+    idOf: seeded.idOf,
+    refOf,
+    instanceOf,
+    refOfRow: (messageId) => refOf(Number(messageId.slice(prefix.length))),
+  };
+}
+
+/**
+ * Answers the seeded picture references with real image bytes, and counts every read of each.
+ *
+ * The bytes carry their reference after the image's end, where a decoder stops reading, so an object URL made from
+ * them names the picture it holds (`pictureUrls`).
+ */
+async function servePictures(page: Page): Promise<Map<string, number>> {
+  const reads = new Map<string, number>();
+  await page.route(
+    (url) => url.origin === GATEWAY && /^\/images\/img_long_/u.test(url.pathname),
+    async (route) => {
+      const ref = new URL(route.request().url()).pathname.split("/").pop() ?? "";
+      reads.set(ref, (reads.get(ref) ?? 0) + 1);
+      await route.fulfill({ status: 200, contentType: "image/png", body: Buffer.concat([PIXEL_PNG, Buffer.from(`${PICTURE_TAG}${ref}`)]) });
+    },
+  );
+  return reads;
+}
+
+/** Remember every object URL the page makes and every one it revokes; both still reach the browser's own. */
+async function watchObjectUrls(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const created = new Map<string, Blob>();
+    const revoked = new Set<string>();
+    const create = URL.createObjectURL.bind(URL);
+    const revoke = URL.revokeObjectURL.bind(URL);
+    URL.createObjectURL = (object: Blob | MediaSource): string => {
+      const url = create(object);
+      if (object instanceof Blob) created.set(url, object);
+      return url;
+    };
+    URL.revokeObjectURL = (url: string): void => {
+      revoked.add(url);
+      revoke(url);
+    };
+    // SAFETY: a record this spec reads back; nothing in the application reads it.
+    (window as unknown as { __objectUrls?: unknown }).__objectUrls = { created, revoked };
+  });
+}
+
+interface PictureUrl {
+  url: string;
+  ref: string;
+  revoked: boolean;
+}
+
+/** Every object URL made for a seeded picture, with the picture it holds and whether it was revoked. */
+async function pictureUrls(page: Page): Promise<PictureUrl[]> {
+  return page.evaluate(async (tag) => {
+    // SAFETY: the record installed by `watchObjectUrls`.
+    const seen = (window as unknown as { __objectUrls?: { created: Map<string, Blob>; revoked: Set<string> } }).__objectUrls;
+    if (seen === undefined) throw new Error("object URLs are not being watched");
+    const found: { url: string; ref: string; revoked: boolean }[] = [];
+    for (const [url, blob] of seen.created) {
+      const tail = await blob.slice(Math.max(0, blob.size - 128)).text();
+      const at = tail.lastIndexOf(tag);
+      if (at >= 0) found.push({ url, ref: tail.slice(at + tag.length), revoked: seen.revoked.has(url) });
+    }
+    return found;
+  }, PICTURE_TAG);
+}
+
+/**
+ * Whether the page can still draw an object URL: a revoked one is gone from the browser, not only from a list.
+ *
+ * Loaded as a picture, the way the transcript uses it, rather than fetched: the page's policy lets pictures, not
+ * scripts, read `blob:` addresses.
+ */
+async function readable(page: Page, url: string): Promise<boolean> {
+  return page.evaluate(
+    (target) =>
+      new Promise<boolean>((resolve) => {
+        const probe = new Image();
+        probe.onload = () => resolve(true);
+        probe.onerror = () => resolve(false);
+        probe.src = target;
+      }),
+    url,
+  );
+}
+
+/** The pictures drawn now: those of the mounted rows, and the pinned one. */
+async function drawnRefs(page: Page, pictures: PictureConversation, pinned: string | undefined): Promise<Set<string>> {
+  const drawn = new Set((await mountedIds(page)).map(pictures.refOfRow));
+  if (pinned !== undefined) drawn.add(pinned);
+  return drawn;
+}
+
+/** The pictures with an object URL the page still holds. Each is held by one URL, never two. */
+function liveRefs(urls: readonly PictureUrl[]): string[] {
+  const live = urls.filter((entry) => !entry.revoked).map((entry) => entry.ref);
+  expect(new Set(live).size, "no picture is held by two live object URLs").toBe(live.length);
+  return live;
+}
+
+test("pictures scrolled past the budget have their object URLs revoked; drawn and pinned ones stay live", async ({ page }) => {
+  const pictures = await seedPictureConversation();
+  const newest = PICTURE_MESSAGES;
+  // A picture near the newest is pinned, so it is drawn wherever the transcript is. Not the newest itself: the newest
+  // row stays mounted wherever the transcript is, and would be drawn without the pin.
+  const pinnedAt = newest - 2;
+  const pinned = pictures.refOf(pinnedAt);
+  await api("POST", `/conversations/${encodeURIComponent(pictures.conversationId)}/pins`, {
+    instanceId: pictures.instanceOf(pinnedAt),
+    displayMode: "compact",
+  });
+  await watchObjectUrls(page);
+  const reads = await servePictures(page);
+  await openConversation(page, pictures.conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-total", String(PICTURE_MESSAGES));
+  const shown = row(page, pictures.idOf(newest)).locator(`img[data-image-ref="${pictures.refOf(newest)}"]`);
+  await expect(shown).toBeInViewport();
+  await expect(shown).toHaveAttribute("src", /^blob:/u);
+
+  // Up to the first message: at every stop, only what is drawn and at most a budget of recently drawn pictures are held.
+  const budget = PRESENTATION_RETENTION.pictures;
+  for (let step = 0; step < 300; step += 1) {
+    await scrollBy(page, -2_400);
+    await expect
+      .poll(async () => {
+        const live = liveRefs(await pictureUrls(page));
+        const drawn = await drawnRefs(page, pictures, pinned);
+        return live.filter((ref) => !drawn.has(ref)).length;
+      }, { message: "pictures held beyond those drawn" })
+      .toBeLessThanOrEqual(budget);
+    if ((await row(page, pictures.idOf(1)).count()) > 0 && (await scroller(page).evaluate((node) => node.scrollTop)) === 0) break;
+  }
+  await expect(row(page, pictures.idOf(1))).toBeInViewport();
+
+  // At rest at the top: every drawn picture is held, and exactly a budget's worth of the most recently drawn others.
+  await expect
+    .poll(async () => {
+      const live = new Set(liveRefs(await pictureUrls(page)));
+      const drawn = await drawnRefs(page, pictures, pinned);
+      return { drawnHeld: [...drawn].every((ref) => live.has(ref)), others: [...live].filter((ref) => !drawn.has(ref)).length };
+    })
+    .toEqual({ drawnHeld: true, others: budget });
+
+  const urls = await pictureUrls(page);
+  // Far more pictures were drawn on the way up than the budget keeps; each was read once, never again.
+  expect(new Set(urls.map((entry) => entry.ref)).size).toBeGreaterThan(budget * 2);
+  for (const [ref, count] of reads) expect(count, `${ref} was read once`).toBe(1);
+
+  // The picture just above the newest was drawn first and let go long ago: its URL is revoked in the browser.
+  const released = urls.filter((entry) => entry.ref === pictures.refOf(newest - 1));
+  expect(released.length).toBe(1);
+  expect(released[0]?.revoked).toBe(true);
+  expect(await readable(page, released[0]?.url ?? "")).toBe(false);
+
+  // The pinned picture is still held, by the URL it was first read into.
+  const kept = urls.filter((entry) => entry.ref === pinned);
+  expect(kept.map((entry) => entry.revoked)).toEqual([false]);
+  expect(await readable(page, kept[0]?.url ?? "")).toBe(true);
+
+  // Every picture on screen draws from a live URL.
+  const sources = await page.locator(".cc-transcript-rows img[data-image-ref]").evaluateAll((images) =>
+    images.map((image) => ({ ref: image.getAttribute("data-image-ref") ?? "", src: image.getAttribute("src") ?? "" })),
+  );
+  expect(sources.length).toBeGreaterThan(0);
+  const revoked = new Set(urls.filter((entry) => entry.revoked).map((entry) => entry.url));
+  for (const source of sources) {
+    expect(revoked.has(source.src), `${source.ref} draws from a revoked URL`).toBe(false);
+    expect(await readable(page, source.src)).toBe(true);
+  }
+});
+
+test("a picture scrolled a little way off is kept, and drawn again without being read again", async ({ page }) => {
+  const pictures = await seedPictureConversation();
+  // The one before the newest: the newest row stays mounted wherever the transcript is.
+  const newest = pictures.idOf(PICTURE_MESSAGES - 1);
+  const ref = pictures.refOf(PICTURE_MESSAGES - 1);
+  await watchObjectUrls(page);
+  const reads = await servePictures(page);
+  await openConversation(page, pictures.conversationId);
+  await expect(rows(page)).toHaveAttribute("data-rows-total", String(PICTURE_MESSAGES));
+  const shown = row(page, newest).locator(`img[data-image-ref="${ref}"]`);
+  await expect(shown).toHaveAttribute("src", /^blob:/u);
+  const source = await shown.getAttribute("src");
+
+  // Up until its row is no longer mounted, and no further.
+  for (let step = 0; step < 20 && (await row(page, newest).count()) > 0; step += 1) await scrollBy(page, -600);
+  await expect(row(page, newest)).toHaveCount(0);
+  expect(reads.size, "fewer pictures were drawn on the way than the budget keeps").toBeLessThanOrEqual(PRESENTATION_RETENTION.pictures);
+  await settle(page);
+  expect((await pictureUrls(page)).filter((entry) => entry.ref === ref).map((entry) => entry.revoked)).toEqual([false]);
+
+  // Back down: the same URL draws it at once, and the node was asked for it only the first time.
+  await toNewest(page);
+  await expect(shown).toBeInViewport();
+  await expect(shown).toHaveAttribute("src", source ?? "");
+  expect(reads.get(ref)).toBe(1);
 });

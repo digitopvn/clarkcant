@@ -33,11 +33,12 @@ import {
   nextMessageSequence,
   oneRow,
   recordNotification,
+  transaction,
 } from "@clarkcant/storage";
 
 import { handleRequest, type GatewayDeps, type GatewayRequest, type GatewayResponse } from "../src/gateway.ts";
 import { QUESTION_TTL_MS, answerQuestion, createQuestion } from "../src/interactions.ts";
-import { readInbox } from "../src/inbox.ts";
+import { hasPendingApproval, readInbox } from "../src/inbox.ts";
 import { conversationOf } from "../src/notice-actions.ts";
 import { recordNodeNotice, tryRecordNodeNotice, workerSettledNotice } from "../src/notices.ts";
 import { createReadInboxTool } from "../src/read-inbox-tool.ts";
@@ -212,6 +213,37 @@ function askQuestion(conversationId: string) {
 }
 
 describe("what is waiting for the person", () => {
+  it("checks unexpired command cards in this conversation even after a busy conversation fills the inbox window", async () => {
+    const conversationId = await createConversation();
+    const other = await createConversation();
+    const approval = proposeCommand(conversationId, "git status");
+    chatter(conversationId, 1);
+    transaction(services.runtime.db, () => chatter(other, 2000));
+
+    expect(hasPendingApproval(services, other, approval.requestedAt)).toBe(false);
+    expect(hasPendingApproval(services, conversationId, approval.requestedAt)).toBe(true);
+    proposeCommand(other, "git status", 1_800_000);
+    expect(hasPendingApproval(services, conversationId, approval.expiresAt)).toBe(false);
+  });
+
+  it("checks task approvals only while the task still waits in this conversation", async () => {
+    const conversationId = await createConversation();
+    const other = await createConversation();
+    const { task, approval } = raiseTaskApproval(conversationId);
+    expect(hasPendingApproval(services, other, approval.requestedAt)).toBe(false);
+    expect(hasPendingApproval(services, conversationId, approval.requestedAt)).toBe(true);
+    expect(hasPendingApproval(services, conversationId, approval.expiresAt)).toBe(false);
+
+    // The task can leave waiting_approval before its pending row has been retired.
+    const cancelled = applyTaskEvent(
+      { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => approval.requestedAt, newId: services.conductor.newId },
+      task.taskId,
+      "cancel.requested",
+    );
+    expect(cancelled.ok).toBe(true);
+    expect(hasPendingApproval(services, conversationId, approval.requestedAt)).toBe(false);
+  });
+
   it("lists a command approval with the conversation it belongs to and the command it would run", async () => {
     const conversationId = await createConversation();
     const approval = proposeCommand(conversationId, "git status");
@@ -426,6 +458,7 @@ describe("what is waiting for the person", () => {
     expect(workerCalled).toBe(true);
     expect(getTask(services.runtime.db, task.taskId)?.state).toBe("succeeded");
     expect((await readInboxOverHttp()).waiting).toEqual([]);
+    expect(hasPendingApproval(services, conversationId, now as Instant)).toBe(false);
   });
 
   it("maps a wrong digest, an already-decided approval, an expired approval and a task no longer waiting each to their own 409", async () => {
@@ -480,6 +513,7 @@ describe("what is waiting for the person", () => {
 
     const inbox = await readInboxOverHttp();
     expect(inbox.waiting.map((item) => item.kind).sort()).toEqual(["command-approval", "question"]);
+    expect(hasPendingApproval(services, conversationId, approval.requestedAt)).toBe(true);
 
     const decided = await request("POST", `/conversations/${conversationId}/approvals/${approval.approvalId}/decide`, {
       decision: "granted",
@@ -487,6 +521,8 @@ describe("what is waiting for the person", () => {
     });
     expect(decided.status).toBe(200);
     expect(JSON.stringify(decided.body)).toContain("chay-duoc");
+    proposeCommand(await createConversation(), "git status");
+    expect(hasPendingApproval(services, conversationId, approval.requestedAt)).toBe(false);
   });
 
   it("leaves the approval undecided when its operation cannot be found, rather than spending it", async () => {
@@ -506,6 +542,7 @@ describe("what is waiting for the person", () => {
       decision: string;
     };
     expect(row.decision).toBe("pending");
+    expect(hasPendingApproval(services, conversationId, approval.requestedAt)).toBe(false);
   });
 });
 

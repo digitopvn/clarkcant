@@ -482,6 +482,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
 }
 .cc-gallery-select { display: block; width: 100%; padding: 0; color: inherit; text-align: left; background: transparent; border: 0; border-radius: var(--cc-radius-badge); cursor: pointer; }
+.cc-gallery-missing { width: 100%; padding: 0; background: transparent; border: 0; text-align: start; overflow-wrap: anywhere; cursor: default; }
 /* The chosen picture is ringed with a shadow, so the keyboard focus outline stays visible on top of it. */
 .cc-gallery-select[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--cc-accent); }
 .cc-gallery img { width: 100%; aspect-ratio: 1 / 1; object-fit: cover; display: block; }
@@ -815,6 +816,62 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
    * takes the window and hides what is underneath rather than removing it.
    */
   [data-compact="true"] .cc-voice-scrim { position: fixed; inset: 0; border-radius: 0; background: var(--cc-bg, #0d1117); }
+  /* Keep one mounted workspace. Hidden controls cannot receive Tab or a press through the Orb. */
+  .cc-shell:has(> .cc-desktop-collapsed) > :not(.cc-desktop-collapsed, .cc-voice-scrim) { display: none; }
+  /* Expanding for a panel must not reveal the conversation or make the draft focusable. */
+  .cc-shell[data-settings-window] > :is(.cc-header, .cc-body, .cc-desktop-chrome) { display: none; }
+  .cc-desktop-collapsed { position: fixed; inset: 0; display: grid; place-items: center; }
+  /* Without a restore button the only child is a refusal. Keep it above the live voice bar. */
+  .cc-desktop-collapsed:not(:has(button)) { display: contents; }
+  .cc-desktop-collapsed:has(button) { -webkit-app-region: drag; }
+  .cc-desktop-collapsed button {
+    -webkit-app-region: no-drag; padding: 0; background: transparent; border: 0; border-radius: 50%;
+    cursor: pointer; display: grid; place-items: center;
+  }
+  .cc-desktop-collapsed button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 1px; }
+  .cc-desktop-collapsed [data-desktop-settings] {
+    position: absolute; right: 4px; bottom: 4px; width: 36px; height: 36px;
+    color: var(--cc-text); background: var(--cc-elevated); border: 1px solid var(--cc-border);
+  }
+  .cc-desktop-collapsed [data-desktop-settings]:hover { color: var(--cc-accent); }
+  .cc-settings-voice { width: 100%; }
+  .cc-settings-voice [data-voice-state] {
+    display: flex; align-items: center; justify-content: space-between; gap: var(--cc-space-sm); flex-wrap: wrap;
+  }
+  .cc-settings-voice .cc-voice-controls { gap: var(--cc-space-sm); padding: 0; }
+  .cc-settings-voice .cc-voice-action-icon { width: 40px; height: 40px; }
+  .cc-desktop-collapsed [role="alert"] {
+    -webkit-app-region: no-drag; position: fixed; inset: 0 0 auto; z-index: 67; max-height: 45vh; overflow: auto;
+    background: var(--cc-canvas); color: var(--cc-warning); font-size: 11px; line-height: 1.1; overflow-wrap: anywhere;
+  }
+  .cc-desktop-collapsed[data-desktop-mode="orb"] [data-recovery] {
+    padding: 4px; text-align: center; color: var(--cc-text); font-size: 12px; line-height: 14px;
+  }
+  /* The native bar can be as small as 68 × 56. The full voice view remains mounted for restore. */
+  .cc-desktop-collapsed ~ .cc-voice-scrim .cc-voice {
+    width: 100%; height: 100%; margin: 0; border: 0; border-radius: 0; justify-content: center; background: var(--cc-canvas);
+  }
+  .cc-desktop-collapsed ~ .cc-voice-scrim .cc-voice-head {
+    -webkit-app-region: drag; flex-direction: column; gap: 2px; padding: 0;
+  }
+  .cc-desktop-collapsed ~ .cc-voice-scrim .cc-voice-status {
+    max-width: 100%; white-space: normal; font-size: var(--cc-text-label); line-height: 1.15; text-align: center;
+  }
+  .cc-desktop-collapsed ~ .cc-voice-scrim .cc-voice-body { padding: 0; }
+  .cc-desktop-collapsed ~ .cc-voice-scrim .cc-voice-controls {
+    -webkit-app-region: no-drag; gap: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .cc-desktop-collapsed ~ .cc-voice-scrim .cc-voice-action {
+    padding: 0; align-items: center; justify-content: center; height: min(46px, 51vh); outline-offset: -2px;
+  }
+  .cc-desktop-collapsed ~ .cc-voice-scrim .cc-voice-action-icon {
+    width: min(40px, 31vw); height: min(40px, 45vh); font-size: clamp(13px, 14vw, 18px);
+  }
+  .cc-desktop-collapsed ~ .cc-voice-scrim [data-voice-type-instead] { display: none; }
+  @media (max-height: 110px), (max-width: 125px) {
+    .cc-desktop-collapsed ~ .cc-voice-scrim :is(.cc-voice-body, .cc-brand, .cc-dot) { display: none; }
+    .cc-desktop-collapsed ~ .cc-voice-scrim .cc-voice-status { font-size: 10px; }
+  }
 /* ------------------------------------------------------------------ *
  * Widget Library
  * ------------------------------------------------------------------ */
@@ -833,7 +890,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-modal);
   box-shadow: var(--cc-shadow-modal, 0 24px 64px color-mix(in oklab, var(--cc-code) 70%, transparent));
   z-index: 81; overflow: hidden;
-  animation: cc-panel-in var(--cc-motion-panel) var(--cc-motion-easing);
+  animation: cc-modal-in var(--cc-motion-panel) var(--cc-motion-easing);
 }
 .cc-widget-library:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
 .cc-widget-library-head { display: flex; align-items: center; gap: var(--cc-space-md); padding: var(--cc-space-lg); border-bottom: var(--cc-line, 1px solid) var(--cc-border); }

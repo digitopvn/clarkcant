@@ -1,4 +1,6 @@
+import { DECISION_PROVIDER_PREFERENCE } from "./decision-provider.ts";
 import { MAP_TILE_POLICY_PREFERENCE } from "./map-view.ts";
+import { PACKAGE_INSTRUCTIONS_PREFERENCE } from "./package-instructions.ts";
 import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
 
 /**
@@ -22,7 +24,9 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * reason: it is the consent that lets the package act on that account. Writing the node's map tile policy directly, or
  * undoing a write, is the person's too: a machine surface that wants it changed asks Clark, whose `set_map_tiles` is
  * decided by the execution policy like any other effect. Entering or removing the map tile key is the person's alone:
- * it binds the key to the one origin the node will send it to, and nothing else can move it to another.
+ * it binds the key to the one origin the node will send it to, and nothing else can move it to another. Writing which
+ * projects a package's instructions apply in, or undoing a write, is the person's too: a machine surface that wants one
+ * enabled asks Clark, whose `manage_package` is decided by the execution policy.
  *
  * Segments are split the way the gateway splits them (on `/`, empty segments dropped, no decoding), so a path this
  * lets through cannot reach one of these routes under another spelling. A route guarded here must not decode the
@@ -33,14 +37,27 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   const verb = method.toUpperCase();
   const segments = (path.split("?")[0] ?? "").split("/").filter((segment) => segment !== "");
   const [first, second, third, fourth, fifth, sixth] = segments;
+  // Private comparisons and draft previews belong to the person.
+  if (verb === "POST" && first === "tasks" && (third === "diff-status" || third === "selected-patch" || third === "review-selected-patch" || third === "readme-review" || third === "readme-preview" || third === "readme-undo") && segments.length === 3) return true;
   // PUT /preferences/maps.tilePolicy and POST /preferences/maps.tilePolicy/undo: which host every map on the node may
   // fetch tiles from, and so tell what it shows. An AI client that could name that host could widen the node's reach.
-  if (first === "preferences" && second === MAP_TILE_POLICY_PREFERENCE) {
+  // PUT /preferences/ai.decisionProvider and its undo: which third party a redacted intent is sent to for a decision.
+  if (
+    first === "preferences" &&
+    (second === MAP_TILE_POLICY_PREFERENCE || second === PACKAGE_INSTRUCTIONS_PREFERENCE || second === DECISION_PROVIDER_PREFERENCE)
+  ) {
     return (verb === "PUT" && segments.length === 2) || (verb === "POST" && segments.length === 3 && third === "undo");
   }
   // PUT and DELETE /map-tiles/key: the tile provider's key, and the origin it is bound to. Reading whether one is saved,
   // and for which origin, stays reachable.
   if (first === "map-tiles" && second === "key" && segments.length === 2) return verb !== "GET";
+  // PUT /decision-provider and PUT or DELETE /decision-provider/credential[/:provider]: choosing the decision provider and
+  // entering or removing its key. Reading the effective provider, its model and where its key comes from stays reachable.
+  if (first === "decision-provider") return verb !== "GET";
+  // POST /credentials and DELETE /credentials/:name: storing or removing any key in the node's vault. A key decides whose
+  // account the node acts on (the TypeSafe key sends decisions to that account), so an AI client must not plant its own
+  // or take the person's away. Whether a key is set stays readable through `GET /readiness`.
+  if (first === "credentials") return verb !== "GET";
   // Signing in to and out of AI providers, and following a sign-in: whose account the node's models run on is the
   // person's to decide, and a sign-in's page and codes are theirs to see. Listing which providers are signed in stays
   // reachable, as the model picker's own catalogue is.
@@ -53,8 +70,15 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
     case 2:
       // POST /app-intents/confirm, and POST /packages/install: putting a package's code on the machine. Only the app's
       // own install button calls it; the agents list, uninstall and roll back packages but never install one.
-      return (first === "app-intents" && second === "confirm") || (first === "packages" && second === "install");
+      // POST /widget-dev/sessions installs a folder's package the same way, so it is the person's too; a machine surface
+      // that wants one asks Clark, whose `develop_widget` is decided by the execution policy like any install.
+      return (
+        (first === "app-intents" && second === "confirm") ||
+        (first === "packages" && second === "install") ||
+        (first === "widget-dev" && second === "sessions")
+      );
     case 3:
+      if (first === "tasks" && third === "website-preview") return true;
       // POST /peers/:id/confirm, and POST /app-intents/host-control/:controlId: the screen's own report of
       // what it did with an agent's app-control action, which a machine surface must not be able to forge.
       // POST /effects/:effectId/reconcile: what the person saw of an effect whose outcome nobody observed. An AI client
@@ -69,11 +93,24 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
         (first === "effects" && third === "reconcile") ||
         // POST /artifacts/:id/export: Save As, the bytes of an artifact written to a file on the person's machine.
         (first === "artifacts" && third === "export") ||
+        // POST /widget-dev/chosen-folders/forget: taking back which folders Clark may develop in is the person's, as
+        // choosing them is.
+        (first === "widget-dev" && second === "chosen-folders" && third === "forget") ||
         // POST /packages/:id/connection: connecting a package's service to the person's account. Consent is the host's
         // and the person's; an AI client that could start it could grant a package an account nobody chose to give it.
-        (first === "packages" && third === "connection")
+        (first === "packages" && third === "connection") ||
+        // POST /packages/instructions/turn-off: the person's Turn off in Settings, one pair at a time. A machine surface
+        // that wants a package's instructions off asks Clark, whose `manage_package` the execution policy decides.
+        (first === "packages" && second === "instructions" && third === "turn-off")
       );
     case 4:
+      // POST /feedback/reports/:id/publish: filing a report on GitHub with the person's token, only on the person's own
+      // Create issue press. Nothing else files one: a machine surface, or Clark through `report_feedback`, can only
+      // prepare a report and show it to the person.
+      if (first === "feedback" && second === "reports" && fourth === "publish") return true;
+      // POST /widget-dev/sessions/:id/rebuild and /place: installing the folder's newest build, and placing it. Stopping
+      // a session (DELETE) and reading one stay reachable everywhere.
+      if (first === "widget-dev" && second === "sessions") return fourth === "rebuild" || fourth === "place";
       // POST /packages/approvals/:id/decision: a capability for an installed generation, or an install the policy asked about
       return first === "packages" && second === "approvals" && fourth === "decision";
     case 5:
@@ -103,8 +140,39 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
+
+/** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */
+const MACHINE_SURFACE_NAMES: Readonly<Record<MachineSurface, string>> = Object.freeze({
+  mcp: "the node's MCP server",
+  relay: "the WebSocket relay",
+  "cli-api": "`clarkcant api`",
+});
+
+/** Why a credential route is the person's, said on its own rather than as one item in the general list. */
+const CREDENTIAL_REFUSAL_REASON =
+  "storing or removing a stored credential is the person's decision: a key decides whose account the node acts on, so it is entered or removed in Settings on the person's own surface, not through a machine interface";
+
+/**
+ * The refusal one machine surface gives for one person-only route: which surface refused it and why.
+ *
+ * The code stays `PERSON_ONLY`, so a client that matches on it keeps working; the message names the surface, and a
+ * credential route says why a key is the person's instead of repeating the whole list.
+ */
+export function personOnlyRefusal(
+  surface: MachineSurface,
+  method: string,
+  path: string,
+): { code: "PERSON_ONLY"; surface: MachineSurface; message: string } {
+  const first = (path.split("?")[0] ?? "").split("/").find((segment) => segment !== "");
+  const why = first === "credentials" ? CREDENTIAL_REFUSAL_REASON : PERSON_ONLY_REFUSAL.message;
+  return {
+    code: "PERSON_ONLY",
+    surface,
+    message: `${MACHINE_SURFACE_NAMES[surface]} refused ${method.toUpperCase()} ${path.split("?")[0] ?? ""}: ${why}`,
+  };
+}
 
 /**
  * The node's own machine surfaces, by the marker each puts on a request it carries: `mcp` from an MCP tool, `relay`

@@ -1,4 +1,4 @@
-# Agent — Conversation Platform Blueprint v2
+# ClarkCant — Thiết kế không gian làm việc
 
 > [English](README.md) (mặc định) · Tiếng Việt
 
@@ -6,9 +6,9 @@
 
 ## Quyết định sản phẩm
 
-**Conversation là giao diện duy nhất người dùng cần học.** Desktop và web là các client của một runtime cài độc lập trên máy cá nhân hoặc VPS. Các runtime đã được ghép nối có thể giao việc, trao đổi dữ liệu được cấp quyền và trả kết quả vào cùng hội thoại. Widgets là vùng tương tác trong hội thoại, có thể pin; extensions giúp mở rộng khả năng qua chính hội thoại.
+**Một Clark, một không gian làm việc liền mạch.** Giọng nói là cách tương tác chính. Người dùng có thể chỉnh kết quả trực tiếp, tạo và biến tấu ứng dụng nhỏ, hoặc mở chat với đầy đủ chức năng bất cứ lúc nào. Mọi hành trình cốt lõi đều phải có cách thực hiện mà không cần nói. Bản máy tính, bản web và các máy ghép cặp dùng chung nền tảng thực thi.
 
-Tên “Agent” chỉ là tên làm việc, không khóa thương hiệu/domain/npm scope.
+[ADR-005](research/adr-005-voice-first-workspace.vi.md) thay quy tắc về vị trí hiển thị trong chat của bản thiết kế v2 và đối chiếu các tiêu chí nghiệm thu với mục tiêu mới. Quyết định này không tự bật giao diện mới hay thay đổi bằng chứng hiện có.
 
 ## Đọc theo thứ tự
 
@@ -35,15 +35,15 @@ Các JSON trong [examples](examples/) chỉ minh họa **contract riêng của a
 
 Yêu cầu người dùng mới nhất → scope-lock → system-architecture → tài liệu chuyên đề → implementation-plan. Bộ v2 **thay thế**, không cộng chồng lên scope v1. Ảnh UI cũ là tham khảo thị giác; không khóa topology, navigation hoặc lời hứa bảo mật.
 
-[DESIGN.vi.md](../DESIGN.vi.md) sở hữu định hướng UI/UX; [system-architecture.png](system-architecture.png) là sơ đồ kiến trúc hiện hành khi khác với phần mô tả. Đây là các nguồn thiết kế, không phải bằng chứng tính năng đã phát hành. Đặc biệt, Autonomous là policy mục tiêu; đường thực thi command hiện tại vẫn dùng approval, xem [model-turn.ts](../apps/runtime/src/model-turn.ts) và [gateway.ts](../apps/runtime/src/gateway.ts).
+[DESIGN.vi.md](../DESIGN.vi.md) sở hữu định hướng UI/UX; [system-architecture.png](system-architecture.png) được ưu tiên khi có khác biệt với phần mô tả, ngoại trừ các nhãn về vị trí hiển thị trong chat đã được ADR-005 thay thế. Đây là các nguồn thiết kế, không phải bằng chứng tính năng đã phát hành. Đặc biệt, Autonomous là policy mục tiêu; đường thực thi command hiện tại vẫn dùng approval, xem [model-turn.ts](../apps/runtime/src/model-turn.ts) và [gateway.ts](../apps/runtime/src/gateway.ts).
 
 ## Scope phát hành
 
 - Desktop client đầu: macOS Apple Silicon; shared web client cho node server.
 - Runtime headless: Linux VPS; OCI image trước, gói Node runtime đi kèm + service installer sau trong cùng release gate.
 - Các node cùng owner ghép nối, trao đổi task/message/artifact/status; không cần đồng bộ DB đa chủ.
-- Rich widgets dựng sẵn + custom sandboxed mini-app/MCP Apps; pin trong không gian hội thoại.
-- Install/setup/auth/reload qua chat với consent và rollback có giới hạn rõ.
+- Widget tích hợp, ứng dụng nhỏ chạy cách ly và MCP Apps giữ cùng định danh khi chuyển giữa các chế độ xem và mục ghim.
+- Có thể thiết lập, cài đặt, xác thực và tải lại khi mở hoặc đóng chat, với yêu cầu đồng ý và giới hạn khôi phục như cũ.
 - Browser Use và Computer Use là capability quan trọng, driver đóng gói extension; quyền và vòng đời nằm trong core.
 - Voice dùng chung task/action model; mobile native và marketplace thương mại chưa nằm trong release này.
 

@@ -76,8 +76,22 @@ export const VOICE_CSS = `
 .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-wave { height: 22px; width: 100%; }
 .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-controls {
   padding: 0 var(--cc-space-sm) var(--cc-space-sm); gap: var(--cc-space-md);
-  /* Icon buttons are narrower than labelled ones, and the row still has to hold three of them. */
+  /* Keep every control on the bar when labels collapse. */
   flex-wrap: nowrap;
+}
+/* Move the waveform next to the mic state to leave room for the final reply in the same bar. */
+.cc-voice:has(> .cc-voice-review-outcome:not(:empty)) {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); row-gap: var(--cc-space-xs);
+  & .cc-voice-head { gap: var(--cc-space-sm); padding-inline-end: 0; }
+  & .cc-voice-status { max-width: none; }
+  & .cc-voice-body { padding-block: var(--cc-space-sm) 0; }
+  & .cc-voice-controls { grid-column: 1 / -1; gap: var(--cc-space-sm); }
+  & .cc-voice-action-icon { width: 44px; height: 44px; }
+}
+.cc-voice-review-outcome {
+  grid-column: 1 / -1; margin: 0 var(--cc-space-md); text-align: center;
+  font-size: var(--cc-text-body-sm); line-height: 1.35; overflow-wrap: anywhere;
+  max-block-size: 3lh; overflow: auto; scrollbar-width: thin;
 }
 .cc-voice {
   position: absolute; inset: 0; display: flex; flex-direction: column;
@@ -89,6 +103,8 @@ export const VOICE_CSS = `
   padding: var(--cc-space-md) var(--cc-space-lg);
   border-bottom: var(--cc-line, 1px solid) var(--cc-border);
 }
+.cc-voice-head .cc-brand:has([data-voice-project]) { min-width: 0; max-width: 55%; }
+[data-voice-project] { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cc-voice-status {
   display: flex; align-items: center; gap: var(--cc-space-xs);
   color: var(--cc-text-muted); font-size: var(--cc-text-label);
@@ -112,6 +128,29 @@ export const VOICE_CSS = `
 .cc-voice-orb-canvas { border-radius: var(--cc-radius-pill); display: block; }
 .cc-voice-headline { margin: 0; font-size: var(--cc-text-heading-md); font-weight: 600; }
 .cc-voice-sub { margin: 0; color: var(--cc-text-muted); }
+.cc-voice-sub[data-voice-attachments] { max-width: min(52ch, 100%); overflow-wrap: anywhere; font-size: var(--cc-text-body-sm); }
+/* Keep the first row reachable when the picker and transcript outgrow a small screen. */
+.cc-voice-body:has([data-voice-attachments]), .cc-voice:has([data-voice-project]) .cc-voice-body { justify-content: safe center; }
+.cc-voice:has([data-voice-project]) .cc-voice-sub { max-width: 48ch; }
+.cc-voice-picks {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr)); gap: var(--cc-space-sm);
+  width: min(100%, 32rem); flex: none;
+}
+.cc-action.cc-voice-pick {
+  display: flex; align-items: center; gap: var(--cc-space-sm); min-height: 44px; min-width: 0;
+  text-align: start; overflow-wrap: anywhere; padding-inline: var(--cc-space-sm);
+}
+.cc-voice-pick > bdi { min-width: 0; }
+.cc-voice-pick > span {
+  flex: none; display: grid; place-items: center; width: 1.5rem; height: 1.5rem; font-variant-numeric: tabular-nums;
+  border-radius: var(--cc-radius-pill); border: 1px solid var(--cc-border);
+}
+.cc-action.cc-voice-pick[aria-pressed="true"] {
+  border-color: var(--cc-accent); background: color-mix(in oklab, var(--cc-accent) 10%, var(--cc-elevated));
+}
+.cc-voice-pick[aria-pressed="true"] > span {
+  color: var(--cc-on-accent); background: var(--cc-accent); border-color: var(--cc-accent);
+}
 .cc-voice-wave {
   display: flex; align-items: center; justify-content: center; gap: 4px;
   height: 64px; width: min(420px, 100%);
@@ -140,6 +179,11 @@ export const VOICE_CSS = `
   display: flex; align-items: flex-start; justify-content: center; gap: var(--cc-space-xl);
   padding: var(--cc-space-lg) var(--cc-space-lg) var(--cc-space-xxl);
 }
+@media (max-width: 480px) {
+  .cc-voice:has([data-voice-attachments], [data-voice-project]) .cc-voice-controls {
+    gap: var(--cc-space-sm); padding-inline: var(--cc-space-sm);
+  }
+}
 .cc-voice-action {
   display: flex; flex-direction: column; align-items: center; gap: var(--cc-space-xs);
   background: none; border: 0; cursor: pointer; color: var(--cc-text-muted);
@@ -150,6 +194,18 @@ export const VOICE_CSS = `
   border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-pill);
   background: var(--cc-elevated); color: var(--cc-text); font-size: 18px;
   transition: border-color var(--cc-motion-micro) var(--cc-motion-easing), color var(--cc-motion-micro) var(--cc-motion-easing);
+}
+.cc-voice [data-voice-reply-sound][aria-pressed="true"] .cc-voice-action-icon {
+  color: var(--cc-accent); border-color: currentColor; background: color-mix(in oklab, var(--cc-accent) 10%, transparent);
+}
+@media (max-width: 540px) {
+  .cc-voice-scrim .cc-voice .cc-voice-controls:has([data-voice-reply-sound]) {
+    padding-inline: var(--cc-space-xs); gap: var(--cc-space-xs);
+  }
+  .cc-voice-controls:has([data-voice-reply-sound]) .cc-voice-action {
+    flex: 1 1 0; padding-inline: 0; min-width: 0; overflow-wrap: anywhere;
+  }
+  .cc-voice-controls:has([data-voice-reply-sound]) .cc-voice-action-icon { width: 44px; height: 44px; }
 }
 .cc-voice-action:hover:not(:disabled) .cc-voice-action-icon { border-color: var(--cc-accent); }
 .cc-voice-action:disabled { cursor: default; opacity: 0.5; }
@@ -325,8 +381,8 @@ export const VOICE_CSS = `
  * The one action a card is about. Filled, so "đang làm" looks different from the view controls beside it;
  * disabled, it drops back to the plain outline so a filled button never means "cannot".
  */
-.cc-action[data-emphasis="primary"]:not(:disabled) { background: var(--cc-accent); border-color: var(--cc-accent); color: var(--cc-on-accent); font-weight: 600; }
-.cc-action[data-emphasis="primary"]:hover:not(:disabled) { background: color-mix(in oklab, var(--cc-accent) 88%, var(--cc-text)); }
+.cc-action[data-emphasis="primary"]:not(:disabled, [aria-disabled="true"]) { background: var(--cc-accent); border-color: var(--cc-accent); color: var(--cc-on-accent); font-weight: 600; }
+.cc-action[data-emphasis="primary"]:hover:not(:disabled, [aria-disabled="true"]) { background: color-mix(in oklab, var(--cc-accent) 88%, var(--cc-text)); }
 
 /*
  * The choices a question offers.

@@ -607,6 +607,12 @@ describe("gateway routes", () => {
     expect(served.status).toBe(200);
     expect(served.binary?.contentType).toBe("image/png");
     expect(served.binary?.bytes.byteLength).toBe(29);
+    expect(served.binary?.cache).toBe("no-store");
+
+    expect((await call("DELETE", image.url)).status).toBe(200);
+    const removed = await call("GET", image.url);
+    expect(removed.status).toBe(404);
+    expect(removed.binary).toBeUndefined();
 
     const renamed = await call("POST", "/images", {
       body: { dataBase64: Buffer.from("<html><script/></html>").toString("base64"), mimeType: "image/png", altText: "Trang" },

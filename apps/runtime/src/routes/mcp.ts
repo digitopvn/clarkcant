@@ -6,8 +6,10 @@ import {
   messageBlocksAsText,
   NOTICE_UPDATE_PERSON_ONLY_MESSAGE,
   PERSON_ONLY_REFUSAL,
+  personOnlyRefusal,
 } from "@clarkcant/contracts";
 
+import { clarkVersion } from "../application/changelog.ts";
 import { MCP_PATH, MCP_PROTOCOL_VERSIONS } from "../open-interfaces.ts";
 import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, json } from "./http.ts";
 
@@ -49,7 +51,7 @@ interface ToolResult {
 /** Enough for any real client, few enough that one request cannot queue unbounded tool calls. */
 const MAX_BATCH = 32;
 
-const SERVER_INFO = { name: "clarkcant", title: "ClarkCant", version: "1.0.0" };
+const SERVER_INFO = { name: "clarkcant", title: "ClarkCant" };
 
 const INSTRUCTIONS =
   "ClarkCant is one conversational agent, Clark. Use ask_clark for anything you would ask a person-facing assistant " +
@@ -238,7 +240,8 @@ async function answerOne(deps: McpRouteDeps, message: unknown): Promise<unknown>
       return rpcResult(id, {
         protocolVersion,
         capabilities: { tools: { listChanged: false } },
-        serverInfo: SERVER_INFO,
+        // Clark's own version, so an MCP host sees the build it is talking to.
+        serverInfo: { ...SERVER_INFO, version: clarkVersion() },
         instructions: INSTRUCTIONS,
       });
     }
@@ -266,7 +269,7 @@ async function callTool(deps: McpRouteDeps, name: string, args: Record<string, u
   const call = (method: string, path: string, body?: unknown, query: Record<string, string> = {}): Promise<GatewayResponse> =>
     // No tool names a person-only route today; this keeps a future tool from becoming one.
     isPersonOnlyRoute(method, path)
-      ? Promise.resolve({ status: 403, body: PERSON_ONLY_REFUSAL })
+      ? Promise.resolve({ status: 403, body: personOnlyRefusal("mcp", method, path) })
       : deps.dispatch({
           method,
           path,

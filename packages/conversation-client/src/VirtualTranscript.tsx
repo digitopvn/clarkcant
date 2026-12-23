@@ -13,7 +13,16 @@ import {
 
 import type { GatewayClient, Timeline } from "./api.ts";
 import type { BlockActions, SurfaceBlockRef } from "./blocks.tsx";
-import { distanceFromBottom, followScrollBehavior, followsBottom } from "./follow-bottom.ts";
+import {
+  distanceFromBottom,
+  followScrollBehavior,
+  followsAfterScroll,
+  noteLayoutScroll,
+  reportScroll,
+  scrollAsTranscript,
+  stillFollowsBottom,
+  type ScrollReport,
+} from "./follow-bottom.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { TimelineMessageRow } from "./TimelineMessageRow.tsx";
 import { computeTranscriptWindow, rowVisibility, sameTranscriptWindow, viewportTopFor, type TranscriptWindow } from "./transcript-window.ts";
@@ -40,8 +49,8 @@ export interface VirtualTranscriptProps {
   undoIndex: number;
   undoRow: ReactNode;
   scroller: RefObject<HTMLDivElement | null>;
-  /** Whether the reader is following the bottom (`use-turn-send.ts`). */
-  followBottom: RefObject<boolean>;
+  /** Whether the reader is following the bottom, asked when something arrives (`use-turn-send.ts`). */
+  followsBottomNow: () => boolean;
   hasOlder: boolean;
   olderLoading: boolean;
   olderFailed: boolean;
@@ -62,6 +71,11 @@ function slotById(list: HTMLElement, id: string): HTMLElement | undefined {
     if (child instanceof HTMLElement && child.dataset.rowId === id) return child;
   }
   return undefined;
+}
+
+/** Whether the browser has pulled the view up to the bottom since the place was held at `anchoredTop`. */
+function pulledToBottom(scroller: HTMLElement, anchoredTop: number): boolean {
+  return scroller.scrollTop <= anchoredTop - 1 && distanceFromBottom(scroller) < 1;
 }
 
 /** The first row on screen, and where its top is: what the reader is reading, which must not move under them. */
@@ -98,7 +112,7 @@ function captureAnchor(scroller: HTMLElement, list: HTMLElement): Anchor | undef
  * Memoised: a streamed reply renders the conversation on every delta, and none of that reaches the history.
  */
 function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement {
-  const { messages, renderSurface, blockActions, client, undoIndex, undoRow, scroller, followBottom } = props;
+  const { messages, renderSurface, blockActions, client, undoIndex, undoRow, scroller, followsBottomNow } = props;
   const t = useT();
   const ids = useMemo(() => messages.map((message) => message.messageId), [messages]);
   const list = useRef<HTMLDivElement>(null);
@@ -198,22 +212,54 @@ function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement
    * focus or a `scrollIntoView` that brought something into view - moved the scroll position since the anchor was
    * taken; it is what the reader is now looking at, so the anchor is taken from it instead of the view being pulled
    * back to where it was.
+   *
+   * The moves it makes, and the browser's pull of the view up to a bottom that came closer, are the layout's: they are
+   * noted as such (`noteLayoutScroll`), so a reader following the bottom is not taken for one who scrolled up.
    */
   const holdPlace = useCallback((): void => {
     const node = scroller.current;
     const rows = list.current;
     if (node === null || rows === null) return;
+    const pulled = pulledToBottom(node, anchoredTop.current);
     if (Math.abs(node.scrollTop - anchoredTop.current) >= 1) {
-      anchor.current = captureAnchor(node, rows);
-      anchoredTop.current = node.scrollTop;
-      return;
+      if (!pulled) {
+        anchor.current = captureAnchor(node, rows);
+        anchoredTop.current = node.scrollTop;
+        return;
+      }
+      /*
+       * Pulled up to a bottom that came closer: the browser's move, because less is below the view, not the reader's.
+       *
+       * Counted once because of the order a browser keeps: it reports a scroll (the report) and then runs the frame's
+       * callbacks (`sync`, which moves `anchoredTop` to the new position) before any later task can draw the transcript
+       * again. A report taken after this pull but before `anchoredTop` caught up would hold the pull twice, once in its
+       * position and once here, and leave the check lenient by its size. A pull first heard as a scroll is held in that
+       * scroll's own event, before it is reported (`onScroll` below), so it is counted once there too.
+       *
+       * For a reader who had left the bottom, the pull is not where they were reading, though. When rows above the screen
+       * shrink under them - the window mounting rows that the browser then stops drawing off screen, say - the browser
+       * takes the view up only as far as the new bottom, not by all that shrank: the row being read lands further up the
+       * screen by the reader's distance from the bottom, and the view sits at the bottom as if they had never left it. So
+       * the place is held from the anchor as for any change of layout, below: the row goes back where it was, which takes
+       * the view back up to where the reader put it. Where nothing above shrank - a taller screen, less of the reply
+       * below - the row has not moved up, there is no room below to put it back down, and the pull stands.
+       *
+       * A reader following the bottom stays at it: the pull is where they want to be.
+       */
+      noteLayoutScroll(node, node.scrollTop - anchoredTop.current);
+      if (latest.current.props.followsBottomNow()) {
+        anchor.current = captureAnchor(node, rows);
+        anchoredTop.current = node.scrollTop;
+        return;
+      }
     }
     const held = anchor.current;
     const slot = held === undefined ? undefined : slotById(rows, held.id);
     if (held !== undefined && slot !== undefined) {
       const delta = slot.getBoundingClientRect().top - node.getBoundingClientRect().top - held.offset;
-      if (Math.abs(delta) >= 1) node.scrollTo({ top: node.scrollTop + delta, behavior: "instant" });
+      if (Math.abs(delta) >= 1) scrollAsTranscript(node, { top: node.scrollTop + delta, behavior: "instant" });
     }
+    if (pulled) anchor.current = captureAnchor(node, rows);
     anchoredTop.current = node.scrollTop;
   }, [scroller]);
 
@@ -243,17 +289,33 @@ function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement
       nearTop();
     };
     const onScroll = (): void => {
+      /*
+       * A pull up to a bottom that came closer can land with nothing of the transcript's running first: a row the browser
+       * stops drawing once it is off screen (`content-visibility`) shrinks between frames, and the first thing to hear of
+       * it is this scroll. The place is held here, before the scroll is reported (this listener captures, so it runs
+       * before the ones that read where the reader is), rather than on the next frame, when the report would already
+       * have read a reader taken to the bottom as one who went there.
+       */
+      if (pulledToBottom(node, anchoredTop.current)) holdPlace();
       if (frame === 0) frame = requestAnimationFrame(sync);
     };
-    node.addEventListener("scroll", onScroll, { passive: true });
-    const resize = new ResizeObserver(onScroll);
+    node.addEventListener("scroll", onScroll, { passive: true, capture: true });
+    /*
+     * The screen changing height. A screen that got taller - a docked panel closing, a soft keyboard going away - pulls a
+     * view at the bottom up, and nothing else draws the transcript to see it before more of a reply can land below and
+     * the view is no longer at the bottom: the place is held here, in the frame of the change, so that pull is recorded.
+     */
+    const resize = new ResizeObserver(() => {
+      holdPlace();
+      onScroll();
+    });
     resize.observe(node);
     return () => {
-      node.removeEventListener("scroll", onScroll);
+      node.removeEventListener("scroll", onScroll, { capture: true });
       resize.disconnect();
       if (frame !== 0) cancelAnimationFrame(frame);
     };
-  }, [nearTop, scroller]);
+  }, [holdPlace, nearTop, scroller]);
 
   /* Measuring rows: a row that changes height above the one being read must not move it. */
   const measure = useMemo(
@@ -261,17 +323,20 @@ function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement
       typeof ResizeObserver === "undefined"
         ? undefined
         : new ResizeObserver((entries) => {
-            let changed = false;
             for (const entry of entries) {
               const target = entry.target as HTMLElement;
               const id = target.dataset.rowId;
               if (id === undefined) continue;
-              const height = (entry.borderBoxSize[0]?.blockSize ?? target.getBoundingClientRect().height) + gap.current;
-              if (Math.abs((heights.current.get(id) ?? -1) - height) < 0.5) continue;
-              heights.current.set(id, height);
-              changed = true;
+              heights.current.set(id, (entry.borderBoxSize[0]?.blockSize ?? target.getBoundingClientRect().height) + gap.current);
             }
-            if (changed) holdPlace();
+            /*
+             * Held on every report, not only when a height differs from the one kept. A row mounted again is laid out
+             * first at the height the browser assumes for content it has not drawn yet (`content-visibility`'s intrinsic
+             * size), and the place is held against that layout when it mounts. The browser then draws it at its real
+             * height, and the observer's first report is that height: the same as the one kept from before, yet every
+             * row below it moved by the difference.
+             */
+            holdPlace();
           }),
     [holdPlace],
   );
@@ -305,8 +370,8 @@ function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement
     const held = `${ids[0] ?? ""}\u0000${ids.at(-1) ?? ""}\u0000${String(ids.length)}`;
     if (held !== heldMessages.current) {
       heldMessages.current = held;
-      if (node !== null && rows !== null && followBottom.current === true && distanceFromBottom(node) > 0) {
-        node.scrollTo({ top: node.scrollHeight, behavior: "instant" });
+      if (node !== null && rows !== null && distanceFromBottom(node) > 0 && followsBottomNow()) {
+        scrollAsTranscript(node, { top: node.scrollHeight, behavior: "instant" });
         anchor.current = captureAnchor(node, rows);
         anchoredTop.current = node.scrollTop;
       }
@@ -473,15 +538,18 @@ export function JumpToLatest({ scroller, newest }: { scroller: RefObject<HTMLDiv
   const [far, setFar] = useState(false);
   const [unseen, setUnseen] = useState(false);
   const atBottom = useRef(true);
+  const reported = useRef<ScrollReport>({ top: 0, layout: 0 });
 
   useEffect(() => {
     const node = scroller.current;
     if (node === null) return;
     const onScroll = (): void => {
-      atBottom.current = followsBottom(node);
+      atBottom.current = followsAfterScroll(atBottom.current, reported.current, node);
+      reported.current = reportScroll(node);
       setFar(distanceFromBottom(node) > node.clientHeight);
       if (atBottom.current) setUnseen(false);
     };
+    reported.current = reportScroll(node);
     node.addEventListener("scroll", onScroll, { passive: true });
     return () => node.removeEventListener("scroll", onScroll);
   }, [scroller]);
@@ -492,8 +560,10 @@ export function JumpToLatest({ scroller, newest }: { scroller: RefObject<HTMLDiv
       first.current = false;
       return;
     }
-    if (!atBottom.current) setUnseen(true);
-  }, [newest]);
+    const node = scroller.current;
+    // A scroll up the browser has not reported yet still leaves the reader above what arrived.
+    if (node === null ? !atBottom.current : !stillFollowsBottom(atBottom.current, reported.current, node)) setUnseen(true);
+  }, [newest, scroller]);
 
   if (!far || !unseen) return null;
   return (

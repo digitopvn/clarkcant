@@ -124,15 +124,10 @@ describe("the provider reports what it can do", () => {
     );
   });
 
-  it("says it cannot preview, and gives the reason rather than leaving it to be discovered", () => {
-    /*
-     * Honest rather than aspirational. A spoken sample would open a second live session, and this adapter has
-     * no path that produces one sentence without the full interactive setup — so the surface shows a disabled
-     * control with this note instead of a button whose action does not exist.
-     */
+  it("offers an isolated spoken preview", () => {
     const { capabilities } = new GeminiLiveAdapter();
-    expect(capabilities.supportsPreview).toBe(false);
-    expect(capabilities.note ?? "").not.toBe("");
+    expect(capabilities.supportsPreview).toBe(true);
+    expect(capabilities.note).toBeUndefined();
   });
 
   it("offers no voice description it did not get from the provider", () => {

@@ -30,6 +30,7 @@ import {
   initialWindowMode,
   nextWindowMode,
 } from "./window-mode.mjs";
+import { sameBounds } from "./window-placement.mjs";
 import { FULL_GEOMETRY } from "./window-session.mjs";
 
 /**
@@ -168,6 +169,7 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
   const backend = "electron-geometry";
   /** `undefined` until the first request or resize, when it is learned from the window rather than assumed. */
   let model;
+  let lastNormal;
 
   /** What a geometry change asks for in this session. */
   const geometryParts = support.position
@@ -175,18 +177,65 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
     : { applied: ["size"], unsupported: [POSITION_UNSUPPORTED] };
 
   function ensureModel(window) {
-    if (model === undefined) model = initialWindowMode({ bounds: window.getBounds(), workArea: workAreaFor(window) });
+    if (model === undefined) {
+      model = initialWindowMode({
+        bounds: window.getBounds(),
+        workArea: workAreaFor(window),
+        alwaysOnTop: support.alwaysOnTop && window.isAlwaysOnTop(),
+      });
+    }
+  }
+
+  function rememberNormalBounds(window) {
+    if (model.mode !== "normal" || window.isFullScreen()) return;
+    // Keep each unedited coordinate's original request. Reusing the rounded size from getBounds would grow
+    // the window on every restore, even when someone only moved it or changed a single dimension.
+    const bounds = { ...window.getBounds() };
+    if (lastNormal !== undefined) {
+      for (const key of ["x", "y", "width", "height"]) {
+        if (bounds[key] === lastNormal.actual[key]) bounds[key] = lastNormal.requested[key];
+      }
+    }
+    model = { ...model, bounds, normalBounds: bounds };
   }
 
   function step(window, action) {
-    model = nextWindowMode({ ...model, workArea: workAreaFor(window) }, action);
+    const workArea = workAreaFor(window);
+    if (model.mode === "normal") {
+      // Moving the window need not fire a resize event.
+      rememberNormalBounds(window);
+    } else if (support.position && !sameBounds(model.workArea, workArea)) {
+      // The display that held the conversation may have disappeared while the bar or Orb was open.
+      model = { ...model, normalBounds: fitIntoWorkArea(model.normalBounds, workArea) };
+    }
+    model = nextWindowMode({ ...model, workArea }, action);
+    // A resize event can run inside setBounds or arrive later. Keep the request separate from either event.
+    const requested = model.bounds;
+    window.setBounds(requested);
+    if (model.mode === "normal" && !window.isFullScreen()) lastNormal = { requested, actual: window.getBounds() };
   }
 
   function state(window, parts = { applied: [], unsupported: [] }) {
     return electronWindowState(window, { backend, mode: model?.mode ?? null, support, ...parts });
   }
 
-  return {
+  // Some window managers apply a pin asynchronously. Windows can ignore it entirely in full screen.
+  // Avoid even a redundant write: it could arrive after a later request for the opposite state.
+  async function applyPin(window, value) {
+    if (window.isAlwaysOnTop() === value) return;
+    try {
+      window.setAlwaysOnTop(value);
+    } catch {
+      // As with an ignored request, the caller reports what the desktop actually kept.
+      return;
+    }
+    for (let remaining = settleMs ?? 500; remaining > 0 && window.isAlwaysOnTop() !== value; remaining -= 25) {
+      await new Promise((resolve) => setTimeout(resolve, Math.min(25, remaining)));
+      if (getWindow() !== window) return;
+    }
+  }
+
+  const controller = {
     backend,
     support,
 
@@ -203,13 +252,16 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       // Refused rather than coerced into `normal`: silently growing a window somebody asked to shrink is worse than not
       // moving it.
       if (action === undefined) return refuse(`"${String(mode)}" is not a window mode this build knows`);
-      if (exitFullScreen) await applyFullScreen(window, false, settleMs);
+      if (exitFullScreen) {
+        await applyFullScreen(window, false, settleMs);
+        if (getWindow() !== window) return refuse("the window changed");
+      }
       ensureModel(window);
       step(window, action);
-      // Full bounds on every platform. Under native Wayland Electron applies only the size and ignores x/y, which is
-      // why `geometryParts` then lists position as unsupported rather than applied.
-      window.setBounds(model.bounds);
-      if (reassertPin && support.alwaysOnTop) window.setAlwaysOnTop(model.alwaysOnTop);
+      if (reassertPin && support.alwaysOnTop) {
+        await applyPin(window, model.alwaysOnTop);
+        if (getWindow() !== window) return refuse("the window changed");
+      }
       return state(window, geometryParts);
     },
 
@@ -219,10 +271,14 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (typeof value !== "boolean") return refuse("pinned must be true or false");
       if (!support.alwaysOnTop) return refuse(`${PIN_UNSUPPORTED.reason}; the window was left as it was`);
       ensureModel(window);
-      step(window, { type: "set-always-on-top", value });
-      window.setBounds(model.bounds);
-      window.setAlwaysOnTop(model.alwaysOnTop);
-      return state(window, { applied: ["pin"], unsupported: [] });
+      // Pinning changes stacking only. Reapplying the mode's bounds would undo a drag of the Orb or bar.
+      await applyPin(window, value);
+      if (getWindow() !== window) return refuse("the window changed");
+      const answer = state(window, { applied: ["pin"], unsupported: [] });
+      // Compact mode reasserts this value on restore. It must never replay a request the desktop ignored.
+      model = nextWindowMode(model, { type: "set-always-on-top", value: answer.alwaysOnTop });
+      if (answer.alwaysOnTop === value) return answer;
+      return refuse(value ? "the desktop did not pin this window" : "the desktop did not unpin this window");
     },
 
     async focus() {
@@ -252,9 +308,9 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (!window.isFullScreenable()) return refuse("this window cannot go full screen");
       if (value && model !== undefined && model.mode !== "normal") {
         step(window, { type: "expand" });
-        window.setBounds(model.bounds);
       }
       await applyFullScreen(window, value, settleMs);
+      if (getWindow() !== window) return refuse("the window changed");
       return state(window, { applied: ["fullscreen"], unsupported: [] });
     },
 
@@ -266,7 +322,6 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
         return refuse("this window has not been moved by the shell yet, so there is nothing to restore");
       }
       step(window, { type: "expand" });
-      window.setBounds(model.bounds);
       return state(window, geometryParts);
     },
 
@@ -279,7 +334,6 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
       if (window === undefined) return refuse("there is no window to restore");
       if (model === undefined || (model.mode !== "compact" && model.mode !== "orb")) return state(window);
       step(window, { type: "expand" });
-      window.setBounds(model.bounds);
       return state(window, geometryParts);
     },
 
@@ -325,12 +379,28 @@ export function createElectronGeometryController({ getWindow, workAreaFor, suppo
      */
     noteResize(window) {
       ensureModel(window);
-      if (model.mode !== "normal") return;
-      if (window.isFullScreen()) return;
-      const bounds = window.getBounds();
-      model = { ...model, bounds, normalBounds: bounds };
+      rememberNormalBounds(window);
     },
   };
+
+  // A mode change can restore the remembered pin, and a pin can still be settling when the next
+  // request arrives. Keep geometry and stacking changes in order and tied to the requesting window.
+  let pending;
+  for (const name of ["setMode", "setPinned", "setFullscreen", "restore", "restoreIfCollapsed", "resizePreset"]) {
+    const verb = controller[name];
+    controller[name] = (...args) => {
+      const window = getWindow();
+      const run = () => getWindow() === window ? verb(...args) : refuse("the window changed");
+      const turn = pending === undefined ? verb(...args) : pending.then(run, run);
+      pending = turn;
+      const release = () => {
+        if (pending === turn) pending = undefined;
+      };
+      turn.then(release, release);
+      return turn;
+    };
+  }
+  return controller;
 }
 
 /** The methods every backend answers asynchronously, routed by `withFallbackController`. */
