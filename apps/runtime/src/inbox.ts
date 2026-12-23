@@ -26,6 +26,7 @@ import { QUESTION_TTL_MS, pendingForConversation } from "./interactions.ts";
 import { noticeActionsFor } from "./notice-actions.ts";
 import { noticeReachChange, noticeUnreadFields } from "./package-reach-change.ts";
 import { AGENT_REQUEST_DIGEST } from "./coding-agents/agent-requests.ts";
+import { askedOnce } from "./isolation-question.ts";
 import { interactionDepsFor } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -259,15 +260,19 @@ function pendingCapabilityApprovals(services: InboxServices, now: Instant): Wait
   }));
 }
 
-/** Everything waiting for the person, oldest request first, so the list reads in the order things were asked. */
+/**
+ * Everything waiting for the person, oldest request first, so the list reads in the order things were asked. What a
+ * computer that cannot isolate commands makes the host ask is in it once, however many conversations and tasks wait.
+ */
 export function waitingItems(services: InboxServices, now: Instant): WaitingItem[] {
-  return [
+  const items: WaitingItem[] = [
     ...pendingCommandApprovals(services, now),
     ...pendingCapabilityApprovals(services, now),
     ...listPendingInstallApprovals(services, now),
     ...pendingTaskApprovals(services, now),
     ...pendingQuestions(services, now),
-  ].sort((a, b) => a.requestedAt.localeCompare(b.requestedAt));
+  ];
+  return askedOnce(items.sort((a, b) => a.requestedAt.localeCompare(b.requestedAt)));
 }
 
 /**

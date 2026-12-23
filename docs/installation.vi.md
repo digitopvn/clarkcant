@@ -28,7 +28,7 @@ Electron, và chỉ nhận kết nối từ chính máy đang chạy nó cho t�
 | pnpm 12 qua Corepack | bắt buộc | không | Installer tự chạy `corepack enable` |
 | git | cần khi clone | cần khi clone | |
 | Docker + Compose plugin 2.24+ | không | bắt buộc | |
-| bubblewrap (Linux) | nên có | không | Giữ các lệnh của Clark trong dự án của chúng |
+| bubblewrap (Linux) | nên có | có sẵn trong image | Giữ các lệnh của Clark trong dự án của chúng. Trong Docker cần thêm [một overlay](#giữ-lệnh-trong-dự-án-khi-chạy-docker) |
 
 Cách cài Node.js theo nền tảng (installer không tự cài Node hay Docker, vì đó là quyết định của
 người sở hữu máy):
@@ -41,8 +41,9 @@ người sở hữu máy):
 ([cách làm](system-architecture.vi.md#74-autonomy-execution-policy-host-preflight-guardrail-và-secret-broker)). Trên Linux,
 Clark dùng `bubblewrap` nếu gói cùng tên của bản phân phối đã được cài, nếu không thì dùng user namespace của kernel, thứ
 mà một số bản phân phối và phần lớn container từ chối. macOS có sẵn thứ cần dùng. Windows không có cơ chế tương đương.
-Ở nơi không cô lập được, Clark hỏi trước mỗi lệnh; Cài đặt → Kiểm soát nói rõ điều đó, nêu lý do và cho bạn quyết định
-một lần cho máy ấy. Để tắt cô lập cho một node, hãy khởi động node với `CLARKCANT_COMMAND_ISOLATION=off`.
+Ở nơi không cô lập được, Clark hỏi trước khi chạy lệnh, và ngay trên thẻ hỏi bạn có thể quyết định một lần cho máy ấy;
+Cài đặt → Kiểm soát cho thấy lựa chọn đó, nêu lý do không cô lập được và là nơi để đổi lại. Việc chạy nền cần câu trả lời
+thì chờ trong hộp thư. Để tắt cô lập cho một node, hãy khởi động node với `CLARKCANT_COMMAND_ISOLATION=off`.
 
 ## Cài nhanh bằng một lệnh
 
@@ -190,11 +191,13 @@ phép máy kia.
   song song: cả hai sẽ cùng nhận là một node.
 - Mỗi node phải tới được địa chỉ của node kia. Hãy đặt cả hai vào cùng một mạng riêng và khởi động mỗi node với
   `--host <địa chỉ của máy đó trên mạng> --trusted-network`. Địa chỉ `https://` cũng được chấp nhận, nhưng việc ghép đôi
-  qua địa chỉ như vậy chưa được kiểm thử.
-- Ghép đôi chưa có màn hình hay lệnh riêng. Các route `/peers` của node làm việc này và phải có script gọi chúng;
-  [runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô tả từng bước. Hãy so sánh fingerprint trên cả hai máy trước khi xác
-  nhận.
-- Để thôi tin một máy, chạy `clarkcant api POST /peers/<nodeId>/revoke`. `clarkcant api GET /peers` liệt kê các id.
+  qua địa chỉ như vậy chưa được thử với chứng chỉ thật.
+- Để ghép đôi, mở Cài đặt, mục Thiết bị trên cả hai máy. Tạo mã ghép ở một máy rồi dán vào máy kia. So dấu nhận dạng mà
+  hai màn hình đang hiện, rồi xác nhận ở cả hai. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
+  tả những gì diễn ra bên dưới.
+- Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Hãy nhờ Clark trên máy đó cho máy kia
+  làm việc trong một thư mục.
+- Để thôi tin một máy, chọn Ngừng ghép ở cùng chỗ đó.
 
 Việc ghép đôi đã được kiểm thử giữa hai node trên cùng một máy. Hai máy tính riêng biệt thì chưa;
 [bảng conformance](conformance-traceability.md) ghi rõ điều này.
@@ -241,6 +244,28 @@ docker compose logs -f clarkcant
 - Dữ liệu (danh tính, database, blob, transcript) nằm trong volume `clarkcant-data`. Mất volume là
   mất danh tính node; [sao lưu](#sao-lưu-và-khôi-phục) nó trước khi xoá hay di chuyển.
 
+### Giữ lệnh trong dự án khi chạy Docker
+
+Image có sẵn `bubblewrap`, nhưng mặc định của Docker từ chối các namespace mà nó cần. Khởi động như trên thì node vẫn hoạt
+động, và Clark hỏi trước khi chạy lệnh vì không có gì giữ lệnh trong dự án: lệnh có thể chạm tới mọi dự án và toàn bộ dữ
+liệu của chính node trong container. Để Clark cô lập được lệnh ở đó, hãy thêm
+[một overlay](../docker/compose.isolation.yml):
+
+```sh
+docker compose -f docker-compose.yml -f docker/compose.isolation.yml up -d
+```
+
+Với `docker run`, các tuỳ chọn tương ứng là `--security-opt seccomp=unconfined --security-opt apparmor=unconfined
+--security-opt systempaths=unconfined`. Cần cả ba: bộ lọc seccomp của Docker chặn việc tạo namespace và mount, profile
+AppArmor của Docker cấm mount, còn kernel từ chối một `/proc` mới khi một phần `/proc` của container bị che. Không có
+capability nào được thêm và node vẫn chạy bằng người dùng thường.
+
+Cách này nới lỏng chính lớp giữ container, nên hãy chọn khi việc tách các dự án khỏi nhau quan trọng hơn với bạn. Cài đặt →
+Kiểm soát cho biết có cô lập được hay không. Máy chủ hạn chế user namespace không đặc quyền vẫn có thể từ chối: Ubuntu
+23.10 trở lên làm vậy khi `sysctl kernel.apparmor_restrict_unprivileged_userns` in ra `1`. Các tuỳ chọn này dựa trên
+profile Docker công bố và đã được đối chiếu với quy tắc của kernel ở ngoài Docker; chúng chưa được thử với một image đã
+build.
+
 ### VPS với tên miền và HTTPS
 
 1. Trỏ bản ghi DNS của tên miền về IP server; mở cổng 80 và 443.
@@ -270,8 +295,9 @@ docker compose up -d --build    # với Docker
 ```
 
 [Sao lưu](#sao-lưu-và-khôi-phục) trước, rồi khởi động lại node. Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
-trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và bản cũ không nhận ra database
-mới hơn nó, nên muốn quay lại bản cũ thì phải khôi phục bản sao lưu đã tạo trước khi cập nhật.
+trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và bản cũ không khởi động trên
+database mới hơn nó: nó nói rõ điều đó, không thay đổi gì và dừng lại. Muốn quay lại bản cũ thì khôi phục bản sao lưu đã
+tạo trước khi cập nhật.
 
 Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật và chưa có bản phát hành nào. Cách đánh phiên
 bản, kênh stable và beta, và các bản phát hành có ký số đang được lên kế hoạch được mô tả ở [phát hành](releases.vi.md).

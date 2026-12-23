@@ -78,7 +78,8 @@ import { noticeActionsFor } from "./notice-actions.ts";
 
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
 import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
-import { decideConversationDeletion, deletionRefusal } from "./application/conversation-delete.ts";
+import { decideConversationDeletion, deletionRefusal, describeConversationDeletion } from "./application/conversation-delete.ts";
+import { checkedSavedTool, savedToolTargetsOf } from "./application/saved-tool-intents.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
 export interface AppIntentDeps {
@@ -87,6 +88,8 @@ export interface AppIntentDeps {
   now: () => Instant;
   newId: (prefix: string) => string;
   runningConversations?: () => readonly string[];
+  /** Where the node keeps its data, so a deletion can say what of it stays on this machine. */
+  dataDir?: string;
   /**
    * The widgets a spoken or typed sentence may name.
    *
@@ -278,6 +281,8 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.canvasQuery === undefined ? {} : { canvasQuery: request.canvasQuery }),
     ...(request.canvasItemId === undefined ? {} : { canvasItemId: request.canvasItemId }),
     ...(request.canvasPlace === undefined ? {} : { canvasPlace: request.canvasPlace }),
+    ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
+    ...(request.savedToolSource === undefined ? {} : { savedToolSource: request.savedToolSource }),
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };
@@ -317,7 +322,8 @@ export function decideAppIntent(
   // sentence or click that asks for the same thing, whether it arrived as a message or while a reply was still being
   // written: one reading, one decision, one audit record. Any other command is a message, not an app intent.
   const slash = input.intent === undefined && input.request.text !== undefined ? parseSlashCommand(input.request.text) : undefined;
-  const slashIntent = slash === undefined ? undefined : slashCommandAppIntent(slash, locale);
+  const savedToolTargets = () => savedToolTargetsOf(deps.db, input.principalId);
+  const slashIntent = slash === undefined ? undefined : slashCommandAppIntent(slash, locale, { savedToolTargets });
   if (slash !== undefined && slashIntent === undefined) return { kind: "none" };
   if (slashIntent?.kind === "refused") return { kind: "refused", say: slashIntent.say };
   const named = slashIntent?.intent ?? input.intent;
@@ -335,6 +341,7 @@ export function decideAppIntent(
     },
     // Turned off, nothing on it is anyone's answer: "quay lại ảnh hồi nãy" is then said to Clark, like any sentence.
     ...(canvasOn ? { canvasRecall: canvasRecall(canvas) } : {}),
+    savedToolTargets,
     locale,
   });
 
@@ -354,7 +361,9 @@ export function decideAppIntent(
     if (!found.ok) return { kind: "refused", say: found.say };
     themed = { ...themed, intent: found.intent, readBack: found.readBack };
   }
-  const effectAnswer = answerAboutEffect(deps, input, themed, locale);
+  const tooled = checkedSavedTool(deps.db, input.principalId, themed, locale);
+  if (tooled.kind === "refused") return tooled;
+  const effectAnswer = answerAboutEffect(deps, input, tooled, locale);
   if (effectAnswer.kind === "refused") return effectAnswer;
   const answered = resolveNoticeTarget(deps, input, effectAnswer, locale);
   if (answered.kind === "refused") return answered;
@@ -368,7 +377,7 @@ export function decideAppIntent(
     const bound: AppIntent = {kind: "conversation.delete", conversationId: id};
     const policy = decideConversationDeletion({...deps, principalId: input.principalId}, id, locale);
     if (policy.kind === "refused") return policy;
-    const readBack = describeAppIntent(bound, locale);
+    const readBack = describeConversationDeletion(deps, bound, locale);
     if (policy.kind === "ask") return {kind: "needs-confirmation", intent: bound, confirmationToken: mint(bound), readBack};
     recordAppIntentEvent(deps, {intent: bound, source: input.request.source, confirmed: false, conversationId: id});
     return {kind: "intent", intent: bound, requiresConfirmation: false, readBack};

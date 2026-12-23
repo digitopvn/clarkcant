@@ -63,7 +63,7 @@ const BOOTSTRAP_FIELDS = Object.freeze(["instanceRef", "title", "widgetKind", "l
 /** The composition fields the renderer needs, shared by initial display and reconciliation. */
 const COMPOSITION_FIELDS = Object.freeze([
   "kind", "compositionId", "readOnly", "spec", "bindings", "sections", "availability", "revision",
-  "stateRevision", "state", "semanticState", "ownerSurface", "capturedAt", "tombstone", "period", "timezone",
+  "stateRevision", "state", "data", "semanticState", "ownerSurface", "capturedAt", "tombstone", "period", "timezone",
 ]);
 
 export function detachedComposition(live) {

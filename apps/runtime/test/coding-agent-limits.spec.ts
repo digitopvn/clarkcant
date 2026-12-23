@@ -189,7 +189,7 @@ describe.skipIf(process.platform === "win32")("which agents this machine has", (
     // Nothing is claimed for one nobody found.
     expect(new Set(Object.values(agents[1]?.descriptor.features ?? {}))).toEqual(new Set(["unknown"]));
 
-    on.fake.set("claude", "old");
+    on.fake.version("claude", "2.0.1");
     expect((await read(on)).agents[0]).toMatchObject({ state: "unsupported" });
     expect(await on.ask("Ask Claude to fix Atlas", { ...params, agent: "claude" })).toMatch(/version of Claude Code cannot be run/u);
     expect(on.db.prepare("SELECT COUNT(*) AS n FROM tasks").get()?.n).toBe(0);

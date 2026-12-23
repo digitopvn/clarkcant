@@ -560,6 +560,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           },
           principalId: search.principalId,
           conversationId: turn.conversationId,
+          messageId: turn.messageId?.(),
         }),
         /* The card's id has to outlive the turn, so it comes from the node's own id generator. */
         questions: { newId: deps.services().conductor.newId },
@@ -573,7 +574,12 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         directory: { directory: { env: deps.env, dataDir: deps.dataDir }, newId: deps.services().conductor.newId },
         // Remembering is scoped to the turn's conversation the same way, and the id comes from the node's own
         // generator: the model supplies what to remember, never who it belongs to.
-        memory: { conversationId: turn.conversationId, newId: deps.services().conductor.newId },
+        memory: {
+          conversationId: turn.conversationId,
+          newId: deps.services().conductor.newId,
+          nodeId: deps.services().runtime.identity.nodeId,
+          userMessageId: () => turn.userMessageId?.(),
+        },
         // "Anything waiting for me?" is answered from the same read the inbox panel makes, at the moment it is asked.
         inbox: () => readInbox(deps.services(), instantSchema.parse(new Date().toISOString())),
         // "Dismiss that", "try it again", said to either agent: the same action the inbox's own buttons and routes take.
@@ -585,6 +591,8 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         },
         // What the widgets the person changed show now, read from the same documents the turn's UI note is built from.
         ui: { deps: () => deps.services().conductor, conversationId: turn.conversationId },
+        // "Make every scene 10% shorter": the same typed edit the view's own controls send, through the same binding.
+        editView: { services: deps.services, conversationId: turn.conversationId, widgetTarget: turn.widgetTarget, origin: turn.origin },
         // "From now on, when X happens, do Y": kept for the owner, reporting in the conversation it was set up in, and
         // given only folders this node owns — the same set the dispatcher checks again before a worker starts.
         automations: {
@@ -622,6 +630,13 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           codingAgents: {
             services: deps.services, conversationId: turn.conversationId, principalId: search.principalId,
             origin: turn.origin, userMessageId: turn.userMessageId, signal: turn.signal,
+          },
+        } : {}),
+        // "Run it on the GPU machine", "which machine is doing this?": the same path as a request from the screen.
+        ...(turn.userMessageId ? {
+          mesh: {
+            services: deps.services, conversationId: turn.conversationId, principalId: search.principalId,
+            origin: turn.origin, userMessageId: turn.userMessageId,
           },
         } : {}),
         // The same action as the Settings buttons, so a spoken or typed "uninstall it" and a click are one path.
@@ -674,6 +689,12 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           conversationId: turn.conversationId,
           channel: turn.channel,
           origin: turn.origin,
+        },
+        // "Mở Google": the host's own address for the site this very message named, handed to the browser on this computer.
+        homepage: {
+          launch: turn.homepage,
+          browser: deps.services().browser,
+          nodeLabel: deps.services().runtime.identity.label,
         },
         // "Clark có gì mới?": the release notes embedded with this build, the same read `/changelog` and Settings make.
         changelog: {

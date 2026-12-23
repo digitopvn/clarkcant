@@ -300,7 +300,7 @@ describe("a message given up on, to a peer that takes skips", () => {
     const said = allRows<{ document: string }>(a.services.runtime.db, "SELECT document FROM messages WHERE conversation_id = ? ORDER BY sequence", "conv_handed")
       .map((row) => row.document)
       .join("\n");
-    expect(said).toContain("Chưa rõ kết quả (task task_handed)");
+    expect(said).toContain('Chưa rõ kết quả (\\"việc thử\\")');
     expect(said).toContain("bị mất trên đường gửi về sau nhiều lần thử");
     expect(noticesOn(b, `peer-lost:${identityOf(a).nodeId}:out:`)).toHaveLength(1);
   });
@@ -332,7 +332,7 @@ describe("a message given up on, to a peer that takes skips", () => {
     expect(await answer.json()).toMatchObject({
       status: "stale",
       response: { status: "stale", outcome: { accepted: false, code: "SKIP_STALE" } },
-      features: ["notice", "skip", "capabilities", "artifacts"],
+      features: ["notice", "skip", "capabilities", "artifacts", "routing"],
     });
     expect(received(b, "skip")).toEqual([]);
     expect(peerAudit(b)).toEqual([]);

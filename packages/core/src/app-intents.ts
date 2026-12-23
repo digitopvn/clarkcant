@@ -359,6 +359,27 @@ const PHRASES: readonly {
   { phrase: "that did not take effect", kind: "effect.failed", wholeSentence: true },
   { phrase: "it did not go through", kind: "effect.failed", wholeSentence: true },
   { phrase: "it didn't go through", kind: "effect.failed", wholeSentence: true },
+  // The tools a person saved from mini-apps. Whole sentence only: "save this as a tool for the team" is a request about
+  // the tool, not only for the form. A sentence that goes on to name one is read by `matchSavedTool`.
+  { phrase: "mo cong cu da luu", kind: "tools.open", wholeSentence: true },
+  { phrase: "xem cong cu da luu", kind: "tools.open", wholeSentence: true },
+  { phrase: "mo cac cong cu da luu", kind: "tools.open", wholeSentence: true },
+  { phrase: "xem cac cong cu da luu", kind: "tools.open", wholeSentence: true },
+  { phrase: "cong cu da luu", kind: "tools.open", wholeSentence: true },
+  { phrase: "open saved tools", kind: "tools.open", wholeSentence: true },
+  { phrase: "open my saved tools", kind: "tools.open", wholeSentence: true },
+  { phrase: "show saved tools", kind: "tools.open", wholeSentence: true },
+  { phrase: "show my saved tools", kind: "tools.open", wholeSentence: true },
+  { phrase: "my saved tools", kind: "tools.open", wholeSentence: true },
+  { phrase: "luu thanh cong cu", kind: "tools.save", wholeSentence: true },
+  { phrase: "luu cai nay thanh cong cu", kind: "tools.save", wholeSentence: true },
+  { phrase: "luu widget nay thanh cong cu", kind: "tools.save", wholeSentence: true },
+  { phrase: "luu mini-app nay thanh cong cu", kind: "tools.save", wholeSentence: true },
+  { phrase: "luu lam cong cu", kind: "tools.save", wholeSentence: true },
+  { phrase: "save as a tool", kind: "tools.save", wholeSentence: true },
+  { phrase: "save this as a tool", kind: "tools.save", wholeSentence: true },
+  { phrase: "save this widget as a tool", kind: "tools.save", wholeSentence: true },
+  { phrase: "save this mini-app as a tool", kind: "tools.save", wholeSentence: true },
 ];
 
 /**
@@ -587,7 +608,8 @@ export function newConversationReadBack(locale: AppIntentLocale, replying: boole
 
 /**
  * The app intent a host slash command stands for, when it is one: `/settings` opens Settings, `/settings <tab>` opens
- * it on that tab, and `/new` goes to the start screen for a fresh conversation.
+ * it on that tab, `/new` goes to the start screen for a fresh conversation, and `/tools` opens the tools the person saved
+ * (`/tools <name>`: on that one) or the form that saves one (`/tools save`).
  *
  * The node's one reading of these commands. A command sent as a message and one sent while a reply is still being
  * written both reach the host's decision through here, so they open the same thing and write the same audit record.
@@ -597,7 +619,11 @@ export function newConversationReadBack(locale: AppIntentLocale, replying: boole
  * A command that stands for one intent whatever follows it (`/new`) is read from `SLASH_COMMAND_INTENTS`, the copy the
  * page also reads to go home at once on `/new` during a reply, so the two cannot mean different things.
  */
-export function slashCommandAppIntent(typed: TypedSlashCommand, locale: AppIntentLocale): AppIntentMatch | undefined {
+export function slashCommandAppIntent(
+  typed: TypedSlashCommand,
+  locale: AppIntentLocale,
+  options?: { savedToolTargets?: () => readonly SavedToolTarget[] },
+): AppIntentMatch | undefined {
   const fixed = SLASH_COMMAND_INTENTS[typed.command];
   if (fixed !== undefined) return { kind: "intent", intent: { kind: fixed } };
   switch (typed.command) {
@@ -616,9 +642,108 @@ export function slashCommandAppIntent(typed: TypedSlashCommand, locale: AppInten
     }
     case "canvas":
       return { kind: "intent", intent: canvasCommandIntent(typed.argument) };
+    case "tools": {
+      if (typed.argument === "") return { kind: "intent", intent: { kind: "tools.open" } };
+      if (["save", "luu"].includes(normaliseIntentText(typed.argument))) return { kind: "intent", intent: { kind: "tools.save" } };
+      return savedToolNamed(typed.argument, options?.savedToolTargets?.() ?? [], locale);
+    }
     default:
       return undefined;
   }
+}
+
+/**
+ * A saved tool a spoken or typed command can name.
+ *
+ * Injected by the runtime for the reason `WidgetTarget` is: which tools a person saved is the node's knowledge. Read only
+ * once a sentence asks for a saved tool by name, so an ordinary message does not list them.
+ */
+export interface SavedToolTarget {
+  toolId: string;
+  name: string;
+}
+
+/** The openings after which the rest of a sentence is the name of a saved tool, in the bare spelling. */
+const SAVED_TOOL_OPENERS: readonly string[] = [
+  "mo cong cu da luu ",
+  "mo lai cong cu da luu ",
+  "xem cong cu da luu ",
+  "open my saved tool ",
+  "open the saved tool ",
+  "open saved tool ",
+  "show my saved tool ",
+];
+
+/**
+ * Openings that say "tool" and not "saved". They mean a saved tool only when the person has one that fits: "open the
+ * tool for merging PDFs" is a request to Clark, and must not be answered with "you have no such tool".
+ */
+const TOOL_OPENERS: readonly string[] = ["mo cong cu ", "mo lai cong cu ", "open the tool ", "open my tool ", "open tool "];
+/** "Open the site survey tool", where the name stands before the word. */
+const NAME_BEFORE_TOOL = /^open (?:my|the) (.+) tool$/u;
+
+/** How many tools a question offers. The rest are found by typing more of the name. */
+const MAX_TOOL_CHOICES = 50;
+
+/** A name as it is compared: bare spelling, without the quotes a person or a transcript may put around it. */
+function bareToolName(text: string): string {
+  return normaliseIntentText(text.replace(/["'“”‘’«»]/gu, " ")).replace(/[.!?,;:]+$/gu, "").trim();
+}
+
+/** The tools a name fits: those called exactly that, otherwise those whose name holds the words together, otherwise in any order. */
+function savedToolsFitting(asked: string, targets: readonly SavedToolTarget[]): readonly SavedToolTarget[] {
+  const wanted = bareToolName(asked);
+  if (wanted === "") return [];
+  const names = targets.map((target) => ({ target, words: bareToolName(target.name).split(" ") }));
+  const tiers: ((words: readonly string[]) => boolean)[] = [
+    (words) => words.join(" ") === wanted,
+    (words) => containsPhrase(words, wanted),
+    (words) => wanted.split(" ").every((word) => words.includes(word)),
+  ];
+  for (const fits of tiers) {
+    const found = names.filter(({ words }) => fits(words));
+    if (found.length > 0) return found.map(({ target }) => target);
+  }
+  return [];
+}
+
+/** One tool opens. Several that fit are a question with those tools in it, because opening one of them would be a guess. */
+function openOrAsk(asked: string, fitting: readonly SavedToolTarget[]): AppIntentMatch | undefined {
+  const [first] = fitting;
+  if (first === undefined) return undefined;
+  if (fitting.length === 1) return { kind: "intent", intent: { kind: "tools.open", savedToolId: first.toolId, savedToolName: first.name } };
+  const tools = fitting.slice(0, MAX_TOOL_CHOICES).map(({ toolId, name }) => ({ savedToolId: toolId, name }));
+  return { kind: "intent", intent: { kind: "tools.open", savedToolChoice: { asked: asked.trim().slice(0, 80).trim(), tools } } };
+}
+
+/** The saved tool a name means, or a question when it fits several. None is refused by name, saying how to see the ones there are. */
+export function savedToolNamed(asked: string, targets: readonly SavedToolTarget[], locale: AppIntentLocale): AppIntentMatch {
+  const match = openOrAsk(asked, savedToolsFitting(asked, targets));
+  if (match !== undefined) return match;
+  const named = asked.trim().slice(0, 80);
+  return {
+    kind: "refused",
+    say:
+      locale === "en"
+        ? `You have no saved tool called “${named}”, so nothing was opened. Type /tools to see the ones you saved.`
+        : `Bạn chưa lưu công cụ nào tên “${named}”, nên tôi chưa mở gì cả. Gõ /tools để xem các công cụ đã lưu.`,
+  };
+}
+
+/** "Mở công cụ đã lưu <tên>", "open my saved tool <name>": the tool a sentence names, or `undefined` when it names none. */
+function matchSavedTool(text: string, targets: () => readonly SavedToolTarget[], locale: AppIntentLocale): AppIntentMatch | undefined {
+  const bare = normaliseIntentText(text).replace(/[.!?]+$/gu, "");
+  if (wholeSentenceMatch(bare) !== undefined) return undefined;
+  // The bare spelling has a word for every word that was typed, so the name is read from the words after the opening.
+  const words = text.trim().split(/\s+/u);
+  const after = (opener: string): string[] => words.slice(opener.trim().split(" ").length);
+  const saved = SAVED_TOOL_OPENERS.find((candidate) => bare.startsWith(candidate));
+  const plain = TOOL_OPENERS.find((candidate) => bare.startsWith(candidate));
+  const named = saved !== undefined ? after(saved) : plain !== undefined ? after(plain) : NAME_BEFORE_TOOL.test(bare) ? words.slice(2, -1) : [];
+  // A name is short. A longer rest is a request that happens to open the same way, and belongs to the agent.
+  if (named.length === 0 || named.length > 12) return undefined;
+  const asked = named.join(" ").replace(/[.!?]+$/gu, "");
+  return saved === undefined ? openOrAsk(asked, savedToolsFitting(asked, targets())) : savedToolNamed(asked, targets(), locale);
 }
 
 function looksLikeTabRequest(normalised: string): boolean {
@@ -840,6 +965,8 @@ export function matchAppIntent(
     themeTargets?: () => readonly ThemeTarget[];
     /** Whether something on the canvas answers a description; asked only for a sentence that goes back to something. */
     canvasRecall?: CanvasRecall;
+    /** The tools the person saved; see `SavedToolTarget`. A getter, read only for a sentence that names one. */
+    savedToolTargets?: () => readonly SavedToolTarget[];
     locale?: AppIntentLocale;
   },
 ): AppIntentMatch | undefined {
@@ -847,6 +974,8 @@ export function matchAppIntent(
   if (appearance !== undefined) return { kind: "intent", intent: appearance };
   const canvas = matchCanvasIntent(text, options?.canvasRecall);
   if (canvas !== undefined) return { kind: "intent", intent: canvas };
+  const savedTool = matchSavedTool(text, options?.savedToolTargets ?? (() => []), options?.locale ?? "vi");
+  if (savedTool !== undefined) return savedTool;
   if (!isAppCommandShaped(text)) return undefined;
   const normalised = normaliseIntentText(text);
   const locale = options?.locale ?? "vi";
@@ -924,6 +1053,7 @@ export function resolveAppIntent(input: {
   widgetTargets?: readonly WidgetTarget[];
   themeTargets?: () => readonly ThemeTarget[];
   canvasRecall?: CanvasRecall;
+  savedToolTargets?: () => readonly SavedToolTarget[];
   locale?: AppIntentLocale;
 }): AppIntentResolution {
   const locale = input.locale ?? "vi";
@@ -934,6 +1064,7 @@ export function resolveAppIntent(input: {
     ...(input.widgetTargets === undefined ? {} : { widgetTargets: input.widgetTargets }),
     ...(input.themeTargets === undefined ? {} : { themeTargets: input.themeTargets }),
     ...(input.canvasRecall === undefined ? {} : { canvasRecall: input.canvasRecall }),
+    ...(input.savedToolTargets === undefined ? {} : { savedToolTargets: input.savedToolTargets }),
     locale,
   });
   if (match === undefined) return { kind: "none" };
@@ -979,6 +1110,9 @@ export function recordAppIntentEvent(
     ...(input.intent.themeRef === undefined ? {} : { themeRef: input.intent.themeRef }),
     ...(input.intent.colorScheme === undefined ? {} : { colorScheme: input.intent.colorScheme }),
     ...(input.intent.canvasItemId === undefined ? {} : { canvasItemId: input.intent.canvasItemId }),
+    ...(input.intent.savedToolId === undefined ? {} : { savedToolId: input.intent.savedToolId }),
+    ...(input.intent.savedToolChoice === undefined ? {} : { savedToolChoiceIds: input.intent.savedToolChoice.tools.map((tool) => tool.savedToolId) }),
+    ...(input.intent.savedToolSource === undefined ? {} : { savedToolSource: input.intent.savedToolSource }),
     source: input.source,
     confirmed: input.confirmed,
   };

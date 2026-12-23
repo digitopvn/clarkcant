@@ -109,6 +109,7 @@ export function ConversationPinSurfaces({
               conversationId={conversationId}
               instanceId={pin.instanceId}
               refreshSignal={liveRefresh}
+              knownRevision={instanceById.get(pin.instanceId)?.revision}
               title={typeof instanceById.get(pin.instanceId)?.props.title === "string" ? String(instanceById.get(pin.instanceId)?.props.title) : undefined}
               onTimeline={applyTimeline}
               {...(onAttachArtifact === undefined ? {} : { onAttachArtifact })}

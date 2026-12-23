@@ -84,6 +84,23 @@ For [#788](https://github.com/digitopvn/clarkcant/issues/788), compare the provi
 
 When the recognizer returns separate words, the [normalizer](../packages/voice-adapters/src/transcript-normalizer.ts) leaves the phrase alone if both names fit. If a vocabulary limit splits the pair, neither spelling should supply a correction. A provider can also return a single, already capitalized identifier. Clark keeps that spelling. Record this separately because capitalization in a transcript cannot establish which file or symbol the speaker intended. The Settings microphone test above does not exercise this case.
 
+### When a project's name is heard wrong
+
+If a spoken search did not find the project, say which one you meant: “I mean clarkcant”. Once Clark has checked that
+exactly one approved Git project has that name, the spelling it heard works in this conversation, and the earlier
+request is not run again. The reply offers the next step. Say or type “remember this name” to use it in every
+conversation on this device, “only remember this name here” to keep it to this one, or “forget this name” to drop it. An
+offer you do not answer goes away after a day.
+
+**Settings → Memory** lists these names with the conversation each was heard in and where it counts. You can hear one
+read aloud when this computer has a voice for your language, change its spelling or scope, go back to an earlier one, or
+forget it. A name that could mean two projects changes nothing: Clark asks. A name whose folder moved, was replaced or is
+no longer approved does nothing until that same folder is back. A forgotten name is not offered again from the earlier
+mistake or brought back by an import.
+
+The [tests](../apps/runtime/test/learned-names.spec.ts) use written Vietnamese and English sentences. How often a real
+speech provider mishears a name, and how well this puts it right in real speech, has not been measured.
+
 ### Give a project another name
 
 If “Find the local Git project Blue Cloud” did not find a single project, use the next message

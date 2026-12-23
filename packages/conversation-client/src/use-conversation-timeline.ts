@@ -3,6 +3,7 @@ import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } fro
 import { TIMELINE_PAGE_MAX_INSTANCES } from "@clarkcant/contracts";
 
 import { GatewayError, type GatewayClient, type ResolvedDataset, type SnapshotPresentationResponse, type Timeline } from "./api.ts";
+import { capturedCompositionData, compositionPictures } from "./composition/composition-view.ts";
 import { composedImageRefs } from "./mini-app-surface.tsx";
 import { mergeTimeline, olderPageCursor } from "./timeline-window.ts";
 import { PRESENTATION_RETENTION, instanceIdsOf, presentMessages, retainRecent } from "./presentation-retention.ts";
@@ -411,7 +412,9 @@ export function useConversationTimeline(
       collect(players, props.audioRef);
     }
     for (const entry of composedSnapshots) {
-      for (const ref of composedImageRefs(snapshots[entry.snapshotId]?.sections ?? [])) pictures.add(ref);
+      const captured = snapshots[entry.snapshotId];
+      if (captured === undefined) continue;
+      for (const ref of [...composedImageRefs(captured.sections), ...compositionPictures(capturedCompositionData(captured))]) pictures.add(ref);
     }
     return { inlineImageRefs: [...pictures].sort(), playerRefs: [...players].sort() };
   }, [composedSnapshots, drawnInstances, snapshots]);

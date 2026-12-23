@@ -24,6 +24,8 @@ import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
 import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
+import { newestComposed } from "./saved-tools/newest-composed.ts";
+import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
 import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
@@ -530,6 +532,19 @@ export function Conversation({
         t: localeState.t,
         applyColorScheme: applyThemeChoice,
       }),
+    latestComposed: () => newestComposed(timeline),
+  });
+  const { clickIntent, setWidgetLibrary } = appIntents;
+  const saveAsTool = useCallback((instanceId: string) => clickIntent("tools.save", { savedToolSource: instanceId }), [clickIntent]);
+  const openSavedTool = useOpenSavedTool({
+    client,
+    conversationId,
+    onConversationCreated: (id) => {
+      setConversationId(id);
+      onConversationReady?.(id);
+    },
+    applyTimeline,
+    onOpened: () => setWidgetLibrary((current) => applyLibraryAction(current, { kind: "close" })),
   });
 
   /**
@@ -614,6 +629,7 @@ export function Conversation({
     setError,
     liveTrigger,
     onActionsRunningChange: setActionRunning,
+    onSaveTool: saveAsTool,
   });
   /** The same renderer, making way in the transcript for a widget the canvas is drawing. */
   const renderChatSurface = useCallback(
@@ -1014,6 +1030,7 @@ export function Conversation({
       <WidgetLibrarySurface
         state={appIntents.widgetLibrary}
         client={client}
+        savedTools={{ hasConversation: conversationId !== undefined, onOpen: openSavedTool }}
         onAction={(action) => appIntents.setWidgetLibrary((current) => applyLibraryAction(current, action))}
       />
 

@@ -1,3 +1,4 @@
+import type { SavedToolChoice } from "@clarkcant/contracts";
 import type { WidgetCatalogEntry } from "@clarkcant/widget-catalog";
 import { searchCatalog } from "@clarkcant/widget-catalog";
 
@@ -19,6 +20,19 @@ export interface WidgetLibraryTarget {
   family?: string;
 }
 
+/**
+ * Where the person is among the tools they saved. A step taken from a tool, such as giving it data, is a view of its own
+ * so that Escape and Back undo one step at a time.
+ */
+export type SavedToolsView =
+  /** `choice`: the tools that fit what the person asked for, until they pick one or ask to see the rest. */
+  | { view: "list"; deleted?: { toolId: string; name: string }; choice?: SavedToolChoice }
+  | { view: "tool"; toolId: string; note?: SavedToolNote; task?: "data" | "edit" }
+  | { view: "save"; instanceId: string };
+
+/** What has just been done to the tool being shown, said once above it. */
+export type SavedToolNote = { kind: "saved" | "savedWithSample" | "cloned" | "variantSaved" | "imported"; name: string };
+
 export interface WidgetLibraryState {
   open: boolean;
   mode: LibraryMode;
@@ -26,6 +40,8 @@ export interface WidgetLibraryState {
   /** `"all"` rather than `undefined` so the facet strip always has a selected member. */
   family: string;
   selectedId: string | undefined;
+  /** Set while the surface shows the person's saved tools in place of the catalog. */
+  tools?: SavedToolsView | undefined;
 }
 
 export const CLOSED_LIBRARY: WidgetLibraryState = {
@@ -37,7 +53,8 @@ export const CLOSED_LIBRARY: WidgetLibraryState = {
 };
 
 export type WidgetLibraryAction =
-  | { kind: "open"; mode?: LibraryMode; target?: WidgetLibraryTarget }
+  | { kind: "open"; mode?: LibraryMode; target?: WidgetLibraryTarget; tools?: SavedToolsView }
+  | { kind: "tools"; view: SavedToolsView }
   | { kind: "close" }
   | { kind: "query"; value: string }
   | { kind: "family"; value: string }
@@ -61,22 +78,37 @@ export function applyLibraryAction(
         query: "",
         family,
         selectedId,
+        tools: action.tools,
       };
     }
+    case "tools":
+      return { ...state, query: "", selectedId: undefined, tools: action.view };
     case "close":
       return CLOSED_LIBRARY;
     case "query":
       return { ...state, query: action.value, selectedId: undefined };
     case "family":
-      return { ...state, family: action.value, selectedId: undefined };
+      return { ...state, family: action.value, selectedId: undefined, tools: undefined };
     case "select":
       return { ...state, selectedId: action.cardId };
     case "back":
+      if (state.tools !== undefined) return stepBackFromTools(state, state.tools);
       // Back leaves the filter and the query alone: the person is going back one step, not resetting.
       return { ...state, selectedId: undefined };
     default:
       return state;
   }
+}
+
+/** A step taken from a tool goes back to the tool, a tool to the list, and the list or a tool being saved to the conversation. */
+function stepBackFromTools(state: WidgetLibraryState, tools: SavedToolsView): WidgetLibraryState {
+  if (tools.view !== "tool") return CLOSED_LIBRARY;
+  return { ...state, tools: tools.task === undefined ? { view: "list" } : { view: "tool", toolId: tools.toolId } };
+}
+
+/** Whether Escape has a step to go back to before it closes the surface. */
+export function hasStepBack(state: WidgetLibraryState): boolean {
+  return state.selectedId !== undefined || state.tools?.view === "tool";
 }
 
 export function familyFacets(entries: readonly WidgetCatalogEntry[]): readonly string[] {

@@ -57,6 +57,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   settings: { vi: "Mở Settings, hoặc mở ở một tab: /settings ai", en: "Open Settings, or open it on a tab: /settings ai" },
   model: { vi: "Chọn model trả lời từ tin nhắn sau", en: "Choose the model that answers from your next message" },
   canvas: { vi: "Mở canvas, hoặc đi tới một mục: /canvas ảnh hồi nãy", en: "Open the canvas, or go to something on it: /canvas budget table" },
+  tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
 };
 
 /** What the composer's picker says beside a command, in the person's language. */
@@ -200,6 +201,7 @@ export async function answerSlashCommand(
       return developAnswer(services, argument, locale, say);
     case "settings":
     case "canvas":
+    case "tools":
       return appIntentAnswer(services, input, locale);
     case "model":
       return modelAnswer(services, argument, say, card);
@@ -207,7 +209,8 @@ export async function answerSlashCommand(
 }
 
 /**
- * `/settings`, `/settings <tab>`, `/canvas` and `/new`: the commands that are app intents.
+ * `/settings`, `/settings <tab>`, `/canvas`, `/tools`, `/tools <name>`, `/tools save` and `/new`: the commands that are app
+ * intents.
  *
  * `/settings` opens the Settings the header's gear opens, `/settings <tab>` opens it on that tab, and `/new` leaves
  * for a fresh conversation. The answer is the host's own decision, made by the same `decideAppIntent` that "open

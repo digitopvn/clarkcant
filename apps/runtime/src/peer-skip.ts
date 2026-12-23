@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 
 import { type AppIntentLocale, type Instant, type PeerEnvelope, type PeerSkipLost, NOTICE_BODY_MAX, peerSkipSchema } from "@clarkcant/contracts";
-import { type Database, appendAuditEvent, countRecentInbox, getPeer, peerCursor, peerDeliveryState } from "@clarkcant/storage";
+import { type Database, appendAuditEvent, countRecentInbox, peerCursor, peerDeliveryState } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
-import { ownerLocale } from "./host-text.ts";
+import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
+import { peerName } from "./machine-names.ts";
 import { type NoticeText, noticeText } from "./notice-text.ts";
 import { type NodeNotice, type NoticeServices, tryRecordNodeNotice } from "./notices.ts";
 import { PEER_NOTICES_PER_MINUTE } from "./peer-notices.ts";
@@ -107,13 +108,13 @@ export function peerLostNotice(input: {
 }
 /** Tell this node's owner that a peer skipped messages this node gave up on. Never throws into the delivery pass. */
 export function tellSkipped(services: NoticeServices, report: SkipReport, at: Instant): void {
-  const label = getPeer(services.runtime.db, report.peerNodeId)?.label;
+  const label = peerName(services.runtime.db, report.peerNodeId, ownerHostText(services.runtime));
   tryRecordNodeNotice(
     services,
     peerLostNotice({
       side: "out",
       peerNodeId: report.peerNodeId,
-      ...(label === undefined ? {} : { label }),
+      label,
       through: report.through,
       lost: report.lost,
       at,
@@ -162,10 +163,10 @@ export function peerStuckNotice(input: {
 export function tellStuck(services: NoticeServices, peerNodeId: string, at: Instant): void {
   try {
     const { lastAcknowledgedAt } = peerDeliveryState(services.runtime.db, peerNodeId);
-    const label = getPeer(services.runtime.db, peerNodeId)?.label;
+    const label = peerName(services.runtime.db, peerNodeId, ownerHostText(services.runtime));
     tryRecordNodeNotice(
       services,
-      peerStuckNotice({ peerNodeId, ...(label === undefined ? {} : { label }), lastAcknowledgedAt, at, language: ownerLocale(services.runtime) }),
+      peerStuckNotice({ peerNodeId, label, lastAcknowledgedAt, at, language: ownerLocale(services.runtime) }),
     );
   } catch (cause) {
     process.stderr.write(`inbox: could not tell that the pairing with ${peerNodeId} is stuck (${cause instanceof Error ? cause.message : String(cause)})\n`);
@@ -229,19 +230,20 @@ export function receivePeerSkip(
   const minuteAgo = new Date(Date.parse(at) - 60_000).toISOString() as Instant;
   const withinRate = countRecentInbox(deps.db, { peerNodeId: peer, kind: "skip", since: minuteAgo }) < PEER_NOTICES_PER_MINUTE;
   if (lost.length > 0 && withinRate) {
-    const label = getPeer(deps.db, peer)?.label;
+    // The notice is this node's owner's, so it is worded in their language, read now.
+    const language = preferredAppIntentLocale({ db: deps.db, now: deps.now }, deps.ownerPrincipalId);
+    const label = peerName(deps.db, peer, hostText(language));
     try {
       deps.record(
         peerLostNotice({
           side: "in",
           peerNodeId: peer,
-          ...(label === undefined ? {} : { label }),
+          label,
           through: read.data.through,
           lost,
           settled,
           at,
-          // The notice is this node's owner's, so it is worded in their language, read now.
-          language: preferredAppIntentLocale({ db: deps.db, now: deps.now }, deps.ownerPrincipalId),
+          language,
         }),
       );
     } catch (cause) {

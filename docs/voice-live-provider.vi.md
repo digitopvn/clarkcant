@@ -84,6 +84,23 @@ Với [#788](https://github.com/digitopvn/clarkcant/issues/788), hãy so sánh b
 
 Nếu bộ nhận dạng trả về từng từ riêng và cả hai tên đều phù hợp, [bộ chuẩn hóa](../packages/voice-adapters/src/transcript-normalizer.ts) giữ nguyên cụm từ. Nếu giới hạn từ vựng khiến chỉ còn chỗ cho một tên, cả hai đều bị loại khỏi danh sách dùng để sửa. Nhà cung cấp cũng có thể trả về tên viết liền đã phân biệt hoa thường. Clark giữ nguyên cách viết đó. Ghi nhận riêng trường hợp này vì chữ hoa trong bản chép lời chưa đủ để xác định tệp hay tên mà người nói muốn chọn. Bài thử mở Cài đặt qua mic ở trên không kiểm tra tình huống này.
 
+### Khi tên dự án bị nghe nhầm
+
+Nếu câu nói tìm dự án không ra kết quả, hãy nói bạn muốn dự án nào: “Ý tôi là clarkcant”. Khi Clark đã kiểm tra rằng đúng
+một dự án Git được phép có tên đó, cách viết vừa nghe được sẽ dùng được trong cuộc trò chuyện này, và yêu cầu cũ không
+chạy lại. Câu trả lời gợi ý bước tiếp theo. Nói hoặc gõ “nhớ tên này” để dùng ở mọi cuộc trò chuyện trên máy này, “chỉ
+nhớ tên này ở đây” để giữ riêng cho cuộc trò chuyện này, hoặc “quên tên này” để bỏ. Gợi ý không được trả lời sẽ tự hết
+sau một ngày.
+
+**Cài đặt → Bộ nhớ** liệt kê các tên này, kèm cuộc trò chuyện nơi mỗi tên được nghe và phạm vi áp dụng. Bạn có thể nghe
+đọc tên khi máy có giọng cho ngôn ngữ của bạn, sửa cách viết hoặc phạm vi, dùng lại bản trước, hoặc quên tên đó. Tên có thể
+chỉ hai dự án thì không đổi gì: Clark sẽ hỏi. Tên của một thư mục đã chuyển chỗ, bị thay hoặc không còn được phép sẽ không
+có tác dụng cho tới khi đúng thư mục đó trở lại. Tên đã quên không được gợi ý lại từ lần nghe nhầm cũ, và tệp nhập vào
+cũng không mang nó trở lại.
+
+[Các bài kiểm thử](../apps/runtime/test/learned-names.spec.ts) dùng câu tiếng Việt và tiếng Anh viết sẵn. Chưa có số đo về
+việc nhà cung cấp giọng nói thật nghe nhầm tên thường xuyên đến mức nào, và cách này sửa đúng được bao nhiêu với giọng nói thật.
+
 ### Đặt thêm tên gọi cho dự án
 
 Nếu câu “Tìm dự án Đám Mây trên máy này” chưa xác định được một dự án, ngay ở tin nhắn kế tiếp

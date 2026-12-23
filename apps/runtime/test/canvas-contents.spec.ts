@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { parseSlashCommand, sceneContentsResponseSchema, workspaceViewSchema, type AppIntentDecision, type SceneContentsResponse } from "@clarkcant/contracts";
+import { parseSlashCommand, SCENE_ORIGIN, sceneContentsResponseSchema, workspaceViewSchema, type AppIntentDecision, type SceneContentsResponse } from "@clarkcant/contracts";
 import type { ModelTurnEvent } from "@clarkcant/core";
 import { allRows, appendMessage, createConversation, createPin, recordWorkRun, setWorkRunState, upsertArtifact, upsertPeer, upsertTask, upsertWidgetInstance } from "@clarkcant/storage";
 
@@ -92,9 +92,9 @@ async function call(method: string, path: string, body?: unknown): Promise<Gatew
 async function place(items: { id: string; target: object; title?: string; note?: string }[]): Promise<string> {
   const { workspace } = workspaceViewSchema.parse((await call("GET", "/workspace")).body);
   const commands = items.map(({ id, ...rest }) => ({
-    v: 1, commandId: `cmd_${(counter += 1)}`, baseRevision: 0, type: "item.add", itemId: `sitem_${id}`, position: { x: 0, y: 0 }, size: { width: 300, height: 200 }, ...rest,
+    v: 1, commandId: `cmd_${(counter += 1)}`, base: SCENE_ORIGIN, type: "item.add", itemId: `sitem_${id}`, position: { x: 0, y: 0 }, size: { width: 300, height: 200 }, ...rest,
   }));
-  const response = await call("POST", `/workspace/scenes/${workspace.defaultSceneId}/commands`, { v: 1, clientId: "client_1", after: 0, commands });
+  const response = await call("POST", `/workspace/scenes/${workspace.defaultSceneId}/commands`, { v: 1, clientId: "client_1", after: SCENE_ORIGIN, commands });
   const { outcomes } = response.body as { outcomes: { status: string }[] };
   expect(outcomes.map((outcome) => outcome.status)).toEqual(items.map(() => "applied"));
   return workspace.defaultSceneId;

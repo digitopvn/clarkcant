@@ -766,6 +766,8 @@ bảng được đếm thành một con số. Đồ thị là dữ liệu do hos
 | `canvas.calendar@1` | `date.select` | `date` |
 | `canvas.gallery@1`, `canvas.carousel@1` | `media.select` | `selectedIndex` |
 | `canvas.map@1` | `map.select` | `selectedId` |
+| `canvas.track@1` | `track.select` | `selectedId` |
+| `canvas.picks@1` | `picks.select` | `selectedId` |
 
 ```json
 {
@@ -839,6 +841,74 @@ Kiểm thử: [composition-graph.spec.ts](../packages/contracts/test/composition
 [composition-graph.spec.ts](../apps/runtime/test/composition-graph.spec.ts) cho trình biên dịch và node,
 [surface-graph.spec.ts](../packages/conversation-client/test/surface-graph.spec.ts) cho trang, và journey trình duyệt
 [composition-graph.spec.ts](../apps/web/e2e/composition-graph.spec.ts), cũng chạy ở 375 px.
+
+### 8.3.1 Bảng mà người dùng sửa được
+
+Một bề mặt được ghép còn có thể giữ các dòng dữ liệu và phép tính trên chúng, để người dùng sửa tiếp sau khi Clark đã
+vẽ xong: phân cảnh trên dải thời gian, các địa điểm kèm chi phí, những tấm ảnh để chọn. Model nêu các dòng và quy tắc.
+Host tính mọi giá trị, và không có gì model viết ra được chạy. Các contract là
+[composition-tables.ts](../packages/contracts/src/composition-tables.ts) cho bảng,
+[composition-expression.ts](../packages/contracts/src/composition-expression.ts) cho phép tính,
+[composition-parts.ts](../packages/contracts/src/composition-parts.ts) cho phần mỗi widget hiện ra từ bảng, và
+[composition-edits.ts](../packages/contracts/src/composition-edits.ts) cho các thay đổi.
+
+| Prop của `canvas.overview@1` | Khai báo gì |
+| --- | --- |
+| `tables` | Nhiều nhất 6 bảng trên các dòng trong `data` của lời gọi: `columns` (kiểu, đơn vị, giới hạn, `required`, `origin`, `calculate`), `roles` (cột nào là tên, ảnh, vị trí, thời gian hay lựa chọn), `follows` (dòng không còn khớp khi dòng của bảng khác đổi), `rank` và `totals`. |
+| `transforms` | Các thay đổi trên nhiều dòng, dưới một cái tên người dùng nhận ra, như "Rút ngắn mỗi cảnh 10%". |
+| `gaps` | Điều được yêu cầu mà ở đây chưa làm được: phần mở rộng có thể làm việc đó, và bước để làm bằng tay. |
+
+Một lá hiện các dòng bằng `rows` (`"scenes"`, hoặc `{ "table", "fields", "label", "value", "group" }`) thay cho các
+props mang dữ liệu. Không ghi `fields` thì bảng hiện mọi cột, trừ ảnh, khung cắt và mã dòng chưa được ai đặt nhãn. Bảng,
+danh sách, thẻ chi tiết, biểu đồ cột, đường và vòng, thư viện ảnh, băng ảnh và bản đồ nhận được `rows`, và có ba widget
+dành riêng:
+
+| Định nghĩa | Hiện gì |
+| --- | --- |
+| `canvas.track@1` | Các dòng có lúc bắt đầu và độ dài, trên nhiều nhất 4 làn. Dời và kéo dài một dòng bằng con trỏ, phím mũi tên hoặc các ô nhập của nó. Phát `track.select`. |
+| `canvas.picks@1` | Nhiều nhất 60 ứng viên để chọn, loại, xếp thứ tự và cắt khung. Phát `picks.select`. |
+| `canvas.sketch@1` | Một nét vẽ, một ví dụ và một ghi chú của người dùng, đều không bắt buộc. |
+
+Feed còn lọc được các dòng bằng `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`.
+
+Phép tính là dữ liệu: một giá trị, `{ "field" }`, `{ "input": "<khoá state>" }`, `{ "op", "args" }` trên một danh sách
+phép toán đóng, `lookup` tới một dòng của bảng khác, hoặc `total` trên nhiều dòng. Host từ chối phép tính sâu hơn 8 tầng
+hay lớn hơn 64 nút, gọi tên một trường không có, đi vòng tròn, hoặc tốn công hơn mức trang tính lại kịp trong lúc người
+dùng đang kéo.
+
+- **Một loại chỉnh sửa duy nhất.** Kéo, phím mũi tên, giá trị gõ vào, nút điều khiển và một câu nói đều thành cùng một
+  chỉnh sửa có kiểu, gửi qua các view binding của chính bề mặt (`data.edit`, `data.propose`, `data.apply`,
+  `data.discard`, `data.undo`, `data.redo`). Clark sửa một bề mặt đang hiện bằng tool `edit_view`, tool này bấm đúng các
+  binding đó, nên không có gì phải vẽ lại và những thay đổi khác của người dùng vẫn còn.
+- **Thấy ngay, node giữ.** Trang áp dụng chỉnh sửa bằng đúng các hàm mà node dùng, rồi gửi đi theo revision của bề mặt.
+  Node áp lại lên các dòng nó đã lưu. Các lần dời trong một cử chỉ là một bước; hoàn tác được 50 bước gần nhất, kể cả
+  sau khi khởi động lại.
+- **Chỉnh sửa trên các dòng cũ bị từ chối, và lời của nó được giữ.** Khi có nơi khác đổi bề mặt trước, node trả
+  `REVISION_MISMATCH`. Trang hiện các dòng mới nhất, nói bên cạnh điều người dùng vừa sửa, và chỉ sửa lại khi họ yêu cầu.
+- **Thay đổi trên nhiều dòng có thể chờ.** Một đề xuất liệt kê từng dòng và tổng trước và sau, chưa dời gì, rồi được áp
+  dụng hoặc bỏ đi.
+- **Nói rõ giá trị từ đâu ra.** Mỗi giá trị là do người dùng cho, từ tệp, được tính, hoặc do Clark giả định. Phần được vẽ
+  từ giá trị giả định nói điều đó bằng lời, kể cả khi giá trị ấy đi qua phép tính. Dòng chưa có toạ độ được liệt kê là
+  chưa có chỗ và không có ghim trên bản đồ, còn giá trị `required` bị thiếu được hỏi ngay trên bề mặt.
+- **Không phần nào cấp quyền gì.** `canvas.action@1`, `canvas.form@1` và các thẻ riêng của host bị từ chối bên trong bề
+  mặt, cả lúc ghép lẫn lúc đổi một phần. Chọn phần mở rộng của một gap chỉ ghi lại lựa chọn, không cài gì cả.
+- **Giới hạn.** 300 dòng mỗi bảng, 24 cột, 12 thay đổi có tên và 6 gap. Một bề mặt bắt đầu với nhiều nhất 192 KiB dữ
+  liệu và giữ nhiều nhất 768 KiB kể cả các thay đổi. Quá mức đó thì các bước hoàn tác cũ nhất bị bỏ trước, và một thay
+  đổi không thể hoàn tác được thì bị từ chối.
+
+Các dòng người dùng đã sửa nằm trong state của chính bề mặt, nên vẫn còn khi dataset ban đầu mất đi. Hội thoại giữ bề
+mặt như lúc mới vẽ. `blueprintOf` trong
+[composition-blueprint.ts](../packages/contracts/src/composition-blueprint.ts) lấy các phần, bảng và quy tắc ra khỏi một
+bề mặt mà không kèm các dòng, và nêu tên những phần đọc dữ liệu riêng; hiện chưa có gì lưu một blueprint.
+
+**Chưa có:** hai màn hình chưa sửa được cùng một bề mặt cùng lúc. Một bên giữ quyền sửa, bên kia xem theo.
+
+Kiểm thử: [composition-expression.spec.ts](../packages/contracts/test/composition-expression.spec.ts) và
+[composition-edits.spec.ts](../packages/contracts/test/composition-edits.spec.ts) cho các quy tắc,
+[composition-tables.spec.ts](../apps/runtime/test/composition-tables.spec.ts) cho node và tool,
+[composition-unkept.spec.ts](../packages/conversation-client/test/composition-unkept.spec.ts) cho điều trang nói ra, và
+các journey trình duyệt [composition-tables.spec.ts](../apps/web/e2e/composition-tables.spec.ts), cũng chạy ở 390 px với
+cảm ứng.
 
 ### 8.4 Thẻ trạng thái, tiến độ và chi tiết
 

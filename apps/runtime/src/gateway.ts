@@ -16,6 +16,11 @@ import { handleWebSessionRoute, handleWebSessionsRoutes } from "./routes/web-ses
 import { servesWebApp } from "./routes/web-app.ts";
 import { answerForWebSession } from "./web-session-answers.ts";
 import { refusedBrowserPath } from "./browser-paths.ts";
+import { meshReadinessDepsOf } from "./mesh-readiness.ts";
+import { goOnAfterTerms } from "./mesh-tasks.ts";
+import { handleMeshRoutes } from "./routes/mesh.ts";
+import { handlePairingJoinRoutes } from "./routes/peer-join.ts";
+import { handlePeerMeshRoutes } from "./routes/peer-mesh.ts";
 import { handlePairingRoutes, handlePeerUplinkRoutes } from "./routes/peers.ts";
 import { handlePublicRoutes } from "./routes/public.ts";
 import { handleNodeRoutes } from "./routes/node.ts";
@@ -33,6 +38,7 @@ import { handleCodingAgentRoutes } from "./routes/coding-agents.ts";
 import { handleDecisionProviderRoutes } from "./routes/decision-provider.ts";
 import { handleRecordReadRoutes } from "./routes/record-read.ts";
 import { handleMiniAppDataRoutes } from "./routes/mini-app-data.ts";
+import { handleMemoryControlRoutes } from "./routes/memory-control.ts";
 import { handleMemoryRoutes, handleSearchRoutes } from "./routes/search-memory.ts";
 import { handleWidgetServingRoutes } from "./routes/widget-serving.ts";
 import { handleArtifactRoutes } from "./routes/artifacts.ts";
@@ -55,8 +61,9 @@ import { handleGithubSignalRoute } from "./routes/github-signals.ts";
 import { handleWebhookSignalRoute } from "./routes/webhook-signals.ts";
 import { handleInteractionRoutes } from "./routes/interactions.ts";
 import { handleWorkspaceRoutes } from "./routes/workspace.ts";
+import { handleSavedToolRoutes } from "./routes/saved-tools.ts";
 import { handleMcpRoute } from "./routes/mcp.ts";
-import { handleConversationRoutes, handleRawCommand } from "./routes/conversations.ts";
+import { handleConversationRoutes, handleRawCommand, letIsolationWaitersGo } from "./routes/conversations.ts";
 
 /*
  * Re-exported from the module that now owns them, so the voice session keeps importing the same
@@ -220,6 +227,14 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
       ),
   });
   if (peerUplinkResponse !== undefined) return peerUplinkResponse;
+  // What a paired node may ask before and after it hands work here, under the same peer token.
+  const peerMeshResponse = handlePeerMeshRoutes({
+    pairing,
+    readiness: () => meshReadinessDepsOf(services, () => at() as Instant),
+    request,
+    segments: request.path.split("/").filter((segment) => segment.length > 0),
+  });
+  if (peerMeshResponse !== undefined) return peerMeshResponse;
 
   /*
    * GitHub's webhook, also before the local token check and for the same reason: GitHub does not hold this node's
@@ -288,12 +303,18 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const pairingResponse = handlePairingRoutes({
     pairing,
     runtime,
+    exposure: services.exposure,
     now: at,
     request,
     segments,
     onQueued: () => services.peerDelivery?.kick(),
   });
   if (pairingResponse !== undefined) return pairingResponse;
+  const joinResponse = await handlePairingJoinRoutes({ pairing, exposure: services.exposure, request });
+  if (joinResponse !== undefined) return joinResponse;
+  // Where a task runs among the person's machines, and what is known of one on another.
+  const meshResponse = await handleMeshRoutes({ services, now: () => at() as Instant, request, segments });
+  if (meshResponse !== undefined) return meshResponse;
 
   /*
    * The node, what it can do, and the settings that decide what it runs.
@@ -329,7 +350,13 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     return { status: 200, body: null, binary: { bytes, contentType: "image/png", cache: "no-store" } };
   }
 
-  const controlResponse = await handleControlRoutes({ services, request, segments, at });
+  const controlResponse = await handleControlRoutes({
+    services,
+    request,
+    segments,
+    at,
+    goOnElsewhere: (taskId, digest) => goOnAfterTerms(services, () => at() as Instant, taskId, digest),
+  });
   if (controlResponse !== undefined) return controlResponse;
 
   const terminalResponse = await handleTerminalRoutes({ services, request, segments });
@@ -338,7 +365,9 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const providerResponse = await handleProviderRoutes({ services, request, segments });
   if (providerResponse !== undefined) return providerResponse;
 
-  const preferenceResponse = handlePreferenceRoutes({ services, request, segments, at });
+  const preferenceResponse = handlePreferenceRoutes({
+    services, request, segments, at, onPolicyWritten: () => { letIsolationWaitersGo(services, at() as Instant); },
+  });
   if (preferenceResponse !== undefined) return preferenceResponse;
 
   const recordResponse = handleRecordReadRoutes({ services, request, segments, at });
@@ -373,6 +402,8 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const searchResponse = await handleSearchRoutes({ services, request, segments });
   if (searchResponse !== undefined) return searchResponse;
 
+  const memoryControlResponse = handleMemoryControlRoutes({ services, request, segments });
+  if (memoryControlResponse !== undefined) return memoryControlResponse;
   const memoryResponse = handleMemoryRoutes({ services, request, segments });
   if (memoryResponse !== undefined) return memoryResponse;
 
@@ -403,6 +434,10 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   // What is on the person's workspace. It names conversations, tasks and widgets, and can change none of them.
   const workspaceResponse = handleWorkspaceRoutes({ services, request, segments, at });
   if (workspaceResponse !== undefined) return workspaceResponse;
+
+  // The mini-apps the person kept to use again, without the data they were made with.
+  const savedToolResponse = handleSavedToolRoutes({ services, request, segments });
+  if (savedToolResponse !== undefined) return savedToolResponse;
 
   if (segments[0] === "conversations") {
     return await handleConversationRoutes({

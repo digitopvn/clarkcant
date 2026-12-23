@@ -14,7 +14,8 @@ import type { Database } from "./db.ts";
  */
 
 /**
- * `peer` is what passed between paired nodes and did not arrive: a run of messages one side gave up on and skipped.
+ * `peer` is what passed between paired nodes and did not arrive: a run of messages one side gave up on and skipped, or
+ * work no node could be given, with the reason.
  * `model` is which model a dispatched task's worker was started on, how it was chosen and where its key came from —
  * never the key. `egress` is a request the host made for a package service: the package, method, origin and secret
  * name — never a path, a body or a value. `browser-token` is a provider token issued to, refused for or withdrawn from

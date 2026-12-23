@@ -61,6 +61,11 @@ import {
   MAX_TIMELINE_DESCRIPTION,
   MAX_TIMELINE_ENTRIES,
   MAX_TIMELINE_TITLE,
+  COLUMN_TYPES,
+  EXPRESSION_OPS,
+  INTERVAL_ARRANGEMENTS,
+  ROW_PARTS,
+  VALUE_ORIGINS,
   TIMELINE_ORDERS,
   TIMELINE_PAGE_SIZES,
   TIMELINE_SELECT_OPERATION,
@@ -142,6 +147,9 @@ import {
   DIAGRAM,
   BOARD,
   MAP,
+  PICKS,
+  SKETCH,
+  TRACK,
   CAROUSEL,
   GALLERY,
   VIDEO,
@@ -192,6 +200,61 @@ const ADJUSTMENT_NOTES =
       ],
     },
   });
+
+/** A whole tool over two tables, checked by a test: what a model copies has to compile. */
+export const TABLE_EXAMPLE = {
+  data: {
+    scenes: { rows: [{ id: "s1", name: "Opening", start: 0, duration: 8, rate: 40 }, { id: "s2", name: "Shop", start: 8, duration: 12, rate: 55 }] },
+    voice: { rows: [{ id: "v1", line: "Welcome", scene: "s1", start: 0, duration: 7 }] },
+  },
+  props: {
+    title: "Shot plan",
+    state: { scene: { type: "string", initial: "" } },
+    tables: [
+      {
+        key: "scenes", label: "Scenes", source: "your message", origin: "user", rowId: "id",
+        columns: [
+          { key: "name", label: "Scene", type: "text" },
+          { key: "duration", label: "Length", type: "number", unit: "s", min: 0.5, step: 0.5, required: true },
+          { key: "rate", label: "Cost per second", type: "number", unit: "USD" },
+          { key: "cost", label: "Cost", type: "number", unit: "USD", calculate: { op: "multiply", args: [{ field: "duration" }, { field: "rate" }] } },
+        ],
+        roles: { label: "name", interval: { start: "start", duration: "duration", arrange: "packed" } },
+        totals: [{ label: "Total cost", total: "sum", of: "cost" }],
+      },
+      {
+        key: "voice", label: "Voice-over", origin: "assumed", rowId: "id",
+        roles: { label: "line", interval: { start: "start", duration: "duration", arrange: "free" } },
+        follows: [{ table: "scenes", by: "scene", fields: ["start", "duration"], label: "recorded for the scene as it was" }],
+      },
+    ],
+    transforms: [{ name: "Shorten every scene by 10%", table: "scenes", set: [{ field: "duration", to: { op: "multiply", args: [{ field: "duration" }, 0.9] } }] }],
+    gaps: [{ id: "render", need: "Render the finished film", extension: { name: "Film renderer", does: "Turn the shot plan and clips into one video file", reach: ["the clips you choose"] }, manual: { step: "Export the shot plan and cut the film in your editor" } }],
+    layout: {
+      kind: "stack",
+      children: [
+        { kind: "widget", widget: "canvas.track@1", rows: ["scenes", "voice"], on: [{ event: "track.select", steps: [{ op: "select-field", key: "scene", field: "selectedId" }] }] },
+        { kind: "widget", widget: "canvas.table@1", rows: { table: "scenes", fields: ["name", "duration", "rate", "cost"] }, feed: [{ op: "filter-equals", field: "id", key: "scene" }] },
+        { kind: "widget", widget: "canvas.details@1", rows: "scenes" },
+      ],
+    },
+  },
+} as const;
+
+const TABLE_NOTES =
+  `When the person will change rows, move or choose them, or needs calculations, give props.tables over the top-level data and let parts show them: ` +
+  `a leaf takes "rows" ("<table>", a list of tables on a track, or {"table","fields","label","value","group"}) instead of props that carry data. ` +
+  `Parts that take rows: ${Object.keys(ROW_PARTS).join(", ")}; canvas.sketch@1 {title, prompt, examples} takes an optional drawing or example. ` +
+  `Each table: "data" (the dataset, its key when left out), columns {key,label,type ${COLUMN_TYPES.join("|")},unit,options,min,max,step,required,editable,origin,calculate} ` +
+  `(leave out only a column whose name already reads well to the person; label every other one in their language), roles {label,note,picture,crop,group,place{longitude,latitude},interval{start,duration,arrange ${INTERVAL_ARRANGEMENTS.join("|")}},choose{field,mode one|many}}, ` +
+  `follows (rows that stop matching when another table's row changes), rank {by,order,label}, totals. ` +
+  `A calculation is a value, {"field"}, {"input":"<state key>"}, {"op","args"}, {"lookup":{"table","by","field"}} or {"total":"sum|average|min|max|count","of","from","matching":{"theirs","mine"}}; ` +
+  `ops: ${EXPRESSION_OPS.join("|")}. Never a formula as text and never code. ` +
+  `Set origin (${VALUE_ORIGINS.join("|")}) truthfully. Leave a value nobody gave null: rows without coordinates are listed as unmapped, and a required column is asked for on the surface. ` +
+  `A picture column holds exact import descriptions. For candidates to choose from use canvas.picks@1. ` +
+  `Rows are narrowed with "query", "filter-equals" or {"op":"filter-range","field","key","side":"from"|"to"}; track.select and picks.select give {selectedId}, a row id or "". ` +
+  `When part of the request has no operation here, build the rest and say so in props.gaps; never claim it was done, and nothing is installed by it. ` +
+  `Change a view that is already shown with edit_view instead of drawing it again. Example call arguments: ${JSON.stringify(TABLE_EXAMPLE)}`;
 
 /**
  * Build the catalog, or nothing when this node holds no widget definitions.
@@ -249,6 +312,10 @@ export function buildViewCatalog(
     VIDEO.id,
     AUDIO.id,
     DOCUMENT.id,
+    // These draw rows of a composed surface's own tables, so they are parts of a layout and never placed alone.
+    TRACK.id,
+    PICKS.id,
+    SKETCH.id,
   ]);
   const simple: ViewDescriptor[] = CATALOG_WIDGETS.filter((definition) => !placed.has(definition.id)).map(
     (definition): ViewDescriptor => ({
@@ -345,6 +412,7 @@ export function buildViewCatalog(
         `"feed" entries are {"op":"query","key"} for a table or list, or {"op":"filter-equals","field","key"} for a table column, ` +
         `a list's title/subtitle/meta, or a chart's "series". A choice or input is placed only with an "on" rule; ` +
         `with no props.state, a search box narrows every table by itself.` +
+        (leaves.includes(TRACK.id) ? ` ${TABLE_NOTES}` : "") +
         (supportsAdjustments ? ` ${ADJUSTMENT_NOTES}` : ""),
       build: async (request) => {
         const templateId = request.props.templateId;
@@ -377,6 +445,9 @@ export function buildViewCatalog(
                 ...(request.statedDatasets === undefined ? {} : { statedDatasets: request.statedDatasets }),
                 ...(typeof request.props.title === "string" ? { title: request.props.title } : {}),
                 ...(request.props.state === undefined ? {} : { state: request.props.state }),
+                ...(request.props.tables === undefined ? {} : { tables: request.props.tables }),
+                ...(request.props.transforms === undefined ? {} : { transforms: request.props.transforms }),
+                ...(request.props.gaps === undefined ? {} : { gaps: request.props.gaps }),
               });
 
         if (!outcome.ok) {

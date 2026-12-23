@@ -2085,6 +2085,302 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 52,
+    name: "scene_revision_histories",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- What led to each revision a scene still keeps, as a digest: after a node is restored from a copy, the same
+        -- number stands for something else. It is pruned with the scene's commands. What led to a revision made before
+        -- this table is not known, so each scene starts a history of its own and a screen that was open reads it again.
+        CREATE TABLE scene_revisions (
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          stamp TEXT NOT NULL,
+          PRIMARY KEY (scene_id, revision)
+        ) WITHOUT ROWID;
+        INSERT INTO scene_revisions (scene_id, revision, stamp)
+          SELECT scene_id, revision, lower(hex(randomblob(16))) FROM workspace_scenes WHERE revision > 0;
+      `);
+    },
+  },
+  {
+    version: 53,
+    name: "coding_agent_runs_in_their_own_copy",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- An agent can also be let run commands freely while the system keeps it in its copy, which the check on what a
+        -- run was let touch did not know. SQLite cannot change a check, so the table is made again with its rows.
+        CREATE TABLE coding_agent_runs_next (
+          run_id             TEXT PRIMARY KEY,
+          task_id            TEXT NOT NULL,
+          node_id            TEXT NOT NULL,
+          conversation_id    TEXT NOT NULL,
+          runtime_id         TEXT NOT NULL,
+          runtime_name       TEXT NOT NULL,
+          runtime_version    TEXT,
+          posture            TEXT NOT NULL CHECK (posture IN ('restricted','own-copy','full-access')),
+          checkout_task_id   TEXT NOT NULL,
+          native_session_id  TEXT,
+          state              TEXT NOT NULL,
+          started_at         TEXT NOT NULL,
+          ended_at           TEXT
+        );
+        INSERT INTO coding_agent_runs_next (run_id, task_id, node_id, conversation_id, runtime_id, runtime_name, runtime_version,
+            posture, checkout_task_id, native_session_id, state, started_at, ended_at)
+          SELECT run_id, task_id, node_id, conversation_id, runtime_id, runtime_name, runtime_version,
+            posture, checkout_task_id, native_session_id, state, started_at, ended_at FROM coding_agent_runs ORDER BY rowid;
+        DROP TABLE coding_agent_runs;
+        ALTER TABLE coding_agent_runs_next RENAME TO coding_agent_runs;
+        CREATE UNIQUE INDEX idx_coding_agent_checkout ON coding_agent_runs(node_id, checkout_task_id) WHERE ended_at IS NULL;
+        CREATE INDEX idx_coding_agent_task ON coding_agent_runs(task_id);
+        CREATE INDEX idx_coding_agent_conversation ON coding_agent_runs(conversation_id, started_at);
+      `);
+    },
+  },
+  {
+    version: 54,
+    name: "saved_tools",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- A mini-app a person kept to use again, and every version of it. A version is written once and never changed:
+        -- editing, restoring and undoing each add one. No conversation, message, dataset or grant is named here, because
+        -- a tool belongs to none of them.
+        CREATE TABLE saved_tools (
+          tool_id            TEXT PRIMARY KEY,
+          owner_principal_id TEXT NOT NULL,
+          current_version    INTEGER NOT NULL CHECK (current_version >= 1),
+          variant_of         TEXT,
+          created_at         TEXT NOT NULL,
+          updated_at         TEXT NOT NULL,
+          deleted_at         TEXT
+        );
+        CREATE INDEX idx_saved_tools_owner ON saved_tools(owner_principal_id, updated_at);
+
+        CREATE TABLE saved_tool_versions (
+          tool_id        TEXT NOT NULL REFERENCES saved_tools(tool_id) ON DELETE CASCADE,
+          version        INTEGER NOT NULL CHECK (version >= 1),
+          origin         TEXT NOT NULL,
+          from_version   INTEGER,
+          name           TEXT NOT NULL,
+          schema_version INTEGER NOT NULL,
+          document       TEXT NOT NULL,
+          created_at     TEXT NOT NULL,
+          PRIMARY KEY (tool_id, version)
+        );
+        CREATE TRIGGER saved_tool_versions_are_final BEFORE UPDATE ON saved_tool_versions
+        BEGIN SELECT RAISE(ABORT, 'a saved version is never changed'); END;
+      `);
+    },
+  },
+  {
+    version: 55,
+    name: "task_routes",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Which of the person's nodes a task was placed on. On the node it was asked for on, role 'home': what was
+        -- decided and why, the grant it went under and the exact files approved to go with it, and the last thing the
+        -- other node said about it with when, which is what is shown while that node does not answer. On the node that
+        -- runs it, role 'executor': the terms it was chosen on. node_id is the other node, or this one for a task that
+        -- stayed here. silent_since is set while the other node is known not to answer, so its owner is told once.
+        CREATE TABLE task_routes (
+          task_id        TEXT PRIMARY KEY,
+          role           TEXT NOT NULL CHECK (role IN ('home','executor')),
+          node_id        TEXT NOT NULL,
+          grant_id       TEXT,
+          document       TEXT NOT NULL,
+          last_known     TEXT,
+          last_known_at  TEXT,
+          silent_since   TEXT,
+          created_at     TEXT NOT NULL,
+          updated_at     TEXT NOT NULL
+        );
+        CREATE INDEX idx_task_routes_node ON task_routes(role, node_id, created_at);
+        -- Messages that went out and got nothing definite back. The peer may have taken one, whatever it answers to a
+        -- later try, so giving up on it is then "not known" and never "it did not arrive".
+        CREATE TABLE outbox_unanswered (
+          message_id TEXT PRIMARY KEY,
+          since      TEXT NOT NULL
+        );
+        INSERT INTO outbox_unanswered (message_id, since)
+          SELECT message_id, last_attempt_at FROM outbox
+          WHERE last_attempt_at IS NOT NULL AND acknowledged_at IS NULL
+            AND (last_error IS NULL OR last_error NOT LIKE 'the peer answered 4__');
+      `);
+    },
+  },
+  {
+    version: 56,
+    name: "memory_versions_and_learned_names",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Who put a note there, when they last changed it, when its words were said, and the project it is about.
+        ALTER TABLE memory_records ADD COLUMN origin TEXT NOT NULL DEFAULT 'asked'
+          CHECK (origin IN ('asked','learned','written','imported'));
+        ALTER TABLE memory_records ADD COLUMN edited_at TEXT;
+        ALTER TABLE memory_records ADD COLUMN said_at TEXT;
+        ALTER TABLE memory_records ADD COLUMN project_id TEXT;
+        ALTER TABLE memory_records ADD COLUMN project_name TEXT;
+
+        -- change_count moves with every write to a person's notes, whoever makes it, so a background pass that read
+        -- them can tell whether anything moved underneath it. Counted by the table itself: a new caller cannot forget.
+        CREATE TABLE memory_state (
+          principal_id  TEXT PRIMARY KEY,
+          change_count  INTEGER NOT NULL DEFAULT 0,
+          version       INTEGER NOT NULL DEFAULT 0,
+          read_at       TEXT NOT NULL DEFAULT '',
+          read_id       TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TRIGGER memory_records_added AFTER INSERT ON memory_records BEGIN
+          INSERT INTO memory_state(principal_id, change_count) VALUES (new.principal_id, 1)
+            ON CONFLICT(principal_id) DO UPDATE SET change_count = change_count + 1;
+        END;
+        CREATE TRIGGER memory_records_changed AFTER UPDATE ON memory_records BEGIN
+          INSERT INTO memory_state(principal_id, change_count) VALUES (new.principal_id, 1)
+            ON CONFLICT(principal_id) DO UPDATE SET change_count = change_count + 1;
+        END;
+        CREATE TRIGGER memory_records_removed AFTER DELETE ON memory_records BEGIN
+          INSERT INTO memory_state(principal_id, change_count) VALUES (old.principal_id, 1)
+            ON CONFLICT(principal_id) DO UPDATE SET change_count = change_count + 1;
+        END;
+
+        -- Earlier versions of the notes, so a pass can be taken back. A deleted note leaves every one of them.
+        CREATE TABLE memory_versions (
+          principal_id  TEXT NOT NULL,
+          version       INTEGER NOT NULL,
+          cause         TEXT NOT NULL CHECK (cause IN ('before','learned','restored','imported')),
+          created_at    TEXT NOT NULL,
+          PRIMARY KEY (principal_id, version)
+        );
+        CREATE TABLE memory_version_notes (
+          principal_id       TEXT NOT NULL,
+          version            INTEGER NOT NULL,
+          memory_id          TEXT NOT NULL,
+          conversation_id    TEXT NOT NULL,
+          source_message_id  TEXT,
+          kind               TEXT NOT NULL,
+          scope              TEXT NOT NULL,
+          text               TEXT NOT NULL,
+          created_at         TEXT NOT NULL,
+          origin             TEXT NOT NULL,
+          edited_at          TEXT,
+          said_at            TEXT,
+          project_id         TEXT,
+          project_name       TEXT,
+          PRIMARY KEY (principal_id, version, memory_id),
+          FOREIGN KEY (principal_id, version) REFERENCES memory_versions(principal_id, version) ON DELETE CASCADE
+        );
+        CREATE INDEX idx_memory_version_notes_memory ON memory_version_notes(memory_id);
+        CREATE TRIGGER memory_versions_fixed BEFORE UPDATE ON memory_versions BEGIN
+          SELECT RAISE(ABORT, 'an earlier version is never rewritten');
+        END;
+        CREATE TRIGGER memory_version_notes_fixed BEFORE UPDATE ON memory_version_notes BEGIN
+          SELECT RAISE(ABORT, 'an earlier version is never rewritten');
+        END;
+
+        -- Every wording and reach one note or one corrected name has had. Rows are only added, and going back adds one
+        -- too. They leave all together, when the owner removes the thing itself.
+        CREATE TABLE memory_revisions (
+          principal_id     TEXT NOT NULL,
+          item_id          TEXT NOT NULL,
+          revision         INTEGER NOT NULL,
+          cause            TEXT NOT NULL CHECK (cause IN ('kept','changed','replaced','restored')),
+          recorded_at      TEXT NOT NULL,
+          conversation_id  TEXT NOT NULL,
+          scope            TEXT NOT NULL,
+          text             TEXT NOT NULL,
+          document         TEXT NOT NULL,
+          PRIMARY KEY (principal_id, item_id, revision)
+        );
+        CREATE INDEX idx_memory_revisions_conversation ON memory_revisions(conversation_id);
+        CREATE TRIGGER memory_revisions_fixed BEFORE UPDATE ON memory_revisions BEGIN
+          SELECT RAISE(ABORT, 'an earlier version is never rewritten');
+        END;
+
+        -- One background reading of what the owner said: what it cost, and how it ended.
+        CREATE TABLE memory_passes (
+          pass_id        TEXT PRIMARY KEY,
+          principal_id   TEXT NOT NULL,
+          state          TEXT NOT NULL CHECK (state IN ('running','applied','nothing','conflict','stopped','failed')),
+          started_at     TEXT NOT NULL,
+          ended_at       TEXT,
+          sentences      INTEGER NOT NULL DEFAULT 0,
+          kept           INTEGER NOT NULL DEFAULT 0,
+          replaced       INTEGER NOT NULL DEFAULT 0,
+          left_out       INTEGER NOT NULL DEFAULT 0,
+          version        INTEGER,
+          model          TEXT,
+          tokens         INTEGER NOT NULL DEFAULT 0,
+          cost_usd       REAL
+        );
+        CREATE UNIQUE INDEX idx_memory_passes_running ON memory_passes(principal_id) WHERE state = 'running';
+        CREATE INDEX idx_memory_passes_recent ON memory_passes(principal_id, started_at);
+        -- What a pass did not keep, and why. The words are absent when showing them would undo a deletion or repeat a secret.
+        CREATE TABLE memory_left_out (
+          pass_id       TEXT NOT NULL REFERENCES memory_passes(pass_id) ON DELETE CASCADE,
+          position      INTEGER NOT NULL,
+          principal_id  TEXT NOT NULL,
+          reason        TEXT NOT NULL,
+          text          TEXT,
+          -- Where those words were said, so they go when that conversation does.
+          conversation_id TEXT,
+          PRIMARY KEY (pass_id, position)
+        );
+        -- What the owner removed, as digests only: enough to refuse it again, not enough to read it back.
+        CREATE TABLE memory_forgotten (
+          principal_id  TEXT NOT NULL,
+          digest        TEXT NOT NULL,
+          forgotten_at  TEXT NOT NULL,
+          -- One for each thing the owner took away, so they can be told how many. The other digests of it say 0.
+          counted       INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)),
+          PRIMARY KEY (principal_id, digest)
+        ) WITHOUT ROWID;
+
+        -- The spelling a voice turn arrived with when its project was not found, kept only until expires_at.
+        CREATE TABLE heard_names (
+          message_id       TEXT PRIMARY KEY,
+          principal_id     TEXT NOT NULL,
+          conversation_id  TEXT NOT NULL,
+          heard            TEXT NOT NULL,
+          revision         INTEGER NOT NULL,
+          heard_at         TEXT NOT NULL,
+          expires_at       TEXT NOT NULL
+        );
+        CREATE INDEX idx_heard_names_conversation ON heard_names(conversation_id, heard_at);
+        -- A heard spelling the owner corrected to one project. An offered one works only in its conversation and expires;
+        -- a kept one stays until the owner removes it. One spelling means one project within one scope.
+        CREATE TABLE learned_names (
+          name_id            TEXT PRIMARY KEY,
+          principal_id       TEXT NOT NULL,
+          heard              TEXT NOT NULL,
+          heard_key          TEXT NOT NULL,
+          project_id         TEXT NOT NULL,
+          project_name       TEXT NOT NULL,
+          repository_id      TEXT NOT NULL,
+          scope              TEXT NOT NULL CHECK (scope IN ('node','conversation')),
+          conversation_id    TEXT NOT NULL,
+          state              TEXT NOT NULL CHECK (state IN ('offered','kept')),
+          origin             TEXT NOT NULL CHECK (origin IN ('voice','typed','imported')),
+          source_message_id  TEXT,
+          source_revision    INTEGER,
+          created_at         TEXT NOT NULL,
+          edited_at          TEXT,
+          expires_at         TEXT,
+          CHECK (state = 'kept' OR (scope = 'conversation' AND expires_at IS NOT NULL))
+        );
+        CREATE UNIQUE INDEX idx_learned_names_heard
+          ON learned_names(principal_id, heard_key, CASE scope WHEN 'node' THEN '' ELSE conversation_id END);
+        CREATE INDEX idx_learned_names_conversation ON learned_names(conversation_id);
+
+        CREATE INDEX idx_messages_role_created ON messages(role, created_at, message_id);
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {
@@ -2100,6 +2396,22 @@ export interface MigrationResult {
 export function currentSchemaVersion(db: Database): number {
   const row = db.prepare("PRAGMA user_version").get() as { user_version?: number } | undefined;
   return Number(row?.user_version ?? 0);
+}
+
+/** A database a newer version of Clark wrote. There is no step back down, so this version leaves it alone. */
+export class DatabaseIsNewerError extends Error {
+  readonly found: number;
+  readonly supported: number;
+
+  constructor(found: number, supported: number) {
+    super(
+      `this data was written by a newer version of Clark (database version ${String(found)}, and this version knows up to ${String(supported)}). ` +
+        "Nothing was changed. Update Clark, or restore a backup made with this version.",
+    );
+    this.name = "DatabaseIsNewerError";
+    this.found = found;
+    this.supported = supported;
+  }
 }
 
 /**
@@ -2140,6 +2452,9 @@ export function assertMigrationListIsSane(
  * database at the last fully-applied version. A partially applied migration is
  * worse than a stopped upgrade, because the next boot would then reason from a
  * version number that does not describe the actual schema.
+ *
+ * A database past the last migration this build knows is refused as it is found (`DatabaseIsNewerError`): what a newer
+ * build stores may not mean the same here, and running on it could leave it unreadable to the newer one.
  */
 export function migrate(
   db: Database,
@@ -2147,6 +2462,8 @@ export function migrate(
 ): MigrationResult {
   assertMigrationListIsSane(migrations);
   const from = currentSchemaVersion(db);
+  const supported = migrations.at(-1)?.version ?? 0;
+  if (from > supported) throw new DatabaseIsNewerError(from, supported);
   const applied: number[] = [];
 
   for (const migration of migrations) {

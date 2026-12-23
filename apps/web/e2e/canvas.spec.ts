@@ -98,20 +98,16 @@ async function send(page: Page, text: string): Promise<void> {
   await composer(page).press("Enter");
 }
 
-async function sceneOf(bench: Bench): Promise<string> {
-  const { workspace } = await bench.api<{ workspace: { defaultSceneId: string } }>("GET", "/workspace");
-  return workspace.defaultSceneId;
-}
-
+/** Edits from another screen, which holds the scene as it stands. */
 let commands = 0;
-async function command(bench: Bench, changes: object[], base = 0): Promise<void> {
-  const sceneId = await sceneOf(bench);
+async function command(bench: Bench, changes: object[]): Promise<void> {
   for (let from = 0; from < changes.length; from += 20) {
-    const { outcomes } = await bench.api<{ outcomes: { status: string }[] }>("POST", `/workspace/scenes/${sceneId}/commands`, {
-      v: 1, clientId: "client_elsewhere", after: 0,
-      commands: changes.slice(from, from + 20).map((change) => ({ v: 1, commandId: `cmd_seed${String((commands += 1))}`, baseRevision: base, ...change })),
+    const { scene } = await bench.api<{ scene: { sceneId: string; cursor: string } }>("GET", "/workspace");
+    const { outcomes } = await bench.api<{ outcomes: { status: string }[] }>("POST", `/workspace/scenes/${scene.sceneId}/commands`, {
+      v: 1, clientId: "client_elsewhere", after: scene.cursor,
+      commands: changes.slice(from, from + 20).map((change) => ({ v: 1, commandId: `cmd_seed${String((commands += 1))}`, base: scene.cursor, ...change })),
     });
-    expect(outcomes.filter((outcome) => outcome.status === "refused")).toEqual([]);
+    expect(outcomes.filter((outcome) => outcome.status !== "applied")).toEqual([]);
   }
 }
 
@@ -500,7 +496,7 @@ test("two edits that met are both kept in words, and the keyboard comes back whe
   await note.click();
   await note.press("End");
   await page.keyboard.type(", trứng");
-  await command(bench, [{ type: "note.edit", itemId: "sitem_list", note: "sữa, bánh mì" }], 1);
+  await command(bench, [{ type: "note.edit", itemId: "sitem_list", note: "sữa, bánh mì" }]);
   await page.keyboard.press("Escape");
   const review = page.locator("[data-canvas-review]");
   await expect(review).toBeVisible();

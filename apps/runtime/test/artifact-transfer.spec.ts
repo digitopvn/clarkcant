@@ -5,10 +5,12 @@ import { join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
-import { insertTaskArtifact } from "@clarkcant/storage";
+import type { Instant } from "@clarkcant/contracts";
+import { insertTaskArtifact, putPeerAllowance, revokePeerAllowance } from "@clarkcant/storage";
 
 import { extensionForMimeType, fetchArtifactFromPeer } from "../src/artifact-transfer.ts";
 import { blobPathForDigest, digestPrefix, readBlob, writeBlob } from "../src/blobs.ts";
+import { taskGrant } from "../src/delegation.ts";
 import { createNodeServer } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { confirmPeer, outboundPeerToken, peerTokenHash, recordAcceptedClaim } from "../src/peers.ts";
@@ -296,7 +298,23 @@ describe("a node serving the bytes it holds", () => {
   }
 
   /** What the holder writes when it offers `digest` to `peer`: the only thing that lets that peer fetch it. */
+  /** The holder's owner lets the peer work here, and a file one of its tasks wrote is offered to it. */
   function offerTo(holder: NodeServices, peer: NodeServices, digest: string): void {
+    const { nodeId, ownerPrincipalId } = holder.runtime.identity;
+    const at = new Date().toISOString() as Instant;
+    const built = taskGrant({
+      grantId: "alw_offered",
+      ownerPrincipalId,
+      senderNodeId: peer.runtime.identity.nodeId,
+      receiverNodeId: nodeId,
+      resources: [{ kind: "folder", path: holder.runtime.dataDir, access: "read" }],
+      allowedCategories: ["read"],
+      expiresAt: new Date(Date.now() + 3_600_000).toISOString() as Instant,
+      maxArtifactBytes: 1024,
+    });
+    if (!built.ok) throw new Error(built.message);
+    const { grant } = built;
+    putPeerAllowance(holder.runtime.db, { peerNodeId: grant.senderNodeId, ownerPrincipalId, conversationId: "conv_1", grant, at });
     insertTaskArtifact(holder.runtime.db, {
       taskId: "task_offered",
       direction: "offered",
@@ -334,6 +352,12 @@ describe("a node serving the bytes it holds", () => {
     expect(new Uint8Array(await authorized.arrayBuffer())).toEqual(PNG);
     // Offered to one peer is not offered to another.
     expect((await get(tokenOf(other))).status).toBe(404);
+
+    // Nor is an offer a promise: once the holder's owner takes back what it stood on, nothing more is served.
+    revokePeerAllowance(holder.services.runtime.db, fetcher.services.runtime.identity.nodeId, new Date().toISOString() as Instant);
+    const withdrawn = await get(tokenOf(fetcher));
+    expect(withdrawn.status).toBe(403);
+    expect(await withdrawn.json()).toMatchObject({ code: "GRANT_REVOKED" });
   });
 
   it("answers a digest it does not hold the same way it answers one that was never a digest", async () => {

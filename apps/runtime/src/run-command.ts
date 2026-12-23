@@ -8,6 +8,7 @@ import { fitHead, fitTail } from "./card-text.ts";
 import { commandEnvironment } from "./child-env.ts";
 import type { CommandReach, CommandTerms, ExecutionScopes, ProcessScope } from "./execution-scope.ts";
 import { hostText } from "./host-text.ts";
+import { isIsolationCardFor } from "./isolation-question.ts";
 import { preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
 import { STOP_GRACE_MS, noteStarted, readProcStartTime, signalTree, stopTree } from "./process-tree.ts";
 
@@ -225,6 +226,8 @@ interface CommandStart {
   cwd: string;
   shell: boolean;
   env: NodeJS.ProcessEnv;
+  /** The mechanism holds what the command leaves running to its scope, and does not end it. The host ends it then. */
+  outlived?: boolean;
 }
 
 /** How to start one command, or nothing when this machine cannot hold it to the scope it was given. */
@@ -245,8 +248,8 @@ function howToStart(
     strayFileNote,
   });
   if (!answer.ok) return undefined;
-  const { file, args, cwd, env: inside } = answer.launch;
-  return { file, args, cwd, shell: false, env: inside };
+  const { file, args, cwd, env: inside, mechanism } = answer.launch;
+  return { file, args, cwd, shell: false, env: inside, outlived: mechanism === "sandbox-exec" };
 }
 
 /**
@@ -377,6 +380,8 @@ export async function runCommand(
       stderr += `${stderr === "" ? "" : "\n"}${say.didNotStart(cause.message)}`;
       finish(null);
     });
+    // A Linux scope takes what the command left running with it. On a Mac it would stay, and hold the output open.
+    if (start.outlived === true) child.on("exit", () => void stopTree(child));
     child.on("close", (code: number | null) => finish(code));
   });
 }
@@ -683,7 +688,8 @@ export async function runApprovedCommand(input: {
   }
 
   // The binding: what is about to run must hash to what the user was shown.
-  if (commandDigest(command, cwd, terms) !== input.expectedDigest) {
+  const digest = commandDigest(command, cwd, terms);
+  if (digest !== input.expectedDigest && !isIsolationCardFor(input.expectedDigest, digest)) {
     return {
       ok: false,
       code: "APPROVAL_FORGED",

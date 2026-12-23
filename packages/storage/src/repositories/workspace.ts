@@ -1,10 +1,13 @@
 import {
   DEFAULT_SCENE_VIEW,
+  SCENE_ORIGIN,
   WORKSPACE_LIMITS,
   applySceneCommand,
   resolveSceneConflict,
   revisionMadeBy,
+  revisionOfCursor,
   sceneCommandItemIds,
+  sceneCursor,
   sceneSnapshotOf,
   type Instant,
   type SceneCommand,
@@ -12,6 +15,7 @@ import {
   type SceneConflict,
   type SceneConflictChoice,
   type SceneConflictId,
+  type SceneCursor,
   type SceneDelta,
   type SceneEditContext,
   type SceneGroup,
@@ -105,6 +109,44 @@ export function ensureDefaultWorkspace(
 }
 
 /* ------------------------------------------------------------------ *
+ * Which history a revision belongs to
+ * ------------------------------------------------------------------ */
+
+function cursorAt(db: Database, sceneId: string, revision: number): SceneCursor | undefined {
+  if (revision === 0) return SCENE_ORIGIN;
+  const row = oneRow<{ stamp: string }>(db, "SELECT stamp FROM scene_revisions WHERE scene_id = ? AND revision = ?", sceneId, revision);
+  return row === undefined ? undefined : sceneCursor(revision, row.stamp);
+}
+
+/** Where the scene stands now. */
+function headCursor(db: Database, row: SceneRow): SceneCursor {
+  const cursor = cursorAt(db, row.scene_id, row.revision);
+  if (cursor === undefined) throw new Error(`nothing says what led to revision ${String(row.revision)} of ${row.scene_id}`);
+  return cursor;
+}
+
+/** The revision a cursor names, if this scene was there and its changes since are kept. */
+function heldRevision(db: Database, row: SceneRow, cursor: SceneCursor): number | undefined {
+  const revision = revisionOfCursor(cursor);
+  return revision >= row.retained_from && cursorAt(db, row.scene_id, revision) === cursor ? revision : undefined;
+}
+
+/**
+ * Write down what a new revision came from: the one before it and the command that made it. So a cursor stands for
+ * everything up to it, and two histories that part never share one again, whatever numbers and command ids they share.
+ */
+function recordRevision(
+  db: Database,
+  made: { sceneId: string; before: SceneCursor; revision: number; commandId: string; digest: string; at: Instant },
+): SceneCursor {
+  const { sceneId, before, revision, commandId, digest, at } = made;
+  const cursor = sceneCursor(revision, payloadDigest({ before, commandId, digest, at }).slice("sha256:".length, "sha256:".length + 32));
+  db.prepare("INSERT INTO scene_revisions (scene_id, revision, stamp) VALUES (?, ?, ?)")
+    .run(sceneId, revision, cursor.slice(cursor.indexOf(".") + 1));
+  return cursor;
+}
+
+/* ------------------------------------------------------------------ *
  * Loading a scene
  * ------------------------------------------------------------------ */
 
@@ -183,17 +225,21 @@ function loadState(db: Database, row: SceneRow, wanted: { itemIds?: Iterable<str
 export function readSceneSnapshot(db: Database, scope: SceneScope): SceneSnapshot | undefined {
   const row = sceneRow(db, scope);
   if (row === undefined) return undefined;
-  return sceneSnapshotOf(loadState(db, row), { sceneId: row.scene_id as SceneId, workspaceId: row.workspace_id as WorkspaceId });
+  return sceneSnapshotOf(loadState(db, row), {
+    sceneId: row.scene_id as SceneId,
+    workspaceId: row.workspace_id as WorkspaceId,
+    cursor: headCursor(db, row),
+  });
 }
 
 /* ------------------------------------------------------------------ *
- * Changes since a revision
+ * Changes since a cursor
  * ------------------------------------------------------------------ */
 
 export type SceneChanges =
   | { ok: true; delta: SceneDelta }
   | { ok: false; code: "SCENE_UNKNOWN" }
-  /** The revision is older than the changes kept here, or one this scene never had. Only a snapshot can help. */
+  /** Older than the changes kept here, or of a history this scene has not had. Only a snapshot can help. */
   | { ok: false; code: "CURSOR_EXPIRED"; revision: number; retainedFrom: number };
 
 /**
@@ -202,11 +248,11 @@ export type SceneChanges =
  * It is state, not a list of commands, so whoever applies it can only arrive at what the scene holds: nothing in it can
  * be run, however often it is read.
  */
-export function readSceneChanges(db: Database, scope: SceneScope & { after: number }): SceneChanges {
+export function readSceneChanges(db: Database, scope: SceneScope & { after: SceneCursor }): SceneChanges {
   const row = sceneRow(db, scope);
   if (row === undefined) return { ok: false, code: "SCENE_UNKNOWN" };
-  const { after } = scope;
-  if (after < row.retained_from || after > row.revision) {
+  const after = heldRevision(db, row, scope.after);
+  if (after === undefined) {
     return { ok: false, code: "CURSOR_EXPIRED", revision: row.revision, retainedFrom: row.retained_from };
   }
   const items = allRows<{ item_id: string; document: string; removed_revision: number | null }>(
@@ -232,8 +278,9 @@ export function readSceneChanges(db: Database, scope: SceneScope & { after: numb
     delta: {
       v: 1,
       sceneId: row.scene_id as SceneId,
-      from: after,
+      from: scope.after,
       revision: row.revision,
+      cursor: headCursor(db, row),
       retainedFrom: row.retained_from,
       items: items
         .filter((entry) => entry.removed_revision === null)
@@ -355,6 +402,8 @@ function pruneScene(db: Database, sceneId: string, at: Instant): void {
        (SELECT COALESCE(MAX(revision), 0) FROM scene_commands WHERE scene_id = ? AND sequence <= ?)) WHERE scene_id = ?`,
   ).run(sceneId, upTo, sceneId);
   db.prepare("DELETE FROM scene_commands WHERE scene_id = ? AND sequence <= ?").run(sceneId, upTo);
+  db.prepare("DELETE FROM scene_revisions WHERE scene_id = ? AND revision < (SELECT retained_from FROM workspace_scenes WHERE scene_id = ?)")
+    .run(sceneId, sceneId);
   const past = "(SELECT retained_from FROM workspace_scenes WHERE scene_id = ?)";
   db.prepare(
     `DELETE FROM scene_items WHERE scene_id = ? AND removed_revision <= ${past}
@@ -388,25 +437,34 @@ export function applySceneCommands(
     const row = writableScene(db, input, input.nodeId);
     if ("ok" in row) return row;
     let state = loadState(db, row, { itemIds: input.commands.flatMap(sceneCommandItemIds) });
+    let cursor = headCursor(db, row);
     const outcomes: SceneCommandOutcome[] = [];
     const ownRevisions = new Set<number>();
     for (const command of input.commands) {
-      const { commandId } = command;
-      const digest = payloadDigest(asJsonValue({ clientId: input.clientId, command }));
+      const { commandId, base, ...edit } = command;
+      // Without its base: pages that share a queue may each send an edit as made on the scene they hold. It is one edit.
+      const digest = payloadDigest(asJsonValue({ clientId: input.clientId, edit }));
       const logged = loggedCommand(db, row.scene_id, commandId);
       let outcome: SceneCommandOutcome;
       if (logged !== undefined && logged.payload_digest !== digest) {
         const message = "that command id was already used for something else";
-        outcome = { commandId, status: "rejected", revision: state.revision, code: "IDEMPOTENCY_KEY_REUSED", message };
+        outcome = { commandId, status: "rejected", revision: state.revision, cursor, code: "IDEMPOTENCY_KEY_REUSED", message };
       } else if (logged !== undefined) {
         outcome = parseJson<SceneCommandOutcome>(logged.outcome, "scene_commands.outcome");
       } else {
-        ({ state, outcome } = applySceneCommand(state, command, {
+        const before = state;
+        const applied = applySceneCommand(state, command, {
           clientId: input.clientId,
           at: input.at,
           ownRevisions,
+          base: heldRevision(db, row, base) ?? 0,
           ...(input.checkTarget === undefined ? {} : { checkTarget: input.checkTarget }),
-        }));
+        });
+        state = applied.state;
+        if (state !== before) {
+          cursor = recordRevision(db, { sceneId: row.scene_id, before: cursor, revision: state.revision, commandId, digest, at: input.at });
+        }
+        outcome = { ...applied.outcome, cursor };
         logCommand(db, {
           sceneId: row.scene_id, commandId, kind: command.type, clientId: input.clientId, digest, outcome, revision: state.revision, at: input.at,
         });
@@ -421,11 +479,11 @@ export function applySceneCommands(
   });
 }
 
-/** Settle a conflict with a person's choice, once. */
+/** Settle a conflict with a person's choice, once, as it was on the scene at `after`. */
 export function resolveStoredSceneConflict(
   db: Database,
-  input: SceneWrite & { conflictId: string; commandId: string; expectedRevision: number; choice: SceneConflictChoice },
-): { ok: true; resolvedRevision: number } | SceneRefusal | { ok: false; code: SceneResolutionCode; message: string } {
+  input: SceneWrite & { conflictId: string; commandId: string; after: SceneCursor; expectedRevision: number; choice: SceneConflictChoice },
+): { ok: true; resolvedRevision: number; resolvedCursor: SceneCursor } | SceneRefusal | { ok: false; code: SceneResolutionCode; message: string } {
   return transaction(db, () => {
     const row = writableScene(db, input, input.nodeId);
     if ("ok" in row) return row;
@@ -436,15 +494,21 @@ export function resolveStoredSceneConflict(
       if (logged.payload_digest !== digest) {
         return { ok: false, code: "IDEMPOTENCY_KEY_REUSED", message: "that command id was already used for something else" };
       }
-      return { ok: true, resolvedRevision: parseJson<{ revision: number }>(logged.outcome, "scene_commands.outcome").revision };
+      const made = parseJson<{ revision: number; cursor: SceneCursor }>(logged.outcome, "scene_commands.outcome");
+      return { ok: true, resolvedRevision: made.revision, resolvedCursor: made.cursor };
     }
     const result = resolveSceneConflict(loadState(db, row, { conflictId }), { conflictId, expectedRevision, choice, commandId }, { clientId, at });
     if (!result.ok) return result;
+    // The conflict's revision is the one they were shown only if it was reached the same way.
+    if ((heldRevision(db, row, input.after) ?? -1) < expectedRevision) {
+      return { ok: false, code: "CONFLICT_CHANGED", message: "the scene this conflict was shown on is not this one's past; look at it again" };
+    }
     const { revision } = result.state;
+    const cursor = recordRevision(db, { sceneId: row.scene_id, before: headCursor(db, row), revision, commandId, digest, at });
     saveState(db, row, result.state, at);
-    logCommand(db, { sceneId: row.scene_id, commandId, kind: "conflict.resolve", clientId, digest, outcome: { revision }, revision, at });
+    logCommand(db, { sceneId: row.scene_id, commandId, kind: "conflict.resolve", clientId, digest, outcome: { revision, cursor }, revision, at });
     pruneScene(db, row.scene_id, at);
-    return { ok: true, resolvedRevision: revision };
+    return { ok: true, resolvedRevision: revision, resolvedCursor: cursor };
   });
 }
 
@@ -500,4 +564,17 @@ export function writeSceneView(db: Database, scope: SceneScope & { clientId: str
     ).run(scope.sceneId, scope.sceneId, scope.clientId, WORKSPACE_LIMITS.viewsPerScene);
     return true;
   });
+}
+
+/** One item of a scene this node is the home of, by its id alone: for work that names the item it was started from. */
+export function storedSceneItem(db: Database, input: { homeNodeId: string; itemId: string }): { document: unknown; onScene: boolean } | undefined {
+  const row = oneRow<{ document: string; removed_revision: number | null }>(
+    db,
+    `SELECT i.document, i.removed_revision FROM scene_items i
+       JOIN workspace_scenes s ON s.scene_id = i.scene_id JOIN workspaces w ON w.workspace_id = s.workspace_id
+      WHERE i.item_id = ? AND w.home_node_id = ? ORDER BY (i.removed_revision IS NULL) DESC, i.rowid DESC LIMIT 1`,
+    input.itemId,
+    input.homeNodeId,
+  );
+  return row === undefined ? undefined : { document: parseJson<unknown>(row.document, "scene_items.document"), onScene: row.removed_revision === null };
 }

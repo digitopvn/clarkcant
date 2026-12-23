@@ -208,9 +208,16 @@ export function runtimeDescription(): { node: string; platform: string; arch: st
  */
 export function bootRuntime(options: RuntimeOptions): Runtime {
   mkdirSync(options.dataDir, { recursive: true });
-  const identity = readOrCreateIdentity(options.dataDir, options.label);
+  // The database first: data this build cannot use is refused before anything is written beside it.
   const db = openDatabase({ path: join(options.dataDir, "node.sqlite") });
-  migrate(db);
+  let identity: NodeIdentity;
+  try {
+    migrate(db);
+    identity = readOrCreateIdentity(options.dataDir, options.label);
+  } catch (cause) {
+    db.close();
+    throw cause;
+  }
 
   return {
     identity,

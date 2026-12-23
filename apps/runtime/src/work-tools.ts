@@ -34,6 +34,9 @@ const STATE_LABEL: Record<WorkView["state"], string> = {
   interrupted: "bị gián đoạn",
 };
 
+/** This list is of this machine alone, and an empty one must not read as "nothing is running anywhere". */
+const ELSEWHERE = "Work on another machine is seen, and stopped, with where_is_work.";
+
 function describe(view: WorkView): string {
   const place = view.position === undefined ? "" : ` (thứ ${String(view.position)} trong hàng chờ)`;
   const agent = view.agent === undefined ? "" : ` · ${view.agent}`;
@@ -75,7 +78,7 @@ export function createWorkTools(input: {
         });
         const limit = supervisor().backgroundLimit();
         if (work.length === 0) {
-          return { text: whole ? "Nothing is running on this node." : "Nothing is running for this conversation." };
+          return { text: `${whole ? "Nothing is running on this node." : "Nothing is running for this conversation on this node."} ${ELSEWHERE}` };
         }
         return {
           text: [`Background limit: ${String(limit)} at a time.`, ...work.map(describe)].join("\n"),
@@ -124,7 +127,7 @@ export function createWorkTools(input: {
           case "ambiguous":
             return { text: `More than one job has the id ${workId}. No stop was requested. Ask which job to cancel.` };
           case "unknown":
-            return { text: `No running work has the id ${workId}; call list_work to see the current ids.` };
+            return { text: `No running work on this machine has the id ${workId}; call list_work to see the current ids. ${ELSEWHERE}` };
         }
       },
     },

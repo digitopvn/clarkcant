@@ -1,4 +1,5 @@
-import { type Database, allRows, oneRow } from "../db.ts";
+import { type Database, allRows, inTransaction, oneRow } from "../db.ts";
+import { type MemoryRevisionCause, appendMemoryRevision } from "./memory-revisions.ts";
 
 /* ------------------------------------------------------------------ *
  * Memory
@@ -17,13 +18,31 @@ export interface MemoryRecordInput {
   scope: string;
   text: string;
   at: string;
+  /** Who put it there: `asked` when absent, which is what every note was before the others existed. */
+  origin?: string;
+  editedAt?: string;
+  /** When the owner said the words. */
+  saidAt?: string;
+  projectId?: string;
+  projectName?: string;
 }
 
-export function insertMemoryRecord(db: Database, record: MemoryRecordInput): void {
+/**
+ * Write one note, and how it reads now as its latest version.
+ *
+ * A note that takes the place of another keeps its id, so what it said before stays behind it. `change` says why it reads
+ * differently from then; the first writing of a note needs no reason.
+ */
+export function insertMemoryRecord(
+  db: Database,
+  record: MemoryRecordInput,
+  change: { cause: MemoryRevisionCause; at: string } = { cause: "replaced", at: record.at },
+): void {
   db.prepare(
     `INSERT INTO memory_records
-       (memory_id, principal_id, conversation_id, source_message_id, kind, scope, text, created_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+       (memory_id, principal_id, conversation_id, source_message_id, kind, scope, text, created_at,
+        origin, edited_at, said_at, project_id, project_name)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   ).run(
     record.memoryId,
     record.principalId,
@@ -33,10 +52,23 @@ export function insertMemoryRecord(db: Database, record: MemoryRecordInput): voi
     record.scope,
     record.text,
     record.at,
+    record.origin ?? "asked",
+    record.editedAt ?? null,
+    record.saidAt ?? null,
+    record.projectId ?? null,
+    record.projectName ?? null,
   );
+  appendNoteRevision(db, record, change);
 }
 
-interface MemoryRow extends Record<string, unknown> {
+function appendNoteRevision(db: Database, record: MemoryRecordInput, { cause, at }: { cause: MemoryRevisionCause; at: string }): void {
+  appendMemoryRevision(db, {
+    principalId: record.principalId, itemId: record.memoryId, cause, at, conversationId: record.conversationId, scope: record.scope,
+    text: record.text, was: record,
+  });
+}
+
+export interface MemoryRow extends Record<string, unknown> {
   memory_id: string;
   conversation_id: string;
   source_message_id: string | null;
@@ -44,9 +76,14 @@ interface MemoryRow extends Record<string, unknown> {
   scope: string;
   text: string;
   created_at: string;
+  origin: string;
+  edited_at: string | null;
+  said_at: string | null;
+  project_id: string | null;
+  project_name: string | null;
 }
 
-function toMemoryRecord(row: MemoryRow): MemoryRecordInput & { memoryId: string } {
+export function toMemoryRecord(row: MemoryRow): MemoryRecordInput & { memoryId: string } {
   return {
     memoryId: String(row.memory_id),
     principalId: "",
@@ -56,6 +93,11 @@ function toMemoryRecord(row: MemoryRow): MemoryRecordInput & { memoryId: string 
     scope: String(row.scope),
     text: String(row.text),
     at: String(row.created_at),
+    origin: String(row.origin),
+    ...(row.edited_at === null ? {} : { editedAt: String(row.edited_at) }),
+    ...(row.said_at === null ? {} : { saidAt: String(row.said_at) }),
+    ...(row.project_id === null ? {} : { projectId: String(row.project_id) }),
+    ...(row.project_name === null ? {} : { projectName: String(row.project_name) }),
   };
 }
 
@@ -88,6 +130,26 @@ export function getMemoryRecord(db: Database, memoryId: string): MemoryRecordInp
 }
 
 /**
+ * Change a note in place, and keep how it read as its earlier version. The owner is part of the condition, as it is for
+ * a removal. The caller owns the transaction: the note and its history are one change.
+ */
+export function updateMemoryRecord(
+  db: Database,
+  principalId: string,
+  memoryId: string,
+  next: MemoryRecordInput,
+  change: { cause: MemoryRevisionCause; at: string },
+): boolean {
+  if (!inTransaction(db)) throw new Error("a note is changed together with its history");
+  const previous = getMemoryRecord(db, memoryId);
+  if (previous === undefined || !deleteMemoryRecord(db, principalId, memoryId)) return false;
+  // A note from before versions were kept has none yet: how it read until now is its first.
+  appendNoteRevision(db, { ...previous, principalId }, { cause: "kept", at: previous.at });
+  insertMemoryRecord(db, { ...next, principalId, memoryId }, change);
+  return true;
+}
+
+/**
  * Remove one record, and say whether anything was removed.
  *
  * The principal is part of the condition rather than checked afterwards: a delete that first reads the row and
@@ -103,6 +165,9 @@ export function deleteMemoryRecord(db: Database, principalId: string, memoryId: 
 /**
  * What goes into the brief for one turn.
  *
+ * What the person asked for or wrote comes before what a background check kept: the brief is capped, and a busy week of
+ * kept sentences must not push out something they said to remember.
+ *
  * Node-scoped records and the ones learned in this conversation, never another conversation's: a decision taken
  * somewhere else is not context for what is being decided here.
  */
@@ -116,7 +181,7 @@ export function memoryRecordsForBrief(
     db,
     `SELECT * FROM memory_records
       WHERE principal_id = ? AND (scope = 'node' OR conversation_id = ?)
-      ORDER BY created_at DESC, memory_id DESC
+      ORDER BY (origin = 'learned' AND edited_at IS NULL) ASC, created_at DESC, memory_id DESC
       LIMIT ?`,
     principalId,
     conversationId,

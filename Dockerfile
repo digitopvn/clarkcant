@@ -26,6 +26,9 @@ RUN pnpm --filter @clarkcant/app-web run build
 
 FROM node:24-slim AS runtime
 RUN corepack enable
+# Keeps a command inside its project. Being installed is not enough: Docker's defaults refuse the namespaces it needs,
+# and `docker/compose.isolation.yml` is the operator's choice to allow them. Without it Clark asks before running commands.
+RUN apt-get update && apt-get install -y --no-install-recommends bubblewrap && rm -rf /var/lib/apt/lists/*
 WORKDIR /app
 COPY --from=build /app /app
 # Only what the runtime and its workspace packages need at run time. The build stage carried the toolchain,

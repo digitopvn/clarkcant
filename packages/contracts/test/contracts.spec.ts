@@ -681,7 +681,7 @@ describe("a peer's notice", () => {
 
 describe("what a peer says about itself", () => {
   it("keeps only the features this build knows, each once, from a bounded list", () => {
-    expect(PEER_FEATURES).toEqual(["notice", "skip", "capabilities", "artifacts"]);
+    expect(PEER_FEATURES).toEqual(["notice", "skip", "capabilities", "artifacts", "routing"]);
     expect(readPeerFeatures(["notice", "teleport", "notice", 7, null])).toEqual(["notice"]);
     expect(readPeerFeatures(["skip", "notice", "skip"])).toEqual(["skip", "notice"]);
     expect(readPeerFeatures([])).toEqual([]);

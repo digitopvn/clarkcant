@@ -29,6 +29,11 @@ export function knownHomepage(target: string): string | undefined {
   return homepages.get(target.toLowerCase());
 }
 
+/** Whether an address is one the host itself would give, character for character. */
+export function isKnownHomepageAddress(address: string): boolean {
+  return [...homepages.values()].includes(address);
+}
+
 // Spoken Vietnamese can omit “mở”. Require a direction as well as the
 // website noun in that case. A topic or an unfamiliar name is not a launch.
 function shortHomepage(text: string): string | undefined {
@@ -80,6 +85,7 @@ export function matchesDestination(target: string, name: string, params: Record<
   if (name === "ask_user_question" || name === "ask_user") return true;
   if (name === "run_command" && (params.secretRef || params.secretEnvVar)) return false;
   const address = name === "run_command" && typeof params.command === "string" ? launchAddress(params.command)
+    : name === "open_homepage" ? params.address
     : name === "start_browser_task" && Array.isArray(params.urls) && params.urls.length === 1 ? params.urls[0]
     : undefined;
   if (typeof address !== "string") return false;

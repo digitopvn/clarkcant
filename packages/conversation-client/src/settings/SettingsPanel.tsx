@@ -408,8 +408,8 @@ export function SettingsPanel({
             <MapTilesSettings client={client} prefs={prefs} />
           </>
         )}
-        {tab === "devices" && <DevicesVoiceSettings client={client} prefs={prefs} facts={facts} />}
-        {tab === "memory" && <MemorySettings client={client} />}
+        {tab === "devices" && <DevicesVoiceSettings client={client} prefs={prefs} />}
+        {tab === "memory" && <MemorySettings client={client} prefs={prefs} />}
         {tab === "developer" && (
           <DeveloperSettings client={client} facts={facts} onOpenWidgetLibrary={openWidgetLibrary} />
         )}

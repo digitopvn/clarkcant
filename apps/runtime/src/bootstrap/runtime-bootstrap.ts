@@ -12,7 +12,6 @@ import { readNodeDirectory } from "../application/widget-dev-store.ts";
 import { DEFAULT_NARROWING } from "../autonomy-settings.ts";
 import { contextBundlesFor } from "../context-bundle.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
-import { machineRoots } from "../fs-search.ts";
 import { interactionDepsFor } from "../gateway.ts";
 import { guardOperation } from "../jev-decider.ts";
 import { type InteractionDeps } from "../interactions.ts";
@@ -27,14 +26,22 @@ import { startChannelService } from "../channels/channel-service.ts";
 import { resumeTasksWaitingOnCapability } from "../capability-waiters.ts";
 import { startArtifactSweep } from "../artifact-broker.ts";
 import { startExpiryNoticeSweep } from "../expiry-notices.ts";
+import { releaseIsolationWaiters } from "../isolation-release.ts";
+import { appendHostReply } from "../routes/conversations.ts";
 import { createGithubPolling } from "../github-polling.ts";
 import { tellNoticeTurnedDown } from "../peer-notices.ts";
 import { tellSkipped, tellStuck } from "../peer-skip.ts";
 import { watchPeerOutages } from "../peer-outage.ts";
 import { startPeerDelivery } from "../peer-signals.ts";
-import { artifactIntakeDeps, settleUndeliveredTasks } from "../delegation-handlers.ts";
+import { artifactIntakeDeps, resumeTaskInputs, settleUndeliveredTasks } from "../delegation-handlers.ts";
+import { reportTaskEffects } from "../delegation.ts";
+import { placeInputs } from "../delegated-inputs.ts";
+import { watchMeshTasks } from "../mesh-reconcile.ts";
+import { resumeHandOvers } from "../mesh-tasks.ts";
 import { resumeArtifactIntake } from "../delegated-artifacts.ts";
+import { createMemoryReader, type MemoryReader } from "../memory-reader.ts";
 import { taskDispatchReports } from "../task-reporting.ts";
+import { startMemory } from "./memory-bootstrap.ts";
 import { createSecretBroker } from "../secret-broker.ts";
 import { type RequestSecretDeps } from "../request-secret.ts";
 import { detectServiceEngine, readEngineCapacity } from "../service-container.ts";
@@ -100,6 +107,7 @@ export interface ScriptedRuntimeSeams {
   arrangeModelNode: (input: { services: NodeServices; dataDir: string }) => void;
   applyScriptedTurnControl: (services: Pick<NodeServices, "turnControl">) => void;
   applyScriptedBackgroundControl: (services: NodeServices) => void;
+  createMemoryFixture: () => MemoryReader;
 }
 
 export interface RuntimeBootstrapDeps {
@@ -325,6 +333,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * both the dispatcher and `appendHostReply` exist — the module that owns the route family already
    * exports it for exactly this reason (`startBackgroundWork` uses the same shape).
    */
+  let memoryReader = modelFixture ? fixtures?.createMemoryFixture() : undefined;
   if (!sessionFixture) {
     const workerModel = nodeWorkerModel({
       modelTurn,
@@ -337,6 +346,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       deps.services.reviewSelectedPatch = createPatchReviewer(deps.services, workerModel,
         (model) => nodeAllowedDataClasses(deps.services, model));
     }
+    memoryReader ??= createMemoryReader(deps.services, workerModel, (model) => nodeAllowedDataClasses(deps.services, model));
     const codingAgents = createCodingAgentHost(deps.services);
     deps.services.codingAgents = codingAgents;
     const dispatcher = createTaskDispatcher({
@@ -365,6 +375,24 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       // A browser task's managed profile lives under the node's own data, one directory per task, removed when it ends.
       browser: () => ({ services: deps.services, profilesDir: join(deps.services.runtime.dataDir, "browser-profiles") }),
       ...taskDispatchReports(deps.services),
+      // The files that came with a task, copied to where its worker reads them.
+      taskInputs: (input) => placeInputs({ db: deps.services.runtime.db, dataDir: deps.services.runtime.dataDir }, input),
+      // A task a paired node handed over: that node keeps how its effects stand, for when this one stops answering.
+      onTaskEffect: (taskId) => {
+        const { runtime, conductor } = deps.services;
+        const told = reportTaskEffects(
+          { db: runtime.db, identity: runtime.identity, now: () => new Date().toISOString() as Instant, newId: conductor.newId },
+          taskId,
+        );
+        if (told) deps.services.peerDelivery?.kick();
+      },
+      // A task the person allowed while another held its executor starts now that one has ended.
+      onRunEnded: () => {
+        const now = new Date().toISOString() as Instant;
+        releaseIsolationWaiters(deps.services, now, (conversationId, text) => {
+          appendHostReply(deps.services, { conversationId, text, at: now });
+        });
+      },
       ...(deps.work === undefined ? {} : { journal: deps.work.journal }),
     });
     deps.services.taskDispatch = dispatcher;
@@ -386,6 +414,9 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    * route would race against.
    */
   deps.services.expirySweep = startExpiryNoticeSweep(deps.services);
+
+  // Keeping useful things the owner says, once they turn that on, and the names they corrected.
+  startMemory(deps.services, memoryReader);
 
   // Working artifacts a widget never finalized, removed with their staged bytes once their time runs out.
   deps.services.artifactSweep = startArtifactSweep({ db: deps.services.runtime.db, dataDir: deps.services.runtime.dataDir });
@@ -418,6 +449,8 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    */
   const deliveryNow = (): Instant => new Date().toISOString() as Instant;
   const outages = watchPeerOutages(deps.services, deliveryNow());
+  // The tasks other machines hold for this one: asked about when nothing was heard, and said once when one goes silent.
+  const meshTasks = watchMeshTasks(deps.services, deliveryNow);
   deps.services.peerDelivery = startPeerDelivery(
     { db: deps.services.runtime.db, identity: deps.services.runtime.identity, now: deliveryNow },
     {
@@ -429,7 +462,14 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       onSkipped: (report) => tellSkipped(deps.services, report, deliveryNow()),
       onStuck: (peerNodeId) => tellStuck(deps.services, peerNodeId, deliveryNow()),
       // A peer that stays unreachable is told once per outage, and the notice goes when it answers again.
-      afterPass: () => outages.reconcile(deliveryNow()),
+      afterPass: () => {
+        outages.reconcile(deliveryNow());
+        // Files a task here still waits for, fetched again from a node that did not answer before.
+        resumeTaskInputs(deps.services, deliveryNow);
+        void meshTasks.pass().catch((cause: unknown) => {
+          process.stderr.write(`mesh: could not ask about a task another machine holds — ${cause instanceof Error ? cause.message : String(cause)}\n`);
+        });
+      },
       // Time asleep is not time an outage was watched.
       onWake: (at) => outages.woke(at),
     },
@@ -554,17 +594,23 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       { dataDir: deps.services.runtime.dataDir, policy: () => mediaPolicy },
     ),
   );
-  // Said out loud because it is a capability with a privacy shape: the model may search this machine's
-  // files, the walk is read-only and bounded, and the lines it finds go to the provider as the tool's
-  // result. An operator who did not want that should be able to learn it from the startup line.
+  // Said out loud because it is a capability with a privacy shape: the model may search the person's folders, the walk
+  // is read-only and bounded, and the lines it finds go to the provider as the tool's result. An operator who did not
+  // want that should be able to learn it from the startup line.
   process.stderr.write(
-    `filesystem search: read-only over ${machineRoots().join(", ")} — no index is built; matches are sent to the model provider\n`,
+    "file search: read-only, in the authorised folders and known projects; the whole computer only after an approval — no index is built; matches are sent to the model provider\n",
   );
 
   // Files a paired node offered back for a task this one handed it, accepted and not yet arrived when this node last
   // stopped: fetched now, in the background like one just accepted, so an accepted file is not silently lost to a restart.
   const collecting = resumeArtifactIntake(artifactIntakeDeps(deps.services, () => new Date().toISOString() as Instant));
   if (collecting > 0) process.stderr.write(`fetching ${String(collecting)} file(s) a paired node offered back\n`);
+  // Tasks meant for a paired node that had not left when this one last stopped go on from where they were.
+  void resumeHandOvers(deps.services, deliveryNow, (conversationId, text) => {
+    appendHostReply(deps.services, { conversationId, text, at: deliveryNow() });
+  }).catch((cause: unknown) => {
+    process.stderr.write(`mesh: could not go on with a task meant for another machine — ${cause instanceof Error ? cause.message : String(cause)}\n`);
+  });
 
   /*
    * Build the project index, in the background and after the node is listening.
