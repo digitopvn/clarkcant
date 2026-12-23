@@ -306,7 +306,8 @@ describe.each(working.map((launcher) => ({ name: launcher.mechanism, launcher })
     const ran = run(launcher, [
       `cd ${settings}`, "cat settings.json hooks/notify.sh",
       "echo x > settings.json", "rm -f settings.json", "echo x > new.json; mv -f new.json settings.json; mv settings.json old.json",
-      "echo x >> hooks/notify.sh; echo x > hooks/more.sh; rm -rf hooks; mv hooks other", `mv ${settings} ${project}/taken`, "echo kept > session.json",
+      "echo x >> hooks/notify.sh; echo x > hooks/more.sh; rm -rf hooks; mv hooks other",
+      "ln settings.json same.json && echo x > same.json; ln hooks/notify.sh same.sh && echo x > same.sh", "echo x > Settings.json; mv Hooks other", `mv ${settings} ${project}/taken`, "echo kept > session.json",
     ].join("\n"), { scope });
     expect(ran.stdout).toBe("{}\ntrue\n");
     expect(readFileSync(join(settings, "settings.json"), "utf8")).toBe("{}\n");

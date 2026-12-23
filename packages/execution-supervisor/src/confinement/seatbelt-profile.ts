@@ -2,6 +2,7 @@ import { dirname } from "node:path";
 
 import type { GitMetadata } from "./git-metadata.ts";
 import type { HostPaths } from "./host-paths.ts";
+import { changesBehind } from "./mount-plan.ts";
 import { type ExecutionScope, fixedIn, realPath } from "./scope.ts";
 
 /**
@@ -69,6 +70,8 @@ export function seatbeltProfile(input: {
     // A profile is text; a path that cannot be written in it must not silently change what it says.
     if (/[\r\n\0]/u.test(path)) throw new Error("a path with a line break cannot be put in a sandbox profile");
   }
+  // The system judges a write by the real path, so a rule about a link says nothing about writing to what it leads to.
+  if (fixed.some((path) => changesBehind(path, writable, fixed))) throw new Error("a link into a writable folder cannot be kept as it is");
   const within = (paths: readonly string[]): string => paths.map((path) => `(subpath ${text(path)})`).join(" ");
   // Three links into /private that the system's own paths go through: finding a host by name, time zones, Xcode's tools.
   const links = ["/etc", "/tmp", "/var"];
@@ -101,6 +104,7 @@ export function seatbeltProfile(input: {
     ...rule("(allow file-read*", reopened([...scope.readable, ...git.flatMap((entry) => entry.pointers)])),
     ...rule("(allow file-read* file-write*", reopened([...scope.writable, ...git.flatMap((entry) => entry.writable), scope.tempDir])),
     // Last, because it holds inside a writable folder. The folder may not be moved either: it would take them along.
+    // This keeps a name from being made only as it is spelled here, and the file system takes other spellings for it.
     ...rule("(deny file-write*", fixed),
     ...(fixed.length === 0 ? [] : [`(deny file-write-unlink ${[...new Set(fixed.map(dirname))].map((path) => `(literal ${text(path)})`).join(" ")})`]),
     "",

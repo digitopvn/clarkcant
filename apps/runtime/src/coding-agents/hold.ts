@@ -2,7 +2,7 @@ import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, u
 import { homedir } from "node:os";
 import { join } from "node:path";
 
-import { confineLaunch, confinement, createExecutionScope, isInside, realPath, SETUP_FAILED_EXIT } from "@clarkcant/execution-supervisor";
+import { changesBehind, confineLaunch, confinement, createExecutionScope, isInside, realPath, SETUP_FAILED_EXIT } from "@clarkcant/execution-supervisor";
 
 import type { AgentSettings, CodingAgentAdapter } from "./protocol.ts";
 
@@ -36,7 +36,7 @@ const SPEAKS_FOR_THE_PERSON = [
 export type HoldRefusal =
   /** This machine cannot hold a process, or not this one. */
   | "not-held"
-  /** Part of the agent's settings is a link, which nothing here can keep from being replaced. */
+  /** Part of the agent's settings is a link that this system cannot keep, or one into a folder the agent writes. */
   | "linked-settings";
 
 export interface HeldStart {
@@ -96,7 +96,8 @@ const standIns = new Map<string, number>();
 
 /**
  * Make what is missing, saying what it would say if nothing were set: the system can keep something as it is, and
- * cannot keep something from appearing. Taken away again when the last run that needs it ends, unless somebody used it.
+ * cannot keep something from appearing. macOS can refuse one spelling of a name, and its file system takes `Settings.json`
+ * for `settings.json`, so there too something has to be there. Taken away again when the last run that needs it ends, unless somebody used it.
  */
 function standInFor(path: string, neutral: string | undefined): boolean {
   const counted = standIns.get(path);
@@ -152,18 +153,18 @@ export function holdAgent(request: HoldRequest): HoldAnswer {
     if (own === undefined || copy === undefined ||
         [home, copy, tempDir].some((path) => isInside(own.folder, realPath(path) ?? path))) return { ok: false, why: "not-held" };
 
-    // On macOS a name is enough to keep something from being made or replaced; elsewhere there has to be something there.
-    const byName = state.mechanism === "sandbox-exec";
     const entry = (name: string): string => join(own.folder, name);
     const decides = [...settings.decides, ...(own.moved ? settings.beside.map((name) => ({ name, neutral: "{}\n" })) : [])];
-    if (!byName) {
-      for (const { name, neutral } of [...decides, ...settings.outOfSight.map((folder) => ({ name: folder, neutral: undefined }))]) {
-        if (standInFor(entry(name), neutral)) made.push({ path: entry(name), neutral });
-      }
+    for (const { name, neutral } of [...decides, ...settings.outOfSight.map((folder) => ({ name: folder, neutral: undefined }))]) {
+      if (standInFor(entry(name), neutral)) made.push({ path: entry(name), neutral });
     }
     const kept = [...new Set([...decides.map(({ name }) => name), ...readdirSync(own.folder).filter((name) => !settings.writes.test(name))])]
       .filter((name) => !settings.outOfSight.includes(name));
-    const links = [...(byName ? [] : kept), ...settings.outOfSight].filter((name) => there(entry(name)) === "link");
+    // macOS keeps a link itself, which leaves what it leads to; elsewhere a link can be replaced whatever it leads to.
+    const agentWrites = [own.folder, copy, realPath(tempDir) ?? tempDir];
+    const replaceable = (name: string): boolean => state.mechanism !== "sandbox-exec" || changesBehind(entry(name), agentWrites, kept.map(entry));
+    const isLink = (name: string): boolean => there(entry(name)) === "link";
+    const links = [...kept.filter((name) => isLink(name) && replaceable(name)), ...settings.outOfSight.filter(isLink)];
     if (strict && links.length > 0) {
       release();
       return { ok: false, why: "linked-settings", names: links };
