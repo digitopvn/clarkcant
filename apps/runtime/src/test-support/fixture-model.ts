@@ -394,6 +394,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     principal: { principalId: string };
     text: string;
     messageId: string;
+    userMessageId?: string;
     emit?: (event: ConductorEmit) => void;
     channel?: "voice" | "chat";
     note?: string;
@@ -3214,6 +3215,8 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         conversationId: input.conversationId,
         now: () => new Date().toISOString(),
         newId: deps.services().conductor.newId,
+        nodeId: deps.services().runtime.identity.nodeId,
+        userMessageId: () => input.userMessageId,
       });
       const remembered = await tool.execute({ kind: "preference", scope: "node", text: (asked[1] ?? "").trim() });
       const reply = `Fixture: ${remembered.text}`;

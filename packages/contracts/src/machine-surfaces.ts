@@ -69,11 +69,12 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // POST /image-edits and every write under it: sending a photo to an image service, repeating a request that may charge
   // twice, deciding what becomes of the result, and the service's key. Reading what became of an edit stays reachable.
   if (first === "image-edits") return verb !== "GET";
-  // Every write under /memory but removing one note, and GET /memory/export: what Clark takes as the person's own words
-  // in every later conversation. An AI client that could write, restore or import a note would be speaking for them, and
-  // a whole file of what they said is theirs to take away. Reading the notes and removing one stay reachable.
+  // Every write under /memory but removing one note, GET /memory/export and the earlier versions of a note or a name:
+  // what Clark takes as the person's own words in every later conversation. An AI client that could write, restore or
+  // import a note would be speaking for them, a whole file of what they said is theirs to take away, and what they
+  // corrected is no longer what they say. Reading the notes and removing one stay reachable.
   if (first === "memory") {
-    if (verb === "GET") return second === "export";
+    if (verb === "GET") return second === "export" || segments.length > 2;
     return !(verb === "DELETE" && segments.length === 2);
   }
   // PUT /decision-provider and PUT or DELETE /decision-provider/credential[/:provider]: choosing the decision provider and

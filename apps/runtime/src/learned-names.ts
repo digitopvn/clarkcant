@@ -1,8 +1,8 @@
-import { learnedNameSchema, redactSecrets, type LearnedName, type MemoryLeftOutReason } from "@clarkcant/contracts";
+import { learnedNameSchema, memoryRevisionSchema, redactSecrets, type LearnedName, type MemoryLeftOutReason, type MemoryRevision } from "@clarkcant/contracts";
 import {
-  type LearnedNameRow, type ProjectRecord,
-  clearForgotten, deleteLearnedName, getConversation, getLearnedName, getProject, insertLearnedName, learnedNamesFor, listLearnedNames,
-  listProjects, markForgotten, transaction,
+  type LearnedNameRow, type MemoryRevisionCause, type ProjectRecord,
+  clearForgotten, countEarlierRevisions, deleteLearnedName, getConversation, getLearnedName, getProject, insertLearnedName, learnedNamesFor, listLearnedNames,
+  listMemoryRevisions, listProjects, markForgotten, transaction,
 } from "@clarkcant/storage";
 
 import { conversationTitles } from "./memory.ts";
@@ -121,8 +121,10 @@ export function correctHeardName(deps: LearnedNameDeps, conversationId: string, 
 export function listNames(deps: LearnedNameDeps): LearnedName[] {
   const { projects, principalId } = deps;
   const titles = conversationTitles(projects.db);
+  const earlier = countEarlierRevisions(projects.db, principalId);
   return listLearnedNames(projects.db, principalId, projects.now()).map((row) => {
     const title = titles(row.conversationId);
+    const before = earlier.get(row.nameId);
     return learnedNameSchema.parse({
       nameId: row.nameId,
       heard: row.heard,
@@ -136,6 +138,7 @@ export function listNames(deps: LearnedNameDeps): LearnedName[] {
       ...(row.at === "" ? {} : { at: row.at }),
       ...(row.editedAt === undefined ? {} : { editedAt: row.editedAt }),
       ...(row.expiresAt === undefined ? {} : { expiresAt: row.expiresAt }),
+      ...(before === undefined ? {} : { earlier: before }),
     });
   });
 }
@@ -161,7 +164,7 @@ function dropAlias(projects: ProjectFinderDeps, row: Pick<LearnedNameRow, "proje
 }
 
 /** Write one name in its place, whatever was there. All of it or none of it: the row, the alias and what was forgotten. */
-function place(deps: LearnedNameDeps, next: LearnedNameRow, previous?: LearnedNameRow): LearnedNameOutcome {
+function place(deps: LearnedNameDeps, next: LearnedNameRow, previous?: LearnedNameRow, cause: MemoryRevisionCause = "changed"): LearnedNameOutcome {
   const { projects, principalId } = deps;
   const { db } = projects;
   const heard = spokenName(next.heard);
@@ -175,7 +178,7 @@ function place(deps: LearnedNameDeps, next: LearnedNameRow, previous?: LearnedNa
     transaction(db, () => {
       if (previous !== undefined) {
         if (previous.scope === "node") dropAlias(projects, previous);
-        deleteLearnedName(db, principalId, previous.nameId);
+        deleteLearnedName(db, principalId, previous.nameId, true);
       }
       // The same spelling can be there already with the same reach: the owner's latest word takes its place.
       for (const other of listLearnedNames(db, principalId, projects.now())) {
@@ -192,7 +195,7 @@ function place(deps: LearnedNameDeps, next: LearnedNameRow, previous?: LearnedNa
           if (!added.ok) throw new NameRefused(ALIAS_REFUSAL[added.reason]);
         }
       }
-      insertLearnedName(db, row);
+      insertLearnedName(db, row, { cause, at: projects.now() });
       clearForgotten(db, principalId, learnedNameDigest(heard, live.name));
       // A spelling the owner changed is one they no longer want, so a file or an old correction cannot return it.
       if (previous !== undefined && previous.heardKey !== row.heardKey) {
@@ -219,6 +222,26 @@ export function changeName(deps: LearnedNameDeps, nameId: string, change: { hear
     heard: change.heard ?? row.heard,
     ...(change.heard === undefined ? {} : { editedAt: projects.now() }),
   }, row);
+}
+
+/** Go back to how a name read before. The project is looked at again: an earlier spelling can be somebody else's by now. */
+export function restoreName(deps: LearnedNameDeps, nameId: string, revision: number): LearnedNameOutcome | { ok: false; reason: "current" } {
+  const { projects, principalId } = deps;
+  const row = getLearnedName(projects.db, principalId, nameId, projects.now());
+  const saved = listMemoryRevisions<LearnedNameRow>(projects.db, principalId, nameId).find((one) => one.revision === revision);
+  if (row === undefined || saved === undefined) return { ok: false, reason: "missing" };
+  if (saved.text === row.heard && saved.scope === row.scope) return { ok: false, reason: "current" };
+  return place(deps, { ...row, heard: saved.text, scope: saved.scope, editedAt: projects.now() }, row, "restored");
+}
+
+/** How one name has read, newest first, or nothing when there is no such name. */
+export function nameRevisions(deps: LearnedNameDeps, nameId: string): MemoryRevision[] | undefined {
+  const { projects: { db, now }, principalId } = deps;
+  const row = getLearnedName(db, principalId, nameId, now());
+  if (row === undefined) return undefined;
+  const title = conversationTitles(db)(row.conversationId);
+  return listMemoryRevisions(db, principalId, nameId).map(({ was: _was, ...one }, index) =>
+    memoryRevisionSchema.parse({ ...one, current: index === 0, ...(title === undefined ? {} : { sourceTitle: title }) }));
 }
 
 export interface NameToWrite {
@@ -258,9 +281,11 @@ export function forgetName(deps: LearnedNameDeps, nameId: string): boolean {
 /** The same, for a caller already writing. */
 export function dropName(deps: LearnedNameDeps, row: LearnedNameRow): void {
   const { projects, principalId } = deps;
+  // Every spelling it ever had goes with it, so none of them comes back from a file or an old correction.
+  const before = listMemoryRevisions(projects.db, principalId, row.nameId).map(({ text }) => learnedNameDigest(text, row.projectName));
   if (row.scope === "node") dropAlias(projects, row);
   deleteLearnedName(projects.db, principalId, row.nameId);
-  markForgotten(projects.db, principalId, [learnedNameDigest(row.heard, row.projectName)], projects.now());
+  markForgotten(projects.db, principalId, before, projects.now(), learnedNameDigest(row.heard, row.projectName));
 }
 
 /** Where an alias saved with a typed command came from. The command has already changed the project. */
@@ -292,7 +317,7 @@ export function recordTypedRemoval(deps: LearnedNameDeps, removed: { projectId: 
       deleteLearnedName(projects.db, principalId, row.nameId);
     }
   }
-  markForgotten(projects.db, principalId, [learnedNameDigest(removed.heard, removed.projectName)], projects.now());
+  markForgotten(projects.db, principalId, [], projects.now(), learnedNameDigest(removed.heard, removed.projectName));
 }
 
 /** Aliases saved before a name kept its source: they are listed like the others, without a date nobody recorded. */

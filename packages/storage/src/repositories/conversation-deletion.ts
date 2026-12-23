@@ -56,6 +56,7 @@ export function deleteConversationRows(db: Database, id: string, artifactInstanc
   db.prepare("DELETE FROM memory_records WHERE conversation_id = ? AND scope = 'conversation'").run(id);
   db.prepare("DELETE FROM memory_version_notes WHERE conversation_id = ? AND scope = 'conversation'").run(id);
   db.prepare("DELETE FROM learned_names WHERE conversation_id = ? AND scope = 'conversation'").run(id);
+  db.prepare("DELETE FROM memory_revisions WHERE conversation_id = ? AND scope = 'conversation'").run(id);
   db.prepare("UPDATE memory_left_out SET text = NULL WHERE conversation_id = ?").run(id);
   for (const table of ["tasks", "pins", "messages", "conversation_authority", "surface_compositions", "widget_semantic_state", "session_files", "history_fts", "work_runs", "coding_agent_runs", "jobs", "notifications", "peer_allowances", "commands", "external_message_links", "channel_delivery_receipts", "external_channel_bindings", "feedback_reports", "kept_resource_references", "heard_names"]) {
     db.prepare(`DELETE FROM ${table} WHERE conversation_id = ?`).run(id);

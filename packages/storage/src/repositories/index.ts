@@ -23,6 +23,7 @@ export * from "./local-images.ts";
 export * from "./attachments.ts";
 export * from "./artifact-refs.ts";
 export * from "./memory.ts";
+export * from "./memory-revisions.ts";
 export * from "./memory-learning.ts";
 export * from "./learned-names.ts";
 export * from "./work-runs.ts";

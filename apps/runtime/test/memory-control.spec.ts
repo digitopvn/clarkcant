@@ -70,7 +70,7 @@ describe("the owner's own hand", () => {
     await learning.settled();
     const [learned] = node.notes();
     const { note } = await ok<{ note: MemoryRecord }>("PUT", `/memory/${learned!.memoryId}`, { scope: "conversation" });
-    expect(note).toMatchObject({ scope: "conversation", origin: "written", sourceConversationId: "conv_week", sourceTitle: "Tuần này" });
+    expect(note).toMatchObject({ scope: "conversation", origin: "learned", editedAt: node.now(), sourceConversationId: "conv_week", sourceTitle: "Tuần này" });
     node.say("We never deploy on Tuesday");
     learning.check();
     await learning.settled();

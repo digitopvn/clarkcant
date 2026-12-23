@@ -573,7 +573,12 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         directory: { directory: { env: deps.env, dataDir: deps.dataDir }, newId: deps.services().conductor.newId },
         // Remembering is scoped to the turn's conversation the same way, and the id comes from the node's own
         // generator: the model supplies what to remember, never who it belongs to.
-        memory: { conversationId: turn.conversationId, newId: deps.services().conductor.newId },
+        memory: {
+          conversationId: turn.conversationId,
+          newId: deps.services().conductor.newId,
+          nodeId: deps.services().runtime.identity.nodeId,
+          userMessageId: () => turn.userMessageId?.(),
+        },
         // "Anything waiting for me?" is answered from the same read the inbox panel makes, at the moment it is asked.
         inbox: () => readInbox(deps.services(), instantSchema.parse(new Date().toISOString())),
         // "Dismiss that", "try it again", said to either agent: the same action the inbox's own buttons and routes take.

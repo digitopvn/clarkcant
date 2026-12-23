@@ -2148,6 +2148,31 @@ export const MIGRATIONS: readonly Migration[] = [
           FOREIGN KEY (principal_id, version) REFERENCES memory_versions(principal_id, version) ON DELETE CASCADE
         );
         CREATE INDEX idx_memory_version_notes_memory ON memory_version_notes(memory_id);
+        CREATE TRIGGER memory_versions_fixed BEFORE UPDATE ON memory_versions BEGIN
+          SELECT RAISE(ABORT, 'an earlier version is never rewritten');
+        END;
+        CREATE TRIGGER memory_version_notes_fixed BEFORE UPDATE ON memory_version_notes BEGIN
+          SELECT RAISE(ABORT, 'an earlier version is never rewritten');
+        END;
+
+        -- Every wording and reach one note or one corrected name has had. Rows are only added, and going back adds one
+        -- too. They leave all together, when the owner removes the thing itself.
+        CREATE TABLE memory_revisions (
+          principal_id     TEXT NOT NULL,
+          item_id          TEXT NOT NULL,
+          revision         INTEGER NOT NULL,
+          cause            TEXT NOT NULL CHECK (cause IN ('kept','changed','replaced','restored')),
+          recorded_at      TEXT NOT NULL,
+          conversation_id  TEXT NOT NULL,
+          scope            TEXT NOT NULL,
+          text             TEXT NOT NULL,
+          document         TEXT NOT NULL,
+          PRIMARY KEY (principal_id, item_id, revision)
+        );
+        CREATE INDEX idx_memory_revisions_conversation ON memory_revisions(conversation_id);
+        CREATE TRIGGER memory_revisions_fixed BEFORE UPDATE ON memory_revisions BEGIN
+          SELECT RAISE(ABORT, 'an earlier version is never rewritten');
+        END;
 
         -- One background reading of what the owner said: what it cost, and how it ended.
         CREATE TABLE memory_passes (
@@ -2183,6 +2208,8 @@ export const MIGRATIONS: readonly Migration[] = [
           principal_id  TEXT NOT NULL,
           digest        TEXT NOT NULL,
           forgotten_at  TEXT NOT NULL,
+          -- One for each thing the owner took away, so they can be told how many. The other digests of it say 0.
+          counted       INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)),
           PRIMARY KEY (principal_id, digest)
         ) WITHOUT ROWID;
 

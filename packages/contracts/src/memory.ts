@@ -48,6 +48,8 @@ export const memoryRecordSchema = z.strictObject({
   /** When the owner said the words, which can be long before they were kept. */
   saidAt: instantSchema.optional(),
   editedAt: instantSchema.optional(),
+  /** How many earlier versions of it can be looked at and gone back to. Absent when it has always read this way. */
+  earlier: z.number().int().min(1).optional(),
   /** The one project it is about, so everything about a project can be forgotten at once. */
   project: z.strictObject({ projectId: z.string().min(1).max(200), name: z.string().min(1).max(200) }).optional(),
 });

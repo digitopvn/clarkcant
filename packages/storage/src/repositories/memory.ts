@@ -1,4 +1,5 @@
-import { type Database, allRows, oneRow } from "../db.ts";
+import { type Database, allRows, inTransaction, oneRow } from "../db.ts";
+import { type MemoryRevisionCause, appendMemoryRevision } from "./memory-revisions.ts";
 
 /* ------------------------------------------------------------------ *
  * Memory
@@ -26,7 +27,17 @@ export interface MemoryRecordInput {
   projectName?: string;
 }
 
-export function insertMemoryRecord(db: Database, record: MemoryRecordInput): void {
+/**
+ * Write one note, and how it reads now as its latest version.
+ *
+ * A note that takes the place of another keeps its id, so what it said before stays behind it. `change` says why it reads
+ * differently from then; the first writing of a note needs no reason.
+ */
+export function insertMemoryRecord(
+  db: Database,
+  record: MemoryRecordInput,
+  change: { cause: MemoryRevisionCause; at: string } = { cause: "replaced", at: record.at },
+): void {
   db.prepare(
     `INSERT INTO memory_records
        (memory_id, principal_id, conversation_id, source_message_id, kind, scope, text, created_at,
@@ -47,6 +58,14 @@ export function insertMemoryRecord(db: Database, record: MemoryRecordInput): voi
     record.projectId ?? null,
     record.projectName ?? null,
   );
+  appendNoteRevision(db, record, change);
+}
+
+function appendNoteRevision(db: Database, record: MemoryRecordInput, { cause, at }: { cause: MemoryRevisionCause; at: string }): void {
+  appendMemoryRevision(db, {
+    principalId: record.principalId, itemId: record.memoryId, cause, at, conversationId: record.conversationId, scope: record.scope,
+    text: record.text, was: record,
+  });
 }
 
 export interface MemoryRow extends Record<string, unknown> {
@@ -111,20 +130,22 @@ export function getMemoryRecord(db: Database, memoryId: string): MemoryRecordInp
 }
 
 /**
- * Change a note's words or reach, in every earlier version as well: going back must not undo the owner's correction, and
- * words they took out of a note are not kept behind it. The owner is part of the condition, as it is for a removal.
+ * Change a note in place, and keep how it read as its earlier version. The owner is part of the condition, as it is for
+ * a removal. The caller owns the transaction: the note and its history are one change.
  */
 export function updateMemoryRecord(
   db: Database,
   principalId: string,
   memoryId: string,
-  change: { text: string; scope: string; origin: string; editedAt: string },
+  next: MemoryRecordInput,
+  change: { cause: MemoryRevisionCause; at: string },
 ): boolean {
-  const update = (table: string): number => Number(db
-    .prepare(`UPDATE ${table} SET text = ?, scope = ?, origin = ?, edited_at = ? WHERE memory_id = ? AND principal_id = ?`)
-    .run(change.text, change.scope, change.origin, change.editedAt, memoryId, principalId).changes);
-  if (update("memory_records") === 0) return false;
-  update("memory_version_notes");
+  if (!inTransaction(db)) throw new Error("a note is changed together with its history");
+  const previous = getMemoryRecord(db, memoryId);
+  if (previous === undefined || !deleteMemoryRecord(db, principalId, memoryId)) return false;
+  // A note from before versions were kept has none yet: how it read until now is its first.
+  appendNoteRevision(db, { ...previous, principalId }, { cause: "kept", at: previous.at });
+  insertMemoryRecord(db, { ...next, principalId, memoryId }, change);
   return true;
 }
 
@@ -160,7 +181,7 @@ export function memoryRecordsForBrief(
     db,
     `SELECT * FROM memory_records
       WHERE principal_id = ? AND (scope = 'node' OR conversation_id = ?)
-      ORDER BY (origin = 'learned') ASC, created_at DESC, memory_id DESC
+      ORDER BY (origin = 'learned' AND edited_at IS NULL) ASC, created_at DESC, memory_id DESC
       LIMIT ?`,
     principalId,
     conversationId,

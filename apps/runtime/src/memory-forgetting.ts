@@ -4,20 +4,21 @@ import {
   type MemoryRecordInput,
   forgetLeftOutText,
   forgottenAt,
+  listMemoryRevisions,
   markForgotten,
   memoryState,
   removeFromMemoryVersions,
   userMessagesAfter,
 } from "@clarkcant/storage";
 
-import { messageDigest, nameCandidates, noteDigest, ownSentences, projectNameDigest, relationOf } from "./memory-words.ts";
+import { messageDigest, nameCandidates, noteDigest, ownSentences, projectNameDigest, relatedTexts } from "./memory-words.ts";
 
 /**
  * Making a removal hold.
  *
- * A removed note goes from every earlier version, and what is kept of it is digests: its words, the message it came
- * from, and any message not read yet in which the owner said the same thing. The last is found now, while the words are
- * still here to compare, so a later check that would have phrased it differently still cannot bring it back.
+ * A removed note goes from every earlier version, and what is kept of it is digests: its words now and before, the
+ * messages they came from, and any message not read yet in which the owner said the same thing. The last is found now,
+ * while the words are still here to compare, so a later check that would have phrased it differently cannot bring it back.
  */
 
 /** How many unread messages a removal looks through. Past this the oldest are the ones that matter least. */
@@ -29,8 +30,11 @@ export function ownText(message: Pick<MessageRecord, "blocks">): string {
 
 /** Record that these notes were removed. The caller owns the transaction and deletes the live rows. */
 export function forgetNotes(db: Database, principalId: string, notes: readonly MemoryRecordInput[], at: string): void {
+  // Everything a note ever said goes with it: an earlier wording is the same thing the owner wants gone.
+  const before = notes.flatMap((note) => listMemoryRevisions<MemoryRecordInput>(db, principalId, note.memoryId).map(({ was }) => was));
   for (const note of notes) removeFromMemoryVersions(db, principalId, note.memoryId);
-  forgetWords(db, principalId, notes, at);
+  forgetWords(db, principalId, [...notes, ...before], at);
+  for (const note of notes) markForgotten(db, principalId, [], at, noteDigest(note.text));
 }
 
 /** Record that these words no longer hold, for a note that stays under new ones. */
@@ -41,13 +45,15 @@ export function forgetWords(db: Database, principalId: string, notes: readonly M
     digests.add(noteDigest(note.text));
     if (note.sourceMessageId !== undefined) digests.add(messageDigest(note.sourceMessageId));
   }
+  const gone = relatedTexts<MemoryRecordInput>((note) => note.text);
+  for (const note of notes) gone.add(note);
+  const mentioned = (text: string): boolean => gone.of(text).length > 0;
   const state = memoryState(db, principalId);
   for (const message of userMessagesAfter(db, { at: state.readAt, messageId: state.readId }, UNREAD_SCANNED)) {
-    const said = ownSentences(ownText(message));
-    if (said.some((sentence) => notes.some((note) => relationOf(sentence, note.text) !== "unrelated"))) digests.add(messageDigest(message.messageId));
+    if (ownSentences(ownText(message)).some(mentioned)) digests.add(messageDigest(message.messageId));
   }
   markForgotten(db, principalId, digests, at);
-  forgetLeftOutText(db, principalId, (text) => notes.some((note) => relationOf(text, note.text) !== "unrelated"));
+  forgetLeftOutText(db, principalId, mentioned);
 }
 
 /** When the owner last removed everything about a project this text names, or nothing when it names none. */

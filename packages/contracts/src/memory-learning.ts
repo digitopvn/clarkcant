@@ -72,6 +72,26 @@ export const memoryVersionSchema = z.strictObject({
 });
 export type MemoryVersion = z.infer<typeof memoryVersionSchema>;
 
+/** The most earlier versions of one note or name an answer carries. */
+export const MEMORY_REVISIONS_MAX = 20;
+
+/**
+ * How one note or one corrected name has read, and why it changed: first `kept`, `changed` by the owner, `replaced` by
+ * something they said later, or `restored` when they went back. Going back never takes one away; it adds one.
+ */
+export const memoryRevisionSchema = z.strictObject({
+  revision: z.number().int().min(1),
+  at: instantSchema,
+  cause: z.enum(["kept", "changed", "replaced", "restored"]),
+  /** The note's words, or the spelling that was heard. */
+  text: z.string().min(1).max(MEMORY_TEXT_MAX_CHARS),
+  scope: memoryScopeSchema,
+  sourceTitle: z.string().min(1).max(200).optional(),
+  current: z.boolean(),
+});
+export type MemoryRevision = z.infer<typeof memoryRevisionSchema>;
+export const memoryRevisionListSchema = z.strictObject({ revisions: z.array(memoryRevisionSchema).max(MEMORY_REVISIONS_MAX) });
+
 /** Why nothing is being checked at this moment, or that something is. `ready` waits for the next quiet moment. */
 export const memoryLearningNowSchema = z.enum([
   "off", "paused", "running", "no-model", "budget", "nothing-new", "battery", "power-unknown", "busy", "ready",
@@ -84,6 +104,8 @@ export const memoryLearningViewSchema = z.strictObject({
   today: z.strictObject({ tokens: z.number().int().min(0), costUsd: z.number().min(0).optional() }),
   lastPass: memoryPassSchema.optional(),
   versions: z.array(memoryVersionSchema).max(50),
+  /** How many things the owner took away and has not brought back. Only the number is known: their words are gone. */
+  removed: z.strictObject({ count: z.number().int().min(0), lastAt: instantSchema.optional() }),
   /** Projects something is remembered about, for forgetting all of it at once. */
   projects: z.array(z.strictObject({ projectId: z.string().min(1).max(200), name: z.string().min(1).max(200), items: z.number().int().min(1) })).max(200),
 });
@@ -110,6 +132,7 @@ export const learnedNameSchema = z.strictObject({
   at: instantSchema.optional(),
   editedAt: instantSchema.optional(),
   expiresAt: instantSchema.optional(),
+  earlier: z.number().int().min(1).optional(),
 });
 export type LearnedName = z.infer<typeof learnedNameSchema>;
 export const learnedNameListSchema = z.strictObject({ names: z.array(learnedNameSchema).max(500) });

@@ -78,6 +78,7 @@ import { type InspectUiDeps, createInspectUiTool } from "./inspect-ui-tool.ts";
 import { createTerminalTools } from "./terminal-tools.ts";
 import { COMMAND_LIMIT_REFUSAL } from "./turn-command-limit.ts";
 import type { TerminalRegistry } from "./terminal-sessions.ts";
+import { ownersWordsFor } from "./memory-evidence.ts";
 import { rememberMemory, type MemoryDeps } from "./memory.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
 import { createSearchHistoryTool } from "./session-search.ts";
@@ -178,7 +179,13 @@ export function createNodeTools(input: {
    * Absent means `remember` is not registered. Remembering is always about a conversation and a
    * principal, so a turn that has neither has nothing to attach a record to.
    */
-  memory?: { conversationId: string; newId: (prefix: string) => string };
+  memory?: {
+    conversationId: string;
+    newId: (prefix: string) => string;
+    /** Which node this is and the owner's message this turn answers: a note must rest on their words, not on Clark's. */
+    nodeId: string;
+    userMessageId: () => string | undefined;
+  };
   /**
    * Where a question's id comes from.
    *
@@ -359,9 +366,8 @@ export function createNodeTools(input: {
           createRememberTool({
             db: input.search.db,
             principalId: input.search.principalId,
-            conversationId: input.memory.conversationId,
             now: input.search.now,
-            newId: input.memory.newId,
+            ...input.memory,
           }),
         ]),
     ...(input.appControl === undefined ? [] : [createControlAppTool(input.appControl)]),
@@ -1502,6 +1508,13 @@ export function createSearchFilesTool(roots: () => readonly string[]): ToolDefin
   };
 }
 
+/** What the model is told when a note does not rest on the owner's words. */
+const NOT_THEIRS = {
+  "not-owner": "only what the user says themselves is remembered, and this request did not come from them.",
+  "not-wanted": "the user asked for this not to be remembered.",
+  "not-said": "the user did not say this. Write it in the words and language they used, or ask them to say it.",
+} as const;
+
 /**
  * The tool that writes a memory down.
  *
@@ -1509,9 +1522,9 @@ export function createSearchFilesTool(roots: () => readonly string[]): ToolDefin
  * could name the conversation it writes into could write into somebody else's, and the whole point of a
  * memory is that it belongs to the person whose node it is.
  *
- * `sourceMessageId` is deliberately not filled: a turn does not reliably know its own message id, and a
- * pointer that might be wrong is worse than no pointer at all, because it would make the Memory tab's
- * "where this came from" a claim nobody can check.
+ * Nor does the model decide what counts as said. The node looks for the owner's own message the note rests on
+ * (`ownersWordsFor`) and keeps that as its source; a sentence from a page, a tool, another person or Clark's own answer
+ * has none, and is refused.
  */
 export function createRememberTool(input: {
   db: SessionSearchDeps["db"];
@@ -1519,6 +1532,8 @@ export function createRememberTool(input: {
   conversationId: string;
   now: () => string;
   newId: (prefix: string) => string;
+  nodeId: string;
+  userMessageId: () => string | undefined;
 }): ToolDefinition {
   const deps: MemoryDeps = { db: input.db, now: input.now, newId: input.newId };
   return {
@@ -1526,7 +1541,8 @@ export function createRememberTool(input: {
     label: "Ghi nhớ một điều",
     description:
       "Keep one thing for later turns: a preference, a fact about a project, or a decision taken here. " +
-      "Use it when the user asks you to remember something, or when a choice will matter again. Secrets " +
+      "Use it when the user asks you to remember something, or when a choice will matter again. Write it in the " +
+      "user's own words and language: a note that is not something they said is refused. Secrets " +
       "are removed before it is stored. Everything stored is listed in the app's Memory tab, where the " +
       "user can read it and delete it.",
     parameters: {
@@ -1557,6 +1573,8 @@ export function createRememberTool(input: {
         };
       }
       if (typeof params.text !== "string") return { text: "text must be a string." };
+      const said = ownersWordsFor(input, { conversationId: input.conversationId, messageId: input.userMessageId() }, params.text);
+      if (!said.ok) return { text: `Could not remember it: ${NOT_THEIRS[said.reason]}` };
 
       const outcome = rememberMemory(deps, {
         principalId: input.principalId,
@@ -1564,6 +1582,8 @@ export function createRememberTool(input: {
         kind: kind.data,
         scope: scope.data,
         text: params.text,
+        sourceMessageId: said.messageId,
+        saidAt: said.saidAt,
       });
       if ("refused" in outcome) return { text: `Could not remember it: ${outcome.refused}` };
       return { text: `Remembered (${outcome.kind}): ${outcome.text}` };

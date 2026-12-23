@@ -1,4 +1,5 @@
 import { type Database, allRows, oneRow } from "../db.ts";
+import { type MemoryRevisionCause, appendMemoryRevision, deleteMemoryRevisions } from "./memory-revisions.ts";
 
 /* ------------------------------------------------------------------ *
  * Names the owner corrected
@@ -91,7 +92,10 @@ function toLearnedName(row: Row): LearnedNameRow {
   };
 }
 
-export function insertLearnedName(db: Database, name: LearnedNameRow): void {
+/** Write one name. How a kept one reads is its latest version; an offer nobody answered was never one. */
+export function insertLearnedName(
+  db: Database, name: LearnedNameRow, change: { cause: MemoryRevisionCause; at: string } = { cause: "changed", at: name.at },
+): void {
   db.prepare(`INSERT INTO learned_names
       (name_id, principal_id, heard, heard_key, project_id, project_name, repository_id, scope, conversation_id, state, origin,
        source_message_id, source_revision, created_at, edited_at, expires_at)
@@ -100,6 +104,10 @@ export function insertLearnedName(db: Database, name: LearnedNameRow): void {
     name.conversationId, name.state, name.origin, name.sourceMessageId ?? null, name.sourceRevision ?? null, name.at,
     name.editedAt ?? null, name.expiresAt ?? null,
   );
+  if (name.state === "kept") appendMemoryRevision(db, {
+    principalId: name.principalId, itemId: name.nameId, cause: change.cause, at: change.at, conversationId: name.conversationId,
+    scope: name.scope, text: name.heard, was: name,
+  });
 }
 
 export function getLearnedName(db: Database, principalId: string, nameId: string, now: string): LearnedNameRow | undefined {
@@ -131,7 +139,9 @@ export function learnedNamesFor(db: Database, principalId: string, conversationI
   ).map(toLearnedName);
 }
 
-export function deleteLearnedName(db: Database, principalId: string, nameId: string): boolean {
+/** Remove one name and everything it has been. `keepHistory` is for the caller that writes it again at once. */
+export function deleteLearnedName(db: Database, principalId: string, nameId: string, keepHistory = false): boolean {
+  if (!keepHistory) deleteMemoryRevisions(db, principalId, nameId);
   return Number(db.prepare("DELETE FROM learned_names WHERE name_id = ? AND principal_id = ?").run(nameId, principalId).changes) > 0;
 }
 

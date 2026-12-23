@@ -59,18 +59,63 @@ function wordsOf(text: string): Words {
 /** How one sentence stands to another: the same thing, the opposite of it, about the same thing, or unrelated. */
 export type Relation = "same" | "opposite" | "related" | "unrelated";
 
+function relate(a: Words, b: Words, shared: number): Relation {
+  const smaller = Math.min(a.about.size, b.about.size);
+  // Half of the shorter sentence's own words. Below that, two sentences that share one common name are not about one thing.
+  if (smaller === 0 || shared / smaller < 0.5) return "unrelated";
+  if (a.negated !== b.negated) return "opposite";
+  return shared / (a.about.size + b.about.size - shared) >= 0.8 ? "same" : "related";
+}
+
 export function relationOf(left: string, right: string): Relation {
   if (memoryKey(left) === memoryKey(right)) return "same";
   const a = wordsOf(left);
   const b = wordsOf(right);
-  const smaller = Math.min(a.about.size, b.about.size);
-  if (smaller === 0) return "unrelated";
   let shared = 0;
   for (const word of a.about) if (b.about.has(word)) shared += 1;
-  // Half of the shorter sentence's own words. Below that, two sentences that share one common name are not about one thing.
-  if (shared / smaller < 0.5) return "unrelated";
-  if (a.negated !== b.negated) return "opposite";
-  return shared / (a.about.size + b.about.size - shared) >= 0.8 ? "same" : "related";
+  return relate(a, b, shared);
+}
+
+export interface Related<T> {
+  item: T;
+  relation: Exclude<Relation, "unrelated">;
+}
+
+/**
+ * Many sentences to compare one with, answering exactly as `relationOf` would for each.
+ *
+ * It looks only at the ones that share a word. Somebody with thousands of notes is not made to wait for a check or a
+ * file, and neither is whoever is talking to Clark meanwhile.
+ */
+export function relatedTexts<T>(textOf: (item: T) => string) {
+  const rows: { item: T; key: string; words: Words }[] = [];
+  const byWord = new Map<string, number[]>();
+  const byKey = new Map<string, number[]>();
+  const listed = (map: Map<string, number[]>, key: string, row: number): void => {
+    const list = map.get(key);
+    if (list === undefined) map.set(key, [row]);
+    else list.push(row);
+  };
+  return {
+    add(item: T): void {
+      const text = textOf(item);
+      const words = wordsOf(text);
+      const row = rows.push({ item, key: memoryKey(text), words }) - 1;
+      listed(byKey, rows[row]!.key, row);
+      for (const word of words.about) listed(byWord, word, row);
+    },
+    of(text: string): Related<T>[] {
+      const words = wordsOf(text);
+      const shared = new Map<number, number>();
+      for (const word of words.about) for (const row of byWord.get(word) ?? []) shared.set(row, (shared.get(row) ?? 0) + 1);
+      const same = new Set(byKey.get(memoryKey(text)));
+      return [...new Set([...same, ...shared.keys()])].sort((a, b) => a - b).flatMap((row) => {
+        const { item, words: other } = rows[row]!;
+        const relation = same.has(row) ? "same" : relate(words, other, shared.get(row) ?? 0);
+        return relation === "unrelated" ? [] : [{ item, relation }];
+      });
+    },
+  };
 }
 
 /**
@@ -107,6 +152,15 @@ const TAKEN_BACK = /(?:^|[\s,.;])(?:à không|ý (?:tôi|mình|tui|em) là|nhầ
 /** Somebody correcting themselves mid-message: nothing in it can be taken as settled. */
 export function takesItBack(message: string): boolean {
   return TAKEN_BACK.test(visibleText(message).toLowerCase());
+}
+
+const ASKED_TO_KEEP = /(?:^|[\s,.;:!])(?:remember|memori[sz]e|keep (?:it |this |that )?in mind|note (?:that|this|down)|(?:make|take) a note|don['’]t forget|do not forget)(?=$|[\s,.;:!])|(?:^|[\s,.;:!])(?:(?:hãy|ghi) nhớ|nhớ (?:rằng|là|giúp|hộ|cho|điều|cái|những|mấy|dùm|giùm|luôn|nhé|nha)|nhớ:|lưu ý|đừng quên|ghi (?:lại|chú))|^nhớ\s/u;
+const ASKED_NOT_TO = /(?:^|[\s,.;:!])(?:(?:don['’]t|do not|never|no need to) (?:remember|memori[sz]e|note|keep|save)|(?:đừng|không cần|khỏi)(?: phải)? (?:ghi nhớ|nhớ|ghi|lưu))(?=$|[\s,.;:!])/u;
+
+/** Whether somebody asked for something to be remembered, asked for it not to be, or said neither. */
+export function asksToRemember(message: string): boolean | undefined {
+  const text = visibleText(message).toLowerCase();
+  return ASKED_NOT_TO.test(text) ? false : ASKED_TO_KEEP.test(text) ? true : undefined;
 }
 
 const QUESTION = /\?$|(?:^|\s)(?:không|chưa|hả|nhỉ|gì|đâu|nào|sao|à)$|^(?:do|does|did|is|are|am|can|could|should|would|will|may|what|why|how|when|where|which|who)\s/u;

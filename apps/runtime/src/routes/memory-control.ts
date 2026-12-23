@@ -1,12 +1,12 @@
 import {
-  forgetProjectRequestSchema, learnedNameEditRequestSchema, learnedNameListSchema, learnedNameWriteRequestSchema, machineSurfaceOf,
-  memoryEditRequestSchema, memoryFileSchema, memoryWriteRequestSchema, personOnlyRefusal,
+  forgetProjectRequestSchema, learnedNameEditRequestSchema, learnedNameListSchema, learnedNameWriteRequestSchema, isPersonOnlyRoute, machineSurfaceOf,
+  memoryEditRequestSchema, memoryFileSchema, memoryRevisionListSchema, memoryWriteRequestSchema, personOnlyRefusal,
 } from "@clarkcant/contracts";
 import type { z } from "zod";
 
 import { learnedNameDeps } from "../heard-name-offer.ts";
-import { changeName, forgetName, listNames, type LearnedNameOutcome, writeName } from "../learned-names.ts";
-import { editNote, exportMemory, forgetProject, importMemory, type NoteOutcome, writeNote } from "../memory-control.ts";
+import { changeName, forgetName, listNames, type LearnedNameOutcome, nameRevisions, restoreName, writeName } from "../learned-names.ts";
+import { editNote, exportMemory, forgetProject, importMemory, type NoteOutcome, noteRevisions, restoreNote, writeNote } from "../memory-control.ts";
 import { restoreMemoryVersion } from "../memory-learning.ts";
 import type { NodeServices } from "../services.ts";
 import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
@@ -27,7 +27,7 @@ export function handleMemoryControlRoutes({ services, request, segments }: Memor
   const { method } = request;
   if (segments[0] !== "memory" || segments.length === 1 || (method === "DELETE" && segments.length === 2)) return undefined;
   const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
-  if (surface !== undefined && (method !== "GET" || segments[1] === "export")) {
+  if (surface !== undefined && isPersonOnlyRoute(method, request.path)) {
     const refusal = personOnlyRefusal(surface, method, request.path);
     return fail(403, refusal.code, refusal.message);
   }
@@ -45,6 +45,9 @@ export function handleMemoryControlRoutes({ services, request, segments }: Memor
         : fail(409, "MEMORY_VERSION_CURRENT", "the notes already read as that version does");
     }
     case "notes": {
+      const earlier = earlierOf(segments);
+      if (earlier !== undefined && method === "GET" && earlier.restore === undefined) return revisionsAnswer(noteRevisions(deps, earlier.itemId));
+      if (earlier?.restore !== undefined && method === "POST") return noteAnswer(restoreNote(deps, earlier.itemId, earlier.restore), 200);
       if (method !== "POST" || segments.length !== 2) return notHere(request);
       const body = parsed(request, memoryWriteRequestSchema);
       return body.ok ? noteAnswer(writeNote(deps, body.value), 201) : body.response;
@@ -97,6 +100,9 @@ function names(services: MemoryControlRouteDeps["services"], request: GatewayReq
     const body = parsed(request, learnedNameWriteRequestSchema);
     return body.ok ? nameAnswer(services, writeName(deps, { ...body.value, origin: "typed" }), 201) : body.response;
   }
+  const earlier = earlierOf(segments);
+  if (earlier !== undefined && method === "GET" && earlier.restore === undefined) return revisionsAnswer(nameRevisions(deps, earlier.itemId));
+  if (earlier?.restore !== undefined && method === "POST") return nameAnswer(services, restoreName(deps, earlier.itemId, earlier.restore), 200);
   if (segments.length !== 3) return notHere(request);
   const nameId = segments[2] ?? "";
   if (method === "DELETE") return forgetName(deps, nameId) ? json(200, { removed: true }) : fail(404, "NAME_NOT_FOUND", "that name is no longer kept");
@@ -105,7 +111,22 @@ function names(services: MemoryControlRouteDeps["services"], request: GatewayReq
   return body.ok ? nameAnswer(services, changeName(deps, nameId, body.value), 200) : body.response;
 }
 
+/** `/memory/notes/:id/revisions` and `/memory/names/:id/revisions`, or going back to one with `/:number/restore`. */
+function earlierOf(segments: string[]): { itemId: string; restore?: number } | undefined {
+  const [, , itemId = "", revisions, revision, restore] = segments;
+  if (itemId === "" || revisions !== "revisions") return undefined;
+  if (segments.length === 4) return { itemId };
+  return segments.length === 6 && restore === "restore" && /^\d{1,9}$/u.test(revision ?? "") ? { itemId, restore: Number(revision) } : undefined;
+}
+
+function revisionsAnswer(revisions: ReturnType<typeof noteRevisions>): GatewayResponse {
+  return revisions === undefined
+    ? fail(404, "MEMORY_NOT_FOUND", "that is no longer kept")
+    : json(200, memoryRevisionListSchema.parse({ revisions }));
+}
+
 const NOTE_REFUSAL = {
+  current: "it already reads that way",
   missing: "that note is no longer kept",
   unclear: "a note needs some words",
   secret: "it holds a password, a key, an e-mail address, a phone number or a private folder; take that out first",
@@ -119,6 +140,7 @@ function noteAnswer(outcome: NoteOutcome, status: number): GatewayResponse {
 }
 
 const NAME_REFUSAL = {
+  current: "it already reads that way",
   missing: "that name is no longer kept",
   "no-project": "the project is gone, moved or no longer in an approved folder",
   "no-conversation": "the conversation it belongs to is gone",
@@ -127,7 +149,7 @@ const NAME_REFUSAL = {
   unclear: "that spelling cannot be used as a name",
 } as const;
 
-function nameAnswer(services: MemoryControlRouteDeps["services"], outcome: LearnedNameOutcome, status: number): GatewayResponse {
+function nameAnswer(services: MemoryControlRouteDeps["services"], outcome: LearnedNameOutcome | ReturnType<typeof restoreName>, status: number): GatewayResponse {
   if (!outcome.ok) return fail(outcome.reason === "missing" ? 404 : 409, `NAME_${codeOf(outcome.reason)}`, NAME_REFUSAL[outcome.reason]);
   return json(status, { name: listNames(learnedNameDeps(services)).find((name) => name.nameId === outcome.nameId) });
 }

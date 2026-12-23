@@ -1,19 +1,19 @@
 import {
-  MEMORY_FILE_MAX_ROWS, memoryFileSchema, redactSecrets,
-  type Instant, type MemoryFile, type MemoryImportResult, type MemoryLeftOutReason, type MemoryRecord,
+  MEMORY_FILE_MAX_ROWS, memoryFileSchema, memoryRevisionSchema, redactSecrets,
+  type Instant, type MemoryFile, type MemoryImportResult, type MemoryLeftOutReason, type MemoryRecord, type MemoryRevision,
 } from "@clarkcant/contracts";
 import {
-  type MemoryRecordInput, type ProjectRecord,
-  clearForgotten, deleteMemoryRecord, forgottenAt, getConversation, getMemoryRecord, getProject, insertMemoryRecord, listLearnedNames,
-  listMemoryRecords, listProjects, markForgotten, saveMemoryVersion, touchMemoryState, transaction, updateMemoryRecord, upsertProject,
-  versionedMemoryNotes,
+  type MemoryRecordInput, type MemoryRevisionCause, type ProjectRecord,
+  clearForgotten, countEarlierRevisions, deleteMemoryRecord, forgottenAt, getConversation, getMemoryRecord, getProject,
+  insertMemoryRecord, listLearnedNames, listMemoryRecords, listMemoryRevisions, listProjects, markForgotten, saveMemoryVersion,
+  takeMemoryRevisions, touchMemoryState, transaction, updateMemoryRecord, upsertProject, versionedMemoryNotes,
 } from "@clarkcant/storage";
 
 import { dropName, liveProject, writeName, type LearnedNameDeps } from "./learned-names.ts";
 import { forgetNotes, forgetWords, forgottenProjectNamed } from "./memory-forgetting.ts";
 import { keepCurrentVersion, VERSIONS_KEPT } from "./memory-learning.ts";
 import { conversationTitles, toRecord } from "./memory.ts";
-import { carriesSecret, learnedNameDigest, noteDigest, projectDigest, projectNameDigest, readsAsPermission, relationOf } from "./memory-words.ts";
+import { carriesSecret, learnedNameDigest, noteDigest, projectDigest, projectNameDigest, readsAsPermission, type Related, relatedTexts } from "./memory-words.ts";
 import { nameKey } from "./project-aliases.ts";
 import { projectNameMatcher } from "./project-name.ts";
 
@@ -29,7 +29,7 @@ import { projectNameMatcher } from "./project-name.ts";
 const FROM_SETTINGS = "settings";
 const FROM_FILE = "file";
 
-export type NoteRefusal = Extract<MemoryLeftOutReason, "unclear" | "secret" | "known" | "no-conversation"> | "missing";
+export type NoteRefusal = Extract<MemoryLeftOutReason, "unclear" | "secret" | "known" | "no-conversation"> | "missing" | "current";
 export type NoteOutcome = { ok: true; note: MemoryRecord } | { ok: false; reason: NoteRefusal };
 
 export function writeNote(
@@ -61,31 +61,61 @@ function unfitWords(text: string): "unclear" | "secret" | undefined {
   return text === "" ? "unclear" : carriesSecret(text) ? "secret" : undefined;
 }
 
-/** Correct a note's words or where it counts. The old words are gone from every earlier version as well. */
+/** Correct a note's words or where it counts. How it read before stays its earlier version, and no check returns to it. */
 export function editNote(deps: LearnedNameDeps, memoryId: string, change: { text?: string | undefined; scope?: string | undefined }): NoteOutcome {
-  const { projects: { db, now }, principalId } = deps;
+  const { projects: { db }, principalId } = deps;
   const text = change.text?.trim();
   const unfit = text === undefined ? undefined : unfitWords(text);
   if (unfit !== undefined) return { ok: false, reason: unfit };
   return transaction(db, () => {
     const note = getMemoryRecord(db, memoryId);
     if (note === undefined) return { ok: false, reason: "missing" };
-    const scope = change.scope ?? note.scope;
-    if (scope === "conversation" && !conversationExists(deps, note.conversationId)) return { ok: false, reason: "no-conversation" };
-    const at = now();
-    const next = {
-      text: text ?? note.text,
-      scope,
-      // Once the owner has put their hand to it, no check may replace it.
-      origin: note.origin === "asked" ? "asked" : "written",
-      editedAt: at,
-    };
-    if (!updateMemoryRecord(db, principalId, memoryId, next)) return { ok: false, reason: "missing" };
-    if (noteDigest(next.text) !== noteDigest(note.text)) {
-      forgetWords(db, principalId, [note], at);
-      clearForgotten(db, principalId, noteDigest(next.text));
-    }
-    return { ok: true, note: view(deps, { ...note, ...next }) };
+    const next = { ...note, principalId, text: text ?? note.text, scope: change.scope ?? note.scope };
+    // Said in other words it is the owner's writing. With only its reach changed it is still what they said.
+    if (next.text !== note.text && note.origin !== "asked") next.origin = "written";
+    return rewriteNote(deps, note, next, "changed");
+  });
+}
+
+/** Go back to how one note read before. That is a change like any other: it adds a version and takes none away. */
+export function restoreNote(deps: LearnedNameDeps, memoryId: string, revision: number): NoteOutcome {
+  const { projects: { db }, principalId } = deps;
+  return transaction(db, () => {
+    const note = getMemoryRecord(db, memoryId);
+    const saved = listMemoryRevisions<MemoryRecordInput>(db, principalId, memoryId).find((one) => one.revision === revision);
+    if (note === undefined || saved === undefined) return { ok: false, reason: "missing" };
+    if (saved.text === note.text && saved.scope === note.scope) return { ok: false, reason: "current" };
+    // Where and when those words were said comes back with them.
+    return rewriteNote(deps, note, { ...saved.was, principalId, memoryId, at: note.at }, "restored");
+  });
+}
+
+function rewriteNote(deps: LearnedNameDeps, note: MemoryRecordInput, next: MemoryRecordInput, cause: MemoryRevisionCause): NoteOutcome {
+  const { projects: { db, now }, principalId } = deps;
+  if (next.scope === "conversation" && !conversationExists(deps, next.conversationId)) return { ok: false, reason: "no-conversation" };
+  const digest = noteDigest(next.text);
+  const twin = listMemoryRecords(db, { principalId }).some((other) => other.memoryId !== note.memoryId && sameReach(other, next) && noteDigest(other.text) === digest);
+  if (twin) return { ok: false, reason: "known" };
+  const at = now();
+  // The date says the owner put their hand to it, and from then on no check may replace it.
+  const written = { ...next, editedAt: at };
+  if (!updateMemoryRecord(db, principalId, note.memoryId, written, { cause, at })) return { ok: false, reason: "missing" };
+  if (digest !== noteDigest(note.text)) {
+    forgetWords(db, principalId, [note], at);
+    clearForgotten(db, principalId, digest);
+  }
+  return { ok: true, note: view(deps, written) };
+}
+
+/** How one note has read, newest first, or nothing when there is no such note. */
+export function noteRevisions(deps: LearnedNameDeps, memoryId: string): MemoryRevision[] | undefined {
+  const { projects: { db }, principalId } = deps;
+  const note = listMemoryRecords(db, { principalId }).find((one) => one.memoryId === memoryId);
+  if (note === undefined) return undefined;
+  const titles = conversationTitles(db);
+  return listMemoryRevisions<MemoryRecordInput>(db, principalId, memoryId).map(({ was, ...one }, index) => {
+    const title = titles(was.conversationId);
+    return memoryRevisionSchema.parse({ ...one, current: index === 0, ...(title === undefined ? {} : { sourceTitle: title }) });
   });
 }
 
@@ -117,6 +147,8 @@ export function forgetProject(deps: LearnedNameDeps, projectId: string): { notes
     const removed = live.filter(about);
     for (const note of removed) deleteMemoryRecord(db, principalId, note.memoryId);
     forgetNotes(db, principalId, [...new Map([...earlier, ...live].filter(about).map((note) => [note.memoryId, note])).values()], at);
+    // A note that no longer speaks of it can have done so before. Those words go as well, and the note stays.
+    forgetWords(db, principalId, takeMemoryRevisions<MemoryRecordInput>(db, principalId, (was) => "memoryId" in was && about(was)), at);
     for (const row of learned) dropName(deps, row);
     const aliases = getProject(db, projectId)?.aliases ?? [];
     if (project !== undefined && aliases.length > 0) {
@@ -180,13 +212,15 @@ export function importMemory(deps: LearnedNameDeps, file: MemoryFile): MemoryImp
     const at = now();
     const current = listMemoryRecords(db, { principalId });
     const added: MemoryRecordInput[] = [];
+    const standing = relatedTexts<MemoryRecordInput>((note) => note.text);
+    for (const note of current) standing.add(note);
     for (const row of file.notes) {
       const text = row.text.trim();
       const note: MemoryRecordInput = {
         memoryId: deps.projects.newId("mem"), principalId, conversationId: row.scope === "conversation" ? row.conversationId ?? "" : FROM_FILE,
         kind: row.kind, scope: row.scope, text, at: row.at < at ? row.at : at, origin: "imported",
       };
-      const refused = refuseImported(deps, note, [...added, ...current], row.at) ??
+      const refused = refuseImported(deps, note, standing.of(text), row.at) ??
         (row.project !== undefined && purged(row.project, row.at) ? "forgotten" : undefined);
       if (refused !== undefined) {
         skip(refused);
@@ -194,6 +228,7 @@ export function importMemory(deps: LearnedNameDeps, file: MemoryFile): MemoryImp
       }
       const project = row.project === undefined ? undefined : projectNamed(row.project);
       added.push(project === undefined ? note : { ...note, projectId: project.projectId, projectName: project.name });
+      standing.add(note);
     }
     if (added.length > 0) {
       keepCurrentVersion(db, principalId, current, at);
@@ -219,7 +254,7 @@ export function importMemory(deps: LearnedNameDeps, file: MemoryFile): MemoryImp
 }
 
 function refuseImported(
-  deps: LearnedNameDeps, note: MemoryRecordInput, standing: readonly MemoryRecordInput[], writtenAt: string,
+  deps: LearnedNameDeps, note: MemoryRecordInput, related: readonly Related<MemoryRecordInput>[], writtenAt: string,
 ): MemoryLeftOutReason | undefined {
   const { projects: { db }, principalId } = deps;
   const { text } = note;
@@ -228,7 +263,7 @@ function refuseImported(
   if (readsAsPermission(text)) return "permission";
   if (forgottenAt(db, principalId, noteDigest(text)) !== undefined || (forgottenProjectNamed(db, principalId, text) ?? "") >= writtenAt) return "forgotten";
   if (note.scope === "conversation" && !conversationExists(deps, note.conversationId)) return "no-conversation";
-  const relations = standing.filter((other) => sameReach(other, note) || other.scope === "node").map((other) => relationOf(text, other.text));
+  const relations = related.filter(({ item }) => sameReach(item, note) || item.scope === "node").map(({ relation }) => relation);
   return relations.includes("same") ? "known" : relations.includes("opposite") ? "conflict" : undefined;
 }
 
@@ -250,5 +285,6 @@ function sameReach(left: MemoryRecordInput, right: MemoryRecordInput): boolean {
 }
 
 function view(deps: LearnedNameDeps, note: MemoryRecordInput): MemoryRecord {
-  return toRecord({ ...note, at: note.at as Instant }, conversationTitles(deps.projects.db)(note.conversationId));
+  const { projects: { db }, principalId } = deps;
+  return toRecord({ ...note, at: note.at as Instant }, conversationTitles(db)(note.conversationId), countEarlierRevisions(db, principalId).get(note.memoryId));
 }

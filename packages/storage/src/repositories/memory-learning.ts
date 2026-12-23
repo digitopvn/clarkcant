@@ -2,6 +2,7 @@ import type { MessageRecord } from "@clarkcant/contracts";
 
 import { type Database, allRows, inTransaction, oneRow, parseJson } from "../db.ts";
 import { type MemoryRecordInput, type MemoryRow, insertMemoryRecord, toMemoryRecord } from "./memory.ts";
+import { deleteMemoryRevisions } from "./memory-revisions.ts";
 
 /* ------------------------------------------------------------------ *
  * Keeping what the owner says
@@ -82,6 +83,11 @@ export function saveMemoryVersion(db: Database, principalId: string, input: { ca
        origin, edited_at, said_at, project_id, project_name
       FROM memory_records WHERE principal_id = ?`).run(version, principalId);
   db.prepare("DELETE FROM memory_versions WHERE principal_id = ? AND version <= ?").run(principalId, version - input.keep);
+  // What a note used to say is kept for as long as something can still lead back to it.
+  db.prepare(`DELETE FROM memory_revisions WHERE principal_id = $principal
+      AND item_id NOT IN (SELECT memory_id FROM memory_records WHERE principal_id = $principal)
+      AND item_id NOT IN (SELECT memory_id FROM memory_version_notes WHERE principal_id = $principal)
+      AND item_id NOT IN (SELECT name_id FROM learned_names WHERE principal_id = $principal)`).run({ $principal: principalId });
   return version;
 }
 
@@ -106,9 +112,10 @@ export function memoryVersionNotes(db: Database, principalId: string, version: n
   ).map(toMemoryRecord);
 }
 
-/** A removed note leaves every earlier version too: gone, not one step back. */
+/** A removed note leaves every earlier version too, and everything it ever said: gone, not one step back. */
 export function removeFromMemoryVersions(db: Database, principalId: string, memoryId: string): void {
   db.prepare("DELETE FROM memory_version_notes WHERE principal_id = ? AND memory_id = ?").run(principalId, memoryId);
+  deleteMemoryRevisions(db, principalId, memoryId);
 }
 
 /** Every distinct note any version still holds, for finding what else a forgotten project appears in. */
@@ -121,13 +128,16 @@ export function versionedMemoryNotes(db: Database, principalId: string): MemoryR
 }
 
 /** Make the notes exactly this set. The caller owns the transaction and has already decided what may be in it. */
-export function replaceMemoryRecords(db: Database, principalId: string, notes: readonly MemoryRecordInput[]): void {
+export function replaceMemoryRecords(db: Database, principalId: string, notes: readonly MemoryRecordInput[], at: string): void {
   if (!inTransaction(db)) throw new Error("the notes are replaced all at once or not at all");
   db.prepare("DELETE FROM memory_records WHERE principal_id = ?").run(principalId);
-  for (const note of notes) insertMemoryRecord(db, { ...note, principalId });
+  for (const note of notes) insertMemoryRecord(db, { ...note, principalId }, { cause: "restored", at });
 }
 
 /* ---- Checks ------------------------------------------------------ */
+
+/** Checks remembered, with what each one cost. */
+const PASSES_KEPT = 500;
 
 export interface MemoryPassRow {
   passId: string;
@@ -175,6 +185,10 @@ export function endMemoryPass(
     .run(input.state, input.at, input.kept ?? 0, input.replaced ?? 0, leftOut.length, input.version ?? null, input.passId);
   const insert = db.prepare("INSERT OR REPLACE INTO memory_left_out(pass_id, position, principal_id, reason, text, conversation_id) VALUES (?, ?, ?, ?, ?, ?)");
   leftOut.forEach((entry, position) => insert.run(input.passId, position, input.principalId, entry.reason, entry.text ?? null, entry.conversationId ?? null));
+  // Only the latest check is ever shown, and only today's cost is ever counted. The rest is somebody's words kept for nothing.
+  db.prepare(`DELETE FROM memory_left_out WHERE principal_id = ? AND pass_id <> ?`).run(input.principalId, input.passId);
+  db.prepare(`DELETE FROM memory_passes WHERE principal_id = ? AND rowid NOT IN
+    (SELECT rowid FROM memory_passes WHERE principal_id = ? ORDER BY rowid DESC LIMIT ?)`).run(input.principalId, input.principalId, PASSES_KEPT);
 }
 
 /** Checks the previous process left open: they switched nothing, because the switch and the end are one transaction. */
@@ -238,9 +252,19 @@ export function forgetLeftOutText(db: Database, principalId: string, matches: (t
 
 /* ---- What the owner removed --------------------------------------- */
 
-export function markForgotten(db: Database, principalId: string, digests: Iterable<string>, at: string): void {
-  const insert = db.prepare("INSERT OR REPLACE INTO memory_forgotten(principal_id, digest, forgotten_at) VALUES (?, ?, ?)");
-  for (const digest of digests) insert.run(principalId, digest, at);
+/** Remember that these were removed. `item` is the one digest that stands for the thing itself when it is counted. */
+export function markForgotten(db: Database, principalId: string, digests: Iterable<string>, at: string, item?: string): void {
+  const insert = db.prepare(`INSERT INTO memory_forgotten(principal_id, digest, forgotten_at, counted) VALUES (?, ?, ?, ?)
+    ON CONFLICT(principal_id, digest) DO UPDATE SET forgotten_at = excluded.forgotten_at, counted = MAX(counted, excluded.counted)`);
+  for (const digest of new Set([...digests, ...(item === undefined ? [] : [item])])) insert.run(principalId, digest, at, digest === item ? 1 : 0);
+}
+
+/** How many things the owner took away and has not brought back, and when they last did. Never which. */
+export function forgottenCount(db: Database, principalId: string): { count: number; lastAt?: string } {
+  const row = oneRow<{ count: number; last_at: string | null }>(
+    db, "SELECT COUNT(*) AS count, MAX(forgotten_at) AS last_at FROM memory_forgotten WHERE principal_id = ? AND counted = 1", principalId,
+  );
+  return { count: Number(row?.count ?? 0), ...(row?.last_at ? { lastAt: row.last_at } : {}) };
 }
 
 /** When this was removed, or nothing when it never was. */

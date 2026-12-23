@@ -1,8 +1,8 @@
 import { dataClassOfText, type MessageRecord } from "@clarkcant/contracts";
-import { type Database, type ProjectRecord, forgottenAt, listProjects, userMessagesAfter } from "@clarkcant/storage";
+import { type Database, type ProjectRecord, forgottenAt, latestMessages, listProjects, messageById, userMessagesAfter } from "@clarkcant/storage";
 
 import { forgottenProjectNamed, ownText } from "./memory-forgetting.ts";
-import { carriesSecret, messageDigest, ownSentences, projectDigest } from "./memory-words.ts";
+import { asksToRemember, carriesSecret, messageDigest, ownSentences, projectDigest, relationOf } from "./memory-words.ts";
 import { projectNameMatcher } from "./project-name.ts";
 
 /**
@@ -44,6 +44,43 @@ export function isOwnersOwnMessage(message: MessageRecord, nodeId: string, princ
   return message.role === "user" && message.authorNodeId === nodeId && message.delivery === "accepted" && !message.hostWritten &&
     message.origin === "person" && (message.surface === "composer" || message.surface === "voice") &&
     (message.authorPrincipalId === undefined || message.authorPrincipalId === principalId);
+}
+
+/** The owner writing to Clark: here, or from their own linked account on a channel. Nobody else on that channel is. */
+function isOwnerSpeaking(message: MessageRecord, nodeId: string, principalId: string): boolean {
+  return isOwnersOwnMessage(message, nodeId, principalId) ||
+    (message.role === "user" && message.authorNodeId === nodeId && message.delivery === "accepted" && !message.hostWritten &&
+      message.origin === "channel" && message.authorPrincipalId === principalId);
+}
+
+/** How far back Clark may look for the words a note rests on: this conversation's recent talk, not all of it. */
+const RECENT_MESSAGES = 40;
+
+export type OwnersWords =
+  | { ok: true; messageId: string; saidAt: string }
+  /** `not-owner`: somebody or something else asked. `not-wanted`: they said not to. `not-said`: the words are not theirs. */
+  | { ok: false; reason: "not-owner" | "not-wanted" | "not-said" };
+
+/**
+ * Which of the owner's messages a note Clark wants to write rests on.
+ *
+ * Clark writes the note, so it could come from a page it read, a tool's answer or something it said itself. It counts
+ * only when the turn is the owner's and the note says what they said, or they asked in this very message for it to be
+ * remembered. Everything else is refused, and Clark is told to use the owner's own words.
+ */
+export function ownersWordsFor(deps: EvidenceDeps, turn: { conversationId: string; messageId: string | undefined }, note: string): OwnersWords {
+  const { db, nodeId, principalId } = deps;
+  const asking = turn.messageId === undefined ? undefined : messageById(db, turn.conversationId, turn.messageId);
+  if (asking === undefined || !isOwnerSpeaking(asking, nodeId, principalId)) return { ok: false, reason: "not-owner" };
+  const asked = asksToRemember(ownText(asking));
+  if (asked === false) return { ok: false, reason: "not-wanted" };
+  const source = (message: MessageRecord): OwnersWords => ({ ok: true, messageId: message.messageId, saidAt: message.createdAt });
+  const says = (message: MessageRecord): boolean =>
+    ownSentences(ownText(message)).some((sentence) => ["same", "related"].includes(relationOf(sentence, note)));
+  if (asked || says(asking)) return source(asking);
+  const said = latestMessages(db, turn.conversationId, RECENT_MESSAGES).reverse()
+    .find((message) => isOwnerSpeaking(message, nodeId, principalId) && says(message));
+  return said === undefined ? { ok: false, reason: "not-said" } : source(said);
 }
 
 export function readOwnerSentences(deps: EvidenceDeps, after: { at: string; messageId: string }, maxChars = CHARS_PER_PASS): OwnerSentences {

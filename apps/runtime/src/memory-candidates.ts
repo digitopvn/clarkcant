@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { isOwnersOwnMessage, type EvidenceDeps, type OwnerSentence } from "./memory-evidence.ts";
 import { ownText } from "./memory-forgetting.ts";
-import { carriesSecret, isQuestion, memoryKey, messageDigest, noteDigest, ownSentences, readsAsPermission, relationOf, SENTENCE_MAX_CHARS, takesItBack } from "./memory-words.ts";
+import { carriesSecret, isQuestion, memoryKey, messageDigest, noteDigest, ownSentences, readsAsPermission, type Related, relatedTexts, SENTENCE_MAX_CHARS, takesItBack } from "./memory-words.ts";
 
 /**
  * What a model may propose, and what the node makes of it.
@@ -38,10 +38,20 @@ export interface NoteRef {
 
 /** The notes one of these sentences could be about. The rest are nothing to do with this reading and are not sent. */
 export function noteRefs(notes: readonly MemoryRecordInput[], sentences: readonly OwnerSentence[]): NoteRef[] {
+  const said = relatedTexts<OwnerSentence>(({ text }) => text);
+  for (const sentence of sentences) said.add(sentence);
   return notes
-    .filter((note) => sentences.some(({ text }) => relationOf(text, note.text) !== "unrelated"))
+    .filter((note) => said.of(note.text).length > 0)
     .slice(0, 30)
     .map((note, index) => ({ ref: `n${String(index + 1)}`, note }));
+}
+
+/**
+ * Whether the owner put this note there or put their hand to it since: they asked for it, wrote it, changed it or went
+ * back to it. No check replaces such a note, and going back to an earlier version leaves it as it is.
+ */
+export function isOwnersHand(note: MemoryRecordInput): boolean {
+  return note.origin === "asked" || note.origin === "written" || note.editedAt !== undefined;
 }
 
 export function memoryPrompt(sentences: readonly OwnerSentence[], notes: readonly NoteRef[]): string {
@@ -80,7 +90,10 @@ export interface LeftOut {
 
 export interface Judgement {
   add: MemoryRecordInput[];
-  /** Learned notes these take the place of. Nothing the owner wrote or asked for is ever in here. */
+  /**
+   * Learned notes these take the place of. Nothing the owner put their hand to is ever in here. One that is also in
+   * `add` goes on under its own id with the newer sentence, and what it said before stays its earlier version.
+   */
   remove: string[];
   leftOut: LeftOut[];
 }
@@ -105,7 +118,15 @@ export function judgeProposals(
   const removed = new Set<string>();
   const added: MemoryRecordInput[] = [];
   const leftOut: LeftOut[] = [];
-  const standing = (): MemoryRecordInput[] => [...added, ...current].filter((note) => !removed.has(note.memoryId));
+  const kept = relatedTexts<MemoryRecordInput>((note) => note.text);
+  for (const note of current) kept.add(note);
+  const learnedBefore = current.filter((note) => note.origin === "learned").length;
+  /** What there is now about the same thing: this check's own notes first, then the ones it has not replaced. */
+  const about = (text: string): Related<MemoryRecordInput>[] => {
+    const fresh = relatedTexts<MemoryRecordInput>((note) => note.text);
+    for (const note of added) fresh.add(note);
+    return [...fresh.of(text), ...kept.of(text).filter(({ item }) => !removed.has(item.memoryId))];
+  };
   const refuse = (reason: MemoryLeftOutReason, said?: { text: string; conversationId: string }): void => {
     leftOut.push({ reason, ...(said && { text: said.text, conversationId: said.conversationId }) });
   };
@@ -148,15 +169,16 @@ export function judgeProposals(
     }
 
     // What was kept for another conversation only says nothing about this one.
-    const related = standing().filter((note) => note.scope === "node" || note.conversationId === sentence.conversationId).map((note) => ({ note, relation: relationOf(text, note.text) })).filter(({ relation }) => relation !== "unrelated");
+    const related = about(text).filter(({ item }) => item.scope === "node" || item.conversationId === sentence.conversationId);
     if (related.some(({ relation }) => relation === "same")) {
       refuse("known", sentence);
       continue;
     }
     // A claim to replace a note counts only when the two are about the same thing.
     const claimed = proposal.replaces === undefined ? undefined : notes.get(proposal.replaces)?.memoryId;
-    const against = related.filter(({ note, relation }) => relation === "opposite" || note.memoryId === claimed).map(({ note }) => note);
-    if (against.some((note) => note.origin !== "learned")) {
+    const against = related.filter(({ item, relation }) => relation === "opposite" || item.memoryId === claimed).map(({ item }) => item);
+    // A note from a file is the owner's choice of file, so it is theirs to change too.
+    if (against.some((note) => isOwnersHand(note) || note.origin === "imported")) {
       refuse("conflict", sentence);
       continue;
     }
@@ -164,20 +186,19 @@ export function judgeProposals(
       refuse("older", sentence);
       continue;
     }
-    const learned = standing().filter((note) => note.origin === "learned").length;
-    if (added.length >= KEPT_PER_PASS || learned - against.length >= LEARNED_MAX) {
+    if (added.length >= KEPT_PER_PASS || learnedBefore - removed.size + added.length - against.length >= LEARNED_MAX) {
       refuse("limit", sentence);
       continue;
     }
     for (const note of against) {
-      const fresh = added.findIndex((entry) => entry.memoryId === note.memoryId);
+      const fresh = added.indexOf(note);
       if (fresh >= 0) {
         added.splice(fresh, 1);
         refuse("older", note);
       } else removed.add(note.memoryId);
     }
     added.push({
-      memoryId: deps.newId("mem"),
+      memoryId: against.find((note) => removed.has(note.memoryId))?.memoryId ?? deps.newId("mem"),
       principalId,
       conversationId: sentence.conversationId,
       sourceMessageId: sentence.messageId,

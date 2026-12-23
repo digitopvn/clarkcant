@@ -10,6 +10,7 @@ import {
 } from "@clarkcant/contracts";
 import {
   clearForgotten,
+  countEarlierRevisions,
   countMemoryRecordsForBrief,
   deleteMemoryRecord,
   forgottenAt,
@@ -51,8 +52,9 @@ export interface RememberInput {
   kind: MemoryKind;
   scope: MemoryScope;
   text: string;
-  /** Only when the turn that learned this knew its own message id. */
+  /** The message of the owner's this rests on, and when they said it. Only when the turn knew which one it was. */
   sourceMessageId?: string | undefined;
+  saidAt?: string | undefined;
 }
 
 /** What the model is told when it tries to remember something that cannot be remembered. */
@@ -73,14 +75,23 @@ export function rememberMemory(deps: MemoryDeps, input: RememberInput): Remember
     return { refused: `một điều ghi nhớ tối đa ${MEMORY_TEXT_MAX_CHARS} ký tự` };
   }
 
-  const removed = forgottenAt(deps.db, input.principalId, noteDigest(text));
+  return transaction(deps.db, () => write(deps, input, text));
+}
+
+function write(deps: MemoryDeps, input: RememberInput, text: string): RememberOutcome {
+  const digest = noteDigest(text);
+  const removed = forgottenAt(deps.db, input.principalId, digest);
   if (removed !== undefined) {
     // Clark deciding to write down something the person removed is not the person asking for it back.
     if (!saidAgain(deps.db, input.conversationId, text, removed)) {
       return { refused: "người dùng đã xoá điều này; chỉ ghi lại khi chính họ nói lại" };
     }
-    clearForgotten(deps.db, input.principalId, noteDigest(text));
+    clearForgotten(deps.db, input.principalId, digest);
   }
+  // Said twice is still one thing to remember.
+  const known = listMemoryRecords(deps.db, { principalId: input.principalId }).find((note) => noteDigest(note.text) === digest &&
+    (note.scope === "node" || (input.scope === "conversation" && note.conversationId === input.conversationId)));
+  if (known !== undefined) return toRecord(known);
 
   const record = memoryRecordSchema.parse({
     memoryId: deps.newId("mem"),
@@ -88,6 +99,7 @@ export function rememberMemory(deps: MemoryDeps, input: RememberInput): Remember
     scope: input.scope,
     text,
     ...(input.sourceMessageId === undefined ? {} : { sourceMessageId: input.sourceMessageId }),
+    ...(input.saidAt === undefined ? {} : { saidAt: input.saidAt }),
     sourceConversationId: input.conversationId,
     at: deps.now(),
   });
@@ -101,6 +113,7 @@ export function rememberMemory(deps: MemoryDeps, input: RememberInput): Remember
     scope: record.scope,
     text: record.text,
     at: record.at,
+    ...(record.saidAt === undefined ? {} : { saidAt: record.saidAt }),
   });
 
   return record;
@@ -116,7 +129,8 @@ function saidAgain(db: Database, conversationId: string, text: string, removed: 
 /** Everything this person's node remembers, newest first, each with the conversation it came from by name. */
 export function listMemories(deps: MemoryDeps, principalId: string): MemoryRecord[] {
   const titles = conversationTitles(deps.db);
-  return listMemoryRecords(deps.db, { principalId }).map((row) => toRecord(row, titles(row.conversationId)));
+  const earlier = countEarlierRevisions(deps.db, principalId);
+  return listMemoryRecords(deps.db, { principalId }).map((row) => toRecord(row, titles(row.conversationId), earlier.get(row.memoryId)));
 }
 
 /**
@@ -206,7 +220,7 @@ export function briefFromRows(rows: readonly { kind: string; text: string }[], t
 }
 
 /** One repository row as the contract's record. */
-export function toRecord(row: MemoryRecordInput, sourceTitle?: string): MemoryRecord {
+export function toRecord(row: MemoryRecordInput, sourceTitle?: string, earlier?: number): MemoryRecord {
   return memoryRecordSchema.parse({
     memoryId: row.memoryId,
     kind: row.kind,
@@ -219,6 +233,7 @@ export function toRecord(row: MemoryRecordInput, sourceTitle?: string): MemoryRe
     ...(sourceTitle === undefined ? {} : { sourceTitle }),
     ...(row.saidAt === undefined ? {} : { saidAt: row.saidAt }),
     ...(row.editedAt === undefined ? {} : { editedAt: row.editedAt }),
+    ...(earlier === undefined ? {} : { earlier }),
     ...(row.projectId === undefined ? {} : { project: { projectId: row.projectId, name: row.projectName ?? row.projectId } }),
   });
 }

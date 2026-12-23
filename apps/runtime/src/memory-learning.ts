@@ -5,13 +5,13 @@ import {
 import { readRegisteredPreference } from "@clarkcant/core";
 import {
   type Database, type MemoryRecordInput,
-  closeInterruptedMemoryPasses, deleteMemoryRecord, endMemoryPass, forgottenAt, insertMemoryRecord, latestMemoryPass, listLearnedNames,
+  closeInterruptedMemoryPasses, deleteMemoryRecord, endMemoryPass, forgottenAt, forgottenCount, insertMemoryRecord, latestMemoryPass, listLearnedNames,
   listMemoryRecords, listMemoryVersions, memorySpentSince, memoryState, memoryVersionNotes, recentMemoryPassStates, recordMemoryPassCost, replaceMemoryRecords,
   saveMemoryVersion, setMemoryReadPosition, startMemoryPass, sweepExpiredNames, transaction,
 } from "@clarkcant/storage";
 
 import { hostIsBusy, readPowerSource, type PowerSource } from "./host-power.ts";
-import { judgeProposals, memoryPrompt, noteRefs, parseProposals } from "./memory-candidates.ts";
+import { isOwnersHand, judgeProposals, memoryPrompt, noteRefs, parseProposals } from "./memory-candidates.ts";
 import { CHARS_PER_PASS, readOwnerSentences, type OwnerSentences } from "./memory-evidence.ts";
 import type { MemoryReader } from "./memory-reader.ts";
 import { noteDigest } from "./memory-words.ts";
@@ -232,6 +232,7 @@ export function createMemoryLearning(deps: MemoryLearningDeps): MemoryLearning {
         today: { tokens, ...(costUsd > 0 ? { costUsd } : {}) },
         ...(last === undefined ? {} : { lastPass: passView(last) }),
         versions: versionViews(db, principalId),
+        removed: forgottenCount(db, principalId),
         projects: rememberedProjects(db, principalId, deps.now()),
       });
     },
@@ -286,14 +287,25 @@ export function keepCurrentVersion(db: Database, principalId: string, current: r
   if (saved === undefined || !sameNotes(saved, current)) saveMemoryVersion(db, principalId, { cause: "before", at, keep: VERSIONS_KEPT });
 }
 
+/** Every version, and whether going back to it would change anything. */
 function versionViews(db: Database, principalId: string): MemoryLearningView["versions"] {
   const current = listMemoryRecords(db, { principalId });
-  let found = false;
   return listMemoryVersions(db, principalId).map((version) => {
-    const same = !found && sameNotes(memoryVersionNotes(db, principalId, version.version) ?? [], current);
-    found ||= same;
-    return { ...version, at: version.at as Instant, cause: version.cause as "learned", current: same };
+    const after = notesAfterGoingBack(db, principalId, memoryVersionNotes(db, principalId, version.version) ?? [], current);
+    return { ...version, at: version.at as Instant, cause: version.cause as "learned", current: sameNotes(after, current) };
   });
+}
+
+/** What the notes would be after going back: the version's own, and whatever the owner put their hand to since. */
+function notesAfterGoingBack(
+  db: Database, principalId: string, saved: readonly MemoryRecordInput[], current: readonly MemoryRecordInput[],
+): MemoryRecordInput[] {
+  const own = current.filter(isOwnersHand);
+  const ids = new Set(own.map((note) => note.memoryId));
+  const live = new Map(current.map((note) => [note.memoryId, note.text]));
+  // Words that are here now were not removed. Only ones that would come back can be something the owner took away.
+  return [...own, ...saved.filter((note) => !ids.has(note.memoryId) &&
+    (live.get(note.memoryId) === note.text || forgottenAt(db, principalId, noteDigest(note.text)) === undefined))];
 }
 
 function rememberedProjects(db: Database, principalId: string, now: string): MemoryLearningView["projects"] {
@@ -311,22 +323,19 @@ function rememberedProjects(db: Database, principalId: string, now: string): Mem
 /**
  * Go back to an earlier version of the notes.
  *
- * What the owner removed since is not in any version, so it cannot come back. What they asked for or wrote themselves
- * since stays: going back takes away what a check or a file did, never what the owner said to keep.
+ * What the owner removed since is not in any version, so it cannot come back. What they asked for, wrote or changed
+ * themselves stays as it is: going back takes away what a check or a file did, never what the owner said to keep. It is
+ * a version of its own, so it can be taken back as well.
  */
 export function restoreMemoryVersion(db: Database, principalId: string, version: number, at: string): RestoreOutcome {
   return transaction(db, () => {
     const saved = memoryVersionNotes(db, principalId, version);
     if (saved === undefined) return { ok: false, reason: "missing" };
     const current = listMemoryRecords(db, { principalId });
-    const wanted = saved.filter((note) => forgottenAt(db, principalId, noteDigest(note.text)) === undefined);
-    const ids = new Set(wanted.map((note) => note.memoryId));
-    // A note of the owner's that the version does not hold was added after it.
-    const own = current.filter((note) => !ids.has(note.memoryId) && (note.origin === "asked" || note.origin === "written"));
-    const notes = [...wanted, ...own];
+    const notes = notesAfterGoingBack(db, principalId, saved, current);
     if (sameNotes(notes, current)) return { ok: false, reason: "current" };
     keepCurrentVersion(db, principalId, current, at);
-    replaceMemoryRecords(db, principalId, notes);
+    replaceMemoryRecords(db, principalId, notes, at);
     return { ok: true, version: saveMemoryVersion(db, principalId, { cause: "restored", at, keep: VERSIONS_KEPT }) };
   });
 }

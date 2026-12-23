@@ -245,7 +245,7 @@ describe("progressive disclosure of registered conversation tools", () => {
           fallbackCwd: () => dataDir, newId: () => newId("run"),
         },
         terminals: { registry: services.terminals, newId, conversationId },
-        attachments: { dataDir, conversationId }, memory: { conversationId, newId }, questions: { newId },
+        attachments: { dataDir, conversationId }, memory: { conversationId, newId, nodeId: node.nodeId, userMessageId: () => undefined }, questions: { newId },
         directory: { directory: { env: {}, dataDir }, newId },
         appControl: { ...node, channel: turn.channel, onEvent: turn.onEvent },
         packages: { ...turn, packages: packageInstallDepsOf(services) },
