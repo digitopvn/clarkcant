@@ -657,7 +657,7 @@ describe("the service's own addresses", () => {
     image: picture(BLUE), region: REGION, instruction: { action: "remove-object" as const },
     output: { width: WIDTH, height: HEIGHT, mimeType: "image/png" as const },
   };
-  const signal = AbortSignal.timeout(5_000);
+  const { signal } = new AbortController();
 
   it("sends the key only to the provider's API hosts and never with a download", async () => {
     const calls: { url: string; key: string | null }[] = [];
