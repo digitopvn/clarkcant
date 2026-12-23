@@ -29,7 +29,10 @@ export interface KeptWorktree {
 const MAX_COMPARED = 300;
 const COMPARED_AT_ONCE = 50;
 
-/** Undefined when Git cannot say what is in it: its project has gone, or its settings or index hide part of the answer. */
+/**
+ * Undefined when Git cannot say what is in it: its project has gone, its settings or index hide part of the answer, or there
+ * is another repository in it.
+ */
 export async function readKeptWorktree(path: string, signal?: AbortSignal): Promise<KeptWorktree | undefined> {
   try {
     const { commonDir } = gitDirectories(path);
@@ -42,6 +45,8 @@ export async function readKeptWorktree(path: string, signal?: AbortSignal): Prom
     const status = await git(path, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching");
     const entries = status.split("\0").filter((entry) => entry !== "").map((entry) => ({ code: entry.slice(0, 2), name: entry.slice(3) }));
     const changed = entries.filter(({ code }) => code !== "!!");
+    // A folder is named as one only when it is a repository of its own. Git does not look at what that holds.
+    if (changed.some(({ name }) => name.endsWith("/"))) return undefined;
     const commits = Number(await git(path, "rev-list", "--count", head, "--not", ...(branch === undefined ? [] : [`--exclude=${branch}`]), "--branches", "--tags", "--remotes"));
     if (!Number.isSafeInteger(commits)) return undefined;
     const same = changed.length > MAX_COMPARED ? new Set<string>() : await inProject(git, repoPath, path, changed);
