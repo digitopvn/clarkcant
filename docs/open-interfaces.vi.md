@@ -923,7 +923,11 @@ chặn việc xoá. Foreign key vẫn bật; các row của hội thoại, tệp
 nhưng chưa đính kèm), grant và hàng đợi dọn tệp commit cùng nhau. Tệp vật lý chỉ bị xoá sau commit; byte dùng chung
 được giữ lại. Tệp đang khoá nằm trong hàng đợi dọn lúc khởi động/định kỳ; `pendingFiles` báo số tệp còn chờ.
 
-Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp và hạn mức. Bộ nhớ đã lưu, tài nguyên độc lập, nhật ký phiên
+Tệp phiên của chính model cho hội thoại đó cũng được xoá như vậy, cùng row của chúng và những gì đã lập chỉ mục từ
+chúng. Tệp có từ trước khi node ghi lại nó thuộc hội thoại nào được nhận ra qua các tin nhắn mà nó trả lời; tệp không khớp
+hội thoại nào, hoặc khớp hai hội thoại, được giữ nguyên.
+
+Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp và hạn mức. Bộ nhớ đã lưu, tài nguyên độc lập
 và lịch sử kiểm toán/đồng bộ chỉ ghi thêm vẫn còn. Client chỉ chuyển sang hội thoại mới khi xoá thành công. Mất phản hồi
 mạng nghĩa là chưa rõ kết quả, nên tải lại trước khi thử lại. MCP, relay WebSocket và `clarkcant api` từ chối route xoá
 cùng route xác nhận bằng `403 PERSON_ONLY`; app intent do agent yêu cầu cũng không được xoá.

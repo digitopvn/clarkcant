@@ -17,6 +17,8 @@ import type { ContextGuard } from "./context-guard-overrides.ts";
 export interface WorkerBrief {
   /** Bounded task description. Context is curated, not dumped. */
   goal: string;
+  /** Whose conversation the session serves. Named with the session's file, so the file goes when the conversation does. */
+  conversationId?: string;
   /**
    * Directories the worker may touch, already policy-approved.
    *

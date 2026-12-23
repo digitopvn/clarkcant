@@ -1334,7 +1334,7 @@ export async function createModelTurn(options: {
    */
   sessionDir?: string;
   /** Called once a transcript exists on disk, so the runtime can index it. */
-  onSessionFile?: (input: { sessionId: string; sessionFile: string }) => void;
+  onSessionFile?: (input: { sessionId: string; sessionFile: string; conversationId?: string }) => void;
   /**
    * Further tools the turn may call, read at the moment a turn starts.
    *
@@ -2265,6 +2265,7 @@ export async function createModelTurn(options: {
           // The brief is per conversation rather than per message, so the model keeps the thread
           // it is already in instead of meeting the user again on every turn.
           goal: "Answer the user in this conversation.",
+          conversationId,
           projectRoots: [],
           allowedCapabilityRefs: [],
           // Resolved here rather than when the turn was built: this is the moment a model can actually be chosen for a
@@ -3504,6 +3505,7 @@ export async function createModelTurn(options: {
       const { runsOn, allowed, reader, retrieved, personal } = prepared;
       const handle = await adapter.createWorkerSession({
         goal: input.text.slice(0, 2000),
+        conversationId: input.conversationId,
         // No folders and no capabilities: starting a worker is not a way to acquire either, and the request that
         // needs them goes through the same approval path as any other. The one tool it may get reads what the host
         // retrieved from this conversation for this request, and nothing else.

@@ -400,13 +400,14 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         deps.runtime.identity.ownerPrincipalId,
       ),
     sessionDir: join(deps.dataDir, "sessions"),
-    onSessionFile: ({ sessionId, sessionFile }) => {
+    onSessionFile: ({ sessionId, sessionFile, conversationId }) => {
       const index = deps.wiring.sessionIndex();
       const principalId = deps.wiring.sessionPrincipalId();
       if (index === undefined || principalId === undefined) return;
       const registered = registerSessionFile(index, {
         sessionId,
         principalId,
+        ...(conversationId === undefined ? {} : { conversationId }),
         path: sessionFile,
       });
       if (!registered.ok) {

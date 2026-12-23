@@ -896,7 +896,11 @@ keys stay enabled; conversation-owned rows, attachments, all widget artifacts (i
 files), grants and cleanup jobs commit together. Physical files are removed only after commit; shared bytes stay.
 Locked files remain queued for startup/periodic cleanup, and `pendingFiles` says how many are still waiting.
 
-There is no Undo copy: deletion releases retained files and quota. Saved memory, independent resources, session logs
+The model's own session files for the conversation go the same way, with their rows and what was indexed from them. A
+file from before the node noted whose it was is recognised by the messages it answers; one that matches no conversation,
+or two, stays.
+
+There is no Undo copy: deletion releases retained files and quota. Saved memory, independent resources
 and append-only audit/replication history remain. The client starts a fresh conversation only after success. A lost
 network reply means the result is unknown, so reload before retrying. MCP, the WebSocket relay and `clarkcant api`
 refuse the delete route and confirmation with `403 PERSON_ONLY`; agent app intents cannot delete either.

@@ -1929,6 +1929,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const session = await services.projectSessions.start({
       goal: initialPrompt(text, resolution.project.name, context),
       projectRoots: approvedRoots,
+      conversationId,
     });
     markProjectUsed(services.projects, resolution.project.projectId);
 
