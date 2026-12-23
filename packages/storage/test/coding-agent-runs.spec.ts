@@ -27,14 +27,14 @@ afterEach(() => { closeDatabase(db); });
 describe("runs of installed coding agents", () => {
   it("keeps the runs a database already had, and what holds for them, when a run may also work freely in its copy", () => {
     db = openDatabase({ path: ":memory:" });
-    migrate(db, MIGRATIONS.filter(({ version }) => version <= 51));
+    migrate(db, MIGRATIONS.filter(({ version }) => version < 53));
     open("ended", { posture: "full-access", nativeSessionId: "session-1", runtimeVersion: "2.1.0" });
     endCodingAgentRun(db, "ended", "succeeded", at(2));
     open("still-open", { checkoutTaskId: "task_copy" });
     const before = ["ended", "still-open"].map((runId) => codingAgentRun(db, runId));
     expect(() => { open("free", { posture: "own-copy" }); }).toThrow(/CHECK/u);
 
-    expect(migrate(db).applied).toContain(52);
+    expect(migrate(db).applied).toContain(53);
     expect(["ended", "still-open"].map((runId) => codingAgentRun(db, runId))).toEqual(before);
     open("free", { posture: "own-copy" });
     expect(codingAgentRun(db, "free")?.posture).toBe("own-copy");
