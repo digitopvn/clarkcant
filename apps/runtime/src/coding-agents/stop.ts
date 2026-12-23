@@ -20,11 +20,13 @@ import type { AgentSession } from "./protocol.ts";
 const INTERRUPT_MS = 1_000;
 const LOOK_AGAIN_MS = 200;
 
-export async function stopAgentProcess(child: ChildProcess, session: Pick<AgentSession, "interrupt">): Promise<void> {
+/** Look at what is running now of everything traced to one agent so far. What a look finds is remembered for the next. */
+export type AgentTrace = () => ProcessRow[];
+
+export function traceAgent(child: ChildProcess): AgentTrace {
   const { pid } = child;
   const noted = new Map<number, ProcessRow>();
-  /** What is running now of everything seen so far. */
-  const look = (): ProcessRow[] => {
+  return () => {
     if (pid === undefined) return [];
     const rows = readProcesses();
     // Until it has been collected its id cannot be another's.
@@ -33,11 +35,18 @@ export async function stopAgentProcess(child: ChildProcess, session: Pick<AgentS
     for (const row of found) noted.set(row.pid, row);
     return found;
   };
+}
 
+export async function stopAgentProcess(child: ChildProcess, session: Pick<AgentSession, "interrupt">, look: AgentTrace = traceAgent(child)): Promise<void> {
   look();
   const interrupted = hasExited(child) ? undefined : session.interrupt?.().catch(() => undefined);
   if (interrupted !== undefined) await within(INTERRUPT_MS, interrupted);
-  signalGroups(look().filter(({ pgid }) => pgid !== pid), "SIGTERM");
+  await endTraced(child, look);
+}
+
+/** End the agent when it still runs, and what is left of everything traced to it, and wait for that. */
+export async function endTraced(child: ChildProcess, look: AgentTrace): Promise<void> {
+  signalGroups(look().filter(({ pgid }) => pgid !== child.pid), "SIGTERM");
   const deadline = Date.now() + STOP_GRACE_MS;
   await stopTree(child);
   let left = look();
