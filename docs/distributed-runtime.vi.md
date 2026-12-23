@@ -8,6 +8,8 @@
 
 **Mục tiêu Mesh theo [ADR-005](research/adr-005-voice-first-workspace.vi.md).** Mỗi ngữ cảnh làm việc có một nút chủ quản điều phối siêu dữ liệu. Mỗi hội thoại giữ thứ tự tin nhắn riêng. Đổi thiết bị chỉ đổi góc nhìn, không thay nút sở hữu lượt chạy, tài nguyên hay thông tin xác thực. Phiên truy cập và định danh nút thực thi đã ghép cặp là hai thứ riêng biệt. Đăng nhập trên web không ghép trình duyệt thành một nút thực thi.
 
+Hiện nay, một nút lưu không gian làm việc mà nó là chủ quản và từ chối ghi vào không gian có chủ quản là nút khác; mỗi mục trong cảnh hay mỗi tham chiếu giữ mã của nút đang nắm thứ đó ([các route](open-interfaces.vi.md#không-gian-làm-việc-cảnh-và-tham-chiếu)). Đọc hay thay đổi một không gian làm việc từ nút đã ghép cặp chưa được xây dựng.
+
 Ví dụ:
 
 ```text

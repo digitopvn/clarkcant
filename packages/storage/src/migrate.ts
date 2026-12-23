@@ -1858,6 +1858,119 @@ export const MIGRATIONS: readonly Migration[] = [
       db.exec("ALTER TABLE project_index ADD COLUMN alias_repository_id TEXT");
     },
   },
+  {
+    /*
+     * Workspaces, their scenes and the references a person kept.
+     *
+     * New tables only. Nothing that exists is altered, and no new table refers to an old one by foreign key, so the
+     * previous build opens this database, reads and deletes everything it did before, and leaves these rows alone.
+     *
+     * A scene's revision orders its changes. An item, group or conflict that has left the scene stays as a row with
+     * the revision that ended it until the command log no longer reaches back that far, which is what lets a client
+     * that was away be told what is gone. `scene_commands` is that log: it makes a command id answer the same way twice
+     * and is pruned, unlike `events`, which is the append-only audit sequence and is not used here.
+     *
+     * `scene_view_states` is where one screen is looking. It is kept apart so it can never be read with a scene.
+     */
+    version: 48,
+    name: "workspace_scenes",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        CREATE TABLE workspaces (
+          workspace_id TEXT PRIMARY KEY,
+          home_node_id TEXT NOT NULL,
+          owner_principal_id TEXT NOT NULL,
+          is_default INTEGER NOT NULL CHECK (is_default IN (0, 1)),
+          default_scene_id TEXT NOT NULL,
+          created_at TEXT NOT NULL
+        );
+        CREATE UNIQUE INDEX idx_workspaces_default ON workspaces(home_node_id, owner_principal_id) WHERE is_default = 1;
+
+        CREATE TABLE workspace_scenes (
+          scene_id TEXT PRIMARY KEY,
+          workspace_id TEXT NOT NULL REFERENCES workspaces(workspace_id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL DEFAULT 0,
+          -- Changes after this revision can still be replayed.
+          retained_from INTEGER NOT NULL DEFAULT 0,
+          last_layout TEXT,
+          last_layout_revision INTEGER NOT NULL DEFAULT 0,
+          created_at TEXT NOT NULL,
+          updated_at TEXT NOT NULL
+        );
+        CREATE INDEX idx_workspace_scenes_workspace ON workspace_scenes(workspace_id);
+
+        CREATE TABLE scene_items (
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          item_id TEXT NOT NULL,
+          document TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          removed_revision INTEGER,
+          PRIMARY KEY (scene_id, item_id)
+        );
+        CREATE INDEX idx_scene_items_removed ON scene_items(scene_id, removed_revision) WHERE removed_revision IS NOT NULL;
+
+        CREATE TABLE scene_groups (
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          group_id TEXT NOT NULL,
+          -- NULL once the group has ended.
+          document TEXT,
+          revision INTEGER NOT NULL,
+          PRIMARY KEY (scene_id, group_id)
+        );
+
+        CREATE TABLE scene_conflicts (
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          conflict_id TEXT NOT NULL,
+          subject_id TEXT NOT NULL,
+          field TEXT NOT NULL,
+          -- Every draft, kept after the conflict closes for as long as its closing can be replayed.
+          document TEXT NOT NULL,
+          revision INTEGER NOT NULL,
+          closed_revision INTEGER,
+          PRIMARY KEY (scene_id, conflict_id)
+        );
+        CREATE UNIQUE INDEX idx_scene_conflicts_open ON scene_conflicts(scene_id, subject_id, field) WHERE closed_revision IS NULL;
+
+        CREATE TABLE scene_commands (
+          sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          command_id TEXT NOT NULL,
+          kind TEXT NOT NULL,
+          client_id TEXT NOT NULL,
+          payload_digest TEXT NOT NULL,
+          outcome TEXT NOT NULL,
+          -- The scene's revision once the command was dealt with.
+          revision INTEGER NOT NULL,
+          applied_at TEXT NOT NULL,
+          UNIQUE (scene_id, command_id)
+        );
+        CREATE INDEX idx_scene_commands_scene ON scene_commands(scene_id, sequence);
+
+        CREATE TABLE scene_view_states (
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          client_id TEXT NOT NULL,
+          document TEXT NOT NULL,
+          updated_at TEXT NOT NULL,
+          PRIMARY KEY (scene_id, client_id)
+        );
+
+        -- Only references a person chose to keep. One nobody kept lives in memory and expires there.
+        CREATE TABLE kept_resource_references (
+          handle TEXT PRIMARY KEY,
+          owner_principal_id TEXT NOT NULL,
+          resource_id TEXT NOT NULL,
+          -- The conversation it came from, which takes it along when it is deleted.
+          conversation_id TEXT,
+          document TEXT NOT NULL,
+          kept_at TEXT NOT NULL,
+          revoked_at TEXT
+        );
+        CREATE INDEX idx_kept_resource_references_owner ON kept_resource_references(owner_principal_id, kept_at);
+        CREATE INDEX idx_kept_resource_references_conversation ON kept_resource_references(conversation_id) WHERE conversation_id IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

@@ -123,6 +123,7 @@ import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type Bro
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import { playVoicePreview } from "./voice-preview.ts";
+import { createWorkspaceApi, type WorkspaceApi } from "./workspace/workspace-api.ts";
 
 import {
   type StartVoiceSessionOptions,
@@ -1069,6 +1070,14 @@ export class GatewayClient {
   readonly #packageListeners = new Set<() => void>();
   readonly #modelListeners = new Set<() => void>();
   readonly #credentialListeners = new Set<() => void>();
+
+  /**
+   * The workspace, its scenes and references to things on the node. Every write carries an id the node answers once, so
+   * a call given up on here is safe to make again.
+   */
+  readonly workspace: WorkspaceApi = createWorkspaceApi((method, path, body, init) =>
+    this.#call(method, path, body, { ...init, signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
+  );
 
   readonly #appVersion: string | undefined;
   /** The node's version as last asked: a lookup in flight, or one that answered. A failed lookup is never kept. */

@@ -1,0 +1,491 @@
+import { copyFileSync, mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+
+import {
+  WORKSPACE_LIMITS,
+  instantSchema,
+  sceneCommandSchema,
+  type Instant,
+  type SceneCommandOutcome,
+  type SceneEdit,
+  type SceneSnapshot,
+} from "@clarkcant/contracts";
+
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
+import {
+  MIGRATIONS,
+  activeGrants,
+  allRows,
+  appendMessage,
+  applySceneCommands,
+  checkRestoreCompatibility,
+  closeDatabase,
+  createBackup,
+  createConversation,
+  createPin,
+  currentSchemaVersion,
+  deleteConversationRows,
+  ensureDefaultWorkspace,
+  getArtifact,
+  getConversation,
+  getKeptResourceReference,
+  getTask,
+  getWidgetInstance,
+  keepResourceReference,
+  listKeptResourceReferences,
+  listPins,
+  messagesSince,
+  migrate,
+  openDatabase,
+  readSceneChanges,
+  readSceneSnapshot,
+  readSceneView,
+  resolveStoredSceneConflict,
+  revokeKeptResourceReference,
+  transaction,
+  upsertArtifact,
+  upsertGrant,
+  upsertTask,
+  upsertWidgetInstance,
+  verifyBackup,
+  writeSceneView,
+  type Database,
+} from "../src/index.ts";
+
+const AT = instantSchema.parse("2026-12-01T09:00:00.000Z");
+const after = (days: number): Instant => instantSchema.parse(new Date(Date.parse(AT) + days * 86_400_000).toISOString());
+const NODE = "node_home";
+const OWNER = "prin_owner";
+const SCENE = "scene_main";
+const scope = { sceneId: SCENE, ownerPrincipalId: OWNER };
+const desktop = "client_desktop" as never;
+const tablet = "client_tablet" as never;
+const id = (name: string) => `sitem_${name}` as never;
+
+let dir: string;
+let db: Database;
+let counter = 0;
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), "clarkcant-workspace-store-"));
+  db = open();
+});
+afterEach(async () => {
+  closeDatabase(db);
+  await removeTestDirectory(dir);
+});
+
+function open(path = join(dir, "node.sqlite")): Database {
+  const database = openDatabase({ path });
+  migrate(database);
+  ensureDefaultWorkspace(database, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_main", sceneId: SCENE, at: AT });
+  return database;
+}
+
+function snapshot(): SceneSnapshot {
+  const read = readSceneSnapshot(db, scope);
+  if (read === undefined) throw new Error("the scene is missing");
+  return read;
+}
+
+function send(edit: SceneEdit, options: { base?: number; clientId?: never; commandId?: string; at?: Instant } = {}): SceneCommandOutcome {
+  const command = sceneCommandSchema.parse({
+    v: 1,
+    commandId: options.commandId ?? `cmd_${(counter += 1)}`,
+    baseRevision: options.base ?? snapshot().revision,
+    ...edit,
+  });
+  const result = applySceneCommands(db, { ...scope, nodeId: NODE, clientId: options.clientId ?? desktop, at: options.at ?? AT, commands: [command] });
+  if (!result.ok) throw new Error(result.code);
+  const [outcome] = result.outcomes;
+  if (outcome === undefined) throw new Error("no outcome");
+  return outcome;
+}
+
+const add = (name: string, extra: object = {}): SceneEdit => ({
+  type: "item.add",
+  itemId: id(name),
+  target: { kind: "note" },
+  position: { x: 0, y: 0 },
+  size: { width: 200, height: 100 },
+  ...extra,
+});
+const rename = (name: string, title: string): SceneEdit => ({ type: "item.rename", itemId: id(name), title });
+
+/** Every row of every scene table, to show that something changed nothing. */
+const rows = () =>
+  ["workspace_scenes", "scene_items", "scene_groups", "scene_conflicts", "scene_commands"].map((table) => allRows(db, `SELECT * FROM ${table}`));
+
+describe("the default workspace", () => {
+  it("is made once, and is not there for another principal", () => {
+    const again = ensureDefaultWorkspace(db, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_other", sceneId: "scene_other", at: after(1) });
+    expect(again).toMatchObject({ workspaceId: "ws_main", defaultSceneId: SCENE, homeNodeId: NODE });
+    expect(readSceneSnapshot(db, { sceneId: SCENE, ownerPrincipalId: "prin_other" })).toBeUndefined();
+    expect(readSceneChanges(db, { sceneId: SCENE, ownerPrincipalId: "prin_other", after: 0 })).toEqual({ ok: false, code: "SCENE_UNKNOWN" });
+  });
+
+  it("is written by its home node alone", () => {
+    const refused = applySceneCommands(db, {
+      ...scope, nodeId: "node_elsewhere", clientId: desktop, at: AT,
+      commands: [sceneCommandSchema.parse({ v: 1, commandId: "cmd_x", baseRevision: 0, ...add("a") })],
+    });
+    expect(refused).toEqual({ ok: false, code: "AUTHORITY_HELD_ELSEWHERE", homeNodeId: NODE });
+    expect(snapshot().items).toEqual([]);
+  });
+});
+
+describe("a command id", () => {
+  it("answers with its first outcome when it is sent again, and changes nothing", () => {
+    const first = send(add("a"), { commandId: "cmd_add", base: 0 });
+    send(rename("a", "Moved on"));
+    const before = rows();
+    expect(send(add("a"), { commandId: "cmd_add", base: 0 })).toEqual(first);
+    expect(rows()).toEqual(before);
+  });
+
+  it("answers a repeated conflict or refusal the same way too", () => {
+    send(add("a"));
+    const base = snapshot().revision;
+    send(rename("a", "Desktop"));
+    const held = send(rename("a", "Tablet"), { base, clientId: tablet, commandId: "cmd_held" });
+    const refused = send({ type: "item.move", itemId: id("none"), position: { x: 1, y: 1 } }, { base, commandId: "cmd_refused" });
+    const before = rows();
+    expect(send(rename("a", "Tablet"), { base, clientId: tablet, commandId: "cmd_held" })).toEqual(held);
+    expect(send({ type: "item.move", itemId: id("none"), position: { x: 1, y: 1 } }, { base, commandId: "cmd_refused" })).toEqual(refused);
+    expect(rows()).toEqual(before);
+  });
+
+  it("is refused for different content, and for another screen", () => {
+    send(add("a"), { commandId: "cmd_add", base: 0 });
+    expect(send(add("b"), { commandId: "cmd_add", base: 0 })).toMatchObject({ status: "rejected", code: "IDEMPOTENCY_KEY_REUSED" });
+    expect(send(add("a"), { commandId: "cmd_add", base: 0, clientId: tablet })).toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+    expect(snapshot().items).toHaveLength(1);
+  });
+});
+
+describe("two screens", () => {
+  it("merges different fields and keeps both titles until one is chosen, once", () => {
+    send(add("a", { title: "Trip", note: "Book the train" }));
+    const base = snapshot().revision;
+    // The desktop moves it, then the tablet's offline note arrives: both survive.
+    send({ type: "item.move", itemId: id("a"), position: { x: 80, y: 20 } });
+    expect(send({ type: "note.edit", itemId: id("a"), note: "Book the night train" }, { base, clientId: tablet })).toMatchObject({ status: "applied" });
+    // Then both rename it.
+    send(rename("a", "Trip to Huế"));
+    const held = send(rename("a", "Family trip"), { base, clientId: tablet, commandId: "cmd_title" });
+    expect(held).toMatchObject({ status: "conflict", conflictIds: ["sconf_title"] });
+
+    const now = snapshot();
+    expect(now.items[0]).toMatchObject({ title: "Trip to Huế", note: "Book the night train", position: { x: 80, y: 20 } });
+    const [conflict] = now.conflicts;
+    expect(conflict).toMatchObject({ current: "Trip to Huế", drafts: [{ value: "Family trip", clientId: "client_tablet" }] });
+
+    const choose = (commandId: string, expectedRevision: number) =>
+      resolveStoredSceneConflict(db, {
+        ...scope, nodeId: NODE, clientId: tablet, at: AT, conflictId: "sconf_title", commandId, expectedRevision,
+        choice: { use: "draft", commandId: "cmd_title" as never },
+      });
+    expect(choose("cmd_early", (conflict?.revision ?? 0) - 1)).toMatchObject({ ok: false, code: "CONFLICT_CHANGED" });
+    const settled = choose("cmd_choose", conflict?.revision ?? -1);
+    expect(settled).toMatchObject({ ok: true });
+    expect(snapshot()).toMatchObject({ conflicts: [], items: [{ title: "Family trip", note: "Book the night train" }] });
+
+    const before = rows();
+    expect(choose("cmd_choose", conflict?.revision ?? -1)).toEqual(settled);
+    expect(choose("cmd_again", conflict?.revision ?? -1)).toMatchObject({ ok: false, code: "CONFLICT_ALREADY_RESOLVED" });
+    expect(rows()).toEqual(before);
+  });
+
+  it("keeps the drafts on disk after the choice, for as long as the choice can be replayed", () => {
+    send(add("a"));
+    const base = snapshot().revision;
+    send(rename("a", "One"));
+    send(rename("a", "Two"), { base, clientId: tablet, commandId: "cmd_t" });
+    resolveStoredSceneConflict(db, {
+      ...scope, nodeId: NODE, clientId: tablet, at: AT, conflictId: "sconf_t", commandId: "cmd_r", expectedRevision: snapshot().revision, choice: { use: "current" },
+    });
+    const [kept] = allRows<{ document: string; closed_revision: number }>(db, "SELECT document, closed_revision FROM scene_conflicts");
+    expect(kept?.closed_revision).toBe(snapshot().revision);
+    expect(kept?.document).toContain("Two");
+  });
+});
+
+describe("a conflict that takes over the id of one that is settled", () => {
+  it("is found under what it is about now", () => {
+    for (const name of ["a", "b", "c"]) send(add(name));
+    const base = snapshot().revision;
+    send(rename("c", "Desktop"));
+    send(rename("c", "Tablet"), { base, clientId: tablet, commandId: "cmd_x-1" });
+    // Seen and written over: the first conflict is settled, and its id is free again.
+    send(rename("c", "Both"), { clientId: tablet });
+    expect(snapshot().conflicts).toEqual([]);
+    const both = (groupId: string): SceneEdit => ({ type: "item.group", itemIds: [id("a"), id("b")], groupId: groupId as never });
+    send(both("sgrp_1"));
+    send(both("sgrp_2"), { base, clientId: tablet, commandId: "cmd_x" });
+    const stored = allRows(db, "SELECT conflict_id, subject_id, field FROM scene_conflicts ORDER BY conflict_id");
+    expect(stored).toEqual([
+      { conflict_id: "sconf_x", subject_id: "sitem_a", field: "group" },
+      { conflict_id: "sconf_x-1", subject_id: "sitem_b", field: "group" },
+    ]);
+  });
+});
+
+describe("changes since a revision", () => {
+  it("brings a screen from any retained revision to exactly what a snapshot holds", () => {
+    send(add("a"));
+    send(add("b"));
+    const cursor = snapshot().revision;
+    send({ type: "item.group", groupId: "sgrp_1" as never, itemIds: [id("a"), id("b")], title: "Plans" });
+    send({ type: "layout.apply", placements: [{ itemId: id("a"), position: { x: 9, y: 9 } }] });
+    send({ type: "item.remove", itemId: id("b") });
+    const read = readSceneChanges(db, { ...scope, after: cursor });
+    if (!read.ok) throw new Error(read.code);
+    expect(read.delta).toMatchObject({ from: cursor, revision: snapshot().revision, removedItemIds: ["sitem_b"], groups: [{ title: "Plans" }] });
+    expect(read.delta.items.map((item) => item.itemId)).toEqual(["sitem_a"]);
+    expect(read.delta.lastLayout?.restores).toEqual([{ itemId: "sitem_a", position: { x: 0, y: 0 } }]);
+    // Reading is only reading.
+    const before = rows();
+    readSceneChanges(db, { ...scope, after: 0 });
+    expect(rows()).toEqual(before);
+  });
+
+  it("says a cursor has expired once its changes are past the stated days, and still knows what is there", () => {
+    send(add("a"), { base: 0 });
+    send(add("b"));
+    send({ type: "item.remove", itemId: id("b") });
+    const old = snapshot();
+    send(rename("a", "Later"), { at: after(WORKSPACE_LIMITS.retainedDays + 1) });
+
+    expect(readSceneChanges(db, { ...scope, after: 1 })).toEqual({ ok: false, code: "CURSOR_EXPIRED", revision: old.revision + 1, retainedFrom: old.revision });
+    expect(readSceneChanges(db, { ...scope, after: old.revision })).toMatchObject({ ok: true, delta: { items: [{ title: "Later" }] } });
+    expect(readSceneChanges(db, { ...scope, after: old.revision + 9 })).toMatchObject({ ok: false, code: "CURSOR_EXPIRED" });
+    expect(allRows(db, "SELECT * FROM scene_commands")).toHaveLength(1);
+    expect(allRows(db, "SELECT * FROM scene_items WHERE removed_revision IS NOT NULL")).toHaveLength(0);
+    // An addition from before that point might already have happened, so it is not simply done again.
+    expect(send(add("c"), { base: 0 })).toMatchObject({ status: "rejected", code: "BASE_EXPIRED" });
+    // A title from before it is still judged against the title that replaced it.
+    expect(send(rename("a", "Earlier"), { base: 1, clientId: tablet })).toMatchObject({ status: "conflict" });
+  });
+
+  it("keeps no more commands than it says", () => {
+    send(add("a"));
+    const fill = db.prepare(
+      "INSERT INTO scene_commands (scene_id, command_id, kind, client_id, payload_digest, outcome, revision, applied_at) VALUES (?, ?, 'item.move', 'client_x', 'sha256:x', '{}', 1, ?)",
+    );
+    transaction(db, () => {
+      for (let index = 0; index < WORKSPACE_LIMITS.retainedCommands + 20; index += 1) fill.run(SCENE, `cmd_fill_${index}`, AT);
+    });
+    send(rename("a", "x"));
+    expect(allRows(db, "SELECT sequence FROM scene_commands")).toHaveLength(WORKSPACE_LIMITS.retainedCommands);
+    expect(snapshot().retainedFrom).toBe(1);
+  });
+
+  it("keeps an item that is gone for as long as somebody's words on it are waiting", () => {
+    send(add("a", { title: "Trip" }));
+    const base = snapshot().revision;
+    send({ type: "item.remove", itemId: id("a") });
+    send({ type: "note.edit", itemId: id("a"), note: "Bring the tickets" }, { base, clientId: tablet, commandId: "cmd_t" });
+    send(add("b"), { at: after(WORKSPACE_LIMITS.retainedDays + 1) });
+    const [conflict] = snapshot().conflicts;
+    const result = resolveStoredSceneConflict(db, {
+      ...scope, nodeId: NODE, clientId: tablet, at: after(WORKSPACE_LIMITS.retainedDays + 1), conflictId: "sconf_t", commandId: "cmd_r",
+      expectedRevision: conflict?.revision ?? -1, choice: { use: "draft", commandId: "cmd_t" as never },
+    });
+    expect(result).toMatchObject({ ok: true });
+    expect(snapshot().items.find((item) => item.itemId === "sitem_a")).toMatchObject({ title: "Trip", note: "Bring the tickets" });
+  });
+});
+
+describe("work a scene shows", () => {
+  function runningTask(): void {
+    createConversation(db, { conversationId: "conv_1", homeNodeId: NODE, at: AT });
+    upsertTask(db, {
+      taskId: "task_1", conversationId: "conv_1", homeNodeId: NODE, state: "running", revision: 3, goal: "Review the report", createdAt: AT, updatedAt: AT,
+    } as never);
+  }
+  const taskItem = add("task", { target: { kind: "task", nodeId: NODE, taskId: "task_1" } });
+
+  it("goes on after its item is taken away, and nothing about it is written by any scene command", () => {
+    runningTask();
+    const before = getTask(db, "task_1");
+    const commands = () => allRows(db, "SELECT * FROM commands");
+    const events = () => allRows(db, "SELECT * FROM events");
+    send(taskItem);
+    send({ type: "item.remove", itemId: id("task") });
+    send(taskItem, { commandId: "cmd_again" });
+    readSceneChanges(db, { ...scope, after: 0 });
+    expect(getTask(db, "task_1")).toEqual(before);
+    expect(before?.state).toBe("running");
+    expect([commands(), events()]).toEqual([[], []]);
+  });
+
+  it("is as it was after a restart, with the same answers to the same commands", () => {
+    runningTask();
+    const first = send(taskItem, { commandId: "cmd_place", base: 0 });
+    const base = snapshot().revision;
+    send(rename("task", "Report"));
+    send(rename("task", "Review"), { base, clientId: tablet });
+    const before = snapshot();
+    closeDatabase(db);
+    db = open();
+    expect(snapshot()).toEqual(before);
+    expect(send(taskItem, { commandId: "cmd_place", base: 0 })).toEqual(first);
+    expect(snapshot()).toEqual(before);
+    expect(getTask(db, "task_1")?.state).toBe("running");
+  });
+});
+
+describe("where a screen is looking", () => {
+  const view = (extra: object = {}) =>
+    ({ v: 1, camera: { x: 5, y: 6 }, zoom: 0.5, selection: [id("a"), id("b")], focusItemId: id("b"), collapsedGroupIds: [], ...extra }) as never;
+
+  it("is kept for each screen, moves no revision, and is in nothing another screen reads", () => {
+    send(add("a"));
+    send(add("b"));
+    const { revision } = snapshot();
+    expect(writeSceneView(db, { ...scope, clientId: "client_desktop", view: view(), at: AT })).toBe(true);
+    expect(readSceneView(db, { ...scope, clientId: "client_desktop" })).toEqual({ view: view(), savedAt: AT });
+    expect(readSceneView(db, { ...scope, clientId: "client_tablet" })).toMatchObject({ savedAt: null, view: { zoom: 1, selection: [] } });
+    expect(snapshot().revision).toBe(revision);
+    expect(JSON.stringify([snapshot(), readSceneChanges(db, { ...scope, after: 0 })])).not.toMatch(/camera|zoom|selection/);
+  });
+
+  it("forgets what has left the scene, and screens past the limit", () => {
+    send(add("a"));
+    send(add("b"));
+    writeSceneView(db, { ...scope, clientId: "client_desktop", view: view(), at: AT });
+    send({ type: "item.remove", itemId: id("b") });
+    expect(readSceneView(db, { ...scope, clientId: "client_desktop" })?.view).toMatchObject({ selection: ["sitem_a"], focusItemId: null });
+    for (let index = 0; index < WORKSPACE_LIMITS.viewsPerScene; index += 1) {
+      writeSceneView(db, { ...scope, clientId: `client_${index}`, view: view(), at: after(1 + index) });
+    }
+    expect(allRows(db, "SELECT client_id FROM scene_view_states")).toHaveLength(WORKSPACE_LIMITS.viewsPerScene);
+    expect(readSceneView(db, { ...scope, clientId: "client_desktop" })?.savedAt).toBeNull();
+    expect(writeSceneView(db, { sceneId: "scene_none", ownerPrincipalId: OWNER, clientId: "client_1", view: view(), at: AT })).toBe(false);
+  });
+});
+
+describe("kept references", () => {
+  const reference = { v: 1, handle: "rref_1", nodeId: NODE, label: "Q3 report" } as never;
+
+  it("stay until revoked, and go with the conversation they came from", () => {
+    createConversation(db, { conversationId: "conv_1", homeNodeId: NODE, at: AT });
+    const keep = (handle: string, conversationId: string | undefined) =>
+      keepResourceReference(db, {
+        reference: { ...(reference as object), handle } as never, ownerPrincipalId: OWNER, resourceId: "task_1", conversationId, at: AT,
+      });
+    keep("rref_1", "conv_1");
+    keep("rref_2", undefined);
+    keep("rref_3", undefined);
+    expect(revokeKeptResourceReference(db, "rref_3", AT)).toBe(true);
+    expect(revokeKeptResourceReference(db, "rref_3", AT)).toBe(false);
+    keep("rref_3", undefined);
+    expect(getKeptResourceReference(db, "rref_3")?.revokedAt).toBe(AT);
+    expect(listKeptResourceReferences(db, OWNER).map((kept) => kept.reference.handle)).toEqual(["rref_2", "rref_1"]);
+    transaction(db, () => deleteConversationRows(db, "conv_1"));
+    expect(getKeptResourceReference(db, "rref_1")).toBeUndefined();
+    expect(getKeptResourceReference(db, "rref_2")).toBeDefined();
+  });
+});
+
+describe("a database from before workspaces", () => {
+  const VERSION = MIGRATIONS.find((migration) => migration.name === "workspace_scenes")?.version ?? 0;
+  /** What the previous build knows: every migration before this one. */
+  const PREVIOUS = MIGRATIONS.filter((migration) => migration.version < VERSION);
+  const grant = {
+    grantId: "grant_1", ownerPrincipalId: OWNER, senderNodeId: NODE, receiverNodeId: "node_peer", capabilityRefs: ["calendar.events.list@1"],
+    resources: [], allowedDataClasses: ["internal"], expiresAt: after(30), maxDelegationDepth: 1,
+  } as never;
+
+  function seed(database: Database): void {
+    createConversation(database, { conversationId: "conv_old", homeNodeId: NODE, title: "Old chat", at: AT } as never);
+    for (const [index, text] of ["Hello", "Hi, how can I help?"].entries()) {
+      appendMessage(database, {
+        messageId: `msg_${index}`, conversationId: "conv_old", role: index === 0 ? "user" : "assistant", authorNodeId: NODE, delivery: "final",
+        blocks: [{ type: "text", text }], createdAt: AT,
+      } as never, index + 1);
+    }
+    upsertWidgetInstance(database, {
+      instanceId: "winst_1", definitionRef: { id: "canvas.chart", version: "1.0.0", packageDigest: `sha256:${"b".repeat(64)}` }, ownerNodeId: NODE,
+      ownerPrincipalId: OWNER, revision: 1, presentationRevision: 1, dataRevision: 1, actionBindingRevision: 1, lifecycle: "active",
+    } as never, AT);
+    createPin(database, { pinId: "pin_1", conversationId: "conv_old", instanceId: "winst_1", displayMode: "compact", position: 0, refreshPolicy: "manual", createdAt: AT });
+    upsertGrant(database, grant, AT);
+    upsertArtifact(database, {
+      artifactId: "art_1", digest: `sha256:${"a".repeat(64)}`, sizeBytes: 12, mimeType: "text/plain", classification: "internal", originNodeId: NODE, createdAt: AT,
+    });
+  }
+  const contents = (database: Database) => ({
+    conversation: getConversation(database, "conv_old"),
+    messages: messagesSince(database, "conv_old", 0),
+    pins: listPins(database, "conv_old"),
+    widget: getWidgetInstance(database, "winst_1"),
+    grants: activeGrants(database, NODE, AT),
+    artifact: getArtifact(database, "art_1"),
+  });
+  const schemaOf = (database: Database) =>
+    allRows<{ name: string; sql: string | null }>(database, "SELECT name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name");
+
+  it("keeps its history, pins, permissions and artifacts, and rolls back to a build that has never heard of scenes", () => {
+    const path = join(dir, "old.sqlite");
+    let old = openDatabase({ path });
+    migrate(old, PREVIOUS);
+    seed(old);
+    const before = contents(old);
+    expect(before.messages).toHaveLength(2);
+    expect([before.pins, before.grants]).toMatchObject([[{ pinId: "pin_1" }], [{ grantId: "grant_1" }]]);
+    const schema = schemaOf(old);
+    const backup = join(dir, "before-upgrade");
+    const manifest = createBackup({ db: old, destination: backup, now: () => AT });
+
+    // Upgrade, and use what is new.
+    expect(migrate(old).applied).toContain(VERSION);
+    expect(contents(old)).toEqual(before);
+    expect(schemaOf(old).filter((entry) => schema.some((known) => known.name === entry.name))).toEqual(schema);
+    ensureDefaultWorkspace(old, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_1", sceneId: "scene_1", at: AT });
+    const placed = applySceneCommands(old, {
+      sceneId: "scene_1", ownerPrincipalId: OWNER, nodeId: NODE, clientId: desktop, at: AT,
+      commands: [sceneCommandSchema.parse({ v: 1, commandId: "cmd_1", baseRevision: 0, ...add("chat", { target: { kind: "conversation", nodeId: NODE, conversationId: "conv_old" } }) })],
+    });
+    expect(placed).toMatchObject({ ok: true, outcomes: [{ status: "applied" }] });
+    closeDatabase(old);
+
+    // The previous build opens the upgraded database: it applies nothing, reads everything and still writes.
+    old = openDatabase({ path });
+    expect(migrate(old, PREVIOUS).applied).toEqual([]);
+    expect(contents(old)).toEqual(before);
+    createConversation(old, { conversationId: "conv_after", homeNodeId: NODE, at: AT });
+    expect(getConversation(old, "conv_after")).toBeDefined();
+    expect(allRows(old, "PRAGMA foreign_key_check")).toEqual([]);
+    closeDatabase(old);
+
+    // And back again: the scene is where it was left.
+    old = openDatabase({ path });
+    expect(migrate(old).applied).toEqual([]);
+    expect(readSceneSnapshot(old, { sceneId: "scene_1", ownerPrincipalId: OWNER })?.items).toMatchObject([{ target: { conversationId: "conv_old" } }]);
+    closeDatabase(old);
+
+    // The backup taken before the upgrade restores for the previous build as it was, and upgrades again for this one.
+    expect(verifyBackup(backup)).toMatchObject({ ok: true, schemaVersion: VERSION - 1 });
+    expect(checkRestoreCompatibility(manifest, VERSION - 1)).toEqual({ ok: true, action: "none" });
+    expect(checkRestoreCompatibility(manifest, VERSION)).toEqual({ ok: true, action: "migrate-forward" });
+    const restored = join(dir, "restored.sqlite");
+    copyFileSync(join(backup, "backup.sqlite"), restored);
+    const back = openDatabase({ path: restored });
+    expect(migrate(back, PREVIOUS).applied).toEqual([]);
+    expect(currentSchemaVersion(back)).toBe(VERSION - 1);
+    expect(contents(back)).toEqual(before);
+    closeDatabase(back);
+  });
+
+  it("gains nothing until somebody opens the workspace", () => {
+    const fresh = openDatabase({ path: join(dir, "fresh.sqlite") });
+    migrate(fresh);
+    for (const table of ["workspaces", "workspace_scenes", "scene_items", "kept_resource_references"]) {
+      expect(allRows(fresh, `SELECT * FROM ${table}`), table).toEqual([]);
+    }
+    closeDatabase(fresh);
+  });
+});
