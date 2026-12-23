@@ -32,9 +32,9 @@ function task(id: string, origin: object | null, folder = "/work/atlas", goal = 
     .run(id, goal, AT, AT, origin === null ? null : JSON.stringify({ kind: "interactive", ...origin }), JSON.stringify([{ kind: "repository", path: folder }]));
 }
 const byAgent = (runtimeId: string, messageId: string, review?: object): object => ({ codingAgent: { version: 1, runtimeId, messageId, ...(review === undefined ? {} : { review }) } });
-function effect(id: string, taskId: string, attempts = 1): void {
+function effect(id: string, taskId: string, attempts = 1, operation = "sha256:x"): void {
   db.prepare(`INSERT INTO effects (effect_id, task_id, executor_node_id, category, capability_ref, external_supports_dedup, state, intent, operation_digest, prepared_at, submit_attempts)
-    VALUES (?, ?, 'node_1', 'external-write', 'image.edit@1', 0, 'confirmed', '{}', 'sha256:x', ?, ?)`).run(id, taskId, AT, attempts);
+    VALUES (?, ?, 'node_1', 'external-write', 'image.edit@1', 0, 'confirmed', '{}', ?, ?, ?)`).run(id, taskId, operation, AT, attempts);
 }
 function image(id: string, attachmentId: string): void {
   task(`task_${id}`, null, "/", "photo");
@@ -113,6 +113,27 @@ describe("the release suite's judge", () => {
     db.prepare("UPDATE effects SET submit_attempts = 1 WHERE effect_id = 'eff_img_1'").run();
     image("img_2", PHOTO);
     only("done-twice", "img_2");
+  });
+
+  it("fails on one request carried out twice under the task it already had", () => {
+    // The request keeps its first effect; the second stands in the ledger alone.
+    effect("eff_img_1_again", "task_img_1");
+    only("done-twice", "img_1 attempt 2");
+    expect(judged().effects).toMatchObject({ recorded: 4, duplicates: 1 });
+    db.prepare("DELETE FROM effects WHERE effect_id = 'eff_img_1_again'").run();
+    effect("eff_fix_again", "task_fix");
+    only("done-twice", "task_fix attempt 2");
+  });
+
+  it("does not take a step written down and never sent, or another step of the same work, for a second time", () => {
+    effect("eff_fix_waiting", "task_fix", 0);
+    effect("eff_fix_other", "task_fix", 1, "sha256:other");
+    expect(judged().findings).toEqual([]);
+  });
+
+  it("fails on a pinned mini-app that is gone", () => {
+    before = { ...before, pins: ["wi_pinned"] };
+    only("history-changed", "wi_pinned");
   });
 
   it("fails on work done to the wrong project, by the wrong agent, on the wrong change or on another photo", () => {

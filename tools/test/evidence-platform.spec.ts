@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 import { describe, expect, it } from "vitest";
 
-import { PLATFORM, platformRecord, smokeChecks } from "../evidence/platform.ts";
+import { PLATFORM, platformComplete, platformRecord, smokeChecks } from "../evidence/platform.ts";
 import { parseRecord } from "../evidence/record.ts";
 import { readVitestReport, type ReportedTest } from "../evidence/run-specs.ts";
 import { REPO_ROOT } from "../evidence/store.ts";
@@ -46,6 +46,18 @@ describe("what a system checks by itself", () => {
     const nothing = recordOf([], "", false);
     expect(nothing.result).toBe("not-run");
     expect(nothing.checks).toHaveLength(FILES.length + 1);
+  });
+
+  it("leaves with a failure when a file never reported or the desktop app never started, and not for a part this system lacks", () => {
+    const held = FILES.map((file): ReportedTest => ({ file, title: "holds", outcome: "held", observations: [] }));
+    const window = printedBy([["the window opens", true]]);
+    expect(platformComplete(recordOf(held, window))).toBe(true);
+    expect(platformComplete(recordOf(held.map((test, index) => (index === 0 ? { ...test, outcome: "not-run" } : test)), window))).toBe(true);
+    // The runner fell over before its report: only the desktop app's own check ran.
+    expect(platformComplete(recordOf([], window))).toBe(false);
+    expect(platformComplete(recordOf(held.slice(1), window))).toBe(false);
+    expect(platformComplete(recordOf(held, "", false))).toBe(false);
+    expect(platformComplete(recordOf(held.map((test) => ({ ...test, outcome: "broke" })), window))).toBe(false);
   });
 
   it("counts a desktop app that started and gave no answer as one that did not hold", () => {
