@@ -239,6 +239,10 @@ shown (`expectedRevision`) in the scene they were shown it on (`after`): `409 CO
 arrived meanwhile or that scene is not in the node's history, `409 CONFLICT_ALREADY_RESOLVED` when someone else settled
 it. A layout leaves pinned items, and items moved after its `base`, where they are; the last layout can be undone once.
 
+An ordinary edit can end a conflict as well: it replaces its own screen's draft, it writes what a draft says, or it takes
+the item away. Only the person's screens may do that. When a request from a [machine surface](#mcp) would let go of any
+waiting draft, even one it sent itself, all of it is refused with `403 PERSON_ONLY` and nothing in it is applied.
+
 **What an item shows.** `contents` describes each item from the node's own records and grants, starts and stores nothing.
 `look` is its kind for an icon and for words such as "the photo". `name` and `summary` are its own text, `null` when it
 has none. `state` is `ready`, `missing`, `disabled` (its package is not running), `incompatible` (this node cannot draw

@@ -428,15 +428,49 @@ export interface SceneWrite extends SceneScope {
   at: Instant;
 }
 
+/** Thrown inside the transaction, so nothing the request had already done stays. */
+class DraftLetGo extends Error {}
+
+/** Whether an edit that was waiting for a choice before these commands no longer is. */
+function letsDraftGo(before: SceneState, after: SceneState): boolean {
+  return [...before.conflicts.values()].some((conflict) => {
+    const left = new Set((after.conflicts.get(conflict.conflictId)?.drafts ?? []).map((draft) => draft.commandId));
+    return conflict.drafts.some((draft) => !left.has(draft.commandId));
+  });
+}
+
+interface SceneCommandsInput extends SceneWrite {
+  commands: readonly SceneCommand[];
+  checkTarget?: SceneEditContext["checkTarget"];
+  /**
+   * Whoever sends these may not decide a conflict. An edit can end one without a choice being sent: it replaces its own
+   * screen's draft, says what a draft says, or takes the item away. A request that would is refused whole.
+   */
+  keepDrafts?: boolean;
+}
+
 /** Apply commands in order. Each succeeds, is held or is refused alone; one seen before answers with its first outcome. */
 export function applySceneCommands(
   db: Database,
-  input: SceneWrite & { commands: readonly SceneCommand[]; checkTarget?: SceneEditContext["checkTarget"] },
+  input: SceneCommandsInput,
+): { ok: true; outcomes: SceneCommandOutcome[]; revision: number } | SceneRefusal | { ok: false; code: "DRAFT_WAITS" } {
+  try {
+    return applyCommands(db, input);
+  } catch (cause) {
+    if (cause instanceof DraftLetGo) return { ok: false, code: "DRAFT_WAITS" };
+    throw cause;
+  }
+}
+
+function applyCommands(
+  db: Database,
+  input: SceneCommandsInput,
 ): { ok: true; outcomes: SceneCommandOutcome[]; revision: number } | SceneRefusal {
   return transaction(db, () => {
     const row = writableScene(db, input, input.nodeId);
     if ("ok" in row) return row;
-    let state = loadState(db, row, { itemIds: input.commands.flatMap(sceneCommandItemIds) });
+    const start = loadState(db, row, { itemIds: input.commands.flatMap(sceneCommandItemIds) });
+    let state = start;
     let cursor = headCursor(db, row);
     const outcomes: SceneCommandOutcome[] = [];
     const ownRevisions = new Set<number>();
@@ -473,6 +507,7 @@ export function applySceneCommands(
       if (made !== undefined) ownRevisions.add(made);
       outcomes.push(outcome);
     }
+    if (input.keepDrafts === true && letsDraftGo(start, state)) throw new DraftLetGo();
     saveState(db, row, state, input.at);
     pruneScene(db, row.scene_id, input.at);
     return { ok: true, outcomes, revision: state.revision };
