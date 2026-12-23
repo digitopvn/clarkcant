@@ -25,6 +25,11 @@ export type ChannelNotSentCause =
  * person reads.
  */
 export interface HostText {
+  /** Pictures the public capture may not take. */
+  captures: {
+    /** Why a private page waits, and the ways on that work on this node now. */
+    protectedShot: (input: { headless: boolean; handback: boolean; machines: readonly string[] }) => string;
+  };
   /** The labels and sentences of a composed surface over this node's own records. */
   miniApp: {
     metrics: Record<"completed" | "pending" | "failed" | "created", { label: string; hint: string }>;
@@ -502,6 +507,12 @@ const EN_EFFECT_CATEGORY: Record<EffectCategory, string> = {
 };
 
 const VI: HostText = {
+  captures: {
+    protectedShot: ({ headless, handback, machines }) =>
+      `Ảnh dashboard đang chờ bạn. Trang đó cần chính bạn đăng nhập${headless ? ", và máy này không có màn hình" : ""}. Clark không hỏi mật khẩu. ` +
+      `Cách 1: mở cuộc trò chuyện này trong ứng dụng Clark trên máy tính${machines.length ? ` (chẳng hạn ${machines.join(", ")})` : " của bạn"} rồi chụp vùng dashboard cho đúng ảnh này. ` +
+      (handback ? "Cách 2: xác nhận ở cửa sổ dòng lệnh của máy này." : `Cách 2: khởi động ${headless ? "Clark trên một máy có màn hình" : "lại Clark"} từ cửa sổ dòng lệnh với tùy chọn --dashboard-review.`),
+  },
   miniApp: {
     metrics: {
       completed: { label: "Hoàn thành", hint: "state = succeeded, tính theo updated_at trong kỳ" },
@@ -920,6 +931,12 @@ const VI: HostText = {
 };
 
 const EN: HostText = {
+  captures: {
+    protectedShot: ({ headless, handback, machines }) =>
+      `The dashboard shot is waiting for you. That page needs your own sign-in${headless ? ", and this node has no screen" : ""}. Clark never asks for a password. ` +
+      `Either open this conversation in the Clark app on ${machines.length ? `a computer with a screen (such as ${machines.join(", ")})` : "your computer"} and capture the dashboard for this shot, ` +
+      (handback ? "or confirm in the terminal on this computer." : `or start Clark ${headless ? "on a computer with a screen" : "again"} from a terminal with --dashboard-review.`),
+  },
   miniApp: {
     metrics: {
       completed: { label: "Completed", hint: "state = succeeded, counted by updated_at in the period" },

@@ -36,6 +36,9 @@ const MAX_PREVIEW_BYTES = 8 * 1024 * 1024;
 
 const refuse = (refused, grant) => ({ ok: false, refused, ...(grant === undefined ? {} : { grant }) });
 const isObject = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** A waiting shot's name, as the node gives it. */
+const SHOT_ID = /^shot_[a-f0-9]{32}$/;
+
 const baseGrant = (kind) => (kind === "region" ? "capture" : "read");
 
 /** Settings as they are kept between runs. Anything unreadable is the first-run state, in which everything is off. */
@@ -222,6 +225,7 @@ export function createDesktopContext(ports) {
       sensitivity: "confidential",
       allowedOperations: operationsFor(ref),
       ...(ref.region === undefined ? {} : { region: ref.region }),
+      ...(ref.shotId === undefined ? {} : { shotId: ref.shotId }),
     };
   };
 
@@ -313,7 +317,7 @@ export function createDesktopContext(ports) {
     return missing(...needed) ?? { ...answer, ref: found.ref, type };
   };
 
-  const captured = (answer) => {
+  const captured = (answer, shotId) => {
     if (!answer.ok) return refuse(answer.refused, answer.refused === "GRANT_MISSING" ? "capture" : undefined);
     const { display, window } = answer.region;
     return collection([
@@ -321,7 +325,7 @@ export function createDesktopContext(ports) {
         via: "region-capture",
         displayId: display.displayId,
         ...(window === undefined ? {} : { app: window.app, windowId: window.windowId, windowTitle: window.title }),
-      }),
+      }, shotId),
     ]);
   };
 
@@ -498,9 +502,15 @@ export function createDesktopContext(ports) {
       return isCaptureRequest(request) ? captured(await capture.capture(request)) : refuse("INVALID_REQUEST");
     },
 
-    /** Let the person draw the rectangle on the screen. */
-    async pickRegion() {
-      return missing("capture") ?? supported("display-capture") ?? captured(await capture.pick());
+    /**
+     * Let the person draw the rectangle on the screen.
+     *
+     * @param {unknown} [shotId] the waiting shot it is for. It is kept with the picture from here on, so a picture
+     *   taken for one shot, or for none, is never offered as another.
+     */
+    async pickRegion(shotId) {
+      if (shotId !== undefined && (typeof shotId !== "string" || !SHOT_ID.test(shotId))) return refuse("INVALID_REQUEST");
+      return missing("capture") ?? supported("display-capture") ?? captured(await capture.pick(), shotId);
     },
 
     /** End the capture under way. @param {string} [reason] */

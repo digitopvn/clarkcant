@@ -3,10 +3,11 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { deflateSync } from "node:zlib";
 
 import {
-  COMPOSER_SURFACE_HEADER, DEFAULT_EXECUTION_POLICY_CONFIG, digestSchema, MACHINE_SURFACES, taskSummaryCardSchema,
-  type MessageBlock,
+  COMPOSER_SURFACE_HEADER, DEFAULT_EXECUTION_POLICY_CONFIG, desktopContextRefSchema, digestSchema, MACHINE_SURFACES,
+  taskSummaryCardSchema, type MessageBlock,
 } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
 import { managedWorktreePath } from "@clarkcant/project-work";
@@ -18,7 +19,7 @@ import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finde
 import type { WebsiteCaptureHost } from "../src/project-website.ts";
 import { createTaskDispatcher, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
-import { png } from "./fixtures/selected-images.ts";
+import { chunk, png } from "./fixtures/selected-images.ts";
 import { type Browser, type BrowserNode, asOwner, send, signedIn, startBrowserNode } from "./web-browser.ts";
 
 /**
@@ -234,5 +235,124 @@ describe("README screenshots from a signed-in browser", () => {
     expect(site.opened).toEqual([]);
     const named = await browser.request("POST", "/attachments", { conversationId: id, filename: "shot.png", mime: "image/png", path: join(path, "README.md") });
     expect(named.status).toBe(400);
+  });
+});
+
+/** One flat colour, which is what a screen that shows nothing comes to. */
+function blank() {
+  const header = Buffer.from("00000040000000400800000000", "hex");
+  return Buffer.concat([
+    Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(Buffer.alloc(64 * 65))), chunk("IEND", Buffer.alloc(0)),
+  ]);
+}
+
+/** A rectangle of the person's screen, as their desktop app describes it after they drew the frame for this shot. */
+function captured(shotId: string | undefined, bytes = png(231, 0, 64), change: Record<string, unknown> = {}) {
+  const digest = digestSchema.parse("sha256:" + createHash("sha256").update(bytes).digest("hex"));
+  const display = { displayId: "1", bounds: { x: 0, y: 0, width: 1280, height: 800 }, scaleFactor: 1, rotation: 0 as const };
+  const ref = desktopContextRefSchema.parse({
+    version: 1, clientId: "desktop-1", handle: "dc_" + digest.slice(7, 39), kind: "region", label: "64 × 64",
+    source: { via: "region-capture", displayId: "1", app: "Browser" }, mimeType: "image/png", sizeBytes: bytes.length,
+    revision: "region:" + digest, observedAt: node.services.conductor.now(), ttlMs: 10 * 60_000, sensitivity: "confidential",
+    allowedOperations: ["preview", "attach", "save"], ...(shotId === undefined ? {} : { shotId }),
+    region: { rect: { x: 5, y: 6, width: 64, height: 64 }, unit: "px", origin: "top-left", scale: 1, width: 64, height: 64, digest, display, displaysRead: 1 },
+    ...change,
+  });
+  return { ref, contentBase64: bytes.toString("base64") };
+}
+
+async function waitingShot(name = "Multix") {
+  const id = await conversation();
+  expect((await say(id, `Take screenshots of the ${name} website and the ${name} dashboard for the README.`)).status).toBeLessThan(300);
+  await settle();
+  const taskId = tasks().at(-1)!;
+  const card = await cardOf(id, taskId);
+  return { id, taskId, card, shot: card.protectedShot! };
+}
+const cards = async (id: string) => ((await browser.request("GET", `/conversations/${id}/timeline?window=latest`)).json() as { messages: { blocks: MessageBlock[] }[] })
+  .messages.flatMap(({ blocks }) => blocks).filter((block) => block.type === "task-summary-card");
+
+describe("a dashboard that needs the person's own sign-in", () => {
+  beforeEach(() => {
+    vi.stubEnv("DISPLAY", "");
+    vi.stubEnv("WAYLAND_DISPLAY", "");
+    project("Multix", "example/multix", "https://multix.example.com");
+  });
+  afterEach(() => { vi.unstubAllEnvs(); });
+
+  it("waits with its reason and the two ways on, and is never counted as captured", async () => {
+    const { id, card, shot } = await waitingShot();
+    expect(card.websiteShots).toHaveLength(2);
+    expect(shot).toMatchObject({
+      target: "dashboard", reason: "own-sign-in", headless: process.platform === "linux", ways: ["desktop-capture", "operator-handback"],
+    });
+    expect(card.summary).toContain("Ảnh dashboard đang chờ bạn");
+    expect(card.summary).toContain("Clark không hỏi mật khẩu");
+    expect(card.summary).toContain("ứng dụng Clark trên máy tính");
+    expect(card.summary).toContain("--dashboard-review");
+    if (process.platform === "linux") expect(card.summary).toContain("máy này không có màn hình");
+    expect(card.changes.map(({ target }) => target)).toEqual(["https://multix.example.com", "https://multix.example.com/guides/first-steps"]);
+    // The public half went on. Nothing private was opened, and only the one card stands in the conversation.
+    expect(site.opened).toEqual(["https://multix.example.com/", "https://multix.example.com/guides/first-steps"]);
+    expect(await cards(id)).toHaveLength(1);
+
+    // Asking for the website alone leaves nothing waiting.
+    const plain = await conversation();
+    await say(plain, "Take screenshots of the Multix website for the README.");
+    await settle();
+    expect((await cardOf(plain, tasks().at(-1)!)).protectedShot).toBeUndefined();
+  });
+
+  it("takes a picture of the person's screen only for the shot it was captured for", async () => {
+    const first = await waitingShot();
+    const second = await waitingShot();
+    const send = (taskId: string, conversationId: string, shotId: string, picture: ReturnType<typeof captured>, surface = "composer") =>
+      browser.request("POST", `/tasks/${taskId}/desktop-shot`, { version: 1, conversationId, shotId, ...picture }, { headers: { [COMPOSER_SURFACE_HEADER]: surface } });
+    const { id, taskId, shot } = first;
+    const good = captured(shot.shotId);
+    const past = new Date(Date.parse(node.services.conductor.now()) - 11 * 60_000).toISOString();
+    const other = captured(shot.shotId, png(77, 0, 64));
+    for (const [why, picture, status, code] of [
+      ["taken for nothing in particular", captured(undefined), 409, "SHOT_MISMATCH"],
+      ["taken for another shot", captured(second.shot.shotId), 409, "SHOT_MISMATCH"],
+      ["not allowed to leave the desktop", captured(shot.shotId, undefined, { allowedOperations: ["preview"] }), 403, "CAPTURE_NOT_ALLOWED"],
+      ["expired", captured(shot.shotId, undefined, { observedAt: past }), 410, "CAPTURE_EXPIRED"],
+      ["other bytes than it says", { ...good, contentBase64: other.contentBase64 }, 409, "CAPTURE_CHANGED"],
+      ["an empty screen", captured(shot.shotId, blank()), 422, "CAPTURE_REFUSED"],
+      ["the homepage again", captured(shot.shotId, png(("https://multix.example.com".length * 7) % 200 + 13, 0, 64)), 422, "CAPTURE_REFUSED"],
+    ] as const) {
+      const answer = await send(taskId, id, shot.shotId, picture);
+      expect([why, answer.status, answer.json()["code"]]).toEqual([why, status, code]);
+    }
+    // The other task's shot does not open with this one's name, and a program cannot say what the person captured.
+    expect((await send(second.taskId, second.id, shot.shotId, good)).status).toBe(410);
+    for (const surface of MACHINE_SURFACES) expect((await send(taskId, id, shot.shotId, good, surface)).json()["code"]).toBe("PERSON_ONLY");
+    expect(await cards(id)).toHaveLength(1);
+
+    const accepted = await send(taskId, id, shot.shotId, good);
+    expect(accepted.status, accepted.text).toBe(200);
+    const card = taskSummaryCardSchema.parse(accepted.json()["card"]);
+    expect(card).toMatchObject({ goal: "Dashboard · Multix", changes: [{ target: "dashboard", kind: "read" }], websitePreview: { digest: good.ref.region!.digest } });
+    expect(card.websitePreview!.expiresAt).toBe(first.card.websiteShots![0]!.preview.expiresAt);
+    const picture = await browser.request("POST", `/tasks/${taskId}/website-preview`, card.websitePreview);
+    expect([picture.status, picture.headers["content-type"], picture.headers["content-length"]]).toEqual([200, "image/png", String(good.ref.sizeBytes)]);
+    // An answer that got lost is asked for again: the same card, no second picture and no second message.
+    expect((await send(taskId, id, shot.shotId, good)).json()["card"]).toEqual(accepted.json()["card"]);
+    expect((await send(taskId, id, shot.shotId, other)).json()["code"]).toBe("SHOT_TAKEN");
+    expect(await cards(id)).toHaveLength(2);
+    // Nothing was stored or attached by itself.
+    expect(allRows(node.services.runtime.db, "SELECT attachment_id FROM attachments")).toEqual([]);
+  });
+
+  it("refuses the picture once the person takes the capture permission back", async () => {
+    const { id, taskId, shot } = await waitingShot();
+    const { conductor, runtime } = node.services;
+    writeRegisteredPreference(conductor, {
+      principalId: runtime.identity.ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+      value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "media-capture", decision: "deny" }] },
+    });
+    const answer = await browser.request("POST", `/tasks/${taskId}/desktop-shot`, { version: 1, conversationId: id, shotId: shot.shotId, ...captured(shot.shotId) }, composer);
+    expect([answer.status, answer.json()["code"]]).toEqual([410, "SHOT_NOT_WAITING"]);
+    expect(await cards(id)).toHaveLength(1);
   });
 });

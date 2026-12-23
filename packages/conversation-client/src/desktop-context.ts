@@ -47,7 +47,7 @@ interface DesktopContextBridge {
   release?: (handle: string) => Promise<unknown>;
   targets?: () => Promise<unknown>;
   captureRegion?: (request: RegionCaptureRequest) => Promise<unknown>;
-  pickRegion?: () => Promise<unknown>;
+  pickRegion?: (shotId?: string) => Promise<unknown>;
   stop?: () => Promise<unknown>;
   onCollected?: (callback: (payload: unknown) => void) => unknown;
   onChanged?: (callback: (payload: unknown) => void) => unknown;
@@ -198,7 +198,7 @@ export function desktopContextClient(scope: unknown = globalThis) {
     release: (handle: string) => ask(() => bridge.release?.(handle), readNothing),
     targets: () => ask(() => bridge.targets?.(), readTargets),
     captureRegion: (request: RegionCaptureRequest) => ask(() => bridge.captureRegion?.(request), readCollection),
-    pickRegion: () => ask(() => bridge.pickRegion?.(), readCollection),
+    pickRegion: (shotId?: string) => ask(() => bridge.pickRegion?.(shotId), readCollection),
     stop: () => ask(() => bridge.stop?.(), readNothing),
     /** What the summon key brought in, or why nothing came. */
     onCollected: (heard: (answer: ContextAnswer<{ collection: DesktopCollection }>) => void) =>

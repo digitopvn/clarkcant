@@ -121,7 +121,8 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
         (first === "mesh" && second === "tasks")
       );
     case 3:
-      if (first === "tasks" && third === "website-preview") return true;
+      // POST /tasks/:id/desktop-shot: a picture of the person's own screen, which only they may say belongs to a shot.
+      if (first === "tasks" && (third === "website-preview" || third === "desktop-shot")) return true;
       // POST /peers/:id/confirm, and POST /app-intents/host-control/:controlId: the screen's own report of
       // what it did with an agent's app-control action, which a machine surface must not be able to forge.
       // POST /effects/:effectId/reconcile: what the person saw of an effect whose outcome nobody observed. An AI client

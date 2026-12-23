@@ -186,10 +186,11 @@ export function createDesktopHandles(options = {}) {
      * @param {Buffer} png
      * @param {{ width: number, height: number, digest: string }} region
      * @param {Record<string, unknown>} source
+     * @param {string} [shotId] the waiting shot it was captured for
      */
-    rememberRegion(png, region, source) {
+    rememberRegion(png, region, source, shotId) {
       return remember({
-        kind: "region", bytes: png, region, source, label: `${region.width} × ${region.height}`, mimeType: "image/png",
+        kind: "region", bytes: png, region, source, shotId, label: `${region.width} × ${region.height}`, mimeType: "image/png",
         sizeBytes: png.length, revision: `region:${region.digest}`,
       });
     },
@@ -198,8 +199,8 @@ export function createDesktopHandles(options = {}) {
     describe(handle) {
       const found = find(handle);
       if (!found.ok) return found;
-      const { kind, label, source, mimeType, sizeBytes, revision, observedAt, region } = found.entry;
-      return { ok: true, ref: { handle, kind, label, source, mimeType, sizeBytes, revision, observedAt, region } };
+      const { kind, label, source, mimeType, sizeBytes, revision, observedAt, region, shotId } = found.entry;
+      return { ok: true, ref: { handle, kind, label, source, mimeType, sizeBytes, revision, observedAt, region, shotId } };
     },
 
     /**

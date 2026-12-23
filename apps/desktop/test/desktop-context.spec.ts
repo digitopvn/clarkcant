@@ -573,6 +573,19 @@ describe("pictures", () => {
     });
   });
 
+  it("keep the shot they were captured for, and take no other name for one", async () => {
+    const { context, allow } = start();
+    await allow("capture");
+    const shotId = "shot_" + "a1".repeat(16);
+    expect(items(await context.pickRegion(shotId))).toMatchObject([{ kind: "region", shotId }]);
+    // A rectangle drawn for nothing in particular says so, also when it is listed beside the other.
+    expect(items(await context.pickRegion())[0]).not.toHaveProperty("shotId");
+    expect(items(context.items()).map((item) => item.shotId)).toEqual([shotId, undefined]);
+    for (const name of ["shot_short", "SHOT_" + "a1".repeat(16), 7, null, {}]) {
+      expect(refused(await context.pickRegion(name))).toBe("INVALID_REQUEST");
+    }
+  });
+
   it("are refused as the system refuses them, before anybody is asked", async () => {
     const denied = start({ kind: "macos", permissions: { screen: "denied" } });
     await denied.allow("capture");

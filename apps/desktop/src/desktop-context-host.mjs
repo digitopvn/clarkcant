@@ -226,7 +226,7 @@ export function startDesktopContext({ handle, getWindow, session, summonShell, s
   handle("desktop:contextRelease", (ref) => context.release(ref));
   handle("desktop:contextTargets", () => context.targets());
   handle("desktop:contextCaptureRegion", (request) => context.captureRegion(request));
-  handle("desktop:contextPickRegion", () => context.pickRegion());
+  handle("desktop:contextPickRegion", (shotId) => context.pickRegion(shotId));
   handle("desktop:contextStop", () => context.stop());
 
   return {

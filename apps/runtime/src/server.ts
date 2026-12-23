@@ -8,7 +8,7 @@ import {
   type ServerResponse,
 } from "node:http";
 
-import { WORKSPACE_LIMITS } from "@clarkcant/contracts";
+import { DESKTOP_SHOT_MAX_BYTES, WORKSPACE_LIMITS } from "@clarkcant/contracts";
 
 import { handleRequest, type GatewayRequest, type GatewayResponse } from "./gateway.ts";
 import { UNKNOWN_CALLER_BODY_LIMIT, badRequestTarget, bodyTooLarge, refuseUnknownCaller, requestTarget } from "./request-bounds.ts";
@@ -66,6 +66,10 @@ const WORKSPACE_PATH = /^\/+workspace(\/|$)/;
 export const SAVED_TOOL_BODY_LIMIT = 4 * 1024 * 1024;
 const SAVED_TOOLS_PATH = /^\/+saved-tools(\/|$)/;
 
+/** One captured rectangle in base64, with the reference that describes it. */
+export const DESKTOP_SHOT_BODY_LIMIT = Math.ceil((DESKTOP_SHOT_MAX_BYTES * 4) / 3) + 16 * 1024;
+const DESKTOP_SHOT_PATH = /^\/+tasks\/+[^/]+\/+desktop-shot\/*$/;
+
 /**
  * The paths with a body ceiling, and each ceiling. Everything else is read as it always was for a caller the node knows;
  * one it does not know is held to `UNKNOWN_CALLER_BODY_LIMIT` on every path.
@@ -80,6 +84,7 @@ export function bodyLimitForPath(path: string): number | undefined {
   if (path.startsWith("/signals/webhook/")) return SIGNED_WEBHOOK_BODY_LIMIT;
   if (WORKSPACE_PATH.test(path)) return WORKSPACE_LIMITS.requestBytes;
   if (SAVED_TOOLS_PATH.test(path)) return SAVED_TOOL_BODY_LIMIT;
+  if (DESKTOP_SHOT_PATH.test(path)) return DESKTOP_SHOT_BODY_LIMIT;
   return undefined;
 }
 

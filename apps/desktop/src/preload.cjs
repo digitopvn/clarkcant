@@ -203,7 +203,7 @@ const bridge = {
     release: (handle) => ipcRenderer.invoke("desktop:contextRelease", handle),
     targets: () => ipcRenderer.invoke("desktop:contextTargets"),
     captureRegion: (request) => ipcRenderer.invoke("desktop:contextCaptureRegion", request),
-    pickRegion: () => ipcRenderer.invoke("desktop:contextPickRegion"),
+    pickRegion: (shotId) => ipcRenderer.invoke("desktop:contextPickRegion", shotId),
     stop: () => ipcRenderer.invoke("desktop:contextStop"),
     /** Told what the summon key brought in, or why nothing came. Returns the unsubscribe. */
     onCollected(callback) {

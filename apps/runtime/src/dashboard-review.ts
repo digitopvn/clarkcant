@@ -6,6 +6,7 @@ import { taskSummaryCardSchema, type WebsiteReview } from "@clarkcant/contracts"
 import type { Database } from "@clarkcant/storage";
 import { z } from "zod";
 
+import { setOperatorHandback } from "./capture-sources.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { verifyProject } from "./project-finder.ts";
 import { lookupPublicWebsite, stillCurrentWebsite } from "./project-website.ts";
@@ -61,13 +62,17 @@ export async function configureDashboardReview(db: Database, path: string) {
   const config = await readDashboardConfig(path);
   if (!config || reviews.has(db)) return;
   reviews.set(db, { config, attempts: new WeakMap(), released: new WeakMap() });
+  setOperatorHandback(db, true);
   const { drainDashboardReview, stopDashboardReviewNow } = await import("@clarkcant/browser-playwright");
   return { drainDashboardReview, stopDashboardReviewNow };
 }
 
 export function stopDashboardReview(db: Database, shutdown: boolean) {
   const state = reviews.get(db);
-  if (shutdown) reviews.delete(db);
+  if (shutdown) {
+    reviews.delete(db);
+    setOperatorHandback(db, false);
+  }
   if (!state?.active || state.active.signal.aborted) return 0;
   state.active.abort();
   return 1;
