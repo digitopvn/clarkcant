@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -236,6 +236,20 @@ describe("a removed note and the model's own sessions", () => {
     expect(deleteMemory({ db: node.db, now: node.now, newId: node.services.conductor.newId }, node.principalId, second.memoryId)).toBe(true);
     await stop();
     await start();
+    expect(files()).toHaveLength(0);
+  });
+
+  it("finds the file after the node's folder was moved", async () => {
+    const note = await write();
+    await talk("What is on for Monday?");
+    await stop();
+    const moved = `${dir}-moved`;
+    renameSync(dir, moved);
+    dir = moved;
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(dir, "agent"));
+    await start();
+    expect(holding(NOTE)).toBe(1);
+    await ok("DELETE", `/memory/${note.memoryId}`);
     expect(files()).toHaveLength(0);
   });
 
