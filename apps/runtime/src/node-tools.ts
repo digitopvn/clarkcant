@@ -74,6 +74,7 @@ import { createFeedbackTool, type FeedbackToolDeps } from "./feedback-tool.ts";
 import { createReadInboxTool } from "./read-inbox-tool.ts";
 import { type ShowChangelogToolDeps, createShowChangelogTool } from "./show-changelog-tool.ts";
 import { type ActOnNoticeToolDeps, createActOnNoticeTool } from "./act-on-notice-tool.ts";
+import { type EditViewToolDeps, createEditViewTool } from "./edit-view-tool.ts";
 import { type InspectUiDeps, createInspectUiTool } from "./inspect-ui-tool.ts";
 import { createTerminalTools } from "./terminal-tools.ts";
 import { COMMAND_LIMIT_REFUSAL } from "./turn-command-limit.ts";
@@ -258,6 +259,12 @@ export function createNodeTools(input: {
    */
   ui?: InspectUiDeps;
   /**
+   * Changing a composed view already in this conversation (`edit-view-tool.ts`), through the bindings its own parts use.
+   *
+   * Absent means `edit_view` is not registered: a turn with no conversation has no view to change.
+   */
+  editView?: EditViewToolDeps;
+  /**
    * Standing requests the person sets up in this conversation (`automation-tools.ts`), when the turn belongs to one.
    *
    * Absent means the three automation tools are not registered: an automation reports where it was set up, and a turn
@@ -373,6 +380,7 @@ export function createNodeTools(input: {
     ...(input.inbox === undefined ? [] : [createReadInboxTool(input.inbox)]),
     ...(input.notices === undefined ? [] : [createActOnNoticeTool(input.notices)]),
     ...(input.ui === undefined ? [] : [createInspectUiTool(input.ui)]),
+    ...(input.editView === undefined ? [] : [createEditViewTool(input.editView)]),
     ...(input.automations === undefined ? [] : createAutomationTools(input.automations)),
     ...(input.browserTasks === undefined ? [] : [createBrowserTaskTool(input.browserTasks)]),
     ...(input.readmeImages === undefined ? [] : [

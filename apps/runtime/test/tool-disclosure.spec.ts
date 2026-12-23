@@ -253,6 +253,7 @@ describe("progressive disclosure of registered conversation tools", () => {
         widgets: { place: turn, perform: turn, develop: { ...turn, sessions: () => services.widgetDev } },
         work: { conversationId }, inbox: () => readInbox(services, now()), notices: { ...turn, now },
         ui: { deps: () => conductor, conversationId },
+        editView: { services: () => services, conversationId },
         automations: { ...node, conversationId, ownedRoots: () => [dataDir] },
         browserTasks: { ...tasks, personText: () => "" },
         readmeImages: { ...tasks, projects, userMessageId: turn.messageId, signal: () => undefined, origin: () => "person" },

@@ -1,4 +1,4 @@
-import { type AppIntentConfirmationFailure, type AppIntentLocale, type EffectCategory, nowInstant } from "@clarkcant/contracts";
+import { type AppIntentConfirmationFailure, type AppIntentLocale, type CompositionOperation, type EffectCategory, nowInstant } from "@clarkcant/contracts";
 import type { ConfinementGap } from "@clarkcant/execution-supervisor";
 import type { Database } from "@clarkcant/storage";
 
@@ -42,7 +42,7 @@ export interface HostText {
     templateSummary: (title: string, completed: number, pending: number) => string;
     agendaSummary: (events: number) => string;
     layoutTitle: string;
-    bindings: { periodChange: string; dateSelect: string; viewSave: string; stateEvent: string };
+    bindings: { periodChange: string; dateSelect: string; viewSave: string; stateEvent: string; data: Record<CompositionOperation, string> };
   };
   /** Background work: what the conversation and the inbox are told as one runs, ends or is refused. */
   background: {
@@ -382,6 +382,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   control_app: "Control the app",
   create_automation: "Create an automation",
   develop_widget: "Develop a widget from a folder",
+  edit_view: "Change a view",
   find_project: "Find the project folder",
   find_runtime: "Find what is running",
   inspect_ui: "Look at the interface",
@@ -470,6 +471,14 @@ const VI: HostText = {
       dateSelect: "Chọn ngày",
       viewSave: "Lưu bản xem",
       stateEvent: "Cập nhật trạng thái bề mặt",
+      data: {
+        "data.edit": "Ghi một chỉnh sửa vào các dòng của bề mặt",
+        "data.propose": "Ghi một đề xuất chờ duyệt vào bề mặt",
+        "data.apply": "Áp dụng thay đổi đang chờ",
+        "data.discard": "Bỏ thay đổi đang chờ",
+        "data.undo": "Hoàn tác chỉnh sửa",
+        "data.redo": "Làm lại chỉnh sửa",
+      },
     },
   },
   background: {
@@ -830,6 +839,14 @@ const EN: HostText = {
       dateSelect: "Pick a day",
       viewSave: "Save this view",
       stateEvent: "Update the surface's state",
+      data: {
+        "data.edit": "Write an edit into the surface's rows",
+        "data.propose": "Write a proposal that waits on the surface",
+        "data.apply": "Apply the waiting change",
+        "data.discard": "Drop the waiting change",
+        "data.undo": "Undo the edit",
+        "data.redo": "Redo the edit",
+      },
     },
   },
   background: {

@@ -56,6 +56,7 @@ import {
   invocationPreflight,
   liveOwnerOf,
   liveStateOf,
+  openCompositionData,
   matchAppIntent,
   applyWidgetStatePatch,
   FRAME_GRANT_LIFETIME_MS,
@@ -596,6 +597,8 @@ function resolveLiveWidget(
 
   const state = liveStateOf(services.conductor, instanceId);
   const owner = liveOwnerOf(services.conductor, instanceId);
+  const { data: _kept, ...shownState } = state?.body ?? {};
+  const data = composition.data === undefined ? undefined : openCompositionData(services.conductor.compositionHost, composition, principalId, state?.body ?? {});
   const resolved = resolveLiveSections(
     {
       db: runtime.db,
@@ -607,7 +610,8 @@ function resolveLiveWidget(
     {
       principalId: principalId as never,
       composition,
-      state: state?.body ?? {},
+      state: shownState,
+      ...(data?.ok === true ? { data: data.document } : {}),
       locale: services.conductor.locale?.(principalId) ?? "vi",
     },
   );
@@ -644,7 +648,12 @@ function resolveLiveWidget(
     availability: resolved.availability,
     revision: instance.revision,
     stateRevision: state?.revision ?? 0,
-    state: state?.body ?? {},
+    state: composition.data === undefined ? (state?.body ?? {}) : shownState,
+    /*
+     * The rows of the surface's own tables as they are now, with what is proposed and what can be undone. When they
+     * cannot be read the reason comes instead: the parts that show them say so rather than looking empty.
+     */
+    ...(data === undefined ? {} : { data: data.ok ? { document: data.document } : { problem: data.problem } }),
     /*
      * The graph's values as the node holds them, bounded and typed, so a client or an agent turn reads what the surface
      * is showing without re-deriving it from a page. Data about the view, never instructions.
@@ -2142,6 +2151,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
             // The spec travels with the bundle so a historical render shows the period and template
             // it was captured with, not the defaults of whatever the live instance is doing now.
             spec: bundle.composition,
+            ...(bundle.tableRows === undefined ? {} : { tableRows: bundle.tableRows }),
             tombstone: bundle.tombstone ?? null,
             catalogDigest: bundle.catalogDigest,
           }),

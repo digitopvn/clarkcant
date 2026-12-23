@@ -68,6 +68,7 @@ import { getPreference } from "@clarkcant/core";
 import { preferredAppIntentLocale } from "./app-intents.ts";
 
 import { type ComposeDeps } from "./compose-mini-app.ts";
+import { createCompositionHost } from "./composition-host.ts";
 import { type ProjectFinderDeps } from "./project-finder.ts";
 import { resolveLocalProject, resolveProjectCorrection } from "./local-project-turn.ts";
 import { type ProjectSessionStarter, createProjectSessionStarter } from "./project-session.ts";
@@ -661,6 +662,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
       const result = validateProps(definition, props);
       return result.ok ? { ok: true } : { ok: false, problems: result.problems };
     },
+    compositionHost: createCompositionHost({ db: runtime.db, registry: catalog, locale: localeOf }),
   };
 
   const sessions = sessionStoreDepsFrom({
