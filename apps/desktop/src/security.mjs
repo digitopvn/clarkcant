@@ -66,6 +66,30 @@ export const IPC_CHANNELS = Object.freeze([
    * before either window saw it: neither window approves anything here.
    */
   "desktop:forwardWidgetPerform",
+  /*
+   * What the person points at outside this window, and a rectangle of the screen (`desktop-context-host.mjs`). One
+   * channel per verb. A page can ask for a grant or a picture and never answer for the person: the main process words
+   * and shows the question itself, and hands back a short-lived handle rather than a path.
+   */
+  "desktop:contextStatus",
+  "desktop:contextSetGrant",
+  "desktop:contextSetShortcut",
+  "desktop:contextSetExcludedApps",
+  "desktop:contextChooseScreenshotFolder",
+  "desktop:contextForgetScreenshotFolder",
+  "desktop:contextItems",
+  "desktop:contextCollectSelection",
+  "desktop:contextPickFiles",
+  "desktop:contextRecentScreenshots",
+  "desktop:contextAdoptFiles",
+  "desktop:contextPreview",
+  "desktop:contextAttach",
+  "desktop:contextSave",
+  "desktop:contextRelease",
+  "desktop:contextTargets",
+  "desktop:contextCaptureRegion",
+  "desktop:contextPickRegion",
+  "desktop:contextStop",
   "detached:perform.report",
   "detached:bootstrap",
   "detached:composition.read",

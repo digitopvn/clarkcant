@@ -12,7 +12,7 @@
  * process's channel allowlist decorative.
  */
 
-const { contextBridge, ipcRenderer } = require("electron");
+const { contextBridge, ipcRenderer, webUtils } = require("electron");
 
 const bridge = {
   openExternal(url) {
@@ -174,6 +174,58 @@ const bridge = {
   focusWindow() {
     return ipcRenderer.invoke("desktop:focusWindow");
   },
+  /**
+   * What the person points at outside this window: their selection, files, screenshots and a rectangle of the screen.
+   *
+   * Everything comes back as a handle with a short life and a description without a path. The answers have the shapes of
+   * `packages/contracts/src/desktop-context.ts`.
+   */
+  desktopContext: {
+    status: (input) => ipcRenderer.invoke("desktop:contextStatus", input),
+    setGrant: (grant, on) => ipcRenderer.invoke("desktop:contextSetGrant", { grant, on }),
+    setShortcut: (on) => ipcRenderer.invoke("desktop:contextSetShortcut", on),
+    setExcludedApps: (names) => ipcRenderer.invoke("desktop:contextSetExcludedApps", names),
+    chooseScreenshotFolder: () => ipcRenderer.invoke("desktop:contextChooseScreenshotFolder"),
+    forgetScreenshotFolder: () => ipcRenderer.invoke("desktop:contextForgetScreenshotFolder"),
+    items: () => ipcRenderer.invoke("desktop:contextItems"),
+    collectSelection: () => ipcRenderer.invoke("desktop:contextCollectSelection"),
+    pickFiles: () => ipcRenderer.invoke("desktop:contextPickFiles"),
+    recentScreenshots: (count) => ipcRenderer.invoke("desktop:contextRecentScreenshots", count),
+    /**
+     * Files dropped or pasted into the page. Only a `File` the system handed over has a path, so a page cannot name one:
+     * a `File` it made itself is left out, and an empty list is refused.
+     */
+    adoptFiles: (files) =>
+      ipcRenderer.invoke("desktop:contextAdoptFiles", Array.from(files, pathOf).filter((path) => path !== "")),
+    preview: (handle) => ipcRenderer.invoke("desktop:contextPreview", handle),
+    attach: (handle) => ipcRenderer.invoke("desktop:contextAttach", handle),
+    save: (handle) => ipcRenderer.invoke("desktop:contextSave", handle),
+    release: (handle) => ipcRenderer.invoke("desktop:contextRelease", handle),
+    targets: () => ipcRenderer.invoke("desktop:contextTargets"),
+    captureRegion: (request) => ipcRenderer.invoke("desktop:contextCaptureRegion", request),
+    pickRegion: () => ipcRenderer.invoke("desktop:contextPickRegion"),
+    stop: () => ipcRenderer.invoke("desktop:contextStop"),
+    /** Told what the summon key brought in, or why nothing came. Returns the unsubscribe. */
+    onCollected(callback) {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on("desktop:contextCollected", listener);
+      return () => ipcRenderer.removeListener("desktop:contextCollected", listener);
+    },
+    /** Told when a grant, a capability or a running capture changes. Returns the unsubscribe. */
+    onChanged(callback) {
+      const listener = (_event, payload) => callback(payload);
+      ipcRenderer.on("desktop:contextChanged", listener);
+      return () => ipcRenderer.removeListener("desktop:contextChanged", listener);
+    },
+  },
 };
+
+function pathOf(file) {
+  try {
+    return webUtils.getPathForFile(file);
+  } catch {
+    return "";
+  }
+}
 
 contextBridge.exposeInMainWorld("clarkcant", bridge);

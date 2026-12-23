@@ -70,6 +70,7 @@ export default tseslint.config(
         __dirname: "readonly",
         setTimeout: "readonly",
         clearTimeout: "readonly",
+        AbortController: "readonly",
         // A Node global since 18, and the only way this process reaches the node it serves: the detached
         // window's relay calls it with the host's own token.
         fetch: "readonly",
@@ -77,13 +78,14 @@ export default tseslint.config(
     },
   },
   {
-    // The desktop renderer runs in a browser context, not Node. It is the one .mjs file in the
-    // repository that must not be handed Node globals, and it needs the DOM ones instead.
-    files: ["apps/desktop/src/shell.mjs"],
+    // The desktop's own pages run in a browser context, not Node. They are the .mjs files in the
+    // repository that must not be handed Node globals, and they need the DOM ones instead.
+    files: ["apps/desktop/src/shell.mjs", "apps/desktop/src/region-picker-page.mjs"],
     languageOptions: {
       globals: {
         document: "readonly",
         window: "readonly",
+        HTMLButtonElement: "readonly",
       },
     },
   },
