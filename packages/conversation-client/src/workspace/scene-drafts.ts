@@ -28,6 +28,8 @@ export interface SceneDraft {
   command: SceneCommand;
   /** The page that made it: this one, or an earlier one that left it waiting. The node knows a command by both ids. */
   clientId: WorkspaceClientId;
+  /** When, in milliseconds. Pages that share a queue send it in this order: a later edit is made knowing the earlier. */
+  madeAt: number;
   /** The revision the person was looking at when they made it, counted as in `ScenePlace`. */
   seenFrom: number;
   sent: boolean;
@@ -81,8 +83,11 @@ export function webSceneDraftStorage(
   storage: TextStorage,
   key: string,
 ): SceneDraftStorage {
-  /** The commands this page has read or written here. What becomes of them is its to say; the rest are another page's. */
-  const handled = new Set<unknown>();
+  /**
+   * The commands this page has read or written in each list here. What becomes of them there is its to say; the rest are
+   * another page's. The lists are apart: another page may have been refused what this one only had waiting.
+   */
+  const handled = { drafts: new Set<unknown>(), refused: new Set<unknown>() };
   const read = () => {
     const raw = JSON.parse(storage.getItem(key) ?? "{}") as { drafts?: unknown; refused?: unknown; seen?: unknown };
     const seen = entries(raw.seen).flatMap(({ number, cursor }): ShownScene[] => {
@@ -93,13 +98,14 @@ export function webSceneDraftStorage(
     return { drafts: entries(raw.drafts), refused: entries(raw.refused), seen };
   };
   const draftId = ({ command }: Record<string, unknown>) => entries([command])[0]?.commandId;
+  const madeAtOf = ({ madeAt }: { madeAt?: unknown }): number => (typeof madeAt === "number" && Number.isFinite(madeAt) ? madeAt : 0);
   /** What other pages have put here, exactly as they wrote it. */
   const ofOthers = () => {
     try {
       const { drafts, refused, seen } = read();
       return {
-        drafts: drafts.filter((entry) => !handled.has(draftId(entry))),
-        refused: refused.filter((entry) => !handled.has(entry.commandId)),
+        drafts: drafts.filter((entry) => !handled.drafts.has(draftId(entry))),
+        refused: refused.filter((entry) => !handled.refused.has(entry.commandId)),
         seen,
       };
     } catch {
@@ -110,12 +116,12 @@ export function webSceneDraftStorage(
     load() {
       try {
         const raw = read();
-        for (const entry of raw.drafts) handled.add(draftId(entry));
-        for (const entry of raw.refused) handled.add(entry.commandId);
-        const drafts = raw.drafts.flatMap(({ command, clientId, sent }) => {
+        for (const entry of raw.drafts) handled.drafts.add(draftId(entry));
+        for (const entry of raw.refused) handled.refused.add(entry.commandId);
+        const drafts = raw.drafts.flatMap(({ command, clientId, sent, ...rest }) => {
           const made = sceneCommandSchema.safeParse(command);
           const by = workspaceClientIdSchema.safeParse(clientId);
-          return made.success && by.success ? [{ command: made.data, clientId: by.data, sent: sent === true }] : [];
+          return made.success && by.success ? [{ command: made.data, clientId: by.data, madeAt: madeAtOf(rest), sent: sent === true }] : [];
         });
         const refused = raw.refused.flatMap(({ commandId, edit, code, message }) => {
           const made = sceneCommandSchema.safeParse({ ...(edit as object), v: 1, commandId, base: SCENE_ORIGIN });
@@ -128,10 +134,10 @@ export function webSceneDraftStorage(
       }
     },
     save(stored) {
-      for (const { command } of stored.drafts) handled.add(command.commandId);
-      for (const { commandId } of stored.refused) handled.add(commandId);
+      for (const { command } of stored.drafts) handled.drafts.add(command.commandId);
+      for (const { commandId } of stored.refused) handled.refused.add(commandId);
       const others = ofOthers();
-      const drafts = [...others.drafts, ...stored.drafts];
+      const drafts = [...others.drafts, ...stored.drafts].sort((a, b) => madeAtOf(a) - madeAtOf(b));
       const refused = [...others.refused, ...stored.refused];
       const seen = mergeShownScenes(others.seen, stored.seen ?? []);
       try {
@@ -237,7 +243,7 @@ function touchedParts(state: SceneState, command: SceneCommand): TouchedPart[] {
   }
 }
 
-/** The base a draft has already. One from an earlier history has seen nothing of what the node holds now. */
+/** The base a draft has already. On a scene of an earlier history nothing was seen of what the node holds now. */
 export const ownBase = ({ command, seenFrom }: Pick<SceneDraft, "command" | "seenFrom">): ScenePlace => ({
   cursor: command.base,
   revision: seenFrom < 0 ? 0 : revisionOfCursor(command.base),

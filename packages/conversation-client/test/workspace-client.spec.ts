@@ -12,7 +12,7 @@ import {
 import { describe, expect, it } from "vitest";
 
 import { GatewayClient } from "../src/api.ts";
-import { replaceableDraft, webSceneDraftStorage, type SceneDraft } from "../src/workspace/scene-drafts.ts";
+import { replaceableDraft, webSceneDraftStorage, type SceneDraft, type StoredSceneDrafts } from "../src/workspace/scene-drafts.ts";
 import { ShownScenes, mergeShownScenes } from "../src/workspace/shown-scenes.ts";
 import {
   WorkspaceAnswerError,
@@ -153,7 +153,7 @@ describe("a node that will not read a request", () => {
 
 describe("drafts", () => {
   const draft = (edit: object, sent = false): SceneDraft =>
-    ({ command: { v: 1, commandId: "cmd_1", base: SCENE_ORIGIN, ...edit }, clientId: "client_1", seenFrom: 0, sent }) as unknown as SceneDraft;
+    ({ command: { v: 1, commandId: "cmd_1", base: SCENE_ORIGIN, ...edit }, clientId: "client_1", madeAt: 0, seenFrom: 0, sent }) as unknown as SceneDraft;
   const move = (name: string) => ({ type: "item.move", itemId: `sitem_${name}`, position: { x: 1, y: 1 } });
   const edit = (value: object) => value as SceneEdit;
 
@@ -174,15 +174,49 @@ describe("drafts", () => {
     expect(holding("{not json")).toBeUndefined();
     const good = { v: 1, commandId: "cmd_1", base: cursor(3), ...move("a") };
     const kept = holding(JSON.stringify({
-      drafts: [{ command: good, clientId: "client_1", sent: true }, { command: { ...good, type: "item.explode" }, clientId: "client_1" }, null],
+      drafts: [{ command: good, clientId: "client_1", madeAt: 7, sent: true }, { command: { ...good, type: "item.explode" }, clientId: "client_1" }, null],
       refused: [{ commandId: "cmd_2", edit: move("b"), code: "ITEM_REMOVED", message: "gone" }, { commandId: "cmd_3" }],
       seen: [{ number: 3, cursor: cursor(3) }, { number: "4", cursor: cursor(4) }, { number: 5, cursor: "5" }],
     }));
     expect(kept).toEqual({
-      drafts: [{ command: good, clientId: "client_1", sent: true }],
+      drafts: [{ command: good, clientId: "client_1", madeAt: 7, sent: true }],
       refused: [{ commandId: "cmd_2", edit: move("b"), code: "ITEM_REMOVED", message: "gone" }],
       seen: [{ number: 3, cursor: cursor(3) }],
     });
+  });
+});
+
+describe("pages that share a storage", () => {
+  const kept = new Map<string, string>();
+  const open = () => webSceneDraftStorage({ getItem: (key) => kept.get(key) ?? null, setItem: (key, value) => void kept.set(key, value), removeItem: (key) => void kept.delete(key) }, "drafts");
+  const draft = (commandId: string, madeAt: number) => ({
+    command: { v: 1, commandId, base: SCENE_ORIGIN, type: "note.edit", itemId: "sitem_a", note: commandId }, clientId: "client_1", madeAt, sent: false,
+  }) as unknown as StoredSceneDrafts["drafts"][number];
+  const refused = { commandId: "cmd_old", edit: { type: "note.edit", itemId: "sitem_a", note: "cmd_old" } as SceneEdit, code: "ITEM_REMOVED", message: "gone" };
+
+  it("leave what waits there in the order it was written, though one still holds words the other has changed since", () => {
+    kept.clear();
+    const [first, second] = [open(), open()];
+    first.save({ drafts: [draft("cmd_old", 1)], refused: [] });
+    second.load();
+    first.save({ drafts: [draft("cmd_new", 2)], refused: [] });
+    second.save({ drafts: [draft("cmd_old", 1), draft("cmd_other", 3)], refused: [] });
+    const waiting = () => open().load()?.drafts.map(({ command }) => command.commandId);
+    expect(waiting()).toEqual(["cmd_old", "cmd_new", "cmd_other"]);
+    first.save({ drafts: [draft("cmd_new", 2), draft("cmd_last", 4)], refused: [] });
+    expect(waiting()).toEqual(["cmd_new", "cmd_other", "cmd_last"]);
+  });
+
+  it("do not clear away what the other was refused because they had it waiting too", () => {
+    kept.clear();
+    const [first, second] = [open(), open()];
+    first.save({ drafts: [draft("cmd_old", 1)], refused: [] });
+    second.load();
+    first.save({ drafts: [], refused: [refused] });
+    second.save({ drafts: [], refused: [] });
+    expect(open().load()?.refused).toEqual([refused]);
+    first.save({ drafts: [], refused: [] });
+    expect(open().load()?.refused).toEqual([]);
   });
 });
 

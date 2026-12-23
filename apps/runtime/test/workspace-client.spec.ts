@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { newSceneItemId, webSceneDraftStorage, createSceneStore, createWorkspaceApi } from "../../../packages/conversation-client/src/workspace/index.ts";
 import type { SceneStore, SceneStoreOptions, SceneStoreState, TextStorage } from "../../../packages/conversation-client/src/workspace/index.ts";
-import type { SceneItem, SceneItemId, WorkspaceClientId } from "@clarkcant/contracts";
+import type { CommandId, SceneItem, SceneItemId, WorkspaceClientId } from "@clarkcant/contracts";
 import { allRows, createBackup } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -613,6 +613,154 @@ describe("a node that went back to a backup and has moved on", () => {
     expect(desktop.scene().conflicts).toMatchObject([{ field: "title", drafts: [{ value: "Named on the tablet" }] }]);
     expect(tablet.scene().items).toEqual(desktop.scene().items);
   });
+
+  it("sends what was written offline meanwhile, and asks only where somebody has written something else", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    backup();
+    tablet.store.dispatch({ type: "item.move", itemId, position: { x: 5, y: 5 } });
+    await tablet.store.flush();
+    tablet.wire.online = false;
+    const added = newSceneItemId();
+    tablet.store.dispatch({ type: "note.edit", itemId, note: "Book the night train" });
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Named on the tablet" });
+    tablet.store.dispatch({ type: "item.add", itemId: added, ...place, title: "Packing" });
+    tablet.store.dispatch({ type: "note.edit", itemId: added, note: "Socks" });
+    await tablet.store.flush();
+    goBack(desktop, tablet);
+    for (const title of ["One", "Two", "Three"]) {
+      desktop.store.dispatch({ type: "item.rename", itemId, title });
+      await desktop.store.flush();
+    }
+    tablet.wire.online = true;
+    await tablet.store.refresh();
+    expect(tablet.store.getState()).toMatchObject({ status: "live", unsent: 0, refused: [] });
+    expect(tablet.item(itemId)).toMatchObject({ title: "Three", note: "Book the night train", position: { x: 0, y: 0 } });
+    expect(tablet.item(added)).toMatchObject({ title: "Packing", note: "Socks" });
+    expect(tablet.scene().conflicts).toMatchObject([{ field: "title", current: "Three", drafts: [{ value: "Named on the tablet" }] }]);
+    await desktop.store.refresh();
+    expect(desktop.scene().items).toEqual(tablet.scene().items);
+  });
+
+  it("does an edit once whose reply was lost as it went back, whichever side of the backup it fell on", async () => {
+    const { desktop, tablet, itemId } = await twoScreens();
+    const [before, lost] = [newSceneItemId(), newSceneItemId()];
+    tablet.wire.loseReplies = true;
+    tablet.store.dispatch({ type: "item.add", itemId: before, ...place, title: "In the backup" });
+    await tablet.store.flush();
+    backup();
+    tablet.store.dispatch({ type: "item.add", itemId: lost, ...place, title: "Not in it" });
+    tablet.store.dispatch({ type: "item.rename", itemId, title: "Not in it either" });
+    await tablet.store.refresh();
+    goBack(desktop, tablet);
+    desktop.store.dispatch({ type: "item.pin", itemId, pinned: true });
+    await desktop.store.flush();
+    tablet.wire.loseReplies = false;
+    await tablet.store.refresh();
+    expect(tablet.store.getState()).toMatchObject({ status: "live", unsent: 0, refused: [], scene: { conflicts: [] } });
+    expect(tablet.scene().items.map((item) => item.title)).toEqual(["Not in it either", "In the backup", "Not in it"]);
+  });
+
+  it("does not show as done what an earlier page wrote on a scene that is gone, before the node has said", async () => {
+    const { desktop, itemId } = await twoScreens();
+    const storage = memoryStorage();
+    const open = () => screen("phone", { drafts: webSceneDraftStorage(storage, "drafts") });
+    const before = open();
+    backup();
+    for (const x of [1, 2, 3]) desktop.store.dispatch({ type: "item.move", itemId, position: { x, y: 0 } });
+    desktop.store.dispatch({ type: "item.pin", itemId, pinned: true });
+    await desktop.store.flush();
+    await before.store.refresh();
+    before.wire.online = false;
+    before.store.dispatch({ type: "note.edit", itemId, note: "Written on the train" });
+    before.store.close();
+    goBack(desktop);
+    await desktop.store.refresh();
+    desktop.store.dispatch({ type: "note.edit", itemId, note: "Written after the restore" });
+    desktop.store.dispatch({ type: "item.add", itemId: newSceneItemId(), ...place });
+    desktop.store.dispatch({ type: "item.add", itemId: newSceneItemId(), ...place });
+    await desktop.store.flush();
+
+    const after = open();
+    const shown: unknown[] = [];
+    after.store.subscribe(() => shown.push(after.store.getState().scene?.items[0]?.note));
+    await after.store.refresh();
+    // By its number the scene it was written on is newer than the note there now, which its writer never saw.
+    expect(shown).not.toContain("Written on the train");
+    expect(after.scene().conflicts).toMatchObject([{ field: "note", current: "Written after the restore", drafts: [{ value: "Written on the train" }] }]);
+  });
+
+  /** An editor stays open through all of it, or is put back by a page that reloads, and hands in the number it was opened at. */
+  it.each([["on one page", false], ["across a reload", true]])("does not mistake what an editor was opened on, %s", async (_name, reload) => {
+    const { desktop, itemId } = await twoScreens();
+    const storage = memoryStorage();
+    const open = () => screen("phone", { drafts: webSceneDraftStorage(storage, "drafts") });
+    let phone = open();
+    await phone.store.refresh();
+    backup();
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Lost" });
+    await desktop.store.flush();
+    await phone.store.refresh();
+    const opened = phone.scene().revision;
+    const reopen = async () => {
+      if (reload) {
+        phone.store.close();
+        phone = open();
+      }
+      await phone.store.refresh();
+    };
+    await reopen();
+    // Nothing has happened since: it writes over what it was opened on.
+    phone.store.dispatch({ type: "item.rename", itemId, title: "Seen, and changed" }, { baseRevision: opened });
+    await phone.store.flush();
+    expect(phone.scene()).toMatchObject({ items: [{ title: "Seen, and changed" }], conflicts: [] });
+
+    goBack(desktop, phone);
+    await desktop.store.refresh();
+    desktop.store.dispatch({ type: "item.rename", itemId, title: "Named after the restore" });
+    await desktop.store.flush();
+    expect(allRows(services.runtime.db, "SELECT revision FROM workspace_scenes")).toEqual([{ revision: opened }]);
+    // The same number to the node, and never to the editor.
+    await reopen();
+    expect(phone.scene().revision).toBeGreaterThan(opened);
+    phone.store.dispatch({ type: "item.rename", itemId, title: "From the editor" }, { baseRevision: opened });
+    await phone.store.flush();
+    expect(phone.scene()).toMatchObject({
+      items: [{ title: "Named after the restore" }], conflicts: [{ field: "title", drafts: [{ value: "From the editor" }] }],
+    });
+  });
+
+  it.each([["having read the scene since", true], ["knowing nothing of it", false]])(
+    "does not take an item away by a choice made before it, %s, though the conflict has the same id and revision", async (_name, refresh) => {
+      const { desktop, tablet, itemId } = await twoScreens();
+      const write = async (note: string) => {
+        tablet.store.dispatch({ type: "note.edit", itemId, note });
+        await tablet.store.flush();
+      };
+      desktop.wire.online = false;
+      desktop.store.dispatch({ type: "item.remove", itemId });
+      await write("Seat 1");
+      desktop.wire.online = true;
+      await desktop.store.refresh();
+      backup();
+      await write("Seat 12");
+      await desktop.store.refresh();
+      const [shown] = desktop.scene().conflicts;
+      if (shown === undefined) throw new Error("the removal met nothing");
+      goBack(desktop, tablet);
+      await tablet.store.refresh();
+      await write("Seat 30, and the only place it is written down");
+      expect(tablet.scene().conflicts).toMatchObject([{ field: "removed", conflictId: shown.conflictId, revision: shown.revision }]);
+      if (refresh) await desktop.store.refresh();
+
+      const remove = { use: "draft", commandId: shown.drafts[0]?.commandId as CommandId } as const;
+      expect(await desktop.store.resolve(shown, remove)).toMatchObject({ ok: false, code: "CONFLICT_CHANGED" });
+      expect(desktop.item(itemId).note).toBe("Seat 30, and the only place it is written down");
+      const [now] = desktop.scene().conflicts;
+      if (now === undefined) throw new Error("the conflict is gone");
+      expect(await desktop.store.resolve(now, remove)).toEqual({ ok: true });
+      expect(desktop.scene().items).toEqual([]);
+    },
+  );
 });
 
 describe("an edit the node refuses", () => {

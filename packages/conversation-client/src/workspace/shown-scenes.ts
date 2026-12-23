@@ -3,7 +3,7 @@ import { SCENE_ORIGIN, revisionOfCursor, type SceneCursor } from "@clarkcant/con
 /** A scene the node has had, and how much of what it holds now had been seen there. */
 export interface ScenePlace {
   cursor: SceneCursor;
-  /** Below zero: a scene from before the node went back to a backup. Nothing the node holds now was seen on it. */
+  /** Below zero: a scene of an earlier history, or one that may be. Nothing the node holds now is known to be seen there. */
   revision: number;
 }
 
@@ -29,18 +29,22 @@ export class ShownScenes {
   /** Lowest number first. */
   readonly #places: Map<number, ScenePlace>;
 
-  constructor(kept: readonly ShownScene[] = []) {
+  constructor(kept: Iterable<ShownScene> = []) {
     const inOrder = [...kept].sort((a, b) => a.number - b.number);
     this.#places = new Map(inOrder.map(({ number, cursor }) => [number, { cursor, revision: revisionOfCursor(cursor) }]));
   }
 
   numberOf(cursor: SceneCursor): number {
     let last = -1;
+    const revision = revisionOfCursor(cursor);
     for (const [number, place] of this.#places) {
-      if (place.cursor === cursor) return number;
+      if (place.cursor === cursor) {
+        // One an earlier page wrote down may be where the node still is.
+        if (place.revision !== revision) this.#places.set(number, { cursor, revision });
+        return number;
+      }
       last = number;
     }
-    const revision = revisionOfCursor(cursor);
     const number = Math.max(revision, last + 1);
     this.#places.set(number, { cursor, revision });
     const oldest = this.#places.keys().next().value;
@@ -56,8 +60,8 @@ export class ShownScenes {
   }
 
   /**
-   * Every scene so far is of an earlier history. Answers what moves a revision of it below zero, keeping their order:
-   * which of two edits was made knowing more still matters.
+   * Every scene so far is of an earlier history, or may be. Answers what moves a revision of it below zero, keeping their
+   * order: which of two edits was made knowing more still matters.
    */
   startOver(): (revision: number) => number {
     const past = Math.max(0, ...[...this.#places.values()].map((place) => place.revision)) + 1;
