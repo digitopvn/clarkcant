@@ -249,3 +249,24 @@ describe("what a machine that was handed work may do with it", { timeout: 60_000
     expect(tasksOn(third)).toEqual([]);
   });
 });
+
+describe("a machine whose pairing was ended", { timeout: 60_000 }, () => {
+  it("stops the work it was handed, and finds nothing allowed when it is paired again", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    await allow(gpu, onGpu, home);
+    expect((await home.ask("POST", "/mesh/tasks", there(gpu, onHome))).status).toBe(201);
+    await waitUntil(() => gpu.runs() === 1, "the task to run there");
+
+    // The owner of the machine that runs it is done with the other one.
+    expect((await gpu.ask("POST", `/peers/${identityOf(home).nodeId}/revoke`)).status).toBe(200);
+    expect(tasksOn(gpu).map((task) => task.state)).toEqual(["cancel_requested"]);
+
+    // Paired again later, it may do what it is allowed then, and nobody allowed it anything yet.
+    await pair(home, gpu, { advertise: true });
+    const again = await refusal(home, there(gpu, await conversation(home, "Lần sau"), { goal: "Something else.", node: "máy GPU" }));
+    expect(again.code).toBe("GRANT_REVOKED");
+    expect(gpu.runs()).toBe(1);
+    await allow(gpu, onGpu, home);
+    expect(getPeerAllowance(gpu.services.runtime.db, identityOf(home).nodeId)?.revokedAt).toBeUndefined();
+  });
+});
