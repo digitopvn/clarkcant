@@ -15,6 +15,8 @@ import { oneLineText } from "./text-rules.ts";
  *   steps are the whole vocabulary: set, toggle, copy, append, remove, select-field, map-field, adjust, take and count.
  * - **Feed**: a leaf reads state through one of the inputs its definition accepts: a table's or a list's query, or an
  *   exact-match filter on a table column, a list field or a chart's series, or a named calculation on a details card.
+ *   A leaf that shows rows of the surface's own tables (`composition-tables.ts`) is narrowed by any of their fields,
+ *   exactly or by a range, whatever it draws them as.
  *
  * A leaf never names a sibling. It says which state it writes and which state it reads, so two widgets are connected
  * only through a value the host holds, can check, can store with a revision and can describe to the agent.
@@ -42,7 +44,7 @@ export const MAX_GRAPH_BYTES = 16 * 1024;
 
 export const GRAPH_STEP_OPS = ["set", "toggle", "copy", "append", "remove", "select-field", "map-field", "adjust", "take", "count"] as const;
 export type GraphStepOp = (typeof GRAPH_STEP_OPS)[number];
-export const GRAPH_FEED_OPS = ["query", "filter-equals", "scale", "compare"] as const;
+export const GRAPH_FEED_OPS = ["query", "filter-equals", "filter-range", "scale", "compare"] as const;
 export type GraphFeedOp = (typeof GRAPH_FEED_OPS)[number];
 
 /** What a field of an event carries. `value` is whatever the control holds: text, a number, true/false or a list. */
@@ -83,6 +85,9 @@ export const GRAPH_EVENTS: Readonly<Record<string, Readonly<Record<string, Graph
   },
   // The feature chosen on a map, by its id; empty when the selection was cleared.
   "canvas.map@1": { "map.select": { fields: { selectedId: "string" }, echo: "selectedId" } },
+  // The row chosen on a track or among candidates, by its id; empty when the selection was cleared.
+  "canvas.track@1": { "track.select": { fields: { selectedId: "string" }, echo: "selectedId" } },
+  "canvas.picks@1": { "picks.select": { fields: { selectedId: "string" }, echo: "selectedId" } },
 };
 
 interface GraphFeedSpec {
@@ -152,6 +157,8 @@ export type GraphRule = z.infer<typeof graphRuleSchema>;
 export const graphFeedSchema = z.discriminatedUnion("op", [
   z.strictObject({ sectionId: sectionIdSchema, op: z.literal("query"), key: keySchema }),
   z.strictObject({ sectionId: sectionIdSchema, op: z.literal("filter-equals"), field: fieldSchema, key: keySchema }),
+  // Rows whose field is at least (`from`) or at most (`to`) the value: a slider over hours, a date to start from.
+  z.strictObject({ sectionId: sectionIdSchema, op: z.literal("filter-range"), field: fieldSchema, key: keySchema, side: z.enum(["from", "to"]) }),
   z.strictObject({
     sectionId: sectionIdSchema, op: z.literal("scale"), key: keySchema, label: oneLineText(80, true),
     factor: z.number(), unit: oneLineText(16, true).optional(),
@@ -250,6 +257,14 @@ function pictureIndexForKey(key: string | undefined, props?: Record<string, unkn
   return String(index) === key && isPictureIndex(index, props) ? index : null;
 }
 
+export interface GraphSection {
+  sectionId: string;
+  definitionId: string;
+  props?: Record<string, unknown>;
+  /** The fields of the surface's own rows this section shows, and what each holds. Absent when it shows none. */
+  fields?: Readonly<Record<string, string>>;
+}
+
 /**
  * Every reason a graph cannot be used with these sections.
  *
@@ -259,7 +274,7 @@ function pictureIndexForKey(key: string | undefined, props?: Record<string, unkn
  */
 export function checkCompositionGraph(
   graph: unknown,
-  sections: readonly { sectionId: string; definitionId: string; props?: Record<string, unknown> }[],
+  sections: readonly GraphSection[],
 ): string[] {
   const parsed = compositionGraphSchema.safeParse(graph);
   if (!parsed.success) {
@@ -268,6 +283,7 @@ export function checkCompositionGraph(
   const value = parsed.data;
   const problems: string[] = [];
   const definitionOf = new Map(sections.map((section) => [section.sectionId, section.definitionId]));
+  const fieldsOf = new Map(sections.map((section) => [section.sectionId, section.fields]));
   const keys = Object.keys(value.state);
 
   if (keys.length > MAX_GRAPH_KEYS) problems.push(`the graph declares ${String(keys.length)} state keys; at most ${String(MAX_GRAPH_KEYS)} are allowed`);
@@ -296,6 +312,10 @@ export function checkCompositionGraph(
       problems.push(
         `${where}: ${definitionId} does not emit "${rule.event}"${offered.length === 0 ? "; it emits nothing a graph can wire" : `; it emits ${offered.join(", ")}`}`,
       );
+      return;
+    }
+    if (rule.event === "media.select" && fieldsOf.get(rule.sectionId) !== undefined) {
+      problems.push(`${where}: a picture chosen by its position changes meaning when rows do; use canvas.picks@1, which chooses by row`);
       return;
     }
     const id = `${rule.sectionId} ${rule.event}`;
@@ -401,6 +421,26 @@ export function checkCompositionGraph(
     const definitionId = definitionOf.get(feed.sectionId);
     if (definitionId === undefined) {
       problems.push(`${where} names a section the surface does not have`);
+      return;
+    }
+    const fields = fieldsOf.get(feed.sectionId);
+    if (fields !== undefined) {
+      const type = typeOf(feed.key, where);
+      if (feed.op === "scale" || feed.op === "compare") {
+        problems.push(`${where}: a part that shows the surface's rows takes its numbers from them; add a calculated column or a total`);
+      } else if (feed.op === "query") {
+        if (type !== undefined && type !== "string") problems.push(`${where} reads ${type} "${feed.key}" as a query; a query is text`);
+      } else {
+        const holds = feed.field === "id" ? "text" : Object.hasOwn(fields, feed.field) ? fields[feed.field] : undefined;
+        if (holds === undefined) problems.push(`${where}: these rows have no field "${feed.field}"; their fields are id, ${Object.keys(fields).join(", ")}`);
+        else if (type === "string-list") problems.push(`${where} filters on a list; a filter compares one value`);
+        else if (feed.op === "filter-range" && (holds === "boolean" || type === "boolean")) problems.push(`${where}: true and false have no range`);
+        else if (type !== undefined && (type === "string" ? "text" : type) !== holds) problems.push(`${where} compares ${type} "${feed.key}" with "${feed.field}", which holds ${holds}`);
+      }
+      return;
+    }
+    if (feed.op === "filter-range") {
+      problems.push(`${where}: a range narrows only a part that shows the surface's own rows`);
       return;
     }
     const accepts = GRAPH_FEEDS[definitionId];
@@ -597,6 +637,33 @@ function filters(value: GraphValue | undefined): boolean {
   if (value === undefined) return false;
   if (typeof value === "string") return value !== "";
   if (Array.isArray(value)) return false;
+  return true;
+}
+
+/** Whether a row stays in view: it matches every filter its part reads, and holds the words searched for. */
+export function graphKeepsRow(
+  graph: CompositionGraph | undefined,
+  values: GraphValues,
+  sectionId: string,
+  row: { id: string; cells: Readonly<Record<string, string | number | boolean | null>> },
+): boolean {
+  for (const feed of graph?.feed ?? []) {
+    if (feed.sectionId !== sectionId || feed.op === "scale" || feed.op === "compare") continue;
+    const value = values[feed.key];
+    if (!filters(value)) continue;
+    if (feed.op === "query") {
+      const words = String(value).toLocaleLowerCase().split(/\s+/u).filter((word) => word !== "");
+      const text = Object.values(row.cells).filter((cell) => cell !== null).join(" ").toLocaleLowerCase();
+      if (!words.every((word) => text.includes(word))) return false;
+      continue;
+    }
+    const cell = feed.field === "id" && !Object.hasOwn(row.cells, "id") ? row.id : row.cells[feed.field] ?? null;
+    if (feed.op === "filter-equals") {
+      if (cell !== value) return false;
+    } else if (cell === null || typeof cell !== typeof value || (feed.side === "from" ? cell < (value as typeof cell) : cell > (value as typeof cell))) {
+      return false;
+    }
+  }
   return true;
 }
 
