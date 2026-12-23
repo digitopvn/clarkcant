@@ -312,6 +312,40 @@ describe("two screens writing one title", () => {
     expect(await call("GET", `/workspace/scenes/${scene.sceneId}`, undefined, { surface: "mcp" })).toMatchObject({ status: 200 });
     expect(await call("POST", path, choice)).toMatchObject({ status: 200 });
   });
+
+  it("refuses a machine surface an edit that would let go of words that wait, and applies nothing sent with it", async () => {
+    const { scene } = await openWorkspace();
+    await send(scene.sceneId, [command(add("a")), command(add("b"))]);
+    const { revision: seen } = (await openWorkspace()).scene;
+    await send(scene.sceneId, [command({ type: "note.edit", itemId: "sitem_a", note: "Desktop" }, seen)]);
+    const held = await send(scene.sceneId, [command({ type: "note.edit", itemId: "sitem_a", note: "Tablet" }, seen, "cmd_tablet")], { clientId: "client_tablet" });
+    expect(held.outcomes).toMatchObject([{ status: "conflict" }]);
+    const before = (await openWorkspace()).scene;
+    const other = { type: "item.rename", itemId: "sitem_b", title: "Program" };
+    const edit = (clientId: string, wanted: object, base = before.revision) =>
+      ({ v: 1, clientId, after: cursor(base), commands: [command(other, before.revision), command(wanted, base)] });
+    const path = `/workspace/scenes/${scene.sceneId}/commands`;
+
+    const lettingGo = {
+      "as the screen whose words wait": edit("client_tablet", { type: "note.edit", itemId: "sitem_a", note: "Program" }),
+      "as that screen, from an older scene": edit("client_tablet", { type: "note.edit", itemId: "sitem_a", note: "Program" }, seen),
+      "by writing the waiting words itself": edit("client_program", { type: "note.edit", itemId: "sitem_a", note: "Tablet" }),
+      "by taking the item off": edit("client_program", { type: "item.remove", itemId: "sitem_a" }),
+    };
+    for (const surface of MACHINE_SURFACES) {
+      for (const [how, body] of Object.entries(lettingGo)) {
+        expect(await call("POST", path, body, { surface }), `${surface} ${how}`).toMatchObject({ status: 403, body: { code: "PERSON_ONLY", surface } });
+      }
+    }
+    expect((await openWorkspace()).scene).toEqual(before);
+
+    // What it may do beside a conflict, and what the person may still do to end it.
+    const beside = await call("POST", path, edit("client_program", { type: "item.move", itemId: "sitem_a", position: { x: 9, y: 9 } }), { surface: "mcp" });
+    expect(beside).toMatchObject({ status: 200, body: { outcomes: [{ status: "applied" }, { status: "applied" }] } });
+    expect((await openWorkspace()).scene.conflicts).toMatchObject([{ drafts: [{ value: "Tablet" }] }]);
+    expect(await call("POST", path, { ...lettingGo["by writing the waiting words itself"], clientId: "client_desktop" })).toMatchObject({ status: 200 });
+    expect((await openWorkspace()).scene.conflicts).toEqual([]);
+  });
 });
 
 describe("where a screen is looking", () => {

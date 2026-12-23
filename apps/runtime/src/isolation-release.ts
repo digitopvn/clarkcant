@@ -1,4 +1,4 @@
-import { ISOLATION_QUESTION_DIGEST, type Instant, type Principal } from "@clarkcant/contracts";
+import { ISOLATION_QUESTION_DIGEST, type Instant, type Principal, type TurnOrigin } from "@clarkcant/contracts";
 import { type CoordinationDeps, decideApproval, decideExecution, readExecutionPolicy } from "@clarkcant/core";
 import { allRows, appendAuditEvent, getTask } from "@clarkcant/storage";
 
@@ -101,11 +101,13 @@ export function releaseIsolationWaiters(
 
 /**
  * Approve the cards that ask nothing but this, once the standing answer is given. One after the other: each runs its
- * command and carries its conversation on. A card whose command the policy now asks about for another reason stays.
+ * command and carries its conversation on. A card whose command the policy now asks about for another reason stays, and
+ * who asked for it can be that reason (`askedBy`): the person may have chosen since to be asked about a program's.
  */
 export async function releaseIsolationCards(
   services: Pick<NodeServices, "runtime">,
   now: Instant,
+  askedBy: (card: { conversationId: string; approvalId: string }) => TurnOrigin | undefined,
   decide: (card: { conversationId: string; approvalId: string; digest: string }) => Promise<{ ok: true } | { ok: false; message: string }>,
 ): Promise<void> {
   const { db, identity } = services.runtime;
@@ -113,10 +115,11 @@ export async function releaseIsolationCards(
   const policy = readExecutionPolicy({ db, now: () => now }, identity.ownerPrincipalId);
   for (const card of openIsolationQuestions(db, now)) {
     if (card.taskId !== undefined) continue;
+    const origin = askedBy({ conversationId: card.scope, approvalId: card.approvalId });
     const { kind } = decideExecution({
       policy,
       action: { kind: "effect", category: card.effectCategory, operationDigest: card.operationDigest },
-      intent: { kind: "interactive" },
+      intent: { kind: "interactive", ...(origin === undefined ? {} : { origin }) },
       reach: "unisolated",
     });
     if (kind !== "execute") continue;

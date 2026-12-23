@@ -244,6 +244,11 @@ người dùng đã thấy (`expectedRevision`) trong cảnh họ thấy nó (`a
 mới hơn vừa tới hoặc cảnh đó không nằm trong lịch sử của node, `409 CONFLICT_ALREADY_RESOLVED` khi người khác đã giải quyết.
 Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `base`; bố cục gần nhất hoàn tác được một lần.
 
+Một chỉnh sửa thông thường cũng có thể kết thúc xung đột: nó thay bản nháp của chính màn hình đó, viết đúng nội dung của
+một bản nháp, hoặc bỏ mục đó đi. Chỉ màn hình của người dùng được làm vậy. Khi một yêu cầu từ [bề mặt máy](#mcp) sẽ bỏ đi
+bất kỳ bản nháp nào đang chờ, kể cả bản nháp do chính nó gửi, cả yêu cầu bị từ chối với `403 PERSON_ONLY` và không phần
+nào được áp dụng.
+
 **Một mục đang hiển thị gì.** `contents` mô tả từng mục từ bản ghi của chính node, không cấp quyền, không khởi chạy và không
 lưu gì. `look` là loại của mục, dùng cho biểu tượng và cho những từ như "tấm ảnh". `name` và `summary` là chữ của chính nó,
 `null` khi không có. `state` là `ready`, `missing`, `disabled` (gói của nó đang không chạy), `incompatible` (node này chưa vẽ
