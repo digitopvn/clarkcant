@@ -21,6 +21,8 @@ import {
   projectInstructionsProblems,
 } from "@clarkcant/contracts";
 
+import { webCommand } from "./web-command.ts";
+
 /**
  * The `clarkcant` command.
  *
@@ -58,6 +60,10 @@ Commands:
   new [title]                          Create a conversation
   read <conversationId>                Print a conversation
   stop                                 Emergency stop: interrupt turns, kill running work
+  web code [--label <name>] [--origin <url>]
+                                       A single-use link that signs a browser in to this node
+  web sessions                         Browsers signed in to this node
+  web revoke <id> | --all              Sign one browser out, or every one
   api <METHOD> <path> [jsonBody]       Call any REST route except a person's decision
   mcp                                  Serve MCP over stdio, bridged to the node's /mcp
   discover                             Print the node's discovery document
@@ -80,8 +86,8 @@ interface Parsed {
 function parseArgs(argv: string[]): Parsed {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
-  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation"]);
-  const switches = new Set(["json", "h", "help"]);
+  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation", "label", "origin"]);
+  const switches = new Set(["json", "h", "help", "all"]);
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] ?? "";
     if (arg === "--") {
@@ -303,6 +309,24 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         const result = await call(method.toUpperCase(), path, payload, { [MACHINE_SURFACE_HEADER]: "cli-api" });
         io.stdout(`${typeof result.body === "string" ? result.body : JSON.stringify(result.body, null, 2)}\n`);
         return result.status < 400 ? 0 : 1;
+      }
+      case "web": {
+        const named = (name: string): string | undefined => {
+          const value = flags.get(name);
+          return typeof value === "string" ? value : undefined;
+        };
+        return await webCommand({
+          rest,
+          label: named("label"),
+          origin: named("origin"),
+          all: flags.has("all"),
+          call,
+          expectOk,
+          print,
+          refuse: (message) => {
+            throw new CliError(message);
+          },
+        });
       }
       case "ask":
         return await ask(rest, flags, { connection, io, call, expectOk, doFetch, asJson });
