@@ -359,7 +359,7 @@ export const MESSAGES_SETTINGS_VI = {
     "Mặc định. Agent chỉ sửa được tệp trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, nhưng lệnh không có internet, và nó vẫn dùng được những công cụ bạn đã kết nối với nó.",
   "settings.control.agents.posture.own-copy.label": "Tự do trong bản sao của nó",
   "settings.control.agents.posture.own-copy.note":
-    "Agent chạy lệnh và bài kiểm thử mà không hỏi bạn từng lệnh, và máy này giữ nó trong bản sao của nó. Nó không mở được dự án khác, dữ liệu riêng của Clark, hay khóa và mật khẩu lưu thành tệp, và không commit hay sửa được lịch sử Git. Nó dùng được internet và các chương trình đang chạy trên máy này, phần đăng nhập và các phiên cũ của chính nó, cùng bộ nhớ đệm tải về dùng chung với công cụ khác của bạn. Trên máy Mac, nó vẫn với tới được Keychain của bạn.",
+    "Agent chạy lệnh và bài kiểm thử mà không hỏi bạn từng lệnh, và máy này giữ nó trong bản sao của nó. Nó không mở được dự án khác, dữ liệu riêng của Clark, hay khóa và mật khẩu lưu thành tệp, và không commit hay sửa được lịch sử Git. Nó dùng được internet và các chương trình đang chạy trên máy này, cùng phần đăng nhập, ghi chú và các phiên cũ của chính nó. Nó cũng sửa được bộ nhớ đệm tải về mà công cụ khác của bạn dùng để cài đặt, kể cả gói mà dự án khác đang dùng. Trên máy Mac, nó vẫn với tới được Keychain của bạn.",
   "settings.control.agents.posture.full-access.label": "Toàn quyền trên máy này",
   "settings.control.agents.posture.full-access.note":
     "Agent chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu với quyền của bạn mà không hỏi. Chính sách ở trên vẫn quyết định việc khởi động nó.",
@@ -994,7 +994,7 @@ export const MESSAGES_SETTINGS_EN = {
     "The default. An agent changes files only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, but its commands have no internet, and it can still use the tools you connected to it.",
   "settings.control.agents.posture.own-copy.label": "Free in its own copy",
   "settings.control.agents.posture.own-copy.note":
-    "An agent runs commands and tests without asking you about each one, and this machine keeps it in its copy. It can’t open your other projects, Clark’s own data, or keys and passwords kept as files, and it can’t commit or change Git history. It can use the internet and programs running on this machine, its own sign-in and past sessions, and the download caches it shares with your other tools. On a Mac, your Keychain stays within its reach.",
+    "An agent runs commands and tests without asking you about each one, and this machine keeps it in its copy. It can’t open your other projects, Clark’s own data, or keys and passwords kept as files, and it can’t commit or change Git history. It can use the internet and programs running on this machine, and its own sign-in, notes and past sessions. It can also change the download caches your other tools install from, including packages your other projects already use. On a Mac, your Keychain stays within its reach.",
   "settings.control.agents.posture.full-access.label": "Full access to this machine",
   "settings.control.agents.posture.full-access.note":
     "An agent can run any command, use the network and change files anywhere with your own rights, without asking. The policy above still decides whether it starts.",
