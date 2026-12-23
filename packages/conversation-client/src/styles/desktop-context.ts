@@ -56,7 +56,7 @@ pre.cc-desk-preview { padding: var(--cc-space-sm); overflow: auto; white-space: 
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-card);
 }
 .cc-orb-tray-heading { flex: 1 1 auto; margin: 0; font-size: var(--cc-text-body-sm); font-weight: 600; }
-.cc-orb-tray .cc-desk-items { display: flex; flex-direction: column; gap: var(--cc-space-xs); margin-top: var(--cc-space-sm); max-height: 34vh; overflow: auto; overscroll-behavior: contain; }
+.cc-orb-tray .cc-desk-items { display: flex; flex-direction: column; gap: var(--cc-space-xs); margin-top: var(--cc-space-sm); max-height: max(120px, 30vh); overflow: auto; overscroll-behavior: contain; }
 .cc-orb-tray .cc-desk-items > li {
   padding: var(--cc-space-xs) var(--cc-space-sm); border: 1px solid var(--cc-border-strong, var(--cc-border)); border-radius: var(--cc-radius-button);
   background: var(--cc-window);
@@ -66,7 +66,8 @@ pre.cc-desk-preview { padding: var(--cc-space-sm); overflow: auto; white-space: 
 .cc-orb-tray li[data-tray-pinned] .cc-tray-state { font-weight: 600; }
 .cc-orb-tray .cc-desk-actions { margin-top: var(--cc-space-sm); }
 .cc-orb-tray > .cc-panel-note { margin-top: var(--cc-space-sm); }
-.cc-orb-tray-talk { width: 100%; margin-top: var(--cc-space-sm); justify-content: center; }
+/* The next step stays in sight when the list and the Orb are taller than the window. */
+.cc-orb-tray-talk { position: sticky; bottom: var(--cc-space-sm); width: 100%; margin-top: var(--cc-space-sm); justify-content: center; box-shadow: 0 0 0 var(--cc-space-sm) var(--cc-elevated); }
 .cc-orb-tray-ways { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--cc-space-sm); font-size: var(--cc-text-label); color: var(--cc-text-muted); }
 .cc-orb-tray-add {
   min-height: 32px; padding: 0 var(--cc-space-sm); font: inherit; color: var(--cc-text-muted);
@@ -77,7 +78,8 @@ pre.cc-desk-preview { padding: var(--cc-space-sm); overflow: auto; white-space: 
 .cc-orb-tray-wrap > .cc-desk-panel { width: 100%; box-sizing: border-box; margin-top: 0; text-align: start; font-size: var(--cc-text-body-sm); }
 .cc-orb-tray-wrap > .cc-desk-panel .cc-panel-note { margin: 0; }
 /* The Orb gives way to what it is about, and stays the one thing it is. */
-.cc-voice-body:has([data-orb-tray]) .cc-voice-orb, .cc-voice-body:has(.cc-voice-answer) .cc-voice-orb { zoom: .58; }
+.cc-voice-body:has([data-orb-tray]) .cc-voice-orb { zoom: .58; }
+.cc-voice-body:has(.cc-voice-answer) .cc-voice-orb { zoom: .42; }
 .cc-voice-trouble { display: flex; flex-direction: column; align-items: center; gap: var(--cc-space-sm); }
 .cc-voice-answer { width: min(100%, 44rem); text-align: start; }
 .cc-voice-speaker::before, .cc-voice-tray-count::before { content: "·"; margin-inline-end: var(--cc-space-xs); }

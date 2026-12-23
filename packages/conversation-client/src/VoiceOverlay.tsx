@@ -907,7 +907,7 @@ export function VoiceOverlay({
           {selectedProject && live && !muted && !latestUser && (
             <p className="cc-voice-sub" role="status">{t("voice.projectHint")}</p>
           )}
-          {live && state !== "connecting" && ((!picking && !selectedProject) || muted) && <p className="cc-voice-sub">{muted ? t(mutedWhileHidden ? "tray.hiddenMic" : "voice.sub.muted") : t("voice.sub.active")}</p>}
+          {live && state !== "connecting" && ((!picking && !selectedProject && answer === undefined && !(trayNow !== undefined && trayNow.items > 0)) || muted) && <p className="cc-voice-sub">{muted ? t(mutedWhileHidden ? "tray.hiddenMic" : "voice.sub.muted") : t("voice.sub.active")}</p>}
           {picking ? (
             <VoiceFilePicker
               files={selectedFiles}
@@ -918,8 +918,8 @@ export function VoiceOverlay({
               onPick={(id, eventTime) => sessionRef.current?.pickAttachment?.(id, eventTime) === true}
             />
           ) : filenames.length > 0 && (
-            // The tray under the Orb lists the same files, so while it does this is only for a screen reader.
-            <p className={fileState === "pending" && trayNow !== undefined && trayNow.items > 0 ? "cc-sr-only" : "cc-voice-sub"} role="status" id={fileNoteId} data-voice-attachments={fileState}>
+            // The tray under the Orb lists the same files, and an answer needs the room: then this is only for a screen reader.
+            <p className={answer !== undefined || (fileState === "pending" && trayNow !== undefined && trayNow.items > 0) ? "cc-sr-only" : "cc-voice-sub"} role="status" id={fileNoteId} data-voice-attachments={fileState}>
               {t(filenames.length === 1 ? "voice.fileOne" : "voice.fileMany")
                 .replace("{count}", String(filenames.length))}
               {" · "}<bdi>{filenames.join(", ")}</bdi>{" · "}
