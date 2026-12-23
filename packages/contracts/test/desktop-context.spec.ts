@@ -5,7 +5,7 @@ import {
   desktopCapabilityReportsSchema,
   desktopContextRefSchema,
   desktopGrantsSchema,
-  desktopRefExpired,
+  desktopRefExpiresAt,
   regionCaptureRequestSchema,
   withoutDesktopContext,
 } from "../src/desktop-context.ts";
@@ -60,9 +60,8 @@ describe("a reference", () => {
     expect(desktopContextRefSchema.safeParse({ ...reference, region }).success).toBe(false);
   });
 
-  it("is past its life at the moment its time is up", () => {
-    const from = Date.parse(reference.observedAt);
-    expect([999, 1_000].map((after) => desktopRefExpired(reference, from + after))).toEqual([false, true]);
+  it("stops working when its time is up, counted from when it was seen", () => {
+    expect(desktopRefExpiresAt(reference) - Date.parse(reference.observedAt)).toBe(reference.ttlMs);
   });
 });
 

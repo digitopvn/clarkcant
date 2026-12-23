@@ -87,6 +87,15 @@ function moved(rect, x, y) {
   return { ...rect, x: rect.x + x, y: rect.y + y };
 }
 
+/** A rectangle cut off at the right and bottom edge of a picture. @param {Rect} rect @param {{ width: number, height: number }} picture */
+function endingWithin(rect, picture) {
+  return {
+    ...rect,
+    width: Math.min(rect.width, picture.width - rect.x),
+    height: Math.min(rect.height, picture.height - rect.y),
+  };
+}
+
 /** Where a display is on the desktop the window list speaks about. @param {DisplayPlace} display @param {"dip" | "px"} plane */
 export function displayOnPlane(display, plane) {
   return plane === "px" ? display.pixelBounds : display.bounds;
@@ -145,7 +154,12 @@ export function resolveRegion(request, inventory) {
     if (display === undefined) return refuse("TARGET_CLOSED");
     const perUnit = unit === "dip" ? display.scaleFactor : 1;
     if (!sameScale(request.scale, perUnit)) return refuse("GEOMETRY_CHANGED");
-    return onDisplay(display, undefined, scaled(request.rect, perUnit), inventory.plane);
+    const { width, height } = display.bounds;
+    const image = scaled(request.rect, perUnit);
+    // 1280 pixels at 150% are 853.33 dips, which the system may report as 854: a display chosen whole would then reach
+    // past its own last pixel. Up to the size it was reported with, the rectangle ends where the pixels do.
+    const whole = unit === "dip" && contains({ x: 0, y: 0, width, height }, request.rect);
+    return onDisplay(display, undefined, whole ? endingWithin(image, display.pixelBounds) : image, inventory.plane);
   }
 
   const window = inventory.windows.find((entry) => entry.id === space.windowId);

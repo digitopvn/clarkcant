@@ -52,6 +52,16 @@ describe("rectangles measured on a display", () => {
   });
 
   it.each([
+    [853, 533, 1279, 799],
+    [854, 534, 1280, 800],
+  ])("a display chosen whole ends at its last pixel, whichever way its size was rounded: %i by %i dips", (width, height, right, bottom) => {
+    const uneven = { id: "1", bounds: rect(0, 0, width, height), pixelBounds: rect(0, 0, 1280, 800), scaleFactor: 1.5, rotation: 0 };
+    const inventory = { plane: "px" as const, displays: [uneven], windows: [] };
+    expect(resolveRegion(onDisplay("1", "dip", 1.5, rect(0, 0, width, height)), inventory)).toMatchObject({ ok: true, imageRect: rect(0, 0, right, bottom) });
+    expect(resolveRegion(onDisplay("1", "dip", 1.5, rect(0, 0, width + 1, height)), inventory)).toEqual({ ok: false, refused: "OUT_OF_BOUNDS" });
+  });
+
+  it.each([
     ["one pixel past the right edge", onDisplay("1", "px", 1, rect(1, 0, 1920, 10)), "OUT_OF_BOUNDS"],
     ["starting left of the display", onDisplay("2", "dip", 1, rect(-1, 0, 10, 10)), "OUT_OF_BOUNDS"],
     ["a display that was unplugged", onDisplay("9", "dip", 1, rect(0, 0, 10, 10)), "TARGET_CLOSED"],

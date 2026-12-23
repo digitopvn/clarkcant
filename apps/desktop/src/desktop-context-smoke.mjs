@@ -176,6 +176,19 @@ export async function runDesktopContextSmoke({ window, context, answers }) {
     check("a window that moves while the picture is taken is refused", during.refused === "GEOMETRY_CHANGED", during);
 
     const again = await windowNamed("notes.txt");
+    // What the lists of windows and displays ask for: all of one, in the size it was reported with.
+    const wholeWindow = await call("captureRegion", windowRequest(again, { x: 0, y: 0, ...again.size }));
+    const [all] = wholeWindow.collection?.items ?? [];
+    const allWrong = all === undefined ? wholeWindow : await wrongPixels(all.handle, all.region, editor, 1);
+    check("a whole window is that window, to its last pixel", allWrong === 0 && all.region.width === editor.width && all.region.height === editor.height, allWrong);
+    const [one] = (await call("targets")).displays;
+    const wholeDisplay = await call("captureRegion", {
+      space: { kind: "display", displayId: one.displayId }, unit: "dip", origin: "top-left", scale: one.scaleFactor,
+      rect: { x: 0, y: 0, width: one.bounds.width, height: one.bounds.height }, geometryRevision: one.geometryRevision,
+    });
+    const screenshot = wholeDisplay.collection?.items[0]?.region;
+    check("a whole display is captured when it is asked for", screenshot?.rect.x === 0 && screenshot.width >= one.bounds.width * one.scaleFactor - one.scaleFactor, wholeDisplay);
+
     const coverId = await app("open", { x: 150, y: 90, width: 120, height: 90, title: "chat", app: "Chat", seed: 2 });
     const covered = await call("captureRegion", windowRequest(again, wanted));
     check("a window partly under another app is refused", covered.refused === "OCCLUDED", covered);

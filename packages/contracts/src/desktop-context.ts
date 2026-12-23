@@ -221,7 +221,7 @@ export const regionProvenanceSchema = z.strictObject({
 });
 export type RegionProvenance = z.infer<typeof regionProvenanceSchema>;
 
-/** A reference to something on the desktop. The field names are those of the shared resource reference (#785). */
+/** A reference to something on the desktop. The field names are the ones the shared resource reference uses, so the two join. */
 export const desktopContextRefSchema = z
   .strictObject({
     version: z.literal(DESKTOP_CONTEXT_VERSION),
@@ -248,9 +248,9 @@ export const desktopContextRefSchema = z
   });
 export type DesktopContextRef = z.infer<typeof desktopContextRefSchema>;
 
-/** Whether a reference is past its life. The host decides; a client uses this to stop offering it. */
-export function desktopRefExpired(ref: Pick<DesktopContextRef, "observedAt" | "ttlMs">, now: number = Date.now()): boolean {
-  return now >= Date.parse(ref.observedAt) + ref.ttlMs;
+/** The moment a reference stops working. The host decides; a client uses this to stop offering it. */
+export function desktopRefExpiresAt(ref: { observedAt: string; ttlMs: number }): number {
+  return Date.parse(ref.observedAt) + ref.ttlMs;
 }
 
 /** Why something selected was left out. */
