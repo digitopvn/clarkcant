@@ -14,13 +14,18 @@ import {
  *   - https://learn.chatgpt.com/docs/developer-commands?surface=cli (`codex --version`)
  *
  * `codex exec --json` streams events but takes no guidance and hands no question to a host, which is why the app server
- * is used. Restricted: the workspace-write sandbox with the working copy as its only writable root and no network, and
- * `on-request` approvals, so whatever would go past that is put to the person. The page does not describe the fields
- * of its token updates, so usage is not recorded and that trait stays unknown.
+ * is used. Restricted: commands run in the workspace-write sandbox, which writes in the working copy and in the run's own
+ * temporary folder and has no network, with `on-request` approvals, so whatever would go past that is put to the person.
+ * They are named as the reviewer because Codex otherwise lets a model answer in their place. The sandbox does not limit
+ * what is read, and it does not hold the MCP servers and apps the person set up in Codex. The page does not describe the
+ * fields of its token updates, so usage is not recorded and that trait stays unknown.
  */
 
 /** A request past this without an answer means the server is not going to give one. */
 const ANSWER_MS = 60_000;
+
+/** The longest command or list of files put to the person. A longer one is refused: a yes covers what they could read. */
+const MAX_ASKED_CHARS = 4_000;
 
 const CLIENT = { name: "clarkcant", title: "ClarkCant", version: "1" } as const;
 
@@ -126,6 +131,8 @@ class CodexSession implements AgentSession {
   #threadId: string | undefined;
   #turnId: string | undefined;
   #lastMessage = "";
+  /** The files each proposed change is about, by item. The question about a change carries only the item's id. */
+  readonly #changes = new Map<string, string>();
   #settled: AgentOutcome | undefined;
   #closed = false;
 
@@ -158,6 +165,19 @@ class CodexSession implements AgentSession {
       case "turn/started": {
         const { id } = record(params.turn);
         if (typeof id === "string") this.#turnId ??= id;
+        return;
+      }
+      case "item/started": {
+        const item = record(params.item);
+        const paths = (Array.isArray(item.changes) ? item.changes : []).flatMap((change) => {
+          const { path, kind } = record(change);
+          // A file that is moved is written where it goes, which is the part a person has to see.
+          const { move_path: moved } = record(kind);
+          return moved === null || moved === undefined ? [path] : [path, moved];
+        });
+        if (item.type === "fileChange" && typeof item.id === "string" && paths.length > 0 && paths.every((path) => typeof path === "string")) {
+          this.#changes.set(item.id, paths.join(", "));
+        }
         return;
       }
       case "item/completed": {
@@ -210,11 +230,9 @@ class CodexSession implements AgentSession {
     const review = mode === "review";
     const full = posture === "full-access" && !review;
     const approvalPolicy = review || full ? "never" : "on-request";
-    const access = {
-      cwd,
-      approvalPolicy,
-      sandbox: review ? "read-only" : full ? "danger-full-access" : "workspace-write",
-    };
+    // Opened able to write, Codex marks the project as trusted in the person's own settings, for good, and loads what the
+    // repository configures, which it runs outside the sandbox. So a thread opens reading, and its turn says what it may do.
+    const access = { cwd, approvalPolicy, approvalsReviewer: "user", sandbox: "read-only" };
     let opened: Record<string, unknown>;
     try {
       opened = resume === undefined
@@ -235,13 +253,14 @@ class CodexSession implements AgentSession {
     this.#threadId = threadId;
     this.#observer.session(threadId);
     const { turn } = await this.#requests.ask("turn/start", {
-      threadId, cwd, approvalPolicy,
+      threadId, cwd, approvalPolicy, approvalsReviewer: "user",
       input: [{ type: "text", text: prompt }],
       sandboxPolicy: review
         ? { type: "readOnly" }
         : full
           ? { type: "dangerFullAccess" }
-          : { type: "workspaceWrite", writableRoots: [cwd], networkAccess: false },
+          // The shared temporary folder is out; TMPDIR is this run's own (see `runAgentProcess`).
+          : { type: "workspaceWrite", writableRoots: [cwd], networkAccess: false, excludeSlashTmp: true, excludeTmpdirEnvVar: false },
     });
     const turnId = record(turn).id;
     if (typeof turnId !== "string") throw new Refused(undefined);
@@ -273,7 +292,7 @@ class CodexSession implements AgentSession {
       case "item/commandExecution/requestApproval": {
         const network = record(params.networkApprovalContext);
         const host = text(network.host, 253);
-        const command = text(Array.isArray(params.command) ? params.command.join(" ") : params.command, 1_000);
+        const command = whole(Array.isArray(params.command) ? params.command.join(" ") : params.command);
         const target = host ?? command;
         // A question that names nothing cannot be answered by someone who has to decide what they are allowing.
         const allowed = mine && target !== undefined && await this.#observer.ask({
@@ -289,8 +308,9 @@ class CodexSession implements AgentSession {
       case "item/fileChange/requestApproval": {
         // `grantRoot` asks for a folder for the rest of the session, which is more than one decision can cover.
         const root = text(params.grantRoot, 1_000);
-        const allowed = mine && root === undefined && await this.#observer.ask({
-          kind: "files", ...optional("reason", text(params.reason, 500)),
+        const target = whole(this.#changes.get(String(params.itemId)));
+        const allowed = mine && root === undefined && target !== undefined && await this.#observer.ask({
+          kind: "files", target, ...optional("reason", text(params.reason, 500)),
         });
         if (!allowed) this.#observer.refused();
         reply({ decision: allowed ? "accept" : "decline" });
@@ -314,6 +334,11 @@ class CodexSession implements AgentSession {
     this.#settled = outcome;
     this.#channel.finish();
   }
+}
+
+/** What a yes would cover, only when all of it can be shown. */
+function whole(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= MAX_ASKED_CHARS ? text(value) : undefined;
 }
 
 function optional<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {
