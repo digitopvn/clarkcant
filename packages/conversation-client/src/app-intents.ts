@@ -41,6 +41,7 @@ import {
 
 import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import type { LensIntent } from "./lens/lens-controller.ts";
+import type { TrayCommand } from "./orb-tray/use-context-tray.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
 
@@ -159,6 +160,11 @@ export interface AppIntentHost {
   /** Puts numbers on what is shown, chooses by them, goes back a choice, or puts them away. */
   lens?(intent: LensIntent): HostEffect;
   /**
+   * Attach, take out, clear, pin or unpin what is in the context tray: the function the tray's own buttons call.
+   * Resolves to what was done and throws why it was not - an empty tray, a place with nothing in it, a file that changed.
+   */
+  tray?(command: TrayCommand): HostEffect;
+  /**
    * Opens the tools the person saved: on the one named, or on the several that fit what was asked for, so the person says
    * which. Optional for the reason the library is.
    */
@@ -244,6 +250,12 @@ function missingCapabilitySay(intent: AppIntent): string {
     case "lens.undo":
     case "lens.close":
       return catalog["shell.intent.notLens"];
+    case "tray.attach":
+    case "tray.remove":
+    case "tray.clear":
+    case "tray.pin":
+    case "tray.unpin":
+      return catalog["tray.refused.empty"];
     case "tools.open":
     case "tools.save":
       return catalog["savedTools.intent.unavailable"];
@@ -383,6 +395,12 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
     case "lens.undo":
     case "lens.close":
       return host.lens?.({ ...intent, kind: intent.kind });
+    case "tray.attach":
+    case "tray.remove":
+    case "tray.clear":
+    case "tray.pin":
+    case "tray.unpin":
+      return host.tray?.({ kind: intent.kind, trayPosition: intent.trayPosition, trayThing: intent.trayThing });
     case "window.expand":
       return host.expandWindow?.();
     case "window.minimise":
@@ -480,6 +498,12 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
     case "lens.undo":
     case "lens.close":
       return host.lens !== undefined;
+    case "tray.attach":
+    case "tray.remove":
+    case "tray.clear":
+    case "tray.pin":
+    case "tray.unpin":
+      return host.tray !== undefined;
     case "tools.open":
       return host.openSavedTools !== undefined;
     case "tools.save":

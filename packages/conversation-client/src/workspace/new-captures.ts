@@ -6,10 +6,13 @@ import type { TurnCaptures } from "./turn-screen.ts";
 /**
  * "Mấy ảnh vừa chụp": the newest pictures in the one folder the person allowed, stored as files of the conversation.
  *
- * With a number it is that many. Without one it is what was taken in the last quarter of an hour, since "just now" is
- * not last week. Clark never learns where the folder is, and with the permission off nothing is looked at.
+ * Without a number it is what was taken in the last quarter of an hour, since "just now" is not last week. With one it is
+ * that many and may reach back for them, but never past a day: an older picture is not one that was just taken, and
+ * nobody asked for it to be sent anywhere. Clark never learns where the folder is, and with the permission off nothing is looked at.
  */
 const JUST_NOW_MS = 15 * 60_000;
+/** As far back as the desktop looks by age. */
+const LATELY_MS = 24 * 60 * 60_000;
 
 type Store = (file: File) => Promise<string>;
 
@@ -17,7 +20,7 @@ const refused = (why: TurnCaptureRefusal): TurnCaptures => ({ attachmentIds: [],
 
 export async function newCaptures(desktop: Pick<DesktopContextClient, "recentScreenshots" | "attach" | "release"> | undefined, count: number | null, store: Store): Promise<TurnCaptures> {
   if (desktop === undefined) return refused("unsupported");
-  const answer = await desktop.recentScreenshots(count ?? TURN_SCENE_LIMITS.captures, count === null ? JUST_NOW_MS : undefined);
+  const answer = await desktop.recentScreenshots(count ?? TURN_SCENE_LIMITS.captures, count === null ? JUST_NOW_MS : LATELY_MS);
   if (!answer.ok) {
     if (answer.refused === "NO_FOLDER" || answer.refused === "GRANT_MISSING") return refused("off");
     if (answer.refused === "NOTHING_SELECTED") return refused("none");

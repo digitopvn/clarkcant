@@ -79,9 +79,11 @@ import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import { ChatSurface } from "./canvas/chat-surface.tsx";
 import { LiveSurfacesProvider } from "./canvas/live-surfaces.tsx";
 import { useCanvas } from "./canvas/use-canvas.ts";
-import { readyAttachmentIds } from "./attachments.ts";
+import { readyAttachmentIds, voiceAttachments } from "./attachments.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { LensOverlay } from "./lens/lens-overlay.tsx";
+import { OrbAnswer, orbAnswer } from "./orb-tray/orb-answer.tsx";
+import { useContextTray, type TrayCommand } from "./orb-tray/use-context-tray.ts";
 import { PhoneWork } from "./workspace/projection/phone-work.tsx";
 import { useScreenShape } from "./workspace/projection/screen-shape.ts";
 import { ScreensNotice } from "./workspace/projection/screens-notice.tsx";
@@ -243,15 +245,16 @@ export function Conversation({
   canvas.chat.current = { conversationId, messages: blocks };
   const pins = timeline?.pins ?? [];
   const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
-  // What is open on its own comes before what is only chosen on the canvas beside it.
-  const expandedMiniApp = canvas.presented === undefined && focusedInstanceId !== undefined && instanceById.get(focusedInstanceId)?.definitionId === COMPOSED ? focusedInstanceId : undefined;
+  // What is open on its own comes before what is only chosen on the canvas beside it, but not when the canvas covers it.
+  const chatCovered = canvas.open && canvas.place === "instead";
+  const expandedMiniApp = !chatCovered && canvas.presented === undefined && focusedInstanceId !== undefined && instanceById.get(focusedInstanceId)?.definitionId === COMPOSED ? focusedInstanceId : undefined;
   const miniAppNow = useRef<string | undefined>(undefined);
   miniAppNow.current = expandedMiniApp ?? canvas.miniApp;
   const openMiniApp = useCallback(() => miniAppNow.current, []);
 
   const { heroPhase, shell, heroOrb, composerWrap, orbPlacement, beginHeroExit, resetHero } = useHeroOrbLayout(
     blocks.length,
-    canvas.open && canvas.place === "instead",
+    chatCovered,
   );
 
   /**
@@ -319,6 +322,20 @@ export function Conversation({
     t: localeState.t,
   });
 
+  /**
+   * The context tray: these chips, and what the desktop brought in and nobody attached yet. Taking a file out here also
+   * takes it out of what the open microphone is about, which only a session that is choosing files cannot follow.
+   */
+  const pickingFiles = useRef<readonly string[]>([]);
+  const takeChip = useCallback((id: string): void => {
+    if (pickingFiles.current.includes(id)) closeVoice.current();
+    removeChip(id);
+  }, [removeChip]);
+  const closeVoice = useRef<() => void>(() => undefined);
+  const contextTray = useContextTray({ chips, dispatchChips, addFiles, removeChip: takeChip, locale: localeState.locale, t: localeState.t });
+  const trayCount = useRef(0);
+  trayCount.current = contextTray.count;
+
   useSavedDraft({ enabled: client.isWebSession, client, conversationId, text: draft, chips, remembered: remembered.chips, dispatchChips });
 
   /** The chips as last drawn, for a send whose late answer has to know which were attached since (`readChips`). */
@@ -376,6 +393,7 @@ export function Conversation({
     carryChips: carryOver,
     chosenReferences: references.chosen,
     openMiniApp,
+    trayItems: () => trayCount.current,
     onReferencesSent: references.clear,
     beginHeroExit,
     resetHero,
@@ -435,6 +453,8 @@ export function Conversation({
     websiteReview,
     websiteEdit,
     openVoiceWithFiles,
+    talkAboutFiles,
+    voiceSessionKey,
     compactSurface,
     openVoice,
     scheduleVoiceRefresh,
@@ -465,6 +485,46 @@ export function Conversation({
     open: openVoice,
   });
   const { talk } = screens;
+  closeVoice.current = () => setVoiceOpen(false);
+  pickingFiles.current = selectedFiles?.pickWhileSpeaking === true ? selectedFiles.chipIds : [];
+  /*
+   * Asking out loud about what is in the tray. The ordinary microphone never carries a file, so this opens a session that
+   * does, once everything asked for is with the message. It takes the place of an ordinary one that is already open.
+   */
+  const [talkAsked, setTalkAsked] = useState(false);
+  useEffect(() => {
+    if (!talkAsked || chips.some((chip) => chip.state === "checking")) return;
+    setTalkAsked(false);
+    const files = voiceAttachments(chips.filter((chip) => chip.state === "ready"));
+    if (files !== undefined) talkAboutFiles(files);
+  });
+  const { press: pressTray, run: runTray } = contextTray;
+  const suggestedCount = contextTray.rows.filter((row) => row.state === "suggested").length;
+  const talkAboutTray = (): void => {
+    if (suggestedCount === 0) {
+      setTalkAsked(true);
+      return;
+    }
+    // One press, and its words say both: attach these and listen. What could not be attached is said in the tray instead.
+    void pressTray({ kind: "tray.attach" }).then((attached) => {
+      if (attached) setTalkAsked(true);
+    });
+  };
+  const microphoneOn = useRef(false);
+  const [listening, setListening] = useState(false);
+  const onMicrophone = useCallback((on: boolean) => {
+    microphoneOn.current = on;
+    setListening(on);
+  }, []);
+  const voiceFollowsTray = selectedFiles !== undefined && selectedFiles.pickWhileSpeaking !== true;
+  const followsTray = useRef(voiceFollowsTray);
+  followsTray.current = voiceFollowsTray;
+  /** The same commands typed or said. "Attach these", said to an open microphone, is about what is said next. */
+  const commandTray = useCallback(async (command: TrayCommand): Promise<string> => {
+    const said = await runTray(command);
+    if (command.kind === "tray.attach" && microphoneOn.current && !followsTray.current) setTalkAsked(true);
+    return said;
+  }, [runTray]);
 
   const voiceReply = visibleVoiceReply(spoken, blocks);
   // Both streams follow the same reader's choice. A spoken reply never owns the typed send's busy state.
@@ -498,6 +558,7 @@ export function Conversation({
     client,
     canvas: canvas.intents,
     lens: turnScreen.lens,
+    tray: commandTray,
     conversationId,
     replying: busy,
     restartSession,
@@ -691,6 +752,14 @@ export function Conversation({
     },
     [appIntents.setIntentNotice, canvas.controller, turnScreen.lens],
   );
+
+  // What Clark answered while the chat is closed, or still waits to be told, is on the Orb with the buttons it has here.
+  const orbOpenedAfter = useRef<string | undefined>(undefined);
+  if (!voiceOpen) orbOpenedAfter.current = blocks.at(-1)?.messageId;
+  const answered = voiceOpen ? orbAnswer(blocks, orbOpenedAfter.current, blockActions.answeredQuestions ?? []) : undefined;
+  const readyChips = chips.filter((chip) => chip.state === "ready");
+  const trayFiles = voiceAttachments(readyChips);
+  const trayNow = { items: contextTray.count, attachmentIds: trayFiles?.attachmentIds ?? [], filenames: trayFiles?.filenames ?? [] };
 
   const shownInstanceId = canvas.presented ?? focusedInstanceId;
   turnScreen.shown.current = { scroller, shownInstanceId, attachmentIds: readyAttachmentIds(chips) };
@@ -932,7 +1001,7 @@ export function Conversation({
         {localPhotos && !voiceOpen && (localPhotos.drafts.items.length > 0 || localPhotos.drafts.invalid) && (
           <LocalPhotoTray photos={localPhotos} />
         )}
-        <DesktopContextTray addFiles={addFiles} />
+        {!voiceOpen && <DesktopContextTray tray={contextTray} placement="composer" />}
         <ConversationComposerBar
           composerWrap={composerWrap}
           composerInput={composerInput}
@@ -943,10 +1012,9 @@ export function Conversation({
           chips={chips}
           chipsKept={chipsKept}
           onMoveChip={selectedFiles === undefined ? (id, by) => dispatchChips({ type: "move", id, by }) : undefined}
-          onRemoveChip={(id) => {
-            if (selectedFiles?.chipIds.includes(id)) setVoiceOpen(false);
-            removeChip(id);
-          }}
+          onPinChip={(id, pinned) => void pressTray({ kind: pinned ? "tray.pin" : "tray.unpin", key: id })}
+          // A failed copy of something still in the tray is not a thing of its own there, so it is only taken off the message.
+          onRemoveChip={(id) => (contextTray.rows.some((row) => row.key === id) ? void pressTray({ kind: "tray.remove", key: id }) : takeChip(id))}
           {...(client.isWebSession
             ? {
                 destination: {
@@ -1137,7 +1205,33 @@ export function Conversation({
 
       {voiceOpen && (
         <VoiceOverlay
+          key={voiceSessionKey}
           client={client}
+          tray={
+            <DesktopContextTray
+              tray={contextTray}
+              placement="orb"
+              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, listening, start: talkAboutTray }}
+              onPickFiles={() => attachmentInput.current?.click()}
+            />
+          }
+          trayNow={trayNow}
+          onFiles={contextTray.addFiles}
+          onMicrophone={onMicrophone}
+          answer={
+            answered === undefined ? undefined : (
+              <OrbAnswer
+                key={answered.messageId}
+                store={surfaceViews}
+                message={answered}
+                index={0}
+                renderSurface={renderChatSurface}
+                blockActions={blockActions}
+                client={client}
+                settled={false}
+              />
+            )
+          }
           settingsHost={appIntents.uiCheckOpen && !desktop.collapsed ? settingsVoiceHost : null}
           startCollapsed={compactSurface}
           aside={canvas.open && canvas.place === "instead"}

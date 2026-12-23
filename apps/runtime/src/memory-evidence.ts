@@ -35,7 +35,8 @@ export interface OwnerSentences {
 /** How much one check reads: enough for a day of talking, bounded so one check has a bounded cost. */
 export const SENTENCES_PER_PASS = 80;
 export const CHARS_PER_PASS = 8_000;
-const MESSAGES_PER_PASS = 400;
+/** How many messages are taken out of the database at a time. One check goes on past those that give it nothing. */
+const MESSAGES_AT_ONCE = 400;
 
 export interface EvidenceDeps {
   db: Database;
@@ -111,7 +112,9 @@ export function readOwnerSentences(deps: EvidenceDeps, after: { at: string; mess
   const paused = saidWhilePaused(db, principalId);
   let characters = 0;
   let through: OwnerSentences["through"];
-  for (const message of userMessagesAfter(db, after, MESSAGES_PER_PASS)) {
+  // Stopping after a number of messages, whatever they held, would leave everything behind a long pause unread for good: a
+  // node does not check by itself until it sees enough to check.
+  for (const message of messagesAfter(db, after)) {
     const found = isOwnersOwnMessage(message, nodeId, principalId) && !paused(message.createdAt) && !ownText(message).trimStart().startsWith("/") && !takenOut(deps, message)
       ? sentencesOf(deps, message, projects) : [];
     const length = found.reduce((total, sentence) => total + sentence.text.length, 0);
@@ -122,6 +125,16 @@ export function readOwnerSentences(deps: EvidenceDeps, after: { at: string; mess
     through = { at: message.createdAt, messageId: message.messageId };
   }
   return { sentences, ...(through === undefined ? {} : { through }) };
+}
+
+function* messagesAfter(db: Database, after: { at: string; messageId: string }): Generator<MessageRecord> {
+  for (let from = after; ;) {
+    const messages = userMessagesAfter(db, from, MESSAGES_AT_ONCE);
+    yield* messages;
+    const last = messages.at(-1);
+    if (last === undefined || messages.length < MESSAGES_AT_ONCE) return;
+    from = { at: last.createdAt, messageId: last.messageId };
+  }
 }
 
 function sentencesOf(deps: EvidenceDeps, message: MessageRecord, projects: readonly ProjectRecord[]): Omit<OwnerSentence, "ref">[] {

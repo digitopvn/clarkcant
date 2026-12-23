@@ -326,11 +326,11 @@ the agent's `control_app`:
 | `lens.undo` | Takes the last choice back |
 
 **Words that do not settle it.** The node looks for what a person says in names, summaries, table titles and column names.
-When exactly one item answers, it opens, and no model is asked. When several answer as well as each other, or only the
-kind of thing fits, a sentence goes on as the ordinary turn it would have been. There Clark can call `control_app`, which
+When exactly one item answers all of them, it opens, and no model is asked. When several answer as well as each other, or
+a word is left over ("the quote from Việt Đức" beside a quote from Hoà Phát), a sentence goes on as the ordinary turn it would have been. There Clark can call `control_app`, which
 answers unsettled words with a bounded list (at most 30 items: id, name, kind and a short description, as data), and
 either opens one by `canvasItemId` or asks which was meant. The list holds only what the canvas itself shows. A press or
-`/canvas` command says which ones could be meant and opens none.
+`/canvas` command says which ones could be meant, or which came closest, and opens none.
 
 **A widget the chat could not take over** stays on the canvas, which stays open and says so until the next try.
 
@@ -358,19 +358,21 @@ sentence began. The page that was looked at says what was on it, and the node wo
 
 A snapshot names the page, the scene and its revision, and each visible thing by its stored id, name, revision and
 rectangle, with the selection, what was open, what was seen before and what is pinned to the message. It holds no
-picture, no pointer path and nothing from the clipboard. It is kept in memory for one sentence and is never stored.
+picture, no pointer path and nothing from the clipboard. It is kept in memory for one sentence, or for
+up to two minutes while a question about that sentence waits for its answer, and is never stored.
 
 | Way | How it travels |
 |---|---|
 | Typed | `turnScene: { version: 1, snapshot, captures }` in the message body, taken as the message is sent. A body that does not read is treated as if the page had said nothing. |
 | Spoken | `turnScene: { version: 1, clientId }` in the `/voice` auth frame, and `turnSceneVersion: 1` in `ready`. The node sends `turn-scene-ask` with the audio sample at which speech began, and the page answers `turn-scene` with what it showed then. |
 | Pressed while speaking | `turn-press` when the button or finger comes up where it went down, with the audio samples before and after it. At the end of the sentence `turn-presses-ask` is answered by `turn-presses-sent`. Where the pointer passes or rests is never sent, and a press from another page is not joined to the sentence. |
-| Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. |
+| Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. "Mấy ảnh vừa chụp" reads the last 15 minutes, and a number ("hai ảnh vừa chụp") reaches back at most a day. |
 
 `turn-targets`, a frame on `/voice` and an event of the message stream, says what was taken to be meant and why:
 `named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` or `answered`, strongest first. With
 `asking` the reply is one question about the one thing that is missing, and an answer such as "số 2" carries on with the
-sentence. With `gone` the thing is no longer there or was changed, and nothing else is used in its place.
+sentence. Only a reply that does nothing but say which one is an answer: "đừng xóa ảnh núi" and "gửi ảnh núi cho Nam" are new
+sentences, and the question is dropped. With `gone` the thing is no longer there or was changed, and nothing else is used in its place.
 
 A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data
 about those things. Words still being recognised do nothing, and a sentence or a snapshot received again is not used again.
@@ -378,7 +380,7 @@ about those things. Words still being recognised do nothing, and a sentence or a
 **Numbers.** Only a person can put numbers up, choose, go back or put them away; `control_app` cannot. While they are
 up, the snapshot carries `lens`: which number is on which thing, whether it still stands, and what is chosen. "Lấy từ 3
 tới 8 trừ số 6", "2 and 7", "thêm số 9" and "bỏ số 4" change the choice and nothing else. "Xóa số 2" is an action on
-that thing and goes through the same checks as "xóa cái này". A number that is not there, said twice, or whose thing
+that thing and goes through the same checks as "xóa cái này"; "xóa hết các số" puts the numbers away and leaves the things. A number that is not there, said twice, or whose thing
 changed or left the view is refused with the numbers there are, and no part of the sentence is carried out. A number is
 never given to another thing; numbering again makes a new set. At most 99 things get a number. What is inside a framed
 app or a drawing has none, and the page says so. No picture is taken and no model is asked.
@@ -508,6 +510,11 @@ The origin stays with the work it started:
   A provider switching to listening can precede the last audible sample. Only a matching count clears the queue
   on the node. This report cannot answer a pending question or stop a task. For older pages the node estimates
   playback from the duration of the audio it sent.
+- When `ready` carries `trayVersion: 1`, send [`{ type: "tray", version: 1, items }`](../packages/contracts/src/context-tray.ts)
+  whenever the number of things in the context tray changes. The node uses the count only to tell “remove the second
+  picture” about the tray from ordinary words. On a session opened with `attachmentSelection`, add `attachmentIds`:
+  they replace the files the next request takes. An ordinary microphone never gains a file this way. A typed message
+  and `POST /app-intents` carry the same count as `trayItems`.
 - To check a code name in one selected project, include [`projectSelection`](../packages/contracts/src/composer-references.ts)
   in the local `/voice` auth frame with `version: 1`, the same `conversationId`, `projectId`, the exact indexed
   `label` and a fresh UUID `revision` for this selection. Omit attachment and website offers. Require
@@ -651,7 +658,9 @@ The origin stays with the work it started:
   `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` and `expiresAt`. It says that this shot waits for
   the person. It is not a captured image. A desktop client captures a region with that `shotId`, so the reference
   carries it, and sends `POST /tasks/{taskId}/desktop-shot` with `version: 1`, `conversationId`, `shotId`, the unchanged
-  region reference as `ref` and the PNG as `contentBase64` (at most 8 MiB). The
+  region reference as `ref`, the milliseconds that reference still has on the desktop's own clock as `remainingMs`, and
+  the PNG as `contentBase64` (at most 8 MiB). The node counts that time down from when the picture first came and never
+  compares the two computers' time of day. The
   [host](../apps/runtime/src/desktop-shot.ts) answers `200` with a separate preview `card`. Sending the same picture
   again returns the same card. Refusals: `400 INVALID_SCHEMA`, `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` for a
   machine surface, `409` `SHOT_MISMATCH`, `CAPTURE_CHANGED`, `SHOT_TAKEN` or `SHOT_BUSY`, `410` `SHOT_NOT_WAITING` or
@@ -905,7 +914,11 @@ keys stay enabled; conversation-owned rows, attachments, all widget artifacts (i
 files), grants and cleanup jobs commit together. Physical files are removed only after commit; shared bytes stay.
 Locked files remain queued for startup/periodic cleanup, and `pendingFiles` says how many are still waiting.
 
-There is no Undo copy: deletion releases retained files and quota. Saved memory, independent resources, session logs
+The model's own session files for the conversation go the same way, with their rows and what was indexed from them. A
+file from before the node noted whose it was is recognised by the messages it answers; one that matches no conversation,
+or two, stays.
+
+There is no Undo copy: deletion releases retained files and quota. Saved memory, independent resources
 and append-only audit/replication history remain. The client starts a fresh conversation only after success. A lost
 network reply means the result is unknown, so reload before retrying. MCP, the WebSocket relay and `clarkcant api`
 refuse the delete route and confirmation with `403 PERSON_ONLY`; agent app intents cannot delete either.
@@ -1030,7 +1043,7 @@ corrected name is a spelling the owner put right and the one approved project it
   goes back to a set of notes without it: at once when it is idle, and when its reply is done when it is answering. Its
   file is deleted, with what was indexed from it for searching, and the conversation goes on in a fresh session built
   from its messages, as after a change of model. What was said in those messages is still there. A session that was never
-  given the note goes on as it is. Session files from before database version 56 have no such record and are not found.
+  given the note goes on as it is. Session files from before database version 57 have no such record and are not found.
 - **A note never grants anything.** A file that carries a permission is refused, a sentence about what Clark may do
   without asking is left out, and nothing here reads or changes a permission.
 
@@ -1228,8 +1241,8 @@ change something (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm
 - `GET /peers` answers `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
   answers `{ invite, code }`, and `POST /peers/join` `{ code, endpoint? }` uses that code on the other node: `201`
   `{ self, peer }` with the peer still unconfirmed, `400` `CODE_UNREADABLE` or `ENDPOINT_NEEDED`, `409` `OWN_INVITE`,
-  `FINGERPRINT_MISMATCH`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` or `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` or
-  `REFUSED`. Each peer has `comparison`, the number both screens show, or `null` when the other node's build shows none.
+  `FINGERPRINT_MISMATCH`, `COMPARISON_MISSING`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` or `INVITE_ALREADY_CLAIMED`, `502`
+  `UNREACHABLE` or `REFUSED`. Each peer has `comparison`, the number both screens show, or `null` when the other node's build shows none.
   `POST /peers/{nodeId}/confirm` takes the `comparison` the person saw (that `null` included) and the `fingerprint`; a
   value that is no longer the current one is `409` `COMPARISON_MISMATCH` or `FINGERPRINT_MISMATCH`. Between nodes,
   `POST /peers/claim` with `compares: true` is answered with a `salt` ([how the number is made](distributed-runtime.md#4-bootstrap-and-pairing)).

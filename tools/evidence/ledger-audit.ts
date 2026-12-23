@@ -104,21 +104,23 @@ export function readNode(dataDir: string): NodeRecord {
     });
     // An image request has a row in the effect ledger too, under a task the node opens for it. It is counted once, here.
     const images = rows("SELECT request_id, attachment_id, effect_id FROM image_edits ORDER BY created_at, request_id");
-    const ofImages = new Set(rows("SELECT effect_id, task_id FROM effects")
-      .filter(({ effect_id: effect }) => images.some((image) => image.effect_id === effect)).map(({ task_id: task }) => text(task)));
-    // One request handed over twice is two effects, whatever the row says about how it ended.
-    const again = rows("SELECT effect_id, task_id, submit_attempts FROM effects WHERE submit_attempts > 1");
-    const repeated = (is: (row: Row) => boolean): number =>
-      again.filter(is).reduce((sum, row) => sum + Number(row.submit_attempts) - 1, 0);
+    const taskOf = new Map(rows("SELECT effect_id, task_id FROM effects").map((row) => [text(row.effect_id), text(row.task_id)]));
+    const taskOfImage = (image: Row): string => taskOf.get(text(image.effect_id)) ?? "";
+    const ofImages = new Set(images.map(taskOfImage));
+    // One operation handed over twice is two effects, as one row sent again or as a second row of the same task,
+    // whatever either says about how it ended. A row that was never handed over is none.
+    const again = rows("SELECT task_id, SUM(submit_attempts) AS times FROM effects GROUP BY task_id, operation_digest HAVING times > 1");
+    const repeated = (taskId: string): number =>
+      again.filter((row) => row.task_id === taskId).reduce((sum, { times }) => sum + Number(times) - 1, 0);
     const withRepeats = (done: Done, times: number): Done[] =>
       [done, ...Array.from({ length: times }, (_, index) => ({ ...done, id: `${done.id} attempt ${String(index + 2)}` }))];
 
     return {
       messages,
       done: [
-        ...work.filter(({ id }) => !ofImages.has(id)).flatMap((done) => withRepeats(done, repeated((row) => row.task_id === done.id))),
+        ...work.filter(({ id }) => !ofImages.has(id)).flatMap((done) => withRepeats(done, repeated(done.id))),
         ...images.flatMap((image) => withRepeats(
-          { id: text(image.request_id), kind: "image", target: text(image.attachment_id) }, repeated((row) => row.effect_id === image.effect_id))),
+          { id: text(image.request_id), kind: "image", target: text(image.attachment_id) }, repeated(taskOfImage(image)))),
       ],
       pins: rows("SELECT instance_id FROM pins ORDER BY conversation_id, position").map((row) => text(row.instance_id)),
     };
@@ -170,6 +172,7 @@ export function audit(asked: readonly Asked[], after: NodeRecord, before: NodeRe
   const kept = new Set(before.messages.map(({ messageId }) => messageId));
   const order = (record: NodeRecord): string => record.messages.filter(({ messageId }) => kept.has(messageId)).map(({ messageId }) => messageId).join(" ");
   if (!findings.some(({ kind }) => kind === "history-changed") && order(before) !== order(after)) say("history-changed", "the earlier messages stand in another order");
+  for (const pin of before.pins) if (!after.pins.includes(pin)) say("history-changed", `the mini-app ${pin} is no longer pinned`);
   for (const { said } of asked) {
     if (said === undefined) continue;
     const times = after.messages.filter((message) => message.byPerson && !kept.has(message.messageId) && message.text === said.normalize("NFC")).length;

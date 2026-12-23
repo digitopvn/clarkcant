@@ -1402,7 +1402,7 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
     await waitUntil(() => pendingOutbox(b.services.runtime.db).length === 0, "B's answer to be delivered");
 
     expect(said(a, onA).find((text) => text.startsWith(`Xong (${workOn(a, taskId)})`))).toContain(
-      "Tệp việc này ghi vẫn ở lại máy này: chủ máy này chưa cho phép gửi tệp về.",
+      "Tệp việc này ghi vẫn ở lại máy đó: chủ máy đó chưa cho phép gửi tệp về.",
     );
     expect(sentBy(b).filter((envelope) => envelope.kind === "artifact.offer")).toEqual([]);
     expect(listTaskArtifacts(b.services.runtime.db, taskId, "offered")).toEqual([]);

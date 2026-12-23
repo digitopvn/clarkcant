@@ -1,8 +1,9 @@
-import { mkdtempSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import type { ConversationId, MemoryRecord, Principal } from "@clarkcant/contracts";
+import { type ConversationId, DEFAULT_EXECUTION_POLICY_CONFIG, type MemoryRecord, type MessageRecord, type Principal } from "@clarkcant/contracts";
+import { setPreference } from "@clarkcant/core";
 import { RealPiAdapter } from "@clarkcant/pi-adapter";
 import { appendMessage, indexHistory, listSessionFiles, searchHistory } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -65,7 +66,7 @@ async function start(): Promise<void> {
   const adapter = new RealPiAdapter({
     cwd: dir, isolated: true, builtinTools: [], model: { provider: STUB_PROVIDER, id: STUB_MODEL }, apiKey: "stand-in",
     sessionDir: sessionsDirectory(services.runtime.dataDir),
-    onSessionFile: ({ sessionId, sessionFile }) => void registerSessionFile(services.sessions, { sessionId, principalId, path: sessionFile }),
+    onSessionFile: ({ sessionFile, ...session }) => void registerSessionFile(services.sessions, { ...session, principalId, path: sessionFile }),
   });
   const created = await createModelTurn({
     env: { CC_MODEL_PROVIDER: STUB_PROVIDER, CC_MODEL_ID: STUB_MODEL }, cwd: dir, adapter,
@@ -88,8 +89,8 @@ async function stop(): Promise<void> {
 }
 
 /** The owner says something and Clark answers, with both kept in the conversation as the node keeps them. */
-async function talk(text: string, conversationId: ConversationId = WEEK): Promise<void> {
-  const userMessageId = node.say(text, { conversationId });
+async function talk(text: string, conversationId: ConversationId = WEEK, over: Partial<MessageRecord> = {}): Promise<void> {
+  const userMessageId = node.say(text, { conversationId, ...over });
   const owner: Principal = { kind: "user", principalId: node.principalId, nodeId: node.services.runtime.identity.nodeId };
   const answer = await turn.answer({ conversationId, principal: owner, text, messageId: `reply_${userMessageId}`, userMessageId });
   appendMessage(node.db, {
@@ -239,6 +240,20 @@ describe("a removed note and the model's own sessions", () => {
     expect(files()).toHaveLength(0);
   });
 
+  it("finds the file after the node's folder was moved", async () => {
+    const note = await write();
+    await talk("What is on for Monday?");
+    await stop();
+    const moved = `${dir}-moved`;
+    renameSync(dir, moved);
+    dir = moved;
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(dir, "agent"));
+    await start();
+    expect(holding(NOTE)).toBe(1);
+    await ok("DELETE", `/memory/${note.memoryId}`);
+    expect(files()).toHaveLength(0);
+  });
+
   it("does not miss a note removed between being read and being sent", async () => {
     const note = await write();
     const brief = memoryBrief({ db: node.db, now: node.now, newId: node.services.conductor.newId }, { principalId: node.principalId, conversationId: WEEK });
@@ -248,5 +263,56 @@ describe("a removed note and the model's own sessions", () => {
     expect(node.services.memorySessions.outdated("session_one")).toBe(true);
     node.services.memorySessions.given("session_two", [await write({ text: "Meetings start at nine" })]);
     expect(node.services.memorySessions.outdated("session_two")).toBe(false);
+  });
+});
+
+describe("a deleted conversation and the model's own sessions", () => {
+  // Pi stamps its files with this machine's clock, so the messages are too.
+  const ask = (text: string, conversationId: ConversationId): Promise<void> => talk(text, conversationId, { createdAt: new Date().toISOString() as never });
+  const work = async (conversationId: ConversationId, text: string): Promise<void> => {
+    const owner: Principal = { kind: "user", principalId: node.principalId, nodeId: node.services.runtime.identity.nodeId };
+    await turn.runInBackground({ conversationId, principal: owner, text });
+  };
+  const remove = (conversationId: ConversationId): Promise<{ deleted: boolean; pendingFiles: number; readBack: string }> => {
+    setPreference({ db: node.db, now: node.now as never }, {
+      principalId: node.principalId, key: "execution.policy", scope: "global", source: "user", value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "autonomous" },
+    });
+    return ok("POST", `/conversations/${conversationId}/delete`, {});
+  };
+
+  it("leaves none of its session files on disk or in the table, and keeps another conversation's", async () => {
+    await talk("What is on for Monday?");
+    await work(WEEK, "Draft the quarterly report");
+    await talk("And what is on for Friday?", OTHER);
+    expect(files()).toHaveLength(3);
+
+    expect(await remove(WEEK)).toMatchObject({ deleted: true, pendingFiles: 0 });
+    expect([files().length, holding("Friday")]).toEqual([1, 1]);
+    expect(listSessionFiles(node.db).map((file) => file.conversationId)).toEqual([OTHER]);
+    await stop();
+    await start();
+    expect([files().length, holding("Friday")]).toEqual([1, 1]);
+  });
+
+  it("finds the ones written before a file said whose it was by the messages they answered", async () => {
+    // The same words in both, so the words alone do not tell the files apart.
+    await ask("What is on today?", OTHER);
+    await ask("What is on today?", WEEK);
+    await ask("What is on today?", OTHER);
+    await ask("Only the week asks this", WEEK);
+    expect(files()).toHaveLength(2);
+    node.db.prepare("UPDATE session_files SET conversation_id = NULL").run();
+
+    expect(await remove(WEEK)).toMatchObject({ deleted: true, pendingFiles: 0 });
+    expect([files().length, holding("Only the week asks this")]).toEqual([1, 0]);
+    expect(listSessionFiles(node.db)).toHaveLength(1);
+  });
+
+  it("leaves an earlier file alone when it cannot tell whose it is", async () => {
+    await ask("What is on for Monday?", WEEK);
+    await work(OTHER, "Count the open invoices");
+    node.db.prepare("UPDATE session_files SET conversation_id = NULL").run();
+    expect(await remove(WEEK)).toMatchObject({ deleted: true });
+    expect([files().length, holding("Count the open invoices")]).toEqual([1, 1]);
   });
 });

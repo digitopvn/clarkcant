@@ -65,6 +65,7 @@ import { appendAuditEvent, getTask, oneRow, parseJson, recordRun, type Database 
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { fitHead } from "./card-text.ts";
+import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { hostText } from "./host-text.ts";
 import type { BackgroundFallback } from "./model-turn.ts";
 import type { CommandToolDeps } from "./node-tools.ts";
@@ -334,6 +335,7 @@ export interface TaskDispatcherDeps {
   onRunEnded?: () => void;
   /** Where worker processes are written down, so a later boot can find one this process left behind. */
   journal?: {
+    taskQueued(entry: { workId: string; conversationId: string; title: string }): void;
     taskStarted(entry: { workId: string; conversationId: string; title: string; pid?: number; procStartTime?: string }): void;
     taskEnded(workId: string, state: "done" | "failed" | "stopped"): void;
   };
@@ -662,6 +664,8 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     exclusive: string | undefined;
     /** Set once it was found waiting for that capability: when it gives up, and whether anybody was told. */
     turn?: { giveUp: NodeJS.Timeout; told: boolean };
+    /** Whether it is written down as waiting, so a boot after a crash knows that nothing of it ran. */
+    noted?: true;
   }
   const queue: Waiting[] = [];
   /** Looks at the queue again when a hold nobody here will release runs out. */
@@ -846,6 +850,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const index = queue.indexOf(job);
     if (index >= 0) queue.splice(index, 1);
     if (job.turn !== undefined) clearTimeout(job.turn.giveUp);
+    if (job.noted) journal((j) => { j.taskEnded(job.taskId, "stopped"); });
   };
 
   const tellTurn = (job: Waiting, state: "waiting" | "started"): void => {
@@ -1361,6 +1366,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           await refuse(job, editRefusal());
         } else if (gallery && "unverifiedLinks" in made && made.unverifiedLinks) {
           await refuse(job, { code: "draft-links-unverified" });
+        } else if (!gallery && madeReadmeDraft(deps.conductor.db, task)) {
+          if ("message" in made) process.stderr.write(`dispatch: no checkout for the README draft of ${job.taskId} (${made.message})\n`);
+          await refuse(job, { code: "readme-draft-not-made" });
         } else {
           await refuse(job, gallery ? draftRefusal() : "refusal" in made ? made.refusal : { code: "worktree-failed", detail: made.message });
         }
@@ -1998,6 +2006,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       }
       queue.push(waiting);
       pump();
+      const task = queue.includes(waiting) ? getTask(deps.conductor.db, job.taskId) : undefined;
+      if (task !== undefined) {
+        waiting.noted = true;
+        journal((j) => { j.taskQueued({ workId: job.taskId, conversationId: task.conversationId, title: task.goal }); });
+      }
       return true;
     },
     stopAll() {

@@ -2184,6 +2184,79 @@ describe("one spoken turn with selected files", () => {
     expect(receipts(client)).toHaveLength(1);
   });
 
+  describe("following the page's tray", () => {
+    const tray = (client: ReturnType<typeof connect>, attachmentIds: string[], items = attachmentIds.length) =>
+      client.send({ type: "tray", version: 1, items, attachmentIds });
+    const settled = (client: ReturnType<typeof connect>) => new Promise<void>((resolve) => {
+      // The gateway answers frames in order, so a pong means the ones before it were read.
+      client.ws.once("pong", () => resolve());
+      client.ws.ping();
+    });
+
+    it("sends the files the tray holds when the sentence is said, not the ones it was opened with", async () => {
+      const files = await Promise.all(["a.txt", "b.txt", "c.txt"].map((name) => upload(name)));
+      const ids = files.map((file) => file.attachmentId);
+      const client = await openSelection(ids);
+      expect(await client.control("ready")).toMatchObject({ control: { trayVersion: 1 } });
+      tray(client, [ids[0]!, ids[2]!]);
+      await settled(client);
+      sayFor(adapter, "So sánh hai tệp này");
+      await expect(client.control("attachments-used")).resolves.toMatchObject({ control: { attachmentIds: [ids[0], ids[2]] } });
+      expect(spokenTurns()).toEqual([{ text: "So sánh hai tệp này", refs: [files[0], files[2]] }]);
+    });
+
+    it("carries no file once the tray was cleared, and a pinned one again with the next sentence", async () => {
+      const [pinned, other] = await Promise.all(["a.txt", "b.txt"].map((name) => upload(name)));
+      const client = await openSelection([pinned!.attachmentId, other!.attachmentId]);
+      await client.control("ready");
+      await sayAndWait(client, "Đọc hai tệp này");
+      tray(client, [pinned!.attachmentId]);
+      await settled(client);
+      await sayAndWait(client, "Đọc lại tệp này");
+      tray(client, []);
+      await settled(client);
+      await sayAndWait(client, "Cảm ơn");
+      expect(spokenTurns().map(({ refs }) => refs.map((ref) => ref.filename))).toEqual([["a.txt", "b.txt"], ["a.txt"], []]);
+    });
+
+    it("gives an ordinary microphone no file, and ends a session that names one this conversation does not have", async () => {
+      const file = await upload("a.txt");
+      const ordinary = connect(url);
+      await ordinary.opened;
+      ordinary.auth(token, CONVERSATION);
+      await ordinary.control("ready");
+      tray(ordinary, [file.attachmentId]);
+      await settled(ordinary);
+      await sayAndWait(ordinary, "Cảm ơn");
+      expect(spokenTurns()).toEqual([{ text: "Cảm ơn", refs: [] }]);
+      ordinary.ws.close();
+      await ordinary.closed;
+
+      adapter = new FakeAdapter();
+      const chosen = await openSelection([file.attachmentId]);
+      await chosen.control("ready");
+      tray(chosen, ["att_missing0001"]);
+      await expect(chosen.control("denied")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+    });
+
+    it("tells the resolver of commands how much the tray holds", async () => {
+      const counts: (number | undefined)[] = [];
+      gatewayOptions.resolveAppIntent = ({ trayItems }) => {
+        counts.push(trayItems);
+        return { kind: "none" };
+      };
+      const client = connect(url);
+      await client.opened;
+      client.auth(token, CONVERSATION);
+      await client.control("ready");
+      await sayAndWait(client, "Bỏ ảnh thứ hai");
+      client.send({ type: "tray", version: 1, items: 4 });
+      await settled(client);
+      await sayAndWait(client, "Bỏ ảnh thứ hai");
+      expect(counts).toEqual([undefined, 4]);
+    });
+  });
+
   it("preserves an explicit selection across attention and a thinking pause", async () => {
     const ref = await upload("report.txt");
     const client = await openSelection([ref.attachmentId]);

@@ -31,6 +31,8 @@ import {
 import { blobPathForDigest } from "../src/blobs.ts";
 import { prepareDelegatedArtifacts, receiveArtifactOffer, returnableFileBytes } from "../src/delegated-artifacts.ts";
 import { taskGrant } from "../src/delegation.ts";
+import { hostText } from "../src/host-text.ts";
+import { NO_FILES_ALLOWED, keptFiles, peerAnswerText } from "../src/peer-answers.ts";
 import { type TaskOutputFile, grantedOutputs } from "../src/task-dispatch.ts";
 
 /**
@@ -102,7 +104,7 @@ describe("the files a node offers back for a task it ran", () => {
     const { prepared, left } = prepareDelegatedArtifacts(dataDir, [changed, gone, kept], DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES);
 
     expect(prepared.map((file) => file.name)).toEqual(["kept.md"]);
-    expect(left).toEqual(["changed.md (đã đổi sau khi việc ghi nó)", "gone.md (không còn đọc được)"]);
+    expect(left).toEqual(["changed.md (changed after the task wrote it)", "gone.md (could no longer be read)"]);
     expect(blobPathForDigest({ dataDir, digest: `sha256:${hex("changed after\n")}` })).toBeUndefined();
   });
 
@@ -112,11 +114,36 @@ describe("the files a node offers back for a task it ran", () => {
 
     const counted = prepareDelegatedArtifacts(dataDir, many, DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES);
     expect(counted.prepared).toHaveLength(DELEGATED_ARTIFACTS_MAX);
-    expect(counted.left).toEqual([`n${String(DELEGATED_ARTIFACTS_MAX)}.md (quá ${String(DELEGATED_ARTIFACTS_MAX)} tệp)`]);
+    expect(counted.left).toEqual([`n${String(DELEGATED_ARTIFACTS_MAX)}.md (more than ${String(DELEGATED_ARTIFACTS_MAX)} files)`]);
 
     const sized = prepareDelegatedArtifacts(dataDir, [large], DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES);
     expect(sized.prepared).toEqual([]);
-    expect(sized.left).toEqual([`large.bin (lớn hơn ${String(DELEGATED_ARTIFACT_MAX_BYTES)} byte)`]);
+    expect(sized.left).toEqual([`large.bin (larger than ${String(DELEGATED_ARTIFACT_MAX_BYTES)} bytes)`]);
+  });
+
+  it("says why each file stayed in the language of the owner who reads it", () => {
+    const many = Array.from({ length: DELEGATED_ARTIFACTS_MAX }, (_, index) => written(`n${String(index)}.md`, "x\n"));
+    const changed = written("changed.md", "as written\n");
+    writeFileSync(changed.path, "changed after\n");
+    const gone: TaskOutputFile = { path: join(work, "gone.md"), sha256: hex("never here\n"), name: "gone.md" };
+    const large = written("large.bin", Buffer.alloc(DELEGATED_ARTIFACT_MAX_BYTES + 1, 1));
+    // A name that reads like a reason stays the name it is.
+    const odd = written("notes (larger than 9 bytes).md", "123456789\n");
+    const left = [
+      ...prepareDelegatedArtifacts(dataDir, [written("page.html", "<p>x</p>\n"), changed, gone, large, odd], 4).left,
+      ...prepareDelegatedArtifacts(dataDir, [...many, written("last.md", "x\n")], DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES).left,
+    ];
+    expect(left).toHaveLength(6);
+    const sent = `wrote 14 files${keptFiles(left)}`;
+
+    expect(peerAnswerText(sent, hostText("vi"))).toBe(
+      "wrote 14 files Không gửi về: page.html (loại text/html không được gửi về); changed.md (đã đổi sau khi việc ghi nó); gone.md (không còn đọc được); " +
+      "large.bin (lớn hơn 4194304 byte); notes (larger than 9 bytes).md (vượt 4 byte cho cả việc); last.md (quá 8 tệp).",
+    );
+    expect(peerAnswerText(sent, hostText("en"))).toBe(sent);
+    expect(sent).not.toMatch(/\p{Script=Latin}*[ăâđêôơư]/u);
+    expect(peerAnswerText(`done${NO_FILES_ALLOWED}`, hostText("en"))).toBe(`done${NO_FILES_ALLOWED}`);
+    expect(peerAnswerText(`done${NO_FILES_ALLOWED}`, hostText("vi"))).toBe("done Tệp việc này ghi vẫn ở lại máy đó: chủ máy đó chưa cho phép gửi tệp về.");
   });
 
   it("offers up to the bytes one task may offer and leaves out the file past them", () => {
@@ -130,7 +157,7 @@ describe("the files a node offers back for a task it ran", () => {
 
     expect(prepared.map((file) => file.name)).toEqual(full.map((file) => file.name));
     expect(prepared.reduce((sum, file) => sum + file.sizeBytes, 0)).toBe(DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES);
-    expect(left).toEqual([`over.bin (vượt ${String(DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES)} byte cho cả việc)`]);
+    expect(left).toEqual([`over.bin (over ${String(DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES)} bytes for the whole task)`]);
   });
 
   it("stores nothing past the bytes this run may send back, which the other node would refuse", () => {
@@ -140,7 +167,7 @@ describe("the files a node offers back for a task it ran", () => {
     const { prepared, left } = prepareDelegatedArtifacts(dataDir, [first, second], 8);
 
     expect(prepared.map((file) => file.name)).toEqual(["first.md"]);
-    expect(left).toEqual(["second.md (vượt 8 byte cho cả việc)"]);
+    expect(left).toEqual(["second.md (over 8 bytes for the whole task)"]);
     expect(blobPathForDigest({ dataDir, digest: `sha256:${second.sha256}` })).toBeUndefined();
   });
 
@@ -161,12 +188,12 @@ describe("the files a node offers back for a task it ran", () => {
 
     expect(prepared.map((file) => file.name)).toEqual(["notes.md"]);
     expect(left).toEqual([
-      "page.html (loại text/html không được gửi về)",
-      "old.HTM (loại text/html không được gửi về)",
-      "doc.xhtml (loại application/xhtml+xml không được gửi về)",
-      "logo.svg (loại image/svg+xml không được gửi về)",
-      "run.js (loại text/javascript không được gửi về)",
-      "run.mjs (loại text/javascript không được gửi về)",
+      "page.html (files of type text/html are not sent back)",
+      "old.HTM (files of type text/html are not sent back)",
+      "doc.xhtml (files of type application/xhtml+xml are not sent back)",
+      "logo.svg (files of type image/svg+xml are not sent back)",
+      "run.js (files of type text/javascript are not sent back)",
+      "run.mjs (files of type text/javascript are not sent back)",
     ]);
     for (const refused of [page, shortPage, xhtml, drawing, script, module]) {
       expect(blobPathForDigest({ dataDir, digest: `sha256:${refused.sha256}` })).toBeUndefined();

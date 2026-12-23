@@ -32,6 +32,7 @@ import {
 } from "@clarkcant/contracts";
 
 import { MAX_STATED_ROWS } from "../stated-data.ts";
+import { withPlainNames } from "./column-names.ts";
 import { pruneComposition } from "./prune.ts";
 import { columnsNeeded, keptTables, tablesWith } from "./tables.ts";
 import { type ContentPlace, type SavedToolText, savedToolText } from "./text.ts";
@@ -645,6 +646,7 @@ export function extractTool(source: ToolSource, options: { locale: AppIntentLoca
   }, work.gone);
   const nothingLeft = (): ExtractResult => ({ ok: false, code: "nothing-left", where: work.leftOut.map((item) => item.what) });
   if (layout === undefined) return nothingLeft();
+  layout = withPlainNames(layout);
 
   const build = (spec: SurfaceCompositionSpec): SavedToolRecipe => {
     const present = new Set(spec.sections.map((section) => section.sectionId));

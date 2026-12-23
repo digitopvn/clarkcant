@@ -308,7 +308,7 @@ docker compose up -d --build    # with Docker
 before asks to be reloaded if it is too old for the node. An update moves the database forward, and the
 database writes down the oldest version of Clark that may still open it. Where an update only added something the older
 version never reads, going back is starting the older version. Where it changed more, the older version says so, changes
-nothing and stops, and going back means restoring the backup made before the update. This holds from database version 56
+nothing and stops, and going back means restoring the backup made before the update. This holds from database version 57
 on, the first that writes it down: a version of Clark from before that does not know the record, so go back to one only
 with the backup.
 

@@ -29,6 +29,8 @@ export interface Smoke {
 }
 
 const SMOKE = "apps/desktop, --smoke-test";
+const WHOLE_FILE = "the whole file";
+const APP_STARTS = "the desktop app starts";
 /** Named in the app's own check, which tests pictures and selections against another app's window. */
 const CONTEXT_CHECK = "every pixel of a rectangle in another app's window is that window's";
 
@@ -61,7 +63,7 @@ export async function runDesktopSmoke(): Promise<Smoke> {
 
 export function smokeChecks({ started, printed }: Smoke): CheckResult[] {
   const check = (title: string, outcome: CheckResult["outcome"]): CheckResult => ({ where: SMOKE, title, outcome });
-  if (!started) return [check("the desktop app starts", "not-run")];
+  if (!started) return [check(APP_STARTS, "not-run")];
   let checks: unknown;
   try {
     ({ checks } = JSON.parse(printed.slice(printed.indexOf("{"))) as { checks?: unknown });
@@ -89,9 +91,10 @@ export function platformRecord({ specs, smoke, build, device, startedAt, endedAt
   const checks = [
     ...PLATFORM.flatMap(({ files }) => files).flatMap((file): CheckResult[] => {
       const own = specs.filter((test) => test.file === file);
-      return own.length === 0 ? [{ where: file, title: "the whole file", outcome: "not-run" }]
+      return own.length === 0 ? [{ where: file, title: WHOLE_FILE, outcome: "not-run" }]
         : own.map(({ title, outcome }) => ({ where: file, title, outcome }));
     }),
+    ...specs.filter(({ file }) => file === "Vitest").map(({ file, title, outcome }) => ({ where: file, title, outcome })),
     ...smokeChecks(smoke),
   ];
   const undone = checks.filter(({ outcome }) => outcome === "not-run").length;
@@ -104,4 +107,13 @@ export function platformRecord({ specs, smoke, build, device, startedAt, endedAt
     build, device, provider: { kind: "scripted", name: null }, synthetic: true, by: "test-runner",
     startedAt, endedAt, checks, observations: [],
   };
+}
+
+/**
+ * Whether the machine did its part. A test that skips itself here is a part this system lacks; a file nothing was
+ * reported from, or an app that never started, is a run that did not happen.
+ */
+export function platformComplete({ result, checks }: EvidenceRecord): boolean {
+  return result !== "broke" && result !== "not-run"
+    && !checks.some(({ title, outcome }) => outcome === "not-run" && (title === WHOLE_FILE || title === APP_STARTS));
 }

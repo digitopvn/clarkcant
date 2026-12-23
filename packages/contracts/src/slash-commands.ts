@@ -25,6 +25,8 @@ import { instantSchema } from "./primitives.ts";
  * (`/canvas ảnh hồi nãy`): the same app intents a sentence, a click and Clark reach.
  * `/tools` opens the tools the person saved (`/tools <name>`: on that one), and `/tools save` opens the form that saves
  * the newest mini-app here as one, through the same `tools.open` and `tools.save` app intents a click reaches.
+ * `/tray` changes what the person has brought to the composer: `/tray attach`, `/tray remove 2`, `/tray pin 1`,
+ * `/tray clear`. The same app intents a press and a sentence reach; the files themselves stay where they are.
  *
  * The node is the one place that decides what a command means; the composer offers the same list after `/`, so a
  * command is something a person can find rather than something they have to know.
@@ -43,6 +45,7 @@ export const SLASH_COMMANDS = [
   "model",
   "canvas",
   "tools",
+  "tray",
 ] as const;
 export const slashCommandSchema = z.enum(SLASH_COMMANDS);
 export type SlashCommand = z.infer<typeof slashCommandSchema>;

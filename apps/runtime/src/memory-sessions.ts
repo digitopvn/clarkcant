@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs";
+import { basename, join } from "node:path";
 
 import {
   type Database, type GivenNote,
@@ -46,7 +47,9 @@ export function createMemorySessions(deps: { db: Database; dataDir: string }): M
       if (live.has(sessionId)) continue;
       try {
         const file = getSessionFile(db, sessionId);
-        if (file !== undefined && isWithinRoot(sessionsDirectory(deps.dataDir), file.path)) rmSync(file.path, { force: true });
+        const folder = sessionsDirectory(deps.dataDir);
+        // The path is as it was when the session began. A node moved, or restored into another folder, has the file in its own.
+        if (file !== undefined) rmSync(isWithinRoot(folder, file.path) ? file.path : join(folder, basename(file.path)), { force: true });
         deleteSessionTraces(db, sessionId);
       } catch (cause) {
         // It stays marked, and is tried again after the next removal and at the next start.

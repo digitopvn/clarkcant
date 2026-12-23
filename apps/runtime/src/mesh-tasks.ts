@@ -66,7 +66,7 @@ import {
 
 import { personTextOf } from "./browser-task-tool.ts";
 import { fitHead } from "./card-text.ts";
-import { INPUTS_LIFETIME_MS, approvedInputs } from "./delegated-inputs.ts";
+import { INPUTS_LIFETIME_MS, approvedInputs, readmeDraftResources } from "./delegated-inputs.ts";
 import { type DelegationDeps, queueBrief, taskGrant, writeGrant } from "./delegation.ts";
 import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { machineName, machineNameAt, peerName, quotedWork } from "./machine-names.ts";
@@ -507,7 +507,8 @@ export async function placeTask(
     goal: shape.goal,
     principal: { principalId: identity.ownerPrincipalId as never, kind: "user", nodeId: nodeIdSchema.parse(identity.nodeId) },
     origin: { kind: "interactive", principalId: identity.ownerPrincipalId, turnOrigin: "person" },
-    resources: shape.resources,
+    // The other node makes the same of its own copy of the task, by its own reading.
+    resources: placed.outcome.nodeId === identity.nodeId ? readmeDraftResources(shape.goal, read.inputs, shape.resources) : shape.resources,
   });
   return placed.outcome.nodeId === identity.nodeId
     ? startHere(services, now, taskId, shape.capabilityRef, placed.decision)

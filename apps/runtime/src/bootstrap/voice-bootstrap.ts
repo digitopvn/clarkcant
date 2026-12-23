@@ -249,12 +249,12 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
      * clicked or heard". `none` is returned unchanged and the session then treats the sentence as a question for the
      * agent, which is what keeps ordinary speech out of the app-control path.
      */
-    resolveAppIntent: ({ text, conversationId, openMiniApp }) => {
+    resolveAppIntent: ({ text, conversationId, openMiniApp, trayItems }) => {
       const intentDeps = appIntentDepsFor(deps.services);
       const principalId = deps.services.runtime.identity.ownerPrincipalId;
       const decision = decideAppIntent(
         intentDeps,
-        { principalId, request: { text, source: "voice", ...(openMiniApp === undefined ? {} : { openMiniApp }) }, conversationId },
+        { principalId, request: { text, source: "voice", ...(openMiniApp === undefined ? {} : { openMiniApp }), ...(trayItems === undefined ? {} : { trayItems }) }, conversationId },
         (intent) => mintConfirmation(intentDeps, { principalId, intent, source: "voice" }),
       );
       return spokenStop(deps.services, decision, conversationId);
@@ -490,6 +490,7 @@ export async function answerSpokenSentence(
     // The focused widget's offered actions are the package's words, so they travel as data, never in the note; read
     // when the turn starts, after any turn it waited behind, and left out if that widget is no longer focused by then.
     ...(widgetContext || pointed ? { dataAtStart: () => [pointed?.data(), widgetContext?.()].filter((part) => part !== undefined).join("\n") || undefined } : {}),
+    ...(pointed && { pointedAt: pointed.things }),
     ...(widgetTarget && { widgetTarget }),
     // `source: "voice"` on a `control_app` call this turn makes: the tool reads this the same way
     // `model-bootstrap.ts` does for a typed turn, off the same `Turn.channel` field.

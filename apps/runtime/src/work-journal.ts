@@ -20,6 +20,8 @@ import type { WorkJournal } from "./work-supervisor.ts";
 export interface NodeWorkJournal extends WorkJournal, CommandJournal {
   /** The id of this node process. Rows with any other value were left by an earlier process. */
   readonly nodeBootId: string;
+  /** A task joined those that wait for a place. Nothing of it runs until it leaves them, which `taskEnded` or `taskStarted` says. */
+  taskQueued(entry: { workId: string; conversationId: string; title: string }): void;
   /** A task worker started, with the process that runs it, and that process's start where the caller has read it itself. */
   taskStarted(entry: { workId: string; conversationId: string; title: string; pid?: number; procStartTime?: string }): void;
   taskEnded(workId: string, state: "done" | "failed" | "stopped"): void;
@@ -107,29 +109,32 @@ export function createWorkJournal(deps: {
       attempt(() => setWorkRunState(deps.db, workId, state, now()));
     },
 
-    taskStarted(entry) {
-      attempt(() => {
-        const existing = getWorkRun(deps.db, entry.workId);
-        recordWorkRun(deps.db, {
-          workId: entry.workId,
-          nodeId: deps.nodeId,
-          kind: "task",
-          conversationId: entry.conversationId,
-          title: entry.title.slice(0, 200),
-          ...withProcess(entry.pid, entry.procStartTime ?? procStart(entry.pid)),
-          nodeBootId,
-          state: "running",
-          effectful: true,
-          attempt: existing?.attempt ?? 0,
-          startedAt: now(),
-        });
-      });
-    },
+    taskQueued: (entry) => task(entry, "queued"),
+    taskStarted: (entry) => task(entry, "running"),
 
     taskEnded(workId, state) {
       attempt(() => setWorkRunState(deps.db, workId, state, now()));
     },
   };
+
+  function task(entry: Parameters<NodeWorkJournal["taskStarted"]>[0], state: "queued" | "running"): void {
+    attempt(() => {
+      const existing = getWorkRun(deps.db, entry.workId);
+      recordWorkRun(deps.db, {
+        workId: entry.workId,
+        nodeId: deps.nodeId,
+        kind: "task",
+        conversationId: entry.conversationId,
+        title: entry.title.slice(0, 200),
+        ...withProcess(entry.pid, entry.procStartTime ?? procStart(entry.pid)),
+        nodeBootId,
+        state,
+        effectful: true,
+        attempt: existing?.attempt ?? 0,
+        startedAt: now(),
+      });
+    });
+  }
 
   function procStart(pid: number | undefined): string | undefined {
     if (pid === undefined) return undefined;

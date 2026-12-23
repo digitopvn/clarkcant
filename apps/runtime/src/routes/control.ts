@@ -11,7 +11,7 @@ import { agentTexts } from "../coding-agents/texts.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
 import { answerApprovalDecision } from "../delegation-handlers.ts";
-import { aboutTask } from "../machine-names.ts";
+import { workOf } from "../machine-names.ts";
 import type { PlaceOutcome } from "../mesh-tasks.ts";
 import { decideTaskApprovalForNode } from "../task-dispatch.ts";
 import { stopTaskForPerson } from "../task-stop.ts";
@@ -246,8 +246,8 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       conversationId: outcome.task.conversationId,
       at: nowInstant(),
       text: outcome.confirmed
-        ? ownerHostText(runtime).tasks.stopped(aboutTask(runtime, taskId))
-        : ownerHostText(runtime).tasks.stopRequested(aboutTask(runtime, taskId)),
+        ? ownerHostText(runtime).tasks.stopped(workOf(runtime.db, taskId))
+        : ownerHostText(runtime).tasks.stopRequested(workOf(runtime.db, taskId)),
     });
     return json(200, { taskId: outcome.task.taskId, state: outcome.task.state, confirmed: outcome.confirmed });
   }

@@ -37,6 +37,7 @@ import {
   parseTimelinePageQuery,
   semanticProposalSchema,
   surfaceCompositionSpecSchema,
+  trayItemsSchema,
   turnSceneSentSchema,
 } from "@clarkcant/contracts";
 import {
@@ -96,7 +97,7 @@ import {
   touchWidgetSemantic,
 } from "@clarkcant/storage";
 
-import { type AppIntentDeps, decideAppIntent, mintConfirmation, preferredAppIntentLocale } from "../app-intents.ts";
+import { type AppIntentDeps, decideAppIntent, mintConfirmation, type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { deleteConversation } from "../application/conversation-delete.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
 import { themeTargets } from "../application/appearance-intents.ts";
@@ -1153,7 +1154,7 @@ export function typedAppIntent(
   conversationId: string,
   text: string,
   at: () => string,
-  openMiniApp?: string,
+  page: PageNow = {},
 ): AppIntentResolution {
   const intentDeps: AppIntentDeps = {
     db: services.runtime.db,
@@ -1168,7 +1169,13 @@ export function typedAppIntent(
   const principalId = services.runtime.identity.ownerPrincipalId;
   return decideAppIntent(
     intentDeps,
-    { principalId, request: { text, source: "chat", ...(openMiniApp === undefined ? {} : { openMiniApp }) }, conversationId: conversationId as never },
+    {
+      principalId, conversationId: conversationId as never,
+      request: {
+        text, source: "chat",
+        ...(page.openMiniApp === undefined ? {} : { openMiniApp: page.openMiniApp }), ...(page.trayItems === undefined ? {} : { trayItems: page.trayItems }),
+      },
+    },
     (intent: AppIntent) => mintConfirmation(intentDeps, { principalId, intent, source: "chat" }),
   );
 }
@@ -1231,7 +1238,10 @@ function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, t
 async function readSentMessage(
   services: ConversationServices,
   principal: Principal,
-  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; turnScene: unknown; openMiniApp: unknown; origin: TurnOrigin; at: () => string },
+  input: {
+    conversationId: string; text: string; attachmentIds: unknown; references: unknown; turnScene: unknown; openMiniApp: unknown; trayItems: unknown;
+    origin: TurnOrigin; at: () => string;
+  },
 ): Promise<
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
@@ -1249,6 +1259,7 @@ async function readSentMessage(
     }
 > {
   const { conversationId, text, at } = input;
+  const trayItems = trayItemsSchema.safeParse(input.trayItems).data;
   const attachments = resolveAttachmentRefs({
     db: services.runtime.db,
     principalId: services.runtime.identity.ownerPrincipalId,
@@ -1266,7 +1277,7 @@ async function readSentMessage(
     return { kind: "message", attachmentRefs: attachments.refs };
   }
   if (slash !== undefined) {
-    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, ...(openMiniApp === undefined ? {} : { openMiniApp }) });
+    const answer = await answerSlashCommand(services, principal, { conversationId, typed: slash, at: () => at() as never, openMiniApp, trayItems });
     const appended = appendHostReply(services, { conversationId, blocks: slashCommandBlocks(answer), at: at() as never });
     return { kind: "slash", answer, messageId: appended.messageId };
   }
@@ -1291,7 +1302,7 @@ async function readSentMessage(
     return { kind: "intent", ...(meant.kind === "intent" && { asked: meant.decision }), said, messageId: appended.messageId, marks: meant.marks };
   }
   if (meant.kind === "data") return { kind: "message", attachmentRefs: attachments.refs, pointed: meant };
-  const asked = typedAppIntent(services, conversationId, text, at, openMiniApp);
+  const asked = typedAppIntent(services, conversationId, text, at, { openMiniApp, trayItems });
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
     const said = answerTypedIntent(services, conversationId, asked);
     // No reply was being written, but work may be: that could be what was meant.
@@ -1448,6 +1459,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       conversationId,
       text,
       attachmentIds: parsed.value.attachmentIds,
+      trayItems: parsed.value.trayItems,
       references: parsed.value.references,
       turnScene: parsed.value.turnScene,
       openMiniApp: parsed.value.openMiniApp,
@@ -1598,7 +1610,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       attachmentRefs,
       referenceBlocks: references.blocks,
       ...hostTurn,
-      ...(sent.pointed && { note: sent.pointed.note, dataAtStart: sent.pointed.dataAtStart }),
+      ...(sent.pointed && { note: sent.pointed.note, dataAtStart: sent.pointed.dataAtStart, pointedAt: sent.pointed.pointedAt }),
       // Only the demo path asks for a scripted sample; a real message never gets one.
       ...(parsed.value.demo === true ? { demo: true } : {}),
       ...composerSurface(request),
@@ -1659,6 +1671,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       conversationId,
       text,
       attachmentIds: parsed.value.attachmentIds,
+      trayItems: parsed.value.trayItems,
       references: parsed.value.references,
       turnScene: parsed.value.turnScene,
       openMiniApp: parsed.value.openMiniApp,
@@ -1929,6 +1942,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const session = await services.projectSessions.start({
       goal: initialPrompt(text, resolution.project.name, context),
       projectRoots: approvedRoots,
+      conversationId,
     });
     markProjectUsed(services.projects, resolution.project.projectId);
 
@@ -2979,7 +2993,7 @@ async function streamUserMessage(
       ...(input.surface === undefined ? {} : { surface: input.surface }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
       ...(input.elsewhere ? { elsewhere: true as const } : {}),
-      ...(input.pointed && { note: input.pointed.note, dataAtStart: input.pointed.dataAtStart }),
+      ...(input.pointed && { note: input.pointed.note, dataAtStart: input.pointed.dataAtStart, pointedAt: input.pointed.pointedAt }),
       emit: (event) => {
         // One frame per event the turn produced, named as the turn named it. Translating here would
         // mean two vocabularies for the same facts, and the transcript stores one of them.

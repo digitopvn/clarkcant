@@ -226,7 +226,7 @@ export async function previewReadmeDraft(
       if (!blob.ok) return unavailable;
       sources.push({ filename: ref.filename, digest: ref.sha256, bytes: blob.bytes });
     }
-    const plan = planReadmeImages(checkpoint.before, sources);
+    const plan = planReadmeImages(checkpoint.before, sources, draft.request.beside);
     const [readme, ...assets] = review.card.files;
     if (readme?.path !== "README.md" || assets.length !== drawn.length) return unavailable;
     const added = new Set(readme.hunks.flatMap(({ lines }) =>

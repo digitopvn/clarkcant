@@ -900,7 +900,8 @@ dùng đang kéo.
   chưa có chỗ và không có ghim trên bản đồ, còn giá trị `required` bị thiếu được hỏi ngay trên bề mặt.
   "Do người dùng cho" được kiểm tra trên node: Clark chỉ được nói vậy về giá trị có trong chính tin nhắn của người dùng
   trong cuộc trò chuyện, trong tệp văn bản, CSV hay PDF họ gửi ở đó, hoặc do họ gõ vào một bề mặt. Số viết theo kiểu của
-  ngôn ngữ nào cũng được tính ("1.200.000", "1,200,000", "1,2 triệu"). Giá trị khác vẫn được giữ và được đánh dấu là giả
+  ngôn ngữ nào cũng được tính ("1.200.000", "1,200,000", "1,2 triệu"). Một tên được tính khi nó được nói ra như một tên,
+  không phải khi các từ của nó nằm rải rác; ngày nói không kèm năm được tính cho năm gần đó. Giá trị khác vẫn được giữ và được đánh dấu là giả
   định, theo từng giá trị, và `edit_view` nói rõ những giá trị nào. Điều một câu trả lời hay một chương trình viết ra không
   phải bằng chứng, và ảnh hay bản ghi âm thì không đọc được để làm bằng chứng.
   Người dùng có thể xác nhận một giá trị giả định mà không phải nhập lại. Tổng được cộng khi còn giá trị trống thì nêu tên
@@ -2196,7 +2197,7 @@ Node giữ những gì:
   [xoá hội thoại](open-interfaces.vi.md#xoá-hội-thoại), artifact, grant và tệp đính kèm được giải phóng trong cùng một
   transaction. Sau commit, chỉ byte không còn tệp đính kèm, artifact, ảnh, bằng chứng task hay tin nhắn nào dùng chung
   mới bị xoá. Tệp không xoá được nằm trong hàng đợi bền vững, được dọn lại lúc khởi động và mỗi 10 phút; kết quả báo số
-  tệp đang chờ. Không giữ bản sao để Hoàn tác nên hạn mức được trả ngay. Bộ nhớ đã lưu, tài nguyên độc lập, nhật ký phiên
+  tệp đang chờ. Không giữ bản sao để Hoàn tác nên hạn mức được trả ngay. Bộ nhớ đã lưu, tài nguyên độc lập
   và lịch sử kiểm toán vẫn còn; đây không phải thao tác xoá mọi dữ liệu. Công việc chưa kết thúc hoặc chưa rõ kết quả
   phải được xử lý trước.
 

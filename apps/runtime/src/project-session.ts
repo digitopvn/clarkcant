@@ -34,6 +34,8 @@ export interface ProjectSessionStarter {
     goal: string;
     /** The approved directories. Every one of them becomes the session's enforced boundary. */
     projectRoots: readonly string[];
+    /** The conversation it was opened from. */
+    conversationId?: string;
   }) => Promise<{ sessionId: string; sessionFile: string | undefined }>;
 }
 
@@ -52,7 +54,7 @@ export interface ProjectSessionOptions {
    */
   createAdapter?: (cwd: string) => PiAdapter;
   /** Called once a transcript exists, so the runtime can index it. */
-  onSessionFile?: (input: { sessionId: string; sessionFile: string }) => void;
+  onSessionFile?: (input: { sessionId: string; sessionFile: string; conversationId?: string }) => void;
   /**
    * The data classes the session's model may be sent, read when a session starts; absent is what a profile that says
    * nothing receives. One that cannot be read is answered with `public` alone, so nothing above it is sent.
@@ -117,6 +119,7 @@ export function createProjectSessionStarter(options: ProjectSessionOptions): Pro
       }
       const brief: WorkerBrief = {
         goal: input.goal,
+        ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
         // Canonical, and all of them. These are the directories the session's file tools admit and nothing else.
         projectRoots: roots,
         // No capabilities are granted by starting a session: a capability is granted by the task that

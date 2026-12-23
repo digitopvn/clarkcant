@@ -9,7 +9,7 @@ import { blankForm, recordOfForm, type GateForm } from "../evidence/gate-form.ts
 import { GATES, type GateId } from "../evidence/gates.ts";
 import { parseRecord, type EvidenceRecord } from "../evidence/record.ts";
 import { runScenarios, type RunDeps } from "../evidence/run-scenarios.ts";
-import { outcomeOf, readPlaywrightReport, readVitestReport, titlePattern, type SpecOutcome } from "../evidence/run-specs.ts";
+import { outcomeOf, readPlaywrightReport, readVitestReport, titlePattern, withEnding, type ReportedTest, type SpecOutcome } from "../evidence/run-specs.ts";
 import { type Proof, type Scenario } from "../evidence/scenarios.ts";
 import { REPO_ROOT, buildIdentity, readRecords, writeRecord } from "../evidence/store.ts";
 import { renderSummary } from "../evidence/summary.ts";
@@ -160,6 +160,22 @@ describe("what the test runners report", () => {
     expect(ran).toMatchObject([{ file: "tools/test/a.spec.ts", outcome: "held", observations: [seen] }]);
     const elsewhere: Proof = { level: "fixture", file: "tools/test/b.spec.ts", titles: ["first"] };
     expect(outcomeOf([elsewhere], ran).checks).toMatchObject([{ outcome: "not-run" }]);
+  });
+
+  it("does not call a run held whose runner ended with an error no test shows", async () => {
+    const held: ReportedTest = { file: FILE, title: "first", outcome: "held", observations: [] };
+    const { checks } = outcomeOf([proof(["first"])], withEnding("Playwright", 1, [held]));
+    const [record] = await runScenarios([scenario([proof(["first"])])], "chromium", deps({ checks, observations: [] }));
+    expect(record).toMatchObject({ result: "broke", checks: [{ title: "first", outcome: "held" }, { where: "Playwright", outcome: "broke" }] });
+    // The other runner's trouble is not this scenario's.
+    const [unit] = await runScenarios([scenario([proof(["first"])])], "chromium", deps({ checks: outcomeOf([proof(["first"])], withEnding("Vitest", 1, [held])).checks, observations: [] }));
+    expect(unit).toMatchObject({ result: "held", checks: [{ title: "first" }] });
+
+    expect(withEnding("Vitest", 0, [held])).toEqual([held]);
+    // A test that did not hold says it already, and a runner that ran nothing did not run.
+    expect(withEnding("Vitest", 1, [{ ...held, outcome: "broke" }])).toHaveLength(1);
+    expect(withEnding("Vitest", 1, [{ ...held, outcome: "not-run" }])).toHaveLength(1);
+    expect(withEnding("Vitest", null, [held])).toHaveLength(2);
   });
 
   it("asks for a title literally, whatever is in it", () => {

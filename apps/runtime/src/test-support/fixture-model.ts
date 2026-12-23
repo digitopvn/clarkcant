@@ -405,6 +405,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     note?: string;
     data?: string;
     dataAtStart?: () => string | undefined;
+    pointedAt?: ModelTurnInput["pointedAt"];
     widgetTarget?: ModelTurnInput["widgetTarget"];
     origin?: TurnOrigin;
     /** The turn's interface language; the host-written parts of a scripted reply follow it. Vietnamese when absent. */
@@ -665,6 +666,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     const handedOver = await codingAgentFixtureReply(deps.services, {
       conversationId: input.conversationId, principalId: input.principal.principalId, text: input.text,
       userMessageId: input.userMessageId ?? input.messageId, origin: input.origin,
+      ...(input.pointedAt && { pointedAt: input.pointedAt }),
     });
     if (handedOver !== undefined) {
       return { text: handedOver, block: { type: "text", format: "plain", content: handedOver, streaming: false } };

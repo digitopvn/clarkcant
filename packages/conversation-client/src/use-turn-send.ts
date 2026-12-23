@@ -114,6 +114,8 @@ export interface TurnSendDeps {
   chosenReferences: readonly ChosenReference[];
   /** The mini-app open or selected when the message is sent, which "save this as a tool" is about. */
   openMiniApp?: () => string | undefined;
+  /** How many things the context tray holds, so "bỏ ảnh thứ hai" is read as about the tray only while it holds some. */
+  trayItems?: () => number;
   /** A send the node accepted used them up; a refused one keeps them, with the draft, for the next try. */
   onReferencesSent: () => void;
   beginHeroExit: () => void;
@@ -170,6 +172,7 @@ export function useTurnSend({
   carryChips,
   chosenReferences,
   openMiniApp,
+  trayItems,
   onReferencesSent,
   beginHeroExit,
   resetHero,
@@ -309,7 +312,7 @@ export function useTurnSend({
         if (atOnce !== undefined) {
           const left = conversationId;
           void runAppIntentAtOnce(atOnce, {
-            ask: () => client.sendAppIntent({ text: trimmed, source: "chat", conversationId }),
+            ask: () => client.sendAppIntent({ text: trimmed, source: "chat", conversationId, trayItems: trayItems?.() }),
             run: runIntent,
             onRecorded: (decision) => onNotice(decision.readBack),
             onUnrecorded: () => onNotice(t("intents.newConversationKeptReplying")),
@@ -324,7 +327,7 @@ export function useTurnSend({
         }
         const sameTurn = watchNewStart();
         const decision = await client
-          .sendAppIntent({ text: trimmed, source: "chat", conversationId })
+          .sendAppIntent({ text: trimmed, source: "chat", conversationId, trayItems: trayItems?.() })
           .catch(() => undefined);
         // The decision belongs to the turn that requested it, including its draft and notices.
         if (!sameTurn()) return;
@@ -406,7 +409,8 @@ export function useTurnSend({
           setConversationId(target);
           onConversationReady?.(target);
         }
-        const taken = pointing?.captures === undefined ? undefined : await turnScreen?.captures(target, pointing.captures);
+        // "Đây là ảnh vừa chụp" with a picture on the message is about that one, so none is looked for.
+        const taken = pointing?.captures === undefined || attachmentIds.length > 0 ? undefined : await turnScreen?.captures(target, pointing.captures);
         if (sessionGeneration.current !== generation) return;
         await client.streamMessage(
           target,
@@ -453,7 +457,7 @@ export function useTurnSend({
             ...(options.demo === undefined ? {} : { demo: options.demo }), references: [...references],
             attachmentIds: [...attachmentIds, ...(taken?.attachmentIds ?? [])].slice(0, ATTACHMENT_LIMITS.maxPerMessage),
             ...(pointing && { turnScene: { version: TURN_SCENE_VERSION, snapshot: pointing.snapshot, captures: taken?.refused ?? null } }),
-            ...(websiteReview?.conversationId === target ? { websiteReview } : {}), openMiniApp: openMiniApp?.(),
+            ...(websiteReview?.conversationId === target ? { websiteReview } : {}), openMiniApp: openMiniApp?.(), trayItems: trayItems?.(),
           },
         );
         // Cleared only after the send succeeded: a failed send leaves the chips stored on the node,
@@ -521,6 +525,7 @@ export function useTurnSend({
       onReferencesSent,
       onSendFailed,
       openMiniApp,
+      trayItems,
       readChips,
       readDraft,
       resetHero,

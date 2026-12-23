@@ -1,10 +1,11 @@
 import type { AppIntentDecision, AppIntentSource, RecallCandidate, TurnCaptureRefusal } from "@clarkcant/contracts";
-import { getInstance, matchAppIntent } from "@clarkcant/core";
+import { getInstance, matchAppIntent, type PointedThing } from "@clarkcant/core";
 
 import { decideAppIntent, preferredAppIntentLocale } from "../app-intents.ts";
 import { canvasCandidates, canvasNow, canvasOffered } from "../application/canvas-intents.ts";
 import type { NodeServices } from "../services.ts";
 import { captureRefusal, groundSentence, targetsForClark, TARGETS_NOTE, type GroundingDeps, type TargetMarks } from "./ground.ts";
+import { referencesTo } from "./references.ts";
 import type { TurnEvidence } from "./resolve.ts";
 
 export type { TargetMarks } from "./ground.ts";
@@ -39,8 +40,8 @@ export type MeantTurn =
   | { kind: "say"; say: string; marks: TargetMarks }
   /** One of the canvas's own actions, decided and recorded like a click on the same things. */
   | { kind: "intent"; decision: Extract<AppIntentDecision, { kind: "intent" }>; marks: TargetMarks }
-  /** For Clark, with exactly what was meant as data. */
-  | { kind: "data"; note: string; dataAtStart: () => string; marks: TargetMarks };
+  /** For Clark, with exactly what was meant as data, and as something a tool of this turn may hand on. */
+  | { kind: "data"; note: string; dataAtStart: () => string; pointedAt: () => readonly PointedThing[]; marks: TargetMarks };
 
 /** What a sentence points at, whichever way it was said: the one reading for speech and for typing. */
 export function meantByTurn(
@@ -53,7 +54,12 @@ export function meantByTurn(
   const grounded = groundSentence(deps, input);
   if (grounded.kind === "none" || grounded.kind === "say") return grounded;
   const { marks } = grounded;
-  if (grounded.kind === "data") return { kind: "data", note: TARGETS_NOTE, dataAtStart: () => targetsForClark(groundingDeps(services), grounded), marks };
+  if (grounded.kind === "data") {
+    // Issued when a tool first asks, and the same ones however often it does: each is one thing that was pointed at.
+    let things: readonly PointedThing[] | undefined;
+    const pointedAt = () => (things ??= referencesTo(services.runtime, groundingDeps(services), { ...grounded, conversationId }));
+    return { kind: "data", note: TARGETS_NOTE, dataAtStart: () => targetsForClark(groundingDeps(services), grounded), pointedAt, marks };
+  }
   const { conductor, runtime } = services;
   const decision = decideAppIntent(
     { db: runtime.db, nodeId: runtime.identity.nodeId, now: conductor.now, newId: conductor.newId },

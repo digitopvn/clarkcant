@@ -23,8 +23,6 @@ export interface RecallMatch {
   /** How much of what was asked this item answers, from 0 to 1. */
   coverage: number;
   score: number;
-  /** Whether something it says or is called answers, and not only the kind of thing it is. */
-  named: boolean;
 }
 
 /** Lowercase, without tone marks, one space between words: how a transcriber that drops marks and a person who types them meet. */
@@ -166,13 +164,15 @@ export function recallSceneItems(query: string | RecallQuery, items: readonly Re
     if (recent && item.itemId === current) return [];
     const fields = FIELDS.map((field) => foldRecallText(field.read(item) ?? "").split(" "));
     const said = terms.map((term) => saidScore(term, fields));
-    const scores = terms.map((term, index) => Math.max(said[index] ?? 0, term.looks.includes(item.look) ? 6 : 0));
+    // A thing with tables in it answers "the table", after one that is a table itself.
+    const holds = (item.headings?.length ?? 0) > 0;
+    const scores = terms.map((term, index) => Math.max(said[index] ?? 0, term.looks.includes(item.look) ? 6 : holds && term.looks.includes("table") ? 1 : 0));
     const coverage = terms.length === 0 ? 1 : scores.filter((score) => score > 0).length / terms.length;
     if (coverage < 0.5) return [];
-    return [{ itemId: item.itemId, coverage, score: scores.reduce((sum, score) => sum + score, 0), named: said.some((score) => score > 0), usedAt: Date.parse(item.usedAt) || 0 }];
+    return [{ itemId: item.itemId, coverage, score: scores.reduce((sum, score) => sum + score, 0), usedAt: Date.parse(item.usedAt) || 0 }];
   });
   found.sort((a, b) => b.coverage - a.coverage || (recent ? 0 : b.score - a.score) || b.usedAt - a.usedAt || (a.itemId < b.itemId ? -1 : 1));
-  return found.map(({ itemId, coverage, score, named }) => ({ itemId, coverage, score, named }));
+  return found.map(({ itemId, coverage, score }) => ({ itemId, coverage, score }));
 }
 
 /**
@@ -192,12 +192,13 @@ export function onlyRecalledItem(query: string, matches: readonly RecallMatch[])
 /**
  * Whether the words alone are enough to act on, so nobody has to be asked.
  *
- * They are when one item answers them better than every other, and when several do but the person said it was from
- * before, which their screen settles. They are not when nothing answers, when two things answer equally well, or when
- * all that fits is the kind of thing: "the payroll table" on a canvas whose one table is the budget.
+ * They are when one item answers all of them and none other does as well, and when several do but the person said it was
+ * from before, which their screen settles. They are not when nothing answers, when two things answer equally well, or
+ * when a word is left over: "the payroll table" is not the budget because both are tables, and "the quote from Việt Đức"
+ * is not the one from Hoà Phát because both are quotes.
  */
 export function recallSettles(query: string, matches: readonly RecallMatch[]): boolean {
   const [best] = matches;
-  if (best === undefined || (best.coverage < 1 && !best.named)) return false;
+  if (best === undefined || best.coverage < 1) return false;
   return readRecallQuery(query).recent || onlyRecalledItem(query, matches) !== undefined;
 }

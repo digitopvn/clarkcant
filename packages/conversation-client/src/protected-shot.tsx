@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState, type ReactElement } from "react";
 
-import { DESKTOP_CONTEXT_VERSION, type ProtectedShot } from "@clarkcant/contracts";
+import { DESKTOP_CONTEXT_VERSION, type ProtectedShot, desktopRefExpiresAt } from "@clarkcant/contracts";
 
 import { GatewayError } from "./api.ts";
 import type { ContextRefusal, DesktopContextClient } from "./desktop-context.ts";
 import { refusalText } from "./DesktopContextTray.tsx";
+import { useLocale } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { LiveNote } from "./surface-status.tsx";
 import { useDesktopContext } from "./use-desktop-context.ts";
@@ -37,12 +38,21 @@ export async function captureForShot(
     if (ref.shotId !== shot.shotId) return { kind: "desktop", refusal: { ok: false, refused: "NO_ANSWER" } };
     const answer = await client.attach(ref.handle);
     if (!answer.ok) return { kind: "desktop", refusal: answer };
-    await take(taskId, {
+    const request = {
       version: DESKTOP_CONTEXT_VERSION, conversationId: shot.conversationId, shotId: shot.shotId, ref, contentBase64: await base64(answer.file),
-    });
+      // This window is on the desktop that took it, so both ends of this are one clock.
+      remainingMs: Math.max(0, desktopRefExpiresAt(ref) - Date.now()),
+    } as const;
+    try {
+      await take(taskId, request);
+    } catch (cause) {
+      if (cause instanceof GatewayError) throw cause;
+      // The answer was lost, and maybe not the picture: the node answers the very same one with the card it made of it.
+      await take(taskId, request);
+    }
     return { kind: "taken" };
   } catch (cause) {
-    return { kind: "node", code: cause instanceof GatewayError ? cause.code : "other" };
+    return { kind: "node", code: cause instanceof GatewayError ? cause.code : "UNANSWERED" };
   } finally {
     void client.release(ref.handle);
   }
@@ -50,7 +60,7 @@ export async function captureForShot(
 
 const NODE_WORDS = {
   CAPTURE_REFUSED: "shot.refused.CAPTURE_REFUSED", CAPTURE_EXPIRED: "shot.refused.CAPTURE_EXPIRED", SHOT_TAKEN: "shot.refused.SHOT_TAKEN",
-  SHOT_NOT_WAITING: "shot.expired",
+  SHOT_NOT_WAITING: "shot.expired", SHOT_BUSY: "shot.refused.unanswered", UNANSWERED: "shot.refused.unanswered",
 } as const satisfies Record<string, MessageKey>;
 
 /** What came of it, in words. Nothing is said for a frame the person let go of. */
@@ -65,7 +75,7 @@ export function shotOutcomeText(t: (key: MessageKey) => string, outcome: ShotOut
 export function ProtectedShotCapture({ taskId, shot, take, t }: {
   taskId: string; shot: ProtectedShot; take: TakeShot; t: (key: MessageKey) => string;
 }): ReactElement | null {
-  const { client, status } = useDesktopContext();
+  const { client, status } = useDesktopContext(useLocale());
   const [state, setState] = useState<"idle" | "working" | ShotOutcome>("idle");
   const [expired, setExpired] = useState(() => Date.parse(shot.expiresAt) <= Date.now());
   const live = useRef(true);

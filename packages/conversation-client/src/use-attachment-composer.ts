@@ -7,6 +7,7 @@ import {
   nameForPastedFile,
   toBase64,
   type AttachmentChip,
+  type ChipSource,
 } from "./attachments.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { ATTACHMENT_LIMITS, classifyAttachment, type AttachmentRefusalCode } from "@clarkcant/contracts";
@@ -67,7 +68,13 @@ export interface AttachmentComposerState {
    *
    * Answers what became of each file, in the order given, once none of them is on its way any more.
    */
-  addFiles: (files: readonly File[], confirmLast?: ConfirmLast, replacing?: string) => Promise<readonly AddedFile[]>;
+  addFiles: (
+    files: readonly File[],
+    confirmLast?: ConfirmLast,
+    replacing?: string,
+    /** Where they came from: one for all of them, or one for each in the same order. */
+    source?: ChipSource | readonly ChipSource[],
+  ) => Promise<readonly AddedFile[]>;
   /** Send the files that are still only in this browser to the node. Nothing leaves the page before this. */
   uploadHeld: () => Promise<void>;
   /**
@@ -275,7 +282,9 @@ export function useAttachmentComposer({
   );
 
   const addFiles = useCallback(
-    async (files: readonly File[], confirmLast?: ConfirmLast, replacing?: string): Promise<readonly AddedFile[]> => {
+    async (
+      files: readonly File[], confirmLast?: ConfirmLast, replacing?: string, source?: ChipSource | readonly ChipSource[],
+    ): Promise<readonly AddedFile[]> => {
       if (files.length === 0) return [];
       onErrorCleared();
       for (const id of held.current.keys()) if (!chips.some((chip) => chip.id === id)) held.current.delete(id);
@@ -297,7 +306,11 @@ export function useAttachmentComposer({
         const filename = file.name === "" ? nameForPastedFile(file.type, stamped) : file.name;
         const info = { filename, mime: file.type, sizeBytes: file.size };
         const preview = index < room && classifyAttachment(info) === "image" && clientAccepts(info).ok;
-        return { id: `chip_${++nextChip.current}`, ...info, state: hold ? "local" : "checking", localImage: preview ? file : undefined };
+        const from = source !== undefined && "way" in source ? source : source?.[index];
+        return {
+          id: `chip_${++nextChip.current}`, ...info, state: hold ? "local" : "checking",
+          localImage: preview ? file : undefined, source: from,
+        };
       });
       for (const [index, chip] of additions.entries()) {
         const id = answers[index];
@@ -413,6 +426,8 @@ export function useAttachmentComposer({
               mime: chip.mime,
               sizeBytes: chip.sizeBytes,
               localImage: chip.localImage,
+              source: chip.source,
+              pinned: chip.pinned,
               state: "checking",
             },
       );

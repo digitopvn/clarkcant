@@ -26,6 +26,7 @@ import { createAutomationTools } from "../src/automation-tools.ts";
 import { startAutomationService, type AutomationService } from "../src/automation-service.ts";
 import { COMMAND_STOPPED_ON_REQUEST, sweepUnknownEffects } from "../src/effect-notices.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
+import { workOf } from "../src/machine-names.ts";
 import type { CommandToolDeps } from "../src/node-tools.ts";
 import { ownedResources } from "../src/preflight.ts";
 import { listRunningCommands } from "../src/run-command.ts";
@@ -476,12 +477,13 @@ describe("a labelled issue becomes a draft pull request", () => {
 
     const taskId = await waitUntil(taskIdOfRun, 10_000);
     const report = await waitUntil(
-      () => assistantTexts(conversationId).find((text) => text.includes(`(task ${taskId}):`)),
+      () => assistantTexts(conversationId).find((text) => text.includes(`(${workOf(services.runtime.db, taskId)}):`)),
       80_000,
     );
     // Said in the conversation where it was set up: it started, and then what it ended with — the pull request.
-    expect(assistantTexts(conversationId).some((text) => text.includes(`task ${taskId} đang chạy`))).toBe(true);
-    expect(report.startsWith(`Xong (task ${taskId}):`)).toBe(true);
+    expect(assistantTexts(conversationId).some((text) => text.includes("đang chạy trên máy này"))).toBe(true);
+    expect(assistantTexts(conversationId).join("\n")).not.toContain(taskId);
+    expect(report.startsWith(`Xong (${workOf(services.runtime.db, taskId)}):`)).toBe(true);
     // The address is what `gh` printed, not something the model said.
     expect(report).toContain(`stdout:\n${PR_URL}`);
 
@@ -593,16 +595,16 @@ describe("a labelled issue becomes a draft pull request", () => {
 
     const taskId = await waitUntil(taskIdOfRun, 10_000);
     const report = await waitUntil(
-      () => assistantTexts(conversationId).find((text) => text.includes(`(task ${taskId}):`)),
+      () => assistantTexts(conversationId).find((text) => text.includes(`(${workOf(services.runtime.db, taskId)}):`)),
       80_000,
     );
     // The file was written and verified first; the failed test after it is what the person hears.
-    expect(report.startsWith(`Không xong (task ${taskId}):`)).toBe(true);
+    expect(report.startsWith(`Không xong (${workOf(services.runtime.db, taskId)}):`)).toBe(true);
     expect(report).toContain("run_command failed");
     expect(git(bare, ["branch", "--list", managedBranchFor(taskId)])).toBe("");
     expect(ghCalls()).toEqual([]);
     // The fix it wrote was never committed, so its worktree is kept, and the person is told where.
-    const kept = await waitUntil(() => assistantTexts(conversationId).find((text) => text.startsWith(`Task ${taskId} để lại`)), 10_000);
+    const kept = await waitUntil(() => assistantTexts(conversationId).find((text) => text.startsWith(`Việc ${workOf(services.runtime.db, taskId)} để lại`)), 10_000);
     const worktree = managedWorktreePath(join(dir, "worktrees"), taskId, checkout);
     expect(kept).toContain(worktree);
     expect(readFileSync(join(worktree, "greet.mjs"), "utf8")).toContain("Hello, ${name}");
@@ -639,7 +641,7 @@ describe("a labelled issue becomes a draft pull request", () => {
     expect(dispatcher?.stop(taskId)).toBe(true);
 
     const report = await waitUntil(
-      () => assistantTexts(conversationId).find((text) => text.includes(`(task ${taskId}):`)),
+      () => assistantTexts(conversationId).find((text) => text.includes(`(${workOf(services.runtime.db, taskId)}):`)),
       30_000,
     );
     // In the owner's language, which is the default Vietnamese here.
@@ -648,7 +650,7 @@ describe("a labelled issue becomes a draft pull request", () => {
     await waitUntil(() => (listRunningCommands().some((running) => running.taskId === taskId) ? undefined : true), 15_000);
     expect(git(bare, ["branch", "--list", managedBranchFor(taskId)])).toBe("");
     expect(ghCalls()).toEqual([]);
-    await waitUntil(() => assistantTexts(conversationId).find((text) => text.startsWith(`Task ${taskId} để lại`)), 10_000);
+    await waitUntil(() => assistantTexts(conversationId).find((text) => text.startsWith(`Việc ${workOf(services.runtime.db, taskId)} để lại`)), 10_000);
   }, 120_000);
 
   it("calls a pull request it was stopped in the middle of unknown, and tells the person once", async () => {
@@ -669,11 +671,11 @@ describe("a labelled issue becomes a draft pull request", () => {
     expect(dispatcher?.stop(taskId)).toBe(true);
 
     const report = await waitUntil(
-      () => assistantTexts(conversationId).find((text) => text.includes(`(task ${taskId}):`)),
+      () => assistantTexts(conversationId).find((text) => text.includes(`(${workOf(services.runtime.db, taskId)}):`)),
       30_000,
     );
     // Not "cancelled": what it did outside may have landed, and the task says so.
-    expect(report.startsWith(`Chưa rõ kết quả (task ${taskId}):`)).toBe(true);
+    expect(report.startsWith(`Chưa rõ kết quả (${workOf(services.runtime.db, taskId)}):`)).toBe(true);
     expect(
       effectsForTask(services.runtime.db, taskId).map((effect) => ({
         command: effect.intent.split(" — ")[0],
@@ -714,7 +716,7 @@ describe("a labelled issue becomes a draft pull request", () => {
     await waitUntil(
       () =>
         !existsSync(join(dir, "worktrees", taskId)) ||
-        assistantTexts(conversationId).some((text) => text.startsWith(`Task ${taskId} để lại`))
+        assistantTexts(conversationId).some((text) => text.startsWith(`Việc ${workOf(services.runtime.db, taskId)} để lại`))
           ? true
           : undefined,
       15_000,

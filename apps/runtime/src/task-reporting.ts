@@ -2,14 +2,17 @@ import { createHash } from "node:crypto";
 
 import type { Instant, MessageBlock, MessageRecord, RouteRejectionCode } from "@clarkcant/contracts";
 
+import { managedBranchFor } from "@clarkcant/project-work";
 import { getTask, messageById } from "@clarkcant/storage";
 
 import { offerDashboardReview } from "./dashboard-review.ts";
+import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
 import { unknownEffectsNotice } from "./effect-notices.ts";
 import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
-import { aboutTask, workOf } from "./machine-names.ts";
+import { workOf } from "./machine-names.ts";
+import { readmeDraftAnswer } from "./peer-answers.ts";
 import { draftLocationMessageId, readmeTaskCard } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
@@ -27,7 +30,7 @@ type TaskSettledReport = Parameters<TaskDispatcherDeps["onSettled"]>[0] & { bloc
 /** Why a task another machine handed over did not start here, as that machine can say it in its own owner's words. */
 function notRunCode(reason: TaskSettledReport["reason"]): { code?: RouteRejectionCode } {
   if (reason?.code === "capability-busy" || reason?.code === "queue-full") return { code: "AT_CAPACITY" };
-  return reason?.code === "no-model" || reason?.code === "shutting-down" ? { code: "CAPABILITY_NOT_READY" } : {};
+  return reason?.code === "no-model" || reason?.code === "shutting-down" || reason?.code === "restarted-while-waiting" ? { code: "CAPABILITY_NOT_READY" } : {};
 }
 
 /** The caller looks up the stable location ID. Older drafts had a separate, single-text reply there. */
@@ -51,7 +54,7 @@ export function reportPinnedLocation(
   if (messageById(services.runtime.db, conversationId, messageId)) return;
   appendHostReply(services, {
     messageId, conversationId,
-    text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
+    text: ownerHostText(services.runtime).tasks.retainedCheckout(workOf(services.runtime.db, taskId), path, branch),
     at: services.conductor.now(),
   });
 }
@@ -77,7 +80,7 @@ export function taskDispatchReports(
       appendHostReply(services, {
         ...(id && !saved ? { messageId: id } : {}),
         conversationId,
-        text: ownerHostText(services.runtime).tasks.retainedCheckout(taskId, path, branch),
+        text: ownerHostText(services.runtime).tasks.retainedCheckout(workOf(services.runtime.db, taskId), path, branch),
         at: new Date().toISOString() as Instant,
       });
     },
@@ -86,7 +89,11 @@ export function taskDispatchReports(
       // Read once, so the line in the conversation and the notice are in the same language, all the way through: the
       // host's own words are worded from their reason, never passed through under a title in another language.
       const language = ownerLocale(services.runtime);
-      const text = hostText(language).tasks.settled(outcome, aboutTask(services.runtime, taskId), taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
+      const made = outcome === "succeeded" && ran ? getTask(services.runtime.db, taskId) : undefined;
+      // Said ahead of the worker's own words, which may call it done.
+      const branch = made !== undefined && madeReadmeDraft(services.runtime.db, made) ? managedBranchFor(taskId) : undefined;
+      const draft = branch === undefined ? "" : hostText(language).tasks.readmeDraftOnly(branch) + " ";
+      const text = hostText(language).tasks.settled(outcome, workOf(services.runtime.db, taskId), draft + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
       const review = outcome === "succeeded"
         ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
         : undefined;
@@ -123,14 +130,14 @@ export function taskDispatchReports(
       } catch (cause) {
         process.stderr.write(`inbox: could not read the effects of task ${taskId} (${cause instanceof Error ? cause.message : String(cause)})\n`);
       }
-      tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? restored ?? message, ...(reason === undefined ? {} : { reason }), at, language }));
+      tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? restored ?? draft + message, ...(reason === undefined ? {} : { reason }), at, language }));
       // A task a peer handed over is answered there too, which is how its own task settles.
       const { runtime, conductor } = services;
       // Its owner reads the answer, so it says this node's own reasons as this node's owner is told them, in English: the
       // language over there is not known here.
       // The files its worker wrote go back with the answer, read now, before the task's worktree is taken away.
       const files = outputs === undefined || outputs.length === 0 ? {} : { files: { dataDir: runtime.dataDir, outputs } };
-      if (reportDelegatedOutcome({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, { taskId, outcome, message: taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, "en"), ...(ran === undefined ? {} : { ran }), ...notRunCode(reason), ...files })) {
+      if (reportDelegatedOutcome({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, { taskId, outcome, message: (branch === undefined ? "" : readmeDraftAnswer(branch) + " ") + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, "en"), ...(ran === undefined ? {} : { ran }), ...notRunCode(reason), ...files })) {
         services.peerDelivery?.kick();
       }
     },
@@ -143,7 +150,7 @@ export function taskDispatchReports(
       const at = new Date().toISOString() as Instant;
       appendHostReply(services, {
         conversationId,
-        text: ownerHostText(services.runtime).tasks.waitingApproval(aboutTask(services.runtime, taskId), message),
+        text: ownerHostText(services.runtime).tasks.waitingApproval(workOf(services.runtime.db, taskId), message),
         at,
       });
       // A task a peer handed over: its owner hears it waits here, and that only this node's owner decides.

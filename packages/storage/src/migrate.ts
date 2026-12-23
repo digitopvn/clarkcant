@@ -2221,8 +2221,6 @@ export const MIGRATIONS: readonly Migration[] = [
           SELECT message_id, last_attempt_at FROM outbox
           WHERE last_attempt_at IS NOT NULL AND acknowledged_at IS NULL
             AND (last_error IS NULL OR last_error NOT LIKE 'the peer answered 4__');
-        -- The number both screens show while two nodes are paired. Null for a peer whose build has none.
-        ALTER TABLE peers ADD COLUMN comparison TEXT;
       `);
     },
   },
@@ -2261,30 +2259,6 @@ export const MIGRATIONS: readonly Migration[] = [
         CREATE TRIGGER memory_records_removed AFTER DELETE ON memory_records BEGIN
           INSERT INTO memory_state(principal_id, change_count) VALUES (old.principal_id, 1)
             ON CONFLICT(principal_id) DO UPDATE SET change_count = change_count + 1;
-        END;
-
-        -- When keeping what the owner says was paused, and until when. What was said in between is never read. Written by
-        -- the setting's own table, so no way of changing or undoing it can forget to, and a node that was not looking
-        -- at the time still knows.
-        CREATE TABLE memory_pauses (
-          principal_id  TEXT NOT NULL,
-          from_at       TEXT NOT NULL,
-          to_at         TEXT
-        );
-        CREATE INDEX idx_memory_pauses_principal ON memory_pauses(principal_id, from_at);
-        CREATE TRIGGER memory_learning_chosen AFTER INSERT ON preferences WHEN new.key = 'memory.learning' BEGIN
-          INSERT INTO memory_pauses(principal_id, from_at) SELECT new.principal_id, new.created_at
-            WHERE CASE WHEN json_valid(new.value) THEN json_extract(new.value, '$.mode') END = 'paused';
-        END;
-        CREATE TRIGGER memory_learning_changed AFTER UPDATE ON preferences WHEN new.key = 'memory.learning' BEGIN
-          UPDATE memory_pauses SET to_at = new.created_at WHERE principal_id = new.principal_id AND to_at IS NULL
-            AND CASE WHEN json_valid(new.value) THEN json_extract(new.value, '$.mode') END IS NOT 'paused';
-          INSERT INTO memory_pauses(principal_id, from_at) SELECT new.principal_id, new.created_at
-            WHERE CASE WHEN json_valid(new.value) THEN json_extract(new.value, '$.mode') END = 'paused'
-              AND NOT EXISTS (SELECT 1 FROM memory_pauses WHERE principal_id = new.principal_id AND to_at IS NULL);
-        END;
-        CREATE TRIGGER memory_learning_unset AFTER DELETE ON preferences WHEN old.key = 'memory.learning' BEGIN
-          UPDATE memory_pauses SET to_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE principal_id = old.principal_id AND to_at IS NULL;
         END;
 
         -- Earlier versions of the notes, so a pass can be taken back. A deleted note leaves every one of them.
@@ -2378,15 +2352,6 @@ export const MIGRATIONS: readonly Migration[] = [
           counted       INTEGER NOT NULL DEFAULT 0 CHECK (counted IN (0, 1)),
           PRIMARY KEY (principal_id, digest)
         ) WITHOUT ROWID;
-        -- Which notes each model session was given, by id and never by their words. A session holds what it was given for
-        -- as long as it lasts, so one that holds a note the owner has since removed or reworded is outdated and ends.
-        CREATE TABLE memory_given (
-          session_id  TEXT NOT NULL,
-          memory_id   TEXT NOT NULL,
-          outdated    INTEGER NOT NULL DEFAULT 0 CHECK (outdated IN (0, 1)),
-          PRIMARY KEY (session_id, memory_id)
-        ) WITHOUT ROWID;
-        CREATE INDEX idx_memory_given_memory ON memory_given(memory_id);
 
         -- The spelling a voice turn arrived with when its project was not found, kept only until expires_at.
         CREATE TABLE heard_names (
@@ -2425,6 +2390,56 @@ export const MIGRATIONS: readonly Migration[] = [
         CREATE INDEX idx_learned_names_conversation ON learned_names(conversation_id);
 
         CREATE INDEX idx_messages_role_created ON messages(role, created_at, message_id);
+      `);
+    },
+  },
+  {
+    version: 57,
+    name: "pairing_comparison_and_forgetting",
+    // An older build removes a note without marking the model sessions that hold it, and pairs a machine again beside the
+    // number of the pairing before it.
+    reversible: false,
+    up(db) {
+      db.exec(`
+        -- The number both screens show while two nodes are paired. Null for a peer whose build has none.
+        ALTER TABLE peers ADD COLUMN comparison TEXT;
+
+        -- When keeping what the owner says was paused, and until when. What was said in between is never read. Written by
+        -- the setting's own table, so no way of changing or undoing it can forget to, and a node that was not looking
+        -- at the time still knows.
+        CREATE TABLE memory_pauses (
+          principal_id  TEXT NOT NULL,
+          from_at       TEXT NOT NULL,
+          to_at         TEXT
+        );
+        CREATE INDEX idx_memory_pauses_principal ON memory_pauses(principal_id, from_at);
+        CREATE TRIGGER memory_learning_chosen AFTER INSERT ON preferences WHEN new.key = 'memory.learning' BEGIN
+          INSERT INTO memory_pauses(principal_id, from_at) SELECT new.principal_id, new.created_at
+            WHERE CASE WHEN json_valid(new.value) THEN json_extract(new.value, '$.mode') END = 'paused';
+        END;
+        CREATE TRIGGER memory_learning_changed AFTER UPDATE ON preferences WHEN new.key = 'memory.learning' BEGIN
+          UPDATE memory_pauses SET to_at = new.created_at WHERE principal_id = new.principal_id AND to_at IS NULL
+            AND CASE WHEN json_valid(new.value) THEN json_extract(new.value, '$.mode') END IS NOT 'paused';
+          INSERT INTO memory_pauses(principal_id, from_at) SELECT new.principal_id, new.created_at
+            WHERE CASE WHEN json_valid(new.value) THEN json_extract(new.value, '$.mode') END = 'paused'
+              AND NOT EXISTS (SELECT 1 FROM memory_pauses WHERE principal_id = new.principal_id AND to_at IS NULL);
+        END;
+        CREATE TRIGGER memory_learning_unset AFTER DELETE ON preferences WHEN old.key = 'memory.learning' BEGIN
+          UPDATE memory_pauses SET to_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now') WHERE principal_id = old.principal_id AND to_at IS NULL;
+        END;
+        -- One that is paused already has been since its setting was last written, as far as anything here says.
+        INSERT INTO memory_pauses(principal_id, from_at) SELECT principal_id, created_at FROM preferences
+          WHERE key = 'memory.learning' AND CASE WHEN json_valid(value) THEN json_extract(value, '$.mode') END = 'paused';
+
+        -- Which notes each model session was given, by id and never by their words. A session holds what it was given for
+        -- as long as it lasts, so one that holds a note the owner has since removed or reworded is outdated and ends.
+        CREATE TABLE memory_given (
+          session_id  TEXT NOT NULL,
+          memory_id   TEXT NOT NULL,
+          outdated    INTEGER NOT NULL DEFAULT 0 CHECK (outdated IN (0, 1)),
+          PRIMARY KEY (session_id, memory_id)
+        ) WITHOUT ROWID;
+        CREATE INDEX idx_memory_given_memory ON memory_given(memory_id);
       `);
     },
   },

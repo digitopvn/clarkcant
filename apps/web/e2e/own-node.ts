@@ -1,5 +1,5 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chownSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -28,6 +28,12 @@ export interface OwnNode {
   restart: () => Promise<void>;
   stop: () => Promise<void>;
 }
+
+/**
+ * Chromium keeps no sandbox for root, so a node that has to decode a picture cannot run as root. Where the suite does, as
+ * in a container, such a node and the Git project it works on belong to the system's ordinary user instead.
+ */
+export const ORDINARY_USER = process.getuid?.() === 0 ? { uid: 65_534, gid: 65_534 } : undefined;
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const CLOCK = pathToFileURL(join(import.meta.dirname, "fixtures", "moved-clock.mjs")).href;
@@ -59,8 +65,9 @@ function serverEnvironment(extra: Record<string, string>): NodeJS.ProcessEnv {
 }
 
 /** `fixtures` are gates of the node's own environment a journey turns on, such as a stand-in service. */
-export async function startOwnNode(label: string, fixtures: Record<string, string> = {}): Promise<OwnNode> {
+export async function startOwnNode(label: string, fixtures: Record<string, string> = {}, user?: typeof ORDINARY_USER): Promise<OwnNode> {
   const directory = mkdtempSync(join(tmpdir(), "clarkcant-own-node-"));
+  if (user) chownSync(directory, user.uid, user.gid);
   const dataDir = join(directory, "data");
   const clock = join(directory, "clock");
   writeFileSync(clock, "0");
@@ -82,7 +89,7 @@ export async function startOwnNode(label: string, fixtures: Record<string, strin
     child = spawn(
       process.execPath,
       ["--import", CLOCK, "apps/runtime/src/main.ts", "--no-env-file", "--data-dir", dataDir, "--port", String(port), "--label", label],
-      { cwd: ROOT, env: serverEnvironment({ ...fixtures, CC_TEST_CLOCK_FILE: clock }), stdio: ["ignore", "pipe", "pipe"] },
+      { cwd: ROOT, env: serverEnvironment({ ...fixtures, CC_TEST_CLOCK_FILE: clock, ...(user && { HOME: directory }) }), stdio: ["ignore", "pipe", "pipe"], ...user },
     );
     child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
     child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));

@@ -1,0 +1,96 @@
+import type { DesktopContextRef } from "@clarkcant/contracts";
+import { describe, expect, it } from "vitest";
+
+import type { TimelineMessage } from "../src/api.ts";
+import { attachmentReducer, type AttachmentChip } from "../src/attachments.ts";
+import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
+import { MESSAGES_ORB_TRAY_EN, MESSAGES_ORB_TRAY_VI } from "../src/i18n/messages-orb-tray.ts";
+import { orbAnswer } from "../src/orb-tray/orb-answer.tsx";
+import { rowMeant, sourceApps, trayRows } from "../src/orb-tray/tray-rows.ts";
+
+const chip = (id: string, over: Partial<AttachmentChip> = {}): AttachmentChip => ({ id, filename: `${id}.png`, mime: "image/png", sizeBytes: 10, state: "ready", attachmentId: `att_${id}`, ...over });
+const ref = (handle: string, over: object = {}): DesktopContextRef =>
+  ({ handle, kind: "file", label: `${handle}.png`, mimeType: "image/png", source: { app: "Files" }, sizeBytes: 10, ...over }) as unknown as DesktopContextRef;
+
+describe("what the tray holds", () => {
+  it("counts what is attached before what is only suggested, and a thing being attached once", () => {
+    const rows = trayRows([chip("a", { source: { way: "desktop", app: "Files", handle: "h1" }, state: "checking" }), chip("b")], [ref("h1"), ref("h2")]);
+    expect(rows.map(({ state, key }) => [state, key])).toEqual([["attached", "a"], ["attached", "b"], ["suggested", "h2"]]);
+  });
+
+  it("keeps a thing whose copy failed as a suggestion to try again, and does not list the failed copy beside it", () => {
+    const failed = chip("a", { source: { way: "desktop", handle: "h1" }, state: "failed", reason: "full" });
+    expect(trayRows([failed], [ref("h1")]).map(({ key }) => key)).toEqual(["h1"]);
+    expect(trayRows([failed], []).map(({ key }) => key)).toEqual(["a"]);
+  });
+
+  it("counts a picture among the pictures, an item among everything, and never guesses", () => {
+    const rows = trayRows([chip("text", { mime: "text/plain" }), chip("a"), chip("b")], [ref("h1")]);
+    expect(rowMeant(rows, { trayPosition: 2, trayThing: "picture" })?.key).toBe("b");
+    expect(rowMeant(rows, { trayPosition: 2, trayThing: "item" })?.key).toBe("a");
+    expect(rowMeant(rows, { trayPosition: -1 })?.key).toBe("h1");
+    expect(rowMeant(rows, { trayPosition: 9 })).toBeUndefined();
+    expect(rowMeant(rows, {})).toBeUndefined();
+    expect(rowMeant(rows.slice(0, 1), {})?.key).toBe("text");
+  });
+
+  it("names each application once", () => {
+    expect(sourceApps(trayRows([chip("a", { source: { way: "desktop", app: "Files" } }), chip("b")], [ref("h1"), ref("h2", { source: { app: "Editor" } })]))).toEqual(["Files", "Editor"]);
+  });
+});
+
+describe("a pinned file", () => {
+  it("stays for the next message when the one that carried it is sent, and goes once it is unpinned", () => {
+    const pinned = attachmentReducer([chip("a"), chip("b")], { type: "pin", ids: ["a"], pinned: true });
+    const sent = attachmentReducer(pinned, { type: "sent", chipIds: ["a", "b"] });
+    expect(sent.map(({ id }) => id)).toEqual(["a"]);
+    const unpinned = attachmentReducer(sent, { type: "pin", ids: ["a"], pinned: false });
+    expect(attachmentReducer(unpinned, { type: "sent", chipIds: ["a"] })).toEqual([]);
+  });
+});
+
+describe("a tray command", () => {
+  const decision = (intent: object) => ({ kind: "intent", readBack: "Đang bỏ", intent }) as never;
+
+  it("reaches the one tray with the place it named, and says what the tray answered", async () => {
+    const asked: unknown[] = [];
+    const host = { tray: async (command: unknown) => (asked.push(command), "Đã bỏ") } as unknown as AppIntentHost;
+    expect(await runAppIntent(decision({ kind: "tray.remove", trayPosition: 2, trayThing: "picture" }), host)).toEqual({ ran: true, say: "Đã bỏ" });
+    expect(asked).toEqual([{ kind: "tray.remove", trayPosition: 2, trayThing: "picture" }]);
+  });
+
+  it("is refused in words where there is no tray, and when an agent asks", async () => {
+    expect((await runAppIntent(decision({ kind: "tray.clear" }), {} as AppIntentHost)).ran).toBe(false);
+    const host = { tray: () => "never" } as unknown as AppIntentHost;
+    const answer = await runAppIntent({ ...(decision({ kind: "tray.attach" }) as object), controlId: "ctl_1" } as never, host);
+    expect(answer.ran).toBe(false);
+  });
+});
+
+describe("what the Orb shows of an answer", () => {
+  const message = (messageId: string, role: TimelineMessage["role"], ...blocks: Record<string, unknown>[]): TimelineMessage => ({ messageId, role, blocks, createdAt: "" });
+  const question = (questionId: string) => ({ type: "question-card", questionId });
+
+  it("is the newest card since it was opened, without the words already in the caption", () => {
+    const messages = [message("m1", "assistant", question("q1")), message("m2", "user", { type: "text" }), message("m3", "assistant", { type: "text" }, question("q2"))];
+    expect(orbAnswer(messages, "m1", [])).toMatchObject({ messageId: "m3", blocks: [question("q2")] });
+  });
+
+  it("is an older question only while the conversation still waits on it", () => {
+    const messages = [message("m1", "assistant", question("q1"))];
+    expect(orbAnswer(messages, "m1", [])?.messageId).toBe("m1");
+    expect(orbAnswer(messages, "m1", ["q1"])).toBeUndefined();
+    expect(orbAnswer([...messages, message("m2", "user", { type: "text" })], "m2", [])).toBeUndefined();
+  });
+
+  it("leaves a mini-app to the chat and the canvas", () => {
+    expect(orbAnswer([message("m1", "assistant", { type: "surface" })], undefined, [])).toBeUndefined();
+  });
+});
+
+it("has the same words to fill in, in both languages", () => {
+  const slots = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((found) => found[1]).sort();
+  for (const key of Object.keys(MESSAGES_ORB_TRAY_VI) as (keyof typeof MESSAGES_ORB_TRAY_VI)[]) {
+    expect(slots(MESSAGES_ORB_TRAY_EN[key]), key).toEqual(slots(MESSAGES_ORB_TRAY_VI[key]));
+  }
+});

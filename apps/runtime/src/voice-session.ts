@@ -34,6 +34,7 @@ import {
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   VOICE_PROGRESS_VERSION,
+  VOICE_TRAY_VERSION,
   voicePreviewSchema,
   voiceAttachmentSelectionSchema,
   VOICE_PROJECT_SELECTION_VERSION,
@@ -67,6 +68,7 @@ import { createReplyReader } from "./live-reply-reader.ts";
 import { readVoicePreview, selectedVoice } from "./voice-preview.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
 import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
+import type { PageNow } from "./app-intents.ts";
 import { identifyCaller } from "./authorization.ts";
 import { madeOnThisComputer } from "./exposure.ts";
 import { interpretDecision } from "./spoken-decision.ts";
@@ -81,6 +83,7 @@ import type { NodeServices } from "./services.ts";
 import { forbidsCommands } from "./turn-command-limit.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
 import { hasPendingApproval } from "./inbox.ts";
+import { SpokenTray } from "./spoken-tray.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
 import type { MeantTurn } from "./scene-grounding/index.ts";
 import type { TurnEvidence } from "./scene-grounding/resolve.ts";
@@ -126,6 +129,7 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *   `{ type: "mini-app", instanceId }`         — which mini-app they have open or selected, if any: "save this as a tool"
  *   `{ type: "attachment-pick", version: 1, sequence, through, attachmentId, selected }`
  *   `{ type: "attachment-picks-frozen", version: 1, sequence, attachmentIds }`
+ *   `{ type: "tray", version: 1, items, attachmentIds? }` — what the page's context tray holds now (`spoken-tray.ts`)
  *   `{ type: "website-review-current", requestId, current }` — only the original review can still be current
  *   `{ type: "website-edit-current", requestId, current }`
  *   `{ type: "website-edit-result", requestId, applied }` — result of that same request on this page
@@ -137,7 +141,7 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *   `{ type: "ready", sessionId, inputSampleRateHz, photoEditVersion: 1, photoRemovalVersion: 1, willRecord: false }`
  *   A matching `{ type: "photo-removal", version: 1, revision }` before PCM opts into selection suggestions.
  *   `{ type: "photo-edit", version: 1, revision, edit }` — one local suggestion, then close
- *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion?, progressVersion? }`
+ *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion?, progressVersion?, trayVersion? }`
  *   `{ type: "voice-progress", version, conversationId, turnId, event }` — opt-in Chat display only, never speech or actions.
  *   `{ type: "freeze-attachment-picks", version: 1, sequence, attachmentIds }`
  *   `{ type: "freeze-website-review", requestId }`
@@ -284,7 +288,7 @@ export interface VoiceGatewayOptions {
     widgetContext?: () => string | undefined;
     widgetTarget?: ModelTurnInput["widgetTarget"];
     /** What the sentence points at, read again when the turn starts, and the host's word on how to use it. */
-    pointed?: { note: string; data: () => string };
+    pointed?: { note: string; data: () => string; things: NonNullable<ModelTurnInput["pointedAt"]> };
   }) => Promise<VoiceAnswerResult | undefined>;
   /** The sentence with a project name the owner corrected earlier put right, or nothing when there is none in it. */
   correctName?: (input: { conversationId: ConversationId; text: string }) => string | undefined;
@@ -345,7 +349,7 @@ export interface VoiceGatewayOptions {
    * module owns the conversation. `none` means the sentence was not a command and belongs to the agent, which
    * is what keeps "how do I look at the settings of this host" out of the app-control path.
    */
-  resolveAppIntent?: (input: { text: string; conversationId: ConversationId; openMiniApp?: string }) => AppIntentResolution;
+  resolveAppIntent?: (input: { text: string; conversationId: ConversationId } & PageNow) => AppIntentResolution;
   /**
    * Turn a pending confirmation into permission, or refuse it.
    *
@@ -619,6 +623,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // This socket alone owns the selection. No persistent grant or implicit microphone attachment.
     let selection: SpokenFiles | undefined;
     let picks: VoiceAttachmentPicks | undefined;
+    const tray = new SpokenTray();
     /** What the page showed as each sentence began. Absent for a page that cannot say. */
     let turnScene: VoiceTurnScene | undefined;
     let pickContextCurrent: (() => boolean) | undefined;
@@ -2096,10 +2101,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         say(said);
         return;
       }
-      const pointed = meant?.kind === "data" ? { note: meant.note, data: meant.dataAtStart } : undefined;
+      const pointed = meant?.kind === "data" ? { note: meant.note, data: meant.dataAtStart, things: meant.pointedAt } : undefined;
       const resolveIntent = pointed || symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
-        const resolved = resolveIntent({ text, conversationId: askIn, ...(openMiniApp === undefined ? {} : { openMiniApp }) });
+        const resolved = resolveIntent({ text, conversationId: askIn, openMiniApp, trayItems: tray.items });
         if (resolved.kind !== "none") {
           if (resolved.kind === "needs-confirmation") waitingIntent = resolved.confirmationToken;
           // The decision is sent as its own frame so the page can act on the one member that is executable, and the
@@ -2177,7 +2182,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const reserved = reviewIntent ? undefined : selection ?? correction;
       const checkPicks = pickContextCurrent;
       pickContextCurrent = undefined;
-      if (!reviewIntent) selection = undefined;
+      if (!reviewIntent) {
+        tray.take(selection?.refs.map((ref) => ref.attachmentId) ?? []);
+        selection = undefined;
+      }
       let accepted = false;
       let originalId: string | undefined;
       const rejectSelection = (): void => {
@@ -2295,6 +2303,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
                 accepted = true;
                 if (correction) return;
                 originalId = messageId;
+                tray.used(attachmentIds);
                 send({ type: "attachments-used", attachmentIds });
               },
             }),
@@ -2570,6 +2579,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         reviewReply.settle(control);
         return;
       }
+      if (control?.["type"] === "tray") {
+        const ids = tray.read(control);
+        if (ids === undefined || conversationId === undefined || pickContextCurrent) return;
+        const changed = selectedRefs(conversationId, ids);
+        if (!changed.ok) return deny("VOICE_ATTACHMENTS_UNAVAILABLE", selectionError());
+        selection = ids.length === 0 ? undefined : { refs: changed.refs, expiresAt: Date.parse(now()) + 120_000 };
+        return;
+      }
       if (turnScene?.frame(control)) return;
       if (control?.["type"] === "attachment-pick") {
         if (muted || !picks?.pick(control)) discardPicks();
@@ -2724,6 +2741,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         selection = { refs: selected.refs, expiresAt: Date.parse(now()) + 120_000 };
+        tray.follow();
       }
 
       if (message["attachmentPickVersion"] !== undefined) {
@@ -3080,6 +3098,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         ...(reportsProgress && { progressVersion: VOICE_PROGRESS_VERSION }),
         sessionId,
         ...(options.answer === undefined ? {} : { attachmentSelectionVersion: VOICE_ATTACHMENT_SELECTION_VERSION }),
+        trayVersion: VOICE_TRAY_VERSION,
         ...(projectMode ? { projectSelectionVersion: VOICE_PROJECT_SELECTION_VERSION } : {}),
         ...(picks ? { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION } : {}),
         ...(turnScene ? { turnSceneVersion: TURN_SCENE_VERSION } : {}),

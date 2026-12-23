@@ -51,6 +51,7 @@ import {
 import { type Database, appendEvent } from "@clarkcant/storage";
 
 import { canvasCommandIntent, matchCanvasIntent, type CanvasRecall } from "./canvas-intents.ts";
+import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
 
 /**
@@ -623,7 +624,7 @@ export function newConversationReadBack(locale: AppIntentLocale, replying: boole
 export function slashCommandAppIntent(
   typed: TypedSlashCommand,
   locale: AppIntentLocale,
-  options?: { savedToolTargets?: () => readonly SavedToolTarget[] },
+  options?: { savedToolTargets?: () => readonly SavedToolTarget[]; trayItems?: number | undefined },
 ): AppIntentMatch | undefined {
   const fixed = SLASH_COMMAND_INTENTS[typed.command];
   if (fixed !== undefined) return { kind: "intent", intent: { kind: fixed } };
@@ -643,6 +644,8 @@ export function slashCommandAppIntent(
     }
     case "canvas":
       return { kind: "intent", intent: canvasCommandIntent(typed.argument) };
+    case "tray":
+      return trayCommandIntent(typed.argument, options?.trayItems, locale);
     case "tools": {
       if (typed.argument === "") return { kind: "intent", intent: { kind: "tools.open" } };
       if (["save", "luu"].includes(normaliseIntentText(typed.argument))) return { kind: "intent", intent: { kind: "tools.save" } };
@@ -968,11 +971,15 @@ export function matchAppIntent(
     canvasRecall?: CanvasRecall;
     /** The tools the person saved; see `SavedToolTarget`. A getter, read only for a sentence that names one. */
     savedToolTargets?: () => readonly SavedToolTarget[];
+    /** How many things the page said its context tray holds. Short words about the tray are only read while it holds some. */
+    trayItems?: number | undefined;
     locale?: AppIntentLocale;
   },
 ): AppIntentMatch | undefined {
   const appearance = matchAppearance(text, options?.themeTargets ?? (() => []));
   if (appearance !== undefined) return { kind: "intent", intent: appearance };
+  const tray = matchTrayIntent(text, options?.trayItems, options?.locale ?? "vi");
+  if (tray !== undefined) return tray;
   const canvas = matchCanvasIntent(text, options?.canvasRecall);
   if (canvas !== undefined) return { kind: "intent", intent: canvas };
   const lens = matchLensIntent(text);
@@ -1057,6 +1064,7 @@ export function resolveAppIntent(input: {
   themeTargets?: () => readonly ThemeTarget[];
   canvasRecall?: CanvasRecall;
   savedToolTargets?: () => readonly SavedToolTarget[];
+  trayItems?: number | undefined;
   locale?: AppIntentLocale;
 }): AppIntentResolution {
   const locale = input.locale ?? "vi";
@@ -1068,6 +1076,7 @@ export function resolveAppIntent(input: {
     ...(input.themeTargets === undefined ? {} : { themeTargets: input.themeTargets }),
     ...(input.canvasRecall === undefined ? {} : { canvasRecall: input.canvasRecall }),
     ...(input.savedToolTargets === undefined ? {} : { savedToolTargets: input.savedToolTargets }),
+    trayItems: input.trayItems,
     locale,
   });
   if (match === undefined) return { kind: "none" };

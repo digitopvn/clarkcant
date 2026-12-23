@@ -31,6 +31,8 @@ export type DispatchRefusal =
   | { code: "draft-links-unverified" }
   | { code: "no-worktree-place" }
   | { code: "worktree-failed"; detail: string }
+  /** Pictures for a README go into a draft, and there is no checkout to draft in. */
+  | { code: "readme-draft-not-made" }
   /** The files that came with a task another node handed over could not be put where its worker finds them. */
   | { code: "inputs-not-placed"; detail: string }
   | { code: "no-browser" }
@@ -42,6 +44,8 @@ export type DispatchRefusal =
   /** A coding agent installed on this node: why it was not started, or did not finish. */
   | CodingAgentRefusal
   | { code: "shutting-down" }
+  /** The node went away while the task still waited for a place, so nothing of it ran. */
+  | { code: "restarted-while-waiting" }
   | { code: "queue-full"; running: number; waiting: number };
 
 /** Every reason a settled task's host-written message stands for: the conductor's, or this node's dispatcher's. */
@@ -85,6 +89,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return `refused: this node keeps no place for task worktrees, so a repository cannot be worked on; ${never}`;
     case "draft-links-unverified":
       return "Git links could not be verified in the new checkout. No README edit was made.";
+    case "readme-draft-not-made":
+      return "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed.";
     case "worktree-failed":
       return `refused: ${reason.detail}; ${never}`;
     case "inputs-not-placed":
@@ -105,6 +111,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return codingAgentProblemMessage(reason);
     case "shutting-down":
       return "this node is shutting down; the task was not run and can be retried once the node is back";
+    case "restarted-while-waiting":
+      return "this node restarted while the task was still waiting; the task was not run and can be retried";
     case "queue-full":
       return `this node already has ${String(reason.running)} task workers running and ${String(reason.waiting)} waiting, which is its limit; the task was not run and can be retried once one finishes`;
   }

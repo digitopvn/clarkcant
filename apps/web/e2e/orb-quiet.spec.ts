@@ -1,0 +1,262 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { expect, test, type Page } from "@playwright/test";
+
+import { openApp, openDesktop, png, setNodeLanguage } from "./desktop-harness.ts";
+import { gateVoice, openOrb, orb, rows, tray } from "./orb-harness.ts";
+import { startOwnNode } from "./own-node.ts";
+
+/**
+ * The Orb in a quiet room, in a hidden window, and when it cannot listen, with the chat closed throughout.
+ *
+ * The browser, its fake microphone, what it plays, the page and the node are real, and which words the voice provider
+ * heard is scripted. That a window is hidden is said through the page's own visibility signal. A locked screen, a real
+ * speaker and a real microphone are not tried here.
+ */
+test.afterEach(({ page }) => setNodeLanguage(page, "vi"));
+
+/** Count what the page plays and what it captures, from inside the page. */
+async function watchSound(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    const scope = window as unknown as { __sounding: Set<unknown>; __asked: number; __tracks: MediaStreamTrack[]; __frames: number };
+    scope.__sounding = new Set();
+    scope.__asked = 0;
+    scope.__tracks = [];
+    scope.__frames = 0;
+    const { start, stop } = AudioBufferSourceNode.prototype;
+    AudioBufferSourceNode.prototype.start = function (...args) {
+      scope.__sounding.add(this);
+      this.addEventListener("ended", () => scope.__sounding.delete(this));
+      return start.apply(this, args);
+    };
+    AudioBufferSourceNode.prototype.stop = function (...args) {
+      scope.__sounding.delete(this);
+      return stop.apply(this, args);
+    };
+    const devices = navigator.mediaDevices;
+    const ask = devices.getUserMedia.bind(devices);
+    devices.getUserMedia = async (constraints) => {
+      scope.__asked += 1;
+      const stream = await ask(constraints);
+      scope.__tracks.push(...stream.getTracks());
+      return stream;
+    };
+  });
+}
+
+const sounding = (page: Page) => page.evaluate(() => (window as unknown as { __sounding: Set<unknown> }).__sounding.size);
+const asked = (page: Page) => page.evaluate(() => (window as unknown as { __asked: number }).__asked);
+/** Whether any microphone this page opened is still sending sound into it. */
+const hearing = (page: Page) =>
+  page.evaluate(() => (window as unknown as { __tracks: MediaStreamTrack[] }).__tracks.some((track) => track.readyState === "live" && track.enabled));
+
+/** Say through the page's own signal that its window is hidden, or shown again. */
+const hide = (page: Page, hidden: boolean) =>
+  page.evaluate((value) => {
+    Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
+    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (value ? "hidden" : "visible") });
+    document.dispatchEvent(new Event("visibilitychange"));
+  }, hidden);
+
+const speaker = (page: Page) => page.locator("[data-voice-reply-sound]");
+const microphone = (page: Page) => page.locator("[data-voice-mute]");
+
+test("switching Clark's voice off stops it at once, keeps the captions and the choices, and leaves the microphone alone", async ({ page }) => {
+  await watchSound(page);
+  const voice = await gateVoice(page);
+  // As narrow as the smallest window, where an answer could come in below the edge.
+  await page.setViewportSize({ width: 375, height: 667 });
+  await openApp(page, "vi");
+  await voice.script("hỏi tôi một câu");
+  await openOrb(page);
+  voice.speak();
+  const question = orb(page).locator("[data-voice-answer] [data-host-card='question']");
+  await expect(question).toHaveAttribute("data-answered", "false", { timeout: 20_000 });
+  await expect(question.locator("[data-question-option]").first()).toBeInViewport();
+  voice.readAloud();
+  await expect.poll(() => sounding(page)).toBeGreaterThan(0);
+
+  await speaker(page).press("Enter");
+  expect(await sounding(page)).toBe(0);
+  await expect(speaker(page)).toHaveAttribute("aria-pressed", "true");
+  await expect(page.locator('[data-voice-speaker="off"]')).toHaveText("Loa của Clark đang tắt");
+  // Two states, said apart: the speaker is off, and the microphone is as the person left it.
+  await expect(microphone(page)).toHaveAttribute("data-muted", "false");
+  await expect(page.locator('[data-voice-state="listening"], [data-voice-state="speaking"]').first()).toBeVisible();
+  expect(await hearing(page)).toBe(true);
+  // What comes after is not played either.
+  voice.readAloud();
+  await expect(page.locator("[data-voice-transcript-agent]")).toBeVisible();
+  expect(await sounding(page)).toBe(0);
+  await microphone(page).press("Enter");
+  await expect(microphone(page)).toHaveAttribute("data-muted", "true");
+  await expect(page.locator('[data-voice-speaker="off"]')).toBeVisible();
+  await expect.poll(() => hearing(page)).toBe(false);
+
+  // The question is answered by a press, without the chat and without a word spoken.
+  const choice = question.locator("[data-question-option]").first();
+  const words = await choice.innerText();
+  await choice.press("Enter");
+  await expect(page.locator('[data-role="user"]').last()).toContainText(words.split("\n")[0]!, { timeout: 20_000 });
+
+  // Folding the Orb away and bringing it back starts nothing.
+  const before = await asked(page);
+  await page.locator("[data-voice-minimize]").click();
+  await page.locator("[data-voice-minimize]").click();
+  await expect(microphone(page)).toHaveAttribute("data-muted", "true");
+  expect(await hearing(page)).toBe(false);
+  expect(await asked(page)).toBe(before);
+  // The choice about the speaker is this device's, and is there the next time.
+  await page.locator("[data-voice-end]").click();
+  await openOrb(page);
+  await expect(page.locator('[data-voice-speaker="off"]')).toBeVisible();
+  await speaker(page).click();
+  await expect(page.locator('[data-voice-speaker="off"]')).toHaveCount(0);
+});
+
+test("a hidden window stops listening, playing and moving, and coming back turns the microphone on for nobody", async ({ page }) => {
+  await watchSound(page);
+  const voice = await gateVoice(page);
+  await page.addInitScript(() => {
+    const scope = window as unknown as { __frames: number };
+    const next = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (callback) => next((at) => ((scope.__frames += 1), callback(at)));
+  });
+  await openApp(page, "vi");
+  await openOrb(page);
+  voice.readAloud();
+  await expect.poll(() => sounding(page)).toBeGreaterThan(0);
+  const frames = () => page.evaluate(() => (window as unknown as { __frames: number }).__frames);
+  const drawn = async () => {
+    const from = await frames();
+    await page.waitForTimeout(500);
+    return (await frames()) - from;
+  };
+  expect(await drawn()).toBeGreaterThan(5);
+
+  await hide(page, true);
+  expect(await sounding(page)).toBe(0);
+  await expect.poll(() => hearing(page)).toBe(false);
+  expect(await drawn()).toBeLessThanOrEqual(2);
+  const before = await asked(page);
+
+  await hide(page, false);
+  await expect(orb(page)).toContainText("Micro đã tắt khi cửa sổ bị ẩn");
+  await expect(microphone(page)).toHaveAttribute("data-muted", "true");
+  expect(await hearing(page)).toBe(false);
+  expect(await asked(page)).toBe(before);
+  expect(await drawn()).toBeGreaterThan(5);
+  // The person turns it back on.
+  await microphone(page).press("Enter");
+  await expect(microphone(page)).toHaveAttribute("data-muted", "false");
+  expect(await hearing(page)).toBe(true);
+});
+
+test("with reduced motion the Orb stands still, and its tray and controls work the same", async ({ page }) => {
+  const folder = mkdtempSync(join(tmpdir(), "orb-still-"));
+  try {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    const { world } = await openDesktop(page, folder, { grants: ["read", "storage", "export"], locale: "vi" });
+    const file = join(folder, "anh.png");
+    writeFileSync(file, png(20, 20));
+    world.selection = { ok: true, source: { app: "Files" }, files: [file], folders: 0, virtual: 0, text: "" };
+    await openOrb(page);
+    const still = page.locator(".cc-voice-orb-canvas");
+    await expect(still).toBeVisible();
+    const first = await still.evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL());
+    await page.waitForTimeout(400);
+    expect(await still.evaluate((canvas) => (canvas as HTMLCanvasElement).toDataURL())).toBe(first);
+    world.pressed?.();
+    await expect(rows(page, "suggested")).toHaveCount(1);
+    const moving = await page.evaluate(() => document.getAnimations().filter((one) => one.playState === "running" && Number(one.effect?.getComputedTiming().duration) > 50).length);
+    expect(moving).toBe(0);
+    await rows(page).first().locator("[data-desk-remove]").press("Enter");
+    await expect(tray(page)).toHaveCount(0);
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+/** From an Orb that cannot listen: the one way to go on in writing, without the chat having been opened. */
+async function stillTypes(page: Page, words: string): Promise<void> {
+  await page.locator("[data-voice-type-instead]").press("Enter");
+  await expect(orb(page)).toHaveCount(0);
+  await expect(page.locator("[data-composer]")).toBeFocused();
+  await page.keyboard.type(words);
+  await page.keyboard.press("Enter");
+  await expect(page.locator('[data-role="user"]').last()).toContainText(words, { timeout: 20_000 });
+}
+
+test("a microphone that is not allowed is said with one next step on the Orb, and typing goes on", async ({ page }) => {
+  await page.addInitScript(() => {
+    const ask = navigator.mediaDevices.getUserMedia.bind(navigator.mediaDevices);
+    const scope = window as unknown as { __allowed: boolean };
+    scope.__allowed = false;
+    navigator.mediaDevices.getUserMedia = (constraints) => (scope.__allowed ? ask(constraints) : Promise.reject(new DOMException("no", "NotAllowedError")));
+  });
+  await openApp(page, "vi");
+  await page.locator('button[data-voice-open="true"]').press("Enter");
+  const trouble = page.locator('[data-voice-trouble="microphone-denied"]');
+  await expect(trouble.getByRole("alert")).toContainText("chưa được phép dùng micro");
+  await expect(trouble.getByRole("button")).toHaveCount(1);
+  // Allowed since, the same press starts it again where it was.
+  await page.evaluate(() => ((window as unknown as { __allowed: boolean }).__allowed = true));
+  await page.locator("[data-voice-try-again]").press("Enter");
+  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  await expect(trouble).toHaveCount(0);
+
+  await page.evaluate(() => ((window as unknown as { __allowed: boolean }).__allowed = false));
+  await page.locator("[data-voice-end]").click();
+  await page.locator('button[data-voice-open="true"]').press("Enter");
+  await expect(trouble).toBeVisible();
+  await stillTypes(page, "Chào Clark, tui viết nè");
+});
+
+test("a voice session that expired is said with one next step on the Orb, keeps the tray, and typing goes on", async ({ page }) => {
+  const voice = await gateVoice(page);
+  await page.setViewportSize({ width: 375, height: 667 });
+  await openApp(page, "vi");
+  await openOrb(page);
+  await page.locator("[data-tray-ways]").press("Enter");
+  const chooser = page.waitForEvent("filechooser");
+  await page.locator("[data-tray-pick]").press("Enter");
+  await (await chooser).setFiles({ name: "giu-lai.png", mimeType: "image/png", buffer: png(20, 20) });
+  await expect(rows(page, "attached")).toHaveCount(1);
+  voice.fromNode(JSON.stringify({ type: "state", state: "failed", detail: "" }));
+  const trouble = page.locator('[data-voice-trouble="ended"]');
+  await expect(trouble.getByRole("alert")).toContainText("đã hết hạn hoặc mất kết nối");
+  await expect(trouble.getByRole("button")).toHaveCount(1);
+  await expect(trouble.getByRole("button")).toBeInViewport();
+  // The tray offers no second way to start, and does not say Clark is listening.
+  await expect(page.locator("[data-tray-talk]")).toBeHidden();
+  await expect(page.locator("[data-tray-talking]")).toHaveCount(0);
+  await expect(rows(page, "attached")).toHaveCount(1);
+  await page.locator("[data-voice-try-again]").press("Enter");
+  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  await expect(rows(page, "attached")).toHaveCount(1);
+
+  await rows(page).first().locator("[data-desk-remove]").press("Enter");
+  voice.fromNode(JSON.stringify({ type: "state", state: "failed", detail: "" }));
+  await expect(trouble).toBeVisible();
+  await stillTypes(page, "Phiên hết hạn nên tui viết");
+});
+
+test("without a voice provider the Orb says so, asks for the key there, and typing goes on", async ({ page }) => {
+  test.setTimeout(120_000);
+  const node = await startOwnNode("no-voice", { CC_VOICE_FIXTURE: "0" });
+  try {
+    await page.addInitScript(() => localStorage.setItem("cc.locale", "vi"));
+    await page.goto(`${node.origin}/?token=${node.localToken}&gateway=${encodeURIComponent(node.origin)}`);
+    const start = page.locator("[data-onboarding-start]");
+    await expect(start.or(page.locator("[data-composer]"))).toBeVisible({ timeout: 20_000 });
+    if (await start.isVisible()) await start.click();
+    await page.locator('button[data-voice-open="true"]').press("Enter");
+    await expect(page.locator('[data-voice-trouble="no-provider"]')).toContainText("Chưa có khoá cho dịch vụ giọng nói", { timeout: 15_000 });
+    await expect(page.locator("[data-voice-key-ask]")).toBeVisible();
+    await stillTypes(page, "Chưa có khoá nên tui viết");
+  } finally {
+    await node.stop();
+  }
+});

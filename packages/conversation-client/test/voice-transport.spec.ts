@@ -43,8 +43,9 @@ interface Frame {
  */
 function harness(attachmentSelectionVersion?: number, {
   autoEnd = true, playbackVersion, progressVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
-  sampleRate = 16000, autoEchoPicks = true, photoEditVersion, photoRemovalVersion, willRecord = false, turnSceneVersion,
+  sampleRate = 16000, autoEchoPicks = true, photoEditVersion, photoRemovalVersion, willRecord = false, turnSceneVersion, trayVersion,
 }: {
+  trayVersion?: number;
   turnSceneVersion?: number;
   autoEnd?: boolean;
   playbackVersion?: number;
@@ -130,7 +131,7 @@ function harness(attachmentSelectionVersion?: number, {
         queueMicrotask(() => {
           emit("message", { data: JSON.stringify({
             type: "ready", willRecord, attachmentSelectionVersion, attachmentPickVersion, playbackVersion, progressVersion,
-            websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion, photoRemovalVersion, turnSceneVersion,
+            websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion, photoRemovalVersion, turnSceneVersion, trayVersion,
           }) });
         });
       }
@@ -803,6 +804,50 @@ describe("files for one spoken request", () => {
     await session.end();
     h.deliver(receipt);
     expect(used).toBe(0);
+  });
+});
+
+describe("the context tray during a conversation", () => {
+  const files = { conversationId: "conv_files", attachmentIds: ["att_a", "att_b"] };
+  const used = (attachmentIds: string[]) => JSON.stringify({ type: "attachments-used", attachmentIds });
+
+  it("tells a session opened with files what is attached now, and takes the receipt for that and no other", async () => {
+    const h = harness(1, { trayVersion: 1 });
+    let receipts = 0;
+    const session = await open(h, files, { onAttachmentsUsed: () => receipts++ });
+    expect(session.tray?.({ items: 1, attachmentIds: ["att_b"] })).toBe(true);
+    expect(h.sent.at(-1)).toEqual({ type: "tray", version: 1, items: 1, attachmentIds: ["att_b"] });
+    h.deliver(used(["att_a"]));
+    expect(receipts).toBe(0);
+    h.deliver(used(["att_b"]));
+    expect(receipts).toBe(1);
+    await session.end();
+  });
+
+  it("tells an ordinary microphone only how many there are, never which", async () => {
+    const h = harness(undefined, { trayVersion: 1 });
+    const session = await open(h, { conversationId: "conv_files" });
+    session.tray?.({ items: 2, attachmentIds: files.attachmentIds });
+    expect(h.sent.at(-1)).toEqual({ type: "tray", version: 1, items: 2 });
+    await session.end();
+  });
+
+  it("sends nothing to a node that does not know the tray", async () => {
+    const h = harness(1);
+    const session = await open(h, files);
+    const before = h.sent.length;
+    expect(session.tray?.({ items: 1, attachmentIds: ["att_b"] })).toBe(false);
+    expect(h.sent).toHaveLength(before);
+    await session.end();
+  });
+});
+
+describe("why a session is not listening", () => {
+  it.each([["NotAllowedError", "microphone-denied"], ["NotFoundError", "microphone-missing"]])("names a microphone refused with %s", async (name, trouble) => {
+    const h = harness();
+    const said: string[] = [];
+    await open(h, { mediaDevices: { getUserMedia: () => Promise.reject(new DOMException("no", name)) } }, { onTrouble: (why) => said.push(why) }).catch(() => undefined);
+    expect(said).toEqual([trouble]);
   });
 });
 

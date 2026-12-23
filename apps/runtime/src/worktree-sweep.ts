@@ -5,6 +5,7 @@ import { effectsForTask, getTask, messageById } from "@clarkcant/storage";
 import { sweepCopyCaches } from "./coding-agents/copy-caches.ts";
 import { codingAgentOf, isCodingAgentTask, validCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { ownerHostText } from "./host-text.ts";
+import { quotedWork } from "./machine-names.ts";
 import { draftLocationMessageId, readmeUndoId } from "./readme-review.ts";
 import { recordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
@@ -106,7 +107,7 @@ export async function sweepTaskWorktrees(
         category: "alert",
         severity: "warning",
         title: say.worktreeKeptNoticeTitle,
-        body: say.worktreeKeptNoticeBody(task.taskId),
+        body: say.worktreeKeptNoticeBody(quotedWork(task.goal)),
         conversationId: task.conversationId,
         subject: { kind: "task", taskId: task.taskId, conversationId: task.conversationId },
         dedupKey: `worktree-kept:${task.taskId}`,
@@ -119,7 +120,7 @@ export async function sweepTaskWorktrees(
     try {
       appendHostReply(services, {
         conversationId: task.conversationId,
-        text: say.worktreeKept(task.taskId, worktrees),
+        text: say.worktreeKept(quotedWork(task.goal), worktrees),
         at: now(),
       });
     } catch (cause) {

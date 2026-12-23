@@ -29,6 +29,27 @@ const TENS: Readonly<Record<string, number>> = Object.fromEntries(
 /** How the last word of a Vietnamese number changes after "mười" and "mươi": mười lăm, hai mươi mốt, hai mươi tư. */
 const AFTER_TEN: Readonly<Record<string, number>> = { ...UNITS, lam: 5, tu: 4 };
 
+/** How the Vietnamese numbers are written, by what is left of them without their marks. */
+const WRITTEN: Readonly<Record<string, readonly string[]>> = {
+  mot: ["một", "mốt"], hai: ["hai"], ba: ["ba"], bon: ["bốn"], nam: ["năm"], sau: ["sáu"], bay: ["bảy", "bẩy"], tam: ["tám"], chin: ["chín"], muoi: ["mười", "mươi"], lam: ["lăm"],
+};
+/** A letter no word ends in. It keeps a word that only looks like a number from being read as one. */
+const NOT_A_NUMBER = "\u02bc";
+
+/**
+ * A sentence without its marks, to look for numbers in. "Sau" is later and "bà" is a grandmother, though both fold to a
+ * number: in a sentence that is written with its marks, a word is a number only when it is written as one.
+ */
+export function foldForNumbers(text: string): string {
+  const words = text.normalize("NFC").toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).flatMap((word) => (word === "" ? [] : [{ word, folded: foldRecallText(word) }]));
+  const written = words.some(({ word, folded }) => word !== folded);
+  return words
+    .map(({ word, folded }) => (Object.hasOwn(WRITTEN, folded) && (written || word !== folded) && WRITTEN[folded]?.includes(word) !== true ? `${folded}${NOT_A_NUMBER}` : folded))
+    .join(" ");
+}
+/** The words of `foldForNumbers` as they fold, for whatever is not a number. */
+export const withoutNumberMarks = (folded: string): string => folded.replaceAll(NOT_A_NUMBER, "");
+
 const NAMING = new Set("so muc cac nhung cai thu tu va cung voi the number numbers item items from and also with tren canvas".split(" "));
 const UP_TO = new Set(["den", "toi", "to", "through", "thru", "until"]);
 const EXCEPT = /(?: |^)(?:ngoai tru|tru ra|tru|khong lay|bo|except for|except|but not|excluding|without|minus)(?: |$)/;
