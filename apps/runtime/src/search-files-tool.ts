@@ -48,7 +48,7 @@ export function machineSearchDigest(search: MachineSearch): string {
 
 export function createSearchFilesTool(input: SearchFilesToolDeps): ToolDefinition {
   return {
-    name: TOOL,
+    name: "search_files",
     label: "Tìm tệp",
     description:
       "Search for a file name or a phrase in the folders the user authorised and the projects this node knows, " +

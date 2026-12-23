@@ -201,8 +201,8 @@ button.cc-canvas-line { cursor: pointer; }
 .cc-canvas-menu button {
   flex: none; min-height: 34px; padding: 6px 10px; font: inherit; text-align: start; color: var(--cc-text); background: transparent; border: 0; border-radius: var(--cc-radius-button); cursor: pointer;
 }
-.cc-canvas-menu button:is(:hover, :focus-visible) { outline: none; background: color-mix(in srgb, var(--cc-text) 10%, transparent); }
-.cc-canvas-menu button:focus-visible { box-shadow: inset 0 0 0 2px var(--cc-focus); }
+.cc-canvas-menu button:is(:hover, :focus-visible) { background: color-mix(in srgb, var(--cc-text) 10%, transparent); }
+.cc-canvas-menu button:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: -2px; }
 .cc-canvas-menu button[data-tone="danger"] { color: var(--cc-danger); }
 
 .cc-canvas-finder {
