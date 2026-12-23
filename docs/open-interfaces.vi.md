@@ -1049,7 +1049,7 @@ Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài
   quay về một bộ ghi nhớ không có nó: ngay lập tức nếu phiên đang rảnh, và khi trả lời xong nếu phiên đang trả lời. Tệp
   của phiên bị xoá cùng những gì đã lập chỉ mục từ tệp để tìm kiếm, và hội thoại tiếp tục trong một phiên mới dựng từ
   các tin nhắn của nó, như sau khi đổi model. Những gì đã nói trong các tin nhắn đó vẫn còn. Phiên chưa từng nhận ghi nhớ
-  này thì chạy tiếp như cũ. Tệp phiên có từ trước phiên bản cơ sở dữ liệu 56 không có bản ghi như vậy nên không được tìm
+  này thì chạy tiếp như cũ. Tệp phiên có từ trước phiên bản cơ sở dữ liệu 57 không có bản ghi như vậy nên không được tìm
   thấy.
 - **Ghi nhớ không cấp quyền gì.** Tệp có kèm quyền sẽ bị từ chối, câu nói về việc Clark được làm gì mà không cần hỏi thì
   không được giữ, và không chỗ nào ở đây đọc hay đổi quyền.

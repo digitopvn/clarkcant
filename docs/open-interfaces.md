@@ -1021,7 +1021,7 @@ corrected name is a spelling the owner put right and the one approved project it
   goes back to a set of notes without it: at once when it is idle, and when its reply is done when it is answering. Its
   file is deleted, with what was indexed from it for searching, and the conversation goes on in a fresh session built
   from its messages, as after a change of model. What was said in those messages is still there. A session that was never
-  given the note goes on as it is. Session files from before database version 56 have no such record and are not found.
+  given the note goes on as it is. Session files from before database version 57 have no such record and are not found.
 - **A note never grants anything.** A file that carries a permission is refused, a sentence about what Clark may do
   without asking is left out, and nothing here reads or changes a permission.
 
