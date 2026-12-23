@@ -1,4 +1,4 @@
-import { mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -306,6 +306,30 @@ describe("a deleted conversation and the model's own sessions", () => {
     expect(await remove(WEEK)).toMatchObject({ deleted: true, pendingFiles: 0 });
     expect([files().length, holding("Only the week asks this")]).toEqual([1, 0]);
     expect(listSessionFiles(node.db)).toHaveLength(1);
+  });
+
+  it("removes them after the node's folder was moved, and says none is left only then", async () => {
+    await talk("What is on for Monday?");
+    await talk("And what is on for Friday?", OTHER);
+    await stop();
+    const moved = `${dir}-moved`;
+    renameSync(dir, moved);
+    dir = moved;
+    vi.stubEnv("PI_CODING_AGENT_DIR", join(dir, "agent"));
+    await start();
+    expect(await remove(WEEK)).toMatchObject({ deleted: true, pendingFiles: 0 });
+    expect([files().length, holding("Monday"), holding("Friday")]).toEqual([1, 0, 1]);
+  });
+
+  it("leaves another conversation's earlier file alone when both said the same words before it was answered", async () => {
+    const ago = (ms: number) => ({ createdAt: new Date(Date.now() - ms).toISOString() as never });
+    await talk("What is on today?", WEEK, ago(1_000));
+    // Said first and answered last: it waited while the other one was being answered.
+    await talk("What is on today?", OTHER, ago(2_000));
+    const [others] = listSessionFiles(node.db).filter((file) => file.conversationId === OTHER);
+    node.db.prepare("UPDATE session_files SET conversation_id = NULL WHERE conversation_id = ?").run(OTHER);
+    expect(await remove(WEEK)).toMatchObject({ deleted: true });
+    expect([files().length, existsSync(others!.path)]).toEqual([1, true]);
   });
 
   it("leaves an earlier file alone when it cannot tell whose it is", async () => {

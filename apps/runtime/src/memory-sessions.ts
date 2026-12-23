@@ -1,13 +1,11 @@
 import { rmSync } from "node:fs";
-import { basename, join } from "node:path";
 
 import {
   type Database, type GivenNote,
   deleteSessionTraces, getSessionFile, holdsOutdatedMemory, pruneMemoryGiven, recordMemoryGiven, sessionsWithOutdatedMemory,
 } from "@clarkcant/storage";
 
-import { isWithinRoot } from "./path-roots.ts";
-import { sessionsDirectory } from "./session-store.ts";
+import { sessionFileHere } from "./session-store.ts";
 
 export type { GivenNote };
 
@@ -47,9 +45,7 @@ export function createMemorySessions(deps: { db: Database; dataDir: string }): M
       if (live.has(sessionId)) continue;
       try {
         const file = getSessionFile(db, sessionId);
-        const folder = sessionsDirectory(deps.dataDir);
-        // The path is as it was when the session began. A node moved, or restored into another folder, has the file in its own.
-        if (file !== undefined) rmSync(isWithinRoot(folder, file.path) ? file.path : join(folder, basename(file.path)), { force: true });
+        if (file !== undefined) rmSync(sessionFileHere(deps.dataDir, file.path), { force: true });
         deleteSessionTraces(db, sessionId);
       } catch (cause) {
         // It stays marked, and is tried again after the next removal and at the next start.
