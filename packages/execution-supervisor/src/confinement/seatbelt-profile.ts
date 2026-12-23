@@ -2,7 +2,7 @@ import { dirname } from "node:path";
 
 import type { GitMetadata } from "./git-metadata.ts";
 import type { HostPaths } from "./host-paths.ts";
-import { type ExecutionScope, realPath } from "./scope.ts";
+import { type ExecutionScope, fixedIn, realPath } from "./scope.ts";
 
 /**
  * The same scope as a macOS sandbox profile, for `sandbox-exec`.
@@ -64,7 +64,8 @@ export function seatbeltProfile(input: {
   const writable = spellings([...host.caches, ...git.flatMap((entry) => entry.writable), ...scope.writable, scope.tempDir]);
   const readable = spellings([...host.readable, ...git.flatMap((entry) => entry.pointers), ...scope.readable]);
   const hidden = spellings([...scope.hidden, ...host.hidden, ...git.flatMap((entry) => entry.hidden)]);
-  for (const path of [...writable, ...readable, ...hidden]) {
+  const fixed = fixedIn(scope);
+  for (const path of [...writable, ...readable, ...hidden, ...fixed]) {
     // A profile is text; a path that cannot be written in it must not silently change what it says.
     if (/[\r\n\0]/u.test(path)) throw new Error("a path with a line break cannot be put in a sandbox profile");
   }
@@ -92,8 +93,11 @@ export function seatbeltProfile(input: {
     '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx") (regex #"^/dev/fd/"))',
     '(allow file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))',
     ...rule("(deny file-read* file-write*", hidden),
-    ...rule("(allow file-read*", reopened(scope.readable)),
+    ...rule("(allow file-read*", reopened([...scope.readable, ...git.flatMap((entry) => entry.pointers)])),
     ...rule("(allow file-read* file-write*", reopened([...scope.writable, ...git.flatMap((entry) => entry.writable), scope.tempDir])),
+    // Last, because it holds inside a writable folder. The folder may not be moved either: it would take them along.
+    ...rule("(deny file-write*", fixed),
+    ...(fixed.length === 0 ? [] : [`(deny file-write-unlink ${[...new Set(fixed.map(dirname))].map((path) => `(literal ${text(path)})`).join(" ")})`]),
     "",
   ].join("\n");
 }
