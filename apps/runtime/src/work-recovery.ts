@@ -31,6 +31,8 @@ import { isSameProcess, signalTree } from "./process-tree.ts";
  *   - **Work with effects is never re-run.** A task this node was executing moves to `uncertain` through the ordinary
  *     state machine, which is the state that says "reconcile before believing either outcome"; a command is reported
  *     with its result unverified, and an effect the ledger still shows as handed off is marked `unknown`.
+ *   - **Work that only waited is not called unknown.** A task written down as waiting that never held anything has
+ *     done nothing: it ends as not run, and the person may ask for it again.
  */
 
 /** How old an interrupted background request may be and still be re-run without asking. */
@@ -61,6 +63,8 @@ export interface WorkRecoveryDeps {
   interruptedText?: (taskId: string, goal: string) => string | undefined;
   /** Submit a background request again under its own work id. Answers whether it was accepted. */
   rerun: (run: WorkRunRecord & { conversationId: string; requestText: string }) => boolean;
+  /** End a task that was only waiting for a place as not run, and say so. Answers whether it did. */
+  notRun?: (taskId: string) => boolean;
   /** A task moved to `uncertain`, for whoever else waits on it: the peer that handed it over, when one did. */
   onUncertain?: (taskId: string, message: string) => void;
   /**
@@ -99,6 +103,7 @@ export function recoverUnfinishedWork(deps: WorkRecoveryDeps): WorkRecoveryRepor
     pruned: 0,
   };
 
+  const waited = new Set<string>();
   for (const run of unfinishedWorkRuns(deps.db, deps.nodeId, deps.nodeBootId)) {
     // One row that cannot be read back or reported must not stop the rest, nor the task pass after it.
     try {
@@ -115,6 +120,7 @@ export function recoverUnfinishedWork(deps: WorkRecoveryDeps): WorkRecoveryRepor
       if (run.kind === "command" && run.conversationId !== undefined) {
         deps.report(run.conversationId, (deps.text ?? hostText()).tasks.commandInterrupted(run.title, reaped));
       }
+      if (run.kind === "task" && run.state === "queued" && neverHeldAnything(deps.db, run)) waited.add(run.workId);
       // A task's report comes from the task pass below, which is where its state actually changes.
       setWorkRunState(deps.db, run.workId, "interrupted", at);
       report.interrupted += 1;
@@ -123,7 +129,7 @@ export function recoverUnfinishedWork(deps: WorkRecoveryDeps): WorkRecoveryRepor
     }
   }
 
-  report.uncertainTasks = interruptTasks(deps, at);
+  report.uncertainTasks = interruptTasks(deps, at, waited);
   // After the tasks: the task pass is what tells the conversation, and it finds a task by its state, not its effects.
   markInterruptedEffectsUnknown(deps, at);
   report.unsettledEffects = unsettledEffects(deps.db, deps.nodeId).length;
@@ -175,13 +181,18 @@ function reapLeftover(
   }
 }
 
+/** Every run takes a lease before it does anything, so one that took none since it began to wait has not run. */
+function neverHeldAnything(db: Database, run: WorkRunRecord): boolean {
+  return allRows(db, "SELECT 1 FROM leases WHERE holder_task_id = ? AND acquired_at >= ? LIMIT 1", run.workId, run.startedAt).length === 0;
+}
+
 /**
  * Tasks this node was executing when it went away.
  *
  * The process that would have reported their outcome is gone, so whether their effect happened is not known: that is
  * `uncertain`, reached through the same events a live executor would use. Reported once per task in its conversation.
  */
-function interruptTasks(deps: WorkRecoveryDeps, at: Instant): number {
+function interruptTasks(deps: WorkRecoveryDeps, at: Instant, waited: ReadonlySet<string>): number {
   const placeholders = INTERRUPTED_TASK_STATES.map(() => "?").join(",");
   const rows = allRows<{ task_id: string; conversation_id: string; state: string; goal: string }>(
     deps.db,
@@ -192,6 +203,11 @@ function interruptTasks(deps: WorkRecoveryDeps, at: Instant): number {
   const coordination = { db: deps.db, nodeId: deps.nodeId, now: () => at, newId: deps.newId };
   let moved = 0;
   for (const row of rows) {
+    try {
+      if (waited.has(row.task_id) && deps.notRun?.(row.task_id) === true) continue;
+    } catch {
+      // Not settled, so it is treated like any other whose end nobody saw.
+    }
     const event = row.state === "dispatched" ? "dispatch.timed_out" : "effect.unknown";
     try {
       const applied = applyTaskEvent(coordination, row.task_id, event);

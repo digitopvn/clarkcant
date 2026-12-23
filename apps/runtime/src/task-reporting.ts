@@ -27,7 +27,7 @@ type TaskSettledReport = Parameters<TaskDispatcherDeps["onSettled"]>[0] & { bloc
 /** Why a task another machine handed over did not start here, as that machine can say it in its own owner's words. */
 function notRunCode(reason: TaskSettledReport["reason"]): { code?: RouteRejectionCode } {
   if (reason?.code === "capability-busy" || reason?.code === "queue-full") return { code: "AT_CAPACITY" };
-  return reason?.code === "no-model" || reason?.code === "shutting-down" ? { code: "CAPABILITY_NOT_READY" } : {};
+  return reason?.code === "no-model" || reason?.code === "shutting-down" || reason?.code === "restarted-while-waiting" ? { code: "CAPABILITY_NOT_READY" } : {};
 }
 
 /** The caller looks up the stable location ID. Older drafts had a separate, single-text reply there. */

@@ -115,6 +115,7 @@ const DISPATCH_REFUSALS: Array<[DispatchRefusal, string]> = [
   ],
   [{ code: "worker-failed", detail: "spawn ENOENT" }, "the worker could not run: spawn ENOENT"],
   [{ code: "shutting-down" }, "this node is shutting down; the task was not run and can be retried once the node is back"],
+  [{ code: "restarted-while-waiting" }, "this node restarted while the task was still waiting; the task was not run and can be retried"],
   [
     { code: "queue-full", running: 4, waiting: 16 },
     "this node already has 4 task workers running and 16 waiting, which is its limit; the task was not run and can be retried once one finishes",
