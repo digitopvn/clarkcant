@@ -922,9 +922,16 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         focus(item.itemId);
         return say("canvas.said.focused", { title: named(item) });
       }
+      case "canvas.remove": {
+        // Ids the node has just checked. One this screen does not hold yet is not quietly left out.
+        const asked = intent.canvasItemIds ?? [];
+        if (asked.length === 0 || asked.some((itemId) => itemOf(itemId) === undefined)) return nothing("canvas.problem.notFound");
+        if (!remove(asked)) return nothing("canvas.problem.notFound");
+        return state.said?.text;
+      }
       case "canvas.select": {
-        const chosen = selectFromWords(intent.canvasQuery ?? "", order(), candidates());
-        if (chosen === undefined) return nothing("canvas.problem.notFound");
+        const chosen = intent.canvasItemIds !== undefined ? intent.canvasItemIds.filter((itemId) => itemOf(itemId) !== undefined) : selectFromWords(intent.canvasQuery ?? "", order(), candidates());
+        if (chosen === undefined || chosen.length === 0) return nothing("canvas.problem.notFound");
         if (state.store?.view.focusItemId != null) store?.setView({ focusItemId: null });
         select(chosen, { bulk: true });
         if (state.space === "map") look(cameraOnAll(shown().map((item) => item.itemId)));
@@ -939,7 +946,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         arrange();
         return state.said?.text;
       case "canvas.group": {
-        const selection = state.store?.view.selection ?? [];
+        const selection = intent.canvasItemIds ?? state.store?.view.selection ?? [];
         if (selection.length === 0 || !group(selection, { rename: false })) return nothing("canvas.problem.nothingChosen");
         return state.said?.text;
       }

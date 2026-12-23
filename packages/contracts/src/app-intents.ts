@@ -81,6 +81,7 @@ export const APP_INTENT_KINDS = [
   "canvas.overview",
   "canvas.arrange",
   "canvas.group",
+  "canvas.remove",
   "canvas.undo-layout",
   "canvas.back",
   "tools.open",
@@ -153,6 +154,21 @@ export type CanvasPlace = z.infer<typeof canvasPlaceSchema>;
 
 /** What a person said about the item they want to go back to: matched against what is on the canvas, never run. */
 export const canvasQuerySchema = z.string().trim().min(1).max(200);
+
+/** Items on the canvas, by their own ids: what an action is done to, once it is known which. */
+export const canvasItemIdsSchema = z.array(sceneItemIdSchema).min(1).max(200);
+
+/** Which of its fields each canvas action may carry: one item, some items, or the words for them. */
+function canvasTargetFits(intent: { kind: AppIntentKind; canvasQuery?: string | undefined; canvasItemId?: string | undefined; canvasItemIds?: readonly string[] | undefined; canvasTitle?: string | undefined }): boolean {
+  const { kind, canvasQuery, canvasItemId, canvasItemIds, canvasTitle } = intent;
+  if (kind === "canvas.focus") return canvasItemIds === undefined;
+  if (canvasItemId !== undefined) return false;
+  if (kind === "canvas.select") return (canvasQuery === undefined) !== (canvasItemIds === undefined) && (canvasTitle === undefined || canvasItemIds !== undefined);
+  if (canvasQuery !== undefined) return false;
+  if (kind === "canvas.remove") return canvasItemIds !== undefined;
+  if (kind === "canvas.group") return canvasTitle === undefined;
+  return canvasItemIds === undefined && canvasTitle === undefined;
+}
 
 /** A saved tool, as `tools.open` names one: its id, and the name a read-back says. */
 export const savedToolIdSchema = z.string().min(1).max(160);
@@ -241,6 +257,12 @@ export const appIntentSchema = z
     canvasQuery: canvasQuerySchema.optional(),
     canvasItemId: sceneItemIdSchema.optional(),
     canvasTitle: z.string().trim().min(1).max(200).optional(),
+    /**
+     * The items themselves, when they are already known: what was pressed, or what "cái bên trái" was when the sentence
+     * began. `canvas.remove` always carries them, so nothing is ever taken off the canvas by a description alone;
+     * `canvas.select` carries them in place of words, and `canvas.group` in place of what is selected.
+     */
+    canvasItemIds: canvasItemIdsSchema.optional(),
     /** Carried only by `canvas.open`. Left out, the canvas opens where this device had it last. */
     canvasPlace: canvasPlaceSchema.optional(),
     /**
@@ -274,12 +296,10 @@ export const appIntentSchema = z
     message: "only canvas.open may say where the canvas opens",
     path: ["canvasPlace"],
   })
-  .refine(
-    (intent) =>
-      intent.kind === "canvas.focus" ||
-      (intent.canvasItemId === undefined && intent.canvasTitle === undefined && (intent.canvasQuery !== undefined) === (intent.kind === "canvas.select")),
-    { message: "canvas.focus may name something on the canvas, canvas.select has to, and nothing else can", path: ["canvasQuery"] },
-  )
+  .refine((intent) => canvasTargetFits(intent), {
+    message: "canvas.focus may name one item, canvas.select items or words for them, canvas.remove items, canvas.group items, and nothing else can",
+    path: ["canvasQuery"],
+  })
   .refine((intent) => intent.kind === "conversation.delete" || (intent.conversationId === undefined && intent.deletionPermit === undefined), {
     message: "only conversation.delete may carry a conversation or deletion permit",
     path: ["conversationId"],
@@ -610,13 +630,15 @@ function describeAppIntentVi(intent: AppIntent): string {
     case "canvas.focus":
       return intent.canvasTitle === undefined ? "Tôi đưa bạn tới mục đó trên canvas nhé." : `Tôi đưa bạn tới “${intent.canvasTitle}” trên canvas nhé.`;
     case "canvas.select":
-      return `Tôi chọn ${intent.canvasQuery ?? "các mục đó"} trên canvas nhé.`;
+      return `Tôi chọn ${intent.canvasTitle === undefined ? (intent.canvasQuery ?? someItems(intent, "vi")) : `“${intent.canvasTitle}”`} trên canvas nhé.`;
+    case "canvas.remove":
+      return `Tôi bỏ ${intent.canvasTitle === undefined ? someItems(intent, "vi") : `“${intent.canvasTitle}”`} khỏi canvas nhé. Bạn hoàn tác được.`;
     case "canvas.overview":
       return "Tôi thu canvas lại để bạn thấy toàn bộ nhé.";
     case "canvas.arrange":
       return "Tôi sắp xếp lại canvas nhé. Mục đã ghim giữ nguyên chỗ, và bạn hoàn tác được.";
     case "canvas.group":
-      return "Tôi gom các mục đang chọn thành một nhóm nhé.";
+      return intent.canvasItemIds === undefined ? "Tôi gom các mục đang chọn thành một nhóm nhé." : `Tôi gom ${someItems(intent, "vi")} thành một nhóm nhé.`;
     case "canvas.undo-layout":
       return "Tôi hoàn tác lần sắp xếp canvas gần nhất nhé.";
     case "canvas.back":
@@ -713,13 +735,15 @@ function describeAppIntentEn(intent: AppIntent): string {
     case "canvas.focus":
       return intent.canvasTitle === undefined ? "Going to that item on the canvas." : `Going to “${intent.canvasTitle}” on the canvas.`;
     case "canvas.select":
-      return `Selecting ${intent.canvasQuery ?? "those items"} on the canvas.`;
+      return `Selecting ${intent.canvasTitle === undefined ? (intent.canvasQuery ?? someItems(intent, "en")) : `“${intent.canvasTitle}”`} on the canvas.`;
+    case "canvas.remove":
+      return `Taking ${intent.canvasTitle === undefined ? someItems(intent, "en") : `“${intent.canvasTitle}”`} off the canvas. You can undo this.`;
     case "canvas.overview":
       return "Zooming the canvas out so you can see everything.";
     case "canvas.arrange":
       return "Tidying the canvas. Pinned items stay where they are, and you can undo this.";
     case "canvas.group":
-      return "Putting the selected items in one group.";
+      return intent.canvasItemIds === undefined ? "Putting the selected items in one group." : `Putting ${someItems(intent, "en")} in one group.`;
     case "canvas.undo-layout":
       return "Undoing the last canvas layout.";
     case "canvas.back":
@@ -738,6 +762,13 @@ function describeAppIntentEn(intent: AppIntent): string {
       throw new Error(`no read-back sentence for app intent ${String(unreachable)}`);
     }
   }
+}
+
+/** "2 mục đó", "those 2 items": how many a canvas action is about when it is not one with a name. */
+function someItems(intent: AppIntent, locale: AppIntentLocale): string {
+  const count = intent.canvasItemIds?.length ?? 0;
+  if (locale === "vi") return count > 1 ? `${String(count)} mục đó` : count === 1 ? "mục đó" : "các mục đó";
+  return count > 1 ? `those ${String(count)} items` : count === 1 ? "that item" : "those items";
 }
 
 /**
@@ -836,6 +867,8 @@ export const appIntentRequestSchema = z
     /** Carried so a click can name what a `canvas.focus` goes to, by its id or in words. */
     canvasQuery: canvasQuerySchema.optional(),
     canvasItemId: sceneItemIdSchema.optional(),
+    /** Carried so a click can name what a `canvas.remove`, `canvas.select` or `canvas.group` is done to. */
+    canvasItemIds: canvasItemIdsSchema.optional(),
     /** Carried so a click can say where a `canvas.open` opens. */
     canvasPlace: canvasPlaceSchema.optional(),
     /** Carried so a click can name the saved tool a `tools.open` shows. The node checks it and fills in its name. */
@@ -893,6 +926,8 @@ export const appIntentEventDocumentSchema = z.strictObject({
   colorScheme: colorSchemeSchema.optional(),
   /** Recorded so the audit can answer which item a `canvas.focus` went to. The words used for it are not kept. */
   canvasItemId: sceneItemIdSchema.optional(),
+  /** Recorded so the audit can answer which items were taken off, chosen or grouped by name or by a press. */
+  canvasItemIds: canvasItemIdsSchema.optional(),
   /** Recorded so the audit can answer which saved tool a `tools.open` showed, or which ones it asked about. */
   savedToolId: savedToolIdSchema.optional(),
   savedToolChoiceIds: z.array(savedToolIdSchema).max(50).optional(),

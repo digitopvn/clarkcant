@@ -7,6 +7,7 @@ import {
   type AppIntentLocale,
   type Instant,
   type RecallCandidate,
+  type SceneSnapshot,
 } from "@clarkcant/contracts";
 import { getPreference } from "@clarkcant/core";
 import { readDefaultScene, type Database } from "@clarkcant/storage";
@@ -42,8 +43,12 @@ export function canvasOffRefusal(locale: AppIntentLocale): string {
     : "Canvas đang tắt nên tôi chưa mở. Mọi việc vẫn làm được ngay trong cuộc trò chuyện này, và bạn bật lại canvas ở Settings › Trải nghiệm.";
 }
 
-function candidates(deps: CanvasIntentDeps): RecallCandidate[] {
-  const scene = readDefaultScene(deps.db, { homeNodeId: deps.nodeId, ownerPrincipalId: deps.principalId });
+/** The canvas as the node holds it now, or `undefined` when nothing was ever put on it. */
+export const canvasNow = (deps: Pick<CanvasIntentDeps, "db" | "nodeId" | "principalId">): SceneSnapshot | undefined =>
+  readDefaultScene(deps.db, { homeNodeId: deps.nodeId, ownerPrincipalId: deps.principalId });
+
+/** How each thing on the canvas can be spoken of. */
+export function canvasCandidates(deps: CanvasIntentDeps, scene: SceneSnapshot | undefined = canvasNow(deps)): RecallCandidate[] {
   if (scene === undefined || scene.items.length === 0) return [];
   const contents = sceneContentsOf({ db: deps.db, nodeId: deps.nodeId, principalId: deps.principalId, at: deps.now() }, scene);
   const described = new Map(contents.items.map((entry) => [entry.itemId, entry]));
@@ -59,7 +64,7 @@ function candidates(deps: CanvasIntentDeps): RecallCandidate[] {
 
 /** Whether anything on the canvas answers a description. */
 export function canvasRecall(deps: CanvasIntentDeps): (query: string) => boolean {
-  return (query) => recallSceneItems(query, candidates(deps)).length > 0;
+  return (query) => recallSceneItems(query, canvasCandidates(deps)).length > 0;
 }
 
 export type CanvasTarget = { ok: true; intent: AppIntent; readBack: string } | { ok: false; say: string };
@@ -68,7 +73,7 @@ export type CanvasTarget = { ok: true; intent: AppIntent; readBack: string } | {
 export function resolveCanvasFocus(deps: CanvasIntentDeps, intent: AppIntent, locale: AppIntentLocale): CanvasTarget {
   const { canvasQuery, canvasItemId } = intent;
   if (canvasQuery === undefined && canvasItemId === undefined) return { ok: true, intent, readBack: describeAppIntent(intent, locale) };
-  const items = candidates(deps);
+  const items = canvasCandidates(deps);
   const titled = (itemId: string): string | undefined => {
     const item = items.find((entry) => entry.itemId === itemId);
     return item?.title ?? item?.name ?? undefined;
@@ -97,4 +102,23 @@ export function resolveCanvasFocus(deps: CanvasIntentDeps, intent: AppIntent, lo
         ? `Nothing on the canvas matches “${asked}”, so I have not moved anything.`
         : `Trên canvas không có mục nào khớp “${asked}”, nên tôi chưa di chuyển gì cả.`,
   };
+}
+
+/**
+ * An action on items named by their ids, checked against the canvas as it is now. One that has gone refuses the whole
+ * action: doing it to the rest would be doing something else than what was asked.
+ */
+export function resolveCanvasItems(deps: CanvasIntentDeps, intent: AppIntent, locale: AppIntentLocale): CanvasTarget {
+  const asked = [...new Set(intent.canvasItemIds ?? [])];
+  const items = new Map((canvasNow(deps)?.items ?? []).map((item) => [item.itemId, item]));
+  if (asked.length === 0 || asked.some((itemId) => !items.has(itemId))) {
+    return {
+      ok: false,
+      say: locale === "en" ? "Something you meant is no longer on the canvas, so I have not changed anything." : "Có mục bạn nói tới không còn trên canvas, nên tôi chưa thay đổi gì cả.",
+    };
+  }
+  const only = asked.length === 1 ? canvasCandidates(deps).find((entry) => entry.itemId === asked[0]) : undefined;
+  const title = intent.kind === "canvas.group" ? undefined : (only?.title ?? only?.name ?? undefined);
+  const named: AppIntent = { kind: intent.kind, canvasItemIds: asked, ...(title === undefined ? {} : { canvasTitle: title }) };
+  return { ok: true, intent: named, readBack: describeAppIntent(named, locale) };
 }

@@ -77,7 +77,7 @@ import {
 import { noticeActionsFor } from "./notice-actions.ts";
 
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
-import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
+import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus, resolveCanvasItems } from "./application/canvas-intents.ts";
 import { decideConversationDeletion, deletionRefusal, describeConversationDeletion } from "./application/conversation-delete.ts";
 import { checkedSavedTool, savedToolTargetsOf } from "./application/saved-tool-intents.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
@@ -280,6 +280,7 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.colorScheme === undefined ? {} : { colorScheme: request.colorScheme }),
     ...(request.canvasQuery === undefined ? {} : { canvasQuery: request.canvasQuery }),
     ...(request.canvasItemId === undefined ? {} : { canvasItemId: request.canvasItemId }),
+    ...(request.canvasItemIds === undefined ? {} : { canvasItemIds: request.canvasItemIds }),
     ...(request.canvasPlace === undefined ? {} : { canvasPlace: request.canvasPlace }),
     ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
     ...(request.savedToolSource === undefined ? {} : { savedToolSource: request.savedToolSource }),
@@ -358,6 +359,11 @@ export function decideAppIntent(
   if (themed.kind === "refused") return themed;
   if (themed.kind === "intent" && themed.intent.kind === "canvas.focus") {
     const found = resolveCanvasFocus(canvas, themed.intent, locale);
+    if (!found.ok) return { kind: "refused", say: found.say };
+    themed = { ...themed, intent: found.intent, readBack: found.readBack };
+  }
+  if (themed.kind === "intent" && themed.intent.canvasItemIds !== undefined) {
+    const found = resolveCanvasItems(canvas, themed.intent, locale);
     if (!found.ok) return { kind: "refused", say: found.say };
     themed = { ...themed, intent: found.intent, readBack: found.readBack };
   }

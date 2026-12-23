@@ -268,9 +268,10 @@ describe("every documented way of asking maps to one intent", () => {
     // sentence this table alone resolves. `orb.select` is the same shape: it needs the style's name,
     // which the Settings control and `control_app` carry, and a phrase table naming every style in two
     // languages would be a second copy of the preset list to keep in step. `appearance.set-theme` needs the installed
-    // themes, which the node injects; it is covered below with a target table.
+    // themes, which the node injects; it is covered below with a target table. `canvas.remove` needs the items it is
+    // about, which only the screen can say; the node reads those sentences against what was shown.
     const coverableKinds = APP_INTENT_KINDS.filter(
-      (kind) => kind !== "model.select" && kind !== "orb.select" && kind !== "appearance.set-theme",
+      (kind) => kind !== "model.select" && kind !== "orb.select" && kind !== "appearance.set-theme" && kind !== "canvas.remove",
     );
     expect(DOCUMENTED.map((entry) => entry.kind).sort()).toEqual([...coverableKinds].sort());
   });

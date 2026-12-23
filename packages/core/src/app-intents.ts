@@ -1110,6 +1110,7 @@ export function recordAppIntentEvent(
     ...(input.intent.themeRef === undefined ? {} : { themeRef: input.intent.themeRef }),
     ...(input.intent.colorScheme === undefined ? {} : { colorScheme: input.intent.colorScheme }),
     ...(input.intent.canvasItemId === undefined ? {} : { canvasItemId: input.intent.canvasItemId }),
+    ...(input.intent.canvasItemIds === undefined ? {} : { canvasItemIds: input.intent.canvasItemIds }),
     ...(input.intent.savedToolId === undefined ? {} : { savedToolId: input.intent.savedToolId }),
     ...(input.intent.savedToolChoice === undefined ? {} : { savedToolChoiceIds: input.intent.savedToolChoice.tools.map((tool) => tool.savedToolId) }),
     ...(input.intent.savedToolSource === undefined ? {} : { savedToolSource: input.intent.savedToolSource }),

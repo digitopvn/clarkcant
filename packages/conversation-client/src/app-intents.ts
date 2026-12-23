@@ -232,6 +232,7 @@ function missingCapabilitySay(intent: AppIntent): string {
     case "canvas.overview":
     case "canvas.arrange":
     case "canvas.group":
+    case "canvas.remove":
     case "canvas.undo-layout":
     case "canvas.back":
       return catalog["shell.intent.notCanvas"];
@@ -365,6 +366,7 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
     case "canvas.overview":
     case "canvas.arrange":
     case "canvas.group":
+    case "canvas.remove":
     case "canvas.undo-layout":
     case "canvas.back":
       return host.canvas?.({ ...intent, kind: intent.kind });
@@ -456,6 +458,7 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
     case "canvas.overview":
     case "canvas.arrange":
     case "canvas.group":
+    case "canvas.remove":
     case "canvas.undo-layout":
     case "canvas.back":
       return host.canvas !== undefined;
