@@ -80,6 +80,19 @@ function numbersWithin(folded: string): string | undefined {
   return undefined;
 }
 
+/**
+ * "Xóa hết" and "delete them all" with some of them chosen: exactly those, less any that are left out by number. Nothing
+ * when none is chosen, and nothing when what is left out is not one of them, since everything there is was meant then.
+ */
+function allChosen(words: string, chosen: readonly number[]): number[] | undefined {
+  const { wanted, everything, unwanted } = splitExceptions(words.replace(/^(?:them|these|those|chung no|chung) /, ""));
+  if (chosen.length === 0 || !everything || !/^(?:of )?(?:|them|these|those|chung no|chung)$/.test(wanted)) return undefined;
+  const without = unwanted === "" ? undefined : choosePlaces(unwanted, chosen);
+  if (without === undefined) return [...chosen];
+  const left = without.ok ? chosen.filter((number) => !without.places.includes(number)) : [];
+  return left.length === 0 ? undefined : left;
+}
+
 export function readLensTurn(text: string, lens: TurnLens, locale: "vi" | "en"): LensTurn | undefined {
   if (text.length > 600) return undefined;
   const { verb, said, rest } = splitTurnVerb(ranged(text));
@@ -120,6 +133,8 @@ export function readLensTurn(text: string, lens: TurnLens, locale: "vi" | "en"):
     const chosen = about(rest.replace(TAKE, "").replace(ADDED, ""), choose);
     if (chosen !== undefined) return chosen;
   } else {
+    const all = allChosen(rest.replace(DROPPED, ""), lens.chosen);
+    if (all !== undefined && !/ (?:canvas|man hinh|screen)(?: |$)/.test(foldRecallText(text))) return about(all.join(" "), (numbers) => ({ kind: "things", verb, numbers }));
     const things = about(rest.replace(DROPPED, ""), (numbers) =>
       EITHER.has(said) && numbers.length < lens.chosen.length && numbers.every((number) => lens.chosen.includes(number)) ? without(numbers) : { kind: "things", verb, numbers },
     );

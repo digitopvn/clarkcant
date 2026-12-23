@@ -97,6 +97,20 @@ describe("choosing by number", () => {
     expect(readLensTurn("compare them", lens(9), "en")).toBeUndefined();
   });
 
+  it("means only what is chosen by all of them, and everything there is while nothing is", () => {
+    const some = lens(9, { chosen: [2, 4, 7] });
+    for (const text of ["xóa hết", "Xóa hết đi", "xóa tất cả", "xóa hết chúng đi", "delete them all", "delete all of them", "delete all", "remove them all please", "gỡ hết"]) {
+      expect(readLensTurn(text, some, "vi"), text).toEqual({ kind: "things", verb: "remove", numbers: [2, 4, 7] });
+    }
+    expect(readLensTurn("gom hết lại", some, "vi")).toEqual({ kind: "things", verb: "group", numbers: [2, 4, 7] });
+    expect(readLensTurn("xóa hết trừ số 4", some, "vi")).toEqual({ kind: "things", verb: "remove", numbers: [2, 7] });
+    expect(readLensTurn("xóa hết trừ số 3", some, "vi"), "three is not one of them, so everything was meant").toEqual({ kind: "things", verb: "remove", numbers: [1, 2, 4, 5, 6, 7, 8, 9] });
+    expect(chosen("chọn hết", some), "to choose is to say what there is to choose from").toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(readLensTurn("xóa hết", lens(3), "vi")).toEqual({ kind: "things", verb: "remove", numbers: [1, 2, 3] });
+    expect(readLensTurn("delete them all", lens(3), "en")).toBeUndefined();
+    expect(readLensTurn("xóa hết", lens(9, { chosen: [2, 4], gone: [4] }), "vi"), "one of the chosen went").toMatchObject({ kind: "say", say: expect.stringContaining("Số 4 không còn") });
+  });
+
   it.each(["giải thích thêm về lịch sử Huế", "cho tôi thêm ví dụ", "thêm 5 phút", "nói chung là ổn", "chúng tôi cần báo cáo", "tìm chung cư gần đây"])("does not find 'them' in “%s”", (text) => {
     expect(readLensTurn(text, lens(9, { chosen: [2, 7] }), "vi")).toBeUndefined();
   });
