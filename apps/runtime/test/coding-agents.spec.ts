@@ -130,6 +130,36 @@ describe.skipIf(process.platform === "win32")("work handed to a coding agent", (
   });
 });
 
+describe.skipIf(process.platform === "win32")("an agent that refuses to start", () => {
+  for (const version of ["2.1.259", "2.1.273"]) it(`is a failed start with a way on when version ${version} cannot say why`, async () => {
+    node.fake.version("claude", version);
+    node.fake.set("claude", "refuses-to-start");
+    const taskId = await claude("[[write a.txt|one]]");
+    expect((await node.settled(taskId)).state).toBe("failed");
+    expect(node.run(taskId)?.state).toBe("failed");
+    expect(node.said()).toContain(`Claude Code ${version}`);
+    expect(node.said()).toMatch(/Update it and ask again|Hãy cập nhật rồi yêu cầu lại/u);
+    expect(node.said()).not.toMatch(/outcome is unknown|chưa rõ/u);
+    // What it printed to its terminal is not passed on: that is not written for anybody but whoever sits there.
+    expect(node.said()).not.toContain("proxy");
+  });
+
+  it("stays unknown when the version would have said why, so that something else went wrong", async () => {
+    node.fake.version("claude", "2.1.274");
+    node.fake.set("claude", "refuses-to-start");
+    const taskId = await claude("[[write a.txt|one]]");
+    expect((await node.settled(taskId)).state).toBe("uncertain");
+    expect(node.run(taskId)?.state).toBe("unknown");
+  });
+
+  it("does not take a crash in the middle of the work for one, whatever the version", async () => {
+    node.fake.version("claude", "2.1.260");
+    const taskId = await claude("[[write a.txt|one]] [[crash]]");
+    expect((await node.settled(taskId)).state).toBe("uncertain");
+    expect(node.said()).toMatch(/outcome is unknown|chưa rõ/u);
+  });
+});
+
 describe.skipIf(process.platform === "win32")("two agents at once", () => {
   it("gives each its own copy, and stopping one leaves the other working", async () => {
     const first = await claude("[[write a.txt|from claude]] [[wait one]] [[write b.txt|never]]");

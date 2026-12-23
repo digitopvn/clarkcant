@@ -130,6 +130,8 @@ export interface CodingAgentAdapter {
   traits: Partial<Record<RuntimeFeatureName, "supported" | "unsupported">>;
   settings: AgentSettings;
   environment?: Readonly<Record<string, string>>;
+  /** The first version that says why it did not start, when an older one Clark also runs only exits. */
+  explainsStartFrom?: string;
   probe(tools: AgentProbeTools): Promise<AgentProbe>;
   /**
    * For an agent that puts its commands in a sandbox of its own: whether that sandbox starts, and holds, where `tools`

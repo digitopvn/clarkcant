@@ -20,6 +20,7 @@ export type CodingAgentProblem =
   | "checkout-busy"
   | "secret"
   | "not-started"
+  | "silent-start"
   | "not-held"
   | "linked-settings"
   | "failed"
@@ -99,6 +100,8 @@ const EN: AgentTexts = {
         return `This would send what looks like a password or key to ${agent}, so it was not sent. Remove it and ask again.`;
       case "not-started":
         return `${agent} could not be started on this machine.`;
+      case "silent-start":
+        return `${agent} stopped before it began the work, so nothing was done. That version cannot tell Clark why; a newer one can. Update it and ask again, or run it once in a terminal to read what it says.`;
       case "not-held":
         return `Clark could not keep ${agent} inside its separate copy on this machine, so nothing was started. Your files are unchanged.`;
       case "linked-settings":
@@ -194,6 +197,8 @@ const VI: AgentTexts = {
         return `${agent} dừng vì lỗi. Những gì nó đã sửa vẫn nằm trong bản sao riêng.${quoted}`;
       case "signed-out":
         return `${agent} không làm được vì chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Hãy đăng nhập một lần trong terminal rồi yêu cầu lại.${quoted}`;
+      case "silent-start":
+        return `${agent} đã dừng trước khi bắt đầu việc nên chưa làm gì cả. Phiên bản đó không báo được lý do cho Clark; bản mới hơn thì báo được. Hãy cập nhật rồi yêu cầu lại, hoặc chạy nó một lần trong terminal để đọc xem nó báo gì.`;
       case "no-result":
         return `${agent} đã thoát mà không báo kết quả nên chưa rõ việc đến đâu. Những gì nó đã sửa vẫn nằm trong bản sao riêng. Bạn có thể cho nó làm tiếp từ chỗ dừng hoặc bắt đầu lại từ các tệp đó.`;
       case "unverified":

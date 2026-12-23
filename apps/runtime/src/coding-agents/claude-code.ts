@@ -65,9 +65,12 @@ export const claudeCode: CodingAgentAdapter = {
     "event-stream": "supported", usage: "supported",
   },
   settings: SETTINGS,
-  // A refusal to start is then a structured result on stdout, not only words on stderr.
+  // A refusal to start is then a structured result on stdout, not only words on stderr. By
+  // https://code.claude.com/docs/en/env-vars that needs `explainsStartFrom`; an earlier version ignores the variable.
   // Work it would leave running past the end of its turn runs inside the turn, because the end of the turn ends the run.
   environment: { CLAUDE_CODE_STARTUP_FAILURE_RESULTS: "1", CLAUDE_CODE_DISABLE_BACKGROUND_TASKS: "1" },
+
+  explainsStartFrom: "2.1.274",
 
   async probe(tools) {
     const version = versionIn((await tools.run(["--version"])).stdout);

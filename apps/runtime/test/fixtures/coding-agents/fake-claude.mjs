@@ -2,7 +2,7 @@
  * A stand-in for `claude` in print mode, with the messages its documentation describes. Never a model, never a network.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { follow, lines, note, state, writer } from "./script.mjs";
@@ -11,8 +11,9 @@ const { CLAUDE_CONFIG_DIR: home, ...rest } = process.env;
 const args = process.argv.slice(2);
 const option = (name) => (args.includes(name) ? args[args.indexOf(name) + 1] : undefined);
 
+const version = existsSync(state(home, "version")) ? readFileSync(state(home, "version"), "utf8") : "2.1.357";
 if (args[0] === "--version") {
-  process.stdout.write(`${existsSync(state(home, "old")) ? "2.0.1" : "2.1.357"} (Claude Code)\n`);
+  process.stdout.write(`${version} (Claude Code)\n`);
   process.exit(0);
 }
 if (args[0] === "auth") {
@@ -22,6 +23,10 @@ if (args[0] === "auth") {
 }
 
 note(home, "launches", { args, cwd: process.cwd(), names: Object.keys(rest).sort() });
+if (existsSync(state(home, "refuses-to-start"))) {
+  process.stderr.write("Error: the proxy address is not valid\n");
+  process.exit(1);
+}
 const send = writer();
 const resume = option("--resume");
 const sessionId = resume ?? option("--session-id");
@@ -47,7 +52,7 @@ for await (const message of lines()) {
   note(home, "heard", { sessionId, words });
   heard.push(message.uuid);
   if (turn === undefined) {
-    await send({ type: "system", subtype: "init", session_id: sessionId, claude_code_version: "2.1.357", cwd: process.cwd(), tools: ["Read", "Edit"] });
+    await send({ type: "system", subtype: "init", session_id: sessionId, claude_code_version: version, cwd: process.cwd(), tools: ["Read", "Edit"] });
   }
   await send({ ...message, session_id: sessionId, isReplay: true });
   if (turn !== undefined) continue;

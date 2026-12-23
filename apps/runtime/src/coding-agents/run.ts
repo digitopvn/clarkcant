@@ -15,7 +15,7 @@ import { recordWorkerUsage } from "../worker-usage.ts";
 import { runAgentProcess, runVerdict } from "./agent-process.ts";
 import type { AskingRun, AgentRequests } from "./agent-requests.ts";
 import type { InstalledAgent } from "./discovery.ts";
-import type { AgentSession, AgentUsage, SteerResult } from "./protocol.ts";
+import { atLeast, type AgentSession, type AgentUsage, type CodingAgentAdapter, type SteerResult } from "./protocol.ts";
 import type { CodingAgentWork } from "./task-scope.ts";
 import type { CodingAgentProblem, CodingAgentRefusal } from "./texts.ts";
 
@@ -241,6 +241,8 @@ export async function runCodingAgentTask(input: {
   let open = true;
   let sessionId: string | undefined;
   let foreign = false;
+  /** The agent opened a session. Until then it has not been handed the work. */
+  let opened = false;
   let stop: (() => Promise<void>) | undefined;
   // Held by the system as well wherever a look at this agent found that it works that way.
   const held = mode === "review" || input.posture === "restricted" ? agent.holds.restricted : input.posture === "own-copy";
@@ -286,6 +288,7 @@ export async function runCodingAgentTask(input: {
     },
     observer: {
       session(id, reported) {
+        opened = true;
         if (!db.isOpen || !NATIVE_SESSION_ID.test(id)) return;
         // The session the agent opened has to be the one it was asked for, or the work would land in another one.
         if (input.resume !== undefined && id !== input.resume) {
@@ -320,7 +323,10 @@ export async function runCodingAgentTask(input: {
 
   // Storage can close under a run that outlasts the node's shutdown. The next boot settles it from its open row.
   if (!db.isOpen) return failed("no-result");
-  const verdict = foreign ? "failed" : runVerdict(end);
+  // It exited with an error before it opened a session, and this version of it is known not to say why. Nothing of the
+  // work was begun then, so this is a start that failed and not work whose outcome nobody knows.
+  const silent = !opened && end.outcome === undefined && !end.endedByHost && (end.exitCode ?? 0) !== 0 && !explainsItsStart(adapter, version);
+  const verdict = foreign || silent ? "failed" : runVerdict(end);
   const outcome = end.outcome;
   const stopped = input.ending();
   const usage = outcome?.usage;
@@ -349,9 +355,10 @@ export async function runCodingAgentTask(input: {
       audit("command", `${name} ended without a result`, "failed");
       return { started, verdict: "unknown", refusal: refusalOf("no-result", name), changed: false, refusedSome };
     }
-    const reason = foreign ? "no-session" : !end.started ? (end.refused ?? "not-started") : outcome?.kind === "failed" ? FAILURE[outcome.reason] : "failed";
+    const reason = foreign ? "no-session" : silent ? "silent-start" : !end.started ? (end.refused ?? "not-started") : outcome?.kind === "failed" ? FAILURE[outcome.reason] : "failed";
     const detail = outcome?.kind === "failed" ? outcome.detail : undefined;
     audit("command", `${name} did not finish (${reason})`, "failed");
+    if (silent) return { ...failed(reason), refusal: refusalOf(reason, withVersion(agent, version)) };
     return failed(reason, detail);
   }
 
@@ -378,6 +385,10 @@ export async function runCodingAgentTask(input: {
   audit("command", `${name} finished${verified ? "" : ", and its changes could not be read back"}`, verified ? "done" : "failed");
   if (!verified) return failed("unverified");
   return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...replaced, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
+}
+
+function explainsItsStart({ explainsStartFrom }: CodingAgentAdapter, version: string | undefined): boolean {
+  return explainsStartFrom === undefined || version === undefined || atLeast(version, explainsStartFrom);
 }
 
 const FAILURE = { error: "failed", "signed-out": "signed-out", "no-session": "no-session" } as const;
