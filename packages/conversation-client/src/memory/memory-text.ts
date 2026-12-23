@@ -68,6 +68,7 @@ const REFUSALS: Readonly<Record<string, MessageKey>> = {
   NAME_LIMIT: "settings.memory.refused.nameLimit",
   NAME_UNCLEAR: "settings.memory.refused.nameUnclear",
   FILE_UNREADABLE: "settings.memory.refused.file",
+  INVALID_SCHEMA: "settings.memory.refused.unread",
 };
 
 /** Why the node would not do it, in the person's language. A code nobody has worded yet keeps the node's own sentence. */

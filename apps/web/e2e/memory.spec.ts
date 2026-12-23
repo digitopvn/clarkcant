@@ -180,7 +180,9 @@ test("the owner lets Clark read, sees what was kept and what was not, and can go
     await before.press("Enter");
     await expect(kept).toHaveCount(0);
     await expect(page.locator("[data-memory-notice='versions']")).toContainText("Đã quay lại như lúc");
-    await expect(before).toBeFocused();
+    // There is nothing left to go back to on that row, so its button is gone and what happened has the focus.
+    await expect(before).toHaveCount(0);
+    await expect(page.locator("[data-memory-notice='versions']")).toBeFocused();
     const read = page.locator("[data-memory-version]").filter({ hasText: "sau khi Clark đọc" }).first();
     await read.locator("[data-memory-restore]").click();
     await expect(kept).toHaveCount(1);
@@ -230,8 +232,12 @@ test("the owner lets Clark read, sees what was kept and what was not, and can go
     await expect(changed).toHaveCount(1);
     await changed.locator("[data-memory-delete]").click();
     await expect(changed).toHaveCount(0);
-    await read.locator("[data-memory-restore]").click();
-    await expect(page.locator("[data-memory-notice='versions']")).toContainText(/Đã quay lại như lúc|Hiện đã giống như lúc đó/u);
+    await expect(page.locator("[data-memory-removed]")).toContainText("Clark không giữ lại lời nào");
+    // Without that note the version is either how things are now, or holds only what earlier specs left.
+    if ((await read.locator("[data-memory-restore]").count()) > 0) {
+      await read.locator("[data-memory-restore]").click();
+      await expect(page.locator("[data-memory-notice='versions']")).toContainText("Đã quay lại như lúc");
+    } else await expect(read).toContainText("Như hiện tại");
     await expect(changed).toHaveCount(0);
     await expect(kept).toHaveCount(0);
 

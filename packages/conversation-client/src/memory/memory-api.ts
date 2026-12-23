@@ -67,7 +67,8 @@ export function createMemoryApi(request: MemoryRequest): MemoryApi {
     async writeNote(note) {
       return read(readNodeView(memoryRecordSchema, field(await request("POST", "/memory/notes", note), "note")));
     },
-    async editNote(memoryId, change) {
+    async editNote(memoryId, { text, scope }) {
+      const change = { ...(text === undefined ? {} : { text }), ...(scope === undefined ? {} : { scope }) };
       return read(readNodeView(memoryRecordSchema, field(await request("PUT", notePath(memoryId), change), "note")));
     },
     async removeNote(memoryId) {

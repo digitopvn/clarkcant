@@ -24,9 +24,15 @@ export const MEMORY_CSS = `
 [data-memory-notes] > p, [data-memory-names] > p:not(.cc-panel-note), .cc-memory-empty > p:not(.cc-panel-note) { margin: 0; font-size: var(--cc-text-body-sm); }
 .cc-memory-empty, .cc-memory-failed { margin-top: var(--cc-space-md); }
 .cc-memory-failed > p { margin: 0 0 var(--cc-space-sm); color: var(--cc-danger); font-size: var(--cc-text-body-sm); }
-/* Always there, so what is written into it is read aloud; it takes no room while it is empty. */
+/*
+ * Always there, so what is written into it is read aloud; it takes no room while it is empty. It stays under the tabs
+ * while its section scrolls: a refusal, or the way to undo, is no use above a long list that somebody has scrolled past.
+ */
 .cc-memory-notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-sm); font-size: var(--cc-text-body-sm); overflow-wrap: anywhere; }
-.cc-memory-notice:not(:empty) { margin: var(--cc-space-sm) 0; }
+.cc-memory-notice:not(:empty) {
+  position: sticky; z-index: 1; background: var(--cc-elevated); margin: var(--cc-space-xs) 0; padding: var(--cc-space-xs) 0;
+  top: calc(var(--cc-leading-body-sm) + var(--cc-space-md) + var(--cc-space-sm) + 3px - var(--cc-space-lg));
+}
 .cc-memory-notice[data-tone="error"] { color: var(--cc-danger); }
 .cc-memory-notice:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; border-radius: var(--cc-radius-badge); }
 .cc-memory-form { display: flex; flex-direction: column; gap: var(--cc-space-sm); margin: 0; }

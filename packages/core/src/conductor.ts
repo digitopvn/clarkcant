@@ -148,6 +148,8 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
     principal: Principal;
     text: string;
     messageId: string;
+    /** The stored message being answered, for a fixture's real tool that rests on what the person said. */
+    userMessageId: string;
     at: Instant;
     /**
      * See `UserMessageInput.emit`, carried through unchanged.
@@ -850,6 +852,7 @@ export async function handleUserMessage(
       principal: input.principal,
       text: input.text,
       messageId,
+      userMessageId: userMessage.messageId,
       at,
       ...(input.emit === undefined ? {} : { emit: input.emit }),
       ...(input.channel === undefined ? {} : { channel: input.channel }),

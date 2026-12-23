@@ -289,7 +289,7 @@ function NoteForm({ record, busy, onSave, onCancel }: {
       <div className="cc-field">
         <label className="cc-field-label" htmlFor={`${id}-text`}>{t("settings.memory.notes.text")}</label>
         <textarea
-          ref={words} id={`${id}-text`} className="cc-field-input" rows={3} maxLength={MEMORY_TEXT_MAX_CHARS} value={text}
+          ref={words} id={`${id}-text`} className="cc-field-input" rows={3} required maxLength={MEMORY_TEXT_MAX_CHARS} value={text}
           data-out-of-scope-i18n="user-text" onChange={(event) => { setText(event.target.value); }}
         />
       </div>

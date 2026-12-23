@@ -162,6 +162,7 @@ export const MESSAGES_MEMORY_VI = {
   "settings.memory.refused.nameLimit": "Dự án này đã có tám tên. Hãy quên bớt một tên trước.",
   "settings.memory.refused.nameUnclear": "Không dùng được cách viết này làm tên.",
   "settings.memory.refused.file": "Chưa thêm gì: đây không phải tệp do Clark lưu ra.",
+  "settings.memory.refused.unread": "Clark không đọc được thay đổi này nên chưa lưu gì. Hãy tải lại trang rồi thử lại.",
   "settings.memory.refused.unknown": "Chưa rõ việc này đã xong chưa. Hãy xem lại danh sách rồi thử lại.",
 } as const satisfies Record<Coded, string> & Record<string, string>;
 
@@ -311,5 +312,6 @@ export const MESSAGES_MEMORY_EN = {
   "settings.memory.refused.nameLimit": "This project has eight names already. Forget one first.",
   "settings.memory.refused.nameUnclear": "That spelling cannot be used as a name.",
   "settings.memory.refused.file": "Nothing was added: this is not a file Clark saved.",
+  "settings.memory.refused.unread": "Clark could not read that change, so nothing was saved. Reload the page and try again.",
   "settings.memory.refused.unknown": "It is not clear whether that went through. Look at the list, then try again.",
 } as const satisfies Record<keyof typeof MESSAGES_MEMORY_VI, string>;

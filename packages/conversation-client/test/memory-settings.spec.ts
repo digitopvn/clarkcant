@@ -88,7 +88,7 @@ describe("what the tab says when the node refuses", () => {
     const codes = [
       "MEMORY_NOT_FOUND", "MEMORY_UNCLEAR", "MEMORY_SECRET", "MEMORY_KNOWN", "MEMORY_NO_CONVERSATION", "MEMORY_VERSION_NOT_FOUND",
       "MEMORY_VERSION_CURRENT", "MEMORY_CURRENT", "NAME_CURRENT", "MEMORY_PROJECT_NOT_FOUND", "NAME_NOT_FOUND", "NAME_NO_PROJECT", "NAME_NO_CONVERSATION", "NAME_NAME_TAKEN",
-      "NAME_LIMIT", "NAME_UNCLEAR", "FILE_UNREADABLE",
+      "NAME_LIMIT", "NAME_UNCLEAR", "FILE_UNREADABLE", "INVALID_SCHEMA",
     ];
     for (const code of codes) {
       const said = memoryRefusalText(Object.assign(new Error("the node's own words"), { code }), vietnamese);
@@ -150,7 +150,8 @@ describe("what the tab sends", () => {
     await memory.stop();
     await memory.restore(3);
     await expect(memory.writeNote({ kind: "preference", scope: "node", text: "x" })).resolves.toMatchObject({ memoryId: "mem_1" });
-    await memory.editNote("mem_1", { scope: "conversation" });
+    // The form holds the kind as well, and an edit cannot change it.
+    await memory.editNote("mem_1", { kind: "decision", text: "y", scope: "conversation" } as { text: string; scope: "conversation" });
     await memory.removeNote("mem_1");
     await memory.editName("name_1", { heard: "Clác" });
     await memory.forgetName("name_1");
@@ -164,7 +165,7 @@ describe("what the tab sends", () => {
       ["POST", "/memory/learning/stop", undefined],
       ["POST", "/memory/versions/3/restore", undefined],
       ["POST", "/memory/notes", { kind: "preference", scope: "node", text: "x" }],
-      ["PUT", "/memory/mem_1", { scope: "conversation" }],
+      ["PUT", "/memory/mem_1", { text: "y", scope: "conversation" }],
       ["DELETE", "/memory/mem_1", undefined],
       ["PUT", "/memory/names/name_1", { heard: "Clác" }],
       ["DELETE", "/memory/names/name_1", undefined],
