@@ -17,6 +17,7 @@ import { RUNNABLE_LEVELS, runScenarios, type RunnableLevel } from "./run-scenari
 import { browserName, runSpecs } from "./run-specs.ts";
 import { ALL_SCENARIOS, scenarioById, type Scenario } from "./scenarios.ts";
 import { EVIDENCE_DIR, buildIdentity, readRecords, thisDevice, writeRecord } from "./store.ts";
+import { readSpeechReports, speechPlay, speechScore, speechScript, type SpeechOptions } from "./speech/commands.ts";
 import { renderSummary } from "./summary.ts";
 
 const USAGE = `pnpm evidence <command>
@@ -27,6 +28,12 @@ const USAGE = `pnpm evidence <command>
   gate [<gate>]                        what only the owner can run: the list, or one gate's questions
   gate <gate> --form <file>            write the questions to a file, to answer on another machine
   gate <gate> --answers <file>         read the answers back and write the record
+  speech script                        who reads which sentence, and which speakers are held out
+                                       --recordings <folder> writes the sheets; --speakers <file> uses your own list
+  speech play                          play the recordings to a running node and write turns.json beside them
+                                       --recordings <folder> --url <address> --data-dir <folder> [--set held-out]
+  speech score                         count what became of them, group by group
+                                       --recordings <folder> [--turns <file>] [--recognizer <id>]...
   previous-client [<git ref>]          build the page of the release before, to open it against this node (origin/main)
   summary                              write the page that shows where everything stands
 
@@ -48,6 +55,13 @@ function options(args: string[]) {
       form: { type: "string" },
       answers: { type: "string" },
       "real-recording": { type: "boolean", default: false },
+      recordings: { type: "string" },
+      speakers: { type: "string" },
+      set: { type: "string" },
+      url: { type: "string" },
+      "data-dir": { type: "string" },
+      turns: { type: "string" },
+      recognizer: { type: "string", multiple: true, default: [] },
     },
   });
 }
@@ -156,11 +170,26 @@ function readForm(file: string, id: string): GateForm {
   };
 }
 
+async function speech(step: string | undefined, values: ReturnType<typeof options>["values"]): Promise<number> {
+  const { recordings, speakers, set, url, turns, recognizer: recognizers, out } = values;
+  const chosen: SpeechOptions = { recordings, speakers, set, url, dataDir: values["data-dir"], turns, recognizers, out, say };
+  switch (step) {
+    case "script":
+      return speechScript(chosen);
+    case "play":
+      return speechPlay(chosen);
+    case "score":
+      return speechScore(chosen);
+    default:
+      throw new UsageError("Say which: pnpm evidence speech script, play or score");
+  }
+}
+
 function summary(out: string): number {
   const build = buildIdentity();
   const file = join(out, "index.html");
   mkdirSync(out, { recursive: true });
-  writeFileSync(file, renderSummary({ stored: readRecords(out), speech: [], build, madeAt: new Date() }));
+  writeFileSync(file, renderSummary({ stored: readRecords(out), speech: readSpeechReports(out), build, madeAt: new Date() }));
   say(`Open ${file}`);
   return 0;
 }
@@ -180,6 +209,8 @@ async function main(): Promise<number> {
       say(`The page of ${commit.slice(0, 12)} is in ${dist}`);
       return 0;
     }
+    case "speech":
+      return speech(positionals[0], values);
     case "summary":
       return summary(values.out);
     default:
