@@ -196,6 +196,23 @@ describe("a desktop that changes before the picture", () => {
   });
 });
 
+describe("two displays the system describes alike", () => {
+  // Outside X11 Electron still fills in `nativeOrigin`, with zeros, so on Windows both displays claimed the first monitor.
+  const alike = (index: number) => ({ id: index + 1, bounds: rect(index * 1920, 0, 1920, 1080), scaleFactor: 1, rotation: 0, nativeOrigin: { x: 0, y: 0 } });
+
+  it("are not pictured with the windows of the wrong one checked: a password manager on the second display", async () => {
+    const { state, capture } = desk();
+    state.displays = [alike(0), alike(1)];
+    state.monitors = [rect(0, 0, 1920, 1080), rect(1920, 0, 1920, 1080)];
+    state.windows = [win("vault", rect(2000, 100, 400, 300), { sensitive: true })];
+    const answer = await capture.capture({
+      space: { kind: "display", displayId: "2" }, unit: "px", origin: "top-left", scale: 1, rect: rect(0, 0, 1000, 800), geometryRevision: undefined,
+    });
+    expect(answer.ok).toBe(false);
+    expect(state.pictures).toEqual([]);
+  });
+});
+
 describe("a capture that cannot be exact is refused", () => {
   it.each([
     ["one of Clark's windows stays on screen", (state: ReturnType<typeof desk>["state"]) => { state.onConceal = () => { state.hidden = []; }; }, "ISOLATION_UNCERTAIN"],

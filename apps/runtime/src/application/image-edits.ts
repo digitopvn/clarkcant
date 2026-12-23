@@ -271,7 +271,9 @@ export function submitImageEdit(services: ImageEditServices, request: ImageEditR
   }
   const earlier = request.retryOf === undefined ? undefined : others.find((other) => other.requestId === request.retryOf);
   if (request.retryOf !== undefined) {
-    if (earlier === undefined || (earlier.state !== "failed" && earlier.state !== "unknown")) {
+    // Once: another window can still show an edit that was already repeated here, and would pay for it a third time.
+    const repeated = others.some((other) => other.document.retryOf === request.retryOf);
+    if (earlier === undefined || repeated || (earlier.state !== "failed" && earlier.state !== "unknown")) {
       return refuse(409, "IMAGE_EDIT_RETRY_INVALID", "only an edit of this picture that failed or whose outcome is unknown can be sent again");
     }
   } else if (others.some((other) => other.decision === "open" && other.state === "unknown" && other.inputDigest === input.digest &&
@@ -359,11 +361,27 @@ function track(services: ImageEditServices, requestId: string, work: Promise<voi
   const map = waitingOn(services);
   const settled = work
     .catch((cause: unknown) => {
-      // The row stays as it stands, which the next start looks into. Never the request: it holds a picture.
+      // Never the request: it holds a picture.
       process.stderr.write(`image edit ${requestId}: ${cause instanceof Error ? cause.name : "failed"} while waiting for the service\n`);
+      stranded(services, requestId);
     })
     .finally(() => { map.delete(requestId); });
   map.set(requestId, settled);
+}
+
+/**
+ * This node failed while it waited, for example with no room to keep the picture. Nobody is waiting any more, so the edit
+ * must not read as being worked on: with the service's id it can be asked about again, and the result is still there.
+ */
+function stranded(services: ImageEditServices, requestId: string): void {
+  try {
+    const record = getImageEdit(services.runtime.db, requestId);
+    if (record?.state === "running") return losing(services, record, "lost-contact", "this node failed while it waited for the service");
+    if (record?.state !== "submitting") return;
+    updateImageEdit(services.runtime.db, { requestId, from: ["submitting"], state: "unknown", reason: "no-answer", at: now() });
+  } catch {
+    // The database is what failed. The row stays as it stands, which the next start looks into.
+  }
 }
 
 /** Resolves when nothing is being waited for any more. For a node that is shutting down, and for tests. */

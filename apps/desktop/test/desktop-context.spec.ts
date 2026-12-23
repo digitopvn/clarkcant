@@ -56,6 +56,7 @@ function start(options: { kind?: string; saved?: unknown; ttlMs?: number; permis
     chosen: [] as string[],
     chosenFolder: undefined as string | undefined,
     target: undefined as string | undefined,
+    onSaveAs: undefined as (() => Promise<void> | void) | undefined,
     written: [] as [string, string][],
     published: [] as [string, unknown][],
     saved: options.saved,
@@ -118,6 +119,7 @@ function start(options: { kind?: string; saved?: unknown; ttlMs?: number; permis
     openFolder: async () => world.chosenFolder,
     saveAs: async (name) => {
       log.push(`save as ${name}`);
+      await world.onSaveAs?.();
       return world.target;
     },
     writeFile: async (path, bytes) => void world.written.push([path, bytes.toString("utf8")]),
@@ -362,6 +364,16 @@ describe("summoning Clark with a selection", () => {
     expect((await context.status()).status.shortcut).toMatchObject({ enabled: true, registered: false });
   });
 
+  it("asks macOS again after it said no: that is the only way to learn that the person has allowed it since", async () => {
+    const { context, world, allow } = start({ kind: "macos", permissions: { screen: "granted" } });
+    await allow("read");
+    world.known = { inventory: "ok", selection: "OS_PERMISSION" };
+    await context.status();
+    expect(world.pressed).toBeDefined();
+    world.selection = { ...world.selection, text: "allowed by now" };
+    expect(items(await context.collectSelection())).toHaveLength(1);
+  });
+
   it("says why nothing came in", async () => {
     const { context, world, allow } = start();
     await allow("read");
@@ -475,7 +487,46 @@ describe("files the person pointed at", () => {
   });
 });
 
+describe("saving a copy", () => {
+  it.each(["read", "storage"])("writes nothing when %s is taken back while the person chooses where", async (grant) => {
+    const { context, world, allow } = start();
+    await allow("read", "storage");
+    world.selection = { ...world.selection, text: "some words" };
+    const [item] = items(await context.collectSelection());
+    world.target = join(folder, "kept.txt");
+    world.onSaveAs = async () => void (await context.setGrant({ grant, on: false }));
+    expect(refused(await context.save(item!.handle))).toBe(`GRANT_MISSING ${grant}`);
+    expect(world.written).toEqual([]);
+  });
+
+  it("writes nothing when everything was forgotten meanwhile, as when the screen is locked", async () => {
+    const { context, world, allow } = start();
+    await allow("read", "storage");
+    world.selection = { ...world.selection, text: "some words" };
+    const [item] = items(await context.collectSelection());
+    world.target = join(folder, "kept.txt");
+    world.onSaveAs = () => context.forgetAll();
+    expect(refused(await context.save(item!.handle))).toBe("HANDLE_UNKNOWN");
+    expect(world.written).toEqual([]);
+  });
+});
+
 describe("the newest screenshots", () => {
+  it.runIf(process.platform !== "win32")("are not taken from another folder that was put in the approved one's place", async () => {
+    const { context, world, allow } = start();
+    await allow("read");
+    const approved = join(folder, "shots");
+    const other = join(folder, "private");
+    await mkdir(approved);
+    await mkdir(other);
+    await writeFile(join(other, "diary.png"), "picture");
+    world.chosenFolder = approved;
+    await context.chooseScreenshotFolder();
+    await rename(approved, `${approved}-old`);
+    await symlink(other, approved);
+    expect(refused(await context.recentScreenshots(1))).toBe("NO_FOLDER");
+  });
+
   it.runIf(process.platform !== "win32")("come from the approved folder only, newest first, and nothing below it", async () => {
     const { context, world, allow } = start();
     await allow("read");
