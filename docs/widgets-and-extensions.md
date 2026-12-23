@@ -196,13 +196,18 @@ This records which parts of §4 are already in the repo and which are still desi
   - Opening it on other data shows which column fills which place, with example values, before anything opens. A column in
     another currency or unit, two columns that fit equally well, an ambiguous date or decimal mark and blank required cells
     are questions; none has a default answer. The opened view is new, and nothing the first one did is repeated.
+  - Tables a person can change are kept with their columns, units, formulas, totals, order and saved transformations as the
+    person left them, and each asks for data of its own. Opened on other rows they can be changed and undone again. When a
+    currency is kept as it is in the new data, the formulas follow; ones that would mix two currencies wait for a rate.
+    Pictures and crops in a table are left behind.
   - Versions are immutable: an edit, a restore and an undo each add one. A variant remembers the column names, units and
     words of a fit, without its data, and leaves the first tool as it was.
   - A tool whose part was removed, turned off, withdrawn or changed says which part, names the ones that still work, and
     lets the person pick a compatible part or go on without it. A tool from a newer format is shown as words only.
   - Contract and routes: [open-interfaces.md](./open-interfaces.md#saved-tools). Tests:
     [saved-tools.spec.ts](../apps/runtime/test/saved-tools.spec.ts),
-    [saved-tool-data.spec.ts](../apps/runtime/test/saved-tool-data.spec.ts), and the browser journeys
+    [saved-tool-data.spec.ts](../apps/runtime/test/saved-tool-data.spec.ts),
+    [saved-tool-tables.spec.ts](../apps/runtime/test/saved-tool-tables.spec.ts), and the browser journeys
     [saved-tools.spec.ts](../apps/web/e2e/saved-tools.spec.ts), whose layout comes from the fixture model.
 - **`canvas.table@1` honours its whole contract** (still `@1` with state version 1, because the new props are optional). Columns can be declared with a label, a type (`text`, `number`, `date`, `datetime`, `boolean`), a format (decimals, unit, percent) and an alignment. The table also accepts `pageSize` (5–200, default 25), `rowIdField`, `selection` (`none`, `single` or `multi`), `totals` (`sum`, `avg`, `min`, `max`, `count`) and `searchable`.
   - One set of pure functions in `packages/contracts/src/table-view.ts` (`tableView`, `tableSemanticState`, `toCsv`) sorts, searches, filters, pages and totals the rows. The page and the node both use them, so an exported file holds exactly the rows the person was looking at.

@@ -78,6 +78,8 @@ UX-09 (reuse a personal tool) has fixture evidence only. Two nodes in one test p
 entry point in a browser, move a survey to a second client with renamed columns and another currency:
 `apps/runtime/test/saved-tools.spec.ts` — "proposes the renamed columns, asks where two would do, stops at the other currency, and opens once answered", "carries no row, sample, path, id or permission of the first project", "saves the corrected fit as a variant, without its data and without touching the first tool" and "goes on without the missing part when told to, keeps what still works, and gives the part back on undo";
 `apps/web/e2e/saved-tools.spec.ts` — "a survey made for one client is opened for another by keyboard, with its columns matched, its currency asked about and nothing of the first client carried over".
+Tables a person edited travel the same way: `apps/runtime/test/saved-tool-tables.spec.ts` — "opens on another client's rows with renamed columns, follows an edit in the total and takes it back";
+`apps/web/e2e/saved-tools.spec.ts` — "tables a person changed are kept as a tool, and opened on another client's rows they can still be changed, totalled and taken back".
 The layout comes from the fixture model and spoken requests are checked as text. A person's own run of the scenario, on
 real devices and with real speech, is still open.
 

@@ -899,7 +899,8 @@ dùng đang kéo.
 Các dòng người dùng đã sửa nằm trong state của chính bề mặt, nên vẫn còn khi dataset ban đầu mất đi. Hội thoại giữ bề
 mặt như lúc mới vẽ. `blueprintOf` trong
 [composition-blueprint.ts](../packages/contracts/src/composition-blueprint.ts) lấy các phần, bảng và quy tắc ra khỏi một
-bề mặt mà không kèm các dòng, và nêu tên những phần đọc dữ liệu riêng; hiện chưa có gì lưu một blueprint.
+bề mặt mà không kèm các dòng, và nêu tên những phần đọc dữ liệu riêng. [Công cụ đã lưu](./open-interfaces.vi.md#công-cụ-đã-lưu) được
+làm từ đó.
 
 **Chưa có:** hai màn hình chưa sửa được cùng một bề mặt cùng lúc. Một bên giữ quyền sửa, bên kia xem theo.
 

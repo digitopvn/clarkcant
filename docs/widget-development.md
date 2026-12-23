@@ -897,7 +897,7 @@ than a page can redo while a person drags.
 The rows a person changed live in the surface's own state, so they outlast the dataset they started from. The
 transcript keeps the surface as it was first drawn. `blueprintOf` in
 [composition-blueprint.ts](../packages/contracts/src/composition-blueprint.ts) takes the parts, tables and rules out of
-a surface without its rows, and names the parts that read data of their own; nothing stores a blueprint yet.
+a surface without its rows, and names the parts that read data of their own. A [saved tool](./open-interfaces.md#saved-tools) is made from it.
 
 **Not yet:** two screens cannot edit the same surface at the same time. One owns it and the other follows.
 
