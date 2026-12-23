@@ -49,6 +49,14 @@ import type { SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
 import { extractPdfText } from "./pdf-text.ts";
 import { commandDigest, runGuardedCommand, type CommandOutcome } from "./run-command.ts";
+import {
+  createExecutionScopes,
+  privateStartFolder,
+  type CommandReach,
+  type ExecutionScopes,
+  type ProcessScope,
+  type Widening,
+} from "./execution-scope.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { createFindProjectTool } from "./project-finder.ts";
 import { createFindRuntimeTool } from "./runtime-candidates.ts";
@@ -788,6 +796,11 @@ export interface CommandToolDeps {
   autonomy: () => ExecutionPolicyConfig;
   /** The folders this node owns. Every effect has to resolve inside one of them. */
   resources: () => OwnedResources;
+  /**
+   * How far a command may go once it runs. Absent is worked out from `resources` alone: still one project at a time, by a
+   * host that does not know which folders the person named, the project index, or where the node keeps its own data.
+   */
+  scopes?: ExecutionScopes;
   /** The node's own working directory, used when the model named no folder and `cwd` was absent. */
   fallbackCwd: () => string;
   /** The policy layer. Absent means there is nothing to consult, and the fail-open setting decides. */
@@ -851,6 +864,7 @@ export interface CommandToolDeps {
   run?: (request: {
     command: string;
     cwd: string;
+    scope: ProcessScope;
     timeoutMs: number;
     maxOutputBytes: number;
     env?: Record<string, string>;
@@ -862,6 +876,24 @@ export interface CommandToolDeps {
    * for would fail in a way that looks like the command's fault.
    */
   broker?: SecretBroker;
+}
+
+/** Where a command tool asks how far something may go. */
+export function scopesFor(input: Pick<CommandToolDeps, "scopes" | "resources">): ExecutionScopes {
+  return input.scopes ?? createExecutionScopes({ resources: input.resources });
+}
+
+/** What the card says about a command that reaches beyond its project, in the person's language. */
+export function describeReach(reach: CommandReach, scopes: ExecutionScopes, language: AppIntentLocale | undefined): string {
+  const words = hostText(language).approvals;
+  const { terms } = reach;
+  if (terms === undefined) return "";
+  if (terms.wholeMachine === true) return words.commandReach.wholeMachine;
+  const isolation = scopes.isolation();
+  return [
+    ...(terms.alsoRead === undefined ? [] : [words.commandReach.alsoRead(terms.alsoRead)]),
+    ...(terms.unisolated === true && !isolation.available ? [words.commandReach.unisolated(words.isolationGap[isolation.gap])] : []),
+  ].join(" ");
 }
 
 export type GuardDecisionForCommand =
@@ -885,7 +917,7 @@ export type GuardDecisionForCommand =
  */
 export async function decideGuardrailForCommand(
   input: CommandToolDeps,
-  request: { policy: ExecutionPolicyConfig; envelope: CommandEnvelope; why: string },
+  request: { policy: ExecutionPolicyConfig; envelope: CommandEnvelope; why: string; reach: CommandReach },
 ): Promise<GuardDecisionForCommand> {
   const outcome: OperationGuardOutcome =
     input.guardrails === undefined
@@ -901,6 +933,7 @@ export async function decideGuardrailForCommand(
             recursive: String(request.envelope.classification.recursive),
             destructive: String(request.envelope.classification.destructive),
             estimatedTargets: String(request.envelope.classification.estimatedTargets),
+            ...(request.reach.kind === "project" ? {} : { reach: request.reach.terms?.wholeMachine === true ? "machine" : request.reach.kind }),
           },
           instructions: request.policy.guardrails.instructions,
           ...(input.narrowing === undefined
@@ -1006,6 +1039,19 @@ function askClarify(
 /** `approvalCardBlockSchema`'s bounds on the operation's description and on the payload an approval runs. */
 const APPROVAL_DESCRIPTION_MAX = 2000;
 const APPROVAL_PAYLOAD_MAX = 4000;
+/** More folders than this is not "these folders as well"; it is a search of the machine, and is asked for as one. */
+const MAX_EXTRA_FOLDERS = 8;
+
+/** What the model asked for beyond the project, or a reason it cannot be read. It is only ever a question to the person. */
+function readWidening(params: Record<string, unknown>): { ok: true; widening?: Widening } | { ok: false; text: string } {
+  const { alsoRead, wholeMachine } = params;
+  if (alsoRead !== undefined && !(Array.isArray(alsoRead) && alsoRead.length <= MAX_EXTRA_FOLDERS && alsoRead.every((path) => typeof path === "string"))) {
+    return { ok: false, text: `Nothing was run. \`alsoRead\` takes up to ${String(MAX_EXTRA_FOLDERS)} absolute folder paths.` };
+  }
+  const folders = (alsoRead as string[] | undefined) ?? [];
+  if (folders.length === 0 && wholeMachine !== true) return { ok: true };
+  return { ok: true, widening: { ...(folders.length === 0 ? {} : { alsoRead: folders }), ...(wholeMachine === true ? { wholeMachine } : {}) } };
+}
 
 /**
  * Running a command, as the model may ask for it.
@@ -1039,7 +1085,10 @@ export function createRunCommandTool(
       "happened — read it before telling the user anything ran. Pass a known full project name or saved alias directly " +
       "in `where`. Use find_project for discovery only. If unclear, ask which approved folder " +
       "to use and wait for a new message. Pass `cwd` only when you " +
-      "already know the exact directory. Use it for work that needs a shell: git clone, a build, a test run.",
+      "already know the exact directory. Use it for work that needs a shell: git clone, a build, a test run. " +
+      "A command sees one project: its folder, system programs, package caches, and a home folder and /tmp of its own " +
+      "that are not the user's. Other folders are not there, and background processes end with it. When the work really " +
+      "needs more, ask for it with `alsoRead` or `wholeMachine`; the user decides each time, for that one command.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -1052,6 +1101,21 @@ export function createRunCommandTool(
             "Full project name, saved alias, or a ~/ location shown by find_project relative to an approved root.",
         },
         cwd: { type: "string", description: "An exact directory, when you already know one." },
+        newFolder: {
+          type: "boolean",
+          description: "Create `cwd` first, for starting something new: git clone <url> . in a folder that is not there yet.",
+        },
+        alsoRead: {
+          type: "array",
+          items: { type: "string" },
+          maxItems: MAX_EXTRA_FOLDERS,
+          description: "Absolute paths of other folders this one command has to read. Always asks the user first.",
+        },
+        wholeMachine: {
+          type: "boolean",
+          description:
+            "Run without the project limit, for a search the user asked for across the machine, or a system-wide change. Always asks the user first.",
+        },
         why: { type: "string", description: "One sentence for the card: what this is for." },
         secretRef: {
           type: "string",
@@ -1101,12 +1165,15 @@ export function createRunCommandTool(
         because = hostText(input.language?.()).approvals.foundFrom(where, found.relPath);
       }
 
+      const asked = readWidening(params);
+      if (!asked.ok) return { text: asked.text };
       const policy = input.autonomy();
       const preflight = preflightCommand({
         command,
         cwd,
         resources: input.resources(),
         fallbackCwd: input.fallbackCwd(),
+        newFolder: params.newFolder === true,
       });
       if (!preflight.ok) {
         // Refused here, in the same turn, so the model can correct itself rather than the user finding out
@@ -1119,7 +1186,21 @@ export function createRunCommandTool(
       const envelope = preflight.envelope;
       const why = typeof params.why === "string" && params.why.trim() !== "" ? params.why.trim() : "";
       const reason = because ?? "";
-      const digest = commandDigest(command, envelope.cwd);
+      /*
+       * How far it may go, decided by the host from the folder. A folder that is not one project is refused here with
+       * what to do instead, and nothing the model wrote can turn that into a wider scope: asking for more is a question
+       * for the person, below.
+       */
+      const scopes = scopesFor(input);
+      const reachFrom = (folder: string) =>
+        scopes.forCommand({
+          cwd: folder,
+          ...(asked.widening === undefined ? {} : { widening: asked.widening }),
+          ...(envelope.newFolder === true ? { newFolder: true } : {}),
+        });
+      const reached = reachFrom(envelope.cwd);
+      if (!reached.ok) return { text: reached.message };
+      const digest = commandDigest(command, envelope.cwd, reached.reach.terms);
       // Who asked for this turn, read now: the tool list outlives the message it was built for.
       const origin = input.origin?.();
 
@@ -1147,6 +1228,7 @@ export function createRunCommandTool(
          * boundary are all read before the intent matters, and the preflight has already run.
          */
         intent: origin === undefined ? { kind: "interactive" } : { kind: "interactive", origin },
+        reach: reached.reach.kind,
       });
 
       if (decision.kind === "deny") {
@@ -1173,7 +1255,7 @@ export function createRunCommandTool(
        */
       let guarded = envelope;
       if (guardrailCovers(policy, envelope)) {
-        const judgment = await decideGuardrailForCommand(input, { policy, envelope, why });
+        const judgment = await decideGuardrailForCommand(input, { policy, envelope, why, reach: reached.reach });
         if (judgment.kind === "refuse") {
           // A refusal is an effect too: it is the thing a person asks about later, when work they expected did not
           // happen and nobody can remember why.
@@ -1194,6 +1276,9 @@ export function createRunCommandTool(
       // A steer may have arrived during project resolution or the guardrail check. No
       // approval or effect may be created on the strength of the earlier request.
       if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
+      const settled = guarded.cwd === envelope.cwd ? reached : reachFrom(guarded.cwd);
+      if (!settled.ok) return { text: settled.message };
+      const { reach } = settled;
       if (decision.kind === "ask") {
         if (input.approvals === undefined) {
           return {
@@ -1206,7 +1291,7 @@ export function createRunCommandTool(
          * The digest is taken from the envelope the command will run under, not from the one the preflight produced:
          * a guardrail may have narrowed the directory, and the approval has to be bound to what actually runs.
          */
-        const approvedDigest = commandDigest(guarded.command, guarded.cwd);
+        const approvedDigest = commandDigest(guarded.command, guarded.cwd, reach.terms);
         /*
          * The payload is what runs on approval, and the digest above is what proves it is unchanged. It carries the
          * narrowed envelope whole — the directory and the budget — because a guardrail's narrowing is policy: a card that
@@ -1220,8 +1305,16 @@ export function createRunCommandTool(
           cwd: guarded.cwd,
           timeoutMs: guarded.budget.timeoutMs,
           maxOutputBytes: guarded.budget.maxOutputBytes,
+          ...(reach.terms === undefined ? {} : { terms: reach.terms }),
         });
-        if (payload.length > APPROVAL_PAYLOAD_MAX) {
+        const language = input.language?.();
+        const words = hostText(language).approvals;
+        const reaches = describeReach(reach, scopes, language);
+        // The host's own sentences first, and never shortened: what a person is granting may not be what falls off the end.
+        const said =
+          (reach.terms?.newFolder === true ? words.commandCardNewFolder(guarded.cwd) : words.commandCard(guarded.cwd)) +
+          (reaches === "" ? "" : `. ${reaches}`);
+        if (payload.length > APPROVAL_PAYLOAD_MAX || said.length > APPROVAL_DESCRIPTION_MAX) {
           return {
             text:
               `Lệnh này cùng thư mục của nó dài ${payload.length} ký tự khi ghi vào thẻ duyệt, quá ${APPROVAL_PAYLOAD_MAX} ký tự ` +
@@ -1233,7 +1326,7 @@ export function createRunCommandTool(
           operationDigest: approvedDigest,
           // Only read, so a long reason is shortened to what the card holds; the record keeps the same words.
           operationDescription: fitHead(
-            hostText(input.language?.()).approvals.commandCard(guarded.cwd) + (reason === "" ? "" : ` (${reason})`) + (why === "" ? "" : `: ${why}`),
+            said + (reason === "" ? "" : ` (${reason})`) + (why === "" ? "" : reaches === "" ? `: ${why}` : ` ${why}`),
             APPROVAL_DESCRIPTION_MAX,
           ),
           effectCategory: guarded.effectCategory,
@@ -1307,7 +1400,7 @@ export function createRunCommandTool(
           mode: policy.mode,
           decision,
           category: guarded.effectCategory,
-          operationDigest: commandDigest(guarded.command, guarded.cwd),
+          operationDigest: commandDigest(guarded.command, guarded.cwd, reach.terms),
           ...(effectAudit.conversationId === undefined ? {} : { conversationId: effectAudit.conversationId }),
           description: `${guarded.command} — ${guarded.cwd}`,
           ...(origin === undefined ? {} : { origin }),
@@ -1317,6 +1410,7 @@ export function createRunCommandTool(
       const ran = await runGuardedCommand({
         operationId,
         envelope: guarded,
+        reach,
         ...(reason === "" ? {} : { reason }),
         ...(why === "" ? {} : { why }),
         ...(env === undefined ? {} : { env }),
@@ -1345,7 +1439,9 @@ export function createRunCommandTool(
         // The output travels back with the result because the model is still holding this turn: there is no
         // second turn to hand it to, and a model told only that a command exited 0 would have to ask for the
         // output it already produced.
-        text: `${ran.description}\n\n${ran.receipt}`,
+        text: `${ran.description}\n\n${ran.receipt}${
+          cwd === undefined && guarded.cwd === privateStartFolder() ? "\n\nNo folder was named, so this ran in an empty private folder and not in a project." : ""
+        }`,
         // SAFETY: these are the blocks `runGuardedCommand` built out of the message-block union, and the
         // adapter's shape is deliberately loose because that package must not depend on contracts. The node
         // validates every block against the schema before it reaches a transcript, and the seam cannot be

@@ -327,6 +327,22 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.control.machineTurns.ask.label": "Hỏi tôi trước",
   "settings.control.machineTurns.ask.note":
     "Hỏi trước khi ghi ra ngoài máy này, xoá, chi tiền, gửi tin, hoặc dùng camera hay micro.",
+  "settings.control.isolation.heading": "Lệnh được thấy đến đâu",
+  "settings.control.isolation.held":
+    "Trên máy này, lệnh, việc nền và terminal do Clark mở chỉ thấy dự án đang làm, không thấy các thư mục khác của bạn. Khi một lệnh cần thấy nhiều hơn, Clark hỏi bạn cho riêng lệnh đó.",
+  "settings.control.isolation.notHeld.platform":
+    "Hệ điều hành này không có cách nào để Clark giữ lệnh trong thư mục dự án. Lệnh đã chạy thì thấy được mọi thứ bạn thấy.",
+  "settings.control.isolation.notHeld.not-installed":
+    "Máy này chưa có công cụ để Clark giữ lệnh trong thư mục dự án, nên lệnh đã chạy thì thấy được mọi thứ bạn thấy. Cài bubblewrap rồi khởi động lại node để bật.",
+  "settings.control.isolation.notHeld.refused":
+    "Hệ thống từ chối khi Clark thử giữ lệnh trong thư mục dự án, nên lệnh đã chạy thì thấy được mọi thứ bạn thấy.",
+  "settings.control.isolation.notHeld.turned-off":
+    "Việc giữ lệnh trong thư mục dự án đã bị tắt khi khởi động node này, nên lệnh đã chạy thì thấy được mọi thứ bạn thấy.",
+  "settings.control.isolation.label": "Khi không giữ được lệnh",
+  "settings.control.isolation.ask.label": "Hỏi tôi",
+  "settings.control.isolation.ask.note": "Hỏi trước mỗi lệnh. Việc nền không hỏi được giữa chừng nên sẽ báo là không chạy được lệnh.",
+  "settings.control.isolation.run.label": "Cứ chạy",
+  "settings.control.isolation.run.note": "Chạy theo chính sách ở trên, dù lệnh thấy được cả máy.",
   "settings.control.background.heading": "Việc nền cùng lúc",
   "settings.control.background.intro": "Số việc nền node chạy song song. Việc nhắn thêm khi đã đủ sẽ xếp hàng (tối đa 10) và tự chạy khi có chỗ; cuộc trò chuyện chính không bao giờ bị tính vào đây.",
   "settings.control.background.label": "Tối đa",
@@ -871,6 +887,22 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.control.machineTurns.ask.label": "Ask me first",
   "settings.control.machineTurns.ask.note":
     "Ask before writing outside this machine, deleting, spending, sending, or using the camera or microphone.",
+  "settings.control.isolation.heading": "What commands can see",
+  "settings.control.isolation.held":
+    "On this machine, commands, background work and terminals Clark opens see only the project they work in, not your other folders. When a command needs more, Clark asks you for that one command.",
+  "settings.control.isolation.notHeld.platform":
+    "This operating system gives Clark no way to keep a command inside its project folder. Once a command runs, it can see everything you can.",
+  "settings.control.isolation.notHeld.not-installed":
+    "This machine has no tool Clark can use to keep a command inside its project folder, so once a command runs it can see everything you can. Install bubblewrap and restart the node to turn this on.",
+  "settings.control.isolation.notHeld.refused":
+    "The system refused when Clark tried to keep a command inside its project folder, so once a command runs it can see everything you can.",
+  "settings.control.isolation.notHeld.turned-off":
+    "Keeping commands inside their project folder was turned off when this node started, so once a command runs it can see everything you can.",
+  "settings.control.isolation.label": "When a command cannot be kept in",
+  "settings.control.isolation.ask.label": "Ask me",
+  "settings.control.isolation.ask.note": "Ask before each command. Background work cannot stop to ask, so it reports that the command could not run.",
+  "settings.control.isolation.run.label": "Run anyway",
+  "settings.control.isolation.run.note": "Follow the policy above, even though the command can see the whole machine.",
   "settings.control.background.heading": "Background work at once",
   "settings.control.background.intro": "How many background requests the node runs in parallel. More requests wait in a queue (up to 10) and start when a slot frees; the main conversation is never counted here.",
   "settings.control.background.label": "At most",

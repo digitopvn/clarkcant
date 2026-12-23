@@ -8,7 +8,7 @@ Tài liệu này tồn tại vì ba thứ trong dự án **không kiểm đượ
 **Điều kiện còn thiếu: một máy macOS có màn hình thật (và một người ngồi trước nó để trả lời hộp thoại của hệ
 điều hành).** Không có runner macOS trong repo này.
 
-## Ba thứ không kiểm được ở nơi khác
+## Bốn thứ không kiểm được ở nơi khác
 
 1. **TCC (quyền riêng tư của macOS).** Quyền ghi màn hình và micro do hệ điều hành sở hữu, và hộp thoại xin quyền
    chỉ xuất hiện trên macOS. Trên Windows, node báo `needs-permission` — đúng, nhưng đó là *cùng một trạng thái* được
@@ -20,6 +20,9 @@ Tài liệu này tồn tại vì ba thứ trong dự án **không kiểm đượ
    được kèm lý do (phase 8). Nếu một ngày có detector dùng AVFoundation/on-device thì nó cũng chỉ chạy được trên
    macOS, nên đây là chỗ phải kiểm lại — hiện tại không có gì để kiểm, và đó là lý do nó nằm trong danh sách này chứ
    không phải trong một test bị skip.
+4. **Lệnh được giữ trong dự án của nó.** Trên macOS, đây là một profile `sandbox-exec` được sinh ra. Nội dung của nó đã
+   có unit test; nó có giữ được không, và các công cụ thông thường có còn chạy được không, thì chỉ máy Mac mới trả lời
+   được. Lệnh bên dưới chạy đúng các trường hợp Linux đã qua, với cơ chế thật.
 
 ## Lệnh cho người vận hành macOS
 
@@ -39,6 +42,9 @@ pnpm test:e2e
 
 # 5. Toàn bộ cổng kiểm tra
 pnpm verify:full
+
+# 5b. Lệnh được giữ trong dự án của nó — mong đợi: các trường hợp chạy với "sandbox-exec" và đạt; không có gì bị skip
+pnpm exec vitest run packages/execution-supervisor/test/confinement-held.spec.ts apps/runtime/test/command-canary.spec.ts
 ```
 
 Hai chỗ cần bàn tay người, vì chúng là hộp thoại của hệ điều hành:

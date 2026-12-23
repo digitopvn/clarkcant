@@ -24,6 +24,7 @@ import { ownedResources } from "../src/preflight.ts";
 import { listRunningCommands } from "../src/run-command.ts";
 import { createTaskDispatcher, type TaskDispatcher, type TaskDispatcherDeps } from "../src/task-dispatch.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "../src/worker-process.ts";
+import { RUNS_ANYWHERE } from "./scope-fixtures.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
@@ -82,6 +83,8 @@ function makeRepo(parent: string, name = "repo"): string {
   git(path, ["config", "user.email", "test@example.invalid"]);
   git(path, ["config", "user.name", "Test"]);
   git(path, ["config", "core.autocrlf", "false"]);
+  // Whether this machine signs commits, and with what, is not what these tests are about.
+  git(path, ["config", "commit.gpgsign", "false"]);
   writeFileSync(join(path, "readme.txt"), "original\n", "utf8");
   git(path, ["add", "."]);
   git(path, ["commit", "-m", "initial"]);
@@ -153,7 +156,7 @@ function verifiedResult(): WorkerProcessResult {
 
 function commandDeps(fallback: string): CommandToolDeps {
   return {
-    autonomy: () => ({ ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "autonomous" }),
+    autonomy: () => ({ ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "autonomous", ...RUNS_ANYWHERE }),
     resources: () => ownedResources([fallback]),
     fallbackCwd: () => fallback,
     guardrails: async () => ({ status: "allow" }),

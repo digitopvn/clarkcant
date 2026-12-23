@@ -9,7 +9,7 @@ as "passed".
 **Missing condition: a macOS machine with a real display (and a person sitting in front of it to answer the operating
 system's dialogs).** There is no macOS runner in this repo.
 
-## Three things that cannot be checked elsewhere
+## Four things that cannot be checked elsewhere
 
 1. **TCC (macOS privacy permissions).** Screen recording and microphone permissions are owned by the operating system,
    and the permission prompt only appears on macOS. On Windows, the node reports `needs-permission` — correct, but
@@ -21,6 +21,9 @@ system's dialogs).** There is no macOS runner in this repo.
    with a reason (phase 8). If one day there is a detector using AVFoundation/on-device, it too would only run on
    macOS, so this is the place to check again — right now there is nothing to check, and that is why it is on this
    list rather than in a skipped test.
+4. **Commands kept inside their project.** On macOS this is a generated `sandbox-exec` profile. Its text has unit
+   tests; whether it holds, and whether ordinary tools still run under it, only a Mac can say. The command below runs
+   the same cases Linux passes, against the real mechanism.
 
 ## Commands for the macOS operator
 
@@ -40,6 +43,9 @@ pnpm test:e2e
 
 # 5. All verification gates
 pnpm verify:full
+
+# 5b. Commands kept inside their project — expected: the cases run under "sandbox-exec" and pass; none is skipped
+pnpm exec vitest run packages/execution-supervisor/test/confinement-held.spec.ts apps/runtime/test/command-canary.spec.ts
 ```
 
 Two steps need a human hand, because they are operating system dialogs:

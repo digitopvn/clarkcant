@@ -1,9 +1,10 @@
-import { parseModelPool, validateProfileAgainstCatalogue } from "@clarkcant/contracts";
+import { type CommandIsolation, parseModelPool, validateProfileAgainstCatalogue } from "@clarkcant/contracts";
 import {
   autonomySettingsFromPolicy,
   listCapabilitySummaries,
   readExecutionPolicy,
 } from "@clarkcant/core";
+import { confinement } from "@clarkcant/execution-supervisor";
 import { credentialNames } from "@clarkcant/storage";
 import { nowInstant } from "@clarkcant/contracts";
 
@@ -40,6 +41,12 @@ export interface NodeRouteDeps {
   at: () => string;
 }
 
+/** This machine's isolation as the contract words it, without the system's own message. */
+function commandIsolation(): CommandIsolation {
+  const state = confinement();
+  return state.available ? { available: true, mechanism: state.mechanism } : { available: false, gap: state.gap };
+}
+
 /**
  * The node and settings family. `undefined` means the request is not one of these routes.
  */
@@ -63,6 +70,8 @@ export async function handleNodeRoutes(deps: NodeRouteDeps): Promise<GatewayResp
       // The Clark version this node runs, so an app that cannot read one of its answers can say whether the node is
       // newer than it, rather than only that the answer did not read. "unknown" when the build record cannot be read.
       clarkVersion: clarkVersion(),
+      // Whether commands here are kept inside their project, so a surface can say so rather than let a person assume it.
+      commandIsolation: commandIsolation(),
     });
   }
 

@@ -38,7 +38,7 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 
 | Method | Path | Body |
 |---|---|---|
-| GET | `/node` | – — danh tính của node, `model` đã cấu hình, và `clarkVersion`: phiên bản Clark node đang chạy, hoặc `"unknown"` khi bản build không đọc được hồ sơ của chính nó (xem [Đọc câu trả lời của node](#đọc-câu-trả-lời-của-node)) |
+| GET | `/node` | – — danh tính của node, `model` đã cấu hình, và `clarkVersion`: phiên bản Clark node đang chạy, hoặc `"unknown"` khi bản build không đọc được hồ sơ của chính nó (xem [Đọc câu trả lời của node](#đọc-câu-trả-lời-của-node)), và `commandIsolation`: `{ available: true, mechanism }` khi máy này giữ được lệnh trong dự án của nó, hoặc `{ available: false, gap }` với `gap` là một trong `platform`, `not-installed`, `refused`, `turned-off` |
 | GET | `/changelog?since=` | – — phiên bản Clark này thay đổi gì, đọc từ ghi chú phát hành đi kèm bản build (không cần mạng, chỉ đọc); `since` chỉ giữ các phiên bản sau một phiên bản như `1.4`; bản chạy từ mã nguồn có thêm `notesCover`, commit và ngày mà ghi chú dừng lại; `400` khi giá trị không phải phiên bản, `503 CHANGELOG_UNAVAILABLE` khi bản build không có ghi chú đọc được ([phát hành](releases.vi.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — xoá trên bề mặt của người dùng; policy có thể hỏi hoặc từ chối |
@@ -587,6 +587,13 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 `execution.machineTurns`, các route `/undo` của chúng, và `POST /autonomy`) mở cho mọi người giữ token, kể cả relay và
 `clarkcant api`. Vì vậy một chương trình giữ token của node có thể đổi cài đặt này. Hoàn tác `execution.machineTurns`
 chỉ đặt lại đúng lựa chọn đó; nó trả về `undone: false` khi lần ghi chính sách gần nhất không đổi lựa chọn này.
+
+`unisolatedCommands` là một phần của cùng chính sách đó, có preference riêng là `execution.unisolatedCommands`, với cùng
+quyền truy cập và cách hoàn tác. Đây là điều chủ sở hữu quyết định về một lệnh trên máy không giữ được lệnh trong dự án
+của nó ([một tiến trình đi được bao xa](system-architecture.vi.md#74-autonomy-execution-policy-host-preflight-guardrail-và-secret-broker)):
+`ask`, mặc định, hỏi về từng lệnh ở mọi chế độ; `run` để chế độ và các quy tắc quyết định như với một lệnh được cô lập.
+Nó không đổi gì ở nơi việc cô lập hoạt động, và không bao giờ áp dụng cho lệnh đã xin đọc thư mục khác hoặc chạy trên cả
+máy.
 
 Lượt `channel` khác với các bề mặt máy: người gửi là một người trên kênh bên ngoài, không phải người giữ token của node
 này, và việc lượt đó được làm gì tùy vào người đó là ai. Node quyết định điều này từ principal mà tài khoản của người gửi

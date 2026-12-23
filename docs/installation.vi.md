@@ -17,6 +17,7 @@ cùng một bước onboarding tương tác: `tools/setup.mjs`.
 | pnpm 12 qua Corepack | bắt buộc | không | Installer tự chạy `corepack enable` |
 | git | cần khi clone | cần khi clone | |
 | Docker + Compose plugin 2.24+ | không | bắt buộc | |
+| bubblewrap (Linux) | nên có | không | Giữ các lệnh của Clark trong dự án của chúng |
 
 Cách cài Node.js theo nền tảng (installer không tự cài Node hay Docker, vì đó là quyết định của
 người sở hữu máy):
@@ -24,6 +25,13 @@ người sở hữu máy):
 - **macOS:** `brew install node@24`, hoặc fnm/nvm, hoặc bộ cài từ nodejs.org.
 - **Linux:** `curl -fsSL https://fnm.vercel.app/install | bash && fnm install 24`, hoặc gói Node 24 của bản phân phối.
 - **Windows:** `winget install OpenJS.NodeJS.LTS` rồi mở terminal mới.
+
+**Giữ lệnh trong dự án của nó.** Clark chạy mỗi lệnh sao cho lệnh đó chỉ thấy một dự án, không thấy phần còn lại của máy
+([cách làm](system-architecture.vi.md#74-autonomy-execution-policy-host-preflight-guardrail-và-secret-broker)). Trên Linux,
+Clark dùng `bubblewrap` nếu gói cùng tên của bản phân phối đã được cài, nếu không thì dùng user namespace của kernel, thứ
+mà một số bản phân phối và phần lớn container từ chối. macOS có sẵn thứ cần dùng. Windows không có cơ chế tương đương.
+Ở nơi không cô lập được, Clark hỏi trước mỗi lệnh; Cài đặt → Kiểm soát nói rõ điều đó, nêu lý do và cho bạn quyết định
+một lần cho máy ấy. Để tắt cô lập cho một node, hãy khởi động node với `CLARKCANT_COMMAND_ISOLATION=off`.
 
 ## Cài nhanh bằng một lệnh
 

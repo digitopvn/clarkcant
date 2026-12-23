@@ -13,6 +13,7 @@ import {
 
 import { InlineStatus, SegmentedControl, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
+import { CommandIsolationSettings } from "./CommandIsolationSettings.tsx";
 import type { GatewayClient, RecentEffectAction } from "../api.ts";
 import { hasDesktopChrome } from "../desktop-compact.ts";
 import {
@@ -746,6 +747,8 @@ export function ControlSettings({
         </SettingsRow>
         <InlineStatus status={prefs.status} forKey={MACHINE_TURNS_KEY} />
       </section>
+
+      <CommandIsolationSettings client={client} prefs={prefs} />
 
       {/*
         How much background work runs at once. Read by the node at every admission, so a choice here applies to the

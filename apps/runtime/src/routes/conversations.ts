@@ -138,7 +138,8 @@ import { websiteCaptureTurn } from "../website-capture-turn.ts";
 import { websiteRetakeTurn } from "../website-retake.ts";
 import { type HostText, hostText, ownerHostText } from "../host-text.ts";
 import { decideTurnAction, decisionTimeoutMsFromEnv, searchDecisionBudget } from "../jev-decider.ts";
-import { type OwnedResources, ownedResources } from "../preflight.ts";
+import { executionScopesOf, workFoldersOf } from "../execution-scope.ts";
+import type { OwnedResources } from "../preflight.ts";
 import { markProjectUsed, projectContext, resolveProject, verifiedProjectAnswer } from "../project-finder.ts";
 import { initialPrompt } from "../project-session.ts";
 import { retryableBackgroundRun } from "../notice-actions.ts";
@@ -799,11 +800,10 @@ export async function answerQuestionForNode(
 /**
  * The folders this node owns, for the path that runs an approved command.
  *
- * The same set the guarded path uses — configured workspace roots, the node's own data directory, and the directory
- * the operator launched it from — because asking a person is not a reason to widen what this node may touch.
+ * The same set the guarded path uses, because asking a person is not a reason to widen what this node may touch.
  */
 export function ownedResourcesFor(services: Pick<NodeServices, "runtime" | "projects">): OwnedResources {
-  return ownedResources([...services.projects.roots(), services.runtime.dataDir, process.cwd()]);
+  return workFoldersOf(services);
 }
 
 /**
@@ -2587,6 +2587,7 @@ export async function decideApprovalForNode(
     // Re-checked here rather than trusted from the card: the folders this node owns can change between the card being
     // drawn and the decision being made, and this is the moment it matters.
     resources: ownedResourcesFor(services),
+    scopes: executionScopesOf(services),
     conversationId: input.conversationId,
     // The row it leaves is the host's words, in the language the refusal above would have been written in.
     language: locale,

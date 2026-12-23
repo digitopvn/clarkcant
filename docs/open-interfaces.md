@@ -37,7 +37,7 @@ The stable surface is the one `/openapi.json` describes:
 
 | Method | Path | Body |
 |---|---|---|
-| GET | `/node` | – — the node's identity, its configured `model`, and `clarkVersion`: the Clark version it runs, or `"unknown"` when the build cannot read its own record (see [Reading a node's answers](#reading-a-nodes-answers)) |
+| GET | `/node` | – — the node's identity, its configured `model`, and `clarkVersion`: the Clark version it runs, or `"unknown"` when the build cannot read its own record (see [Reading a node's answers](#reading-a-nodes-answers)), and `commandIsolation`: `{ available: true, mechanism }` when this machine can keep a command inside its project, or `{ available: false, gap }` with `gap` one of `platform`, `not-installed`, `refused`, `turned-off` |
 | GET | `/changelog?since=` | – — what this version of Clark changed, from the release notes embedded with the build (offline, read-only); `since` keeps the releases after a version such as `1.4`; a build run from source adds `notesCover`, the commit and date its notes reach; `400` for a value that is not a version, `503 CHANGELOG_UNAVAILABLE` when the build carries no readable notes ([releases](releases.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — person-owned deletion; policy may ask or refuse |
@@ -563,6 +563,13 @@ The origin stays with the work it started:
 `execution.machineTurns`, their `/undo`, and `POST /autonomy`) are open to any token holder, including the relay and
 `clarkcant api`. So a program holding the node token can change this setting. Undoing `execution.machineTurns` puts
 back only that choice; it answers `undone: false` when the last policy write did not change it.
+
+`unisolatedCommands` is part of the same policy, with a preference of its own, `execution.unisolatedCommands`, and the
+same access and undo. It is what the owner says about a command on a machine that cannot keep it inside its project
+([how far a process can go](system-architecture.md#74-autonomy-execution-policy-host-preflight-guardrail-and-secret-broker)):
+`ask`, the default, asks about each one in every mode; `run` lets the mode and the rules decide as they do for an
+isolated command. It changes nothing where isolation works, and never covers a command that asked to read other
+folders or to run on the whole machine.
 
 A `channel` turn is different from the machine surfaces: its sender is someone on an external channel, not a holder of
 this node's token, and what the turn may do depends on who that is. The node decides it from the principal the

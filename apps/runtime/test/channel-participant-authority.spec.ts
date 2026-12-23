@@ -26,6 +26,7 @@ import { decideApprovalForNode } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { type FakeChannelAdapter, createFakeChannelAdapter, fakeDelivery } from "./fake-channel-adapter.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
+import { isolatingScopes } from "./scope-fixtures.ts";
 
 /**
  * Whose authority a channel message acts with, on the real model turn and the real command tool.
@@ -68,6 +69,7 @@ async function start(script: ScriptedTurn[], grantRefs: string[] = []): Promise<
     approvals: coordination,
     autonomy: () => ({ ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "autonomous" }),
     resources: () => ownedResources([work]),
+    scopes: isolatingScopes({ resources: () => ownedResources([work]) }),
     fallbackCwd: () => work,
     guardrails: async () => ({ status: "allow" }),
     newId: () => services.conductor.newId("run"),

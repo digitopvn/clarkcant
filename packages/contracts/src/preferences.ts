@@ -235,6 +235,10 @@ export type ExecutionGuardrails = z.infer<typeof executionGuardrailsSchema>;
 export const machineTurnsPolicySchema = z.enum(["as-person", "ask"]);
 export type MachineTurnsPolicy = z.infer<typeof machineTurnsPolicySchema>;
 
+/** What the policy says about a command this machine cannot isolate (`ExecutionPolicyConfig.unisolatedCommands`). */
+export const unisolatedCommandsPolicySchema = z.enum(["ask", "run"]);
+export type UnisolatedCommandsPolicy = z.infer<typeof unisolatedCommandsPolicySchema>;
+
 /**
  * The one execution policy.
  *
@@ -262,6 +266,13 @@ export const executionPolicyConfigSchema = z.object({
    * refuses first.
    */
   machineTurns: machineTurnsPolicySchema.optional(),
+  /**
+   * What happens to a command on a machine that has no way to keep it inside its project folder. Absent or `ask` — the
+   * default — asks the person about each one, in every mode, because such a command can reach everything they can. `run`
+   * is the person's standing answer for this machine: the mode and the rules decide, as they do for an isolated command.
+   * It changes nothing where isolation works, and never covers a command that asked to reach further than its project.
+   */
+  unisolatedCommands: unisolatedCommandsPolicySchema.optional(),
 });
 export type ExecutionPolicyConfig = z.infer<typeof executionPolicyConfigSchema>;
 
@@ -333,9 +344,12 @@ export function parseExecutionPolicyConfig(value: unknown): ExecutionPolicyConfi
     : [...defaults.guardrails.classes];
   // Only the opt-in is kept: absent and `as-person` mean the same, so a policy that never chose stays as it was stored.
   const machineTurns = machineTurnsPolicySchema.safeParse(source.machineTurns);
+  // The same, the other way round: `ask` is what an absent value means, and only the person's standing "run" is kept.
+  const unisolated = unisolatedCommandsPolicySchema.safeParse(source.unisolatedCommands);
 
   return {
     ...(machineTurns.success && machineTurns.data === "ask" ? { machineTurns: "ask" as const } : {}),
+    ...(unisolated.success && unisolated.data === "run" ? { unisolatedCommands: "run" as const } : {}),
     mode: mode.success ? mode.data : defaults.mode,
     prohibition: prohibition.success ? prohibition.data : defaults.prohibition,
     rules: rules ?? [...defaults.rules],
@@ -712,6 +726,14 @@ export const PREFERENCE_REGISTRY = {
     applies: "immediate",
     default: "as-person",
     schema: machineTurnsPolicySchema,
+  },
+  // Another view of the one policy: its `unisolatedCommands`.
+  "execution.unisolatedCommands": {
+    key: "execution.unisolatedCommands",
+    scope: "global",
+    applies: "immediate",
+    default: "ask",
+    schema: unisolatedCommandsPolicySchema,
   },
   "execution.policy": {
     key: "execution.policy",

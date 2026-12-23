@@ -4,7 +4,9 @@ import { decideExecution, guardrailCovers, recordEffectExecution } from "@clarkc
 import { SECRET_SHAPES, type TurnOrigin, nowInstant } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 
-import { decideGuardrailForCommand, type CommandToolDeps } from "./node-tools.ts";
+import { folderName, type CommandReach } from "./execution-scope.ts";
+import { hostText } from "./host-text.ts";
+import { decideGuardrailForCommand, scopesFor, type CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, preflightCommand, type CommandEnvelope } from "./preflight.ts";
 import { commandDigest } from "./run-command.ts";
 import { stripControlCharacters } from "./terminal-output.ts";
@@ -20,6 +22,11 @@ import type { TerminalCommandRecord, TerminalInfo, TerminalRegistry } from "./te
  * their own terminal, and pressing Enter is the confirmation; nothing needs a second approval surface for it.
  *
  * What a person types themselves is theirs and passes through none of this.
+ *
+ * A terminal the agent opens is started inside one project's `ExecutionScope`, because what is typed into it later is
+ * judged by the folder it is in and could otherwise go anywhere. A terminal with no scope is the person's: one they
+ * opened, or one the agent opened for them with the whole machine. The agent may put a line on its prompt and never
+ * presses Enter there.
  */
 
 /** The card that puts a terminal into the conversation. */
@@ -86,7 +93,7 @@ type Gate =
  */
 async function gateCommand(
   deps: CommandToolDeps,
-  input: { command: string; cwd: string; why: string; conversationId?: string },
+  input: { command: string; cwd: string; why: string; reach: CommandReach },
 ): Promise<Gate> {
   // A tab completes and a ^U erases once typed into a line editor, so the line that ran would not be the line judged.
   if (stripControlCharacters(input.command) !== input.command) {
@@ -108,6 +115,7 @@ async function gateCommand(
     action: { kind: "effect", category: envelope.effectCategory, operationDigest: commandDigest(envelope.command, envelope.cwd) },
     // As in `run_command`: the turn exists because the user acted. It lifts nothing a rule or a hard boundary denies.
     intent: origin === undefined ? { kind: "interactive" } : { kind: "interactive", origin },
+    reach: input.reach.kind,
   });
   if (decision.kind === "deny") {
     return {
@@ -117,7 +125,7 @@ async function gateCommand(
   }
   let guarded = envelope;
   if (guardrailCovers(policy, envelope)) {
-    const judgment = await decideGuardrailForCommand(deps, { policy, envelope, why: input.why });
+    const judgment = await decideGuardrailForCommand(deps, { policy, envelope, why: input.why, reach: input.reach });
     if (judgment.kind === "refuse") {
       deps.audit?.({ summary: judgment.text, outcome: "refused", ...(origin === undefined ? {} : { origin }) });
       return { kind: "refuse", text: judgment.text };
@@ -156,6 +164,13 @@ function auditOutcome(record: TerminalCommandRecord): "done" | "failed" {
   return record.exitCode === 0 ? "done" : "failed";
 }
 
+/** How far a terminal's shell can go: held to its project, or not held, which on a machine that could hold it is a choice. */
+function reachOfTerminal(deps: CommandToolDeps, confined: boolean): CommandReach {
+  if (confined) return { kind: "project", scope: () => "unconfined" };
+  if (!scopesFor(deps).isolation().available) return { kind: "unisolated", terms: { unisolated: true }, scope: () => "unconfined" };
+  return { kind: "wider", terms: { wholeMachine: true }, scope: () => "unconfined" };
+}
+
 export function createTerminalTools(
   input: CommandToolDeps & {
     terminals: TerminalRegistry;
@@ -184,7 +199,9 @@ export function createTerminalTools(
       "in it and use full-screen programs. Optionally put a command on its prompt: with `run: true` it is run when " +
       "this node's execution policy allows it, otherwise it is only prefilled and the user presses Enter. Use this " +
       "when the user wants a terminal, a shell, or to watch/interact with a command; use run_command for a one-shot " +
-      "command whose output you only need to read. Pass a known full project name or saved alias directly in `where`.",
+      "command whose output you only need to read. Pass a known full project name or saved alias directly in `where`. " +
+      "The terminal sees that one project. When the user wants a shell for the whole machine, set `wholeMachine`: it is " +
+      "theirs, and a command you put on its prompt waits for their Enter.",
     parameters: {
       type: "object",
       additionalProperties: false,
@@ -192,6 +209,7 @@ export function createTerminalTools(
         cwd: { type: "string", description: "An exact directory, when you know it." },
         where: { type: "string", description: "Full project name, saved alias, or a ~/ location shown by find_project relative to an approved root." },
         title: { type: "string", description: "A short title for the card." },
+        wholeMachine: { type: "boolean", description: "Open the user's own shell, not limited to a project. Commands are only prefilled in it." },
         command: { type: "string", description: "A command to put on the prompt." },
         run: { type: "boolean", description: "Run `command` instead of only prefilling it. Defaults to false." },
         why: { type: "string", description: "One sentence: what the command is for." },
@@ -222,13 +240,17 @@ export function createTerminalTools(
         return { text: `${cwd} nằm ngoài các thư mục node này quản lý, nên không mở terminal ở đó. Hỏi người dùng thư mục dự án cần mở.` };
       }
       cwd ??= input.fallbackCwd();
+      const scopes = scopesFor(input);
+      const project = params.wholeMachine === true || !scopes.isolation().available ? undefined : scopes.forFolder(cwd);
+      if (project?.ok === false) return { text: project.message };
+      const reach = reachOfTerminal(input, project !== undefined);
       const command = typeof params.command === "string" ? params.command.replace(/[\r\n]+/gu, " ").trim() : "";
       const why = typeof params.why === "string" ? params.why.trim() : "";
       const wantsRun = params.run === true && command !== "";
 
       let gate: Exclude<Gate, { kind: "refuse" }> | undefined;
       if (command !== "") {
-        const decided = await gateCommand(input, { command, cwd, why });
+        const decided = await gateCommand(input, { command, cwd, why, reach });
         if (decided.kind === "refuse") return { text: decided.text };
         gate = decided;
         cwd = decided.envelope.cwd;
@@ -239,6 +261,9 @@ export function createTerminalTools(
       const opened = await input.terminals.open({
         cwd,
         ...restriction,
+        ...(project === undefined
+          ? {}
+          : { confine: { scope: project.scope, notice: hostText(input.language?.()).approvals.terminalScope(folderName(project.folder)) } }),
         ...(title === undefined ? {} : { title }),
         ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       });
@@ -329,7 +354,7 @@ export function createTerminalTools(
         return { text: `Terminal ${terminalId} đang chạy \`${redactCredentials(info.running.command ?? "một lệnh")}\`. Chờ nó xong (terminal_read) rồi chạy lệnh mới.` };
       }
       const why = typeof params.why === "string" ? params.why.trim() : "";
-      const gate = await gateCommand(input, { command, cwd: info.cwd, why });
+      const gate = await gateCommand(input, { command, cwd: info.cwd, why, reach: reachOfTerminal(input, info.confined) });
       if (gate.kind === "refuse") return { text: gate.text };
       if (input.commandsForbidden?.()) return { text: COMMAND_LIMIT_REFUSAL };
       if (gate.envelope.cwd !== info.cwd) {

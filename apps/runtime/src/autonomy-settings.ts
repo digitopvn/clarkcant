@@ -16,7 +16,7 @@ import {
   legacyModeFromPolicy,
   readExecutionPolicy,
   readExecutionPolicyPreference,
-  readMachineTurnsLastChange,
+  readExecutionPolicyLastChange,
   readRegisteredPreference,
   undoRegisteredPreference,
   writeRegisteredPreference,
@@ -95,8 +95,9 @@ export function policyFromAutonomySettings(
     prohibition: named.success && named.data === "deny" ? "all" : current.prohibition,
     rules: [...current.rules],
     guardrails: family.guardrails ?? current.guardrails,
-    // The legacy shape cannot speak about machine-surface turns either, so the person's opt-in is kept as it was.
+    // The legacy shape cannot speak about the person's standing choices either, so each is kept as it was.
     ...(current.machineTurns === undefined ? {} : { machineTurns: current.machineTurns }),
+    ...(current.unisolatedCommands === undefined ? {} : { unisolatedCommands: current.unisolatedCommands }),
   };
 }
 
@@ -146,8 +147,8 @@ export function projectPolicyPreference(
       ? parsed.data.mode
       : preference.key === LEGACY_EXECUTION_RULES_KEY
         ? parsed.data.rules
-        : preference.key === MACHINE_TURNS_KEY
-          ? (parsed.data.machineTurns ?? "as-person")
+        : isPolicyChoice(preference.key)
+          ? POLICY_CHOICES[preference.key].read(parsed.data)
           : undefined;
   if (projected === undefined) return preference;
   return {
@@ -173,12 +174,9 @@ export function writePolicyPreference(
   if (!isLegacyPolicyKey(input.key)) return undefined;
   const current = readExecutionPolicy(deps, input.principalId);
   // The canonical schema checks the value, so a value none of these accept is refused by name rather than stored.
-  const next =
-    input.key === LEGACY_EXECUTION_MODE_KEY
-      ? { ...current, mode: input.value }
-      : input.key === LEGACY_EXECUTION_RULES_KEY
-        ? { ...current, rules: input.value }
-        : { ...current, machineTurns: input.value };
+  const axis =
+    input.key === LEGACY_EXECUTION_MODE_KEY ? "mode" : isPolicyChoice(input.key) ? POLICY_CHOICES[input.key].axis : "rules";
+  const next = { ...current, [axis]: input.value };
   return writeRegisteredPreference(deps, {
     principalId: input.principalId,
     key: EXECUTION_POLICY_PREFERENCE_KEY,
@@ -193,9 +191,24 @@ export function writePolicyPreference(
  */
 export const MACHINE_TURNS_KEY = "execution.machineTurns";
 
+/** The same, for the person's standing answer about commands this machine cannot isolate. */
+export const UNISOLATED_COMMANDS_KEY = "execution.unisolatedCommands";
+
+type PolicyChoiceKey = typeof MACHINE_TURNS_KEY | typeof UNISOLATED_COMMANDS_KEY;
+
+/** The choices that are one optional field of the policy each, and what an absent one means. */
+const POLICY_CHOICES: Record<PolicyChoiceKey, { axis: "machineTurns" | "unisolatedCommands"; read: (policy: ExecutionPolicyConfig) => string }> = {
+  [MACHINE_TURNS_KEY]: { axis: "machineTurns", read: (policy) => policy.machineTurns ?? "as-person" },
+  [UNISOLATED_COMMANDS_KEY]: { axis: "unisolatedCommands", read: (policy) => policy.unisolatedCommands ?? "ask" },
+};
+
+function isPolicyChoice(key: string): key is PolicyChoiceKey {
+  return key === MACHINE_TURNS_KEY || key === UNISOLATED_COMMANDS_KEY;
+}
+
 /** Whether a key is one the compatibility surface translates into the one policy. */
 function isLegacyPolicyKey(key: string): boolean {
-  return key === LEGACY_EXECUTION_MODE_KEY || key === LEGACY_EXECUTION_RULES_KEY || key === MACHINE_TURNS_KEY;
+  return key === LEGACY_EXECUTION_MODE_KEY || key === LEGACY_EXECUTION_RULES_KEY || isPolicyChoice(key);
 }
 
 /**
@@ -215,7 +228,7 @@ export function undoPolicyPreference(
   input: { principalId: string; key: string },
 ): PreferenceUndoOutcome | undefined {
   if (!isLegacyPolicyKey(input.key)) return undefined;
-  if (input.key === MACHINE_TURNS_KEY) return undoMachineTurns(deps, input.principalId);
+  if (isPolicyChoice(input.key)) return undoPolicyChoice(deps, input.principalId, input.key);
   const undone = undoRegisteredPreference(deps, {
     principalId: input.principalId,
     key: EXECUTION_POLICY_PREFERENCE_KEY,
@@ -233,24 +246,25 @@ export function undoPolicyPreference(
 }
 
 /**
- * Undo the person's choice about machine-surface turns, and only that choice.
+ * Undo one of the person's standing choices, and only that choice.
  *
  * The choice lives inside the one policy row, whose undo restores the whole row: undoing it after the mode or a rule
- * was changed would have taken those back too. So this puts back only `machineTurns` as it was before the last write,
+ * was changed would have taken those back too. So this puts back only that choice as it was before the last write,
  * and answers `undone: false` when the last write to the policy did not change it — there is nothing of this key to undo.
  */
-function undoMachineTurns(deps: PreferenceDeps, principalId: string): PreferenceUndoOutcome {
+function undoPolicyChoice(deps: PreferenceDeps, principalId: string, key: PolicyChoiceKey): PreferenceUndoOutcome {
   const view = (): RegisteredPreference | undefined => {
-    const stored = readRegisteredPreference(deps, { principalId, key: MACHINE_TURNS_KEY });
+    const stored = readRegisteredPreference(deps, { principalId, key });
     return stored === undefined ? undefined : projectPolicyPreference(readExecutionPolicyPreference(deps, principalId), stored);
   };
-  const change = readMachineTurnsLastChange(deps, principalId);
+  const change = readExecutionPolicyLastChange(deps, principalId);
   const before = view();
-  if (before === undefined) return { ok: false, code: "PREFERENCE_UNKNOWN", message: `${MACHINE_TURNS_KEY} is not a known preference` };
-  if (change === undefined || change.current === change.previous) {
+  if (before === undefined) return { ok: false, code: "PREFERENCE_UNKNOWN", message: `${key} is not a known preference` };
+  const read = POLICY_CHOICES[key].read;
+  if (change === undefined || read(change.current) === read(change.previous)) {
     return { ok: true, undone: false, preference: before, reason: "the last change to the policy did not change this setting" };
   }
-  const written = writePolicyPreference(deps, { principalId, key: MACHINE_TURNS_KEY, value: change.previous });
+  const written = writePolicyPreference(deps, { principalId, key, value: read(change.previous) });
   if (written === undefined || !written.ok) {
     return { ok: true, undone: false, preference: before, reason: written?.message ?? "the policy could not be written" };
   }

@@ -1,0 +1,99 @@
+import { dirname } from "node:path";
+
+import type { GitMetadata } from "./git-metadata.ts";
+import type { HostPaths } from "./host-paths.ts";
+import { type ExecutionScope, realPath } from "./scope.ts";
+
+/**
+ * The same scope as a macOS sandbox profile, for `sandbox-exec`.
+ *
+ * macOS cannot give a process a different view of the disk, so here an outside path is refused rather than absent. A
+ * folder on the way to an allowed one answers what it is and not what it holds, which resolving a path needs.
+ *
+ * Everything not named is denied, including asking another application to act (`open`, AppleScript, starting a launchd
+ * job): that application would not be confined.
+ */
+
+/** Services an ordinary command-line tool looks up: users, certificates, name resolution, the keychain, logging. */
+const SERVICES = [
+  "com.apple.system.opendirectoryd.libinfo",
+  "com.apple.system.opendirectoryd.membership",
+  "com.apple.system.logger",
+  "com.apple.system.notification_center",
+  "com.apple.logd",
+  "com.apple.diagnosticd",
+  "com.apple.SecurityServer",
+  "com.apple.securityd.xpc",
+  "com.apple.trustd",
+  "com.apple.trustd.agent",
+  "com.apple.ocspd",
+  "com.apple.cfprefsd.agent",
+  "com.apple.cfprefsd.daemon",
+  "com.apple.SystemConfiguration.configd",
+  "com.apple.SystemConfiguration.DNSConfiguration",
+  "com.apple.dnssd.service",
+  "com.apple.networkd",
+  "com.apple.FSEvents",
+  "com.apple.bsd.dirhelper",
+];
+
+/** A string in a profile. A line break cannot be written in one, so a path holding one is refused by the caller. */
+function text(value: string): string {
+  return `"${value.replaceAll("\\", "\\\\").replaceAll('"', '\\"')}"`;
+}
+
+function ancestors(path: string): string[] {
+  const found: string[] = [];
+  for (let at = dirname(path); ; at = dirname(at)) {
+    found.push(at);
+    if (dirname(at) === at) return found;
+  }
+}
+
+/** Every real path the profile allows, with the name it was asked for when that is a link. */
+function spellings(paths: readonly string[]): string[] {
+  return [...new Set(paths.flatMap((path) => [path, realPath(path) ?? path]))].sort();
+}
+
+export function seatbeltProfile(input: {
+  scope: ExecutionScope;
+  host: HostPaths;
+  git: readonly GitMetadata[];
+}): string {
+  const { scope, host, git } = input;
+  const writable = spellings([...host.caches, ...git.flatMap((entry) => entry.writable), ...scope.writable, scope.tempDir]);
+  const readable = spellings([...host.readable, ...git.flatMap((entry) => entry.pointers), ...scope.readable]);
+  const hidden = spellings([...scope.hidden, ...host.hidden, ...git.flatMap((entry) => entry.hidden)]);
+  for (const path of [...writable, ...readable, ...hidden]) {
+    // A profile is text; a path that cannot be written in it must not silently change what it says.
+    if (/[\r\n\0]/u.test(path)) throw new Error("a path with a line break cannot be put in a sandbox profile");
+  }
+  const within = (paths: readonly string[]): string => paths.map((path) => `(subpath ${text(path)})`).join(" ");
+  const onTheWay = [...new Set([...writable, ...readable].flatMap(ancestors))].sort();
+  // The last rule that matches wins, so what is hidden comes after what is allowed, and what was chosen on purpose
+  // inside something hidden comes after that.
+  const reopened = (paths: readonly string[]): string[] =>
+    spellings(paths).filter((path) => hidden.some((folder) => path === folder || path.startsWith(`${folder}/`)));
+  const rule = (words: string, paths: readonly string[]): string[] => (paths.length === 0 ? [] : [`${words} ${within(paths)})`]);
+  return [
+    "(version 1)",
+    "(deny default)",
+    "(allow process-exec process-fork)",
+    "(allow signal (target same-sandbox))",
+    "(allow process-info* (target same-sandbox))",
+    "(allow sysctl-read)",
+    "(allow network* system-socket)",
+    "(allow pseudo-tty)",
+    "(allow ipc-posix-sem)",
+    `(allow mach-lookup ${SERVICES.map((name) => `(global-name ${text(name)})`).join(" ")})`,
+    `(allow file-read-metadata ${onTheWay.map((path) => `(literal ${text(path)})`).join(" ")})`,
+    `(allow file-read* ${within(readable)})`,
+    `(allow file-read* file-write* ${within(writable)})`,
+    '(allow file-write* (literal "/dev/null") (literal "/dev/zero") (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx") (regex #"^/dev/fd/"))',
+    '(allow file-ioctl (literal "/dev/tty") (regex #"^/dev/ttys[0-9]+$") (literal "/dev/ptmx"))',
+    ...rule("(deny file-read* file-write*", hidden),
+    ...rule("(allow file-read*", reopened(scope.readable)),
+    ...rule("(allow file-read* file-write*", reopened([...scope.writable, ...git.flatMap((entry) => entry.writable), scope.tempDir])),
+    "",
+  ].join("\n");
+}

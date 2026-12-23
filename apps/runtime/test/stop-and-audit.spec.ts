@@ -59,7 +59,7 @@ afterEach(() => {
 
 describe("stopping a command that is running", () => {
   it("kills it, settles the promise, and does not report success", async () => {
-    const running = runCommand({ command: `node -e "setTimeout(() => {}, 60000)"`, cwd: process.cwd() }, { timeoutMs: 60_000 });
+    const running = runCommand({ command: `node -e "setTimeout(() => {}, 60000)"`, cwd: process.cwd(), scope: "unconfined" }, { timeoutMs: 60_000 });
     // Long enough for the child to exist: this is the state a person hits the stop in.
     await new Promise((resolve) => setTimeout(resolve, 250));
 

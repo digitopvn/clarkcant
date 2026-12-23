@@ -6,11 +6,13 @@ import {
   type ExecutionMode,
   type ExecutionPolicyConfig,
   type ExecutionRule,
+  parseExecutionPolicyConfig,
 } from "@clarkcant/contracts";
 import { migrate, openDatabase, allRows } from "@clarkcant/storage";
 
 import {
   type ExecutionIntent,
+  type ExecutionReach,
   decideExecution,
   decideScheduledEdit,
   executionIntentOf,
@@ -335,6 +337,65 @@ describe("two decisions hold in every mode", () => {
       expect(decision.approvalSpec.hardBoundary).toBe("os-permission");
       expect(decision.approvalSpec.because).toContain("microphone");
     }
+  });
+});
+
+describe("how far the effect's process can go", () => {
+  const CATEGORIES: readonly EffectCategory[] = ["read", "local-write", "external-write", "destructive"];
+  const decided = (
+    reach: ExecutionReach | undefined,
+    category: EffectCategory,
+    overrides: Partial<ExecutionPolicyConfig> = {},
+    intent: ExecutionIntent = { kind: "interactive" },
+  ) =>
+    decideExecution({
+      policy: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode: "autonomous", ...overrides },
+      action: { kind: "effect", category, operationDigest: DIGEST },
+      intent,
+      ...(reach === undefined ? {} : { reach }),
+    });
+
+  it("changes nothing for one that is kept inside its project", () => {
+    for (const mode of ["autonomous", "guarded", "ask"] as const) {
+      for (const category of CATEGORIES) {
+        expect(decided("project", category, { mode }), `${mode} ${category}`).toEqual(decided(undefined, category, { mode }));
+      }
+    }
+  });
+
+  it("asks before one that reaches further, whatever else would have let it run", () => {
+    for (const category of CATEGORIES) {
+      const allowed: Partial<ExecutionPolicyConfig> = { rules: [{ effectCategory: category, decision: "execute" }], unisolatedCommands: "run" };
+      expect(decided("project", category, allowed).kind).toBe("execute");
+      // A rule that lets a category run was written about work that stays in its project, and so was the standing answer.
+      expect(decided("wider", category, allowed), category).toMatchObject({ kind: "ask", approvalSpec: { operationDigest: DIGEST } });
+      expect(decided("wider", category, allowed, { kind: "persistent", allowedCategories: [category] }).kind, category).toBe("ask");
+    }
+  });
+
+  it("asks where nothing can hold it, until the person has answered for this machine once", () => {
+    for (const category of ["read", "local-write"] as const) {
+      expect(decided("unisolated", category).kind, category).toBe("ask");
+      expect(decided("unisolated", category, { unisolatedCommands: "ask" }).kind, category).toBe("ask");
+      // Then it is decided as any other effect is, not simply allowed.
+      for (const mode of ["autonomous", "guarded", "ask"] as const) {
+        const answered = { mode, unisolatedCommands: "run" } as const;
+        expect(decided("unisolated", category, answered), `${mode} ${category}`).toEqual(decided("project", category, answered));
+      }
+    }
+  });
+
+  it("never turns a refusal into a question", () => {
+    for (const reach of ["wider", "unisolated"] as const) {
+      expect(decided(reach, "read", { prohibition: "all" }).kind).toBe("deny");
+      expect(decided(reach, "read", { rules: [{ effectCategory: "read", decision: "deny" }] }).kind).toBe("deny");
+    }
+  });
+
+  it("keeps the standing answer only when it is one this build knows", () => {
+    const stored = (value: unknown) => parseExecutionPolicyConfig({ ...DEFAULT_EXECUTION_POLICY_CONFIG, unisolatedCommands: value }).unisolatedCommands;
+    expect(stored("run")).toBe("run");
+    for (const value of ["ask", "always", true, undefined]) expect(stored(value)).toBeUndefined();
   });
 });
 

@@ -508,6 +508,31 @@ export const IMPLEMENTATION_STATUS: readonly ImplementationStatusEntry[] = [
     },
   },
   {
+    capabilityId: "execution-supervisor.process-scope",
+    summary: "Commands, terminals Clark opens and workers' commands held to one project by the operating system.",
+    status: "partial",
+    owningPackage: "@clarkcant/execution-supervisor",
+    phase: "P3",
+    evidenceTests: [
+      {
+        file: "apps/runtime/test/command-canary.spec.ts",
+        test: "from run_command, however the command asks, and without a card for a command that stays inside",
+      },
+      {
+        file: "packages/execution-supervisor/test/confinement-held.spec.ts",
+        test: "is not led out by what an earlier command left where the next start prepares its folders",
+      },
+      {
+        file: "packages/execution-supervisor/test/confinement.spec.ts",
+        test: "denies by default, allows the project, and denies what is hidden after what is allowed",
+      },
+    ],
+    externalGate: {
+      reason:
+        "it has run on Linux only: the macOS profile is generated and checked as text and has never confined a process on a Mac, and Windows has no mechanism, so commands there are asked about instead",
+    },
+  },
+  {
     capabilityId: "host-adapters.platform-capabilities",
     summary: "Host capability shape and the refusal logic that decides whether a driver pack may run.",
     status: "blocked",

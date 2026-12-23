@@ -2,9 +2,11 @@ import { spawn, type ChildProcess } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 
 import type { AppIntentLocale, Instant, MessageBlock } from "@clarkcant/contracts";
+import { confineLaunch } from "@clarkcant/execution-supervisor";
 
 import { fitHead, fitTail } from "./card-text.ts";
 import { commandEnvironment } from "./child-env.ts";
+import type { CommandReach, CommandTerms, ExecutionScopes, ProcessScope } from "./execution-scope.ts";
 import { hostText } from "./host-text.ts";
 import { preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
 import { STOP_GRACE_MS, noteStarted, readProcStartTime, signalTree, stopTree } from "./process-tree.ts";
@@ -18,10 +20,13 @@ import { STOP_GRACE_MS, noteStarted, readProcStartTime, signalTree, stopTree } f
  * directory is confined to an approved root, and nothing runs until a user approves the exact text that
  * will run (see `commandDigest`).
  *
- * Four limits, and each exists for a failure that actually happens:
+ * Five limits, and each exists for a failure that actually happens:
  *
- *   - **Containment.** `cwd` must resolve inside an approved root, so the command runs where the user
+ *   - **An allowed folder.** `cwd` must resolve inside an approved root, so the command runs where the user
  *     allowed work to happen rather than wherever the process happens to be.
+ *   - **A scope.** Where a command starts does not stop it from going elsewhere, so it is started inside an
+ *     `ExecutionScope` that the operating system enforces: one project, and the tools a build needs. The caller says
+ *     which scope, or says in so many words that there is none; there is no default.
  *   - **A deadline.** A command that hangs — a prompt waiting for input, a network fetch that never
  *     returns — is killed rather than holding a turn open.
  *   - **Output ceilings.** A command that prints a megabyte is not evidence, it is a transcript flood.
@@ -213,6 +218,37 @@ export interface RunCommandOptions {
   language?: AppIntentLocale;
 }
 
+/** What to start for one command: a shell, or the program that holds that shell inside its scope. */
+interface CommandStart {
+  file: string;
+  args: string[];
+  cwd: string;
+  shell: boolean;
+  env: NodeJS.ProcessEnv;
+}
+
+/** How to start one command, or nothing when this machine cannot hold it to the scope it was given. */
+function howToStart(
+  input: { command: string; cwd: string; scope: ProcessScope },
+  env: NodeJS.ProcessEnv,
+  strayFileNote: string,
+): CommandStart | undefined {
+  if (input.scope === "unconfined") return { file: input.command, args: [], cwd: input.cwd, shell: true, env };
+  const variables: Record<string, string> = {};
+  for (const [name, value] of Object.entries(env)) if (value !== undefined) variables[name] = value;
+  const answer = confineLaunch({
+    scope: input.scope,
+    file: "/bin/sh",
+    args: ["-c", input.command],
+    cwd: input.cwd,
+    env: variables,
+    strayFileNote,
+  });
+  if (!answer.ok) return undefined;
+  const { file, args, cwd, env: inside } = answer.launch;
+  return { file, args, cwd, shell: false, env: inside };
+}
+
 /**
  * Run it, and report what happened rather than throwing.
  *
@@ -224,9 +260,12 @@ export interface RunCommandOptions {
  * authenticates. A command that needs a credential gets it from the broker, for that command, through
  * `options.env` — which is how `git` reaches a token without every command reaching every key. `git`
  * still resolves a credential helper through `HOME`, as it would in a shell.
+ *
+ * `scope` is what the command may touch. When this machine cannot hold it to that, it does not run: a caller that has
+ * the person's word for running it anyway says `"unconfined"` itself.
  */
 export async function runCommand(
-  input: { command: string; cwd: string },
+  input: { command: string; cwd: string; scope: ProcessScope },
   options: RunCommandOptions = {},
 ): Promise<CommandOutcome> {
   const timeoutMs = options.timeoutMs ?? COMMAND_LIMITS.timeoutMs;
@@ -243,10 +282,15 @@ export async function runCommand(
     };
   }
 
+  const start = howToStart(input, options.env ?? commandEnvironment(), say.strayHomeFile);
+  if (start === undefined) {
+    return { exitCode: null, stdout: "", stderr: say.didNotStart(say.isolationFailed), durationMs: 0, timedOut: false };
+  }
+
   return new Promise<CommandOutcome>((resolve) => {
-    const child = (options.spawnImpl ?? spawn)(input.command, {
-      cwd: input.cwd,
-      shell: true,
+    const child = (options.spawnImpl ?? spawn)(start.file, start.args, {
+      cwd: start.cwd,
+      shell: start.shell,
       // Its own process group on POSIX, so killing the group reaches a shell's children: `shell: true`
       // makes the child a shell and the command its child, and killing the shell alone leaves the command
       // holding the pipes. Windows uses taskkill /T instead; see `process-tree.ts`.
@@ -254,7 +298,7 @@ export async function runCommand(
       // `windowsHide` so a command run from a conversation does not flash a console window on the
       // operator's desktop, which is how a headless node stops being headless.
       windowsHide: true,
-      env: options.env ?? commandEnvironment(),
+      env: start.env,
     });
     // So a stop on Windows can also end what the shell started and left behind; see `noteStarted`.
     noteStarted(child);
@@ -394,6 +438,8 @@ export async function runGuardedCommand(input: {
   operationId: string;
   /** The envelope the preflight produced, already narrowed by the guardrail if it asked for that. */
   envelope: CommandEnvelope;
+  /** How far the command may go, which the policy has already decided on. */
+  reach: CommandReach;
   /** Where the folder came from, in the finder's words. Shown to the person. */
   reason?: string;
   /** The model's own one-liner for why this is being run. */
@@ -416,6 +462,7 @@ export async function runGuardedCommand(input: {
   run?: (request: {
     command: string;
     cwd: string;
+    scope: ProcessScope;
     timeoutMs: number;
     maxOutputBytes: number;
     /** The environment for this one child process, when a secret was injected for it. */
@@ -430,7 +477,7 @@ export async function runGuardedCommand(input: {
     input.run ??
     ((request) =>
       runCommand(
-        { command: request.command, cwd: request.cwd },
+        { command: request.command, cwd: request.cwd, scope: request.scope },
         {
           timeoutMs: request.timeoutMs,
           maxOutputBytes: request.maxOutputBytes,
@@ -445,6 +492,7 @@ export async function runGuardedCommand(input: {
   )({
     command,
     cwd,
+    scope: input.reach.scope(),
     timeoutMs: input.envelope.budget.timeoutMs,
     maxOutputBytes: input.envelope.budget.maxOutputBytes,
     ...(input.env === undefined ? {} : { env: input.env }),
@@ -468,7 +516,7 @@ export async function runGuardedCommand(input: {
         ACTIVITY_LABEL_MAX,
       ),
       status: succeeded ? "done" : "failed",
-      args: { command, cwd, decision: "guarded", effect: input.envelope.classification.commandClass },
+      args: { command, cwd, decision: "guarded", effect: input.envelope.classification.commandClass, ...reachRecord(input.reach) },
       result: commandOutput(outcome, input.language),
       path: fitTail(cwd, ACTIVITY_PATH_MAX),
       startedAt,
@@ -491,16 +539,45 @@ export async function runGuardedCommand(input: {
   return { blocks, outcome, description, receipt: receiptForModel(blocks) };
 }
 
+/** How far a command went, for the record it leaves. Nothing is written for one that stayed inside its project. */
+function reachRecord(reach: CommandReach): { reach?: string } {
+  return reach.kind === "project" ? {} : { reach: reach.terms?.wholeMachine === true ? "machine" : reach.kind };
+}
+
+/** Terms in one order, holding only what is said, so the same terms are always the same text. */
+function canonicalTerms(terms: CommandTerms): CommandTerms {
+  return {
+    ...(terms.alsoRead === undefined ? {} : { alsoRead: [...terms.alsoRead] }),
+    ...(terms.wholeMachine === true ? { wholeMachine: true } : {}),
+    ...(terms.unisolated === true ? { unisolated: true } : {}),
+    ...(terms.newFolder === true ? { newFolder: true } : {}),
+  };
+}
+
+/** The terms a stored payload carries, or `null` when it carries something that is not terms. */
+function readTerms(value: unknown): CommandTerms | undefined | null {
+  if (value === undefined) return undefined;
+  if (value === null || typeof value !== "object" || Array.isArray(value)) return null;
+  const { alsoRead, wholeMachine, unisolated, newFolder, ...rest } = value as Record<string, unknown>;
+  const flags = [wholeMachine, unisolated, newFolder];
+  if (Object.keys(rest).length > 0 || flags.some((flag) => flag !== undefined && flag !== true)) return null;
+  if (alsoRead !== undefined && !(Array.isArray(alsoRead) && alsoRead.every((path) => typeof path === "string"))) return null;
+  return canonicalTerms(value as CommandTerms);
+}
+
 /**
  * The digest the user approves.
  *
  * It covers the command *and* the directory, so approving "clone this here" cannot become running it
  * somewhere else: the stored digest is compared against a digest recomputed from what will actually
  * run, and a mismatch is refused rather than executed. That is the whole point of showing it.
+ *
+ * It covers the terms as well, when there are any: a card that said "may also read A" is not an approval for B, and
+ * one that named nothing more is not an approval for the whole machine.
  */
-export function commandDigest(command: string, cwd: string): string {
+export function commandDigest(command: string, cwd: string, terms?: CommandTerms): string {
   // Canonical form, so the same request always hashes the same way regardless of key order or spacing.
-  const canonical = JSON.stringify({ command: command.trim(), cwd });
+  const canonical = JSON.stringify({ command: command.trim(), cwd, ...(terms === undefined ? {} : { terms: canonicalTerms(terms) }) });
   return `sha256:${createHash("sha256").update(canonical).digest("hex").slice(0, 40)}`;
 }
 
@@ -566,6 +643,11 @@ export async function runApprovedCommand(input: {
    * different kind of gate: an approved operation is still an operation this node may perform.
    */
   resources: OwnedResources;
+  /**
+   * Works out how far the command may go, again rather than from the card: it is held to its project, plus exactly what
+   * the card said beyond that, by what this machine can do now.
+   */
+  scopes: ExecutionScopes;
   /** The conversation the approval was given in, so the running command can be listed and stopped from there. */
   conversationId?: string;
   /** The language of the row the run leaves, the person's interface language; Vietnamese when none is named. */
@@ -574,6 +656,7 @@ export async function runApprovedCommand(input: {
   run?: (request: {
     command: string;
     cwd: string;
+    scope: ProcessScope;
     timeoutMs: number;
     maxOutputBytes: number;
   }) => Promise<CommandOutcome>;
@@ -582,7 +665,7 @@ export async function runApprovedCommand(input: {
   | { ok: true; blocks: MessageBlock[]; outcome: CommandOutcome; description: string }
   | { ok: false; code: string; message: string }
 > {
-  let parsed: { command?: unknown; cwd?: unknown; timeoutMs?: unknown; maxOutputBytes?: unknown };
+  let parsed: { command?: unknown; cwd?: unknown; timeoutMs?: unknown; maxOutputBytes?: unknown; terms?: unknown };
   try {
     parsed = JSON.parse(input.payload) as typeof parsed;
   } catch {
@@ -594,9 +677,13 @@ export async function runApprovedCommand(input: {
   if (command === "" || cwd === "") {
     return { ok: false, code: "APPROVAL_PAYLOAD_UNREADABLE", message: "the approved payload carries no command" };
   }
+  const terms = readTerms(parsed.terms);
+  if (terms === null) {
+    return { ok: false, code: "APPROVAL_PAYLOAD_UNREADABLE", message: "the approved payload carries terms this node does not know" };
+  }
 
   // The binding: what is about to run must hash to what the user was shown.
-  if (commandDigest(command, cwd) !== input.expectedDigest) {
+  if (commandDigest(command, cwd, terms) !== input.expectedDigest) {
     return {
       ok: false,
       code: "APPROVAL_FORGED",
@@ -604,7 +691,7 @@ export async function runApprovedCommand(input: {
     };
   }
 
-  const preflight = preflightCommand({ command, cwd, resources: input.resources });
+  const preflight = preflightCommand({ command, cwd, resources: input.resources, newFolder: terms?.newFolder === true });
   if (!preflight.ok || preflight.envelope.kind !== "command") {
     return {
       ok: false,
@@ -613,6 +700,8 @@ export async function runApprovedCommand(input: {
     };
   }
   const resolvedCwd = preflight.envelope.cwd;
+  const reached = input.scopes.forApproved({ cwd: resolvedCwd, ...(terms === undefined ? {} : { terms }) });
+  if (!reached.ok) return { ok: false, code: "COMMAND_REFUSED", message: reached.message };
   /*
    * The budget the carded envelope carried, if any, and never more than this node's own limits.
    *
@@ -632,14 +721,15 @@ export async function runApprovedCommand(input: {
     input.run ??
     ((request) =>
       runCommand(
-        { command: request.command, cwd: request.cwd },
+        { command: request.command, cwd: request.cwd, scope: request.scope },
         {
-          ...request,
+          timeoutMs: request.timeoutMs,
+          maxOutputBytes: request.maxOutputBytes,
           ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
           ...(input.language === undefined ? {} : { language: input.language }),
         },
       ))
-  )({ command, cwd: resolvedCwd, ...budget });
+  )({ command, cwd: resolvedCwd, scope: reached.reach.scope(), ...budget });
   const description = describeCommandOutcome(command, outcome, input.language);
   const succeeded = outcome.exitCode === 0 && !outcome.timedOut;
 
@@ -652,7 +742,7 @@ export async function runApprovedCommand(input: {
       status: succeeded ? "done" : "failed",
       // The approval id travels with the receipt so the interface can mark the card it answered as
       // decided, including after a reload.
-      args: { command, cwd: resolvedCwd, approvalId: input.approvalId, decision: "granted" },
+      args: { command, cwd: resolvedCwd, approvalId: input.approvalId, decision: "granted", ...reachRecord(reached.reach) },
       result: commandOutput(outcome, input.language),
       path: fitTail(resolvedCwd, ACTIVITY_PATH_MAX),
       startedAt,

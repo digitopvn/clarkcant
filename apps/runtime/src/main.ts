@@ -13,6 +13,7 @@ import { join } from "node:path";
 
 import { nowInstant } from "@clarkcant/contracts";
 import { resolveFrameAncestors } from "@clarkcant/core";
+import { confinement } from "@clarkcant/execution-supervisor";
 import { applyEnvFile } from "@clarkcant/pi-adapter";
 
 import { createNodeServer } from "./server.ts";
@@ -325,6 +326,14 @@ async function main(): Promise<void> {
     // A recovery that cannot run leaves the rows for the next boot; it must not stop this one from serving.
     process.stderr.write(`could not recover unfinished work: ${cause instanceof Error ? cause.message : String(cause)}\n`);
   }
+
+  // Tried once here rather than in the first command, and said, because it decides what runs unasked on this machine.
+  const isolation = confinement();
+  process.stderr.write(
+    isolation.available
+      ? `commands are kept inside their project folder (${isolation.mechanism})\n`
+      : `commands cannot be kept inside their project folder on this machine (${isolation.gap}); Settings → Control decides whether each one is asked about\n`,
+  );
 
   // After recovery, which is what turns an effect the previous process handed off and never heard back about into
   // `unknown`: the first pass reports those at once, and later passes report the ones this process leaves unknown.
