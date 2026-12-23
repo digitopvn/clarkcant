@@ -202,10 +202,10 @@ và `packages/contracts/src/resource-references.ts`. Mỗi nội dung gửi tố
 | Phương thức | Đường dẫn | Nội dung gửi → kết quả |
 |---|---|---|
 | GET | `/workspace` | – → `{ workspace, scene }`. Không gian làm việc và cảnh mặc định còn trống được tạo ở lần hỏi đầu tiên; với người chưa từng hỏi, không có gì thay đổi. |
-| GET | `/workspace/scenes/{sceneId}` | – → một ảnh chụp: `items`, `groups`, các `conflicts` đang mở, `lastLayout` và `revision` tương ứng |
-| GET | `/workspace/scenes/{sceneId}/changes?after={revision}` | – → những gì hiện khác với revision đó, dưới dạng trạng thái chứ không bao giờ là lệnh |
-| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, từ 1 đến 50 lệnh → `{ outcomes, revision, delta }`. `delta` đưa client từ `after` lên trạng thái mới nhất, hoặc là `null` khi client cần một ảnh chụp mới. |
-| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, revision, delta }`. `choice` là `{ use: "current" }`, `{ use: "draft", commandId }` hoặc, với tiêu đề hay ghi chú, `{ use: "text", text }`. |
+| GET | `/workspace/scenes/{sceneId}` | – → một ảnh chụp: `items`, `groups`, các `conflicts` đang mở, `lastLayout`, cùng `revision` và `cursor` tương ứng |
+| GET | `/workspace/scenes/{sceneId}/changes?after={cursor}` | – → những gì hiện khác với cursor đó, dưới dạng trạng thái chứ không bao giờ là lệnh |
+| POST | `/workspace/scenes/{sceneId}/commands` | `{ v: 1, clientId, after, commands }`, từ 1 đến 50 lệnh → `{ outcomes, revision, delta }`. `after` là cursor của cảnh mà client đang giữ. `delta` đưa cảnh đó lên trạng thái mới nhất, hoặc là `null` khi client cần một ảnh chụp mới. |
+| POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` là `{ use: "current" }`, `{ use: "draft", commandId }` hoặc, với tiêu đề hay ghi chú, `{ use: "text", text }`. Chỉ người dùng được gọi route này: các [bề mặt máy](#mcp) bị từ chối với `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT nhận `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. Đây là góc nhìn riêng của một màn hình: nó không làm đổi revision nào, và không màn hình nào khác nhận được. Node giữ 32 góc nhìn dùng gần đây nhất cho mỗi cảnh. |
 | GET | `/workspace/references` | – → `{ references }`, những tham chiếu người dùng đã giữ lại |
 | POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
@@ -213,29 +213,38 @@ và `packages/contracts/src/resource-references.ts`. Mỗi nội dung gửi tố
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; tham chiếu không còn hết hạn |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
 
+**Revision và cursor.** `revision` đếm số thay đổi đã thực hiện trên một cảnh, dùng để hiển thị và so sánh. Nó không cho
+biết đó là những thay đổi nào: một node được khôi phục từ bản sao lưu cũ hơn sẽ đếm tiếp từ đó và cấp lại đúng những số ấy
+cho các chỉnh sửa khác. `cursor` cho biết điều này: nó chỉ đúng một revision của đúng một lịch sử. Client giữ cursor đã
+nhận và gửi lại nguyên vẹn; chỉ node mới biết cảnh của mình đã từng ở đó hay chưa.
+
 **Lệnh.** `item.add`, `item.move`, `item.resize`, `item.reorder`, `item.pin`, `item.rename`, `note.edit`, `item.remove`,
 `item.group`, `item.ungroup`, `group.rename`, `layout.apply` và `layout.undo`. Mỗi lệnh mang một `commandId` do client
-chọn và một `baseRevision`, là revision người dùng đang nhìn thấy. Các lệnh trong một yêu cầu chạy theo thứ tự, và mỗi lệnh
+chọn và một `base`, là cursor của cảnh người dùng đang nhìn thấy. Các lệnh trong một yêu cầu chạy theo thứ tự, và mỗi lệnh
 thành công hay thất bại riêng:
 
 - `applied`: đã xong. `changed: false` nghĩa là vốn đã như vậy; `skippedItemIds` nêu những mục mà bố cục hay nhóm để yên.
 - `conflict`: một phần hoặc toàn bộ lệnh gặp một chỉnh sửa mới hơn và được giữ làm bản nháp trong các xung đột được nêu. Phần còn lại đã được áp dụng.
-- `rejected`: không có gì thay đổi, vì lý do trong `code`, chẳng hạn `ITEM_REMOVED`, `TARGET_UNKNOWN` hoặc `REVISION_AHEAD`.
+- `rejected`: không có gì thay đổi, vì lý do trong `code`, chẳng hạn `ITEM_REMOVED` hoặc `TARGET_UNKNOWN`.
 
-Gửi lại một `commandId` sẽ nhận đúng kết quả lần đầu và không thay đổi gì. Cùng mã đó với nội dung khác là
-`IDEMPOTENCY_KEY_REUSED`.
+Gửi lại một `commandId` sẽ nhận đúng kết quả lần đầu và không thay đổi gì, dù lần này gửi kèm `base` nào. Cùng mã đó cho
+một chỉnh sửa khác, hoặc từ một `clientId` khác, là `IDEMPOTENCY_KEY_REUSED`.
 
 **Hai màn hình cùng lúc.** Chỉnh sửa ở những phần khác nhau của một mục, chẳng hạn tiêu đề và ghi chú, không bao giờ đụng
-nhau. Chỉnh sửa một phần đã thay đổi sau `baseRevision` không ghi đè lên phần đó: cảnh vẫn hiển thị giá trị mới hơn, và một
+nhau. Chỉnh sửa một phần đã thay đổi sau `base` không ghi đè lên phần đó: cảnh vẫn hiển thị giá trị mới hơn, và một
 xung đột giữ cả hai cho tới khi có người chọn. Nó giữ một bản nháp cho mỗi `clientId`, là bản mới nhất, nên các trang hay
 trình soạn thảo mở cùng lúc cần mỗi nơi một `clientId` riêng. Một xung đột chỉ được giải quyết một lần, theo `revision` của xung đột mà
-người dùng đã thấy: `409 CONFLICT_CHANGED` khi có giá trị hay bản nháp mới hơn vừa tới, `409 CONFLICT_ALREADY_RESOLVED` khi
-người khác đã giải quyết. Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `baseRevision`; bố cục gần nhất hoàn tác được một lần.
+người dùng đã thấy (`expectedRevision`) trong cảnh họ thấy nó (`after`): `409 CONFLICT_CHANGED` khi có giá trị hay bản nháp
+mới hơn vừa tới hoặc cảnh đó không nằm trong lịch sử của node, `409 CONFLICT_ALREADY_RESOLVED` khi người khác đã giải quyết.
+Bố cục để yên các mục đã ghim và các mục đã được di chuyển từ sau `base`; bố cục gần nhất hoàn tác được một lần.
 
 **Bắt kịp thay đổi.** Node giữ 5.000 lệnh mới nhất của mỗi cảnh, tối đa 30 ngày. `410 CURSOR_EXPIRED` nghĩa là các thay đổi
-từ revision đó không còn được giữ, hoặc node đã quay về một bản sao lưu cũ hơn; lời từ chối nêu đường dẫn `snapshot` để đọc
-thay thế. Một lệnh gửi lại sau khi bản ghi của nó đã mất được xét theo `baseRevision` như mọi lệnh khác, còn một lần thêm mục
-cũ đến vậy bị từ chối với `BASE_EXPIRED`. Node không tự đẩy thay đổi của cảnh: client phải hỏi lại.
+từ cursor đó không có trong lịch sử của node: chúng không còn được giữ, hoặc node đã quay về một bản sao lưu cũ hơn sau khi
+cấp cursor, kể cả khi revision của node nay đã vượt revision của client. Lời từ chối nêu đường dẫn `snapshot` để đọc thay
+thế. Một chỉnh sửa có `base` không nằm trong lịch sử đó được xét như thể người dùng chưa thấy gì của cảnh, nên nó không
+thay thế gì: ở chỗ khác với nội dung đang có, nó chờ trong một xung đột với nguyên những chữ người dùng đã viết, còn bố cục
+thì để yên các mục. Một lệnh gửi lại sau khi bản ghi của nó đã mất được xét theo `base` như mọi lệnh khác, còn một lần thêm
+mục cũ đến vậy bị từ chối với `BASE_EXPIRED`. Node không tự đẩy thay đổi của cảnh: client phải hỏi lại.
 
 **Máy chủ quản.** Mỗi không gian làm việc có một node chủ quản, và chỉ node đó sắp thứ tự các thay đổi. Ghi ở nơi khác nhận
 `409 AUTHORITY_HELD_ELSEWHERE` kèm `homeNodeId`. Một mục có thể hiển thị thứ nằm trên node đã ghép đôi và giữ nguyên mã của
@@ -262,7 +271,12 @@ các mã sau:
 
 **Trong client.** `GatewayClient.workspace` thực hiện các lời gọi này, và `createSceneStore` trong
 `packages/conversation-client/src/workspace/` giữ một cảnh cho một màn hình: hiển thị chỉnh sửa ngay, gửi theo thứ tự, giữ
-lại khi không liên lạc được với node và bắt kịp thay đổi trước khi gửi tiếp.
+lại khi không liên lạc được với node và bắt kịp thay đổi trước khi gửi tiếp. Sau `CURSOR_EXPIRED`, nó đọc ảnh chụp rồi gửi
+lại các chỉnh sửa đang chờ: chỉnh sửa nào mà phần liên quan vẫn đúng như người dùng đã thấy thì được áp dụng, còn lại thì
+hỏi. Giao diện vẫn dùng số: `revision` mà store hiển thị chính là số được đưa lại làm `baseRevision`, và store tự tìm ra
+cursor. Số đó không bao giờ dùng cho hai cảnh, nên sau khi khôi phục nó có thể lớn hơn số của node. Các trang trong cùng một
+trình duyệt dùng chung các chỉnh sửa đang chờ; một chỉnh sửa được hai trang cùng gửi chỉ thực hiện một lần và được ghi nhận
+là xong ở cả hai.
 
 ### Đọc một hội thoại dài
 
@@ -1836,7 +1850,9 @@ sau trang này vẫn còn tin nhắn; hãy đọc lại với cursor mới cho �
 nó sẽ cho phép client AI tự duyệt hành động bị guard của chính nó. Approval chỉ nằm trên bề mặt của người dùng, và
 các relay tổng quát (frame `request` qua WebSocket, `clarkcant api`) cùng MCP từ chối mọi route ghi nhận quyết định
 của con người với `403 PERSON_ONLY` vì cùng lý do đó: duyệt hành động bị guard (trên thẻ, hoặc do một task đang
-chạy raise ra), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
+chạy raise ra), chọn giữa hai chỉnh sửa đụng nhau trên một cảnh
+(`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; nếu không, một client AI có thể bỏ chữ người dùng đã
+viết để giữ chữ của chính nó), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
 cài mà chế độ thực thi của người dùng đã hỏi, chọn mức coding agent được chạm tới
 (`PUT /preferences/execution.codingAgentPosture` và `/undo` của nó), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
