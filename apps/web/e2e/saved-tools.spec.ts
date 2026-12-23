@@ -537,8 +537,8 @@ test("files that were changed, are too large or come from a newer version import
   await page.locator("[data-saved-tool-history] > summary").click();
   await button(page, "undo").click();
   await expect(page.locator('[data-saved-tool-status="needs-replacement"]')).toBeVisible();
-  // A stand-in goes by the name the widget library gives it, not by its id.
-  await choices.selectOption({ label: "Use Biểu đồ cột instead" });
+  // A stand-in goes by the name the widget library gives it in the reader's language, not by its id.
+  await choices.selectOption({ label: "Use Bar chart instead" });
   await button(page, "replace").click();
   await expect(note(page)).toHaveText("Saved as version 4.");
   await button(page, "use").click();
