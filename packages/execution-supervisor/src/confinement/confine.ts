@@ -234,7 +234,9 @@ export function launcherHolds(launcher: Launcher): { ok: true } | { ok: false; d
     const { file, args, ...options } = answer.launch;
     const ran = spawnSync(file, args, { cwd: options.cwd, env: options.env, encoding: "utf8", timeout: PROBE_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"] });
     if (ran.status === 0 && ran.stdout === "held" && existsSync(join(inside, "written"))) return { ok: true };
-    return { ok: false, detail: (ran.error?.message ?? ran.stderr.trim().split("\n")[0] ?? "").slice(0, 200) };
+    const said = ran.error?.message ?? ran.stderr.trim().split("\n")[0] ?? "";
+    // A program the system ends before its first line says nothing itself.
+    return { ok: false, detail: (said || `the check ended with ${ran.signal ?? `code ${String(ran.status)}`}`).slice(0, 200) };
   } catch (cause) {
     return { ok: false, detail: cause instanceof Error ? cause.message.slice(0, 200) : "the check could not run" };
   } finally {

@@ -61,6 +61,13 @@ describe.skipIf(working.length > 0)("a machine that cannot confine a process", (
   it.skip("has nothing here that holds one, so none of the cases below ran", () => undefined);
 });
 
+describe.runIf(process.platform === "darwin")("a Mac", () => {
+  // sandbox-exec comes with macOS, so a profile that does not hold here is a fault of the profile and not a missing tool.
+  it("confines a process with the profile written for it", () => {
+    expect(launchersOn("darwin").map((launcher) => ({ name: launcher.mechanism, ...launcherHolds(launcher) }))).toEqual([{ name: "sandbox-exec", ok: true }]);
+  });
+});
+
 describe.each(working.map((launcher) => ({ name: launcher.mechanism, launcher })))("a process confined with $name", ({ launcher }) => {
   it("reads and writes its project, with the tools of the machine", () => {
     const ran = run(launcher, 'echo kept > made.txt && cat made.txt && pwd && git --version && node -e "process.stdout.write(process.cwd())"');
