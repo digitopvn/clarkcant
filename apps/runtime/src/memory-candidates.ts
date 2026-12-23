@@ -4,9 +4,9 @@ import { memoryKindSchema, type MemoryLeftOutReason } from "@clarkcant/contracts
 import { type Database, type MemoryRecordInput, forgottenAt, messageById } from "@clarkcant/storage";
 import { z } from "zod";
 
-import { isOwnersOwnMessage, type EvidenceDeps, type OwnerSentence } from "./memory-evidence.ts";
+import { isOwnersOwnMessage, takenOut, type EvidenceDeps, type OwnerSentence } from "./memory-evidence.ts";
 import { ownText } from "./memory-forgetting.ts";
-import { carriesSecret, isQuestion, memoryKey, messageDigest, noteDigest, ownSentences, readsAsPermission, type Related, relatedTexts, SENTENCE_MAX_CHARS, takesItBack } from "./memory-words.ts";
+import { carriesSecret, givesSecret, isQuestion, memoryKey, messageDigest, noteDigest, ownSentences, readsAsPermission, type Related, relatedTexts, SENTENCE_MAX_CHARS, takesItBack } from "./memory-words.ts";
 
 /**
  * What a model may propose, and what the node makes of it.
@@ -151,12 +151,17 @@ export function judgeProposals(
       refuse("not-said");
       continue;
     }
-    if (carriesSecret(text)) {
+    if (carriesSecret(text) || givesSecret(text)) {
       refuse("secret");
       continue;
     }
     if (forgottenAt(db, principalId, noteDigest(text)) !== undefined || forgottenAt(db, principalId, messageDigest(sentence.messageId)) !== undefined) {
       refuse("forgotten");
+      continue;
+    }
+    // Said while the model was thinking. The words are what they asked not to keep, so they are not shown either.
+    if (takenOut(deps, message)) {
+      refuse("unclear");
       continue;
     }
     if (readsAsPermission(text)) {

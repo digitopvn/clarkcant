@@ -27,7 +27,7 @@ import {
 
 import { conversationLabel } from "./composer-suggestions.ts";
 import { forgetNotes, ownText } from "./memory-forgetting.ts";
-import { noteDigest, ownSentences, relationOf } from "./memory-words.ts";
+import { givesSecret, noteDigest, ownSentences, relationOf } from "./memory-words.ts";
 
 /**
  * What the node remembers, and what it is willing to put in front of the model.
@@ -71,6 +71,7 @@ export function rememberMemory(deps: MemoryDeps, input: RememberInput): Remember
   // of a pasted key becomes storable once the key is gone.
   const text = redactSecrets(input.text).trim();
   if (text.length === 0) return { refused: "không có gì để ghi nhớ" };
+  if (givesSecret(text)) return { refused: "đó là mật khẩu, mã PIN hoặc khoá; những thứ này không được ghi nhớ" };
   if (text.length > MEMORY_TEXT_MAX_CHARS) {
     return { refused: `một điều ghi nhớ tối đa ${MEMORY_TEXT_MAX_CHARS} ký tự` };
   }
