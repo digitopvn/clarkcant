@@ -421,6 +421,8 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
       selection: z.string().regex(/^[a-f0-9]{64}$/),
       count: z.number().int().min(1).max(8),
+      /** Selected images the README at `head` already shows. They stay as they are and the draft adds only the others. */
+      present: z.array(digestSchema).min(1).max(7).optional(),
     }).optional(),
     /**
      * Who asked for the turn that started this task (`TurnOrigin`): the person, or a program on one of the node's

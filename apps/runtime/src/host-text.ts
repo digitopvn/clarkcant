@@ -81,6 +81,7 @@ export interface HostText {
     draftUndone: string;
     undoDraftGoal: (name: string, count: number) => string;
     draftSummary: (count: number) => string;
+    draftKept: (count: number) => string;
     refusedTilePolicy: string;
     refusedPackageInstructions: string;
     refusedCapability: string;
@@ -585,6 +586,7 @@ const VI: HostText = {
     draftUndone: "Đã khôi phục README.md và xóa các ảnh vừa thêm trong bản sao riêng. Thư mục gốc vẫn giữ nguyên.",
     undoDraftGoal: (name, count) => `Khôi phục README.md và xóa ${count} ảnh vừa thêm trong bản sao riêng của ${name}.`,
     draftSummary: (count) => `Đã thêm ${count} ảnh và kiểm tra cách hiển thị ở chiều rộng 390 và 1280 px. Thư mục gốc vẫn giữ nguyên.`,
+    draftKept: (count) => `${count} ảnh đã chọn có sẵn trong README nên không thêm lại.`,
     refusedTilePolicy: "Đã từ chối đổi chính sách ô bản đồ. Không có gì thay đổi.",
     refusedPackageInstructions: "Đã từ chối: hướng dẫn của gói không thay đổi.",
     refusedCapability: "Đã từ chối gọi capability đó. Không có gì được chạy.",
@@ -1011,6 +1013,7 @@ const EN: HostText = {
     draftUndone: "Restored README.md and removed the added images in the separate checkout. Your original checkout is unchanged.",
     undoDraftGoal: (name, count) => `Restore README.md and remove ${count === 1 ? "the added image" : "the " + count + " added images"} in the separate checkout for ${name}.`,
     draftSummary: (count) => `Added ${count === 1 ? "one image" : count + " images"} and checked the layout at 390 and 1280 px. Your original checkout is unchanged.`,
+    draftKept: (count) => `${count === 1 ? "One selected image was" : count + " selected images were"} already in the README and not added again.`,
     refusedTilePolicy: "Refused the map tile policy change. Nothing changed.",
     refusedPackageInstructions: "Refused: the package's instructions were not changed.",
     refusedCapability: "Refused to call that capability. Nothing ran.",
