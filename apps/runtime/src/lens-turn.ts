@@ -1,4 +1,4 @@
-import { callsOff, choosePlaces, foldRecallText, readPlaces, sayNumbers, splitExceptions, splitTurnVerb, type AppIntent, type TurnLens, type TurnVerb } from "@clarkcant/contracts";
+import { callsOff, choosePlaces, foldForNumbers, foldRecallText, readPlaces, sayNumbers, splitExceptions, splitTurnVerb, withoutNumberMarks, type AppIntent, type TurnLens, type TurnVerb } from "@clarkcant/contracts";
 
 /**
  * What is said while there are numbers on the screen.
@@ -30,13 +30,28 @@ const DROPPED = /(?: (?:ra|di|khoi lua chon|from the choice|from the selection|o
 /** Also words for taking something off the canvas. They are about the choice only while more than these is chosen. */
 const EITHER = new Set(["go", "go bo", "remove", "take away"]);
 
+/** The numbers themselves, and not what they are on: "xóa hết các số", "delete all the numbers". */
+const THE_NUMBERS = /^(?:(?:tat ca|toan bo|het|all|of|every|cac|nhung|may|con|the|these|those) )*(?:so|number|numbers)(?: (?:nay|do|kia|ay))?$/;
+const PUT_AWAY = /^(?:tat|an|cat|dep|dong|clear|hide|turn off|put away) (.+)$/;
+
 /** Verbs after which a bare number is one of these: "so sánh 2 với 7". */
 const TALK = ["so sanh", "doi chieu", "tom tat", "giai thich", "phan tich", "doc", "dich", "noi ve", "ke ve", "khac nhau giua", "compare", "contrast", "summarize", "summarise", "explain", "describe", "analyze", "analyse", "translate", "read", "tell me about", "difference between", "differences between"].map((verb) => verb.split(" "));
 const MARK = new Set(["so", "muc", "number", "numbers", "item", "items"]);
-/** "Doanh số 3 tháng" has no number three in it. */
-const NOT_A_MARK = new Set(["doanh", "tham", "ham", "chi", "ti", "ty", "he", "ma", "dan", "mot", "diem", "da", "thong", "tong", "hang", "phone", "serial"]);
+/** "Doanh số 3 tháng" has no number three in it, and "issue số 3" is the number of something that is not on the screen. */
+const NOT_A_MARK = new Set([
+  "doanh", "tham", "ham", "chi", "ti", "ty", "he", "ma", "dan", "mot", "diem", "da", "thong", "tong", "hang", "phone", "serial",
+  "bai", "ban", "buoc", "cau", "chuong", "cong", "dieu", "don", "ghe", "khoan", "lop", "nha", "phong", "tap", "trang", "tuyen", "xe",
+  "account", "bug", "chapter", "episode", "flight", "gate", "house", "invoice", "issue", "order", "page", "pr", "question", "request", "room", "step", "ticket", "track", "version",
+]);
 const AFTER = /^(?:nghin|ngan|trieu|ty|ti|dong|do|thang|nam|tuan|ngay|gio|phut|giay|phan|lan|cai|tam|buc|nay|kia|ay|percent|days?|weeks?|months?|years?|hours?|minutes?|dollars?|times|ones?|things?|of)$/;
-const THEM = /(?:^| )(?:chung|chung no|ca hai|ca hai cai|them|both|both of them|all of them)(?: |$)/;
+/** "Thêm" is more and "chung" is common, so these are read as they are written. "Chúng tôi" is us. */
+const THEM = /(?:^| )(?:chúng(?! (?:tôi|ta|mình|tớ|em|con|cháu)(?: |$))|cả hai|them|both)(?: |$)/;
+const THEM_UNMARKED = /(?:^| )(?:chung(?! (?:toi|ta|minh|to|em|con|chau|cu)(?: |$))|ca hai|them|both)(?: |$)/;
+/** Whether what was chosen is spoken of: "so sánh chúng", "compare them", "gửi cả hai cho Nam". */
+function speaksOfThem(text: string): boolean {
+  const words = text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
+  return (words === foldRecallText(text) ? THEM_UNMARKED : THEM).test(words);
+}
 
 /** Whether a sentence could be about numbers at all, for when it is not known yet whether there are any. */
 export const mayNameNumbers = (text: string): boolean => foldRecallText(text).split(" ").some((word) => readPlaces(word) !== undefined) || UNDO.test(foldRecallText(text));
@@ -53,7 +68,7 @@ function numbersWithin(folded: string): string | undefined {
       const read = choosePlaces(said, []);
       if (read.ok || read.why === "not-numbers") continue;
       const several = read.why === "repeated" || read.places.length > 1;
-      if (AFTER.test(words[end] ?? "") || (told && end < words.length && !several)) break;
+      if (AFTER.test(withoutNumberMarks(words[end] ?? "")) || (told && end < words.length && !several)) break;
       return said;
     }
   }
@@ -68,6 +83,8 @@ export function readLensTurn(text: string, lens: TurnLens, locale: "vi" | "en"):
   if (callsOff(text)) return { kind: "intent", intent: { kind: "lens.close" } };
   const choose = (numbers: Iterable<number>): LensTurn => ({ kind: "intent", intent: { kind: "lens.choose", lensId: lens.lensId, lensNumbers: [...new Set(numbers)].sort((a, b) => a - b) } });
   if (NOTHING.test(whole)) return choose([]);
+
+  if (THE_NUMBERS.test(verb === "remove" ? rest : (PUT_AWAY.exec(whole)?.[1] ?? ""))) return { kind: "intent", intent: { kind: "lens.close" } };
 
   const say = refusals(lens, locale);
   const standing = new Set(lens.entries.filter((entry) => entry.stands).map((entry) => entry.number));
@@ -103,10 +120,10 @@ export function readLensTurn(text: string, lens: TurnLens, locale: "vi" | "en"):
     );
     if (things !== undefined) return things;
   }
-  const mentioned = numbersWithin(foldRecallText(ranged(text)));
+  const mentioned = numbersWithin(foldForNumbers(ranged(text)));
   if (mentioned !== undefined) return about(mentioned, (numbers) => ({ kind: "things", verb: null, numbers }));
   // "So sánh chúng", with a choice made: they are what was chosen, as "mấy cái này" would be.
-  if (lens.chosen.length > 0 && THEM.test(foldRecallText(text))) return about(lens.chosen.join(" "), (numbers) => ({ kind: "things", verb: null, numbers }));
+  if (lens.chosen.length > 0 && speaksOfThem(text)) return about(lens.chosen.join(" "), (numbers) => ({ kind: "things", verb: null, numbers }));
   return undefined;
 }
 

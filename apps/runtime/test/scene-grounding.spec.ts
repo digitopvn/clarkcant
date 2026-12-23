@@ -104,6 +104,37 @@ describe("what a sentence points at", () => {
   });
 });
 
+describe("a file on the message", () => {
+  const attached = (count: number, more: Partial<TurnSnapshot> = {}): TurnEvidence => seen(PHOTOS, { pinned: Array.from({ length: count }, (_, at) => `attachment:att_${String(at)}`), ...more });
+
+  it.each(["Xem ảnh này giúp tôi", "Mở ảnh này", "show me this photo", "tóm tắt cái này"])("is what “%s” is about, whatever pictures are on the canvas", (text) => {
+    for (const evidence of [attached(1), attached(1, { selection: ["item:sitem_plan"] }), attached(1, { things: [thing(PHOTOS[0]!)] })]) {
+      expect(say(text, evidence)).toMatchObject({ kind: "data", targets: [{ ref: "attachment:att_0", why: "pinned" }] });
+    }
+  });
+
+  it("needs no choosing between when there are several, since all of them are on the message", () => {
+    expect(say("tóm tắt cái này", attached(2))).toMatchObject({ kind: "data", targets: [{ ref: "attachment:att_0" }, { ref: "attachment:att_1" }] });
+  });
+
+  it("gives way to a name that fits and to what was pressed", () => {
+    expect(did(say("xóa cái ảnh biển này", attached(1)))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    expect(did(say("xóa ảnh này", seen(PHOTOS, { pinned: ["attachment:att_0"] }, ["item:sitem_hill"])))).toEqual(["canvas.remove", ["sitem_hill"]]);
+  });
+});
+
+describe("talk in the conversation", () => {
+  it("is not about a widget that only happens to be in view", () => {
+    const table: TurnThing = { ref: "widget:wi_1", kind: "widget", label: "Bảng giá", itemId: null, revision: 3, rect: { x: 0, y: 0, width: 300, height: 200 } };
+    widgets = { wi_1: 3 };
+    for (const text of ["Bỏ cái đó đi", "show me that", "xem cái này đi"]) {
+      expect(say(text, seen([], { surface: "chat", things: [table] })), text).toEqual({ kind: "none" });
+      expect(say(text, seen([], { surface: "chat", things: [table], selection: ["widget:wi_1"] })), text).toMatchObject({ kind: "data", targets: [{ ref: "widget:wi_1" }] });
+    }
+    expect(say("xóa cái này", seen())).toMatchObject({ kind: "say", marks: { state: "asking" } });
+  });
+});
+
 describe("a screen that changed while they spoke", () => {
   it("keeps the same thing after everything moved", () => {
     now = [{ ...PHOTOS[2]!, x: 0 }, { ...PHOTOS[1]!, x: 400 }, { ...PHOTOS[0]!, x: 800 }];
@@ -192,6 +223,28 @@ describe("asking which", () => {
     say("xóa cái bên trái", seen(STACKED));
     expect(say("hôm nay trời thế nào", seen(STACKED))).toEqual({ kind: "none" });
     expect(say("số 2")).toEqual({ kind: "none" });
+  });
+
+  it.each([
+    ["bỏ số 2", "lake"], ["xóa số 2 nhé", "lake"], ["số 2 nhé", "lake"], ["bỏ ảnh hồ", "lake"], ["ừ, cái ảnh hồ ấy", "lake"], ["ý tôi là ảnh biển", "sea"], ["chọn số 2", "lake"], ["the second one please", "lake"],
+  ])("takes “%s”, said as people answer, for exactly that one", (answer, id) => {
+    say("xóa cái bên trái", seen(STACKED));
+    expect(did(say(answer, seen(STACKED)))).toEqual(["canvas.remove", [`sitem_${id}`]]);
+  });
+
+  it.each([
+    "đừng xóa ảnh hồ", "không phải ảnh hồ", "Gửi ảnh hồ cho Nam nhé", "mở ảnh hồ", "ảnh hồ chụp ở đâu vậy?", "đổi tên ảnh hồ", "don't delete ảnh hồ", "để sau nhé",
+  ])("does not take “%s” for an answer, though it names one of them", (text) => {
+    say("xóa cái bên trái", seen(STACKED));
+    expect(did(say(text, seen(STACKED)))).not.toEqual(["canvas.remove", expect.anything()]);
+    expect(targetAsked(TALK, clock), "and the question is over").toBe(false);
+  });
+
+  it("does not finish an old request because something was pressed or pointed at while asking about it", () => {
+    say("xóa cái bên trái", seen(STACKED));
+    expect(say("Ảnh này chụp ở đâu vậy?", seen(STACKED, {}, ["item:sitem_lake"]))).toMatchObject({ kind: "data", request: null, targets: [{ ref: "item:sitem_lake", why: "pressed" }] });
+    say("xóa cái bên trái", seen(STACKED));
+    expect(say("cái phía dưới là ảnh chụp ở đâu?", seen(STACKED))).toMatchObject({ kind: "data", request: null });
   });
 
   it("keeps a question for two minutes", () => {

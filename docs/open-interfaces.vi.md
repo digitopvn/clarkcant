@@ -355,19 +355,20 @@ mọi việc như trước, `/canvas` không còn được gợi ý, và câu c�
 
 Bản ghi màn hình nêu trang, cảnh và phiên bản của cảnh, rồi từng thứ đang thấy theo mã đã lưu, tên, phiên bản và khung của
 nó, kèm lựa chọn hiện tại, mục đang mở, những gì vừa xem trước đó và những gì ghim vào tin nhắn. Trong đó không có hình
-ảnh, không có đường đi của con trỏ và không có gì từ clipboard. Bản ghi chỉ nằm trong bộ nhớ cho một câu và không bao giờ
-được lưu.
+ảnh, không có đường đi của con trỏ và không có gì từ clipboard. Bản ghi chỉ nằm trong bộ nhớ cho một câu, hoặc tối đa hai
+phút khi câu hỏi về câu đó còn chờ trả lời, và không bao giờ được lưu.
 
 | Cách | Đi như thế nào |
 |---|---|
 | Gõ | `turnScene: { version: 1, snapshot, captures }` trong thân tin nhắn, lấy đúng lúc gửi. Phần này không đọc được thì coi như trang không nói gì. |
 | Nói | `turnScene: { version: 1, clientId }` trong khung xác thực của `/voice`, và `turnSceneVersion: 1` trong `ready`. Node gửi `turn-scene-ask` kèm mẫu âm thanh mà tại đó tiếng nói bắt đầu, và trang trả lời `turn-scene` với những gì đã hiện lúc ấy. |
 | Bấm trong lúc nói | `turn-press` khi nút hoặc ngón tay nhấc lên đúng chỗ đã nhấn xuống, kèm số mẫu âm thanh trước và sau đó. Cuối câu, `turn-presses-ask` được trả lời bằng `turn-presses-sent`. Chỗ con trỏ đi qua hay dừng lại không bao giờ được gửi, và lần bấm từ trang khác không được gộp vào câu. |
-| Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. |
+| Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. "Mấy ảnh vừa chụp" chỉ đọc ảnh trong 15 phút gần nhất, còn khi nói số lượng ("hai ảnh vừa chụp") thì tìm lại nhiều nhất là một ngày. |
 
 `turn-targets`, là một khung trên `/voice` và một sự kiện của luồng tin nhắn, cho biết đã hiểu là cái nào và vì sao:
 `named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` hoặc `answered`, mạnh nhất đứng trước. Với
-`asking`, câu trả lời là một câu hỏi về đúng thứ còn thiếu, và một câu đáp như "số 2" sẽ làm tiếp câu ban đầu. Với `gone`,
+`asking`, câu trả lời là một câu hỏi về đúng thứ còn thiếu, và một câu đáp như "số 2" sẽ làm tiếp câu ban đầu. Chỉ lời đáp
+nói đúng cái nào mới được coi là câu trả lời: "đừng xóa ảnh núi" hay "gửi ảnh núi cho Nam" là câu mới, và câu hỏi được bỏ đi. Với `gone`,
 thứ đó không còn hoặc đã đổi, và không có gì khác được dùng thay cho nó.
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
@@ -377,7 +378,7 @@ dùng lại.
 **Các số.** Chỉ con người mới bật, chọn, trả lại hay cất các số; `control_app` không làm được. Khi các số đang hiện, bản
 ghi màn hình có thêm `lens`: số nào nằm trên thứ nào, số đó còn đúng không, và đang chọn gì. "Lấy từ 3 tới 8 trừ số 6",
 "2 and 7", "thêm số 9" và "bỏ số 4" chỉ thay đổi lựa chọn. "Xóa số 2" là một việc làm với thứ đó và qua đúng các bước
-kiểm tra như "xóa cái này". Số không có, số nói hai lần, hoặc số mà thứ của nó đã đổi hay đã ra khỏi tầm nhìn đều bị từ
+kiểm tra như "xóa cái này"; "xóa hết các số" chỉ cất các số đi, còn mọi thứ vẫn ở nguyên đó. Số không có, số nói hai lần, hoặc số mà thứ của nó đã đổi hay đã ra khỏi tầm nhìn đều bị từ
 chối kèm các số đang có, và không phần nào của câu được thực hiện. Một số không bao giờ chuyển sang thứ khác; đánh số
 lại sẽ tạo nhóm số mới. Nhiều nhất 99 thứ được đánh số. Những gì nằm bên trong một ứng dụng trong khung hay một hình vẽ
 thì không có số, và trang nói rõ điều đó. Không chụp hình và không hỏi model nào.

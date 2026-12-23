@@ -39,5 +39,5 @@ export function takeTargetQuestion(conversationId: string, now: number): TargetQ
 }
 
 export const targetAsked = (conversationId: string, now: number): boolean => (waiting.get(conversationId)?.until ?? 0) > now;
-/** The conversation was deleted, voice was muted or the turn was called off: nothing waits any more. */
+/** Nothing waits any more in this conversation. Muting does not do this: a question can also be answered by typing or by a press. */
 export const dropTargetQuestion = (conversationId: string): void => void waiting.delete(conversationId);
