@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 
 import { useT } from "../i18n/locale-context.tsx";
 import type { CanvasController } from "./canvas-controller.ts";
+import { GROUP_HEAD } from "./auto-layout.ts";
 import { SignIcon } from "./canvas-icons.tsx";
 import { NameField } from "./canvas-item.tsx";
 import type { GroupBox } from "./group-boxes.ts";
@@ -11,7 +12,7 @@ import { groupTitle } from "./item-names.ts";
  * A group around its items, or in their place while it is folded.
  *
  * Its name is drawn at one size whatever the zoom, because in an overview the groups are what a person finds their way
- * by. It is held by its name, which moves everything in it that is not pinned.
+ * by; it stands on the strip over the items and grows away from them. It is held by its name, which moves everything in it that is not pinned.
  */
 export function CanvasGroup({ box, zoom, renaming, names, controller, onMenu }: {
   box: GroupBox;
@@ -37,7 +38,7 @@ export function CanvasGroup({ box, zoom, renaming, names, controller, onMenu }: 
       data-folded={folded ? "true" : undefined}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
     >
-      <div className="cc-canvas-group-head" data-canvas-group-grip="true" style={{ transform: `scale(${String(1 / zoom)})`, maxWidth: Math.max(120, rect.width * zoom) }}>
+      <div className="cc-canvas-group-head" data-canvas-group-grip="true" style={{ ...(folded ? {} : { bottom: rect.height - GROUP_HEAD }), transform: `scale(${String(1 / zoom)})`, maxWidth: Math.max(120, rect.width * zoom) }}>
         <button
           type="button"
           className="cc-canvas-knob"

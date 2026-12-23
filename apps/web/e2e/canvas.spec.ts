@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { stripTypeScriptTypes } from "node:module";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -458,6 +458,17 @@ test("everything is done from the keyboard, without movement and without a micro
   await page.keyboard.type("Mở quán");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("group", { name: "Nhóm Mở quán. 2 mục." })).toBeVisible();
+  // Its name is over the things in it and never under one, from close by and from far away.
+  const uncovered = (): Promise<boolean> =>
+    page.locator("[data-canvas-group] .cc-canvas-title").evaluate((name) => {
+      const { left, width, bottom } = name.getBoundingClientRect();
+      return document.elementFromPoint(left + width / 2, bottom - 2) === name;
+    });
+  await expect.poll(uncovered).toBe(true);
+  await shoot(page, "group");
+  for (let step = 0; step < 3; step += 1) await page.keyboard.press("-");
+  await page.waitForTimeout(300);
+  expect(await uncovered(), "from far away").toBe(true);
 
   // Removed by mistake and brought back, words and all; the keyboard is never left nowhere.
   await page.locator("[data-canvas-item]").first().focus();
@@ -515,7 +526,7 @@ test("two edits that met are both kept in words, and the keyboard comes back whe
   await expect(note).toHaveValue("sữa, trứng");
 });
 
-test("things keep their names through zoom, and a picture of them has nothing drawn over it", async ({ bench }) => {
+test("things keep their names through zoom, and a picture of them has nothing drawn over it", async ({ bench }, info) => {
   const { page } = bench;
   await seed(bench, ["Một", "Hai", "Ba", "Bốn"].map((title, index) => ({ id: `t${String(index)}`, title, note: `Lời ${title}`, x: (index % 2) * 320, y: Math.floor(index / 2) * 220 })));
   await openApp(bench);
@@ -544,7 +555,9 @@ test("things keep their names through zoom, and a picture of them has nothing dr
   await page.locator("[data-canvas-tool='lasso']").click();
   await item(page, "sitem_t0").focus();
   await page.waitForTimeout(300);
-  expect((await capture(page)).equals(plain), "the same picture with two chosen and one focused").toBe(true);
+  const chosen = await capture(page);
+  if (!chosen.equals(plain)) for (const [name, body] of [["plain", plain], ["chosen", chosen]] as const) writeFileSync(info.outputPath(`${name}.png`), body);
+  expect(chosen.equals(plain), "the same picture with two chosen and one focused").toBe(true);
   expect(area.width).toBeGreaterThan(0);
 
   await page.locator("[data-canvas-tool='zoom-out']").click();
@@ -555,13 +568,14 @@ test("things keep their names through zoom, and a picture of them has nothing dr
   expect(far[0]!.rect.width).toBeLessThan(near[0]!.rect.width);
 });
 
-/** Everything under the toolbar, taken the way an export takes it (`withoutChrome`). */
+/** The canvas the way an export takes it (`withoutChrome`), down to where the composer's own glow falls on its lower edge. */
 async function capture(page: Page): Promise<Buffer> {
   await canvas(page).evaluate((root) => {
     root.setAttribute("data-canvas-capturing", "true");
     return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
   });
-  const picture = await page.locator("[data-canvas-stage]").screenshot({ animations: "disabled", caret: "hide" });
+  const stage = (await page.locator("[data-canvas-stage]").boundingBox())!;
+  const picture = await page.screenshot({ clip: { ...stage, height: stage.height - 24 }, animations: "disabled", caret: "hide" });
   await canvas(page).evaluate((root) => root.removeAttribute("data-canvas-capturing"));
   return picture;
 }

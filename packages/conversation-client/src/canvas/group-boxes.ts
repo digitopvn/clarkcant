@@ -1,6 +1,6 @@
 import type { SceneGroup, SceneItem } from "@clarkcant/contracts";
 
-import { GROUP_PADDING } from "./auto-layout.ts";
+import { GROUP_PADDING, GROUP_HEAD } from "./auto-layout.ts";
 import { boundsOf, inflate, rectOf, type Rect } from "./geometry.ts";
 
 /** A folded group's card, in the canvas's own units. */
@@ -27,6 +27,7 @@ export function groupBoxes(items: readonly SceneItem[], groups: readonly SceneGr
     const folded = loose.length > 0 && collapsed.includes(group.groupId);
     const bounds = boundsOf((folded ? loose : members).map(rectOf));
     if (bounds === undefined) return [];
-    return [{ group, members, folded, rect: folded ? { x: bounds.x, y: bounds.y, ...FOLDED_SIZE } : inflate(bounds, GROUP_PADDING) }];
+    const open = { ...inflate(bounds, GROUP_PADDING), y: bounds.y - GROUP_HEAD, height: GROUP_HEAD + bounds.height + GROUP_PADDING };
+    return [{ group, members, folded, rect: folded ? { x: bounds.x, y: bounds.y, ...FOLDED_SIZE } : open }];
   });
 }

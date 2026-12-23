@@ -5,8 +5,8 @@ import { boundsOf, inflate, intersects, readingOrder, rectOf, type Rect } from "
 /** Room between two items, and around a group so its outline and name do not touch the next one. */
 export const LAYOUT_GAP = 24;
 export const GROUP_PADDING = 20;
-/** The strip above a group's items that its name is written on. */
-export const GROUP_HEAD = 36;
+/** The strip above a group's items that its name is written on, as tall as a finger needs. */
+export const GROUP_HEAD = 44;
 
 interface Block {
   width: number;
@@ -92,7 +92,7 @@ export function tidyLayout(
     seen.add(groupId);
     const members = loose.filter((entry) => entry.groupId === groupId);
     const sizes = members.map((entry) => entry.size);
-    const spots = rows(sizes, widthFor(sizes, 1.4), { x: GROUP_PADDING, y: GROUP_PADDING + GROUP_HEAD }, []);
+    const spots = rows(sizes, widthFor(sizes, 1.4), { x: GROUP_PADDING, y: GROUP_HEAD }, []);
     const inner = boundsOf(members.map((entry, index) => ({ ...(spots[index] ?? { x: 0, y: 0 }), ...entry.size })));
     if (inner === undefined) continue;
     blocks.push({

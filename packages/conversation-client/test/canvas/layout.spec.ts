@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import type { SceneGroup, SceneItem } from "@clarkcant/contracts";
 
-import { freePlace, tidyLayout } from "../../src/canvas/auto-layout.ts";
+import { GROUP_HEAD, freePlace, tidyLayout } from "../../src/canvas/auto-layout.ts";
 import {
   ZOOM,
   fitCamera,
@@ -149,7 +149,8 @@ describe("a folded group", () => {
 
   it("is drawn around all of them when it is open", () => {
     const [box] = groupBoxes([item("a", 100, 100, { groupId: "g" }), item("b", 400, 100, { groupId: "g" })], [group("g")], []);
-    near(box!.rect, { x: 80, y: 80, width: 540, height: 140 });
+    // More room above than around: that is where its name is.
+    near(box!.rect, { x: 80, y: 100 - GROUP_HEAD, width: 540, height: 100 + GROUP_HEAD + 20 });
   });
 });
 

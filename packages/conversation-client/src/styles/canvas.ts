@@ -149,7 +149,6 @@ export const CANVAS_CSS = `
   position: absolute; left: 0; bottom: 100%; width: max-content; transform-origin: 0 100%;
   display: flex; align-items: center; gap: 2px; min-height: 32px; padding: 0 4px; font-size: var(--cc-text-label); cursor: grab; touch-action: none;
 }
-.cc-canvas-group:not([data-folded]) .cc-canvas-group-head { bottom: auto; top: 0; transform-origin: 0 0; }
 .cc-canvas-folded {
   width: 100%; height: 100%; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: var(--cc-space-sm); overflow: hidden;
   text-align: start; font: inherit; font-size: calc(var(--cc-text-label) * var(--cc-canvas-text, 1)); color: var(--cc-text-muted);
