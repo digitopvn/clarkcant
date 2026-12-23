@@ -444,7 +444,11 @@ export function createDesktopContext(ports) {
       if (!answer.ok) return answer;
       const target = await ports.saveAs(fileNameFor(answer), answer.type);
       if (target === undefined) return refuse("DECLINED");
-      if (!grants.storage) return refuse("GRANT_MISSING", "storage");
+      // The dialog can stay open for long, and what was allowed when it opened may have been taken back since.
+      const taken = missing(baseGrant(answer.kind), "storage");
+      if (taken !== undefined) return taken;
+      const still = handles.describe(handle);
+      if (!still.ok) return refuse(still.refused);
       try {
         await ports.writeFile(target, answer.bytes);
       } catch {

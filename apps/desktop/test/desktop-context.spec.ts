@@ -56,6 +56,7 @@ function start(options: { kind?: string; saved?: unknown; ttlMs?: number; permis
     chosen: [] as string[],
     chosenFolder: undefined as string | undefined,
     target: undefined as string | undefined,
+    onSaveAs: undefined as (() => Promise<void> | void) | undefined,
     written: [] as [string, string][],
     published: [] as [string, unknown][],
     saved: options.saved,
@@ -118,6 +119,7 @@ function start(options: { kind?: string; saved?: unknown; ttlMs?: number; permis
     openFolder: async () => world.chosenFolder,
     saveAs: async (name) => {
       log.push(`save as ${name}`);
+      await world.onSaveAs?.();
       return world.target;
     },
     writeFile: async (path, bytes) => void world.written.push([path, bytes.toString("utf8")]),
@@ -482,6 +484,30 @@ describe("files the person pointed at", () => {
     expect(await context.save(item!.handle)).toEqual({ ok: true, name: "kept.txt" });
     expect(log).toContain("save as selection.txt");
     expect(world.written).toEqual([[join(folder, "kept.txt"), "some words"]]);
+  });
+});
+
+describe("saving a copy", () => {
+  it.each(["read", "storage"])("writes nothing when %s is taken back while the person chooses where", async (grant) => {
+    const { context, world, allow } = start();
+    await allow("read", "storage");
+    world.selection = { ...world.selection, text: "some words" };
+    const [item] = items(await context.collectSelection());
+    world.target = join(folder, "kept.txt");
+    world.onSaveAs = async () => void (await context.setGrant({ grant, on: false }));
+    expect(refused(await context.save(item!.handle))).toBe(`GRANT_MISSING ${grant}`);
+    expect(world.written).toEqual([]);
+  });
+
+  it("writes nothing when everything was forgotten meanwhile, as when the screen is locked", async () => {
+    const { context, world, allow } = start();
+    await allow("read", "storage");
+    world.selection = { ...world.selection, text: "some words" };
+    const [item] = items(await context.collectSelection());
+    world.target = join(folder, "kept.txt");
+    world.onSaveAs = () => context.forgetAll();
+    expect(refused(await context.save(item!.handle))).toBe("HANDLE_UNKNOWN");
+    expect(world.written).toEqual([]);
   });
 });
 
