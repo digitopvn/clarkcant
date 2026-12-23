@@ -1078,6 +1078,8 @@ export interface MessageOptions {
   websiteReview?: WebsiteReview;
   /** What the person picked after `/` or `@`, whose tokens are still in the text. */
   references?: readonly ComposerReference[];
+  /** The mini-app the person has open or selected, so "save this as a tool" is about that one. */
+  openMiniApp?: string | undefined;
 }
 
 /**
@@ -1099,6 +1101,7 @@ function messageBody(conversationId: string, text: string, options: MessageOptio
     ...(options.references === undefined || options.references.length === 0
       ? {}
       : { references: { version: 1, items: [...options.references] } }),
+    ...(options.openMiniApp === undefined ? {} : { openMiniApp: options.openMiniApp }),
   };
 }
 

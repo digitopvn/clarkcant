@@ -76,7 +76,7 @@ export function slashCommandBlocks(answer: SlashCommandAnswer): MessageBlock[] {
 export async function answerSlashCommand(
   services: SlashServices,
   principal: Principal,
-  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant },
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; openMiniApp?: string },
 ): Promise<SlashCommandAnswer> {
   const deps = { db: services.runtime.db, now: input.at };
   const principalId = services.runtime.identity.ownerPrincipalId;
@@ -221,11 +221,11 @@ export async function answerSlashCommand(
  */
 function appIntentAnswer(
   services: SlashServices,
-  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant },
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant; openMiniApp?: string },
   locale: Locale,
 ): SlashCommandAnswer {
   const typed = `/${input.typed.command} ${input.typed.argument}`.trim();
-  const decision = typedAppIntent(services, input.conversationId, typed, input.at);
+  const decision = typedAppIntent(services, input.conversationId, typed, input.at, input.openMiniApp);
   switch (decision.kind) {
     case "refused":
       return { text: decision.say };

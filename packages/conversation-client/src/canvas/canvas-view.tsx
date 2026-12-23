@@ -287,9 +287,14 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
         // The conversation's open view of it is there before the canvas goes, so the widget moves across instead of ending.
         void client
           .pin(target.conversationId, target.instanceId, "expanded")
-          .then((result) => flushSync(() => applyTimeline(result.timeline)))
-          .catch(() => undefined)
-          .finally(leave);
+          .then(
+            (result) => {
+              flushSync(() => applyTimeline(result.timeline));
+              leave();
+            },
+            // Left now, the canvas would end the widget with nothing in chat to go on with it.
+            () => controller.notMoved(item),
+          );
         return;
       }
       leave();

@@ -448,10 +448,37 @@ describe("asking for a saved tool by command", () => {
   });
 
   it("takes the press under a mini-app as the same request to save, about that mini-app", async () => {
-    const pressed = await ask(first, { kind: "tools.save", savedToolSource: "inst_1", source: "click" });
-    expect(pressed).toMatchObject({ kind: "intent", intent: { kind: "tools.save", savedToolSource: "inst_1" } });
-    expect(audited(first)).toEqual([expect.objectContaining({ kind: "tools.save", savedToolSource: "inst_1", source: "click" })]);
+    const instanceId = compose(first, surveyMiniApp);
+    const pressed = await ask(first, { kind: "tools.save", savedToolSource: instanceId, source: "click" });
+    expect(pressed).toMatchObject({ kind: "intent", intent: { kind: "tools.save", savedToolSource: instanceId } });
+    expect(audited(first)).toEqual([expect.objectContaining({ kind: "tools.save", savedToolSource: instanceId, source: "click" })]);
     expect((await first.call("POST", "/app-intents", { kind: "tools.open", savedToolSource: "inst_1", source: "click" })).status).toBe(400);
+    expect((await first.call<{ tools: unknown[] }>("GET", "/saved-tools")).body.tools).toEqual([]);
+  });
+
+  it("means the mini-app that is open by “this”, however it is said, and says when that one is gone", async () => {
+    const opened = compose(first, surveyMiniApp);
+    compose(first, surveyMiniApp);
+    const meant = { kind: "intent", intent: { kind: "tools.save", savedToolSource: opened }, readBack: "Tôi mở phần lưu widget này thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu." };
+    for (const request of [{ text: "lưu cái này thành công cụ" }, { text: "save this as a tool", source: "voice" }, { text: "/tools save" }, { kind: "tools.save", source: "click" }]) {
+      expect(await ask(first, { ...request, openMiniApp: opened }), JSON.stringify(request)).toMatchObject(meant);
+    }
+    for (const [route, text] of [["messages", "/tools save"], ["messages", "lưu cái này thành công cụ"]] as const) {
+      const sent = await first.call<{ appIntent?: unknown }>("POST", `/conversations/conv_first/${route}`, { text, openMiniApp: opened });
+      expect(sent.body.appIntent, text).toMatchObject(meant);
+    }
+    // Nothing open: the page takes the newest, and the words say so.
+    expect(await ask(first, { text: "/tools save" })).toMatchObject({ intent: { kind: "tools.save" }, readBack: expect.stringContaining("mới nhất") as string });
+    // What is open says nothing about any other request.
+    expect((await ask(first, { text: "/tools", openMiniApp: opened })).intent).toEqual({ kind: "tools.open" });
+
+    // An id nobody here holds is refused, never swapped for the newest.
+    for (const request of [{ text: "/tools save", openMiniApp: "inst_gone" }, { kind: "tools.save", savedToolSource: "inst_gone", source: "click" }]) {
+      expect(await ask(first, request)).toMatchObject({ kind: "refused", say: expect.stringContaining("không còn ở đây") as string });
+    }
+    first.services.runtime.db.prepare("UPDATE widget_instances SET owner_principal_id = 'principal_other', document = json_set(document, '$.ownerPrincipalId', 'principal_other') WHERE instance_id = ?").run(opened);
+    first.services.runtime.db.prepare("UPDATE surface_compositions SET owner_principal_id = 'principal_other' WHERE instance_id = ?").run(opened);
+    expect(await ask(first, { text: "/tools save", openMiniApp: opened })).toMatchObject({ kind: "refused" });
     expect((await first.call<{ tools: unknown[] }>("GET", "/saved-tools")).body.tools).toEqual([]);
   });
 

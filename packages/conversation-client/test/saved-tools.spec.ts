@@ -62,7 +62,7 @@ describe("carrying out a request about saved tools", () => {
     expect((await run({ kind: "tools.open", savedToolChoice: choice })).opened).toEqual([[{ choice }]]);
   });
 
-  it("saves the mini-app a press was made under, and the newest one when none is named", async () => {
+  it("saves the mini-app the node named, and leaves the choice to the page when it named none", async () => {
     expect((await run({ kind: "tools.save", savedToolSource: "inst_1" })).saved).toEqual([["inst_1"]]);
     expect((await run({ kind: "tools.save" })).saved).toEqual([[undefined]]);
   });

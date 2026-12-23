@@ -245,12 +245,12 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
      * clicked or heard". `none` is returned unchanged and the session then treats the sentence as a question for the
      * agent, which is what keeps ordinary speech out of the app-control path.
      */
-    resolveAppIntent: ({ text, conversationId }) => {
+    resolveAppIntent: ({ text, conversationId, openMiniApp }) => {
       const intentDeps = appIntentDepsFor(deps.services);
       const principalId = deps.services.runtime.identity.ownerPrincipalId;
       const decision = decideAppIntent(
         intentDeps,
-        { principalId, request: { text, source: "voice" }, conversationId },
+        { principalId, request: { text, source: "voice", ...(openMiniApp === undefined ? {} : { openMiniApp }) }, conversationId },
         (intent) => mintConfirmation(intentDeps, { principalId, intent, source: "voice" }),
       );
       return carryOutSpokenStop(deps.services, decision, conversationId);

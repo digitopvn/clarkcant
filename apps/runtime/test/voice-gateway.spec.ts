@@ -4948,6 +4948,20 @@ describe("a spoken command to the application", () => {
         (message.control["decision"] as { kind?: string } | undefined)?.kind === "intent",
     );
 
+  it("hands a sentence the mini-app the page last said is open, and nothing once it says none is", async () => {
+    const adapter = new FakeAdapter();
+    const asked: unknown[] = [];
+    const client = await opened({ resolveAppIntent: ({ text, openMiniApp }) => { asked.push([text, openMiniApp]); return OPEN_SETTINGS; } }, adapter);
+    for (const [index, frame] of [{ instanceId: "inst_open" }, {}, { instanceId: 7 }, { instanceId: "x".repeat(200) }].entries()) {
+      client.send({ type: "mini-app", ...frame });
+      client.send({ type: "focus" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      say(adapter, `save this ${String(index)}`);
+      await expect.poll(() => asked.length).toBe(index + 1);
+    }
+    expect(asked).toEqual([["save this 0", "inst_open"], ["save this 1", undefined], ["save this 2", undefined], ["save this 3", undefined]]);
+  });
+
   for (const stop of ["close", "stop"] as const) it("keeps a queued Pi edit out of app actions and cancels it on " + stop, async () => {
     const adapter = new FakeAdapter();
     let resume!: () => void;

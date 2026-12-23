@@ -18,7 +18,7 @@ export function readEditDates(spec: CompositionDataSpec, edit: unknown, locale: 
     const read = readWrittenDay(value, dateOrderOf(locale));
     if (read.kind === "either") {
       const [first, second] = read.days;
-      return { ok: false, problem: `"${value.slice(0, 40)}" in "${label}" could be ${writeDay(first, locale)} (${first}) or ${writeDay(second, locale)} (${second}); ask the person which they mean, then write it as YYYY-MM-DD` };
+      return { ok: false, problem: `"${String(value).slice(0, 40)}" in "${label}" could be ${writeDay(first, locale)} (${first}) or ${writeDay(second, locale)} (${second}); ask the person which they mean, then write it as YYYY-MM-DD` };
     }
     if (read.kind === "day") cells[field] = read.day;
   }

@@ -79,7 +79,7 @@ import { noticeActionsFor } from "./notice-actions.ts";
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
 import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
 import { decideConversationDeletion, deletionRefusal, describeConversationDeletion } from "./application/conversation-delete.ts";
-import { checkedSavedTool, savedToolTargetsOf } from "./application/saved-tool-intents.ts";
+import { checkedMiniApp, checkedSavedTool, savedToolTargetsOf } from "./application/saved-tool-intents.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
 export interface AppIntentDeps {
@@ -363,7 +363,9 @@ export function decideAppIntent(
   }
   const tooled = checkedSavedTool(deps.db, input.principalId, themed, locale);
   if (tooled.kind === "refused") return tooled;
-  const effectAnswer = answerAboutEffect(deps, input, tooled, locale);
+  const sourced = checkedMiniApp(deps.db, input.principalId, tooled, input.request.openMiniApp, locale);
+  if (sourced.kind === "refused") return sourced;
+  const effectAnswer = answerAboutEffect(deps, input, sourced, locale);
   if (effectAnswer.kind === "refused") return effectAnswer;
   const answered = resolveNoticeTarget(deps, input, effectAnswer, locale);
   if (answered.kind === "refused") return answered;

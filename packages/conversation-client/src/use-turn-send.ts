@@ -109,6 +109,8 @@ export interface TurnSendDeps {
    * sent from a suggestion chip or a card never picks up a reference that belongs to the draft.
    */
   chosenReferences: readonly ChosenReference[];
+  /** The mini-app open or selected when the message is sent, which "save this as a tool" is about. */
+  openMiniApp?: () => string | undefined;
   /** A send the node accepted used them up; a refused one keeps them, with the draft, for the next try. */
   onReferencesSent: () => void;
   beginHeroExit: () => void;
@@ -163,6 +165,7 @@ export function useTurnSend({
   readChips,
   carryChips,
   chosenReferences,
+  openMiniApp,
   onReferencesSent,
   beginHeroExit,
   resetHero,
@@ -437,7 +440,7 @@ export function useTurnSend({
           },
           {
             ...(options.demo === undefined ? {} : { demo: options.demo }), attachmentIds, references: [...references],
-            ...(websiteReview?.conversationId === target ? { websiteReview } : {}),
+            ...(websiteReview?.conversationId === target ? { websiteReview } : {}), openMiniApp: openMiniApp?.(),
           },
         );
         // Cleared only after the send succeeded: a failed send leaves the chips stored on the node,
@@ -504,6 +507,7 @@ export function useTurnSend({
       onNotice,
       onReferencesSent,
       onSendFailed,
+      openMiniApp,
       readChips,
       readDraft,
       resetHero,

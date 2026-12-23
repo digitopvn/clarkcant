@@ -41,6 +41,7 @@ import {
   websiteReviewSchema,
   websiteShotEditIntent,
   nowInstant,
+  openMiniAppSchema,
 } from "@clarkcant/contracts";
 import { type ModelTurnInput, matchAppIntent, recordVoiceTranscript } from "@clarkcant/core";
 import { getConversation, latestMessages } from "@clarkcant/storage";
@@ -115,6 +116,7 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, websiteReview?, websiteEdit?, playbackVersion?, progressVersion? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
+ *   `{ type: "mini-app", instanceId }`         — which mini-app they have open or selected, if any: "save this as a tool"
  *   `{ type: "attachment-pick", version: 1, sequence, through, attachmentId, selected }`
  *   `{ type: "attachment-picks-frozen", version: 1, sequence, attachmentIds }`
  *   `{ type: "website-review-current", requestId, current }` — only the original review can still be current
@@ -334,7 +336,7 @@ export interface VoiceGatewayOptions {
    * module owns the conversation. `none` means the sentence was not a command and belongs to the agent, which
    * is what keeps "how do I look at the settings of this host" out of the app-control path.
    */
-  resolveAppIntent?: (input: { text: string; conversationId: ConversationId }) => AppIntentResolution;
+  resolveAppIntent?: (input: { text: string; conversationId: ConversationId; openMiniApp?: string }) => AppIntentResolution;
   /**
    * Turn a pending confirmation into permission, or refuse it.
    *
@@ -1085,6 +1087,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     let focusedInstanceId: string | undefined;
     let focusReported = false;
+    let openMiniApp: string | undefined;
     /** A widget action that is waiting for a spoken yes, when the widget says it needs one. */
     let waitingWidget: WidgetPress | undefined;
     /**
@@ -2153,7 +2156,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const symbolEdit = projectMode ? undefined : symbolEditAttempt(options.services.conductor, askIn, text);
       const resolveIntent = symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
-        const resolved = resolveIntent({ text, conversationId: askIn });
+        const resolved = resolveIntent({ text, conversationId: askIn, ...(openMiniApp === undefined ? {} : { openMiniApp }) });
         if (resolved.kind !== "none") {
           if (resolved.kind === "needs-confirmation") waitingIntent = resolved.confirmationToken;
           // The decision is sent as its own frame so the page can act on the one member that is executable, and the
@@ -2671,6 +2674,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (next !== focusedInstanceId) focusEpoch++;
         focusReported = true;
         focusedInstanceId = next;
+        return;
+      }
+      if (control?.["type"] === "mini-app") {
+        openMiniApp = openMiniAppSchema.safeParse(control["instanceId"]).data;
         return;
       }
     });

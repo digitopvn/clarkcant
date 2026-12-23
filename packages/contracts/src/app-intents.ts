@@ -255,7 +255,7 @@ export const appIntentSchema = z
      * read-back asks which one. Filled in by the node from the tools the person has.
      */
     savedToolChoice: savedToolChoiceSchema.optional(),
-    /** Carried only by `tools.save`: the mini-app a press was made under. Without it, the newest one is meant. */
+    /** Carried only by `tools.save`: the mini-app meant, pressed under or open when it was said. Without it, the newest one. */
     savedToolSource: z.string().min(1).max(128).optional(),
   })
   .refine((intent) => intent.kind === "tools.open" || (intent.savedToolId === undefined && intent.savedToolName === undefined && intent.savedToolChoice === undefined), {
@@ -811,6 +811,9 @@ export type AppIntentResolution = z.infer<typeof appIntentResolutionSchema>;
 export const appIntentConfirmationFailureSchema = z.enum(APP_INTENT_CONFIRMATION_FAILURES);
 export type AppIntentConfirmationFailure = z.infer<typeof appIntentConfirmationFailureSchema>;
 
+/** The instance of a mini-app on the asking screen. The node looks it up among the person's own before it means anything. */
+export const openMiniAppSchema = z.string().min(1).max(128);
+
 /** The request body for `POST /app-intents`. Either free text to match, or an intent a click already knows. */
 export const appIntentRequestSchema = z
   .strictObject({
@@ -842,6 +845,8 @@ export const appIntentRequestSchema = z
     savedToolId: savedToolIdSchema.optional(),
     /** Carried so the press under a mini-app can name it for `tools.save`. */
     savedToolSource: z.string().min(1).max(128).optional(),
+    /** The mini-app the person has open or selected, which is what "save this as a tool" is about. Nothing else reads it. */
+    openMiniApp: openMiniAppSchema.optional(),
     conversationId: z.string().min(1).max(128).optional(),
     source: appIntentSourceSchema,
   })
