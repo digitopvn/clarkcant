@@ -40,13 +40,16 @@ export function liveProject(projects: ProjectFinderDeps, projectId: string) {
   }
 }
 
+/** How a name sounds: nobody says a hyphen, so “payments api” is what a project called payments-api is asked for by. */
+const saidKey = (name: string): string => nameKey(name).replace(/[ _-]+/gu, " ").trim();
+
 /** Whether another project that is really there answers to this spelling. One that is gone cannot be what somebody meant. */
 function namesAnother(projects: ProjectFinderDeps, spelling: string, projectId: string): boolean {
-  const key = nameKey(spelling);
+  const key = saidKey(spelling);
   return listProjects(projects.db, projects.nodeId, -1).some((other) => {
-    if (other.projectId === projectId || ![other.name, ...other.aliases].some((name) => nameKey(name) === key)) return false;
+    if (other.projectId === projectId || ![other.name, ...other.aliases].some((name) => saidKey(name) === key)) return false;
     const live = verifyProjectLocation(projects, other.projectId);
-    return live.ok && [live.project.name, ...live.project.aliases].some((name) => nameKey(name) === key);
+    return live.ok && [live.project.name, ...live.project.aliases].some((name) => saidKey(name) === key);
   });
 }
 

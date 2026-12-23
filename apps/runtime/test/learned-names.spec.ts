@@ -278,6 +278,14 @@ describe("two projects that could be meant", () => {
     expect(correctHeardName(deps(), here, "Tìm dự án Clark Can")).toBe("Tìm dự án clarkcant");
   });
 
+  it("never takes the way another project's name is said, with or without its hyphens", async () => {
+    repository("payments");
+    repository("payments-api");
+    await teach("Payments API", "payments");
+    expect(listNames(deps())).toEqual([]);
+    expect(correctHeardName(deps(), here, "Sửa lỗi trong dự án payments api")).toBeUndefined();
+  });
+
   it("never gives one spelling to two projects", () => {
     const first = repository("clarkcant");
     const second = repository("atlas");
