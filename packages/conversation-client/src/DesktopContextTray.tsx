@@ -83,12 +83,18 @@ export function DesktopContextTray({ addFiles }: { addFiles: (files: readonly Fi
   const [count, setCount] = useState(1);
   const toggle = useRef<HTMLButtonElement>(null);
   const asked = useRef(0);
+  /** The button the person last used, which may go away with what it did: a permission's, a window's, Stop. */
+  const used = useRef<Element | null>(null);
 
   // The shell holds the list. Asking for it again is what drops a thing that expired, changed or lost its permission.
   const refresh = useCallback(async () => {
     const turn = ++asked.current;
     const answer = await client?.items();
-    if (answer?.ok === true && turn === asked.current) setItems(answer.collection.items);
+    if (answer?.ok !== true || turn !== asked.current) return;
+    const kept = answer.collection.items;
+    setItems(kept);
+    // What the shell has forgotten is not kept here either.
+    setShown((current) => (kept.some((ref) => ref.handle === current?.handle) ? current : undefined));
   }, [client]);
 
   useEffect(() => void refresh(), [refresh, status]);
@@ -109,12 +115,20 @@ export function DesktopContextTray({ addFiles }: { addFiles: (files: readonly Fi
     return () => clearTimeout(timer);
   }, [items, refresh]);
 
+  // A button that is gone takes the keyboard's place on the page with it, so the place moves to the tray's own button.
+  useEffect(() => {
+    if (used.current === null || used.current.isConnected) return;
+    used.current = null;
+    if (document.activeElement === document.body) toggle.current?.focus();
+  });
+
   if (client === undefined || status === undefined) return null;
   const { grants, capturing } = status;
   if (!grants.read && !grants.capture && items.length === 0) return null;
 
   /** Ask for something and say what came of it. The answer decides; nothing is shown as done before it. */
   async function run<T extends object>(task: () => Promise<ContextAnswer<T>>, done: (answer: T) => Outcome | undefined | Promise<Outcome | undefined>) {
+    used.current = document.activeElement;
     setWorking((running) => running + 1);
     setOutcome(undefined);
     try {
@@ -186,7 +200,13 @@ export function DesktopContextTray({ addFiles }: { addFiles: (files: readonly Fi
           {items.length > 0 && ` (${String(items.length)})`}
         </button>
         {capturing && (
-          <button type="button" className="cc-action" data-tone="danger" data-desk-stop onClick={() => void client.stop()}>
+          <button
+            type="button" className="cc-action" data-tone="danger" data-desk-stop
+            onClick={() => {
+              used.current = document.activeElement;
+              void client.stop();
+            }}
+          >
             {t("desk.stop")}
           </button>
         )}
