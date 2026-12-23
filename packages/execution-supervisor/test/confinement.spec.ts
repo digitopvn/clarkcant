@@ -112,16 +112,21 @@ describe("the Git data a checkout keeps outside itself", () => {
     git(main, "worktree", "add", at("linked"), "-b", "side");
     git(victim, "worktree", "add", at("victims"), "-b", "theirs");
     const nothing = { writable: [], hidden: [], pointers: [] };
+    // Git for Windows hides the pointer, and a hidden file cannot be opened for writing there, only replaced.
+    const point = (target: string): void => {
+      rmSync(at("linked", ".git"), { force: true });
+      writeFileSync(at("linked", ".git"), `gitdir: ${target}\n`);
+    };
     // At another repository, at another worktree's own record, and at a folder that is not Git's at all.
     for (const target of [join(victim, ".git"), join(victim, ".git", "worktrees", "victims"), folder("anything")]) {
-      writeFileSync(at("linked", ".git"), `gitdir: ${target}\n`);
+      point(target);
       expect(gitMetadataFor(at("linked")), target).toEqual(nothing);
     }
     // One made up inside the project, agreeing with itself, is already inside and adds nothing.
     const forged = folder("linked", "forged", "worktrees", "x");
     writeFileSync(join(forged, "gitdir"), `${at("linked", ".git")}\n`);
     writeFileSync(join(forged, "commondir"), `${join(victim, ".git")}\n`);
-    writeFileSync(at("linked", ".git"), `gitdir: ${forged}\n`);
+    point(forged);
     expect(gitMetadataFor(at("linked"))).toEqual(nothing);
   });
 
@@ -294,8 +299,13 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     // Read, and not written.
     expect(lines.some((entry) => holds(entry, "(allow file-read* (subpath", system))).toBe(true);
     expect(lines.some((entry) => holds(entry, "(allow file-read* file-write*", system))).toBe(false);
+    // The loader of every program reads the root folder itself, which is not a rule about anything in it.
+    expect(lines).toContain('(allow file-read* (literal "/"))');
+    expect(lines.some((entry) => entry.includes('(subpath "/")'))).toBe(false);
     // A folder on the way answers what it is, not what it holds.
     expect(lines.find((entry) => entry.startsWith("(allow file-read-metadata"))).toContain(`(literal "${dir}")`);
+    // So does a link the system's own paths go through.
+    expect(lines.find((entry) => entry.startsWith("(allow file-read-metadata"))).toContain('(literal "/var")');
   });
 
   it("writes a quote or a backslash in a path as part of the path, and refuses a line break", () => {
@@ -323,6 +333,8 @@ describe.skipIf(onWindows)("the profile written for macOS", () => {
     expect({ file, cwd }).toEqual({ file: "/usr/bin/sandbox-exec", cwd: project });
     expect(args.slice(2)).toEqual(["/bin/sh", "-c", "pwd"]);
     expect(variables).toMatchObject({ TMPDIR: at("temp"), PWD: project });
+    // npm stops when it cannot make its cache, and this home folder has none to share.
+    expect(variables).toHaveProperty("npm_config_cache", join(at("temp"), "npm"));
     // A variable names an outside folder as plainly as a listing would.
     expect(variables).not.toHaveProperty("SOMEWHERE");
   });

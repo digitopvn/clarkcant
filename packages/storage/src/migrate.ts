@@ -2085,6 +2085,26 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 52,
+    name: "scene_revision_histories",
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- What led to each revision a scene still keeps, as a digest: after a node is restored from a copy, the same
+        -- number stands for something else. It is pruned with the scene's commands. What led to a revision made before
+        -- this table is not known, so each scene starts a history of its own and a screen that was open reads it again.
+        CREATE TABLE scene_revisions (
+          scene_id TEXT NOT NULL REFERENCES workspace_scenes(scene_id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL,
+          stamp TEXT NOT NULL,
+          PRIMARY KEY (scene_id, revision)
+        ) WITHOUT ROWID;
+        INSERT INTO scene_revisions (scene_id, revision, stamp)
+          SELECT scene_id, revision, lower(hex(randomblob(16))) FROM workspace_scenes WHERE revision > 0;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

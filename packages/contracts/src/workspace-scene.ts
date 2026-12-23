@@ -1,12 +1,14 @@
 import type { Instant, SceneConflictId, SceneGroupId, SceneItemId, WorkspaceClientId } from "./primitives.ts";
 import {
   WORKSPACE_LIMITS,
+  revisionOfCursor,
   sceneConflictIdFor,
   type SceneCommand,
   type SceneCommandOutcome,
   type SceneConflict,
   type SceneConflictChoice,
   type SceneConflictField,
+  type SceneCursor,
   type SceneDelta,
   type SceneGroup,
   type SceneItem,
@@ -78,6 +80,11 @@ export const EMPTY_SCENE: SceneState = Object.freeze({
   closedConflicts: new Map(),
 });
 
+/** A scene as the node has it, and so with a place in the node's history. A prediction has none. */
+export interface ConfirmedScene extends SceneState {
+  readonly cursor: SceneCursor;
+}
+
 export interface SceneTargetRefusal {
   code: "TARGET_UNKNOWN" | "TARGET_NODE_UNKNOWN";
   message: string;
@@ -91,12 +98,21 @@ export interface SceneEditContext {
    * they never make it stale: an item can be added and then moved in one request.
    */
   ownRevisions?: ReadonlySet<number>;
+  /**
+   * The revision of this scene that the command's base amounts to, when that is not simply the number in it. A node that
+   * does not have the base in its history says 0: whoever made the edit has seen none of what is here.
+   */
+  base?: number;
   /** Whether the thing an added item names is there. Asked only on the node, which is the one that can know. */
   checkTarget?: (target: SceneTarget) => SceneTargetRefusal | undefined;
 }
 
+type WithoutCursor<T> = T extends unknown ? Omit<T, "cursor"> : never;
+/** What the rules decide about a command. Its cursor exists once a node has written it down. */
+export type SceneCommandVerdict = WithoutCursor<SceneCommandOutcome>;
+
 /** The revision a command made, or `undefined` when it made none. */
-export function revisionMadeBy(outcome: SceneCommandOutcome): number | undefined {
+export function revisionMadeBy(outcome: SceneCommandVerdict): number | undefined {
   if (outcome.status === "rejected") return undefined;
   return outcome.status === "conflict" || outcome.changed ? outcome.revision : undefined;
 }
@@ -449,7 +465,8 @@ function addItem(
   if (work.items.has(command.itemId) || work.removedItems.has(command.itemId)) {
     throw new Refusal("ITEM_EXISTS", "an item by that id is, or was, on this scene");
   }
-  if (command.baseRevision < state.retainedFrom) {
+  // By the number in the base, whatever history it is from: past this point a repeat of it would still be on record.
+  if (revisionOfCursor(command.base) < state.retainedFrom) {
     throw new Refusal("BASE_EXPIRED", "this addition is older than the changes this node keeps; add it again");
   }
   if (work.items.size >= WORKSPACE_LIMITS.itemsPerScene) {
@@ -596,19 +613,18 @@ export function applySceneCommand(
   state: SceneState,
   command: SceneCommand,
   context: SceneEditContext,
-): { state: SceneState; outcome: SceneCommandOutcome } {
+): { state: SceneState; outcome: SceneCommandVerdict } {
   const { commandId } = command;
+  const named = revisionOfCursor(command.base);
   const work = begin(state, {
-    base: command.baseRevision,
+    // A revision this scene has not reached is one of another history, and says nothing about this one.
+    base: context.base ?? (named > state.revision ? 0 : named),
     commandId,
     clientId: context.clientId,
     at: context.at,
     own: context.ownRevisions,
   });
   try {
-    if (command.baseRevision > state.revision) {
-      throw new Refusal("REVISION_AHEAD", "this edit was made against a revision this scene never had; take a fresh snapshot");
-    }
     run(state, work, command, context);
   } catch (cause) {
     if (!(cause instanceof Refusal)) throw cause;
@@ -707,12 +723,13 @@ export function itemsInOrder(state: Pick<SceneState, "items">): SceneItem[] {
   return [...state.items.values()].sort((a, b) => a.z - b.z || (a.itemId < b.itemId ? -1 : 1));
 }
 
-export function sceneSnapshotOf(state: SceneState, ids: Pick<SceneSnapshot, "sceneId" | "workspaceId">): SceneSnapshot {
+export function sceneSnapshotOf(state: SceneState, at: Pick<SceneSnapshot, "sceneId" | "workspaceId" | "cursor">): SceneSnapshot {
   return {
     v: 1,
-    sceneId: ids.sceneId,
-    workspaceId: ids.workspaceId,
+    sceneId: at.sceneId,
+    workspaceId: at.workspaceId,
     revision: state.revision,
+    cursor: at.cursor,
     retainedFrom: state.retainedFrom,
     items: itemsInOrder(state),
     groups: [...state.groups.values()],
@@ -721,10 +738,11 @@ export function sceneSnapshotOf(state: SceneState, ids: Pick<SceneSnapshot, "sce
   };
 }
 
-export function sceneStateOf(snapshot: SceneSnapshot): SceneState {
+export function sceneStateOf(snapshot: SceneSnapshot): ConfirmedScene {
   return {
     ...EMPTY_SCENE,
     revision: snapshot.revision,
+    cursor: snapshot.cursor,
     retainedFrom: snapshot.retainedFrom,
     items: new Map(snapshot.items.map((item) => [item.itemId, item])),
     groups: new Map(snapshot.groups.map((group) => [group.groupId, group])),
@@ -735,12 +753,12 @@ export function sceneStateOf(snapshot: SceneSnapshot): SceneState {
 }
 
 /**
- * Bring a state up to date. A delta that starts after the state's revision cannot be used and answers `undefined`; one
- * that ends at or before it holds nothing new.
+ * Bring a scene up to date. A delta that ends where the scene is holds nothing new. One that starts anywhere else cannot
+ * be used and answers `undefined`: whether two cursors are of one history is not for a client to say.
  */
-export function applySceneDelta(state: SceneState, delta: SceneDelta): SceneState | undefined {
-  if (delta.from > state.revision) return undefined;
-  if (delta.revision <= state.revision) return state;
+export function applySceneDelta(state: ConfirmedScene, delta: SceneDelta): ConfirmedScene | undefined {
+  if (delta.cursor === state.cursor) return state;
+  if (delta.from !== state.cursor) return undefined;
   const items = new Map(state.items);
   const groups = new Map(state.groups);
   const conflicts = new Map(state.conflicts);
@@ -753,6 +771,7 @@ export function applySceneDelta(state: SceneState, delta: SceneDelta): SceneStat
   return {
     ...state,
     revision: delta.revision,
+    cursor: delta.cursor,
     retainedFrom: delta.retainedFrom,
     items,
     groups,
