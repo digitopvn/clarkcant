@@ -404,7 +404,7 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const searchResponse = await handleSearchRoutes({ services, request, segments });
   if (searchResponse !== undefined) return searchResponse;
 
-  const memoryControlResponse = handleMemoryControlRoutes({ services, request, segments });
+  const memoryControlResponse = await handleMemoryControlRoutes({ services, request, segments });
   if (memoryControlResponse !== undefined) return memoryControlResponse;
   const memoryResponse = handleMemoryRoutes({ services, request, segments });
   if (memoryResponse !== undefined) return memoryResponse;

@@ -4,18 +4,17 @@ import {
 } from "@clarkcant/contracts";
 import {
   type MemoryRecordInput, type MemoryRevisionCause, type ProjectRecord,
-  clearForgotten, countEarlierRevisions, deleteMemoryRecord, forgottenAt, getConversation, getMemoryRecord, getProject,
-  insertMemoryRecord, listLearnedNames, listMemoryRecords, listMemoryRevisions, listProjects, markForgotten, saveMemoryVersion,
+  clearForgotten, countEarlierRevisions, deleteMemoryRecord, forgetLeftOutText, forgottenAt, getConversation, getMemoryRecord, getProject,
+  insertMemoryRecord, listLearnedNames, listMemoryRecords, listMemoryRevisions, listProjects, markForgotten, memoryState, saveMemoryVersion,
   takeMemoryRevisions, touchMemoryState, transaction, updateMemoryRecord, upsertProject, versionedMemoryNotes,
 } from "@clarkcant/storage";
 
 import { dropName, liveProject, writeName, type LearnedNameDeps } from "./learned-names.ts";
-import { forgetNotes, forgetWords, forgottenProjectNamed } from "./memory-forgetting.ts";
+import { aboutProject, forgetNotes, forgetWords, forgottenProjectNamed, PROJECT_NAME_MIN_CHARS } from "./memory-forgetting.ts";
 import { keepCurrentVersion, VERSIONS_KEPT } from "./memory-learning.ts";
 import { conversationTitles, toRecord } from "./memory.ts";
 import { carriesSecret, learnedNameDigest, noteDigest, projectDigest, projectNameDigest, readsAsPermission, type Related, relatedTexts } from "./memory-words.ts";
 import { nameKey } from "./project-aliases.ts";
-import { projectNameMatcher } from "./project-name.ts";
 
 /**
  * What the owner does to the notes themselves: write one, correct one, take everything about a project away, and carry
@@ -136,19 +135,16 @@ export function forgetProject(deps: LearnedNameDeps, projectId: string): { notes
       ...(project === undefined ? [] : [project.name, ...project.aliases]),
       ...learned.flatMap((row) => [row.projectName, row.heard]),
       ...[...live, ...earlier].flatMap((note) => (note.projectId === projectId && note.projectName !== undefined ? [note.projectName] : [])),
-    ].filter((name) => name.trim().length >= 3);
+    ].filter((name) => name.trim().length >= PROJECT_NAME_MIN_CHARS);
     if (named.length === 0) return undefined;
-    // A note that only mentions it by name is about it too, whether or not anything said so when it was written.
-    const about = (note: MemoryRecordInput): boolean => {
-      if (note.projectId === projectId) return true;
-      const mentions = projectNameMatcher(note.text);
-      return named.some(mentions);
-    };
-    const removed = live.filter(about);
+    const about = aboutProject(projectId, named);
+    const removed = live.filter((note) => about(note));
     for (const note of removed) deleteMemoryRecord(db, principalId, note.memoryId);
-    forgetNotes(db, principalId, [...new Map([...earlier, ...live].filter(about).map((note) => [note.memoryId, note])).values()], at);
+    forgetNotes(db, principalId, [...new Map([...earlier, ...live].filter((note) => about(note)).map((note) => [note.memoryId, note])).values()], at);
     // A note that no longer speaks of it can have done so before. Those words go as well, and the note stays.
     forgetWords(db, principalId, takeMemoryRevisions<MemoryRecordInput>(db, principalId, (was) => "memoryId" in was && about(was)), at);
+    // What a check showed as left out goes too, though it never became a note.
+    forgetLeftOutText(db, principalId, (text) => about({ text }));
     for (const row of learned) dropName(deps, row);
     const aliases = getProject(db, projectId)?.aliases ?? [];
     if (project !== undefined && aliases.length > 0) {
@@ -191,13 +187,32 @@ export function exportMemory(deps: LearnedNameDeps): MemoryFile {
   });
 }
 
+/** How long reading a file works before the node gets to answer somebody else. */
+const IMPORT_TURN_MS = 20;
+/** Times it starts over because the notes changed meanwhile, before it finishes without letting go. */
+const IMPORT_RESTARTS = 3;
+
+/** Lets the node do its other work once a turn is used up. */
+function takingTurns(): () => Promise<void> | undefined {
+  let since = performance.now();
+  return () => performance.now() - since < IMPORT_TURN_MS ? undefined : new Promise((resolve) => {
+    setImmediate(() => {
+      since = performance.now();
+      resolve();
+    });
+  });
+}
+
 /**
  * Add what a file holds to what is here.
  *
  * A file never replaces or removes anything, and never returns what the owner removed on this node. What it brought is
  * one version the owner can go back from. Every row left out is counted by its reason.
+ *
+ * Deciding about thousands of rows takes seconds, so it takes turns with the node's other work and writes nothing until
+ * it is done. A note the owner changed in between makes it decide again.
  */
-export function importMemory(deps: LearnedNameDeps, file: MemoryFile): MemoryImportResult {
+export async function importMemory(deps: LearnedNameDeps, file: MemoryFile): Promise<MemoryImportResult> {
   const { projects: { db, now }, principalId } = deps;
   const skipped = new Map<MemoryLeftOutReason, number>();
   const skip = (reason: MemoryLeftOutReason): void => { skipped.set(reason, (skipped.get(reason) ?? 0) + 1); };
@@ -207,14 +222,18 @@ export function importMemory(deps: LearnedNameDeps, file: MemoryFile): MemoryImp
     return matches.length === 1 ? matches[0] : undefined;
   };
   const purged = (name: string, at: string): boolean => (forgottenAt(db, principalId, projectNameDigest(name)) ?? "") >= at;
+  const turn = takingTurns();
 
-  const notes = transaction(db, () => {
+  const readNotes = async (letGo: boolean): Promise<number | undefined> => {
     const at = now();
+    const { changeCount } = memoryState(db, principalId);
     const current = listMemoryRecords(db, { principalId });
     const added: MemoryRecordInput[] = [];
     const standing = relatedTexts<MemoryRecordInput>((note) => note.text);
     for (const note of current) standing.add(note);
+    skipped.clear();
     for (const row of file.notes) {
+      if (letGo) await turn();
       const text = row.text.trim();
       const note: MemoryRecordInput = {
         memoryId: deps.projects.newId("mem"), principalId, conversationId: row.scope === "conversation" ? row.conversationId ?? "" : FROM_FILE,
@@ -230,16 +249,24 @@ export function importMemory(deps: LearnedNameDeps, file: MemoryFile): MemoryImp
       added.push(project === undefined ? note : { ...note, projectId: project.projectId, projectName: project.name });
       standing.add(note);
     }
-    if (added.length > 0) {
-      keepCurrentVersion(db, principalId, current, at);
-      for (const note of added) insertMemoryRecord(db, note);
-      saveMemoryVersion(db, principalId, { cause: "imported", at, keep: VERSIONS_KEPT });
-    }
-    return added.length;
-  });
+    return transaction(db, () => {
+      const moved = memoryState(db, principalId).changeCount !== changeCount ||
+        added.some((note) => note.scope === "conversation" && !conversationExists(deps, note.conversationId));
+      if (moved) return undefined;
+      if (added.length > 0) {
+        keepCurrentVersion(db, principalId, current, at);
+        for (const note of added) insertMemoryRecord(db, note);
+        saveMemoryVersion(db, principalId, { cause: "imported", at, keep: VERSIONS_KEPT });
+      }
+      return added.length;
+    });
+  };
+  let notes: number | undefined;
+  for (let start = 0; notes === undefined; start += 1) notes = await readNotes(start < IMPORT_RESTARTS);
 
   let names = 0;
   for (const row of file.names) {
+    await turn();
     const project = projectNamed(row.project);
     if (forgottenAt(db, principalId, learnedNameDigest(row.heard, row.project)) !== undefined || purged(row.project, row.at)) skip("forgotten");
     else if (project === undefined || liveProject(deps.projects, project.projectId) === undefined) skip("no-project");

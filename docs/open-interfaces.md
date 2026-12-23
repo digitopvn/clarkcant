@@ -924,18 +924,25 @@ corrected name is a spelling the owner put right and the one approved project it
 | POST | `/memory/forget-project` | `{ projectId }`: its notes, their earlier versions and its corrected names. **Person-only** |
 
 - **Only the owner's own words.** The `remember` tool keeps a note only when the owner's message says it, and refuses
-  one that rests on tool output, a page, a widget, another person in a channel, another machine or a reply of Clark's.
+  one that rests on tool output, a page, a widget, another person in a channel, another machine, a program using the API
+  or a reply of Clark's. Quoted, fenced and pasted text in a message is not the owner speaking, and neither is the text
+  beside a request to translate, sum up or answer it. While learning is not on, the owner also has to ask for it. "Do not
+  remember this" holds for that message, and right after a message it holds for the one before: a note just kept from it
+  is removed.
 - **A password or key is never kept.** `remember` cuts it out before anything is stored. Learning, Settings and an import
-  leave out the whole sentence, and do the same for an e-mail address, a phone number or a private folder.
+  leave out the whole sentence, and do the same for an e-mail address, a phone number or a private folder. One said in
+  plain words ("my PIN is ...") is refused by `remember` and learning; Settings and an import recognise only its shape.
 - **Learning is off until the owner turns it on**, with the preference `memory.learning`,
-  `{ mode: "off" | "on" | "paused", dailyTokens: 5000 | 20000 | 60000 }`. A reading then sends the owner's new sentences,
-  and the notes they touch, to the node's background model. The model has no tools and can only point at a sentence.
+  `{ mode: "off" | "on" | "paused", dailyTokens: 5000 | 20000 | 60000 }`. A reading then sends the owner's sentences
+  that were not read yet, from before it was turned on as well, and the notes they touch, to the node's background model. The model has no tools and can only point at a sentence.
   The node checks each choice against the notes as they are at that moment, and a note the owner asked for, wrote or
   changed is never replaced.
 - **A reading that fails, is stopped, or meets a change the owner made meanwhile changes nothing.** While nothing can
   be read, `now` says why: too little is new, the day's tokens are used, the computer is on battery, or work is running.
 - **Removed means removed.** Only a mark without the words stays, so a later reading, an import or an earlier set of
-  notes does not bring it back. The owner writing it again does.
+  notes does not bring it back. The owner writing it again does. The conversation keeps the message it came from until
+  that is deleted. A backup made earlier still holds the note, and so does the model's own record of turns it answered
+  while the note was there; a later turn is not given it again.
 - **A note never grants anything.** A file that carries a permission is refused, a sentence about what Clark may do
   without asking is left out, and nothing here reads or changes a permission.
 
