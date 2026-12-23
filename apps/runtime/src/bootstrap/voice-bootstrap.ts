@@ -59,6 +59,7 @@ import { accumulateAnswerText, spokenAnswer } from "../voice-answer.ts";
 import { imageClarification } from "../voice-image-correction.ts";
 import { learnedNameDeps, nameOfferTurn, noteHeardName } from "../heard-name-offer.ts";
 import { correctHeardName } from "../learned-names.ts";
+import { agentsNamedIn } from "../coding-agents/discovery.ts";
 import { spokenSymbolTurn } from "../spoken-symbol-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
@@ -454,7 +455,8 @@ export async function answerSpokenSentence(
       ? websiteCaptureTurn(services, services.runtime.identity.ownerPrincipalId, text, symbolSignal) : {}),
     ...(clarification || voiceProject ? {} : readmeImagesTurn(services, services.runtime.identity.ownerPrincipalId, text, attachmentRefs)),
     ...(voiceProject ? {} : websiteRetakeTurn(services, services.runtime.identity.ownerPrincipalId, text, websiteReview)),
-    ...(voiceProject || (!attachmentRefs?.length && !websiteReview && !clarification)
+    // Work for an agent the person named is asked about once, by the call that starts it, with the same card.
+    ...(voiceProject || (!attachmentRefs?.length && !websiteReview && !clarification && agentsNamedIn(services.codingAgents?.agents ?? [], text).length === 0)
       ? spokenSymbolTurn(services, text, symbolCollisions, symbolSignal, voiceProject) : {}),
     ...(voiceProject ? {} : symbolEditTurn(services, services.runtime.identity.ownerPrincipalId, text,
       symbolEdit ?? symbolEditAttempt(services.conductor, conversationId, text), symbolSignal)),

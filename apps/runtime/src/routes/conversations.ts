@@ -122,9 +122,10 @@ import {
 } from "../channels/channel-tool-gate.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
-  type InteractionDeps, answerQuestion, askQuestionAgain, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
+  type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
 } from "../interactions.ts";
 import { answerWorkQuestion, workCancellationTurn } from "../work-cancellation.ts";
+import { answerAgentSymbol } from "../coding-agents/start.ts";
 import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
 import { packageResourceGrant } from "../package-resources.ts";
@@ -746,7 +747,7 @@ export function interactionDepsFor(
  * answer's shape: an utterance has already been matched against the question's own options before it arrives here.
  */
 export async function answerQuestionForNode(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects"> & Partial<Pick<NodeServices, "taskDispatch" | "codingAgents">>,
   input: {
     conversationId: string;
     principal: { principalId: string; kind: "user"; nodeId: string };
@@ -765,6 +766,7 @@ export async function answerQuestionForNode(
 ): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
   const deps = interactionDepsFor(services, input.conversationId);
   if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
+  if (input.questionId.startsWith(AGENT_SYMBOL_QUESTION)) return answerAgentSymbol(services, deps, input);
   if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
   const answered = answerQuestion(deps, input.questionId, {
     text: input.text,

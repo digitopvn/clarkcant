@@ -150,7 +150,9 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
       const locale = preferredAppIntentLocale(conductor, owner);
       const text = agentTexts(locale);
       const parkedReason = text.startParked(name);
-      const effect = text.startEffect({ agent: name, posture, project: project.name, goal: task.goal, review });
+      const effect = text.startEffect({
+        agent: name, posture, project: project.name, branch: work.pinnedBranch.branch, goal: task.goal, inputs: (work.inputs ?? []).map(({ label }) => label), review,
+      });
       if (!applyTaskEvent(conductor, taskId, "run.needs_approval", { parkedReason }).ok) {
         if (getTask(db, taskId)?.state === "cancel_requested") await seam.refuse(job, { code: "stopped-before-start" });
         return;
