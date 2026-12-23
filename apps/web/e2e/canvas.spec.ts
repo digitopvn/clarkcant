@@ -137,6 +137,10 @@ function widget({ db, node }: Bench, conversationId: string, name: string, defin
   return { kind: "widget", nodeId, instanceId, conversationId };
 }
 
+/** The package whose widget runs in a frame, installed the way a person installs it. Without it the widget is one that is off. */
+const installFrames = (bench: Bench): Promise<unknown> =>
+  bench.api("POST", "/packages/install", { packageId: "com.example.frame-widget", version: "1.0.0", localDigest: "sha256:frame-widget-digest" });
+
 const lease = ({ db }: Bench, instanceId: string): string | undefined =>
   (db.prepare("SELECT owner_token AS token FROM widget_live_owners WHERE instance_id = ?").get(instanceId) as { token: string } | undefined)?.token;
 
@@ -155,6 +159,7 @@ const focused = (page: Page): Promise<string> =>
 test("a mini-app goes from chat to the canvas, on its own, beside the chat and back without starting again", async ({ bench }) => {
   const { page } = bench;
   await page.setViewportSize({ width: 1440, height: 900 });
+  await installFrames(bench);
   await openApp(bench);
   await send(page, "widget cách ly");
   await page.locator("[data-open-live]").last().click();
@@ -211,7 +216,8 @@ test("opens however it is asked, and closing it cancels nothing and loses nothin
   const conversationId = await conversation(bench, "Kế hoạch mở quán");
   await seed(bench, [{ id: "note", title: "Việc cần nhớ", note: "Gọi thợ điện", x: 0, y: 0 }]);
   await openApp(bench);
-  // Nothing to put on it was made in this conversation, and there is a canvas all the same: it says so in the header.
+  // This browser never opened it, and the header says all the same that there is something on it.
+  await expect(page.locator("[data-canvas-mark]")).toBeVisible();
   await send(page, "mở canvas");
   await expect(canvas(page)).toBeVisible();
   const close = async (): Promise<void> => {
@@ -278,6 +284,7 @@ test("a reply that arrives while the canvas is in use moves neither the view nor
 test("twenty frames, six of which cannot run, come back with no more than eight running", async ({ bench }, info) => {
   const { page } = bench;
   await page.setViewportSize({ width: 1440, height: 900 });
+  await installFrames(bench);
   const conversationId = await conversation(bench, "Hai mươi khung");
   const kind = (index: number): [string, object] =>
     index % 7 === 3 ? ["com.example.gone.main@1", { title: `Đang tắt ${String(index)}` }] : index % 7 === 5 ? ["canvas.hologram@9", { title: `Bản mới ${String(index)}` }] : ["com.example.frame-widget.main@1", { title: `Khung ${String(index)}` }];
@@ -402,8 +409,8 @@ test("everything is done from the keyboard, without movement and without a micro
   await expect(canvas(page)).toBeVisible();
   await expect(page.getByRole("region", { name: "Canvas" })).toBeVisible();
   expect(await focused(page)).toBe("Canvas");
-  const said = page.locator("[data-canvas-said]");
-  expect(await said.evaluate((element) => element.closest("[role='status'], [aria-live]") !== null).catch(() => true)).toBe(true);
+  // Inside the region a screen reader is told about, wherever the sentence is asked for below.
+  const said = page.locator("[data-canvas] [role='status'] [data-canvas-said]");
 
   // Make two notes, each with words, a name and a place of its own.
   for (const [words, name] of [["Sơn tường", "Việc tuần này"], ["Mua bàn ghế", "Mua sắm"]] as const) {
@@ -584,9 +591,10 @@ test.describe("on a phone", () => {
 test("turned off in Settings there is only the chat, which does everything; turned on again the canvas is as it was", async ({ bench }) => {
   const { page } = bench;
   await page.setViewportSize({ width: 1440, height: 900 });
+  await installFrames(bench);
   await seed(bench, [{ id: "kept", title: "Giữ lại", note: "vẫn còn", x: 0, y: 0 }]);
   await openApp(bench);
-  await expect(page.locator("[data-canvas-mark]")).toBeHidden({ timeout: 1_000 }).catch(() => undefined);
+  await expect(page.locator("[data-canvas-mark]")).toBeVisible();
   await page.keyboard.press("Control+Backslash");
   await expect(item(page, "sitem_kept")).toBeVisible();
   const setting = page.locator("[data-canvas-settings]").getByRole("switch");
