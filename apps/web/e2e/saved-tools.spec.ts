@@ -292,7 +292,7 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   const question = page.getByRole("heading", { name: "Bạn muốn mở công cụ nào cho “khảo sát”?" });
   await expect(question).toBeFocused();
   await expect(page.locator("[data-saved-tool-open]")).toHaveCount(2);
-  await page.screenshot({ path: testInfo.outputPath("which-one.png") });
+  await page.screenshot({ path: testInfo.outputPath("which-one.png"), animations: "disabled" });
   await page.locator("[data-saved-tool-open]", { hasText: "bản sao" }).click();
   await expect(page.locator("[data-saved-tools] h3")).toHaveText("Khảo sát kho (bản sao)");
   await page.locator("[data-widget-library-back]").click();
@@ -321,7 +321,7 @@ test("a tool is changed, compared and restored after the node restarts, then ope
   await conflict.getByLabel("1 EUR bằng bao nhiêu VND?").fill("27000");
   await button(page, "rate").click();
   await expect(page.locator('[data-saved-tool-readiness="ready"]')).toBeVisible();
-  await expect(field(page, "data-2", "cost")).toContainText("33493500");
+  await expect(field(page, "data-2", "cost")).toContainText("1,240.50 → 33.493.500");
   await page.screenshot({ path: testInfo.outputPath("rate.png"), fullPage: true });
   await button(page, "open").click();
   const view = page.locator("[data-layout-root]").last();
