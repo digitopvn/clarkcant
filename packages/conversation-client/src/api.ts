@@ -140,6 +140,7 @@ import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type Bro
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import { playVoicePreview } from "./voice-preview.ts";
+import { createMemoryApi, type MemoryApi } from "./memory/memory-api.ts";
 import { createWorkspaceApi, type WorkspaceApi } from "./workspace/workspace-api.ts";
 
 import {
@@ -1124,6 +1125,9 @@ export class GatewayClient {
     this.#call(method, path, body, { ...init, signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
   );
 
+  /** What the owner does with what Clark remembers. Reading the notes is `listMemories`. */
+  readonly memory: MemoryApi = createMemoryApi((method, path, body) => this.#call(method, path, body));
+
   readonly #appVersion: string | undefined;
   readonly #session: BrowserSession | undefined;
   /** The node's version as last asked: a lookup in flight, or one that answered. A failed lookup is never kept. */
@@ -1448,15 +1452,6 @@ export class GatewayClient {
   }
 
   /** Remove one, and say whether it went. */
-  async deleteMemory(memoryId: string): Promise<{ ok: true } | { ok: false; reason: string }> {
-    try {
-      await this.#call<unknown>("DELETE", `/memory/${encodeURIComponent(memoryId)}`);
-      return { ok: true };
-    } catch (cause) {
-      return { ok: false, reason: cause instanceof Error ? cause.message : "the node did not answer" };
-    }
-  }
-
   sendMessage(
     conversationId: string,
     text: string,

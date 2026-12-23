@@ -1,4 +1,4 @@
-import type { AppIntentLocale, MessageRecord } from "@clarkcant/contracts";
+import { type AppIntentLocale, type MessageRecord, SETTINGS_TAB_LABELS } from "@clarkcant/contracts";
 import type { UserMessageInput } from "@clarkcant/core";
 import { type HeardName, forgottenAt, insertHeardName, latestHeardName, latestMessages, listLearnedNames, listProjects } from "@clarkcant/storage";
 
@@ -174,8 +174,8 @@ function answerNameWord(deps: LearnedNameDeps, word: NameWord, conversationId: s
     ? `Remembered for this conversation only. “${heard}” means ${projectName} here.`
     : `Đã ghi nhớ, chỉ trong cuộc trò chuyện này. Ở đây “${heard}” là ${projectName}.`;
   return en
-    ? `Remembered. “${heard}” means ${projectName} in every conversation on this device. You can change this in Settings, under Memory.`
-    : `Đã ghi nhớ. Trên máy này, “${heard}” là ${projectName} ở mọi cuộc trò chuyện. Bạn có thể đổi trong Cài đặt, mục Trí nhớ.`;
+    ? `Remembered. “${heard}” means ${projectName} in every conversation on this device. You can change this in Settings, under ${SETTINGS_TAB_LABELS.memory.en}.`
+    : `Đã ghi nhớ. Trên máy này, “${heard}” là ${projectName} ở mọi cuộc trò chuyện. Bạn có thể đổi trong Cài đặt, mục ${SETTINGS_TAB_LABELS.memory.vi}.`;
 }
 
 const EN_REFUSAL = {

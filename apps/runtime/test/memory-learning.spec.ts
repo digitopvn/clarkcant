@@ -136,6 +136,15 @@ describe("what becomes of a model's proposals", () => {
     expect(memoryBrief(deps(), { principalId: node.principalId, conversationId: "conv_other" })).toContain("luôn dùng pnpm");
   });
 
+  it("names the conversation a note came from as the picker does, when nobody ever gave it a title", async () => {
+    node.choose();
+    node.conversation("conv_unnamed", "Conversation");
+    node.say("Chuẩn bị bản phát hành", { conversationId: "conv_unnamed" as never });
+    node.say("Tôi luôn viết ghi chú phát hành bằng tiếng Việt", { conversationId: "conv_unnamed" as never });
+    await check(node.learning(scriptedReader(keep("ghi chú phát hành"))));
+    expect(node.notes()).toMatchObject([{ sourceTitle: "Chuẩn bị bản phát hành" }]);
+  });
+
   it("refuses anything the owner did not say: a new sentence, a missing one, or words that are not in it", async () => {
     node.choose();
     node.say("We always deploy on Tuesday");

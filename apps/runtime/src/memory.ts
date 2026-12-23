@@ -24,6 +24,7 @@ import {
   type MemoryRecordInput,
 } from "@clarkcant/storage";
 
+import { conversationLabel } from "./composer-suggestions.ts";
 import { forgetNotes, ownText } from "./memory-forgetting.ts";
 import { noteDigest, ownSentences, relationOf } from "./memory-words.ts";
 
@@ -118,13 +119,19 @@ export function listMemories(deps: MemoryDeps, principalId: string): MemoryRecor
   return listMemoryRecords(deps.db, { principalId }).map((row) => toRecord(row, titles(row.conversationId)));
 }
 
-/** A conversation's title for the words that say where something came from; nothing when it was deleted or has none. */
+/**
+ * What a conversation is called in the words that say where something came from; nothing when it was deleted.
+ *
+ * The same name the conversation picker shows, so a person finds it there: most are never given a title, and "you said
+ * this in “Conversation”" points at nothing.
+ */
 export function conversationTitles(db: Database): (conversationId: string) => string | undefined {
   const known = new Map<string, string | undefined>();
   return (conversationId) => {
     if (!known.has(conversationId)) {
-      const title = getConversation(db, conversationId)?.title?.trim();
-      known.set(conversationId, title ? redactSecrets(title).slice(0, 200) : undefined);
+      const conversation = getConversation(db, conversationId);
+      const label = conversation === undefined ? "" : redactSecrets(conversationLabel(db, conversationId, conversation.title)).slice(0, 200);
+      known.set(conversationId, label === "" ? undefined : label);
     }
     return known.get(conversationId);
   };

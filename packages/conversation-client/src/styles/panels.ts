@@ -107,7 +107,6 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 .cc-tool-why > summary { cursor: pointer; width: fit-content; color: var(--cc-text-tertiary); }
 .cc-tool-why > summary:hover { color: var(--cc-text); }
 .cc-tool-why[open] > summary { margin-bottom: var(--cc-space-xxs); }
-.cc-memory-empty > p { margin: 0; }
 /* The tool lists: a subgroup heading in sentence case under the section's capitals, then one row per tool. */
 .cc-tool-list-heading {
   margin: var(--cc-space-md) 0 var(--cc-space-xs); font-size: var(--cc-text-body-sm); font-weight: 600; color: var(--cc-text);

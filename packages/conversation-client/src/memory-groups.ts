@@ -1,4 +1,5 @@
 import type { MemoryKind, MemoryRecord, MemoryScope } from "@clarkcant/contracts";
+import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 
 /**
@@ -23,7 +24,7 @@ export interface MemoryRowView {
 	text: string;
 	kind: MemoryKind;
 	kindLabel: string;
-	/** Why it is here, in words: which conversation, or which message. */
+	/** Why it is here, in words: who put it there, and in which conversation. */
 	sourceLabel: string;
 	/** How long ago, computed. */
 	timeLabel: string;
@@ -60,17 +61,19 @@ export function scopeLabel(scope: MemoryScope, t: (key: MessageKey) => string): 
 }
 
 /**
- * Where it came from, by id.
+ * Where it came from, in words: which conversation, by the title it has in the list, or that the person wrote it.
  *
- * The id is shortened rather than shown in full, and the content of the message is never quoted: this row exists to
- * say where the thing came from so the person can go and look, not to show them their own words again.
+ * An id would say nothing to anyone, and the message is never quoted: the row already is the person's own sentence. A
+ * conversation that was deleted or never named is said as "a conversation" rather than given a made-up name.
  */
 export function sourceLabel(record: MemoryRecord, t: (key: MessageKey) => string): string {
-	const short = (value: string): string => (value.length <= 10 ? value : `${value.slice(0, 10)}…`);
-	if (record.sourceMessageId !== undefined) {
-		return t("widgets.memory.sourceMessage").replace("{id}", short(record.sourceMessageId));
-	}
-	return t("widgets.memory.sourceConversation").replace("{id}", short(record.sourceConversationId));
+	const origin = record.origin ?? "asked";
+	if (origin === "imported") return t("settings.memory.source.imported");
+	const source = record.sourceTitle === undefined
+		? t(`settings.memory.source.${origin}.untitled`)
+		: fillMessage(t(`settings.memory.source.${origin}`), { title: record.sourceTitle });
+	// Written already says it is the person's own hand.
+	return record.editedAt === undefined || origin === "written" ? source : fillMessage(t("settings.memory.source.edited"), { source });
 }
 
 export function memoryRow(record: MemoryRecord, now: string, t: (key: MessageKey) => string): MemoryRowView {
@@ -80,7 +83,8 @@ export function memoryRow(record: MemoryRecord, now: string, t: (key: MessageKey
 		kind: record.kind,
 		kindLabel: t(MEMORY_KIND_LABEL_KEY[record.kind]),
 		sourceLabel: sourceLabel(record, t),
-		timeLabel: timeLabel(record.at, now, t),
+		// When the person said it, which can be days before it was kept.
+		timeLabel: timeLabel(record.saidAt ?? record.at, now, t),
 		scopeLabel: scopeLabel(record.scope, t),
 	};
 }

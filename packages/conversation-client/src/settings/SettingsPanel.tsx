@@ -405,7 +405,7 @@ export function SettingsPanel({
           </>
         )}
         {tab === "devices" && <DevicesVoiceSettings client={client} prefs={prefs} facts={facts} />}
-        {tab === "memory" && <MemorySettings client={client} />}
+        {tab === "memory" && <MemorySettings client={client} prefs={prefs} />}
         {tab === "developer" && (
           <DeveloperSettings client={client} facts={facts} onOpenWidgetLibrary={openWidgetLibrary} />
         )}

@@ -144,7 +144,7 @@ describe("a name that was heard wrong", () => {
 
   it("answers in English when that is the owner's language, and keeps the spelling's own letters", async () => {
     setPreference({ db: services.runtime.db, now: () => services.conductor.now() }, {
-      principalId: deps().principalId, key: "experience.language", value: "en", scope: "global", source: "owner-command",
+      principalId: deps().principalId, key: "experience.language", value: "en", scope: "global", source: "user",
     });
     repository("đám-mây");
     expect(await say("Find the project Dam May.")).toContain("couldn't verify");

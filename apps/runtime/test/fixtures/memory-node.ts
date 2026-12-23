@@ -72,14 +72,14 @@ export function openMemoryNode(dir: string, startAt = Date.now()) {
       sequence += 1;
       const messageId = `msg_${String(clock)}_${String(sequence)}`;
       appendMessage(db, {
-        messageId, conversationId: "conv_week", role: "user", authorNodeId: identity.nodeId, blocks: [{ type: "text", content: text }],
+        messageId, conversationId: "conv_week", role: "user", authorNodeId: identity.nodeId, blocks: [{ type: "text", format: "plain", content: text, streaming: false }],
         createdAt: now() as never, delivery: "accepted", surface: "composer", origin: "person", ...over,
       }, 10_000 + sequence);
       return messageId;
     },
     choose(choice: Partial<MemoryLearningPreference> = {}): void {
       writeRegisteredPreference({ db, now: now as never }, {
-        principalId, key: MEMORY_LEARNING_PREFERENCE, value: { mode: "on", dailyTokens: 20_000, ...choice }, source: "direct-ui",
+        principalId, key: MEMORY_LEARNING_PREFERENCE, value: { mode: "on", dailyTokens: 20_000, ...choice }, source: "user",
       });
     },
     learning(reader: MemoryReader | undefined, over: Partial<MemoryLearningDeps> = {}) {

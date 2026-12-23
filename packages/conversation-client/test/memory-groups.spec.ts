@@ -9,8 +9,8 @@ import { MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
  * How a remembered thing reads.
  *
  * The labels are computed from the record rather than written down beside it, because a fixed word for a moving
- * fact is wrong within a day. And the source names an id rather than quoting the message: the row exists so
- * somebody can go and look at where something came from, not so their own words are shown back to them.
+ * fact is wrong within a day. And the source is a conversation somebody can go and look at, in the words the list of
+ * conversations uses: an id says nothing to anyone, and the row already is the person's own sentence.
  */
 
 /** The Vietnamese catalog lookup, standing in for `useT()` since these are plain-function tests. */
@@ -50,16 +50,35 @@ describe("what a record says about itself", () => {
     expect(scopeLabel("conversation", t)).toBe("Chỉ cuộc trò chuyện này");
   });
 
-  it("the source names where it came from without quoting it", () => {
-    const fromMessage = sourceLabel(record({ sourceMessageId: "msg_abcdefghijklm" }), t);
-    // The id, shortened. A full id is noise in a row; no id at all would make the source unverifiable.
-    expect(fromMessage.startsWith("từ tin nhắn msg_")).toBe(true);
-    expect(fromMessage).not.toContain("ghijklm");
-    expect(fromMessage).not.toContain("SQLite");
+  it("the source says who put it there and in which conversation, in words and without an id or a quote", () => {
+    const titled = { sourceMessageId: "msg_abcdefghijklm", sourceTitle: "Đổi sang SQLite?" };
+    const labels = [
+      sourceLabel(record({ ...titled, origin: "learned" }), t),
+      sourceLabel(record({ ...titled, origin: "asked" }), t),
+      sourceLabel(record({ ...titled, origin: "asked", editedAt: NOW }), t),
+      sourceLabel(record({ ...titled, origin: "written", editedAt: NOW }), t),
+      // The conversation was deleted, or never had a name.
+      sourceLabel(record({ origin: "learned" }), t),
+      sourceLabel(record({ origin: "written", sourceConversationId: "settings" }), t),
+      sourceLabel(record({ origin: "imported", sourceConversationId: "file" }), t),
+      // From a node that does not say who put it there.
+      sourceLabel(record(), t),
+    ];
+    expect(labels).toEqual([
+      "bạn nói trong “Đổi sang SQLite?”",
+      "Clark ghi lại trong “Đổi sang SQLite?”",
+      "Clark ghi lại trong “Đổi sang SQLite?”, bạn đã sửa",
+      "bạn tự viết, từ “Đổi sang SQLite?”",
+      "bạn nói trong một cuộc trò chuyện",
+      "bạn tự viết",
+      "từ tệp bạn đã thêm",
+      "Clark ghi lại trong một cuộc trò chuyện",
+    ]);
+    for (const label of labels) expect(label).not.toMatch(/msg_|conv_|cho node cục bộ/u);
+  });
 
-    const fromConversation = sourceLabel(record(), t);
-    expect(fromConversation.startsWith("từ phiên conv_")).toBe(true);
-    expect(fromConversation).not.toContain("SQLite");
+  it("the date is when the person said it, not when it was kept", () => {
+    expect(memoryRow(record({ origin: "learned", saidAt: "2026-09-16T12:00:00.000Z" }), NOW, t).timeLabel).toBe("3 ngày trước");
   });
 });
 

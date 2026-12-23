@@ -21,9 +21,10 @@ import { VOICE_CSS } from "./styles/voice.ts";
 import { PANELS_CSS } from "./styles/panels.ts";
 import { THEME_LAB_CSS } from "./styles/theme-lab.ts";
 import { DESKTOP_CONTEXT_CSS } from "./styles/desktop-context.ts";
+import { MEMORY_CSS } from "./styles/memory.ts";
 import { WEB_ACCESS_CSS } from "./styles/web-access.ts";
 
 export const APP_CSS = `
 @layer base, timeline, cards, composer, voice, panels;
-${REGISTERED_PROPERTIES_CSS}${BASE_CSS}${TIMELINE_CSS}${CARDS_CSS}${COMPOSER_CSS}${VOICE_CSS}${PANELS_CSS}${DESKTOP_CONTEXT_CSS}${THEME_LAB_CSS}${WEB_ACCESS_CSS}
+${REGISTERED_PROPERTIES_CSS}${BASE_CSS}${TIMELINE_CSS}${CARDS_CSS}${COMPOSER_CSS}${VOICE_CSS}${PANELS_CSS}${DESKTOP_CONTEXT_CSS}${MEMORY_CSS}${THEME_LAB_CSS}${WEB_ACCESS_CSS}
 `;
