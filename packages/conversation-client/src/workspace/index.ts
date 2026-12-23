@@ -24,3 +24,4 @@ export {
   type TextStorage,
 } from "./scene-drafts.ts";
 export { newSceneGroupId, newSceneItemId, newWorkspaceClientId, workspaceClientId } from "./workspace-ids.ts";
+export { letGoOfKept } from "./offline-cache.ts";

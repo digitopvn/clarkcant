@@ -7,6 +7,7 @@ import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import type { SignInRefusal, WebAccessPhase } from "./web-access.ts";
+import { KeptCopyView } from "./workspace/projection/kept-copy.tsx";
 
 /** The command that makes a code, spelled once: the sign-in screen and Settings both show it. */
 export const SIGN_IN_COMMAND = "clarkcant web code";
@@ -88,11 +89,14 @@ function WebAccessMessage({ phase, onSignIn, onRetry, onReload }: Omit<WebSignIn
       return <SignInForm ended={phase.ended} refusal={phase.refusal} onSignIn={onSignIn} />;
     case "unreachable":
       return (
-        <Notice title={t("webAccess.unreachable.title")} body={t("webAccess.unreachable.body")}>
-          <button type="button" className="cc-chip" data-web-access-retry="true" onClick={onRetry}>
-            {t("webAccess.retry")}
-          </button>
-        </Notice>
+        <>
+          <Notice title={t("webAccess.unreachable.title")} body={t("webAccess.unreachable.body")}>
+            <button type="button" className="cc-chip" data-web-access-retry="true" onClick={onRetry}>
+              {t("webAccess.retry")}
+            </button>
+          </Notice>
+          <KeptCopyView />
+        </>
       );
     case "page-too-old":
       return (

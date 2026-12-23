@@ -73,14 +73,6 @@ export function saveDraft(
   }
 }
 
-export function forgetSavedDraft(storage = tabStorage()): void {
-  try {
-    storage?.removeItem(KEY);
-  } catch {
-    // Denied storage never held one.
-  }
-}
-
 /** The chips a reopened page starts with. One the node had stored is `checking` until the node says it still has it. */
 export function rememberedChips(saved: SavedDraft | undefined): AttachmentChip[] {
   return (saved?.files ?? []).map(({ attachmentId, ...file }, index) => ({

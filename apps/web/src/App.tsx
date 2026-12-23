@@ -14,8 +14,8 @@ import {
   WebConnecting,
   WebSignIn,
   desktopBridge,
-  forgetSavedDraft,
   installStyles,
+  letGoOfKept,
   readStoredTheme,
   resolveTheme,
   sessionFromBridge,
@@ -140,14 +140,13 @@ export function App(): ReactElement {
   );
 
   /*
-   * Someone took this browser's access away, or its owner left: what it was writing does not stay behind on it. A
-   * session that only ran out leaves the draft for the person to come back to.
+   * Someone took this browser's access away, or its owner left: nothing it was writing or had kept stays behind on it.
+   * A session that only ran out leaves the drafts for the person to come back to.
    */
   const endedBy = web.phase.kind === "signed-out" ? web.phase.ended : undefined;
   useEffect(() => {
-    if (endedBy !== "revoked" && endedBy !== "signed-out") return;
-    forgetSavedDraft();
-    window.sessionStorage.removeItem(CONVERSATION_KEY);
+    if (endedBy !== undefined) return letGoOfKept(endedBy);
+    return undefined;
   }, [endedBy]);
 
   // Nothing below is mounted before this browser is let in, so no request is made with nothing to show for itself.

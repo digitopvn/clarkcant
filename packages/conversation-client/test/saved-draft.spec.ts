@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AttachmentChip } from "../src/attachments.ts";
-import { forgetSavedDraft, readSavedDraft, rememberedChips, saveDraft } from "../src/saved-draft.ts";
+import { readSavedDraft, rememberedChips, saveDraft } from "../src/saved-draft.ts";
 
 /** The message being written, through a reload or a sign-in. */
 
@@ -59,13 +59,10 @@ describe("a message kept while it is written", () => {
     expect(readSavedDraft(undefined, storage)?.text).toBe("chưa có cuộc trò chuyện");
   });
 
-  it("goes when the composer is empty and when the browser's access is taken away", () => {
+  it("goes when the composer is empty", () => {
     const { storage, kept } = tab();
     saveDraft({ conversationId: "conv_1", text: "x", chips: [] }, storage);
     saveDraft({ conversationId: "conv_1", text: "", chips: [{ ...LOCAL, state: "failed", reason: "too large" }] }, storage);
-    expect(kept.size).toBe(0);
-    saveDraft({ conversationId: "conv_1", text: "x", chips: [] }, storage);
-    forgetSavedDraft(storage);
     expect(kept.size).toBe(0);
   });
 
