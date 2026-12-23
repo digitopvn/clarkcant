@@ -15,8 +15,10 @@ export const SCREENS_CSS = `
 .cc-phone-head :is(.cc-icon-btn, .cc-action) { min-width: 44px; min-height: 44px; }
 .cc-phone-lists {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  padding: 0 max(var(--cc-space-md), env(safe-area-inset-right)) 88px max(var(--cc-space-md), env(safe-area-inset-left));
+  padding: 0 max(var(--cc-space-md), env(safe-area-inset-right)) var(--cc-space-md) max(var(--cc-space-md), env(safe-area-inset-left));
 }
+/* A row of its own under the list, not over it: what is being read is never behind what was just said. */
+.cc-phone .cc-canvas-foot { position: static; flex: none; padding: 0 var(--cc-space-xs) var(--cc-space-xs); }
 .cc-phone-lists > * { max-width: 720px; margin-inline: auto; }
 .cc-phone-away {
   margin-block: 0 var(--cc-space-sm); padding: var(--cc-space-sm); border-radius: var(--cc-radius-button);

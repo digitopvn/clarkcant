@@ -2098,7 +2098,9 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       const approvals = deps.wiring.approvals();
       if (approvals === undefined) return undefined;
       const cwd = fixtureProject(deps.dataDir);
-      const command = `node -e "process.stdout.write('fixture ran')"`;
+      // One of them too long for the inbox to carry whole, as a real script pasted into one line is.
+      const files = /lệnh thử dài/iu.test(input.text) ? Array.from({ length: 130 }, (_, index) => ` bao-cao/thang-${String(index + 1)}.csv`).join("") : "";
+      const command = `node -e "process.stdout.write('fixture ran')"${files}`;
       // As a real card does on a machine that cannot keep a command inside its project.
       const terms = confinement().available ? undefined : ({ unisolated: true } as const);
       const approval = requestApproval(approvals, {

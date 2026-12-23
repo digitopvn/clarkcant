@@ -1,0 +1,442 @@
+import { mkdirSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { expect, test, type Page } from "@playwright/test";
+
+import { openBench } from "./journeys/release-bench.ts";
+import { rgbaPng } from "../../runtime/src/test-support/fake-image-service.ts";
+import { startOwnNode, type OwnNode } from "./own-node.ts";
+import {
+  PHONE, TABLET, apiOf, canvasMark, composer, keptText, noteOf, openScreen, putNotes, sceneNow, send, work, type Api, type Screen,
+} from "./screens-bench.ts";
+
+/**
+ * One person's work on three screens: what the phone shows of it, what it holds back, and what each screen keeps to
+ * itself. The browsers are Chromium with a phone's and a tablet's size, touch and page layout; no journey here says how a
+ * real phone behaves.
+ */
+const PICTURES = process.env["CC_PHONE_PICTURES"] ?? join(tmpdir(), "clarkcant-phone-pictures");
+const shoot = async (page: Page, name: string): Promise<void> => {
+  mkdirSync(PICTURES, { recursive: true });
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(PICTURES, `${name}.png`) });
+};
+
+const FIX = "Giao Claude sửa getUserId trong demo-app";
+const FIXED = "export function getUserId() { return 3; }";
+const SHORT = "thử audio giả lập";
+const TALK = "Fixture đã nhận câu bạn nói";
+const DAY = 24 * 60 * 60_000;
+
+test.describe.configure({ timeout: 180_000 });
+test.use({ storageState: { cookies: [], origins: [] } });
+
+let node: OwnNode | undefined;
+let api: Api;
+let screens: Screen[] = [];
+const open = async (...args: Parameters<typeof openScreen> extends [infer B, infer N, ...infer Rest] ? [B, N, ...Rest] : never): Promise<Screen> => {
+  const screen = await openScreen(...args);
+  screens.push(screen);
+  return screen;
+};
+const ownNode = async (label: string): Promise<OwnNode> => {
+  node = await startOwnNode(label);
+  api = apiOf(node);
+  return node;
+};
+test.afterEach(async ({ browserName: _ }, info) => {
+  // Every one of the pages: what went wrong on one screen is often seen on another.
+  if (info.status !== info.expectedStatus) for (const [index, { page }] of screens.entries()) await shoot(page, `failed-${info.title.slice(0, 40)}-${String(index)}`).catch(() => undefined);
+  for (const { context } of screens) await context.close();
+  screens = [];
+  await node?.stop();
+  node = undefined;
+});
+
+/** Where one screen looks: no other screen may change it. */
+const lookedAt = (page: Page): Promise<unknown> =>
+  page.evaluate(() => ({
+    chosen: [...document.querySelectorAll<HTMLElement>("[data-canvas-item][data-chosen]")].map((item) => item.dataset.canvasItem),
+    places: [...document.querySelectorAll<HTMLElement>("[data-canvas-item]")].map((item) => [item.dataset.canvasItem, Math.round(item.getBoundingClientRect().x), Math.round(item.getBoundingClientRect().y)]).slice(0, 2),
+  }));
+
+test("work given out on the desktop is followed on the phone, noted on the tablet and taken up again as it was left", async ({ browser }) => {
+  test.skip(process.platform === "win32", "the stand-in coding agents are shell scripts, which Windows does not start");
+  const bench = await openBench(browser, "chat", true);
+  const { page: desktop, agents } = bench;
+  try {
+    await putNotes(bench.api, ["sitem_plan", "Kế hoạch mở quán", 0], ["sitem_menu", "Thực đơn", 360]);
+    agents.script("claude", `[[wait fix]][[write account.ts|${FIXED}]]`);
+    await bench.tell(FIX);
+    await expect.poll(() => agents.reached("claude", "fix"), { timeout: 30_000 }).toBe(true);
+    await desktop.keyboard.press("Control+Backslash");
+    await expect(desktop.locator("[data-canvas-item]")).toHaveCount(2);
+    for (let step = 0; step < 2; step += 1) await desktop.keyboard.press("-");
+    // Two steps out, and each of them glides to where it goes.
+    await expect.poll(async () => { const at = JSON.stringify(await lookedAt(desktop)); await desktop.waitForTimeout(600); return at === JSON.stringify(await lookedAt(desktop)); }).toBe(true);
+    const before = await lookedAt(desktop);
+    await composer(desktop).fill("viết dở trên máy tính");
+
+    const phone = await open(browser, bench.node, "phone");
+    await canvasMark(phone.page).tap();
+    const running = phone.page.locator("[data-phone-section='running'] [data-phone-task]");
+    await expect(running).toHaveCount(1);
+    await running.locator("button").first().tap();
+    await expect(running.locator(".cc-phone-detail")).toBeVisible();
+    await shoot(phone.page, "phone-running");
+    expect(await phone.heard(), "looking at running work opens nothing").toEqual({ microphones: 0, voices: 0, notices: [] });
+    expect(phone.calls()).toBe(0);
+
+    agents.release("claude", "fix");
+    const ended = phone.page.locator("[data-phone-section='ended'] [data-phone-task]");
+    await expect(ended).toHaveAttribute("data-task-state", "done", { timeout: 30_000 });
+    // It was open while it ran and stays open: the change comes to the person.
+    await ended.locator("[data-diff-status]").tap();
+    await ended.locator("[data-selected-patch-open]").tap();
+    await expect(ended.locator("[data-selected-patch]")).toContainText(`+${FIXED}`);
+    const wide = await phone.page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
+    expect(wide, "nothing is wider than the phone").toBeLessThanOrEqual(0);
+    await ended.locator("[data-selected-patch]").scrollIntoViewIfNeeded();
+    await shoot(phone.page, "phone-change");
+
+    const tablet = await open(browser, bench.node, "tablet");
+    await canvasMark(tablet.page).tap();
+    await expect(tablet.page.locator(".cc-shell")).toHaveAttribute("data-canvas-open", "beside");
+    await expect(tablet.page.locator("[data-canvas-item]")).toHaveCount(2);
+    await tablet.page.locator("[data-canvas-item='sitem_menu'] [data-canvas-grip], [data-canvas-item='sitem_menu'] header").first().tap();
+    await tablet.page.locator("[data-canvas-tool='note']").tap();
+    await expect(tablet.page.locator("[data-canvas-item]")).toHaveCount(3);
+    await tablet.page.keyboard.type("Thêm món chay cho thứ sáu");
+    await shoot(tablet.page, "tablet-note");
+    await tablet.page.locator("[data-canvas-tool='map']").tap();
+    await expect.poll(async () => (await sceneNow(bench.api)).items.map(({ title, note }) => `${title ?? ""}|${note ?? ""}`)).toContain("Về Thực đơn|Thêm món chay cho thứ sáu");
+
+    await desktop.bringToFront();
+    await expect(desktop.locator("[data-canvas-item]")).toHaveCount(3, { timeout: 15_000 });
+    expect(await lookedAt(desktop), "the desktop looks where it looked").toEqual(before);
+    await expect(composer(desktop)).toHaveValue("viết dở trên máy tính");
+    await shoot(desktop, "desktop-resumed");
+
+    const record = bench.record();
+    expect(record.done.filter(({ kind }) => kind === "code"), "one piece of work, whoever looks").toHaveLength(1);
+    expect(record.messages.filter(({ byPerson }) => byPerson)).toHaveLength(1);
+    expect(agents.notes("claude", "launches")).toHaveLength(1);
+  } finally {
+    await bench.close();
+  }
+});
+
+test("a running task opened on the phone starts neither microphone nor speech, and taking the talk over is asked for and told", async ({ browser }) => {
+  const home = await ownNode("talking");
+  const desktop = await open(browser, home, "desktop");
+  await send(desktop.page, SHORT);
+  await expect(desktop.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  const phone = await open(browser, home, "phone");
+
+  await api("POST", "/voice-fixture/words", { words: SHORT });
+  await desktop.page.locator("button[data-voice-open='true']").click();
+  await expect.poll(async () => (await desktop.heard()).voices, { timeout: 30_000 }).toBeGreaterThan(0);
+  await canvasMark(phone.page).tap();
+  await expect(work(phone.page)).toBeVisible();
+  await phone.page.waitForTimeout(2_000);
+  expect(await phone.heard(), "the answer is spoken on one screen").toEqual({ microphones: 0, voices: 0, notices: [] });
+  expect(phone.calls()).toBe(0);
+
+  // Pressing the microphone asks first, and still opens nothing.
+  await phone.page.locator("[data-phone-close]").tap();
+  await phone.page.locator("button[data-voice-open='true']").tap();
+  const notice = phone.page.locator("[data-screens-notice='asking']");
+  await expect(notice).toBeVisible();
+  await shoot(phone.page, "phone-asks");
+  expect((await phone.heard()).microphones).toBe(0);
+  await expect(desktop.page.locator("[data-voice-end]"), "the desktop goes on until somebody says so").toBeVisible();
+
+  await notice.locator("[data-screens-here]").tap();
+  await expect(desktop.page.locator("[data-screens-notice='moved']")).toBeVisible({ timeout: 15_000 });
+  await expect(desktop.page.locator("[data-voice-end]")).toHaveCount(0);
+  await shoot(desktop.page, "desktop-told");
+  await expect(phone.page.locator("[data-voice-end]")).toBeVisible({ timeout: 15_000 });
+  await expect.poll(phone.calls).toBe(1);
+  expect((await desktop.heard()).microphones, "nothing opened it again").toBe(1);
+});
+
+test("a notice nobody is there to see is shown on one screen", async ({ browser }) => {
+  const home = await ownNode("telling");
+  const groups = { waitingApprovals: true, backgroundResults: true, updates: true, otherDevices: true };
+  await api("PUT", "/preferences/inbox.notifications", { value: { groups, os: false, web: true, quietHours: { enabled: false, start: "22:00", end: "07:00" } } });
+  const all = [await open(browser, home, "desktop"), await open(browser, home, "desktop"), await open(browser, home, "phone")];
+  for (const screen of all) await screen.look(false);
+  await send(all[0]!.page, "chạy lệnh thử");
+  const shown = async (): Promise<number> => (await Promise.all(all.map((screen) => screen.heard()))).reduce((sum, { notices }) => sum + notices.length, 0);
+  await expect.poll(shown, { timeout: 30_000 }).toBe(1);
+  await all[0]!.page.waitForTimeout(12_000);
+  expect(await shown()).toBe(1);
+});
+
+test("a question the phone does not have in full cannot be approved there, says why, and can be where it is whole", async ({ browser }) => {
+  const home = await ownNode("asking");
+  const desktop = await open(browser, home, "desktop");
+  await send(desktop.page, "chạy lệnh thử dài");
+  await expect(desktop.page.locator("[data-host-card='approval']")).toBeVisible();
+
+  const phone = await open(browser, home, "phone");
+  await canvasMark(phone.page).tap();
+  const waiting = phone.page.locator("[data-phone-waiting]");
+  await expect(waiting).toHaveCount(1);
+  await expect(waiting).toContainText("Chưa đủ để duyệt");
+  await shoot(phone.page, "phone-waiting");
+  await waiting.locator("button").tap();
+  const inbox = phone.page.getByRole("dialog");
+  await expect(inbox.locator("[data-held-back='true']")).toContainText("Ở đây chưa có toàn bộ lệnh");
+  await expect(inbox.getByRole("button", { name: /^Duyệt|^Cho phép|^Chạy/u })).toHaveCount(0);
+  await shoot(phone.page, "phone-held-back");
+
+  // The conversation has the whole command, so there it can be read to its end and decided.
+  await inbox.locator("[data-inbox-open-conversation]").first().tap();
+  const card = phone.page.locator("[data-host-card='approval']");
+  await expect(card).toContainText("bao-cao/thang-130.csv");
+  await expect(card.locator("[data-approve]")).toBeVisible();
+  await card.locator("[data-approve]").scrollIntoViewIfNeeded();
+  await shoot(phone.page, "phone-whole");
+  await card.locator("[data-approve]").tap();
+  await expect(card.locator("[data-approval-decision]")).toBeVisible({ timeout: 15_000 });
+});
+
+test("with the node away the phone shows what it last saw and how old it is, and checks words written there before it sends them", async ({ browser }) => {
+  const home = await ownNode("away");
+  await putNotes(api, ["sitem_plan", "Kế hoạch mở quán", 0], ["sitem_menu", "Thực đơn", 360]);
+  const phone = await open(browser, home, "phone");
+  await send(phone.page, "chạy lệnh thử");
+  await expect(phone.page.locator("[data-host-card='approval']")).toBeVisible();
+  await canvasMark(phone.page).tap();
+  await expect(phone.page.locator("[data-phone-thing]")).toHaveCount(2);
+  await expect(phone.page.locator("[data-phone-waiting]")).toHaveCount(1);
+  for (const id of ["sitem_plan", "sitem_menu"]) await expect(phone.page.locator(`[data-phone-thing="${id}"]`)).toBeVisible();
+
+  await phone.context.setOffline(true);
+  const away = phone.page.locator("[data-phone-away]");
+  await expect(away).toBeVisible({ timeout: 15_000 });
+  await expect(away).toContainText("lần cuối");
+  await expect(phone.page.locator("[data-phone-waiting] button"), "nothing is decided on what may have changed").toBeDisabled();
+  await phone.page.locator("[data-phone-thing='sitem_plan'] button").first().tap();
+  await noteOf(phone.page, "sitem_plan").fill("viết trên điện thoại khi mất mạng");
+  await shoot(phone.page, "phone-away");
+
+  // Meanwhile the same note is written on another screen, and a different one is not touched by anybody.
+  const { sceneId, cursor } = await sceneNow(api);
+  await api("POST", `/workspace/scenes/${sceneId}/commands`, {
+    v: 1, clientId: "client_other", after: cursor, commands: [{ v: 1, commandId: "cmd_meanwhile", base: cursor, type: "note.edit", itemId: "sitem_plan", note: "viết trên máy tính cùng lúc" }],
+  });
+  expect(await keptText(phone.page), "it waits in this browser").toContain("viết trên điện thoại khi mất mạng");
+
+  await phone.context.setOffline(false);
+  await expect(away).toHaveCount(0, { timeout: 20_000 });
+  const review = phone.page.locator("[data-canvas-review]");
+  await phone.page.locator("[data-phone-thing='sitem_plan'] button").first().tap();
+  await expect(review).toBeVisible({ timeout: 15_000 });
+  const now = await sceneNow(api);
+  expect(now.items.find(({ itemId }) => itemId === "sitem_plan")?.note, "the newer words stand").toBe("viết trên máy tính cùng lúc");
+  await review.tap();
+  const dialog = phone.page.getByRole("dialog");
+  await expect(dialog).toContainText("viết trên máy tính cùng lúc");
+  await expect(dialog).toContainText("viết trên điện thoại khi mất mạng");
+  await shoot(phone.page, "phone-both-kept");
+});
+
+test("a phone shut out while it was away forgets what it kept and shows the sign-in page", async ({ browser }) => {
+  const home = await ownNode("revoked");
+  await putNotes(api, ["sitem_plan", "Kế hoạch bí mật", 0]);
+  const phone = await open(browser, home, "phone");
+  await send(phone.page, SHORT);
+  await expect(phone.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  await composer(phone.page).fill("tin nhắn viết dở");
+  await canvasMark(phone.page).tap();
+  await phone.page.locator("[data-phone-thing] button").first().tap();
+  await expect.poll(() => keptText(phone.page)).toContain("Kế hoạch bí mật");
+  expect(await keptText(phone.page), "nothing that lets anybody in is kept").not.toContain(home.localToken);
+  await phone.context.setOffline(true);
+  await expect(phone.page.locator("[data-phone-away]")).toBeVisible({ timeout: 15_000 });
+  await noteOf(phone.page, "sitem_plan").fill("lời viết khi mất mạng");
+
+  await home.cli("web", "revoke", "--all");
+  await phone.context.setOffline(false);
+  await expect(phone.page.locator("[data-web-session-ended='revoked']")).toBeVisible({ timeout: 30_000 });
+  await phone.page.waitForTimeout(600);
+  await shoot(phone.page, "phone-shut-out");
+  const left = await keptText(phone.page);
+  for (const words of ["bí mật", "mất mạng", "viết dở", "clarkcant.kept", "clarkcant.canvas", "cc_conversation"]) expect(left).not.toContain(words);
+  await expect(phone.page.locator("body")).not.toContainText("bí mật");
+  await phone.page.reload();
+  await expect(phone.page.locator("[data-sign-in-code]")).toBeVisible();
+  await expect(phone.page.locator("body")).not.toContainText("bí mật");
+});
+
+test("turning the phone, choosing with a finger, a refused microphone, speech cut off and a session that ran out each leave the work as it was", async ({ browser }) => {
+  const home = await ownNode("interrupted");
+  await putNotes(api, ["sitem_plan", "Kế hoạch mở quán", 0], ["sitem_menu", "Thực đơn", 360]);
+  const phone = await open(browser, home, "phone");
+  await send(phone.page, SHORT);
+  await expect(phone.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  await composer(phone.page).fill("tin nhắn viết dở");
+  const kept = async (): Promise<void> => {
+    await expect(composer(phone.page)).toHaveValue("tin nhắn viết dở");
+    expect((await api<{ scene: { items: unknown[]; conflicts: unknown[] } }>("GET", "/workspace")).scene).toMatchObject({ conflicts: [] });
+    await expect(phone.page.locator("[data-role='user']")).toHaveCount(1);
+  };
+
+  await test.step("turned on its side and back, in the middle of a note", async () => {
+    await canvasMark(phone.page).tap();
+    await phone.page.locator("[data-phone-thing='sitem_plan'] button").first().tap();
+    await noteOf(phone.page, "sitem_plan").fill("giữa chừng một ghi chú");
+    await phone.page.setViewportSize({ width: PHONE.height, height: PHONE.width });
+    await expect(work(phone.page)).toBeVisible();
+    await expect(noteOf(phone.page, "sitem_plan")).toHaveValue("giữa chừng một ghi chú");
+    await shoot(phone.page, "phone-landscape");
+    await phone.page.setViewportSize(PHONE);
+    await expect(noteOf(phone.page, "sitem_plan")).toHaveValue("giữa chừng một ghi chú");
+    await kept();
+  });
+
+  await test.step("a finger chooses on the tablet, and only there", async () => {
+    const tablet = await open(browser, home, "tablet");
+    await canvasMark(tablet.page).tap();
+    const head = tablet.page.locator("[data-canvas-item='sitem_menu'] [data-canvas-grip]").first();
+    await head.tap();
+    await expect(tablet.page.locator("[data-canvas-item='sitem_menu']")).toHaveAttribute("data-chosen", "true");
+    await tablet.page.setViewportSize({ width: TABLET.height, height: TABLET.width });
+    await expect(tablet.page.locator(".cc-shell")).toHaveAttribute("data-canvas-open", "instead");
+    await expect(tablet.page.locator("[data-canvas-item='sitem_menu']"), "turning it keeps the choice").toHaveAttribute("data-chosen", "true");
+    await shoot(tablet.page, "tablet-portrait");
+    await expect(noteOf(phone.page, "sitem_plan"), "the phone goes on with its own note").toHaveValue("giữa chừng một ghi chú");
+  });
+
+  await test.step("the microphone is refused", async () => {
+    await phone.page.locator("[data-phone-close]").tap();
+    await phone.page.evaluate(() => {
+      const media = navigator.mediaDevices as { getUserMedia: unknown; __real?: unknown };
+      media.__real = media.getUserMedia;
+      media.getUserMedia = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+    });
+    await phone.page.locator("button[data-voice-open='true']").tap();
+    await expect(phone.page.locator("[data-voice-problem]")).toBeVisible({ timeout: 15_000 });
+    await shoot(phone.page, "phone-microphone-refused");
+    await phone.page.locator("[data-voice-end]").tap();
+    await phone.page.evaluate(() => {
+      const media = navigator.mediaDevices as { getUserMedia: unknown; __real?: unknown };
+      media.getUserMedia = media.__real;
+    });
+    await kept();
+  });
+
+  await test.step("the connection drops while it speaks", async () => {
+    await api("POST", "/voice-fixture/words", { words: SHORT });
+    await phone.page.locator("button[data-voice-open='true']").tap();
+    await expect.poll(async () => (await phone.heard()).voices, { timeout: 30_000 }).toBeGreaterThan(0);
+    await phone.context.setOffline(true);
+    await phone.page.waitForTimeout(1_000);
+    await phone.context.setOffline(false);
+    const end = phone.page.locator("[data-voice-end]");
+    if (await end.isVisible()) await end.tap();
+    await expect(end).toHaveCount(0);
+    await expect(composer(phone.page)).toHaveValue("tin nhắn viết dở");
+    // What was said and answered is in the conversation once, whether or not it was heard to its end.
+    await expect(phone.page.locator("[data-role='user']")).toHaveCount(2, { timeout: 20_000 });
+  });
+
+  await test.step("the session runs out, and the person comes back", async () => {
+    await home.advance(8 * DAY);
+    await expect(phone.page.locator("[data-web-session-ended='expired']")).toBeVisible({ timeout: 30_000 });
+    expect(await keptText(phone.page), "the copy is for somebody who is let in").not.toContain("clarkcant.kept");
+    const { code } = (await home.cli("web", "code")) as { code: string };
+    await phone.page.locator("[data-sign-in-code]").fill(code);
+    await phone.page.locator("[data-sign-in-submit]").tap();
+    await expect(composer(phone.page)).toHaveValue("tin nhắn viết dở", { timeout: 20_000 });
+    expect((await sceneNow(api)).items.find(({ itemId }) => itemId === "sitem_plan")?.note).toBe("giữa chừng một ghi chú");
+  });
+});
+
+test("a note written on the tablet while away joins a change made on the desktop, and two titles are both kept until one is chosen, once", async ({ browser }) => {
+  const home = await ownNode("merging");
+  await putNotes(api, ["sitem_plan", "Kế hoạch mở quán", 0]);
+  const desktop = await open(browser, home, "desktop");
+  const tablet = await open(browser, home, "tablet");
+  const on = (screen: Screen) => screen.page.locator("[data-canvas-item='sitem_plan']");
+  for (const { page } of [desktop, tablet]) await canvasMark(page).click();
+  await expect(on(desktop)).toBeVisible();
+  await expect(on(tablet)).toBeVisible();
+  const rename = async (screen: Screen, title: string): Promise<void> => {
+    await on(screen).locator("[data-canvas-more]").click();
+    await screen.page.getByRole("menuitem", { name: "Đổi tên" }).click();
+    const field = on(screen).getByRole("textbox", { name: "Đổi tên" });
+    await field.fill(title);
+    await field.press("Enter");
+  };
+
+  await tablet.context.setOffline(true);
+  await noteOf(tablet.page, "sitem_plan").fill("viết trên máy tính bảng khi mất mạng");
+  await tablet.page.locator("[data-canvas-tool='map']").click();
+  await expect(tablet.page.locator("[data-canvas-problem='offline']")).toBeVisible({ timeout: 15_000 });
+  await rename(tablet, "Tên đặt trên máy tính bảng");
+  await shoot(tablet.page, "tablet-away");
+  await rename(desktop, "Tên đặt trên máy tính");
+  await on(desktop).locator("[data-canvas-more]").click();
+  await desktop.page.getByRole("menuitem", { name: "Ghim tại chỗ" }).click();
+  await expect.poll(async () => (await sceneNow(api)).items[0]).toMatchObject({ title: "Tên đặt trên máy tính", pinned: true });
+
+  await tablet.context.setOffline(false);
+  await expect.poll(async () => (await sceneNow(api)).items[0], { timeout: 20_000 }).toMatchObject({
+    note: "viết trên máy tính bảng khi mất mạng", title: "Tên đặt trên máy tính", pinned: true,
+  });
+  expect((await sceneNow(api)).conflicts.map(({ field }) => field), "only the title was written twice").toEqual(["title"]);
+
+  // Both screens offer the choice. It is made on the tablet, and the desktop has nothing left to choose.
+  const review = (screen: Screen) => screen.page.locator("[data-canvas-review]");
+  await expect(review(desktop)).toBeVisible({ timeout: 15_000 });
+  await review(tablet).tap();
+  const dialog = tablet.page.getByRole("dialog");
+  await expect(dialog).toContainText("Tên đặt trên máy tính bảng");
+  await expect(dialog.locator("[data-canvas-conflict]")).toHaveCount(1);
+  await shoot(tablet.page, "tablet-two-titles");
+  await dialog.locator("[data-conflict-choice='draft']").tap();
+  await expect(dialog.locator("[data-canvas-conflict]")).toHaveCount(0);
+  await expect(review(desktop)).toHaveCount(0, { timeout: 15_000 });
+  await expect(on(desktop)).toContainText("Tên đặt trên máy tính bảng");
+  await expect(noteOf(desktop.page, "sitem_plan")).toHaveValue("viết trên máy tính bảng khi mất mạng");
+  expect(await sceneNow(api)).toMatchObject({ conflicts: [], items: [{ title: "Tên đặt trên máy tính bảng", pinned: true }] });
+});
+
+test("a photo picked on the phone reaches the README preview on the desktop, and lets the phone do nothing more", async ({ browser }) => {
+  const bench = await openBench(browser, "chat", true);
+  try {
+    const { page: desktop } = bench;
+    await composer(desktop).fill(SHORT);
+    await composer(desktop).press("Enter");
+    await expect(desktop.locator("[data-role='assistant']").last()).toContainText(TALK, { timeout: 20_000 });
+    const allowed = (): Promise<unknown> => bench.api("GET", "/preferences");
+    const before = await allowed();
+
+    const phone = await open(browser, bench.node, "phone");
+    await phone.page.locator("[data-attachment-input]").setInputFiles({ name: "quan-ca-phe.png", mimeType: "image/png", buffer: rgbaPng(48, 32, new Uint8Array(48 * 32 * 4).fill(180)) });
+    await expect(phone.page.locator("[data-attachment-chip]")).toBeVisible();
+    await shoot(phone.page, "phone-photo");
+    await send(phone.page, "Thêm ảnh này vào README của demo-app");
+    const upload = phone.page.locator("[data-transfer-upload]");
+    if (await upload.isVisible({ timeout: 2_000 }).catch(() => false)) {
+      await upload.tap();
+      await expect(phone.page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "ready");
+      await composer(phone.page).press("Enter");
+    }
+
+    const card = desktop.locator("[data-readme-preview]");
+    await expect(card).toBeVisible({ timeout: 60_000 });
+    await card.click();
+    await expect(desktop.locator(".cc-readme-preview")).toBeVisible({ timeout: 30_000 });
+    await shoot(desktop, "desktop-readme");
+    expect(await allowed(), "sending a photo allows nothing new").toEqual(before);
+    expect(await phone.heard()).toEqual({ microphones: 0, voices: 0, notices: [] });
+    expect(await phone.page.evaluate(() => "clarkcant" in window), "the desktop's own bridge is not in it").toBe(false);
+  } finally {
+    await bench.close();
+  }
+});
