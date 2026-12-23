@@ -30,6 +30,7 @@ import {
   getPersistentIntent,
   getTask,
   getTaskArtifact,
+  getTaskRoute,
   insertTaskArtifact,
   listAcceptedTaskArtifacts,
   listTaskArtifacts,
@@ -68,7 +69,7 @@ import type { TaskOutputFile } from "./task-dispatch.ts";
  * The file types a node takes from a peer for a task it handed over, on top of the contract's own refusal of
  * executable, script and markup types. The node that ran the task checks the same before it offers anything.
  */
-const RECEIVABLE_MIME_PREFIXES = ["text/", "image/", "application/"];
+export const RECEIVABLE_MIME_PREFIXES = ["text/", "image/", "application/"];
 
 /**
  * The data class a file a task's worker wrote goes back as. The node that ran the task offers files only when its
@@ -105,13 +106,13 @@ function mimeTypeFor(name: string): string {
 }
 
 /** The extension a blob is stored under: the file's own, when it is a plain one. */
-function blobExtensionFor(name: string): string {
+export function blobExtensionFor(name: string): string {
   const extension = extname(name).slice(1).toLowerCase();
   return /^[a-z0-9]{1,10}$/.test(extension) ? extension : "txt";
 }
 
 /** A peer's name for a file, as this node shows it: cleaned like any peer text, on one line, at most 200 characters. */
-function readArtifactName(value: unknown): string | undefined {
+export function readArtifactName(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const cleaned = peerTextAsData(value).replace(/\s+/gu, " ").trim();
   const bounded = [...cleaned].slice(0, 200).join("").trim();
@@ -269,15 +270,24 @@ export interface ArtifactOfferDeps {
 
 export type ArtifactOfferOutcome = { accepted: true; artifactId: string } | { accepted: false; reason: string };
 
+/** The id of the grant a task went under: the one written for it alone, or the one its automation was set up with. */
+function grantIdOf(db: Database, task: TaskRecord, peerNodeId: string): string | undefined {
+  if (task.origin?.kind === "interactive") {
+    const route = getTaskRoute(db, task.taskId);
+    return route?.role === "home" && route.nodeId === peerNodeId ? route.grantId : undefined;
+  }
+  if (task.origin?.kind !== "persistent") return undefined;
+  const intent = getPersistentIntent(db, task.origin.intentId);
+  return intent?.do.kind === "task" && intent.do.executor === peerNodeId ? intent.do.grantId : undefined;
+}
+
 /**
- * The grant a task this node handed over went under, as this node's owner wrote it: the one its automation was set up
- * with, while it still names this node, that peer and this node's owner. Never a grant the peer names.
+ * The grant a task this node handed over went under, as this node's owner wrote it, while it still names this node,
+ * that peer and this node's owner. Never a grant the peer names.
  */
 function grantForTask(deps: ArtifactOfferDeps, task: TaskRecord, peerNodeId: string): Grant | undefined {
-  if (task.origin?.kind !== "persistent") return undefined;
-  const intent = getPersistentIntent(deps.db, task.origin.intentId);
-  if (intent?.do.kind !== "task" || intent.do.executor !== peerNodeId || intent.do.grantId === undefined) return undefined;
-  const grant = getGrant(deps.db, intent.do.grantId);
+  const grantId = grantIdOf(deps.db, task, peerNodeId);
+  const grant = grantId === undefined ? undefined : getGrant(deps.db, grantId);
   if (
     grant === undefined ||
     grant.senderNodeId !== deps.identity.nodeId ||
@@ -300,7 +310,7 @@ function decideOffer(deps: ArtifactOfferDeps, task: TaskRecord, peerNodeId: stri
     return refuse("the grant that task went under is no longer live");
   }
   const budget = grant.budget?.maxArtifactBytes ?? 0;
-  if (budget === 0) return refuse("the automation that handed this task over allows no file bytes back");
+  if (budget === 0) return refuse("this task was handed over without letting files back");
   const allowed = checkArtifactAcceptance(offer, {
     allowedClassifications: grant.allowedDataClasses,
     maxBytes: Number.MAX_SAFE_INTEGER,
@@ -312,7 +322,7 @@ function decideOffer(deps: ArtifactOfferDeps, task: TaskRecord, peerNodeId: stri
   const used = taken.reduce((sum, file) => sum + file.sizeBytes, 0);
   if (used + offer.sizeBytes > budget) {
     return refuse(
-      `the file is ${String(offer.sizeBytes)} bytes and the automation allows ${String(budget)} bytes of files back per run` +
+      `the file is ${String(offer.sizeBytes)} bytes and the task allows ${String(budget)} bytes of files back per run` +
         (used > 0 ? `, ${String(used)} of them already taken` : ""),
     );
   }
@@ -470,7 +480,8 @@ function tellIfSettled(deps: ArtifactIntakeDeps, taskId: string, text: string, b
  * fetched in the background like one just accepted.
  */
 export function resumeArtifactIntake(deps: ArtifactIntakeDeps): number {
-  const waiting = listAcceptedTaskArtifacts(deps.db);
+  // On the node that runs a task, a file not here yet is one sent along with it, which the task waits for.
+  const waiting = listAcceptedTaskArtifacts(deps.db).filter((file) => getTask(deps.db, file.taskId)?.origin?.kind !== "delegated");
   for (const file of waiting) void collectTaskArtifact(deps, file.taskId, file.peerArtifactId);
   return waiting.length;
 }

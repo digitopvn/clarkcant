@@ -30,6 +30,8 @@ export type DispatchRefusal =
   | { code: "draft-links-unverified" }
   | { code: "no-worktree-place" }
   | { code: "worktree-failed"; detail: string }
+  /** The files that came with a task another node handed over could not be put where its worker finds them. */
+  | { code: "inputs-not-placed"; detail: string }
   | { code: "no-browser" }
   | { code: "browser-policy-unknown" }
   | { code: "wall-clock"; maxMs: number }
@@ -84,6 +86,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return "Git links could not be verified in the new checkout. No README edit was made.";
     case "worktree-failed":
       return `refused: ${reason.detail}; ${never}`;
+    case "inputs-not-placed":
+      return `refused: the files sent with the task could not be used (${reason.detail}); ${never}`;
     case "no-browser":
       return `refused: this node gives no task a browser; ${never}`;
     case "browser-policy-unknown":

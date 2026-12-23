@@ -1,10 +1,14 @@
-import type { Instant, PeerEnvelope } from "@clarkcant/contracts";
-import { dismissNotificationsByKeyPrefix } from "@clarkcant/storage";
+import type { Instant, PeerEnvelope, RouteRejectionCode } from "@clarkcant/contracts";
+import { applyTaskEvent } from "@clarkcant/core";
+import { dismissNotificationsByKeyPrefix, getPeer, getTask } from "@clarkcant/storage";
 
 import { readOriginRemote } from "./automation-service.ts";
 import { type ArtifactIntakeDeps, collectTaskArtifact, receiveArtifactOffer } from "./delegated-artifacts.ts";
+import { type InputIntakeDeps, collectInputs, resumeInputs } from "./delegated-inputs.ts";
 import {
+  type DelegateReceiveDeps,
   type DelegationDeps,
+  queueResult,
   receiveCancel,
   receiveDelegate,
   receiveResult,
@@ -13,9 +17,12 @@ import {
   reportDelegatedStatus,
   settleLostResult,
   settleUndelivered,
+  startHandedOver,
 } from "./delegation.ts";
 import type { DeadLetter } from "./peer-transport.ts";
-import { ownerHostText } from "./host-text.ts";
+import { ownerHostText, ownerLocale } from "./host-text.ts";
+import { arrivalRefusal, meshReadinessDepsOf } from "./mesh-readiness.ts";
+import { machineName, meshTexts } from "./mesh-texts.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { DelegationHandlers } from "./routes/peers.ts";
@@ -72,6 +79,57 @@ export function artifactIntakeDeps(services: Pick<NodeServices, "runtime" | "con
   };
 }
 
+/** Hand an acknowledged task to this node's dispatcher. */
+function startTaskIn(services: Pick<NodeServices, "runtime" | "conductor">): DelegateReceiveDeps["startTask"] {
+  return (taskId, capabilityRef) => {
+    services.conductor.runTask?.({ taskId, capabilityRef, executionNodeId: services.runtime.identity.nodeId });
+  };
+}
+
+/** What fetching a task's files needs on this node, and what happens once they are here or are not coming. */
+export function inputIntakeDeps(services: NodeServices, now: () => Instant): InputIntakeDeps {
+  const { runtime, conductor } = services;
+  const deps: DelegationDeps = { db: runtime.db, identity: runtime.identity, now, newId: conductor.newId };
+  return {
+    db: runtime.db,
+    identity: runtime.identity,
+    dataDir: runtime.dataDir,
+    now,
+    newId: conductor.newId,
+    start: (taskId) => {
+      startHandedOver({ ...deps, startTask: startTaskIn(services) }, taskId);
+      services.peerDelivery?.kick();
+    },
+    fail: (taskId, failure) => {
+      const task = getTask(runtime.db, taskId);
+      if (task?.origin?.kind !== "delegated") return;
+      const coordination = { db: runtime.db, nodeId: runtime.identity.nodeId, now, newId: conductor.newId };
+      if (!applyTaskEvent(coordination, taskId, "resolve.start").ok || !applyTaskEvent(coordination, taskId, "resolve.failed").ok) return;
+      queueResult(deps, task.origin.peerNodeId, taskId, { outcome: "failed", ran: false, message: failure.message, code: failure.code });
+      const peer = machineName(getPeer(runtime.db, task.origin.peerNodeId), task.origin.peerNodeId, ownerLocale(runtime));
+      appendHostReply(services, {
+        conversationId: task.conversationId,
+        text: meshTexts(ownerLocale(runtime)).inputsNotTaken(peer, taskId, failure.message),
+        at: now(),
+      });
+      services.peerDelivery?.kick();
+    },
+  };
+}
+
+/** Go after the files tasks here still wait for. Answers how many tasks wait. */
+export function resumeTaskInputs(services: NodeServices, now: () => Instant): number {
+  return resumeInputs(inputIntakeDeps(services, now));
+}
+
+/** Why a peer refused a hand-over, as its own machine is called here. */
+function refusalWords(services: Pick<NodeServices, "runtime">): (peerNodeId: string, code: RouteRejectionCode) => string {
+  return (peerNodeId, code) => {
+    const locale = ownerLocale(services.runtime);
+    return meshTexts(locale).rejected(code, machineName(getPeer(services.runtime.db, peerNodeId), peerNodeId, locale), false);
+  };
+}
+
 export function peerDelegationHandlers(services: NodeServices, now: () => Instant): DelegationHandlers {
   const { runtime, conductor } = services;
   const deps: DelegationDeps = { db: runtime.db, identity: runtime.identity, now, newId: conductor.newId };
@@ -104,9 +162,10 @@ export function peerDelegationHandlers(services: NodeServices, now: () => Instan
           {
             ...deps,
             readRemote: readOriginRemote,
-            startTask: (taskId, capabilityRef) => {
-              conductor.runTask?.({ taskId, capabilityRef, executionNodeId: runtime.identity.nodeId });
-            },
+            startTask: startTaskIn(services),
+            collectInputs: (taskId) => void collectInputs(inputIntakeDeps(services, now), taskId),
+            arrivalRefusal: (peerNodeId, request, accepted) =>
+              arrivalRefusal(meshReadinessDepsOf(services, now), peerNodeId, request, accepted),
             tell,
             say: ownerHostText(runtime),
           },
@@ -121,6 +180,7 @@ export function peerDelegationHandlers(services: NodeServices, now: () => Instan
           now,
           conductor,
           say: ownerHostText(runtime),
+          refusal: refusalWords(services),
           onSettled: taskDispatchReports(services).onSettled,
         },
         envelope,
@@ -145,6 +205,7 @@ export function peerDelegationHandlers(services: NodeServices, now: () => Instan
         {
           db: runtime.db,
           nodeId: runtime.identity.nodeId,
+          now,
           say: ownerHostText(runtime),
           tell: ({ taskId, conversationId, text, about, waiting, title }) => {
             const at = now();

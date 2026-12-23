@@ -4,19 +4,24 @@ import {
   artifactOfferSchema,
   peerEnvelopeSchema,
   checkArtifactAcceptance,
+  encodePairingCode,
   grantSchema,
   nodeIdSchema,
   PEER_FEATURES,
   readPeerFeatures,
 } from "@clarkcant/contracts";
-import { type Database, type JsonValue, activeGrants, getGrant, grantIdsFrom, offeredToPeer, upsertGrant } from "@clarkcant/storage";
+import { type Database, type JsonValue, activeGrants, getGrant, grantIdsFrom, upsertGrant } from "@clarkcant/storage";
 import { type PeerGatewayDeps, receiveEnvelope } from "@clarkcant/node-link";
 
 import { extensionForMimeType, fetchArtifactFromPeer } from "../artifact-transfer.ts";
+import { mayServe } from "../delegated-inputs.ts";
 import { receiveRevoke, writeGrant } from "../delegation.ts";
+import type { Exposure } from "../exposure.ts";
+import { pairedMachine, pairingSelf, reachableEndpoint } from "../pairing-join.ts";
 import { capabilitySummaryFor } from "../peer-capabilities.ts";
 import { queuePeerNotice } from "../peer-notices.ts";
 import { queuePeerSignal, receivePeerSignal } from "../peer-signals.ts";
+import { peerOrigin } from "../peer-transport.ts";
 import { blobPathForDigest, readBlob } from "../blobs.ts";
 import type { NodeIdentity } from "../node.ts";
 import {
@@ -97,6 +102,8 @@ export interface PairingRouteDeps {
   /** Something was queued for a peer: deliver it now rather than at the next pass. */
   onQueued?: () => void;
   runtime: { db: Database; identity: NodeIdentity };
+  /** Where this node is open to other machines, to say which address one could reach it at. */
+  exposure: Exposure;
   /** The clock the dispatch resolved, so a route and its caller agree on "now". */
   now: () => string;
   request: GatewayRequest;
@@ -551,8 +558,11 @@ export function handlePeerUplinkRoutes(input: PeerUplinkDeps): GatewayResponse |
       return fail(401, "UNAUTHENTICATED", "a confirmed peer token is required to fetch an artifact");
     }
     const digest = decodeURIComponent(request.path.slice("/peers/artifacts/".length));
-    // Only a file this node offered that peer: holding the bytes is not a reason to hand them to any node that names them.
-    const blobPath = offeredToPeer(pairing.db, peer.peerNodeId, digest) ? blobPathForDigest({ dataDir: runtime.dataDir, digest }) : undefined;
+    // Only a file this node offered that peer, and only while what it was offered under still stands: holding the bytes
+    // is not a reason to hand them to any node that names them.
+    const decision = mayServe(pairing.db, peer.peerNodeId, digest, pairing.now());
+    if (!decision.ok) return fail(decision.status, decision.code, decision.message);
+    const blobPath = blobPathForDigest({ dataDir: runtime.dataDir, digest });
     if (blobPath === undefined) {
       // A digest this node does not hold, one it holds but never offered that peer, and one that was never a digest are
       // the same answer: a peer does not get to learn what this machine has by asking.
@@ -609,24 +619,25 @@ export function handlePairingRoutes(input: PairingRouteDeps): GatewayResponse | 
   if (request.method === "POST" && request.path === "/peers/invites") {
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
-    const endpoint = parsed.value["endpoint"];
-    if (typeof endpoint !== "string" || endpoint.trim() === "") {
+    const given = parsed.value["endpoint"];
+    const endpoint = typeof given === "string" && given.trim() !== "" ? given.trim() : reachableEndpoint(input.exposure, request.headers.host);
+    if (endpoint === undefined) {
       return fail(400, "INVALID_SCHEMA", "an invitation must say which endpoint the peer should reach");
     }
-    return json(201, { invite: createInvite(pairing, { endpoint: endpoint.trim() }) });
+    try {
+      peerOrigin(endpoint);
+    } catch (cause) {
+      return fail(400, "INVALID_SCHEMA", cause instanceof Error ? cause.message : String(cause));
+    }
+    const invite = createInvite(pairing, { endpoint });
+    // Shown once, to whoever asked for it, and kept by nothing on the way.
+    return { ...json(201, { invite, code: encodePairingCode(invite) }), cache: "no-store" };
   }
 
   if (request.method === "GET" && request.path === "/peers") {
     return json(200, {
-      peers: listPeers(pairing).map((peer) => ({
-        nodeId: peer.peerNodeId,
-        endpoint: peer.endpoint,
-        // The fingerprint, not the label, is what a person compares.
-        fingerprint: peer.fingerprint,
-        pairedAt: peer.pairedAt,
-        trustedAt: peer.trustedAt,
-        revokedAt: peer.revokedAt,
-      })),
+      self: pairingSelf(pairing, reachableEndpoint(input.exposure, request.headers.host)),
+      peers: listPeers(pairing).map(pairedMachine),
     });
   }
 
@@ -713,6 +724,15 @@ export function handlePairingRoutes(input: PairingRouteDeps): GatewayResponse | 
 
   if (segments.length === 3 && segments[0] === "peers" && segments[2] === "confirm" && request.method === "POST") {
     const peerNodeId = segments[1] ?? "";
+    const parsed = readJson(request);
+    if (!parsed.ok) return parsed.response;
+    // The fingerprint the person compared, when the caller says which: a machine that took the other's place since then
+    // has another one, and is not what they said yes to.
+    const compared = parsed.value["fingerprint"];
+    const recorded = findPeer(pairing, peerNodeId);
+    if (compared !== undefined && recorded !== undefined && compared !== recorded.fingerprint) {
+      return fail(409, "FINGERPRINT_MISMATCH", "that is not the fingerprint this node holds for that peer now; compare the two again");
+    }
     if (!confirmPeer(pairing, peerNodeId)) {
       return fail(404, "PEER_UNKNOWN", "no live peer with that id was paired by this node");
     }

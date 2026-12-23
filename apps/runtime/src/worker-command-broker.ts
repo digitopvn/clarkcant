@@ -104,6 +104,17 @@ function ledgerCategory(command: string, classified: EffectCategory): EffectCate
 export interface CommandLedger {
   deps: TaskServiceDeps;
   runId?: string;
+  /** Told once an effect was written down as handed off, and again once its outcome was. */
+  onEffect?: () => void;
+}
+
+/** What is told about the ledger never decides whether the command runs. */
+function tellEffect(ledger: CommandLedger): void {
+  try {
+    ledger.onEffect?.();
+  } catch (cause) {
+    process.stderr.write(`effects: could not tell about an effect (${cause instanceof Error ? cause.message : String(cause)})\n`);
+  }
 }
 
 /**
@@ -207,6 +218,8 @@ function settleCommandEffect(ledger: CommandLedger, effect: EffectRecord, outcom
     process.stderr.write(
       `effect ledger: could not settle ${effect.effectId} (${cause instanceof Error ? cause.message : String(cause)})\n`,
     );
+  } finally {
+    tellEffect(ledger);
   }
 }
 
@@ -347,6 +360,7 @@ export function createWorkerCommandBroker(input: {
           cwd: guarded.cwd,
           operationDigest,
         });
+        tellEffect(ledger);
       } catch (cause) {
         return refuse(
           `refused: the command could not be written down before it ran (${cause instanceof Error ? cause.message : String(cause)}); nothing was run`,

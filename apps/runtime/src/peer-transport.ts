@@ -194,6 +194,26 @@ export function peerCapabilitiesUrl(endpoint: string): string {
   return new URL("/peers/capabilities", peerOrigin(endpoint)).toString();
 }
 
+/** Where a peer says whether it could run one task for this node now. */
+export function peerReadinessUrl(endpoint: string): string {
+  return new URL("/peers/readiness", peerOrigin(endpoint)).toString();
+}
+
+/** Where a peer says what became of a task this node handed it. */
+export function peerTaskUrl(endpoint: string, taskId: string): string {
+  return new URL(`/peers/tasks/${encodeURIComponent(taskId)}`, peerOrigin(endpoint)).toString();
+}
+
+/** Where a peer says how the work this node runs for one item of its workspace stands. */
+export function peerSceneItemUrl(endpoint: string, itemId: string): string {
+  return new URL(`/peers/scene-items/${encodeURIComponent(itemId)}`, peerOrigin(endpoint)).toString();
+}
+
+/** Where a peer takes a claim to an invitation it issued. */
+export function peerClaimUrl(endpoint: string): string {
+  return new URL("/peers/claim", peerOrigin(endpoint)).toString();
+}
+
 /**
  * Strip anything a failure reason might carry that should never sit in a durable `last_error` column:
  * a bearer token from an authorization header, or credentials embedded in a URL. `fetch`'s own thrown

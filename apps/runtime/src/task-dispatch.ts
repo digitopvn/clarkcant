@@ -348,7 +348,18 @@ export interface TaskDispatcherDeps {
    * nobody committed: those exist nowhere else, so they are kept and the person is told where.
    */
   onWorktreeKept?: (input: { taskId: string; conversationId: string; path: string; branch: string }) => void;
+  /** Told when a task's effect outside the node was handed off, and when its outcome was written down. */
+  onTaskEffect?: (taskId: string) => void;
+  /**
+   * The files that came with a task another node handed over, put where its worker finds them. `writable` are the places
+   * the task may change, the first of them where a file meant for the project goes; `checkouts` are those of them that
+   * are the task's own worktrees. Answers nothing for a task that came with none.
+   */
+  taskInputs?: (input: { taskId: string; writable: readonly string[]; checkouts: readonly string[] }) => PlacedInputs | undefined;
 }
+
+/** Where a task's files were put: `read` to be added to what its worker reads, and `note` to say where they are. */
+export type PlacedInputs = { ok: true; read: readonly string[]; note: string; release: () => void } | { ok: false; detail: string };
 
 /** What a run may touch, decided from the task before a worker exists. */
 type RootPlan =
@@ -397,6 +408,8 @@ export interface TaskDispatcher {
   decideAgentRequest?(input: Parameters<AgentRequests["decide"]>[0]): AgentRequestDecision | undefined;
   runningCount(): number;
   queuedCount(): number;
+  /** Whether a task handed to this node now would start at once rather than wait behind another. */
+  hasFreeWorker(): boolean;
   /**
    * Whether a task this dispatcher runs is worked by a model. False on a node with none, and for the scripted adapter:
    * a tool whose whole point is a dispatched worker doing real work is offered only when this is true.
@@ -1247,6 +1260,15 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       read.push(made.worktree.path);
       write.push(made.worktree.path);
     }
+    const inputs = deps.taskInputs?.({ taskId: job.taskId, writable: write, checkouts: worktrees.map((tree) => tree.path) });
+    if (inputs !== undefined && !inputs.ok) {
+      freeLease();
+      await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
+      await refuse(job, { code: "inputs-not-placed", detail: inputs.detail });
+      return;
+    }
+    if (inputs !== undefined) read.push(...inputs.read);
+    const goal = inputs === undefined || inputs.note === "" ? task.goal : `${task.goal}\n\n${inputs.note}`;
 
     /*
      * A browser task gets a browser and nothing that runs commands: its checked sites are the whole of what it may act
@@ -1294,6 +1316,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
             ledger: {
               deps: { db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId },
               runId,
+              ...(deps.onTaskEffect === undefined ? {} : { onEffect: () => deps.onTaskEffect?.(job.taskId) }),
             },
           });
 
@@ -1402,7 +1425,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
        */
       if (launch !== undefined) {
         const { allowed, read } = ceilingFor(launch);
-        const check = enforceSendBoundary({ path: "task", model: launch.model, allowed, texts: [task.goal, instructions] });
+        const check = enforceSendBoundary({ path: "task", model: launch.model, allowed, texts: [goal, instructions] });
         if (!check.ok) {
           recordModelRefusal(job, modelName(launch.model), check.dataClass);
           // Only the model the worker launched on is checked here, so only it is named.
@@ -1422,7 +1445,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
           taskId: job.taskId,
           taskRevision: task.revision,
           leaseEpoch: lease.lease.epoch,
-          goal: task.goal,
+          goal,
           // A browser task reads and writes no project: its worker is given the browser and nothing on this disk.
           projectRoots: browsing ? [] : read,
           ...(plan.scoped ? { writableRoots: browsing ? [] : write } : {}),
@@ -1621,6 +1644,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       await browser?.close();
       browsers.delete(job.taskId);
       liveChildren.delete(runId);
+      if (inputs?.ok === true) inputs.release();
       freeLease();
       if (pin) reportPinnedCheckout();
       else await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
@@ -1871,6 +1895,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     },
     runningCount: () => running,
     queuedCount: () => queue.length,
+    hasFreeWorker: () => !closing && queue.length === 0 && running < maxConcurrent,
     workersRunAModel: () => deps.workerModel?.available() === true,
     workersCallTools: async () => {
       if (deps.workerModel?.available() !== true || deps.workerModel.toolCalls === undefined) return undefined;

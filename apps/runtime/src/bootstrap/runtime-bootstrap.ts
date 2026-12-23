@@ -14,6 +14,7 @@ import { contextBundlesFor } from "../context-bundle.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
 import { machineRoots } from "../fs-search.ts";
 import { interactionDepsFor } from "../gateway.ts";
+import { appendHostReply } from "../routes/conversations.ts";
 import { guardOperation } from "../jev-decider.ts";
 import { type InteractionDeps } from "../interactions.ts";
 import { createModelCatalogue, type ModelTurn, type ViewDescriptor } from "../model-turn.ts";
@@ -32,7 +33,11 @@ import { tellNoticeTurnedDown } from "../peer-notices.ts";
 import { tellSkipped, tellStuck } from "../peer-skip.ts";
 import { watchPeerOutages } from "../peer-outage.ts";
 import { startPeerDelivery } from "../peer-signals.ts";
-import { artifactIntakeDeps, settleUndeliveredTasks } from "../delegation-handlers.ts";
+import { artifactIntakeDeps, resumeTaskInputs, settleUndeliveredTasks } from "../delegation-handlers.ts";
+import { reportTaskEffects } from "../delegation.ts";
+import { placeInputs } from "../delegated-inputs.ts";
+import { watchMeshTasks } from "../mesh-reconcile.ts";
+import { resumeHandOvers } from "../mesh-tasks.ts";
 import { resumeArtifactIntake } from "../delegated-artifacts.ts";
 import { taskDispatchReports } from "../task-reporting.ts";
 import { createSecretBroker } from "../secret-broker.ts";
@@ -365,6 +370,17 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       // A browser task's managed profile lives under the node's own data, one directory per task, removed when it ends.
       browser: () => ({ services: deps.services, profilesDir: join(deps.services.runtime.dataDir, "browser-profiles") }),
       ...taskDispatchReports(deps.services),
+      // The files that came with a task, copied to where its worker reads them.
+      taskInputs: (input) => placeInputs({ db: deps.services.runtime.db, dataDir: deps.services.runtime.dataDir }, input),
+      // A task a paired node handed over: that node keeps how its effects stand, for when this one stops answering.
+      onTaskEffect: (taskId) => {
+        const { runtime, conductor } = deps.services;
+        const told = reportTaskEffects(
+          { db: runtime.db, identity: runtime.identity, now: () => new Date().toISOString() as Instant, newId: conductor.newId },
+          taskId,
+        );
+        if (told) deps.services.peerDelivery?.kick();
+      },
       ...(deps.work === undefined ? {} : { journal: deps.work.journal }),
     });
     deps.services.taskDispatch = dispatcher;
@@ -418,6 +434,8 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
    */
   const deliveryNow = (): Instant => new Date().toISOString() as Instant;
   const outages = watchPeerOutages(deps.services, deliveryNow());
+  // The tasks other machines hold for this one: asked about when nothing was heard, and said once when one goes silent.
+  const meshTasks = watchMeshTasks(deps.services, deliveryNow);
   deps.services.peerDelivery = startPeerDelivery(
     { db: deps.services.runtime.db, identity: deps.services.runtime.identity, now: deliveryNow },
     {
@@ -429,7 +447,14 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       onSkipped: (report) => tellSkipped(deps.services, report, deliveryNow()),
       onStuck: (peerNodeId) => tellStuck(deps.services, peerNodeId, deliveryNow()),
       // A peer that stays unreachable is told once per outage, and the notice goes when it answers again.
-      afterPass: () => outages.reconcile(deliveryNow()),
+      afterPass: () => {
+        outages.reconcile(deliveryNow());
+        // Files a task here still waits for, fetched again from a node that did not answer before.
+        resumeTaskInputs(deps.services, deliveryNow);
+        void meshTasks.pass().catch((cause: unknown) => {
+          process.stderr.write(`mesh: could not ask about a task another machine holds — ${cause instanceof Error ? cause.message : String(cause)}\n`);
+        });
+      },
       // Time asleep is not time an outage was watched.
       onWake: (at) => outages.woke(at),
     },
@@ -565,6 +590,12 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
   // stopped: fetched now, in the background like one just accepted, so an accepted file is not silently lost to a restart.
   const collecting = resumeArtifactIntake(artifactIntakeDeps(deps.services, () => new Date().toISOString() as Instant));
   if (collecting > 0) process.stderr.write(`fetching ${String(collecting)} file(s) a paired node offered back\n`);
+  // Tasks meant for a paired node that had not left when this one last stopped go on from where they were.
+  void resumeHandOvers(deps.services, deliveryNow, (conversationId, text) => {
+    appendHostReply(deps.services, { conversationId, text, at: deliveryNow() });
+  }).catch((cause: unknown) => {
+    process.stderr.write(`mesh: could not go on with a task meant for another machine — ${cause instanceof Error ? cause.message : String(cause)}\n`);
+  });
 
   /*
    * Build the project index, in the background and after the node is listening.

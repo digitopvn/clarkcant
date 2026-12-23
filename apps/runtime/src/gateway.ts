@@ -16,6 +16,11 @@ import { handleWebSessionRoute, handleWebSessionsRoutes } from "./routes/web-ses
 import { servesWebApp } from "./routes/web-app.ts";
 import { answerForWebSession } from "./web-session-answers.ts";
 import { refusedBrowserPath } from "./browser-paths.ts";
+import { meshReadinessDepsOf } from "./mesh-readiness.ts";
+import { goOnAfterTerms } from "./mesh-tasks.ts";
+import { handleMeshRoutes } from "./routes/mesh.ts";
+import { handlePairingJoinRoutes } from "./routes/peer-join.ts";
+import { handlePeerMeshRoutes } from "./routes/peer-mesh.ts";
 import { handlePairingRoutes, handlePeerUplinkRoutes } from "./routes/peers.ts";
 import { handlePublicRoutes } from "./routes/public.ts";
 import { handleNodeRoutes } from "./routes/node.ts";
@@ -220,6 +225,14 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
       ),
   });
   if (peerUplinkResponse !== undefined) return peerUplinkResponse;
+  // What a paired node may ask before and after it hands work here, under the same peer token.
+  const peerMeshResponse = handlePeerMeshRoutes({
+    pairing,
+    readiness: () => meshReadinessDepsOf(services, () => at() as Instant),
+    request,
+    segments: request.path.split("/").filter((segment) => segment.length > 0),
+  });
+  if (peerMeshResponse !== undefined) return peerMeshResponse;
 
   /*
    * GitHub's webhook, also before the local token check and for the same reason: GitHub does not hold this node's
@@ -288,12 +301,18 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const pairingResponse = handlePairingRoutes({
     pairing,
     runtime,
+    exposure: services.exposure,
     now: at,
     request,
     segments,
     onQueued: () => services.peerDelivery?.kick(),
   });
   if (pairingResponse !== undefined) return pairingResponse;
+  const joinResponse = await handlePairingJoinRoutes({ pairing, exposure: services.exposure, request });
+  if (joinResponse !== undefined) return joinResponse;
+  // Where a task runs among the person's machines, and what is known of one on another.
+  const meshResponse = await handleMeshRoutes({ services, now: () => at() as Instant, request, segments });
+  if (meshResponse !== undefined) return meshResponse;
 
   /*
    * The node, what it can do, and the settings that decide what it runs.
@@ -329,7 +348,13 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     return { status: 200, body: null, binary: { bytes, contentType: "image/png", cache: "no-store" } };
   }
 
-  const controlResponse = await handleControlRoutes({ services, request, segments, at });
+  const controlResponse = await handleControlRoutes({
+    services,
+    request,
+    segments,
+    at,
+    goOnElsewhere: (taskId, digest) => goOnAfterTerms(services, () => at() as Instant, taskId, digest),
+  });
   if (controlResponse !== undefined) return controlResponse;
 
   const terminalResponse = await handleTerminalRoutes({ services, request, segments });

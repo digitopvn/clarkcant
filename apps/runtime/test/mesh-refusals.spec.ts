@@ -1,0 +1,251 @@
+import { type Server, createServer } from "node:http";
+import type { AddressInfo } from "node:net";
+
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { Instant } from "@clarkcant/contracts";
+import { createTask } from "@clarkcant/core";
+import { allRows, getPeerAllowance, getTask, putPeerAllowance } from "@clarkcant/storage";
+
+import { type LiveNode, call, identityOf, pair, tokenFor } from "./live-nodes.ts";
+import { type MeshNode, allow, conversation, meshNodes, said, setCost, showTask, tasksOn, twoMachines, waitUntil } from "./mesh-nodes.ts";
+
+const nodes = meshNodes();
+const servers: Server[] = [];
+afterEach(async () => {
+  for (const server of servers.splice(0)) {
+    server.closeAllConnections();
+    await new Promise((resolve) => server.close(resolve));
+  }
+  await nodes.stopAll();
+});
+
+/** Work on the other machine's folder, which only it can do. */
+const there = (gpu: MeshNode, conversationId: string, more: Record<string, unknown> = {}) => ({
+  conversationId,
+  goal: "Summarise the training logs.",
+  resources: [{ kind: "folder", path: gpu.root, access: "write" }],
+  ...more,
+});
+
+async function refusal(home: MeshNode, body: unknown): Promise<{ code: unknown; message: string; rejected: { nodeId: string; code: string; why: string }[] }> {
+  const answered = await home.ask("POST", "/mesh/tasks", body);
+  expect(answered.status).toBe(409);
+  const decision = answered.body["decision"] as { rejected: { nodeId: string; code: string; why: string }[] } | undefined;
+  return { code: answered.body["code"], message: String(answered.body["message"]), rejected: decision?.rejected ?? [] };
+}
+
+/** Nothing left the home, and nothing ran on the other machine. */
+function nothingLeft(home: LiveNode, gpu: LiveNode): void {
+  expect(allRows(home.services.runtime.db, "SELECT message_id FROM outbox WHERE document LIKE '%\"kind\":\"delegate\"%'")).toEqual([]);
+  expect(tasksOn(gpu)).toEqual([]);
+}
+
+/** The other machine as some other build of ClarkCant would answer. */
+async function answersInstead(home: MeshNode, gpu: LiveNode, answer: { status: number; body: unknown }): Promise<void> {
+  const server = createServer((_request, response) => {
+    response.writeHead(answer.status, { "content-type": "application/json" });
+    response.end(JSON.stringify(answer.body));
+  });
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  home.services.runtime.db.prepare("UPDATE peers SET endpoint = ? WHERE peer_node_id = ?").run(`http://127.0.0.1:${String(port)}`, identityOf(gpu).nodeId);
+}
+
+describe("work another machine may not take", { timeout: 60_000 }, () => {
+  it("says each reason in its own words, and nothing leaves", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    const reasons: string[] = [];
+    const refused = async (code: string, body: Record<string, unknown>): Promise<string> => {
+      const answer = await refusal(home, body);
+      expect(answer).toMatchObject({ code });
+      reasons.push(answer.message);
+      // The same words the person reads in the conversation.
+      expect(said(home, onHome).at(-1)).toBe(answer.message);
+      nothingLeft(home, gpu);
+      return answer.message;
+    };
+
+    expect(await refused("NODE_UNKNOWN", there(gpu, onHome, { node: "máy in phòng khách" }))).toContain("Máy GPU");
+    await refused("NOT_ALLOWED", there(gpu, onHome, { node: "máy GPU" }));
+
+    await allow(gpu, onGpu, home, { folders: [{ path: gpu.root, access: "read" }] });
+    // What is allowed there is reading, and the task would write.
+    await refused("CAPABILITY_MISSING", there(gpu, onHome, { node: "máy GPU" }));
+
+    await allow(gpu, onGpu, home);
+    await refused("DATA_ELSEWHERE", { ...there(gpu, onHome, { node: "máy GPU" }), resources: [{ kind: "folder", path: `${gpu.root}-other`, access: "write" }] });
+    await refused("DATA_CLASS", there(gpu, onHome, { node: "máy GPU", goal: "Email the summary to lan.nguyen@example.com and call 0912 345 678." }));
+
+    const held = gpu.services.taskDispatch;
+    gpu.services.taskDispatch = { ...held!, hasFreeWorker: () => false };
+    await refused("AT_CAPACITY", there(gpu, onHome, { node: "máy GPU" }));
+    gpu.services.taskDispatch = held!;
+
+    const allowance = getPeerAllowance(gpu.services.runtime.db, identityOf(home).nodeId)!;
+    const past = new Date(Date.now() - 60_000).toISOString() as Instant;
+    putPeerAllowance(gpu.services.runtime.db, {
+      peerNodeId: identityOf(home).nodeId,
+      ownerPrincipalId: identityOf(gpu).ownerPrincipalId,
+      conversationId: onGpu,
+      grant: { ...allowance.grant, expiresAt: past },
+      at: past,
+    });
+    await refused("GRANT_EXPIRED", there(gpu, onHome, { node: "máy GPU" }));
+
+    await allow(gpu, onGpu, home);
+    await allow(gpu, onGpu, home, { stop: true });
+    await refused("GRANT_REVOKED", there(gpu, onHome, { node: "máy GPU" }));
+
+    await answersInstead(home, gpu, { status: 404, body: { code: "NOT_FOUND" } });
+    await refused("PROTOCOL_INCOMPATIBLE", there(gpu, onHome, { node: "máy GPU" }));
+
+    home.services.runtime.db.prepare("UPDATE peers SET endpoint = 'http://127.0.0.1:9' WHERE peer_node_id = ?").run(identityOf(gpu).nodeId);
+    await refused("UNREACHABLE", there(gpu, onHome, { node: "máy GPU" }));
+
+    expect(new Set(reasons).size).toBe(reasons.length);
+  });
+
+  it("does not hand a routed task to a build that shares no protocol version with this one", async () => {
+    const { home, gpu, onHome } = await twoMachines(nodes);
+    await answersInstead(home, gpu, {
+      status: 200,
+      body: {
+        v: 1, protocol: { min: 7, max: 9 }, authority: "allowed", capability: "ready", resources: [true], dataClassAllowed: true,
+        atCapacity: false, cost: "none", revision: "0".repeat(32), answeredAt: new Date().toISOString(),
+      },
+    });
+    expect(await refusal(home, there(gpu, onHome, { node: "máy GPU" }))).toMatchObject({ code: "PROTOCOL_INCOMPATIBLE" });
+    nothingLeft(home, gpu);
+  });
+
+  it("asks which machine is meant when two answer to the name", async () => {
+    const { home, gpu, onHome } = await twoMachines(nodes);
+    const second = await nodes.start("GPU phòng lab");
+    await pair(home, second, { advertise: true });
+    const answer = await refusal(home, there(gpu, onHome, { node: "máy gpu kia" }));
+    expect(answer.code).toBe("NODE_AMBIGUOUS");
+    expect(answer.message).toContain("Máy GPU");
+    expect(answer.message).toContain("GPU phòng lab");
+    nothingLeft(home, gpu);
+  });
+
+  it("refuses there, and runs nothing, a task whose machine changed what it allows while the task was on its way", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const delivery = home.services.peerDelivery!;
+    home.services.peerDelivery = { kick: () => undefined, stop: () => delivery.stop() };
+    const placed = await home.ask("POST", "/mesh/tasks", there(gpu, onHome));
+    expect(placed.status).toBe(201);
+    // Allowed again on the same folder, and now no more than reading: what the home was told no longer holds.
+    await allow(gpu, onGpu, home, { folders: [{ path: gpu.root, access: "write" }], effects: ["read"] });
+    delivery.kick();
+
+    const taskId = String(placed.body["taskId"]);
+    await waitUntil(() => getTask(home.services.runtime.db, taskId)?.state === "failed", "the refusal to come back");
+    expect(tasksOn(gpu)).toEqual([]);
+    expect(said(home, onHome).at(-1)).toContain("Những gì Máy GPU nói về khả năng của nó đã thay đổi");
+  });
+
+  it("refuses there a task that would now cost more than was accepted, and says so", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const delivery = home.services.peerDelivery!;
+    home.services.peerDelivery = { kick: () => undefined, stop: () => delivery.stop() };
+    const placed = await home.ask("POST", "/mesh/tasks", there(gpu, onHome));
+    expect(placed.body).toMatchObject({ outcome: "started", decision: { cost: "none" } });
+    setCost(gpu.services, "metered");
+    delivery.kick();
+
+    await waitUntil(() => getTask(home.services.runtime.db, String(placed.body["taskId"]))?.state === "failed", "the refusal to come back");
+    expect(tasksOn(gpu)).toEqual([]);
+    expect(said(home, onHome).at(-1)).toContain("giờ tốn hơn mức bạn đã đồng ý");
+  });
+});
+
+describe("what a machine that was handed work may do with it", { timeout: 60_000 }, () => {
+  it("cannot be used by a peer as a way to a third machine", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    const third = await nodes.start("Máy thứ ba");
+    await pair(gpu, third, { advertise: true });
+    const onThird = await conversation(third, "Máy thứ ba");
+    await allow(gpu, onGpu, home);
+    await allow(third, onThird, gpu);
+
+    // The peer's own token opens none of the routes that place work.
+    const asPeer = tokenFor(home, gpu);
+    for (const path of ["/mesh/tasks", "/mesh/route"]) {
+      expect((await call(gpu, path, { token: asPeer, body: { conversationId: onGpu, goal: "x", resources: [{ kind: "folder", path: third.root, access: "read" }], node: identityOf(third).nodeId } })).status).toBe(401);
+    }
+    // Naming the third machine's folder in what it hands over is naming something this machine does not have.
+    const asked = await refusal(home, { conversationId: onHome, goal: "Read it.", resources: [{ kind: "folder", path: third.root, access: "read" }] });
+    expect(asked.code).toBe("DATA_ELSEWHERE");
+    expect(asked.rejected).toContainEqual(expect.objectContaining({ nodeId: identityOf(gpu).nodeId, code: "DATA_ELSEWHERE" }));
+    expect(tasksOn(third)).toEqual([]);
+
+    // The home knows the machine it is paired with and not the one behind it.
+    expect((await refusal(home, { conversationId: onHome, goal: "Read it.", node: "Máy thứ ba", resources: [{ kind: "folder", path: third.root, access: "read" }] })).code).toBe("NODE_UNKNOWN");
+  });
+
+  it("holds no secret, no permission of the other's owner and none of the other's records", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    const third = await nodes.start("Máy thứ ba");
+    await pair(home, third, { advertise: true });
+    const onThird = await conversation(third, "Máy thứ ba");
+    await allow(gpu, onGpu, home, { maxArtifactBytes: 1_000_000 });
+    await allow(third, onThird, home);
+    const placed = await home.ask("POST", "/mesh/tasks", there(gpu, onHome));
+    const elsewhere = await home.ask("POST", "/mesh/tasks", { conversationId: onHome, goal: "Write the notes there.", resources: [{ kind: "folder", path: third.root, access: "write" }] });
+    for (const answer of [placed, elsewhere]) {
+      await waitUntil(() => getTask(home.services.runtime.db, String(answer.body["taskId"]))?.state === "succeeded", "both tasks to be done");
+    }
+
+    const all = (node: LiveNode): string => {
+      const { db } = node.services.runtime;
+      return allRows<{ name: string }>(db, "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE '%_fts%' AND name NOT LIKE 'sqlite_%'")
+        .map(({ name }) => `${name} ${JSON.stringify(allRows(db, `SELECT * FROM "${name}"`), (_key, value: unknown) => (value instanceof Uint8Array ? Buffer.from(value).toString("latin1") : value))}`)
+        .join("\n");
+    };
+    const [homeHeld, gpuHeld] = [all(home), all(gpu)];
+    for (const node of [home, gpu, third]) {
+      expect(homeHeld).not.toContain(identityOf(node).localToken);
+      expect(gpuHeld).not.toContain(identityOf(node).localToken);
+    }
+    for (const token of [tokenFor(home, gpu), tokenFor(gpu, home), tokenFor(home, third), tokenFor(third, home)]) {
+      expect(homeHeld).not.toContain(token);
+      expect(gpuHeld).not.toContain(token);
+    }
+    // What the GPU machine's owner allowed is theirs: the home was told whether, never what.
+    const allowance = getPeerAllowance(gpu.services.runtime.db, identityOf(home).nodeId)!;
+    expect(gpuHeld).toContain(allowance.grant.grantId);
+    expect(homeHeld).not.toContain(allowance.grant.grantId);
+    // And nothing the home gave the third machine, or that there is one, is known to the GPU machine.
+    expect(gpuHeld).not.toContain(identityOf(third).nodeId);
+    expect(allRows<{ grant_id: string }>(gpu.services.runtime.db, "SELECT grant_id FROM grants")).toHaveLength(1);
+  });
+
+  it("does not hand on, from an item of its workspace, work another machine gave it", async () => {
+    const { home, gpu, onGpu } = await twoMachines(nodes);
+    const third = await nodes.start("Máy thứ ba");
+    await pair(gpu, third, { advertise: true });
+    const { identity } = gpu.services.runtime;
+    createTask(gpu.services.conductor, {
+      taskId: "task_from_home",
+      conversationId: onGpu as never,
+      goal: "Work the home asked for.",
+      principal: { principalId: identity.ownerPrincipalId as never, kind: "user", nodeId: identity.nodeId as never },
+      origin: { kind: "delegated", peerNodeId: identityOf(home).nodeId as never, delegationId: "grant_from_home", allowedCategories: ["read"] },
+    });
+    const itemId = await showTask(gpu, "task_from_home");
+    const asked = await refusal(gpu, {
+      conversationId: onGpu,
+      goal: "Go on with this there.",
+      node: "Máy thứ ba",
+      sceneItemId: itemId,
+      resources: [{ kind: "folder", path: third.root, access: "read" }],
+    });
+    expect(asked.code).toBe("ONWARD_ROUTING");
+    expect(tasksOn(third)).toEqual([]);
+  });
+});

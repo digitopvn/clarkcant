@@ -10,7 +10,9 @@ import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readm
 import { agentTexts } from "../coding-agents/texts.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
+import { withdrawTaskGrant } from "../delegation.ts";
 import { answerApprovalDecision } from "../delegation-handlers.ts";
+import type { PlaceOutcome } from "../mesh-tasks.ts";
 import { decideTaskApprovalForNode, stopTask } from "../task-dispatch.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { appendHostReply, retryBackgroundWork, startBackgroundWork } from "./conversations.ts";
@@ -40,6 +42,8 @@ export interface ControlRouteDeps {
   request: GatewayRequest;
   segments: string[];
   at: () => string;
+  /** Go on with a task whose terms on another machine were just agreed to; nothing when the approval was not one. */
+  goOnElsewhere: (taskId: string, operationDigest: string) => Promise<PlaceOutcome | undefined>;
 }
 
 /**
@@ -239,6 +243,8 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
       taskId,
     );
     if (!outcome.ok) return fail(409, outcome.code, outcome.message, { taskId });
+    // What the task was allowed there ends with it, so no more of its files are fetched from here.
+    withdrawTaskGrant({ db: runtime.db, identity: runtime.identity, now: nowInstant, newId: services.conductor.newId }, taskId);
     // A task running on a peer is stopped by a message to it, queued with the request: send it now. One running here
     // was stopped by `stopTask`, and its run confirms the stop when it settles.
     if (!outcome.confirmed) services.peerDelivery?.kick();
@@ -327,6 +333,20 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
         });
       }
       return fail(decided.code === "TASK_NOT_FOUND" ? 404 : 409, decided.code, decided.message);
+    }
+
+    // Terms of running it on another machine, agreed to: it goes there now, or the person is asked again when that
+    // machine's terms got worse meanwhile. What came of it is told instead of the usual line about a run here.
+    const placed = decision === "granted" ? await deps.goOnElsewhere(taskId, digest) : undefined;
+    if (placed !== undefined) {
+      // One that ended without leaving was told by its own settlement.
+      if (placed.kind !== "refused") appendHostReply(services, { conversationId: decided.conversationId, at: nowInstant(), text: placed.text });
+      return json(200, {
+        decision,
+        taskId,
+        redispatched: placed.kind === "started",
+        timeline: buildTimeline(services, { conversationId: decided.conversationId }),
+      });
     }
 
     if (decision === "denied") answerPeer(taskId, "denied");
