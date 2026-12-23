@@ -53,6 +53,7 @@ import { cancelQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
+import { meantByTurn } from "../scene-grounding/index.ts";
 import { indexMessages } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
 import { accumulateAnswerText, spokenAnswer } from "../voice-answer.ts";
@@ -287,6 +288,7 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
         ),
       };
     },
+    meantBySentence: (input) => meantByTurn(deps.services, { ...input, source: "voice" }),
     /** Run a widget action the person asked for out loud (`spokenWidgetAction`). */
     widgetAction: (input) => spokenWidgetAction(deps.services, input),
     /** The focused widget's offered actions, for a sentence that named none of them (`focusedWidgetActionsContext`). */
@@ -415,7 +417,7 @@ type SpokenSentenceInput = Parameters<NonNullable<VoiceGatewayOptions["answer"]>
  */
 export async function answerSpokenSentence(
   services: NodeServices,
-  { conversationId, text, at: spokenAt, commandLimit, voiceRevision, elsewhere, heard, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
+  { conversationId, text, at: spokenAt, commandLimit, voiceRevision, elsewhere, heard, onText, onProgress, onAppIntent, onWidgetPerform, widgetContext, widgetTarget, pointed, attachmentRefs, onAttachmentsUsed, websiteReview, symbolCollisions, symbolSignal, voiceProject, symbolEdit, independentOfLookup }: SpokenSentenceInput,
 ): Promise<VoiceAnswerResult> {
   const forwardText = onText === undefined ? undefined : accumulateAnswerText(onText);
   // Bind the live row to the stored user message. Local voice replies can overlap
@@ -469,10 +471,10 @@ export async function answerSpokenSentence(
         block.type === "attachment" ? [block.attachment.attachmentId] : []), message.messageId);
     },
     // Spoken turns are answered briefly: the session has to read the answer out loud.
-    note: widgetContext === undefined ? VOICE_ANSWER_NOTE : `${VOICE_ANSWER_NOTE} ${FOCUSED_WIDGET_NOTE}`,
+    note: [VOICE_ANSWER_NOTE, ...(widgetContext ? [FOCUSED_WIDGET_NOTE] : []), ...(pointed ? [pointed.note] : [])].join(" "),
     // The focused widget's offered actions are the package's words, so they travel as data, never in the note; read
     // when the turn starts, after any turn it waited behind, and left out if that widget is no longer focused by then.
-    ...(widgetContext === undefined ? {} : { dataAtStart: widgetContext }),
+    ...(widgetContext || pointed ? { dataAtStart: () => [pointed?.data(), widgetContext?.()].filter((part) => part !== undefined).join("\n") || undefined } : {}),
     ...(widgetTarget && { widgetTarget }),
     // `source: "voice"` on a `control_app` call this turn makes: the tool reads this the same way
     // `model-bootstrap.ts` does for a typed turn, off the same `Turn.channel` field.

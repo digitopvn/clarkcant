@@ -363,6 +363,9 @@ export function decideAppIntent(
     themed = { ...themed, intent: found.intent, readBack: found.readBack };
   }
   if (themed.kind === "intent" && themed.intent.canvasItemIds !== undefined) {
+    if (input.request.source === "agent" || input.request.source === "voice-agent") {
+      return { kind: "refused", say: locale === "en" ? "Only you can point at things on your canvas, so I have not changed anything." : "Chỉ bạn mới chỉ vào các mục trên canvas của mình, nên tôi chưa thay đổi gì cả." };
+    }
     const found = resolveCanvasItems(canvas, themed.intent, locale);
     if (!found.ok) return { kind: "refused", say: found.say };
     themed = { ...themed, intent: found.intent, readBack: found.readBack };

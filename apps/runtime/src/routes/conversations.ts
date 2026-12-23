@@ -36,6 +36,7 @@ import {
   parseTimelinePageQuery,
   semanticProposalSchema,
   surfaceCompositionSpecSchema,
+  turnSceneSentSchema,
 } from "@clarkcant/contracts";
 import {
   activeGenerations,
@@ -135,6 +136,7 @@ import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { nameOfferTurn } from "../heard-name-offer.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
+import { meantByTurn, type MeantTurn, type TargetMarks } from "../scene-grounding/index.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { editAdditionTurn } from "../edit-addition.ts";
 import { symbolEditTurn } from "../symbol-edit-turn.ts";
@@ -1225,14 +1227,17 @@ function namesNoCommand(services: Pick<NodeServices, "runtime" | "conductor">, t
 async function readSentMessage(
   services: ConversationServices,
   principal: Principal,
-  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; origin: TurnOrigin; at: () => string },
+  input: { conversationId: string; text: string; attachmentIds: unknown; references: unknown; turnScene: unknown; origin: TurnOrigin; at: () => string },
 ): Promise<
   | { kind: "refused"; message: string }
   | { kind: "slash"; answer: SlashCommandAnswer; messageId: string }
-  | { kind: "intent"; asked: Exclude<AppIntentResolution, { kind: "none" }>; said: string; messageId: string }
+  /** Without `asked` it is a question, or why nothing was done: there is nothing for the page to carry out. */
+  | { kind: "intent"; asked?: Exclude<AppIntentResolution, { kind: "none" }>; said: string; messageId: string; marks?: TargetMarks }
   | {
       kind: "message";
       attachmentRefs: AttachmentRef[];
+      /** The things on the screen it points at, for the turn. */
+      pointed?: Extract<MeantTurn, { kind: "data" }>;
       symbolEdit?: { selectionId?: string };
       resolve?: UserMessageInput["resolveAccepted"];
       correcting?: boolean;
@@ -1270,6 +1275,17 @@ async function readSentMessage(
   if (addition) return { kind: "message", attachmentRefs: attachments.refs, resolve: addition };
   const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
   if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
+  const scene = turnSceneSentSchema.safeParse(input.turnScene).data;
+  // The same reading a spoken sentence gets. Nothing is pressed while typing, so what was chosen and open says it.
+  const meant = input.origin === "person" ? meantByTurn(services, {
+    conversationId, text, source: "chat", captures: scene?.captures, evidence: scene && { snapshot: scene.snapshot, pressed: [], lost: false },
+  }) : { kind: "none" as const };
+  if (meant.kind === "say" || meant.kind === "intent") {
+    const said = meant.kind === "say" ? meant.say : meant.decision.readBack;
+    const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
+    return { kind: "intent", ...(meant.kind === "intent" && { asked: meant.decision }), said, messageId: appended.messageId, marks: meant.marks };
+  }
+  if (meant.kind === "data") return { kind: "message", attachmentRefs: attachments.refs, pointed: meant };
   const asked = typedAppIntent(services, conversationId, text, at);
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
     const said = answerTypedIntent(services, conversationId, asked);
@@ -1426,6 +1442,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       text,
       attachmentIds: parsed.value.attachmentIds,
       references: parsed.value.references,
+      turnScene: parsed.value.turnScene,
       origin: composerSurface(request).origin,
       at,
     });
@@ -1434,7 +1451,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       const { answer } = sent;
       return json(200, { accepted: true, messageId: sent.messageId, ...(answer.appIntent === undefined ? {} : { appIntent: answer.appIntent }) });
     }
-    if (sent.kind === "intent") return json(200, { accepted: true, messageId: sent.messageId, appIntent: sent.asked });
+    if (sent.kind === "intent") return json(200, { accepted: true, messageId: sent.messageId, ...(sent.asked && { appIntent: sent.asked }), ...(sent.marks && { turnTargets: sent.marks }) });
     const attachmentRefs = sent.attachmentRefs;
     const attachedFiles = attachmentRefs.length > 0;
     // Checked before anything acts on the message, so a reference that no longer holds refuses the whole message by
@@ -1573,6 +1590,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       attachmentRefs,
       referenceBlocks: references.blocks,
       ...hostTurn,
+      ...(sent.pointed && { note: sent.pointed.note, dataAtStart: sent.pointed.dataAtStart }),
       // Only the demo path asks for a scripted sample; a real message never gets one.
       ...(parsed.value.demo === true ? { demo: true } : {}),
       ...composerSurface(request),
@@ -1634,6 +1652,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       text,
       attachmentIds: parsed.value.attachmentIds,
       references: parsed.value.references,
+      turnScene: parsed.value.turnScene,
       origin: composerSurface(request).origin,
       at,
     });
@@ -1641,12 +1660,14 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     if (sent.kind === "slash" || sent.kind === "intent") {
       const said = sent.kind === "slash" ? sent.answer.text : sent.said;
       const appIntent = sent.kind === "slash" ? sent.answer.appIntent : sent.asked;
+      const marks = sent.kind === "intent" ? sent.marks : undefined;
       return {
         status: 200,
         body: null,
         stream: {
           contentType: "text/event-stream",
           run: async (send) => {
+            if (marks) send(sse("turn-targets", marks));
             send(sse("delta", { text: said }));
             send(
               sse("done", {
@@ -1673,6 +1694,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
         run: async (send) => {
           const stale = sent.checkCorrection?.(references.blocks);
           if (stale) return send(sse("error", { code: "TURN_FAILED", message: stale }));
+          if (sent.pointed) send(sse("turn-targets", sent.pointed.marks));
           return streamUserMessage(
             services,
             {
@@ -1695,6 +1717,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
               ...composerSurface(request),
               ...personPlace(services, request),
               performsWidgets: performsWidgets(request),
+              pointed: sent.pointed,
             },
             send,
           );
@@ -2930,6 +2953,7 @@ async function streamUserMessage(
     performsWidgets?: boolean;
     origin?: TurnOrigin;
     elsewhere?: true;
+    pointed?: Extract<MeantTurn, { kind: "data" }> | undefined;
   },
   send: (chunk: string) => void,
 ): Promise<void> {
@@ -2946,6 +2970,7 @@ async function streamUserMessage(
       ...(input.surface === undefined ? {} : { surface: input.surface }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),
       ...(input.elsewhere ? { elsewhere: true as const } : {}),
+      ...(input.pointed && { note: input.pointed.note, dataAtStart: input.pointed.dataAtStart }),
       emit: (event) => {
         // One frame per event the turn produced, named as the turn named it. Translating here would
         // mean two vocabularies for the same facts, and the transcript stores one of them.

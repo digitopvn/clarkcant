@@ -92,14 +92,15 @@ export const appIntentKindSchema = z.enum(APP_INTENT_KINDS);
 export type AppIntentKind = z.infer<typeof appIntentKindSchema>;
 
 /**
- * The kinds only the person may ask for: deleting a conversation or resolving an unobserved effect.
+ * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, or taking something
+ * off their canvas.
  *
  * "It took effect" decides what a task may report about itself, so it is the person's the way an approval is. The node
  * refuses these from the agent's own sources (`agent`, `voice-agent`), `control_app` does not offer them, the page's
  * executor refuses one that carries an agent's `controlId`, and the route it finally calls is person-only
  * (`isPersonOnlyRoute`). Four checks rather than one, because each surface is reachable on its own.
  */
-export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = ["effect.confirmed", "effect.failed", "conversation.delete"];
+export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = ["effect.confirmed", "effect.failed", "conversation.delete", "canvas.remove"];
 
 export function isPersonOnlyAppIntent(kind: AppIntentKind): boolean {
   return PERSON_ONLY_APP_INTENT_KINDS.includes(kind);

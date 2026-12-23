@@ -36,11 +36,11 @@ import { LOOPBACK_ONLY } from "../src/exposure.ts";
 import { WebAccess } from "../src/web-sessions.ts";
 import {
   attachVoiceGateway,
-  interpretDecision,
   voiceAdapterDefaults,
   type VoiceGateway,
   type VoiceGatewayOptions,
 } from "../src/voice-session.ts";
+import { interpretDecision } from "../src/spoken-decision.ts";
 import { stopTurnOnNode } from "../src/application/stop-turn.ts";
 import { cancelActionRuns, conversationActionRunning } from "../src/application/action-runs.ts";
 import { configureNodeWork, createWorkSupervisor, nodeWork } from "../src/work-supervisor.ts";

@@ -80,9 +80,9 @@ describe("what a sentence points at", () => {
 
   it("takes two presses for two things, in the order they were pressed", () => {
     const grounded = say("So sánh giá cái này với cái kia", seen(PHOTOS, { focus: "item:sitem_plan" }, ["item:sitem_hill", "item:sitem_sea"]));
-    expect(grounded).toMatchObject({ kind: "data", text: "So sánh giá cái này với cái kia" });
+    expect(grounded).toMatchObject({ kind: "data", request: null });
     expect(reasons(grounded)).toEqual(["Ảnh núi: pressed", "Ảnh biển: pressed"]);
-    const [data] = grounded.kind === "data" ? [JSON.parse(targetsForClark(deps(), grounded.targets, grounded.evidence))] : [];
+    const [data] = grounded.kind === "data" ? [JSON.parse(targetsForClark(deps(), grounded))] : [];
     expect(data.pointedAt).toMatchObject([{ number: 1, name: "Ảnh núi", chosenBecause: "pressed", now: "there" }, { number: 2, name: "Ảnh biển" }]);
   });
 
@@ -194,6 +194,6 @@ describe("asking which", () => {
   it("gives Clark the sentence with its answer when the sentence was not a canvas action", () => {
     say("viết chú thích cho cái bên trái", seen(STACKED));
     const grounded = say("số 1");
-    expect(grounded).toMatchObject({ kind: "data", text: "viết chú thích cho cái bên trái — số 1", marks: { targets: [{ ref: "item:sitem_sea", why: "answered" }] } });
+    expect(grounded).toMatchObject({ kind: "data", request: "viết chú thích cho cái bên trái", marks: { targets: [{ ref: "item:sitem_sea", why: "answered" }] } });
   });
 });

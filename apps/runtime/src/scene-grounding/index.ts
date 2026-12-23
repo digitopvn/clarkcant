@@ -1,15 +1,13 @@
-import type { RecallCandidate } from "@clarkcant/contracts";
+import type { AppIntentDecision, AppIntentSource, RecallCandidate, TurnCaptureRefusal } from "@clarkcant/contracts";
 import { getInstance, matchAppIntent } from "@clarkcant/core";
 
-import { preferredAppIntentLocale } from "../app-intents.ts";
+import { decideAppIntent, preferredAppIntentLocale } from "../app-intents.ts";
 import { canvasCandidates, canvasNow, canvasOffered } from "../application/canvas-intents.ts";
 import type { NodeServices } from "../services.ts";
-import { groundSentence, targetsForClark, TARGETS_NOTE, type Grounded, type GroundingDeps } from "./ground.ts";
+import { captureRefusal, groundSentence, targetsForClark, TARGETS_NOTE, type GroundingDeps, type TargetMarks } from "./ground.ts";
 import type { TurnEvidence } from "./resolve.ts";
 
-export type { Grounded, TargetMarks } from "./ground.ts";
-export type { TurnEvidence } from "./resolve.ts";
-export { dropTargetQuestion, targetAsked } from "./questions.ts";
+export type { TargetMarks } from "./ground.ts";
 
 type Host = Pick<NodeServices, "runtime" | "conductor">;
 
@@ -36,16 +34,35 @@ function groundingDeps(services: Host): GroundingDeps {
   };
 }
 
-export type GroundedTurn = Exclude<Grounded, { kind: "data" }> | (Extract<Grounded, { kind: "data" }> & { note: string; dataAtStart: () => string });
+export type MeantTurn =
+  | { kind: "none" }
+  | { kind: "say"; say: string; marks: TargetMarks }
+  /** One of the canvas's own actions, decided and recorded like a click on the same things. */
+  | { kind: "intent"; decision: Extract<AppIntentDecision, { kind: "intent" }>; marks: TargetMarks }
+  /** For Clark, with exactly what was meant as data. */
+  | { kind: "data"; note: string; dataAtStart: () => string; marks: TargetMarks };
 
-/** What a sentence points at, whichever way it was said. The one reading for speech and for typing. */
-export function groundTurn(services: Host, input: { conversationId: string; text: string; evidence: TurnEvidence | undefined }): GroundedTurn {
-  const grounded = groundSentence(groundingDeps(services), input);
-  if (grounded.kind !== "data") return grounded;
-  const { targets, evidence } = grounded;
-  return {
-    ...grounded,
-    note: TARGETS_NOTE,
-    dataAtStart: () => targetsForClark(groundingDeps(services), targets, evidence),
-  };
+/** What a sentence points at, whichever way it was said: the one reading for speech and for typing. */
+export function meantByTurn(
+  services: Host,
+  input: { conversationId: string; text: string; evidence: TurnEvidence | undefined; source: AppIntentSource; captures?: TurnCaptureRefusal | null | undefined },
+): MeantTurn {
+  const { conversationId, source, captures } = input;
+  const deps = groundingDeps(services);
+  if (captures) return { kind: "say", say: captureRefusal(deps.locale, captures), marks: { state: "none", targets: [] } };
+  const grounded = groundSentence(deps, input);
+  if (grounded.kind === "none" || grounded.kind === "say") return grounded;
+  const { marks } = grounded;
+  if (grounded.kind === "data") return { kind: "data", note: TARGETS_NOTE, dataAtStart: () => targetsForClark(groundingDeps(services), grounded), marks };
+  const { conductor, runtime } = services;
+  const decision = decideAppIntent(
+    { db: runtime.db, nodeId: runtime.identity.nodeId, now: conductor.now, newId: conductor.newId },
+    { principalId: runtime.identity.ownerPrincipalId, request: { kind: grounded.intent.kind, source }, intent: grounded.intent, conversationId: conversationId as never },
+    // None of the canvas's actions waits for a yes: each can be undone.
+    () => {
+      throw new Error("a canvas action asks for no confirmation");
+    },
+  );
+  if (decision.kind === "intent") return { kind: "intent", decision, marks };
+  return decision.kind === "refused" ? { kind: "say", say: decision.say, marks: { state: "none", targets: [] } } : { kind: "none" };
 }

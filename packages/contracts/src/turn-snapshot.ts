@@ -108,6 +108,10 @@ export const turnCapturesSchema = z.strictObject({
 export const turnSceneFromPageSchema = z.discriminatedUnion("type", [turnSceneAnswerSchema, turnPressSchema, turnPressesSentSchema, turnCapturesSchema]);
 export type TurnSceneFromPage = z.infer<typeof turnSceneFromPageSchema>;
 
+/** With a typed message: what was on the screen as it was sent, and why pictures it asked for could not be brought. */
+export const turnSceneSentSchema = z.strictObject({ version, snapshot: turnSnapshotSchema, captures: z.enum(TURN_CAPTURE_REFUSALS).nullable() });
+export type TurnSceneSent = z.infer<typeof turnSceneSentSchema>;
+
 /** Why a thing was taken to be the one that was meant, strongest first. */
 export const TURN_TARGET_REASONS = ["named", "pressed", "pinned", "selected", "open", "place", "before", "answered"] as const;
 export type TurnTargetReason = (typeof TURN_TARGET_REASONS)[number];
