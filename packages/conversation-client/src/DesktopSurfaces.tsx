@@ -476,6 +476,8 @@ export function PinnedLiveSurface({
       onOwner: () => {
         if (cancelled) return;
         if (ownershipNow.current !== "error") {
+          // What was on screen while another surface held it may be older than what that one left behind.
+          if (ownershipNow.current === "elsewhere") void load();
           setOwnership("owner");
           setNotice((current) => (current === ownedElsewhere ? undefined : current));
           return;
@@ -979,8 +981,10 @@ export function PinnedLiveSurface({
                         onSettled?.("unknown");
                       }
                     } catch (cause: unknown) {
-                      onSettled?.(nodeDecidedRefusal(cause) ? "refused" : "unknown");
-                      setNotice(liveActionRefusal(cause, t));
+                      const outdated = cause instanceof GatewayError && cause.code === "REVISION_MISMATCH";
+                      onSettled?.(outdated ? "outdated" : nodeDecidedRefusal(cause) ? "refused" : "unknown");
+                      // An edit of the tables says so itself, with what the person had written (`unkept-edits.ts`).
+                      if (!outdated || !("edit" in intent.input)) setNotice(liveActionRefusal(cause, t));
                     } finally {
                       queue.pending -= 1;
                       if (queue.pending === 0) await load();

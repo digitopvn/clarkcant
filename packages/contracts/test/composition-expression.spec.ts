@@ -7,6 +7,7 @@ import {
   MAX_EXPRESSION_DEPTH,
   MAX_EXPRESSION_NODES,
   checkExpression,
+  compositionFieldSchema,
   compositionExpressionSchema,
   describeExpression,
   evaluateExpression,
@@ -76,6 +77,12 @@ describe("calculations over a row", () => {
   it("does not find inherited names among the fields", () => {
     expect(checkExpression({ field: "constructor" }, scope).problems).toHaveLength(1);
     expect(checkExpression({ lookup: { table: "toString", by: "scene", field: "cost" } }, scope).problems).toHaveLength(1);
+  });
+
+  it("refuses the one name that would change the row instead of being written on it", () => {
+    expect(compositionFieldSchema.safeParse("__proto__").success).toBe(false);
+    expect(checkExpression({ field: "__proto__" }, scope).problems).toHaveLength(1);
+    expect(compositionFieldSchema.safeParse("constructor").success).toBe(true);
   });
 
   it("says a calculation in words and lists what it reads", () => {

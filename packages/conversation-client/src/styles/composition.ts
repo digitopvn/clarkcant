@@ -21,6 +21,8 @@ export const COMPOSITION_CSS = `
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-badge);
 }
 .cc-proposal { border-color: var(--cc-accent); }
+.cc-proposal > ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--cc-space-sm); }
+.cc-proposal > ul > li > span { display: block; font-variant-numeric: tabular-nums; }
 .cc-gap > div:not(.cc-row-actions) { display: flex; flex-direction: column; gap: var(--cc-space-xs); }
 .cc-preview { max-height: 45vh; overflow: auto; overscroll-behavior: contain; }
 .cc-preview ul { list-style: none; margin: 0; padding: 0; }
@@ -61,8 +63,8 @@ export const COMPOSITION_CSS = `
 .cc-origin { color: var(--cc-text-muted); font-size: var(--cc-text-meta); }
 .cc-origin[data-origin="assumed"] { color: var(--cc-warning); }
 .cc-missing { color: var(--cc-warning); font-size: var(--cc-text-label); }
-.cc-stale { display: flex; flex-direction: column; gap: var(--cc-space-xs); margin: 0; padding: 0; list-style: none; }
-.cc-stale > li { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-xs) var(--cc-space-sm); }
+.cc-stale { display: flex; flex-direction: column; align-items: flex-start; gap: var(--cc-space-xs); }
+.cc-stale > p { margin: 0; }
 
 /* A value in a table is the button that opens it for typing, drawn as the value it is. */
 .cc-cell { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-xxs) var(--cc-space-xs); max-width: 100%; }

@@ -131,7 +131,8 @@ interface PicturePick {
   selectedIndex: number;
 }
 
-type PickOutcome = "accepted" | "refused" | "unknown";
+/** `outdated` is a refusal too: the surface had changed since the one the person was looking at. */
+type PickOutcome = "accepted" | "refused" | "outdated" | "unknown";
 
 /**
  * Both live hosts send graph events in order. Keep the newest click first, then earlier pending clicks and
@@ -140,7 +141,7 @@ type PickOutcome = "accepted" | "refused" | "unknown";
 export function settlePicturePick(current: PicturePick[], pick: PicturePick, outcome: PickOutcome): PicturePick[] {
   const index = current.indexOf(pick);
   if (index === -1) return current; // The person already cleared or left this place.
-  if (outcome === "refused") return current.filter((entry) => entry !== pick);
+  if (outcome === "refused" || outcome === "outdated") return current.filter((entry) => entry !== pick);
   return current.filter((entry, i) =>
     entry.sectionId !== pick.sectionId || i < index || (entry === pick && outcome === "accepted"),
   );
@@ -328,7 +329,7 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
     const settle = (answer: PickOutcome = "refused") => {
       if (!pending && !departing.length) return;
       setPicks((current) => {
-        const kept = answer === "refused" ? current : current.filter((entry) => !departing.includes(entry));
+        const kept = answer === "refused" || answer === "outdated" ? current : current.filter((entry) => !departing.includes(entry));
         return pending ? settlePicturePick(kept, pending, answer) : kept;
       });
     };

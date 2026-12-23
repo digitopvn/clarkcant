@@ -45,7 +45,8 @@ export type ValueType = "text" | "number" | "boolean" | "empty";
 /** The id of a row, readable as a field wherever a row is. */
 export const ROW_ID_FIELD = "id";
 
-const FIELD = /^[A-Za-z_][A-Za-z0-9_.-]{0,63}$/u;
+/** `__proto__` is no field: writing it on a row would change the row itself and lose the value. */
+const FIELD = /^(?!__proto__$)[A-Za-z_][A-Za-z0-9_.-]{0,63}$/u;
 const NAME = /^[A-Za-z][A-Za-z0-9_-]{0,39}$/u;
 export const compositionFieldSchema = z.string().regex(FIELD, "a field is a short name of letters, digits, _, - or .");
 export const compositionTableKeySchema = z.string().regex(NAME, "a table key is a short name of letters, digits, _ or -");

@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 
-import { type ProjectedPart, TRACK_ID, isEditable } from "@clarkcant/contracts";
+import { type DerivedTable, type ProjectedPart, TRACK_ID, isEditable, rowLabel } from "@clarkcant/contracts";
 
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
@@ -16,6 +16,23 @@ const REASON_KEYS: Readonly<Record<ProjectedPart["unplaced"][number]["reason"], 
   "no-value": "composition.unplaced.noValue",
 };
 const SHOWN = 20;
+const NAMED = 3;
+
+/**
+ * The values of these tables that nobody gave: Clark assumed them.
+ *
+ * A chart, a map or a track draws a number the same way wherever it came from, so the part has to say it in words.
+ * `all` when nothing under it is anybody's own, which makes the whole drawing an example.
+ */
+export function assumedValues(tables: readonly DerivedTable[]): { all: boolean; count: number; names: string[] } {
+  const given = tables.flatMap((table) => table.rows.flatMap((row) => table.spec.columns.flatMap((column) => {
+    const origin = row.origins[column.key];
+    return origin === undefined || origin === "calculated" || (row.cells[column.key] ?? null) === null
+      ? [] : [{ assumed: origin === "assumed", name: `${rowLabel(table.spec, row)} (${column.label})` }];
+  })));
+  const assumed = given.filter((entry) => entry.assumed);
+  return { all: assumed.length > 0 && assumed.length === given.length, count: assumed.length, names: assumed.slice(0, NAMED).map((entry) => entry.name) };
+}
 
 /**
  * What a part was given and could not draw, beside the drawing.
@@ -27,7 +44,10 @@ export function PartFooter({ part, host, definitionId }: { part: ProjectedPart; 
   const t = useT();
   const adds = definitionId === "canvas.table@1" ? host.shown[0] : undefined;
   const can = host.editable && adds !== undefined && adds.spec.columns.some((column) => isEditable(adds.spec, column));
-  if (part.unplaced.length === 0 && part.hidden === 0 && !can) return null;
+  const assumed = assumedValues(host.shown);
+  // A table marks each assumed value in its own cell.
+  const says = assumed.count > 0 && (assumed.all || definitionId !== "canvas.table@1");
+  if (part.unplaced.length === 0 && part.hidden === 0 && !can && !says) return null;
   const fieldsFor = (table: PartHost["shown"][number], reason: ProjectedPart["unplaced"][number]["reason"]): string[] => {
     const roles = table.spec.roles;
     const wanted = reason === "no-place" || reason === "bad-place" ? [roles?.place?.longitude, roles?.place?.latitude]
@@ -36,6 +56,11 @@ export function PartFooter({ part, host, definitionId }: { part: ProjectedPart; 
   };
   return (
     <div className="cc-part-foot">
+      {says && (
+        <p className="cc-origin" data-origin="assumed" data-part-assumed={assumed.all ? "all" : assumed.count}>
+          {assumed.all ? t("composition.assumed.all") : fillMessage(t(assumed.count > NAMED ? "composition.assumed.many" : "composition.assumed.some"), { count: assumed.count, names: assumed.names.join(", ") })}
+        </p>
+      )}
       {part.unplaced.length > 0 && (
         <details open className="cc-unplaced" data-unplaced={part.unplaced.length}>
           <summary>{fillMessage(t(part.unplaced.some((row) => row.reason === "no-place" || row.reason === "bad-place") ? "composition.unplaced.map" : "composition.unplaced.title"), { count: part.unplaced.length })}</summary>

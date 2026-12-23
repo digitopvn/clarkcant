@@ -16,13 +16,15 @@ import {
 
 import type { CompositeSurfaceView, MiniAppSurfaceProps } from "../mini-app-surface.tsx";
 import { type DrawnComposition, drawComposition, openedDocument, pageEditContext } from "./composition-view.ts";
+import { type UnkeptEdit, stillUnkept, withUnkept, withoutGesture } from "./unkept-edits.ts";
 
 /**
  * The tables of one composed surface while a person works on them.
  *
  * Every change is one typed edit, whatever made it: a drag, an arrow key, a number typed into a cell. It is applied here
  * at once by the rules the node applies it with, then sent. The node's own document replaces this one with every read, so
- * a refused change is gone from the page as soon as the node says so.
+ * a refused change is gone from the page as soon as the node says so, and what the person wrote is kept beside it
+ * (`unkept-edits.ts`).
  *
  * A change still being made is a draft: the whole surface is worked out as it would be, nothing is sent and nothing has
  * to be undone.
@@ -40,6 +42,10 @@ export interface CompositionHandle extends DrawnComposition {
   refusal?: string;
   /** The last thing done here, for the line that says so. */
   last?: { operation: CompositionOperation; summary?: EditSummary };
+  /** What the person changed and the node did not keep, once the page shows what the node holds instead. */
+  unkept: readonly UnkeptEdit[];
+  /** Make those changes again on the rows as they are now, or let them go. */
+  settleUnkept: (again: boolean) => void;
   /** What the proposed change would do, or why it no longer fits. */
   preview?: { ok: true; preview: EditPreview } | { ok: false; problem: string };
   edit: (edit: CompositionEdit, gesture?: string) => boolean;
@@ -60,6 +66,10 @@ interface Overlay {
 
 const nothing = () => undefined;
 
+let sent = 0;
+/** A name for one edit, so it can be recognized in what the node holds when its answer never came. */
+const newGesture = () => `edit-${Date.now().toString(36)}-${String((sent += 1))}-${Math.random().toString(36).slice(2, 8)}`;
+
 export function useComposition(input: {
   view: CompositeSurfaceView;
   graph: CompositionGraph | undefined;
@@ -79,6 +89,7 @@ export function useComposition(input: {
   const [waiting, setWaiting] = useState(false);
   const [refusal, setRefusal] = useState<string | undefined>(undefined);
   const [last, setLast] = useState<CompositionHandle["last"]>(undefined);
+  const [unsettled, setUnsettled] = useState<readonly UnkeptEdit[]>([]);
   const held = overlay !== undefined && overlay.base === base && overlay.read === readThrough ? overlay.document : base;
 
   // Two presses can land before the page is drawn again, so the next edit is built on the last one, not on the last draw.
@@ -105,6 +116,10 @@ export function useComposition(input: {
     () => (pending === undefined || held === undefined || pending.edit.kind === "part" ? undefined : previewCompositionEdit(held, pending.edit, context())),
     [pending, held, data?.spec, graph, values],
   );
+  const unkept = useMemo(
+    () => (unsettled.length === 0 || base === undefined || held === undefined || data === undefined ? [] : stillUnkept(unsettled.filter((entry) => entry.base !== base), held, context())),
+    [unsettled, base, held, data?.spec, graph, values],
+  );
   if (data === undefined || base === undefined || held === undefined || sections === undefined) return undefined;
 
   const bindings = new Map(view.actions.map((action) => [action.operation, action]));
@@ -126,11 +141,21 @@ export function useComposition(input: {
       setOverlay({ base, read: readThrough, document: outcome.document });
     } else setWaiting(true);
     const binding = bindings.get(operation);
-    onIntent?.({ sectionId: binding?.sectionId ?? "", action: operation, input: payload }, (answer) => {
-      if (answer !== "accepted") setWaiting(false);
+    onIntent?.({ sectionId: binding?.sectionId ?? "", action: operation, input: payload }, (answer = "refused") => {
+      if (answer !== "accepted") {
+        setWaiting(false);
+        // "Done" was said when it was sent.
+        setLast(undefined);
+      }
+      if ((operation !== "data.edit" && operation !== "data.propose") || gesture === undefined) return;
+      const edit = payload.edit as CompositionEdit;
+      setUnsettled((entries) => answer === "accepted"
+        ? withoutGesture(entries, gesture)
+        : withUnkept(entries, { operation, edit, gesture, answer, base, ...(outcome.ok && outcome.summary !== undefined ? { summary: outcome.summary } : {}) }));
     });
     return outcome;
   };
+  const sendEdit = (operation: "data.edit" | "data.propose", edit: CompositionEdit, gesture = newGesture()) => send(operation, { edit, gesture }, gesture);
   const dropDraft = () => {
     if (frame.current !== undefined) cancelAnimationFrame(frame.current);
     frame.current = undefined;
@@ -147,10 +172,16 @@ export function useComposition(input: {
     ...(refusal === undefined ? {} : { refusal }),
     ...(last === undefined ? {} : { last }),
     ...(preview === undefined ? {} : { preview }),
+    unkept,
+    settleUnkept: (again) => {
+      // One that no longer fits stays: its row may be gone, and the words are still the person's.
+      const left = again && editable ? unkept.filter((entry) => { const outcome = sendEdit(entry.operation, entry.edit); return !outcome.ok && outcome.node !== true; }) : [];
+      setUnsettled((entries) => entries.filter((entry) => entry.base === base || left.includes(entry)));
+    },
     edit: (edit, gesture) => {
       dropDraft();
       if (!editable) return false;
-      const outcome = send("data.edit", { edit, ...(gesture === undefined ? {} : { gesture }) }, gesture);
+      const outcome = sendEdit("data.edit", edit, gesture);
       return outcome.ok || outcome.node === true;
     },
     draft: !editable ? nothing : (edit) => {
@@ -164,7 +195,7 @@ export function useComposition(input: {
     },
     propose: (edit) => {
       if (!editable) return { ok: false, problem: "" };
-      const outcome = send("data.propose", { edit });
+      const outcome = sendEdit("data.propose", edit);
       return outcome.ok || outcome.node === true ? { ok: true } : { ok: false, problem: outcome.problem };
     },
     step: (operation) => { if (editable) send(operation, {}); },

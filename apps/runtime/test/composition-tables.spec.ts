@@ -285,6 +285,27 @@ describe("changing a composed surface", () => {
     expect(undone.tables).toEqual(document.tables);
   });
 
+  it("refuses an edit made on rows that have changed since, and keeps the change that came first", async () => {
+    const instanceId = place(TABLE_EXAMPLE);
+    const seen = await live(instanceId);
+    const binding = seen.bindings.find((entry) => entry.label === LABELS["data.edit"]);
+    if (binding === undefined) throw new Error("no binding");
+    const late = (expectedRevision: number, invocationId: string) => invokeWidgetAction(services, {
+      conversationId: CONVERSATION, principalId: owner() as never, instanceId, actionBindingId: binding.actionBindingId, expectedRevision,
+      expectedBindingDigest: binding.bindingDigest, input: { edit: { kind: "set", table: "scenes", row: "s1", cells: { duration: 9, name: "Dawn" } } }, invocationId,
+    });
+    // Clark changes the same row while the other screen still shows the older one.
+    await tool().execute({ action: "edit", edit: { kind: "set", table: "scenes", row: "s1", cells: { duration: 5 } } });
+    expect(await late(seen.revision, "inv_late")).toMatchObject({ ok: false, code: "REVISION_MISMATCH" });
+    const kept = await documentOf(instanceId);
+    expect([cell(kept, "scenes", "s1", "duration"), cell(kept, "scenes", "s1", "name"), kept.past.length]).toEqual([5, "Opening", 1]);
+
+    // Made again on what is there now, it goes through and can be undone back to the first change.
+    expect(await late((await live(instanceId)).revision, "inv_again")).toMatchObject({ ok: true });
+    await press(instanceId, LABELS["data.undo"]);
+    expect(cell(await documentOf(instanceId), "scenes", "s1", "duration")).toBe(5);
+  });
+
   it("refuses a changed part the rest of the surface could not work with", async () => {
     const instanceId = place(TABLE_EXAMPLE);
     const outcome = await edit(instanceId, { kind: "part", section: "track-1", widget: "canvas.bar@1", rows: { tables: ["scenes"] } });

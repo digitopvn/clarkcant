@@ -14,10 +14,11 @@ import {
 
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
-import type { PartHost } from "./part-host.tsx";
+import { type PartHost, focusUndo } from "./part-host.tsx";
 import { RowFields, StaleNotes } from "./row-fields.tsx";
 import type { CompositionHandle } from "./use-composition.ts";
 import { describeSummary } from "./composition-view.ts";
+import { unkeptValues } from "./unkept-edits.ts";
 
 /**
  * What a composed surface says about its own rows, above its parts: taking a change back, a change waiting for a yes,
@@ -112,6 +113,36 @@ function Gap({ gap, state, editable, onEdit }: { gap: CompositionGap; state: Gap
   );
 }
 
+/** What the person changed and the node did not keep: their words, what is there now, and one press to change it again. */
+function Unkept({ handle, locale }: { handle: CompositionHandle; locale: PartLocale }): ReactElement | null {
+  const t = useT();
+  const { unkept, spec, derived, editable } = handle;
+  if (unkept.length === 0) return null;
+  const words = { none: t("composition.value.none"), note: t("composition.sketch.note"), example: t("composition.sketch.examples"), step: t("composition.gap.step") };
+  return (
+    <section className="cc-proposal" role="alert" data-composition-unkept={unkept.length} aria-label={t("composition.unkept.title")}>
+      <h4>{t("composition.unkept.title")}</h4>
+      <p>{t(unkept.some((entry) => entry.answer === "outdated") ? "composition.unkept.outdated" : "composition.unkept.refused")}</p>
+      <ul>
+        {unkept.map((entry) => (
+          <li key={entry.gesture} data-unkept-edit={entry.edit.kind}>
+            <strong>{entry.summary === undefined ? t("composition.unkept.change") : describeSummary(t, entry.summary, spec)}</strong>
+            {unkeptValues(entry.edit, spec, derived, locale, words).map((value) => (
+              <span key={value.label} data-unkept-value={value.label}>{fillMessage(t(value.now === undefined ? "composition.unkept.mine" : "composition.unkept.both"), { field: value.label, now: value.now ?? "", mine: value.mine })}</span>
+            ))}
+          </li>
+        ))}
+      </ul>
+      {editable && (
+        <div className="cc-row-actions">
+          <button type="button" className="cc-action" data-emphasis="primary" data-unkept-again="true" onClick={(event) => { focusUndo(event.currentTarget); handle.settleUnkept(true); }}>{t("composition.unkept.again")}</button>
+          <button type="button" className="cc-action" data-unkept-drop="true" onClick={(event) => { focusUndo(event.currentTarget); handle.settleUnkept(false); }}>{t("composition.unkept.drop")}</button>
+        </div>
+      )}
+    </section>
+  );
+}
+
 const SHOWN_NEEDS = 5;
 
 export function CompositionBar({ handle, host, history }: { handle: CompositionHandle; host: PartHost; history: boolean }): ReactElement {
@@ -151,6 +182,7 @@ export function CompositionBar({ handle, host, history }: { handle: CompositionH
           {handle.refusal !== "" && <details><summary>{t("composition.refusedWhy")}</summary><p lang="en">{handle.refusal}</p></details>}
         </div>
       )}
+      <Unkept handle={handle} locale={locale} />
       {pending !== undefined && (
         <section className="cc-proposal" data-composition-proposal="true" aria-label={t("composition.preview.title")}>
           <h4>{t(pending.by === "agent" ? "composition.preview.byClark" : "composition.preview.title")}</h4>

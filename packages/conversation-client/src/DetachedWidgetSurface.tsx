@@ -606,8 +606,10 @@ function DetachedComposition({ bridge, initial, title }: { bridge: DetachedBridg
       }
       const refused = answer?.ok === false && GRAPH_REFUSALS.has(answer.code ?? "");
       if (adjustment) queue.invalidatedAt.set(intent.sectionId, graphReadThrough);
-      onSettled?.(refused ? "refused" : "unknown");
-      setNotice(refused ? answer.refused ?? t("widgets.detached.serverRefused") : t("widgets.detached.actionUnknown"));
+      const outdated = answer?.ok === false && answer.code === "REVISION_MISMATCH";
+      onSettled?.(outdated ? "outdated" : refused ? "refused" : "unknown");
+      // An edit of the tables says so itself, with what the person had written (`unkept-edits.ts`).
+      if (!outdated || !("edit" in intent.input)) setNotice(refused ? answer.refused ?? t("widgets.detached.serverRefused") : t("widgets.detached.actionUnknown"));
       if (!queue.closed) await refresh(submitted);
     }).finally(() => {
       if (pressed) setBusy(false);
