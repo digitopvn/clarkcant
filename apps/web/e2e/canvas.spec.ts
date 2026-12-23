@@ -334,6 +334,22 @@ test("things dragged together stay over one another as they were", async ({ benc
   expect(await layer("sitem_over")).toBeGreaterThan(await layer("sitem_under"));
 });
 
+test("a group's name is read and used from far away, with something standing right above it", async ({ bench }) => {
+  const { page } = bench;
+  await page.setViewportSize({ width: 390, height: 640 });
+  await seed(bench, [{ id: "above", title: "Bản kế hoạch", x: 0, y: 0, width: 640, height: 600 }, ...["a", "b"].map((id, index) => ({ id, title: id, x: index * 300, y: 660 })), { id: "far", title: "Xa", x: 1600, y: 0 }]);
+  await command(bench, [{ type: "item.group", groupId: "sgrp_kit", itemIds: ["sitem_a", "sitem_b"], title: "Đồ nghề" }]);
+  await openApp(bench);
+  await page.locator("[data-canvas-mark]").click();
+  await page.locator("[data-canvas-tool='overview']").click();
+  const name = page.locator("[data-canvas-group] .cc-canvas-title");
+  await expect(name).toHaveText("Đồ nghề");
+  await page.waitForTimeout(450);
+  await shoot(page, "group-far");
+  await name.click({ timeout: 5_000 });
+  await expect(page.locator("[data-canvas-chrome='outline']")).toHaveCount(2);
+});
+
 test("a reply that arrives while the canvas is in use moves neither the view nor the keyboard", async ({ bench }) => {
   const { page } = bench;
   await seed(bench, [{ id: "a", title: "Một", x: 0, y: 0 }, { id: "b", title: "Hai", x: 340, y: 0 }]);

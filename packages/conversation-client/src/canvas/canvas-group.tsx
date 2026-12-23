@@ -7,6 +7,7 @@ import { SignIcon } from "./canvas-icons.tsx";
 import { NameField } from "./canvas-item.tsx";
 import type { GroupBox } from "./group-boxes.ts";
 import { groupTitle } from "./item-names.ts";
+import { LIVE_ZOOM } from "./live-budget.ts";
 
 /**
  * A group around its items, or in their place while it is folded.
@@ -38,7 +39,7 @@ export function CanvasGroup({ box, zoom, renaming, names, controller, onMenu }: 
       data-folded={folded ? "true" : undefined}
       style={{ left: rect.x, top: rect.y, width: rect.width, height: rect.height }}
     >
-      <div className="cc-canvas-group-head" data-canvas-group-grip="true" style={{ ...(folded ? {} : { bottom: rect.height - GROUP_HEAD }), transform: `scale(${String(1 / zoom)})`, maxWidth: Math.max(120, rect.width * zoom) }}>
+      <div className="cc-canvas-group-head" data-canvas-group-grip="true" data-far={zoom < LIVE_ZOOM.leave ? "true" : undefined} style={{ ...(folded ? {} : { bottom: rect.height - GROUP_HEAD }), transform: `scale(${String(1 / zoom)})`, maxWidth: Math.max(120, rect.width * zoom) }}>
         <button
           type="button"
           className="cc-canvas-knob"
