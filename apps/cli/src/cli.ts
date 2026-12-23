@@ -21,6 +21,8 @@ import {
   projectInstructionsProblems,
 } from "@clarkcant/contracts";
 
+import { webCommand } from "./web-command.ts";
+
 /**
  * The `clarkcant` command.
  *
@@ -40,6 +42,8 @@ export interface CliIo {
   stdinLines?: () => AsyncIterable<string>;
   fetch?: typeof fetch;
   readFile?: (path: string) => string;
+  /** The addresses this machine has on its networks. A node bound to one of them is still a node on this machine. */
+  ownAddresses?: () => readonly string[];
 }
 
 export interface Connection {
@@ -58,6 +62,10 @@ Commands:
   new [title]                          Create a conversation
   read <conversationId>                Print a conversation
   stop                                 Emergency stop: interrupt turns, kill running work
+  web code [--label <name>] [--origin <url>]
+                                       A single-use link that signs a browser in to this node
+  web sessions                         Browsers signed in to this node
+  web revoke <id> | --all              Sign one browser out, or every one
   api <METHOD> <path> [jsonBody]       Call any REST route except a person's decision
   mcp                                  Serve MCP over stdio, bridged to the node's /mcp
   discover                             Print the node's discovery document
@@ -80,8 +88,8 @@ interface Parsed {
 function parseArgs(argv: string[]): Parsed {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
-  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation"]);
-  const switches = new Set(["json", "h", "help"]);
+  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation", "label", "origin"]);
+  const switches = new Set(["json", "h", "help", "all"]);
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] ?? "";
     if (arg === "--") {
@@ -124,7 +132,7 @@ export function resolveConnection(flags: Map<string, string | true>, io: CliIo):
   };
   const url = (flag("url") ?? io.env.CLARKCANT_URL ?? DEFAULT_URL).replace(/\/+$/, "");
   let token = flag("token") ?? io.env.CLARKCANT_TOKEN;
-  if ((token === undefined || token === "") && isLoopbackUrl(url)) {
+  if ((token === undefined || token === "") && isOnThisMachine(url, io.ownAddresses)) {
     const dataDir = flag("data-dir") ?? io.env.CLARKCANT_DATA_DIR ?? join(homedir(), ".clarkcant");
     try {
       const read = io.readFile ?? ((path: string) => readFileSync(path, "utf8"));
@@ -137,14 +145,20 @@ export function resolveConnection(flags: Map<string, string | true>, io: CliIo):
   return { url, token: token === "" ? undefined : token };
 }
 
-function isLoopbackUrl(url: string): boolean {
+/**
+ * Whether a URL names this machine: its loopback, or an address it holds itself, which is where a node listens when it
+ * was started on a private network. An address is compared as written and a name is never looked up, so nothing a
+ * network answers can make another host pass for this one.
+ */
+function isOnThisMachine(url: string, ownAddresses: CliIo["ownAddresses"]): boolean {
   let host: string;
   try {
-    host = new URL(url).hostname;
+    host = new URL(url).hostname.replace(/^\[|\]$/g, "");
   } catch {
     return false;
   }
-  return host === "localhost" || host === "[::1]" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host);
+  if (host === "localhost" || host === "::1" || /^127(?:\.\d{1,3}){3}$/.test(host)) return true;
+  return ownAddresses?.().includes(host) ?? false;
 }
 
 class CliError extends Error {}
@@ -303,6 +317,24 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
         const result = await call(method.toUpperCase(), path, payload, { [MACHINE_SURFACE_HEADER]: "cli-api" });
         io.stdout(`${typeof result.body === "string" ? result.body : JSON.stringify(result.body, null, 2)}\n`);
         return result.status < 400 ? 0 : 1;
+      }
+      case "web": {
+        const named = (name: string): string | undefined => {
+          const value = flags.get(name);
+          return typeof value === "string" ? value : undefined;
+        };
+        return await webCommand({
+          rest,
+          label: named("label"),
+          origin: named("origin"),
+          all: flags.has("all"),
+          call,
+          expectOk,
+          print,
+          refuse: (message) => {
+            throw new CliError(message);
+          },
+        });
       }
       case "ask":
         return await ask(rest, flags, { connection, io, call, expectOk, doFetch, asJson });

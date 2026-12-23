@@ -1,0 +1,144 @@
+import { accessSync, constants, statSync } from "node:fs";
+import { delimiter, isAbsolute, join } from "node:path";
+
+import {
+  RUNTIME_FABRIC_VERSION, nodeIdSchema, runtimeFeatures,
+  type AgentRuntimeAdapter, type CodingAgentState, type CodingAgentStatus, type Instant, type RuntimeDescriptor,
+  type RuntimeStatus,
+} from "@clarkcant/contracts";
+
+import { probeTools } from "./agent-process.ts";
+import { claudeCode } from "./claude-code.ts";
+import { codex } from "./codex.ts";
+import type { AgentProbe, CodingAgentAdapter } from "./protocol.ts";
+
+/** The agents this node knows how to run. Another one is an adapter added here; nothing that calls this changes. */
+export const CODING_AGENTS: readonly CodingAgentAdapter[] = [claudeCode, codex];
+
+/** How long an answer is reused. A person who signs in or installs one and asks again gets a new answer. */
+const FRESH_MS = 30_000;
+
+/**
+ * Where the command is on this node's PATH.
+ *
+ * Only absolute folders count, so a project a person works in cannot supply the program. On Windows a program is an
+ * `.exe`: a `.cmd` shim runs only through a shell, which would read an argument as syntax, so it is reported as
+ * something this node cannot start rather than started that way.
+ */
+export function findExecutable(
+  command: string, path: string | undefined, platform: NodeJS.Platform = process.platform,
+): { path: string } | "shim" | undefined {
+  let shim = false;
+  for (const folder of (path ?? "").split(delimiter)) {
+    if (!isAbsolute(folder)) continue;
+    for (const name of platform === "win32" ? [`${command}.exe`, `${command}.cmd`] : [command]) {
+      const file = join(folder, name);
+      try {
+        if (!statSync(file).isFile()) continue;
+        accessSync(file, constants.X_OK);
+      } catch {
+        continue;
+      }
+      if (name.endsWith(".cmd")) shim = true;
+      else return { path: file };
+    }
+  }
+  return shim ? "shim" : undefined;
+}
+
+/**
+ * One installed agent as the runtime fabric describes any runtime.
+ *
+ * Its traits are claimed only after a look found a version that has them. Before that, and when the look could not
+ * tell, every one of them is `unknown`, and nothing offers them.
+ */
+export class InstalledAgent implements AgentRuntimeAdapter {
+  readonly adapter: CodingAgentAdapter;
+  readonly #nodeId: string;
+  readonly #cwd: string;
+  readonly #source: () => NodeJS.ProcessEnv;
+  readonly #now: () => Instant;
+  #state: CodingAgentState = "unknown";
+  #version: string | undefined;
+  #executable: string | undefined;
+  #checked: { at: number; status: Promise<RuntimeStatus> } | undefined;
+
+  constructor(input: { adapter: CodingAgentAdapter; nodeId: string; cwd: string; source: () => NodeJS.ProcessEnv; now: () => Instant }) {
+    this.adapter = input.adapter;
+    this.#nodeId = input.nodeId;
+    this.#cwd = input.cwd;
+    this.#source = input.source;
+    this.#now = input.now;
+  }
+
+  get state(): CodingAgentState {
+    return this.#state;
+  }
+
+  /** The program the last look found, only while it is one work can be handed to. */
+  get executable(): string | undefined {
+    return this.#state === "available" ? this.#executable : undefined;
+  }
+
+  descriptor(): RuntimeDescriptor {
+    return {
+      version: RUNTIME_FABRIC_VERSION,
+      runtimeId: this.adapter.runtimeId,
+      displayName: this.adapter.displayName,
+      nodeId: nodeIdSchema.parse(this.#nodeId),
+      integration: this.adapter.integration,
+      ...(this.#version === undefined ? {} : { runtimeVersion: this.#version }),
+      features: this.features(),
+    };
+  }
+
+  features() {
+    // Being signed out changes whether it can work now, not what it is able to do.
+    const established = this.#state === "available" || this.#state === "not-signed-in";
+    return runtimeFeatures(established ? this.adapter.traits : {});
+  }
+
+  status(): CodingAgentStatus {
+    return { descriptor: this.descriptor(), state: this.#state };
+  }
+
+  /** Look again, or reuse a look from moments ago. Two callers at once share one. */
+  probe(fresh = false): Promise<RuntimeStatus> {
+    const at = Date.now();
+    if (!fresh && this.#checked !== undefined && at - this.#checked.at < FRESH_MS) return this.#checked.status;
+    const status = this.#look();
+    this.#checked = { at, status };
+    return status;
+  }
+
+  async #look(): Promise<RuntimeStatus> {
+    const source = this.#source();
+    const found = findExecutable(this.adapter.command, source.PATH ?? source.Path);
+    let probe: AgentProbe | undefined;
+    if (found !== undefined && found !== "shim") {
+      probe = await this.adapter.probe(probeTools(this.adapter, found.path, this.#cwd, source))
+        .catch((): AgentProbe => ({ state: "unknown" }));
+    }
+    this.#executable = found === undefined || found === "shim" ? undefined : found.path;
+    this.#version = probe?.version;
+    this.#state = found === undefined ? "not-installed" : found === "shim" ? "unsupported" : (probe?.state ?? "unknown");
+    return {
+      state: this.#state === "available" ? "available" : this.#state === "unknown" ? "unknown" : "unavailable",
+      checkedAt: this.#now(),
+    };
+  }
+}
+
+/** The agent a person named, when what they said names exactly one of them. */
+export function agentNamed<T extends { adapter: CodingAgentAdapter }>(agents: readonly T[], name: string): T | undefined {
+  const said = name.normalize("NFKC").trim().toLowerCase().replace(/[\s_-]+/gu, " ");
+  const matches = agents.filter(({ adapter }) => adapter.runtimeId === name || adapter.spokenNames.includes(said));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+/** The agents a person's words name, as whole words: “Claude’s changes” names one, “claudette” does not. */
+export function agentsNamedIn<T extends { adapter: CodingAgentAdapter }>(agents: readonly T[], words: string): T[] {
+  const said = words.normalize("NFKC").toLowerCase().replace(/[\s_-]+/gu, " ");
+  return agents.filter(({ adapter }) => adapter.spokenNames.some((name) =>
+    new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "u").test(said)));
+}

@@ -8,6 +8,8 @@ import {
   type ServerResponse,
 } from "node:http";
 
+import { WORKSPACE_LIMITS } from "@clarkcant/contracts";
+
 import { handleRequest, type GatewayResponse } from "./gateway.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -53,15 +55,19 @@ export const ARTIFACT_CHUNK_BODY_LIMIT = 512 * 1024;
 
 const ARTIFACT_PICK_PATH = /^\/conversations\/[^/]+\/widgets\/[^/]+\/artifacts\/pick$/;
 const ARTIFACT_WIDGET_PATH = /^\/conversations\/[^/]+\/widgets\/[^/]+\/artifacts(\/|$)/;
+/** Leading slashes are dropped before a route is chosen, so they may not lift the ceiling either. */
+const WORKSPACE_PATH = /^\/+workspace(\/|$)/;
 
 /** The paths with a body ceiling, and each ceiling. Everything else is read as it always was. */
 export function bodyLimitForPath(path: string): number | undefined {
-  if (path === "/attachments") return ATTACHMENT_UPLOAD_BODY_LIMIT;
+  // An edited photo is sent as an attachment is: one picture in base64, with a little JSON around it.
+  if (path === "/attachments" || path === "/image-edits") return ATTACHMENT_UPLOAD_BODY_LIMIT;
   // A picked file is the size of an attachment; every other widget artifact call is at most one chunk.
   if (ARTIFACT_PICK_PATH.test(path)) return ATTACHMENT_UPLOAD_BODY_LIMIT;
   if (ARTIFACT_WIDGET_PATH.test(path)) return ARTIFACT_CHUNK_BODY_LIMIT;
   if (path === "/signals/github") return GITHUB_WEBHOOK_BODY_LIMIT;
   if (path.startsWith("/signals/webhook/")) return SIGNED_WEBHOOK_BODY_LIMIT;
+  if (WORKSPACE_PATH.test(path)) return WORKSPACE_LIMITS.requestBytes;
   return undefined;
 }
 
@@ -80,6 +86,7 @@ export const HOST_OWNED_HEADERS: readonly string[] = [
   "access-control-allow-origin",
   "access-control-allow-headers",
   "access-control-allow-methods",
+  "set-cookie",
 ];
 
 export interface NodeServerOptions {
@@ -181,6 +188,7 @@ function handleOne(
             headers: request.headers as Record<string, string | string[] | undefined>,
             body: body.toString("utf8"),
             rawBody: body,
+            ...(request.socket.remoteAddress === undefined ? {} : { remoteAddress: request.socket.remoteAddress }),
           },
         );
       } catch (cause) {
@@ -312,6 +320,7 @@ function writeResult(response: ServerResponse, result: GatewayResponse, warn: (l
 
   headers["content-type"] = "application/json";
   if (result.cache === "no-store") headers["cache-control"] = "no-store";
+  if (result.setCookie !== undefined) headers["set-cookie"] = result.setCookie;
   response.writeHead(result.status, headers);
   response.end(`${JSON.stringify(result.body)}\n`);
 }
@@ -329,9 +338,10 @@ function writeJson(response: ServerResponse, status: number, body: unknown): voi
 
 function baseHeaders(): Record<string, string> {
   return {
-    // The browser client is served from a different origin during development, and the gateway is
-    // token-authenticated rather than cookie-authenticated, so a wildcard origin here grants nothing
-    // a caller does not already need the token for.
+    // The browser client is served from a different origin during development, and what authorizes a request is a
+    // token it has to present, so a wildcard origin here grants nothing a caller does not already need that for. A
+    // signed-in browser's cookie is not an exception: a browser refuses to pair a wildcard with credentials, and the
+    // cookie alone authorizes nothing (`authorization.ts`).
     "access-control-allow-origin": "*",
     // The two MCP headers as well, so a browser-hosted MCP client's preflight is not refused before it starts, and the
     // composer's own mark on a message it posts (`COMPOSER_SURFACE_HEADER`), and the page's word that it runs a widget

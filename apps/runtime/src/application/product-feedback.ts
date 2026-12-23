@@ -20,13 +20,11 @@ import {
   type MessageBlock,
   type PhilosophyFit,
   type SafeDiagnostics,
-  advanceEffect,
   feedbackMarker,
 } from "@clarkcant/contracts";
-import { applyTaskEvent, decideExecution, readExecutionPolicy, recordEffectExecution } from "@clarkcant/core";
+import { decideExecution, readExecutionPolicy, recordEffectExecution } from "@clarkcant/core";
 import {
   activeTaskGoalsMentioningIssue,
-  appendEvent,
   asJsonValue,
   claimFeedbackReport,
   getEffect,
@@ -34,17 +32,15 @@ import {
   getTask,
   insertFeedbackReport,
   payloadDigest,
-  transaction,
   unsettledFeedbackReports,
   updateFeedbackReport,
-  upsertEffect,
   type FeedbackReportRecord,
 } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "../app-intents.ts";
 import type { NodeServices } from "../services.ts";
 import { nodeWork } from "../work-supervisor.ts";
-import { type OpenedActionEffect, openActionEffect, settleActionEffect } from "./action-effects.ts";
+import { type OpenedActionEffect, openActionEffect, settleActionEffect, settleObservedEffect } from "./action-effects.ts";
 import {
   classifyPhilosophy,
   composeIssueBody,
@@ -302,45 +298,9 @@ function ledgerNow(): Instant {
   return new Date().toISOString() as Instant;
 }
 
-/**
- * Settle a report's effect on what GitHub was observed to hold, after the write itself went unanswered.
- *
- * Not the person's answer (`reconcileEffect` is that, and words its record as theirs): the evidence here is GitHub's
- * own list, read by the node. `unknown` moves only to `confirmed` or `failed` (`advanceEffect`), and an uncertain task
- * settles in the same write.
- */
+/** Settle a report's effect on GitHub's own list, read by the node after the write itself went unanswered. */
 function settleObserved(services: FeedbackServices, effect: EffectRecord, outcome: "confirmed" | "failed", evidence: string): void {
-  if (effect.state !== "unknown" && effect.state !== "submitted") return;
-  const deps = { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: ledgerNow, newId: services.conductor.newId };
-  const at = deps.now();
-  const from = effect.state === "submitted" ? advanceEffect(effect, { to: "unknown", at, reason: "the write's answer was never received" }) : { ok: true as const, effect };
-  if (!from.ok) return;
-  const moved = advanceEffect(from.effect, { to: outcome, at, evidence: evidence.slice(0, 1000) });
-  if (!moved.ok) return;
-  try {
-    transaction(deps.db, () => {
-      upsertEffect(deps.db, moved.effect);
-      const task = getTask(deps.db, effect.taskId);
-      appendEvent(deps.db, {
-        eventId: deps.newId("evt"),
-        kind: "effect.reconciled",
-        stream: "task",
-        nodeId: deps.nodeId,
-        ...(task === undefined ? {} : { conversationId: task.conversationId }),
-        taskId: effect.taskId,
-        document: { taskId: effect.taskId, effectId: effect.effectId, outcome, decidedBy: "github-read-back", source: "observed", at },
-        occurredAt: at,
-      });
-    });
-    const task = getTask(deps.db, effect.taskId);
-    if (task?.state === "uncertain") applyTaskEvent(deps, effect.taskId, outcome === "confirmed" ? "reconcile.succeeded" : "reconcile.failed");
-    else if (task?.state === "running") {
-      applyTaskEvent(deps, effect.taskId, "run.verifying");
-      applyTaskEvent(deps, effect.taskId, outcome === "confirmed" ? "verify.passed" : "verify.failed");
-    }
-  } catch (cause) {
-    process.stderr.write(`feedback: could not settle ${effect.effectId} (${cause instanceof Error ? cause.message : String(cause)})\n`);
-  }
+  settleObservedEffect(services, effect, { outcome, evidence, decidedBy: "github-read-back" });
 }
 
 type MarkerLookup =

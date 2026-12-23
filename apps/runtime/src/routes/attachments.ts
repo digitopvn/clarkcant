@@ -11,8 +11,9 @@ import {
 } from "@clarkcant/storage";
 
 import { storedBytesForPrincipal } from "../artifact-broker.ts";
-import { attachmentRefFromRecord, readAttachmentBytes } from "../attachments.ts";
+import { attachmentRefFromRecord, readAttachmentBytes, releaseUnsentAttachment } from "../attachments.ts";
 import { sniffContentType, writeBlob } from "../blobs.ts";
+import type { UploadLedger } from "../upload-ledger.ts";
 import { contentDisposition } from "./content-disposition.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
 
@@ -29,11 +30,15 @@ export interface AttachmentRouteDeps {
     runtime: { db: Database; identity: { ownerPrincipalId: string }; dataDir: string };
     /** Identifier minting, so an attachment id is the node's rather than this module's. */
     conductor: { newId: (prefix: string) => string };
+    /** Uploads named by their sender, so one that was cancelled leaves nothing behind. */
+    uploads: UploadLedger;
   };
   request: GatewayRequest;
   segments: string[];
   at: () => string;
 }
+
+const UPLOAD_ID = /^[A-Za-z0-9._-]{8,80}$/;
 
 /**
  * Files a person attached, and the bytes they point at.
@@ -54,6 +59,23 @@ export function handleAttachmentRoutes(deps: AttachmentRouteDeps): GatewayRespon
   const { request, segments, at } = deps;
   const { runtime, conductor } = deps.services;
   const principalId = runtime.identity.ownerPrincipalId;
+  const { uploads } = deps.services;
+
+  /*
+   * DELETE /attachments/uploads/:uploadId: the person cancelled an upload this node may or may not have finished
+   * reading. Whichever it was, nothing of it is left: a file already stored is removed, and one still on its way is
+   * refused when it arrives. One a message already carries is that message's, and stays.
+   */
+  if (segments.length === 3 && segments[1] === "uploads") {
+    if (request.method !== "DELETE") return fail(405, "METHOD_NOT_ALLOWED", "an upload is cancelled with DELETE");
+    const uploadId = segments[2] ?? "";
+    if (!UPLOAD_ID.test(uploadId)) return fail(400, "INVALID_SCHEMA", "that is not an upload id");
+    const storedId = uploads.cancel(uploadId, Date.now());
+    const removed =
+      storedId !== undefined &&
+      releaseUnsentAttachment({ db: runtime.db, dataDir: runtime.dataDir, attachmentId: storedId, principalId });
+    return json(200, { cancelled: storedId === undefined || removed, removed });
+  }
 
   if (segments.length === 1 && request.method === "POST") {
     const parsed = readJson(request);
@@ -63,6 +85,10 @@ export function handleAttachmentRoutes(deps: AttachmentRouteDeps): GatewayRespon
     const filename = typeof parsed.value.filename === "string" ? parsed.value.filename : "";
     const mime = typeof parsed.value.mime === "string" ? parsed.value.mime : "";
     const contentBase64 = typeof parsed.value.contentBase64 === "string" ? parsed.value.contentBase64 : "";
+    const uploadId = parsed.value.uploadId;
+    if (uploadId !== undefined && (typeof uploadId !== "string" || !UPLOAD_ID.test(uploadId))) {
+      return fail(400, "INVALID_SCHEMA", "uploadId must be 8 to 80 letters, digits, dots, dashes or underscores");
+    }
     if (conversationId === "" || contentBase64 === "") {
       return fail(
         400,
@@ -93,6 +119,11 @@ export function handleAttachmentRoutes(deps: AttachmentRouteDeps): GatewayRespon
     });
     if (!checked.ok) return fail(attachmentRefusalStatus(checked.code), checked.code, checked.message);
 
+    // Asked last, with nothing between here and the row being written: this function does not wait on anything.
+    if (uploadId !== undefined && uploads.wasCancelled(uploadId, Date.now())) {
+      return fail(409, "UPLOAD_CANCELLED", "that upload was cancelled, so the file was not kept");
+    }
+
     const written = writeBlob({ dataDir: runtime.dataDir, bytes, extension: sniffed.extension });
     const record = {
       attachmentId: conductor.newId("att"),
@@ -107,6 +138,7 @@ export function handleAttachmentRoutes(deps: AttachmentRouteDeps): GatewayRespon
       createdAt: at(),
     };
     insertAttachment(runtime.db, record);
+    if (uploadId !== undefined) uploads.stored(uploadId, record.attachmentId, Date.now());
     return { status: 201, body: { attachmentRef: attachmentRefFromRecord(record) } };
   }
 

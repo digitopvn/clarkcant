@@ -122,6 +122,32 @@ describe("discovery", () => {
     }
   });
 
+  it("says how a browser is let in without the node's token, and where it is shut out again", async () => {
+    const discovery = (await (await fetch(`${base}/.well-known/clarkcant.json`)).json()) as { browserSessions: Record<string, unknown> };
+    expect(discovery.browserSessions).toMatchObject({
+      session: "/web-session",
+      codeFrom: "clarkcant web code",
+      code: { uses: 1, minutes: 10 },
+      lifetime: { idleDays: 7, absoluteDays: 30 },
+    });
+    const { paths } = (await (await fetch(`${base}/openapi.json`)).json()) as { paths: Record<string, Record<string, { security?: unknown[] }>> };
+    // Asked before there is anything to ask with, so these two alone need no bearer.
+    expect(paths["/web-session"]?.get?.security).toEqual([]);
+    expect(paths["/web-session"]?.post?.security).toEqual([]);
+    for (const [path, method] of [
+      ["/web-session", "delete"],
+      ["/web-sessions", "get"],
+      ["/web-sessions", "delete"],
+      ["/web-sessions/{sessionId}", "delete"],
+      ["/web-sessions/codes", "post"],
+      ["/environment", "get"],
+      ["/attachments/uploads/{uploadId}", "delete"],
+    ] as const) {
+      expect(paths[path]?.[method], `${method} ${path}`).toBeDefined();
+      expect(paths[path]?.[method]?.security, `${method} ${path}`).toBeUndefined();
+    }
+  });
+
   it("lists every refusal of a map tile, and says when its key refusal carries offline", async () => {
     const document = (await (await fetch(`${base}/openapi.json`)).json()) as {
       paths: Record<string, { get: { description: string; responses: Record<string, { description: string; content?: unknown }> } }>;
@@ -633,6 +659,31 @@ describe("WebSocket gateway", () => {
     expect(await client.next()).toMatchObject({ type: "response", id: "policy", status: 200, body: { provider: null, offline: "no-provider" } });
     client.send({ type: "request", id: "key", method: "GET", path: "/map-tiles/key" });
     expect(await client.next()).toMatchObject({ type: "response", id: "key", status: 200, body: { key: null } });
+    client.close();
+  });
+
+  it("does not relay sending a photo to an image service, repeating it, allowing it or its key", async () => {
+    const client = await openSocket();
+    client.send({ type: "auth", token: token() });
+    await client.next();
+    const allowance = { value: { provider: "bfl-flux-erase", boundary: "relayed" } };
+    const refused: [string, string, unknown][] = [
+      ["POST", "/image-edits", {}],
+      ["POST", "//image-edits/", {}],
+      ["POST", "/image-edits/any/check", {}],
+      ["POST", "//image-edits//any//decision/", { decision: "adopted" }],
+      ["PUT", "/image-edits/key", { provider: "bfl-flux-erase", value: "relayed-key" }],
+      ["DELETE", "/image-edits/key", undefined],
+      ["PUT", "/preferences/images.editProvider", allowance],
+      ["PUT", "//preferences//images.editProvider/", allowance],
+      ["POST", "/preferences/images.editProvider/undo", {}],
+    ];
+    for (const [index, [method, path, body]] of refused.entries()) {
+      client.send({ type: "request", id: index, method, path, ...(body === undefined ? {} : { body }) });
+      expect(await client.next(), `${method} ${path}`).toMatchObject({ type: "response", id: index, status: 403, body: { code: "PERSON_ONLY" } });
+    }
+    client.send({ type: "request", id: "setup", method: "GET", path: "/image-edits/provider" });
+    expect(await client.next()).toMatchObject({ type: "response", id: "setup", status: 200, body: { keySaved: false, allowed: false } });
     client.close();
   });
 

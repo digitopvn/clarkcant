@@ -61,7 +61,7 @@ export function taskDispatchReports(
   return {
     onWorktreeKept: ({ taskId, conversationId, path, branch }) => {
       const task = getTask(services.runtime.db, taskId);
-      if (task?.origin?.kind === "interactive" && task.origin.symbolEdit) {
+      if (task?.origin?.kind === "interactive" && (task.origin.symbolEdit || task.origin.codingAgent)) {
         return reportPinnedLocation(services, { taskId, conversationId, path, branch });
       }
       const id = task?.origin?.kind === "interactive" && task.origin.readmeImages ? draftLocationMessageId(taskId) : undefined;

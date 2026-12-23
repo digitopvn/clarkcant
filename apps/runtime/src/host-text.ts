@@ -392,6 +392,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   terminal_read: "Read the terminal",
   terminal_run: "Run a command in the terminal",
   update_automation: "Change an automation",
+  use_coding_agent: "Hand work to a coding agent",
 };
 
 const VI_EFFECT_CATEGORY: Record<EffectCategory, string> = {

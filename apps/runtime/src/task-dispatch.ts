@@ -96,6 +96,10 @@ import { createWorkerCommandBroker, parseWorkerCommandRequest } from "./worker-c
 import { auditPackageInstructions } from "./application/package-instructions.ts";
 import { type ConditionalInstructions, taskInstructions } from "./conditional-instructions.ts";
 import { type ContextBundles, type ContextReader, reportContextBundle } from "./context-bundle.ts";
+import { type AgentRequestDecision, type AgentRequests, createAgentRequests } from "./coding-agents/agent-requests.ts";
+import { dispatchCodingAgent, grantCategory } from "./coding-agents/dispatch.ts";
+import type { CodingAgentHost, RunningAgent } from "./coding-agents/run.ts";
+import { codingAgentOf, isCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { runWorkerProcess, type WorkerProcessResult } from "./worker-process.ts";
 import { recordWorkerUsage } from "./worker-usage.ts";
 import { bindWorkerEdit, type RunningEdit } from "./worker-edit.ts";
@@ -223,8 +227,10 @@ export interface TaskDispatcherDeps {
   conductor: ConductorDeps;
   readmeImages?: ImageDraftHost;
   websiteProjects?: ProjectFinderDeps;
-  /** Local project index for timers and explicit edits of a selected symbol. */
+  /** Local project index for timers, explicit edits of a selected symbol, and work given to a coding agent. */
   scheduledProjects?: ProjectFinderDeps;
+  /** The coding agents installed on this node. Absent means none is run here, and a task made for one is refused. */
+  codingAgents?: CodingAgentHost;
   /**
    * The model a worker runs. Absent means the scripted adapter, which proves the wiring and settles every task as not
    * verified; a node wired for real (`bootstrap/runtime-bootstrap.ts`) always supplies it.
@@ -385,6 +391,10 @@ export interface TaskDispatcher {
   work(): WorkView[];
   /** Live Pi sessions editing a single host-selected file. No history or task restart. */
   runningEdits?(conversationId: string): readonly RunningEdit[];
+  /** Coding agents working for this conversation now, each reachable only through its own run. */
+  runningAgents?(conversationId: string): readonly RunningAgent[];
+  /** The owner's answer to something a running agent asked. Undefined when the approval is not such a question. */
+  decideAgentRequest?(input: Parameters<AgentRequests["decide"]>[0]): AgentRequestDecision | undefined;
   runningCount(): number;
   queuedCount(): number;
   /**
@@ -409,7 +419,7 @@ export interface TaskDispatcher {
   drain(timeoutMs: number): Promise<boolean>;
 }
 
-interface QueuedRun {
+export interface QueuedRun {
   taskId: string;
   capabilityRef: string;
   executionNodeId: string;
@@ -552,9 +562,11 @@ export async function readTaskDiff(
   if (!record.success || record.data.executionNodeId !== nodeId) return { status: "unavailable" };
   const { taskId, runId, taskRevision, repoPath } = input;
   const selectedFile = task.origin?.kind === "interactive" ? task.origin.symbolEdit?.path : undefined;
+  const checkoutTaskId = codingAgentOf(task)?.continues?.checkoutTaskId;
   return checkManagedDiff(record.data, {
     taskId, runId, taskRevision, repoPath, worktreesDir: deps.worktreesDir(),
     ...(selectedFile === undefined ? {} : { selectedFile }),
+    ...(checkoutTaskId === undefined ? {} : { checkoutTaskId }),
   }, now);
 }
 
@@ -585,7 +597,15 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
   const runWorker = deps.runWorker ?? runWorkerProcess;
 
   const queue: (QueuedRun & { queuedAt: string })[] = [];
-  const liveChildren = new Map<string, { taskId: string; child: ChildProcess; edit?: RunningEdit }>();
+  const liveChildren = new Map<string, { taskId: string; child: ChildProcess; edit?: RunningEdit; agent?: RunningAgent }>();
+  const coordination = (): CoordinationDeps =>
+    ({ db: deps.conductor.db, nodeId: deps.conductor.nodeId, now: at, newId: deps.conductor.newId });
+  const agentRequests = createAgentRequests({
+    coordination,
+    ownerPrincipalId: () => deps.ownerPrincipalId?.(),
+    locale: () => preferredAppIntentLocale(deps.conductor, deps.ownerPrincipalId?.() ?? ""),
+    onWaiting: (input) => deps.onWaitingApproval?.({ ...input, effect: input.message }),
+  });
   /** The browser each running browser task was given, so a stop refuses its next action as it ends its worker. */
   const browsers = new Map<string, TaskBrowserBroker>();
   /** Everything a stop ends besides the worker: the commands it asked for, and its browser. */
@@ -775,12 +795,29 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     const hostRun = task.origin?.kind === "interactive" && Boolean(task.origin.readmeImages || task.origin.readmeUndo || task.origin.websiteCapture);
     active.set(job.taskId, { startedAt: at(), capture, hostRun });
     try {
-      await runAdmitted(job, task, capture.signal);
+      // Never the ordinary worker, even when what makes it an agent's task is damaged: that is refused there.
+      await (isCodingAgentTask(task) ? runCodingAgent : runAdmitted)(job, task, capture.signal);
     } finally {
       active.delete(job.taskId);
       reported.delete(job.taskId);
       stopping.delete(job.taskId);
     }
+  }
+
+  function runCodingAgent(job: QueuedRun, task: TaskRecord, stopped: AbortSignal): Promise<void> {
+    return dispatchCodingAgent({
+      deps, requests: agentRequests, refuse, journal,
+      grantFor: (queued, digest) => {
+        if (!authorizingGrant(deps.conductor.db, coordination(), queued, digest)) return undefined;
+        const category = grantCategory(deps.conductor.db, queued.taskId, digest);
+        return category && { category };
+      },
+      settle: (queued, outcome, message, ran, reason) => { settle(queued, outcome, message, ran, undefined, reason); },
+      hold: (runId, entry) => void liveChildren.set(runId, entry),
+      release: (runId) => void liveChildren.delete(runId),
+      stopping: (taskId) => stopping.has(taskId),
+      takeAway: takeAwayWorktrees,
+    }, job, task, stopped);
   }
 
   async function runAdmitted(job: QueuedRun, task: NonNullable<ReturnType<typeof getTask>>, stopped: AbortSignal): Promise<void> {
@@ -1763,9 +1800,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         if (entry.hostRun && !entry.capture.signal.aborted) cancelTask(deps.conductor, taskId, { executingHere: true });
         entry.capture.abort();
       }
-      for (const { taskId, child } of liveChildren.values()) {
+      for (const { taskId, child, agent } of liveChildren.values()) {
         stopped.add(taskId);
         stopping.add(taskId);
+        agent?.stopRequested();
         void stopTree(child);
         stopEffectsOf(taskId);
       }
@@ -1785,7 +1823,9 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       stopping.add(taskId);
       active.get(taskId)?.capture.abort();
       for (const entry of liveChildren.values()) {
-        if (entry.taskId === taskId) void stopTree(entry.child);
+        if (entry.taskId !== taskId) continue;
+        entry.agent?.stopRequested();
+        void stopTree(entry.child);
       }
       // The commands its worker asked the host to run are the task's too, and a stop that left them running would
       // leave the effect the person meant to end still happening. Its browser takes no further action either.
@@ -1802,14 +1842,22 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return [...liveChildren.values()].flatMap(({ edit }) =>
         !closing && edit?.conversationId === conversationId && !stopping.has(edit.taskId) && edit.ready() ? [edit] : []);
     },
+    runningAgents(conversationId) {
+      return [...liveChildren.values()].flatMap(({ agent }) =>
+        !closing && agent?.conversationId === conversationId && !stopping.has(agent.taskId) ? [agent] : []);
+    },
+    decideAgentRequest: (input) => agentRequests.decide(input),
     work() {
       const view = (taskId: string, state: "running" | "queued", startedAt: string, position?: number): WorkView => {
         const task = getTask(deps.conductor.db, taskId);
+        const runtimeId = task && codingAgentOf(task)?.runtimeId;
+        const agent = runtimeId && deps.codingAgents?.agents.find(({ adapter }) => adapter.runtimeId === runtimeId)?.adapter.displayName;
         return {
           workId: taskId,
           kind: "task",
           title: (task?.goal ?? taskId).slice(0, 200),
           state,
+          ...(agent ? { agent } : {}),
           ...(task === undefined ? {} : { conversationId: task.conversationId }),
           startedAt,
           ...(position === undefined ? {} : { position }),

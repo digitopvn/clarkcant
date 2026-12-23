@@ -7,9 +7,10 @@
 # `dist/` inside the image would be a second copy of the source that could disagree with the first.
 #
 # The default command binds loopback and stops there. Reaching the node from outside the container needs
-# `--host 0.0.0.0 --allow-public-bind` and TLS in front of it, and that acknowledgement is the operator's to
-# make rather than something an image decides for them: a published port with no acknowledgement is exactly
-# the exposure the gateway's own refusal exists to prevent.
+# `--host 0.0.0.0` with `--allow-public-bind` (a port published on the host's loopback) or `--public-origin`
+# (TLS in front of it), and that acknowledgement is the operator's to make rather than something an image
+# decides for them: a published port with no acknowledgement is exactly the exposure the gateway's own refusal
+# exists to prevent.
 
 FROM node:24-slim AS build
 RUN corepack enable
@@ -30,8 +31,10 @@ COPY --from=build /app /app
 # Only what the runtime and its workspace packages need at run time. The build stage carried the toolchain,
 # the desktop shell's Electron binary and the test runners; none of that belongs in a running node.
 RUN rm -rf node_modules apps/*/node_modules packages/*/node_modules packs/*/node_modules examples/*/node_modules \
-  && pnpm install --frozen-lockfile --prod --filter "@clarkcant/runtime..." \
+  && pnpm install --frozen-lockfile --prod --filter "@clarkcant/runtime..." --filter "@clarkcant/cli..." \
   && chown -R node:node /app
+# The command-line client, under its own name: `docker compose exec clarkcant clarkcant web code` is how a browser is let in.
+RUN printf '#!/bin/sh\nexec node /app/apps/cli/src/main.ts "$@"\n' > /usr/local/bin/clarkcant && chmod 755 /usr/local/bin/clarkcant
 
 # The node's data — identity, database, blobs, transcripts — is mounted rather than baked in. An image that
 # carried an identity would give every container the same node id, which is the one thing pairing cannot

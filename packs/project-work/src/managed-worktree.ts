@@ -19,7 +19,7 @@ import { promisify } from "node:util";
 
 import { draftLinks } from "./draft-links.ts";
 import { canonical, effectiveSymlinks, gitDirectories, inspectionGit, managedGitBytes, managedRepositoryId, pointer } from "./managed-git.ts";
-import { verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
+import { verifyPinnedCommit, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
 import { readRepoIdentity, type RepoSafetyOptions } from "./worktree.ts";
 
 export { inspectionGit, managedGitBytes, managedRepositoryId } from "./managed-git.ts";
@@ -251,7 +251,10 @@ export async function verifyEditCheckout(tree: ManagedWorktree, selectedFile: st
   }
 }
 
-type CheckoutRevision = { freshAt?: string; pinnedBranch?: never } | { freshAt: string; pinnedBranch: PinnedProjectBranch };
+type CheckoutRevision =
+  | { freshAt?: string; pinnedBranch?: never; branchMayMove?: never }
+  /** `branchMayMove` pins the commit alone: the person can go on committing while work from it waits or is reviewed. */
+  | { freshAt: string; pinnedBranch: PinnedProjectBranch; branchMayMove?: boolean };
 
 /**
  * Give a task its own worktree of a repository, or the one it already has.
@@ -269,10 +272,11 @@ export async function ensureManagedWorktree(
   const pin = input.pinnedBranch === undefined ? undefined : {
     root: input.repoPath, pinnedBranch: input.pinnedBranch, expectedHead: input.freshAt, signal: input.signal,
   };
+  const verifyPin = input.branchMayMove ? verifyPinnedCommit : verifyProjectRevision;
   let start: string;
   try {
     if (pin) {
-      await verifyProjectRevision(pin);
+      await verifyPin(pin);
       checkDestination(repo, input.worktreesDir, input.taskId);
       start = pin.expectedHead;
     } else {
@@ -332,7 +336,7 @@ export async function ensureManagedWorktree(
       }
       const settings = enabled === undefined ? [] : ["-c", "core.symlinks=" + enabled];
       if (pin) {
-        await verifyProjectRevision(pin);
+        await verifyPin(pin);
         checkDestination(repo, input.worktreesDir, input.taskId);
         if (lstatSync(path, { throwIfNoEntry: false })) throw new Error("This task already has a checkout.");
       }
@@ -363,7 +367,7 @@ export async function ensureManagedWorktree(
       }
       if (pin) {
         try {
-          await verifyProjectRevision(pin);
+          await verifyPin(pin);
           await verifyFreshManagedWorktree(worktree, input.signal);
         } catch {
           return { ok: false, code: "WORKTREE_FAILED", message: "The task checkout could not be verified.", ...recoveryLocation(worktree) };

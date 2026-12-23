@@ -14,6 +14,7 @@ import {
   type Database,
   blobStillReferenced,
   deleteAttachmentsForConversation,
+  deleteUnsentAttachment,
   getAttachment,
   inTransaction,
   latestMessages,
@@ -94,6 +95,22 @@ export function releaseConversationAttachments(deps: {
     if (!blobStillReferenced(deps.db, blobPath)) removeBlob({ dataDir: deps.dataDir, blobPath });
   }
   return { removed: deleted.removed };
+}
+
+/**
+ * Remove an attachment no message carries, and its bytes when nothing else holds the same ones. Answers whether it did:
+ * one that was sent belongs to its message, and taking it away would leave a message naming a file that is not there.
+ */
+export function releaseUnsentAttachment(deps: {
+  db: Database;
+  dataDir: string;
+  attachmentId: string;
+  principalId: string;
+}): boolean {
+  const record = deleteUnsentAttachment(deps.db, deps.attachmentId, deps.principalId);
+  if (record === undefined) return false;
+  if (!blobStillReferenced(deps.db, record.blobPath)) removeBlob({ dataDir: deps.dataDir, blobPath: record.blobPath });
+  return true;
 }
 
 /**

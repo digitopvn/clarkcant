@@ -7,6 +7,11 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { WebSocket } from "ws";
 
+import { nowInstant } from "@clarkcant/contracts";
+import { migrate, openDatabase } from "@clarkcant/storage";
+
+import { LOOPBACK_ONLY } from "../src/exposure.ts";
+import { WebAccess } from "../src/web-sessions.ts";
 import { createPiSessionWatcher } from "../src/pi-session-watch.ts";
 import { attachTerminalGateway, type TerminalGateway } from "../src/terminal-gateway.ts";
 import { createTerminalRegistry, type TerminalRegistry } from "../src/terminal-sessions.ts";
@@ -35,9 +40,12 @@ beforeEach(async () => {
     platform: "linux",
   });
   server = createServer((_request, response) => response.end());
+  const db = openDatabase({ path: ":memory:" });
+  migrate(db);
+  const identity = { nodeId: "node_terminal_gateway", ownerPrincipalId: "user_terminal_gateway", localToken: TOKEN };
   gateway = attachTerminalGateway({
     server,
-    localToken: TOKEN,
+    access: { runtime: { identity }, webAccess: new WebAccess({ db, identity, now: () => nowInstant() }), exposure: LOOPBACK_ONLY },
     terminals: registry,
     piSessions: createPiSessionWatcher({ roots: () => [] }),
   });

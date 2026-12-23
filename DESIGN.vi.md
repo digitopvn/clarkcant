@@ -401,6 +401,17 @@ Nếu build phân phối cần explicit legal acknowledgement, chỉ hỏi một
 
 Onboarding/setup checkpoint phải resumable. Đóng app giữa OAuth/key setup không làm user quay lại từ đầu.
 
+### 5.5 Đăng nhập một trình duyệt
+
+Trang mở từ một node chỉ cần một thứ trước tiên: mã lấy từ máy đang chạy Clark.
+
+- Một màn hình, một ô nhập, một nút, trên cùng nền với hero. Màn hình nêu lệnh in ra mã (`clarkcant web code`). Liên kết
+  mà lệnh in ra tự đăng nhập, và mã rời khỏi thanh địa chỉ trước khi trang hỏi node bất cứ điều gì.
+- Mỗi lần từ chối nói rõ cần làm gì tiếp: mã lạ, đã dùng, hết hạn, thử quá nhiều lần (kèm thời gian chờ), địa chỉ mà node
+  không nhận trình duyệt, trang hoặc node quá cũ so với bên kia. Lần thử chưa tới được node nói rõ là mã chưa được dùng.
+- Phiên đăng nhập kết thúc thì nói kết thúc thế nào và giữ lại gì. Nếu chỉ hết hạn, tin nhắn đang viết dở trở lại sau khi
+  đăng nhập lại. Nếu có người đăng xuất trình duyệt này, nó không giữ lại gì của cuộc trò chuyện.
+
 ---
 
 ## 6. Khung chat
@@ -468,6 +479,16 @@ Bắt buộc:
   ô nhập bên trong;
 - composer rộng bằng cột hội thoại (720px), và cuộn khi quá năm dòng với thanh cuộn mảnh.
 
+Trong trình duyệt đã đăng nhập, khi tệp ở một máy còn Clark làm việc ở máy khác:
+
+- tệp được chọn, dán hay thả vào nằm lại trong trình duyệt và hiện ngay ở đó; chưa gửi gì đi, và composer nói rõ như vậy;
+- trước khi gửi, composer nói tệp sẽ tới đâu (tên của máy), ai dùng được (cuộc trò chuyện này), dung lượng, và rằng công
+  việc chạy trên máy đó chứ không phải trên thiết bị này. Nút gửi tải tệp lên trước và ghi rõ điều đó;
+- có thể huỷ khi đang tải lên, và node không giữ lại phần nào;
+- sau khi trang được mở lại, phần chữ trở về, còn mỗi tệp hiện là cần chọn lại, không bao giờ hiện như đã đính kèm;
+- tin nhắn gọi một tệp bằng đường dẫn trên thiết bị này thì không được thực hiện: phần chữ vẫn nằm trong ô nhập, kèm
+  những cách làm được.
+
 Khi turn đang chạy:
 
 - send button morph thành Stop; nút Stop, phím Escape trong composer, và câu "dừng lại"/"stop" gõ hoặc nói đều đi tới
@@ -508,6 +529,8 @@ Một hội thoại dài vẫn là một hội thoại liền mạch:
 - một surface cuộn đi rồi quay lại vẫn giữ trạng thái xem mà người dùng để lại trong phiên (nhóm đang mở, bản nháp, ô tìm kiếm), nhưng không bao giờ giữ bí mật đã gõ vào thẻ thông tin xác thực;
 - khi người đọc ở cách đáy hơn một màn hình và có nội dung mới đến ở đó, nút "Đến tin mới nhất" nổi phía trên chân transcript; nút này không bao giờ là chrome cố định và biến mất khi về tới đáy;
 - nếu tải lịch sử cũ hơn thất bại, giao diện báo ngay tại chỗ, giữ nguyên mọi thứ đang hiển thị và cho phép thử lại;
+- câu trả lời đang được viết cho một trình duyệt khác, hoặc bị mất kết nối ở đây, hiện thành một dòng nói rằng Clark vẫn
+  đang trả lời và không cần gửi lại; khi xong, câu trả lời thay vào chỗ đó, và trong lúc chờ vẫn bấm Dừng được;
 - tính năng tìm trong trang của trình duyệt chỉ thấy các dòng đang nằm trong tài liệu, tức là mọi dòng của một hội thoại đến 60 tin nhắn. Tìm kiếm xa hơn về trước chưa được phát hành, và sẽ không được làm bằng cách giữ hàng nghìn dòng trong tài liệu.
 
 ### 6.6 Undo
@@ -1428,6 +1451,13 @@ Mỗi option có 1–2 dòng mô tả cụ thể.
 - segmented control 1 / 3 / 5 việc nền chạy cùng lúc (mặc định 3), lưu ngay khi chọn và áp dụng cho yêu cầu kế
   tiếp; việc đang chạy không bị dừng khi hạ giới hạn. Lượt chính của hội thoại không bao giờ bị tính vào giới hạn.
 
+**Coding agent**
+
+- từng agent node biết cách chạy, kèm trạng thái bằng lời và phiên bản, đúng như node vừa tìm thấy;
+- segmented control cho mức agent được chạm tới, chỉ bản sao riêng của nó (mặc định) hoặc mọi thứ người dùng chạm tới
+  được, kèm một câu nói rõ lựa chọn nghĩa là gì. Chưa hiện lựa chọn nào là đã chọn cho tới khi node cho biết giá trị
+  đang lưu.
+
 **Safety controls**
 
 - Emergency stop all active tasks;
@@ -1464,7 +1494,12 @@ Tool references kỹ thuật nằm trong expandable details, không phải list 
 - paired nodes/devices;
 - current device label;
 - voice credential status;
-- device pairing.
+- device pairing;
+- trình duyệt đã đăng nhập: tên, lúc đăng nhập, lần dùng gần nhất, trình duyệt nào là trình duyệt này; đăng xuất một, mọi
+  trình duyệt khác, hoặc tất cả. Thêm trình duyệt mới bằng lệnh hiện ở đó, không bao giờ bằng mã tạo trên trang này;
+- cái gì ở máy nào, gồm hai danh sách ngắn: trình duyệt này có gì (micro, máy ảnh, bộ nhớ tạm, chọn tệp, ghi màn hình,
+  thông báo) và máy chạy Clark có gì (thư mục dự án, lệnh, terminal, model, giọng nói), rồi tới các máy đã ghép đôi. Thứ
+  nào thiếu thì nói vì sao và làm thế nào thay thế. Thứ Clark chưa dùng tới được ghi rõ như vậy, không hiện là dùng được.
 
 Gemini Live hiện hỗ trợ chọn preset voice bằng speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName; implementation phải giữ contract provider-neutral để provider khác có thể không hỗ trợ voice selection.
 

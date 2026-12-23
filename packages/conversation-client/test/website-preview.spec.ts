@@ -879,6 +879,8 @@ describe("a temporary website screenshot", () => {
     expect(requests[2]!.url).toBe("http://127.0.0.1:8765/attachments");
     expect(await requests[2]!.json()).toEqual({
       conversationId: binding.conversationId, filename: "website-screenshot.png", mime: "image/png", contentBase64: png.toString("base64"),
+      // Names this transfer, so leaving it can be told to the node as well.
+      uploadId: expect.stringMatching(/^up_[0-9a-f]{32}$/),
     });
   });
 

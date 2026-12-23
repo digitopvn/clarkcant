@@ -1,9 +1,10 @@
 import { nowInstant, type Instant, type Principal } from "@clarkcant/contracts";
 import { getPreference, readExecutionPolicy } from "@clarkcant/core";
-import { listSecretMetadata } from "@clarkcant/storage";
+import { imageEditOfTask, listSecretMetadata } from "@clarkcant/storage";
 
 import { withholdFromChildren } from "../child-env.ts";
 import { answerUncertain } from "../delegation-handlers.ts";
+import { interruptedAgentText, recoverCodingAgentRuns } from "../coding-agents/recovery.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { noticeText } from "../notice-text.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
@@ -176,6 +177,9 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
     nodeId: nodeId as Principal["nodeId"],
   };
   recoverReadmeTasks(services);
+  const { db } = runtime;
+  // Before the rows that record their processes are closed.
+  recoverCodingAgentRuns({ db, nodeId, now: () => nowInstant(), newId: services.conductor.newId, nodeBootId, machineBootId: machineBootId() });
   return recoverUnfinishedWork({
     db: runtime.db,
     nodeId,
@@ -188,6 +192,7 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
       appendHostReply(services, { conversationId, text, at: nowInstant() });
     },
     text: ownerHostText(runtime),
+    interruptedText: (taskId, goal) => interruptedAgentText(db, ownerLocale(runtime), taskId, goal),
     rerun: (run) => {
       const started = startBackgroundWork(services, owner, () => nowInstant(), run.conversationId, run.requestText, {
         workId: run.workId,
@@ -197,5 +202,7 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
     },
     // A task a peer handed over is answered too, or that peer's own task would wait for an answer that never comes.
     onUncertain: answerUncertain(services, () => nowInstant()),
+    // A photo edit is looked into right after this, and its place above the composer says how that went.
+    shownElsewhere: (taskId) => imageEditOfTask(runtime.db, taskId) !== undefined,
   });
 }

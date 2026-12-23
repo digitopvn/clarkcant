@@ -336,7 +336,12 @@ describe("publishing a report on the person's press", () => {
     if (!absent.ok || absent.publication.status !== "failed") throw new Error("expected the absence to be established");
     expect(absent.publication.retryable).toBe(true);
     expect(github.writes()).toHaveLength(1);
-    expect(getEffect(services.runtime.db, absent.record.effectId ?? "")?.state).toBe("failed");
+    const settled = getEffect(services.runtime.db, absent.record.effectId ?? "");
+    expect(settled?.state).toBe("failed");
+    // The work that carried the write ends with it, instead of staying uncertain about something now known.
+    expect(getTask(services.runtime.db, settled?.taskId ?? "")?.state).toBe("failed");
+    // And the inbox stops asking whether it took effect.
+    expect(services.runtime.db.prepare("SELECT dismissed_at IS NOT NULL AS gone FROM notifications WHERE dedup_key = ?").all(`worker:${settled?.taskId ?? ""}`)).toEqual([{ gone: 1 }]);
 
     // Checking again on an established absence still sends nothing.
     const recheck = await press(draft.reportId, "check");

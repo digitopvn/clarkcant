@@ -1,5 +1,6 @@
 import { type AppIntentLocale, suggestionIdSchema, type Suggestion } from "@clarkcant/contracts";
 import {
+  imageEditOfTask,
   listActiveTasks,
   listConversations,
   listMemoryRecords,
@@ -142,6 +143,8 @@ export function buildSuggestions(deps: SuggestionDeps): Suggestion[] {
     // Goals that come out the same after that are one piece of work and get one chip.
     const seenGoals = new Set<string>();
     for (const task of listActiveTasks(deps.db, latest)) {
+      // A photo edit goes on beside the photo. As a message it would only ask Clark for something Clark does not send.
+      if (imageEditOfTask(deps.db, task.taskId) !== undefined) continue;
       const goal = withoutContinuePrefix(task.goal);
       if (seenGoals.has(goal)) continue;
       seenGoals.add(goal);

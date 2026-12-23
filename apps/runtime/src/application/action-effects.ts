@@ -7,9 +7,9 @@ import {
   markEffectUnknown,
   prepareEffect,
 } from "@clarkcant/core";
-import { asJsonValue, payloadDigest, upsertEffect } from "@clarkcant/storage";
+import { appendEvent, asJsonValue, getTask, payloadDigest, transaction, upsertEffect } from "@clarkcant/storage";
 
-import { COMMAND_STOPPED_ON_REQUEST, unknownEffectsNotice } from "../effect-notices.ts";
+import { COMMAND_STOPPED_ON_REQUEST, resolveUnknownEffectNotices, unknownEffectsNotice } from "../effect-notices.ts";
 import { ownerLocale } from "../host-text.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
 import type { NodeServices } from "../services.ts";
@@ -177,5 +177,55 @@ export function settleActionEffect(
       `widget action: could not settle ${opened.effect.effectId} in the effect ledger (${cause instanceof Error ? cause.message : String(cause)})\n`,
     );
     return { recorded: false };
+  }
+}
+
+/**
+ * Settle an effect on what the node observed for itself in the system it was sent to, after the call's own answer never
+ * arrived or did not say how it ended.
+ *
+ * Not the person's answer (`reconcileEffect` is that, and words its record as theirs). `unknown` moves only to
+ * `confirmed` or `failed` (`advanceEffect`), an effect already settled is left alone, and an uncertain task settles with
+ * it. `decidedBy` names what was read, for the audit.
+ */
+export function settleObservedEffect(
+  services: Pick<NodeServices, "runtime" | "conductor">,
+  effect: EffectRecord,
+  observed: { outcome: "confirmed" | "failed"; evidence: string; decidedBy: string },
+): void {
+  if (effect.state !== "unknown" && effect.state !== "submitted") return;
+  const deps = ledgerDeps(services);
+  const at = deps.now();
+  const { outcome } = observed;
+  const from = effect.state === "submitted" ? advanceEffect(effect, { to: "unknown", at, reason: "the write's answer was never received" }) : { ok: true as const, effect };
+  if (!from.ok) return;
+  const moved = advanceEffect(from.effect, { to: outcome, at, evidence: observed.evidence.slice(0, 1000) });
+  if (!moved.ok) return;
+  try {
+    transaction(deps.db, () => {
+      upsertEffect(deps.db, moved.effect);
+      const task = getTask(deps.db, effect.taskId);
+      appendEvent(deps.db, {
+        eventId: deps.newId("evt"),
+        kind: "effect.reconciled",
+        stream: "task",
+        nodeId: deps.nodeId,
+        ...(task === undefined ? {} : { conversationId: task.conversationId }),
+        taskId: effect.taskId,
+        document: { taskId: effect.taskId, effectId: effect.effectId, outcome, decidedBy: observed.decidedBy, source: "observed", at },
+        occurredAt: at,
+      });
+    });
+    const task = getTask(deps.db, effect.taskId);
+    if (task?.state === "uncertain") {
+      applyTaskEvent(deps, effect.taskId, "reconcile.start");
+      applyTaskEvent(deps, effect.taskId, outcome === "confirmed" ? "reconcile.succeeded" : "reconcile.failed");
+    } else if (task?.state === "running") {
+      applyTaskEvent(deps, effect.taskId, "run.verifying");
+      applyTaskEvent(deps, effect.taskId, outcome === "confirmed" ? "verify.passed" : "verify.failed");
+    }
+    resolveUnknownEffectNotices(services, effect.taskId, at);
+  } catch (cause) {
+    process.stderr.write(`${observed.decidedBy}: could not settle ${effect.effectId} (${cause instanceof Error ? cause.message : String(cause)})\n`);
   }
 }

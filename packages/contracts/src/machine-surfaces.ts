@@ -1,4 +1,6 @@
+import { CODING_AGENT_POSTURE_PREFERENCE } from "./coding-agents.ts";
 import { DECISION_PROVIDER_PREFERENCE } from "./decision-provider.ts";
+import { IMAGE_EDIT_ALLOWANCE_PREFERENCE } from "./image-edits.ts";
 import { MAP_TILE_POLICY_PREFERENCE } from "./map-view.ts";
 import { PACKAGE_INSTRUCTIONS_PREFERENCE } from "./package-instructions.ts";
 import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
@@ -26,7 +28,10 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * decided by the execution policy like any other effect. Entering or removing the map tile key is the person's alone:
  * it binds the key to the one origin the node will send it to, and nothing else can move it to another. Writing which
  * projects a package's instructions apply in, or undoing a write, is the person's too: a machine surface that wants one
- * enabled asks Clark, whose `manage_package` is decided by the execution policy.
+ * enabled asks Clark, whose `manage_package` is decided by the execution policy. How much a coding agent may touch when
+ * Clark starts one, and undoing that choice, is the person's alone: nothing asks Clark for it on another's behalf.
+ * Letting a browser into the node or shutting one out is the person's: a machine surface that could ask for a sign-in
+ * code could hand the node to anyone.
  *
  * Segments are split the way the gateway splits them (on `/`, empty segments dropped, no decoding), so a path this
  * lets through cannot reach one of these routes under another spelling. A route guarded here must not decode the
@@ -42,15 +47,26 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // PUT /preferences/maps.tilePolicy and POST /preferences/maps.tilePolicy/undo: which host every map on the node may
   // fetch tiles from, and so tell what it shows. An AI client that could name that host could widen the node's reach.
   // PUT /preferences/ai.decisionProvider and its undo: which third party a redacted intent is sent to for a decision.
+  // PUT /preferences/execution.codingAgentPosture and its undo: whether a coding agent keeps to its own working copy.
+  // PUT /preferences/images.editProvider and its undo: which company may receive the person's photos and charge for it.
   if (
     first === "preferences" &&
-    (second === MAP_TILE_POLICY_PREFERENCE || second === PACKAGE_INSTRUCTIONS_PREFERENCE || second === DECISION_PROVIDER_PREFERENCE)
+    (second === MAP_TILE_POLICY_PREFERENCE || second === PACKAGE_INSTRUCTIONS_PREFERENCE ||
+      second === DECISION_PROVIDER_PREFERENCE || second === CODING_AGENT_POSTURE_PREFERENCE ||
+      second === IMAGE_EDIT_ALLOWANCE_PREFERENCE)
   ) {
     return (verb === "PUT" && segments.length === 2) || (verb === "POST" && segments.length === 3 && third === "undo");
   }
+  // POST and DELETE under /web-sessions: a sign-in code lets a new browser in, and revoking one shuts a browser out.
+  // Listing them stays reachable. The browser's own exchange is refused too: it is a page's request, never a relay's.
+  if (first === "web-sessions") return verb !== "GET";
+  if (first === "web-session") return true;
   // PUT and DELETE /map-tiles/key: the tile provider's key, and the origin it is bound to. Reading whether one is saved,
   // and for which origin, stays reachable.
   if (first === "map-tiles" && second === "key" && segments.length === 2) return verb !== "GET";
+  // POST /image-edits and every write under it: sending a photo to an image service, repeating a request that may charge
+  // twice, deciding what becomes of the result, and the service's key. Reading what became of an edit stays reachable.
+  if (first === "image-edits") return verb !== "GET";
   // PUT /decision-provider and PUT or DELETE /decision-provider/credential[/:provider]: choosing the decision provider and
   // entering or removing its key. Reading the effective provider, its model and where its key comes from stays reachable.
   if (first === "decision-provider") return verb !== "GET";
@@ -140,7 +156,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, how much a coding agent may touch, storing or removing a stored credential, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */
