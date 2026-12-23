@@ -1,19 +1,15 @@
-import { useRef, useState, type ReactElement } from "react";
+import { useState, type ReactElement } from "react";
 
 import type { Timeline } from "../api.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import { SignIcon } from "./canvas-icons.tsx";
-import { resultIn, type CanvasResult } from "./canvas-results.ts";
+import { isReply, readReply, resultIn, type CanvasResult } from "./canvas-results.ts";
 import { firstWords } from "./item-names.ts";
 
 /** Cards a reply cannot go on without. They are answered in the conversation, where the whole of them is. */
 const ASKS = new Set(["approval-card", "question-card", "credential-card", "connection-card", "form-card", "project-picker-card", "reconnect-card"]);
 
 type Message = Timeline["messages"][number];
-
-function newestReply(messages: readonly Message[]): Message | undefined {
-  return messages.findLast((message) => message.role === "assistant" && message.hostWritten === undefined);
-}
 
 /** The start of what a reply says, without the marks its words are written with. */
 export function replyWords(message: Message): string {
@@ -35,11 +31,11 @@ export function CanvasReply({ messages, conversationId, replying, onOpenChat, on
   onAdd: (result: CanvasResult) => void;
 }): ReactElement | null {
   const t = useT();
-  const newest = newestReply(messages);
+  const newest = messages.findLast(isReply);
   /** What was there when the canvas was opened is not news. */
-  const seen = useRef(newest?.messageId);
+  const [seen] = useState(() => readReply(messages, replying));
   const [dismissed, setDismissed] = useState<string | undefined>(undefined);
-  const fresh = newest !== undefined && newest.messageId !== seen.current && newest.messageId !== dismissed ? newest : undefined;
+  const fresh = newest !== undefined && newest.messageId !== seen && newest.messageId !== dismissed ? newest : undefined;
   const asks = fresh?.blocks.some((block) => typeof block.type === "string" && ASKS.has(block.type)) === true;
   const result = fresh === undefined || conversationId === undefined ? undefined : resultIn(fresh, conversationId);
   const words = fresh === undefined ? "" : replyWords(fresh);

@@ -98,27 +98,33 @@ export const panBy = (camera: Camera, dx: number, dy: number): Camera => ({
   y: camera.y - dy / camera.zoom,
 });
 
-/** The camera that shows all of `rect` with room around it, never enlarging past `largest`. */
-export function fitCamera(rect: Rect, area: SceneSize, options: { margin?: number; largest?: number } = {}): Camera {
-  const { margin = 48, largest = 1 } = options;
-  const room = { width: Math.max(1, area.width - 2 * margin), height: Math.max(1, area.height - 2 * margin) };
-  const zoom = Math.min(largest, room.width / Math.max(1, rect.width), room.height / Math.max(1, rect.height));
-  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2, zoom: clampZoom(zoom) };
+/** How much of the area's top and bottom is under controls, where a thing can be seen but not taken hold of. */
+export interface Covered {
+  top: number;
+  bottom: number;
+}
+const UNCOVERED: Covered = { top: 0, bottom: 0 };
+
+/** The camera that shows all of `rect` with room around it, clear of the controls, never enlarging past `largest`. */
+export function fitCamera(rect: Rect, area: SceneSize, options: { margin?: number; largest?: number; covered?: Covered } = {}): Camera {
+  const { margin = 48, largest = 1, covered = UNCOVERED } = options;
+  const room = { width: Math.max(1, area.width - 2 * margin), height: Math.max(1, area.height - covered.top - covered.bottom - 2 * margin) };
+  const zoom = clampZoom(Math.min(largest, room.width / Math.max(1, rect.width), room.height / Math.max(1, rect.height)));
+  return { x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 - (covered.top - covered.bottom) / 2 / zoom, zoom };
 }
 
 /**
  * The smallest move of the camera that brings `rect` into the area, or the same camera when it is there already: going
  * to a neighbour should not throw away the place a person had chosen.
  */
-export function revealCamera(rect: Rect, camera: Camera, area: SceneSize, margin = 24): Camera {
+export function revealCamera(rect: Rect, camera: Camera, area: SceneSize, margin = 24, covered: Covered = UNCOVERED): Camera {
   const shown = toViewport(rect, camera, area);
-  const shift = (start: number, size: number, room: number): number => {
-    if (size > room - 2 * margin) return margin - start;
-    if (start < margin) return margin - start;
-    return start + size > room - margin ? room - margin - start - size : 0;
+  const shift = (start: number, size: number, from: number, to: number): number => {
+    if (size > to - from || start < from) return from - start;
+    return start + size > to ? to - start - size : 0;
   };
-  const dx = shift(shown.x, shown.width, area.width);
-  const dy = shift(shown.y, shown.height, area.height);
+  const dx = shift(shown.x, shown.width, margin, area.width - margin);
+  const dy = shift(shown.y, shown.height, covered.top + margin, area.height - covered.bottom - margin);
   return dx === 0 && dy === 0 ? camera : panBy(camera, dx, dy);
 }
 

@@ -29,6 +29,9 @@ export const CANVAS_CSS = `
   font-size: var(--cc-text-body-sm); line-height: var(--cc-leading-body-sm);
   animation: cc-canvas-in var(--cc-motion-panel) var(--cc-motion-easing);
 }
+/* Their own ring says where the keyboard is; the app's would be a second one round it, and square off the corners. */
+:is(.cc-canvas, .cc-canvas-item):focus-visible { outline: none; border-radius: 0; }
+.cc-canvas-item:focus-visible { border-radius: var(--cc-radius-card); }
 .cc-canvas:focus-visible::after {
   content: ""; position: absolute; inset: 2px; pointer-events: none;
   border: 2px solid var(--cc-focus); border-radius: var(--cc-radius-card);
@@ -270,7 +273,8 @@ button.cc-canvas-line { cursor: pointer; }
 .cc-canvas-dispute blockquote[data-conflict-keeps] { color: var(--cc-text); }
 [data-canvas-mark][aria-pressed="true"] { color: var(--cc-accent); }
 
-/* A picture or a print shows the things, not what is drawn over them to work on them. Each keeps its place meanwhile. */
+/* A picture or a print shows the things, not what is drawn over them to work on them, nor the Orb behind them. Each keeps its place meanwhile. */
+.cc-canvas[data-canvas-capturing] { background: var(--cc-canvas); }
 .cc-canvas[data-canvas-capturing] :is([data-canvas-chrome], [data-canvas-chrome] *, .cc-canvas-knob, .cc-canvas-mark) { visibility: hidden !important; }
 .cc-canvas[data-canvas-capturing]::after, .cc-canvas[data-canvas-capturing] .cc-canvas-item::after { display: none !important; }
 .cc-canvas[data-canvas-capturing] * { outline: none !important; caret-color: transparent; }

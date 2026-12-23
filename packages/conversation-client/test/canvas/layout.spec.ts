@@ -65,6 +65,19 @@ describe("where things are on screen", () => {
     expect(moved).toMatchObject({ y: 0, zoom: 1 });
     expect(toViewport({ x: 480, y: 0, width: 100, height: 100 }, moved, area).x + 100).toBe(area.width - 24);
   });
+
+  it("leaves nothing under the controls over the top and the bottom edge", () => {
+    const covered = { top: 60, bottom: 50 };
+    const tall = { x: 0, y: -700, width: 300, height: 1400 };
+    const shown = toViewport(tall, fitCamera(tall, area, { covered, margin: 20 }), area);
+    expect(shown.y).toBeCloseTo(80, 6);
+    expect(shown.y + shown.height).toBeCloseTo(area.height - 70, 6);
+
+    const under = { x: 0, y: -390, width: 100, height: 100 };
+    expect(toViewport(under, revealCamera(under, { x: 0, y: 0, zoom: 1 }, area, 24, covered), area).y).toBe(84);
+    const low = { x: 0, y: 290, width: 100, height: 100 };
+    expect(toViewport(low, revealCamera(low, { x: 0, y: 0, zoom: 1 }, area, 24, covered), area).y + 100).toBe(area.height - 74);
+  });
 });
 
 describe("the order things are read in", () => {
@@ -148,6 +161,12 @@ describe("which widgets run", () => {
     const chosen = chooseLive({ ...base, selection: ["w19"], recent: ["w15"] });
     expect(chosen.size).toBe(LIVE_LIMIT);
     expect([...chosen]).toEqual(expect.arrayContaining(["w19", "w15"]));
+  });
+
+  it("starts with what is in the middle when all of them are equally in view", () => {
+    const chosen = chooseLive({ ...base, area: { width: 1000, height: 900 }, camera: { x: 0, y: 0, zoom: 1 } });
+    expect(["w07", "w11", "w12", "w13"].every((itemId) => chosen.has(itemId))).toBe(true);
+    expect(["w00", "w04", "w15", "w19"].some((itemId) => chosen.has(itemId))).toBe(false);
   });
 
   it("starts none in an overview, and does not stop one that runs until it is out of reach", () => {

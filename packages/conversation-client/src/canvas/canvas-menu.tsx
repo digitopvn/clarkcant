@@ -39,8 +39,13 @@ export function CanvasMenu({ request, onClose }: { request: CanvasMenuRequest; o
     });
   }, [anchor, entries]);
 
+  // Until it has its place it is not drawn, and what is not drawn takes no focus.
+  const placed = place !== undefined;
   useEffect(() => {
-    menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
+    if (placed) menu.current?.querySelector<HTMLElement>("[role=menuitem]")?.focus({ preventScroll: true });
+  }, [placed]);
+
+  useEffect(() => {
     const outside = (event: PointerEvent): void => {
       if (event.target instanceof Node && menu.current?.contains(event.target) !== true && !anchor.contains(event.target)) onClose();
     };

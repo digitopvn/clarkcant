@@ -64,7 +64,9 @@ const SIZES: Readonly<Record<CanvasThing["kind"], SceneSize>> = {
 };
 const UNDO_MAX = 50;
 /** Room kept free above a fitted view, where the toolbar floats. */
-const FIT_MARGIN = 72;
+const FIT_MARGIN = 40;
+/** The tools over the top edge and the zoom over the bottom one (`.cc-canvas-bar`, `.cc-canvas-foot`), with their distance to it. */
+const COVERED = { top: 60, bottom: 52 } as const;
 
 export interface CanvasControllerDeps {
   api: WorkspaceApi;
@@ -110,6 +112,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   let store: SceneStore | undefined;
   let undos: Undo[] = [];
+  let looked = false;
   let describing = false;
   let describeAgain = false;
   let describedIds = "";
@@ -216,10 +219,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       patch.known = held.length;
       write(device, KEY.known, String(held.length));
     }
-    const firstSight = state.store?.status !== "live" && state.store?.scene == null && next.status === "live";
     set(patch);
-    // Nothing kept for this screen yet: it starts with everything in view rather than at an arbitrary corner.
-    if (firstSight && next.view === DEFAULT_SCENE_VIEW && held.length > 0) look(cameraOnAll(), { glide: false });
+    firstLook();
     const ids = held.map((item) => item.itemId).sort().join(" ");
     if (next.status === "live" && next.unsent === 0 && next.scene !== null && ids !== describedIds) void describe();
   }
@@ -292,14 +293,26 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const boxes = itemIds === undefined ? groupBoxes(scene()?.items ?? [], scene()?.groups ?? [], state.store?.view.collapsedGroupIds ?? []) : [];
     const bounds = boundsOf([...all.map(rectOf), ...boxes.map((box) => box.rect)]);
     if (bounds === undefined || state.area.width === 0) return bounds === undefined ? { x: 0, y: 0, zoom: 1 } : { x: bounds.x + bounds.width / 2, y: bounds.y + bounds.height / 2, zoom: 1 };
-    return fitCamera(bounds, state.area, { margin: Math.min(FIT_MARGIN, state.area.width / 10) });
+    return fitCamera(bounds, state.area, { margin: Math.min(FIT_MARGIN, state.area.width / 20), covered: COVERED });
+  }
+
+  /**
+   * A canvas this screen has not looked around in yet is shown whole, once both what is on it and how big the screen is
+   * are known, in whichever order they come. After that the view is the person's.
+   */
+  function firstLook(): void {
+    const view = store?.getState().view;
+    if (looked || view === undefined || state.area.width === 0 || store?.getState().status !== "live") return;
+    looked = true;
+    const untouched = view.camera.x === 0 && view.camera.y === 0 && view.zoom === 1 && view.focusItemId === null;
+    if (untouched && (scene()?.items.length ?? 0) > 0) look(cameraOnAll(), { glide: false });
   }
 
   function reveal(itemId: string): void {
     const item = itemOf(itemId);
     if (item === undefined || state.area.width === 0) return;
     const from = camera();
-    const next = revealCamera(rectOf(item), from, state.area);
+    const next = revealCamera(rectOf(item), from, state.area, undefined, COVERED);
     if (next !== from) look(next);
   }
 
@@ -980,10 +993,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     describe: (): void => void describe(),
     setArea(area: SceneSize): void {
       if (sameSize(area, state.area)) return;
-      const first = state.area.width === 0;
       set({ area });
-      // The view was chosen before there was a screen to fit it to.
-      if (first && store?.getState().view.zoom === 1 && store.getState().status === "live" && untouched()) look(cameraOnAll(), { glide: false });
+      firstLook();
     },
     setSpace(space: CanvasSpace): void {
       write(tab, KEY.space, space);
@@ -1076,11 +1087,6 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       listeners.clear();
     },
   };
-
-  function untouched(): boolean {
-    const view = store?.getState().view;
-    return view !== undefined && view.camera.x === 0 && view.camera.y === 0;
-  }
 
   function widgetsOf(): (conversationId: string | undefined) => readonly string[] {
     let held: { key: string; ids: readonly string[] } = { key: "", ids: [] };

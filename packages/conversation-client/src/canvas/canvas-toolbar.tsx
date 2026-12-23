@@ -133,8 +133,8 @@ export function CanvasSelection({ state, controller }: { state: CanvasState; con
       <Tool name="group" sign="group" label={t("canvas.do.group")} text={t("canvas.do.groupShort")} shortcut="G" onClick={() => controller.group(selection)} />
       {items.some((item) => item.groupId !== null) && <Tool name="ungroup" sign="unfolded" label={t("canvas.do.ungroup")} onClick={() => controller.ungroup(selection)} />}
       <Tool name="pin" sign="pin" label={t(pinned ? "canvas.do.unpin" : "canvas.do.pin")} pressed={pinned} onClick={() => controller.pin(selection, !pinned)} />
-      <Tool name="remove" sign="close" label={t("canvas.do.remove")} text={t("canvas.do.removeShort")} shortcut="Delete" onClick={() => controller.remove(selection)} />
-      <Tool name="clear" sign="undo" label={t("canvas.choice.clear")} text={t("canvas.choice.clearShort")} shortcut="Escape" onClick={() => controller.select([])} />
+      <Tool name="remove" sign="remove" label={t("canvas.do.remove")} text={t("canvas.do.removeShort")} shortcut="Delete" onClick={() => controller.remove(selection)} />
+      <Tool name="clear" sign="close" label={t("canvas.choice.clear")} text={t("canvas.choice.clearShort")} shortcut="Escape" onClick={() => controller.select([])} />
     </ToolRow>
   );
 }

@@ -42,6 +42,7 @@ const SIGNS = {
   minus: "M5 12h14",
   more: "M5.5 12h.01M12 12h.01M18.5 12h.01",
   pin: "M9 4h6l-1 6 3.5 3.5h-11L10 10zM12 13.5V20",
+  remove: "M5 7h14M10 7V4.5h4V7M7 7l1 13h8l1-13M10.5 11v5M13.5 11v5",
   search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3L20 20",
   tidy: "M4 5h7v6H4zM15 5h5v6h-5zM4 15h5v5H4zM13 15h7v5h-7z",
   undo: "M9 6L4.5 10.5 9 15M4.5 10.5H14a5 5 0 0 1 0 10h-3",

@@ -18,7 +18,7 @@ export interface LiveCandidate {
  * Which items run their widget now.
  *
  * What the person is on comes first (the focused item, then the selected, then the one used last), and after that what
- * takes most of the screen. One that is running keeps running while it is in view and there is room, so moving the
+ * takes most of the screen, nearest its middle. One that is running keeps running while it is in view and there is room, so moving the
  * camera a little does not stop and start widgets. In an overview nothing new starts.
  */
 export function chooseLive(input: {
@@ -37,7 +37,7 @@ export function chooseLive(input: {
   const selected = new Set(input.selection);
   const recency = new Map(input.recent.map((itemId, index) => [itemId, index]));
   const ranked = input.items.flatMap((item) => {
-    if (item.itemId === focusItemId) return [{ itemId: item.itemId, rank: 0, area: 0 }];
+    if (item.itemId === focusItemId) return [{ itemId: item.itemId, rank: 0, area: 0, away: 0 }];
     const wasRunning = running.has(item.itemId);
     // Focus is one item on the whole screen: the others keep what they have, and nothing new starts behind it.
     if (focusItemId !== null && !wasRunning) return [];
@@ -46,8 +46,9 @@ export function chooseLive(input: {
     if (!intersects(shown, inflate(screen, NEAR))) return [];
     const used = recency.get(item.itemId);
     const rank = selected.has(item.itemId) ? 1 : used !== undefined && used < 3 ? 2 : wasRunning ? 3 : 4;
-    return [{ itemId: item.itemId, rank, area: overlapArea(shown, screen) }];
+    const away = Math.hypot(shown.x + shown.width / 2 - area.width / 2, shown.y + shown.height / 2 - area.height / 2);
+    return [{ itemId: item.itemId, rank, area: Math.round(overlapArea(shown, screen)), away: Math.round(away) }];
   });
-  ranked.sort((a, b) => a.rank - b.rank || b.area - a.area || a.itemId.localeCompare(b.itemId));
+  ranked.sort((a, b) => a.rank - b.rank || b.area - a.area || a.away - b.away || a.itemId.localeCompare(b.itemId));
   return new Set(ranked.slice(0, limit).map((entry) => entry.itemId));
 }

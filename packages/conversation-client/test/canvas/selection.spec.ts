@@ -4,7 +4,7 @@ import type { RecallCandidate } from "@clarkcant/contracts";
 
 import { canvasKey, canvasShortcut, type CanvasKeyPress } from "../../src/canvas/canvas-keys.ts";
 import { readVisits, withVisit, writeVisits } from "../../src/canvas/canvas-recents.ts";
-import { artifactThing, resultIn, thingKey } from "../../src/canvas/canvas-results.ts";
+import { artifactThing, readReply, resultIn, thingKey } from "../../src/canvas/canvas-results.ts";
 import { isBeside, storageOr } from "../../src/canvas/canvas-state.ts";
 import { inOrder, selectFromWords, selectLasso, selectRange, toggleSelected } from "../../src/canvas/selection.ts";
 
@@ -96,6 +96,15 @@ describe("what a message has to put on the canvas", () => {
     expect(resultIn(message(file, widget), "conv_1")).toEqual({ thing: { kind: "widget", instanceId: "wi_1", conversationId: "conv_1" } });
     expect(resultIn(message(widget, file), "conv_1")).toEqual({ thing: { kind: "artifact", artifactId: "art_1", revision: "sha256:aa" }, title: "Báo cáo.pdf" });
     expect(resultIn(message({ type: "text", content: "Xong." }), "conv_1")).toBeUndefined();
+  });
+
+  it("does not count a reply that was still being written when the canvas opened as one that was read", () => {
+    const said = (messageId: string, role: "user" | "assistant") => ({ ...message(), messageId, role }) as ReturnType<typeof message>;
+    const talk = [said("m1", "user"), said("m2", "assistant"), said("m3", "user"), said("m4", "assistant")];
+    expect(readReply(talk, false)).toBe("m4");
+    expect(readReply(talk, true)).toBe("m2");
+    expect(readReply(talk.slice(0, 3), true)).toBe("m2");
+    expect(readReply([], true)).toBeUndefined();
   });
 
   it("does not offer a file that does not say which bytes it is", () => {

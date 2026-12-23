@@ -11,7 +11,7 @@ import type { CanvasResult } from "../../../packages/conversation-client/src/can
 import { storageOr } from "../../../packages/conversation-client/src/canvas/canvas-state.ts";
 import { LIVE_LIMIT } from "../../../packages/conversation-client/src/canvas/live-budget.ts";
 import { MESSAGES_CANVAS_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas.ts";
-import { createWorkspaceApi, type TextStorage } from "../../../packages/conversation-client/src/workspace/index.ts";
+import { createWorkspaceApi, type TextStorage, type WorkspaceApi } from "../../../packages/conversation-client/src/workspace/index.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayDeps } from "../src/gateway.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
@@ -42,6 +42,7 @@ const vi_ = MESSAGES_CANVAS_VI as Readonly<Record<string, string>>;
 
 interface Screen {
   canvas: CanvasController;
+  api: WorkspaceApi;
   wire: { online: boolean };
   tab: TextStorage;
   device: TextStorage;
@@ -75,7 +76,7 @@ function screen(name: string, storage: { tab?: TextStorage; device?: TextStorage
   open.push(canvas);
   const items = () => canvas.getState().store?.scene?.items ?? [];
   return {
-    canvas, wire, tab, device, latest, items,
+    canvas, api, wire, tab, device, latest, items,
     titled: (title) => {
       const item = items().find((entry) => entry.title === title);
       if (item === undefined) throw new Error(`${title} is not on the canvas`);
@@ -317,11 +318,13 @@ describe("finding the way back", () => {
     on.canvas.select([on.titled("Một").itemId, on.titled("Ba").itemId]);
     on.canvas.focus(on.titled("Hai").itemId);
     await on.synced();
-    on.canvas.close();
-    await vi.waitFor(async () => {
-      const again = await opened("desktop", on);
-      expect(again.canvas.getState().store?.view).toMatchObject({ camera: { x: 123, y: 45 }, zoom: 0.8, selection: [on.titled("Một").itemId, on.titled("Ba").itemId], focusItemId: on.titled("Hai").itemId });
-    });
+    const left = { camera: { x: 123, y: 45 }, zoom: 0.8, selection: [on.titled("Một").itemId, on.titled("Ba").itemId], focusItemId: on.titled("Hai").itemId };
+    // The page goes, the way it does when it is loaded again, and the node has what it said last.
+    on.canvas.dispose();
+    const { sceneId } = on.canvas.getState().store!.scene!;
+    await vi.waitFor(async () => expect((await on.api.view(sceneId, "client_desktop")).view).toMatchObject(left));
+    const again = await opened("desktop", on);
+    expect(again.canvas.getState().store?.view).toMatchObject(left);
   });
 
   it("chooses by number and by name, with an exception, and undoes the choice", async () => {
@@ -430,5 +433,34 @@ describe("a canvas the person turned off", () => {
     expect(on.canvas.getState()).toMatchObject({ open: true, place: "beside" });
     on.canvas.setRoomy(true);
     expect(await on.canvas.run({ kind: "canvas.open", canvasPlace: "beside" })).toBeUndefined();
+  });
+});
+
+describe("the first look", () => {
+  const AREA = { width: 1200, height: 800 };
+  async function filled(): Promise<void> {
+    const desktop = await opened("first");
+    await withNotes(desktop, "Một", "Hai", "Ba", "Bốn", "Năm", "Sáu");
+  }
+  const orders: [string, (on: Screen) => void | Promise<void>][] = [
+    ["opened before it knew of anything", (on) => { on.canvas.open(); on.canvas.setArea(AREA); }],
+    ["glanced at, then opened at once", (on) => { on.canvas.glance(); on.canvas.open(); on.canvas.setArea(AREA); }],
+    ["glanced at, then opened later", async (on) => { on.canvas.glance(); await vi.waitFor(() => expect(on.canvas.getState().known).toBe(6)); on.canvas.open(); on.canvas.setArea(AREA); }],
+    ["given its size only after the things arrived", async (on) => { on.canvas.open(); await on.synced(); on.canvas.setArea(AREA); }],
+  ];
+  it.each(orders)("has everything in view when the canvas is %s", async (name, start) => {
+    await filled();
+    const on = screen(`look_${String(orders.findIndex(([entry]) => entry === name))}`);
+    await start(on);
+    await on.synced();
+    const { camera, zoom } = on.canvas.getState().store!.view;
+    for (const { position, size } of on.items()) {
+      const [left, top] = [(position.x - camera.x) * zoom + AREA.width / 2, (position.y - camera.y) * zoom + AREA.height / 2];
+      expect(left).toBeGreaterThanOrEqual(0);
+      // Clear of the tools over the top edge and the zoom over the bottom one.
+      expect(top).toBeGreaterThanOrEqual(60);
+      expect(left + size.width * zoom).toBeLessThanOrEqual(AREA.width);
+      expect(top + size.height * zoom).toBeLessThanOrEqual(AREA.height - 52);
+    }
   });
 });

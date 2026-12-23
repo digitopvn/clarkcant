@@ -50,8 +50,18 @@ export function artifactThing(block: Record<string, unknown>): CanvasResult | un
   return { thing: { kind: "artifact", artifactId, revision }, ...(title === undefined ? {} : { title: title.slice(0, 200) }) };
 }
 
+type Message = Timeline["messages"][number];
+
+export const isReply = (message: Message): boolean => message.role === "assistant" && message.hostWritten === undefined;
+
+/** The last reply a person had read when the canvas came over the conversation. One still being written is not read yet. */
+export function readReply(messages: readonly Message[], replying: boolean): string | undefined {
+  const read = replying ? messages.slice(0, messages.findLastIndex((message) => message.role === "user") + 1) : messages;
+  return read.findLast(isReply)?.messageId;
+}
+
 /** The newest thing a message shows that a person would call its result: a widget, or a file. */
-export function resultIn(message: Timeline["messages"][number], conversationId: string): CanvasResult | undefined {
+export function resultIn(message: Message, conversationId: string): CanvasResult | undefined {
   for (const block of message.blocks.toReversed()) {
     const instanceId = text((block.snapshot as { instanceId?: unknown } | undefined)?.instanceId);
     if (instanceId !== undefined) return { thing: { kind: "widget", instanceId, conversationId } };
