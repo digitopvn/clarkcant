@@ -153,6 +153,23 @@ export function useAttachmentComposer({
   const held = useRef(new Map<string, File>());
   /** The upload each chip is on now, by chip id, so removing the chip can cancel it here and on the node. */
   const inFlight = useRef(new Map<string, { uploadId: string; abort: () => void }>());
+  /**
+   * Uploads whose answer never came back, by chip id. The node may have stored any of them before the connection
+   * dropped, so each is taken back before the file is sent again or when it is taken off the message.
+   */
+  const unanswered = useRef(new Map<string, Set<string>>());
+  const takeBack = useCallback(
+    (chipId: string): void => {
+      for (const uploadId of unanswered.current.get(chipId) ?? []) {
+        // Kept until the node has answered, so a retry that is offline too leaves it for the next one.
+        void client.cancelUpload(uploadId).then(
+          () => unanswered.current.get(chipId)?.delete(uploadId),
+          () => undefined,
+        );
+      }
+    },
+    [client],
+  );
 
   /**
    * Store the chips' bytes in `target`, creating the conversation first when there is none. An attachment belongs to a
@@ -167,8 +184,13 @@ export function useAttachmentComposer({
     ) => {
       if (considered.length === 0) return;
       const notStored = (chip: AttachmentChip, cause: unknown): void => {
-        // `fetch` rejects with a TypeError when the node was never reached: nothing was refused, and the file is still here.
+        // `fetch` rejects with a TypeError when no answer came back: nothing was refused, and the file is still here.
         if (cause instanceof TypeError && held.current.has(chip.id)) {
+          const upload = inFlight.current.get(chip.id);
+          if (upload !== undefined) {
+            const lost = unanswered.current.get(chip.id) ?? new Set<string>();
+            unanswered.current.set(chip.id, lost.add(upload.uploadId));
+          }
           dispatchChips({ type: "held", id: chip.id, reason: t("webAccess.files.notUploaded") });
         } else {
           dispatchChips({ type: "failed", id: chip.id, reason: explain(failureOf(cause)) });
@@ -211,6 +233,7 @@ export function useAttachmentComposer({
           }
           // Reading a large file takes a moment, and the person may have changed their mind in it.
           if (!uploading.current.has(chip.id)) continue;
+          takeBack(chip.id);
           const uploadId = newUploadId();
           const controller = new AbortController();
           inFlight.current.set(chip.id, { uploadId, abort: () => controller.abort() });
@@ -229,7 +252,7 @@ export function useAttachmentComposer({
         }
       }
     },
-    [client, onConversationCreated, t],
+    [client, onConversationCreated, t, takeBack],
   );
 
   const addFiles = useCallback(
@@ -322,12 +345,13 @@ export function useAttachmentComposer({
       uploading.current.delete(id);
       held.current.delete(id);
       dispatchChips({ type: "remove", id });
+      takeBack(id);
       if (upload === undefined) return;
       upload.abort();
       // The node may have read all of it already. An older node has no such route and keeps an unsent file, as it did.
       void client.cancelUpload(upload.uploadId).catch(() => undefined);
     },
-    [client],
+    [client, takeBack],
   );
 
   const carryOver = useCallback(
