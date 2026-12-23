@@ -12,7 +12,6 @@ import { readNodeDirectory } from "../application/widget-dev-store.ts";
 import { DEFAULT_NARROWING } from "../autonomy-settings.ts";
 import { contextBundlesFor } from "../context-bundle.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
-import { machineRoots } from "../fs-search.ts";
 import { interactionDepsFor } from "../gateway.ts";
 import { guardOperation } from "../jev-decider.ts";
 import { type InteractionDeps } from "../interactions.ts";
@@ -554,11 +553,11 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
       { dataDir: deps.services.runtime.dataDir, policy: () => mediaPolicy },
     ),
   );
-  // Said out loud because it is a capability with a privacy shape: the model may search this machine's
-  // files, the walk is read-only and bounded, and the lines it finds go to the provider as the tool's
-  // result. An operator who did not want that should be able to learn it from the startup line.
+  // Said out loud because it is a capability with a privacy shape: the model may search the person's folders, the walk
+  // is read-only and bounded, and the lines it finds go to the provider as the tool's result. An operator who did not
+  // want that should be able to learn it from the startup line.
   process.stderr.write(
-    `filesystem search: read-only over ${machineRoots().join(", ")} — no index is built; matches are sent to the model provider\n`,
+    "file search: read-only, in the authorised folders and known projects; the whole computer only after an approval — no index is built; matches are sent to the model provider\n",
   );
 
   // Files a paired node offered back for a task this one handed it, accepted and not yet arrived when this node last

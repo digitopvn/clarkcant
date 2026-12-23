@@ -146,6 +146,7 @@ import { initialPrompt } from "../project-session.ts";
 import { retryableBackgroundRun } from "../notice-actions.ts";
 import { tryRecordNodeNotice } from "../notices.ts";
 import { receiptForModel, runApprovedCommand } from "../run-command.ts";
+import { isMachineSearchPayload, runApprovedMachineSearch } from "../search-files-tool.ts";
 import {
   capabilityInvokeDeps,
   isCapabilityPayload,
@@ -2269,7 +2270,7 @@ function checkApprovedJobOrigin(
  * something that did not happen is how a transcript starts lying.
  */
 export async function decideApprovalForNode(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl" | "browser">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects" | "serviceHost" | "packageJobs" | "turnControl" | "browser" | "machineRoots">,
   input: {
     conversationId: string;
     approvalId: string;
@@ -2341,6 +2342,7 @@ export async function decideApprovalForNode(
   const artifactWrite = isWidgetArtifactWritePayload(payload);
   const widgetPerform = isWidgetPerformPayload(payload);
   const homepage = isOpenHomepagePayload(payload);
+  const machineSearch = isMachineSearchPayload(payload);
   const channelTool = parseChannelToolPayload(payload);
   const locale = preferredAppIntentLocale({ db: services.runtime.db, now: () => input.at }, services.runtime.identity.ownerPrincipalId);
   if (input.decision === "denied") {
@@ -2352,6 +2354,8 @@ export async function decideApprovalForNode(
       ? hostText(locale).channels.toolRefused
       : homepage
       ? hostText(locale).approvals.homepage.denied
+      : machineSearch
+      ? hostText(locale).fileSearch.machineDenied
       : tilePolicyChange
       ? say.refusedTilePolicy
       : instructionsChange
@@ -2422,6 +2426,78 @@ export async function decideApprovalForNode(
       at: input.at,
     });
     return { ok: true, outcome: opened.description };
+  }
+
+  /*
+   * Hand the outcome back to the agent.
+   *
+   * The turn that proposed this operation ended with the card: the model asked, the tool returned an
+   * acknowledgement, and the turn was over. Nothing else will ever tell it what happened, so without this the
+   * transcript shows a command that ran and an agent that never noticed - a receipt, and then silence, which is
+   * exactly what it looked like.
+   *
+   * The result is fed back as what it is: real output rather than a prediction, with the instruction to carry
+   * on. It is a new turn in the same conversation, so it costs a model call, and that cost is the difference
+   * between an agent that asked for help and one that stops at the asking.
+   */
+  const carryOn = async (text: string, receipt: string): Promise<{ continuation?: string }> => {
+    const continued = await handleUserMessage(services.conductor, {
+      conversationId: input.conversationId as never,
+      principal: input.principal as never,
+      text,
+      /*
+       * The receipt goes to the model rather than into the transcript.
+       *
+       * The card above the line already shows the operation, its verdict and its output as a code block, and the
+       * model needs the output to carry on. Putting it in the message as well printed the same output twice -
+       * once in the receipt, once in the message that followed it - which is what a reader complained about.
+       */
+      note: `${receipt}\n\nĐây là kết quả thật, không phải dự đoán. Hãy tiếp tục công việc đang làm dở.`,
+      at: input.at,
+      // The turn carries on with the plan of whoever asked for the operation, so it keeps their origin: approving one
+      // effect is not approving the rest. A card without an origin was raised by the person's own turn.
+      origin: askedBy ?? "person",
+      // Nobody typed the sentence above: it exists so the turn has a message to answer. Marked, so the transcript draws
+      // a quiet line from the host instead of a bubble of words the person never said.
+      hostWritten: { kind: "host-continuation", version: HOST_WRITTEN_MESSAGE_VERSION },
+    });
+    // Indexed where the messages were written, so a continuation is findable like anything else said.
+    indexMessages(services.search, { conversationId: input.conversationId, messages: continued.messages, at: input.at });
+    const said = continued.messages
+      .filter((message) => message.role === "assistant")
+      .map((message) => textOfMessage(message))
+      .join("\n\n")
+      .trim();
+    return said === "" ? {} : { continuation: said };
+  };
+
+  if (machineSearch) {
+    const found = await runApprovedMachineSearch({
+      payload,
+      expectedDigest: decided.approval.operationDigest,
+      approvalId: input.approvalId,
+      policy: readExecutionPolicy({ db: services.runtime.db, now: () => input.at }, services.runtime.identity.ownerPrincipalId),
+      roots: services.machineRoots,
+      hidden: executionScopesOf(services).searchable().hidden,
+      language: locale,
+      now: () => new Date().toISOString() as Instant,
+    });
+    if (!found.ok) return { ok: false, code: found.code, message: found.message };
+    appendHostReply(services, { conversationId: input.conversationId, blocks: found.blocks, at: input.at });
+    appendAuditEvent(services.runtime.db, {
+      auditId: services.conductor.newId("audit"),
+      principalId: services.runtime.identity.ownerPrincipalId,
+      nodeId: services.runtime.identity.nodeId,
+      kind: "approval",
+      // What was looked for and how much was found. Where it was found stays in the conversation.
+      summary: found.description.slice(0, 500),
+      outcome: found.answer === undefined ? "refused" : "done",
+      ref: input.approvalId,
+      ...askedByRecord,
+      at: input.at,
+    });
+    if (found.answer === undefined) return { ok: true, outcome: found.description };
+    return { ok: true, outcome: found.description, ...(await carryOn(hostText(locale).fileSearch.machineContinues, found.answer)) };
   }
 
   if (tilePolicyChange) {
@@ -2656,53 +2732,10 @@ export async function decideApprovalForNode(
     at: input.at,
   });
 
-  /*
-   * Hand the outcome back to the agent.
-   *
-   * The turn that proposed this command ended with the card: the model asked, the tool returned an
-   * acknowledgement, and the turn was over. Nothing else will ever tell it what happened, so without this the
-   * transcript shows a command that ran and an agent that never noticed - a receipt, and then silence, which is
-   * exactly what it looked like.
-   *
-   * The result is fed back as what it is: real output rather than a prediction, with the instruction to carry
-   * on. It is a new turn in the same conversation, so it costs a model call, and that cost is the difference
-   * between an agent that asked for help and one that stops at the asking.
-   */
-  const receipt = receiptForModel(ran.blocks);
-  const continued = await handleUserMessage(services.conductor, {
-    conversationId: input.conversationId as never,
-    principal: input.principal as never,
-    text: "Lệnh đã được duyệt và đã chạy xong.",
-    /*
-     * The receipt goes to the model rather than into the transcript.
-     *
-     * The card above the line already shows the command, its verdict and its output as a code block, and the
-     * model needs the output to carry on. Putting it in the message as well printed the same output twice -
-     * once in the receipt, once in the message that followed it - which is what a reader complained about.
-     */
-    note: `${receipt}\n\nĐây là kết quả thật, không phải dự đoán. Hãy tiếp tục công việc đang làm dở.`,
-    at: input.at,
-    // The turn carries on with the plan of whoever asked for the command, so it keeps their origin: approving one
-    // effect is not approving the rest. A card without an origin was raised by the person's own turn.
-    origin: askedBy ?? "person",
-    // Nobody typed the sentence above: it exists so the turn has a message to answer. Marked, so the transcript draws
-    // a quiet line from the host instead of a bubble of words the person never said.
-    hostWritten: { kind: "host-continuation", version: HOST_WRITTEN_MESSAGE_VERSION },
-  });
-  // Indexed where the messages were written, so a continuation is findable like anything else said.
-  indexMessages(services.search, {
-    conversationId: input.conversationId,
-    messages: continued.messages,
-    at: input.at,
-  });
-  const said = continued.messages
-    .filter((message) => message.role === "assistant")
-    .map((message) => textOfMessage(message))
-    .join("\n\n")
-    .trim();
-
-  return { ok: true, outcome: ran.description, ...(said === "" ? {} : { continuation: said }) };
+  const continued = await carryOn("Lệnh đã được duyệt và đã chạy xong.", receiptForModel(ran.blocks));
+  return { ok: true, outcome: ran.description, ...continued };
 }
+
 /**
  * A channel participant's call the owner approved: carried on as the participant's turn, holding that one call.
  *

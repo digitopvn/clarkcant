@@ -1118,9 +1118,9 @@ export function ApprovalCardBlock({
             <CodeBlock code={performInputOf(payload) ?? ""} language="json" label={t("blocks.approval.performInputLabel")} />
           ) : (
             <CodeBlock
-              code={commandOf(payload) ?? payload}
+              code={commandOf(payload) ?? namedOperation(payload)?.exactly ?? payload}
               {...(commandOf(payload) === undefined ? {} : { language: "bash" })}
-              label={t(isTilePolicyPayload(payload) ? "blocks.approval.tilePolicyLabel" : "blocks.approval.commandLabel")}
+              label={t(isTilePolicyPayload(payload) ? "blocks.approval.tilePolicyLabel" : (namedOperation(payload)?.label ?? "blocks.approval.commandLabel"))}
             />
           ))}
         {/* The digest is shown so an approved plan cannot be swapped for another one. */}
@@ -1196,6 +1196,18 @@ function commandOf(payload: string): string | undefined {
   try {
     const parsed = JSON.parse(payload) as { command?: unknown };
     return typeof parsed.command === "string" ? parsed.command : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The one thing a host operation other than a command acts on, and what the card calls it. */
+function namedOperation(payload: string): { exactly: string; label: "blocks.approval.addressLabel" | "blocks.approval.searchLabel" } | undefined {
+  try {
+    const { kind, address, query } = JSON.parse(payload) as { kind?: unknown; address?: unknown; query?: unknown };
+    if (kind === "open-homepage" && typeof address === "string") return { exactly: address, label: "blocks.approval.addressLabel" };
+    if (kind === "search-machine" && typeof query === "string") return { exactly: query, label: "blocks.approval.searchLabel" };
+    return undefined;
   } catch {
     return undefined;
   }

@@ -187,6 +187,33 @@ export interface HostText {
     receivedEvidence: (name: string, bytes: number, peer: string) => string;
   };
   /**
+   * What a file search answers and what its approval card asks. A search stays inside the folders this node may work in;
+   * the card is for one search of the whole computer.
+   */
+  fileSearch: {
+    needsQuery: string;
+    found: (count: number, query: string) => string;
+    nothing: (query: string, scanned: string) => string;
+    scanned: (files: number, folders: number) => string;
+    stoppedBy: Record<"results" | "files" | "budget" | "limit", string>;
+    /** Stopped with nothing found, and stopped with more to find; `why` is one of `stoppedBy`. */
+    stoppedEarly: (why: string) => string;
+    stoppedWithMore: (why: string) => string;
+    line: (number: number) => string;
+    /** In place of a line that holds a secret. */
+    lineWithheld: string;
+    /** Said when an ordinary search finds nothing, so a thin answer is not read as an empty computer. */
+    stayedInside: string;
+    noFolders: string;
+    machineCard: (query: string, namesOnly: boolean) => string;
+    machineRan: (count: number, query: string) => string;
+    machineDenied: string;
+    machineRefusedByPolicy: string;
+    /** The sentence the conversation carries on from once the search has run. */
+    machineContinues: string;
+    queryTooLong: (most: number) => string;
+  };
+  /**
    * What an approval asks about and the row it leaves once it ran: the card's description of the operation, the reason
    * a parked task gives, and the label of the receipt an approved command or capability call writes.
    */
@@ -413,7 +440,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   request_secret: "Ask the host for a secret",
   run_command: "Run a command",
   search_directory: "Search the package directory",
-  search_files: "Search files on this machine",
+  search_files: "Search files",
   search_history: "Search this machine's history",
   set_map_tiles: "Map tiles",
   show_changelog: "See what's new in Clark",
@@ -653,6 +680,29 @@ const VI: HostText = {
     receivedLater: (name, peer, taskId) => `Đã nhận tệp ${name} từ ${peer} cho task ${taskId}.`,
     failedLater: (name, peer, taskId, message) => `Không nhận được tệp ${name} từ ${peer} cho task ${taskId}: ${message}.`,
     receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} byte) từ ${peer}, khớp digest đã đề nghị`,
+  },
+  fileSearch: {
+    needsQuery: "Cần một chuỗi để tìm.",
+    found: (count, query) => `${String(count)} kết quả cho "${query}":`,
+    nothing: (query, scanned) => `Không tìm thấy "${query}". ${scanned}`,
+    scanned: (files, folders) => `Đã quét ${String(files)} tệp trong ${String(folders)} thư mục.`,
+    stoppedBy: { results: "đã đủ số kết quả", files: "đã chạm trần số tệp", budget: "hết thời gian cho phép", limit: "chạm một giới hạn" },
+    stoppedEarly: (why) => `Đã dừng vì ${why} trước khi quét hết.`,
+    stoppedWithMore: (why) => `Đã dừng vì ${why}; còn nữa.`,
+    line: (number) => `dòng ${String(number)}`,
+    lineWithheld: "không hiện vì dòng này có khóa hoặc mật khẩu",
+    stayedInside:
+      "Chỉ tìm trong các thư mục được phép và các dự án đã biết; phần còn lại của máy chưa được xem. Nếu người dùng đã yêu cầu tìm trên cả máy, hãy gọi lại với `wholeMachine`: họ sẽ được hỏi.",
+    noFolders:
+      "Chưa có thư mục hay dự án nào được phép tìm, nên chưa tìm ở đâu cả. Nếu họ đã yêu cầu tìm trên cả máy, hãy gọi lại với `wholeMachine`: họ sẽ được hỏi.",
+    machineCard: (query, namesOnly) =>
+      `Tìm “${query}” trong ${namesOnly ? "tên" : "tên và nội dung"} tệp trên cả máy này, kể cả ngoài các thư mục Clark được phép dùng. ` +
+      `Đường dẫn${namesOnly ? "" : " và dòng khớp"} sẽ được gửi cho mô hình đang trả lời. Quyền này chỉ dùng cho lần tìm này; tệp chứa khóa hoặc mật khẩu không bao giờ được mở.`,
+    machineRan: (count, query) => `Đã tìm “${query}” trên cả máy: ${String(count)} kết quả`,
+    machineDenied: "Đã từ chối: không tìm trên cả máy.",
+    machineRefusedByPolicy: "Quyền hiện tại không cho Clark tìm trên cả máy, nên chưa tìm gì cả. Bạn đổi lại trong Cài đặt → Kiểm soát nếu muốn.",
+    machineContinues: "Lần tìm trên cả máy đã được duyệt và đã xong.",
+    queryTooLong: (most) => `Chuỗi tìm trên cả máy dài tối đa ${String(most)} ký tự. Chưa tìm gì cả; hãy rút ngắn rồi thử lại.`,
   },
   approvals: {
     effectCategory: VI_EFFECT_CATEGORY,
@@ -1030,6 +1080,29 @@ const EN: HostText = {
     receivedLater: (name, peer, taskId) => `Received the file ${name} from ${peer} for task ${taskId}.`,
     failedLater: (name, peer, taskId, message) => `Did not receive the file ${name} from ${peer} for task ${taskId}: ${message}.`,
     receivedEvidence: (name, bytes, peer) => `${name} (${String(bytes)} bytes) from ${peer}, matching the offered digest`,
+  },
+  fileSearch: {
+    needsQuery: "A search needs some text to look for.",
+    found: (count, query) => `${String(count)} ${count === 1 ? "result" : "results"} for "${query}":`,
+    nothing: (query, scanned) => `Nothing matches "${query}". ${scanned}`,
+    scanned: (files, folders) => `Looked at ${String(files)} ${files === 1 ? "file" : "files"} in ${String(folders)} ${folders === 1 ? "folder" : "folders"}.`,
+    stoppedBy: { results: "there are enough results", files: "it reached the most files one search opens", budget: "time ran out", limit: "it reached a limit" },
+    stoppedEarly: (why) => `Stopped before everything was looked at, because ${why}.`,
+    stoppedWithMore: (why) => `Stopped because ${why}; there may be more.`,
+    line: (number) => `line ${String(number)}`,
+    lineWithheld: "not shown, because this line holds a key or a password",
+    stayedInside:
+      "Only the authorised folders and known projects were searched; the rest of the computer was not looked at. If the user asked for the whole computer, call again with `wholeMachine`: they are asked.",
+    noFolders:
+      "No folder or project may be searched yet, so nothing was looked at. If they asked for the whole computer, call again with `wholeMachine`: they are asked.",
+    machineCard: (query, namesOnly) =>
+      `Search ${namesOnly ? "file names" : "file names and contents"} on this whole computer for “${query}”, also outside the folders Clark may use. ` +
+      `The paths${namesOnly ? "" : " and matching lines"} go to the model that is answering. This covers this one search; files that hold keys or passwords are never opened.`,
+    machineRan: (count, query) => `Searched the whole computer for “${query}”: ${String(count)} ${count === 1 ? "result" : "results"}`,
+    machineDenied: "Refused: the whole computer was not searched.",
+    machineRefusedByPolicy: "Your current permissions do not let Clark search the whole computer, so nothing was searched. You can change that in Settings → Control.",
+    machineContinues: "The search of the whole computer was approved and has finished.",
+    queryTooLong: (most) => `A search of the whole computer takes at most ${String(most)} characters. Nothing was searched; shorten the text and try again.`,
   },
   approvals: {
     effectCategory: EN_EFFECT_CATEGORY,

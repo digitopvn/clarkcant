@@ -24,7 +24,7 @@ import {
   type TurnOrigin,
 } from "@clarkcant/contracts";
 import type { ModelTurnEvent } from "@clarkcant/core";
-import { getAttachment } from "@clarkcant/storage";
+import { getAttachment, listProjects } from "@clarkcant/storage";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import {
   decideExecution,
@@ -42,8 +42,7 @@ import { fitHead } from "./card-text.ts";
 import { createAskUserQuestionTool } from "./ask-user-question.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "./request-secret.ts";
 import type { InteractionDeps } from "./interactions.ts";
-import { describeSearch, machineRoots, searchFileSystem } from "./fs-search.ts";
-import { applyGuardrailConstraints, preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
+import { applyGuardrailConstraints, ownedResources, preflightCommand, type CommandEnvelope, type OwnedResources } from "./preflight.ts";
 import { SECRET_REQUEST_MESSAGE, asksForSecret, buildQuestionCard } from "./interactions.ts";
 import type { SecretBroker } from "./secret-broker.ts";
 import type { OperationGuardInput, OperationGuardOutcome } from "./jev-decider.ts";
@@ -55,6 +54,7 @@ import {
   type CommandReach,
   type ExecutionScopes,
   type ProcessScope,
+  type SearchPlaces,
   type Widening,
 } from "./execution-scope.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
@@ -90,6 +90,7 @@ import { type CodingAgentToolDeps, createCodingAgentTool } from "./coding-agents
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
+import { createSearchFilesTool } from "./search-files-tool.ts";
 import { createSearchDirectoryTool, type SearchDirectoryToolInput } from "./search-directory-tool.ts";
 
 export { createSearchDirectoryTool } from "./search-directory-tool.ts";
@@ -117,7 +118,7 @@ export function createNodeTools(input: {
   search: SessionSearchDeps;
   projects: ProjectFinderDeps;
   beginProjectLookup?: (projects?: ProjectFinderDeps) => () => void;
-  /** Where a machine-wide search starts. Defaults to every drive, or the filesystem root. */
+  /** The folders `search_files` looks in, for a test. Absent is the authorised folders and the known projects. */
   roots?: () => readonly string[];
   /**
    * The interaction manager for the conversation this turn belongs to.
@@ -304,15 +305,25 @@ export function createNodeTools(input: {
    */
   origin?: () => TurnOrigin | undefined;
 }): ToolDefinition[] {
-  const roots = input.roots ?? machineRoots;
-  const { beginProjectLookup } = input;
+  const { beginProjectLookup, projects } = input;
+  // Asked at the call, because the folders the person authorised and the projects this node knows both change.
+  const places = (): SearchPlaces => input.roots === undefined
+    ? (input.command?.scopes ?? createExecutionScopes({
+        resources: () => ownedResources(projects.roots()),
+        enrolled: () => projects.roots(),
+        projects: () => listProjects(projects.db, projects.nodeId, 2_000).map((project) => project.path),
+      })).searchable()
+    : { folders: input.roots(), hidden: [] };
   const limits = {
     ...(input.commandsForbidden && { commandsForbidden: input.commandsForbidden }),
     ...(beginProjectLookup && { beginProjectLookup: () => beginProjectLookup(input.projects) }),
   };
   return [
     createSearchHistoryTool(input.search),
-    createSearchFilesTool(roots),
+    createSearchFilesTool({
+      places,
+      ...(input.command === undefined ? {} : { command: { ...input.command, ...(input.origin === undefined ? {} : { origin: input.origin }) } }),
+    }),
     ...(input.interactions === undefined ? [] : [createAskUserQuestionTool(input.interactions)]),
     ...(input.secrets === undefined ? [] : [createRequestSecretTool(input.secrets)]),
     ...(input.command === undefined
@@ -1464,52 +1475,6 @@ export function createRunCommandTool(
         // typed more tightly without inverting the dependency.
         hostBlocks: ran.blocks as unknown as Record<string, unknown>[],
       };
-    },
-  };
-}
-
-/**
- * The machine-wide search, as the model may call it.
- *
- * Its description states what it does and what that costs, because both matter to the decision: it
- * reads files from the whole machine, and the lines it finds are sent to the model provider as the
- * tool's result. A tool that quietly did that and described itself as "search" would be a privacy
- * decision made by a model on the user's behalf.
- */
-export function createSearchFilesTool(roots: () => readonly string[]): ToolDefinition {
-  return {
-    name: "search_files",
-    label: "Tìm tệp trên máy",
-    description:
-      "Search this machine's filesystem, read-only, for a name or a phrase. Use it for questions about " +
-      "files on this computer, which the history search cannot answer. It walks the machine when it is " +
-      "called and keeps no index, so it is bounded: it reports what it scanned and why it stopped. The " +
-      "matching paths and lines are returned to you as this tool's result, which means they are sent to " +
-      "the model provider.",
-    parameters: {
-      type: "object",
-      additionalProperties: false,
-      required: ["query"],
-      properties: {
-        query: {
-          type: "string",
-          description: "Text to look for, matched without regard to case, in file names and contents.",
-        },
-        namesOnly: {
-          type: "boolean",
-          description: "Only match file names. Faster, and enough when the name is what is known.",
-        },
-      },
-    },
-    promptSnippet: "search_files — find a file or a phrase anywhere on this machine (read-only)",
-    execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
-      const query = typeof params.query === "string" ? params.query.trim() : "";
-      if (query === "") return { text: "Cần một chuỗi để tìm." };
-      const outcome = await searchFileSystem(
-        { query, ...(params.namesOnly === true ? { namesOnly: true } : {}) },
-        { roots: roots() },
-      );
-      return { text: describeSearch(outcome, query) };
     },
   };
 }

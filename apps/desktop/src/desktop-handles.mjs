@@ -27,9 +27,13 @@ const DIGEST_UP_TO_BYTES = 8 * 1024 * 1024;
 
 const MAX_TEXT_BYTES = 64 * 1024;
 
-/** Names that hold keys and passwords by convention. Selecting one is far more often an accident than a request. */
-const SENSITIVE_NAMES = new Set([".netrc", ".npmrc", ".pgpass", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "credentials.json"]);
-const SENSITIVE_ENDINGS = [".pem", ".key", ".p12", ".pfx", ".kdb", ".kdbx", ".jks", ".keystore", ".ppk", ".agilekeychain", ".opvault"];
+/**
+ * Names that hold keys and passwords by convention. Selecting one is far more often an accident than a request. The
+ * node's file search keeps the same list (`apps/runtime/src/secret-files.ts`), and a test holds the two together: this
+ * file stays free of workspace imports.
+ */
+export const SENSITIVE_NAMES = new Set([".netrc", ".npmrc", ".pgpass", "id_rsa", "id_dsa", "id_ecdsa", "id_ed25519", "credentials", "credentials.json"]);
+export const SENSITIVE_ENDINGS = [".pem", ".key", ".p12", ".pfx", ".kdb", ".kdbx", ".jks", ".keystore", ".ppk", ".agilekeychain", ".opvault"];
 
 export function isSensitiveFileName(name) {
   const lower = name.toLowerCase();
