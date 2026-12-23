@@ -114,6 +114,10 @@ describe("a path on the person's own device", () => {
       "open ~/Desktop/plan.pdf on the server",
       "mở ~/tailieu/plan.pdf trên máy chủ",
       "open ~/plan.pdf on Home Server",
+      // The words the page itself uses for the node, which a person repeats back to it.
+      "open ~/plan.pdf on the computer running Clark",
+      "mở ~/tailieu/plan.pdf trên máy chạy Clark",
+      "mở ~/tailieu/plan.pdf trên máy đang chạy Clark",
       "why does this fail?\n/home/runner/work/app/index.ts:3 error",
     ]) {
       expect([text, devicePathIn(text, "home server")]).toEqual([text, undefined]);
