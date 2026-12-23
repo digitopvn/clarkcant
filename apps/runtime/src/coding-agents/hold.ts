@@ -10,8 +10,11 @@ import type { AgentSettings, CodingAgentAdapter } from "./protocol.ts";
  * Holding a coding agent's process to its working copy with the operating system.
  *
  * Whatever the agent promises about itself, it and everything it starts then see the machine's tools, the working copy,
- * a temporary folder of this run and the agent's own settings folder. They change only the last three. This node's data,
- * the person's other projects and the files that sign the person in elsewhere are not there. The network is shared.
+ * a temporary folder of this run and the agent's own settings folder. They change only the last three and the package
+ * tools' shared download caches. This node's data, the person's other projects and the files that sign the person in
+ * elsewhere are not there. The network is shared.
+ *
+ * The caches are the way out that is left: what the person's own tools take from them later was open to the agent.
  *
  * Two folders it does write to are read again later by something that is not held, so parts of them stay as they are.
  * Git runs the hooks and programs its settings name, so the repository's Git data can be read and not written: the
@@ -19,10 +22,15 @@ import type { AgentSettings, CodingAgentAdapter } from "./protocol.ts";
  * hooks, servers and programs of their own, which the person's next session would run outside.
  */
 
-/** Files in the home folder that sign the person in at other services, or as the person. A held agent has none of them. */
+/**
+ * Files in the home folder that sign the person in at other services, or as the person. A held agent has none of them.
+ * A package tool's settings are here when they can hold a token or an address with a password in it, and so are the
+ * sign-ins that some keep inside a cache.
+ */
 const SPEAKS_FOR_THE_PERSON = [
   ".ssh", ".gnupg", ".git-credentials", ".config/git/credentials", ".netrc", ".config/gh", ".npmrc", ".yarnrc.yml",
-  ".m2/settings.xml", ".gradle/gradle.properties", ".bundle", ".config/pypoetry",
+  ".yarnrc", ".bunfig.toml", ".config/pnpm", "Library/Preferences/pnpm", ".m2/settings.xml", ".gradle/gradle.properties", ".bundle", ".gem/credentials",
+  ".pub-cache/credentials.json", ".config/pypoetry", ".config/pip", ".pip", "Library/Preferences/pip", ".condarc", ".config/uv", ".local/share/uv/credentials",
 ];
 
 export type HoldRefusal =
@@ -117,13 +125,13 @@ function takeAway(path: string, neutral: string | undefined): void {
 }
 
 /** Where the agent keeps its settings here, made when it is not there yet, as the agent itself would. */
-function settingsFolder(settings: AgentSettings, source: NodeJS.ProcessEnv, home: string): { folder: string; moved: boolean } | undefined {
-  const named = source[settings.variable];
-  const moved = named !== undefined && named !== "";
-  const path = moved ? named : join(home, settings.folder);
-  if (there(path) === undefined) mkdirSync(path, { recursive: true, mode: 0o700 });
-  const folder = realPath(path);
-  return folder === undefined || !statSync(folder).isDirectory() ? undefined : { folder, moved };
+function settingsFolder(settings: AgentSettings, source: NodeJS.ProcessEnv, home: string): { folder: string; named: string; moved: boolean } | undefined {
+  const elsewhere = source[settings.variable];
+  const moved = elsewhere !== undefined && elsewhere !== "";
+  const named = moved ? elsewhere : join(home, settings.folder);
+  if (there(named) === undefined) mkdirSync(named, { recursive: true, mode: 0o700 });
+  const folder = realPath(named);
+  return folder === undefined || !statSync(folder).isDirectory() ? undefined : { folder, named, moved };
 }
 
 /** Prepare to run an agent held to one folder. Nothing is started, and nothing needs undoing when it answers no. */
@@ -173,12 +181,13 @@ export function holdAgent(request: HoldRequest): HoldAnswer {
       ],
       tempDir, git: "read-only", fixed,
     });
-    const beside = own.moved ? [] : settings.beside.map((name) => join(home, name));
+    // The folder under the name the agent looks for: that can be a link, and the scope has only what it leads to.
+    const byTheirNames = [own.named, ...(own.moved ? [] : settings.beside.map((name) => join(home, name)))];
     return {
       ok: true,
       hold: {
         start(file, args, env) {
-          const answer = confineLaunch({ scope, file, args, cwd: copy, env, alsoReadable: [request.executable, ...beside] });
+          const answer = confineLaunch({ scope, file, args, cwd: copy, env, alsoReadable: [request.executable, ...byTheirNames] });
           if (!answer.ok) return undefined;
           const { file: program, args: words, cwd, env: inside } = answer.launch;
           return { file: program, args: words, options: { cwd, env: inside } };

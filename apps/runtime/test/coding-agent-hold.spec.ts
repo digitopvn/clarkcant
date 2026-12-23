@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { CODING_AGENT_POSTURE_PREFERENCE, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, codingAgentsResponseSchema } from "@clarkcant/contracts";
 import { writeRegisteredPreference } from "@clarkcant/core";
@@ -326,6 +326,32 @@ describe.skipIf(!holds)("what an agent is held to", () => {
     expect(stdout).toContain('{"here":true}');
     expect(stdout).toContain("refused");
     expect(readFileSync(join(dir, "home", ".claude.json"), "utf8")).toBe('{"here":true}');
+  });
+
+  it("has none of the files that sign the person in, those that package tools keep among their settings and caches included", () => {
+    const files = [
+      ".npmrc", ".yarnrc", ".yarnrc.yml", ".bunfig.toml", ".config/pnpm/rc", ".config/pnpm/auth.ini", ".pip/pip.conf", ".config/pip/pip.conf", ".condarc",
+      ".config/uv/uv.toml", ".local/share/uv/credentials/credentials.toml", ".gem/credentials", ".pub-cache/credentials.json",
+    ];
+    for (const file of [...files, ".gem/cache/one", "keys/sign", "keys/client"]) {
+      mkdirSync(dirname(join(dir, "home", file)), { recursive: true });
+      writeFileSync(join(dir, "home", file), `OUTSIDE ${file}\n`);
+    }
+    // Git reads these two to sign and to push, and a held agent does neither.
+    writeFileSync(join(dir, "home", ".gitconfig"), `[user]\n\tsigningkey = ${dir}/home/keys/sign\n[http]\n\tsslKey = ${dir}/home/keys/client\n`);
+    const { stdout } = shell({}, `cd ~; cat ${files.join(" ")} keys/sign keys/client; cat .gem/cache/one`);
+    expect(stdout).toBe("OUTSIDE .gem/cache/one\n");
+  });
+
+  it("finds its settings under the name it knows when that folder is a link, as in a folder of dotfiles", () => {
+    mkdirSync(join(dir, "dotfiles"));
+    renameSync(join(dir, "home", ".claude"), join(dir, "dotfiles", "claude"));
+    symlinkSync(join(dir, "dotfiles", "claude"), join(dir, "home", ".claude"));
+    writeFileSync(join(dir, "dotfiles", "claude", ".credentials.json"), "signed in\n");
+    writeFileSync(join(dir, "dotfiles", "notes.txt"), "OUTSIDE\n");
+    const { stdout } = shell({}, `cat ~/.claude/.credentials.json; echo x > ~/.claude/history.jsonl && echo written; echo x > ~/.claude/settings.json || echo refused; cat ${dir}/dotfiles/notes.txt`);
+    expect(stdout).toBe("signed in\nwritten\nrefused\n");
+    expect(readdirSync(join(dir, "dotfiles", "claude")).sort()).toEqual([".credentials.json", "history.jsonl"]);
   });
 
   it("is not made for free work when part of the settings is a link, and is what it can be otherwise", () => {

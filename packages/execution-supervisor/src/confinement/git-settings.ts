@@ -18,6 +18,8 @@ const PROGRAM = /^(?:gpg(?:\..+)?\.(?:program|defaultkeycommand)|core\.(?:sshcom
 /** Settings whose value is one file or folder. */
 const FILE =
   /^(?:core\.(?:excludesfile|attributesfile|hookspath)|commit\.template|init\.templatedir|user\.signingkey|gpg\.ssh\.(?:allowedsignersfile|revocationfile)|http(?:\..+)?\.(?:sslcainfo|sslcapath|sslcert|sslkey))$/u;
+/** Of those, the ones that hold a key of the person's: needed to sign and to push, and by nothing that only reads. */
+const KEY = /^(?:user\.signingkey|http(?:\..+)?\.sslkey)$/u;
 /** The first word of a command line, with the `!` Git puts before a shell command left out. */
 const FIRST_WORD = /^!?\s*(?:"([^"]+)"|'([^']+)'|(\S+))/u;
 
@@ -26,7 +28,7 @@ const GIT_PROGRAMS = ["/usr/bin/git", "/bin/git", "/usr/local/bin/git", "/opt/ho
 const TIMEOUT_MS = 2_000;
 
 /** The records `git config --list --null --show-scope --show-origin` prints: a scope, an origin, and `key\nvalue`. */
-export function pathsInGitSettings(listing: string, home: string | undefined): string[] {
+export function pathsInGitSettings(listing: string, home: string | undefined, onlyReads = false): string[] {
   const absolute = (value: string | undefined): string[] => {
     if (value === undefined) return [];
     if (value.startsWith("~/")) return home === undefined ? [] : [join(home, value.slice(2))];
@@ -43,7 +45,7 @@ export function pathsInGitSettings(listing: string, home: string | undefined): s
     if (end < 0) continue;
     const key = setting.slice(0, end);
     const value = setting.slice(end + 1);
-    if (FILE.test(key)) for (const path of absolute(value)) found.add(path);
+    if (FILE.test(key) && !(onlyReads && KEY.test(key))) for (const path of absolute(value)) found.add(path);
     if (!PROGRAM.test(key)) continue;
     const word = FIRST_WORD.exec(value);
     for (const path of absolute(word?.[1] ?? word?.[2] ?? word?.[3])) found.add(path);
@@ -52,7 +54,9 @@ export function pathsInGitSettings(listing: string, home: string | undefined): s
 }
 
 /** What this person's Git settings name, as they apply in each of these checkouts. Nothing when Git is not installed. */
-export function namedByGitSettings(input: { home: string | undefined; variables: NodeJS.ProcessEnv; projects?: readonly string[] }): string[] {
+export function namedByGitSettings(input: {
+  home: string | undefined; variables: NodeJS.ProcessEnv; projects?: readonly string[]; gitOnlyReads?: boolean;
+}): string[] {
   const git = GIT_PROGRAMS.find((path) => existsSync(path));
   if (git === undefined || input.home === undefined) return [];
   // Asked from inside each checkout, because a setting may apply only below some folder.
@@ -63,6 +67,6 @@ export function namedByGitSettings(input: { home: string | undefined; variables:
       timeout: TIMEOUT_MS,
       stdio: ["ignore", "pipe", "ignore"],
     });
-    return answer.status === 0 ? pathsInGitSettings(answer.stdout, input.home) : [];
+    return answer.status === 0 ? pathsInGitSettings(answer.stdout, input.home, input.gitOnlyReads) : [];
   });
 }
