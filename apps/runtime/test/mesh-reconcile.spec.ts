@@ -1,0 +1,234 @@
+import { afterEach, describe, expect, it } from "vitest";
+
+import type { Instant } from "@clarkcant/contracts";
+import { allRows, getTask, getTaskRoute, oneRow } from "@clarkcant/storage";
+
+import { placeTask, resumeHandOvers } from "../src/mesh-tasks.ts";
+import { type LiveNode, identityOf, pair } from "./live-nodes.ts";
+import { type MeshNode, allow, answer, attach, conversation, meshNodes, networkBetween, said, showTask, tasksOn, twoMachines, waitUntil } from "./mesh-nodes.ts";
+
+const nodes = meshNodes();
+const closing: (() => Promise<void>)[] = [];
+afterEach(async () => {
+  for (const close of closing.splice(0)) await close();
+  await nodes.stopAll();
+});
+
+const now = (): Instant => new Date().toISOString() as Instant;
+const work = (gpu: MeshNode, conversationId: string, more: Record<string, unknown> = {}) => ({
+  conversationId, goal: "Render the scene.", node: "máy GPU", resources: [{ kind: "folder", path: gpu.root, access: "write" }], ...more,
+});
+const handOvers = (node: LiveNode): number =>
+  allRows<{ document: string }>(node.services.runtime.db, "SELECT document FROM outbox").filter((row) => (JSON.parse(row.document) as { kind: string }).kind === "delegate").length;
+/**
+ * Let a node run out of tries at everything it still owes a peer. A pass stops at the first message nothing answered,
+ * so the grant ahead of a hand-over is given up on before the hand-over is.
+ */
+async function giveUp(node: LiveNode, kick: () => void, until: () => boolean): Promise<void> {
+  await waitUntil(() => {
+    if (until()) return true;
+    node.services.runtime.db.prepare("UPDATE outbox SET attempts = 11, next_attempt_at = NULL WHERE acknowledged_at IS NULL AND dead_lettered_at IS NULL").run();
+    kick();
+    return false;
+  }, "this machine to stop trying");
+}
+
+async function started(home: MeshNode, body: unknown): Promise<string> {
+  const placed = await home.ask("POST", "/mesh/tasks", body);
+  expect(placed.status, JSON.stringify(placed.body)).toBe(201);
+  return String(placed.body["taskId"]);
+}
+
+describe("a hand-over whose acknowledgement was lost", { timeout: 60_000 }, () => {
+  it("is sent again under the same id and run once", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    let lost = 0;
+    const network = await networkBetween(home, gpu, (request) => {
+      if (request.path === "/peers/messages" && request.body.toString("utf8").includes('"delegate"') && lost++ < 2) return "drop";
+      return undefined;
+    });
+    closing.push(network.close);
+    const taskId = await started(home, work(gpu, onHome));
+    await waitUntil(() => {
+      home.services.runtime.db.prepare("UPDATE outbox SET next_attempt_at = NULL WHERE acknowledged_at IS NULL").run();
+      home.services.peerDelivery?.kick();
+      return getTask(home.services.runtime.db, taskId)?.state === "succeeded";
+    }, "the work to be done");
+    expect(lost).toBeGreaterThan(2);
+    expect(tasksOn(gpu)).toMatchObject([{ taskId, state: "succeeded" }]);
+    expect(gpu.runs()).toBe(1);
+    expect(handOvers(home)).toBe(1);
+  });
+
+  it("is settled by asking for the original id after this machine had given up on an answer", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const cut = await networkBetween(home, gpu, (request) => (request.body.toString("utf8").includes('"kind":"delegate"') ? "drop" : undefined));
+    closing.push(cut.close);
+    // And what the other machine has to say does not arrive either.
+    gpu.services.runtime.db.prepare("UPDATE peers SET endpoint = 'http://127.0.0.1:9'").run();
+    const delivery = home.services.peerDelivery!;
+    home.services.peerDelivery = { kick: () => undefined, stop: () => delivery.stop() };
+    const taskId = await started(home, work(gpu, onHome));
+    await giveUp(home, () => delivery.kick(), () => getTask(home.services.runtime.db, taskId)?.state !== "running");
+    expect(getTask(home.services.runtime.db, taskId)?.state).toBe("uncertain");
+    await waitUntil(() => tasksOn(gpu)[0]?.state === "succeeded", "the work to be done there");
+
+    const learned = await home.ask("POST", `/mesh/tasks/${taskId}/reconcile`);
+    expect(learned).toMatchObject({ status: 200, body: { answered: true, settled: "succeeded", placement: { state: "succeeded" } } });
+    expect(gpu.runs()).toBe(1);
+    expect(handOvers(home)).toBe(1);
+    // Asking again finds nothing more to do.
+    expect((await home.ask("POST", `/mesh/tasks/${taskId}/reconcile`)).body).toMatchObject({ answered: false });
+  });
+
+  it("is known never to have run when the other machine has not heard of it", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const delivery = home.services.peerDelivery!;
+    home.services.peerDelivery = { kick: () => undefined, stop: () => delivery.stop() };
+    const taskId = await started(home, work(gpu, onHome));
+    const { endpoint } = oneRow<{ endpoint: string }>(home.services.runtime.db, "SELECT endpoint FROM peers")!;
+    home.services.runtime.db.prepare("UPDATE peers SET endpoint = 'http://127.0.0.1:9'").run();
+    await giveUp(home, () => delivery.kick(), () => ["uncertain", "failed"].includes(getTask(home.services.runtime.db, taskId)?.state ?? ""));
+    if (getTask(home.services.runtime.db, taskId)?.state === "uncertain") {
+      home.services.runtime.db.prepare("UPDATE peers SET endpoint = ?").run(endpoint);
+      expect((await home.ask("POST", `/mesh/tasks/${taskId}/reconcile`)).body).toMatchObject({ answered: true, settled: "failed", text: expect.stringContaining("Máy GPU") });
+    }
+    expect(getTask(home.services.runtime.db, taskId)?.state).toBe("failed");
+    expect(tasksOn(gpu)).toEqual([]);
+  });
+});
+
+describe("a machine that goes silent while it holds work", { timeout: 60_000 }, () => {
+  const quiet = { askEveryMs: 0, silentAfterMs: 0 };
+
+  it("is told once with the last it said and how old that is, and nothing is sent again or to another machine", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { home: { watch: quiet }, other: { hang: true } });
+    const spare = await nodes.start("Máy dự phòng");
+    await pair(home, spare, { advertise: true });
+    await allow(gpu, onGpu, home);
+    await allow(spare, await conversation(spare, "Máy dự phòng"), home);
+    const taskId = await started(home, work(gpu, onHome));
+    await waitUntil(() => tasksOn(gpu)[0]?.state === "running", "the work to run there");
+    await home.watch.pass();
+    expect((await home.ask("GET", `/mesh/tasks/${taskId}`)).body).toMatchObject({ answering: true, options: [], lastKnown: { state: "running" } });
+    const before = said(home, onHome).length;
+
+    const { endpoint } = oneRow<{ endpoint: string }>(home.services.runtime.db, "SELECT endpoint FROM peers WHERE peer_node_id = ?", identityOf(gpu).nodeId)!;
+    const move = (to: string) => home.services.runtime.db.prepare("UPDATE peers SET endpoint = ? WHERE peer_node_id = ?").run(to, identityOf(gpu).nodeId);
+    move("http://127.0.0.1:9");
+    for (let pass = 0; pass < 3; pass += 1) await home.watch.pass();
+    const told = said(home, onHome).slice(before);
+    expect(told).toHaveLength(1);
+    expect(told[0]).toContain("Máy GPU không còn trả lời");
+    expect(told[0]).toContain("đang chạy");
+    expect(told[0]).toMatch(/vừa xong|phút trước/u);
+    expect((await home.ask("GET", `/mesh/tasks/${taskId}`)).body).toMatchObject({
+      answering: false,
+      options: ["wait", "reconcile", "stop"],
+      lastKnown: { state: "running", ageMs: expect.any(Number) },
+    });
+
+    // The same work, or other words for work on the same folder, does not start a second run anywhere.
+    const again = await home.ask("POST", "/mesh/tasks", work(gpu, onHome));
+    expect(again).toMatchObject({ status: 409, body: { code: "EARLIER_RUN_UNSETTLED", taskId } });
+    const reworded = await home.ask("POST", "/mesh/tasks", work(gpu, onHome, { goal: "Render that scene again please.", node: "máy dự phòng" }));
+    expect(reworded).toMatchObject({ status: 409, body: { code: "EARLIER_RUN_UNSETTLED", taskId } });
+    expect(handOvers(home)).toBe(1);
+    expect(tasksOn(spare)).toEqual([]);
+    expect(tasksOn(home)).toHaveLength(1);
+
+    const silent = said(home, onHome).length;
+    move(endpoint);
+    await home.watch.pass();
+    await home.watch.pass();
+    expect(said(home, onHome)).toHaveLength(silent + 1);
+    expect(said(home, onHome).at(-1)).toContain("Máy GPU đã trả lời lại");
+    expect(gpu.runs()).toBe(1);
+  });
+
+  it("answers a peer about its own work only", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    const third = await nodes.start("Máy thứ ba");
+    await pair(third, gpu, { advertise: true });
+    await allow(gpu, onGpu, home);
+    const taskId = await started(home, work(gpu, onHome));
+    await waitUntil(() => tasksOn(gpu)[0]?.state === "running", "the work to run there");
+    const { askPeerTask } = await import("../src/mesh-peer-client.ts");
+    const ask = (from: LiveNode) => askPeerTask({ db: from.services.runtime.db, identity: from.services.runtime.identity }, identityOf(gpu).nodeId, taskId);
+    expect(await ask(home)).toMatchObject({ ok: true, answer: { known: true, state: "running" } });
+    expect(await ask(third)).toMatchObject({ ok: true, answer: { known: false } });
+  });
+});
+
+describe("a home that stopped before the work left", { timeout: 60_000 }, () => {
+  it("goes on with what the person had just agreed to, once", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { cost: "metered" } });
+    await allow(gpu, onGpu, home);
+    const placed = await home.ask("POST", "/mesh/tasks", work(gpu, onHome));
+    expect(placed.status).toBe(202);
+    const taskId = String(placed.body["taskId"]);
+    // Nobody has answered: nothing goes on by itself.
+    const told: string[] = [];
+    const resume = () => resumeHandOvers(home.services, now, (_conversation, text) => told.push(text));
+    expect(await resume()).toBe(0);
+    expect(tasksOn(gpu)).toEqual([]);
+
+    // The answer was written down, and this machine stopped before acting on it.
+    home.services.runtime.db.prepare("UPDATE approvals SET decision = 'granted' WHERE task_id = ?").run(taskId);
+    expect(await resume()).toBe(1);
+    expect(told).toHaveLength(1);
+    await waitUntil(() => getTask(home.services.runtime.db, taskId)?.state === "succeeded", "the work to be done");
+    expect(await resume()).toBe(0);
+    expect(handOvers(home)).toBe(1);
+    expect(gpu.runs()).toBe(1);
+  });
+
+  it("does not send a file the person asked to keep here after the question was put", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const file = await attach(home, onHome, "notes.md", "text/markdown", Buffer.from("notes\n"));
+    const outcome = await placeTask(home.services, now, {
+      request: { ...work(gpu, onHome), inputs: [{ artifactId: file.id, digest: file.digest }] } as never,
+      filesApproved: false,
+    });
+    if (outcome.kind !== "asked") throw new Error(outcome.kind);
+    const { says } = await import("./mesh-nodes.ts");
+    says(home, onHome, "Khoan, đừng gửi tệp nào ra khỏi máy này");
+    await answer(home, outcome.taskId, "granted");
+    expect(getTask(home.services.runtime.db, outcome.taskId)?.state).toBe("failed");
+    expect(handOvers(home)).toBe(0);
+    expect(tasksOn(gpu)).toEqual([]);
+  });
+});
+
+describe("the workspace item work was started from", { timeout: 60_000 }, () => {
+  it("can be followed by the machine that runs the work, and nothing of the workspace goes there", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    const third = await nodes.start("Máy thứ ba");
+    await pair(home, third, { advertise: true });
+    await allow(gpu, onGpu, home);
+    // An item that shows a task of this machine's own; the work it starts runs on the other one.
+    const own = String((await home.ask("POST", "/mesh/tasks", { conversationId: onHome, goal: "Note.", resources: [{ kind: "folder", path: home.root, access: "write" }] })).body["taskId"]);
+    await waitUntil(() => getTask(home.services.runtime.db, own)?.state === "succeeded", "the first task to be done");
+    const itemId = await showTask(home, own);
+    const taskId = await started(home, work(gpu, onHome, { sceneItemId: itemId }));
+    await waitUntil(() => tasksOn(gpu)[0]?.state === "running", "the work to run there");
+    await waitUntil(() => getTask(home.services.runtime.db, taskId)?.state === "running", "this machine to hear of it");
+
+    const status = await gpu.ask("GET", `/mesh/tasks/${taskId}/scene-item`);
+    expect(status).toMatchObject({ status: 200, body: { known: true, status: "running", onScene: true } });
+    expect(Object.keys(status.body).sort()).toEqual(["answeredAt", "known", "onScene", "status", "updatedAt", "v"]);
+    expect((await gpu.ask("GET", `/mesh/tasks/${taskId}`)).body).toMatchObject({ sceneItemId: itemId, returnTo: { conversationId: onHome } });
+    // No scene, item or layout of the home's is on the other machine.
+    for (const table of ["workspace_scenes", "scene_items"].filter((name) => oneRow(gpu.services.runtime.db, "SELECT 1 AS one FROM sqlite_master WHERE name = ?", name) !== undefined)) {
+      expect(JSON.stringify(allRows(gpu.services.runtime.db, `SELECT * FROM ${table}`))).not.toContain(itemId);
+    }
+    // A paired machine that runs nothing for the item learns nothing of it, not even that it exists.
+    const { askPeerSceneItem } = await import("../src/mesh-peer-client.ts");
+    expect(await askPeerSceneItem({ db: third.services.runtime.db, identity: third.services.runtime.identity }, identityOf(home).nodeId, itemId)).toMatchObject({ ok: true, answer: { known: false } });
+    expect(getTaskRoute(home.services.runtime.db, taskId)).toMatchObject({ document: { sceneItemId: itemId } });
+  });
+});

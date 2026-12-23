@@ -1,4 +1,6 @@
 import { mkdirSync, writeFileSync } from "node:fs";
+import { type Server, createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 
 import { expect } from "vitest";
@@ -6,7 +8,7 @@ import { expect } from "vitest";
 import type { Instant, MessageRecord, TaskRecord } from "@clarkcant/contracts";
 import { registerCapability, setPreference } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
-import { allRows, getTask, parseJson } from "@clarkcant/storage";
+import { allRows, appendMessage, getTask, nextMessageSequence, oneRow, parseJson } from "@clarkcant/storage";
 
 import { startAutomationService } from "../src/automation-service.ts";
 import { createAutomationTools } from "../src/automation-tools.ts";
@@ -14,6 +16,7 @@ import { placeInputs } from "../src/delegated-inputs.ts";
 import { reportTaskEffects } from "../src/delegation.ts";
 import { resumeTaskInputs, settleUndeliveredTasks } from "../src/delegation-handlers.ts";
 import { type MeshWatch, type ReconcileTiming, watchMeshTasks } from "../src/mesh-reconcile.ts";
+import { type MeshToolDeps, createMeshTools } from "../src/mesh-tools.ts";
 import { writeModelPool } from "../src/model-registry.ts";
 import { startPeerDelivery } from "../src/peer-signals.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
@@ -32,6 +35,8 @@ export interface MeshNode extends LiveNode {
   /** A folder this node owns. */
   root: string;
   watch: MeshWatch;
+  /** How many times a worker was started here. */
+  runs: () => number;
   /** The person's own request to this node. */
   ask: (method: "GET" | "POST", path: string, body?: unknown) => Promise<CallResult>;
 }
@@ -60,6 +65,7 @@ export function meshNodes(): {
     stopAll: nodes.stopAll,
     async start(label, options = {}) {
       let root = "";
+      let runs = 0;
       let watch: MeshWatch = { pass: () => Promise.resolve() };
       const node = await nodes.start(label, (services) => {
         const { db, dataDir, identity } = services.runtime;
@@ -104,14 +110,17 @@ export function meshNodes(): {
             if (reportTaskEffects({ db, identity, now, newId: services.conductor.newId }, taskId)) services.peerDelivery?.kick();
           },
           timeoutMs: 60_000,
-          runWorker: options.hang === true ? () => new Promise<never>(() => undefined) : (worker) => runWorkerProcess({ ...worker, scriptPath }),
+          runWorker: (worker) => {
+            runs += 1;
+            return options.hang === true ? new Promise<never>(() => undefined) : runWorkerProcess({ ...worker, scriptPath });
+          },
         });
         services.conductor.runTask = (input) => dispatcher.dispatch(input);
         // The scripted worker stands in for a model, whose place decides what running here costs.
         services.taskDispatch = { ...dispatcher, workersRunAModel: () => true };
         services.currentModel = () => ({ provider: "stub", id: "stub-model" });
       });
-      return { ...node, root, watch, ask: (method, path, body) => call(node, path, { method, token: node.token, ...(body === undefined ? {} : { body }) }) };
+      return { ...node, root, watch, runs: () => runs, ask: (method, path, body) => call(node, path, { method, token: node.token, ...(body === undefined ? {} : { body }) }) };
     },
   };
 }
@@ -206,6 +215,69 @@ export function said(node: LiveNode, conversationId: string): string[] {
   });
 }
 
+/** What the person says to a node, typed or by voice. Answers the message's id. */
+export function says(node: LiveNode, conversationId: string, text: string, surface: "composer" | "voice" = "composer"): string {
+  const { db, identity } = node.services.runtime;
+  const messageId = node.services.conductor.newId("msg");
+  appendMessage(
+    db,
+    {
+      messageId, conversationId, authorNodeId: identity.nodeId, authorPrincipalId: identity.ownerPrincipalId, role: "user", surface, origin: "person",
+      delivery: "accepted", createdAt: now(), blocks: [{ type: "text", format: "plain", content: text, streaming: false }],
+    } as unknown as Parameters<typeof appendMessage>[1],
+    nextMessageSequence(db, conversationId),
+  );
+  return messageId;
+}
+
+/** The one call a model makes in the turn that answers a message. */
+export async function useTool(
+  node: LiveNode,
+  conversationId: string,
+  messageId: string,
+  name: "run_on_machine" | "where_is_work",
+  params: Record<string, unknown>,
+  more: Partial<Pick<MeshToolDeps, "origin" | "principalId" | "client">> = {},
+): Promise<string> {
+  const tool = createMeshTools({
+    services: () => node.services,
+    conversationId,
+    principalId: identityOf(node).ownerPrincipalId,
+    origin: () => "person",
+    userMessageId: () => messageId,
+    ...more,
+  }).find((one) => one.name === name);
+  if (tool === undefined) throw new Error(`no ${name} tool`);
+  return ((await tool.execute(params as never)) as { text: string }).text;
+}
+
+/** A file the person puts in a conversation, as their screen uploads it. */
+export async function attach(node: MeshNode, conversationId: string, filename: string, mime: string, bytes: Uint8Array): Promise<{ id: string; digest: string }> {
+  const sent = await node.ask("POST", "/attachments", { conversationId, filename, mime, contentBase64: Buffer.from(bytes).toString("base64") });
+  expect(sent.status, JSON.stringify(sent.body)).toBe(201);
+  const { attachmentId } = sent.body["attachmentRef"] as { attachmentId: string };
+  const row = oneRow<{ sha256: string }>(node.services.runtime.db, "SELECT sha256 FROM attachments WHERE attachment_id = ?", attachmentId);
+  if (row === undefined) throw new Error("the attachment was not kept");
+  return { id: attachmentId, digest: row.sha256 };
+}
+
+/** The question a task waits on, as the person's inbox holds it. */
+export function questionOn(node: LiveNode, taskId: string): { approvalId: string; digest: string; asks: string; effect: string } {
+  const row = oneRow<{ approval_id: string; operation_digest: string; operation_description: string; effect_category: string }>(
+    node.services.runtime.db,
+    "SELECT approval_id, operation_digest, operation_description, effect_category FROM approvals WHERE task_id = ? AND decision = 'pending' ORDER BY requested_at DESC, rowid DESC LIMIT 1",
+    taskId,
+  );
+  if (row === undefined) throw new Error(`task ${taskId} waits on no question`);
+  return { approvalId: row.approval_id, digest: row.operation_digest, asks: row.operation_description, effect: row.effect_category };
+}
+
+/** The person's answer to it. */
+export async function answer(node: MeshNode, taskId: string, decision: "granted" | "denied"): Promise<CallResult> {
+  const { approvalId, digest } = questionOn(node, taskId);
+  return node.ask("POST", `/tasks/${taskId}/approvals/${approvalId}/decide`, { decision, digest });
+}
+
 export function tasksOn(node: LiveNode): TaskRecord[] {
   return allRows<{ task_id: string }>(node.services.runtime.db, "SELECT task_id FROM tasks ORDER BY created_at").flatMap((row) => {
     const task = getTask(node.services.runtime.db, row.task_id);
@@ -219,6 +291,54 @@ export async function waitUntil(condition: () => boolean, what: string, timeoutM
     if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
     await new Promise((resolve) => setTimeout(resolve, 25));
   }
+}
+
+export interface PeerRequest {
+  method: string;
+  path: string;
+  body: Buffer;
+}
+
+/**
+ * The network between two nodes: what `from` sends `to` goes through here from now on. `passed` runs once `to` has
+ * answered and before `from` hears it; answering "drop" cuts the connection there, which is a lost acknowledgement.
+ */
+export async function networkBetween(
+  from: LiveNode,
+  to: LiveNode,
+  passed: (request: PeerRequest, answer: { status: number; body: Buffer }) => "drop" | void | Promise<"drop" | void>,
+): Promise<{ seen: PeerRequest[]; close: () => Promise<void> }> {
+  const seen: PeerRequest[] = [];
+  const server: Server = createServer((incoming, outgoing) => {
+    const chunks: Buffer[] = [];
+    incoming.on("data", (chunk: Buffer) => chunks.push(chunk));
+    incoming.on("end", () => {
+      void (async () => {
+        const request = { method: incoming.method ?? "GET", path: incoming.url ?? "/", body: Buffer.concat(chunks) };
+        seen.push(request);
+        const headers = Object.fromEntries(Object.entries(incoming.headers).filter(([name]) => !["host", "connection", "content-length"].includes(name))) as Record<string, string>;
+        const answered = await fetch(`${to.base}${request.path}`, { method: request.method, headers, ...(request.body.length === 0 ? {} : { body: new Uint8Array(request.body) }) });
+        const body = Buffer.from(await answered.arrayBuffer());
+        if ((await passed(request, { status: answered.status, body })) === "drop") {
+          incoming.socket.destroy();
+          return;
+        }
+        outgoing.writeHead(answered.status, { "content-type": answered.headers.get("content-type") ?? "application/json" });
+        outgoing.end(body);
+      })().catch(() => incoming.socket.destroy());
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const { port } = server.address() as AddressInfo;
+  from.services.runtime.db.prepare("UPDATE peers SET endpoint = ? WHERE peer_node_id = ?").run(`http://127.0.0.1:${String(port)}`, identityOf(to).nodeId);
+  return {
+    seen,
+    close: () =>
+      new Promise<void>((resolve) => {
+        server.close(() => resolve());
+        server.closeAllConnections();
+      }),
+  };
 }
 
 /** A person's machine and a second one, paired, each with a conversation. */

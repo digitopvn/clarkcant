@@ -86,6 +86,7 @@ import { type BrowserTaskToolDeps, createBrowserTaskTool } from "./browser-task-
 import { createReadmeImagesTool, type ReadmeImagesToolDeps } from "./readme-images-tool.ts";
 import { createWebsiteCaptureTool } from "./website-capture-tool.ts";
 import { type CodingAgentToolDeps, createCodingAgentTool } from "./coding-agents/tool.ts";
+import { type MeshToolDeps, createMeshTools } from "./mesh-tools.ts";
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
@@ -273,6 +274,8 @@ export function createNodeTools(input: {
   readmeImages?: ReadmeImagesToolDeps;
   /** Handing work to a coding agent installed here. Absent means `use_coding_agent` is not registered. */
   codingAgents?: CodingAgentToolDeps;
+  /** Running work on the person's paired machines. Absent means `run_on_machine` and `where_is_work` are not registered. */
+  mesh?: MeshToolDeps;
   /**
    * The maps' tile policy (`map-tiles-tool.ts`), when this turn belongs to a node that holds one.
    *
@@ -379,6 +382,7 @@ export function createNodeTools(input: {
       createReadmeImagesTool(input.readmeImages), createWebsiteCaptureTool(input.readmeImages),
     ]),
     ...(input.codingAgents === undefined ? [] : [createCodingAgentTool(input.codingAgents)]),
+    ...(input.mesh === undefined ? [] : createMeshTools(input.mesh)),
     ...(input.mapTiles === undefined ? [] : [createMapTilesTool(input.mapTiles)]),
     ...(input.changelog === undefined ? [] : [createShowChangelogTool(input.changelog)]),
     ...(input.feedback === undefined ? [] : [createFeedbackTool(input.feedback)]),

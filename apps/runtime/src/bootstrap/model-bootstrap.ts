@@ -624,6 +624,13 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
             origin: turn.origin, userMessageId: turn.userMessageId, signal: turn.signal,
           },
         } : {}),
+        // "Run it on the GPU machine", "which machine is doing this?": the same path as a request from the screen.
+        ...(turn.userMessageId ? {
+          mesh: {
+            services: deps.services, conversationId: turn.conversationId, principalId: search.principalId,
+            origin: turn.origin, userMessageId: turn.userMessageId,
+          },
+        } : {}),
         // The same action as the Settings buttons, so a spoken or typed "uninstall it" and a click are one path.
         packages: {
           packages: packageInstallDepsOf(deps.services()),

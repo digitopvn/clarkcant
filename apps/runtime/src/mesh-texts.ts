@@ -10,7 +10,6 @@ import type { AppIntentLocale, RouteCost, RouteReasonCode, RouteRejectionCode, T
 export interface MeshTexts {
   /** A machine with no name of its own. */
   unnamed: (nodeId: string) => string;
-  here: string;
   chosen: (reason: RouteReasonCode, label: string, here: boolean) => string;
   /** Why this machine cannot run it, or was passed over. */
   rejected: (code: RouteRejectionCode, label: string, here: boolean) => string;
@@ -21,7 +20,6 @@ export interface MeshTexts {
   /** What the person is asked before anything leaves, or before it costs more than they accepted. */
   terms: (input: { label: string; goal: string; cost: RouteCost; costRises: boolean; files: readonly string[] }) => string;
   termsAsked: (label: string, taskId: string) => string;
-  termsAccepted: (label: string) => string;
   termsChangedAgain: (label: string) => string;
   notHandedOver: (reason: string) => string;
   /** A file that could not be sent. */
@@ -29,7 +27,6 @@ export interface MeshTexts {
   fileChanged: (name: string) => string;
   fileClass: (name: string) => string;
   fileTooLarge: (name: string) => string;
-  filesTooMany: (max: number) => string;
   fileType: (name: string) => string;
   /** A file another machine sent here for its own work. */
   fileOnward: (name: string) => string;
@@ -88,7 +85,6 @@ const VI_STATE: Partial<Record<TaskState, string>> = {
 
 const VI: MeshTexts = {
   unnamed: (nodeId) => `máy ${nodeId}`,
-  here: "máy này",
   chosen: (reason, label, here) => {
     switch (reason) {
       case "NAMED":
@@ -158,18 +154,16 @@ const VI: MeshTexts = {
   handedOver: (label, taskId, reason) => `Đã giao việc cho ${label} (task ${taskId}). ${reason}`,
   startedHere: (taskId, reason) => `Đã bắt đầu trên máy này (task ${taskId}). ${reason}`,
   terms: ({ label, goal, cost, costRises, files }) =>
-    `Chạy trên ${label}: ${goal}.` +
+    `Chạy trên ${label}: ${goal.replace(/[.\s]+$/u, "")}.` +
     (costRises ? (cost === "metered" ? ` ${label} dùng dịch vụ có tính phí.` : ` Chưa biết chạy trên ${label} có tốn phí hay không.`) : "") +
     (files.length === 0 ? "" : ` Gửi sang ${label}: ${list(files, "và")}.`),
   termsAsked: (label, taskId) => `Việc này (task ${taskId}) cần bạn đồng ý trước khi giao cho ${label}. Chưa có gì được gửi đi.`,
-  termsAccepted: (label) => `Đã nhận lời đồng ý; đang giao việc cho ${label}.`,
   termsChangedAgain: (label) => `Điều kiện chạy trên ${label} vừa thay đổi so với điều bạn đã đồng ý, nên cần bạn xem lại.`,
   notHandedOver: (reason) => `Chưa giao việc cho máy nào. ${reason}`,
   fileUnknown: (name) => `Cuộc trò chuyện này không có tệp ${name}.`,
   fileChanged: (name) => `Tệp ${name} không còn đúng bản bạn chọn, nên chưa gửi.`,
   fileClass: (name) => `Tệp ${name} nhạy cảm hơn mức được gửi sang máy khác.`,
   fileTooLarge: (name) => `Tệp ${name} quá lớn để gửi kèm một việc.`,
-  filesTooMany: (max) => `Mỗi việc chỉ gửi kèm được tối đa ${String(max)} tệp.`,
   fileType: (name) => `Tệp ${name} thuộc loại không gửi được sang máy khác.`,
   fileOnward: (name) => `Tệp ${name} do một máy khác gửi tới cho việc của nó, nên không được gửi tiếp sang máy thứ ba.`,
   inputsNotTaken: (label, taskId, reason) => `Không nhận đủ tệp ${label} gửi kèm task ${taskId}, nên việc không chạy ở đây: ${reason}.`,
@@ -237,7 +231,6 @@ const plural = (count: number, one: string): string => `${String(count)} ${one}$
 
 const EN: MeshTexts = {
   unnamed: (nodeId) => `machine ${nodeId}`,
-  here: "this machine",
   chosen: (reason, label, here) => {
     switch (reason) {
       case "NAMED":
@@ -307,18 +300,16 @@ const EN: MeshTexts = {
   handedOver: (label, taskId, reason) => `Handed to ${label} (task ${taskId}). ${reason}`,
   startedHere: (taskId, reason) => `Started on this machine (task ${taskId}). ${reason}`,
   terms: ({ label, goal, cost, costRises, files }) =>
-    `Run on ${label}: ${goal}.` +
+    `Run on ${label}: ${goal.replace(/[.\s]+$/u, "")}.` +
     (costRises ? (cost === "metered" ? ` ${label} uses a service that charges.` : ` Whether running on ${label} costs anything is not known.`) : "") +
     (files.length === 0 ? "" : ` Send to ${label}: ${list(files, "and")}.`),
   termsAsked: (label, taskId) => `This work (task ${taskId}) needs your approval before it is handed to ${label}. Nothing has been sent.`,
-  termsAccepted: (label) => `Approved; handing the work to ${label}.`,
   termsChangedAgain: (label) => `The terms of running on ${label} just changed from what you approved, so please look again.`,
   notHandedOver: (reason) => `Not handed to any machine. ${reason}`,
   fileUnknown: (name) => `This conversation has no file ${name}.`,
   fileChanged: (name) => `The file ${name} is no longer the version you chose, so it was not sent.`,
   fileClass: (name) => `The file ${name} is more sensitive than may be sent to another machine.`,
   fileTooLarge: (name) => `The file ${name} is too large to send with a task.`,
-  filesTooMany: (max) => `At most ${String(max)} files can be sent with one task.`,
   fileType: (name) => `The file ${name} is of a kind that cannot be sent to another machine.`,
   fileOnward: (name) => `Another machine sent the file ${name} here for its own work, so it is not sent on to a third one.`,
   inputsNotTaken: (label, taskId, reason) => `The files ${label} sent with task ${taskId} did not all arrive as approved, so it does not run here: ${reason}.`,

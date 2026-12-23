@@ -100,6 +100,11 @@ function heldFile(deps: { db: Database; ownerPrincipalId: string }, conversation
   };
 }
 
+/** The digest of a file of this conversation as it is now, which is the revision a question about it names. */
+export function heldRevision(deps: { db: Database; ownerPrincipalId: string }, conversationId: string, fileId: string): string | undefined {
+  return heldFile(deps, conversationId, fileId)?.digest;
+}
+
 export type ApprovedInputs =
   | { ok: true; inputs: DelegatedInput[]; dataClass: DataClass }
   | { ok: false; code: Extract<RouteRejectionCode, "ARTIFACT_CHANGED" | "DATA_CLASS" | "ONWARD_ROUTING">; message: string };
