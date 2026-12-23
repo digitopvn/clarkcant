@@ -349,19 +349,21 @@ sentence began. The page that was looked at says what was on it, and the node wo
 
 A snapshot names the page, the scene and its revision, and each visible thing by its stored id, name, revision and
 rectangle, with the selection, what was open, what was seen before and what is pinned to the message. It holds no
-picture, no pointer path and nothing from the clipboard. It is kept in memory for one sentence and is never stored.
+picture, no pointer path and nothing from the clipboard. It is kept in memory for one sentence, or for
+up to two minutes while a question about that sentence waits for its answer, and is never stored.
 
 | Way | How it travels |
 |---|---|
 | Typed | `turnScene: { version: 1, snapshot, captures }` in the message body, taken as the message is sent. A body that does not read is treated as if the page had said nothing. |
 | Spoken | `turnScene: { version: 1, clientId }` in the `/voice` auth frame, and `turnSceneVersion: 1` in `ready`. The node sends `turn-scene-ask` with the audio sample at which speech began, and the page answers `turn-scene` with what it showed then. |
 | Pressed while speaking | `turn-press` when the button or finger comes up where it went down, with the audio samples before and after it. At the end of the sentence `turn-presses-ask` is answered by `turn-presses-sent`. Where the pointer passes or rests is never sent, and a press from another page is not joined to the sentence. |
-| Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. |
+| Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. "Mấy ảnh vừa chụp" reads the last 15 minutes, and a number ("hai ảnh vừa chụp") reaches back at most a day. |
 
 `turn-targets`, a frame on `/voice` and an event of the message stream, says what was taken to be meant and why:
 `named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` or `answered`, strongest first. With
 `asking` the reply is one question about the one thing that is missing, and an answer such as "số 2" carries on with the
-sentence. With `gone` the thing is no longer there or was changed, and nothing else is used in its place.
+sentence. Only a reply that does nothing but say which one is an answer: "đừng xóa ảnh núi" and "gửi ảnh núi cho Nam" are new
+sentences, and the question is dropped. With `gone` the thing is no longer there or was changed, and nothing else is used in its place.
 
 A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data
 about those things. Words still being recognised do nothing, and a sentence or a snapshot received again is not used again.
@@ -369,7 +371,7 @@ about those things. Words still being recognised do nothing, and a sentence or a
 **Numbers.** Only a person can put numbers up, choose, go back or put them away; `control_app` cannot. While they are
 up, the snapshot carries `lens`: which number is on which thing, whether it still stands, and what is chosen. "Lấy từ 3
 tới 8 trừ số 6", "2 and 7", "thêm số 9" and "bỏ số 4" change the choice and nothing else. "Xóa số 2" is an action on
-that thing and goes through the same checks as "xóa cái này". A number that is not there, said twice, or whose thing
+that thing and goes through the same checks as "xóa cái này"; "xóa hết các số" puts the numbers away and leaves the things. A number that is not there, said twice, or whose thing
 changed or left the view is refused with the numbers there are, and no part of the sentence is carried out. A number is
 never given to another thing; numbering again makes a new set. At most 99 things get a number. What is inside a framed
 app or a drawing has none, and the page says so. No picture is taken and no model is asked.
