@@ -307,6 +307,62 @@ describe("a sentence spoken about what is on the screen", () => {
     expect(on.asked).toEqual([CHUNK, null]);
   });
 
+  it("is about what was open when it began, though something else is opened while they speak", async () => {
+    const on = await open(snapshot(ITEMS, { focus: "item:sitem_sea" }));
+    await begin(on);
+    on.shown = snapshot(ITEMS, { focus: "item:sitem_plan", recent: ["item:sitem_sea"], selection: ["item:sitem_hill"] });
+    await finish(on, "Xóa cái này");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_sea"] }]));
+    expect(on.marks()).toMatchObject([{ targets: [{ ref: "item:sitem_sea", why: "open" }] }]);
+    // The next sentence is about what is open by then.
+    await begin(on);
+    await finish(on, "Tóm tắt cái này");
+    await vi.waitFor(() => expect(answered).toHaveLength(1));
+    expect(JSON.parse(answered[0]?.pointed?.data() ?? "")).toMatchObject({ pointedAt: [{ name: "Ảnh núi", chosenBecause: "selected" }] });
+  });
+
+  it("does not outlive its connection: what was pressed before it broke, and its late words, do nothing in the next one", async () => {
+    const before = await open(snapshot(ITEMS, { selection: ["item:sitem_plan"] }));
+    const lost = speech;
+    await begin(before);
+    before.press("sea");
+    await heard(before);
+    speech = new ScriptedSpeech();
+    before.ws.terminate();
+
+    const on = await open(snapshot(ITEMS, { selection: ["item:sitem_plan"] }));
+    lost.edge("end");
+    lost.final("Xóa cái này");
+    await begin(on);
+    // The first press of a new connection is number one again, and counts from its own audio.
+    on.press("hill");
+    await finish(on, "Xóa cái này");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_hill"] }]));
+    await begin(on);
+    await finish(on, "Tóm tắt cái này");
+    await vi.waitFor(() => expect(answered).toHaveLength(1));
+    expect(JSON.parse(answered[0]?.pointed?.data() ?? "")).toMatchObject({ pointedAt: [{ name: "Kế hoạch", chosenBecause: "selected" }] });
+    expect(on.intents()).toHaveLength(1);
+    expect(before.intents()).toEqual([]);
+  });
+
+  it("starts over when the connection breaks between a question and its answer, and still does it once", async () => {
+    const before = await open(snapshot([["sea", "Ảnh biển", 0], ["hill", "Ảnh núi", 10], ["plan", "Kế hoạch", 800]]));
+    await begin(before);
+    await finish(before, "Xóa cái bên trái");
+    await vi.waitFor(() => expect(before.said()).toHaveLength(1));
+    speech = new ScriptedSpeech();
+    before.ws.terminate();
+    const on = await open();
+    await begin(on);
+    await finish(on, "ảnh núi");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ canvasItemIds: ["sitem_hill"] }]));
+    await begin(on);
+    await finish(on, "ảnh núi");
+    await vi.waitFor(() => expect(answered).toHaveLength(1));
+    expect(on.intents()).toHaveLength(1);
+  });
+
   it("asks nothing of a page that cannot answer", async () => {
     const on = await open(snapshot(), false);
     on.audio();
@@ -363,6 +419,15 @@ describe("a sentence spoken while there are numbers on the screen", () => {
     await finish(on, "xóa số 3");
     await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_plan"] }]));
     expect(on.marks()).toMatchObject([{ state: "found", targets: [{ ref: "item:sitem_plan", why: "numbered" }] }]);
+  });
+
+  it("means the numbers that were up as it began, though others are put up while they speak", async () => {
+    const on = await open(numbered());
+    await begin(on);
+    const moved = { ...NUMBERS, lensId: "lens_9876543210", entries: [...NUMBERS.entries].reverse().map(({ ref }, index) => ({ number: index + 1, ref, stands: true })) };
+    on.shown = numbered({ lens: moved as unknown as NonNullable<TurnSnapshot["lens"]> });
+    await finish(on, "xóa số 1");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.remove", canvasItemIds: ["sitem_sea"] }]));
   });
 
   it("leaves a number to Clark when there are none on the screen", async () => {

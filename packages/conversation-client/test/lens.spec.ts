@@ -111,6 +111,35 @@ describe("a number is only ever the thing it was given to", () => {
     expect(standing()).not.toContain(3);
   });
 
+  it("waits while one thing is opened on its own, and is the same number once the rest is back", () => {
+    bounds = bounds.slice(0, 5);
+    lens.run({ kind: "lens.open" });
+    choose(2, 4);
+    const all = bounds;
+    bounds = [all[1]!];
+    vi.advanceTimersByTime(200);
+    expect(standing()).toEqual([2]);
+    expect(lens.forTurn()).toMatchObject({ chosen: ["item:sitem_2"], lens: { chosen: [2] } });
+    expect(() => choose(4)).toThrow("Số 4");
+    bounds = all;
+    vi.advanceTimersByTime(200);
+    expect(standing()).toEqual([1, 2, 3, 4, 5]);
+    expect([2, 4].map(refOf)).toEqual(["item:sitem_2", "item:sitem_4"]);
+  });
+
+  it("is what it was after the page has caught up again, and gone where the thing changed meanwhile", () => {
+    bounds = bounds.slice(0, 3);
+    lens.run({ kind: "lens.open" });
+    // While the page was cut off, one thing was changed and another put in front of them all.
+    bounds = [item("new", -10), ...bounds];
+    order = ["sitem_new", ...order];
+    known = { sitem_2: { title: "Ảnh quán mới", revision: 7, changedAt: null } };
+    vi.advanceTimersByTime(200);
+    expect(standing()).toEqual([1, 3]);
+    expect([1, 3].map(refOf)).toEqual(["item:sitem_1", "item:sitem_3"]);
+    expect(() => choose(2)).toThrow("Số 2");
+  });
+
   it("numbers of an earlier set are refused, even when the same number is up again", () => {
     const { lensId } = lens.getState().view ?? {};
     lens.run({ kind: "lens.open" });
