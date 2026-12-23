@@ -346,7 +346,7 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.control.agents.posture.label": "Agent được phép làm gì",
   "settings.control.agents.posture.restricted.label": "Chỉ trong bản sao của nó",
   "settings.control.agents.posture.restricted.note":
-    "Mặc định. Agent chỉ ghi được trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối.",
+    "Mặc định. Agent chỉ ghi được trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, vẫn đọc được các tệp khác của bạn và vẫn dùng được những công cụ bạn đã kết nối với nó.",
   "settings.control.agents.posture.full.label": "Toàn quyền trên máy này",
   "settings.control.agents.posture.full.note":
     "Agent chạy mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu với quyền của bạn mà không hỏi. Chính sách ở trên vẫn quyết định việc khởi động nó. Áp dụng cho việc giao tiếp theo.",
@@ -907,7 +907,7 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.control.agents.posture.label": "What an agent may do",
   "settings.control.agents.posture.restricted.label": "Only in its own copy",
   "settings.control.agents.posture.restricted.note":
-    "The default. An agent can write only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t.",
+    "The default. An agent can write only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, and it can still read your other files and use the tools you connected to it.",
   "settings.control.agents.posture.full.label": "Full access to this machine",
   "settings.control.agents.posture.full.note":
     "An agent can run any command, use the network and change files anywhere with your own rights, without asking. The policy above still decides whether it starts. Applies to the next work you hand over.",
