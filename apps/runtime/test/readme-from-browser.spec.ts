@@ -19,6 +19,7 @@ import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finde
 import type { WebsiteCaptureHost } from "../src/project-website.ts";
 import { createTaskDispatcher, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
+import { acceptedShots } from "../src/shot-measurements.ts";
 import { chunk, png } from "./fixtures/selected-images.ts";
 import { type Browser, type BrowserNode, asOwner, send, signedIn, startBrowserNode } from "./web-browser.ts";
 
@@ -271,6 +272,40 @@ async function waitingShot(name = "Multix") {
 }
 const cards = async (id: string) => ((await browser.request("GET", `/conversations/${id}/timeline?window=latest`)).json() as { messages: { blocks: MessageBlock[] }[] })
   .messages.flatMap(({ blocks }) => blocks).filter((block) => block.type === "task-summary-card");
+
+describe("what each screenshot took", () => {
+  it("is recorded once for each accepted picture, and left unknown for one that was not taken here", async () => {
+    const { path } = project("Multix", "example/multix", "https://multix.example.com");
+    const id = await conversation();
+    await say(id, "Take screenshots of the Multix website for the README.");
+    await settle();
+    const captureTask = tasks().at(-1)!;
+    const [overview] = (await cardOf(id, captureTask)).websiteShots!;
+    // Taking pictures accepts none of them.
+    expect(acceptedShots(node.services.runtime.db, captureTask)).toEqual([]);
+    const pictures = [png(("https://multix.example.com".length * 7) % 200 + 13, 0, 64), png(3, 0, 64)];
+    const attachmentIds: string[] = [];
+    for (const [index, bytes] of pictures.entries()) {
+      const uploaded = await browser.request("POST", "/attachments", { conversationId: id, filename: `shot-${index}.png`, mime: "image/png", contentBase64: bytes.toString("base64") });
+      attachmentIds.push((uploaded.json() as { attachmentRef: { attachmentId: string } }).attachmentRef.attachmentId);
+    }
+    await say(id, "Add these images to the Multix README.", attachmentIds);
+    await settle();
+    const draftTask = tasks().at(-1)!;
+    const other = "sha256:" + createHash("sha256").update(pictures[1]!).digest("hex");
+    const expected = [
+      { about: `README screenshot ${overview!.preview.digest}`, timings: [{ name: "capture", ms: expect.any(Number) }], costs: [{ name: "capture", usd: 0, estimated: true }] },
+      { about: `README screenshot ${other}`, timings: [], costs: [] },
+    ];
+    const recorded = acceptedShots(node.services.runtime.db, draftTask);
+    expect(recorded).toEqual(expected);
+    expect(recorded[0]!.timings[0]!.ms).toBeGreaterThanOrEqual(0);
+    // A digest, a time and a cost. Never where the page or the project is, and never the picture.
+    const rows = allRows<{ document: string }>(node.services.runtime.db, "SELECT document FROM events WHERE kind LIKE 'screenshot.%'");
+    expect(rows).toHaveLength(4);
+    for (const { document } of rows) for (const secret of [path, "example.com", "base64"]) expect(document).not.toContain(secret);
+  });
+});
 
 describe("a dashboard that needs the person's own sign-in", () => {
   beforeEach(() => {

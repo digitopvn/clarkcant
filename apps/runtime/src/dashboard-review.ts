@@ -12,6 +12,7 @@ import { verifyProject } from "./project-finder.ts";
 import { lookupPublicWebsite, stillCurrentWebsite } from "./project-website.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
+import { recordShotTaken } from "./shot-measurements.ts";
 import { dashboardSource, websiteReviewSource } from "./website-capture-task.ts";
 
 const settings = z.strictObject({
@@ -214,6 +215,7 @@ async function runDashboardReview(
       websitePreview: { version: 1, conversationId, width, height, digest, expiresAt: source.frames[0]!.pointer.expiresAt },
     });
     state.released.set(source, { pointer: card.websitePreview!, bytes });
+    recordShotTaken(conductor, { conversationId, taskId }, { digest, ms: card.durationMs ?? 0 });
     reportDashboardReview(services, taskId, conversationId, language, card, attempt);
     shared = true;
   } finally {

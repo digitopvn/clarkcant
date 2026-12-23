@@ -8,6 +8,7 @@ import {
 import { ownerLocale } from "./host-text.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
+import { recordShotTaken } from "./shot-measurements.ts";
 import { dashboardSource } from "./website-capture-task.ts";
 
 type TaskSummaryCard = ReturnType<typeof taskSummaryCardSchema.parse>;
@@ -87,6 +88,7 @@ export async function acceptDesktopShot(
       websitePreview: { version: 1, conversationId, width, height, digest, expiresAt: source.frames[0]!.pointer.expiresAt },
     });
     taken.set(source, { card, bytes });
+    recordShotTaken(conductor, { conversationId, taskId }, { digest, ms: card.durationMs ?? 0 });
     appendHostReply(services, { conversationId, at, blocks: [card] });
     return { ok: true, card };
   } finally {

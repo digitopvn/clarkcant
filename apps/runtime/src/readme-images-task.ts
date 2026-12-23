@@ -15,6 +15,7 @@ import {
 } from "./readme-images-tool.ts";
 import { recordReadmeRecovery } from "./readme-recovery.ts";
 import { readSelectedImages } from "./selected-images.ts";
+import { recordShotsAccepted } from "./shot-measurements.ts";
 
 export interface ImageDraftHost {
   projects: ProjectFinderDeps;
@@ -112,7 +113,7 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
     : "The selected images could not be verified in this README layout. No edit was applied.");
   const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ` +
     `The offline preview verified them at ${preview.widths.join(" and ")} px. The source checkout is unchanged.`;
-  return changeReadmeDraft(input, {
+  const outcome = await changeReadmeDraft(input, {
     draft, startedAt, summary, operation: "apply",
     authorized: (digest) => mayWriteDraft(input, digest),
     checkInputs: async () => {
@@ -121,6 +122,10 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
         attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal);
     },
   });
+  if (outcome.verified) {
+    recordShotsAccepted(deps, { conversationId: task.conversationId, taskId: task.taskId, runId: input.runId }, plan.images.map(({ digest }) => digest));
+  }
+  return outcome;
 }
 
 export async function changeReadmeDraft(input: DraftGrant & { runId: string }, change: {
