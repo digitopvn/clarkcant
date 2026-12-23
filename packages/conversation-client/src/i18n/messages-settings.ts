@@ -14,12 +14,6 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.searchSelect.noMatches": "Không có lựa chọn nào khớp.",
 
   // DevicePairingPanel
-  "settings.pairing.title": "Ghép nối thiết bị",
-  "settings.pairing.unpaired": "chưa ghép",
-  "settings.pairing.pairedSuffix": "đã ghép",
-  "settings.pairing.thisNode": "Node này",
-  "settings.pairing.unblockedByLabel": "Điều kiện mở",
-  "settings.pairing.blocked": "Ghép nối cần hai máy chạy node độc lập. Máy này chỉ có một, nên chưa có gì để ghép.",
 
   // MicrophoneCheck
   "settings.mic.live": "Đang nghe thử. Nói gì đó để thấy mức âm thay đổi.",
@@ -408,7 +402,6 @@ export const MESSAGES_SETTINGS_VI = {
 
   // DevicesVoiceSettings
   "settings.devices.heading": "Thiết bị",
-  "settings.devices.unblockedBy": "chạy node thứ hai trên máy khác rồi ghép nối",
   "settings.devices.voice.heading": "Giọng nói",
   "settings.devices.wake.label": "“Hey Clark”",
   "settings.devices.wake.local": "Nghe cục bộ bằng bộ nhận diện trên máy này.",
@@ -599,12 +592,6 @@ export const MESSAGES_SETTINGS_EN = {
 
   "settings.searchSelect.noMatches": "No option matches.",
 
-  "settings.pairing.title": "Device pairing",
-  "settings.pairing.unpaired": "not paired",
-  "settings.pairing.pairedSuffix": "paired",
-  "settings.pairing.thisNode": "This node",
-  "settings.pairing.unblockedByLabel": "Unblocked by",
-  "settings.pairing.blocked": "Pairing needs two machines each running a node. This machine only has one, so there is nothing to pair yet.",
 
   "settings.mic.live": "Testing now. Say something to see the level change.",
   "settings.mic.refused": "The browser refused microphone access. Allow it for this page and try again.",
@@ -983,7 +970,6 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.control.notifications.quietHours.end": "End",
 
   "settings.devices.heading": "Devices",
-  "settings.devices.unblockedBy": "run a second node on another machine, then pair",
   "settings.devices.voice.heading": "Voice",
   "settings.devices.wake.label": "“Hey Clark”",
   "settings.devices.wake.local": "Listens locally with the detector on this machine.",

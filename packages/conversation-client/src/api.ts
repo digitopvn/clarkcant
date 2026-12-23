@@ -130,10 +130,15 @@ import {
   WEB_SESSION_ERRORS,
   environmentVersionFit,
   nodeEnvironmentSchema,
+  pairingInviteAnswerSchema,
+  pairingJoinAnswerSchema,
+  pairingListSchema,
   webSessionListSchema,
   widgetDevFolderForgetResultSchema,
   widgetDevSessionViewSchema,
   type NodeEnvironment,
+  type PairedMachine,
+  type PairingList,
   type WebSessionView,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
@@ -2761,6 +2766,32 @@ export class GatewayClient {
     const answer = await this.#call<{ version?: unknown }>("GET", "/environment");
     if (typeof answer.version === "number" && environmentVersionFit(answer.version) !== "ok") return { kind: "node-newer" };
     return { kind: "known", environment: nodeEnvironmentSchema.parse(answer) };
+  }
+
+  /** The computers this one is paired with or was introduced to, and this one as they see it. */
+  async pairedMachines(): Promise<PairingList | undefined> {
+    const answer = pairingListSchema.safeParse(await this.#call("GET", "/peers"));
+    // A Clark from before this answers with less, and cannot be paired from here.
+    return answer.success ? answer.data : undefined;
+  }
+
+  /** A single-use code that introduces another computer to this one. `address` when this one cannot tell how it is reached. */
+  async createPairingCode(address: string): Promise<string> {
+    return pairingInviteAnswerSchema.parse(await this.#call("POST", "/peers/invites", address.trim() === "" ? {} : { endpoint: address.trim() })).code;
+  }
+
+  /** Use another computer's code here. Neither trusts the other until a person confirmed it on both. */
+  async joinWithPairingCode(code: string, address: string): Promise<PairedMachine> {
+    return pairingJoinAnswerSchema.parse(await this.#call("POST", "/peers/join", { code, ...(address.trim() === "" ? {} : { endpoint: address.trim() }) })).peer;
+  }
+
+  /** Trust the computer whose fingerprint the person just compared, and no other that may have taken its place. */
+  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint">): Promise<void> {
+    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint });
+  }
+
+  async endPairing(machine: Pick<PairedMachine, "nodeId">): Promise<void> {
+    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/revoke`, {});
   }
 
   /**
