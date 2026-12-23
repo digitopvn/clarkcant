@@ -1,3 +1,5 @@
+import { randomBytes } from "node:crypto";
+
 import {
   DEFAULT_SCENE_VIEW,
   SCENE_ORIGIN,
@@ -118,11 +120,23 @@ function cursorAt(db: Database, sceneId: string, revision: number): SceneCursor 
   return row === undefined ? undefined : sceneCursor(revision, row.stamp);
 }
 
-/** Where the scene stands now. */
+/**
+ * Where the scene stands now.
+ *
+ * Nothing says what led there when a build from before the histories opened this database again and changed the scene.
+ * What it wrote stands, and the scene gets a mark of its own from here on, as every scene did when the histories began.
+ */
 function headCursor(db: Database, row: SceneRow): SceneCursor {
-  const cursor = cursorAt(db, row.scene_id, row.revision);
-  if (cursor === undefined) throw new Error(`nothing says what led to revision ${String(row.revision)} of ${row.scene_id}`);
+  const known = cursorAt(db, row.scene_id, row.revision);
+  if (known !== undefined) return known;
+  const cursor = sceneCursor(row.revision, randomBytes(16).toString("hex"));
+  recordCursor(db, row.scene_id, cursor);
   return cursor;
+}
+
+function recordCursor(db: Database, sceneId: string, cursor: SceneCursor): void {
+  db.prepare("INSERT INTO scene_revisions (scene_id, revision, stamp) VALUES (?, ?, ?)")
+    .run(sceneId, revisionOfCursor(cursor), cursor.slice(cursor.indexOf(".") + 1));
 }
 
 /** The revision a cursor names, if this scene was there and its changes since are kept. */
@@ -141,8 +155,7 @@ function recordRevision(
 ): SceneCursor {
   const { sceneId, before, revision, commandId, digest, at } = made;
   const cursor = sceneCursor(revision, payloadDigest({ before, commandId, digest, at }).slice("sha256:".length, "sha256:".length + 32));
-  db.prepare("INSERT INTO scene_revisions (scene_id, revision, stamp) VALUES (?, ?, ?)")
-    .run(sceneId, revision, cursor.slice(cursor.indexOf(".") + 1));
+  recordCursor(db, sceneId, cursor);
   return cursor;
 }
 
