@@ -88,8 +88,8 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | GET | `/changelog?since=` | – — phiên bản Clark này thay đổi gì, đọc từ ghi chú phát hành đi kèm bản build (không cần mạng, chỉ đọc); `since` chỉ giữ các phiên bản sau một phiên bản như `1.4`; bản chạy từ mã nguồn có thêm `notesCover`, commit và ngày mà ghi chú dừng lại; `400` khi giá trị không phải phiên bản, `503 CHANGELOG_UNAVAILABLE` khi bản build không có ghi chú đọc được ([phát hành](releases.vi.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — xoá trên bề mặt của người dùng; policy có thể hỏi hoặc từ chối |
-| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview? }` — chờ câu trả lời |
-| POST | `/conversations/{id}/messages/stream` | như trên, trả về dạng SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `error`, `done` |
+| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview?, turnScene? }` — chờ câu trả lời |
+| POST | `/conversations/{id}/messages/stream` | như trên, trả về dạng SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `turn-targets`, `error`, `done` |
 | POST | `/conversations/{id}/stop` | `{ source? }` — dừng câu trả lời đang viết; giữ phần đã viết, gắn nhãn đã dừng; trả về `{ stopped }` |
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, mỗi kiểu kèm `&limit=` | – một trang của hội thoại; xem [Đọc một hội thoại dài](#đọc-một-hội-thoại-dài) |
 | POST | `/conversations/{id}/questions/{questionId}/answer` | `{ text?, optionIds?, confirmed? }` |
@@ -313,7 +313,11 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `canvas.focus` | Mở riêng một mục: theo `canvasItemId`, hoặc theo mô tả trong `canvasQuery` ("ảnh hồi nãy") |
 | `canvas.select` | Chọn những gì `canvasQuery` nói: tên, số thứ tự đọc, một khoảng, một ngoại lệ ("2 đến 5 trừ 3") |
 | `canvas.back` | Quay lại mục đã xem trước đó |
-| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước |
+| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước. `canvasItemIds` có thể nói rõ các mục cần nhóm hoặc chọn, thay cho lựa chọn hiện tại hay lời nói. |
+| `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. Chỉ con người mới yêu cầu được. |
+| `lens.open`, `lens.close` | Đánh số mọi thứ đang thấy có thể mang số, và cất các số đi. Dùng được cả trong hội thoại, không cần canvas. |
+| `lens.choose` | Lấy `lensNumbers` làm toàn bộ lựa chọn cho nhóm số mà `lensId` chỉ tới. |
+| `lens.undo` | Trả lại lựa chọn trước |
 
 `experience.canvas` (mặc định bật; Settings › Trải nghiệm) tắt canvas. Mọi thứ trên đó được giữ nguyên, chat vẫn làm được
 mọi việc như trước, `/canvas` không còn được gợi ý, và câu có nhắc tới canvas được trả lời bằng cách bật lại.
@@ -323,11 +327,48 @@ mọi việc như trước, `/canvas` không còn được gợi ý, và câu c�
 
 | Module | Dùng để |
 |---|---|
-| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` liệt kê những gì đang hiện trên màn hình thành từng thứ: `ref` không đổi khi thu phóng, sắp lại hay vẽ lại một hàng, kèm nhãn, loại và khung theo toạ độ `viewport`, `canvas` hoặc `scene`. `boundsOf` tìm lại một thứ. Dùng được cho cả canvas và vùng cuộn của hội thoại. Widget tự đánh dấu các phần của mình bằng `data-semantic-node="loại:mã"`. |
+| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` liệt kê những gì đang hiện trên màn hình thành từng thứ: `ref` không đổi khi thu phóng, sắp lại hay vẽ lại một hàng, kèm nhãn, loại và khung theo toạ độ `viewport`, `canvas` hoặc `scene`. `boundsOf` tìm lại một thứ. Dùng được cho cả canvas và hội thoại cùng các widget đang mở trong đó; widget đang mở mới là đối tượng, không phải bản nằm trong tin nhắn. Widget tự đánh dấu các phần của mình bằng `data-semantic-node="loại:mã"`. |
 | `canvas/selection.ts` | Chọn theo khoảng, theo vùng khoanh và theo lời, chỉ dựa trên mã |
 | `canvas/reading-runs.ts` | Một thứ tự đọc duy nhất cho danh sách, số để nói, khoảng chọn và bàn phím |
 | `canvas/canvas-capture.ts` | `withoutChrome(canvas, take)` chạy `take` trong lúc viền chọn, tay nắm, số và thanh công cụ được ẩn |
 | `canvas/canvas-results.ts` | `thingKey` và `CanvasResult`: những gì đặt được lên canvas, mỗi thứ một định danh |
+| `workspace/turn-snapshot.ts` | Những gì trang này đang hiện, dưới dạng `TurnSnapshot`, và bộ nhớ ngắn về nó trong lúc micro đang mở |
+| `lens/lens-numbering.ts` | Những gì được đánh số và theo thứ tự nào |
+
+### Câu nói đang chỉ vào cái gì
+
+"Xóa cái bên trái", "compare this with the one before" và "mấy ảnh vừa chụp" nói về màn hình đúng lúc câu bắt đầu. Trang
+đang được nhìn cho biết trên đó có gì, còn node xác định người dùng muốn nói tới cái nào. Cấu trúc dữ liệu nằm trong
+[`turn-snapshot.ts`](../packages/contracts/src/turn-snapshot.ts).
+
+Bản ghi màn hình nêu trang, cảnh và phiên bản của cảnh, rồi từng thứ đang thấy theo mã đã lưu, tên, phiên bản và khung của
+nó, kèm lựa chọn hiện tại, mục đang mở, những gì vừa xem trước đó và những gì ghim vào tin nhắn. Trong đó không có hình
+ảnh, không có đường đi của con trỏ và không có gì từ clipboard. Bản ghi chỉ nằm trong bộ nhớ cho một câu và không bao giờ
+được lưu.
+
+| Cách | Đi như thế nào |
+|---|---|
+| Gõ | `turnScene: { version: 1, snapshot, captures }` trong thân tin nhắn, lấy đúng lúc gửi. Phần này không đọc được thì coi như trang không nói gì. |
+| Nói | `turnScene: { version: 1, clientId }` trong khung xác thực của `/voice`, và `turnSceneVersion: 1` trong `ready`. Node gửi `turn-scene-ask` kèm mẫu âm thanh mà tại đó tiếng nói bắt đầu, và trang trả lời `turn-scene` với những gì đã hiện lúc ấy. |
+| Bấm trong lúc nói | `turn-press` khi nút hoặc ngón tay nhấc lên đúng chỗ đã nhấn xuống, kèm số mẫu âm thanh trước và sau đó. Cuối câu, `turn-presses-ask` được trả lời bằng `turn-presses-sent`. Chỗ con trỏ đi qua hay dừng lại không bao giờ được gửi, và lần bấm từ trang khác không được gộp vào câu. |
+| Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. |
+
+`turn-targets`, là một khung trên `/voice` và một sự kiện của luồng tin nhắn, cho biết đã hiểu là cái nào và vì sao:
+`named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` hoặc `answered`, mạnh nhất đứng trước. Với
+`asking`, câu trả lời là một câu hỏi về đúng thứ còn thiếu, và một câu đáp như "số 2" sẽ làm tiếp câu ban đầu. Với `gone`,
+thứ đó không còn hoặc đã đổi, và không có gì khác được dùng thay cho nó.
+
+Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
+những thứ ấy. Lời còn đang được nhận dạng không làm gì cả, và một câu hay một bản ghi màn hình nhận lại lần nữa không được
+dùng lại.
+
+**Các số.** Chỉ con người mới bật, chọn, trả lại hay cất các số; `control_app` không làm được. Khi các số đang hiện, bản
+ghi màn hình có thêm `lens`: số nào nằm trên thứ nào, số đó còn đúng không, và đang chọn gì. "Lấy từ 3 tới 8 trừ số 6",
+"2 and 7", "thêm số 9" và "bỏ số 4" chỉ thay đổi lựa chọn. "Xóa số 2" là một việc làm với thứ đó và qua đúng các bước
+kiểm tra như "xóa cái này". Số không có, số nói hai lần, hoặc số mà thứ của nó đã đổi hay đã ra khỏi tầm nhìn đều bị từ
+chối kèm các số đang có, và không phần nào của câu được thực hiện. Một số không bao giờ chuyển sang thứ khác; đánh số
+lại sẽ tạo nhóm số mới. Nhiều nhất 99 thứ được đánh số. Những gì nằm bên trong một ứng dụng trong khung hay một hình vẽ
+thì không có số, và trang nói rõ điều đó. Không chụp hình và không hỏi model nào.
 
 ### Đọc một hội thoại dài
 

@@ -817,6 +817,24 @@ Gắn cụm “cái này” với lựa chọn, thiết bị, cảnh và phiên 
 
 Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ.
 
+### 7.5 Chỉ bằng lời, và các số trên màn hình
+
+Câu nói chỉ vào cái gì được chốt ngay khi câu bắt đầu. Clark đánh dấu lên chính thứ đó và nói lý do trong vài chữ (“bạn vừa bấm vào”, “bạn gọi bằng số”). Dấu tự mất sau sáu giây. Dấu được vẽ phía trên trang chứ không nằm trong trang, và không phải là thứ mà câu nói có thể chỉ vào.
+
+Khi chưa rõ là cái nào, Clark hỏi đúng một câu về phần còn thiếu và giữ nguyên phần còn lại. Mỗi lựa chọn có một số để bấm, gõ hoặc nói. Thứ không còn hoặc đã đổi thì được nói rõ là không còn. Clark không bao giờ lấy thứ gần nhất để thay vào.
+
+“Đánh số lên” hoặc “number everything” đặt số lên những gì đang thấy, cả trên canvas lẫn trong hội thoại:
+
+- các hàng và phần bên trong được đánh số trước, theo thứ tự đọc, rồi mới tới từng thứ trọn vẹn. Một phần có số viền đứt ở đầu xa, một thứ trọn vẹn có số viền liền ở góc;
+- số đi theo thứ của nó khi thứ đó di chuyển, và mất khi thứ đó đổi nội dung hoặc ra khỏi tầm nhìn. Các số đang hiện không dồn lại để lấp chỗ trống;
+- một thanh nhỏ cho biết đã chọn bao nhiêu, cùng các nút Hoàn tác, Dùng các mục này và Cất các số. Thanh này đứng vào chỗ thanh công cụ của canvas, và số nằm gần nó sẽ lùi xuống khi thứ mang số còn chỗ;
+- với trình đọc màn hình, các số là một danh sách được đọc theo thứ tự. Phím mũi tên, gõ số, phím cách, Shift để chọn một khoảng, hoàn tác và Escape đều dùng được. Trên màn hình cảm ứng, số của một thứ trọn vẹn rộng 44 px; số của một hàng giữ 24 px vì các hàng nằm sát nhau hơn bề ngang ngón tay;
+- chọn thì chỉ là chọn. Việc làm tiếp theo được yêu cầu bằng lời hoặc bằng nút, và được quyết định như mọi việc khác;
+- những gì bên trong một ứng dụng trong khung hay một hình vẽ thì không có số, và Clark nói rõ điều đó;
+- các số, dấu và thanh này không có trong bất kỳ hình chụp hay bản in nào của canvas.
+
+Không thêm gợi ý, hướng dẫn hay cài đặt cho phần này. Khi chưa chọn gì, thanh hiện một ví dụ về cách nói.
+
 ---
 
 ## 8. Widget UI architecture

@@ -836,6 +836,24 @@ Bind “this” to the selection, client, scene and revision at speech time. A l
 
 Interrupting speech stops playback. Cancelling a task names the run and reports the actual outcome. Keep emergency Stop separate and available through the host.
 
+### 7.5 Pointing with words, and numbers on the screen
+
+What a sentence points at is fixed when it begins. Clark marks the thing on the thing itself and says why in a few words ("you just pressed it", "you said its number"). The mark goes after six seconds. It is drawn over the page, never in it, and belongs to nothing a sentence can point at.
+
+When it is not clear which one is meant, Clark asks one question about the part that is missing and keeps the rest. Each candidate has a number that can be pressed, typed or said. A thing that is gone or has changed is named as gone. Clark never puts the nearest one in its place.
+
+“Đánh số lên” or “number everything” puts numbers on what is in view, on the canvas and in the conversation:
+
+- rows and sections inside things come first, in reading order, then the things themselves. A part has a dashed number at its far end, a whole thing a solid one on its corner;
+- a number stays with its thing while that moves and goes when it changes or leaves the view. Numbers already up never close the gap;
+- one small bar says how many are chosen and holds Undo, Use these and Close. It takes the place of the canvas's own bar, and a number near it moves down where its thing has room;
+- the numbers are one list for a screen reader, read in order. Arrows, a typed number, Space, Shift for a stretch, Undo and Escape all work. On touch the number of a whole thing is 44 px; a row's stays at 24 px, since rows stand closer together than a finger is wide;
+- choosing only chooses. What is done next is asked for in words or by a control, and is decided like any other action;
+- what is inside a framed app or a drawing has no number, and Clark says so;
+- numbers, marks and the bar are left out of every picture and print of the canvas.
+
+Do not add a hint, a tour or a setting for this. The empty bar shows one example of what to say.
+
 ---
 
 ## 8. Widget UI architecture

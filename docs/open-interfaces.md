@@ -87,8 +87,8 @@ The stable surface is the one `/openapi.json` describes:
 | GET | `/changelog?since=` | – — what this version of Clark changed, from the release notes embedded with the build (offline, read-only); `since` keeps the releases after a version such as `1.4`; a build run from source adds `notesCover`, the commit and date its notes reach; `400` for a value that is not a version, `503 CHANGELOG_UNAVAILABLE` when the build carries no readable notes ([releases](releases.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — person-owned deletion; policy may ask or refuse |
-| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview? }` — waits for the answer |
-| POST | `/conversations/{id}/messages/stream` | same, answered as SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `error`, `done` |
+| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview?, turnScene? }` — waits for the answer |
+| POST | `/conversations/{id}/messages/stream` | same, answered as SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `turn-targets`, `error`, `done` |
 | POST | `/conversations/{id}/stop` | `{ source? }` — stops the reply being written; keeps what was written, labelled as stopped; answers `{ stopped }` |
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, each with `&limit=` | – one page of the conversation; see [Reading a long conversation](#reading-a-long-conversation) |
 | POST | `/conversations/{id}/questions/{questionId}/answer` | `{ text?, optionIds?, confirmed? }` |
@@ -306,7 +306,11 @@ the agent's `control_app`:
 | `canvas.focus` | Shows one item on its own: `canvasItemId`, or what `canvasQuery` describes ("the photo from before") |
 | `canvas.select` | Chooses what `canvasQuery` says: names, places in reading order, a range, an exception ("2 to 5 except 3") |
 | `canvas.back` | Goes to the item before this one |
-| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back |
+| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back. `canvasItemIds` can say which items to group or choose, in place of the selection or the words. |
+| `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. Only a person can ask for it. |
+| `lens.open`, `lens.close` | Puts a number on everything in view that has one to take, and puts the numbers away. They work in the conversation too, without the canvas. |
+| `lens.choose` | Makes `lensNumbers` the whole choice for the numbers `lensId` names. |
+| `lens.undo` | Takes the last choice back |
 
 `experience.canvas` (on by default; Settings › Experience) turns it off. Everything on it is kept, chat does everything
 as before, `/canvas` is not suggested, and a sentence that names the canvas is answered with how to turn it on.
@@ -316,11 +320,46 @@ an export needs, so none of them reads the canvas's markup:
 
 | Module | Use |
 |---|---|
-| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` lists what is on screen as things: a `ref` that survives zoom, reflow and a redrawn row, a label, a kind and a rectangle in `viewport`, `canvas` or `scene` coordinates. `boundsOf` finds one again. It works on the canvas and on the conversation's scroller. A widget marks its own parts with `data-semantic-node="kind:id"`. |
+| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` lists what is on screen as things: a `ref` that survives zoom, reflow and a redrawn row, a label, a kind and a rectangle in `viewport`, `canvas` or `scene` coordinates. `boundsOf` finds one again. It works on the canvas and on the conversation with the widgets opened in it; an opened widget is the thing, not the copy of it in its message. A widget marks its own parts with `data-semantic-node="kind:id"`. |
 | `canvas/selection.ts` | Ranges, lassos and choices in words, over ids alone |
 | `canvas/reading-runs.ts` | The one reading order that the list, the spoken numbers, ranges and the keyboard share |
 | `canvas/canvas-capture.ts` | `withoutChrome(canvas, take)` runs `take` while outlines, handles, numbers and toolbars are hidden |
 | `canvas/canvas-results.ts` | `thingKey` and `CanvasResult`: what can be put on the canvas, under one identity |
+| `workspace/turn-snapshot.ts` | What this page shows, as a `TurnSnapshot`, and the short memory of it kept while the microphone is on |
+| `lens/lens-numbering.ts` | What gets a number and in which order |
+
+### What a sentence points at
+
+"Xóa cái bên trái", "compare this with the one before" and "mấy ảnh vừa chụp" are about the screen as it was when the
+sentence began. The page that was looked at says what was on it, and the node works out what was meant. The shapes are in
+[`turn-snapshot.ts`](../packages/contracts/src/turn-snapshot.ts).
+
+A snapshot names the page, the scene and its revision, and each visible thing by its stored id, name, revision and
+rectangle, with the selection, what was open, what was seen before and what is pinned to the message. It holds no
+picture, no pointer path and nothing from the clipboard. It is kept in memory for one sentence and is never stored.
+
+| Way | How it travels |
+|---|---|
+| Typed | `turnScene: { version: 1, snapshot, captures }` in the message body, taken as the message is sent. A body that does not read is treated as if the page had said nothing. |
+| Spoken | `turnScene: { version: 1, clientId }` in the `/voice` auth frame, and `turnSceneVersion: 1` in `ready`. The node sends `turn-scene-ask` with the audio sample at which speech began, and the page answers `turn-scene` with what it showed then. |
+| Pressed while speaking | `turn-press` when the button or finger comes up where it went down, with the audio samples before and after it. At the end of the sentence `turn-presses-ask` is answered by `turn-presses-sent`. Where the pointer passes or rests is never sent, and a press from another page is not joined to the sentence. |
+| Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. |
+
+`turn-targets`, a frame on `/voice` and an event of the message stream, says what was taken to be meant and why:
+`named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` or `answered`, strongest first. With
+`asking` the reply is one question about the one thing that is missing, and an answer such as "số 2" carries on with the
+sentence. With `gone` the thing is no longer there or was changed, and nothing else is used in its place.
+
+A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data
+about those things. Words still being recognised do nothing, and a sentence or a snapshot received again is not used again.
+
+**Numbers.** Only a person can put numbers up, choose, go back or put them away; `control_app` cannot. While they are
+up, the snapshot carries `lens`: which number is on which thing, whether it still stands, and what is chosen. "Lấy từ 3
+tới 8 trừ số 6", "2 and 7", "thêm số 9" and "bỏ số 4" change the choice and nothing else. "Xóa số 2" is an action on
+that thing and goes through the same checks as "xóa cái này". A number that is not there, said twice, or whose thing
+changed or left the view is refused with the numbers there are, and no part of the sentence is carried out. A number is
+never given to another thing; numbering again makes a new set. At most 99 things get a number. What is inside a framed
+app or a drawing has none, and the page says so. No picture is taken and no model is asked.
 
 ### Reading a long conversation
 
