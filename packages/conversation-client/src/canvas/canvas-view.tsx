@@ -34,6 +34,7 @@ import { toScene, type Camera, type Rect } from "./geometry.ts";
 import { groupBoxes, type GroupBox } from "./group-boxes.ts";
 import { activityOf, groupTitle, lookName, lookOf, stateSentence } from "./item-names.ts";
 import { LIVE_ZOOM } from "./live-budget.ts";
+import { useAboveComposer } from "./use-above-composer.ts";
 import { useCanvasKeys } from "./use-canvas-keys.ts";
 
 export interface CanvasViewProps {
@@ -53,6 +54,8 @@ export interface CanvasViewProps {
   onClose: () => void;
   /** Puts numbers on what is shown, to choose by. */
   onNumber: () => void;
+  /** What stands in the canvas's place on a screen too small for it: the same things as a list of work. */
+  phone?: ReactElement | undefined;
 }
 
 /** On screen, the least width a name can be read in. */
@@ -88,7 +91,7 @@ export function CanvasView(props: CanvasViewProps): ReactElement | null {
     const back = from instanceof HTMLElement && from !== document.body && from.isConnected && from.checkVisibility() ? from : undefined;
     (back ?? composerWrap.current?.querySelector<HTMLElement>("textarea"))?.focus({ preventScroll: true });
   }, [composerWrap, open]);
-  return open ? <OpenCanvas {...props} /> : null;
+  return open ? (props.phone ?? <OpenCanvas {...props} />) : null;
 }
 
 function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, replying, beside, onOpenConversation, onClose, onNumber }: CanvasViewProps): ReactElement {
@@ -126,27 +129,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
 
   /* ---------------------------------- where it is drawn ---------------------------------- */
 
-  /* Over the chat it ends where the composer and the trays above it begin, however tall the message being written is. */
-  useLayoutEffect(() => {
-    const frame = root.current;
-    const body = frame?.parentElement;
-    if (frame == null || body == null) return;
-    if (beside) {
-      frame.style.bottom = "";
-      return;
-    }
-    const measure = (): void => {
-      const below = [...body.children].filter((element) => element.matches(".cc-composer-wrap, .cc-desk, .cc-local-photos"));
-      const tops = below.map((element) => element.getBoundingClientRect()).filter((box) => box.height > 0).map((box) => box.top);
-      const bottom = body.getBoundingClientRect().bottom;
-      frame.style.bottom = `${String(Math.max(0, bottom - Math.min(bottom, ...tops)))}px`;
-    };
-    measure();
-    const watching = new ResizeObserver(measure);
-    for (const element of body.children) if (element !== frame) watching.observe(element);
-    watching.observe(body);
-    return () => watching.disconnect();
-  }, [beside]);
+  useAboveComposer(root, beside);
 
   useLayoutEffect(() => {
     const element = stage.current;

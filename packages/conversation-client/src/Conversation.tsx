@@ -82,6 +82,10 @@ import { useCanvas } from "./canvas/use-canvas.ts";
 import { readyAttachmentIds } from "./attachments.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { LensOverlay } from "./lens/lens-overlay.tsx";
+import { PhoneWork } from "./workspace/projection/phone-work.tsx";
+import { useScreenShape } from "./workspace/projection/screen-shape.ts";
+import { ScreensNotice } from "./workspace/projection/screens-notice.tsx";
+import { useScreens } from "./workspace/projection/use-screens.ts";
 import { TurnMarksView } from "./workspace/turn-marks.tsx";
 
 /**
@@ -192,6 +196,7 @@ export function Conversation({
   const waitingForNode = active === undefined;
 
   const canvas = useCanvas(client, initialConversationId, localeState.t);
+  const screenShape = useScreenShape();
   const turnScreen = useTurnScreen(client, canvas, localeState);
   const canvasReach = useMemo(() => ({ shownElsewhere: canvas.running }), [canvas.running]);
   const {
@@ -448,6 +453,19 @@ export function Conversation({
     t: localeState.t,
   });
 
+  /** Whether a notice could be shown outside this page, kept by the hook that shows them. */
+  const canNotify = useRef(false);
+  const screens = useScreens({
+    client,
+    clientId: canvas.clientId,
+    conversationId,
+    voice: voiceOpen || voiceOpening,
+    canNotify,
+    onLetGo: () => setVoiceOpen(false),
+    open: openVoice,
+  });
+  const { talk } = screens;
+
   const voiceReply = visibleVoiceReply(spoken, blocks);
   // Both streams follow the same reader's choice. A spoken reply never owns the typed send's busy state.
   useEffect(() => {
@@ -490,7 +508,7 @@ export function Conversation({
     // typed command, or the main agent's `control_app` - ensures a conversation exists first exactly as
     // clicking the button does. A surface that could not open is a failed run, not a done one.
     openVoice: async () => {
-      const failed = await openVoice();
+      const failed = await talk(openVoice);
       if (failed !== undefined) throw new Error(failed);
     },
     // "Dừng lại", typed or said, reaches the same call as the Stop button.
@@ -722,6 +740,7 @@ export function Conversation({
     client,
     t: localeState.t,
     windowMode,
+    screens: { tells: screens.tells, canNotify },
     // A notification leads to what it was about: the inbox opens on that notice or waiting item.
     onOpenInbox: (target) => appIntents.clickIntent("inbox.open", target === undefined ? undefined : { inboxTarget: target }),
     onNoticesArrived: (conversationIds) => {
@@ -747,6 +766,30 @@ export function Conversation({
     [noticeUndo, undoNoticeDismissal],
   );
 
+  const canvasView = {
+    controller: canvas.controller,
+    clientId: canvas.clientId,
+    home: canvasHome,
+    composerWrap,
+    voiceOpen,
+    replying: busy || awaited,
+    beside: canvas.place === "beside",
+    onOpenConversation,
+    onClose: canvas.controller.close,
+    onNumber: numberScreen,
+  };
+  // The canvas's place on a phone: the same work and things as a list, with the cards of this conversation in it.
+  const phoneWork =
+    screenShape === "phone" ? (
+      <PhoneWork
+        {...canvasView}
+        blockActions={blockActions}
+        onOpenWaiting={(target) => appIntents.clickIntent("inbox.open", { inboxTarget: target })}
+        mayLeave={canOpenOtherConversation(switchGuard)}
+        keepsCopy={client.isWebSession}
+      />
+    ) : undefined;
+
   return (
     <LocaleProvider value={localeState}>
     <AgentAvatarProvider profile={orbProfile}>
@@ -766,6 +809,7 @@ export function Conversation({
       data-window-mode={windowMode}
       data-policy-mode={policyMode}
       data-canvas-open={canvas.open ? canvas.place : undefined}
+      data-screen-shape={screenShape}
       {...(!voiceOpen && (heroPhase === "shown" || desktop.collapsed) ? localPhotos?.zone : {})}
       ref={shell}
       style={{ "--cc-orb-dock": "720px" } as CSSProperties}
@@ -875,18 +919,7 @@ export function Conversation({
           covered={canvas.open && canvas.place === "instead"}
           canvas={pinnedBeside}
         />
-        <CanvasView
-          controller={canvas.controller}
-          clientId={canvas.clientId}
-          home={canvasHome}
-          composerWrap={composerWrap}
-          voiceOpen={voiceOpen}
-          replying={busy || awaited}
-          beside={canvas.place === "beside"}
-          onOpenConversation={onOpenConversation}
-          onClose={canvas.controller.close}
-          onNumber={numberScreen}
-        />
+        <CanvasView {...canvasView} phone={phoneWork} />
         <LensOverlay lens={turnScreen.lens} onUse={canvas.open ? keepNumbered : undefined} />
 
         <TurnMarksView
@@ -939,9 +972,9 @@ export function Conversation({
             // on an empty draft and would otherwise leave focus on a control that does nothing.
             composerInput.current?.focus();
           }}
-          onOpenVoice={() => void openVoice()}
-          onOpenVoiceWithFiles={openVoiceWithFiles}
-          onOpenVoiceWithProject={openVoiceWithProject}
+          onOpenVoice={() => void talk(openVoice)}
+          onOpenVoiceWithFiles={(files) => void talk(() => openVoiceWithFiles(files))}
+          onOpenVoiceWithProject={() => void talk(openVoiceWithProject)}
           voiceOpening={voiceOpening || voiceOpen}
           photoVoiceClient={voiceOpening || voiceOpen ? undefined : client}
           photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: () => void appIntents.openSettings("ai") }}
@@ -1018,6 +1051,13 @@ export function Conversation({
           {appIntents.intentNotice}
         </p>
       )}
+
+      <ScreensNotice
+        screens={screens}
+        conversationId={conversationId}
+        onOpenConversation={canOpenOtherConversation(switchGuard) ? onOpenConversation : undefined}
+        onFailed={(reason) => appIntents.setIntentNotice(reason)}
+      />
 
       {appIntents.deletionQuestion !== undefined && (
         <section className="cc-intent-notice cc-delete-question" data-owner="host" data-host-card="approval" data-decision="pending" aria-label={localeState.t("intents.deletionQuestion")} aria-busy={appIntents.answeringDeletion}>

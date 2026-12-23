@@ -4,6 +4,7 @@ import { useT } from "../i18n/locale-context.tsx";
 import { SignIcon } from "./canvas-icons.tsx";
 import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
 import type { Canvas } from "./use-canvas.ts";
+import { useScreenShape } from "../workspace/projection/screen-shape.ts";
 
 /** Whether there is anything to go to: something on the canvas, or the canvas itself open. */
 const reachable = ({ offered, known, open }: Canvas): boolean => offered && (known > 0 || open);
@@ -16,8 +17,10 @@ const reachable = ({ offered, known, open }: Canvas): boolean => offered && (kno
  */
 export function CanvasMark({ canvas }: { canvas: Canvas }): ReactElement | null {
   const t = useT();
-  if (!reachable(canvas)) return null;
-  const label = t(canvas.open ? "canvas.tools.close" : "canvas.do.openCanvas");
+  // On a phone the same place is the list of work, which has something to say before anything is on the canvas.
+  const phone = useScreenShape() === "phone";
+  if (!reachable(canvas) && !(phone && canvas.offered)) return null;
+  const label = t(canvas.open ? "canvas.tools.close" : phone ? "phone.open" : "canvas.do.openCanvas");
   return (
     <button
       type="button"
@@ -29,7 +32,7 @@ export function CanvasMark({ canvas }: { canvas: Canvas }): ReactElement | null 
       data-canvas-mark="true"
       onClick={() => (canvas.open ? canvas.controller.close() : canvas.controller.open())}
     >
-      <SignIcon sign="map" size={15} />
+      <SignIcon sign={phone ? "list" : "map"} size={15} />
     </button>
   );
 }

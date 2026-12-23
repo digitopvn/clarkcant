@@ -93,6 +93,7 @@ import {
   memoryListSchema,
   noticeOperationResponseSchema,
   suggestionsResponseSchema,
+  workEntrySchema,
   type AppIntentDecision,
   type AppIntentKind,
   type AppIntentResolution,
@@ -120,6 +121,7 @@ import {
   type WidgetDevSessionCreate,
   type UnreadListingFields,
   type WidgetDevSessionView,
+  type WorkEntry,
   type Notice,
   compareReleaseVersions,
   memoryRecordSchema,
@@ -159,6 +161,7 @@ import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } 
 import { playVoicePreview } from "./voice-preview.ts";
 import { createMemoryApi, type MemoryApi } from "./memory/memory-api.ts";
 import { createSavedToolsApi, type SavedToolsApi } from "./saved-tools/saved-tools-api.ts";
+import { createScreensApi, type ScreensApi } from "./workspace/handoff.ts";
 import { createWorkspaceApi, type WorkspaceApi } from "./workspace/workspace-api.ts";
 
 import {
@@ -1154,6 +1157,11 @@ export class GatewayClient {
    * a call given up on here is safe to make again.
    */
   readonly workspace: WorkspaceApi = createWorkspaceApi((method, path, body, init) =>
+    this.#call(method, path, body, { ...init, signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
+  );
+
+  /** Where the person's other screens are, and how a conversation in progress moves to this one (`workspace/handoff.ts`). */
+  readonly screens: ScreensApi = createScreensApi((method, path, body, init) =>
     this.#call(method, path, body, { ...init, signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
   );
 
@@ -3551,6 +3559,15 @@ export class GatewayClient {
   /** The same, from the inbox's list of quieted kinds, for a kind with no notice left to act from. */
   removeNoticeSuppression(suppressionId: string): Promise<{ removed: true }> {
     return this.#call("DELETE", `/inbox/suppressions/${encodeURIComponent(suppressionId)}`);
+  }
+
+  /** Everything the node is working on, and what ended a short while ago. An entry this app cannot read is left out. */
+  async work(): Promise<WorkEntry[]> {
+    const body = await this.#call<{ work?: unknown }>("GET", "/work?includeFinished=1");
+    return (Array.isArray(body?.work) ? body.work : []).flatMap((entry) => {
+      const read = readNodeView(workEntrySchema, entry);
+      return read.success ? [read.data] : [];
+    });
   }
 
   /** Only a unique entry in the originating conversation can confirm the outcome of a background request. */

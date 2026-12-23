@@ -56,6 +56,8 @@ import { askedByKey } from "./turn-origin-words.ts";
 import { effectCategoryLabels } from "./inbox/inbox-model.ts";
 import { UnreadListingFieldsNote, readUnreadFields } from "./unread-listing-fields.tsx";
 import { WebsitePreview, type WebsitePreviewActions } from "./website-preview.tsx";
+import { useScreenShape } from "./workspace/projection/screen-shape.ts";
+import { NotShownHere, heldBack } from "./workspace/projection/shown-in-full.tsx";
 import { GitObservation, GitObservations, type GitObservationActions } from "./git-observations.tsx";
 import { ReadmePreview, type ReadmePreviewReader } from "./readme-preview.tsx";
 import { MESSAGES_EN, MESSAGES_VI, type MessageKey } from "./i18n/messages.ts";
@@ -1075,6 +1077,7 @@ export function ApprovalCardBlock({
   actions?: BlockActions;
 }): ReactElement | null {
   const t = useT();
+  const shape = useScreenShape();
   if (block.owner !== "host") return null;
   const description = typeof block.operationDescription === "string" ? block.operationDescription : "";
   const digest = typeof block.operationDigest === "string" ? block.operationDigest : "";
@@ -1089,6 +1092,9 @@ export function ApprovalCardBlock({
   const deciding = actions?.decidingApprovalId === approvalId && approvalId !== "";
   const decided = approvalId !== "" && actions?.decidedApprovals?.includes(approvalId) === true;
   const denied = decided && actions?.deniedApprovals?.includes(approvalId) === true;
+  // Without the operation itself there is only a sentence about it, and a phone has no room beside it to look further.
+  const missing = payload === undefined && decision === "pending" ? "description" : undefined;
+  const held = heldBack(shape, missing);
   const canDecide = decision === "pending" && !decided && approvalId !== "" && actions?.onApprovalDecide !== undefined;
   // How the card ended, from what this session decided first and then from the record; `undefined` while it still asks.
   const shownDecision: "granted" | "denied" | "expired" | undefined =
@@ -1138,7 +1144,8 @@ export function ApprovalCardBlock({
             {t("blocks.approval.onlyYouCanConfirm")}
           </p>
         ) : null}
-        {decision === "pending" && !decided ? <StandingAnswerNote digest={digest} /> : null}
+        {decision === "pending" && !decided && !held ? <StandingAnswerNote digest={digest} /> : null}
+        {decided ? null : <NotShownHere missing={missing} />}
         {decision === "pending" && !decided ? (
           <div className="cc-card-actions">
             {/*
@@ -1150,14 +1157,14 @@ export function ApprovalCardBlock({
               className="cc-action"
               data-emphasis="primary"
               data-approve={approvalId}
-              disabled={!canDecide || deciding}
+              disabled={!canDecide || deciding || held}
               onClick={() => actions?.onApprovalDecide?.({ approvalId, digest, decision: "granted" })}
             >
               {deciding ? t("blocks.approval.running") : t("blocks.approval.approveAndRun")}
             </button>
             <StandingAnswerButton
               digest={digest}
-              disabled={!canDecide || deciding}
+              disabled={!canDecide || deciding || held}
               onAnswer={(standing) => actions?.onApprovalDecide?.({ approvalId, digest, decision: "granted", standing })}
             />
             <button
