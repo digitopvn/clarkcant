@@ -219,7 +219,7 @@ export interface NodeServices {
    * fixture is otherwise a fixed sentence, and a browser journey that cannot say a command cannot test the command
    * path - which is what left phase 5's evidence unwritten.
    */
-  voiceFixture?: { setWords(words: string): void };
+  voiceFixture?: { setWords(words: string, once?: boolean): void };
 
   /**
    * A shorter lifetime for the frame grants this node mints, when it is running the frame-grant fixture.

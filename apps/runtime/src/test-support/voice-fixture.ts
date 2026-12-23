@@ -74,16 +74,19 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
    * sentence between utterances, which a browser journey cannot do because it cannot pause the capture stream.
    */
   readonly #words: () => string | undefined;
+  /** Say it once and then hear silence, as from a person who said one sentence. Otherwise every second says it again. */
+  readonly #once: boolean;
 
   readonly #transcriptListeners = new Set<(fragment: VoiceTranscriptFragment) => void>();
   readonly #activityListeners = new Set<(event: VoiceActivity) => void>();
   readonly #stateListeners = new Set<(state: VoiceState) => void>();
   readonly #audioListeners = new Set<(pcm16: Uint8Array) => void>();
 
-  constructor(options: { now?: () => Instant; words?: string | (() => string | undefined) } = {}) {
+  constructor(options: { now?: () => Instant; words?: string | (() => string | undefined); once?: boolean } = {}) {
     this.#now = options.now ?? nowInstant;
     const source = options.words ?? DEFAULT_USER_WORDS;
     this.#words = typeof source === "string" ? () => source : source;
+    this.#once = options.once ?? false;
   }
 
   /** Bytes of audio this fixture has accepted, so a caller can see whether capture worked. */
@@ -111,6 +114,7 @@ export class FixtureLiveAdapter implements VoiceProviderAdapter {
    */
   sendAudio(frame: Uint8Array): void {
     if (this.#muted || this.#disconnected || frame.byteLength === 0) return;
+    if (this.#once && this.#turnStartBytes > 0) return;
     if (this.#received === 0) {
       for (const listener of this.#activityListeners) listener({ kind: "start", sample: this.#turnStartBytes / 2 });
     }
