@@ -7,6 +7,7 @@ import { join } from "node:path";
 
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
+import { startOwnNode } from "./own-node.ts";
 import { paintMarked, rgbaPng, startFakeImageService, type FakeImageService } from "../../runtime/src/test-support/fake-image-service.ts";
 
 /**
@@ -134,6 +135,84 @@ test("with no image service set up, a typed command brightens at once and says w
   await page.keyboard.press("Escape");
   await page.locator("[data-photo-edit]").click();
   await expect.poll(() => shown(page)).toEqual({ bin: lit(BLUE, 10), sky: lit(BLUE, 10) });
+});
+
+test("beside a screenshot, words that do not name the photo reach Clark", async ({ page }) => {
+  const gateway = `http://127.0.0.1:${SHARED_PORT}`;
+  await open(page, gateway, tokenIn(join(process.cwd(), ".data", "e2e")));
+  await attach(page, gateway);
+  await type(page, "Tăng độ tương phản");
+  await expect(page.locator('[data-role="user"]').last()).toContainText("Tăng độ tương phản");
+  await expect(page.locator("[data-photo-editor]")).toHaveCount(0);
+});
+
+test("a photo held in a signed-in browser waits for its upload, then is edited through the service there", async ({ browser }) => {
+  test.setTimeout(120_000);
+  const service = await startFakeImageService({ render: (submission) => paintMarked(submission, GREEN, [1, 2, 3, 255]) });
+  const node = await startOwnNode("home-server", { CC_IMAGE_EDIT_FIXTURE: "1", CC_IMAGE_EDIT_FIXTURE_ORIGIN: service.origin });
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  try {
+    const page = await context.newPage();
+    const { links } = (await node.cli("web", "code")) as { links: string[] };
+    await page.goto(links[0]!);
+    const start = page.locator("[data-onboarding-start]");
+    await expect(start.or(page.locator("[data-composer]"))).toBeVisible({ timeout: 20_000 });
+    if (await start.isVisible()) await start.click();
+    const uploads: string[] = [];
+    page.on("request", (request) => { if (request.method() === "POST") uploads.push(new URL(request.url()).pathname); });
+
+    const source = scene();
+    await page.locator("[data-attachment-input]").setInputFiles(source);
+    await expect(page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "local");
+    await type(page, "Làm sáng ảnh này, xoá thùng rác bên cạnh");
+    // Neither uploaded nor sent to Clark as a message: the person is told what the edit waits for.
+    await expect(page.locator("[data-photo-choose]")).toContainText("Ảnh này chưa được tải lên");
+    await expect(page.locator("[data-composer]")).toHaveValue("Làm sáng ảnh này, xoá thùng rác bên cạnh");
+    expect(uploads.filter((path) => path === "/attachments" || path.endsWith("/messages"))).toEqual([]);
+
+    await page.locator("[data-transfer-upload]").click();
+    await expect(page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "ready");
+    await page.locator("[data-photo-edit]").click();
+    const editor = page.locator("[data-photo-editor]");
+    await expect(editor.locator("[data-photo-brightness]")).toHaveValue("10");
+    await editor.locator("[data-photo-service-settings]").click();
+    const settings = page.locator('[data-photo-edits-settings="true"]');
+    await settings.locator("[data-photo-edits-key]").fill(KEY);
+    await settings.locator("[data-photo-edits-save-key]").click();
+    await expect(settings.locator('[data-photo-edits-key="saved"]')).toHaveValue("");
+    await page.keyboard.press("Escape");
+
+    await page.locator("[data-photo-edit]").click();
+    await editor.locator("[data-photo-remove]").click();
+    await markBin(editor);
+    // Two presses in one breath are one paid request.
+    await editor.locator("[data-photo-service-allow]").dblclick();
+    await editor.locator("[data-photo-result] [data-photo-adopt]").click();
+    await expect.poll(() => shown(page)).toEqual({ bin: GREEN, sky: lit(BLUE, 10) });
+    await editor.locator("[data-photo-undo]").click();
+    await expect.poll(() => shown(page)).toEqual({ bin: lit(RED, 10), sky: lit(BLUE, 10) });
+    expect(service.submissions).toHaveLength(1);
+    await expect(page.locator('[data-role="user"]')).toHaveCount(0);
+
+    // Nothing of the key or the picture is in what the node printed.
+    expect(node.output()).toContain("listening on");
+    expect(node.output()).not.toContain(KEY);
+    expect(node.output()).not.toContain(service.submissions[0]!.image.toString("base64").slice(0, 60));
+
+    // Over plain http from another computer a browser withholds what the editor is built on. It says that, not that the file is bad.
+    const insecure = await context.newPage();
+    await insecure.addInitScript(() => {
+      Object.defineProperty(window, "isSecureContext", { value: false });
+      Object.defineProperty(Crypto.prototype, "subtle", { value: undefined });
+    });
+    await insecure.goto(node.origin);
+    await insecure.locator("[data-photo-edits-open]").first().click();
+    await expect(insecure.locator("[data-photo-error]")).toContainText("HTTPS");
+  } finally {
+    await context.close();
+    await node.stop();
+    await service.close();
+  }
 });
 
 test.describe("with a service", () => {
@@ -391,7 +470,7 @@ test.describe("with a service", () => {
     await page.reload();
     await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
     const { attachmentId, digest } = await attach(page, OWN_GATEWAY);
-    await type(page, "Remove the trash can");
+    await type(page, "Remove the trash can from this photo");
     const editor = page.locator("[data-photo-editor]");
     await markBin(editor);
     service.onSubmit = "drop";

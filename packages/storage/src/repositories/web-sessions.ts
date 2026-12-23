@@ -135,3 +135,14 @@ export function endWebSession(
     .run(input.at, input.reason, input.sessionId, input.principalId);
   return Number(result.changes) > 0;
 }
+
+/** The seal this database was last kept with, or `undefined` for one that never had a browser let in. */
+export function webSessionSeal(db: Database, principalId: string): string | undefined {
+  return oneRow<{ seal: string }>(db, "SELECT seal FROM web_session_seals WHERE principal_id = ?", principalId)?.seal;
+}
+
+export function keepWebSessionSeal(db: Database, principalId: string, seal: string): void {
+  db.prepare(
+    "INSERT INTO web_session_seals (principal_id, seal) VALUES (?, ?) ON CONFLICT (principal_id) DO UPDATE SET seal = excluded.seal",
+  ).run(principalId, seal);
+}
