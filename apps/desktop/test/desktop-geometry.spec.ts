@@ -11,6 +11,7 @@ import {
   regionObstruction,
   resolveRegion,
   sceneRevision,
+  withPixelOrigins,
 } from "../src/desktop-geometry.mjs";
 
 /**
@@ -253,6 +254,17 @@ describe("pairing displays with monitors", () => {
     expect(placeDisplays([described(rect(0, 0, 1280, 800), 1)], [rect(50, 0, 1280, 800)])).toEqual([]);
     expect(placeDisplays([described(rect(0, 0, 853, 533), 1.5)], undefined)).toEqual([]);
     expect(placeDisplays([described(rect(0, 0, 0, 0), 1)], undefined)).toEqual([]);
+  });
+
+  it("trusts neither of two displays in different places that claim the same monitor", () => {
+    const monitors = [rect(0, 0, 1920, 1080), rect(1920, 0, 1920, 1080)];
+    const first = described(rect(0, 0, 1920, 1080), 1, { x: 0, y: 0 });
+    const second = { ...described(rect(1920, 0, 1920, 1080), 1, { x: 0, y: 0 }), id: 6 };
+    expect(placeDisplays([first, second], monitors)).toEqual([]);
+    // A mirrored display is one place shown twice.
+    expect(placeDisplays([first, { ...first, id: 6 }], monitors)).toHaveLength(2);
+    const asked = withPixelOrigins([first, second], ({ x, y }) => ({ x, y }));
+    expect(placeDisplays(asked, monitors).map((place) => [place.id, place.pixelBounds.x])).toEqual([["5", 0], ["6", 1920]]);
   });
 
   it("trusts whole scales where the system places windows in points", () => {

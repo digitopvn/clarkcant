@@ -1,4 +1,4 @@
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -52,6 +52,14 @@ describe("what handles hold", () => {
     const described = handles.describe(kept.ok ? kept.handle : "");
     expect(described).toMatchObject({ ok: true, ref: { label: "a b (6)", revision: `text:${digestOf(Buffer.from("bí mật"))}` } });
     expect(JSON.stringify(described)).not.toContain("mật");
+  });
+
+  // Some files on Linux say they hold nothing and never end; reading one to its end would use up all memory.
+  it.runIf(process.platform === "linux")("reads no more of a file than it says it holds", async () => {
+    const readSoFar = async () => Number(/rchar: (\d+)/u.exec(await readFile("/proc/self/io", "utf8"))?.[1]);
+    const before = await readSoFar();
+    expect(await createDesktopHandles().rememberFile("/proc/self/smaps", {})).toEqual({ ok: false, skipped: "not-a-file" });
+    expect((await readSoFar()) - before).toBeLessThan(4_096);
   });
 });
 

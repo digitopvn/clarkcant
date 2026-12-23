@@ -1978,6 +1978,9 @@ export const MIGRATIONS: readonly Migration[] = [
      * Only hashes are kept: a copy of this database cannot be used to sign in, and a code or a cookie cannot be read
      * back out of it. A session that ended keeps its row and its reason for a while, so the browser that comes back
      * with it is told it was revoked rather than that it never existed.
+     *
+     * The seal is what the node last wrote beside this database (`web-session-seal.ts` in the runtime). When the two
+     * disagree this is a copy, and the sessions in it may have been ended since.
      */
     version: 49,
     name: "web_sessions",
@@ -2006,6 +2009,10 @@ export const MIGRATIONS: readonly Migration[] = [
           ended_reason TEXT
         );
         CREATE INDEX web_sessions_open ON web_sessions (principal_id, ended_at, last_seen_at);
+        CREATE TABLE web_session_seals (
+          principal_id TEXT PRIMARY KEY,
+          seal TEXT NOT NULL
+        );
       `);
     },
   },

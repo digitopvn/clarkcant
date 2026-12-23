@@ -40,7 +40,7 @@ export const SENSITIVE_APPS = Object.freeze([
   "seahorse", "gcrprompter", "pinentry", "polkit", "lxqtpolicykit", "kwalletmanager", "orgkdepolkit", "orggnomeseahorse",
 ]);
 
-const plain = (name) => name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+const plain = (name) => name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /** Whether an app's windows are never read or pictured. @param {string} app @param {readonly string[]} [excluded] */
 export function isSensitiveApp(app, excluded = []) {
@@ -80,11 +80,11 @@ export function createDesktopSystem(input) {
     connections.delete(undefined);
     return {
       ...found,
-      windows: found.windows.map(({ pid, connection, ...window }) => ({
+      windows: found.windows.map(({ pid, connection, bundle, ...window }) => ({
         ...window,
         // A dialog or tooltip of Clark's may carry no process id, but it comes from the same process or connection.
         own: pid === ownPid || ids.has(window.id) || (connection !== undefined && connections.has(connection)),
-        sensitive: isSensitiveApp(window.app, excluded()),
+        sensitive: isSensitiveApp(window.app, excluded()) || isSensitiveApp(bundle ?? ""),
         ...(connection === undefined ? {} : { connection }),
       })),
     };
@@ -136,9 +136,9 @@ export function createDesktopSystem(input) {
     }
     known.selection = answer.ok ? "ok" : answer.refused;
     if (!answer.ok) return answer;
-    const { source, files = [], folders = 0, virtual = 0, text = "", severalTabs, secret } = answer.found;
+    const { source, bundle = "", files = [], folders = 0, virtual = 0, text = "", severalTabs, secret } = answer.found;
     if (answer.found.text !== undefined) known.text = "ok";
-    if (secret === true || isSensitiveApp(source?.app ?? "", excluded())) return { ok: false, refused: "SENSITIVE_SURFACE" };
+    if (secret === true || isSensitiveApp(source?.app ?? "", excluded()) || isSensitiveApp(bundle)) return { ok: false, refused: "SENSITIVE_SURFACE" };
     if (severalTabs === true) return { ok: false, refused: "SEVERAL_TABS" };
     if (source === undefined || (files.length === 0 && folders === 0 && virtual === 0 && text.trim() === "")) {
       return { ok: false, refused: "NOTHING_SELECTED" };

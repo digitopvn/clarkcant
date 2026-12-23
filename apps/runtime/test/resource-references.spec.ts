@@ -133,6 +133,13 @@ describe("using a reference", () => {
   });
 });
 
+describe("the references a running node has", () => {
+  it("are the same ones for every module, whichever part of the runtime it was handed", () => {
+    const { runtime } = boot("a");
+    expect(resourceReferencesOf({ db: runtime.db, identity: runtime.identity })).toBe(resourceReferencesOf(runtime));
+  });
+});
+
 describe("two computers that hold something by the same name", () => {
   it("never resolve each other's references", () => {
     const [left, right] = [boot("left"), boot("right")];

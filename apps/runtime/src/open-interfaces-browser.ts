@@ -17,7 +17,7 @@ export const BROWSER_SESSIONS = {
   code: { uses: 1, minutes: WEB_SIGN_IN_CODE_TTL_MS / 60_000 },
   lifetime: { idleDays: WEB_SESSION_IDLE_MS / DAY_MS, absoluteDays: WEB_SESSION_ABSOLUTE_MS / DAY_MS },
   // A browser holds neither the node's token nor anything a script on another site can use.
-  credential: "an HttpOnly cookie together with a page proof sent as the bearer; neither works alone",
+  credential: "an HttpOnly cookie together with a page proof sent as the bearer; the cookie is the secret, since GET /web-session answers it with the proof",
 } as const;
 
 interface Helpers {
