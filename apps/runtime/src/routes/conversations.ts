@@ -1894,7 +1894,10 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     // `window=latest`, and scrolling back asks with `before`.
     const asked = parseTimelinePageQuery(request.query);
     if (!asked.ok) return fail(400, "INVALID_SCHEMA", asked.message);
-    return json(200, buildTimeline(services, { conversationId, page: asked.page, limit: asked.limit }));
+    // Whether an answer is being written now, so a page that did not ask for it — a second browser, one that was
+    // reloaded — says so and waits, rather than showing a question nobody seems to have answered.
+    const replying = services.turnControl?.running().includes(conversationId) === true;
+    return json(200, { ...buildTimeline(services, { conversationId, page: asked.page, limit: asked.limit }), replying });
   }
 
   // /conversations/:id/widgets/:instanceId/actions

@@ -9,6 +9,17 @@ cùng một bước onboarding tương tác: `tools/setup.mjs`.
 > Đây vẫn là bản bootstrap, chưa phải bản phát hành. Những gì chạy được và chưa chạy được được
 > ghi trong [README](../README.md) và [bảng conformance](conformance-traceability.md).
 
+## Chọn cách cài nào
+
+| Bạn muốn | Cách cài | Công việc và tệp nằm ở đâu |
+|---|---|---|
+| Clark trên một máy, chỉ mình bạn dùng | [Một máy tính riêng](#một-máy-tính-riêng) | Trên máy đó. Bên ngoài không kết nối vào được. |
+| Clark trên máy chủ, dùng từ trình duyệt bất kỳ | [Máy chủ không màn hình và trình duyệt](#máy-chủ-không-màn-hình-và-trình-duyệt) | Trên máy chủ. Trình duyệt chỉ giữ phiên đăng nhập, không giữ gì khác. |
+| Một máy chủ làm việc được cả trên các máy khác của bạn | [Máy chủ và các máy đã ghép đôi](#máy-chủ-và-các-máy-đã-ghép-đôi) | Cuộc trò chuyện ở máy chủ. Mỗi máy giữ tệp, khoá và quyền của riêng mình. |
+
+Trong cả ba cách, node tự phục vụ trang giao diện, khởi động mà không cần màn hình, thiết bị âm thanh, GPU hay
+Electron, và chỉ nhận kết nối từ chính máy đang chạy nó cho tới khi bạn cho phép khác đi.
+
 ## Yêu cầu
 
 | Thành phần | Chạy local | Chạy Docker | Ghi chú |
@@ -84,21 +95,100 @@ DEEPSEEK_API_KEY=... node tools/setup.mjs --yes --mode docker \
 Với `--yes`, key được đọc từ biến môi trường của provider nên không phải xuất hiện trên dòng
 lệnh. `node tools/setup.mjs --help` liệt kê mọi tuỳ chọn; `--dry-run` chỉ in tóm tắt.
 
-## Chạy local
+## Một máy tính riêng
 
 ```sh
 node apps/runtime/src/main.ts --data-dir ./.data --label "my clark" --port 8765
+pnpm clarkcant web code --data-dir ./.data    # ở terminal khác
 ```
 
-Node chỉ phục vụ gateway (`/health`, API, runtime widget), không phục vụ giao diện. Kiểm tra bằng
-`curl http://127.0.0.1:8765/health`, rồi mở web client ở terminal khác:
+Lệnh thứ hai in ra một liên kết để một trình duyệt đăng nhập. Mở liên kết đó, trình duyệt sẽ giữ phiên đăng nhập;
+[Cho trình duyệt đăng nhập và đăng xuất](#cho-trình-duyệt-đăng-nhập-và-đăng-xuất) nói rõ phiên kéo dài bao lâu. Node tự
+phục vụ trang giao diện khi web client đã được build; onboarding làm việc này, hoặc tự chạy `pnpm run build`. Dùng
+`curl http://127.0.0.1:8765/health` để biết node có đang chạy không.
 
-```sh
-pnpm dev:web    # mở http://127.0.0.1:5173/?gateway=http://127.0.0.1:8765
-```
+Đây cũng là cách dùng hoàn toàn trên máy của bạn, và không cần gì thêm: node nghe ở `127.0.0.1`, không cần tài khoản,
+tên miền hay mở cổng nào. Chỉ những gì bạn tự thiết lập mới gửi dữ liệu ra ngoài, chẳng hạn câu hỏi gửi tới nhà cung cấp
+model bạn đã chọn và lời gọi tới các dịch vụ bạn kết nối.
 
-Bearer token nằm trong `./.data/identity.json` (trường `localToken`). Node mặc định chỉ bind
-loopback và từ chối bind địa chỉ công khai nếu thiếu `--allow-public-bind`.
+## Máy chủ không màn hình và trình duyệt
+
+Clark chạy trên máy chủ, còn bạn dùng Clark từ trình duyệt trên máy tính hay điện thoại bất kỳ. Đóng trình duyệt thì
+công việc vẫn chạy tiếp, và một trình duyệt khác đã đăng nhập sẽ tiếp tục được.
+
+1. Cài trên máy chủ bằng [installer](#cài-nhanh-bằng-một-lệnh), [một checkout](#từ-một-checkout-có-sẵn) hoặc
+   [Docker](#chạy-bằng-docker). Chạy node bằng một người dùng thường, dưới trình quản lý dịch vụ của hệ điều hành để nó
+   tự chạy lại sau khi máy khởi động lại.
+2. Chọn cách trình duyệt tới được node:
+
+   | Đường vào | Khởi động node với | Cần biết |
+   |---|---|---|
+   | Đường hầm SSH | không cần gì thêm | Trên máy của bạn: `ssh -L 8765:127.0.0.1:8765 you@server`. Mạng của máy chủ không có thêm cổng nào mở. |
+   | HTTPS phía trước | `--public-origin https://clark.example.com`, hoặc `CC_PUBLIC_ORIGIN` | TLS kết thúc ở một proxy trên máy chủ. Proxy phải giữ nguyên header `Host`, nâng cấp được WebSocket và không giữ lại câu trả lời để gửi một lần. Đừng mở cổng của chính node ra mạng. [Cách cài Docker với tên miền](#vps-với-tên-miền-và-https) làm sẵn tất cả. |
+   | Mạng riêng như VPN | `--host <địa chỉ của máy chủ trên mạng đó> --trusted-network` | Node không mã hoá; mạng phải làm việc đó. Trình duyệt chỉ cho dùng micro và nút sao chép qua HTTPS hoặc trên chính máy chạy Clark, nên muốn nói chuyện thì cần một trong hai cách trên. |
+
+3. Trên máy chủ, chạy `clarkcant web code` rồi mở liên kết nhận được trong trình duyệt của bạn. Nếu đường hầm dùng cổng
+   khác trên máy của bạn, hãy nêu địa chỉ sẽ mở: `clarkcant web code --origin http://127.0.0.1:9000`. Với mạng riêng, hãy
+   cho lệnh biết node nghe ở đâu: `clarkcant web code --url http://<địa chỉ của máy chủ trên mạng đó>:8765`.
+
+Với mọi địa chỉ khác, node từ chối khởi động và nói rõ nên dùng cách nào. `--allow-public-bind` vẫn cho node khởi động,
+dành cho container có cổng chỉ publish trên loopback; khi đó trình duyệt chỉ đăng nhập được ở địa chỉ loopback.
+
+Cài đặt → Thiết bị & Giọng nói liệt kê cái gì ở máy nào. Máy chủ có thư mục dự án, lệnh, terminal và model. Trình duyệt
+có những gì thiết bị của bạn có: micro, bộ nhớ tạm, chọn tệp, thông báo. Khi thiếu thứ gì, danh sách nói rõ và chỉ cách
+làm khác.
+
+Tệp trên máy của bạn chỉ nằm trong trình duyệt cho tới khi bạn gửi. Trước đó, Clark cho xem tệp, tên máy chủ mà tệp sẽ
+tới, rằng chỉ cuộc trò chuyện này dùng tệp, và dung lượng. Có thể huỷ khi đang tải lên giữa chừng, và máy chủ không giữ
+lại gì. Nếu trang bị mở lại trước khi gửi, phần chữ vẫn còn, còn tệp thì cần chọn lại. Đường dẫn bạn gõ, như
+`C:\Users\me\report.pdf`, không bị đem đi tìm trên máy chủ.
+
+## Cho trình duyệt đăng nhập và đăng xuất
+
+| Lệnh, trên máy chạy Clark | |
+|---|---|
+| `clarkcant web code [--label <tên>]` | một liên kết và một mã cho một trình duyệt đăng nhập: một lần, trong 10 phút |
+| `clarkcant web sessions` | các trình duyệt đang đăng nhập, kèm tên và lần dùng gần nhất |
+| `clarkcant web revoke <id>` | đăng xuất một trình duyệt |
+| `clarkcant web revoke --all` | đăng xuất mọi trình duyệt |
+
+Từ một checkout, chạy các lệnh này bằng `pnpm clarkcant`. Thêm `--data-dir` của node, và thêm `--url` nếu node không nghe
+ở `http://127.0.0.1:8765`.
+
+- Trình duyệt bị đăng xuất sau 7 ngày không dùng, và sau 30 ngày trong mọi trường hợp.
+- Đăng xuất một trình duyệt sẽ đóng ngay những gì nó đang mở: câu trả lời đang viết, giọng nói và terminal. Công việc
+  vẫn còn trên node.
+- Cài đặt → Thiết bị & Giọng nói cũng liệt kê và đăng xuất được các trình duyệt này. Mã mới chỉ lấy được bằng lệnh.
+- Nếu mã bị từ chối vì đã được dùng mà không phải bạn dùng, hãy chạy `clarkcant web revoke --all`.
+
+Token trong `<data-dir>/identity.json` (trường `localToken`) là khoá riêng của chủ máy, dùng cho dòng lệnh và
+[API](open-interfaces.vi.md). Token này không hết hạn, nên đừng đưa cho trình duyệt hay đặt vào liên kết. Ai đọc được thư
+mục dữ liệu thì làm được mọi việc như chủ máy.
+
+## Máy chủ và các máy đã ghép đôi
+
+Máy chủ không mở được thư mục hay ứng dụng trên laptop của bạn. Muốn vậy, hãy chạy một node trên laptop rồi ghép đôi hai
+node. Cuộc trò chuyện vẫn ở máy chủ; mỗi máy giữ tệp, khoá và quyền của mình, và chỉ làm những gì chủ của máy đó đã cho
+phép máy kia.
+
+- Cài từng máy như trên, mỗi máy một thư mục dữ liệu riêng. Đừng chép thư mục dữ liệu của node này sang một máy khác chạy
+  song song: cả hai sẽ cùng nhận là một node.
+- Mỗi node phải tới được địa chỉ của node kia. Hãy đặt cả hai vào cùng một mạng riêng và khởi động mỗi node với
+  `--host <địa chỉ của máy đó trên mạng> --trusted-network`. Địa chỉ `https://` cũng được chấp nhận, nhưng việc ghép đôi
+  qua địa chỉ như vậy chưa được kiểm thử.
+- Ghép đôi chưa có màn hình hay lệnh riêng. Các route `/peers` của node làm việc này và phải có script gọi chúng;
+  [runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô tả từng bước. Hãy so sánh fingerprint trên cả hai máy trước khi xác
+  nhận.
+- Để thôi tin một máy, chạy `clarkcant api POST /peers/<nodeId>/revoke`. `clarkcant api GET /peers` liệt kê các id.
+
+Việc ghép đôi đã được kiểm thử giữa hai node trên cùng một máy. Hai máy tính riêng biệt thì chưa;
+[bảng conformance](conformance-traceability.md) ghi rõ điều này.
+
+## Khi làm việc với giao diện
+
+`pnpm dev:web` phục vụ trang từ mã nguồn ở `http://127.0.0.1:5173`, để sửa chính giao diện. Đó là một origin khác nên mã
+đăng nhập không dùng được ở đây. Hãy mở với `?gateway=http://127.0.0.1:8765&token=<localToken>` và một node dành cho phát
+triển; trang gỡ cả hai khỏi địa chỉ khi tải xong.
 
 Widget mở trong các frame do node phục vụ, và chỉ node mới được nhúng chúng, trừ khi
 `CC_APP_ORIGIN` khai báo origin của giao diện. Bước setup local ghi `CC_APP_ORIGIN=http://127.0.0.1:5173`
@@ -124,15 +214,17 @@ Template: [`docker-compose.yml`](../docker-compose.yml),
 ```sh
 node tools/setup.mjs --mode docker
 docker compose up -d
-docker compose exec clarkcant cat /data/identity.json   # bearer token
+docker compose exec clarkcant clarkcant web code    # liên kết để một trình duyệt đăng nhập
 docker compose logs -f clarkcant
 ```
 
 - Cổng chỉ publish trên `127.0.0.1`. Node trong container bind `0.0.0.0` vì loopback của
-  container không truy cập được từ host; chính địa chỉ publish giữ node ở chế độ riêng tư.
+  container không truy cập được từ host; chính địa chỉ publish giữ node ở chế độ riêng tư. Publish ở địa chỉ
+  khác cũng không cho trình duyệt đăng nhập ở đó.
+- Nếu publish cổng khác, hãy nêu cổng đó: `clarkcant web code --origin http://127.0.0.1:<cổng>`.
 - `.env` được đọc lúc chạy qua `env_file`, không bao giờ nằm trong image (`.dockerignore` loại nó).
 - Dữ liệu (danh tính, database, blob, transcript) nằm trong volume `clarkcant-data`. Mất volume là
-  mất danh tính node; sao lưu nó trước khi xoá hay di chuyển.
+  mất danh tính node; [sao lưu](#sao-lưu-và-khôi-phục) nó trước khi xoá hay di chuyển.
 
 ### VPS với tên miền và HTTPS
 
@@ -144,8 +236,15 @@ docker compose logs -f clarkcant
    docker compose -f docker-compose.yml -f docker/compose.public.yml up -d
    ```
 
-Overlay này gỡ cổng của node khỏi host và chỉ cho vào qua Caddy (TLS tự cấp và tự gia hạn). Mọi
-route trừ `/health` vẫn yêu cầu bearer token; TLS bảo vệ token trên đường truyền.
+4. Cho trình duyệt của bạn đăng nhập bằng liên kết mà lệnh này in ra:
+
+   ```sh
+   docker compose -f docker-compose.yml -f docker/compose.public.yml exec clarkcant clarkcant web code
+   ```
+
+Overlay này gỡ cổng của node khỏi host và chỉ cho vào qua Caddy (TLS tự cấp và tự gia hạn). Nó cũng cho node biết địa
+chỉ công khai của mình (`CC_PUBLIC_ORIGIN`), nơi duy nhất trình duyệt đăng nhập được. Ai cũng tải được trang ở đó; còn
+đọc hay làm bất cứ việc gì thì cần một trình duyệt đã đăng nhập hoặc token của chủ máy.
 
 ## Cập nhật
 
@@ -154,6 +253,10 @@ git pull
 node tools/setup.mjs            # giữ nguyên .env, cài lại phụ thuộc hoặc dựng lại image
 docker compose up -d --build    # với Docker
 ```
+
+[Sao lưu](#sao-lưu-và-khôi-phục) trước, rồi khởi động lại node. Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
+trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và bản cũ không nhận ra database
+mới hơn nó, nên muốn quay lại bản cũ thì phải khôi phục bản sao lưu đã tạo trước khi cập nhật.
 
 Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật và chưa có bản phát hành nào. Cách đánh phiên
 bản, kênh stable và beta, và các bản phát hành có ký số đang được lên kế hoạch được mô tả ở [phát hành](releases.vi.md).
@@ -165,6 +268,43 @@ hành mới nhất không được liệt kê. Bản clone nông (`git clone --d
 chú đã commit kèm bản checkout cho đến khi chạy `git fetch --unshallow --tags`; trình cài đặt clone với
 `--filter=blob:none` để tránh điều đó. Chi tiết: [phát hành](releases.vi.md#changelog-trong-clark).
 
+## Sao lưu và khôi phục
+
+Một node chính là thư mục dữ liệu của nó: `identity.json` (đây là node nào, và token của chủ máy), `node.sqlite` (cuộc trò
+chuyện, công việc, cài đặt, các khoá bạn đưa cho Clark trong ứng dụng), `blobs` (tệp bạn đã gửi) và `sessions`. Khoá của
+nhà cung cấp nhập khi onboarding nằm trong `.env` ở checkout. Bản sao lưu chứa tất cả ở dạng đọc được, nên hãy mã hoá và
+giữ riêng cho mình. Các thư mục dự án mà Clark làm việc không nằm trong đó.
+
+Dừng node trước. Database được chép trong lúc node đang ghi có thể mở được bình thường mà nội dung vẫn sai.
+
+```sh
+# Từ checkout, khi node đã dừng; .data là --data-dir của node
+(umask 077 && tar -czf ../clarkcant-backup.tgz .data .env)
+
+# Với Docker
+docker compose stop clarkcant
+(umask 077 && docker compose run --rm -T --entrypoint tar clarkcant -czf - -C /data . > ../clarkcant-data.tgz)
+docker compose start clarkcant
+```
+
+Với Docker, hãy giữ thêm một bản của `.env`. Trên Windows, chạy lệnh `tar` mà không cần `umask`.
+
+Để khôi phục, giải nén vào một thư mục dữ liệu trống rồi khởi động đúng phiên bản Clark đó hoặc bản mới hơn:
+
+```sh
+# Từ checkout
+tar -xzf ../clarkcant-backup.tgz
+
+# Với Docker, vào một volume mới
+docker compose run --rm -T --entrypoint tar clarkcant -xzf - -C /data < ../clarkcant-data.tgz
+docker compose up -d
+```
+
+- **Đăng xuất mọi trình duyệt sau khi khôi phục:** `clarkcant web revoke --all`. Bản sao vẫn nhớ các phiên đăng nhập có
+  lúc nó được tạo, kể cả những trình duyệt bạn đã đăng xuất sau đó.
+- **Đừng bao giờ chạy bản gốc và bản sao cùng lúc.** Với trình duyệt của bạn và với các máy đã ghép đôi, chúng là cùng một
+  node.
+
 ## Xử lý sự cố
 
 | Hiện tượng | Nguyên nhân và cách xử lý |
@@ -173,7 +313,11 @@ chú đã commit kèm bản checkout cho đến khi chạy `git fetch --unshallo
 | `corepack enable` thất bại | Cần quyền ghi vào thư mục Node: chạy bằng `sudo` (macOS/Linux) hoặc PowerShell quyền admin. |
 | `pnpm install` từ chối một gói mới | Chính sách `minimumReleaseAge` (24 giờ) trong `pnpm-workspace.yaml`, không phải lỗi mạng. |
 | Node báo model không truy cập được | Thiếu key của provider trong `.env`; chạy lại onboarding và nhập key. |
-| `Refusing to bind ...` | Node chạy trực tiếp với `--host` công khai. Dùng Docker/Caddy hoặc tự đặt TLS phía trước rồi thêm `--allow-public-bind`. |
+| `Refusing to bind ...` | Node được giao một địa chỉ mạng mà không có gì bảo vệ. Thông báo liệt kê các lựa chọn; [Máy chủ không màn hình và trình duyệt](#máy-chủ-không-màn-hình-và-trình-duyệt) giải thích từng cách. |
+| Trang báo Clark không nhận trình duyệt ở địa chỉ này | Địa chỉ trong trình duyệt không phải địa chỉ node được khởi động cùng. Mở đúng địa chỉ đã khai báo, hoặc khởi động lại node với `--public-origin` là địa chỉ bạn đang dùng. |
+| Địa chỉ trả về `NO_WEB_BUILD` | Trang chưa được build trong checkout này: chạy `pnpm run build` rồi khởi động lại node. |
+| Mã bị từ chối | Mã đã được dùng, quá 10 phút hoặc gõ sai. Lấy mã mới bằng `clarkcant web code`. |
+| Giọng nói báo cần HTTPS | Trình duyệt chỉ cho dùng micro trên trang HTTPS và trên chính máy chạy Clark. Dùng HTTPS hoặc đường hầm SSH. |
 | Cổng 8765 đã bị chiếm | Tìm tiến trình cũ (`lsof -i :8765`, `ss -ltnp`, `netstat -ano` trên Windows) và dừng nó, hoặc đổi cổng trong onboarding. |
 | Caddy không cấp được chứng chỉ | DNS chưa trỏ đúng hoặc cổng 80/443 bị chặn; xem `docker compose logs caddy`. |
 | Windows chặn chạy script | `powershell -ExecutionPolicy Bypass -File tools\install.ps1`. |

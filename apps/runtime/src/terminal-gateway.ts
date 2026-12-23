@@ -1,17 +1,19 @@
 import { randomUUID } from "node:crypto";
-import type { Server } from "node:http";
+import type { IncomingHttpHeaders, Server } from "node:http";
 
 import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
 import type { PiSessionWatcher } from "./pi-session-watch.ts";
-import { tokenMatches } from "./routes/http.ts";
+import { type AuthorizationServices, identifyCaller } from "./authorization.ts";
+import { closeWithSession } from "./socket-sessions.ts";
 import type { TerminalRegistry } from "./terminal-sessions.ts";
 
 /**
  * The live channel a terminal card reads and types through.
  *
  * A WebSocket on the node's own server and origin, like the voice socket: a browser cannot put a bearer header on a
- * WebSocket, so the first frame is `{ type: "auth", token }` and nothing else is read until it verifies.
+ * WebSocket, so the first frame is `{ type: "auth", token }` and nothing else is read until it verifies. A signed-in
+ * browser sends its page proof there and its cookie with the upgrade, and the socket closes when its session ends.
  *
  * One socket follows one thing at a time — a terminal, or a Pi session's transcript. Following a terminal makes the
  * socket its driver when nobody is driving; otherwise it observes until it sends `take`. Only the driver's keystrokes
@@ -43,7 +45,7 @@ export interface TerminalGateway {
 
 export function attachTerminalGateway(options: {
   server: Server;
-  localToken: string;
+  access: AuthorizationServices;
   terminals: TerminalRegistry;
   piSessions: PiSessionWatcher;
   path?: string;
@@ -53,12 +55,13 @@ export function attachTerminalGateway(options: {
 
   options.server.on("upgrade", (request, socket, head) => {
     if (new URL(request.url ?? "/", "http://localhost").pathname !== path) return;
-    wss.handleUpgrade(request, socket, head, (ws) => serve(ws));
+    wss.handleUpgrade(request, socket, head, (ws) => serve(ws, request.headers));
   });
 
-  function serve(ws: WebSocket): void {
+  function serve(ws: WebSocket, headers: IncomingHttpHeaders): void {
     const attachmentId = `att_${randomUUID().replaceAll("-", "").slice(0, 12)}`;
     let authenticated = false;
+    let forgetSession = (): void => undefined;
     let terminalId: string | undefined;
     let stop: (() => void) | undefined;
     const authTimer = setTimeout(() => ws.close(4401, "unauthenticated"), AUTH_TIMEOUT_MS);
@@ -123,8 +126,9 @@ export function attachTerminalGateway(options: {
       }
 
       if (!authenticated) {
-        const token = frame.type === "auth" ? frame.token : undefined;
-        if (typeof token !== "string" || !tokenMatches(options.localToken, token)) {
+        const token = frame.type === "auth" && typeof frame.token === "string" ? frame.token : undefined;
+        const who = identifyCaller(options.access, headers, token);
+        if (!who.ok) {
           // Identical for a missing and a wrong token, as the HTTP gate is.
           error("UNAUTHENTICATED", "frame đầu tiên phải là auth với token hợp lệ");
           ws.close(4401, "unauthenticated");
@@ -132,6 +136,7 @@ export function attachTerminalGateway(options: {
         }
         authenticated = true;
         clearTimeout(authTimer);
+        forgetSession = closeWithSession(options.access.webAccess, who.caller, ws);
         send({ type: "ready" });
         return;
       }
@@ -230,6 +235,7 @@ export function attachTerminalGateway(options: {
 
     const closed = (): void => {
       clearTimeout(authTimer);
+      forgetSession();
       detach();
     };
     ws.on("close", closed);

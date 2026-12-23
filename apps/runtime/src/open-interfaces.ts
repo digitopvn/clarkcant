@@ -1,5 +1,7 @@
 import { MAP_TILE_KEY_OFFLINE_REASONS, PERSON_ONLY_REFUSAL, TIMELINE_PAGE_DEFAULT_LIMIT, TIMELINE_PAGE_MAX_LIMIT, websiteReviewSchema } from "@clarkcant/contracts";
 
+import { BROWSER_SESSIONS, browserAccessPaths } from "./open-interfaces-browser.ts";
+
 /**
  * The node's open interfaces, described in the formats other tools already read.
  *
@@ -31,6 +33,8 @@ export function discoveryDocument(): Record<string, unknown> {
       header: "Authorization",
       tokenSource: "localToken in <data-dir>/identity.json (default data dir ~/.clarkcant)",
     },
+    // A person's browser is let in without that token ever reaching it.
+    browserSessions: BROWSER_SESSIONS,
     surfaces: {
       api: { transport: "http", openapi: OPENAPI_PATH, health: "/health", streaming: "text/event-stream" },
       mcp: { endpoint: MCP_PATH, transport: "streamable-http", protocolVersions: MCP_PROTOCOL_VERSIONS },
@@ -173,6 +177,7 @@ export function openApiDocument(): Record<string, unknown> {
       [OPENAPI_PATH]: {
         get: { summary: "This document", security: [], responses: { "200": ok("OpenAPI 3.1") } },
       },
+      ...browserAccessPaths({ ok, refusal, refusals }),
       "/node": { get: { summary: "The node, its configured model and the Clark version it runs (clarkVersion)", responses: { "200": ok("Node"), ...refusals } } },
       "/changelog": {
         get: {
@@ -272,7 +277,8 @@ export function openApiDocument(): Record<string, unknown> {
           responses: {
             "200": ok(
               "Timeline: { conversationId, cursor, messages, pins, instances, snapshots, metadata, activeTaskIds, " +
-                "window: { version: 1, fromSequence, toSequence, hasOlder, hasNewer, sequences } }",
+                "window: { version: 1, fromSequence, toSequence, hasOlder, hasNewer, sequences }, replying: whether an " +
+                "answer is being written now, whoever asked for it }",
             ),
             ...refusals,
           },

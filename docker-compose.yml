@@ -2,12 +2,13 @@
 #
 #   node tools/setup.mjs --mode docker     # writes .env, builds the image
 #   docker compose up -d
-#   docker compose exec clarkcant cat /data/identity.json   # the bearer token
+#   docker compose exec clarkcant clarkcant web code        # a link that signs one browser in, once
 #
 # The port is published on 127.0.0.1 and nowhere else: the node inside the container binds 0.0.0.0 with
 # --allow-public-bind only because a container's own loopback is unreachable from the host, and the
-# published address is what keeps it private. For a server reachable from the internet, add the TLS
-# overlay: docker compose -f docker-compose.yml -f docker/compose.public.yml up -d
+# published address is what keeps it private. Publishing it on another address lets no browser sign in there:
+# the node takes browsers on loopback and at a declared https address only. For a server reachable from the
+# internet, add the TLS overlay: docker compose -f docker-compose.yml -f docker/compose.public.yml up -d
 name: clarkcant
 
 services:

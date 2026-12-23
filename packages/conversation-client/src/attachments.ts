@@ -24,24 +24,37 @@ export interface AttachmentChip {
   sizeBytes: number;
   /** Only the local image the person picked, dropped or pasted. Never part of a message or voice selection. */
   localImage?: Blob | undefined;
+  /** The first lines of a text file that is still only here, read by the page for the person to recognise it by. */
+  localText?: string | undefined;
   /**
    * `ready` means the node stored it and its id is usable in a message.
+   *
+   * `local` is a file in a browser signed in to a node on another computer: picked, and nothing of it sent. The person
+   * sees where it would go first. `again` is a file a reopened page remembers by name only: its bytes were in the page
+   * that is gone, and no node can read them from the person's device.
    *
    * A failed chip is kept rather than dropped: a person whose file was refused needs to see why, and
    * silently removing it would look like the click did nothing.
    */
-  state: "checking" | "ready" | "failed";
+  state: "local" | "again" | "checking" | "ready" | "failed";
   /** Present once the node has stored the bytes. */
   attachmentId?: string;
   /** Present when the node or the pre-check refused, phrased for the person reading it. */
-  reason?: string;
+  reason?: string | undefined;
 }
 
 export type AttachmentAction =
   | { type: "add"; chips: readonly AttachmentChip[] }
   | { type: "move"; id: string; by: -1 | 1 }
   | { type: "remove"; id: string }
+  | { type: "peeked"; id: string; text: string }
+  /** The upload never reached the node, so the file is still only here. `reason` says so, and it can be tried again. */
+  | { type: "held"; id: string; reason: string }
+  | { type: "uploading"; ids: readonly string[] }
   | { type: "stored"; id: string; attachmentId: string }
+  | { type: "again"; id: string }
+  /** The person picked the file a reopened page asked for: the new chip takes the old one's place in the order. */
+  | { type: "replaced"; id: string; chip: AttachmentChip }
   | { type: "failed"; id: string; reason: string }
   | { type: "sent"; chipIds: readonly string[]; attachmentIds?: readonly string[] }
   | { type: "cleared" };
@@ -72,6 +85,20 @@ export function attachmentReducer(
     }
     case "remove":
       return state.filter((chip) => chip.id !== action.id);
+    case "peeked":
+      return state.map((chip) => (chip.id === action.id ? { ...chip, localText: action.text } : chip));
+    case "uploading":
+      return state.map((chip) =>
+        chip.state === "local" && action.ids.includes(chip.id) ? { ...chip, state: "checking" as const, reason: undefined } : chip,
+      );
+    case "held":
+      return state.map((chip) => (chip.id === action.id ? { ...chip, state: "local" as const, reason: action.reason } : chip));
+    case "again":
+      return state.map((chip) =>
+        chip.id === action.id ? { id: chip.id, filename: chip.filename, mime: chip.mime, sizeBytes: chip.sizeBytes, state: "again" as const } : chip,
+      );
+    case "replaced":
+      return state.map((chip) => (chip.id === action.id ? action.chip : chip));
     case "stored":
       return state.map((chip) =>
         chip.id === action.id ? { ...chip, state: "ready" as const, attachmentId: action.attachmentId } : chip,
@@ -102,6 +129,12 @@ export function attachmentReducer(
       throw new Error(`unhandled attachment action: ${JSON.stringify(action)}`);
     }
   }
+}
+
+/** The files that are still only in this browser: what an upload would send, and how much of it. */
+export function heldFiles(chips: readonly AttachmentChip[]): { ids: string[]; sizeBytes: number } {
+  const held = chips.filter((chip) => chip.state === "local");
+  return { ids: held.map((chip) => chip.id), sizeBytes: held.reduce((sum, chip) => sum + chip.sizeBytes, 0) };
 }
 
 /** The ids a message should carry: the stored ones, in the order the person chose. */

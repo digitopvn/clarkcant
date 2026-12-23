@@ -1,13 +1,15 @@
 import { randomUUID } from "node:crypto";
-import type { Server } from "node:http";
+import type { IncomingHttpHeaders, Server } from "node:http";
 
 import { type RawData, WebSocketServer, type WebSocket } from "ws";
 
 import { isPersonOnlyRoute, parseSseChunk, personOnlyRefusal } from "@clarkcant/contracts";
 
-import { handleRequest, type GatewayRequest } from "./gateway.ts";
+import { handleRequestAs, type GatewayRequest } from "./gateway.ts";
 import { API_SOCKET_PATH, API_SOCKET_PROTOCOL } from "./open-interfaces.ts";
-import { SURFACE_CONNECTION_HEADER, SURFACE_HEADER, tokenMatches } from "./routes/http.ts";
+import { type Caller, identifyCaller } from "./authorization.ts";
+import { closeWithSession } from "./socket-sessions.ts";
+import { SURFACE_CONNECTION_HEADER, SURFACE_HEADER } from "./routes/http.ts";
 import type { NodeServices } from "./services.ts";
 
 /**
@@ -19,7 +21,8 @@ import type { NodeServices } from "./services.ts";
  * once, each identified by the caller's `id`, and a streamed answer delivered as frames instead of an SSE body.
  *
  * A browser cannot set an `Authorization` header on a WebSocket, so, as on the voice and terminal sockets, the first
- * frame is `{ type: "auth", token }` and nothing else is read until it verifies.
+ * frame is `{ type: "auth", token }` and nothing else is read until it verifies. A signed-in browser sends its page
+ * proof there and its cookie with the upgrade, and the socket closes when its session ends.
  *
  * Client → node: `auth { token }`, `request { id, method, path, query?, body? }`, `ping`.
  * Node → client: `ready { protocol }`, `event { id, event, data }`, `response { id, status, body }`, `pong`,
@@ -39,16 +42,16 @@ export interface ApiSocket {
 
 export function attachApiSocket(options: { server: Server; services: NodeServices; path?: string }): ApiSocket {
   const path = options.path ?? API_SOCKET_PATH;
-  const localToken = options.services.runtime.identity.localToken;
   const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME_BYTES });
 
   options.server.on("upgrade", (request, socket, head) => {
     if (new URL(request.url ?? "/", "http://localhost").pathname !== path) return;
-    wss.handleUpgrade(request, socket, head, (ws) => serve(ws));
+    wss.handleUpgrade(request, socket, head, (ws) => serve(ws, request.headers));
   });
 
-  function serve(ws: WebSocket): void {
-    let token: string | undefined;
+  function serve(ws: WebSocket, headers: IncomingHttpHeaders): void {
+    let caller: Caller | undefined;
+    let forgetSession = (): void => undefined;
     let inFlight = 0;
     const connectionId = randomUUID();
     const authTimer = setTimeout(() => ws.close(4401, "unauthenticated"), AUTH_TIMEOUT_MS);
@@ -67,7 +70,7 @@ export function attachApiSocket(options: { server: Server; services: NodeService
         if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) throw new Error("not an object");
         frame = parsed as Record<string, unknown>;
       } catch {
-        if (token === undefined) {
+        if (caller === undefined) {
           // Nothing but a valid auth frame is read before the socket verifies, so junk ends it like a wrong token.
           error("UNAUTHENTICATED", "the first frame must be auth with a valid token");
           ws.close(4401, "unauthenticated");
@@ -77,16 +80,18 @@ export function attachApiSocket(options: { server: Server; services: NodeService
         return;
       }
 
-      if (token === undefined) {
-        const presented = frame.type === "auth" ? frame.token : undefined;
-        if (typeof presented !== "string" || !tokenMatches(localToken, presented)) {
+      if (caller === undefined) {
+        const presented = frame.type === "auth" && typeof frame.token === "string" ? frame.token : undefined;
+        const who = identifyCaller(options.services, headers, presented);
+        if (!who.ok) {
           // Identical for a missing and a wrong token, as the HTTP gate is.
           error("UNAUTHENTICATED", "the first frame must be auth with a valid token");
           ws.close(4401, "unauthenticated");
           return;
         }
-        token = presented;
+        caller = who.caller;
         clearTimeout(authTimer);
+        forgetSession = closeWithSession(options.services.webAccess, caller, ws);
         send({ type: "ready", protocol: API_SOCKET_PROTOCOL });
         return;
       }
@@ -133,26 +138,34 @@ export function attachApiSocket(options: { server: Server; services: NodeService
         method,
         path: requestPath,
         query,
-        // The token this socket proved, so the gateway makes the same decision it makes for HTTP, and the surface, so a
-        // route that records who asked can say it came through the relay.
+        // The surface, so a route that records who asked can say it came through the relay.
         // The connection id holds what the person grants this socket alone (a widget file's write right).
-        headers: { authorization: `Bearer ${token}`, [SURFACE_HEADER]: "relay", [SURFACE_CONNECTION_HEADER]: connectionId },
+        headers: { [SURFACE_HEADER]: "relay", [SURFACE_CONNECTION_HEADER]: connectionId },
         body: frame.body === undefined ? "" : typeof frame.body === "string" ? frame.body : JSON.stringify(frame.body),
       };
 
       inFlight += 1;
-      void run(request, id, send).finally(() => {
+      void run(request, id, send, caller).finally(() => {
         inFlight -= 1;
       });
     });
 
-    ws.on("close", () => clearTimeout(authTimer));
-    ws.on("error", () => clearTimeout(authTimer));
+    const closed = (): void => {
+      clearTimeout(authTimer);
+      forgetSession();
+    };
+    ws.on("close", closed);
+    ws.on("error", closed);
   }
 
-  async function run(request: GatewayRequest, id: string | number, send: (frame: Record<string, unknown>) => void): Promise<void> {
+  async function run(
+    request: GatewayRequest,
+    id: string | number,
+    send: (frame: Record<string, unknown>) => void,
+    caller: Caller,
+  ): Promise<void> {
     try {
-      const result = await handleRequest({ services: options.services }, request);
+      const result = await handleRequestAs({ services: options.services }, caller, request);
       if (result.binary !== undefined) {
         send({
           type: "response",

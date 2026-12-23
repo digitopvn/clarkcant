@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseEnvFile } from "@clarkcant/pi-adapter";
 
-import { checkPlain, meetsVersion, parseFlags, quoteEnv, readEnv, upsertEnv } from "../setup.mjs";
+import { checkPlain, meetsVersion, parseFlags, quoteEnv, readEnv, signInCommand, upsertEnv } from "../setup.mjs";
 
 describe("upsertEnv", () => {
   it("replaces an assignment in place and keeps comments and unrelated lines", () => {
@@ -77,5 +77,23 @@ describe("parseFlags", () => {
     expect(() => parseFlags(["--mode", "k8s"])).toThrow("k8s");
     expect(() => parseFlags(["--provider", "acme"])).toThrow("--provider");
     expect(() => parseFlags(["--model"])).toThrow("needs a value");
+  });
+});
+
+describe("signInCommand", () => {
+  it("prints the command that lets a browser in, wherever the node runs", () => {
+    expect(signInCommand("local", { dataDir: "./.data", port: "8765" })).toBe("pnpm clarkcant web code --data-dir ./.data");
+    expect(signInCommand("local", { dataDir: "/srv/my clark", port: "9000" })).toBe(
+      'pnpm clarkcant web code --data-dir "/srv/my clark" --url http://127.0.0.1:9000',
+    );
+    expect(signInCommand("docker", { dataDir: "", port: "8765" })).toBe("docker compose exec clarkcant clarkcant web code");
+  });
+
+  it("names the published port in the link of a container that has another one", () => {
+    expect(signInCommand("docker", { dataDir: "", port: "9000" })).toContain("web code --origin http://127.0.0.1:9000");
+    // Behind Caddy the link is the declared https address, which the node knows.
+    expect(signInCommand("docker-public", { dataDir: "", port: "8765" })).toBe(
+      "docker compose -f docker-compose.yml -f docker/compose.public.yml exec clarkcant clarkcant web code",
+    );
   });
 });

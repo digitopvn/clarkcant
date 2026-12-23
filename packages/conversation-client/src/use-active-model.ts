@@ -19,7 +19,7 @@ export interface ActiveModel {
  * A null model also leaves the statusline blank, but the node identity is available.
  */
 export function useActiveModel(client: GatewayClient) {
-  const [active, setActive] = useState<{ client: GatewayClient; nodeId: string | undefined; model: ActiveModel | null }>();
+  const [active, setActive] = useState<{ client: GatewayClient; nodeId: string | undefined; label?: string; model: ActiveModel | null }>();
 
   useEffect(() => {
     let live = true;
@@ -35,7 +35,7 @@ export function useActiveModel(client: GatewayClient) {
         .then((node) => {
           if (!live) return;
           window.clearTimeout(timer);
-          setActive({ client, nodeId: node.nodeId, model: node.model });
+          setActive({ client, nodeId: node.nodeId, label: node.label, model: node.model });
         })
         // A statusline that cannot be read keeps what it last showed; the conversation itself is unaffected.
         .catch(unavailable);

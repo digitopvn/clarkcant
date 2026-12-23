@@ -8,6 +8,8 @@
 
 **Mục tiêu Mesh theo [ADR-005](research/adr-005-voice-first-workspace.vi.md).** Mỗi ngữ cảnh làm việc có một nút chủ quản điều phối siêu dữ liệu. Mỗi hội thoại giữ thứ tự tin nhắn riêng. Đổi thiết bị chỉ đổi góc nhìn, không thay nút sở hữu lượt chạy, tài nguyên hay thông tin xác thực. Phiên truy cập và định danh nút thực thi đã ghép cặp là hai thứ riêng biệt. Đăng nhập trên web không ghép trình duyệt thành một nút thực thi.
 
+Hiện nay, một nút lưu không gian làm việc mà nó là chủ quản và từ chối ghi vào không gian có chủ quản là nút khác; mỗi mục trong cảnh hay mỗi tham chiếu giữ mã của nút đang nắm thứ đó ([các route](open-interfaces.vi.md#không-gian-làm-việc-cảnh-và-tham-chiếu)). Đọc hay thay đổi một không gian làm việc từ nút đã ghép cặp chưa được xây dựng.
+
 Ví dụ:
 
 ```text
@@ -46,6 +48,10 @@ App bundle chứa runtime và UI. Socket local private + authenticated handshake
 ### 3.2 Chỉ chạy máy chủ
 
 Ảnh OCI chạy với người dùng không có quyền root, lưu dữ liệu bền vững và mặc định chỉ lắng nghe trên địa chỉ cục bộ hoặc mạng riêng. Kiểm tra TLS và xác thực ứng dụng trước khi cho phép truy cập từ xa. Người dùng có thể làm việc qua ứng dụng máy tính hoặc trình duyệt, kể cả trình duyệt nhẹ trên điện thoại hay máy tính bảng. Các tác vụ cốt lõi trên máy chủ không cần Electron, màn hình, mic, GPU hoặc bộ máy trình duyệt.
+
+**Đã có (2026-12-23).** Node khởi động khi không có màn hình, thiết bị âm thanh, GPU hay Electron, và tự phục vụ trang giao diện. Chủ máy cho một trình duyệt vào bằng mã dùng một lần từ `clarkcant web code`. Sau đó trình duyệt giữ phiên riêng của mình và không bao giờ giữ token của node; phiên kết thúc khi trình duyệt tự đăng xuất, khi hết hạn, hoặc khi bị đăng xuất từ dòng lệnh và Cài đặt ([trình duyệt đăng nhập thế nào](open-interfaces.vi.md#trình-duyệt-đăng-nhập-thế-nào)). Phiên gắn với node này và một mã không gian làm việc; hiện mỗi node có một không gian làm việc là `default`. Node từ chối địa chỉ mạng nếu chưa khai báo có TLS phía trước hoặc là mạng riêng ([cài đặt](installation.vi.md#máy-chủ-không-màn-hình-và-trình-duyệt)).
+
+Công việc chạy tiếp khi trình duyệt rời đi. Một trình duyệt khác đã đăng nhập đọc được cùng cuộc trò chuyện, biết câu trả lời còn đang được viết hay không, và không gửi lặp lại gì. `GET /environment` cho biết node có gì; những gì trình duyệt có thì do chính trình duyệt tự biết và không gửi đi. Đã kiểm tra bằng Chromium thật với một tiến trình node thật trên một máy Linux ([signed-in-browsers.spec.ts](../apps/web/e2e/signed-in-browsers.spec.ts)). Chưa kiểm thử image OCI đã build, chứng chỉ trên một tên miền công khai và trình duyệt trên một máy tính thứ hai.
 
 Chỉ thiết bị truy cập đã được cấp quyền mới được thu âm hay chụp màn hình. Không mặc định thiết bị cho phép truy cập tệp hoặc màn hình. Nếu không thể thu âm, chụp màn hình, dùng nhà cung cấp hoặc thiết bị, hãy giải thích giới hạn và giữ cách nhập văn bản, điều khiển hỗ trợ tiếp cận và bản nháp. Máy chủ không có môi trường đồ họa không thể cung cấp thao tác trực tiếp trên màn hình của máy đó.
 

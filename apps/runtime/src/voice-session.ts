@@ -64,7 +64,8 @@ import { createReplyReader } from "./live-reply-reader.ts";
 import { readVoicePreview, selectedVoice } from "./voice-preview.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
 import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
-import { tokenMatches } from "./gateway.ts";
+import { identifyCaller } from "./authorization.ts";
+import { closeWithSession } from "./socket-sessions.ts";
 import {
   describeVoiceWidgetAction,
   resolveVoiceWidgetAction,
@@ -1102,6 +1103,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       return true;
     };
 
+    let forgetSession = (): void => undefined;
     const deny = (code: string, message: string, extra: Record<string, unknown> = {}, closeCode = CLOSE_POLICY): void => {
       send({ type: "denied", code, message, ...extra });
       ws.close(closeCode, code);
@@ -2664,12 +2666,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       }
 
       const presented = message["token"];
-      if (typeof presented !== "string" || !tokenMatches(options.services.runtime.identity.localToken, presented)) {
+      const who = identifyCaller(options.services, request.headers, typeof presented === "string" ? presented : undefined);
+      if (!who.ok) {
         // Identical for a missing and a wrong token, as the HTTP gate is: distinguishing them
         // tells an attacker which half to work on.
         deny("UNAUTHENTICATED", "a valid bearer token is required to open a voice session");
         return;
       }
+      // A signed-in browser's microphone stops with its session, wherever the session was ended from.
+      forgetSession = closeWithSession(options.services.webAccess, who.caller, ws);
 
       if (active !== undefined) {
         deny(
@@ -3137,6 +3142,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     });
 
     ws.on("close", () => {
+      forgetSession();
       clearInterval(heartbeat);
       void finish();
     });

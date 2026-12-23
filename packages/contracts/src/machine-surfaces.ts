@@ -27,7 +27,8 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * decided by the execution policy like any other effect. Entering or removing the map tile key is the person's alone:
  * it binds the key to the one origin the node will send it to, and nothing else can move it to another. Writing which
  * projects a package's instructions apply in, or undoing a write, is the person's too: a machine surface that wants one
- * enabled asks Clark, whose `manage_package` is decided by the execution policy.
+ * enabled asks Clark, whose `manage_package` is decided by the execution policy. Letting a browser into the node or
+ * shutting one out is the person's: a machine surface that could ask for a sign-in code could hand the node to anyone.
  *
  * Segments are split the way the gateway splits them (on `/`, empty segments dropped, no decoding), so a path this
  * lets through cannot reach one of these routes under another spelling. A route guarded here must not decode the
@@ -50,6 +51,10 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   ) {
     return (verb === "PUT" && segments.length === 2) || (verb === "POST" && segments.length === 3 && third === "undo");
   }
+  // POST and DELETE under /web-sessions: a sign-in code lets a new browser in, and revoking one shuts a browser out.
+  // Listing them stays reachable. The browser's own exchange is refused too: it is a page's request, never a relay's.
+  if (first === "web-sessions") return verb !== "GET";
+  if (first === "web-session") return true;
   // PUT and DELETE /map-tiles/key: the tile provider's key, and the origin it is bound to. Reading whether one is saved,
   // and for which origin, stays reachable.
   if (first === "map-tiles" && second === "key" && segments.length === 2) return verb !== "GET";
