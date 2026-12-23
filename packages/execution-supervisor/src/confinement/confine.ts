@@ -177,7 +177,14 @@ export function launchWith(launcher: Launcher, request: LaunchRequest): LaunchAn
         file: launcher.program,
         args: ["-p", seatbeltProfile({ scope, host, git }), request.file, ...request.args],
         cwd,
-        env: { ...environmentInside(variables, shows, { cwd, tempDir: scope.tempDir, pnpmStore }), TMPDIR: scope.tempDir },
+        env: {
+          ...environmentInside(variables, shows, { cwd, tempDir: scope.tempDir, pnpmStore }),
+          TMPDIR: scope.tempDir,
+          // Two programs that write beside TMPDIR: zsh keeps a here-document's text there, and xcrun a list of the tools
+          // it found, which programs outside believe too.
+          TMPPREFIX: join(scope.tempDir, "zsh"),
+          xcrun_nocache: "1",
+        },
       },
     };
   }
