@@ -5,7 +5,7 @@ import {
 import { readRegisteredPreference } from "@clarkcant/core";
 import {
   type Database, type MemoryRecordInput,
-  closeInterruptedMemoryPasses, deleteMemoryRecord, endMemoryPass, forgottenAt, forgottenCount, insertMemoryRecord, latestMemoryPass, listLearnedNames,
+  closeInterruptedMemoryPasses, deleteMemoryRecord, endMemoryPass, forgottenAt, forgottenCount, getProject, insertMemoryRecord, latestMemoryPass, listLearnedNames,
   listMemoryRecords, listMemoryVersions, memorySpentSince, memoryState, memoryVersionNotes, recentMemoryPassStates, recordMemoryPassCost, replaceMemoryRecords,
   saveMemoryVersion, setMemoryReadPosition, startMemoryPass, sweepExpiredNames, transaction,
 } from "@clarkcant/storage";
@@ -13,8 +13,11 @@ import {
 import { hostIsBusy, readPowerSource, type PowerSource } from "./host-power.ts";
 import { isOwnersHand, judgeProposals, memoryPrompt, noteRefs, parseProposals } from "./memory-candidates.ts";
 import { CHARS_PER_PASS, readOwnerSentences, type OwnerSentences } from "./memory-evidence.ts";
+import { aboutProject } from "./memory-forgetting.ts";
 import type { MemoryReader } from "./memory-reader.ts";
 import { noteDigest } from "./memory-words.ts";
+import { nameKey } from "./project-aliases.ts";
+import { projectNameMatcher } from "./project-name.ts";
 
 /**
  * Keeping useful things the owner says, in the background and only when they turned it on.
@@ -308,16 +311,19 @@ function notesAfterGoingBack(
     (live.get(note.memoryId) === note.text || forgottenAt(db, principalId, noteDigest(note.text)) === undefined))];
 }
 
+/** The projects something is remembered about, each with everything that forgetting it would take. */
 function rememberedProjects(db: Database, principalId: string, now: string): MemoryLearningView["projects"] {
-  const projects = new Map<string, { projectId: string; name: string; items: number }>();
-  const count = (projectId: string, name: string): void => {
-    const entry = projects.get(projectId) ?? { projectId, name, items: 0 };
-    entry.items += 1;
-    projects.set(projectId, entry);
-  };
-  for (const note of listMemoryRecords(db, { principalId })) if (note.projectId !== undefined) count(note.projectId, note.projectName ?? note.projectId);
-  for (const name of listLearnedNames(db, principalId, now)) count(name.projectId, name.projectName);
-  return [...projects.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 200);
+  const notes = listMemoryRecords(db, { principalId }).map((note) => ({ note, mentions: projectNameMatcher(note.text) }));
+  const learned = listLearnedNames(db, principalId, now);
+  const named = new Map<string, string>();
+  for (const row of learned) named.set(row.projectId, row.projectName);
+  for (const { note } of notes) if (note.projectId !== undefined) named.set(note.projectId, note.projectName ?? note.projectId);
+  return [...named].map(([projectId, name]) => {
+    const project = getProject(db, projectId);
+    const spellings = [...(project?.aliases ?? []), ...learned.filter((row) => row.projectId === projectId).map((row) => row.heard)];
+    const about = aboutProject(projectId, [name, ...(project === undefined ? [] : [project.name]), ...spellings]);
+    return { projectId, name, items: notes.filter(({ note, mentions }) => about(note, mentions)).length + new Set(spellings.map(nameKey)).size };
+  }).sort((a, b) => a.name.localeCompare(b.name)).slice(0, 200);
 }
 
 /**

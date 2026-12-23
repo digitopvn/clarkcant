@@ -23,7 +23,7 @@ export interface MemoryControlRouteDeps {
   segments: string[];
 }
 
-export function handleMemoryControlRoutes({ services, request, segments }: MemoryControlRouteDeps): GatewayResponse | undefined {
+export function handleMemoryControlRoutes({ services, request, segments }: MemoryControlRouteDeps): GatewayResponse | Promise<GatewayResponse> | undefined {
   const { method } = request;
   if (segments[0] !== "memory" || segments.length === 1 || (method === "DELETE" && segments.length === 2)) return undefined;
   const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
@@ -57,7 +57,7 @@ export function handleMemoryControlRoutes({ services, request, segments }: Memor
     case "import": {
       if (method !== "POST" || segments.length !== 2) return notHere(request);
       const body = parsed(request, memoryFileSchema);
-      return body.ok ? json(200, importMemory(deps, body.value)) : body.response;
+      return body.ok ? importMemory(deps, body.value).then((result) => json(200, result)) : body.response;
     }
     case "forget-project": {
       if (method !== "POST" || segments.length !== 2) return notHere(request);

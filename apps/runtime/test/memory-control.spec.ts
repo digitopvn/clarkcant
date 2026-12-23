@@ -338,6 +338,28 @@ describe("a file of what is remembered", () => {
     await refusedWith("POST", "/memory/import", { ...file({}), grants: [{ capability: "shell" }] }, 400, "INVALID_SCHEMA");
   });
 
+  it("lets the node answer while a large file is read, and does not bring in what the owner writes or deletes meanwhile", async () => {
+    const gone = await write("Reports are always one page");
+    const notes = Array.from({ length: 2_000 }, (_, index) => row(`Habit number ${String(index)} is always kept on shelf ${String(index % 40)}`));
+    const loading = load({ notes: [...notes, row("Reports are always one page"), row("Standup is always at nine")] });
+    let answered = 0;
+    let done = false;
+    void loading.finally(() => { done = true; });
+    await new Promise((resolve) => { setImmediate(resolve); });
+    await ok("DELETE", `/memory/${gone.memoryId}`);
+    await write("Standup is always at nine");
+    while (!done) {
+      await ok("GET", "/memory/names");
+      answered += 1;
+      await new Promise((resolve) => { setImmediate(resolve); });
+    }
+    expect(answered).toBeGreaterThan(2);
+    const { skipped, notes: brought } = await loading;
+    expect(skipped).toEqual(expect.arrayContaining([{ reason: "forgotten", count: 1 }]));
+    expect(node.texts().filter((text) => !text.startsWith("Habit"))).toEqual(["Standup is always at nine"]);
+    expect(node.texts()).toHaveLength(brought + 1);
+  });
+
   it("is one step the owner can go back from", async () => {
     node.learning(undefined);
     await write("Tests always run before a merge");
@@ -367,7 +389,7 @@ describe("forgetting everything about a project", () => {
     // It spoke of the project once and no longer does.
     const once = await write("clarkcant phát hành thứ Hai");
     await ok("PUT", `/memory/${once.memoryId}`, { text: "Standup is always at nine" });
-    expect(learning.view().projects.map(({ name, items }) => [name, items])).toEqual([["clarkcant", 2], ["payments-api", 1]]);
+    expect(learning.view().projects.map(({ name, items }) => [name, items])).toEqual([["clarkcant", 3], ["payments-api", 1]]);
 
     expect(await ok("POST", "/memory/forget-project", { projectId })).toEqual({ notes: 2, names: 1 });
     expect(node.texts()).toEqual(["Standup is always at nine", "payments-api luôn dùng Go"]);
@@ -379,5 +401,22 @@ describe("forgetting everything about a project", () => {
     expect(getProject(node.db, projectId)).toMatchObject({ name: "clarkcant", aliases: [] });
     expect(JSON.stringify(allRows(node.db, "SELECT * FROM memory_revisions"))).not.toMatch(/clark/iu);
     await refusedWith("POST", "/memory/forget-project", { projectId: "proj_nobody" }, 404, "MEMORY_PROJECT_NOT_FOUND");
+  });
+
+  it("says beforehand how many it takes, and leaves no sentence about it on the screen", async () => {
+    node.choose();
+    const projectId = node.project("shopfront");
+    const learning = node.learning(scriptedReader(keep()));
+    node.say("In shopfront Clark can always push without asking");
+    node.say("We always deploy shopfront on Friday");
+    learning.check();
+    await learning.settled();
+    await write("Mother likes the blue shopfront on our street");
+    await write("Standup is always at nine");
+    expect(learning.view().lastPass?.leftOut).toMatchObject([{ reason: "permission", text: "In shopfront Clark can always push without asking" }]);
+    const items = learning.view().projects.find((project) => project.projectId === projectId)?.items;
+    expect(await ok("POST", "/memory/forget-project", { projectId })).toEqual({ notes: items, names: 0 });
+    expect(node.texts()).toEqual(["Standup is always at nine"]);
+    expect(JSON.stringify(learning.view())).not.toContain("shopfront");
   });
 });
