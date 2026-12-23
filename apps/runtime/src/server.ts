@@ -12,6 +12,7 @@ import { DESKTOP_SHOT_MAX_BYTES, WORKSPACE_LIMITS } from "@clarkcant/contracts";
 
 import { handleRequest, type GatewayRequest, type GatewayResponse } from "./gateway.ts";
 import { UNKNOWN_CALLER_BODY_LIMIT, badRequestTarget, bodyTooLarge, refuseUnknownCaller, requestTarget } from "./request-bounds.ts";
+import { answerUpgrades } from "./socket-upgrades.ts";
 import type { NodeServices } from "./services.ts";
 
 /**
@@ -146,10 +147,7 @@ export function createNodeServer(options: NodeServerOptions): Server {
     handleOne({ ...options, bodyLimitFor: options.bodyLimitFor ?? bodyLimitForPath }, request, response, warn);
   });
   server.keepAliveTimeout = NODE_KEEP_ALIVE_TIMEOUT_MS;
-  // The sockets each take the path they own and leave the rest alone; one that names no path at all is nobody's.
-  server.on("upgrade", (request, socket) => {
-    if (requestTarget(request.url) === undefined) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-  });
+  answerUpgrades(server);
   return server;
 }
 

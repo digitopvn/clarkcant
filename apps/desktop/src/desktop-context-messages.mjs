@@ -21,6 +21,11 @@ const EN = {
   "grant.export": "Let what you bring in go into your messages?",
   "grant.export.detail":
     "You still choose each item. Once it is in a message, the AI model that answers can see it, and that model may run on another company's servers. You can turn this off in Settings at any time.",
+  "uncover.title": "Apps Clark never looks at",
+  "uncover.message": "Let Clark look at {apps} again?",
+  "uncover.detail":
+    "You keep this out today: Clark reads nothing you select there, and takes no picture with one of its windows in it. If you allow it, both become possible again whenever you ask Clark to look.",
+  "uncover.confirm": "Take off the list",
   "capture.title": "Take a picture of your screen",
   "capture.message": "Take a picture of {width} × {height} pixels?",
   "capture.window": "From: {window}",
@@ -55,6 +60,11 @@ const VI = {
   "grant.export": "Cho những gì bạn đưa vào đi cùng tin nhắn?",
   "grant.export.detail":
     "Bạn vẫn tự chọn từng mục. Khi đã nằm trong tin nhắn, mô hình AI trả lời sẽ thấy nó, và mô hình đó có thể chạy trên máy chủ của công ty khác. Bạn có thể tắt trong Cài đặt bất cứ lúc nào.",
+  "uncover.title": "Ứng dụng Clark không bao giờ xem",
+  "uncover.message": "Cho Clark xem lại {apps}?",
+  "uncover.detail":
+    "Hiện bạn đang giữ riêng chỗ này: Clark không đọc gì bạn chọn ở đó, và không chụp ảnh nào có cửa sổ của nó. Nếu bạn cho phép, cả hai việc lại làm được mỗi khi bạn nhờ Clark xem.",
+  "uncover.confirm": "Bỏ khỏi danh sách",
   "capture.title": "Chụp màn hình của bạn",
   "capture.message": "Chụp vùng {width} × {height} điểm ảnh?",
   "capture.window": "Từ: {window}",
@@ -100,5 +110,18 @@ export function captureQuestion(language, details) {
       details.displaysRead > 1 ? say("capture.read.many", { count: details.displaysRead }) : say("capture.read.one"),
     ].filter((line) => line !== undefined).join("\n\n"),
     buttons: [say("cancel"), say("capture.confirm")],
+  };
+}
+
+/** What taking apps off the list of those never looked at asks. Every name is said, since each is one the person kept out. */
+export function uncoverQuestion(language, apps) {
+  const say = (key, values) => desktopText(language, key, values);
+  // The names come back from the page, so nothing in one may move the words around it.
+  const name = (app) => `“${app.replace(/[\p{Cc}\p{Cf}\s]+/gu, " ").trim().slice(0, 60)}”`;
+  return {
+    title: say("uncover.title"),
+    message: say("uncover.message", { apps: apps.map(name).join(", ") }),
+    detail: say("uncover.detail"),
+    buttons: [say("cancel"), say("uncover.confirm")],
   };
 }

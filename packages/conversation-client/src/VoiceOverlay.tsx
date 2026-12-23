@@ -15,6 +15,7 @@ import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
 import type { VoiceProject, VoiceSession, VoiceTranscriptUpdate } from "./voice-session.ts";
 import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
+import type { TurnScreen } from "./workspace/turn-screen.ts";
 
 /**
  * Voice, as its own screen.
@@ -210,6 +211,8 @@ export interface VoiceOverlayProps {
   selectedProject?: VoiceProject;
   websiteReview?: WebsiteReviewSelection;
   websiteEdit?: WebsiteEditSelection;
+  /** What is on the page behind this, for a sentence that points at something there. */
+  turnScreen?: TurnScreen;
   onAttachmentsUsed?: (attachmentIds: readonly string[]) => void;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
@@ -246,6 +249,8 @@ export interface VoiceOverlayProps {
    * the client here: this overlay owns the microphone, and what is on screen belongs to the surface behind it.
    */
   focusedInstanceId?: string | undefined;
+  /** The mini-app the person has open or selected, if any: the one "save this as a tool" is about when it is said. */
+  openMiniApp?: string | undefined;
   /**
    * Start out of the way, showing only the bar.
    *
@@ -293,6 +298,7 @@ export function VoiceOverlay({
   selectedProject,
   websiteReview,
   websiteEdit,
+  turnScreen,
   onAttachmentsUsed,
   onClose,
   onAnswered,
@@ -301,6 +307,7 @@ export function VoiceOverlay({
   onAppIntent,
   onWidgetActionResult,
   focusedInstanceId,
+  openMiniApp,
   startCollapsed = false,
   aside = false,
   onRestoreWindow,
@@ -399,6 +406,11 @@ export function VoiceOverlay({
   useEffect(() => {
     sessionRef.current?.focus(focusedInstanceId);
   }, [focusedInstanceId]);
+  const openMiniAppRef = useRef(openMiniApp);
+  openMiniAppRef.current = openMiniApp;
+  useEffect(() => {
+    sessionRef.current?.miniApp?.(openMiniApp);
+  }, [openMiniApp]);
   /** Rolling levels, newest last. A ref because it is read per frame and only summarised into bars. */
   const levels = useRef<number[]>(new Array(WAVEFORM_BARS).fill(0));
 
@@ -448,6 +460,7 @@ export function VoiceOverlay({
         conversationId,
         repliesMuted,
         signal,
+        ...(turnScreen && { turnScreen }),
         ...(selectedProject && { project: selectedProject }),
         ...(selectedFiles === undefined ? {} : { attachmentIds: selectedFiles.attachmentIds }),
         ...(selectedFiles?.pickWhileSpeaking ? { pickWhileSpeaking: true } : {}),
@@ -547,6 +560,7 @@ export function VoiceOverlay({
         // Before the first captured audio leaves the page: the session resolves in the same turn capture starts, and
         // the frames go out on this socket in order, so the node knows the focus before it can hear a sentence.
         session.focus(focusedRef.current);
+        session.miniApp?.(openMiniAppRef.current);
         setState(session.state);
       })
       .catch((cause: unknown) => {

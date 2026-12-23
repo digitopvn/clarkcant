@@ -23,6 +23,7 @@ import {
   memoryRecordsForBrief,
   transaction,
   type Database,
+  type GivenNote,
   type MemoryRecordInput,
 } from "@clarkcant/storage";
 
@@ -166,22 +167,26 @@ export function memoryCounts(deps: MemoryDeps, principalId: string): Record<Memo
 
 /**
  * “Do not remember that”, said right after it was kept, takes the note away again. Only a note that rests on this
- * message or on the owner's one before it, and none they have changed since.
+ * message or on the owner's one before it, and none they have changed since. Says whether anything went.
  */
-export function forgetTakenBack(deps: MemoryDeps & EvidenceDeps, message: MessageRecord): void {
+export function forgetTakenBack(deps: MemoryDeps & EvidenceDeps, message: MessageRecord): boolean {
   const { db, nodeId, principalId } = deps;
+  let removed = false;
   try {
     const asked = asksNotToKeep(ownText(message));
-    if (asked === undefined || !isOwnerSpeaking(message, nodeId, principalId)) return;
+    if (asked === undefined || !isOwnerSpeaking(message, nodeId, principalId)) return false;
     const said = latestMessages(db, message.conversationId, 12).filter((one) => isOwnerSpeaking(one, nodeId, principalId)).map((one) => one.messageId);
     const meant = said.slice(asked === "before" ? -2 : -1);
     for (const note of listMemoryRecords(db, { principalId })) {
-      if (note.sourceMessageId !== undefined && note.editedAt === undefined && meant.includes(note.sourceMessageId as never)) deleteMemory(deps, principalId, note.memoryId);
+      if (note.sourceMessageId !== undefined && note.editedAt === undefined && meant.includes(note.sourceMessageId as never)) {
+        removed = deleteMemory(deps, principalId, note.memoryId) || removed;
+      }
     }
   } catch (cause) {
     // The message stands and still gets its answer. The note is in the settings, where the owner can remove it.
     process.stderr.write(`memory: a note the owner took back was not removed (${cause instanceof Error ? cause.message : String(cause)})\n`);
   }
+  return removed;
 }
 
 /**
@@ -206,12 +211,30 @@ export function deleteMemory(deps: MemoryDeps, principalId: string, memoryId: st
  * which is the difference between a memory the person controls and one that keeps being sent until a restart.
  *
  * The cap is stated in the text rather than swallowed, so a model that needed something left out knows it was
- * left out instead of concluding nothing else was remembered.
+ * left out instead of concluding nothing else was remembered. `given` hears which notes the text holds.
  */
-export function memoryBrief(deps: MemoryDeps, input: { principalId: string; conversationId: string }): string {
+export function memoryBrief(
+  deps: MemoryDeps, input: { principalId: string; conversationId: string }, given: (notes: readonly GivenNote[]) => void = () => undefined,
+): string {
   const rows = memoryRecordsForBrief(deps.db, input.principalId, input.conversationId, MEMORY_BRIEF_MAX_ROWS);
+  given(rowsThatFit(rows));
   return briefFromRows(rows, () => countMemoryRecordsForBrief(deps.db, input.principalId, input.conversationId));
 }
+
+/** The rows a brief has room for, in the order they come. */
+export function rowsThatFit<T extends { kind: string; text: string }>(rows: readonly T[]): T[] {
+  const fit: T[] = [];
+  let used = 0;
+  for (const row of rows) {
+    const { length } = briefLine(row);
+    if (fit.length >= MEMORY_BRIEF_MAX_ROWS || used + length > MEMORY_BRIEF_MAX_CHARS) break;
+    fit.push(row);
+    used += length + 1;
+  }
+  return fit;
+}
+
+const briefLine = (row: { kind: string; text: string }): string => `- (${row.kind}) ${row.text}`;
 
 /**
  * The brief's text for rows already chosen, newest first.
@@ -222,15 +245,7 @@ export function memoryBrief(deps: MemoryDeps, input: { principalId: string; conv
 export function briefFromRows(rows: readonly { kind: string; text: string }[], total: () => number): string {
   if (rows.length === 0) return "";
 
-  const lines: string[] = [];
-  let used = 0;
-  for (const row of rows) {
-    const line = `- (${row.kind}) ${row.text}`;
-    if (lines.length >= MEMORY_BRIEF_MAX_ROWS) break;
-    if (used + line.length > MEMORY_BRIEF_MAX_CHARS) break;
-    lines.push(line);
-    used += line.length + 1;
-  }
+  const lines = rowsThatFit(rows).map(briefLine);
   // Every line could have been too long to fit, in which case there is nothing to say.
   if (lines.length === 0) return "";
 

@@ -302,7 +302,7 @@ export function resumeInputs(deps: InputIntakeDeps): number {
 }
 
 /** A file's own name on this disk: the last part of the name it came with, kept plain. */
-function plainName(name: string, index: number): string {
+export function plainName(name: string, index: number): string {
   const cleaned = basename(name.replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^[.\s]+/u, "").slice(0, 100);
   return `${String(index + 1)}-${cleaned === "" ? `file${extname(name).slice(0, 10)}` : cleaned}`;
 }

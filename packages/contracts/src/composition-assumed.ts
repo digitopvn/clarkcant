@@ -1,5 +1,6 @@
 import { ROW_ID_FIELD, expressionReads, expressionTotals } from "./composition-expression.ts";
 import { type DerivedRow, type DerivedTable, rowLabel } from "./composition-tables.ts";
+import type { WrittenDateLocale } from "./written-dates.ts";
 
 /** How many of the assumed or missing values are said by name. */
 export const MAX_ASSUMED_NAMES = 3;
@@ -30,7 +31,7 @@ export interface DrawnRows {
  * Which of the values a part draws were assumed, followed through the calculations: a cost worked out from an assumed
  * rate is no more real than the rate.
  */
-export function assumedAmong(drawn: readonly DrawnRows[], tables: readonly DerivedTable[]): AssumedValues | undefined {
+export function assumedAmong(drawn: readonly DrawnRows[], tables: readonly DerivedTable[], locale?: WrittenDateLocale): AssumedValues | undefined {
   const seen = new Set<string>();
   const waiting = drawn.flatMap(({ table, rows, fields }) => fields.map((field) => ({ table, rows, field, drawn: true })));
   const names: string[] = [];
@@ -58,7 +59,7 @@ export function assumedAmong(drawn: readonly DrawnRows[], tables: readonly Deriv
       if (origin !== "assumed") continue;
       count += 1;
       if (!next.drawn) unseen = true;
-      if (names.length < MAX_ASSUMED_NAMES) names.push(`${rowLabel(table.spec, row)} (${column.label})`);
+      if (names.length < MAX_ASSUMED_NAMES) names.push(`${rowLabel(table.spec, row, undefined, locale)} (${column.label})`);
     }
   }
   return count === 0 ? undefined : { all: count === given, count, unseen, names };
@@ -77,7 +78,7 @@ export interface LeftOutValues {
  * A cost with no duration is empty and shows it. A total of ten costs with one missing is still a number, and looks
  * finished: so a part says which one it does not have yet.
  */
-export function leftOutAmong(drawn: readonly DrawnRows[], tables: readonly DerivedTable[]): LeftOutValues | undefined {
+export function leftOutAmong(drawn: readonly DrawnRows[], tables: readonly DerivedTable[], locale?: WrittenDateLocale): LeftOutValues | undefined {
   const seen = new Set<string>();
   const missing = new Map<string, string>();
   const waiting = drawn.flatMap(({ table, rows, fields }) => fields.map((field) => ({ table, rows, field })));
@@ -103,7 +104,7 @@ export function leftOutAmong(drawn: readonly DrawnRows[], tables: readonly Deriv
         if ((row.cells[of] ?? null) !== null) continue;
         const theirs = matching === undefined ? undefined : valueIn(row, matching.theirs);
         if (mine !== undefined && (theirs === null || theirs === undefined || !mine.has(theirs))) continue;
-        missing.set(`${source.key}.${of}.${row.id}`, `${rowLabel(source.spec, row)} (${source.spec.columns.find((column) => column.key === of)?.label ?? of})`);
+        missing.set(`${source.key}.${of}.${row.id}`, `${rowLabel(source.spec, row, undefined, locale)} (${source.spec.columns.find((column) => column.key === of)?.label ?? of})`);
       }
     }
   }

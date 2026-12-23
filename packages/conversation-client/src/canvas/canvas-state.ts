@@ -47,7 +47,7 @@ export interface CanvasState {
   /** What should take keyboard focus, because the person's own key press or click led there. `write`: its words do. */
   attention: { kind: "item" | "group"; id: string; count: number; write: boolean } | undefined;
   /** The last thing the canvas said it did. `undoable` when the press that takes it back is offered beside it. */
-  said: { text: string; count: number; undoable: boolean } | undefined;
+  said: { text: string; count: number; undoable: boolean; /** Something asked for did not happen; it stays until the next thing is said. */ failed: boolean } | undefined;
   /** Whether there is something of this screen's to undo. */
   undoable: boolean;
   /** How many items the canvas held when this screen last saw it, known before it is opened. */

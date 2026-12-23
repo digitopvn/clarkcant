@@ -77,14 +77,14 @@ test("two computers are paired with a code, once the person compared them on bot
   await expect(outcome(there.section)).toContainText("Desk");
   await expect(there.section.locator("[data-machine-join-code]")).toHaveValue("");
 
-  // The other screen learns of it by itself, and each shows the mark the other one calls its own.
+  // The other screen learns of it by itself, and both show the same number.
   const studioHere = here.section.locator('[data-machine="Studio"]');
   const deskThere = there.section.locator('[data-machine="Desk"]');
   await expect(studioHere).toHaveAttribute("data-machine-state", "waiting", { timeout: 10_000 });
   await expect(deskThere).toHaveAttribute("data-machine-state", "waiting");
-  const own = async (section: Locator) => (await section.locator('[data-machine-print="self"]').textContent()) ?? "";
-  await expect(studioHere.locator('[data-machine-print="other"]')).toHaveText(await own(there.section));
-  await expect(deskThere.locator('[data-machine-print="other"]')).toHaveText(await own(here.section));
+  const number = studioHere.locator('[data-machine-print="number"]');
+  await expect(number).toHaveText(/^\d{4}(?: \d{4}){4}$/u);
+  await expect(deskThere.locator('[data-machine-print="number"]')).toHaveText((await number.textContent()) ?? "");
   // The window behind draws its opening slowly, so the picture is taken with every animation at its end.
   await here.section.scrollIntoViewIfNeeded();
   await here.section.screenshot({ path: join(EVIDENCE, "paired-machines-compare.png"), animations: "disabled" });
@@ -98,7 +98,7 @@ test("two computers are paired with a code, once the person compared them on bot
   await deskThere.locator("[data-machine-confirm]").press("Enter");
   await expect(deskThere).toHaveAttribute("data-machine-state", "trusted");
 
-  // A phone's width fits it, code and fingerprints included.
+  // A phone's width fits it.
   await there.page.setViewportSize({ width: 390, height: 844 });
   expect(await there.section.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await there.section.screenshot({ path: join(EVIDENCE, "paired-machines-narrow.png"), animations: "disabled" });

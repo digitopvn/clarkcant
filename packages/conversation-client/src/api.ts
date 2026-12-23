@@ -99,6 +99,8 @@ import {
   type ComposerReference,
   type ComposerSuggestionsResponse,
   type ComposerTrigger,
+  type TurnSceneSent,
+  type TurnTargets,
   type ConfirmationDecision,
   type EffectReconcileResponse,
   type InboxResponse,
@@ -135,6 +137,7 @@ import {
   semverSchema,
   suggestionSchema,
   taskIdSchema,
+  turnTargetsSchema,
   unreadFieldsAcross,
   WEB_SESSION_ERRORS,
   environmentVersionFit,
@@ -1080,6 +1083,10 @@ export interface MessageOptions {
   websiteReview?: WebsiteReview;
   /** What the person picked after `/` or `@`, whose tokens are still in the text. */
   references?: readonly ComposerReference[];
+  /** What was on the screen it was sent from, when its words point at something there. */
+  turnScene?: TurnSceneSent;
+  /** The mini-app the person has open or selected, so "save this as a tool" is about that one. */
+  openMiniApp?: string | undefined;
 }
 
 /**
@@ -1101,6 +1108,8 @@ function messageBody(conversationId: string, text: string, options: MessageOptio
     ...(options.references === undefined || options.references.length === 0
       ? {}
       : { references: { version: 1, items: [...options.references] } }),
+    ...(options.turnScene && { turnScene: options.turnScene }),
+    ...(options.openMiniApp === undefined ? {} : { openMiniApp: options.openMiniApp }),
   };
 }
 
@@ -1258,7 +1267,7 @@ export class GatewayClient {
     } & Pick<
       StartVoiceSessionOptions,
       "mediaDevices" | "createAudioContext" | "createSocket" | "onSampleRateFallback" | "attachmentIds" | "pickWhileSpeaking"
-      | "project" | "websiteReview" | "websiteEdit" | "photoEdit" | "onPhotoEdit" | "signal" | "repliesMuted"
+      | "project" | "turnScreen" | "websiteReview" | "websiteEdit" | "photoEdit" | "onPhotoEdit" | "signal" | "repliesMuted"
     >,
   ): Promise<VoiceSession> {
     return startVoiceSession({ ...options, nodeBaseUrl: this.#baseUrl, token: this.#token });
@@ -1533,7 +1542,13 @@ export class GatewayClient {
   async streamMessage(
     conversationId: string,
     text: string,
-    listeners: { onEvent: (event: ReplyStreamEvent) => void; onDone: (result: SendMessageResult) => void; signal?: AbortSignal },
+    listeners: {
+      onEvent: (event: ReplyStreamEvent) => void;
+      onDone: (result: SendMessageResult) => void;
+      /** What the message was taken to point at, for the screen to show. */
+      onTargets?: (marks: Pick<TurnTargets, "state" | "targets">) => void;
+      signal?: AbortSignal;
+    },
     options: MessageOptions = {},
   ): Promise<void> {
     const response = await this.#fetch(`${this.#baseUrl}/conversations/${conversationId}/messages/stream`, {
@@ -1623,6 +1638,9 @@ export class GatewayClient {
           else if (read.kind === "unreadable") {
             listeners.onEvent({ type: "widget-perform-unreadable", performId: read.performId, report: read.report });
           }
+        } else if (frame.event === "turn-targets") {
+          const marks = turnTargetsSchema.pick({ state: true, targets: true }).safeParse(payload);
+          if (marks.success) listeners.onTargets?.(marks.data);
         } else if (frame.event === "done") {
           finished = true;
           listeners.onDone({
@@ -2822,8 +2840,8 @@ export class GatewayClient {
   }
 
   /** Trust the computer whose fingerprint the person just compared, and no other that may have taken its place. */
-  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint">): Promise<void> {
-    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint });
+  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint" | "comparison">): Promise<void> {
+    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint, comparison: machine.comparison });
   }
 
   async endPairing(machine: Pick<PairedMachine, "nodeId">): Promise<void> {

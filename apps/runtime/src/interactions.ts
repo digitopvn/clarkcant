@@ -60,6 +60,8 @@ export const SECRET_REQUEST_MESSAGE =
   "This question appears to request a secret. Use request_secret instead.";
 
 export const SYMBOL_QUESTION = "q_symbol_";
+/** The same question about work for an installed coding agent. Its answer starts that work (`coding-agents/start.ts`). */
+export const AGENT_SYMBOL_QUESTION = `${SYMBOL_QUESTION}agent_`;
 export const WORK_QUESTION = "q_work_";
 /** The stored host card carries the restriction across restarts and "Ask again". */
 export const PROJECT_LOOKUP_QUESTION = "lookup_";

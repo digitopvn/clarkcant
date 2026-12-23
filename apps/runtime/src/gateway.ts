@@ -20,6 +20,7 @@ import { meshReadinessDepsOf } from "./mesh-readiness.ts";
 import { goOnAfterTerms } from "./mesh-tasks.ts";
 import { handleMeshRoutes } from "./routes/mesh.ts";
 import { endPairing } from "./pairing-end.ts";
+import { pairingEndedThere, tellPairingEnded } from "./pairing-farewell.ts";
 import { handlePairingJoinRoutes } from "./routes/peer-join.ts";
 import { handlePeerMeshRoutes } from "./routes/peer-mesh.ts";
 import { handlePairingRoutes, handlePeerUplinkRoutes } from "./routes/peers.ts";
@@ -204,6 +205,7 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     runtime,
     request,
     onSignal: () => services.automation?.kick(),
+    onPairingEnded: (peerNodeId) => pairingEndedThere(services, () => at() as Instant, peerNodeId),
     delegation: peerDelegationHandlers(services, () => at() as Instant),
     notice: (envelope) =>
       receivePeerNotice(
@@ -306,7 +308,11 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     pairing,
     runtime,
     exposure: services.exposure,
-    endPairing: (peerNodeId) => endPairing(services, () => at() as Instant, peerNodeId),
+    endPairing: (peerNodeId) => {
+      const ended = endPairing(services, () => at() as Instant, peerNodeId);
+      if (ended) tellPairingEnded(services, peerNodeId);
+      return ended;
+    },
     now: at,
     request,
     segments,

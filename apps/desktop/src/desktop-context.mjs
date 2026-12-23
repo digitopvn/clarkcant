@@ -16,10 +16,11 @@
 import { basename } from "node:path";
 
 import { createRegionCapture } from "./desktop-capture.mjs";
+import { createFileWait } from "./desktop-file-wait.mjs";
 import { displayOfWindow, placementRevision } from "./desktop-geometry.mjs";
 import { MAX_HANDLES, createDesktopHandles } from "./desktop-handles.mjs";
-import { MAX_RECENT, approvedFolder, latestPictures } from "./desktop-screenshots.mjs";
-import { describeCapabilities } from "./desktop-system.mjs";
+import { MAX_RECENT, MAX_RECENT_AGE_MS, approvedFolder, latestPictures } from "./desktop-screenshots.mjs";
+import { describeCapabilities, isSensitiveApp } from "./desktop-system.mjs";
 import { mimeForFileName, saveNameForType } from "./file-bridge.mjs";
 
 export const DESKTOP_GRANTS = Object.freeze(["read", "capture", "input", "storage", "export"]);
@@ -108,6 +109,7 @@ export function isCaptureRequest(request) {
  *   permissions: () => { screen?: string, accessibility?: boolean },
  *   screen: Pick<Parameters<typeof createRegionCapture>[0], "displays" | "picture" | "conceal" | "confirm" | "pick" | "settleMs">,
  *   askGrant: (grant: string) => Promise<boolean>,
+ *   askUncover: (apps: readonly string[]) => Promise<boolean>,
  *   openFiles: () => Promise<string[]>,
  *   openFolder: () => Promise<string | undefined>,
  *   saveAs: (name: string, mimeType: string) => Promise<string | undefined>,
@@ -118,6 +120,8 @@ export function isCaptureRequest(request) {
  *   now?: () => number,
  *   ttlMs?: number,
  *   summonWaitMs?: number,
+ *   files?: Record<string, any>,
+ *   wait?: ReturnType<typeof createFileWait>,
  * }} ports
  */
 export function createDesktopContext(ports) {
@@ -125,7 +129,9 @@ export function createDesktopContext(ports) {
   const accelerator = ports.accelerator ?? SUMMON_ACCELERATOR;
   const settings = readDesktopContextSettings(safely(ports.settings.load));
   const { grants } = settings;
-  const handles = createDesktopHandles({ now: ports.now, ttlMs: ports.ttlMs });
+  // One wait for everything read here: a drive that does not answer holds up no more than a few questions in all.
+  const reading = { files: ports.files, wait: ports.wait ?? createFileWait() };
+  const handles = createDesktopHandles({ now: ports.now, ttlMs: ports.ttlMs, ...reading });
   const system = ports.createSystem({ excludedApps: () => settings.excludedApps });
   let registered = false;
   /** The look at the selection that is under way, so a second press waits for it instead of starting another. */
@@ -238,10 +244,14 @@ export function createDesktopContext(ports) {
     const taken = paths.slice(0, MAX_HANDLES);
     count("too-many", paths.length - taken.length);
     const kept = [];
-    for (const path of taken) {
+    for (const [index, path] of taken.entries()) {
       const answer = await handles.rememberFile(path, source);
       if (answer.ok) kept.push(answer.handle);
       else count(answer.skipped);
+      if (answer.ok || answer.skipped !== "no-answer") continue;
+      // What was pointed out together is mostly in one place, and the person would wait as long again for each.
+      count("no-answer", taken.length - index - 1);
+      break;
     }
     // Taken back while the files were being looked at.
     if (!grants.read) {
@@ -365,6 +375,15 @@ export function createDesktopContext(ports) {
     async setExcludedApps(names) {
       const reviewed = reviewExcludedApps(names);
       if (reviewed === undefined) return refuse("INVALID_REQUEST");
+      // Whatever this would let Clark look at again is the person's to say, in a dialog of this process. Asked again when
+      // the list changed while the dialog was open: they agreed to what it held then.
+      for (let asked; ; ) {
+        const now = settings.excludedApps;
+        const uncovered = now.filter((name) => !isSensitiveApp(name, reviewed));
+        if (uncovered.length === 0 || asked === now) break;
+        if (!(await ports.askUncover(uncovered))) return refuse("DECLINED");
+        asked = now;
+      }
       settings.excludedApps = reviewed;
       return settle();
     },
@@ -375,9 +394,9 @@ export function createDesktopContext(ports) {
       if (refused !== undefined) return refused;
       const chosen = await ports.openFolder();
       if (chosen === undefined) return refuse("DECLINED");
-      const folder = await approvedFolder(chosen);
-      if (folder === undefined) return refuse("NO_FOLDER");
-      settings.screenshotFolder = folder;
+      const answer = await approvedFolder(chosen, reading);
+      if (!answer.ok) return refuse(answer.refused);
+      settings.screenshotFolder = answer.folder;
       return settle();
     },
 
@@ -400,13 +419,18 @@ export function createDesktopContext(ports) {
       return paths.length === 0 ? refuse("DECLINED") : collectFiles(paths, { via: "picker" });
     },
 
-    /** The newest pictures of the approved folder. */
-    async recentScreenshots(count) {
+    /**
+     * The newest pictures of the approved folder: so many of them, or `{ count, withinMs }` for no more than that many
+     * and none older than that.
+     */
+    async recentScreenshots(asked) {
       const refused = missing("read");
       if (refused !== undefined) return refused;
+      const { count, withinMs } = typeof asked === "object" && asked !== null ? asked : { count: asked };
+      if (withinMs !== undefined && !(Number.isInteger(withinMs) && withinMs > 0 && withinMs <= MAX_RECENT_AGE_MS)) return refuse("INVALID_REQUEST");
       if (!Number.isInteger(count) || count < 1 || count > MAX_RECENT) return refuse("INVALID_REQUEST");
       if (settings.screenshotFolder === undefined) return refuse("NO_FOLDER");
-      const found = await latestPictures(settings.screenshotFolder, count);
+      const found = await latestPictures(settings.screenshotFolder, count, withinMs === undefined ? reading : { ...reading, withinMs });
       if (!found.ok) return refuse(found.refused);
       if (found.paths.length === 0) return refuse("NOTHING_SELECTED");
       return collectFiles(found.paths, { via: "screenshot-folder" }, { incomplete: found.incomplete });
@@ -417,6 +441,8 @@ export function createDesktopContext(ports) {
       const refused = missing("read");
       if (refused !== undefined) return refused;
       if (!Array.isArray(paths) || paths.length === 0 || paths.length > 1_000) return refuse("INVALID_REQUEST");
+      // A picture copied from a page or a screenshot tool: it is in the clipboard only, with no file to point at.
+      if (paths.every((path) => path === "")) return refuse("NO_FILE_BEHIND");
       return collectFiles(paths, { via: "drop-or-paste" });
     },
 

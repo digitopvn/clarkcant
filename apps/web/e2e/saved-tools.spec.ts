@@ -324,6 +324,52 @@ test("tables a person changed are kept as a tool, and opened on another client's
   await context.close();
 });
 
+test("“save this as a tool” is about the mini-app that is open or chosen, whether it is typed, spoken or pressed", async ({ page }) => {
+  const node = await start("this one", "vi");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await open(page, node, "vi");
+  await say(page, `bố cục JSON ${JSON.stringify(surveyMiniApp)}`);
+  await expect(page.locator("[data-save-as-tool]")).toHaveCount(1, { timeout: 40_000 });
+  await page.locator("[data-put-on-canvas^='widget:']").last().click();
+  const onCanvas = page.locator("[data-canvas-item]");
+  await expect(onCanvas).toHaveCount(1);
+  await page.keyboard.press("Control+Shift+Backslash");
+  await expect(page.locator("[data-canvas='true']")).toHaveAttribute("data-place", "beside");
+  await say(page, `bố cục JSON ${JSON.stringify(quoteMiniApp)}`);
+  await expect(page.locator("[data-save-as-tool]").last()).toBeVisible({ timeout: 40_000 });
+
+  /** What the form is about, then out of it with nothing saved. */
+  const asked = async (): Promise<string> => {
+    await expect(page.locator("[data-saved-tool-save]")).toBeVisible({ timeout: 20_000 });
+    const name = await page.locator("[data-saved-tool-name]").inputValue();
+    await button(page, "cancel").click();
+    await page.keyboard.press("Escape");
+    await expect(page.locator("[data-saved-tool-save]")).toHaveCount(0);
+    return name;
+  };
+  // Nothing is chosen: the newest, as before.
+  await say(page, "lưu cái này thành công cụ");
+  expect(await asked()).toBe(quoteMiniApp.title);
+
+  // Chosen on the canvas, the older one is "this".
+  await onCanvas.locator(".cc-canvas-title").click();
+  await expect(page.locator("[data-canvas-chrome='outline']")).toHaveCount(1);
+  await say(page, "lưu cái này thành công cụ");
+  expect(await asked()).toBe(surveyMiniApp.title);
+  await say(page, "/tools save");
+  expect(await asked()).toBe(surveyMiniApp.title);
+  // A press is about the one it is under, whatever else is chosen.
+  await page.locator("[data-save-as-tool]").last().click();
+  expect(await asked()).toBe(quoteMiniApp.title);
+
+  // Open on its own, said aloud.
+  await page.locator("[data-canvas-focus]").first().click();
+  await expect(page.locator("[data-canvas-item][data-presented]")).toBeVisible();
+  await fetch(`${node.origin}/voice-fixture/words`, { method: "POST", headers: { authorization: `Bearer ${node.localToken}`, "content-type": "application/json" }, body: JSON.stringify({ words: "lưu cái này thành công cụ" }) });
+  await page.locator('[data-voice-open="true"]').click();
+  expect(await asked()).toBe(surveyMiniApp.title);
+});
+
 test("a tool is changed, compared and restored after the node restarts, then opened in a new conversation from the widget library", async ({ page }, testInfo) => {
   const node = await start("one client", "vi");
   await open(page, node, "vi");

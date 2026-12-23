@@ -1,4 +1,5 @@
-import { mkdir, mkdtemp, realpath, rename, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { writeFileSync } from "node:fs";
+import { lstat, mkdir, mkdtemp, open, opendir, realpath, rename, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -13,6 +14,7 @@ import {
   regionCaptureRequestSchema,
 } from "../../../packages/contracts/src/desktop-context.ts";
 import { createDesktopContext, isCaptureRequest, readDesktopContextSettings } from "../src/desktop-context.mjs";
+import { createFileWait } from "../src/desktop-file-wait.mjs";
 import { describeCapabilities } from "../src/desktop-system.mjs";
 
 /**
@@ -44,7 +46,7 @@ interface Selected {
   text?: string;
 }
 
-function start(options: { kind?: string; saved?: unknown; ttlMs?: number; permissions?: { screen?: string }; failSave?: boolean } = {}) {
+function start(options: { kind?: string; saved?: unknown; ttlMs?: number; permissions?: { screen?: string }; failSave?: boolean; files?: Record<string, unknown>; lookMs?: number } = {}) {
   const log: string[] = [];
   const world = {
     now: Date.parse("2026-01-02T03:04:05.000Z"),
@@ -61,6 +63,8 @@ function start(options: { kind?: string; saved?: unknown; ttlMs?: number; permis
     published: [] as [string, unknown][],
     saved: options.saved,
     pressed: undefined as (() => void) | undefined,
+    uncovering: [] as string[][],
+    onUncover: undefined as (() => Promise<unknown>) | undefined,
     keyFree: true,
     permissions: options.permissions ?? {},
     windows: [EDITOR],
@@ -115,6 +119,13 @@ function start(options: { kind?: string; saved?: unknown; ttlMs?: number; permis
       world.asked.push(grant);
       return world.agree;
     },
+    async askUncover(apps) {
+      world.uncovering.push([...apps]);
+      await world.onUncover?.();
+      return world.agree;
+    },
+    ...(options.files === undefined ? {} : { files: options.files }),
+    ...(options.lookMs === undefined ? {} : { wait: createFileWait({ lookMs: options.lookMs, readMs: options.lookMs }) }),
     openFiles: async () => world.chosen,
     openFolder: async () => world.chosenFolder,
     saveAs: async (name) => {
@@ -545,6 +556,24 @@ describe("the newest screenshots", () => {
     await context.forgetScreenshotFolder();
     expect(refused(await context.recentScreenshots(2))).toBe("NO_FOLDER");
   });
+
+  it("can be asked for by how long ago they were taken, and an older one is never brought in their place", async () => {
+    const { context, world, allow } = start();
+    await allow("read");
+    world.chosenFolder = folder;
+    await context.chooseScreenshotFolder();
+    const minutesAgo = (minutes: number): number => Date.now() / 1_000 - minutes * 60;
+    for (const [name, at] of [["old.png", minutesAgo(90)], ["first.png", minutesAgo(5)], ["second.png", minutesAgo(1)]] as const) await utimes(await file(name), at, at);
+    const within = (minutes: number, count = 12) => ({ count, withinMs: minutes * 60_000 });
+    expect(items(await context.recentScreenshots(within(15))).map((item) => item.label)).toEqual(["second.png", "first.png"]);
+    expect(items(await context.recentScreenshots(within(15, 1))).map((item) => item.label)).toEqual(["second.png"]);
+    await utimes(join(folder, "first.png"), minutesAgo(60), minutesAgo(60));
+    await utimes(join(folder, "second.png"), minutesAgo(60), minutesAgo(60));
+    expect(refused(await context.recentScreenshots(within(15)))).toBe("NOTHING_SELECTED");
+    for (const minutes of [0, -1, 0.00001, 25 * 60]) expect(refused(await context.recentScreenshots(within(minutes)))).toBe("INVALID_REQUEST");
+    await context.setGrant({ grant: "read", on: false });
+    expect(refused(await context.recentScreenshots(within(15)))).toBe("GRANT_MISSING read");
+  });
 });
 
 describe("pictures", () => {
@@ -647,6 +676,103 @@ describe("apps the person keeps out", () => {
     }
     expect(world.saved).toMatchObject({ excludedApps: ["Diary", "Bank"] });
   });
+
+  it("are looked at again only after the person agreed in the system's dialog to exactly those", async () => {
+    const { context, world } = start();
+    const kept = async () => (await context.status()).status.excludedApps;
+    await context.setExcludedApps(["Diary", "Bank", "Chat"]);
+    // Adding one, or writing one so that it still counts, uncovers nothing and asks nothing.
+    await context.setExcludedApps(["diary", "Ban", "Chat", "Mail"]);
+    expect(world.uncovering).toEqual([]);
+
+    world.agree = false;
+    expect(refused(await context.setExcludedApps(["diary"]))).toBe("DECLINED");
+    expect(refused(await context.setExcludedApps([]))).toBe("DECLINED");
+    // A longer name keeps out less than the shorter one did.
+    expect(refused(await context.setExcludedApps(["diary", "Bank of Somewhere", "Chat", "Mail"]))).toBe("DECLINED");
+    expect(world.uncovering).toEqual([["Ban", "Chat", "Mail"], ["diary", "Ban", "Chat", "Mail"], ["Ban"]]);
+    expect(await kept()).toEqual(["diary", "Ban", "Chat", "Mail"]);
+
+    world.agree = true;
+    expect(await context.setExcludedApps(["diary", "Ban", "Chat"])).toMatchObject({ ok: true, status: { excludedApps: ["diary", "Ban", "Chat"] } });
+    expect(world.uncovering.at(-1)).toEqual(["Mail"]);
+    expect(world.saved).toMatchObject({ excludedApps: ["diary", "Ban", "Chat"] });
+  });
+
+  it("are asked about again when one was added while the dialog was open", async () => {
+    const { context, world } = start();
+    await context.setExcludedApps(["Diary", "Bank"]);
+    world.onUncover = async () => {
+      world.onUncover = undefined;
+      await context.setExcludedApps(["Diary", "Bank", "Mail"]);
+    };
+    await context.setExcludedApps(["Diary"]);
+    expect(world.uncovering).toEqual([["Bank"], ["Bank", "Mail"]]);
+    expect((await context.status()).status.excludedApps).toEqual(["Diary"]);
+  });
+});
+
+describe("a drive that does not answer", () => {
+  /** The real files, except under one folder, where every question waits for good. */
+  const silentUnder = (gone: string) => {
+    const waiting: string[] = [];
+    const unlessGone = <A extends unknown[], T>(ask: (path: string, ...rest: A) => Promise<T>) => (path: string, ...rest: A): Promise<T> => {
+      if (!path.startsWith(gone)) return ask(path, ...rest);
+      waiting.push(path);
+      return new Promise<T>(() => undefined);
+    };
+    const files = {
+      open: unlessGone(open as never), realpath: unlessGone(realpath as never), lstat: unlessGone(lstat as never),
+      opendir: unlessGone(opendir as never), stat: unlessGone(stat as never),
+    };
+    return { files, waiting };
+  };
+  const GONE = join(tmpdir(), "network-drive-that-is-gone");
+
+  it("holds up what was brought in only for a while, once for all of it, and leaves out what is on it", async () => {
+    const { files, waiting } = silentUnder(GONE);
+    const { context, world } = start({ saved: { version: 1, grants: { read: true } }, files, lookMs: 30 });
+    const near = join(folder, "near.txt");
+    writeFileSync(near, "here");
+    world.chosen = [near, join(GONE, "a.txt"), join(GONE, "b.txt"), join(GONE, "c.txt")];
+    expect(await context.pickFiles()).toMatchObject({ ok: true, collection: { items: [{ label: "near.txt" }], skipped: [{ reason: "no-answer", count: 3 }] } });
+    expect(waiting).toHaveLength(1);
+  });
+
+  it("is given up on as a screenshots folder, and is not asked over and over", async () => {
+    const { files, waiting } = silentUnder(GONE);
+    const { context, world } = start({ saved: { version: 1, grants: { read: true }, screenshotFolder: GONE }, files, lookMs: 30 });
+    expect(refused(await context.recentScreenshots(1))).toBe("SOURCE_SILENT");
+    world.chosenFolder = GONE;
+    expect(refused(await context.chooseScreenshotFolder())).toBe("SOURCE_SILENT");
+    // Each question left behind holds one of the few threads files are read with, so there is not a third.
+    expect(refused(await context.recentScreenshots(1))).toBe("SOURCE_SILENT");
+    expect(waiting).toHaveLength(2);
+  });
+
+  it("does not hold up what is done with a thing that was brought in from it before", async () => {
+    const path = join(folder, "report-on-a-drive.txt");
+    writeFileSync(path, "here at first");
+    let gone = false;
+    const files = { open: (...args: Parameters<typeof open>) => (gone ? new Promise<never>(() => undefined) : open(...args)), realpath, lstat, opendir, stat };
+    const { context, world } = start({ saved: { version: 1, grants: { read: true, storage: true, export: true } }, files, lookMs: 30 });
+    world.chosen = [path];
+    const brought = await context.pickFiles();
+    const handle = (brought as { collection: { items: { handle: string }[] } }).collection.items[0]!.handle;
+    gone = true;
+    expect(refused(await context.attach(handle))).toBe("SOURCE_SILENT");
+    // It may be back in a moment, so it is still offered.
+    expect(context.items().collection.items).toHaveLength(1);
+  });
+});
+
+it("says that a pasted picture is not a file, instead of that it was not understood", async () => {
+  const { context } = start({ saved: { version: 1, grants: { read: true } } });
+  expect(refused(await context.adoptFiles([""]))).toBe("NO_FILE_BEHIND");
+  expect(refused(await context.adoptFiles([]))).toBe("INVALID_REQUEST");
+  const near = join(folder, "beside-a-picture.txt");
+  writeFileSync(near, "here");
+  expect(await context.adoptFiles([near, ""])).toMatchObject({ ok: true, collection: { items: [{ label: "beside-a-picture.txt" }], skipped: [{ reason: "not-a-file", count: 1 }] } });
 });
 
 it("reports every system in the contract's words, whatever it answered", () => {

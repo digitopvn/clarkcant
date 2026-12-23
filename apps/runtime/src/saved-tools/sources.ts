@@ -140,6 +140,9 @@ function markdownCells(line: string): string[] {
 
 const isMarkdownRule = (line: string): boolean => line.includes("|") && markdownCells(line).every((cell) => /^:?-+:?$/u.test(cell));
 
+/** The cells of delimited text, one to a line, so a mark between two of them is never read as part of either. */
+export const delimitedCells = (text: string): string => splitRecords(text, delimiterOf(text), Number.POSITIVE_INFINITY).map((record) => record.join("\n")).join("\n");
+
 function readDelimited(text: string): SourceRead {
   return tableOf(splitRecords(text, delimiterOf(text), MAX_STATED_ROWS + 2));
 }

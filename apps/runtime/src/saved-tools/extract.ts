@@ -188,7 +188,7 @@ class Extraction {
         }
         const read = fieldOf(field.field, field.label, rows.map((row) => row[field.field] ?? null), field.required || needed.get(table)?.has(field.field) === true);
         const unit = field.unit === undefined ? read.unit : unitNamed(field.unit);
-        const type = field.type === "number" || field.type === "boolean" ? field.type : read.type === "date" || read.type === "datetime" ? read.type : "text";
+        const type = field.type === "number" || field.type === "boolean" || field.type === "date" ? field.type : read.type === "date" || read.type === "datetime" ? read.type : "text";
         const { unit: _unit, ...rest } = read;
         return [{
           ...rest, type, cell: field.type === "number" || field.type === "boolean" ? field.type : "text",

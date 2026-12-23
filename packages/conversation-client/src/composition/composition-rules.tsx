@@ -91,7 +91,7 @@ function TransformBuilder({ handle }: { handle: CompositionHandle }): ReactEleme
   const how: Change = field.type === "number" ? change : "set";
   const tested = readableColumns(table);
   const by = tested.find((entry) => entry.key === byKey) ?? tested[0];
-  const tests: Test[] = by?.type === "number" ? ["all", "equals", "at-least", "at-most"] : ["all", "equals"];
+  const tests: Test[] = by?.type === "number" || by?.type === "date" ? ["all", "equals", "at-least", "at-most"] : ["all", "equals"];
   const against_ = tests.includes(test) ? test : "all";
   const suggested = fillMessage(t(how === "scale" ? "composition.build.nameScale" : how === "add" ? "composition.build.nameAdd" : "composition.build.nameSet"), { field: field.label, amount: amount.trim() || "…" });
   const preview = () => {
@@ -115,7 +115,7 @@ function TransformBuilder({ handle }: { handle: CompositionHandle }): ReactEleme
     return (
       <label className="cc-build-field" htmlFor={`${base}-${id}`}>
         <span className="cc-field-label">{t(label)}</span>
-        <input id={`${base}-${id}`} className="cc-field-input" data-build={id} inputMode={column === undefined || column.type === "number" ? "decimal" : undefined} maxLength={200} value={value} onChange={(event) => onChange(event.currentTarget.value)} />
+        <input id={`${base}-${id}`} className="cc-field-input" data-build={id} inputMode={column === undefined || column.type === "number" ? "decimal" : undefined} maxLength={200} placeholder={column?.type === "date" ? t("composition.value.dateExample") : undefined} value={value} onChange={(event) => onChange(event.currentTarget.value)} />
       </label>
     );
   };
@@ -128,7 +128,7 @@ function TransformBuilder({ handle }: { handle: CompositionHandle }): ReactEleme
       {select("composition.build.where", "by", against_ === "all" ? "" : by?.key ?? "", [{ value: "", label: t("composition.build.every") }, ...tested.map((entry) => ({ value: entry.key, label: entry.label }))], (value) => { setByKey(value); setTest(value === "" ? "all" : "equals"); setAgainst(""); })}
       {against_ !== "all" && (
         <>
-          {select("composition.build.test", "test", against_, tests.filter((value) => value !== "all").map((value) => ({ value, label: t(`composition.build.test.${value as Exclude<Test, "all">}`) })), (value) => setTest(value as Test))}
+          {select("composition.build.test", "test", against_, tests.filter((value) => value !== "all").map((value) => ({ value, label: t(by?.type === "date" && value !== "equals" ? (value === "at-least" ? "composition.build.test.from" : "composition.build.test.until") : `composition.build.test.${value as Exclude<Test, "all">}`) })), (value) => setTest(value as Test))}
           {typed("composition.build.against", "against", against, by, setAgainst)}
         </>
       )}
@@ -145,7 +145,7 @@ function TransformBuilder({ handle }: { handle: CompositionHandle }): ReactEleme
 
 const fieldRank = (column: CompositionColumn, order: "asc" | "desc", t: (key: MessageKey) => string): TableRank => ({
   by: { field: column.key }, order,
-  label: fillMessage(t(column.type === "number" ? (order === "asc" ? "composition.rank.lowest" : "composition.rank.highest") : order === "asc" ? "composition.rank.az" : "composition.rank.za"), { field: column.label }),
+  label: fillMessage(t(column.type === "date" ? (order === "asc" ? "composition.rank.earliest" : "composition.rank.latest") : column.type === "number" ? (order === "asc" ? "composition.rank.lowest" : "composition.rank.highest") : order === "asc" ? "composition.rank.az" : "composition.rank.za"), { field: column.label }),
 });
 
 function RankSelect({ handle, table }: { handle: CompositionHandle; table: CompositionTable }): ReactElement {
@@ -199,7 +199,7 @@ export function CompositionRules({ handle, host, data }: { handle: CompositionHa
     input: (key: string) => key,
   };
   const parts = data.parts.map((part) => currentPart(part, handle.kept)).flatMap((part) => (part.rowsFrom === undefined ? [] : [{ part, rows: part.rowsFrom }]));
-  const assumed = handle.derived.flatMap((table) => table.rows.flatMap((row) => table.spec.columns.filter((column) => row.origins[column.key] === "assumed" && row.cells[column.key] !== null).map((column) => `${rowLabel(table.spec, row)}: ${column.label}`)));
+  const assumed = handle.derived.flatMap((table) => table.rows.flatMap((row) => table.spec.columns.filter((column) => row.origins[column.key] === "assumed" && row.cells[column.key] !== null).map((column) => `${rowLabel(table.spec, row, undefined, host.locale)}: ${column.label}`)));
   const calculated = handle.spec.tables.flatMap((table) => table.columns.filter((column) => column.calculate !== undefined).map((column) => ({ key: `${table.key}.${column.key}`, label: column.label, how: describeExpression(column.calculate ?? null, { ...names, field: (key, from) => names.field(key, from ?? table.key) }, host.locale) })));
   const transforms = handle.spec.transforms ?? [];
 

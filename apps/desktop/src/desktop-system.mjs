@@ -20,6 +20,7 @@ import {
 } from "./desktop-system-macos.mjs";
 import {
   INVENTORY_SCRIPT as WINDOWS_INVENTORY,
+  KEPT_OUT_VARIABLE,
   powershellArgs,
   powershellPath,
   readWindowsInventory,
@@ -42,10 +43,13 @@ export const SENSITIVE_APPS = Object.freeze([
 
 const plain = (name) => name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
+/** The starts of the names of every app that is kept out. Letters and digits only. @param {readonly string[]} excluded */
+const keptOut = (excluded) => [...SENSITIVE_APPS, ...excluded.map(plain)].filter((entry) => entry !== "");
+
 /** Whether an app's windows are never read or pictured. @param {string} app @param {readonly string[]} [excluded] */
 export function isSensitiveApp(app, excluded = []) {
   const name = plain(app);
-  return name !== "" && [...SENSITIVE_APPS, ...excluded.map(plain)].some((entry) => entry !== "" && name.startsWith(entry));
+  return name !== "" && keptOut(excluded).some((entry) => name.startsWith(entry));
 }
 
 /**
@@ -90,9 +94,9 @@ export function createDesktopSystem(input) {
     };
   };
 
-  const helper = async (signal, script, read) => {
+  const helper = async (signal, script, read, told = {}) => {
     const answer = session.kind === "windows"
-      ? await run(powershellPath(env), powershellArgs(script), { signal })
+      ? await run(powershellPath(env), powershellArgs(script), { signal, told })
       : await run(OSASCRIPT, script, { signal });
     if (!answer.ok) return { ok: false, refused: session.kind === "macos" && deniedByMacos(answer.stderr) ? "OS_PERMISSION" : "HELPER_FAILED" };
     const found = read(answer.stdout);
@@ -121,14 +125,20 @@ export function createDesktopSystem(input) {
     return answer.ok ? { ok: true, ...judged(answer.found) } : answer;
   }
 
-  /** The selection of the app the person was in. @returns {Promise<Selection | Refusal>} */
+  /**
+   * The selection of the app the person was in. The script itself knows which apps are kept out and reads nothing in one,
+   * so what is selected there never reaches this process. Judged once more here, where the names are read the same way as
+   * everywhere else.
+   *
+   * @returns {Promise<Selection | Refusal>}
+   */
   async function selection(signal) {
     let answer;
     if (session.kind === "windows") {
-      answer = await helper(signal, selectionScript(ownPid), readWindowsSelection);
+      answer = await helper(signal, selectionScript(ownPid), readWindowsSelection, { [KEPT_OUT_VARIABLE]: keptOut(excluded()).join(" ") });
     } else if (session.kind === "macos") {
       const trusted = input.accessibilityTrusted?.() === true;
-      answer = await helper(signal, osascriptArgs(MACOS_SELECTION, ownPid, trusted ? 1 : 0), (stdout) => readMacosSelection(stdout, fileURLToPath));
+      answer = await helper(signal, osascriptArgs(MACOS_SELECTION, ownPid, trusted ? 1 : 0, keptOut(excluded()).join(" "), SENSITIVE_APPS.join(" ")), (stdout) => readMacosSelection(stdout, fileURLToPath));
     } else if (session.kind === "x11") {
       answer = await x11Selection();
     } else {

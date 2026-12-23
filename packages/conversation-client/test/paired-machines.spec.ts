@@ -7,12 +7,13 @@ import type { PairedMachine } from "@clarkcant/contracts";
 import { GatewayError } from "../src/api.ts";
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
-import { PairedMachinesView, type PairedMachinesViewProps, machineName, refusalKey } from "../src/settings/PairedMachines.tsx";
+import { PairedMachinesView, type PairedMachinesViewProps, isPlainAddress, machineName, refusalKey } from "../src/settings/PairedMachines.tsx";
 
 /** The person's other computers: which are paired, which wait to be compared, and how two are introduced. */
 
 const machine = (more: Partial<PairedMachine>): PairedMachine => ({
   nodeId: "node_01hidden", label: "Studio", endpoint: "http://10.0.0.7:8765", fingerprint: "ABCD EFGH IJKL MNOP",
+  comparison: "0123 4567 8901 2345 6789",
   pairedAt: "2026-09-16T10:00:00.000Z", trustedAt: "2026-09-16T10:05:00.000Z", revokedAt: null, ...more,
 });
 
@@ -37,16 +38,39 @@ describe("the person's other computers", () => {
     expect(html.replace(/<[^>]*>/gu, " ")).not.toMatch(/\b(node|peer|endpoint)s?\b/iu);
   });
 
-  it("ask for the two fingerprints to be compared before one is trusted, and only then", () => {
+  it("ask for the number on the two screens to be compared before one is trusted, and only then", () => {
     const waiting = draw({ peers: [machine({ trustedAt: null })] });
     expect(waiting).toContain('data-machine-state="waiting"');
-    expect(waiting).toContain("ABCD EFGH IJKL MNOP");
-    expect(waiting).toContain("WXYZ 1234 5678 9012");
-    expect(waiting).toContain('data-machine-confirm="true"');
+    expect(waiting).toContain("0123 4567 8901 2345 6789");
+    expect(waiting).toContain("The numbers match, trust Studio");
+    // One thing to compare, not two: the fingerprints would match even when something was changed on the way.
+    expect(waiting).not.toMatch(/ABCD EFGH|WXYZ 1234/u);
 
     const trusted = draw({ peers: [machine({})] });
     expect(trusted).not.toContain('data-machine-confirm="true"');
+    expect(trusted).not.toContain("0123 4567");
     expect(trusted).toContain("Stop pairing with Studio");
+  });
+
+  it("are told apart when they run a version that shows no number, and never said to match", () => {
+    const html = draw({ peers: [machine({ trustedAt: null, comparison: null })] });
+    expect(html).toContain('data-machine-state="uncompared"');
+    expect(html).toContain("runs an older version of Clark that shows no number");
+    expect(html).toContain("ABCD EFGH IJKL MNOP");
+    expect(html).toContain("WXYZ 1234 5678 9012");
+    expect(html).toContain("Trust Studio without comparing");
+    expect(html).not.toMatch(/match/u);
+  });
+
+  it.each(["vi", "en"] as const)("come with a warning when what they send can be read on the network, in %s", (locale) => {
+    const html = draw({ endpoint: "http://10.0.0.5:8765", peers: [machine({})] }, locale);
+    expect(html.match(/data-machine-plain/gu)).toHaveLength(2);
+    expect(draw({ endpoint: "https://desk.example.test", peers: [machine({ endpoint: "https://studio.example.test" })] }, locale)).not.toContain("data-machine-plain");
+    for (const own of ["http://127.0.0.1:8765", "http://localhost:8765", "http://[::1]:8765", "https://10.0.0.5", "", "10.0.0.5"]) {
+      expect(isPlainAddress(own), own).toBe(false);
+    }
+    // A name that only begins like this computer's own is somewhere else.
+    for (const elsewhere of ["http://10.0.0.5", "http://localhost.example.test", "http://127.example.test"]) expect(isPlainAddress(elsewhere), elsewhere).toBe(true);
   });
 
   it("leave the list once the pairing ended", () => {

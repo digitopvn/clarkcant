@@ -40,6 +40,7 @@ import {
 } from "@clarkcant/contracts";
 
 import type { CanvasIntent } from "./canvas/canvas-intent.ts";
+import type { LensIntent } from "./lens/lens-controller.ts";
 import { readStoredLocale } from "./i18n/locale.ts";
 import { CATALOGS } from "./i18n/messages.ts";
 
@@ -155,14 +156,16 @@ export interface AppIntentHost {
    * Optional for the reason `openInbox` is: the canvas is the node's, so a host with no node has none.
    */
   canvas?(intent: CanvasIntent): HostEffect;
+  /** Puts numbers on what is shown, chooses by them, goes back a choice, or puts them away. */
+  lens?(intent: LensIntent): HostEffect;
   /**
    * Opens the tools the person saved: on the one named, or on the several that fit what was asked for, so the person says
    * which. Optional for the reason the library is.
    */
   openSavedTools?(target?: { toolId: string } | { choice: SavedToolChoice }): HostEffect;
   /**
-   * Opens the form that saves a mini-app in this conversation as a tool: the one named, otherwise the newest. Saving is
-   * the person's press in it; throws the reason when there is no mini-app to save.
+   * Opens the form that saves a mini-app in this conversation as a tool: the one named, otherwise the one open or
+   * selected, otherwise the newest. Saving is the person's press in it; throws the reason when there is none to save.
    */
   saveAsTool?(instanceId?: string): HostEffect;
   expandWindow?(): HostEffect;
@@ -232,9 +235,15 @@ function missingCapabilitySay(intent: AppIntent): string {
     case "canvas.overview":
     case "canvas.arrange":
     case "canvas.group":
+    case "canvas.remove":
     case "canvas.undo-layout":
     case "canvas.back":
       return catalog["shell.intent.notCanvas"];
+    case "lens.open":
+    case "lens.choose":
+    case "lens.undo":
+    case "lens.close":
+      return catalog["shell.intent.notLens"];
     case "tools.open":
     case "tools.save":
       return catalog["savedTools.intent.unavailable"];
@@ -365,9 +374,15 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
     case "canvas.overview":
     case "canvas.arrange":
     case "canvas.group":
+    case "canvas.remove":
     case "canvas.undo-layout":
     case "canvas.back":
       return host.canvas?.({ ...intent, kind: intent.kind });
+    case "lens.open":
+    case "lens.choose":
+    case "lens.undo":
+    case "lens.close":
+      return host.lens?.({ ...intent, kind: intent.kind });
     case "window.expand":
       return host.expandWindow?.();
     case "window.minimise":
@@ -456,9 +471,15 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
     case "canvas.overview":
     case "canvas.arrange":
     case "canvas.group":
+    case "canvas.remove":
     case "canvas.undo-layout":
     case "canvas.back":
       return host.canvas !== undefined;
+    case "lens.open":
+    case "lens.choose":
+    case "lens.undo":
+    case "lens.close":
+      return host.lens !== undefined;
     case "tools.open":
       return host.openSavedTools !== undefined;
     case "tools.save":

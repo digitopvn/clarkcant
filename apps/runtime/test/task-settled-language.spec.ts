@@ -47,6 +47,10 @@ const DISPATCH_REFUSALS: Array<[DispatchRefusal, string]> = [
     "capability project.file.read@1 is busy on this node (lease store unavailable); the task was not run and can be retried",
   ],
   [
+    { code: "capability-busy", capabilityRef: "project.file.read@1", waitedMs: 3_600_000 },
+    "capability project.file.read@1 is busy on this node (other runs had it for the 60 minutes this task waited); the task was not run and can be retried",
+  ],
+  [
     { code: "browser-not-asked" },
     `refused: a browser task acts only for a person who asked for it in the conversation, and this one was not started that way; ${NEVER}`,
   ],
@@ -160,6 +164,30 @@ describe("the host's sentence for a settled task", () => {
     }
   });
 
+  it("says how long a task waited its turn without naming the capability or the node", () => {
+    const reason: DispatchRefusal = { code: "capability-busy", capabilityRef: "project.file.read@1", waitedMs: 3_600_000 };
+    expect(taskSettledText({ message: "", reason }, "en")).toBe(
+      "other tasks were using what this one needs for the 60 minutes it waited; it was not run, and you can ask for it again",
+    );
+    expect(taskSettledText({ message: "", reason }, "vi")).toBe(
+      "các việc khác đã dùng thứ việc này cần suốt 60 phút nó chờ; việc chưa được chạy và bạn có thể yêu cầu lại",
+    );
+    for (const locale of ["en", "vi"] as const) {
+      for (const [refusal] of DISPATCH_REFUSALS.filter(([one]) => one.code === "capability-busy")) {
+        expect(taskSettledText({ message: "", reason: refusal }, locale)).not.toMatch(/project\.file\.read|\bnode\b/u);
+      }
+    }
+  });
+
+  it("names no node, no capability and no id for any of the dispatcher's or the gate's reasons, in either language", () => {
+    for (const reason of [...DISPATCH_REFUSALS.map(([refusal]) => refusal), ...SETTLE_REASONS]) {
+      for (const locale of ["en", "vi"] as const) {
+        const text = taskSettledText({ message: "unused", reason }, locale);
+        expect(text, `${reason.code} in ${locale}`).not.toMatch(/\bnode\b|capability|\b(?:task|effect|eff|run|node)_\w|project\.[a-z]|@\d/iu);
+      }
+    }
+  });
+
   it("quotes text the node did not write, in either language, instead of blending it in", () => {
     const quotedDetails: Array<[DispatchRefusal, string]> = [
       [{ code: "worker-failed", detail: "spawn ENOENT" }, "“spawn ENOENT”"],
@@ -190,10 +218,10 @@ describe("the host's sentence for a settled task", () => {
 
   it("words an effect's state rather than naming it", () => {
     expect(taskSettledText({ message: "", reason: { code: "effect-unsettled", effectId: "eff_1", state: "unknown" } }, "en")).toBe(
-      "action eff_1 has an unknown outcome; the outcome is undetermined and must be reconciled",
+      "one of its actions has an unknown outcome; the outcome is undetermined and must be reconciled",
     );
     expect(taskSettledText({ message: "", reason: { code: "effect-unsettled", effectId: "eff_1", state: "submitted" } })).toBe(
-      "thao tác eff_1 đã được gửi đi nhưng chưa được xác nhận; kết quả chưa xác định và cần được đối chiếu",
+      "một thao tác của việc này đã được gửi đi nhưng chưa được xác nhận; kết quả chưa xác định và cần được đối chiếu",
     );
   });
 
@@ -351,11 +379,11 @@ describe("a settled task, as its owner is told it", () => {
       const { title, body } = told(taskId, conversationId);
       if (english) {
         expect(title).toBe(noticeText("en").workerOutcome.failed);
-        expect(body).toBe(settled.message);
+        expect(body).toBe("ClarkCant on this machine is shutting down; the task was not run and can be retried once it is back");
         expect(`${title}\n${body}`).not.toMatch(VIETNAMESE_LETTER);
       } else {
         expect(title).toBe(noticeText("vi").workerOutcome.failed);
-        expect(body).toBe("node này đang tắt; việc chưa được chạy và có thể thử lại khi node chạy lại");
+        expect(body).toBe("ClarkCant trên máy này đang tắt; việc chưa được chạy và có thể thử lại khi nó chạy lại");
       }
     }
   });

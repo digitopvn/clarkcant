@@ -263,7 +263,7 @@ export function MapTilesSettings({ client, prefs }: { client: GatewayClient; pre
             </button>
           )}
           {policy?.credential === undefined && (savedKey === undefined || savedKey === null) ? null : (
-            <button type="button" className="cc-action" aria-disabled={pending} onClick={forgetKey} data-map-tiles-forget-key="true">
+            <button type="button" className="cc-action" data-tone="danger" aria-disabled={pending} onClick={forgetKey} data-map-tiles-forget-key="true">
               {t("settings.mapTiles.forgetKey")}
             </button>
           )}

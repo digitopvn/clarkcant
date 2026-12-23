@@ -195,6 +195,86 @@ describe("a machine that goes silent while it holds work", { timeout: 60_000 }, 
   });
 });
 
+describe("stopping work for a machine that was off", { timeout: 60_000 }, () => {
+  const stop = (home: MeshNode, taskId: string) => home.ask("POST", `/tasks/${taskId}/cancel`);
+  const stateOf = (node: LiveNode, taskId: string) => getTask(node.services.runtime.db, taskId)?.state;
+  /** Everything a node owes is due, and is sent. */
+  const sendAll = (node: LiveNode) => {
+    node.services.runtime.db.prepare("UPDATE outbox SET next_attempt_at = NULL WHERE acknowledged_at IS NULL").run();
+    node.services.peerDelivery?.kick();
+  };
+
+  it("takes back what never left, so it never starts there, and what follows still arrives", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const { db } = home.services.runtime;
+    const delivery = home.services.peerDelivery!;
+    home.services.peerDelivery = { kick: () => undefined, stop: () => delivery.stop() };
+    const taskId = await started(home, work(gpu, onHome));
+    // It tried, and nothing answered at that address: a connection never made carried nothing.
+    const { endpoint } = oneRow<{ endpoint: string }>(db, "SELECT endpoint FROM peers")!;
+    db.prepare("UPDATE peers SET endpoint = 'http://127.0.0.1:9'").run();
+    const tries = () => oneRow<{ least: number }>(db, "SELECT min(attempts) AS least FROM outbox WHERE acknowledged_at IS NULL")?.least ?? 0;
+    delivery.kick();
+    await waitUntil(() => tries() > 0, "a try that reached nobody");
+
+    expect((await stop(home, taskId)).body).toMatchObject({ state: "cancelled", confirmed: true });
+    expect(handOvers(home)).toBe(0);
+    expect(JSON.stringify(allRows(db, "SELECT document FROM outbox"))).not.toContain("Render the scene");
+
+    // That machine is back. The next work gets there past the place the first one had, and is the only one to run.
+    db.prepare("UPDATE peers SET endpoint = ?").run(endpoint);
+    home.services.peerDelivery = delivery;
+    const next = await started(home, work(gpu, onHome, { goal: "Render the credits." }));
+    await waitUntil(() => {
+      sendAll(home);
+      return stateOf(home, next) === "succeeded";
+    }, "the next work to be done");
+    expect(tasksOn(gpu).map((task) => task.taskId)).toEqual([next]);
+    expect(gpu.runs()).toBe(1);
+    expect(stateOf(home, taskId)).toBe("cancelled");
+  });
+
+  it.each(["in order", "as they come"])("takes back what is next in line while the message before it is on its way, to a machine that takes messages %s", async (how) => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    if (how === "as they come") home.services.runtime.db.prepare("UPDATE peers SET features = NULL").run();
+    let taskId = "";
+    const answers: unknown[] = [];
+    const network = await networkBetween(home, gpu, async (request) => {
+      if (answers.length > 0 || !request.body.toString("utf8").includes('"pair.confirm"')) return;
+      await waitUntil(() => tasksOn(home).some((task) => task.activeRunId !== undefined), "the hand-over to be queued");
+      taskId = String(tasksOn(home)[0]?.taskId);
+      answers.push((await stop(home, taskId)).body);
+    });
+    closing.push(network.close);
+    await started(home, work(gpu, onHome));
+    await waitUntil(() => {
+      sendAll(home);
+      return answers.length > 0 && allRows(home.services.runtime.db, "SELECT 1 FROM outbox WHERE acknowledged_at IS NULL").length === 0;
+    }, "everything to be delivered");
+    expect(answers).toMatchObject([{ state: "cancelled", confirmed: true }]);
+    expect(network.seen.filter((request) => request.body.toString("utf8").includes('"kind":"delegate"'))).toEqual([]);
+    expect(tasksOn(gpu)).toEqual([]);
+  });
+
+  it("asks that machine to stop when the work may have left, and does not call it stopped", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
+    await allow(gpu, onGpu, home);
+    let lost = 0;
+    const network = await networkBetween(home, gpu, (request) => {
+      if (!request.body.toString("utf8").includes('"kind":"delegate"')) return undefined;
+      lost += 1;
+      return "drop";
+    });
+    closing.push(network.close);
+    const taskId = await started(home, work(gpu, onHome));
+    await waitUntil(() => lost > 0 && gpu.runs() === 1, "the work to start there without this machine hearing so");
+    expect((await stop(home, taskId)).body).toMatchObject({ state: "cancel_requested", confirmed: false });
+    expect(handOvers(home)).toBe(1);
+  });
+});
+
 describe("a home that stopped before the work left", { timeout: 60_000 }, () => {
   it("goes on with what the person had just agreed to, once", async () => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { cost: "metered" } });

@@ -7,6 +7,7 @@ import { GIT_KEEP_UNSEEN_WORK, type GitMetadata, gitMetadataFor, readOnly } from
 import { type HostPaths, hostPaths } from "./host-paths.ts";
 import { linuxMountPlan, planShows } from "./mount-plan.ts";
 import { bubblewrapLaunch, namespaceLaunch, type NamespaceTools, type PlannedProcess } from "./namespace-launch.ts";
+import { ownCacheVariables } from "./own-caches.ts";
 import { createExecutionScope, type ExecutionScope, isInside, realPath, scopeCovers } from "./scope.ts";
 import { seatbeltProfile } from "./seatbelt-profile.ts";
 
@@ -121,7 +122,7 @@ function rememberedHostPaths(scope: ExecutionScope, variables: Record<string, st
 function environmentInside(
   variables: Record<string, string>,
   shows: (path: string) => boolean,
-  input: { cwd: string; tempDir: string; pnpmStore: string | undefined },
+  input: { cwd: string; tempDir: string; pnpmStore: string | undefined; own: Readonly<Record<string, string>> },
 ): Record<string, string> {
   const inside: Record<string, string> = {};
   const outside = (path: string): boolean => {
@@ -150,7 +151,10 @@ function environmentInside(
     inside["npm_config_store_dir"] = input.pnpmStore;
     inside["pnpm_config_store_dir"] = input.pnpmStore;
   }
-  return inside;
+  // The package tools read their own prefix in any case, so another spelling of the same setting would still count.
+  const own = new Set(Object.keys(input.own).map((name) => name.toLowerCase()));
+  for (const name of Object.keys(inside)) if (own.has(name.toLowerCase())) Reflect.deleteProperty(inside, name);
+  return Object.assign(inside, input.own);
 }
 
 /** The start of one confined process with a given launcher, without asking whether that launcher works here. */
@@ -160,13 +164,20 @@ export function launchWith(launcher: Launcher, request: LaunchRequest): LaunchAn
   if (cwd === undefined || !(scopeCovers(scope, cwd) || isInside(scope.tempDir, cwd))) return { ok: false, gap: "outside-scope" };
   const home = variables["HOME"] ?? homedir();
   const known = rememberedHostPaths(scope, variables, home);
-  const host: HostPaths = { ...known, readable: [...known.readable, ...(request.alsoReadable ?? []).filter((path) => existsSync(path))] };
+  const alsoReadable = (request.alsoReadable ?? []).filter((path) => existsSync(path));
+  // With caches of its own, the machine's are something it reads.
+  const host: HostPaths = scope.caches === undefined
+    ? { ...known, readable: [...known.readable, ...alsoReadable] }
+    : { ...known, readable: [...known.readable, ...known.caches, ...alsoReadable], caches: [] };
   const git: GitMetadata[] = scope.git === "read-only"
     ? [...scope.writable, ...scope.readable].map(gitMetadataFor).map(readOnly)
     : scope.writable.map(gitMetadataFor);
   // Named only to a project that uses pnpm: npm warns about a setting it does not know.
   const usesPnpm = scope.writable.some((project) => existsSync(join(project, "pnpm-lock.yaml")));
-  const pnpmStore = usesPnpm ? host.pnpmStore : undefined;
+  const pnpmStore = usesPnpm && scope.caches === undefined ? host.pnpmStore : undefined;
+  const own = scope.caches === undefined ? {} : ownCacheVariables(scope.caches, variables, {
+    usesPnpm, usesNewYarn: scope.writable.some((project) => existsSync(join(project, ".yarnrc.yml"))),
+  });
 
   if (launcher.mechanism === "sandbox-exec") {
     const shown = [...host.readable, ...host.caches, ...scope.readable, ...git.flatMap((entry) => [...entry.writable, ...entry.pointers])];
@@ -181,11 +192,11 @@ export function launchWith(launcher: Launcher, request: LaunchRequest): LaunchAn
         args: ["-p", seatbeltProfile({ scope, host, git }), request.file, ...request.args],
         cwd,
         env: {
-          ...environmentInside(variables, shows, { cwd, tempDir: scope.tempDir, pnpmStore }),
+          ...environmentInside(variables, shows, { cwd, tempDir: scope.tempDir, pnpmStore, own }),
           TMPDIR: scope.tempDir,
           // zsh keeps the text of a here-document in the machine's own temporary folder, whatever TMPDIR says.
           TMPPREFIX: join(scope.tempDir, "zsh"),
-          ...(existsSync(join(home, ".npm", "_cacache")) ? {} : { npm_config_cache: join(scope.tempDir, "npm") }),
+          ...(scope.caches !== undefined || existsSync(join(home, ".npm", "_cacache")) ? {} : { npm_config_cache: join(scope.tempDir, "npm") }),
         },
       },
     };
@@ -207,7 +218,7 @@ export function launchWith(launcher: Launcher, request: LaunchRequest): LaunchAn
       mechanism: launcher.mechanism,
       ...start,
       cwd: "/",
-      env: environmentInside(variables, (path) => planShows(plan, path), { cwd, tempDir: "/tmp", pnpmStore }),
+      env: environmentInside(variables, (path) => planShows(plan, path), { cwd, tempDir: "/tmp", pnpmStore, own }),
     },
   };
 }

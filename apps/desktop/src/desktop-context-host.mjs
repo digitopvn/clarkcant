@@ -10,7 +10,7 @@ import { randomUUID } from "node:crypto";
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
 
 import { createDesktopContext } from "./desktop-context.mjs";
-import { captureQuestion, desktopText, languageOf } from "./desktop-context-messages.mjs";
+import { captureQuestion, desktopText, languageOf, uncoverQuestion } from "./desktop-context-messages.mjs";
 import { withPixelOrigins } from "./desktop-geometry.mjs";
 import { createDesktopSystem } from "./desktop-system.mjs";
 import { extensionsForType, writeFileWhole } from "./file-bridge.mjs";
@@ -152,6 +152,11 @@ export function startDesktopContext({ handle, getWindow, session, summonShell, s
         void desktopCapturer.getSources({ types: ["screen"], thumbnailSize: { width: 1, height: 1 } }).catch(() => undefined);
       }
       return allowed;
+    },
+    async askUncover(apps) {
+      const { buttons, ...question } = uncoverQuestion(language, apps);
+      const answer = await ask(dialog.showMessageBox, { type: "question", ...question, buttons, defaultId: 0, cancelId: 0, noLink: true });
+      return answer.response === 1;
     },
     async openFiles() {
       const answer = await ask(dialog.showOpenDialog, { title: say("files.title"), properties: ["openFile", "multiSelections"] });

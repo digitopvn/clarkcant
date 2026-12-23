@@ -1,4 +1,4 @@
-import { parseModelPool, validateProfileAgainstCatalogue } from "@clarkcant/contracts";
+import { machineSurfaceOf, parseModelPool, personOnlyRefusal, validateProfileAgainstCatalogue } from "@clarkcant/contracts";
 import {
   autonomySettingsFromPolicy,
   listCapabilitySummaries,
@@ -16,7 +16,7 @@ import { toolsTab } from "../tool-catalogue.ts";
 import { type NodeServices } from "../services.ts";
 import { storeModelChoice } from "../application/model-choice.ts";
 import { clarkVersion, readChangelog } from "../application/changelog.ts";
-import { type GatewayRequest, type GatewayResponse, fail, json, readJson } from "./http.ts";
+import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
 
 /**
  * The node's own description, and the configuration a person sets on it.
@@ -158,6 +158,12 @@ export async function handleNodeRoutes(deps: NodeRouteDeps): Promise<GatewayResp
   }
 
   if (request.method === "POST" && request.path === "/autonomy") {
+    // The execution policy is the person's to write in this shape too (`isPersonOnlyRoute`).
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, request.method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
     const saved = saveAutonomySettings(
