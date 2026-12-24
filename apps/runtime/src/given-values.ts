@@ -115,7 +115,7 @@ type Table = CompositionDataSpec["tables"][number];
 /** What a number column is called, and what the other counts beside it are. An amount in money or a measure counts nothing. */
 function countedIn(table: Table, column: Table["columns"][number]): CountedIn | undefined {
   if (column.type !== "number") return undefined;
-  const wordsOf = (label: string): string[] => foldRecallText(label).split(" ");
+  const wordsOf = (label: string): string[] => foldRecallText(label).split(" ").filter(Boolean);
   const others = table.columns.filter((other) => other.key !== column.key && other.type === "number" && unitOfWord(other.unit ?? "") === undefined);
   return { own: new Set(wordsOf(column.label)), others: new Set(others.flatMap((other) => wordsOf(other.label))) };
 }
