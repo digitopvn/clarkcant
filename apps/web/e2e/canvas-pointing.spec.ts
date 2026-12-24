@@ -65,8 +65,9 @@ test("the canvas in front needs no name: typed and spoken words zoom it, take ba
   await expect.poll(zoom).toBeGreaterThan(before);
   await send(page, "zoom out");
   await expect.poll(zoom).toBeCloseTo(before, 3);
+  // Sent while the view is still on its way back, when another one is the leftmost in sight.
   await send(page, "xóa cái bên trái");
-  await expect.poll(() => items(bench)).toHaveLength(2);
+  await expect.poll(() => items(bench)).toEqual(["sitem_guests", "sitem_menu"]);
   await send(page, "hoàn tác giúp mình");
   await expect.poll(() => items(bench), { timeout: 20_000 }).toHaveLength(3);
   // Out of sight on the right, and the only one these words can mean.
@@ -78,5 +79,6 @@ test("the canvas in front needs no name: typed and spoken words zoom it, take ba
   await expect(page.locator("[data-canvas-item='sitem_menu'][data-presented]")).toBeVisible({ timeout: 20_000 });
   expect(await items(bench), "looking changes nothing").toHaveLength(3);
   await send(page, "xóa ghi chú khách mời");
-  await expect.poll(() => items(bench), { timeout: 20_000 }).toEqual(["sitem_budget", "sitem_menu"].toSorted());
+  await expect.poll(() => items(bench), { timeout: 20_000 }).not.toContain("sitem_guests");
+  expect(await items(bench), "and only that").toHaveLength(2);
 });

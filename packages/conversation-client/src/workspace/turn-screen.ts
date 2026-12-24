@@ -38,6 +38,8 @@ export interface TurnScreen {
 export interface TurnScreenDeps {
   clientId: string;
   read: () => TurnSnapshot | null;
+  /** Ends a movement of the view that is still being drawn. On the way, something else is the one on the left. */
+  settle?: () => void;
   /** Whether numbers are up. Then a sentence can be about them without a word that points. */
   numbered?: () => boolean;
   /** Calls back whenever the canvas has changed. */
@@ -48,7 +50,7 @@ export interface TurnScreenDeps {
   now?: () => number;
 }
 
-export function createTurnScreen({ clientId, read, numbered = () => false, onChange, watchPresses, captures, show, now = () => performance.now() }: TurnScreenDeps): TurnScreen {
+export function createTurnScreen({ clientId, read, settle, numbered = () => false, onChange, watchPresses, captures, show, now = () => performance.now() }: TurnScreenDeps): TurnScreen {
   const memory = createScreenMemory();
   const look = (since?: number): void => {
     const snapshot = read();
@@ -83,6 +85,7 @@ export function createTurnScreen({ clientId, read, numbered = () => false, onCha
       const points = pictures !== undefined || numbered() || readTurnWords(text) !== undefined;
       // Whether something there has the name that is said is for the node to find out.
       if (!points && !mayAskCanvas(text)) return undefined;
+      settle?.();
       const snapshot = read();
       return snapshot === null || (!points && snapshot.surface !== "canvas") ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
     },

@@ -62,6 +62,9 @@ export function useTurnScreen(client: GatewayClient, { controller, clientId }: P
       const changedAt = item.target.kind === "widget" ? (canvas?.contents.get(item.itemId)?.changedAt ?? null) : null;
       return { title: controller.named(item), revision: Math.max(item.fieldRevisions.title, item.fieldRevisions.note), changedAt };
     };
+    const settle = (): void => {
+      for (const glide of root()?.querySelector(".cc-canvas-world")?.getAnimations() ?? []) glide.finish();
+    };
     const lens = createLens({
       t: () => speech.current.t,
       locale: () => speech.current.locale,
@@ -73,9 +76,7 @@ export function useTurnScreen(client: GatewayClient, { controller, clientId }: P
         const work = at.querySelector("[data-phone-task],[data-phone-waiting]") !== null;
         return { things: things.map((thing) => ({ ...thing, area: areas.get(thing.ref) })), cropped, plain: plainAreas(at), work };
       },
-      settle: () => {
-        for (const glide of root()?.querySelector(".cc-canvas-world")?.getAnimations() ?? []) glide.finish();
-      },
+      settle,
       squarePx: () => (window.matchMedia("(pointer: coarse)").matches ? 44 : 28),
     });
     return {
@@ -86,6 +87,7 @@ export function useTurnScreen(client: GatewayClient, { controller, clientId }: P
       screen: createTurnScreen({
         clientId,
         read: () => readScreen({ clientId, canvas: open(), chat: chat(), shownInstanceId: shown.current?.shownInstanceId, attachmentIds: shown.current?.attachmentIds ?? [], numbered: lens.forTurn() }),
+        settle,
         numbered: () => lens.getState().view !== undefined,
         onChange: controller.subscribe,
         watchPresses,
