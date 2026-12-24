@@ -345,8 +345,8 @@ function words({ locale }: Pick<GroundingDeps, "locale">): Words {
       which: (options, verb) => (options.length === 0 ? `Which one do you want to ${verb}? Press it or say its name.` : `${options.length === 1 ? "I see" : "It could be"} ${listed(options)}. Which one do you want to ${verb}?`),
       gone: (label, verb) => `${quoted(label)} is no longer there, so I have not done anything. Is there another one you want to ${verb}?`,
       goneAgain: (label) => `${quoted(label)} is no longer there. I have not done anything.`,
-      changed: (label, verb) => `${quoted(label)} changed while you were speaking. Is it still the one you want to ${verb}?`,
-      moved: (targets, verb) => `Things were moving as you started to speak. Is ${listed(targets).replace(/number \d+ /g, "")} what you want to ${verb}?`,
+      changed: (label, verb) => `${quoted(label)} has just changed. Is it still the one you want to ${verb}?`,
+      moved: (targets, verb) => `Things were moving at that moment. Is ${listed(targets).replace(/number \d+ /g, "")} what you want to ${verb}?`,
     };
   }
   return {
@@ -355,7 +355,7 @@ function words({ locale }: Pick<GroundingDeps, "locale">): Words {
     which: (options, verb) => (options.length === 0 ? `Bạn muốn ${verb} mục nào? Bạn bấm vào nó hoặc nói tên nhé.` : `${options.length === 1 ? "Tôi thấy" : "Có thể là"} ${listed(options)}. Bạn muốn ${verb} mục nào?`),
     gone: (label, verb) => `${quoted(label)} không còn ở đó nữa nên tôi chưa làm gì. Bạn có muốn ${verb} mục khác không?`,
     goneAgain: (label) => `${quoted(label)} không còn ở đó nữa. Tôi chưa làm gì cả.`,
-    changed: (label, verb) => `${quoted(label)} vừa thay đổi trong lúc bạn nói. Bạn vẫn muốn ${verb} nó chứ?`,
-    moved: (targets, verb) => `Mọi thứ đang dịch chuyển lúc bạn bắt đầu nói. Có phải bạn muốn ${verb} ${listed(targets).replace(/số \d+ /g, "")} không?`,
+    changed: (label, verb) => `${quoted(label)} vừa thay đổi. Bạn vẫn muốn ${verb} nó chứ?`,
+    moved: (targets, verb) => `Mọi thứ đang dịch chuyển đúng lúc đó. Có phải bạn muốn ${verb} ${listed(targets).replace(/số \d+ /g, "")} không?`,
   };
 }

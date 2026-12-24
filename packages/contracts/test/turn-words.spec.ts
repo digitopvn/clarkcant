@@ -62,6 +62,11 @@ describe("what a sentence points at", () => {
     for (const said of ["thôi", "bỏ qua đi", "hủy", "không cần", "never mind", "Cancel that"]) expect(callsOff(said), said).toBe(true);
     for (const said of ["không phải cái đó", "cái bên trái", "no, the left one"]) expect(callsOff(said), said).toBe(false);
   });
+
+  it("does not take “đúng” for “dừng”, which it looks like without its marks", () => {
+    for (const said of ["đúng", "Đúng nhé.", "Đúng"]) expect(callsOff(said), said).toBe(false);
+    for (const said of ["dừng", "đừng nhé", "dung"]) expect(callsOff(said), said).toBe(true);
+  });
 });
 
 describe("pictures that were just taken", () => {
