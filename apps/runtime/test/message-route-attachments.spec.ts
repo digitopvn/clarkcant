@@ -494,7 +494,7 @@ describe("a message with files on the streaming route the composer uses", () => 
 
   it("still answers a command-shaped sentence the host cannot place, without files, as not understood", async () => {
     const { adapter, sendStreamed } = await node(["không dùng tới"]);
-    const sent = await sendStreamed({ text: "chuyển sang tiếng Anh" });
+    const sent = await sendStreamed({ text: "đóng widget gì đó" });
     expect(sent.done).toMatchObject({ resolution: "app-intent", appIntent: { kind: "refused" } });
     expect(adapter.allPrompts()).toEqual([]);
   });

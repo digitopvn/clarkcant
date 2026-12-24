@@ -58,17 +58,19 @@ function sizeOf(bytes: Uint8Array) {
  */
 export function planReadmeDraft(
   readmes: readonly DraftReadme[], sources: readonly DraftSource[], pictures?: readonly PlacedPicture[],
+  /** Only for a request without `pictures`: the gallery names known when the first drafts were made. */
+  earlier = false,
 ): ReadmeDraftPlan {
   const [first] = readmes;
   if (!first) throw new Error("Choose a README.");
   const wanted = (readme: DraftReadme) => sources.filter(({ digest }) => !readme.present?.includes(digest));
   if (!pictures) {
     if (readmes.length > 1 || first.file !== "README.md") throw new Error("The request names no places.");
-    const plan = planReadmeImages(first.before, wanted(first), first.beside);
+    const plan = planReadmeImages(first.before, wanted(first), first.beside, earlier);
     return {
       heading: plan.heading, images: plan.images,
       documents: [{
-        file: first.file, after: plan.after, compose: (before) => planReadmeImages(before, wanted(first), first.beside).after,
+        file: first.file, after: plan.after, compose: (before) => planReadmeImages(before, wanted(first), first.beside, earlier).after,
         shots: plan.images.map((image) => ({ ...image, link: image.path, line: `![${image.alt}](${image.path})` })),
       }],
     };

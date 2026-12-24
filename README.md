@@ -80,7 +80,7 @@ These are exercised by tests in this repository, not described in prose:
   conversation as an ordinary host reply, the same mechanism a background request already
   uses. `POST /stop` kills every worker still running. (`apps/runtime/src/task-dispatch.ts`,
   `apps/runtime/src/worker-process.ts`)
-- **Verifiable backups.** `clarkcant backup`, or **Back up now** in Settings, copies the whole data
+- **Verifiable backups.** `clarkcant backup`, or **Back up now** in Settings, copies the data
   directory while Clark runs, checks a copy and puts one back
   ([`docs/installation.md`](docs/installation.md#backing-up-and-restoring)). SQLite `VACUUM INTO`,
   integrity and foreign-key checks, row-count comparison. A restored copy is judged when the node opens it: an older one is brought up to

@@ -58,11 +58,12 @@ export async function currentReadmeSource(host: ImageDraftHost, task: TaskRecord
 /** One answer for the draft, its review, its preview and its Undo, from the stored request and the original READMEs. */
 export function plannedReadmeDraft(
   request: ImageRequest, originals: readonly string[], images: readonly { ref: AttachmentRef; bytes: Uint8Array }[],
+  earlier = false,
 ): ReadmeDraftPlan {
   const readmes = readmesOf(request);
   if (originals.length !== readmes.length) throw new Error("The original README is missing.");
   return planReadmeDraft(readmes.map((readme, index) => ({ ...readme, before: originals[index]! })),
-    images.map(({ ref, bytes }) => ({ filename: ref.filename, digest: ref.sha256, bytes })), request.pictures);
+    images.map(({ ref, bytes }) => ({ filename: ref.filename, digest: ref.sha256, bytes })), request.pictures, earlier);
 }
 
 export interface DraftGrant {

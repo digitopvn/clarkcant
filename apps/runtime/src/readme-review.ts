@@ -276,17 +276,24 @@ export async function previewReadmeDraft(
     if (!currentReadmeSelection(services.conductor, conversationId, principalId, refs)) return unavailable;
     // Apply already decoded these PNGs. Verify the exact bytes again and rebuild the same placement,
     // even if the original repository has since moved to another branch.
-    const images = [];
+    const images: Parameters<typeof plannedReadmeDraft>[2][number][] = [];
     for (const ref of refs) {
       if (ref.kind !== "image" || ref.mime !== "image/png" || !attachmentRefSchema.safeParse(ref).success) return unavailable;
       const blob = readAttachmentBytes(dataDir, ref);
       if (!blob.ok) return unavailable;
       images.push({ ref, bytes: blob.bytes });
     }
-    const plan = plannedReadmeDraft(draft.request, [checkpoint.before, ...checkpoint.rest ?? []], images);
     const files = review.card.files;
-    const written = files.slice(plan.documents.length).map(({ path }) => path);
-    if (!isDeepStrictEqual(written, plan.images.map(({ path }) => path))) return unavailable;
+    // A draft made before more gallery names were known may use another folder. The reviewed files say which.
+    const plan = [false, true].flatMap((earlier) => {
+      try {
+        return plannedReadmeDraft(draft.request, [checkpoint.before, ...checkpoint.rest ?? []], images, earlier);
+      } catch {
+        return [];
+      }
+    }).find((candidate) => isDeepStrictEqual(
+      files.slice(candidate.documents.length).map(({ path }) => path), candidate.images.map(({ path }) => path)));
+    if (!plan) return unavailable;
     const shown = new Map<string, Extract<ReadmeGalleryResponse, { status: "current" }>["images"][number]>();
     for (const [index, { file, shots }] of plan.documents.entries()) {
       const readme = files[index];

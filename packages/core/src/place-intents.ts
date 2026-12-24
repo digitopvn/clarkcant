@@ -31,14 +31,21 @@ const NOTICES = /^(?:thong bao|notifications)$/;
 const START = /^(?:man hinh (?:chinh|dau|dau tien|bat dau)|(?:home|start) screen|start)$/;
 const CHAT = /^(?:cuoc tro chuyen|(?:khung |o |phan )?chat|conversation)$/;
 
+/** "Vẽ màn hình chính" is work: without its marks, to draw is spelled like "về", going back. So are to dream and "chất". */
+const ANOTHER_WORD = /(?<!\p{L})(?:vẽ|vẻ|mơ|chất)(?!\p{L})/iu;
+
+/** Whether the sentence is written with a word that only looks like one of a command once its marks are gone. */
+export const saysAnotherPlaceWord = (text: string): boolean => ANOTHER_WORD.test(text.normalize("NFC"));
+
 function without(text: string, part: RegExp): string {
   let rest = text;
   for (let next = rest.replace(part, ""); next !== rest; next = rest.replace(part, "")) rest = next;
   return rest;
 }
 
-/** `bare` is the sentence without marks and capitals; `tabNamed` knows the names of the Settings tabs. */
-export function matchPlaceIntent(bare: string, tabNamed: (name: string) => SettingsTab | undefined): AppIntent | undefined {
+/** `bare` is `text` without marks and capitals; `tabNamed` knows the names of the Settings tabs. */
+export function matchPlaceIntent(text: string, bare: string, tabNamed: (name: string) => SettingsTab | undefined): AppIntent | undefined {
+  if (saysAnotherPlaceWord(text)) return undefined;
   const sentence = bare.replace(/[.!?,;:]+/g, " ").replace(/\s+/g, " ").trim();
   const asked = without(SHOWN.test(sentence) ? sentence : without(sentence, LEAD), COURTESY);
   const verb = [SHOWN, BACK, GO].find((shape) => shape.test(asked));

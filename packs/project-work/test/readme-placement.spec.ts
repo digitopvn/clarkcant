@@ -50,6 +50,14 @@ describe("placing selected PNGs in a README", () => {
     expect(draft.after.startsWith("# Tool\n\n" + folded + "## Screenshots\n\n![Cài đặt](")).toBe(true);
   });
 
+  it("ends a folded part where it ends, also when it shows a command between three backticks on one line", () => {
+    const folded = (command: string) => "<details>\n<summary>More</summary>\n\n```" + command + "```\n\n</details>\n\n";
+    const readme = "# Tool\n\n" + folded("brew install tool") + "## Screenshots\n\n![Old](docs/images/old.png)\n\n" + folded("apt install tool") + "## Use\n";
+    const draft = planReadmeImages(readme, [first]);
+    expect(draft.images[0]?.path).toMatch(/^docs\/images\//);
+    expect(draft.after.match(/^## .+/gm)).toEqual(["## Screenshots", "## Use"]);
+  });
+
   it("starts a section of its own when the one an image stands in shares its name with another", () => {
     const readme = "# Tool\n\n## Usage\n\n![Old](images/old.png)\n\n## Usage\n\nMore.\n";
     expect(planReadmeImages(readme.replace("## Usage\n\nMore", "## Notes\n\nMore"), [first], "images/old.png").heading).toBe("Usage");

@@ -54,8 +54,12 @@ export async function runReadmeUndo(input: DraftGrant & { host: ImageDraftHost; 
   });
   if (!selection.ok) throw new Error("The selected images are unavailable.");
   const source = await currentReadmeSource(host, sourceTask, request, signal);
-  const plan = plannedReadmeDraft(request, source, selection.images);
-  const draft = await resumeReadmeDraft(tree, plan, [checkpoint.before, ...checkpoint.rest ?? []], checkpoint.recoveryDigest, signal);
+  const resume = async (earlier: boolean) => {
+    const plan = plannedReadmeDraft(request, source, selection.images, earlier);
+    return resumeReadmeDraft(tree, plan, [checkpoint.before, ...checkpoint.rest ?? []], checkpoint.recoveryDigest, signal);
+  };
+  // The saved digest accepts only the placement the draft was really made with.
+  const draft = await resume(false).catch(() => resume(true));
   if (await draft.reconcile(signal) !== "applied" || draft.observation.digest !== undo.digest ||
     draft.observation.ref !== run.evidence[0]?.ref) throw new Error("The draft has changed since review.");
   return changeReadmeDraft(input, {
