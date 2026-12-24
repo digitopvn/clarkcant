@@ -81,7 +81,7 @@ describe("the provider sign-in section", () => {
     const html = draw({});
     const env = row(html, "envy");
     expect(env).toContain(en("settings.providers.badge.signedIn"));
-    expect(env).toContain("environment (.env or the shell)");
+    expect(env).toContain("environment of the computer running Clark");
     expect(env).not.toContain("data-provider-sign-out");
     const stored = row(html, "stored");
     expect(stored).toContain(en("settings.providers.source.stored"));
@@ -94,7 +94,7 @@ describe("the provider sign-in section", () => {
   it("is worded in Vietnamese with full diacritics", () => {
     const html = draw({}, vi);
     expect(html).toContain("Đăng nhập nhà cung cấp");
-    expect(row(html, "envy")).toContain("biến môi trường của node");
+    expect(row(html, "envy")).toContain("biến môi trường của máy đang chạy Clark");
     expect(row(html, "stored")).toContain("Đăng xuất");
   });
 

@@ -74,7 +74,7 @@ test("a provider is signed in to with an API key from Settings, the catalogue is
   // The list is read again too: now signed in, with a credential pi stored, which is the one kind that can be removed.
   await expect(other).toHaveAttribute("data-configured", "true", { timeout: 10_000 });
   await expect(other).toHaveAttribute("data-source", "stored");
-  await expect(other.locator("[data-provider-source-note]")).toContainText("pi đã lưu");
+  await expect(other.locator("[data-provider-source-note]")).toContainText("Clark đã lưu");
   await expect(other.getByRole("button", { name: "Thay API key" })).toBeVisible();
   // What was typed never comes back into the page.
   await expect(page.locator("body")).not.toContainText("e2e-settings-key");
@@ -165,7 +165,7 @@ test("a node with no pi to sign in through says so, and an unreadable list can b
     route.fulfill({ status: refusal.status, contentType: "application/json", body: JSON.stringify({ code: refusal.code, message: refusal.message }) }),
   );
   const section = await openProviders(page);
-  await expect(section.locator('[data-provider-sign-in-state="unavailable"]')).toContainText("không có pi", { timeout: 10_000 });
+  await expect(section.locator('[data-provider-sign-in-state="unavailable"]')).toContainText("không có phần đăng nhập", { timeout: 10_000 });
 
   // A different refusal is a failure, with the node's reason and a way to try again; the next read succeeds.
   refusal = { status: 502, code: "PROVIDER_AUTH_FAILED", message: "pi could not list its providers: e2e" };
@@ -216,6 +216,6 @@ test("on a phone, in English, the rows fit the screen and every way in is reacha
     expect(box!.x).toBeGreaterThanOrEqual(0);
     expect(box!.x + box!.width).toBeLessThanOrEqual(390);
   }
-  await expect(section.locator('[data-provider-id="fake"] [data-provider-source-note]')).toContainText("environment (.env or the shell)");
+  await expect(section.locator('[data-provider-id="fake"] [data-provider-source-note]')).toContainText("environment of the computer running Clark");
   await context.close();
 });

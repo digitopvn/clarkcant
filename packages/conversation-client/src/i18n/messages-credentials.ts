@@ -11,7 +11,7 @@
 export const MESSAGES_CREDENTIALS_VI = {
   "settings.credentials.heading": "Thông tin xác thực",
   "settings.credentials.intro":
-    "Mọi khoá node đang giữ: tên, mục đích, trạng thái kết nối và khoá nào đang được dùng. Giá trị đã lưu không bao giờ hiện lại.",
+    "Mọi khoá Clark đang giữ: tên, mục đích, trạng thái kết nối và khoá nào đang được dùng. Giá trị đã lưu không bao giờ hiện lại.",
   "settings.credentials.readFailed": "Không đọc được trạng thái thông tin xác thực. Không có gì bị thay đổi; hãy kiểm tra lại.",
   "settings.credentials.checkAgain": "Kiểm tra lại",
   "settings.credentials.status.connected": "Đã kết nối",
@@ -25,24 +25,24 @@ export const MESSAGES_CREDENTIALS_VI = {
   "settings.credentials.replace": "Thay thế",
   "settings.credentials.remove": "Gỡ bỏ",
   "settings.credentials.status.saving": "Đang lưu khoá mới…",
-  "settings.credentials.status.saved": "Đã lưu — node đang dùng khoá mới.",
+  "settings.credentials.status.saved": "Đã lưu — Clark đang dùng khoá mới.",
   "settings.credentials.status.saveFailed": "Không lưu được khoá mới. Khoá cũ (nếu có) vẫn được giữ nguyên. Thử dán lại và lưu lần nữa.",
-  "settings.credentials.status.sentNoName": "Đã gửi, nhưng node không ghi nhận tên khoá này. Không có gì bị mất; thử lại.",
+  "settings.credentials.status.sentNoName": "Đã gửi, nhưng Clark không ghi nhận tên khoá này. Không có gì bị mất; thử lại.",
   "settings.credentials.status.removing": "Đang gỡ khoá đã lưu…",
   "settings.credentials.status.removed": "Đã gỡ khoá đã lưu ở đây.",
   "settings.credentials.status.removeFailed": "Không gỡ được khoá. Khoá hiện tại (nếu có) vẫn được giữ nguyên; thử lại hoặc tải lại trang.",
   "settings.credentials.linkFromAi": "Quản lý khoá TypeSafe trong mục Thông tin xác thực bên dưới.",
   "settings.credentials.linkFromDevices": "Quản lý khoá Gemini trong mục Thông tin xác thực ở tab AI & Định tuyến.",
-  "settings.credentials.typesafe.label": "Khoá TypeSafe (Jev)",
-  "settings.credentials.typesafe.purpose": "Dùng cho Jev khi nó phải quyết định cách xử lý một việc.",
+  "settings.credentials.typesafe.label": "Khoá TypeSafe",
+  "settings.credentials.typesafe.purpose": "Dùng khi Clark phải quyết định có cần hỏi bạn trước khi làm một việc hay không.",
   "settings.credentials.gemini.label": "Khoá Gemini",
-  "settings.credentials.gemini.purpose": "Dùng cho Gemini Live khi bạn nói. Lần mở voice kế tiếp sẽ dùng khoá này.",
+  "settings.credentials.gemini.purpose": "Dùng cho Gemini Live khi bạn nói. Lần nói chuyện kế tiếp sẽ dùng khoá này.",
 } as const;
 
 export const MESSAGES_CREDENTIALS_EN = {
   "settings.credentials.heading": "Credentials",
   "settings.credentials.intro":
-    "Every key this node holds: name, purpose, connection status and which key is in use. A stored value is never shown again.",
+    "Every key Clark holds: name, purpose, connection status and which key is in use. A stored value is never shown again.",
   "settings.credentials.readFailed": "Could not read credential status. Nothing was changed; check again.",
   "settings.credentials.checkAgain": "Check again",
   "settings.credentials.status.connected": "Connected",
@@ -56,18 +56,18 @@ export const MESSAGES_CREDENTIALS_EN = {
   "settings.credentials.replace": "Replace",
   "settings.credentials.remove": "Remove",
   "settings.credentials.status.saving": "Saving the new key…",
-  "settings.credentials.status.saved": "Saved - the node is using the new key.",
+  "settings.credentials.status.saved": "Saved - Clark is using the new key.",
   "settings.credentials.status.saveFailed":
     "Could not save the new key. The previous one, if any, was kept. Paste it again and save once more.",
-  "settings.credentials.status.sentNoName": "Sent, but the node did not acknowledge this key name. Nothing was lost; try again.",
+  "settings.credentials.status.sentNoName": "Sent, but Clark did not acknowledge this key name. Nothing was lost; try again.",
   "settings.credentials.status.removing": "Removing the saved key…",
   "settings.credentials.status.removed": "Removed the key saved here.",
   "settings.credentials.status.removeFailed":
     "Could not remove the key. The current one, if any, was kept; try again or reload the page.",
   "settings.credentials.linkFromAi": "Manage the TypeSafe key in the Credentials section below.",
   "settings.credentials.linkFromDevices": "Manage the Gemini key in the Credentials section on the AI & Routing tab.",
-  "settings.credentials.typesafe.label": "TypeSafe key (Jev)",
-  "settings.credentials.typesafe.purpose": "Used by Jev when it has to decide how to handle something.",
+  "settings.credentials.typesafe.label": "TypeSafe key",
+  "settings.credentials.typesafe.purpose": "Used when Clark has to decide whether to ask you before doing something.",
   "settings.credentials.gemini.label": "Gemini key",
-  "settings.credentials.gemini.purpose": "Used for Gemini Live when you speak. The next time voice opens, it will use this key.",
+  "settings.credentials.gemini.purpose": "Used for Gemini Live when you speak. The next time you talk, it will use this key.",
 } as const;

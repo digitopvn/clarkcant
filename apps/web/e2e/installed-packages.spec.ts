@@ -41,12 +41,12 @@ async function openExtensions(page: Page): Promise<void> {
 test("the installed list says it is empty rather than showing a placeholder", async ({ page }) => {
   await openExtensions(page);
 
-  const section = page.locator("section", { hasText: "Đã cài trên node này" }).last();
+  const section = page.locator("section", { has: page.getByRole("heading", { name: "Đã cài", exact: true }) }).last();
   await expect(section).toBeVisible({ timeout: 20_000 });
 
   // Either it names what is installed or it says there is nothing — never a row that stands for nothing.
   const rows = section.locator("[data-installed-package]");
-  const empty = section.getByText("Chưa cài gói nào trên node này.");
+  const empty = section.getByText("Chưa cài gói nào.");
 
   /*
    * Wait for the list to settle before deciding which of those two it is.
@@ -85,7 +85,7 @@ test("the installed list says it is empty rather than showing a placeholder", as
 test("the lane is carried on the row, so two very different trust levels cannot read the same", async ({ page }) => {
   await openExtensions(page);
 
-  const section = page.locator("section", { hasText: "Đã cài trên node này" }).last();
+  const section = page.locator("section", { has: page.getByRole("heading", { name: "Đã cài", exact: true }) }).last();
   await expect(section).toBeVisible({ timeout: 20_000 });
 
   const lanes = await section.locator("[data-installed-package]").evaluateAll((rows) =>
