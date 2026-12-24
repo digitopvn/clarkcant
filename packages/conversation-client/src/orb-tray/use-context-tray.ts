@@ -49,6 +49,15 @@ export function refName(t: Translate, ref: DesktopContextRef): string {
 
 export const rowName = (t: Translate, row: TrayRow): string => (row.state === "attached" ? row.chip.filename : refName(t, row.item));
 
+/** Why there is nothing to attach among these: all of it is with the message, or the first that is not cannot be sent from here. */
+export function notWaiting(rows: readonly TrayRow[], t: Translate): string {
+  const missing = rows.find((row) => row.state === "attached" && row.chip.state !== "ready");
+  if (missing?.state !== "attached") return t("tray.refused.allAttached");
+  const { filename, state, reason } = missing.chip;
+  if (state === "checking") return t("tray.refused.busy");
+  return fillMessage(t("desk.notAttached"), { name: filename, reason: state === "again" ? t("webAccess.files.again") : (reason ?? "") }).trim();
+}
+
 export interface ContextTray {
   /** Missing in a browser and in an older shell. */
   client: DesktopContextClient | undefined;
@@ -310,7 +319,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
           if (suggested.length > 0) return attach(suggested);
           // In a browser signed in to another computer, a file waits in the page until the person says it may go there.
           const held = (meant === undefined ? about : [meant]).flatMap((row) => (row.state === "attached" && row.chip.state === "local" ? [row.chip] : []));
-          if (held.length === 0) throw new Error(t("tray.refused.allAttached"));
+          if (held.length === 0) throw new Error(notWaiting(meant === undefined ? about : [meant], t));
           return whatCame(await now.current.uploadHeld(held.map(({ id }) => id)), held.map(({ filename }) => filename));
         }
         default: {

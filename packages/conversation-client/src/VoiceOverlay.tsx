@@ -360,6 +360,8 @@ export function VoiceOverlay({
   const [soundReady, setSoundReady] = useState(false);
   const [filesUsed, setFilesUsed] = useState<readonly string[]>();
   const [picksFrozen, setPicksFrozen] = useState(false);
+  /** Every file this view was told of, by its id, for as long as it is open. */
+  const namesById = useRef(new Map<string, string>());
   const pickPresses = useRef(new Set<number | "Space">());
   const fileNoteId = useId();
   const projectNoteId = useId();
@@ -789,10 +791,12 @@ export function VoiceOverlay({
       endButton.current?.focus();
     }
   }, [picking, selectedFiles]);
+  // A file added since the Orb opened has its name in the tray only, which is empty again once the file has gone.
+  for (const known of [selectedFiles, trayNow]) known?.attachmentIds.forEach((id, index) => namesById.current.set(id, known.filenames[index] ?? ""));
   // What is in the tray now, once it is known: one taken out since is not going with the sentence any more.
   const filenames = selectedFiles === undefined ? [] : filesUsed === undefined || again
     ? (selectedFiles.pickWhileSpeaking === true ? undefined : trayNow?.filenames) ?? selectedFiles.filenames
-    : filesUsed.map((id) => selectedFiles.filenames[selectedFiles.attachmentIds.indexOf(id)]);
+    : filesUsed.flatMap((id) => namesById.current.get(id) ?? []);
   const latestUser = [...utterances].reverse().find((utterance) => utterance.role === "user");
   const latestAgent = [...utterances].reverse().find((utterance) => utterance.role === "assistant");
   const compactReview = collapsed && !!websiteEdit;
