@@ -10,7 +10,7 @@ import { useT } from "./i18n/locale-context.tsx";
 import { LocalPhotoJob } from "./local-photo-job.ts";
 import { MAX_REMOVAL_PIXELS, removalFitsHistory, validRemoval, type PhotoRevision, type RemovalInput } from "./local-photo-removal.ts";
 import {
-  adjustPhoto, editedPhotoName, exportPhoto, previewPhoto, readLocalPhoto,
+  adjustPhoto, cropPhoto, editedPhotoName, exportPhoto, openPicture, previewPhoto,
   type LocalPhoto, type PhotoAdjustment, type PhotoRegion,
 } from "./local-photo.ts";
 import { Modal } from "./Modal.tsx";
@@ -18,12 +18,19 @@ import { serviceRequestsIn } from "./photo-service-edit.ts";
 import { PhotoServiceJob, type PhotoServiceClient } from "./photo-service-job.ts";
 import { EARLIER_VERSION, restoreServiceEdit } from "./photo-service-restore.ts";
 import { PhotoServiceOffer, PhotoServiceStatus, ServiceCharge, usePhotoServiceSetup } from "./PhotoServicePanel.tsx";
+import type { AddedFile } from "./use-attachment-composer.ts";
 import { usePhotoVoice, type PhotoVoiceClient } from "./use-photo-voice.ts";
 
 type ReadyPhoto = AttachmentChip & { localImage: Blob; attachmentId: string };
 export type LocalPhotoDraft = { id: string; filename: string; localImage: Blob; attachmentId?: never };
 export function canEditPhoto(chip: AttachmentChip): chip is ReadyPhoto {
   return chip.state === "ready" && chip.mime === "image/png" && !!chip.localImage && !!chip.attachmentId;
+}
+
+/** A photo or a screenshot the editor opens, stored on the node or still waiting in this browser. */
+export function canOpenPhoto(chip: AttachmentChip): chip is ReadyPhoto | (AttachmentChip & LocalPhotoDraft) {
+  if (!chip.localImage || (chip.mime !== "image/png" && chip.mime !== "image/jpeg")) return false;
+  return chip.state === "local" ? chip.attachmentId === undefined : chip.state === "ready" && !!chip.attachmentId;
 }
 
 const original: PhotoAdjustment = { brightness: 0, contrast: 0 };
@@ -35,6 +42,8 @@ export interface PhotoHistory {
   /** The one edit an image service is making of this photo. Outlives the dialog, as the versions do. */
   service: PhotoServiceJob;
 }
+/** By the photo, and for one the node does not have yet also by its bytes, which are the same once it does. */
+export type PhotoHistories = WeakMap<object, PhotoHistory>;
 
 /** What the editor needs to send a version of an attached photo to the node's image service. */
 export interface PhotoServiceAccess {
@@ -49,9 +58,11 @@ export interface PhotoCommand { intent: PhotoEditIntent; text: string }
 interface EditorProps {
   chip: ReadyPhoto | LocalPhotoDraft;
   voiceClient: PhotoVoiceClient | undefined;
-  histories: WeakMap<AttachmentChip | LocalPhotoDraft, PhotoHistory>;
+  histories: PhotoHistories;
   service?: PhotoServiceAccess | undefined;
   command?: PhotoCommand | undefined;
+  /** Puts a part of the photo with the message as a file of its own, and says what became of it. Absent where there is no message. */
+  onCrop?: ((picture: File) => Promise<AddedFile | undefined>) | undefined;
   onClose: () => void;
 }
 
@@ -62,7 +73,7 @@ export function LocalPhotoEditor(props: EditorProps): ReactElement {
 
 interface OpenedPhoto { photo: LocalPhoto; history: PhotoHistory; restored?: "restored" | "failed" | undefined }
 
-function PhotoDialog({ chip, histories, onClose, voiceClient, service, command }: EditorProps): ReactElement {
+function PhotoDialog({ chip, histories, onClose, voiceClient, service, command, onCrop }: EditorProps): ReactElement {
   const t = useT();
   const [opened, setOpened] = useState<OpenedPhoto>();
   const [failed, setFailed] = useState(false);
@@ -71,12 +82,13 @@ function PhotoDialog({ chip, histories, onClose, voiceClient, service, command }
     const controller = new AbortController();
     const { signal } = controller;
     const open = async (): Promise<OpenedPhoto> => {
-      const photo = await readLocalPhoto(chip.localImage, signal);
-      const prior = histories.get(chip);
+      const photo = await openPicture(chip.localImage, signal);
+      const prior = histories.get(chip) ?? histories.get(chip.localImage);
       const history = prior?.sha256 === photo.sha256 ? prior : {
         sha256: photo.sha256, edits: [{ ...original, id: photo.sha256 }], current: 0, job: new LocalPhotoJob(), service: new PhotoServiceJob(),
       };
-      if (!serviceClient || !chip.attachmentId) return { photo, history };
+      // A service is sent the file's own pixels, which are not here for a picture the browser read.
+      if (!serviceClient || !chip.attachmentId || photo.converted) return { photo, history };
       const { versions, outcome } = await restoreServiceEdit(serviceClient, photo, chip.attachmentId, history, signal);
       return { photo, history: { ...history, ...versions }, restored: outcome };
     };
@@ -90,14 +102,14 @@ function PhotoDialog({ chip, histories, onClose, voiceClient, service, command }
   return (
     <Modal open onClose={onClose} title={t("photo.title")} width="860px">
       {failed ? <p data-photo-error role="alert">{t(globalThis.isSecureContext === false ? "photo.insecure" : "photo.failed")}</p> :
-        opened ? <Adjustments chip={chip} {...opened} histories={histories} command={command} onClose={onClose}
-          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId ? service : undefined} /> : <p role="status">{t("photo.read")}</p>}
+        opened ? <Adjustments chip={chip} {...opened} histories={histories} command={command} onCrop={onCrop} onClose={onClose}
+          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId && !opened.photo.converted ? service : undefined} /> : <p role="status">{t("photo.read")}</p>}
     </Modal>
   );
 }
 
 function Adjustments({
-  chip, photo, history: opened, restored, histories, voiceClient, service, command, onClose,
+  chip, photo, history: opened, restored, histories, voiceClient, service, command, onCrop, onClose,
 }: EditorProps & OpenedPhoto): ReactElement {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -135,7 +147,10 @@ function Adjustments({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  useLayoutEffect(() => { histories.set(chip, history); }, [chip, histories, history]);
+  useLayoutEffect(() => {
+    histories.set(chip, history);
+    if (!chip.attachmentId) histories.set(chip.localImage, history);
+  }, [chip, histories, history]);
 
   useLayoutEffect(() => {
     const node = canvas.current;
@@ -193,7 +208,7 @@ function Adjustments({
         const brightness = Math.min(100, edit.brightness + 10);
         if (intent.brighten) change({ ...edit, brightness });
         const done = intent.brighten ? `${t("photo.brightness")} ${brightness}. ` : "";
-        if (!chip.attachmentId || !idle) return done + t("photo.removalBusy");
+        if (!idle) return done + t("photo.removalBusy");
         setBefore(false);
         setAsked(text);
         setMark(edit.region ?? full);
@@ -295,6 +310,26 @@ function Adjustments({
       if (error instanceof DesktopFileError && error.errorCode === "EEXIST") setNotice(t("photo.exists"));
       else if (error instanceof DesktopFileError && error.code === "CREATE_ONLY_UNSUPPORTED") setNotice(t("photo.upgrade"));
       else setNotice(t("photo.saveFailed"));
+    } finally {
+      if (mounted.current) setSaving(false);
+    }
+  };
+  /** The marked area as a picture of its own beside this one, which stays as it is. */
+  const crop = async () => {
+    const { region } = edit;
+    if (!onCrop || !region || saving || viewing) return;
+    voice.stop();
+    setSaving(true);
+    setNotice("");
+    try {
+      const name = editedPhotoName(chip.filename, "crop");
+      const png = await exportPhoto(cropPhoto(source, edit, region));
+      if (!mounted.current) return;
+      const became = await onCrop(new File([png], name, { type: "image/png" }));
+      if (!mounted.current) return;
+      setNotice(became?.state === "failed" ? became.reason : fillMessage(t(became?.state === "added" ? "photo.cropped" : "photo.cropFailed"), { name }));
+    } catch {
+      if (mounted.current) setNotice(t("photo.cropFailed"));
     } finally {
       if (mounted.current) setSaving(false);
     }
@@ -498,6 +533,11 @@ function Adjustments({
             })}
           </div>
           <p>{t(mark ? "photo.markObject" : "photo.drag")}</p>
+          {onCrop && !mark && (
+            <button type="button" className="cc-action" data-photo-crop disabled={!edit.region || before || !!area} onClick={() => void crop()}>
+              {t("photo.crop")}
+            </button>
+          )}
           <div className="cc-photo-actions">
             <button type="button" className="cc-action" data-photo-undo disabled={!history.current} onClick={() => go(-1)}>{t("photo.undo")}</button>
             <button type="button" className="cc-action" data-photo-redo disabled={history.current + 1 === history.edits.length} onClick={() => go(1)}>{t("photo.redo")}</button>

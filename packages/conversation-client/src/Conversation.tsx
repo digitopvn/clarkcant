@@ -1057,7 +1057,7 @@ export function Conversation({
           canvas={pinnedBeside}
         />
         <CanvasView {...canvasView} phone={phoneWork} />
-        <LensOverlay lens={turnScreen.lens} onUse={canvas.open ? keepNumbered : undefined} />
+        <LensOverlay lens={turnScreen.lens} onUse={canvas.open && screenShape !== "phone" ? keepNumbered : undefined} />
 
         <TurnMarksView
           store={turnScreen.marks}
@@ -1306,7 +1306,7 @@ export function Conversation({
           }
           settingsHost={appIntents.uiCheckOpen && !desktop.collapsed ? settingsVoiceHost : null}
           startCollapsed={compactSurface}
-          aside={canvas.open && canvas.place === "instead"}
+          aside={canvas.open}
           onRestoreWindow={desktop.collapsed ? () => desktop.ask({ type: "expand" }) : undefined}
           {...(conversationId === undefined ? {} : { conversationId })}
           turnScreen={turnScreen.screen}

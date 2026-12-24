@@ -61,8 +61,10 @@ export function snapshotOf(facts: ScreenFacts): TurnSnapshot | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Where the canvas is drawn now: its list, or the space, which also holds an item opened from the list. */
+/** Where the canvas is drawn now: its list, or the space, which also holds an item opened from the list. A phone has its own list. */
 export function canvasRoot(state: Pick<CanvasState, "space" | "store">): Element | null {
+  const phone = document.querySelector("[data-phone-work]");
+  if (phone !== null) return phone;
   const list = state.space === "list" && (state.store?.view.focusItemId ?? null) === null;
   return document.querySelector(list ? "[data-canvas-list]" : "[data-canvas-stage]");
 }
@@ -81,7 +83,7 @@ export interface ScreenSources {
   /** Files on the message that is being written, by their stored ids. */
   attachmentIds: readonly string[];
   /** The numbers that are up, and what was chosen by them. */
-  numbered?: { lens: TurnLens; chosen: readonly string[] } | undefined;
+  numbered?: { lens: TurnLens; chosen: readonly string[]; parts: readonly SemanticBounds[] } | undefined;
 }
 
 export function readScreen({ clientId, canvas, chat, shownInstanceId, attachmentIds, numbered }: ScreenSources): TurnSnapshot | null {
@@ -95,7 +97,7 @@ export function readScreen({ clientId, canvas, chat, shownInstanceId, attachment
     surface: canvas === undefined ? "chat" : "canvas",
     sceneId: scene?.sceneId ?? null,
     sceneRevision: scene?.revision ?? null,
-    things: root === null ? [] : visibleBounds(root),
+    things: root === null ? [] : [...visibleBounds(root), ...(numbered?.parts ?? [])],
     // What was chosen by number is what "these" means while the numbers are up.
     selection: numbered !== undefined && numbered.chosen.length > 0 ? numbered.chosen : items(view?.selection ?? []),
     focus: view?.focusItemId === null || view?.focusItemId === undefined ? shown : `item:${view.focusItemId}`,

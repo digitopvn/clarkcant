@@ -79,7 +79,7 @@ export function ThemeLabPreview({ theme, themeRef, problem, customization }: The
       <AgentAvatarProvider profile={profile}><TranscriptRow role="assistant" index={0} settled={false}><TextBlock block={{ content: t("themeLab.reply") }} /></TranscriptRow></AgentAvatarProvider>
       {messages.map((text, index) => <TranscriptRow key={index} role="user" index={index} settled={false}><TextBlock block={{ content: text }} /></TranscriptRow>)}
       <ConversationComposerBar composerWrap={composerWrap} composerInput={composerInput} attachmentInput={attachmentInput}
-        dragging={false} setDragging={() => setNotice(t("themeLab.localOnly"))} addFiles={async () => setNotice(t("themeLab.localOnly"))}
+        dragging={false} setDragging={() => setNotice(t("themeLab.localOnly"))} addFiles={async () => { setNotice(t("themeLab.localOnly")); return undefined; }}
         chips={[]} onRemoveChip={() => setNotice(t("themeLab.localOnly"))} draft={draft} setDraft={setDraft}
         placeholder={t("themeLab.composer")} busy={false} onSubmit={submit} onStop={() => setNotice(t("themeLab.localOnly"))}
         onOpenVoice={() => setNotice(t("themeLab.localOnly"))} modelAlias={undefined} modelNote="" error={undefined} messages={[]} />

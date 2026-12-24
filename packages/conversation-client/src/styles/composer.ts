@@ -86,6 +86,9 @@ export const COMPOSER_CSS = `
 }
 @media (pointer: coarse) {
   .cc-attachment-list button { width: 44px; height: 44px; }
+  /* Four buttons a finger wide leave no room for words beside a picture, so they get a line of their own. */
+  .cc-attachment-list:not(:has(> :only-child)) .cc-chip-preview + .cc-chip-info { flex-basis: calc(100% - 100px); }
+  .cc-chip-info + button { margin-left: auto; }
 }
 @media (max-width: 560px) {
   .cc-chip-move .cc-icon { transform: rotate(90deg); }
@@ -399,6 +402,10 @@ div.cc-attachment { flex-wrap: wrap; }
   color: var(--cc-text); cursor: pointer; font: inherit;
 }
 .cc-icon-btn:disabled { opacity: 0.45; cursor: default; }
+/* On a phone the words being written need its room. The file button beside it can take a photo too. */
+@media (max-width: 599px) {
+  .cc-composer:has(textarea:not(:placeholder-shown)) [data-attachment-camera] { display: none; }
+}
 /* Line icons are drawn at the theme's stroke; the attribute on each icon is the same value, for a page without this sheet. */
 .cc-icon { stroke-width: var(--cc-icon-stroke, 1.8); }
 .cc-hint {

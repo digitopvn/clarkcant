@@ -326,6 +326,7 @@ the agent's `control_app`:
 | `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. Only a person can ask for it. |
 | `lens.open`, `lens.close` | Puts a number on everything in view that has one to take, and puts the numbers away. They work in the conversation too, without the canvas. |
 | `lens.choose` | Makes `lensNumbers` the whole choice for the numbers `lensId` names. |
+| `lens.divide` | Puts nine numbered squares over one thing that has no parts of its own: the one that is chosen, or the one number in `lensNumbers` of `lensId`. Both are given or neither. |
 | `lens.undo` | Takes the last choice back |
 
 **Words that do not settle it.** The node looks for what a person says in names, summaries, table titles and column names.
@@ -368,7 +369,7 @@ up to two minutes while a question about that sentence waits for its answer, and
 |---|---|
 | Typed | `turnScene: { version: 1, snapshot, captures }` in the message body, taken as the message is sent. A body that does not read is treated as if the page had said nothing. |
 | Spoken | `turnScene: { version: 1, clientId }` in the `/voice` auth frame, and `turnSceneVersion: 1` in `ready`. The node sends `turn-scene-ask` with the audio sample at which speech began, and the page answers `turn-scene` with what it showed then. |
-| Pressed while speaking | `turn-press` when the button or finger comes up where it went down, with the audio samples before and after it. At the end of the sentence `turn-presses-ask` is answered by `turn-presses-sent`. Where the pointer passes or rests is never sent, and a press from another page is not joined to the sentence. |
+| Pressed while speaking | `turn-press` when the button or finger comes up where it went down, with the audio samples before and after it. At the end of the sentence `turn-presses-ask` is answered by `turn-presses-sent`. Where the pointer passes or rests is never sent, and a press from another page is not joined to the sentence. A drag, a scroll, a finger held down and a second finger are no press. A phone's list counts as the canvas. |
 | Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. "Mấy ảnh vừa chụp" reads the last 15 minutes, and a number ("hai ảnh vừa chụp") reaches back at most a day. A sentence that says not to use them ("đừng gửi ảnh vừa chụp") asks for none. When they cannot be brought, Clark still gets the sentence, with the reason beside it. |
 
 `turn-targets`, a frame on `/voice` and an event of the message stream, says what was taken to be meant and why:
@@ -387,8 +388,16 @@ tới 8 trừ số 6", "2 and 7", "thêm số 9" and "bỏ số 4" change the ch
 that thing and goes through the same checks as "xóa cái này"; "xóa hết các số" puts the numbers away and leaves the things. "Xóa hết" is about the chosen ones
 while some are chosen, and about everything otherwise. "Mục 3 của hợp đồng" is about the contract and "hai năm" is a length of time, so neither chooses a number. A number that is not there, said twice, or whose thing
 changed or left the view is refused with the numbers there are, and no part of the sentence is carried out. A number is
-never given to another thing; numbering again makes a new set. At most 99 things get a number. What is inside a framed
-app or a drawing has none, and the page says so. No picture is taken and no model is asked.
+never given to another thing; numbering again makes a new set. At most 99 things get a number. What is inside a picture, a
+framed app or a drawing has none, and the page says so. No picture is taken and no model is asked.
+
+**A place in one of them.** `lens.divide` numbers the squares of such a thing in a set of their own, with the same
+expiry, Undo and refusals. A square is an entry of kind `region` whose `ref` is the thing's own ref and a rectangle:
+`item:…/region:640,0,320,240@1280x720` is 320 by 240 whole pixels at 640,0 of something 1280 by 720. For a picture that is
+its own size, scaled to at most 8,192 pixels a side; for anything else the size it is laid out at. The entry carries the
+thing's revision, and a square of a thing that changed is refused like any other number. "Ô 5" and "square 5" are read as
+numbers only while squares are up. Clark gets the thing with `onlyPart`, that rectangle and the size it is measured in.
+[`context-lens.ts`](../packages/contracts/src/context-lens.ts) owns the notation.
 
 ### Reading a long conversation
 
@@ -540,19 +549,23 @@ The origin stays with the work it started:
 - On the welcome screen, **Edit a PNG**, a drop or a paste opens a private draft. Up to four images and
   their edits stay in this window through setup. This tray never attaches images or opens the microphone.
   Export copies before removing drafts, reloading or closing the window.
-- A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
+- A picture picked on this device has an edit button in the composer: a PNG or a JPEG, on the node or still waiting in the
+  browser. With one PNG on the node and no other references,
   type “Edit this photo” to open the same preview. A typed “Brighten this photo and remove the trash can”
   opens it too and is carried out there, exactly as the same words spoken to **Adjust by voice**; it is not
   sent as a message. A command has to name the photo or image. Without that, as in “Increase contrast” beside a
   screenshot, or with a file that is not a picture attached, the words are a message to Clark. With more than one
   photo, choose one explicitly. In a signed-in browser a picked file waits there until you press Upload. A command typed
   before that stays in the box and says so.
-  The original has already been uploaded. Brightness, contrast and the rectangle measured in original
+  Brightness, contrast and the rectangle measured in original
   pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
-  the edited copy, attach it separately. Use a static, noninterlaced 8-bit PNG
-  with sRGB or no color profile, without EXIF or an embedded ICC profile.
-  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total.
+  the edited copy, attach it separately, or mark a part and press **Attach only this area**: it becomes a PNG of its own
+  beside the original, and its chip says what it was cut from. The original still goes with the message until it is
+  removed. A plain PNG is static, noninterlaced and 8-bit, with sRGB or no color profile and without EXIF or an embedded ICC
+  profile, up to 8 MiB, 8,192 pixels per side and 16,777,216 pixels total; its own pixels are edited. A JPEG and a PNG with a
+  color profile or EXIF are read as the browser shows them, scaled down to those pixel limits, and are not offered to an
+  image service.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
 - **Remove an object** uses an on-device fill for both private drafts and attached PNGs. Draw a tight rectangle or enter its

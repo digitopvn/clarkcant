@@ -61,8 +61,9 @@ const PARTS: readonly { attribute: string; kind: string }[] = [
 ];
 const PART_SELECTOR = ["[data-semantic-node]", ...PARTS.map((part) => `[${part.attribute}]`)].join(",");
 const WIDGET_SELECTOR = "[data-widget-instance],[data-live-instance]";
-/** An item is drawn as a card in the space, or as a row of the list. Either way it is the same item. */
-const ITEM_SELECTOR = "[data-canvas-item],[data-canvas-row]";
+/** An item is drawn as a card in the space, as a row of the list, or as a row on a phone. It is the same item in each. */
+const ITEMS = ["data-canvas-item", "data-canvas-row", "data-phone-thing"] as const;
+const ITEM_SELECTOR = ITEMS.map((attribute) => `[${attribute}]`).join(",");
 /** A file in the conversation. On the canvas its item is the thing. */
 const ARTIFACT_SELECTOR = "[data-artifact-id]";
 const THING_SELECTOR = `${ITEM_SELECTOR},[data-canvas-group],${WIDGET_SELECTOR},${ARTIFACT_SELECTOR}`;
@@ -81,7 +82,7 @@ function labelOf(element: Element): string {
 
 function identify(element: Element): Pick<SemanticBounds, "ref" | "kind" | "id" | "itemId" | "revision"> | undefined {
   const item = element.closest(ITEM_SELECTOR);
-  const itemId = item?.getAttribute("data-canvas-item") ?? item?.getAttribute("data-canvas-row") ?? null;
+  const itemId = ITEMS.map((attribute) => item?.getAttribute(attribute) ?? null).find((id) => id !== null) ?? null;
   const numbered = (from: Element | null, attribute: string): number | null => {
     const value = Number(from?.getAttribute(attribute) ?? Number.NaN);
     return Number.isSafeInteger(value) ? value : null;
@@ -113,8 +114,8 @@ function identify(element: Element): Pick<SemanticBounds, "ref" | "kind" | "id" 
   return { ref: `widget:${instanceId}/${part.kind}:${part.id}`, kind: part.kind, id: part.id, itemId, revision };
 }
 
-type Edges = { left: number; top: number; right: number; bottom: number };
-const meet = (a: Edges, b: Edges): Edges => ({
+export type Edges = { left: number; top: number; right: number; bottom: number };
+export const meet = (a: Edges, b: Edges): Edges => ({
   left: Math.max(a.left, b.left),
   top: Math.max(a.top, b.top),
   right: Math.min(a.right, b.right),
@@ -122,7 +123,7 @@ const meet = (a: Edges, b: Edges): Edges => ({
 });
 
 /** What of an element's own box its scrolling ancestors let through, up to the root. Remembered, since rows share them. */
-function clipOf(element: Element, root: Element, known: Map<Element, Edges>): Edges {
+export function clipOf(element: Element, root: Element, known: Map<Element, Edges>): Edges {
   const parent = element.parentElement;
   if (element === root || parent === null) return root.getBoundingClientRect();
   const kept = known.get(parent);

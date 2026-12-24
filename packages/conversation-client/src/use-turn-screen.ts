@@ -7,6 +7,7 @@ import { visibleBounds } from "./canvas/semantic-bounds.ts";
 import { desktopContextClient } from "./desktop-context.ts";
 import type { LocaleChoice } from "./i18n/locale.ts";
 import type { MessageKey } from "./i18n/messages.ts";
+import { areasIn } from "./lens/lens-areas.ts";
 import { createLens, type Lens } from "./lens/lens-controller.ts";
 import { lensThings, plainAreas, type LensItem } from "./lens/lens-numbering.ts";
 import { newCaptures } from "./workspace/new-captures.ts";
@@ -66,8 +67,12 @@ export function useTurnScreen(client: GatewayClient, { controller, clientId }: P
       locale: () => speech.current.locale,
       read: () => {
         const at = root();
-        return at === null ? undefined : { ...lensThings(visibleBounds(at), open() === undefined ? [] : controller.order(), itemOf), plain: plainAreas(at) };
+        if (at === null) return undefined;
+        const areas = areasIn(at);
+        const { things, cropped } = lensThings(visibleBounds(at), open() === undefined ? [] : controller.order(), itemOf);
+        return { things: things.map((thing) => ({ ...thing, area: areas.get(thing.ref) })), cropped, plain: plainAreas(at) };
       },
+      squarePx: () => (window.matchMedia("(pointer: coarse)").matches ? 44 : 28),
     });
     return {
       shown,

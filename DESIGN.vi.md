@@ -264,6 +264,15 @@ nó thành máy tính bảng, và một cửa sổ hẹp trên máy tính vẫn 
 - **Một thông báo chỉ hiện một lần, trên một màn hình,** kể cả khi màn hình đó đã đóng, và không bao giờ phát giọng nói ở
   màn hình mà người dùng không đang nói chuyện.
 - **Máy tính bảng chia màn hình** cho canvas và chat khi đủ rộng, và đặt ghi chú ngay cạnh mục mà ghi chú nói tới.
+- **Chỉ bằng ngón tay trong lúc nói,** như dùng chuột trên máy tính: chạm vào một thứ trên canvas, hoặc vào hàng của nó trong
+  danh sách trên điện thoại, thì "cái này" là thứ đó. Cuộn, kéo, nhấn giữ và ngón tay thứ hai không chỉ vào gì cả. Khi
+  canvas đang mở, kể cả bên cạnh chat, màn hình giọng nói mở ra dưới dạng thanh nhỏ, để thứ đang được nói tới vẫn ở trước mắt.
+- **Nút chụp ảnh nằm cạnh nút đính kèm** trên điện thoại và máy tính bảng. Nút này mở máy ảnh của chính thiết bị, nên trang
+  không xin thêm quyền nào, và tấm ảnh chờ cùng tin nhắn như mọi tệp được chọn. Trên màn hình hẹp, khi đã có chữ thì nút
+  nhường chỗ cho phần chữ. Máy tính chỉ có nút đính kèm.
+- **Có thể gửi một phần của tấm ảnh thay cho cả tấm.** Phần sửa ảnh đính kèm vùng đã khoanh thành một ảnh riêng, có ghi cắt
+  từ ảnh nào. Ảnh gốc giữ nguyên, và vẫn đi cùng tin nhắn cho tới khi người dùng bỏ ra. Làm được trước khi bất cứ thứ gì rời
+  thiết bị, bằng ngón tay lẫn bàn phím.
 - **Khi không gặp được node, màn hình hiện bản cuối cùng** cùng tuổi của bản đó, không có gì để duyệt hay khởi chạy. Ghi chú
   sửa trong lúc ấy chờ trong trình duyệt và được đối chiếu với bản mới nhất trước khi gửi; nếu cả hai bên cùng sửa thì giữ cả
   hai cho tới khi người dùng chọn.
@@ -890,7 +899,11 @@ Khi chưa rõ là cái nào, Clark hỏi đúng một câu về phần còn thi�
 - một thanh nhỏ cho biết đã chọn bao nhiêu, cùng các nút Hoàn tác, Dùng các mục này và Cất các số. Thanh này đứng vào chỗ thanh công cụ của canvas, và số nằm gần nó sẽ lùi xuống khi thứ mang số còn chỗ;
 - với trình đọc màn hình, các số là một danh sách được đọc theo thứ tự. Phím mũi tên, gõ số, phím cách, Shift để chọn một khoảng, hoàn tác và Escape đều dùng được. Những số mất đi vì trang thay đổi được báo đúng một lần, nhẹ nhàng, khi trang đã đứng yên. Trên màn hình cảm ứng, số của một thứ trọn vẹn rộng 44 px; số của một hàng giữ 24 px vì các hàng nằm sát nhau hơn bề ngang ngón tay;
 - chọn thì chỉ là chọn. Việc làm tiếp theo được yêu cầu bằng lời hoặc bằng nút, và được quyết định như mọi việc khác;
-- những gì bên trong một ứng dụng trong khung hay một hình vẽ thì không có số, và Clark nói rõ điều đó;
+- những gì bên trong một tấm ảnh, một ứng dụng trong khung hay một hình vẽ thì không có số, và Clark nói rõ điều đó. Khi đã
+  chọn đúng một thứ như vậy, nói “chia ô” hoặc bấm nút Chia ô sẽ đặt chín ô có số lên phần đang thấy của nó. Ô được chọn lại
+  được chia thêm một lần khi các ô nhỏ hơn vẫn đủ chỗ cho số (28 px, trên màn hình cảm ứng là 44 px), và thứ được chọn lúc
+  đó là một chỗ trong đúng bản đang hiện. Hoàn tác lùi lại một bước, và mỗi ô được đọc kèm vị trí của nó (“góc trên bên
+  trái”);
 - các số, dấu và thanh này không có trong bất kỳ hình chụp hay bản in nào của canvas.
 
 Không thêm gợi ý, hướng dẫn hay cài đặt cho phần này. Khi chưa chọn gì, thanh hiện một ví dụ về cách nói.

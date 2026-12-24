@@ -1,10 +1,15 @@
-import { decodePhotoPng, encodePhotoPng, fitsPhoto, MAX_INPUT_BYTES, type Pixels } from "./local-photo-png.ts";
+import { decodePhotoPng, encodePhotoPng, fitsPhoto, ManagedPngError, MAX_EDGE, MAX_INPUT_BYTES, MAX_PIXELS, type Pixels } from "./local-photo-png.ts";
 import type { PhotoFill } from "./local-photo-removal.ts";
 
 /** Integer pixels in the original image, measured from its top left. */
 export interface PhotoRegion { x: number; y: number; width: number; height: number }
 export interface PhotoAdjustment { brightness: number; contrast: number; region?: PhotoRegion }
-export interface LocalPhoto { source: ImageData; sha256: string }
+export interface LocalPhoto {
+  source: ImageData;
+  sha256: string;
+  /** Read by the browser: these are the colors it shows, and not the file's own pixels. */
+  converted?: true;
+}
 
 const PREVIEW_EDGE = 1024;
 export const MAX_PHOTO_FILLS = 8;
@@ -19,10 +24,42 @@ export async function readLocalPhoto(blob: Blob, signal: AbortSignal): Promise<L
   signal.throwIfAborted();
   // Hash the exact file, including metadata, before working on a separate RGBA buffer.
   const { data, width, height } = await decodePhotoPng(bytes, signal);
-  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  const sha256 = await digestOf(bytes);
   signal.throwIfAborted();
-  const sha256 = Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
   return { source: new ImageData(data, width, height), sha256 };
+}
+
+async function digestOf(bytes: ArrayBuffer): Promise<string> {
+  const hash = await crypto.subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/**
+ * A picture to work on. A plain PNG is read byte for byte. What a camera or a tablet's screenshot makes, a JPEG or a PNG
+ * with a color profile, is read by the browser as it shows it: the right way up, in sRGB, and no larger than an edit holds.
+ */
+export async function openPicture(blob: Blob, signal: AbortSignal): Promise<LocalPhoto> {
+  if (blob.type.split(";")[0]?.trim() !== "image/jpeg") {
+    try {
+      return await readLocalPhoto(blob, signal);
+    } catch (cause) {
+      if (!(cause instanceof ManagedPngError)) throw cause;
+    }
+  }
+  const sha256 = await digestOf(await blob.arrayBuffer());
+  const picture = await createImageBitmap(blob);
+  try {
+    signal.throwIfAborted();
+    const scale = Math.min(1, MAX_EDGE / Math.max(picture.width, picture.height), Math.sqrt(MAX_PIXELS / (picture.width * picture.height)));
+    const width = Math.max(1, Math.floor(picture.width * scale));
+    const height = Math.max(1, Math.floor(picture.height * scale));
+    const context = new OffscreenCanvas(width, height).getContext("2d");
+    if (!context) throw new Error("Cannot read this picture");
+    context.drawImage(picture, 0, 0, width, height);
+    return { source: context.getImageData(0, 0, width, height), sha256, converted: true };
+  } finally {
+    picture.close();
+  }
 }
 
 /** Sample pixel centres in source coordinates so a preview never shifts or widens the edit on export. */
@@ -92,15 +129,29 @@ export function previewPhoto(source: ImageData, edit: Layer): ImageData {
   return new ImageData(data, width, height);
 }
 
-export function exportPhoto(image: ImageData): Promise<Blob> {
+export function cropPixels(image: Pixels, { x, y, width, height }: PhotoRegion): Pixels["data"] {
+  const patch = new Uint8ClampedArray(width * height * 4);
+  for (let row = 0; row < height; row++) {
+    const from = ((y + row) * image.width + x) * 4;
+    patch.set(image.data.subarray(from, from + width * 4), row * width * 4);
+  }
+  return patch;
+}
+
+/** One area of a version as a picture of its own, in the original's own pixels. */
+export function cropPhoto(source: Pixels, edit: Layer, region: PhotoRegion): Pixels {
+  return { width: region.width, height: region.height, data: cropPixels(photoPixels(source, edit), region) };
+}
+
+export function exportPhoto(image: Pixels): Promise<Blob> {
   return encodePhotoPng(image);
 }
 
-export function editedPhotoName(filename: string): string {
+export function editedPhotoName(filename: string, what: "edited" | "crop" = "edited"): string {
   const leaf = filename.split(/[\\/]/u).at(-1)?.trim() ?? "";
   // Leave space for the suffix even on filesystems with a 255-byte limit and four-byte characters.
   const base = leaf.replace(/\.[^.]*$/u, "").replace(/[^\p{L}\p{M}\p{N} _-]+/gu, "-").replace(/^[- ]+|[- ]+$/gu, "");
   const stem = [...base].slice(0, 60).join("") || "photo";
-  const name = stem + "-edited.png";
-  return name.toLowerCase() === leaf.toLowerCase() ? "photo-edited.png" : name;
+  const name = `${stem}-${what}.png`;
+  return name.toLowerCase() === leaf.toLowerCase() ? `photo-${what}.png` : name;
 }

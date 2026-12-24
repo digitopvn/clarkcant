@@ -1,6 +1,13 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { DatabaseSync } from "node:sqlite";
+
 import { expect, type Locator, type Page, type TestInfo } from "@playwright/test";
 
-import { elsewhere, items, note, openCanvas, send, speak, test, type Bench } from "./canvas-bench.ts";
+import type { Instant, Pin, TurnSceneSent, WidgetInstance } from "@clarkcant/contracts";
+import { rgbaPng } from "../../runtime/src/test-support/fake-image-service.ts";
+import { createPin, upsertWidgetInstance } from "../../../packages/storage/src/repositories/widgets.ts";
+import { card, elsewhere, items, note, openCanvas, send, speak, test, type Bench } from "./canvas-bench.ts";
 
 /**
  * Numbers on what is on the screen, used by typing, by voice, by keyboard, by touch and by a list that is only heard.
@@ -14,6 +21,33 @@ const list = (page: Page): Locator => page.getByRole("listbox", { name: "Các m�
 /** Three rows of three with names that are easy to mix up. */
 const nine = (): object[] => Array.from({ length: 9 }, (_, at) => note(`n${String(at + 1)}`, `Ảnh quán ${String((at % 3) + 1)}`, ((at % 3) - 1) * 300, (Math.floor(at / 3) - 1) * 190));
 const refs = async (page: Page): Promise<Record<string, string | null>> => Object.fromEntries(await numbers(page).evaluateAll((all) => all.map((one) => [one.textContent ?? "", one.getAttribute("data-lens-ref")])));
+
+/** A picture of 960 by 640 that the node keeps, shown on the canvas by the widget for one. */
+async function picture(bench: Bench): Promise<object> {
+  const { node, api } = bench;
+  const png = rgbaPng(960, 640, Uint8Array.from({ length: 960 * 640 * 4 }, (_, at) => (at % 4 === 3 ? 255 : at % 4 === 0 ? Math.floor((at / 4 % 960) / 4) : 90)));
+  const { image: { imageId: imageRef } } = await api<{ image: { imageId: string } }>("POST", "/images", { dataBase64: png.toString("base64"), mimeType: "image/png", altText: "Mặt tiền quán" });
+  const { nodeId, ownerPrincipalId } = JSON.parse(readFileSync(join(node.dataDir, "identity.json"), "utf8")) as Pick<WidgetInstance, "ownerPrincipalId"> & { nodeId: string };
+  const { conversationId } = await api<{ conversationId: string }>("POST", "/conversations", { title: "Ảnh quán" });
+  const db = new DatabaseSync(join(node.dataDir, "node.sqlite"), { timeout: 5_000 });
+  try {
+    // SAFETY: ids and an instant this file writes itself; the node reads the row back through its own contract.
+    upsertWidgetInstance(db, {
+      instanceId: "winst_front", definitionRef: { id: "canvas.image@1", version: "0.1.0", packageDigest: `sha256:${"b".repeat(64)}` }, ownerNodeId: nodeId, ownerPrincipalId, revision: 1, presentationRevision: 1,
+      dataRevision: 1, actionBindingRevision: 1, props: { imageRef, alt: "Mặt tiền quán" }, dataRefs: [], connectionRefs: [], actionBindingIds: [], lifecycle: "active",
+    } as unknown as WidgetInstance, "2026-12-01T09:00:00.000Z" as Instant);
+    createPin(db, { pinId: "pin_front", conversationId, instanceId: "winst_front", displayMode: "compact", position: 0, refreshPolicy: "manual", createdAt: "2026-12-01T09:00:00.000Z" } as unknown as Pin);
+  } finally {
+    db.close();
+  }
+  return { type: "item.add", itemId: "sitem_front", target: { kind: "widget", nodeId, instanceId: "winst_front", conversationId }, title: "Mặt tiền quán", position: { x: 0, y: 0 }, size: { width: 640, height: 520 } };
+}
+const squares = (page: Page): Locator => page.locator(".cc-lens-thing[data-square]");
+/** The part of its picture that each square is, as its ref says it. */
+const partOf = (ref: string | null): { x: number; y: number; width: number; height: number; of: string } => {
+  const [, x, y, width, height, of] = /\/region:(\d+),(\d+),(\d+),(\d+)@(\d+x\d+)$/.exec(ref ?? "") ?? [];
+  return { x: Number(x), y: Number(y), width: Number(width), height: Number(height), of: of ?? "" };
+};
 
 async function capture(page: Page): Promise<Buffer> {
   const frame = page.locator("[data-canvas]");
@@ -176,6 +210,65 @@ test("in the chat, a table's rows come before the table, and what is inside a fr
   expect((await kinds()).at(-1), "the app itself has a number").toBe("widget");
 });
 
+test("a picture without parts is divided twice, and the place chosen in it is what the sentence is about", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, await picture(bench), note("menu", "Thực đơn", 480));
+  const image = card(page, "front").locator("img[data-image-ref]");
+  await expect(image).toBeVisible({ timeout: 20_000 });
+  await expect.poll(() => image.evaluate((shown: HTMLImageElement) => shown.naturalWidth)).toBe(960);
+
+  // Said: the picture first, then a square of it, then a smaller one inside that.
+  const say = async (words: string): Promise<void> => {
+    await speak(bench, words, 1);
+    await page.locator("[data-voice-end='true']").waitFor();
+  };
+  const done = (): Promise<void> => page.locator("[data-voice-end='true']").click();
+  await send(page, "đánh số lên");
+  await expect(numbers(page)).toHaveCount(2);
+  const front = Object.entries(await refs(page)).find(([, ref]) => ref === "item:sitem_front")![0];
+  await say(`chia ô số ${front}`);
+  await expect(squares(page)).toHaveCount(9, { timeout: 20_000 });
+  await done();
+  const drawn = (await image.boundingBox())!;
+  const middle = (await squares(page).nth(4).boundingBox())!;
+  expect(Math.abs(middle.x + middle.width / 2 - (drawn.x + drawn.width / 2)), "the fifth square is the middle of the picture").toBeLessThan(3);
+  expect(Math.abs(middle.y + middle.height / 2 - (drawn.y + drawn.height / 2))).toBeLessThan(3);
+  await say("ô 5");
+  await expect.poll(async () => partOf(Object.values(await refs(page))[0] ?? null).x, { timeout: 20_000 }).toBeGreaterThanOrEqual(319);
+  await done();
+  await expect(squares(page), "nine smaller ones, inside the one that was said").toHaveCount(9);
+  await send(page, "số 1");
+  await expect.poll(() => chosen(page)).toEqual(["1"]);
+  const part = partOf((await refs(page))["1"] ?? null);
+  expect(part.of).toBe("960x640");
+  expect(Math.abs(part.x - 320)).toBeLessThanOrEqual(1);
+  expect(Math.abs(part.y - 213)).toBeLessThanOrEqual(1);
+  expect(Math.abs(part.width - 107)).toBeLessThanOrEqual(1);
+
+  // Back the way it came, and by the keyboard alone from there.
+  await send(page, "hoàn tác");
+  await expect.poll(() => chosen(page)).toEqual([]);
+  await send(page, "hoàn tác");
+  await expect.poll(async () => partOf((await refs(page))["1"] ?? null).x).toBe(0);
+  await page.getByRole("listbox", { name: "Các ô trong Mặt tiền quán" }).focus();
+  await page.keyboard.press("9");
+  await expect.poll(async () => partOf((await refs(page))["9"] ?? null)).toMatchObject({ of: "960x640" });
+  await page.keyboard.press("9");
+  await expect.poll(() => chosen(page)).toEqual(["9"]);
+  const corner = partOf((await refs(page))["9"] ?? null);
+  expect([corner.x + corner.width, corner.y + corner.height], "to the very edge of it").toEqual([960, 640]);
+  expect(await page.locator("[data-lens-number]").first().getAttribute("aria-label")).toMatch(/^Ô 1: góc trên bên trái, /);
+
+  // What Clark is asked about is that place in that version of the picture.
+  const place = (await refs(page))["9"];
+  const sent = page.waitForRequest((request) => request.method() === "POST" && /\/messages(?:\/stream)?$/.test(new URL(request.url()).pathname));
+  await send(page, "chỗ này có gì");
+  const { turnScene } = (await sent).postDataJSON() as { turnScene?: TurnSceneSent };
+  expect(turnScene?.snapshot.selection).toEqual([place]);
+  expect(turnScene?.snapshot.things.filter(({ ref }) => ref === place)).toHaveLength(1);
+  expect(await items(bench), "choosing a place changes nothing").toHaveLength(2);
+});
+
 // A phone lists the work instead of laying it out, so the smallest screen with a canvas under a finger is a tablet.
 test.describe("on a tablet held upright", () => {
   test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true });
@@ -203,6 +296,25 @@ test.describe("on a tablet held upright", () => {
     await expect(numbers(page)).toHaveCount(0);
     expect(await items(bench)).toHaveLength(3);
   });
+
+  test("a finger divides a picture and takes one square of it", async ({ bench }) => {
+    const { page } = bench;
+    await page.setViewportSize({ width: 820, height: 1180 });
+    await openCanvas(bench, await picture(bench));
+    await expect(card(page, "front").locator("img[data-image-ref]")).toBeVisible({ timeout: 20_000 });
+    await page.locator("[data-canvas-tool='number']").tap();
+    await numbers(page).first().tap();
+    await page.locator("[data-lens-divide]").tap();
+    await expect(squares(page)).toHaveCount(9);
+    const box = (await numbers(page).nth(4).boundingBox())!;
+    expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+    await numbers(page).nth(5).tap();
+    // Closer still when nine more numbers fit under a finger, and otherwise this square is the place.
+    const place = partOf((await refs(page))[(await chosen(page))[0] ?? "1"] ?? null);
+    expect(place.x).toBeGreaterThanOrEqual(639);
+    await page.locator("[data-lens-close]").tap();
+    await expect(numbers(page)).toHaveCount(0);
+  });
 });
 
 /** Five of nine by number and the same five by hand, both by a script: what it takes, and how many were wrong. */
@@ -225,6 +337,52 @@ test("choosing by number takes no wrong thing, and both ways are timed", async (
   expect(checked).toHaveLength(5);
   await record(info, bench, { task: "5 of 9 items with 3 repeated names", byNumber, byHand });
   expect(byNumber.wrong).toBe(0);
+});
+
+/** Thirteen of thirty that look alike, once by saying numbers and once by ticking them, both by a script. */
+test("thirty alike keep their numbers when the page is laid out anew, and one sentence does what takes a press for each by hand", async ({ bench }, info) => {
+  const { page } = bench;
+  const alike = Array.from({ length: 30 }, (_, at) => ({ ...note(`a${String(at + 1)}`, `Ảnh quán ${String((at % 3) + 1)}`, ((at % 6) - 2.5) * 215, (Math.floor(at / 6) - 2) * 130), size: { width: 200, height: 110 } }));
+  await openCanvas(bench, ...alike);
+  await page.locator("[data-canvas-tool='overview']").click();
+  /** What a person does: a press, or a sentence sent. */
+  let steps = 0;
+  const step = async (doing: Promise<unknown>): Promise<void> => {
+    steps += 1;
+    await doing;
+  };
+
+  await step(send(page, "đánh số lên"));
+  await expect(numbers(page)).toHaveCount(30);
+  const before = await refs(page);
+  expect(new Set(Object.values(before)).size, "thirty numbers for thirty things").toBe(30);
+  const places = (): Promise<string[]> => numbers(page).evaluateAll((all) => all.map((one) => { const { x, y } = one.getBoundingClientRect(); return `${String(Math.round(x))},${String(Math.round(y))}`; }));
+  const drawn = await places();
+  // A smaller window, and the first and the last have changed places from another screen: everything is somewhere else now.
+  await page.setViewportSize({ width: 1240, height: 800 });
+  await elsewhere(bench, { type: "item.move", itemId: "sitem_a1", position: { x: 537.5, y: 260 } }, { type: "item.move", itemId: "sitem_a30", position: { x: -537.5, y: -260 } });
+  await page.locator("[data-canvas-tool='overview']").click();
+  await expect.poll(places).not.toEqual(drawn);
+  await expect.poll(() => refs(page), { message: "each number is still on the thing it was put on" }).toEqual(before);
+
+  const wanted = [4, 5, 6, 7, 8, 10, 11, 13, 14, 15, 16, 17, 18].map((number) => before[String(number)] ?? "");
+  const missed = (got: readonly string[]): number => got.filter((ref) => !wanted.includes(ref)).length + wanted.filter((ref) => !got.includes(ref)).length;
+  await step(send(page, "lấy từ 4 đến 18 trừ 9 và 12"));
+  await expect.poll(() => chosen(page)).toHaveLength(wanted.length);
+  const byNumber = { steps, wrong: missed(await page.locator("[data-lens-number][aria-selected='true']").evaluateAll((all) => all.map((one) => one.getAttribute("data-lens-ref") ?? ""))) };
+  await page.locator("[data-lens-close]").click();
+
+  steps = 0;
+  await step(page.locator("[data-canvas-tool='list']").click());
+  await expect(page.locator("[data-canvas-row]")).toHaveCount(30);
+  for (const ref of wanted) await step(page.locator(`[data-canvas-row='${ref.slice("item:".length)}'] input[type='checkbox']`).check());
+  const byHand = { steps, wrong: missed(await page.locator("[data-canvas-row]:has(input:checked)").evaluateAll((rows) => rows.map((row) => `item:${row.getAttribute("data-canvas-row") ?? ""}`))) };
+
+  await record(info, bench, { task: "13 of 30 items with 3 repeated names", byNumber, byHand });
+  expect([byNumber.wrong, byHand.wrong], "neither way chose a wrong one or left one out").toEqual([0, 0]);
+  const measured = `${String(byNumber.steps)} steps by number, ${String(byHand.steps)} by hand`;
+  expect(byNumber.steps, measured).toBeLessThanOrEqual(3);
+  expect(byHand.steps, measured).toBeGreaterThanOrEqual(byNumber.steps * 3);
 });
 
 async function record(info: TestInfo, _bench: Bench, measured: object): Promise<void> {

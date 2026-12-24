@@ -266,6 +266,16 @@ and a narrow window on a desktop stays a desktop.
   not talking to.
 - **A tablet shares its screen** between canvas and chat when it is wide enough, and puts a note beside the item it is
   about.
+- **A finger points while the person speaks,** as a mouse does on a desktop: a tap on a thing of the canvas, or on its row
+  in a phone's list, is what "this one" means. A scroll, a drag, a long press and a second finger point at nothing. The
+  voice view opens as its small bar whenever the canvas is open, also beside the chat, so what is spoken about stays in
+  sight.
+- **The camera is beside the file button** on a phone and a tablet. It opens the device's own camera, so this page asks for
+  no permission, and the photo waits with the message like any picked file. On a narrow screen the button gives its room to
+  the words once there are any. A desktop has only the file button.
+- **A part of a picture can go in its place.** The photo editor attaches the marked area as a picture of its own, which
+  says what it was cut from. The original stays as it was, and stays with the message until the person removes it. This
+  works before anything has left the device, by finger and by keyboard.
 - **Away from the node, a screen shows its last copy** and how old it is, with nothing to approve or start. A note changed
   meanwhile waits in the browser and is checked against the newest version before it is sent; when both changed, both are
   kept until the person chooses.
@@ -909,7 +919,11 @@ When it is not clear which one is meant, Clark asks one question about the part 
 - one small bar says how many are chosen and holds Undo, Use these and Close. It takes the place of the canvas's own bar, and a number near it moves down where its thing has room;
 - the numbers are one list for a screen reader, read in order. Arrows, a typed number, Space, Shift for a stretch, Undo and Escape all work. Numbers that went because the page changed are announced once, politely, when the page has come to rest. On touch the number of a whole thing is 44 px; a row's stays at 24 px, since rows stand closer together than a finger is wide;
 - choosing only chooses. What is done next is asked for in words or by a control, and is decided like any other action;
-- what is inside a framed app or a drawing has no number, and Clark says so;
+- what is inside a picture, a framed app or a drawing has no number, and Clark says so. Once one such thing is chosen,
+  "chia ô" or "Divide into squares" puts nine numbered squares over the part of it that is in view. A chosen square is
+  divided once more while its squares still have room for a number (28 px, 44 px on touch), and what is chosen then is a
+  place in that thing as it is now shown. Undo goes back one step, and each square is read out with where it is ("top
+  left");
 - numbers, marks and the bar are left out of every picture and print of the canvas.
 
 Do not add a hint, a tour or a setting for this. The empty bar shows one example of what to say.

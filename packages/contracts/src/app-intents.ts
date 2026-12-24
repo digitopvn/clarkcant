@@ -88,6 +88,7 @@ export const APP_INTENT_KINDS = [
   "canvas.back",
   "lens.open",
   "lens.choose",
+  "lens.divide",
   "lens.undo",
   "lens.close",
   "tools.open",
@@ -115,6 +116,7 @@ export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = [
   "canvas.remove",
   "lens.open",
   "lens.choose",
+  "lens.divide",
   "lens.undo",
   "lens.close",
   ...TRAY_INTENT_KINDS,
@@ -286,7 +288,8 @@ export const appIntentSchema = z
     canvasPlace: canvasPlaceSchema.optional(),
     /**
      * Carried only by `lens.choose`: the whole choice as it is after this, and the set of numbers it was said of. The
-     * page takes it only while that set is up and every one of these still stands.
+     * page takes it only while that set is up and every one of these still stands. `lens.divide` may carry both, with one
+     * number, to put a grid over that thing; without them it is the one thing that is chosen.
      */
     lensId: lensIdSchema.optional(),
     lensNumbers: lensNumbersSchema.optional(),
@@ -341,8 +344,12 @@ export const appIntentSchema = z
     message: "only canvas.open may say where the canvas opens",
     path: ["canvasPlace"],
   })
-  .refine((intent) => (intent.kind === "lens.choose") === (intent.lensId !== undefined && intent.lensNumbers !== undefined) && (intent.kind === "lens.choose" || (intent.lensId === undefined && intent.lensNumbers === undefined)), {
-    message: "lens.choose says which numbers of which set, and nothing else can",
+  .refine((intent) => {
+    const [set, numbers] = [intent.lensId !== undefined, intent.lensNumbers !== undefined];
+    if (intent.kind === "lens.choose") return set && numbers;
+    return intent.kind === "lens.divide" ? set === numbers && (intent.lensNumbers?.length ?? 1) === 1 : !set && !numbers;
+  }, {
+    message: "lens.choose says which numbers of which set, lens.divide may say one, and nothing else can",
     path: ["lensNumbers"],
   })
   .refine((intent) => canvasTargetFits(intent), {
@@ -696,6 +703,8 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi đánh số những gì đang thấy trên màn hình nhé.";
     case "lens.choose":
       return intent.lensNumbers === undefined || intent.lensNumbers.length === 0 ? "Tôi bỏ chọn hết nhé." : `Tôi chọn số ${sayNumbers(intent.lensNumbers, "vi")} nhé.`;
+    case "lens.divide":
+      return intent.lensNumbers === undefined ? "Tôi chia ô để bạn chọn từng phần nhé." : `Tôi chia ô số ${sayNumbers(intent.lensNumbers, "vi")} để bạn chọn từng phần nhé.`;
     case "lens.undo":
       return "Tôi quay lại lựa chọn ngay trước đó nhé.";
     case "lens.close":
@@ -835,6 +844,8 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Numbering what is on the screen.";
     case "lens.choose":
       return intent.lensNumbers === undefined || intent.lensNumbers.length === 0 ? "Clearing the choice." : `Choosing ${intent.lensNumbers.length === 1 ? "number" : "numbers"} ${sayNumbers(intent.lensNumbers, "en")}.`;
+    case "lens.divide":
+      return intent.lensNumbers === undefined ? "Putting a grid over it, so you can choose a part." : `Putting a grid over number ${sayNumbers(intent.lensNumbers, "en")}, so you can choose a part.`;
     case "lens.undo":
       return "Going back to the choice before this one.";
     case "lens.close":

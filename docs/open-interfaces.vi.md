@@ -333,6 +333,7 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. Chỉ con người mới yêu cầu được. |
 | `lens.open`, `lens.close` | Đánh số mọi thứ đang thấy có thể mang số, và cất các số đi. Dùng được cả trong hội thoại, không cần canvas. |
 | `lens.choose` | Lấy `lensNumbers` làm toàn bộ lựa chọn cho nhóm số mà `lensId` chỉ tới. |
+| `lens.divide` | Đặt chín ô có số lên một thứ không có phần nào bên trong để đánh số: thứ đang được chọn, hoặc đúng một số trong `lensNumbers` của `lensId`. Hai trường này có cả hai hoặc không có trường nào. |
 | `lens.undo` | Trả lại lựa chọn trước |
 
 **Khi lời nói chưa đủ rõ.** Node tìm điều người dùng nói trong tên, phần tóm tắt, tên bảng và tên cột. Khi đúng một mục khớp
@@ -375,7 +376,7 @@ phút khi câu hỏi về câu đó còn chờ trả lời, và không bao giờ
 |---|---|
 | Gõ | `turnScene: { version: 1, snapshot, captures }` trong thân tin nhắn, lấy đúng lúc gửi. Phần này không đọc được thì coi như trang không nói gì. |
 | Nói | `turnScene: { version: 1, clientId }` trong khung xác thực của `/voice`, và `turnSceneVersion: 1` trong `ready`. Node gửi `turn-scene-ask` kèm mẫu âm thanh mà tại đó tiếng nói bắt đầu, và trang trả lời `turn-scene` với những gì đã hiện lúc ấy. |
-| Bấm trong lúc nói | `turn-press` khi nút hoặc ngón tay nhấc lên đúng chỗ đã nhấn xuống, kèm số mẫu âm thanh trước và sau đó. Cuối câu, `turn-presses-ask` được trả lời bằng `turn-presses-sent`. Chỗ con trỏ đi qua hay dừng lại không bao giờ được gửi, và lần bấm từ trang khác không được gộp vào câu. |
+| Bấm trong lúc nói | `turn-press` khi nút hoặc ngón tay nhấc lên đúng chỗ đã nhấn xuống, kèm số mẫu âm thanh trước và sau đó. Cuối câu, `turn-presses-ask` được trả lời bằng `turn-presses-sent`. Chỗ con trỏ đi qua hay dừng lại không bao giờ được gửi, và lần bấm từ trang khác không được gộp vào câu. Kéo, cuộn, nhấn giữ ngón tay và chạm thêm ngón thứ hai không tính là bấm. Danh sách trên điện thoại được coi như canvas. |
 | Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. "Mấy ảnh vừa chụp" chỉ đọc ảnh trong 15 phút gần nhất, còn khi nói số lượng ("hai ảnh vừa chụp") thì tìm lại nhiều nhất là một ngày. Câu bảo đừng dùng ảnh ("đừng gửi ảnh vừa chụp") thì không tìm ảnh nào. Khi không lấy được ảnh, Clark vẫn nhận câu nói, kèm lý do. |
 
 `turn-targets`, là một khung trên `/voice` và một sự kiện của luồng tin nhắn, cho biết đã hiểu là cái nào và vì sao:
@@ -395,8 +396,16 @@ ghi màn hình có thêm `lens`: số nào nằm trên thứ nào, số đó cò
 kiểm tra như "xóa cái này"; "xóa hết các số" chỉ cất các số đi, còn mọi thứ vẫn ở nguyên đó. "Xóa hết" chỉ nói về các mục đã chọn khi đang
 chọn mục nào đó, và về mọi thứ khi chưa chọn gì. "Mục 3 của hợp đồng" nói về bản hợp đồng còn "hai năm" là khoảng thời gian, nên không câu nào chọn số. Số không có, số nói hai lần, hoặc số mà thứ của nó đã đổi hay đã ra khỏi tầm nhìn đều bị từ
 chối kèm các số đang có, và không phần nào của câu được thực hiện. Một số không bao giờ chuyển sang thứ khác; đánh số
-lại sẽ tạo nhóm số mới. Nhiều nhất 99 thứ được đánh số. Những gì nằm bên trong một ứng dụng trong khung hay một hình vẽ
-thì không có số, và trang nói rõ điều đó. Không chụp hình và không hỏi model nào.
+lại sẽ tạo nhóm số mới. Nhiều nhất 99 thứ được đánh số. Những gì nằm bên trong một tấm ảnh, một ứng dụng trong khung hay
+một hình vẽ thì không có số, và trang nói rõ điều đó. Không chụp hình và không hỏi model nào.
+
+**Một chỗ trong thứ đó.** `lens.divide` đánh số các ô của một thứ như vậy thành một nhóm số riêng, với cùng thời hạn, cách
+hoàn tác và cách từ chối. Mỗi ô là một mục loại `region`, có `ref` gồm ref của chính thứ đó và một hình chữ nhật:
+`item:…/region:640,0,320,240@1280x720` là vùng 320 x 240 pixel nguyên, bắt đầu từ 640,0, của một thứ rộng 1280 và cao 720. Với
+ảnh, đó là kích thước thật của ảnh, thu lại để mỗi cạnh không quá 8.192 pixel; với thứ khác, đó là kích thước khi được bày ra.
+Mục này mang phiên bản của thứ đó, và ô của một thứ đã đổi bị từ chối như mọi số khác. "Ô 5" và "square 5" chỉ được hiểu là
+số khi các ô đang hiện. Clark nhận thứ đó kèm `onlyPart`, gồm hình chữ nhật ấy và kích thước dùng để đo.
+[`context-lens.ts`](../packages/contracts/src/context-lens.ts) quy định cách ghi này.
 
 ### Đọc một hội thoại dài
 
@@ -551,19 +560,22 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Trên màn hình chào, chọn **Chỉnh ảnh PNG**, thả hoặc dán ảnh để mở bản nháp riêng tư. Cửa sổ này giữ
   tối đa bốn ảnh cùng các chỉnh sửa trong lúc thiết lập. Khay này không đính kèm ảnh hay mở micro.
   Hãy xuất bản sao trước khi bỏ ảnh, tải lại trang hoặc đóng cửa sổ.
-- Ảnh PNG trong ô soạn tin có nút chỉnh sửa sau khi tải lên. Khi có đúng một tệp và không có tham chiếu
+- Ảnh chọn từ thiết bị này có nút chỉnh sửa trong ô soạn tin: PNG hoặc JPEG, đã ở trên node hay còn chờ trong trình
+  duyệt. Khi có đúng một tệp PNG đã ở trên node và không có tham chiếu
   khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Gõ “Làm sáng ảnh này, xoá thùng rác bên cạnh” cũng mở
   bản xem trước và thực hiện ngay tại đó, giống hệt khi nói câu này với **Chỉnh bằng giọng nói**. Câu đó không
   được gửi thành tin nhắn. Lệnh phải nhắc đến ảnh hoặc hình. Nếu không, chẳng hạn “Tăng độ tương phản” bên cạnh một
   ảnh chụp màn hình, hoặc khi có đính kèm tệp không phải ảnh, câu đó là tin nhắn gửi Clark. Nếu có nhiều ảnh, hãy chọn
   ảnh cụ thể. Trong trình duyệt đã đăng nhập, tệp vừa chọn nằm lại ở đó cho tới khi bạn bấm Tải lên. Lệnh gõ trước lúc
   đó vẫn nằm trong ô soạn kèm lời nhắc.
-  Bản gốc đã được tải lên. Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
+  Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
   trên thiết bị này. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
   Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
-  bản đã chỉnh, hãy đính kèm riêng bản sao. Hãy dùng PNG tĩnh 8 bit, không xen kẽ,
-  màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC.
-  Giới hạn là 8 MiB, 8.192 pixel mỗi cạnh và 16.777.216 pixel tổng cộng.
+  bản đã chỉnh, hãy đính kèm riêng bản sao, hoặc khoanh một phần rồi bấm **Đính kèm riêng vùng này**: phần đó thành một
+  tệp PNG riêng cạnh ảnh gốc, có ghi cắt từ ảnh nào. Ảnh gốc vẫn đi cùng tin nhắn cho tới khi bạn bỏ ra. PNG thường là PNG
+  tĩnh 8 bit, không xen kẽ, màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC, tối đa 8 MiB, 8.192 pixel mỗi
+  cạnh và 16.777.216 pixel tổng cộng; phần sửa làm trên chính pixel của tệp. JPEG và PNG có hồ sơ màu hoặc EXIF được đọc
+  đúng như trình duyệt hiển thị, thu nhỏ cho vừa các giới hạn pixel đó, và không gửi được tới dịch vụ ảnh.
   Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
   Bản desktop cũ hoặc nơi lưu không hỗ trợ thao tác này sẽ từ chối lưu. Khi dùng trình duyệt,
   tệp được tải xuống theo cài đặt của trình duyệt.
