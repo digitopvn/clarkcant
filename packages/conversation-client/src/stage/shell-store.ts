@@ -86,14 +86,16 @@ export interface StageView {
   /** The stage is drawn: it is the chosen layout and the window is big enough for it. */
   readonly active: boolean;
   readonly chatOpen: boolean;
+  /** There is room for the stage to draw a turn's cards itself, beside the Orb or beside the drawer. */
+  readonly lift: boolean;
 }
 
-const HIDDEN_STAGE: StageView = { active: false, chatOpen: false };
+const HIDDEN_STAGE: StageView = { active: false, chatOpen: false, lift: false };
 let view: StageView = HIDDEN_STAGE;
 const viewListeners = new Set<() => void>();
 
 export function showStageView(next: StageView): void {
-  if (next.active === view.active && next.chatOpen === view.chatOpen) return;
+  if (next.active === view.active && next.chatOpen === view.chatOpen && next.lift === view.lift) return;
   view = next;
   for (const listener of viewListeners) listener();
 }

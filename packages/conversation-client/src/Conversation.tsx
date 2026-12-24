@@ -1009,6 +1009,7 @@ export function Conversation({
           model={modelAlias ?? activeModel?.id}
           onOpenModel={() => void appIntents.openSettings("ai")}
           onTalk={() => void talkFromHere(openVoice)}
+          onOpenLibrary={() => appIntents.clickIntent("artifacts.open")}
           onStop={stopConversation}
           composerInput={composerInput}
         />

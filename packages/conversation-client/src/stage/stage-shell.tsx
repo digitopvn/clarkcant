@@ -18,6 +18,8 @@ import type { ResolvedOrbProfile } from "../orb-profile.ts";
 import type { ConnectionState } from "../use-connection-status.ts";
 import { ORB_RADIUS } from "../use-hero-orb-layout.ts";
 import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
+import { StageLinks } from "./stage-links.tsx";
+import { showStageSlots, useStageVoice, type StageVoice } from "./stage-presence.ts";
 import { followStagePalette, installStageLayout } from "./stage-sheets.ts";
 
 export interface StageShellProps {
@@ -36,6 +38,7 @@ export interface StageShellProps {
   model: string | undefined;
   onOpenModel: () => void;
   onTalk: () => void;
+  onOpenLibrary: () => void;
   /** The conversation's own stop: the reply being written and the actions running in this conversation. */
   onStop: () => void;
   composerInput: RefObject<HTMLTextAreaElement | null>;
@@ -64,25 +67,46 @@ export function StageShell(props: StageShellProps): ReactElement {
 }
 
 /**
- * How wide the Orb is: large on an empty stage, smaller once there is a turn under it so its results have room, and small
- * beside an open chat.
+ * How wide the Orb is: large on the stage, smaller on an empty one so the first words fit under it, and small beside an
+ * open chat. A short or narrow window scales it down.
  */
 function orbDiameter(chatOpen: boolean, hero: boolean): number {
   if (chatOpen) return 104;
   if (typeof window === "undefined") return 240;
-  const [largest, ofHeight, ofWidth] = hero ? [240, 0.27, 0.5] : [176, 0.2, 0.42];
-  return Math.round(Math.max(112, Math.min(largest, window.innerHeight * ofHeight, window.innerWidth * ofWidth)));
+  const { innerWidth: width, innerHeight: height } = window;
+  const [largest, ofHeight, ofWidth] = width < 600 ? [176, 0.22, 0.45] : hero ? [240, 0.27, 0.5] : [260, 0.29, 0.42];
+  return Math.round(Math.max(112, Math.min(largest, height * ofHeight, width * ofWidth)));
 }
 
-function useOrbDiameter(chatOpen: boolean, hero: boolean): number {
-  const [diameter, setDiameter] = useState(() => orbDiameter(chatOpen, hero));
+/** Whether the window holds cards beside the Orb, or beside the chat drawer. Narrower, they stay in the transcript. */
+function roomForCards(chatOpen: boolean): boolean {
+  if (typeof window === "undefined") return false;
+  return chatOpen ? window.innerWidth >= 900 && window.innerHeight >= 600 : window.innerWidth >= 1180 && window.innerHeight >= 640;
+}
+
+function useWindowFit(chatOpen: boolean, hero: boolean): { diameter: number; room: boolean } {
+  const [fit, setFit] = useState(() => ({ diameter: orbDiameter(chatOpen, hero), room: roomForCards(chatOpen) }));
   useLayoutEffect(() => {
-    const measure = (): void => setDiameter(orbDiameter(chatOpen, hero));
+    const measure = (): void => {
+      const next = { diameter: orbDiameter(chatOpen, hero), room: roomForCards(chatOpen) };
+      setFit((current) => (current.diameter === next.diameter && current.room === next.room ? current : next));
+    };
     measure();
     window.addEventListener("resize", measure);
     return () => window.removeEventListener("resize", measure);
   }, [chatOpen, hero]);
-  return diameter;
+  return fit;
+}
+
+/** What is drawn around the Orb: the voice first, since it is what the person is doing, then the work. */
+function auraState(input: { offline: boolean; voice: StageVoice | undefined; listening: boolean; working: boolean }): OrbAuraState {
+  const { voice } = input;
+  if (input.offline) return "off";
+  const live = voice !== undefined && voice.state !== "idle" && voice.state !== "ended" && voice.state !== "failed";
+  if (live && voice.muted) return "muted";
+  if (live && voice.state === "speaking") return "speaking";
+  if (live ? voice.state === "listening" : input.listening) return "listening";
+  return input.working || (live && voice.state === "thinking") ? "working" : "idle";
 }
 
 /** The work running behind the conversation, one satellite each. */
@@ -113,14 +137,19 @@ function useRunningWork(client: GatewayClient): readonly OrbSatellite[] {
   return running;
 }
 
+/** Parts of the page the conversation draws, which the stage adds to or lays out around. */
 interface Targets {
   model: Element | null;
   theme: Element | null;
   chat: Element | null;
   composer: Element | null;
+  /** The controls of an open voice session that is out of the way, as a bar. */
+  voiceBar: Element | null;
+  canvasOpen: boolean;
+  pinned: boolean;
 }
 
-const NO_TARGETS: Targets = { model: null, theme: null, chat: null, composer: null };
+const NO_TARGETS: Targets = { model: null, theme: null, chat: null, composer: null, voiceBar: null, canvasOpen: false, pinned: false };
 
 function applePlatform(): boolean {
   return typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform);
@@ -132,7 +161,13 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   const [chatOpen, setChatOpen] = useState(false);
   const [targets, setTargets] = useState<Targets>(NO_TARGETS);
   const satellites = useRunningWork(client);
-  const diameter = useOrbDiameter(chatOpen, props.hero);
+  const voice = useStageVoice();
+  const { diameter, room } = useWindowFit(chatOpen, props.hero);
+  const [frame, setFrame] = useState<HTMLDivElement | null>(null);
+  const [orb, setOrb] = useState<HTMLDivElement | null>(null);
+  const [startSlot, setStartSlot] = useState<HTMLDivElement | null>(null);
+  const [endSlot, setEndSlot] = useState<HTMLDivElement | null>(null);
+  const [headlineSlot, setHeadlineSlot] = useState<HTMLDivElement | null>(null);
   const pointer = useRef<HTMLElement | null>(shell);
   pointer.current = shell;
   const chatButton = useRef<HTMLButtonElement>(null);
@@ -147,45 +182,53 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
 
   // Marked on the shell for the layout rules, and on the root for the palette, which the whole page is drawn in.
   const said = t("stage.said");
+  const asked = t("stage.asked");
   useLayoutEffect(() => {
     installStageLayout();
     shell.dataset.experience = "stage";
     document.documentElement.dataset.ccExperience = "stage";
     shell.style.setProperty("--cc-stage-said", JSON.stringify(said));
+    shell.style.setProperty("--cc-stage-asked", JSON.stringify(asked));
     const stopPalette = followStagePalette(() => loadShell(client).then((preferences) => preferences.codeFontChosen));
     return () => {
       stopPalette();
       delete shell.dataset.experience;
       delete document.documentElement.dataset.ccExperience;
       shell.style.removeProperty("--cc-stage-said");
+      shell.style.removeProperty("--cc-stage-asked");
     };
-  }, [client, said, shell]);
+  }, [asked, client, said, shell]);
 
+  // Cards stay in the transcript while the canvas covers the stage, or pinned widgets already stand beside the chat.
+  const lift = room && !targets.canvasOpen && !(chatOpen && targets.pinned);
   useLayoutEffect(() => {
     shell.dataset.stageChat = chatOpen ? "open" : "closed";
-    showStageView({ active: true, chatOpen });
-  }, [chatOpen, shell]);
+    showStageView({ active: true, chatOpen, lift });
+  }, [chatOpen, lift, shell]);
   useLayoutEffect(
     () => () => {
       delete shell.dataset.stageChat;
-      showStageView({ active: false, chatOpen: false });
+      showStageView({ active: false, chatOpen: false, lift: false });
     },
     [shell],
   );
+  useLayoutEffect(() => {
+    showStageSlots({ start: startSlot, end: endSlot, headline: headlineSlot, openChat });
+  }, [endSlot, headlineSlot, openChat, startSlot]);
+  useLayoutEffect(() => () => showStageSlots(undefined), []);
 
-  // The header's slots and the composer are drawn by the conversation; they are looked for after every render.
+  // The header's slots, the composer and the voice bar are drawn by the conversation; they are looked for after every render.
   useLayoutEffect(() => {
     const next: Targets = {
       model: shell.querySelector('[data-stage-slot="start"]'),
       theme: shell.querySelector('[data-stage-slot="theme"]'),
       chat: shell.querySelector('[data-stage-slot="end"]'),
       composer: shell.querySelector(".cc-composer-shell"),
+      voiceBar: shell.querySelector('.cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-controls'),
+      canvasOpen: shell.hasAttribute("data-canvas-open"),
+      pinned: shell.querySelector(".cc-body > :is(.cc-pins, .cc-pin-expanded)") !== null,
     };
-    setTargets((current) =>
-      current.model === next.model && current.theme === next.theme && current.chat === next.chat && current.composer === next.composer
-        ? current
-        : next,
-    );
+    setTargets((current) => ((Object.keys(next) as (keyof Targets)[]).every((key) => current[key] === next[key]) ? current : next));
   });
 
   // Focus goes into the drawer with it, and back to where it was opened from when it closes.
@@ -236,31 +279,64 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   }, [chatOpen, closeChat, composerInput, openChat]);
 
   const offline = connection !== "ready" && connection !== "connecting";
-  const orbState: OrbAuraState = offline ? "off" : listening ? "listening" : working ? "working" : "idle";
+  const orbState = auraState({ offline, voice, listening, working });
+  const talkLabel = voice === undefined ? t("stage.orb.talk") : t("stage.orb.voice");
   const canvasSize = Math.round(diameter / ORB_RADIUS);
   const apple = applePlatform();
   const dark = props.resolvedTheme === "dark";
 
+  const stopButton = (focusAfter: boolean): ReactElement => (
+    <button
+      type="button"
+      className="cc-onstage-stop"
+      data-stage-stop="true"
+      aria-label={t("stage.stop.label")}
+      disabled={!working}
+      onClick={() => {
+        props.onStop();
+        if (focusAfter) composerInput.current?.focus();
+      }}
+    >
+      <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+        <rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+      </svg>
+      {t("stage.stop")}
+    </button>
+  );
+
   return (
     <>
-      <div className="cc-onstage-top" data-stage-top="true">
-        <div className="cc-onstage-orb" style={{ width: diameter, height: diameter } satisfies CSSProperties}>
-          <OrbAura state={orbState} satellites={satellites}>
-            <Orb
-              size={canvasSize}
-              layoutScale={canvasSize}
-              radius={ORB_RADIUS}
-              label=""
-              maxPixelRatio={1.25}
-              pointerTarget={pointer}
-              {...(props.orbProfile === undefined ? {} : { profile: props.orbProfile })}
-            />
-          </OrbAura>
-          <button type="button" className="cc-onstage-talk" data-stage-talk="true" aria-label={t("stage.orb.talk")} title={t("stage.orb.talk")} onClick={props.onTalk} />
+      <div className="cc-onstage-top" data-stage-top="true" ref={setFrame}>
+        <div className="cc-onstage-core">
+          <div ref={setOrb} className="cc-onstage-orb" style={{ width: diameter, height: diameter } satisfies CSSProperties}>
+            <OrbAura state={orbState} satellites={satellites}>
+              <Orb
+                size={canvasSize}
+                layoutScale={canvasSize}
+                radius={ORB_RADIUS}
+                label=""
+                maxPixelRatio={1.25}
+                pointerTarget={pointer}
+                {...(props.orbProfile === undefined ? {} : { profile: props.orbProfile })}
+              />
+            </OrbAura>
+            <button type="button" className="cc-onstage-talk" data-stage-talk="true" aria-label={talkLabel} title={talkLabel} onClick={voice === undefined ? props.onTalk : voice.expand} />
+          </div>
+          <p className="cc-onstage-status" role="status" data-stage-status={orbState}>
+            {offline ? t("stage.orb.offline") : working ? t("stage.orb.working") : ""}
+          </p>
+          {voice?.hearing !== undefined && (
+            <p className="cc-onstage-hearing" data-stage-hearing="true">
+              “{voice.hearing}”
+            </p>
+          )}
         </div>
-        <p className="cc-onstage-status" role="status" data-stage-status={orbState}>
-          {offline ? t("stage.orb.offline") : working ? t("stage.orb.working") : ""}
-        </p>
+        <div className="cc-onstage-headline" ref={setHeadlineSlot} />
+        <section className="cc-onstage-results" aria-label={t("stage.results")} aria-live="polite" aria-relevant="additions">
+          <div className="cc-onstage-side" data-side="start" ref={setStartSlot} />
+          <div className="cc-onstage-side" data-side="end" ref={setEndSlot} />
+        </section>
+        {!chatOpen && lift && <StageLinks frame={frame} orb={orb} />}
       </div>
 
       {chatOpen && (
@@ -287,12 +363,31 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
             title={t("stage.model").replace("{model}", props.model)}
             onClick={props.onOpenModel}
           >
-            {props.model}
+            <span>{props.model}</span>
+            <svg className="cc-icon" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M7 10l5 5 5-5" />
+            </svg>
           </button>,
           targets.model,
         )}
       {targets.theme !== null &&
         createPortal(
+          <>
+          <button
+            type="button"
+            className="cc-icon-btn"
+            data-stage-library="true"
+            aria-label={t("stage.library")}
+            title={t("stage.library")}
+            onClick={props.onOpenLibrary}
+          >
+            <svg className="cc-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <rect x="4" y="4" width="7" height="7" rx="1.5" />
+              <rect x="13" y="4" width="7" height="7" rx="1.5" />
+              <rect x="4" y="13" width="7" height="7" rx="1.5" />
+              <rect x="13" y="13" width="7" height="7" rx="1.5" />
+            </svg>
+          </button>
           <button
             type="button"
             className="cc-icon-btn"
@@ -311,7 +406,8 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
                 <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
               )}
             </svg>
-          </button>,
+          </button>
+          </>,
           targets.theme,
         )}
       {targets.chat !== null &&
@@ -325,6 +421,9 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
             aria-keyshortcuts={apple ? "Meta+J" : "Control+J"}
             onClick={() => (chatOpen ? closeChat() : openChat())}
           >
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinejoin="round" aria-hidden="true">
+              <path d="M21 12a8 8 0 0 1-8 8H4l2-3a8 8 0 1 1 15-5Z" />
+            </svg>
             {t("stage.chat")}
             <kbd aria-hidden="true">{apple ? "⌘J" : "Ctrl J"}</kbd>
           </button>,
@@ -337,25 +436,11 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
               {apple ? "⌘K" : "Ctrl K"}
             </span>
             <span className="cc-onstage-divider" aria-hidden="true" />
-            <button
-              type="button"
-              className="cc-onstage-stop"
-              data-stage-stop="true"
-              aria-label={t("stage.stop.label")}
-              disabled={!working}
-              onClick={() => {
-                props.onStop();
-                composerInput.current?.focus();
-              }}
-            >
-              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
-                <rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
-              </svg>
-              {t("stage.stop")}
-            </button>
+            {stopButton(true)}
           </>,
           targets.composer,
         )}
+      {targets.voiceBar !== null && createPortal(stopButton(false), targets.voiceBar)}
     </>
   );
 }
