@@ -219,11 +219,12 @@ export function agentNamed<T extends { adapter: CodingAgentAdapter }>(agents: re
 
 /** Right before an agent's name, this says not to use it: “đừng giao Claude”, “không cần Claude”, “instead of Claude”. “Why not Claude” does not. */
 const RULED_OUT = new RegExp("(?:^|[\\s,;:.!?…])(?:" +
-  "(?:(?<!why )(?:not|don['’]?t|do not)|never|đừng|chớ|(?<!(?:à|a|ủa) )không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: [^\\s,;:.!?…]+){0,2}" +
-  "|(?<!(?:sao|à|a) )(?:(?:không|khỏi|chẳng) cần|no need (?:for|to))(?: (?:dùng|giao|nhờ|gọi|hỏi|đến|tới|cho|use|ask|have|call|involve|get))*" +
+  "(?:(?<!why )(?:not|don['’]?t|do not)|never|đừng|chớ|(?<!(?:à|a|ủa) )không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: [^\\s,;:.!?…]+){0,2}(?: to)?" +
+  "|(?<!(?:sao|à|a) )(?:(?:không|khỏi|chẳng) cần|(?:khong|khoi|chang) can|no need (?:for|to))" +
+  "(?: (?:dùng|giao|nhờ|gọi|hỏi|đến|tới|cho|dung|nho|goi|hoi|den|toi|use|ask|have|call|involve|get))*" +
   "|(?<!(?:sao|à|a) )(?:không|khỏi) (?:dùng|giao|nhờ|gọi|cho)" +
   // Typed without its marks, “dung” is as often “dùng”, and only the word after it tells.
-  "|dung (?:giao|nho|goi|cho|de)(?: cho)?|(?<!(?:sao|a) )khong (?:dung|giao|nho|goi|cho|phai(?: la)?)) $", "u");
+  "|dung (?:giao|nho|goi|cho|de)(?: cho)?|(?<!(?:sao|a) )(?:khong (?:dung|giao|nho|goi|cho|phai(?: la)?)|khoi (?:dung|giao|nho|goi|cho))) $", "u");
 
 /**
  * The agents a person's words name, as whole words: “Claude’s changes” names one, “claudette” does not. One they took
