@@ -1020,6 +1020,9 @@ function matchShell(text: string): AppIntent | undefined {
   if (bare.length > SHELL_COMMAND_MAX_WORDS) return undefined;
   if (spoken[0] !== "dùng" && !SHELL_VERBS.includes(bare[0] ?? "")) return undefined;
   if (!containsAny(bare, SHELL_NOUNS) || !bare.every((word) => SHELL_VOCABULARY.has(word))) return undefined;
+  // "Orb stage" names the stage layout. Any other sentence about the Orb is about the Orb itself, which also has a
+  // Classic look, so it is not taken as a layout command.
+  if (bare.filter((word) => word === "orb").length > bare.join(" ").split("orb stage").length - 1) return undefined;
   const named = SHELL_NAMES.filter((shell) => containsAny(bare, SHELL_PHRASES[shell]));
   // Both names in one sentence is a question about the two, not a choice of one.
   const shell = named.length === 1 ? named[0] : undefined;

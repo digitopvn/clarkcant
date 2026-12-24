@@ -30,6 +30,13 @@ describe("choosing a layout by sentence", () => {
     "dừng chế độ sân khấu",
     "chế độ sân khấu là gì",
     "chuyển bố cục sân khấu hay cổ điển",
+    // "Classic" is also a look the Orb can have, so a sentence about the Orb is not about the layout.
+    "đổi orb sang kiểu classic",
+    "đổi orb sang kiểu cổ điển",
+    "chuyển orb về chế độ cổ điển",
+    "switch orb to classic mode",
+    "change the orb to classic view",
+    "switch the orb to the stage view",
   ])("leaves %s to the rest of the matcher", (sentence) => {
     expect(intentOf(sentence)?.kind).not.toBe("shell.select");
   });
