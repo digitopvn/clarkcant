@@ -118,6 +118,46 @@ describe("changes put into the project", () => {
     expect(states(await plan())).toEqual({ "long.txt": "modified conflict", "old/gone.txt": "modified conflict", "new.txt": "added conflict" });
   });
 
+  it("fit a file whose lines end otherwise here than Git keeps them, and keep its line ends", async () => {
+    const crlf = (text: string): string => text.replaceAll("\n", "\r\n");
+    // As `core.autocrlf` leaves the person's folder. The copy is made without the host's settings.
+    write(project, "long.txt", crlf(lines([20, "person"])));
+    write(copy, "long.txt", lines([3, "agent"]));
+    write(project, "old/gone.txt", "to be deleted\r\n");
+    rmSync(join(copy, "old/gone.txt"));
+    // As a copy with `eol=crlf` holds it.
+    write(project, "run.sh", "echo hi\r\n");
+    write(copy, "run.sh", "echo hello\r\n");
+    const files = await plan();
+    expect(states(files)).toEqual({ "long.txt": "modified merged", "old/gone.txt": "deleted ready", "run.sh": "modified ready" });
+    expect(await writeBrought(project, files)).toBe("written");
+    expect(read("long.txt")).toBe(crlf(lines([3, "agent"], [20, "person"])));
+    expect(read("run.sh")).toBe("echo hello\r\n");
+    expect(new Set((await plan(brought(files))).map(({ state }) => state))).toEqual(new Set(["same"]));
+    expect(await writeBrought(project, await planTakingOut(project, brought(files), signal()))).toBe("written");
+    expect(read("long.txt")).toBe(crlf(lines([20, "person"])));
+    expect(read("old/gone.txt")).toBe("to be deleted\r\n");
+  });
+
+  it("leave line ends alone that the task itself changed", async () => {
+    write(copy, "long.txt", lines().replaceAll("\n", "\r\n"));
+    const files = await plan();
+    expect(states(files)).toEqual({ "long.txt": "modified ready" });
+    await writeBrought(project, files);
+    expect(read("long.txt")).toBe(lines().replaceAll("\n", "\r\n"));
+  });
+
+  it("are listed although one file is far too large to be read", async () => {
+    writeFileSync(join(project, "film.bin"), Buffer.alloc(17 * 1024 * 1024, 1));
+    git(project, "add", "film.bin");
+    git(project, "commit", "-qm", "a film");
+    git(copy, "merge", "--ff-only", "-q", "main");
+    base = git(project, "rev-parse", "HEAD");
+    rmSync(join(copy, "film.bin"));
+    write(copy, "new.txt", "agent\n");
+    expect(states(await plan())).toEqual({ "film.bin": "modified unsupported", "new.txt": "added ready" });
+  });
+
   it("stop at a file that changed after it was looked at, with nothing written", async () => {
     write(copy, "long.txt", lines([3, "agent"]));
     write(copy, "zz.txt", "agent\n");
@@ -141,6 +181,15 @@ describe.skipIf(process.platform === "win32")("changes that would leave the proj
     const planted = { path: ".git/hooks/post-commit", before: null, after: { bytes: Buffer.from("x"), executable: true }, given: null };
     expect(states(await planTakingOut(project, [planted], signal()))).toEqual({ ".git/hooks/post-commit": "deleted unsupported" });
     expect(readdirSync(outside)).toEqual([]);
+  });
+
+  it("never enter another repository in the project, or Git's own folder under another name", async () => {
+    mkdirSync(join(project, "vendor"));
+    git(join(project, "vendor"), "init", "--quiet", "--initial-branch=main");
+    write(copy, "vendor/x.txt", "agent\n");
+    write(copy, "git~1/hooks/post-commit", "agent\n");
+    write(copy, ".g\u200cit/config", "agent\n");
+    expect(Object.values(states(await plan()))).toEqual(["modified unsupported", "modified unsupported", "added unsupported"]);
   });
 });
 
