@@ -638,6 +638,18 @@ describe("a value Clark says comes from a file", () => {
     said("Và báo giá mới", {}, [sent("newer.csv", "name,price\nKhách sạn Bến Xuân,970000\n")]);
     expect(await change(named, 970_000), "sent since, and not the file the table names").toBe("file stated");
   });
+
+  it("is not rounded in a change: a number too long to be held is refused, with why", async () => {
+    said("Đây là mã đơn", {}, [sent("quotes.csv", "name,price\nKhách sạn Bến Xuân,12345678901234567890\n")]);
+    const instanceId = place(FROM_FILE(HOTELS));
+    // As it arrives once the call is read as JSON.
+    const cells = JSON.parse('{"price":12345678901234567890}') as Record<string, unknown>;
+    for (const action of ["preview", "propose", "edit"]) {
+      const { text } = await tool().execute({ action, edit: { kind: "set", table: "quotes", row: "h2", cells, origin: "file" } });
+      expect(text).toBe("Not done: price has more digits than a number keeps exactly, so another number would be written. A field of text holds it, copied as it stands. Nothing was changed.");
+    }
+    expect(cell(await documentOf(instanceId), "quotes", "h2", "price")).toBe(950_000);
+  });
 });
 
 describe("a transformation said in words", () => {
