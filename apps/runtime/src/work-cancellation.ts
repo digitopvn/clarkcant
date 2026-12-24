@@ -82,6 +82,12 @@ export function bareStopQuestion(services: Host, conversationId: string): { mess
   };
 }
 
+/** The same question, when a model asked for a stop and the person's words name no one job. Undefined while one of them is being asked. */
+export function whichWorkQuestion(services: Host, deps: InteractionDeps): { text: string; question?: Record<string, unknown> } | undefined {
+  if (pendingForConversation(deps).some(({ questionId }) => questionId.startsWith(WORK_QUESTION))) return undefined;
+  return askWhichWork(services, cancellableWork(deps.conversationId), WORK_QUESTION + services.conductor.newId("msg"));
+}
+
 const english = (services: Host): boolean => services.conductor.locale?.(services.runtime.identity.ownerPrincipalId) === "en";
 
 function askWhichWork(services: Host, jobs: WorkView[], questionId: string): Awaited<ReturnType<NonNullable<UserMessageInput["resolveAccepted"]>>> | undefined {

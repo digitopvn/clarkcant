@@ -1,5 +1,6 @@
 import {
-  gitObservationBindingSchema, type Principal, machineSurfaceOf, nowInstant, personOnlyRefusal,
+  bringCodingAgentChangesSchema, codingAgentChangesRequestSchema, codingAgentChangesResponseSchema, gitObservationBindingSchema,
+  type Principal, machineSurfaceOf, movedCodingAgentChangesSchema, nowInstant, personOnlyRefusal,
   readmeReviewBindingSchema, selectedPatchRequestSchema,
 } from "@clarkcant/contracts";
 import { getWorkRun } from "@clarkcant/storage";
@@ -7,6 +8,7 @@ import { getWorkRun } from "@clarkcant/storage";
 import { performEmergencyStop } from "../application/emergency-stop.ts";
 import { checkGitObservation, previewSelectedPatch } from "../git-observation.ts";
 import { previewReadmeDraft, reviewReadmeDraft, undoReadmeDraft } from "../readme-review.ts";
+import { agentNameOf, bringAgentChanges, canBringIn, readAgentChanges, takeOutAgentChanges } from "../coding-agents/bring.ts";
 import { agentTexts } from "../coding-agents/texts.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { buildTimeline, type NodeServices } from "../services.ts";
@@ -202,7 +204,9 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     if (segments[2] === "diff-status") {
       const binding = gitObservationBindingSchema.safeParse(body.value);
       if (!binding.success) return fail(400, "INVALID_SCHEMA", "Use the Git reference on the task result.");
-      const result = await checkGitObservation(services, segments[1] ?? "", binding.data, request.query.includeSelectedPatch === "1");
+      const taskId = segments[1] ?? "";
+      const result = await checkGitObservation(services, taskId, binding.data, request.query.includeSelectedPatch === "1",
+        request.query.includeChanges === "1" ? () => canBringIn(services, taskId, binding.data) : undefined);
       return { status: 200, cache: "no-store", body: result };
     }
     if (segments[2] === "selected-patch" || segments[2] === "review-selected-patch") {
@@ -229,6 +233,45 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
     if (segments[2] === "readme-undo") return json(200, await undoReadmeDraft(services, segments[1] ?? "", binding.data));
     const review = await reviewReadmeDraft(services, segments[1] ?? "", binding.data, request.query.includeGitObservation === "1");
     return { status: 200, cache: "no-store", body: review };
+  }
+
+  /*
+   * What a coding agent changed, against the project folder; putting it there; and taking it out again. The person's own
+   * press each time (`isPersonOnlyRoute`), for the revision they were shown. What was done is written in the conversation.
+   */
+  if (segments[0] === "tasks" && segments[2] === "changes" && (segments.length === 3 || segments.length === 4) && request.method === "POST") {
+    const surface = machineSurfaceOf(request.headers[SURFACE_HEADER]);
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, request.method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
+    const taskId = segments[1] ?? "";
+    const action = segments[3];
+    if (action !== undefined && action !== "bring" && action !== "take-out") return undefined;
+    const body = readJson(request);
+    if (!body.ok) return body.response;
+    if (action === "bring") {
+      const asked = bringCodingAgentChangesSchema.safeParse(body.value);
+      if (!asked.success) return fail(400, "INVALID_SCHEMA", "Name the revision that was shown, and only files it changed.");
+      const outcome = await bringAgentChanges(services, taskId, asked.data, "person");
+      if (outcome.status === "done") {
+        const text = agentTexts(ownerLocale(runtime)).broughtIn(agentNameOf(services, taskId), outcome.project, outcome.branch, outcome.files);
+        appendHostReply(services, { conversationId: asked.data.binding.conversationId, at: nowInstant(), text });
+      }
+      return json(200, movedCodingAgentChangesSchema.parse(outcome));
+    }
+    const asked = codingAgentChangesRequestSchema.safeParse(body.value);
+    if (!asked.success) return fail(400, "INVALID_SCHEMA", "Use the Git reference on the task result.");
+    const { binding } = asked.data;
+    if (action === undefined) {
+      return { status: 200, cache: "no-store", body: codingAgentChangesResponseSchema.parse(await readAgentChanges(services, taskId, binding)) };
+    }
+    const outcome = await takeOutAgentChanges(services, taskId, binding, "person");
+    if (outcome.status === "done") {
+      const text = agentTexts(ownerLocale(runtime)).takenOut(agentNameOf(services, taskId), outcome.project, outcome.files, outcome.left);
+      appendHostReply(services, { conversationId: binding.conversationId, at: nowInstant(), text });
+    }
+    return json(200, movedCodingAgentChangesSchema.parse(outcome));
   }
 
   /*

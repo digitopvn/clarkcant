@@ -763,6 +763,18 @@ The origin stays with the work it started:
   at the base or a clean commit changing only that file. For a coding agent's run the patch covers every file it
   changed, new ones included. Compare again on `changed`. Missing access,
   incomplete reads or unsupported changes return `unavailable`. Neither failure returns any patch text.
+- For a successful run of an installed coding agent, `diff-status?includeChanges=1` can return `canBringIn: true`. Omitting
+  the query keeps the original response. Three person-only routes then take the [same Git observation](../packages/contracts/src/coding-agent-changes.ts)
+  as `binding`; requests marked `cli-api`, `mcp` or `relay` get `403 PERSON_ONLY`, and extra fields return `400`.
+  - `POST /tasks/{taskId}/changes` with `{version: 1, binding}` writes nothing. `available` lists every changed file with
+    how it fits the project folder now (`ready`, `merged`, `same`, `conflict` or `unsupported`), the project, the branch
+    that is checked out, `headSha`, `digest`, and how many files were put in before (`brought`).
+  - `POST /tasks/{taskId}/changes/bring` with `{version: 1, binding, headSha, digest, files?}` puts exactly that revision into
+    the project's working folder, or only the named `files`, uncommitted. `conflict` names the files in the way and means that
+    nothing was written, as does every other answer but `done`. Ask for the list again on `changed`.
+  - `POST /tasks/{taskId}/changes/take-out` with `{version: 1, binding}` takes out what was put in from that copy. `left` names
+    the files the person has changed since, which stay as they are.
+  A lost answer does not say whether it was written: read `changes` again.
 - Add `?includeReview=1` to the preview request. An available patch can then include `canReview: true`
   if the host offers review. Previewing never contacts the model. Only on an explicit request to send, call
   `POST /tasks/{taskId}/review-selected-patch` with the original `binding`, `version: 1` and the displayed

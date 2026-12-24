@@ -147,6 +147,7 @@ export {
   pinnedCheckoutLocation,
   removeEmptyTaskFolder,
   removeManagedWorktree,
+  returnToManagedBranch,
   verifyFreshManagedWorktree,
   verifyEditCheckout,
   type FoundWorktree,
@@ -154,6 +155,7 @@ export {
   type ManagedWorktreeOutcome,
   type RemoveOutcome,
 } from "./managed-worktree.ts";
+export * from "./bring-changes.ts";
 export { discardKeptWorktree, readKeptWorktree, type KeptWorktree } from "./kept-worktree.ts";
 export { foreignOwner, type ForeignOwner } from "./project-owner.ts";
 export { managedGitBytes } from "./managed-git.ts";

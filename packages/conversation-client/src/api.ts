@@ -17,6 +17,8 @@ import type {
   CodingAgentCopiesResponse,
   CodingAgentCopy,
   CodingAgentsResponse,
+  BringCodingAgentChanges,
+  CodingAgentChangesResponse,
   CompositionDataSpec,
   CompositionGraph,
   CompositionSourceRows,
@@ -34,6 +36,7 @@ import type {
   LayoutNode,
   MapTilePolicyView,
   ModelPool,
+  MovedCodingAgentChanges,
   PartRows,
   ProviderAuthEntryView,
   ProviderSignInView,
@@ -85,6 +88,11 @@ import {
   feedbackPublishResponseSchema,
   gitObservationBindingSchema,
   gitObservationResponseSchema,
+  bringCodingAgentChangesSchema,
+  codingAgentChangesRequestSchema,
+  codingAgentChangesResponseSchema,
+  movedCodingAgentChangesSchema,
+  takeOutCodingAgentChangesSchema,
   type FeedbackPrepareResponse,
   type FeedbackPublishResponse,
   type FeedbackPublishIntent,
@@ -1135,6 +1143,8 @@ function messageBody(conversationId: string, text: string, options: MessageOptio
  * becomes the failure that surface already explains and recovers from.
  */
 export const FIRST_RESPONSE_TIMEOUT_MS = 30_000;
+/** How long the node may take over a coding agent's changes. */
+const AGENT_CHANGES_TIMEOUT_MS = 90_000;
 
 /** The code a read carries when the node did not start answering within `FIRST_RESPONSE_TIMEOUT_MS`. */
 export const NODE_NOT_ANSWERING = "NODE_NOT_ANSWERING";
@@ -2343,19 +2353,44 @@ export class GatewayClient {
 
   /** Compare both identifiers. Edits in a checkout can change the diff without moving HEAD. */
   async checkGitObservation(
-    taskId: string, binding: GitObservationBinding, signal: AbortSignal, options?: { includeSelectedPatch: true },
+    taskId: string, binding: GitObservationBinding, signal: AbortSignal, options?: { includeSelectedPatch?: true; includeChanges?: true },
   ): Promise<GitObservationResponse> {
     if (!this.hasToken) return { status: "unavailable" };
     const recorded = gitObservationBindingSchema.parse(binding);
-    const query = options?.includeSelectedPatch ? "?includeSelectedPatch=1" : "";
+    const wanted = [options?.includeSelectedPatch && "includeSelectedPatch=1", options?.includeChanges && "includeChanges=1"].filter(Boolean);
+    const query = wanted.length === 0 ? "" : `?${wanted.join("&")}`;
     const path = `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/diff-status${query}`;
     const answer = gitObservationResponseSchema.parse(await this.#call("POST", path, recorded, {
       cache: "no-store", redirect: "error", signal: AbortSignal.any([signal, AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS)]),
     }));
     if (answer.status === "unavailable") return answer;
     if (answer.canPreviewPatch && !options?.includeSelectedPatch) throw new Error("Unexpected patch capability");
+    if (answer.canBringIn && !options?.includeChanges) throw new Error("Unexpected change capability");
     const matches = answer.headSha === recorded.headSha && answer.digest === recorded.digest;
     return matches === (answer.status === "current") ? answer : { status: "unavailable" };
+  }
+
+  /** What a coding agent changed, against the project folder as it is now. */
+  async readAgentChanges(taskId: string, binding: GitObservationBinding, signal: AbortSignal): Promise<CodingAgentChangesResponse> {
+    return codingAgentChangesResponseSchema.parse(await this.#agentChanges(taskId, "", codingAgentChangesRequestSchema.parse({ version: 1, binding }), signal));
+  }
+
+  /** Put the revision that was shown into the project folder, all of it or the files named. */
+  async bringAgentChanges(taskId: string, request: BringCodingAgentChanges): Promise<MovedCodingAgentChanges> {
+    return movedCodingAgentChangesSchema.parse(await this.#agentChanges(taskId, "/bring", bringCodingAgentChangesSchema.parse(request)));
+  }
+
+  /** Take out what was put in from that agent's copy, and nothing else. */
+  async takeOutAgentChanges(taskId: string, binding: GitObservationBinding): Promise<MovedCodingAgentChanges> {
+    return movedCodingAgentChangesSchema.parse(await this.#agentChanges(taskId, "/take-out", takeOutCodingAgentChangesSchema.parse({ version: 1, binding })));
+  }
+
+  #agentChanges(taskId: string, action: string, body: unknown, signal?: AbortSignal): Promise<unknown> {
+    // A large project takes the node its whole minute to read twice and write.
+    const limit = AbortSignal.timeout(AGENT_CHANGES_TIMEOUT_MS);
+    return this.#call("POST", `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/changes${action}`, body, {
+      cache: "no-store", redirect: "error", signal: signal === undefined ? limit : AbortSignal.any([signal, limit]),
+    });
   }
 
   /** Read the compared revision only. The saved binding may describe an earlier edit. */

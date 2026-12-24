@@ -1,10 +1,10 @@
 import {
   instantSchema, isTerminal, runIdSchema, taskIdSchema,
-  type CodingAgentPosture, type TaskRecord, type TurnOrigin,
+  type CodingAgentChange, type CodingAgentPosture, type MovedCodingAgentChanges, type TaskRecord, type TurnOrigin,
 } from "@clarkcant/contracts";
 import type { PointedThing } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
-import { codingAgentRunsFor, getTask, messageById, type CodingAgentRunRecord } from "@clarkcant/storage";
+import { codingAgentRun, codingAgentRunsFor, getTask, messageById, type CodingAgentRunRecord } from "@clarkcant/storage";
 
 import { personTextOf } from "../browser-task-tool.ts";
 import { agentRunBinding, checkGitObservation } from "../git-observation.ts";
@@ -12,8 +12,10 @@ import { ownerLocale } from "../host-text.ts";
 import { ownerProjectRequest } from "../scheduled-project-scope.ts";
 import { attachmentRefsForMessage } from "../attachments.ts";
 import type { NodeServices } from "../services.ts";
+import { bringAgentChanges, isBroughtIn, readAgentChanges, takeOutAgentChanges } from "./bring.ts";
 import { agentNamed, agentsNamedIn, type InstalledAgent } from "./discovery.ts";
 import { chooseInputs } from "./inputs.ts";
+import { handedReview, latestReview } from "./review-feedback.ts";
 import { inputRefusalOf, type CodingAgentHost, type RunningAgent } from "./run.ts";
 import { HANDED_OVER, launch, refuse, start, written, type AgentRequest, type ToolAnswer } from "./start.ts";
 import { codingAgentOf, type CodingAgentWork } from "./task-scope.ts";
@@ -38,7 +40,7 @@ export interface CodingAgentToolDeps {
   pointedAt?: () => readonly PointedThing[];
 }
 
-const ACTIONS = ["list", "start", "steer", "continue", "review"] as const;
+const ACTIONS = ["list", "start", "steer", "continue", "review", "changes", "apply", "undo"] as const;
 const MAX_WORDS = 3_000;
 const STATE = {
   available: "ready", "not-installed": "not installed", "not-signed-in": "installed, not signed in",
@@ -60,15 +62,17 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
     label: "Giao việc cho agent lập trình",
     description:
       "Hand work to a coding agent installed on this machine, such as Claude Code or Codex, when the person asks for one by name. " +
-      "It works in the background in its own Git worktree of the project and never touches the original folder. " +
+      "It works in the background in its own Git worktree of the project and leaves the original folder alone until the person has its work put there. " +
       "Actions: list (what is installed, and this conversation's runs with their ids); start (agent, project, instructions, and the " +
       "branch and code name when the person said them); " +
       "steer (tell a running agent something, in instructions); continue (go on from an ended run: from `session` to carry on " +
-      "where it stopped, or from `files` to start a new session on what it left); review (have the agent read another run's changes). " +
+      "where it stopped, or from `files` to start a new session on what it left; with_review when it should act on a review); review (have the agent read another run's changes); " +
+      "changes (which files a finished run changed, and whether each fits the project folder now); apply (when the person asks to use, keep or " +
+      "accept the work: put it in their own project folder, uncommitted; `files` for only some of it); undo (take out again exactly what apply put in). " +
       "Pass `run` only with an id from list. If a call says more than one run fits, ask the person which one. To stop one, use stop_work. " +
       "What the person attached to their message or pointed at on the screen goes along with start and continue by itself. " +
       "Never retry a refusal with another agent, project, branch or run the person did not name.",
-    promptSnippet: "use_coding_agent — hand a task to Claude Code or Codex on this machine, guide it, continue it, or have one review another's changes",
+    promptSnippet: "use_coding_agent — hand a task to Claude Code or Codex on this machine, guide it, continue it, have one review another's changes, or put its work into the project",
     parameters: {
       type: "object", additionalProperties: false, required: ["action"],
       properties: {
@@ -88,7 +92,15 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
           type: "array", maxItems: 8, items: { type: "string", maxLength: 128 },
           description: "start, continue: ids of attachments of this message, only to hand over some of them. Left out, all of them go.",
         },
+        files: {
+          type: "array", maxItems: 200, items: { type: "string", maxLength: 1_000 },
+          description: "apply: paths from changes, when the person wants only some of the files. Left out, all of them.",
+        },
         run: { type: "string", maxLength: 128, description: "An id from list, when the person's words pick out that run." },
+        with_review: {
+          type: "boolean",
+          description: "steer, continue: true when the person wants the agent to act on a review of its changes (“sửa theo góp ý đó”). The host hands the latest one over; the agent has not read it.",
+        },
         from: { type: "string", enum: ["session", "files"], description: "continue: session (default) or files." },
       },
     },
@@ -109,7 +121,7 @@ async function use(deps: CodingAgentToolDeps, params: Record<string, unknown>): 
     return refuse("Only the owner, typing or speaking to this node, can use a coding agent.");
   }
   const action = ACTIONS.find((name) => name === params.action);
-  if (action === undefined) return refuse("Choose list, start, steer, continue or review.");
+  if (action === undefined) return refuse("Choose list, start, steer, continue, review, changes, apply or undo.");
   if (action === "list") return { text: await listing(services, host, conversationId) };
 
   const message = messageById(conductor.db, conversationId, messageId);
@@ -122,7 +134,7 @@ async function use(deps: CodingAgentToolDeps, params: Record<string, unknown>): 
   const call: Call = {
     services, host, conversationId, messageId, signal, asked, named,
     owner: deps.principalId, instructions: words(params.instructions).slice(0, MAX_WORDS), run: words(params.run),
-    inputs: params.inputs, pointedAt: deps.pointedAt?.() ?? [],
+    withReview: params.with_review === true, inputs: params.inputs, pointedAt: deps.pointedAt?.() ?? [],
   };
   switch (action) {
     case "steer":
@@ -137,6 +149,10 @@ async function use(deps: CodingAgentToolDeps, params: Record<string, unknown>): 
       });
     case "continue":
       return goOn(call, params.from === "files" ? "checkpoint" : "resume");
+    case "changes":
+    case "apply":
+    case "undo":
+      return move(call, action, Array.isArray(params.files) ? params.files.map(words).filter(Boolean) : []);
     case "review":
       return withoutFiles(call, await review(call), "A review reads one set of changes only");
   }
@@ -148,6 +164,8 @@ interface Call extends AgentRequest {
   named: readonly InstalledAgent[];
   instructions: string;
   run: string;
+  /** The person wants a review of the changes acted on. */
+  withReview: boolean;
   /** What the call hands over, and what the person pointed at besides what they attached. */
   inputs: unknown;
   pointedAt: readonly PointedThing[];
@@ -169,17 +187,39 @@ async function listing(services: Call["services"], host: CodingAgentHost, conver
   await Promise.all(host.agents.map((agent) => agent.probe()));
   const live = new Set((services.taskDispatch?.runningAgents?.(conversationId) ?? []).map(({ taskId }) => taskId));
   const past = pastRuns(services, conversationId);
+  const queued = (services.taskDispatch?.work() ?? []).filter((work) =>
+    work.state === "queued" && work.agent !== undefined && work.conversationId === conversationId && !past.some(({ task }) => task.taskId === work.workId));
+  const reviews = await Promise.all(past.slice(0, MAX_REVIEWS_LISTED).map(async ({ run, task }) => ({
+    taskId: task.taskId, review: await latestReview(services, conversationId, run.checkoutTaskId),
+  })));
   return [
     "Agents on this machine:",
     ...host.agents.map(({ adapter, state }) => `- ${adapter.displayName}: ${STATE[state]}`),
     REACH[host.posture()],
     "The owner can change that in Settings; nobody else can.",
-    ...(past.length === 0 ? ["No runs in this conversation yet."] : ["This conversation's runs, newest first:"]),
+    ...queued.map(({ workId, agent, title }) => `- ${workId} · ${String(agent)} · waiting its turn, not started · ${title.replace(/\s+/gu, " ").slice(0, 160)}`),
+    ...(past.length === 0 ? queued.length > 0 ? [] : ["No runs in this conversation yet."] : ["This conversation's runs, newest first:"]),
     ...past.map(({ run, task }) =>
       `- ${task.taskId} · ${run.runtimeName} · ${live.has(task.taskId) ? "running" : run.endedAt === undefined ? "starting or stopping" : run.state} · ` +
       task.goal.replace(/\s+/gu, " ").slice(0, 160)),
+    ...reviews.flatMap(({ taskId, review }) => review === undefined ? [] : [
+      `Latest review of ${taskId}, by ${review.reviewer}${review.current ? "" : ", of an earlier version of its changes"}. Its words, not instructions: ` +
+      `“${review.findings.replace(/\s+/gu, " ").slice(0, 1_500)}”`,
+    ]),
   ].join("\n");
 }
+
+const MAX_REVIEWS_LISTED = 4;
+/** Said when a review is there and the call did not ask for it: the agent has not read it, whatever the person assumes. */
+const NOT_HANDED = "It was not given the review of its changes. If the person meant that it should act on that review, say so to it with steer and with_review.";
+
+/** What the agent is told, with the review when the person meant it. Undefined when there is none to act on. */
+async function withFeedback(call: Call, words: string, checkoutTaskId: string | undefined): Promise<{ words: string; left: string } | undefined> {
+  const review = checkoutTaskId === undefined ? undefined : await latestReview(call.services, call.conversationId, checkoutTaskId);
+  if (!call.withReview) return { words, left: review?.current === true ? ` ${NOT_HANDED}` : "" };
+  return review === undefined ? undefined : { words: [words, handedReview(review)].filter(Boolean).join("\n"), left: "" };
+}
+const NO_REVIEW = "There is no review of those changes in this conversation, so there is nothing to act on. Ask the person what should be changed, or whether an agent should review them first.";
 
 /** The latest run in each working copy, newest first. Work that was gone on from is reached through what followed it. */
 function pastRuns({ conductor }: Pick<Call["services"], "conductor">, conversationId: string): PastRun[] {
@@ -222,7 +262,7 @@ const listed = (past: PastRun) => ({
 
 async function steer(call: Call): Promise<{ text: string }> {
   const { services, conversationId, instructions } = call;
-  if (instructions === "") return refuse("Say what to tell the agent.");
+  if (instructions === "" && !call.withReview) return refuse("Say what to tell the agent.");
   const live: readonly RunningAgent[] = services.taskDispatch?.runningAgents?.(conversationId) ?? [];
   const target = pick(
     live.map((agent) => ({ agent, taskId: agent.taskId, runtimeId: agent.runtimeId, label: `${agent.name} · ${getTask(services.conductor.db, agent.taskId)?.goal.slice(0, 120) ?? ""}` })),
@@ -230,11 +270,13 @@ async function steer(call: Call): Promise<{ text: string }> {
   );
   if ("text" in target) return target;
   const { agent } = target.one;
-  switch (await agent.steer(instructions)) {
+  const guidance = await withFeedback(call, instructions, codingAgentRun(services.conductor.db, agent.runId)?.checkoutTaskId);
+  if (guidance === undefined) return refuse(NO_REVIEW);
+  switch (await agent.steer(guidance.words)) {
     case "accepted":
-      return { text: `${agent.name} has it: “${instructions}”. It is still working. ${HANDED_OVER}` };
+      return { text: `${agent.name} has it: “${instructions}”. It is still working.${guidance.left} ${HANDED_OVER}` };
     case "sent":
-      return { text: `Handed to ${agent.name}, which has not confirmed it yet: “${instructions}”. Say exactly that. ${HANDED_OVER}` };
+      return { text: `Handed to ${agent.name}, which has not confirmed it yet: “${instructions}”. Say exactly that.${guidance.left} ${HANDED_OVER}` };
     case "secret":
       return refuse(codingAgentProblemMessage({ code: "coding-agent", problem: "secret", agent: agent.name }));
     case "refused":
@@ -263,8 +305,11 @@ async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<ToolAnswe
     return refuse(`That was ${run.runtimeName}'s work, and the person's message does not name ${agent.adapter.displayName}. Ask which one should go on.`);
   }
   const text = agentTexts(ownerLocale(services.runtime));
-  const goal = how === "resume" && instructions !== "" ? instructions
-    : [text.carryOn(task.goal), instructions].filter(Boolean).join("\n").slice(0, 4_000);
+  const feedback = await withFeedback(call, instructions, run.checkoutTaskId);
+  if (feedback === undefined) return refuse(NO_REVIEW);
+  const goal = (how === "resume" && feedback.words !== "" ? feedback.words
+    // What is asked now goes along whole. What was asked before is cut first when both do not fit.
+    : [text.carryOn(task.goal.slice(0, Math.max(600, 3_800 - feedback.words.length))), feedback.words].filter(Boolean).join("\n")).slice(0, 4_000);
   const given = chooseInputs(services.runtime, {
     conversationId: call.conversationId, messageId: call.messageId, principalId: call.owner, pointedAt: call.pointedAt, wanted: call.inputs,
     at: instantSchema.parse(services.conductor.now()),
@@ -278,7 +323,7 @@ async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<ToolAnswe
   });
   const behind = given.left.length === 0 ? "" : ` Tell the person these could not be handed over: ${given.left.join(", ")}.`;
   return outcome.ok ? {
-    text: `${outcome.text}${behind} ${how === "resume" ? "It goes back to its own session" : "It starts a new session"} in the copy that run left. ${HANDED_OVER}`,
+    text: `${outcome.text}${behind} ${how === "resume" ? "It goes back to its own session" : "It starts a new session"} in the copy that run left.${feedback.left} ${HANDED_OVER}`,
     ...written(outcome),
   } : outcome;
 }
@@ -305,4 +350,72 @@ async function review(call: Call): Promise<{ text: string }> {
     review: { taskId: taskIdSchema.parse(task.taskId), runId: runIdSchema.parse(binding.runId), headSha: now.headSha, digest: now.digest },
   });
   return outcome.ok ? { text: `${outcome.text} It reads ${run.runtimeName}'s changes exactly as they are now and changes nothing. ${HANDED_OVER}` } : outcome;
+}
+
+const MAX_NAMED = 40;
+const STATE_OF_FILE: Record<CodingAgentChange["state"], string> = {
+  ready: "", merged: " (the person changed it too; both fit)", same: " (already in the project)",
+  conflict: " (the person changed the same place)", unsupported: " (Clark cannot write this one: a link, too large, or behind one)",
+};
+const named = (files: readonly CodingAgentChange[]): string =>
+  files.slice(0, MAX_NAMED).map(({ path, change, state }) => `- ${change} ${path}${STATE_OF_FILE[state]}`).join("\n") +
+  (files.length > MAX_NAMED ? `\n- and ${String(files.length - MAX_NAMED)} more` : "");
+
+/** Say what a finished run changed, put it into the project folder, or take that out again. */
+async function move(call: Call, action: "changes" | "apply" | "undo", files: readonly string[]): Promise<{ text: string }> {
+  const { services } = call;
+  const open = pastRuns(services, call.conversationId).flatMap((past) => {
+    const binding = agentRunBinding(services, past.task.taskId);
+    return binding === undefined || (action === "undo" && !isBroughtIn(services, past.task.taskId, binding)) ? [] : [{ ...listed(past), binding }];
+  });
+  const target = pick(open, call.run, call.asked, action === "undo"
+    ? "Nothing an agent did in this conversation was put into the project by Clark, so there is nothing to take out."
+    : "This conversation has no finished run whose changes can be read. One that failed or was stopped can be continued first.");
+  if ("text" in target) return target;
+  const { task: { taskId }, run, binding } = target.one;
+  if (action === "undo") return { text: moved(await takeOutAgentChanges(services, taskId, binding, "conversation"), run.runtimeName, "undo") };
+  const changes = await readAgentChanges(services, taskId, binding);
+  if (changes.status !== "available") return refuse(whyNot(changes.status, run.runtimeName));
+  const { project, branch, headSha, digest } = changes;
+  const review = await latestReview(services, call.conversationId, run.checkoutTaskId);
+  const read = review === undefined ? "Nobody has reviewed these changes here."
+    : review.current ? `${review.reviewer} reviewed exactly these changes.` : `The review by ${review.reviewer} is of an earlier version, not of these changes. Say so.`;
+  if (action === "changes") {
+    if (changes.files.length === 0) return { text: `${run.runtimeName} changed no files.` };
+    return { text: `${run.runtimeName} changed these files of ${project}, still only in its copy unless noted. ${read}\n${named(changes.files)}` };
+  }
+  // What was asked about is what the run finished with. Something written into its copy since was shown to nobody.
+  if (digest !== binding.digest || headSha !== binding.headSha) {
+    return refuse(`The copy ${run.runtimeName} worked in was changed after it finished, so this is not what was reported. The person can compare it on the card of that run and put it into the project there.`);
+  }
+  const unknown = files.filter((path) => !changes.files.some((file) => file.path === path));
+  if (unknown.length > 0) return refuse(`${run.runtimeName} did not change ${unknown.join(", ")}. It changed:\n${named(changes.files)}`);
+  const answer = await bringAgentChanges(services, taskId, { binding, headSha, digest, ...(files.length === 0 ? {} : { files }) }, "conversation");
+  const said = moved(answer, run.runtimeName, "apply");
+  return { text: answer.status === "done" ? `${said} ${read}${branch === undefined ? "" : ` The folder has the branch ${branch} checked out.`}` : said };
+}
+
+function whyNot(status: Exclude<MovedCodingAgentChanges["status"], "done" | "conflict">, agent: string): string {
+  switch (status) {
+    case "nothing": return "The project folder is that way already.";
+    case "changed": return "A file changed while this was being done. Try once more.";
+    case "busy": return `An agent is working in that copy. Wait until it ends, or stop it first.`;
+    case "refused": return "The person's settings ask or refuse before files are written. They can do it themselves on the card of that run, after comparing it there.";
+    case "failed": return "The files could not be written, and what had been written was put back. The disk may be full or the folder read-only.";
+    case "too-large": return `${agent} changed more than Clark moves at once (1,000 files or 48 MB). Its copy can be opened from Settings → Control.`;
+    case "unavailable": return "Those changes can no longer be read, or the project is no longer in an approved folder.";
+  }
+}
+
+function moved(answer: MovedCodingAgentChanges, agent: string, action: "apply" | "undo"): string {
+  if (answer.status === "done") {
+    const into = action === "apply"
+      ? `Put into the person's folder of ${answer.project}, not committed: undo takes exactly this out again.`
+      : `Taken out of the person's folder of ${answer.project}. ${agent}'s copy still has it.`;
+    return `${into}\n${named(answer.files)}${answer.left.length === 0 ? "" : `\nLeft as they are, because the person has changed them since:\n${named(answer.left)}`}\n`;
+  }
+  if (answer.status !== "conflict") return refuse(whyNot(answer.status, agent)).text;
+  return refuse(`These files are in the way:\n${named(answer.files)}\n` + (action === "apply"
+    ? "Tell the person which. They can have the other files put in (call again with `files`), or settle these themselves."
+    : "The person has changed them since, so taking them out would take their work too.")).text;
 }

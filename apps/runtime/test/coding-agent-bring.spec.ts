@@ -1,0 +1,212 @@
+import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import {
+  codingAgentChangesResponseSchema, gitObservationResponseSchema, movedCodingAgentChangesSchema,
+  type CodingAgentChangesResponse, type GitObservationBinding, type MovedCodingAgentChanges,
+} from "@clarkcant/contracts";
+import { acquireLease } from "@clarkcant/core";
+import { afterEach, beforeEach, describe, expect } from "vitest";
+
+import { trackedTests } from "../../../tools/test-cleanup.ts";
+import { agentRunBinding } from "../src/git-observation.ts";
+import { agentNode, git, type AgentNode } from "./fixtures/coding-agents/node.ts";
+
+/** What an agent did reaches the person's own folder when they say so, beside their own work, and can be taken out again. */
+const { it, settled } = trackedTests(60_000);
+
+describe("putting an agent's work into the project", () => {
+  let node: AgentNode;
+
+  beforeEach(() => { node = agentNode(); });
+  afterEach(async () => {
+    await settled();
+    await node.close();
+  });
+
+  const inProject = (name: string): string => readFileSync(join(node.project, name), "utf8");
+  const worked = async (steps: string, agent = "claude"): Promise<string> => {
+    const taskId = await node.started(`Have ${agent} work on Atlas: ${steps}`, { action: "start", agent, project: "Atlas", instructions: steps });
+    expect((await node.settled(taskId)).state).toBe("succeeded");
+    return taskId;
+  };
+  const bindingOf = (taskId: string): GitObservationBinding => {
+    const binding = agentRunBinding(node.services, taskId);
+    if (binding === undefined) throw new Error("That run has nothing to show.");
+    return binding;
+  };
+  const shown = async (taskId: string): Promise<Extract<CodingAgentChangesResponse, { status: "available" }>> => {
+    const answer = codingAgentChangesResponseSchema.parse((await node.request("POST", `/tasks/${taskId}/changes`, { version: 1, binding: bindingOf(taskId) })).body);
+    if (answer.status !== "available") throw new Error(`The changes are ${answer.status}.`);
+    return answer;
+  };
+  const press = async (taskId: string, files?: string[]): Promise<MovedCodingAgentChanges> => {
+    const { headSha, digest } = await shown(taskId);
+    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest, ...(files === undefined ? {} : { files }) });
+    expect(answer.status).toBe(200);
+    return movedCodingAgentChangesSchema.parse(answer.body);
+  };
+  const takeOut = async (taskId: string): Promise<MovedCodingAgentChanges> =>
+    movedCodingAgentChangesSchema.parse((await node.request("POST", `/tasks/${taskId}/changes/take-out`, { version: 1, binding: bindingOf(taskId) })).body);
+
+  const TWO_FILES = "[[write account.ts|export function getUserId() { return 2; }]] [[write notes.md|Ghi chú]]";
+
+  it("puts exactly what was shown into the folder, uncommitted, says so, and takes it out again", async () => {
+    const taskId = await worked(TWO_FILES);
+    expect(inProject("account.ts")).toContain("return 1;");
+    expect(await shown(taskId)).toMatchObject({ project: "Atlas", branch: "main", brought: 0, files: [
+      { path: "account.ts", change: "modified", state: "ready" }, { path: "notes.md", change: "added", state: "ready" },
+    ] });
+
+    expect(await press(taskId)).toMatchObject({ status: "done", project: "Atlas", left: [] });
+    expect(inProject("account.ts")).toContain("return 2;");
+    expect(inProject("notes.md")).toContain("Ghi chú");
+    expect(git(node.project, "log", "--oneline").split("\n")).toHaveLength(1);
+    expect(git(node.project, "diff", "--cached", "--name-only")).toBe("");
+    expect(node.said()).toMatch(/Atlas.*account\.ts, notes\.md/su);
+    expect(await shown(taskId)).toMatchObject({ brought: 2, files: [{ state: "same" }, { state: "same" }] });
+    expect(await press(taskId)).toEqual({ status: "nothing" });
+
+    expect(await takeOut(taskId)).toMatchObject({ status: "done", left: [] });
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+    expect(existsSync(join(node.project, "notes.md"))).toBe(false);
+    expect(await takeOut(taskId)).toEqual({ status: "nothing" });
+    expect(readdirSync(join(node.services.runtime.dataDir, "brought-changes"))).toEqual([]);
+  });
+
+  it("puts in only the files that were chosen", async () => {
+    const taskId = await worked(TWO_FILES);
+    expect(await press(taskId, ["notes.md"])).toMatchObject({ status: "done", files: [{ path: "notes.md" }] });
+    expect(git(node.project, "status", "--porcelain")).toBe("?? notes.md");
+    // The rest can follow, and both go out together.
+    expect(await press(taskId)).toMatchObject({ status: "done", files: [{ path: "account.ts" }] });
+    await takeOut(taskId);
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+  });
+
+  it("keeps what the person did meanwhile, and names the file when both changed the same place", async () => {
+    const taskId = await worked(TWO_FILES);
+    writeFileSync(join(node.project, "account.ts"), "export function getUserId() { return 7; }\n");
+    writeFileSync(join(node.project, "mine.txt"), "của tôi\n");
+    expect(await press(taskId)).toMatchObject({ status: "conflict", files: [{ path: "account.ts", state: "conflict" }] });
+    expect(existsSync(join(node.project, "notes.md"))).toBe(false);
+    expect(inProject("account.ts")).toContain("return 7;");
+
+    expect(await press(taskId, ["notes.md"])).toMatchObject({ status: "done" });
+    writeFileSync(join(node.project, "notes.md"), "Tôi viết lại hết\n");
+    expect(await takeOut(taskId)).toMatchObject({ status: "conflict", files: [{ path: "notes.md" }] });
+    expect(inProject("notes.md")).toBe("Tôi viết lại hết\n");
+    expect(inProject("mine.txt")).toBe("của tôi\n");
+  });
+
+  it("refuses a revision that is no longer the one that was shown", async () => {
+    const taskId = await worked(TWO_FILES);
+    const { headSha, digest } = await shown(taskId);
+    writeFileSync(join(node.worktree(taskId) ?? "", "account.ts"), "written since\n");
+    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest });
+    expect(answer.body).toEqual({ status: "changed" });
+    expect(await node.ask("Dùng thay đổi của Claude đi", { action: "apply" })).toMatch(/changed after it finished/u);
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+  });
+
+  it("waits for an agent that works in the copy", async () => {
+    const taskId = await worked(TWO_FILES);
+    const { conductor, runtime: { db } } = node.services;
+    const held = acquireLease({ db, nodeId: conductor.nodeId, now: conductor.now, newId: conductor.newId }, {
+      resourceNodeId: conductor.nodeId, resourceId: `worktree:${taskId}`, resourceKind: "worktree",
+      holderRunId: conductor.newId("run") as never, holderTaskId: taskId as never, ttlMs: 60_000,
+    });
+    expect(held.ok).toBe(true);
+    const asked = { version: 1, binding: bindingOf(taskId) };
+    expect((await node.request("POST", `/tasks/${taskId}/changes`, asked)).body).toEqual({ status: "busy" });
+    expect(await node.ask("Dùng thay đổi của Claude đi", { action: "apply" })).toMatch(/working in that copy/u);
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+  });
+
+  it("takes out what was put in after the node came back, also when the copy is gone", async () => {
+    const taskId = await worked(TWO_FILES);
+    await press(taskId);
+    const copy = node.worktree(taskId) ?? "";
+    node.restart();
+    node.wire();
+    rmSync(copy, { recursive: true, force: true });
+    expect((await node.request("POST", `/tasks/${taskId}/changes`, { version: 1, binding: bindingOf(taskId) })).body).toEqual({ status: "unavailable" });
+    expect(await node.ask("Lấy thay đổi đó ra", { action: "undo" })).toMatch(/Taken out of the person's folder of Atlas/u);
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+  });
+
+  it("does it from the conversation, for the run the person means, and says who has read the changes", async () => {
+    const taskId = await worked(TWO_FILES);
+    expect(await node.ask("Claude đổi file nào vậy?", { action: "changes" })).toMatch(/still only in its copy[^]*Nobody has reviewed[^]*modified account\.ts[^]*added notes\.md/u);
+    expect(await node.ask("Lấy file readme thôi", { action: "apply", files: ["README.md"] })).toMatch(/did not change README\.md/u);
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+
+    const answer = await node.ask("Dùng thay đổi của Claude đi", { action: "apply" });
+    expect(answer).toMatch(/Put into the person's folder of Atlas, not committed[^]*account\.ts[^]*Nobody has reviewed[^]*branch main/u);
+    expect(inProject("account.ts")).toContain("return 2;");
+    expect(await node.ask("Thôi, hoàn tác đi", { action: "undo" })).toMatch(/Taken out/u);
+    expect(inProject("account.ts")).toContain("return 1;");
+    expect(await node.ask("Hoàn tác lần nữa", { action: "undo" })).toMatch(/nothing to take out/u);
+
+    await worked("[[write other.md|codex]]", "codex");
+    expect(await node.ask("Dùng thay đổi đó", { action: "apply" })).toMatch(/More than one run fits/u);
+    expect(await node.ask("Dùng của Codex", { action: "apply", agent: "codex", run: taskId })).toMatch(/That run is not Codex's/u);
+    expect(await node.ask("Dùng của Codex", { action: "apply", agent: "codex" })).toMatch(/added other\.md/u);
+    expect(inProject("account.ts")).toContain("return 1;");
+  });
+
+  it("leaves the project alone when the person's settings say so, except under their own press when they are asked", async () => {
+    const taskId = await worked(TWO_FILES);
+    node.policy([{ effectCategory: "local-write", decision: "ask" }]);
+    expect(await node.ask("Dùng thay đổi của Claude đi", { action: "apply" })).toMatch(/do it themselves on the card/u);
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+    expect(await press(taskId, ["notes.md"])).toMatchObject({ status: "done" });
+    node.policy([{ effectCategory: "local-write", decision: "deny" }]);
+    expect(await press(taskId)).toEqual({ status: "refused" });
+    expect(git(node.project, "status", "--porcelain")).toBe("?? notes.md");
+  });
+
+  it("is offered to a page that asks for it, and never to a program", async () => {
+    const taskId = await worked(TWO_FILES);
+    const binding = bindingOf(taskId);
+    const look = async (query: string) => gitObservationResponseSchema.parse((await node.request("POST", `/tasks/${taskId}/diff-status${query}`, binding)).body);
+    expect(await look("")).not.toHaveProperty("canBringIn");
+    expect(await look("?includeChanges=1")).toMatchObject({ canBringIn: true });
+    const { headSha, digest } = await shown(taskId);
+    for (const [path, body] of [["", {}], ["/bring", { headSha, digest }], ["/take-out", {}]] as const) {
+      const answer = await node.request("POST", `/tasks/${taskId}/changes${path}`, { version: 1, binding, ...body }, { "x-clarkcant-surface": "mcp" });
+      expect(answer.status, path).toBe(403);
+    }
+    expect((await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding, headSha, digest, files: [] })).status).toBe(400);
+    expect((await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding, headSha, digest, files: ["../outside"] })).body).toEqual({ status: "changed" });
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+  });
+
+  it("works in a project that holds another repository, and tells the agent that its folder is empty", async () => {
+    writeFileSync(join(node.project, ".gitmodules"), '[submodule "library"]\n\tpath = vendor/library\n\turl = ../library\n');
+    mkdirSync(join(node.project, "vendor/library"), { recursive: true });
+    git(node.project, "add", ".gitmodules");
+    git(node.project, "update-index", "--add", "--cacheinfo", `160000,${git(node.project, "rev-parse", "HEAD")},vendor/library`);
+    git(node.project, "commit", "-m", "use the library");
+    const taskId = await worked(TWO_FILES, "codex");
+    expect(JSON.stringify(node.fake.notes("codex", "turns"))).toContain("Git submodules are empty here");
+    expect(await press(taskId)).toMatchObject({ status: "done", files: [{ path: "account.ts" }, { path: "notes.md" }] });
+    expect(inProject("account.ts")).toContain("return 2;");
+  });
+
+  it("writes nothing while something else is where one of the files has to go", async () => {
+    const taskId = await worked("[[write a.md|one]] [[write sub/b.md|two]]");
+    const { headSha, digest } = await shown(taskId);
+    writeFileSync(join(node.project, "sub"), "a file\n");
+    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest });
+    expect(answer.body).toMatchObject({ status: "conflict" });
+    expect(existsSync(join(node.project, "a.md"))).toBe(false);
+    rmSync(join(node.project, "sub"));
+    mkdirSync(join(node.project, "sub"));
+    expect(await press(taskId)).toMatchObject({ status: "done" });
+    expect(inProject("sub/b.md")).toContain("two");
+    // A folder that only held what is taken out goes with it.
+    await takeOut(taskId);
+    expect(existsSync(join(node.project, "sub"))).toBe(false);
+  });
+});

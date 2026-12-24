@@ -5,7 +5,7 @@
 
 /** The same Vietnamese words as they are typed without their marks, which many people do. */
 const unmarked = (words: string): string => words.normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
-const eitherWay = (words: readonly string[]): Set<string> => new Set([...words, ...words.map(unmarked)]);
+export const eitherWay = (words: readonly string[]): Set<string> => new Set([...words, ...words.map(unmarked)]);
 export const typedEitherWay = (pattern: string): string => `(?:${pattern}|${unmarked(pattern)})`;
 
 /** What takes back what was just said, and the small words that come with it. */

@@ -10,12 +10,13 @@ const launch: AgentLaunch = { cwd: "/copy", prompt: "fix it", posture: "restrict
 function heard() {
   const sent: Record<string, unknown>[] = [];
   const questions: AgentQuestion[] = [];
-  const seen = { finished: false, refused: 0 };
+  const seen = { finished: false, refused: 0, wondered: [] as string[] };
   return {
     sent, questions, seen,
     channel: { send: (message: Record<string, unknown>) => { sent.push(message); }, finish: () => { seen.finished = true; } },
     observer: {
       session: () => undefined, said: () => undefined, refused: () => { seen.refused += 1; },
+      wondered: (question: string) => { seen.wondered.push(question); },
       ask: (question: AgentQuestion) => { questions.push(question); return Promise.resolve(true); },
     },
   };
@@ -65,13 +66,45 @@ describe("a Claude Code session that is told something late", () => {
   });
 });
 
+describe("a Claude Code that does not start", () => {
+  const refusedToStart = (why: string | undefined, resume?: string) => {
+    const { channel, observer } = heard();
+    const session = claudeCode.open({ ...launch, posture: "full-access", ...(resume === undefined ? {} : { resume }) }, channel, observer);
+    session.begin();
+    session.receive({
+      type: "result", subtype: "error_during_execution", is_error: true, errors: ["what it says about it"],
+      ...(why === undefined ? {} : { startup_failure_reason: why }),
+    });
+    return session.outcome();
+  };
+
+  it("because the node runs as root is told apart from work that went wrong", () => {
+    expect(refusedToStart("bypass_root")).toMatchObject({ kind: "failed", reason: "as-root" });
+    expect(refusedToStart("bypass_root", "session-0")).toMatchObject({ kind: "failed", reason: "as-root" });
+  });
+
+  it("is only called a session that is gone when it is about that session", () => {
+    expect(refusedToStart(undefined, "session-0")).toMatchObject({ reason: "no-session" });
+    expect(refusedToStart("session_held_by_background", "session-0")).toMatchObject({ reason: "no-session" });
+    // Starting again from the files would meet the same proxy.
+    expect(refusedToStart("proxy_invalid", "session-0")).toMatchObject({ reason: "error", detail: "what it says about it" });
+  });
+
+  it("is told in every posture that nobody answers questions while it works", () => {
+    for (const posture of ["restricted", "own-copy", "full-access"] as const) {
+      const args = claudeCode.argv({ ...launch, posture });
+      expect(args[args.indexOf("--permission-prompts") + 1], posture).toBe("none");
+    }
+  });
+});
+
 /** Codex in the middle of a turn. */
-const workingCodex = async (posture: AgentLaunch["posture"] = "restricted") => {
+const workingCodex = async (posture: AgentLaunch["posture"] = "restricted", resume?: string) => {
   const host = heard();
-  const session = codex.open({ ...launch, posture }, host.channel, host.observer);
+  const session = codex.open({ ...launch, posture, ...(resume === undefined ? {} : { resume }) }, host.channel, host.observer);
   session.begin();
   const answers: Record<string, unknown> = {
-    initialize: {}, "account/read": { account: { type: "chatgpt" } }, "thread/start": { thread: { id: "thr_1" } }, "turn/start": { turn: { id: "turn_1" } },
+    initialize: {}, "account/read": { account: { type: "chatgpt" } }, [resume === undefined ? "thread/start" : "thread/resume"]: { thread: { id: "thr_1" } }, "turn/start": { turn: { id: "turn_1" } },
   };
   for (const method of Object.keys(answers)) {
     await vi.waitFor(() => { expect(host.sent.some((message) => message.method === method)).toBe(true); });
@@ -120,6 +153,36 @@ describe("what Codex asks for", () => {
     void free.session.interrupt?.();
     expect(await free.ask("item/commandExecution/requestApproval", { command: "rm -r build" })).toEqual({ decision: "decline" });
     expect(free.questions).toEqual([]);
+  });
+});
+
+describe("what Codex says besides its answer", () => {
+  it("asks the person in words, is answered as nobody's choice, and told to the person", async () => {
+    const { ask, seen, session } = await workingCodex("full-access");
+    const answer = await ask("item/tool/requestUserInput", { isBlocking: true, questions: [
+      { id: "db", header: "Database", question: "Postgres or SQLite?", options: [{ label: "SQLite", description: "one file" }] },
+    ] });
+    expect(answer).toEqual({ answers: { db: { answers: [expect.stringMatching(/^Nobody can answer/u)] } } });
+    expect(seen.wondered).toEqual(["Postgres or SQLite?"]);
+    expect(session.outcome()).toBeUndefined();
+  });
+
+  it("counts what the thread used, and not again for a thread that was gone back to", async () => {
+    const tokens = (session: { receive(message: Record<string, unknown>): void }) => {
+      for (const totalTokens of [900, 1_500]) {
+        session.receive({ method: "thread/tokenUsage/updated", params: { threadId: "thr_1", turnId: "turn_1", tokenUsage: {
+          last: { totalTokens: 600, inputTokens: 500, cachedInputTokens: 0, outputTokens: 100, reasoningOutputTokens: 0 },
+          total: { totalTokens, inputTokens: totalTokens - 200, cachedInputTokens: 50, outputTokens: 200, reasoningOutputTokens: 10 },
+        } } });
+      }
+      session.receive({ method: "turn/completed", params: { threadId: "thr_1", turn: { id: "turn_1", status: "completed" } } });
+    };
+    const fresh = await workingCodex();
+    tokens(fresh.session);
+    expect(fresh.session.outcome()).toMatchObject({ kind: "finished", usage: { tokens: 1_500, inputTokens: 1_300, outputTokens: 200 } });
+    const again = await workingCodex("restricted", "thr_1");
+    tokens(again.session);
+    expect(again.session.outcome()).toEqual({ kind: "finished", text: "" });
   });
 });
 

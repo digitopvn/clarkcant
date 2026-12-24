@@ -1,13 +1,16 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import {
   DEFAULT_ALLOWED_DATA_CLASSES, maySessionAct, redactSecrets,
   type CodingAgentPosture, type Evidence, type TaskRecord,
 } from "@clarkcant/contracts";
 import type { TaskServiceDeps } from "@clarkcant/core";
-import { captureManagedDiff, isEmptyDiff, managedRepositoryId, pinnedCheckoutLocation, verifyFreshManagedWorktree, type ManagedWorktree } from "@clarkcant/project-work";
+import {
+  captureManagedDiff, isEmptyDiff, managedRepositoryId, pinnedCheckoutLocation, returnToManagedBranch, verifyFreshManagedWorktree, type ManagedWorktree,
+} from "@clarkcant/project-work";
 import { appendAuditEvent, codingAgentRun, endCodingAgentRun, noteCodingAgentRun, openCodingAgentRun, recordRun } from "@clarkcant/storage";
 
 import { enforceSendBoundary } from "../send-boundary.ts";
@@ -37,9 +40,12 @@ export const CODING_AGENT_WALL_CLOCK_MS = 60 * 60_000;
 export const REVIEW_PATCH_BYTES = 128 * 1024;
 /** An id is given back to the agent as an argument, so one that could be read as an option is not kept. */
 const NATIVE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
-const MAX_STEER_CHARS = 4_000;
+/** Room for what the person said and for a review that goes with it. */
+const MAX_STEER_CHARS = 8_000;
 const MAX_SAID_CHARS = 1_200;
 const MAX_FINDINGS_CHARS = 8_000;
+/** Questions told to the person at the end. An agent that asks more has said what it is about by then. */
+const MAX_WONDERED = 3;
 
 /** The changes one run is asked to read, at the exact revision it was asked about. */
 export interface AgentReviews {
@@ -89,6 +95,8 @@ export interface AgentTaskEnd {
   changed: boolean;
   refusedSome: boolean;
   said?: string;
+  /** What it asked the person in words while it worked, which nobody could answer then. */
+  wondered?: readonly string[];
   /** Names among the agent's own settings that somebody replaced while it was held away from them. */
   settingsReplaced?: readonly string[];
 }
@@ -152,11 +160,15 @@ export function earlierCheckout(work: CodingAgentWork, repoPath: string, worktre
   };
 }
 
-function writePrompt(goal: string, how: "resume" | "checkpoint" | undefined, given: { folder: string; files: readonly ReadInput[] } | undefined): string {
+function writePrompt(
+  goal: string, how: "resume" | "checkpoint" | undefined, given: { folder: string; files: readonly ReadInput[] } | undefined, submodules: boolean,
+): string {
   return [
     ...(how === "resume" ? [] : [
       "Work only inside the current folder. It is a separate Git worktree made for this task.",
-      "Leave your changes there for review. Do not push, publish, deploy or open a pull request.",
+      "Stay on the branch that is checked out there. Leave your changes for review. Do not push, publish, deploy or open a pull request.",
+      // What is put in them cannot be read back as part of the work.
+      ...(submodules ? ["The folders of this project's Git submodules are empty here. Leave them so, and say when the work needs what belongs in them."] : []),
     ]),
     ...(how === "checkpoint" ? ["It already holds changes from an earlier session. Read them before you go on."] : []),
     ...(given === undefined ? [] : [
@@ -212,6 +224,7 @@ export async function runCodingAgentTask(input: {
   const mode = work.review === undefined ? "write" : "review";
   let started = false;
   let refusedSome = false;
+  const wondered: string[] = [];
   const failed = (problem: CodingAgentProblem, detail?: string): AgentTaskEnd => ({
     started, verdict: "failed", refusal: refusalOf(problem, name, detail), changed: false, refusedSome,
   });
@@ -241,7 +254,7 @@ export async function runCodingAgentTask(input: {
     }
     given = { folder: inputsFolder(runId), files: read.files };
   }
-  const prompt = patch === undefined ? writePrompt(task.goal, work.continues?.how, given) : reviewPrompt(task.goal, patch, host.reviewLanguage());
+  const prompt = patch === undefined ? writePrompt(task.goal, work.continues?.how, given, existsSync(join(tree.path, ".gitmodules"))) : reviewPrompt(task.goal, patch, host.reviewLanguage());
   if (!mayBeSent("task", [prompt])) return failed("secret");
   if (!input.authorized() || input.ending()) return failed("request-changed");
 
@@ -346,6 +359,7 @@ export async function runCodingAgentTask(input: {
       said: () => undefined,
       ask: (question) => (input.ending() || !input.authorized() ? Promise.resolve(false) : input.requests.ask(asking, question)),
       refused: () => { refusedSome = true; },
+      wondered: (question) => { if (wondered.length < MAX_WONDERED) wondered.push(redactSecrets(question)); },
     },
     onStarted(process, session, end) {
       stop = end;
@@ -364,6 +378,9 @@ export async function runCodingAgentTask(input: {
     // Before anything of what the agent did is read back: what it was given is not a change it made.
     givenLeft = placed !== undefined && !placed.remove();
   });
+
+  // A project's own rules often ask for a new branch for each change. What was done on one is still this run's.
+  if (mode === "write") await returnToManagedBranch(tree, AbortSignal.timeout(10_000)).catch(() => undefined);
 
   // Storage can close under a run that outlasts the node's shutdown. The next boot settles it from its open row.
   if (!db.isOpen) return failed("no-result");
@@ -428,14 +445,14 @@ export async function runCodingAgentTask(input: {
   keep([verified ? observed : { kind: "file-diff", verdict: "not-verified", observedAt: deps.now(), summary: "The host could not verify the diff for this run." }]);
   audit("command", `${name} finished${verified ? "" : ", and its changes could not be read back"}`, verified ? "done" : "failed");
   if (!verified) return failed("unverified");
-  return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...replaced, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
+  return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...(wondered.length === 0 ? {} : { wondered }), ...replaced, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
 }
 
 function explainsItsStart({ explainsStartFrom }: CodingAgentAdapter, version: string | undefined): boolean {
   return explainsStartFrom === undefined || version === undefined || atLeast(version, explainsStartFrom);
 }
 
-const FAILURE = { error: "failed", "signed-out": "signed-out", "no-session": "no-session" } as const;
+const FAILURE = { error: "failed", "signed-out": "signed-out", "no-session": "no-session", "as-root": "as-root" } as const;
 
 /** A review counts only for the revision it was asked about, from a reviewer that changed nothing and said something. */
 async function reviewProblem(
