@@ -247,6 +247,32 @@ docker compose logs -f clarkcant
 - Dữ liệu (danh tính, database, blob, transcript) nằm trong volume `clarkcant-data`. Mất volume là
   mất danh tính node; [sao lưu](#sao-lưu-và-khôi-phục) nó trước khi xoá hay di chuyển.
 
+### Làm việc trên thư mục dự án của bạn khi chạy Docker
+
+Trong Docker, Clark chỉ thấy những thư mục bạn mount vào. Hãy khai báo chúng trong tệp `docker-compose.override.yml` đặt
+cạnh `docker-compose.yml`; `docker compose up -d` tự đọc tệp này, còn lệnh nào nêu tệp bằng `-f` thì phải nêu thêm cả nó:
+
+```yaml
+services:
+  clarkcant:
+    volumes:
+      - /home/ban/projects:/projects
+```
+
+Dự án phải thuộc về người dùng mà container đang chạy: `node`, người dùng số 1000. Đây cũng là số của người dùng đầu tiên
+trên nhiều máy Linux (`id -u` in ra số của bạn), khi đó không cần làm gì thêm. Git chỉ mở dự án cho chủ sở hữu của nó, và từ
+chối các dự án khác với lỗi `detected dubious ownership`. Khi đó Clark không bắt đầu việc gì, cho biết thư mục thuộc về ai và
+hiện lệnh để chuyển thư mục:
+
+```sh
+docker compose exec -u root clarkcant chown -R 1000 /projects/atlas
+```
+
+Lệnh này đổi chủ sở hữu cả trên máy của bạn, nên người dùng có số khác có thể phải dùng `sudo` để sửa các tệp đó. Nếu muốn
+thư mục vẫn là của bạn, hãy mount cho Clark một bản clone riêng. Clark không tự đổi chủ sở hữu, cũng không tự đổi thiết lập
+an toàn của Git. Thêm thư mục vào `safe.directory` của Git không có tác dụng: Clark đọc dự án mà không dùng thiết lập Git
+của máy.
+
 ### Giữ lệnh trong dự án khi chạy Docker
 
 Image có sẵn `bubblewrap`, nhưng mặc định của Docker từ chối các namespace mà nó cần. Khởi động như trên thì node vẫn hoạt
@@ -367,5 +393,6 @@ docker compose up -d
 | Mã bị từ chối | Mã đã được dùng, quá 10 phút hoặc gõ sai. Lấy mã mới bằng `clarkcant web code`. |
 | Giọng nói báo cần HTTPS | Trình duyệt chỉ cho dùng micro trên trang HTTPS và trên chính máy chạy Clark. Dùng HTTPS hoặc đường hầm SSH. |
 | Cổng 8765 đã bị chiếm | Tìm tiến trình cũ (`lsof -i :8765`, `ss -ltnp`, `netstat -ano` trên Windows) và dừng nó, hoặc đổi cổng trong onboarding. |
+| Clark báo dự án thuộc về người dùng khác | Git chỉ mở dự án cho chủ sở hữu của nó. Hãy chạy lệnh Clark hiện ra; [Làm việc trên thư mục dự án của bạn khi chạy Docker](#làm-việc-trên-thư-mục-dự-án-của-bạn-khi-chạy-docker) giải thích thêm. |
 | Caddy không cấp được chứng chỉ | DNS chưa trỏ đúng hoặc cổng 80/443 bị chặn; xem `docker compose logs caddy`. |
 | Windows chặn chạy script | `powershell -ExecutionPolicy Bypass -File tools\install.ps1`. |

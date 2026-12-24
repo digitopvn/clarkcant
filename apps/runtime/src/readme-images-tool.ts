@@ -10,7 +10,7 @@ import {
 } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
 import {
-  CONTROLLED_CODE_TASK, inspectionGit, inspectReadmeSource, managedBranchFor, managedRepositoryId,
+  CONTROLLED_CODE_TASK, foreignOwner, inspectionGit, inspectReadmeSource, managedBranchFor, managedRepositoryId,
   readmeImagesPresent,
 } from "@clarkcant/project-work";
 import { allRows, getConversation, getTask, listProjects, messageById } from "@clarkcant/storage";
@@ -20,6 +20,7 @@ import { resolveAttachmentRefs } from "./attachments.ts";
 import { personTextOf } from "./browser-task-tool.ts";
 import { isWithinRoot } from "./path-roots.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
+import { projectOwnerAnswer } from "./project-owner-text.ts";
 import type { TaskDispatcher } from "./task-dispatch.ts";
 
 export type ImageRequest = NonNullable<Extract<IntentOrigin, { kind: "interactive" }>["readmeImages"]>;
@@ -184,6 +185,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
   const missing = { kind: "missing" } as const;
   const denied = { kind: "denied" } as const;
   if (!dispatcher || !signal || !messageId || signal.aborted || deps.origin() !== "person") return missing;
+  let read: string | undefined;
   try {
     const request = readmeRequest(tasks, conversationId, messageId, principalId);
     if (!request || request.record.origin !== "person" || request.record.blocks.length !== request.count + 1 ||
@@ -208,6 +210,7 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
     if (!bound) return missing;
     if (getTask(tasks.db, taskId)) return existing;
     const { name, path } = bound;
+    read = path;
     const { repositoryId, head, branch, text: readme } = await inspectReadmeSource(path, taskId, signal);
     const shown = await readmeImagesPresent(path, head, readme, refs, signal);
     const drafted = shown.size < count &&
@@ -238,7 +241,8 @@ export async function startReadmeDraft(deps: ReadmeImagesToolDeps, source: { pro
     const queued = dispatcher.dispatch({ taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: tasks.nodeId });
     return queued ? { kind: "queued", taskId, name, count: added, present: present.length } as const : { kind: "failed" } as const;
   } catch {
-    return { kind: "failed" } as const;
+    const foreign = read === undefined || signal.aborted ? undefined : foreignOwner(read);
+    return foreign === undefined ? { kind: "failed" } as const : { kind: "foreign", foreign } as const;
   }
 }
 
@@ -274,6 +278,7 @@ export function createReadmeImagesTool(deps: ReadmeImagesToolDeps): ToolDefiniti
       if (result.kind === "drafted") return { text: result.ready
         ? `Draft ${result.taskId} already holds exactly these images. No second draft was started.`
         : `Draft ${result.taskId} with exactly these images is still being made or waits for the person. No second draft was started, and it is not finished.` };
+      if (result.kind === "foreign") return projectOwnerAnswer(result.foreign, preferredAppIntentLocale(deps.tasks, deps.principalId));
       if (result.kind === "failed") return { text: "No edit confirmed. Check the task report and the project's tracked, unchanged README.md." };
       if (result.kind === "denied") return { text: "No draft started. Current permissions do not allow reading the local project." };
       return { text: "No draft started. Check permissions and ask the person to clarify the missing project or selection. " +

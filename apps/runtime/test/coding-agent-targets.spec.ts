@@ -1,11 +1,13 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { chownSync, existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import {
   CODING_AGENT_POSTURE_PREFERENCE, instantSchema, workspaceClientIdSchema, type AttachmentRef, type MessageBlock, type ResourceReference,
 } from "@clarkcant/contracts";
+import { setPreference } from "@clarkcant/core";
 import { confinement, setConfinementForTests } from "@clarkcant/execution-supervisor";
-import { allRows } from "@clarkcant/storage";
+import { inspectionGit } from "@clarkcant/project-work";
+import { allRows, messagesSince } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
@@ -13,6 +15,7 @@ import { answerSpokenQuestion, answerSpokenSentence } from "../src/bootstrap/voi
 import { recoverNodeTasks } from "../src/bootstrap/work-bootstrap.ts";
 import { createCodingAgentTool } from "../src/coding-agents/tool.ts";
 import { pendingForConversation } from "../src/interactions.ts";
+import { projectOwnerText } from "../src/project-owner-text.ts";
 import { resourceReferencesOf } from "../src/resource-references.ts";
 import { interactionDepsFor } from "../src/routes/conversations.ts";
 import { agentNode, conversationId, git, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
@@ -101,6 +104,45 @@ async function answer(how: "typed" | "spoken", questionId: string, optionId: str
     { "x-clarkcant-surface": "composer" });
   return { ok: status === 200, said: JSON.stringify(body) };
 }
+
+/** As a folder mounted into a container often is. Only root can give one to another user. */
+describe.skipIf(process.geteuid?.() !== 0)("a project that belongs to another user of the machine", () => {
+  const SOMEONE = 54_321;
+  const shown = () => messagesSince(node.db, conversationId, 0).at(-1)?.blocks.at(-1);
+
+  for (const language of ["vi", "en"] as const) it(`is explained with the command that puts it right (${language}), and starts once that was done`, async () => {
+    setPreference(node.services.conductor, {
+      principalId: node.services.runtime.identity.ownerPrincipalId, key: "experience.language", scope: "global", value: language, source: "user",
+    });
+    chownSync(node.project, SOMEONE, SOMEONE);
+    const answers = modelCalls(onStart("[[write a.txt|one]]"));
+    await tell("typed", "Have Claude work on Atlas");
+    expect(answers.at(-1)).toContain("belongs to another user of this machine");
+    const said = projectOwnerText({ path: node.project, owner: SOMEONE, user: 0 }, language);
+    expect(said).toContain(`chown -R 0 '${node.project}'`);
+    expect(shown()).toMatchObject({ type: "text", content: said });
+    expect(tasks()).toEqual([]);
+    // Nothing was made an exception of on the way: Git still refuses it.
+    await expect(inspectionGit(["rev-parse", "HEAD"], node.project)).rejects.toThrow("dubious ownership");
+
+    chownSync(node.project, 0, 0);
+    await tell("typed", "Have Claude work on Atlas");
+    expect(answers.at(-1)).toContain(`at commit ${heads.main.slice(0, 12)}`);
+    await onlyTask();
+  });
+
+  it("is explained the same way when it changed hands while the start waited for a yes", async () => {
+    node.policy([{ effectCategory: "local-write", decision: "ask" }]);
+    const taskId = await node.started("Have Claude work on Atlas", onStart("[[write a.txt|one]]"));
+    await until("the start waits for a yes", () => node.task(taskId)?.state === "waiting_approval");
+    chownSync(node.project, SOMEONE, SOMEONE);
+    const [item] = await node.waiting();
+    await node.decide(item as Parameters<AgentNode["decide"]>[0], "granted");
+    expect((await node.settled(taskId)).state).toBe("failed");
+    expect(node.said()).toContain(projectOwnerText({ path: node.project, owner: SOMEONE, user: 0 }, "vi"));
+    expect(node.fake.notes("claude", "launches")).toEqual([]);
+  });
+});
 
 describe.skipIf(process.platform === "win32")("the branch a person named", () => {
   for (const surface of ["composer", "voice"] as const) it(`is where the agent starts when it was ${surface === "voice" ? "spoken" : "typed"}, whatever is checked out`, async () => {

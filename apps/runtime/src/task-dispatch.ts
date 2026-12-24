@@ -50,6 +50,7 @@ import {
   captureManagedDiff,
   checkManagedDiff,
   ensureManagedWorktree,
+  foreignOwner,
   inspectionGit,
   pinnedCheckoutLocation,
   removeEmptyTaskFolder,
@@ -1328,6 +1329,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       if (!allowed) throw new Error("The checkout is no longer authorized.");
       return inspectionGit(args, cwd, stopped);
     };
+    /** Why Git failed on this folder, when that is because it belongs to another user of this machine. */
+    const notOurs = (path = ""): DispatchRefusal | undefined => {
+      const foreign = path === "" || stopped.aborted ? undefined : foreignOwner(path);
+      return foreign && { code: "project-owner", ...foreign };
+    };
     if (gallery) {
       try {
         if (!galleryHost || !draftAdmission) throw new Error("No local write admission.");
@@ -1335,7 +1341,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         stopped.throwIfAborted();
       } catch {
         freeLease();
-        await refuse(job, draftRefusal());
+        await refuse(job, notOurs(plan.repositories[0]) ?? draftRefusal());
         return;
       }
     }
@@ -1344,7 +1350,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       : undefined;
     if (scheduled && !checkout) {
       freeLease();
-      await refuse(job, changedSchedule);
+      await refuse(job, notOurs(plan.repositories[0]) ?? changedSchedule);
       return;
     }
     const read = [...plan.read];
@@ -1362,7 +1368,10 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
         // The repositories before this one already have their worktree. None was worked in, so a clean one goes now
         // rather than at the next boot; the branch stays, with anything an earlier run of the task committed.
         await takeAwayWorktrees(job.taskId, task.conversationId, worktrees);
-        if (edit) {
+        const foreign = notOurs(repository);
+        if (foreign) {
+          await refuse(job, foreign);
+        } else if (edit) {
           await refuse(job, editRefusal());
         } else if (gallery && "unverifiedLinks" in made && made.unverifiedLinks) {
           await refuse(job, { code: "draft-links-unverified" });

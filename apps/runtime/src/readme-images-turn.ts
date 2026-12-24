@@ -5,6 +5,7 @@ import type { UserMessageInput } from "@clarkcant/core";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
+import { projectOwnerText } from "./project-owner-text.ts";
 import { readmePlacement, startReadmeDraft } from "./readme-images-tool.ts";
 import type { NodeServices } from "./services.ts";
 
@@ -62,6 +63,7 @@ export function readmeImagesTurn(
       if (result.kind === "unresolved" && message.surface === "voice") return { text: en
         ? "I couldn't identify one project. In this voice session, repeat the full request with “those same images” and the exact project name."
         : "Mình chưa xác định được dự án. Trong phiên thoại này, hãy nói lại cả câu với “mấy ảnh vừa rồi” và tên dự án chính xác." };
+      if (result.kind === "foreign") return { text: projectOwnerText(result.foreign, en ? "en" : "vi") };
       if (result.kind === "failed") return { text: en
         ? "I couldn't confirm the draft. Check that Git tracks README.md and that the file has no local changes."
         : "Chưa xác nhận được bản nháp. Hãy kiểm tra xem Git có theo dõi README.md và tệp có thay đổi nào chưa lưu vào Git không." };
