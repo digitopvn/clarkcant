@@ -8,7 +8,7 @@ import {
 } from "@clarkcant/contracts";
 import { decideExecution, executionIntentOf, readExecutionPolicy } from "@clarkcant/core";
 import { checkSelectedFileDiff, checkWholeDiff, compareReviewedPatches, managedRepositoryId } from "@clarkcant/project-work";
-import { allRows, getTask, parseJson } from "@clarkcant/storage";
+import { allRows, codingAgentRunForTask, getTask, parseJson } from "@clarkcant/storage";
 
 import { codingAgentOf, validCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { ownerHostText } from "./host-text.ts";
@@ -76,7 +76,8 @@ export function gitObservationCard(services: Services, task: TaskRecord, convers
   if (!run) return;
   const copy = ownerHostText(services.runtime).tasks;
   const usage = readWorkerUsage(services.runtime.db, conversationId, run.record);
-  const summary = usage ? `${copy.gitSummary} ${copy.gitWorkerUsage(usage.tokens, usage.estimatedCostUsd)}` : copy.gitSummary;
+  const agent = codingAgentOf(task) && codingAgentRunForTask(services.runtime.db, task.taskId)?.runtimeName;
+  const summary = usage ? `${copy.gitSummary} ${copy.gitWorkerUsage(usage.tokens, usage.estimatedCostUsd, agent)}` : copy.gitSummary;
   return taskSummaryCardSchema.safeParse({
     type: "task-summary-card", owner: "host", taskId: task.taskId, cardId: run.record.runId,
     goal: copy.gitTitle, summary, changes: [], gitObservations: run.bindings,

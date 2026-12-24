@@ -68,6 +68,11 @@ describe.skipIf(process.platform === "win32")("work handed to a coding agent", (
     expect(launch?.args[launch.args.indexOf("--tools") + 1]?.split(",").sort()).toEqual(["Edit", "Glob", "Grep", "NotebookEdit", "Read", "Write"]);
   });
 
+  it("names the agent beside what its run used, never Clark's own worker", async () => {
+    await node.settled(await claude("[[write a.txt|one]]"));
+    expect(node.cards().map(({ summary }) => summary).join("\n")).toContain("Lần chạy Claude Code này dùng 150 token");
+  });
+
   it("has Claude Code wait for the work it hands out itself, so none of it is cut off when its turn ends", async () => {
     await node.settled(await claude("[[write a.txt|one]]"));
     const [launch] = node.fake.notes("claude", "launches") as { names: string[] }[];
