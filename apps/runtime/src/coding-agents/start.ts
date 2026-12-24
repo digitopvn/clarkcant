@@ -91,7 +91,7 @@ export interface StartWords {
 }
 
 export async function start(request: AgentRequest, words: StartWords): Promise<ToolAnswer> {
-  const { services, host, conversationId, messageId, owner, signal } = request;
+  const { services, conversationId, messageId, owner, signal } = request;
   const { runtime, conductor, projects } = services;
   const { agent, instructions } = words;
   const { displayName, runtimeId } = agent.adapter;
@@ -103,9 +103,8 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
     matchesProjectName(project, words.project) && [project.name, ...project.aliases].some(mentioned));
   const project = matches.length === 1 && matches[0] ? verifiedLocalCheckout(projects, matches[0].projectId) : undefined;
   if (project === undefined) return refuse("The person has not named one Git project in the approved folders. Ask which project.");
-  // Asked about already, and their answer starts it. Another call for the same work would start it a second time.
-  if ([...host.waiting.values()].some((held) =>
-    held.messageId === messageId && held.runtimeId === runtimeId && held.projectId === project.projectId)) return { text: ASKING };
+  const asked = alreadyAsking(request, { runtimeId, projectId: project.projectId, instructions });
+  if (asked !== undefined) return asked;
 
   const target = await resolveBranch(project, { said, asked: words.branch, signal });
   if ("why" in target) return refuse(target.why);
@@ -163,6 +162,17 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
       HANDED_OVER,
     ].join(" "),
   };
+}
+
+/**
+ * Asked about already, and their answer starts it. Another call for the same work would start it a second time. Whether
+ * it is the same work in other words cannot be told here, so what the answer starts is named, and that nothing else does.
+ */
+function alreadyAsking({ host, messageId }: AgentRequest, call: { runtimeId: string; projectId: string; instructions: string }): ToolAnswer | undefined {
+  const held = [...host.waiting.values()].find((one) => one.messageId === messageId && one.runtimeId === call.runtimeId && one.projectId === call.projectId);
+  if (held === undefined) return undefined;
+  if (held.goal === call.instructions) return { text: ASKING };
+  return { text: `${ASKING} Their answer starts only this: “${held.goal.replace(/\s+/gu, " ").slice(0, 300)}”. If they asked for something else as well, it was not started: tell them so, and that they can ask for it once this one is running.` };
 }
 
 const leftBehind = (labels: readonly string[]): string[] =>
@@ -241,6 +251,9 @@ function askWhichSpelling(request: AgentRequest, input: {
   const { said, project, texts, displayName, held, spellings, left } = input;
   const questionId = AGENT_SYMBOL_QUESTION + digest([held.messageId, held.runtimeId, held.projectId, held.branch]).slice(0, 40);
   const taskId = questionTaskId(conductor.nodeId, held.conversationId, questionId);
+  // Another call of the same turn can have got here first, while this one was reading the project.
+  const asked = alreadyAsking(request, { runtimeId: held.runtimeId, projectId: held.projectId, instructions: held.goal });
+  if (asked !== undefined) return asked;
   if (getTask(conductor.db, taskId) !== undefined) return { text: `The person chose the name, and that started ${taskId}. No second run was started.` };
   const options = spellings.map(({ symbol, files }, index) => ({
     id: digest([questionId, held, symbol, files, index]), symbol, files,

@@ -90,7 +90,7 @@ describe("what a column of values means", () => {
     expect(readNumber("1,25,0", "dot")).toBeUndefined();
   });
 
-  it.each(["12345678901234567890", "9007199254740993", "1.234.567.890.123.456.789,5", "3.14159265358979323846"])(
+  it.each(["12345678901234567890", "9007199254740993", "1.234.567.890.123.456.789,5", "1234567890123.45678"])(
     "does not round %s, which has more digits than can be held exactly", (written) => {
       expect(readNumber(written, written.includes(",") ? "comma" : "dot")).toBeUndefined();
       expect(profileColumn("Mã đơn", [written, written]).type).toBe("text");
@@ -217,6 +217,14 @@ describe("fitting data to a tool", () => {
     const both = [field("name", "Tên"), amount];
     expect(issuesOf(bind(both, gaps))).toEqual(["blank"]);
     expect(bind(both, gaps, {}, { skipBlank: true }).filled?.rows).toEqual([{ name: "A", n: 1 }, { name: "C", n: 3 }]);
+  });
+
+  it("reads an average as databases write it, with more decimals than anybody measures", () => {
+    const averages = "avg\n2.6666666666666667\n12.3333333333333333\n0.33333333333333333333";
+    const read = bind([field("n", "avg", { type: "number", cell: "number" })], averages);
+    expect(read.preview.fields[0]?.issues).toEqual([]);
+    expect(read.filled?.rows).toEqual([{ n: 8 / 3 }, { n: 37 / 3 }, { n: 1 / 3 }]);
+    expect(table('[{"avg":2.6666666666666667}]').rows).toEqual([{ avg: 8 / 3 }]);
   });
 
   it("says that a number has too many digits instead of rounding it, and keeps it whole as text", () => {

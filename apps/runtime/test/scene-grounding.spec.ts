@@ -252,7 +252,7 @@ describe("asking which", () => {
 
   it.each([
     "đừng xóa ảnh hồ", "không phải ảnh hồ", "Gửi ảnh hồ cho Nam nhé", "mở ảnh hồ", "ảnh hồ chụp ở đâu vậy?", "đổi tên ảnh hồ", "don't delete ảnh hồ", "để sau nhé",
-    "no, ảnh hồ", "ảnh hồ, no", "no, cái này", "ảnh hồ à?",
+    "no, ảnh hồ", "ảnh hồ, no", "no, cái này", "ảnh hồ à?", "ảnh hồ?", "số 2?", "the second one?", "number 2?",
   ])("does not take “%s” for an answer, though it names one of them", (text) => {
     say("xóa cái bên trái", seen(STACKED));
     expect(did(say(text, seen(STACKED)))).not.toEqual(["canvas.remove", expect.anything()]);

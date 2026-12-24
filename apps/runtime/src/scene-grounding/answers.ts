@@ -35,6 +35,8 @@ export interface Answer {
 
 /** `undefined` when it asks for something else to be done than what the question is about. */
 export function readAnswer(text: string, verb: TurnVerb | null): Answer | undefined {
+  // "The second one?" asks back, as "ảnh hồ à" does: English has only the mark to say so.
+  if (/\?["'”’)\s]*$/u.test(text)) return undefined;
   const bare = text.normalize("NFC").trim().replace(LEAD, "");
   const { verb: said, rest } = splitTurnVerb(bare);
   if (said !== null && said !== "select" && said !== verb) return undefined;
