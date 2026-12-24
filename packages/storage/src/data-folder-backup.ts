@@ -101,6 +101,11 @@ export function backupsFolder(dataDir: string): string {
   return join(dataDir, BACKUPS);
 }
 
+/** Whether a folder is where a node keeps its data, or kept it: also when part of it is damaged or gone. */
+export function holdsNodeData(dataDir: string): boolean {
+  return [DATABASE, IDENTITY, BACKUPS].some((name) => existsSync(join(dataDir, name)));
+}
+
 /** A name such as 2026-12-24T13-30-05Z, which every file system takes and which sorts by time. */
 function stampOf(at: string): string {
   return at.replace(/\.\d+/, "").replaceAll(":", "-");

@@ -113,7 +113,8 @@ function parseArgs(argv: string[]): Parsed {
     }
     if (takesValue.has(name)) {
       const value = argv[index + 1];
-      if (value === undefined) throw new CliError(`${arg} needs a value`);
+      // An unset variable in a script must not turn the folder that was meant into the one that is taken by itself.
+      if (value === undefined || (value === "" && (name === "data-dir" || name === "to"))) throw new CliError(`${arg} needs a value`);
       flags.set(name, value);
       index += 1;
     } else if (switches.has(name)) {
@@ -126,19 +127,26 @@ function parseArgs(argv: string[]): Parsed {
   return { positional, flags };
 }
 
-/**
- * The data folder a command is about: the one that was named, or the one this computer's node is found in.
- *
- * Told nothing, it looks where a node keeps its data by itself, then where onboarding puts it in the checkout this
- * command runs from, so `pnpm clarkcant web code` is enough there.
- */
-function resolveDataDir(flags: Map<string, string | true>, io: CliIo): string {
+/** The data folder a person named, if any. */
+function namedDataDir(flags: Map<string, string | true>, io: CliIo): string | undefined {
   const flag = flags.get("data-dir");
   const given = typeof flag === "string" ? flag : io.env.CLARKCANT_DATA_DIR;
-  if (given !== undefined) return given;
-  const usual = join(homedir(), ".clarkcant");
-  const places = [usual, ...(io.checkout === undefined ? [] : [join(io.checkout, ONBOARDING_DATA_DIR)])];
-  return places.find((place) => localTokenIn(place, io) !== undefined) ?? usual;
+  return given === "" ? undefined : given;
+}
+
+/** Where a node keeps its data by itself, then where onboarding puts it in the checkout this command runs from. */
+function usualDataDirs(io: CliIo): [string, ...string[]] {
+  return [join(homedir(), ".clarkcant"), ...(io.checkout === undefined ? [] : [join(io.checkout, ONBOARDING_DATA_DIR)])];
+}
+
+/**
+ * The data folder whose token a request uses: the one that was named, or the first a node is found in, so
+ * `pnpm clarkcant web code` is enough in a checkout. A wrong guess is refused by the node. `backup` has no node to refuse
+ * it, so it decides for itself (`backup-command.ts`).
+ */
+function resolveDataDir(flags: Map<string, string | true>, io: CliIo): string {
+  const places = usualDataDirs(io);
+  return namedDataDir(flags, io) ?? places.find((place) => localTokenIn(place, io) !== undefined) ?? places[0];
 }
 
 /**
@@ -393,15 +401,15 @@ async function backup(rest: string[], flags: Map<string, string | true>, io: Cli
   // Loaded for this command alone: no other one needs a database.
   const { backupCommand } = await import("./backup-command.ts");
   const to = flags.get("to");
-  const dataDir = resolveDataDir(flags, io);
   // `pnpm clarkcant` says so in the environment, and a checkout has no `clarkcant` of its own to run.
   const name = io.env.npm_lifecycle_event === "clarkcant" ? "pnpm clarkcant" : "clarkcant";
-  const named = flags.has("data-dir") ? ` --data-dir ${/\s/.test(dataDir) ? `"${dataDir}"` : dataDir}` : "";
   try {
     return backupCommand({
       rest,
-      dataDir,
-      command: (words) => `${name} ${words}${named}`,
+      dataDir: namedDataDir(flags, io),
+      places: usualDataDirs(io),
+      command: (words, dataDir) => `${name} ${words}${dataDir === undefined ? "" : ` --data-dir ${/\s/.test(dataDir) ? `"${dataDir}"` : dataDir}`}`,
+      nameDataDir: flags.has("data-dir"),
       to: typeof to === "string" ? to : undefined,
       environment: io.env,
       now: () => new Date().toISOString(),

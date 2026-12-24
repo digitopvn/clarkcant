@@ -1,8 +1,8 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { bootRuntime, type Runtime } from "@clarkcant/runtime";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -28,7 +28,7 @@ function stop(): void {
   node = undefined;
 }
 
-async function clarkcant(argv: string[], environment: Record<string, string> = { LANG: "en_US.UTF-8" }) {
+async function clarkcant(argv: string[], environment: Record<string, string> = { LANG: "en_US.UTF-8" }, checkout?: string) {
   let out = "";
   let err = "";
   const status = await runCli(argv, {
@@ -36,6 +36,7 @@ async function clarkcant(argv: string[], environment: Record<string, string> = {
     stdout: (text) => (out += text),
     stderr: (text) => (err += text),
     fetch: () => Promise.reject(new Error("backup asked a node")),
+    ...(checkout === undefined ? {} : { checkout }),
   });
   return { status, out, err };
 }
@@ -90,6 +91,17 @@ describe("clarkcant backup", () => {
     expect(checked).toMatchObject({ status: 1, err: expect.stringContaining("damaged or incomplete") });
   });
 
+  it("says so when a copy does not hold everything, also when it is checked and put back", async () => {
+    await clarkcant(["backup"]);
+    const path = join(data, "backups", only(), "manifest.json");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")) as object, unread: ["worktrees/task_1/pgdata"] }));
+    const checked = await clarkcant(["backup", "check", only()]);
+    expect(checked).toMatchObject({ status: 0, err: expect.stringContaining("worktrees/task_1/pgdata") });
+    expect(checked.out).not.toContain("complete");
+    stop();
+    expect(await clarkcant(["backup", "restore", only()])).toMatchObject({ status: 0, err: expect.stringContaining("worktrees/task_1/pgdata") });
+  });
+
   it.each([
     [["backup", "now"]], [["backup", "restore"]], [["backup", "check"]], [["backup", "list", "all"]],
     [["backup", "restore", "one", "two"]], [["backup", "restore", "one", "--to", "elsewhere"]],
@@ -103,5 +115,63 @@ describe("clarkcant backup", () => {
     expect(status).toBe(1);
     expect(err).toContain(`there is no data of Clark in ${join(dir, "nothing")}`);
     expect(err).toContain("--data-dir");
+  });
+});
+
+describe("the data folder nobody named", () => {
+  let checkout: string;
+  let home: string;
+
+  beforeEach(() => {
+    checkout = join(dir, "checkout");
+    home = join(dir, "home");
+    mkdirSync(home, { recursive: true });
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const nodeIn = (folder: string): void => bootRuntime({ dataDir: folder, label: "another clark" }).close();
+  const unnamed = async (argv: string[], environment: Record<string, string> = {}) =>
+    await clarkcant(argv, { LANG: "en_US.UTF-8", CLARKCANT_DATA_DIR: "", ...environment }, checkout);
+
+  it("is the one there is, and the way back names it", async () => {
+    nodeIn(join(checkout, ".data"));
+    const { status, out } = await unnamed(["backup"]);
+    expect(status).toBe(0);
+    expect(out).toContain(join(checkout, ".data", "backups"));
+    expect(out).toContain(`--data-dir ${join(checkout, ".data")}`);
+  });
+
+  it("is still that one when the file that says who the node is was damaged, which is why a copy is put back", async () => {
+    nodeIn(join(checkout, ".data"));
+    const { folder } = JSON.parse((await unnamed(["backup", "--json"])).out) as { folder: string };
+    writeFileSync(join(checkout, ".data", "identity.json"), "{ cut sh");
+    expect(await unnamed(["backup", "restore", folder])).toMatchObject({ status: 0 });
+    expect(JSON.parse(readFileSync(join(checkout, ".data", "identity.json"), "utf8"))).toHaveProperty("nodeId");
+    expect(existsSync(join(home, ".clarkcant"))).toBe(false);
+  });
+
+  it.each([["backup"], ["restore"]])("is asked for when there are two, so %s never takes the wrong one", async (action) => {
+    nodeIn(join(checkout, ".data"));
+    nodeIn(join(home, ".clarkcant"));
+    const { status, err } = await unnamed(action === "backup" ? ["backup"] : ["backup", "restore", "2026-12-24T13-30-05Z"]);
+    expect(status).toBe(1);
+    expect(err).toContain(join(checkout, ".data"));
+    expect(err).toContain(join(home, ".clarkcant"));
+    expect(err).toContain("--data-dir");
+    expect(existsSync(join(home, ".clarkcant", "backups"))).toBe(false);
+    expect(existsSync(join(checkout, ".data", "backups"))).toBe(false);
+  });
+
+  it("is asked for when a copy is put back where Clark has no data yet", async () => {
+    const { folder } = JSON.parse((await clarkcant(["backup", "--to", join(dir, "usb"), "--json"])).out) as { folder: string };
+    const { status, err } = await unnamed(["backup", "restore", folder]);
+    expect(status).toBe(1);
+    expect(err).toContain("--data-dir");
+    expect(existsSync(join(home, ".clarkcant"))).toBe(false);
   });
 });
