@@ -1,4 +1,5 @@
 import {
+  ROW_ID_FIELD,
   type AppIntentLocale,
   type CompositionGraph,
   type CompositionSection,
@@ -182,7 +183,7 @@ class Extraction {
     for (const table of composition.data.tables) for (const name of [table.key, ...table.columns.map((column) => column.key)]) this.fieldNames.add(name);
     for (const { table, label, fields } of compositionInputTables(composition.data)) {
       const rows = tables.get(table) ?? [];
-      const asked = fields.flatMap((field): SavedToolField[] => {
+      const asked = fields.map((field) => (field.field === ROW_ID_FIELD && field.label === ROW_ID_FIELD ? { ...field, label: this.text.rowCode } : field)).flatMap((field): SavedToolField[] => {
         if (field.type === "picture" || field.type === "crop") {
           this.leftOut.push({ what: field.label, reason: "pictures" });
           return [];
