@@ -58,7 +58,7 @@ một tài liệu lớn trong giới hạn, tự mô tả cho Clark và áp dụ
   cài thật; xem
   [phát triển widget §10.3](https://github.com/digitopvn/clarkcant/blob/main/docs/widget-development.vi.md#103-hành-động-clark-thực-hiện-actionsperform1).
 
-Bàn phím: lưới là một điểm dừng Tab, và Tab, Shift+Tab rời lưới. Phím mũi tên để di chuyển, Shift+mũi tên mở rộng vùng
+Bàn phím: lưới là một điểm dừng Tab, và Tab, Shift+Tab rời lưới (Tab đi tiếp tới các tab trang, di chuyển giữa các tab bằng phím mũi tên). Phím mũi tên để di chuyển, Shift+mũi tên mở rộng vùng
 chọn, Home/End và Ctrl+Home/End để nhảy, Page Up/Down để lật trang, Enter hoặc F2 để sửa, gõ phím để bắt đầu sửa,
 Escape huỷ lần sửa hoặc thu vùng chọn, Delete xoá vùng chọn, Ctrl+Z hoàn tác định dạng gần nhất. Khi đang sửa, Tab xác
 nhận và sang phải.

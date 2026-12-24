@@ -347,7 +347,7 @@ function mount(api) {
   const undoFormat = element("button", { type: "button", "data-sheet-undo-format": "", hidden: "" }, t().undoFormat);
   const chartToggle = element("button", { type: "button", "data-sheet-chart-toggle": "", "aria-pressed": "false" }, t().chart);
   const actions = element("div", { class: "actions" });
-  actions.append(importButton, exportCsv, exportTsv, chartToggle, askFormat, selectRange, undoFormat);
+  actions.append(chartToggle, importButton, exportCsv, exportTsv, askFormat, selectRange, undoFormat);
   const bar = element("header", { class: "bar" });
   bar.append(title, actions);
 

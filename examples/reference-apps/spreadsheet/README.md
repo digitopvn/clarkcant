@@ -57,7 +57,7 @@ document bounded, describes itself to Clark, and applies a change Clark chose.
   `place_widget` tool binds this action, and the `formatBinding` button when asked, in a real installation; see
   [widget development §10.3](https://github.com/digitopvn/clarkcant/blob/main/docs/widget-development.md#103-actions-clark-performs-actionsperform1).
 
-Keyboard: the grid is one tab stop, and Tab and Shift+Tab leave it. Arrows move, Shift+arrows extend the selection,
+Keyboard: the grid is one tab stop, and Tab and Shift+Tab leave it (Tab goes on to the sheet tabs, which the arrow keys move between). Arrows move, Shift+arrows extend the selection,
 Home/End and Ctrl+Home/End jump, Page Up/Down page, Enter or F2 edits, typing starts an edit, Escape cancels an edit or
 collapses a range, Delete clears the selection, Ctrl+Z undoes the last format. While editing, Tab commits and moves
 right.
