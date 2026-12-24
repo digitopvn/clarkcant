@@ -1,7 +1,9 @@
 import {
   TURN_SCENE_LIMITS,
   TURN_SCENE_VERSION,
+  mayMeanScreen,
   readCaptureWords,
+  readTurnRequests,
   readTurnWords,
   turnSceneFromPageSchema,
   turnSceneOfferSchema,
@@ -221,7 +223,7 @@ export class VoiceTurnScene {
    */
   async settle(moment: SpokenMoment, text: string): Promise<TurnEvidence | undefined> {
     if (!this.#moments.includes(moment)) return undefined;
-    const pointed = readTurnWords(text)?.references.filter((reference) => reference.by === "this") ?? [];
+    const pointed = (readTurnWords(text) ?? readTurnRequests(text)[0])?.references.filter((reference) => reference.by === "this") ?? [];
     const asked = pointed.reduce((sum, reference) => sum + (reference.count ?? 1), 0);
     if (moment.snapshot === undefined) await this.#wait(`scene:${String(moment.turn)}`, ANSWER_MS);
     const sent = this.#send({ type: "turn-presses-ask", version: TURN_SCENE_VERSION, turn: moment.turn }) ? await this.#wait<number>(`presses:${String(moment.turn)}`, ANSWER_MS) : undefined;
@@ -290,7 +292,7 @@ export async function settleSpokenTurn(scene: VoiceTurnScene, spoken: SpokenTurn
   const { moment } = spoken;
   const { text, conversationId } = about;
   const numbered = moment.snapshot === undefined ? mayNameNumbers(text) : moment.snapshot?.lens !== undefined;
-  if (numbered || readTurnWords(text) !== undefined || targetAsked(conversationId, Date.now())) spoken.evidence = await scene.settle(moment, text);
+  if (numbered || mayMeanScreen(text) || targetAsked(conversationId, Date.now())) spoken.evidence = await scene.settle(moment, text);
   else scene.release(moment);
   const pictures = about.files ? readCaptureWords(text) : undefined;
   if (pictures === undefined) return undefined;

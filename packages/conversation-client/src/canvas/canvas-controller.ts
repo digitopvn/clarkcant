@@ -117,6 +117,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   let store: SceneStore | undefined;
   let undos: Undo[] = [];
+  /** The step the last typed action made, until the next one: what "à nhầm, ảnh núi" takes back. */
+  let lastAsked: Undo | undefined;
   let looked = false;
   let describing = false;
   let describeAgain = false;
@@ -921,6 +923,20 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const nothing = (key: MessageKey): never => {
       throw new Error(t(key));
     };
+    const spoken = lastAsked;
+    lastAsked = undefined;
+    // The person meant something else than what they had just asked for, so that goes back before this is done.
+    if (intent.canvasInstead === true && spoken !== undefined) takeBack((entry) => entry === spoken)?.run();
+    const held = new Set(undos);
+    try {
+      return done(intent, result, nothing);
+    } finally {
+      const latest = undos.at(-1);
+      if (latest !== undefined && !held.has(latest)) lastAsked = latest;
+    }
+  }
+
+  function done(intent: CanvasIntent, result: CanvasResult | undefined, nothing: (key: MessageKey) => never): string | void {
     switch (intent.kind) {
       case "canvas.add": {
         if (result === undefined) return nothing("canvas.problem.noResult");
@@ -963,6 +979,9 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         if (selection.length === 0 || !group(selection, { rename: false })) return nothing("canvas.problem.nothingChosen");
         return state.said?.text;
       }
+      case "canvas.undo":
+        if (!undo()) throw new Error(state.said?.text ?? t("canvas.said.nothingToUndo"));
+        return state.said?.text;
       case "canvas.undo-layout":
         if (!undoLayout()) return nothing("canvas.problem.noLayout");
         return state.said?.text;

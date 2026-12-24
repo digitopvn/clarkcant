@@ -589,7 +589,8 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "Default, or open the list of themes (each saved the same way the Settings controls save it), " +
       "or show the person's canvas: open it, put the result they are looking at on it, go to one thing on it named in " +
       "their own words, select things on it, show all of it, tidy it, group what is selected, undo the last layout, or go back to what they " +
-      "had open before, " +
+      "had open before (only the person takes something off it or undoes their own change there: they press it, or say " +
+      "what to do and its name, like \"xóa ảnh biển\" or \"undo on the canvas\"; tell them that, and never say it is done), " +
       "or open the tools the person saved (tools.open), or open the form that saves the newest mini-app in this " +
       "conversation as a tool (tools.save: the person reviews it and saves; you cannot save, change or export one). " +
       "This is not a scripting surface — it accepts only these fixed kinds, never a URL, selector or " +
@@ -1638,7 +1639,8 @@ export function createRememberTool(input: {
       "remember by yourself in Settings. Write it in the " +
       "user's own words and language: a note that is not something they said is refused. Secrets " +
       "are removed before it is stored. Everything stored is listed in the app's Memory tab, where the " +
-      "user can read it and delete it.",
+      "user can read it and delete it. You cannot forget a note yourself. The user can, by saying or typing " +
+      "“quên chuyện …” or “forget that …” with what it is about.",
     parameters: {
       type: "object",
       additionalProperties: false,

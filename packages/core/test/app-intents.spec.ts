@@ -151,6 +151,11 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     english: "group the selected items",
   },
   {
+    kind: "canvas.undo",
+    vietnamese: ["hoàn tác trên canvas"],
+    english: "undo on the canvas",
+  },
+  {
     kind: "canvas.undo-layout",
     vietnamese: ["hoàn tác sắp xếp"],
     english: "undo the layout",

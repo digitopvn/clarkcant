@@ -59,7 +59,8 @@ import { indexMessages } from "../session-search.ts";
 import { type NodeServices } from "../services.ts";
 import { accumulateAnswerText, spokenAnswer } from "../voice-answer.ts";
 import { imageClarification } from "../voice-image-correction.ts";
-import { learnedNameDeps, nameOfferTurn, noteHeardName } from "../heard-name-offer.ts";
+import { learnedNameDeps, noteHeardName } from "../heard-name-offer.ts";
+import { rememberedTurn } from "../memory-forget-turn.ts";
 import { correctHeardName } from "../learned-names.ts";
 import { agentsNamedIn } from "../coding-agents/discovery.ts";
 import { appendHostReply } from "../routes/conversations.ts";
@@ -483,7 +484,7 @@ export async function answerSpokenSentence(
     ...(voiceProject ? {} : symbolEditTurn(services, services.runtime.identity.ownerPrincipalId, text,
       symbolEdit ?? symbolEditAttempt(services.conductor, conversationId, text), symbolSignal)),
     ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? workCancellationTurn(services, conversationId, text) : {}),
-    ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? nameOfferTurn(services, conversationId, text) : {}),
+    ...(!voiceProject && !attachmentRefs?.length && !websiteReview ? rememberedTurn(services, conversationId, text) : {}),
     ...(attachmentRefs === undefined ? {} : { attachmentRefs }),
     onAccepted: (message) => {
       acceptedId = message.messageId;

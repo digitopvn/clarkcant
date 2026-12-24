@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { callsOff, chooseCaptures, readCaptureWords, readTurnWords, type TurnReference } from "../src/index.ts";
+import { callsOff, chooseCaptures, readCaptureWords, readTurnRequests, readTurnWords, type TurnReference } from "../src/index.ts";
 
 const ref = (by: TurnReference["by"], rest: Partial<TurnReference> = {}): TurnReference => ({ by, place: null, count: 1, named: "", part: null, ...rest });
 
@@ -58,6 +58,66 @@ describe("what a sentence points at", () => {
     expect(readTurnWords("mở settings")).toBeUndefined();
   });
 
+  it.each([
+    "ờ xóa cái này", "ừm, xóa cái này đi", "à xóa cái này", "ok xóa cái này", "được rồi xóa cái này", "tôi muốn xóa cái này", "em xóa cái này nhé", "Clark ơi xóa cái này giúp anh", "xóa cái này đi em", "xóa dùm cái này",
+    "xóa cái này ngay đi", "xóa giùm chị cái này nha", "xóa cái này thôi", "cái này xóa đi", "cái này bỏ đi", "cái này thì xóa đi nhé", "cai nay xoa di", "lấy cái này ra khỏi canvas", "đưa cái này ra khỏi canvas nhé",
+    "um delete this one", "uh, delete this", "okay delete this one", "I want to delete this one", "let's delete this one", "just delete this one right now", "take this off the canvas", "take this one away please",
+  ])("hears the same request however it is wrapped: %s", (said) => {
+    expect(readTurnWords(said)).toEqual({ references: [ref("this")], verb: "remove" });
+  });
+
+  it.each(["cái này xóa rồi", "cái này xóa được không", "cái này xóa đi?", "tôi không biết cái này xóa sao", "gỡ lỗi cái này", "bỏ qua cái này", "bỏ cái này vào README", "đưa cái này cho Nam", "take this to Nam"])("does not take another sentence for it: %s", (said) => {
+    expect(readTurnWords(said)?.verb ?? null).toBeNull();
+  });
+
+  it("reads a corner as one place", () => {
+    for (const [said, place, corner] of [
+      ["xóa cái ở góc trên bên phải", "top", "right"], ["xóa cái ở trên bên phải", "top", "right"], ["bỏ cái góc dưới bên trái đi", "bottom", "left"], ["xoa cai goc trai tren", "top", "left"], ["xóa cái bên phải phía dưới", "bottom", "right"],
+      ["delete the top left one", "top", "left"], ["delete the one in the bottom right corner", "bottom", "right"], ["remove the lower left photo", "bottom", "left"],
+    ] as const) {
+      expect(readTurnWords(said)?.references, said).toMatchObject([{ by: "place", place, corner }]);
+      expect(readTurnWords(said)?.verb, said).toBe("remove");
+    }
+  });
+
+  it("reads a place that is seen from another thing, and never as that place on the screen", () => {
+    for (const [said, place, near] of [
+      ["xóa cái bên phải ảnh biển", "right", { by: "name", named: "ảnh biển" }], ["xóa cái ngay dưới ảnh biển đi", "bottom", { by: "name", named: "ảnh biển" }], ["xóa cái bên trái của cái này", "left", { by: "this" }],
+      ["xóa cái bên cạnh bảng giá", null, { by: "name", named: "bảng giá" }], ["delete the photo next to this one", null, { by: "this" }], ["delete the one to the left of the budget", "left", { by: "name", named: "budget" }],
+      ["delete the one below this", "bottom", { by: "this" }], ["xóa cái bên cạnh", null, { by: "this" }],
+    ] as const) {
+      expect(readTurnWords(said), said).toMatchObject({ references: [{ by: "place", place, near }], verb: "remove" });
+    }
+    expect(readTurnWords("xóa cái bên phải rồi gửi báo cáo")?.references).toEqual([ref("place", { place: "right" })]);
+    expect(readTurnWords("xóa cái ở giữa ảnh biển và ảnh núi")).toBeUndefined();
+  });
+
+  it("tells the other one from this one", () => {
+    expect(readTurnWords("xóa cái kia")).toEqual({ references: [ref("this", { away: "there" })], verb: "remove" });
+    expect(readTurnWords("delete the other one")).toEqual({ references: [ref("this", { away: "there" })], verb: "remove" });
+    expect(readTurnWords("xóa cái còn lại")).toEqual({ references: [ref("this", { away: "there" })], verb: "remove" });
+    expect(readTurnWords("xóa mấy cái còn lại")).toEqual({ references: [ref("this", { count: null, away: "rest" })], verb: "remove" });
+    expect(readTurnWords("delete the others")).toEqual({ references: [ref("this", { count: null, away: "rest" })], verb: "remove" });
+  });
+
+  it.each([
+    "xóa cái bên trái, nhầm, cái bên phải", "xóa cái bên trái, ý là cái bên phải", "xóa cái bên trái, ủa không, cái bên phải", "xóa cái bên trái, không phải, cái bên phải", "xoa cai ben trai a nham cai ben phai",
+    "xóa cái bên phải chứ không phải cái bên trái", "xóa cái bên phải, không phải cái bên trái", "xóa không phải cái bên trái mà cái bên phải", "mở cái bên trái, à không, xóa cái bên phải",
+    "delete the left one, no, the right one", "delete the left one, scratch that, the right one", "delete the left one, sorry, the right one", "delete the left one, actually the right one", "delete the right one, not the left one",
+  ])("keeps what is meant and drops what is not: %s", (said) => {
+    expect(readTurnWords(said)).toEqual({ references: [ref("place", { place: "right" })], verb: "remove" });
+  });
+
+  it.each(["xóa cái này, thôi khỏi", "xóa cái này, à mà thôi", "xóa cái này, thôi", "xóa cái này, thôi đừng xóa", "xóa cái này, à nhầm", "delete this one, never mind", "delete this one, actually don't", "delete this, no, don't delete it"])(
+    "knows when a request is taken back before it ends: %s", (said) => {
+      expect(readTurnWords(said)).toMatchObject({ verb: "remove", withdrawn: true });
+    },
+  );
+
+  it("does not take a time for something that is pointed at", () => {
+    for (const said of ["xem lịch hôm nay", "xem lịch tuần này", "xem lich hom nay", "mở lịch tháng này"]) expect(readTurnWords(said), said).toBeUndefined();
+  });
+
   it("knows when a question is called off", () => {
     for (const said of ["thôi", "bỏ qua đi", "hủy", "không cần", "never mind", "Cancel that"]) expect(callsOff(said), said).toBe(true);
     for (const said of ["không phải cái đó", "cái bên trái", "no, the left one"]) expect(callsOff(said), said).toBe(false);
@@ -66,6 +126,35 @@ describe("what a sentence points at", () => {
   it("does not take “đúng” for “dừng”, which it looks like without its marks", () => {
     for (const said of ["đúng", "Đúng nhé.", "Đúng"]) expect(callsOff(said), said).toBe(false);
     for (const said of ["dừng", "đừng nhé", "dung"]) expect(callsOff(said), said).toBe(true);
+  });
+});
+
+describe("a request that calls a thing by its name", () => {
+  const names = (text: string) => readTurnRequests(text).map(({ verb, references }) => [verb, ...references.map((reference) => (reference.by === "name" ? reference.named : reference))]);
+
+  it("reads the name, whatever stands around it", () => {
+    for (const said of ["xóa ảnh biển", "Clark ơi, xóa giúp mình cái ảnh biển đi nhé", "ảnh biển xóa đi", "bỏ ảnh biển khỏi canvas", "xóa ảnh núi, à nhầm, ảnh biển", "xóa ảnh biển chứ không phải ảnh núi"]) expect(names(said), said).toEqual([["remove", "ảnh biển"]]);
+    expect(names("delete the budget table please")).toEqual([["remove", "budget table"]]);
+  });
+
+  it("offers a name with “và” in it as one name first, and then as two", () => {
+    expect(names("gom kế hoạch và ngân sách")).toEqual([["group", "kế hoạch và ngân sách"], ["group", "kế hoạch", "ngân sách"]]);
+    expect(names("gom ảnh biển với cái này")).toEqual([["group", "ảnh biển", ref("this")]]);
+  });
+
+  it("reads an order, a size and a plain “it”", () => {
+    for (const [said, reference] of [
+      ["xóa cái thứ hai", { by: "place", place: null, nth: 2 }], ["delete the second one", { nth: 2 }], ["xoá ảnh cuối cùng", { nth: -1, named: "ảnh" }], ["mở cái đầu tiên", { nth: 1 }], ["open the third photo", { nth: 3, named: "photo" }],
+      ["xóa cái to nhất", { size: "largest" }], ["delete the smallest photo", { size: "smallest", named: "photo" }],
+      ["xóa nó đi", { by: "this", count: 1 }], ["delete it", { by: "this", count: 1 }], ["xóa cả hai", { by: "this", count: 2 }], ["delete them", { by: "this", count: null }],
+      ["xóa hai ảnh", { by: "name", count: 2, named: "ảnh" }], ["xóa tất cả ảnh", { by: "name", count: null, named: "ảnh" }],
+    ] as const) {
+      expect(readTurnRequests(said).at(-1)?.references, said).toMatchObject([reference]);
+    }
+  });
+
+  it("is not made of two requests, or of something that is not one", () => {
+    for (const said of ["xóa cái này và mở lịch họp", "delete this and open the calendar", "xóa ảnh biển, mở ảnh núi", "gỡ lỗi đăng nhập", "đừng xóa ảnh biển", "ai xóa ảnh biển vậy", "tóm tắt bảng giá", "bỏ qua ảnh biển"]) expect(readTurnRequests(said), said).toEqual([]);
   });
 });
 

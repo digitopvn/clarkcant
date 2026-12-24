@@ -4,14 +4,16 @@ import { foldRecallText } from "./scene-recall.ts";
 export interface Token {
   word: string;
   folded: string;
+  /** Whether a comma, a full stop or the like stood after it. A transcript may have none, so nothing may depend on one being there. */
+  pause: boolean;
 }
 
 export const tokensOf = (text: string): Token[] =>
-  text
-    .normalize("NFC")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}\p{M}]+/u)
-    .flatMap((word) => (word === "" ? [] : [{ word, folded: foldRecallText(word) }]));
+  Array.from(text.normalize("NFC").toLowerCase().matchAll(/([\p{L}\p{N}\p{M}]+)([^\p{L}\p{N}\p{M}]*)/gu), ([, word = "", after = ""]) => ({
+    word,
+    folded: foldRecallText(word),
+    pause: /[,.;:!?…](?=\s|$)|[–—\n]/u.test(after),
+  }));
 
 /**
  * One word as it was written, or without any marks when the transcriber dropped them. "Đỏ" is not "đó": a word written

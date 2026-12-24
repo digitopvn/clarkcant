@@ -325,6 +325,7 @@ the agent's `control_app`:
 | `canvas.back` | Goes to the item before this one |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back. `canvasItemIds` can say which items to group or choose, in place of the selection or the words. |
 | `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. Only a person can ask for it. |
+| `canvas.undo` | Takes the last change to the canvas back. Only a person can ask for it. |
 | `lens.open`, `lens.close` | Puts a number on everything in view that has one to take, and puts the numbers away. They work in the conversation too, without the canvas. |
 | `lens.choose` | Makes `lensNumbers` the whole choice for the numbers `lensId` names. |
 | `lens.divide` | Puts nine numbered squares over one thing that has no parts of its own: the one that is chosen, or the one number in `lensNumbers` of `lensId`. Both are given or neither. |
@@ -397,6 +398,16 @@ up to two minutes while a question about that sentence waits for its answer, and
 `asking` the reply is one question about the one thing that is missing, and an answer such as "số 2" or "ảnh số 2" carries on with the
 sentence. Only a reply that does nothing but say which one is an answer: "đừng xóa ảnh núi" and "gửi ảnh núi cho Nam" are new
 sentences, and the question is dropped. With `gone` the thing is no longer there or was changed, and nothing else is used in its place.
+
+**Without pointing.** A whole request for the canvas can also say its thing by name ("xóa ảnh biển"), by order or size ("open
+the third one", "xóa ảnh to nhất"), by a corner, by what stands next to it ("the photo next to this one") or as "nó" and "the
+other one". Every word of the name has to fit the thing, so a sentence that is about something else goes to Clark. Only a
+person can take things off the canvas or undo, so Clark is told to say how instead of trying.
+
+**Changing one's mind.** In "xóa cái bên trái, à nhầm, cái bên phải" only the last one is meant. "Thôi khỏi" and "never mind" at the
+end leave everything as it was. For two minutes after a sentence changed the canvas, "hoàn tác" or "undo" in the same
+conversation takes that back, and "à không, cái bên phải" takes it back and does it to the right one: the intent then carries
+`canvasInstead: true`. At any other time "hoàn tác trên canvas" and "undo on the canvas" do it.
 
 A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data
 about those things. A remark that asks for nothing to be done, such as "cái này khó thật", tells Clark what is selected
@@ -1079,6 +1090,10 @@ corrected name is a spelling the owner put right and the one approved project it
   beside a request to translate, sum up or answer it. While learning is not on, the owner also has to ask for it. "Do not
   remember this" holds for that message, and right after a message it holds for the one before: a note just kept from it
   is removed.
+- **Forgotten by saying what it is about.** "Forget that I like tea", "delete the note about tea" and "quên chuyện mình thích
+  trà đi", said or typed, remove the one note that says all of it, and the reply shows which. When several could be meant,
+  nothing goes and they are named. A single loose word ("forget the deadline") is asked about first. This is the host's own
+  answer to the person: no model is asked, and Clark cannot remove a note.
 - **A password or key is never kept.** `remember` cuts it out before anything is stored. Learning, Settings and an import
   leave out the whole sentence, and do the same for an e-mail address, a phone number or a private folder. One said in
   plain words ("my PIN is ...") is refused by `remember` and learning; Settings and an import recognise only its shape.

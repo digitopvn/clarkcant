@@ -377,6 +377,9 @@ export function decideAppIntent(
     if (!found.ok) return text !== undefined && found.unsettled === true ? { kind: "none" } : { kind: "refused", say: found.say };
     themed = { ...themed, intent: found.intent, readBack: found.readBack };
   }
+  if (themed.kind === "intent" && themed.intent.kind === "canvas.undo" && (input.request.source === "agent" || input.request.source === "voice-agent")) {
+    return { kind: "refused", say: locale === "en" ? "Only you can undo a change you made on your canvas." : "Chỉ bạn mới hoàn tác được thay đổi của mình trên canvas." };
+  }
   if (themed.kind === "intent" && themed.intent.canvasItemIds !== undefined) {
     if (input.request.source === "agent" || input.request.source === "voice-agent") {
       return { kind: "refused", say: locale === "en" ? "Only you can point at things on your canvas, so I have not changed anything." : "Chỉ bạn mới chỉ vào các mục trên canvas của mình, nên tôi chưa thay đổi gì cả." };

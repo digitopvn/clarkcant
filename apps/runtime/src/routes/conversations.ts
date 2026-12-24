@@ -137,7 +137,7 @@ import { resourceProfilePolicy } from "../service-host.ts";
 import { WorkAbort, nodeWork } from "../work-supervisor.ts";
 import { folderRetryId, isProjectToken, projectCorrection, verifiedLookupId } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
-import { nameOfferTurn } from "../heard-name-offer.ts";
+import { rememberedTurn } from "../memory-forget-turn.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { meantByTurn, type MeantTurn, type TargetMarks } from "../scene-grounding/index.ts";
@@ -215,6 +215,8 @@ export type ConversationServices = Pick<
   | "browser"
   | "conductor"
   | "machineRoots"
+  // A note forgotten by a typed sentence also leaves the model sessions that were given it.
+  | "memorySessions"
   | "search"
   | "jev"
   | "projects"
@@ -1286,7 +1288,7 @@ async function readSentMessage(
   const alias = projectAliasTurn(services, principal.principalId, conversationId, text, input.references, input.origin === "person" && !attachedFiles);
   if (alias) return { kind: "message", attachmentRefs: attachments.refs, resolve: alias.alias,
     ...(alias.checkCorrection && { checkCorrection: alias.checkCorrection }) };
-  const named = input.origin === "person" && !attachedFiles ? nameOfferTurn(services, conversationId, text).resolveAccepted : undefined;
+  const named = input.origin === "person" && !attachedFiles ? rememberedTurn(services, conversationId, text).resolveAccepted : undefined;
   if (named) return { kind: "message", attachmentRefs: attachments.refs, resolve: named };
   const addition = editAdditionTurn(services, principal.principalId, conversationId, text);
   if (addition) return { kind: "message", attachmentRefs: attachments.refs, resolve: addition };

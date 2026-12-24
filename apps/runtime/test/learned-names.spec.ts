@@ -16,6 +16,7 @@ import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { learnedNameDeps, nameOfferTurn } from "../src/heard-name-offer.ts";
 import { adoptSavedAliases, changeName, correctHeardName, forgetName, listNames, writeName } from "../src/learned-names.ts";
+import { projectCorrection } from "../src/local-project-turn.ts";
 import { exportMemory, importMemory } from "../src/memory-control.ts";
 import { projectAliases } from "../src/project-aliases.ts";
 import { indexDirectoryPath } from "../src/project-finder.ts";
@@ -210,6 +211,83 @@ describe("answering the offer", () => {
     const again = await teach();
     expect(again).toContain("Trong cuộc trò chuyện này, “Clark Can” là clarkcant.");
     expect(again).not.toContain("nhớ tên này");
+  });
+
+  it.each([
+    "nhầm rồi, clarkcant", "ý là clarkcant", "không phải Clark Can mà là clarkcant", "mình nói clarkcant cơ", "clarkcant chứ không phải Clark Can",
+    "y toi la clarkcant", "no, I said clarkcant", "sorry, clarkcant", "not Clark Can, clarkcant",
+  ])("takes “%s” as the correction it is", async (words) => {
+    repository("clarkcant");
+    expect(await say("Tìm dự án Clark Can.")).toContain("chưa xác minh");
+    expect(await say(words)).toContain("Trong cuộc trò chuyện này, “Clark Can” là clarkcant.");
+  });
+
+  it("does not verify the very project it is told is wrong", () => {
+    repository("clarkcant");
+    const at = services.conductor.now();
+    const input = { text: "không phải clarkcant", principal: { kind: "user", principalId: services.runtime.identity.ownerPrincipalId, nodeId: services.conductor.nodeId }, origin: "person", surface: "voice" } as const;
+    const prompt = { scope: "msg_project_retry", messageId: `msg_project_retry_${at}`, explicitOnly: false } as const;
+    expect(projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, here, input, prompt)).toBeUndefined();
+    expect(projectCorrection(services.projects, services.runtime.identity.ownerPrincipalId, here, { ...input, text: "không phải, clarkcant" }, prompt)).toMatchObject({ name: "clarkcant" });
+  });
+
+  it.each([
+    ["Ừ, nhớ đi", { scope: "node", state: "kept" }], ["Nhớ tên này giùm mình nhé", { scope: "node", state: "kept" }], ["yes, remember it", { scope: "node", state: "kept" }],
+    ["Chỉ ở đây thôi", { scope: "conversation", state: "kept" }], ["Dùng tên này ở đây thôi", { scope: "conversation", state: "kept" }],
+  ])("keeps it as “%s” says, said right after the offer", async (words, kept) => {
+    repository("clarkcant");
+    await teach();
+    await say(words);
+    expect(listNames(deps())).toMatchObject([kept]);
+  });
+
+  it.each(["Thôi khỏi nhớ", "Quên đi", "Đừng nhớ", "forget it", "quên cái tên này đi", "đừng gọi clarkcant là Clark Can nữa"])("drops it at “%s”", async (words) => {
+    repository("clarkcant");
+    await teach();
+    expect(await say(words)).toContain("Đã quên. “Clark Can” không còn là clarkcant.");
+    expect(listNames(deps())).toEqual([]);
+  });
+
+  it("goes from kept everywhere to only here to forgotten, by its name and from another conversation, said or typed", async () => {
+    repository("clarkcant");
+    await teach();
+    await say("nhớ tên này");
+    expect(await say("Chỉ dùng tên Clark Can ở đây thôi", { conversationId: elsewhere })).toContain("chỉ trong cuộc trò chuyện này");
+    expect(listNames(deps())).toMatchObject([{ heard: "Clark Can", scope: "conversation", sourceConversationId: elsewhere }]);
+    expect(await say("Tìm dự án Clark Can.", { conversationId: elsewhere })).toContain("Đã tìm thấy");
+    expect(await say("Tìm dự án Clark Can.")).toContain("chưa xác minh");
+    expect(await type("quên tên Clark Can đi")).toBe("Đã quên. “Clark Can” không còn là clarkcant.");
+    expect(listNames(deps())).toEqual([]);
+    expect(await say("Tìm dự án Clark Can.", { conversationId: elsewhere })).toContain("chưa xác minh");
+  });
+
+  it("learns a name the owner spells out, for the one project that has the other name", async () => {
+    repository("clarkcant");
+    expect(await type("nhớ Clark Can là clarkcant")).toContain("Đã ghi nhớ. Trên máy này, “Clark Can” là clarkcant");
+    expect(listNames(deps())).toMatchObject([{ heard: "Clark Can", scope: "node", state: "kept", works: "yes" }]);
+    // No such project: the sentence is for Clark, who may keep it as a note.
+    expect(nameOfferTurn(services, here, "nhớ Lan là kế toán")).toEqual({});
+  });
+
+  it("says which names it keeps, and what each one is worth now", async () => {
+    repository("clarkcant");
+    expect(await say("Bạn nhớ những tên nào?")).toContain("Mình chưa nhớ tên nào");
+    await teach();
+    await say("nhớ tên này");
+    const said = await say("Bạn nhớ những tên nào?", { conversationId: elsewhere });
+    expect(said).toContain("“Clark Can” là clarkcant (mọi cuộc trò chuyện)");
+    expect(said).toContain("Cài đặt");
+    services.projects.roots = () => [];
+    expect(await type("liệt kê các tên bạn đã nhớ")).toContain("hiện không dùng được");
+  });
+
+  it("takes a bare “nhớ đi” only for a name that was just offered", async () => {
+    repository("clarkcant");
+    expect(nameOfferTurn(services, here, "ừ nhớ đi")).toEqual({});
+    await teach();
+    await say("Tìm dự án clarkcant.");
+    expect(nameOfferTurn(services, here, "ừ nhớ đi")).toEqual({});
+    expect(nameOfferTurn(services, here, "quên đi")).toEqual({});
   });
 
   it("leaves the same words to Clark when no name was corrected here", () => {

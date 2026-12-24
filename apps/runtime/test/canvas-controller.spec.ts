@@ -195,6 +195,29 @@ describe("arranging and taking it back", () => {
     expect(canvas.getState().store?.refused).toEqual([]);
   });
 
+  it("takes back what a sentence did, and what was meant instead goes in its place", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    const { canvas, titled, items, synced } = on;
+    const titles = () => items().map((item) => item.title);
+
+    await canvas.run({ kind: "canvas.remove", canvasItemIds: [titled("Một").itemId] });
+    expect(await canvas.run({ kind: "canvas.undo" })).toBe(vi_["canvas.said.undone"]);
+    expect(titles().sort()).toEqual(["Ba", "Hai", "Một"]);
+
+    await canvas.run({ kind: "canvas.remove", canvasItemIds: [titled("Hai").itemId] });
+    await canvas.run({ kind: "canvas.remove", canvasItemIds: [titled("Ba").itemId], canvasInstead: true });
+    await synced();
+    expect(titles()).toContain("Hai");
+    expect(titles()).not.toContain("Ba");
+    // Moved by hand since: that is not what the sentence did, so it stays.
+    const { position } = titled("Hai");
+    canvas.move([titled("Hai").itemId], 50, 0);
+    await canvas.run({ kind: "canvas.focus", canvasItemId: titled("Hai").itemId, canvasInstead: true });
+    expect(titled("Hai").position).toEqual({ x: position.x + 50, y: position.y });
+    expect(titles()).toContain("Ba");
+  });
+
   it("does not take back what somebody changed since", async () => {
     const desktop = await opened();
     await withNotes(desktop, "Chung");
