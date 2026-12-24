@@ -261,7 +261,9 @@ export function recordRunActivity(input: {
     watch() {
       if (closed || copy === undefined || poll !== undefined) return;
       poll = setInterval(() => {
-        if (reading === undefined && Date.now() >= restUntil) look();
+        // A run can outlast the node's store, and then there is nowhere to put what would be read.
+        if (!db.isOpen) clearInterval(poll);
+        else if (reading === undefined && Date.now() >= restUntil) look();
       }, CHANGES_EVERY_MS);
       poll.unref();
     },
