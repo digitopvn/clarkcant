@@ -306,6 +306,34 @@ test("the squares on one of several pictures never come to be on another that is
 });
 
 // A phone lists the work instead of laying it out, so the smallest screen with a canvas under a finger is a tablet.
+test("numbers put up while the view is still moving are on everything it comes to rest on", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, ...Array.from({ length: 20 }, (_, at) => note(`w${String(at)}`, `Ghi chú ${String(at + 1)}`, (at % 5) * 900, Math.floor(at / 5) * 700)));
+  await page.locator("[data-canvas-stage]").focus();
+  for (let step = 0; step < 8; step += 1) await page.keyboard.press("+");
+  await expect(page.locator(".cc-canvas-world")).not.toHaveAttribute("data-gliding");
+  // One after the other, as fast as two sentences or two keys can come.
+  await page.evaluate(async () => {
+    document.querySelector<HTMLElement>("[data-canvas-tool='overview']")?.click();
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    document.querySelector<HTMLElement>("[data-canvas-tool='number']")?.click();
+  });
+  await expect(numbers(page)).toHaveCount(20);
+});
+
+test("in the list there is one set of numbers at a time", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, note("a", "Thực đơn", 0), note("b", "Khách mời", 300));
+  await page.locator("[data-canvas-tool='list']").click();
+  const own = page.locator(".cc-canvas-row-number").first();
+  await expect(own).toBeVisible();
+  await page.locator("[data-canvas-tool='number']").click();
+  await expect(numbers(page)).toHaveCount(2);
+  await expect(own).toBeHidden();
+  await page.keyboard.press("Escape");
+  await expect(own).toBeVisible();
+});
+
 test.describe("on a tablet held upright", () => {
   test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true });
 
