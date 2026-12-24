@@ -57,6 +57,11 @@ export interface VirtualTranscriptProps {
   loadOlder: () => Promise<void>;
   /** Told which messages are mounted, whenever that changes, so only their presentation is read. */
   onPresentChange: (messageIds: readonly string[]) => void;
+  /**
+   * Messages known to have just arrived, for a caller that shows only part of the conversation: the list alone cannot tell
+   * then, because the message before them may not be in it.
+   */
+  arrivals?: ReadonlySet<string>;
 }
 
 /** The mounted row holding `node`, by its id. */
@@ -164,6 +169,7 @@ function VirtualTranscriptComponent(props: VirtualTranscriptProps): ReactElement
      */
   }
   rendered.current = { tail: ids.at(-1), any: true };
+  if (props.arrivals !== undefined) for (const id of ids) if (props.arrivals.has(id) && !arrived.current.has(id)) arrive(id);
 
   const keep = useMemo(() => {
     const indices = new Set<number>([ids.length - 1]);

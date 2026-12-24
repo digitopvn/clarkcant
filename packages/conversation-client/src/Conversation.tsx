@@ -43,7 +43,9 @@ import { ConversationPinSurfaces } from "./ConversationPinSurfaces.tsx";
 import { ConversationLiveReplyRow } from "./ConversationLiveReplyRow.tsx";
 import { followScrollBehavior, scrollAsTranscript } from "./follow-bottom.ts";
 import { visibleVoiceReply } from "./live-reply.ts";
-import { JumpToLatest, VirtualTranscript } from "./VirtualTranscript.tsx";
+import { JumpToLatest } from "./VirtualTranscript.tsx";
+import { StageShell } from "./stage/stage-shell.tsx";
+import { StageTranscript } from "./stage/stage-transcript.tsx";
 import { SurfaceViewStoreProvider, createSurfaceViewStore } from "./surface-view-state.tsx";
 import { NoticeUndoRow } from "./NoticeUndoRow.tsx";
 import { useAppearance } from "./use-appearance.ts";
@@ -980,6 +982,22 @@ export function Conversation({
       {/* Focusable as a fallback target: when the control that opened the live view, or "Try now", is gone from
           the document, focus has to land somewhere meaningful rather than on the body. */}
       <div className="cc-body">
+        <StageShell
+          client={client}
+          compact={desktop.collapsed || compactSurface}
+          connection={connection.state}
+          listening={listening}
+          hero={heroPhase === "shown"}
+          working={busy || actionRunning || awaited}
+          orbProfile={orbProfile}
+          resolvedTheme={resolvedTheme}
+          onToggleScheme={applyThemeChoice}
+          model={modelAlias ?? activeModel?.id}
+          onOpenModel={() => void appIntents.openSettings("ai")}
+          onTalk={() => void talkFromHere(openVoice)}
+          onStop={stopConversation}
+          composerInput={composerInput}
+        />
         <div className="cc-scroll" ref={scroller} tabIndex={-1}>
           <ConversationHeroEmptyState
             localAction={localPhotos && !voiceOpen && !localPhotos.drafts.items.length && !localPhotos.drafts.invalid
@@ -995,8 +1013,9 @@ export function Conversation({
           {showTimeline && (
             <div className="cc-timeline" aria-live="polite" aria-relevant="additions">
               <SurfaceViewStoreProvider store={surfaceViews}>
-                <VirtualTranscript
+                <StageTranscript
                   key={conversationId ?? ""}
+                  pending={pendingUser !== undefined}
                   messages={blocks}
                   renderSurface={renderChatSurface}
                   blockActions={blockActions}

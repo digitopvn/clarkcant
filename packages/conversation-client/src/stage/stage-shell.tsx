@@ -1,0 +1,361 @@
+/**
+ * The stage layout around the conversation: the Orb in the middle, the header's extra controls, the command bar's Stop and
+ * the chat drawer.
+ *
+ * It holds no conversation state of its own. History, the draft, pins, the canvas and running work stay with the
+ * conversation, so switching layouts or closing the drawer changes what is on screen and nothing else.
+ */
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactElement, type RefObject } from "react";
+import { createPortal } from "react-dom";
+
+import type { ResolvedColorScheme } from "@clarkcant/contracts";
+
+import type { GatewayClient } from "../api.ts";
+import { useT } from "../i18n/locale-context.tsx";
+import { OrbAura, type OrbAuraState, type OrbSatellite } from "../orb-aura.tsx";
+import { Orb } from "../Orb.tsx";
+import type { ResolvedOrbProfile } from "../orb-profile.ts";
+import type { ConnectionState } from "../use-connection-status.ts";
+import { ORB_RADIUS } from "../use-hero-orb-layout.ts";
+import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
+import { followStagePalette, installStageLayout } from "./stage-sheets.ts";
+
+export interface StageShellProps {
+  client: GatewayClient;
+  /** The window is the Orb or the voice bar, which have their own surfaces. */
+  compact: boolean;
+  connection: ConnectionState;
+  listening: boolean;
+  /** Nothing has been said yet, so the Orb is all there is to look at. */
+  hero: boolean;
+  /** Something this conversation started is running, so it can be stopped. */
+  working: boolean;
+  orbProfile: ResolvedOrbProfile | undefined;
+  resolvedTheme: ResolvedColorScheme;
+  onToggleScheme: (scheme: ResolvedColorScheme) => void;
+  model: string | undefined;
+  onOpenModel: () => void;
+  onTalk: () => void;
+  /** The conversation's own stop: the reply being written and the actions running in this conversation. */
+  onStop: () => void;
+  composerInput: RefObject<HTMLTextAreaElement | null>;
+}
+
+export function StageShell(props: StageShellProps): ReactElement {
+  const layout = useShownShell();
+  const [shell, setShell] = useState<HTMLDivElement | null>(null);
+  const anchor = useCallback((node: HTMLSpanElement | null) => {
+    setShell(node?.closest<HTMLDivElement>(".cc-shell") ?? null);
+  }, []);
+  const { client } = props;
+
+  useEffect(() => {
+    loadShell(client).catch(() => {
+      // The layout remembered on this device stays; the Settings row reports a node that cannot answer.
+    });
+  }, [client]);
+
+  return (
+    <>
+      <span ref={anchor} hidden />
+      {layout === "stage" && !props.compact && shell !== null ? <Stage {...props} shell={shell} /> : null}
+    </>
+  );
+}
+
+/**
+ * How wide the Orb is: large on an empty stage, smaller once there is a turn under it so its results have room, and small
+ * beside an open chat.
+ */
+function orbDiameter(chatOpen: boolean, hero: boolean): number {
+  if (chatOpen) return 104;
+  if (typeof window === "undefined") return 240;
+  const [largest, ofHeight, ofWidth] = hero ? [240, 0.27, 0.5] : [176, 0.2, 0.42];
+  return Math.round(Math.max(112, Math.min(largest, window.innerHeight * ofHeight, window.innerWidth * ofWidth)));
+}
+
+function useOrbDiameter(chatOpen: boolean, hero: boolean): number {
+  const [diameter, setDiameter] = useState(() => orbDiameter(chatOpen, hero));
+  useLayoutEffect(() => {
+    const measure = (): void => setDiameter(orbDiameter(chatOpen, hero));
+    measure();
+    window.addEventListener("resize", measure);
+    return () => window.removeEventListener("resize", measure);
+  }, [chatOpen, hero]);
+  return diameter;
+}
+
+/** The work running behind the conversation, one satellite each. */
+function useRunningWork(client: GatewayClient): readonly OrbSatellite[] {
+  const [running, setRunning] = useState<readonly OrbSatellite[]>([]);
+  useEffect(() => {
+    let following = true;
+    const load = (): void => {
+      client
+        .backgroundSessions()
+        .then(({ sessions }) => {
+          const next = sessions
+            .filter((session) => session.status === "running")
+            .map((session) => ({ id: session.sessionId, color: "var(--cc-accent)" }));
+          if (following) setRunning((current) => (current.map((entry) => entry.id).join() === next.map((entry) => entry.id).join() ? current : next));
+        })
+        .catch(() => {
+          // Nothing to orbit when the node cannot say what is running.
+        });
+    };
+    load();
+    const timer = setInterval(load, 5000);
+    return () => {
+      following = false;
+      clearInterval(timer);
+    };
+  }, [client]);
+  return running;
+}
+
+interface Targets {
+  model: Element | null;
+  theme: Element | null;
+  chat: Element | null;
+  composer: Element | null;
+}
+
+const NO_TARGETS: Targets = { model: null, theme: null, chat: null, composer: null };
+
+function applePlatform(): boolean {
+  return typeof navigator !== "undefined" && /mac|iphone|ipad|ipod/i.test(navigator.platform);
+}
+
+function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement }): ReactElement {
+  const { client, connection, listening, working, composerInput } = props;
+  const t = useT();
+  const [chatOpen, setChatOpen] = useState(false);
+  const [targets, setTargets] = useState<Targets>(NO_TARGETS);
+  const satellites = useRunningWork(client);
+  const diameter = useOrbDiameter(chatOpen, props.hero);
+  const pointer = useRef<HTMLElement | null>(shell);
+  pointer.current = shell;
+  const chatButton = useRef<HTMLButtonElement>(null);
+  const opener = useRef<Element | null>(null);
+  const wasOpen = useRef(false);
+
+  const openChat = useCallback((): void => {
+    opener.current = document.activeElement;
+    setChatOpen(true);
+  }, []);
+  const closeChat = useCallback((): void => setChatOpen(false), []);
+
+  // Marked on the shell for the layout rules, and on the root for the palette, which the whole page is drawn in.
+  const said = t("stage.said");
+  useLayoutEffect(() => {
+    installStageLayout();
+    shell.dataset.experience = "stage";
+    document.documentElement.dataset.ccExperience = "stage";
+    shell.style.setProperty("--cc-stage-said", JSON.stringify(said));
+    const stopPalette = followStagePalette(() => loadShell(client).then((preferences) => preferences.codeFontChosen));
+    return () => {
+      stopPalette();
+      delete shell.dataset.experience;
+      delete document.documentElement.dataset.ccExperience;
+      shell.style.removeProperty("--cc-stage-said");
+    };
+  }, [client, said, shell]);
+
+  useLayoutEffect(() => {
+    shell.dataset.stageChat = chatOpen ? "open" : "closed";
+    showStageView({ active: true, chatOpen });
+  }, [chatOpen, shell]);
+  useLayoutEffect(
+    () => () => {
+      delete shell.dataset.stageChat;
+      showStageView({ active: false, chatOpen: false });
+    },
+    [shell],
+  );
+
+  // The header's slots and the composer are drawn by the conversation; they are looked for after every render.
+  useLayoutEffect(() => {
+    const next: Targets = {
+      model: shell.querySelector('[data-stage-slot="start"]'),
+      theme: shell.querySelector('[data-stage-slot="theme"]'),
+      chat: shell.querySelector('[data-stage-slot="end"]'),
+      composer: shell.querySelector(".cc-composer-shell"),
+    };
+    setTargets((current) =>
+      current.model === next.model && current.theme === next.theme && current.chat === next.chat && current.composer === next.composer
+        ? current
+        : next,
+    );
+  });
+
+  // Focus goes into the drawer with it, and back to where it was opened from when it closes.
+  useEffect(() => {
+    if (chatOpen) {
+      wasOpen.current = true;
+      const frame = requestAnimationFrame(() => {
+        const scroller = shell.querySelector(".cc-scroll");
+        if (scroller !== null) scroller.scrollTop = scroller.scrollHeight;
+        composerInput.current?.focus({ preventScroll: true });
+      });
+      return () => cancelAnimationFrame(frame);
+    }
+    if (!wasOpen.current) return undefined;
+    wasOpen.current = false;
+    const from = opener.current;
+    const target = from instanceof HTMLElement && from.isConnected && from !== document.body ? from : chatButton.current;
+    target?.focus({ preventScroll: true });
+    return undefined;
+  }, [chatOpen, composerInput, shell]);
+
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.defaultPrevented || event.isComposing) return;
+      const from = event.target instanceof Element ? event.target : null;
+      // A dialog over the stage keeps its own keys and its focus.
+      if (from?.closest('[role="dialog"]') != null) return;
+      if (event.key === "Escape") {
+        if (chatOpen && (from === document.body || from?.closest(".cc-scroll, .cc-composer-wrap, .cc-onstage-chat-head") != null)) {
+          event.preventDefault();
+          closeChat();
+        }
+        return;
+      }
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) return;
+      const key = event.key.toLowerCase();
+      if (key === "j") {
+        event.preventDefault();
+        if (chatOpen) closeChat();
+        else openChat();
+      } else if (key === "k") {
+        event.preventDefault();
+        composerInput.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [chatOpen, closeChat, composerInput, openChat]);
+
+  const offline = connection !== "ready" && connection !== "connecting";
+  const orbState: OrbAuraState = offline ? "off" : listening ? "listening" : working ? "working" : "idle";
+  const canvasSize = Math.round(diameter / ORB_RADIUS);
+  const apple = applePlatform();
+  const dark = props.resolvedTheme === "dark";
+
+  return (
+    <>
+      <div className="cc-onstage-top" data-stage-top="true">
+        <div className="cc-onstage-orb" style={{ width: diameter, height: diameter } satisfies CSSProperties}>
+          <OrbAura state={orbState} satellites={satellites}>
+            <Orb
+              size={canvasSize}
+              layoutScale={canvasSize}
+              radius={ORB_RADIUS}
+              label=""
+              maxPixelRatio={1.25}
+              pointerTarget={pointer}
+              {...(props.orbProfile === undefined ? {} : { profile: props.orbProfile })}
+            />
+          </OrbAura>
+          <button type="button" className="cc-onstage-talk" data-stage-talk="true" aria-label={t("stage.orb.talk")} title={t("stage.orb.talk")} onClick={props.onTalk} />
+        </div>
+        <p className="cc-onstage-status" role="status" data-stage-status={orbState}>
+          {offline ? t("stage.orb.offline") : working ? t("stage.orb.working") : ""}
+        </p>
+      </div>
+
+      {chatOpen && (
+        <div className="cc-onstage-chat-head" data-stage-chat-head="true">
+          <div>
+            <h2>{t("stage.chat")}</h2>
+            <p>{t("stage.chat.subtitle")}</p>
+          </div>
+          <button type="button" className="cc-icon-btn" data-stage-chat-close="true" aria-label={t("stage.chat.close")} title={t("stage.chat.close")} onClick={closeChat}>
+            <svg className="cc-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" aria-hidden="true">
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </div>
+      )}
+
+      {targets.model !== null && props.model !== undefined &&
+        createPortal(
+          <button
+            type="button"
+            className="cc-onstage-model"
+            data-stage-model="true"
+            aria-label={t("stage.model").replace("{model}", props.model)}
+            title={t("stage.model").replace("{model}", props.model)}
+            onClick={props.onOpenModel}
+          >
+            {props.model}
+          </button>,
+          targets.model,
+        )}
+      {targets.theme !== null &&
+        createPortal(
+          <button
+            type="button"
+            className="cc-icon-btn"
+            data-stage-theme="true"
+            aria-label={dark ? t("stage.theme.toLight") : t("stage.theme.toDark")}
+            title={dark ? t("stage.theme.toLight") : t("stage.theme.toDark")}
+            onClick={() => props.onToggleScheme(dark ? "light" : "dark")}
+          >
+            <svg className="cc-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              {dark ? (
+                <>
+                  <circle cx="12" cy="12" r="4" />
+                  <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" />
+                </>
+              ) : (
+                <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" />
+              )}
+            </svg>
+          </button>,
+          targets.theme,
+        )}
+      {targets.chat !== null &&
+        createPortal(
+          <button
+            type="button"
+            ref={chatButton}
+            className="cc-onstage-chat"
+            data-stage-chat-toggle="true"
+            aria-expanded={chatOpen}
+            aria-keyshortcuts={apple ? "Meta+J" : "Control+J"}
+            onClick={() => (chatOpen ? closeChat() : openChat())}
+          >
+            {t("stage.chat")}
+            <kbd aria-hidden="true">{apple ? "⌘J" : "Ctrl J"}</kbd>
+          </button>,
+          targets.chat,
+        )}
+      {!chatOpen && targets.composer !== null &&
+        createPortal(
+          <>
+            <span className="cc-onstage-kbd" aria-hidden="true">
+              {apple ? "⌘K" : "Ctrl K"}
+            </span>
+            <span className="cc-onstage-divider" aria-hidden="true" />
+            <button
+              type="button"
+              className="cc-onstage-stop"
+              data-stage-stop="true"
+              aria-label={t("stage.stop.label")}
+              disabled={!working}
+              onClick={() => {
+                props.onStop();
+                composerInput.current?.focus();
+              }}
+            >
+              <svg width="11" height="11" viewBox="0 0 12 12" aria-hidden="true">
+                <rect x="1.5" y="1.5" width="9" height="9" rx="2" fill="none" stroke="currentColor" strokeWidth="1.6" />
+              </svg>
+              {t("stage.stop")}
+            </button>
+          </>,
+          targets.composer,
+        )}
+    </>
+  );
+}
