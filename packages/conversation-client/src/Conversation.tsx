@@ -517,7 +517,16 @@ export function Conversation({
   const openVoiceNow = useRef(openVoice);
   openVoiceNow.current = openVoice;
   const photoVoice = useMemo<PhotoVoiceClient>(
-    () => ({ openVoiceSession: (options) => client.openVoiceSession(options), talk: (open) => void talk(() => (open() ? undefined : openVoiceNow.current())), onMicrophone: setPhotoMicrophone }),
+    () => ({
+      openVoiceSession: (options) => client.openVoiceSession(options),
+      talk: (open) => {
+        // Closing the photo while the node is still being asked takes the press back. Only "go on here", pressed on the
+        // question after that, is a wish to talk without the photo.
+        let pressed = true;
+        void talk(() => (open() || pressed ? undefined : openVoiceNow.current())).finally(() => void (pressed = false));
+      },
+      onMicrophone: setPhotoMicrophone,
+    }),
     [client, talk],
   );
   closeVoice.current = () => setVoiceOpen(false);
