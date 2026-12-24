@@ -223,6 +223,33 @@ test("the silent Orb restores the same draft and uploaded file without asking fo
   expect(await windowCalls(page)).toEqual([["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }]]);
 });
 
+test("a question about another screen opens the small voice window, which has no room for it", async ({ page }) => {
+  await installBridge(page, "current");
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+  });
+  let phoneTalks = false;
+  await page.route("**/workspace/screens/*", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    const response = await route.fetch();
+    const answer = await response.json() as { others: unknown[] };
+    const phone = { shape: "phone", attended: true, conversationId: null, voice: true, seenAt: new Date().toISOString() };
+    await route.fulfill({ response, json: { ...answer, others: phoneTalks ? [phone] : [] } });
+  });
+  await openApp(page);
+  await page.locator("button[data-voice-open]").click();
+  const again = page.locator("[data-voice-try-again]");
+  await expect(again).toBeVisible();
+  await page.locator("[data-desktop-compact]").press("Enter");
+  await page.setViewportSize({ width: 148, height: 148 });
+  phoneTalks = true;
+  await again.press("Enter");
+  await expect.poll(() => windowCalls(page)).toContainEqual(["setCompactMode", { type: "expand" }]);
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(page.locator("[data-screens-notice='asking']")).toBeVisible();
+  await expect(again, "nothing started").toBeVisible();
+});
+
 test("the silent Orb opens Settings by keyboard and returns focus without starting capture", async ({ page }) => {
   let voiceSockets = 0;
   page.on("websocket", (socket) => { if (new URL(socket.url()).pathname === "/voice") voiceSockets += 1; });

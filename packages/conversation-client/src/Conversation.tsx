@@ -481,8 +481,8 @@ export function Conversation({
 
   /** Whether a notice could be shown outside this page, kept by the hook that shows them. */
   const canNotify = useRef(false);
-  /** The voice view is open and neither hears nor speaks, so the person is not talking here. */
-  const [voiceSilent, setVoiceSilent] = useState(false);
+  /** The voice view is open and its session failed or ended, so the person is not talking here. */
+  const [voiceOver, setVoiceOver] = useState(false);
   /** The microphone of the photo editor, which is a talk like any other. */
   const [photoMicrophone, setPhotoMicrophone] = useState<PhotoMicrophone>();
   /** The one that was closed because the person went on elsewhere: "go on here" is about that photo, while it is open. */
@@ -491,7 +491,7 @@ export function Conversation({
     client,
     clientId: canvas.clientId,
     conversationId,
-    voice: voiceOpening || (voiceOpen && !voiceSilent) || photoMicrophone !== undefined,
+    voice: voiceOpening || (voiceOpen && !voiceOver) || photoMicrophone !== undefined,
     canNotify,
     onLetGo: () => {
       photoLeft.current = photoMicrophone;
@@ -574,6 +574,12 @@ export function Conversation({
   }, [followsBottomNow, live, pendingUser, scroller, timeline, voiceReply]);
 
   const desktop = useDesktopWindow();
+  const askedAbout = screens.asking;
+  const { ask: askWindow, collapsed: windowCollapsed } = desktop;
+  useEffect(() => {
+    // The small Orb window has no room for a question, and a press that shows nothing looks like one that did nothing.
+    if (askedAbout !== undefined && windowCollapsed) askWindow({ type: "expand" });
+  }, [askWindow, askedAbout, windowCollapsed]);
   const orbSettings = useRef<HTMLButtonElement>(null);
   const [settingsVoiceHost, setSettingsVoiceHost] = useState<HTMLDivElement | null>(null);
   const switchGuard = {
@@ -1258,7 +1264,7 @@ export function Conversation({
           trayNow={trayNow}
           onFiles={contextTray.addFiles}
           onMicrophone={onMicrophone}
-          onSilent={setVoiceSilent}
+          onOver={setVoiceOver}
           askFirst={askFirst}
           answer={
             answered === undefined ? undefined : (

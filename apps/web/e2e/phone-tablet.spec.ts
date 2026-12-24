@@ -184,34 +184,53 @@ test("a press right after another screen opened its microphone asks first, befor
   await expect(phone.page.locator("[data-voice-end]"), "the phone was not cut off").toBeVisible();
 });
 
-test("a voice view whose microphone is off does not hold the talk, and turning it on again asks", async ({ browser }) => {
+test("a voice view that failed does not hold the talk, and one whose microphone is off does", async ({ browser }) => {
   const home = await ownNode("silenced");
   const desktop = await open(browser, home, "desktop");
   await send(desktop.page, SHORT);
   await expect(desktop.page.locator("[data-role='assistant']").last()).toContainText(TALK);
   const phone = await open(browser, home, "phone");
+  const microphone = (allowed: boolean): Promise<void> => desktop.page.evaluate((given) => {
+    const media = navigator.mediaDevices as { getUserMedia: unknown; __real?: unknown };
+    media.__real ??= media.getUserMedia;
+    media.getUserMedia = given ? media.__real : () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+  }, allowed);
+  const shell = desktop.page.locator(".cc-shell");
+  await microphone(false);
+  const over = desktop.page.waitForResponse((response) => response.request().method() === "PUT" && response.request().postData()?.includes('"voice":false') === true);
   await desktop.page.locator("button[data-voice-open='true']").click();
-  await expect(desktop.page.locator("[data-voice-state='listening']")).toBeVisible();
-  await expect(desktop.page.locator(".cc-shell")).toHaveAttribute("data-agent-state", "listening");
-  const said = desktop.page.waitForResponse((response) => response.request().method() === "PUT" && response.request().postData()?.includes('"voice":false') === true);
-  await desktop.page.locator("[data-voice-mute]").click();
-  await said;
-  await expect(desktop.page.locator(".cc-shell")).toHaveAttribute("data-agent-state", "idle");
+  const again = desktop.page.locator("[data-voice-try-again]");
+  await expect(again).toBeVisible();
+  await over;
+  await expect(shell).toHaveAttribute("data-agent-state", "idle");
 
-  // Nobody is asked about a screen that does not hear.
+  // Nobody is asked about a screen that has no voice conversation.
   await phone.page.locator("button[data-voice-open='true']").tap();
   await expect(phone.page.locator("[data-voice-state='listening']")).toBeVisible();
   await expect(phone.page.locator("[data-screens-notice]")).toHaveCount(0);
-  await expect(desktop.page.locator("[data-voice-end]"), "its view is as it was left").toBeVisible();
+  await expect(again, "its view is as it was left").toBeVisible();
 
-  await desktop.page.locator("[data-voice-mute]").click();
+  // Starting again there is a press like the first.
+  await microphone(true);
+  await again.click();
   const asking = desktop.page.locator("[data-screens-notice='asking']");
   await expect(asking).toBeVisible();
-  await expect(desktop.page.locator("[data-voice-mute]"), "still off until the person chose").toHaveAttribute("data-muted", "true");
+  await expect(again, "nothing starts until the person chose").toBeVisible();
   await asking.locator("[data-screens-here]").click();
   await expect(phone.page.locator("[data-screens-notice='moved']")).toBeVisible({ timeout: 15_000 });
-  await expect(desktop.page.locator("[data-voice-mute]")).toHaveAttribute("data-muted", "false", { timeout: 15_000 });
-  await expect(desktop.page.locator("[data-voice-state='listening']")).toBeVisible();
+  await expect(desktop.page.locator("[data-voice-state='listening']")).toBeVisible({ timeout: 15_000 });
+  await expect(shell).toHaveAttribute("data-agent-state", "listening");
+
+  // With its microphone off it does not listen, and says so. The conversation is still there, so the phone asks for it.
+  await desktop.page.locator("[data-voice-mute]").click();
+  await expect(shell).toHaveAttribute("data-agent-state", "idle");
+  await phone.page.locator("[data-screens-stay]").tap();
+  await phone.page.locator("button[data-voice-open='true']").tap();
+  const phoneAsks = phone.page.locator("[data-screens-notice='asking']");
+  await expect(phoneAsks).toBeVisible();
+  await phoneAsks.locator("[data-screens-here]").tap();
+  await expect(desktop.page.locator("[data-screens-notice='moved']")).toBeVisible({ timeout: 15_000 });
+  await expect(phone.page.locator("[data-voice-state='listening']")).toBeVisible({ timeout: 15_000 });
 });
 
 test("the photo's microphone asks first, holds the talk while it is on, and lets it go", async ({ browser }) => {
@@ -228,6 +247,8 @@ test("the photo's microphone asks first, holds the talk while it is on, and lets
   await phone.page.locator("button[data-voice-open='true']").tap();
   await expect(phone.page.locator("[data-voice-state='listening']")).toBeVisible();
 
+  // This microphone takes one instruction and closes, so the next one takes longer to say than the rest of the journey.
+  await api("POST", "/voice-fixture/words", { words: SHORT, seconds: 30 });
   // By keyboard: the question is drawn above the editor, and Tab goes round both.
   await microphone.press("Enter");
   const asking = desktop.page.locator("[data-screens-notice='asking']");

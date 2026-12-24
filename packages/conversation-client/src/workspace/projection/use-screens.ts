@@ -16,7 +16,7 @@ export type OpenTalk = () => Promise<string | undefined> | undefined | void;
 export interface Screens {
   /** Where the conversation went when it was taken over elsewhere, until it is put away. */
   movedTo: ScreenShape | undefined;
-  /** Another screen has the microphone, and the person was asked whether to go on here. */
+  /** Another screen has the voice conversation, and the person was asked whether to go on here. */
   asking: OtherScreen | undefined;
   taking: boolean;
   /** Open the microphone, unless another screen has it: then the person is asked first, and nothing is opened. */
@@ -33,7 +33,7 @@ export function useScreens(input: {
   client: GatewayClient;
   clientId: WorkspaceClientId;
   conversationId: string | undefined;
-  /** The microphone is open here, or about to be. */
+  /** The voice conversation is here, or about to be. */
   voice: boolean;
   /** Whether this page could show a notice outside itself, as last found out. */
   canNotify: RefObject<boolean>;

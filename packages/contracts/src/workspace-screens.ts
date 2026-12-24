@@ -40,7 +40,7 @@ export const screenReportSchema = z.strictObject({
   /** The person is at it: it is in front, has the keyboard or the last touch, and was used in the last few minutes. */
   attended: z.boolean(),
   conversationId: conversationIdSchema.nullable(),
-  /** Its microphone is open or about to be: Clark listens and speaks there. */
+  /** The voice conversation is there, or about to be, also while its microphone is off: another screen has to take it over. */
   voice: z.boolean(),
   /** Whether it could show a notice outside its own page now. One in front of the person needs none, and says no. */
   notifies: z.boolean(),
