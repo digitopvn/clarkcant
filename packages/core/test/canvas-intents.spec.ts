@@ -64,7 +64,7 @@ describe("a sentence about the canvas", () => {
 
   it("needs no name for the canvas while it is what the person looks at", () => {
     for (const [kind, sentences] of [
-      ["canvas.undo", ["hoàn tác", "hoàn tác đi", "Clark ơi hoàn tác giúp mình", "hoàn tác thao tác vừa rồi", "undo", "undo that please", "can you undo the last change", "put it back", "lấy lại mục vừa xóa"]],
+      ["canvas.undo", ["hoàn tác", "hoàn tác đi", "Clark ơi hoàn tác giúp mình", "hoàn tác thao tác vừa rồi", "undo", "undo that please", "can you undo the last change", "put it back"]],
       ["canvas.redo", ["redo", "redo that", "làm lại thay đổi vừa hoàn tác"]],
       ["canvas.arrange", ["sắp xếp lại", "sắp xếp lại các mục", "dọn gọn lại", "xếp lại mọi thứ gọn gàng", "tidy up", "tidy this up", "arrange everything", "clean things up"]],
       ["canvas.back", ["quay lại", "quay lại đi", "go back please", "back"]],

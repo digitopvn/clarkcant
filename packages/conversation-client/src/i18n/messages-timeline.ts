@@ -46,7 +46,7 @@ export const MESSAGES_TIMELINE_VI = {
   "blocks.artifact.expiredSince": " từ {at}",
   "blocks.artifact.size": "Kích thước",
   "blocks.artifact.type": "Loại",
-  "blocks.artifact.digest": "Digest",
+  "blocks.artifact.digest": "Mã kiểm tra",
   "blocks.artifact.createdAt": "Tạo lúc",
   "blocks.artifact.source": "Nguồn",
   "blocks.artifact.expiresAt": "Hết hạn",
@@ -136,7 +136,7 @@ export const MESSAGES_TIMELINE_VI = {
   "blocks.task.stop": "Dừng lại",
   "blocks.task.stoppedConfirmed": "Đã dừng. Không có việc nào đang chạy nên không còn gì đang chờ.",
   "blocks.task.stopRequested":
-    "Đã yêu cầu dừng. Nơi đang chạy việc này sẽ xác nhận khi nó thật sự dừng — trong lúc đó task đang dừng dở, chưa phải đã dừng.",
+    "Đã yêu cầu dừng. Nơi đang chạy việc này sẽ xác nhận khi nó thật sự dừng — trong lúc đó việc này đang dừng dở, chưa phải đã dừng.",
 
   // blocks.tsx — a README draft attached to a finished task
   "blocks.changes.modified": "Đã sửa",
@@ -867,7 +867,7 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.toolLists.nodeToolsTitle": "Của Clark",
   "widgets.toolLists.nodeToolsEmpty": "Clark chưa có công cụ nào ở đây.",
   "widgets.toolLists.agentToolsTitle": "Của bộ máy trả lời (Pi)",
-  "widgets.toolLists.modelNote": "Chỉ dẫn cho model",
+  "widgets.toolLists.modelNote": "Chi tiết kỹ thuật",
   "widgets.toolLists.agentToolsEmpty": "Agent không báo công cụ gốc nào.",
 
   // WidgetFrame.tsx
@@ -956,6 +956,7 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.surface.staleSuffix": " — bản hiện tại đã thay đổi",
   "widgets.surface.regionsAria": "Các vùng của tổng quan",
   "widgets.surface.regionDescription": "Mô tả vùng này",
+  "widgets.surface.pickOverfull": "Chỉ lọc phần khác được theo tối đa {max} mục, nên phần kia vẫn giữ lựa chọn trước. Bỏ chọn bớt để lọc lại.",
   "widgets.surface.calendarMissingHint": "Nhờ Clark thêm sự kiện đầu tiên.",
   "widgets.surface.imageMissingHint": "Nhập một ảnh (PNG, JPEG, WebP, GIF) kèm mô tả để vùng này có nội dung.",
   "widgets.surface.availableAction": "Hành động khả dụng: {label}",
@@ -992,7 +993,7 @@ export const MESSAGES_TIMELINE_VI = {
   "widgets.provenance.kindLocal": "gói phát triển cục bộ",
   "widgets.provenance.kindInstalled": "gói đã cài",
   "widgets.provenance.sourceLabel": "Nguồn",
-  "widgets.provenance.digestLabel": "Digest",
+  "widgets.provenance.digestLabel": "Mã kiểm tra",
 
   // widget-library/WidgetFixtureControls.tsx
   "widgets.lab.fixture": "Fixture",
@@ -2061,7 +2062,7 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.toolLists.nodeToolsTitle": "Clark's own",
   "widgets.toolLists.nodeToolsEmpty": "Clark has no tools here.",
   "widgets.toolLists.agentToolsTitle": "The answering engine's own (Pi)",
-  "widgets.toolLists.modelNote": "What the model is told",
+  "widgets.toolLists.modelNote": "Technical details",
   "widgets.toolLists.agentToolsEmpty": "The agent reports no native tools.",
 
   "widgets.frame.opening": "Opening widget…",
@@ -2146,6 +2147,7 @@ export const MESSAGES_TIMELINE_EN = {
   "widgets.surface.staleSuffix": " — the current version has changed",
   "widgets.surface.regionsAria": "Overview regions",
   "widgets.surface.regionDescription": "Description of this region",
+  "widgets.surface.pickOverfull": "Other parts can follow at most {max} picks, so they still show the previous pick. Clear some to filter again.",
   "widgets.surface.calendarMissingHint": "Ask Clark to add a first event.",
   "widgets.surface.imageMissingHint": "Import an image (PNG, JPEG, WebP, GIF) with a description to give this region content.",
   "widgets.surface.availableAction": "Available action: {label}",

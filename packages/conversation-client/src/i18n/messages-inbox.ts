@@ -114,7 +114,7 @@ export const MESSAGES_INBOX_VI = {
   "inbox.decideFailed.stillWaiting":
     "Chưa ghi được quyết định. Việc này vẫn chờ bạn, ở đây và trong hội thoại của nó.",
   "inbox.decideFailed.taskNotWaiting": "Việc này không còn chờ duyệt nữa (đã bị hủy hoặc đã tiếp tục cách khác). Không có gì bị ghi.",
-  "inbox.decideFailed.taskNotFound": "Không còn tìm thấy task này. Không có gì bị ghi.",
+  "inbox.decideFailed.taskNotFound": "Không còn tìm thấy việc này. Không có gì bị ghi.",
   "inbox.unread": "chưa đọc",
   "inbox.dismiss": "Bỏ",
   "inbox.dismissed": "Đã bỏ thông báo.",

@@ -43,6 +43,17 @@ const HERE: readonly (readonly [CanvasIntentKind, RegExp])[] = [
   ["canvas.undo", /^(?:hoan tac|undo)(?: (?:lai|di|that|it|(?:thay doi|thao tac|viec|buoc)(?: (?:vua roi|vua lam|cuoi|cuoi cung|gan nhat))?|(?:the|my) last (?:change|thing|step|action|one)))?$|^(?:tra lai nhu cu|tra ve nhu cu|lay lai (?:cai|muc) vua (?:xoa|go|bo)|(?:put|bring) (?:it|that|them) back)$/],
   ["canvas.redo", /^(?:redo(?: (?:that|it|the last (?:change|thing|step)))?|lam lai (?:(?:thay doi|thao tac|viec|buoc|cai) )?vua hoan tac)$/],
 ];
+/** "Lấy lại mục vừa xóa": what was removed, and not whatever was changed last. "Put it back" may be about a move. */
+const REMOVED = new RegExp(
+  `^(?:(?:lay|mo|tra|dua) lai|khoi phuc)(?: (?:cai|muc|thu|the|ghi chu|anh|nhung|cac|may|thu do))*(?: (?:ma )?(?:toi|minh|ban))? (?:vua(?: moi)?|da|moi) (?:xoa|go|bo)(?: di)?${ON_IT}?$` +
+    `|^(?:restore|undelete|bring back|put back)(?: (?:the|that|my|last))* (?:(?:removed|deleted)(?: (?:item|card|note|thing|one))?s?|(?:(?:item|card|note|thing|one)s? )?(?:(?:that|which) )?(?:i|you) (?:just )?(?:removed|deleted)|what (?:i|you) (?:just )?(?:removed|deleted))${ON_IT}?$`,
+);
+/** Whether a sentence asks for what was removed to be brought back. */
+export function asksForRemoved(text: string): boolean {
+  const folded = foldRecallText(text);
+  return [folded, folded.replace(CANVAS_ASKED, "").replace(CANVAS_POLITE, "")].some((sentence) => REMOVED.test(sentence));
+}
+
 const ZOOMS: readonly (readonly [CanvasView, RegExp, RegExp])[] = [
   ["in", new RegExp(`^(?:phong to|phong lon|zoom(?: in| vao| gan)|lai gan|zoom to)${A_BIT}$`), new RegExp(`^(?:phong to|phong lon|zoom in|zoom vao|zoom)(?: on| in on| into)? ${IT}${A_BIT}$`)],
   ["out", new RegExp(`^(?:thu nho|thu lai|zoom(?: out| ra| xa| nho))${A_BIT}$`), new RegExp(`^(?:thu nho|zoom out|zoom ra)(?: on| of| from)? ${IT}${A_BIT}$`)],
@@ -91,6 +102,7 @@ export type CanvasRecall = (query: string) => boolean;
 /** A whole sentence that is a command to the canvas. `here`: it is what the person is looking at, so it need not be named. */
 export function canvasCommandIn(sentence: string, here: boolean): AppIntent | undefined {
   const kind = [...TO_IT, ...(here ? HERE : [])].find(([, said]) => said.test(sentence))?.[0];
+  if (here && REMOVED.test(sentence)) return { kind: "canvas.undo", canvasRemoval: true };
   if (kind !== undefined) return { kind };
   const view = canvasViewOf(sentence, here);
   return view === undefined ? undefined : { kind: "canvas.view", canvasView: view };

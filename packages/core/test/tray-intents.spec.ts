@@ -138,6 +138,8 @@ describe("several things out of the tray at once", () => {
     ["bo anh 2 va 3", out([2, 3], "picture", byNumber)],
     ["xoá mục 1, 3", out([1, 3], "item")],
     ["gỡ mục 2 đến 4", out([2, 3, 4], "item")],
+    ["gỡ ảnh 2, 3 và 4 ra", out([2, 3, 4], "picture", byNumber)],
+    ["bỏ bớt ảnh 2 và 3 ra đi", out([2, 3], "picture", byNumber)],
     ["bỏ ảnh 2-4", out([2, 3, 4], "picture", byNumber)],
     ["bỏ tấm thứ hai và thứ ba", out([2, 3], "picture")],
     ["bỏ hai ảnh cuối", out([-1, -2], "picture")],

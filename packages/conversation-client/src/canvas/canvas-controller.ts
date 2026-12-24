@@ -402,6 +402,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     return result === "done";
   }
   const undo = (): boolean => told(history.undo(), { done: "canvas.said.undone", nothing: "canvas.said.nothingToUndo", changed: "canvas.said.changedSince" });
+  const restore = (): boolean => told(history.undoRemoval(), { done: "canvas.said.undone", nothing: "canvas.said.nothingRemoved", changed: "canvas.said.changedSince" });
   const redo = (): boolean => told(history.redo(), { done: "canvas.said.redone", nothing: "canvas.said.nothingToRedo", changed: "canvas.said.redoChanged" });
 
   function undoLayout(): boolean {
@@ -895,7 +896,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       }
       case "canvas.undo":
       case "canvas.redo":
-        if (!(intent.kind === "canvas.undo" ? undo() : redo())) throw new Error(state.said?.text ?? t("canvas.said.nothingToUndo"));
+        if (!(intent.kind === "canvas.redo" ? redo() : intent.canvasRemoval === true ? restore() : undo())) throw new Error(state.said?.text ?? t("canvas.said.nothingToUndo"));
         return state.said?.text;
       case "canvas.view":
         return changeView(intent.canvasView ?? "in");

@@ -425,6 +425,9 @@ trên canvas trước mặt, và chỉ khi ở đó không có cái nào tên nh
 mind" ở cuối câu giữ nguyên mọi thứ. Trong hai phút sau khi một câu làm canvas thay đổi, "hoàn tác" hoặc "undo" trong cùng
 cuộc trò chuyện, trên cùng màn hình, sẽ trả lại như trước, còn "à không, cái bên phải" thì trả lại rồi làm với đúng cái đó: intent khi ấy có thêm
 `canvasInstead: true`. Vào lúc khác, hãy nói "hoàn tác trên canvas" hoặc "undo on the canvas".
+Nói câu đó ở màn hình khác, kể cả màn hình chỉ có cuộc trò chuyện, thì ở đó không có gì bị hoàn tác: Clark báo rằng thay đổi
+đã làm ở màn hình kia. Câu gọi đúng thứ đã bỏ ("lấy lại mục vừa xoá", "restore what I deleted") thì lấy lại thứ bị bỏ gần
+nhất, dù sau đó đã đổi thêm gì: intent là `canvas.undo` kèm `canvasRemoval: true`.
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
 những thứ ấy. Lời nhận xét không nhờ làm gì, như "cái này khó thật", cho Clark biết đang chọn gì mà không giới hạn câu trả

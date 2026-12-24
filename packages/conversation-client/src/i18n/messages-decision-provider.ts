@@ -103,7 +103,7 @@ export const MESSAGES_DECISION_PROVIDER_VI = {
   "settings.decision.key.note.environment": "Khoá lấy từ biến môi trường của máy đang chạy Clark ({variable}). Lưu một khoá ở đây để thay thế nó.",
   "settings.decision.key.note.none": "Chưa có khoá trong kho hay trong môi trường ({variable}).",
   "settings.decision.key.note.environment.credentials":
-    "Khoá lấy từ biến môi trường của node ({variable}). Lưu một khoá trong danh sách Thông tin xác thực để thay thế nó.",
+    "Khoá lấy từ biến môi trường của máy đang chạy Clark ({variable}). Lưu một khoá trong Thông tin xác thực để thay thế nó.",
   "settings.decision.key.inCredentials":
     "Khoá {provider} chỉ có một chỗ: danh sách Thông tin xác thực bên dưới, nơi lưu, thay và gỡ khoá này.",
   "settings.decision.key.goToCredentials": "Mở Thông tin xác thực",
@@ -220,7 +220,7 @@ export const MESSAGES_DECISION_PROVIDER_EN = {
   "settings.decision.key.note.vault": "Key kept in Clark's vault; it wins over the environment.",
   "settings.decision.key.note.environment": "Key from the environment of the computer running Clark ({variable}). Save one here to replace it.",
   "settings.decision.key.note.none": "No key in the vault or the environment ({variable}).",
-  "settings.decision.key.note.environment.credentials": "Key from the node's environment ({variable}). Save one in Credentials to replace it.",
+  "settings.decision.key.note.environment.credentials": "Key from the environment of the computer running Clark ({variable}). Save one in Credentials to replace it.",
   "settings.decision.key.inCredentials": "The {provider} key has one place: Credentials below, where it is saved, replaced and removed.",
   "settings.decision.key.goToCredentials": "Go to Credentials",
   "settings.decision.key.credentialsMissing": "The Credentials list is not on this page; it is in the AI & Routing tab.",

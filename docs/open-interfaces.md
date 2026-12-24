@@ -417,6 +417,9 @@ note on the canvas in front, and a note Clark remembers only when none there is 
 end leave everything as it was. For two minutes after a sentence changed the canvas, "hoàn tác" or "undo" in the same
 conversation, on the same screen, takes that back, and "à không, cái bên phải" takes it back and does it to the right one: the intent then carries
 `canvasInstead: true`. At any other time "hoàn tác trên canvas" and "undo on the canvas" do it.
+Said at another screen, even one showing only the conversation, nothing there is undone: Clark says the change was made on the
+other screen. Words that name the removed thing ("lấy lại mục vừa xoá", "restore what I deleted") bring back what was removed
+last, whatever was changed since: the intent is `canvas.undo` with `canvasRemoval: true`.
 
 A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data
 about those things. A remark that asks for nothing to be done, such as "cái này khó thật", tells Clark what is selected

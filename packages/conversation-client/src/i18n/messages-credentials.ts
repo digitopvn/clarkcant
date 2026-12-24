@@ -19,7 +19,7 @@ export const MESSAGES_CREDENTIALS_VI = {
   "settings.credentials.status.unknown": "Chưa rõ",
   "settings.credentials.source.vault": "Đang dùng: khoá đã lưu ở đây.",
   "settings.credentials.source.environment":
-    "Đang dùng: khoá từ biến môi trường của node. Khoá lưu ở đây sẽ được dùng thay cho khoá đó.",
+    "Đang dùng: khoá từ biến môi trường của máy đang chạy Clark. Khoá lưu ở đây sẽ được dùng thay cho khoá đó.",
   "settings.credentials.field.label": "Giá trị mới",
   "settings.credentials.field.placeholder": "Dán khoá vào đây",
   "settings.credentials.replace": "Thay thế",
@@ -50,7 +50,7 @@ export const MESSAGES_CREDENTIALS_EN = {
   "settings.credentials.status.unknown": "Not known",
   "settings.credentials.source.vault": "In use: the key saved here.",
   "settings.credentials.source.environment":
-    "In use: a key from the node's environment. A key saved here would take its place.",
+    "In use: a key from the environment of the computer running Clark. A key saved here would take its place.",
   "settings.credentials.field.label": "New value",
   "settings.credentials.field.placeholder": "Paste the key here",
   "settings.credentials.replace": "Replace",

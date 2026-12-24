@@ -298,6 +298,8 @@ export const appIntentSchema = z
      * on the canvas is taken back first. Filled in by the node, never by a request.
      */
     canvasInstead: z.literal(true).optional(),
+    /** Carried only by `canvas.undo`: bring back what was removed last, whatever was done after that. */
+    canvasRemoval: z.literal(true).optional(),
     /** Carried only by `canvas.open`. Left out, the canvas opens where this device had it last. */
     canvasPlace: canvasPlaceSchema.optional(),
     /** Carried by `canvas.view`, and by nothing else. */
@@ -370,6 +372,10 @@ export const appIntentSchema = z
   .refine((intent) => intent.canvasInstead === undefined || ["canvas.focus", "canvas.select", "canvas.group", "canvas.remove"].includes(intent.kind), {
     message: "only an action on something on the canvas may take the last one back",
     path: ["canvasInstead"],
+  })
+  .refine((intent) => intent.canvasRemoval === undefined || intent.kind === "canvas.undo", {
+    message: "only canvas.undo may ask for the last removal",
+    path: ["canvasRemoval"],
   })
   .refine((intent) => intent.kind === "canvas.open" || intent.canvasPlace === undefined, {
     message: "only canvas.open may say where the canvas opens",
@@ -974,6 +980,7 @@ function someItems(intent: AppIntent, locale: AppIntentLocale): string {
  * matching sentence.
  */
 export function describeAppIntent(intent: AppIntent, locale: AppIntentLocale = "vi"): string {
+  if (intent.canvasRemoval === true) return locale === "en" ? "Bringing back what was removed last." : "Tôi lấy lại mục vừa xoá nhé.";
   const said = locale === "en" ? describeAppIntentEn(intent) : describeAppIntentVi(intent);
   return intent.canvasInstead === undefined ? said : `${locale === "en" ? "Undoing that." : "Tôi hoàn tác việc vừa rồi."} ${said}`;
 }

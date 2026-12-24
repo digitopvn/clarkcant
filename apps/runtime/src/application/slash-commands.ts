@@ -499,7 +499,7 @@ function sessionsAnswer(services: SlashServices, currentId: string, say: Say, ca
             `${running} running, ${conversations.length} earlier conversations. Press Open to look back at one.`,
           ),
     card: card("sessions", {
-      title: say("Phiên làm việc", "Sessions"),
+      title: say("Việc và trò chuyện", "Work and conversations"),
       rows: [...work, ...conversations],
       empty: say("Chưa có gì để mở lại.", "Nothing to reopen yet."),
     }),

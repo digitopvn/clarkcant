@@ -164,7 +164,7 @@ export function createControlSessionRegistry(): ControlSessionRegistry {
         return {
           ok: false,
           code: "STALE_LEASE",
-          message: `hành động được lên kế hoạch ở epoch ${leaseEpoch} nhưng phiên đang ở epoch ${session.leaseEpoch}`,
+          message: `quyền điều khiển đã đổi sau khi hành động này được lên kế hoạch (lượt ${leaseEpoch}, nay là ${session.leaseEpoch})`,
         };
       }
       if (session.owner !== "agent") {

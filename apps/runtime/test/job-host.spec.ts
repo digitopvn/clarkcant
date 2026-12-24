@@ -228,7 +228,7 @@ describe("durable package job host", () => {
     expect(host.get("job_stopped", { ownerPrincipalId: "prin_1", instanceId: "winst_1", actionBindingId: "binding_1", packageGeneration: "generation_1" })?.status).toBe("cancelled");
     expect(reports[0]).toContain("may have finished part of it");
     expect(supervisor.list()).toEqual([]);
-    expect(listAuditEvents(db, "prin_1")[0]?.summary).toContain("1 package job");
+    expect(listAuditEvents(db, "prin_1")[0]?.summary).toContain("1 việc của gói");
   });
 
   it("names what a finished job produced and what to do next", () => {

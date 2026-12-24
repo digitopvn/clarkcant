@@ -84,7 +84,7 @@ export const loadNodePty: PtyLoader = (() => {
     } catch (cause) {
       loaded = {
         ok: false,
-        reason: `máy này không mở được terminal (node-pty): ${cause instanceof Error ? cause.message.split("\n")[0] : String(cause)}`,
+        reason: `máy này không mở được cửa sổ lệnh: ${cause instanceof Error ? cause.message.split("\n")[0] : String(cause)}`,
       };
     }
     return loaded;

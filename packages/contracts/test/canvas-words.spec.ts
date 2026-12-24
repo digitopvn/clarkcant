@@ -36,3 +36,13 @@ describe("things called by name or by kind", () => {
     for (const said of ["xóa hết", "xóa tất cả", "delete everything", "bỏ lịch họp", "bỏ bảng lương", "bảng lương", "mở bảng lương", "chọn một ghi chú mới"]) expect(nameOnCanvas(said), said).toBeUndefined();
   });
 });
+
+describe("asking for what was removed", () => {
+  it.each(["lấy lại mục vừa xoá", "lay lai cai vua xoa", "khôi phục ghi chú mình vừa xóa đi", "lấy lại mục vừa xoá trên canvas", "bring back the removed note", "restore what I just deleted"])("reads %j", (said) => {
+    expect(matchOnCanvas(said)).toEqual({ kind: "canvas.undo", canvasRemoval: true });
+  });
+
+  it.each(["hoàn tác", "bring it back", "put it back", "trả lại như cũ"])("keeps %j the plain undo", (said) => {
+    expect(matchOnCanvas(said)).toEqual({ kind: "canvas.undo" });
+  });
+});

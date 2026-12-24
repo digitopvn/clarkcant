@@ -564,7 +564,7 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.mapTiles.saving": "Đang lưu…",
   "settings.mapTiles.askClark": "Bạn cũng có thể nhờ Clark: “hiện ô bản đồ từ …” hoặc “tắt ô bản đồ”. Chế độ thực thi của bạn quyết định Clark làm luôn hay hỏi bạn trước. Clark không bao giờ chuyển khóa của bạn: nhà cung cấp ở địa chỉ mới chạy không có khóa cho tới khi bạn nhập lại khóa ở đây.",
   "settings.extensions.installed.source": "Nguồn",
-  "settings.extensions.installed.digest": "Digest",
+  "settings.extensions.installed.digest": "Mã kiểm tra",
   "settings.extensions.installed.installedAt": "Cài lúc",
   "settings.extensions.installed.resources": "Tài nguyên",
   "settings.extensions.connection.label": "Tài khoản",

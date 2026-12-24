@@ -48,7 +48,7 @@ const CARD_PROSE_MAX = 1000;
 export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition {
   return {
     name: "request_secret",
-    label: "Xin một secret từ host",
+    label: "Xin một khoá hoặc mật khẩu",
     description:
       "Ask the node for a secret by name — an API key, a token, a password. If the node already has it you are told " +
       "it is available, along with what it is for; if it does not, the user is shown a form. The value is never " +

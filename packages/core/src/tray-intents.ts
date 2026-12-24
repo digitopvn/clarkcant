@@ -122,7 +122,9 @@ export function matchTrayIntent(text: string, items: number | undefined, locale:
     .replace(NAMED, (tail) => (tail === " out of the tray" ? " out" : ""))
     .replace(TO_MESSAGE, "")
     .replace(/^take (?!out )(.+) out$/, "take out $1")
-    .replace(/^lay (?!ra )(.+) ra$/, "lay ra $1");
+    .replace(/^lay (?!ra )(.+) ra$/, "lay ra $1")
+    // "Gỡ ảnh 2 ra": the word that closes the sentence says nothing about which thing.
+    .replace(/^((?:go|bo|xoa|loai)(?: bot| luon)?) (.+) ra$/, "$1 $2");
   if (CLEAR.has(said)) return answer({ kind: "tray.clear" }, items, locale);
   const stays = KEEP_THEN_REST.exec(said)?.[1] ?? (named ? KEEP_ONLY.exec(said)?.[1] : undefined);
   if (stays !== undefined) {

@@ -15,7 +15,7 @@ const PARTS =
   "nodes?|runtime|sessions?|capabilit(?:y|ies)|hosts?|leases?|preflight|payloads?|manifests?|schemas?|instances?|workers?|jev|peers?|relay|mesh|daemon|endpoints?|backend|frontend|adapters?|registry";
 
 /** English words a Vietnamese message has its own word for. */
-const LEFT_IN_ENGLISH = "settings|providers?|polic(?:y|ies)|artifacts?|tokens?|prompts?";
+const LEFT_IN_ENGLISH = "settings|providers?|polic(?:y|ies)|artifacts?|tokens?|prompts?|tasks?|digest|preview";
 
 /** `allow_peer_tasks`: the name a tool or a code has inside the program. */
 const IDENTIFIER = "[a-z]+(?:_[a-z]+)+";
@@ -36,8 +36,6 @@ const ALLOWED: Readonly<Record<string, string>> = {
   "settings.decision.model.openrouter.note": "names a model exactly as OpenRouter spells it",
   "shell.onboarding.notConnectedExample": "an address to type, letter by letter",
   "blocks.patchReview.usage": "tokens are the unit a model's use is counted in",
-  "settings.credentials.source.environment": "not reworded yet: it still says node",
-  "settings.decision.key.note.environment.credentials": "not reworded yet: it still says node",
 };
 
 /** The words themselves: without what is filled in, `/commands`, and the names of environment variables. */

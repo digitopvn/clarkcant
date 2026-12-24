@@ -879,8 +879,8 @@ export async function checkHandlingEligibility(
   return no(
     "handling-unavailable",
     say(
-      "Clark chưa thể tự xử lý issue: backend chạy nền chuẩn (#402) và hợp đồng nhánh dev/phát hành (#508) chưa có.",
-      "Clark cannot handle issues yet: the canonical background execution backend (#402) and the dev-branch release contract (#508) are not available.",
+      "Clark chưa tự xử lý được yêu cầu này: phần chạy nền và quy trình phát hành cần cho việc đó chưa có.",
+      "Clark cannot take this on by itself yet: the background work and the release process it needs are not available.",
     ),
     [...HANDLING_PREREQUISITES],
   );
