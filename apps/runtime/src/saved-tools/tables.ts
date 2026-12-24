@@ -5,6 +5,7 @@ import {
   type CompositionTable,
   MAX_COMPOSITION_TABLES,
   ROW_ID_FIELD,
+  type SavedToolReason,
   type SavedToolRecipe,
   type SavedToolUnit,
   type SurfaceCompositionSpec,
@@ -164,8 +165,9 @@ export function tablesInUnits(
   units: (inputId: string) => ReadonlyMap<string, SavedToolUnit> | undefined,
   locale: AppIntentLocale,
   ranges: readonly { table: string; field: string }[] = [],
-): { data: CompositionDataSpec; problems: string[] } {
+): { data: CompositionDataSpec; problems: string[]; reasons: SavedToolReason[] } {
   const problems: string[] = [];
+  const reasons: SavedToolReason[] = [];
   const say = savedToolText(locale).problem;
   const shifts = new Map<string, Shift>();
   const at = (table: string, field: string): string => `${table}.${field}`;
@@ -197,11 +199,17 @@ export function tablesInUnits(
     const from = behind(table, expression);
     for (const shift of from.filter(moved)) {
       const other = from.find((entry) => sameUnit(entry.was, shift.was) && !sameUnit(entry.now, shift.now));
-      if (other !== undefined) problems.push(say.twoUnitsTogether(what, unitLabel(shift.now), unitLabel(other.now)));
+      if (other !== undefined) {
+        problems.push(say.twoUnitsTogether(what, unitLabel(shift.now), unitLabel(other.now)));
+        reasons.push({ kind: "mixed-units", what, units: [unitLabel(shift.now), unitLabel(other.now)] });
+      }
     }
     if (besideOwnNumber(expression, (node) => behind(table, node).some(moved))) {
       const [shift] = from.filter(moved);
-      if (shift !== undefined) problems.push(say.needsRate(what, unitLabel(shift.was), unitLabel(shift.now)));
+      if (shift !== undefined) {
+        problems.push(say.needsRate(what, unitLabel(shift.was), unitLabel(shift.now)));
+        reasons.push({ kind: "own-amount", what, units: [unitLabel(shift.was), unitLabel(shift.now)] });
+      }
     }
     return from;
   };
@@ -228,9 +236,12 @@ export function tablesInUnits(
   for (const { table, field } of ranges) {
     const shift = behind(table, { field }).find(moved);
     const label = data.tables.find((entry) => entry.key === table)?.columns.find((column) => column.key === field)?.label ?? field;
-    if (shift !== undefined) problems.push(`a control narrows "${label}" by an amount in ${unitLabel(shift.was)}, so amounts in ${unitLabel(shift.now)} need a rate`);
+    if (shift !== undefined) {
+      problems.push(`a control narrows "${label}" by an amount in ${unitLabel(shift.was)}, so amounts in ${unitLabel(shift.now)} need a rate`);
+      reasons.push({ kind: "own-amount", what: label, units: [unitLabel(shift.was), unitLabel(shift.now)] });
+    }
   }
-  return { data: { ...data, tables }, problems: [...new Set(problems)] };
+  return { data: { ...data, tables }, problems: [...new Set(problems)], reasons };
 }
 
 /* ------------------------------------------------------------------ *
@@ -251,22 +262,24 @@ export function fillTables(request: {
   filled: ReadonlyMap<string, FilledInput>;
   datasetOf: (data: FilledInput) => { datasetId: string };
   locale: AppIntentLocale;
-}): { ok: true; tables?: CompiledTables } | { ok: false; problems: string[] } {
+}): { ok: true; tables?: CompiledTables } | { ok: false; problems: string[]; reasons: SavedToolReason[] } {
   const { recipe, composition, filled } = request;
   const { data, tableSources = [] } = composition;
   if (data === undefined) return { ok: true };
   const ranges = (composition.graph?.feed ?? []).flatMap((feed) => (feed.op !== "filter-range" ? []
     : (composition.sections.find((section) => section.sectionId === feed.sectionId)?.rowsFrom?.tables ?? []).map((table) => ({ table, field: feed.field }))));
   const inUnits = tablesInUnits(data, tableSources, recipe.inputs, (inputId) => filled.get(inputId)?.units, request.locale, ranges);
-  if (inUnits.problems.length > 0) return { ok: false, problems: inUnits.problems };
+  if (inUnits.problems.length > 0) return { ok: false, problems: inUnits.problems, reasons: inUnits.reasons };
   const rows: Record<string, FilledInput["rows"]> = {};
   const sources: CompiledTables["sources"] = [];
   const problems: string[] = [];
+  const reasons: SavedToolReason[] = [];
   const say = savedToolText(request.locale).problem;
   const tables = inUnits.data.tables.map((table): CompositionTable => {
     const given = filled.get(tableSources.find((source) => source.table === table.key)?.ref.slice("input:".length) ?? "");
     if (given === undefined) {
       problems.push(say.noData(table.label));
+      reasons.push({ kind: "no-data", what: table.label });
       return table;
     }
     rows[table.key] = given.rows;
@@ -284,17 +297,20 @@ export function fillTables(request: {
       })),
     };
   });
-  if (problems.length > 0) return { ok: false, problems };
+  if (problems.length > 0) return { ok: false, problems, reasons };
+  // Checks on the tables as a whole. They name keys, which are no words for the person.
+  const refuse = (found: string[]) => ({ ok: false as const, problems: found, reasons: [{ kind: "cannot-show" as const }] });
   const spec: CompositionDataSpec = { ...inUnits.data, tables };
   const refused = checkCompositionDataSpec(spec, composition.graph?.state);
-  if (refused.length > 0) return { ok: false, problems: [say.tablesDoNotFit] };
+  if (refused.length > 0) return refuse([say.tablesDoNotFit]);
   const mixed = compositionUnitProblems(spec);
-  if (mixed.length > 0) return { ok: false, problems: [say.tablesDoNotFit] };
+  if (mixed.length > 0) return refuse([say.tablesDoNotFit]);
   const opened = startCompositionDocument(spec, rows);
   if (opened.ok) return { ok: true, tables: { data: spec, sources, rows } };
   const twice = tables.flatMap((table) => {
     const name = sameName(table, rows[table.key] ?? []);
-    return name === undefined ? [] : [say.sameRowName(table.label, name)];
+    return name === undefined ? [] : [{ problem: say.sameRowName(table.label, name), reason: { kind: "same-name" as const, what: table.label, value: name.slice(0, 80) } }];
   });
-  return { ok: false, problems: twice.length > 0 ? twice : [say.tablesDoNotFit] };
+  if (twice.length === 0) return refuse([say.tablesDoNotFit]);
+  return { ok: false, problems: twice.map(({ problem }) => problem), reasons: twice.map(({ reason }) => reason) };
 }

@@ -32,6 +32,7 @@ import {
   type NoticeOperationId,
   type OrbProfileName,
   type ShellName,
+  type PhotoEdits,
   type SavedToolChoice,
   type SettingsTab,
   type TypedSlashCommand,
@@ -179,6 +180,8 @@ export interface AppIntentHost {
   saveAsTool?(instanceId?: string): HostEffect;
   /** Opens the library of what the person and Clark made. Optional: a host without it says so. */
   openArtifacts?(): HostEffect;
+  /** Changes the photo that is open, or opens the only one beside the composer first. Resolves to what was done, throws why not. */
+  editPhoto?(edits: PhotoEdits): HostEffect;
   expandWindow?(): HostEffect;
   minimiseWindow?(): HostEffect;
   setFullScreen?(value: boolean): HostEffect;
@@ -274,6 +277,8 @@ function missingCapabilitySay(intent: AppIntent): string {
       return catalog["savedTools.intent.unavailable"];
     case "artifacts.open":
       return catalog["artifacts.intent.unavailable"];
+    case "photo.edit":
+      return catalog["photo.noneOpen"];
     default:
       return catalog["shell.intent.notDesktop"];
   }
@@ -454,6 +459,10 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       return host.saveAsTool?.(intent.savedToolSource);
     case "artifacts.open":
       return host.openArtifacts?.();
+    case "photo.edit":
+      // The contract refuses one without edits, so this is a decision that did not come through it.
+      if (intent.photoEdits === undefined) throw new Error(CATALOGS[readStoredLocale()]["photo.voiceClarify"]);
+      return host.editPhoto?.(intent.photoEdits);
     default: {
       // Every kind above returns. This keeps a tenth kind from being silently ignored by the executor.
       const unreachable: never = intent.kind;
@@ -545,6 +554,8 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
       return host.saveAsTool !== undefined;
     case "artifacts.open":
       return host.openArtifacts !== undefined;
+    case "photo.edit":
+      return host.editPhoto !== undefined;
     default:
       return true;
   }

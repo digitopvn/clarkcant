@@ -286,6 +286,12 @@ nó thành máy tính bảng, và một cửa sổ hẹp trên máy tính vẫn 
 - **Có thể gửi một phần của tấm ảnh thay cho cả tấm.** Phần sửa ảnh đính kèm vùng đã khoanh thành một ảnh riêng, có ghi cắt
   từ ảnh nào. Ảnh gốc giữ nguyên, và vẫn đi cùng tin nhắn cho tới khi người dùng bỏ ra. Làm được trước khi bất cứ thứ gì rời
   thiết bị, bằng ngón tay lẫn bàn phím.
+- **Một câu về ảnh là một bước,** dù nói, gõ hay nhờ Clark: tối đa bốn thay đổi, làm theo thứ tự và hoàn tác cùng lúc. Giá trị
+  vượt quá đầu thanh trượt được đưa về đầu đó, và câu trả lời nói đúng giá trị đã đặt. Câu có phần chưa hiểu thì không thay
+  đổi gì.
+- **Những gì gửi tới dịch vụ ảnh được cho xem trước khi rời máy.** Khung nói rõ đó là cả tấm ảnh, bản sao tạo từ ảnh hay một
+  phần của ảnh, dung lượng, ai nhận và có thể tốn bao nhiêu, kể cả sau khi người dùng đã cho phép một lần. Thứ đã cho xem
+  chính là thứ được gửi. Nếu ảnh thay đổi giữa chừng thì không gửi gì và khung nói rõ.
 - **Khi không gặp được node, màn hình hiện bản cuối cùng** cùng tuổi của bản đó, không có gì để duyệt hay khởi chạy. Ghi chú
   sửa trong lúc ấy chờ trong trình duyệt và được đối chiếu với bản mới nhất trước khi gửi; nếu cả hai bên cùng sửa thì giữ cả
   hai cho tới khi người dùng chọn.

@@ -134,6 +134,27 @@ describe("control_app", () => {
     }
   });
 
+  it("delivers photo.edit with every change in order, and nothing but what a sentence could ask for", () => {
+    const delivered: ModelTurnEvent[] = [];
+    const run = (params: Record<string, unknown>) => decideControlApp(deps(() => (event) => delivered.push(event)), { kind: "photo.edit", ...params });
+    const photoEdits = [{ kind: "adjust", field: "brightness", delta: 5 }, { kind: "set", field: "saturation", value: 0 }, { kind: "crop", shape: "square" }];
+    expect(run({ photoEdits }).status).toBe("delivered");
+    expect(delivered[0]).toMatchObject({ type: "host-control", decision: { kind: "intent", intent: { kind: "photo.edit", photoEdits } } });
+    delivered.length = 0;
+    for (const refused of [
+      undefined, [], "sáng hơn", [{ kind: "clarify" }], [{ kind: "export" }], [{ kind: "set", field: "brightness", value: "20" }],
+      [{ kind: "undo" }, photoEdits[0]], [{ kind: "select-removal" }, photoEdits[0]], Array.from({ length: 5 }, () => photoEdits[0]),
+      [{ kind: "crop", shape: "square", path: "/etc" }],
+    ]) {
+      const result = run({ photoEdits: refused });
+      expect(result, JSON.stringify(refused)).toMatchObject({ status: "refused", say: expect.stringContaining("photoEdits") as unknown as string });
+    }
+    expect(delivered).toHaveLength(0);
+    expect(decideControlApp(deps(() => (event) => delivered.push(event)), { kind: "nav.home", photoEdits }).status).toBe("delivered");
+    expect(delivered[0]).toMatchObject({ decision: { intent: { kind: "nav.home" } } });
+    expect(JSON.stringify(delivered[0])).not.toContain("photoEdits");
+  });
+
   it("does not carry an orbProfile on any other kind", () => {
     const delivered: ModelTurnEvent[] = [];
     decideControlApp(deps(() => (event) => delivered.push(event)), { kind: "settings.open", orbProfile: "pearl" });

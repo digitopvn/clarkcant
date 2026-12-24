@@ -10,6 +10,7 @@ import {
   NO_CHOICES,
   fitOf,
   openQuestions,
+  reasonTexts,
   readDataFile,
   type ToolDataChoices,
   toolDataRequest,
@@ -299,6 +300,9 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
               {ready ? t("savedTools.open.ready") : changedSince ? t("savedTools.data.changed")
                 : preview.problems.length > 0 ? t("savedTools.open.problems") : fillMessage(t("savedTools.open.notReady"), { count: questions })}
             </p>
+            {reasonTexts(preview, t).length > 0 && (
+              <ul data-saved-tool-reasons="true">{reasonTexts(preview, t).map((reason) => <li key={reason}>{reason}</li>)}</ul>
+            )}
             {preview.problems.length > 0 && (
               <details className="cc-saved-tool-more">
                 <summary>{t("savedTools.open.details")}</summary>

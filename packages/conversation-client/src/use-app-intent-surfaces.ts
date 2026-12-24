@@ -15,6 +15,7 @@ import { clickAppIntent, runAppIntent, type AppIntentHost } from "./app-intents.
 import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import type { LensIntent } from "./lens/lens-controller.ts";
 import type { TrayCommand } from "./orb-tray/use-context-tray.ts";
+import { runPhotoEdits } from "./photo-commands.ts";
 import {
   type AppIntentDecision,
   type AppIntentKind,
@@ -480,6 +481,12 @@ export function useAppIntentSurfaces({
           return open === undefined ? undefined : t("savedTools.intent.savingOpen");
         },
       }),
+      // The photo editor is a dialog over every panel, so nothing has to be put away for it.
+      editPhoto: async (edits) => {
+        const outcome = await runPhotoEdits(edits);
+        if (!outcome?.done) throw new Error(outcome?.said ?? t("photo.noneOpen"));
+        return outcome.said;
+      },
       ...(openVoice === undefined ? {} : { openVoice }),
       ...(stopTurn === undefined ? {} : { stopTurn }),
       ...(askAboutLatestNotice === undefined ? {} : { askAboutLatestNotice }),

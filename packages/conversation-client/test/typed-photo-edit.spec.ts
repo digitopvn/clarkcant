@@ -38,7 +38,8 @@ describe("a photo command typed beside files", () => {
   });
 
   it("keeps the person's own words with the command", () => {
-    expect(typedPhotoCommand("  Làm sáng ảnh này ")).toEqual({ intent: { kind: "adjust", field: "brightness", delta: 10 }, text: "Làm sáng ảnh này" });
+    expect(typedPhotoCommand("  Làm sáng ảnh này ")).toEqual({ edits: [{ kind: "adjust", field: "brightness", delta: 10 }], text: "Làm sáng ảnh này" });
+    expect(typedPhotoCommand("Đặt độ sáng ảnh 20 rồi cắt vuông")?.edits).toEqual([{ kind: "set", field: "brightness", value: 20 }, { kind: "crop", shape: "square" }]);
     expect(typedPhotoCommand("Increase contrast")).toBeUndefined();
   });
 });

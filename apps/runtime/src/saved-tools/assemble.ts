@@ -11,6 +11,7 @@ import {
   type SavedToolCell,
   type SavedToolField,
   type SavedToolFill,
+  type SavedToolReason,
   type SavedToolRecipe,
   type SavedToolRow,
   type SavedToolUnit,
@@ -71,7 +72,9 @@ export type Assembled =
       composition: Omit<SurfaceCompositionSpec, "data" | "tableSources">;
       textAlternative: string;
     }
-  | { ok: false; problems: string[] };
+  | { ok: false; problems: string[]; reasons: SavedToolReason[] };
+
+const nothingLeft = (problem: string) => ({ ok: false as const, problems: [problem], reasons: [{ kind: "nothing-left" as const }] });
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -240,9 +243,16 @@ function rowsNow(rows: PartRows, definitionId: string, data: CompositionDataSpec
 export function assembleTool(input: AssembleInput): Assembled {
   const { recipe, filled, registry, locale } = input;
   const problems: string[] = [];
-  const say = savedToolText(locale).problem;
+  const reasons: SavedToolReason[] = [];
+  /** One thing that keeps a part from opening: in the node's words, and as a reason about the part the person knows by name. */
+  const keepsFrom = (section: Parameters<typeof savedToolPartName>[0], problem: string, kind: "cannot-show" | "missing-part" | "one-scale" = "cannot-show"): void => {
+    problems.push(problem);
+    const what = savedToolPartName(section);
+    if (!reasons.some((reason) => reason.kind === kind && "what" in reason && reason.what === what)) reasons.push({ kind, what });
+  };
   const kept = pruneComposition(recipe.composition, partsLeftOut(recipe, filled, input.allowed));
-  if (kept === undefined) return { ok: false, problems: [say.nothingLeft] };
+  const say = savedToolText(locale).problem;
+  if (kept === undefined) return nothingLeft(say.nothingLeft);
 
   const datasets = new Map<string, StatedLayoutDataset>();
   const datasetFor = (data: FilledInput): StatedLayoutDataset => {
@@ -254,7 +264,7 @@ export function assembleTool(input: AssembleInput): Assembled {
   };
   const state = { period: kept.initialState.period, timezone: input.timezone };
   const given = fillTables({ recipe, composition: kept, filled, datasetOf: datasetFor, locale });
-  if (!given.ok) return { ok: false, problems: given.problems };
+  if (!given.ok) return { ok: false, problems: given.problems, reasons: given.reasons };
   const { tables } = given;
   const codesOf = new Map<string, Map<string, string>>();
   const sections: CompiledSection[] = [];
@@ -264,7 +274,7 @@ export function assembleTool(input: AssembleInput): Assembled {
     const part = savedToolPartName(section);
     const entry = registry.get(section.definitionRef.id, section.definitionRef.version);
     if (entry === undefined || definitionDigest(entry.definition) !== section.definitionRef.digest) {
-      problems.push(say.partMissing(part));
+      keepsFrom(section, say.partMissing(part), "missing-part");
       continue;
     }
     if (section.rowsFrom !== undefined || section.slot === "sketch") {
@@ -274,7 +284,7 @@ export function assembleTool(input: AssembleInput): Assembled {
         { kind: "widget", widget: section.definitionRef.id, props: section.props, ...(section.rowsFrom === undefined ? {} : { rows: rowsNow(section.rowsFrom, section.definitionRef.id, tables?.data) }) },
         true, `"${part}"`, refused,
       );
-      if (refused.length > 0) problems.push(say.cannotShow(part));
+      if (refused.length > 0) keepsFrom(section, say.cannotShow(part));
       if (leaf !== undefined) sections.push({ ...leaf, sectionId: section.sectionId, slot: section.slot, definitionRef: section.definitionRef });
       continue;
     }
@@ -315,16 +325,16 @@ export function assembleTool(input: AssembleInput): Assembled {
 
     const validation = validateProps(entry.definition, props);
     if (!validation.ok) {
-      problems.push(say.cannotShow(part));
+      keepsFrom(section, say.cannotShow(part));
       continue;
     }
     if (stated !== undefined) {
       const feed = (kept.graph?.feed ?? []).filter((candidate) => candidate.sectionId === section.sectionId);
       const problem = statedLeafProblem({ kind: "widget", widget: section.definitionRef.id, props, feed }, stated, props);
-      if (problem !== undefined) problems.push(say.cannotShow(part));
-      if (data !== undefined && chartUnitsDisagree(section.props, data.units)) problems.push(say.twoUnitsInPart(part));
+      if (problem !== undefined) keepsFrom(section, say.cannotShow(part));
+      if (data !== undefined && chartUnitsDisagree(section.props, data.units)) keepsFrom(section, say.twoUnitsInPart(part), "one-scale");
     }
-    if (primitivePropsProblems(section.definitionRef.id, props).length > 0) problems.push(say.cannotShow(part));
+    if (primitivePropsProblems(section.definitionRef.id, props).length > 0) keepsFrom(section, say.cannotShow(part));
     const dataRefs = typeof props.datasetRef === "string" ? [props.datasetRef] : [];
     sections.push({
       sectionId: section.sectionId, slot: section.slot, definitionRef: section.definitionRef, props, dataRefs,
@@ -334,10 +344,10 @@ export function assembleTool(input: AssembleInput): Assembled {
         : hostText(locale).miniApp.describeSavedRows(String(props.title || hostText(locale).miniApp.slotTitle.other), stated.rows.length),
     });
   }
-  if (problems.length > 0) return { ok: false, problems: [...new Set(problems)] };
+  if (problems.length > 0) return { ok: false, problems: [...new Set(problems)], reasons };
 
   const arranged = pruneComposition(kept, emptied);
-  if (arranged === undefined) return { ok: false, problems: [say.nothingLeft] };
+  if (arranged === undefined) return nothingLeft(say.nothingLeft);
   let graph: CompositionGraph | undefined = arranged.graph;
   if (graph !== undefined && codesOf.size > 0) {
     graph = { ...graph, on: graph.on.map((rule) => {
@@ -346,14 +356,14 @@ export function assembleTool(input: AssembleInput): Assembled {
       const steps = rule.steps.flatMap((step) => {
         const made = linkStep(step, codes);
         if (made !== undefined) return [made];
-        const from = kept.sections.find((section) => section.sectionId === rule.sectionId);
-        problems.push(say.tooManyValues(from === undefined ? rule.sectionId : savedToolPartName(from)));
+        const from = arranged.sections.find(({ sectionId }) => sectionId === rule.sectionId) ?? { sectionId: rule.sectionId, props: {} };
+        keepsFrom(from, say.tooManyValues(savedToolPartName(from)));
         return [];
       });
       return { ...rule, steps };
     }) };
   }
-  if (problems.length > 0) return { ok: false, problems: [...new Set(problems)] };
+  if (problems.length > 0) return { ok: false, problems: [...new Set(problems)], reasons };
 
   const refs = new Map([...datasets].map(([inputId, dataset]) => [`input:${inputId}`, dataset.datasetId]));
   const { sections: _sections, data: _data, tableSources: _sources, ...rest } = arranged;

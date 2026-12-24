@@ -413,6 +413,14 @@ export function detectImageFormat(bytes: Uint8Array): ImageFormat | undefined {
       const height = 1 + (bytes[27] ?? 0) + ((bytes[28] ?? 0) << 8) + ((bytes[29] ?? 0) << 16);
       return { mimeType: "image/webp", width, height };
     }
+    // A plain lossy file is one key frame, a plain lossless one a stream that opens with its size less one.
+    if (chunk === "VP8 " && bytes.byteLength >= 30 && bytes[23] === 0x9d && bytes[24] === 0x01 && bytes[25] === 0x2a) {
+      return { mimeType: "image/webp", width: view.getUint16(26, true) & 0x3fff, height: view.getUint16(28, true) & 0x3fff };
+    }
+    if (chunk === "VP8L" && bytes.byteLength >= 25 && bytes[20] === 0x2f) {
+      const size = view.getUint32(21, true);
+      return { mimeType: "image/webp", width: 1 + (size & 0x3fff), height: 1 + ((size >>> 14) & 0x3fff) };
+    }
     return { mimeType: "image/webp", width: undefined, height: undefined };
   }
 
