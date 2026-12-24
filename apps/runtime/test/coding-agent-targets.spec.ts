@@ -233,8 +233,11 @@ describe.skipIf(process.platform === "win32")("a code name with more than one sp
 
   it("is not asked about for a plain word nobody called a name", async () => {
     commit({ "src/login.ts": "export const login = 1;\nexport class Login {}\n" }, "a word in two cases");
-    await node.settled(await node.started("Nhờ Claude sửa login trong Atlas", onStart("[[write a.txt|one]]")));
-    expect(pending()).toEqual([]);
+    node.say("Dự án là Atlas");
+    for (const said of ["Nhờ Claude sửa login", "Nhờ Claude sửa login trong Atlas"]) {
+      expect(await node.call(node.say(said, { surface: "voice", origin: "person" }), onStart("[[write a.txt|one]]"))).toContain("Handed to Claude Code");
+    }
+    for (const taskId of tasks()) await node.settled(taskId);
   });
 
   it("is asked about in the commit's own code, whatever is changed in the original folder", async () => {
