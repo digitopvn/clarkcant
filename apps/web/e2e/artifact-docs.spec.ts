@@ -1,0 +1,193 @@
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { expect, test, type FrameLocator, type Page } from "@playwright/test";
+
+import { closePageAfterEach } from "./close-page.ts";
+import { type OwnNode, startOwnNode } from "./own-node.ts";
+
+/**
+ * The document editor and the spreadsheet as things the person makes, each in the package's own frame against a real
+ * node of the journey's own: Clark comments, rewrites and fills through the actions the host bound to the instance, the
+ * person keeps or undoes, what was written comes back after a reload, and the library lists one card for each.
+ *
+ * Clark's side is the fixture model. It works from what the host read from the widget, so a change that lands on the
+ * paragraph or column the person selected shows that the selection reached the model.
+ */
+
+test.setTimeout(180_000);
+
+const DIRECTORY = join(import.meta.dirname, "fixtures", "directory.json");
+const PARAGRAPH = "Bản beta 0.9 sẽ được phát hành";
+
+let node: OwnNode;
+test.beforeEach(async () => {
+  node = await startOwnNode("artifact-docs", { CC_DIRECTORY_INDEX: DIRECTORY });
+});
+test.afterEach(async () => {
+  await node.stop();
+});
+closePageAfterEach();
+
+const composer = (page: Page) => page.locator("[data-composer='true']");
+const frameOf = (page: Page): FrameLocator => page.frameLocator("[data-pin-live] [data-widget-frame] iframe");
+const libraryItems = (page: Page) => page.locator("[data-artifact-library] [data-library-item]");
+
+async function say(page: Page, text: string): Promise<void> {
+  await composer(page).fill(text);
+  await composer(page).press("Enter");
+}
+
+async function install(packageId: string): Promise<void> {
+  const directory = JSON.parse(readFileSync(DIRECTORY, "utf8")) as { packageId: string; version: string; digest: string }[];
+  const entry = directory.find((candidate) => candidate.packageId === packageId);
+  expect(entry, `${packageId} is in the directory fixture`).toBeDefined();
+  const answer = await fetch(`${node.origin}/packages/install`, {
+    method: "POST",
+    headers: { authorization: `Bearer ${node.localToken}`, "content-type": "application/json" },
+    body: JSON.stringify({ packageId, version: entry?.version, localDigest: entry?.digest }),
+  });
+  expect(answer.status).toBe(200);
+}
+
+async function open(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    localStorage.setItem("cc_onboarded", "1");
+    localStorage.setItem("cc.locale", "vi");
+  });
+  await page.goto(`${node.origin}/?token=${node.localToken}&gateway=${encodeURIComponent(node.origin)}`);
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 20_000 });
+}
+
+/** Opens the newest widget's live view, unless a reload already brought it back. */
+async function openLive(page: Page): Promise<void> {
+  if ((await page.locator("[data-pin-live]").count()) === 0) await page.locator("[data-open-live]").last().click();
+  await expect(page.locator("[data-pin-live] [data-widget-frame][data-frame-status='ready']")).toBeVisible({ timeout: 20_000 });
+}
+
+async function reload(page: Page): Promise<void> {
+  await page.reload();
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 20_000 });
+  await openLive(page);
+}
+
+/** Resolves once the node holds a description from the widget that says `part`, which is what Clark then reads. */
+function described(page: Page, part: string): Promise<unknown> {
+  return page.waitForResponse(
+    (response) =>
+      response.request().method() === "POST" &&
+      new URL(response.url()).pathname.endsWith("/semantic") &&
+      (response.request().postData() ?? "").includes(part) &&
+      response.ok(),
+    { timeout: 30_000 },
+  );
+}
+
+test("a document: Clark comments and rewrites a passage, Undo restores it, and it is saved as one library card", async ({ page }) => {
+  await install("com.clarkcant.reference.text-editor");
+  await open(page);
+  await say(page, "đặt tài liệu mẫu");
+  await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
+  await openLive(page);
+
+  const doc = frameOf(page);
+  await expect(doc.locator("[data-doc-save='saved']")).toBeVisible({ timeout: 20_000 });
+  const paragraph = doc.locator("[data-block]").filter({ hasText: PARAGRAPH });
+  const selected = described(page, '"currentBlock":"b5"');
+  await paragraph.click();
+  await selected;
+
+  await say(page, "bình luận đoạn này");
+  await expect(doc.locator("[data-comment]")).toHaveCount(1, { timeout: 30_000 });
+
+  await say(page, "rút gọn đoạn này");
+  await expect(doc.locator("[data-doc-change]")).toBeVisible({ timeout: 30_000 });
+  await expect(doc.locator("[data-doc-before]")).toContainText(PARAGRAPH);
+  // The comment was written against the old words, and says so while they are replaced.
+  await expect(doc.locator("[data-anchor='stale']")).toHaveCount(1);
+
+  await doc.locator("[data-doc-undo-change]").click();
+  await expect(doc.locator("[data-doc-change]")).toHaveCount(0);
+  await expect(doc.locator("[data-anchor='stale']")).toHaveCount(0);
+  await expect(paragraph).toBeVisible();
+
+  await doc.locator("[data-doc-add]").click();
+  await doc.locator("[data-doc-source]").fill("Ghi chú **thêm** bằng tay.");
+  await doc.locator("[data-doc-done]").click();
+  await expect(doc.locator("[data-doc-save='saved']")).toBeVisible({ timeout: 20_000 });
+
+  await reload(page);
+  await expect(doc.locator("[data-block]").filter({ hasText: "Ghi chú thêm bằng tay." })).toBeVisible({ timeout: 20_000 });
+  await expect(doc.locator("[data-comment]")).toHaveCount(1);
+
+  // Exporting goes through the host's Save As, which a browser answers with its own download.
+  await doc.locator("[data-doc-export-md]").click();
+  const prompt = page.locator("[data-artifact-prompt='export']");
+  await expect(prompt).toBeVisible();
+  const download = page.waitForEvent("download");
+  await prompt.locator("[data-artifact-save]").click();
+  const exported = readFileSync(await (await download).path(), "utf8");
+  expect(exported).toContain("# Kế hoạch ra mắt beta 0.9");
+  expect(exported).toContain("Ghi chú **thêm** bằng tay.");
+
+  // Each version is a file of its own on the node; the library shows the document, not its versions.
+  await say(page, "/library");
+  await expect(libraryItems(page)).toHaveCount(1, { timeout: 20_000 });
+  await expect(libraryItems(page).first()).toHaveAttribute("data-library-kind", "document");
+  await expect(libraryItems(page).first()).toContainText("Kế hoạch ra mắt beta 0.9");
+});
+
+test("a spreadsheet: Clark fills a column from another sheet, the person undoes or keeps it, and it comes back", async ({ page }) => {
+  await install("com.example.spreadsheet");
+  await open(page);
+  await say(page, "place widget com.example.spreadsheet.main@1");
+  await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
+  await openLive(page);
+
+  const sheet = frameOf(page);
+  await expect(sheet.locator("#root[data-widget-ready='true']")).toBeVisible({ timeout: 20_000 });
+  const cell = (name: string) => sheet.locator(`.cell[data-cell='${name}']`);
+  const type = async (entries: [string, string][]): Promise<void> => {
+    for (const [name, value] of entries) {
+      await cell(name).click();
+      await page.keyboard.type(value);
+      await page.keyboard.press("Enter");
+    }
+  };
+
+  await type([["A1", "Provider"], ["B1", "Token"], ["C1", "Chi phí"], ["A2", "Gemini"], ["B2", "184"], ["A3", "DeepSeek"], ["B3", "42"]]);
+  await sheet.locator("[data-sheet-add]").click();
+  await sheet.locator("[data-sheet-tab='1']").dblclick();
+  await sheet.locator("[data-sheet-rename]").fill("Giá");
+  await sheet.locator("[data-sheet-rename]").press("Enter");
+  await type([["A1", "Provider"], ["B1", "Giá"], ["A2", "Gemini"], ["B2", "2.25"], ["A3", "DeepSeek"], ["B3", "2"]]);
+  await sheet.locator("[data-sheet-tab='0']").click();
+  const selected = described(page, '"activeCell":"C2"');
+  await cell("C2").click();
+  await selected;
+
+  await say(page, "điền cột này");
+  await expect(sheet.locator("[data-sheet-fill]")).toBeVisible({ timeout: 30_000 });
+  await expect(cell("C2")).toHaveText("414");
+  await expect(cell("C3")).toHaveText("84");
+  await sheet.locator("[data-sheet-undo-fill]").click();
+  await expect(cell("C2")).toHaveText("");
+  await expect(sheet.locator("[data-sheet-fill]")).toBeHidden();
+
+  await say(page, "điền cột này");
+  await expect(cell("C2")).toHaveText("414", { timeout: 30_000 });
+  const kept = page.waitForResponse(
+    (response) => response.request().method() === "POST" && new URL(response.url()).pathname.endsWith("/state") && response.ok(),
+  );
+  await sheet.locator("[data-sheet-keep]").click();
+  await expect(sheet.locator("[data-sheet-fill]")).toBeHidden();
+  await kept;
+
+  await reload(page);
+  await expect(cell("C3")).toHaveText("84", { timeout: 20_000 });
+  await expect(sheet.getByRole("tab")).toHaveText(["Trang 1", "Giá"]);
+
+  await say(page, "/library");
+  await expect(libraryItems(page)).toHaveCount(1, { timeout: 20_000 });
+  await expect(libraryItems(page).first()).toHaveAttribute("data-library-kind", "spreadsheet");
+});
