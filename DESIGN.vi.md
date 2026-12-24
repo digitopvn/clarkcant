@@ -888,7 +888,11 @@ Khi chưa rõ là cái nào, Clark hỏi đúng một câu về phần còn thi�
 - một thanh nhỏ cho biết đã chọn bao nhiêu, cùng các nút Hoàn tác, Dùng các mục này và Cất các số. Thanh này đứng vào chỗ thanh công cụ của canvas, và số nằm gần nó sẽ lùi xuống khi thứ mang số còn chỗ;
 - với trình đọc màn hình, các số là một danh sách được đọc theo thứ tự. Phím mũi tên, gõ số, phím cách, Shift để chọn một khoảng, hoàn tác và Escape đều dùng được. Những số mất đi vì trang thay đổi được báo đúng một lần, nhẹ nhàng, khi trang đã đứng yên. Trên màn hình cảm ứng, số của một thứ trọn vẹn rộng 44 px; số của một hàng giữ 24 px vì các hàng nằm sát nhau hơn bề ngang ngón tay;
 - chọn thì chỉ là chọn. Việc làm tiếp theo được yêu cầu bằng lời hoặc bằng nút, và được quyết định như mọi việc khác;
-- những gì bên trong một ứng dụng trong khung hay một hình vẽ thì không có số, và Clark nói rõ điều đó;
+- những gì bên trong một tấm ảnh, một ứng dụng trong khung hay một hình vẽ thì không có số, và Clark nói rõ điều đó. Khi đã
+  chọn đúng một thứ như vậy, nói “chia ô” hoặc bấm nút Chia ô sẽ đặt chín ô có số lên phần đang thấy của nó. Ô được chọn lại
+  được chia thêm một lần khi các ô nhỏ hơn vẫn đủ chỗ cho số (28 px, trên màn hình cảm ứng là 44 px), và thứ được chọn lúc
+  đó là một chỗ trong đúng bản đang hiện. Hoàn tác lùi lại một bước, và mỗi ô được đọc kèm vị trí của nó (“góc trên bên
+  trái”);
 - các số, dấu và thanh này không có trong bất kỳ hình chụp hay bản in nào của canvas.
 
 Không thêm gợi ý, hướng dẫn hay cài đặt cho phần này. Khi chưa chọn gì, thanh hiện một ví dụ về cách nói.

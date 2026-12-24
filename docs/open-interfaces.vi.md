@@ -333,6 +333,7 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. Chỉ con người mới yêu cầu được. |
 | `lens.open`, `lens.close` | Đánh số mọi thứ đang thấy có thể mang số, và cất các số đi. Dùng được cả trong hội thoại, không cần canvas. |
 | `lens.choose` | Lấy `lensNumbers` làm toàn bộ lựa chọn cho nhóm số mà `lensId` chỉ tới. |
+| `lens.divide` | Đặt chín ô có số lên một thứ không có phần nào bên trong để đánh số: thứ đang được chọn, hoặc đúng một số trong `lensNumbers` của `lensId`. Hai trường này có cả hai hoặc không có trường nào. |
 | `lens.undo` | Trả lại lựa chọn trước |
 
 **Khi lời nói chưa đủ rõ.** Node tìm điều người dùng nói trong tên, phần tóm tắt, tên bảng và tên cột. Khi đúng một mục khớp
@@ -395,8 +396,16 @@ ghi màn hình có thêm `lens`: số nào nằm trên thứ nào, số đó cò
 kiểm tra như "xóa cái này"; "xóa hết các số" chỉ cất các số đi, còn mọi thứ vẫn ở nguyên đó. "Xóa hết" chỉ nói về các mục đã chọn khi đang
 chọn mục nào đó, và về mọi thứ khi chưa chọn gì. "Mục 3 của hợp đồng" nói về bản hợp đồng còn "hai năm" là khoảng thời gian, nên không câu nào chọn số. Số không có, số nói hai lần, hoặc số mà thứ của nó đã đổi hay đã ra khỏi tầm nhìn đều bị từ
 chối kèm các số đang có, và không phần nào của câu được thực hiện. Một số không bao giờ chuyển sang thứ khác; đánh số
-lại sẽ tạo nhóm số mới. Nhiều nhất 99 thứ được đánh số. Những gì nằm bên trong một ứng dụng trong khung hay một hình vẽ
-thì không có số, và trang nói rõ điều đó. Không chụp hình và không hỏi model nào.
+lại sẽ tạo nhóm số mới. Nhiều nhất 99 thứ được đánh số. Những gì nằm bên trong một tấm ảnh, một ứng dụng trong khung hay
+một hình vẽ thì không có số, và trang nói rõ điều đó. Không chụp hình và không hỏi model nào.
+
+**Một chỗ trong thứ đó.** `lens.divide` đánh số các ô của một thứ như vậy thành một nhóm số riêng, với cùng thời hạn, cách
+hoàn tác và cách từ chối. Mỗi ô là một mục loại `region`, có `ref` gồm ref của chính thứ đó và một hình chữ nhật:
+`item:…/region:640,0,320,240@1280x720` là vùng 320 x 240 pixel nguyên, bắt đầu từ 640,0, của một thứ rộng 1280 và cao 720. Với
+ảnh, đó là kích thước thật của ảnh, thu lại để mỗi cạnh không quá 8.192 pixel; với thứ khác, đó là kích thước khi được bày ra.
+Mục này mang phiên bản của thứ đó, và ô của một thứ đã đổi bị từ chối như mọi số khác. "Ô 5" và "square 5" chỉ được hiểu là
+số khi các ô đang hiện. Clark nhận thứ đó kèm `onlyPart`, gồm hình chữ nhật ấy và kích thước dùng để đo.
+[`context-lens.ts`](../packages/contracts/src/context-lens.ts) quy định cách ghi này.
 
 ### Đọc một hội thoại dài
 

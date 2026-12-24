@@ -6,6 +6,7 @@ import { visibleBounds } from "../canvas/semantic-bounds.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
+import { partsAt } from "../lens/lens-areas.ts";
 import type { TurnMarks } from "./turn-screen.ts";
 
 /**
@@ -82,7 +83,7 @@ function useBoxes(marks: TurnMarks | undefined, root: () => Element | null): Box
     let last = "";
     const follow = (): void => {
       const at = find.current();
-      const next = (at === null ? [] : visibleBounds(at)).filter(({ ref }) => wanted.has(ref)).map(({ ref, rect }) => ({ ref, left: Math.round(rect.x), top: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) }));
+      const next = (at === null ? [] : [...visibleBounds(at).filter(({ ref }) => wanted.has(ref)), ...partsAt(at, wanted)]).map(({ ref, rect }) => ({ ref, left: Math.round(rect.x), top: Math.round(rect.y), width: Math.round(rect.width), height: Math.round(rect.height) }));
       const key = JSON.stringify(next);
       if (key === last) return;
       last = key;

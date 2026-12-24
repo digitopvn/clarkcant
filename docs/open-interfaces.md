@@ -326,6 +326,7 @@ the agent's `control_app`:
 | `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. Only a person can ask for it. |
 | `lens.open`, `lens.close` | Puts a number on everything in view that has one to take, and puts the numbers away. They work in the conversation too, without the canvas. |
 | `lens.choose` | Makes `lensNumbers` the whole choice for the numbers `lensId` names. |
+| `lens.divide` | Puts nine numbered squares over one thing that has no parts of its own: the one that is chosen, or the one number in `lensNumbers` of `lensId`. Both are given or neither. |
 | `lens.undo` | Takes the last choice back |
 
 **Words that do not settle it.** The node looks for what a person says in names, summaries, table titles and column names.
@@ -387,8 +388,16 @@ tới 8 trừ số 6", "2 and 7", "thêm số 9" and "bỏ số 4" change the ch
 that thing and goes through the same checks as "xóa cái này"; "xóa hết các số" puts the numbers away and leaves the things. "Xóa hết" is about the chosen ones
 while some are chosen, and about everything otherwise. "Mục 3 của hợp đồng" is about the contract and "hai năm" is a length of time, so neither chooses a number. A number that is not there, said twice, or whose thing
 changed or left the view is refused with the numbers there are, and no part of the sentence is carried out. A number is
-never given to another thing; numbering again makes a new set. At most 99 things get a number. What is inside a framed
-app or a drawing has none, and the page says so. No picture is taken and no model is asked.
+never given to another thing; numbering again makes a new set. At most 99 things get a number. What is inside a picture, a
+framed app or a drawing has none, and the page says so. No picture is taken and no model is asked.
+
+**A place in one of them.** `lens.divide` numbers the squares of such a thing in a set of their own, with the same
+expiry, Undo and refusals. A square is an entry of kind `region` whose `ref` is the thing's own ref and a rectangle:
+`item:…/region:640,0,320,240@1280x720` is 320 by 240 whole pixels at 640,0 of something 1280 by 720. For a picture that is
+its own size, scaled to at most 8,192 pixels a side; for anything else the size it is laid out at. The entry carries the
+thing's revision, and a square of a thing that changed is refused like any other number. "Ô 5" and "square 5" are read as
+numbers only while squares are up. Clark gets the thing with `onlyPart`, that rectangle and the size it is measured in.
+[`context-lens.ts`](../packages/contracts/src/context-lens.ts) owns the notation.
 
 ### Reading a long conversation
 

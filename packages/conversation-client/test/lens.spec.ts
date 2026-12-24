@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { SemanticBounds } from "../src/canvas/semantic-bounds.ts";
 import { MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
+import type { LensArea } from "../src/lens/lens-areas.ts";
 import { createLens, type Lens, type LensIntent } from "../src/lens/lens-controller.ts";
 import { lensThings, type LensItem } from "../src/lens/lens-numbering.ts";
 
@@ -16,6 +17,7 @@ let bounds: SemanticBounds[];
 let order: string[];
 let known: Record<string, LensItem>;
 let plain: number;
+let areas: Record<string, LensArea>;
 let lens: Lens;
 const said = (id: string): LensItem => ({ title: "Ảnh quán", revision: 1, changedAt: null, ...known[`sitem_${id}`] });
 const standing = (): number[] => (lens.getState().view?.entries ?? []).filter((entry) => entry.stands).map((entry) => entry.number);
@@ -28,7 +30,11 @@ beforeEach(() => {
   bounds = order.map((id, index) => item(id.slice(6), index * 10));
   known = {};
   plain = 0;
-  lens = createLens({ t: () => (key: MessageKey) => MESSAGES_VI[key], locale: () => "vi", read: () => ({ ...lensThings(bounds, order, (id) => said(id.slice(6))), plain }) });
+  areas = {};
+  lens = createLens({ t: () => (key: MessageKey) => MESSAGES_VI[key], locale: () => "vi", read: () => {
+    const screen = lensThings(bounds, order, (id) => said(id.slice(6)));
+    return { ...screen, things: screen.things.map((thing) => ({ ...thing, area: areas[thing.ref] })), plain };
+  } });
 });
 afterEach(() => {
   lens.close();
@@ -221,5 +227,109 @@ describe("choosing", () => {
     expect(turn?.lens.entries[3]).toEqual({ number: 4, ref: "item:sitem_4", stands: false });
     lens.run({ kind: "lens.close" });
     expect(lens.forTurn()).toBeUndefined();
+  });
+});
+
+describe("a grid over something with no parts of its own", () => {
+  const picture = (over: Partial<LensArea> = {}): LensArea => ({ rect: { x: 100, y: 50, width: 640, height: 360 }, seen: { x: 100, y: 50, width: 640, height: 360 }, of: { width: 1280, height: 720 }, ...over });
+  const divide = (...lensNumbers: number[]): string => lens.run({ kind: "lens.divide", ...(lensNumbers.length === 0 ? {} : { lensId: lens.getState().view?.lensId, lensNumbers }) } as LensIntent);
+  const REF = "item:sitem_5";
+  beforeEach(() => {
+    areas = { [REF]: picture(), "item:sitem_6": picture({ rect: { x: 0, y: 0, width: 60, height: 60 }, seen: { x: 0, y: 0, width: 60, height: 60 } }) };
+    lens.run({ kind: "lens.open" });
+  });
+
+  it("is offered for the one picture that is chosen, and for nothing else", () => {
+    expect(choose(5)).toBe("Đã chọn 1 mục: số 5. Bạn nói “chia ô” nếu chỉ muốn một phần của nó.");
+    expect(lens.canDivide()).toBe(true);
+    for (const others of [[4], [5, 7], []]) {
+      expect(choose(...others)).not.toContain("chia ô");
+      expect(lens.canDivide()).toBe(false);
+    }
+    expect(() => divide()).toThrow("Bạn chọn đúng một mục");
+    expect(() => divide(4)).toThrow("Số 4 không có hình");
+    expect(() => divide(6)).toThrow("Số 6 đang hiện quá nhỏ để chia ô");
+    expect(standing(), "nothing changed by what was refused").toHaveLength(30);
+  });
+
+  it("numbers nine squares, each a place in the picture's own pixels, and a second number narrows it down once more", () => {
+    choose(5);
+    expect(divide()).toContain("Đã chia Ảnh quán thành 9 ô");
+    expect(standing()).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9]);
+    expect(refOf(5)).toBe(`${REF}/region:427,240,426,240@1280x720`);
+    expect(lens.getState().view?.entries[4]).toMatchObject({ label: "chính giữa, Ảnh quán", itemId: "sitem_5", revision: 1, kind: "region" });
+    expect(lens.forTurn()?.chosen, "until a square is chosen, this is still the picture").toEqual([REF]);
+
+    expect(choose(5)).toContain("Đã chọn ô 5, chính giữa, Ảnh quán. Trong ô này lại có 9 ô nhỏ hơn");
+    expect(refOf(1)).toBe(`${REF}/region:427,240,142,80@1280x720`);
+    expect(lens.getState().view?.entries[0]?.label).toBe("góc trên bên trái, ô 5 của Ảnh quán");
+    expect(lens.forTurn(), "the square is chosen already, for whoever stops here").toMatchObject({ chosen: [`${REF}/region:427,240,426,240@1280x720`], lens: { chosen: [], undoable: true } });
+    expect(lens.forTurn()?.parts.map(({ ref }) => ref)).toContain(`${REF}/region:427,240,426,240@1280x720`);
+
+    expect(choose(9)).toBe("Đã chọn ô 9, góc dưới bên phải, ô 5 của Ảnh quán.");
+    expect(lens.forTurn()).toMatchObject({ chosen: [`${REF}/region:711,400,142,80@1280x720`], lens: { chosen: [9] } });
+    expect(() => divide()).toThrow("Các ô đang hiện rồi");
+  });
+
+  it("goes back one step at a time, to the same numbers on the same things", () => {
+    const { lensId } = lens.getState().view ?? {};
+    divide(5);
+    choose(5);
+    choose(9);
+    lens.run({ kind: "lens.undo" });
+    expect(lens.getState().view).toMatchObject({ chosen: [], grid: { within: 5 } });
+    lens.run({ kind: "lens.undo" });
+    expect(lens.getState().view?.grid?.within).toBeUndefined();
+    expect(lens.run({ kind: "lens.undo" })).toContain("số 5");
+    expect(lens.getState().view).toMatchObject({ lensId, chosen: [5] });
+    expect(lens.getState().view?.grid).toBeUndefined();
+    expect(refOf(30)).toBe("item:sitem_30");
+  });
+
+  it("follows the picture as it moves or is drawn larger, and stays the same place in it", () => {
+    divide(5);
+    const before = refOf(5);
+    areas[REF] = picture({ rect: { x: 0, y: 0, width: 1280, height: 720 }, seen: { x: 0, y: 0, width: 1280, height: 720 } });
+    vi.advanceTimersByTime(300);
+    expect(refOf(5)).toBe(before);
+    const rect = lens.getState().view?.entries[4]?.rect;
+    expect([rect?.x, rect?.y, rect?.width, rect?.height].map((value) => Math.round(value ?? 0))).toEqual([427, 240, 426, 240]);
+  });
+
+  it("covers only what can be seen, and a square that is scrolled away stops counting", () => {
+    areas[REF] = picture({ seen: { x: 100, y: 50, width: 640, height: 180 } });
+    divide(5);
+    expect(refOf(9)).toBe(`${REF}/region:853,240,427,120@1280x720`);
+    areas[REF] = picture({ seen: { x: 100, y: 110, width: 640, height: 180 } });
+    vi.advanceTimersByTime(300);
+    expect(standing()).toEqual([4, 5, 6, 7, 8, 9]);
+    expect(() => choose(2)).toThrow("Số 2 không còn chỉ đúng");
+  });
+
+  it.each([
+    ["changed", () => void (known["sitem_5"] = { title: "Ảnh khác", revision: 2, changedAt: null })],
+    ["is another size", () => void (areas[REF] = picture({ of: { width: 640, height: 640 } }))],
+    ["went", () => void (bounds = bounds.filter((entry) => entry.id !== "sitem_5"))],
+  ])("goes when the picture %s, and no square is chosen in its place", (_, change) => {
+    divide(5);
+    const { lensId } = lens.getState().view ?? {};
+    change();
+    expect(() => lens.run({ kind: "lens.choose", lensId, lensNumbers: [5] } as LensIntent)).toThrow("không còn trên màn hình");
+    expect(lens.getState().view).toBeUndefined();
+  });
+
+  it("is one set of numbers at a time: what was said of the things is not taken for a square", () => {
+    const { lensId } = lens.getState().view ?? {};
+    divide(5);
+    expect(() => lens.run({ kind: "lens.choose", lensId, lensNumbers: [5] } as LensIntent)).toThrow("không còn trên màn hình");
+    vi.advanceTimersByTime(130_000);
+    expect(lens.getState().view, "and nobody using it puts it away like any other").toBeUndefined();
+  });
+
+  it("stops where the squares would be too small for their numbers", () => {
+    areas[REF] = picture({ rect: { x: 0, y: 0, width: 160, height: 90 }, seen: { x: 0, y: 0, width: 160, height: 90 } });
+    divide(5);
+    expect(choose(5)).toBe("Đã chọn ô 5, chính giữa, Ảnh quán.");
+    expect(lens.forTurn()?.chosen).toEqual([`${REF}/region:427,240,426,240@1280x720`]);
   });
 });

@@ -167,6 +167,32 @@ describe("choosing by number", () => {
   });
 });
 
+describe("the squares of one thing", () => {
+  const squares = (over: Partial<TurnLens> = {}): TurnLens => lens(9, { ...over, entries: Array.from({ length: 9 }, (_, at) => ({ number: at + 1, ref: `item:sitem_photo/region:${String((at % 3) * 100)},0,100,50@300x150`, stands: true })) as TurnLens["entries"] });
+
+  it.each(["số 5", "ô 5", "ô số 5", "ô năm", "năm", "five", "cell 5", "square five", "chọn ô 5", "chia ô 5", "ô số năm nhé"])("%s is square five", (text) => {
+    expect(chosen(text, squares())).toEqual([5]);
+  });
+
+  it("names a square for something to be done with, and leaves other words about squares alone", () => {
+    expect(readLensTurn("làm sáng ô 5 lên", squares(), "vi")).toEqual({ kind: "things", verb: null, numbers: [5] });
+    expect(readLensTurn("xóa ô 2", squares(), "vi")).toEqual({ kind: "things", verb: "remove", numbers: [2] });
+    expect(readLensTurn("what is in square 3?", squares(), "en")).toEqual({ kind: "things", verb: null, numbers: [3] });
+    for (const text of ["xóa ô này đi", "tôi ở 5 ngày"]) expect(readLensTurn(text, squares(), "vi"), text).toBeUndefined();
+    expect(readLensTurn("ô 5", lens(), "vi"), "no squares are up").toBeUndefined();
+  });
+
+  it("are asked for one thing at a time", () => {
+    for (const text of ["chia ô số 5", "chia số 5 thành ô", "chia ô mục năm", "divide number 5 into squares", "put a grid over 5"]) {
+      expect(readLensTurn(text, lens(), "vi"), text).toEqual({ kind: "intent", intent: { kind: "lens.divide", lensId: "lens_0123456789", lensNumbers: [5] } });
+    }
+    expect(readLensTurn("chia ô số 5 và 6", lens(), "vi")).toEqual({ kind: "say", say: "Mỗi lần tôi chỉ chia ô được một mục nên tôi chưa chia gì. Đang có số 1 đến 30." });
+    expect(readLensTurn("chia ô số 40", lens(), "vi")).toMatchObject({ kind: "say", say: expect.stringContaining("Không có số 40") });
+    for (const text of ["chia ô", "chia ô ra giúp tôi", "split it into squares"]) expect(matchAppIntent(text), text).toEqual({ kind: "intent", intent: { kind: "lens.divide" } });
+    for (const text of ["chia tiền cho 5 người", "split the bill 5 ways"]) expect(readLensTurn(text, lens(), "vi"), text).toBeUndefined();
+  });
+});
+
 describe("what is done with a numbered thing", () => {
   const TALK = "conv_lens";
   const row = "widget:inst_menu/row:r2";
@@ -216,6 +242,23 @@ describe("what is done with a numbered thing", () => {
     const grounded = say("so sánh 2 với 3");
     if (grounded.kind !== "data") throw new Error(`it became ${grounded.kind}`);
     expect(JSON.parse(targetsForClark(deps(), grounded))).toMatchObject({ pointedAt: [{ number: 2, name: "Thực đơn", chosenBecause: "numbered", now: "there" }, { number: 3, name: "Ghi chú" }] });
+  });
+
+  it("is only the square that was chosen, and never what it is on", () => {
+    const square = "item:sitem_menu/region:100,50,100,50@300x150";
+    const place = { ref: square, kind: "region", label: "chính giữa, Thực đơn", itemId: "sitem_menu", revision: 5, rect: at } as unknown as TurnThing;
+    const evidence = (chosenRefs: string[] = []): TurnEvidence => {
+      const { snapshot, ...rest } = seen({ entries: [{ number: 5, ref: square, stands: true }] as TurnLens["entries"] }, chosenRefs);
+      return { ...rest, snapshot: { ...snapshot, things: [...things, place] } };
+    };
+    for (const grounded of [say("xóa ô 5", evidence()), say("xóa cái này", evidence([square]))]) {
+      if (grounded.kind !== "data") throw new Error(`it became ${grounded.kind}`);
+      expect(JSON.parse(targetsForClark(deps(), grounded))).toMatchObject({
+        pointedAt: [{ name: "chính giữa, Thực đơn", widgetInstanceId: "inst_menu", onlyPart: { x: 100, y: 50, width: 100, height: 50, of: { width: 300, height: 150 } }, now: "there" }],
+      });
+    }
+    changed = { menu: 9 };
+    expect(say("làm sáng ô 5", evidence()), "the thing it is on says something else now").toMatchObject({ kind: "say", say: expect.stringContaining("Số 5 không còn") });
   });
 
   it("does nothing with a thing that went or changed since the sentence began, and keeps the other numbers", () => {

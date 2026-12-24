@@ -20,7 +20,12 @@ export const LENS_CSS = `
 .cc-lens-thing[data-part] > .cc-lens-number { inset-block-start: max(2px, var(--cc-lens-down, 2px)); inset-inline: auto 2px; min-width: 24px; height: 24px; border-radius: 12px; border-style: dashed; }
 .cc-lens-thing[data-chosen] > .cc-lens-number { color: var(--cc-on-accent); background: var(--cc-accent); border-style: solid; }
 .cc-lens-list:focus-visible .cc-lens-number[data-active] { outline: 3px solid var(--cc-focus); outline-offset: 2px; z-index: 1; }
+/* The squares of one thing. Two lines, one light and one dark, are seen on any picture. */
+.cc-lens-thing[data-square] { border-radius: 0; outline: 1px solid rgb(0 0 0 / 65%); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 75%); }
+.cc-lens-thing[data-square][data-chosen] { box-shadow: inset 0 0 0 3px var(--cc-accent); }
+.cc-lens-thing[data-square] > .cc-lens-number { inset-block-start: max(0px, var(--cc-lens-down, 0px)); inset-inline: 0 auto; border-style: solid; }
 @media (pointer: coarse) {
+  .cc-lens-thing[data-square] > .cc-lens-number,
   .cc-lens-thing:not([data-part]) > .cc-lens-number { min-width: 44px; height: 44px; border-radius: 22px; }
 }
 .cc-lens-bar {

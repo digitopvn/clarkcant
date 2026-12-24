@@ -907,7 +907,11 @@ When it is not clear which one is meant, Clark asks one question about the part 
 - one small bar says how many are chosen and holds Undo, Use these and Close. It takes the place of the canvas's own bar, and a number near it moves down where its thing has room;
 - the numbers are one list for a screen reader, read in order. Arrows, a typed number, Space, Shift for a stretch, Undo and Escape all work. Numbers that went because the page changed are announced once, politely, when the page has come to rest. On touch the number of a whole thing is 44 px; a row's stays at 24 px, since rows stand closer together than a finger is wide;
 - choosing only chooses. What is done next is asked for in words or by a control, and is decided like any other action;
-- what is inside a framed app or a drawing has no number, and Clark says so;
+- what is inside a picture, a framed app or a drawing has no number, and Clark says so. Once one such thing is chosen,
+  "chia ô" or "Divide into squares" puts nine numbered squares over the part of it that is in view. A chosen square is
+  divided once more while its squares still have room for a number (28 px, 44 px on touch), and what is chosen then is a
+  place in that thing as it is now shown. Undo goes back one step, and each square is read out with where it is ("top
+  left");
 - numbers, marks and the bar are left out of every picture and print of the canvas.
 
 Do not add a hint, a tour or a setting for this. The empty bar shows one example of what to say.

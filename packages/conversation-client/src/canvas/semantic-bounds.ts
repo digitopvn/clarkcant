@@ -113,8 +113,8 @@ function identify(element: Element): Pick<SemanticBounds, "ref" | "kind" | "id" 
   return { ref: `widget:${instanceId}/${part.kind}:${part.id}`, kind: part.kind, id: part.id, itemId, revision };
 }
 
-type Edges = { left: number; top: number; right: number; bottom: number };
-const meet = (a: Edges, b: Edges): Edges => ({
+export type Edges = { left: number; top: number; right: number; bottom: number };
+export const meet = (a: Edges, b: Edges): Edges => ({
   left: Math.max(a.left, b.left),
   top: Math.max(a.top, b.top),
   right: Math.min(a.right, b.right),
@@ -122,7 +122,7 @@ const meet = (a: Edges, b: Edges): Edges => ({
 });
 
 /** What of an element's own box its scrolling ancestors let through, up to the root. Remembered, since rows share them. */
-function clipOf(element: Element, root: Element, known: Map<Element, Edges>): Edges {
+export function clipOf(element: Element, root: Element, known: Map<Element, Edges>): Edges {
   const parent = element.parentElement;
   if (element === root || parent === null) return root.getBoundingClientRect();
   const kept = known.get(parent);

@@ -1,6 +1,7 @@
 import { LENS_NUMBER_MAX } from "@clarkcant/contracts";
 
 import { CANVAS_CHROME, type SemanticBounds } from "../canvas/semantic-bounds.ts";
+import type { LensArea } from "./lens-areas.ts";
 
 /** Something on the screen that can have a number. */
 export interface LensThing {
@@ -13,6 +14,8 @@ export interface LensThing {
   /** When the widget it shows last changed, where the canvas knows. */
   changedAt: string | null;
   rect: { x: number; y: number; width: number; height: number };
+  /** The picture or other plain area it shows. A grid can go over that. */
+  area?: LensArea | undefined;
 }
 
 /** What the canvas knows about an item that its card does not say. */

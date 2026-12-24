@@ -166,6 +166,11 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     english: "number everything",
   },
   {
+    kind: "lens.divide",
+    vietnamese: ["chia ô", "chia nó thành ô", "chia lưới"],
+    english: "divide it into squares",
+  },
+  {
     kind: "lens.close",
     vietnamese: ["tắt số đi", "bỏ đánh số"],
     english: "hide the numbers",

@@ -1,4 +1,4 @@
-import { callsOff, choosePlaces, foldForNumbers, foldRecallText, readPlaces, sayNumbers, splitExceptions, splitTurnVerb, withoutNumberMarks, type AppIntent, type TurnLens, type TurnVerb } from "@clarkcant/contracts";
+import { callsOff, choosePlaces, foldForNumbers, foldRecallText, readPlaces, readRegionRef, sayNumbers, splitExceptions, splitTurnVerb, withoutNumberMarks, type AppIntent, type TurnLens, type TurnVerb } from "@clarkcant/contracts";
 
 /**
  * What is said while there are numbers on the screen.
@@ -58,6 +58,13 @@ function speaksOfThem(text: string): boolean {
   return (words === foldRecallText(text) ? THEM_UNMARKED : THEM).test(words);
 }
 
+/** "Ô 5" is number five while the numbers are on squares. At any other time a square is somebody else's. */
+const SQUARE = /(?<![\p{L}\p{N}\p{M}])(?:ô|o|cells?|squares?|box|boxes)\s+(?:số\s+|so\s+|numbers?\s+)?(?=(?:\d|một|hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín|mot|bon|nam|sau|bay|tam|chin|one|two|three|four|five|six|seven|eight|nine)(?![\p{L}\p{M}]))/giu;
+const onSquares = (lens: TurnLens): boolean => lens.entries.every((entry) => readRegionRef(entry.ref) !== undefined);
+
+/** "Chia ô số 5", "divide number 5 into squares": the one thing a grid is asked for. */
+const DIVIDE = /^(?:chia (?:thanh )?o|chia luoi|ke o|ke luoi|put a grid (?:on|over)|(?:divide|split)(?= .+ into (?:squares|a grid)$)) (.+?)(?: (?:ra|ra di|into squares|into a grid))?$|^chia (.+?) (?:thanh|ra) (?:cac |nhieu |9 |chin )?o$/;
+
 /** Whether a sentence could be about numbers at all, for when it is not known yet whether there are any. */
 export const mayNameNumbers = (text: string): boolean => foldRecallText(text).split(" ").some((word) => readPlaces(word) !== undefined) || UNDO.test(foldRecallText(text));
 
@@ -93,8 +100,10 @@ function allChosen(words: string, chosen: readonly number[]): number[] | undefin
   return left.length === 0 ? undefined : left;
 }
 
-export function readLensTurn(text: string, lens: TurnLens, locale: "vi" | "en"): LensTurn | undefined {
-  if (text.length > 600) return undefined;
+export function readLensTurn(sentence: string, lens: TurnLens, locale: "vi" | "en"): LensTurn | undefined {
+  if (sentence.length > 600) return undefined;
+  const squares = onSquares(lens);
+  const text = squares ? sentence.normalize("NFC").replace(SQUARE, "số ") : sentence;
   const { verb, said, rest } = splitTurnVerb(ranged(text));
   const whole = `${said} ${rest}`.trim();
   if (UNDO.test(whole)) return lens.undoable ? { kind: "intent", intent: { kind: "lens.undo" } } : undefined;
@@ -121,6 +130,13 @@ export function readLensTurn(text: string, lens: TurnLens, locale: "vi" | "en"):
     if (found === undefined) return undefined;
     return "say" in found ? { kind: "say", say: found.say } : then(found.numbers);
   };
+  // A square is divided by choosing it: that is what the next, smaller ones come from.
+  const nearer = squares ? /^(?:chia|divide|split) (.+?)(?: (?:ra|into squares|thanh o))?$/.exec(foldForNumbers(text))?.[1] : undefined;
+  const chosenOnes = nearer === undefined ? undefined : about(nearer, choose);
+  if (chosenOnes !== undefined) return chosenOnes;
+  const divided = DIVIDE.exec(foldForNumbers(text));
+  const divides = divided === null ? undefined : about(divided[1] ?? divided[2] ?? "", (numbers) => (numbers.length === 1 ? { kind: "intent", intent: { kind: "lens.divide", lensId: lens.lensId, lensNumbers: numbers } } : { kind: "say", say: say.one }));
+  if (divides !== undefined) return divides;
   const without = (numbers: readonly number[]): LensTurn => choose((lens.chosen.length > 0 ? lens.chosen : [...standing]).filter((number) => !numbers.includes(number)));
 
   const dropped = DROP.exec(whole)?.[1]?.replace(DROPPED, "");
@@ -151,7 +167,7 @@ export function readLensTurn(text: string, lens: TurnLens, locale: "vi" | "en"):
 export const numbersGone = (lens: TurnLens, numbers: number[], locale: "vi" | "en"): string =>
   refusals({ ...lens, entries: lens.entries.map((entry) => (numbers.includes(entry.number) ? { ...entry, stands: false } : entry)) }, locale).gone(numbers);
 
-function refusals(lens: TurnLens, locale: "vi" | "en"): { unknown: (numbers: number[]) => string; repeated: (numbers: number[]) => string; gone: (numbers: number[]) => string; none: string } {
+function refusals(lens: TurnLens, locale: "vi" | "en"): { unknown: (numbers: number[]) => string; repeated: (numbers: number[]) => string; gone: (numbers: number[]) => string; none: string; one: string } {
   const there = sayNumbers(lens.entries.filter((entry) => entry.stands).map((entry) => entry.number), locale);
   if (locale === "en") {
     const available = there === "" ? "None of the numbers stands any more. Say “number everything” for new ones." : `The numbers there are: ${there}.`;
@@ -159,6 +175,7 @@ function refusals(lens: TurnLens, locale: "vi" | "en"): { unknown: (numbers: num
       unknown: (numbers) => `There is no number ${sayNumbers(numbers, "en")}, so I have not chosen anything. ${available}`,
       repeated: (numbers) => `You said ${sayNumbers(numbers, "en")} twice, so I have not chosen anything. ${available}`,
       gone: (numbers) => `Number ${sayNumbers(numbers, "en")} no longer points at what it did, so I have not done anything. ${there === "" ? available : `${available} Say “number everything again” for new ones.`}`,
+      one: `I can divide one thing at a time, so I have not divided anything. ${available}`,
       none: `That leaves no number to choose. ${available}`,
     };
   }
@@ -167,6 +184,7 @@ function refusals(lens: TurnLens, locale: "vi" | "en"): { unknown: (numbers: num
     unknown: (numbers) => `Không có số ${sayNumbers(numbers, "vi")} nên tôi chưa chọn gì. ${available}`,
     repeated: (numbers) => `Bạn nói số ${sayNumbers(numbers, "vi")} hai lần nên tôi chưa chọn gì. ${available}`,
     gone: (numbers) => `Số ${sayNumbers(numbers, "vi")} không còn chỉ đúng mục lúc đầu nữa nên tôi chưa làm gì. ${there === "" ? available : `${available} Bạn nói “đánh số lại” nếu muốn số mới nhé.`}`,
+    one: `Mỗi lần tôi chỉ chia ô được một mục nên tôi chưa chia gì. ${available}`,
     none: `Như vậy thì không còn số nào để chọn. ${available}`,
   };
 }

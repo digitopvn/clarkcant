@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactElement } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactElement, type RefObject } from "react";
 
 import { SignIcon } from "../canvas/canvas-icons.tsx";
 import { fillMessage } from "../i18n/fill-message.ts";
@@ -21,16 +21,30 @@ export function LensOverlay({ lens, onUse }: {
 }): ReactElement {
   const t = useT();
   const { view, said } = useSyncExternalStore(lens.subscribe, lens.getState);
+  /** What had the keyboard before there were numbers. It is still that when one set takes the place of another. */
+  const opener = useRef<Element | null>(null);
+  const open = view !== undefined;
+  useLayoutEffect(() => {
+    if (!open) return;
+    return () => {
+      const back = opener.current;
+      opener.current = null;
+      // Once this is gone from the page, and only when nothing else has taken the keyboard meanwhile.
+      setTimeout(() => {
+        if ((document.activeElement === null || document.activeElement === document.body) && back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
+      }, 0);
+    };
+  }, [open]);
   return (
     <div className="cc-lens" data-canvas-chrome="lens" data-lens={view === undefined ? "closed" : "open"}>
       <p role="status">{said}</p>
-      {view !== undefined && <Numbers key={view.lensId} lens={lens} view={view} onUse={onUse} t={t} />}
+      {view !== undefined && <Numbers key={view.lensId} lens={lens} view={view} opener={opener} onUse={onUse} t={t} />}
     </div>
   );
 }
 
-function Numbers({ lens, view, onUse, t }: { lens: Lens; view: LensView; onUse: ((itemIds: string[]) => void) | undefined; t: ReturnType<typeof useT> }): ReactElement {
-  const { lensId, entries, chosen, undoable } = view;
+function Numbers({ lens, view, opener, onUse, t }: { lens: Lens; view: LensView; opener: RefObject<Element | null>; onUse: ((itemIds: string[]) => void) | undefined; t: ReturnType<typeof useT> }): ReactElement {
+  const { lensId, entries, chosen, undoable, grid } = view;
   const list = useRef<HTMLDivElement>(null);
   const bar = useRef<HTMLDivElement>(null);
   /** Where the bar ends. A number on something behind it is drawn below it, where it can still be pressed. */
@@ -45,15 +59,10 @@ function Numbers({ lens, view, onUse, t }: { lens: Lens; view: LensView; onUse: 
 
   // Words half written, and an open microphone, keep the keyboard. Anywhere else, whoever asked for numbers uses them next.
   useLayoutEffect(() => {
-    const back = document.activeElement;
-    if (!(back instanceof HTMLTextAreaElement || back instanceof HTMLInputElement)) list.current?.focus({ preventScroll: true });
-    return () => {
-      // Once this is gone from the page, and only when nothing else has taken the keyboard meanwhile.
-      setTimeout(() => {
-        if ((document.activeElement === null || document.activeElement === document.body) && back instanceof HTMLElement && back.isConnected) back.focus({ preventScroll: true });
-      }, 0);
-    };
-  }, []);
+    const at = document.activeElement;
+    opener.current ??= at;
+    if (!(at instanceof HTMLTextAreaElement || at instanceof HTMLInputElement)) list.current?.focus({ preventScroll: true });
+  }, [opener]);
   useEffect(() => lens.touch(), [at, lens, typed]);
   useLayoutEffect(() => setClear(Math.ceil(bar.current?.getBoundingClientRect().bottom ?? 0) + 4));
 
@@ -116,7 +125,8 @@ function Numbers({ lens, view, onUse, t }: { lens: Lens; view: LensView; onUse: 
 
   const picked = standing.filter((entry) => chosen.includes(entry.number));
   const items = [...new Set(picked.flatMap((entry) => (entry.kind === "item" && entry.itemId !== null ? [entry.itemId] : [])))];
-  const nameOf = (entry: LensEntry): string => fillMessage(t("lens.option"), { number: entry.number, name: entry.label === "" ? t("turn.unnamed") : entry.label.slice(0, 80) });
+  const named = grid === undefined ? t("lens.list") : fillMessage(t("lens.grid.list"), { name: grid.on.label === "" ? t("turn.unnamed") : grid.on.label.slice(0, 80) });
+  const nameOf = (entry: LensEntry): string => fillMessage(t(grid === undefined ? "lens.option" : "lens.square"), { number: entry.number, name: entry.label === "" ? t("turn.unnamed") : entry.label.slice(0, 80) });
   return (
     <>
       <div
@@ -124,7 +134,7 @@ function Numbers({ lens, view, onUse, t }: { lens: Lens; view: LensView; onUse: 
         className="cc-lens-list"
         role="listbox"
         aria-multiselectable="true"
-        aria-label={t("lens.list")}
+        aria-label={named}
         aria-describedby={`${lensId}-help`}
         aria-activedescendant={active === undefined ? undefined : `${lensId}-${String(active.number)}`}
         tabIndex={0}
@@ -135,7 +145,7 @@ function Numbers({ lens, view, onUse, t }: { lens: Lens; view: LensView; onUse: 
           const on = chosen.includes(number);
           const place = { left: rect.x, top: rect.y, width: rect.width, height: rect.height, "--cc-lens-down": `${String(Math.round(Math.min(rect.height - 28, clear - rect.y)))}px` } as CSSProperties;
           return (
-            <div key={number} className="cc-lens-thing" style={place} data-part={whole(kind) ? undefined : "true"} data-chosen={on ? "true" : undefined} role="presentation">
+            <div key={number} className="cc-lens-thing" style={place} data-part={whole(kind) || grid !== undefined ? undefined : "true"} data-square={grid === undefined ? undefined : "true"} data-chosen={on ? "true" : undefined} role="presentation">
               {/* A press on a number leaves the keyboard where it was, so words half written stay as they are. */}
               <div id={`${lensId}-${String(number)}`} className="cc-lens-number" role="option" aria-selected={on} aria-label={nameOf(entry)} data-lens-number={number} data-lens-ref={entry.ref} data-active={entry === active ? "true" : undefined} onPointerDown={(event) => event.preventDefault()} onClick={(event) => toggle(number, event.shiftKey)}>
                 {number}
@@ -144,14 +154,19 @@ function Numbers({ lens, view, onUse, t }: { lens: Lens; view: LensView; onUse: 
           );
         })}
       </div>
-      <div ref={bar} className="cc-lens-bar" role="group" aria-label={t("lens.list")} onKeyDown={(event) => event.key === "Escape" && run({ kind: "lens.close" })}>
+      <div ref={bar} className="cc-lens-bar" role="group" aria-label={named} onKeyDown={(event) => event.key === "Escape" && run({ kind: "lens.close" })}>
         <span id={`${lensId}-help`} className={problem === "" ? undefined : "cc-lens-problem"} role={problem === "" ? undefined : "alert"}>
-          {problem !== "" ? problem : typed !== "" ? fillMessage(t("lens.typing"), { number: typed }) : picked.length > 0 ? fillMessage(t("lens.count"), { count: picked.length }) : t("lens.help")}
+          {problem !== "" ? problem : typed !== "" ? fillMessage(t("lens.typing"), { number: typed }) : picked.length > 0 ? fillMessage(t("lens.count"), { count: picked.length }) : t(grid === undefined ? "lens.help" : "lens.grid.help")}
         </span>
         <button type="button" className="cc-canvas-tool" disabled={!undoable} onClick={() => run({ kind: "lens.undo" })}>
           <SignIcon sign="undo" />
           <span>{t("canvas.tools.undo")}</span>
         </button>
+        {lens.canDivide() && (
+          <button type="button" className="cc-canvas-tool" data-lens-divide="true" onClick={() => run({ kind: "lens.divide", lensId, lensNumbers: [...chosen] })}>
+            <span>{t("lens.divide")}</span>
+          </button>
+        )}
         {onUse !== undefined && items.length > 0 && (
           <button type="button" className="cc-canvas-tool" data-lens-use="true" onClick={() => onUse(items)}>
             <span>{t("lens.use")}</span>

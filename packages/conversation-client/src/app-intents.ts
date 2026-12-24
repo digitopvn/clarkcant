@@ -247,6 +247,7 @@ function missingCapabilitySay(intent: AppIntent): string {
       return catalog["shell.intent.notCanvas"];
     case "lens.open":
     case "lens.choose":
+    case "lens.divide":
     case "lens.undo":
     case "lens.close":
       return catalog["shell.intent.notLens"];
@@ -392,6 +393,7 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       return host.canvas?.({ ...intent, kind: intent.kind });
     case "lens.open":
     case "lens.choose":
+    case "lens.divide":
     case "lens.undo":
     case "lens.close":
       return host.lens?.({ ...intent, kind: intent.kind });
@@ -495,6 +497,7 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
       return host.canvas !== undefined;
     case "lens.open":
     case "lens.choose":
+    case "lens.divide":
     case "lens.undo":
     case "lens.close":
       return host.lens !== undefined;
