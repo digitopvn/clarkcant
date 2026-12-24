@@ -13,7 +13,7 @@ import {
 import type { GatewayClient } from "../api.ts";
 import { Orb } from "../Orb.tsx";
 import { readThemeOrb, subscribeToThemeOrb } from "../appearance.ts";
-import { orbPaletteGradient, orbProfileName, resolveOrbProfile } from "../orb-profile.ts";
+import { orbFallbackBackground, orbProfileName, resolveOrbProfile } from "../orb-profile.ts";
 import { usePlatformReducedMotion } from "../typewriter.ts";
 import { THEME_CHOICES, type ThemeChoice } from "../theme.ts";
 import type { AppearanceState } from "../use-appearance.ts";
@@ -60,6 +60,7 @@ const ORB_PRESET_NOTES: Readonly<Record<OrbProfileName, MessageKey>> = {
   glass: "settings.experience.orb.glass.note",
   pearl: "settings.experience.orb.pearl.note",
   plasma: "settings.experience.orb.plasma.note",
+  classic: "settings.experience.orb.classic.note",
   custom: "settings.experience.orb.custom.note",
 };
 
@@ -143,6 +144,11 @@ export function ExperienceSettings({
   const themeOrb = useSyncExternalStore(subscribeToThemeOrb, readThemeOrb, () => undefined);
   const profileName: string = orbProfileName(chosenProfile, themeOrb?.profile);
   const custom = prefs.record("orb.custom") ?? {};
+  /** A preset's swatch is its still picture, so it cannot promise a style or a colour the orb would not draw. */
+  const swatch = (profile: OrbProfileName): string => {
+    const drawn = resolveOrbProfile({ profile, custom });
+    return orbFallbackBackground(drawn.palette, drawn.style);
+  };
   const customPhysics = numbers(custom.physics);
   const customOptical = numbers(custom.optical);
   const customMotion = numbers(custom.motion);
@@ -292,7 +298,7 @@ export function ExperienceSettings({
 
           A grid of preset previews would mean a WebGL context per preset, which is a GPU program each for a
           difference a still swatch already shows. The selected preset feeds this one renderer instead, and each
-          swatch is the preset's own palette as a gradient, so it cannot promise colours the orb would not draw.
+          swatch is the preset's still picture, so it cannot promise colours the orb would not draw.
         */}
         <div className="cc-orb-preview" data-orb-preview="true" data-orb-preview-mode={previewMode}>
           <div className="cc-orb-preview-stage">
@@ -362,13 +368,7 @@ export function ExperienceSettings({
                   prefs.write("orb.profile", preset.value, onOrbChange);
                 }}
               >
-                <span
-                  className="cc-orb-preset-swatch"
-                  aria-hidden="true"
-                  style={{
-                    background: orbPaletteGradient(resolveOrbProfile({ profile: preset.value, custom }).palette),
-                  }}
-                />
+                <span className="cc-orb-preset-swatch" aria-hidden="true" style={{ background: swatch(preset.value) }} />
                 <span className="cc-orb-preset-label">{preset.label}</span>
               </button>
             ))}

@@ -220,7 +220,7 @@ async function openOrbSettings(page: Page): Promise<void> {
 
 const preset = (page: Page, name: string) => page.locator(`[data-orb-preset="${name}"]`);
 
-const PRESET_NAMES = ["clark", "calm", "jelly", "glass", "pearl", "plasma", "custom"] as const;
+const PRESET_NAMES = ["clark", "calm", "jelly", "glass", "pearl", "plasma", "classic", "custom"] as const;
 
 type Box = { x: number; y: number; width: number; height: number };
 
@@ -262,10 +262,10 @@ test("a style chosen in Settings changes the orb at once, keeps its colours in t
   await page.locator('[data-theme-choice="system"]').click();
 
   // Every style the contract names is offered, and the shipped one is selected.
-  await expect(page.locator("[data-orb-preset]")).toHaveCount(7);
+  await expect(page.locator("[data-orb-preset]")).toHaveCount(8);
   await expect(preset(page, "clark")).toHaveAttribute("aria-pressed", "true");
 
-  // The styles sit under the row's description, not beside it, and all seven fit on one line at this width.
+  // The styles sit under the row's description, not beside it, and all of them fit on one line at this width.
   const boxes = await presetBoxes(page);
   const description = await page
     .locator('[data-orb-settings="true"] .cc-setting-row[data-layout="stacked"] .cc-setting-desc')
@@ -380,7 +380,7 @@ function interiorDifference(a: InteriorSample, b: InteriorSample): number {
   return total / length;
 }
 
-const STYLE_NAMES = ["clark", "calm", "jelly", "glass", "pearl", "plasma"] as const;
+const STYLE_NAMES = ["clark", "calm", "jelly", "glass", "pearl", "plasma", "classic"] as const;
 
 test("on the light theme every style's interior shows through the glass, and the styles look different", async ({
   page,
@@ -555,8 +555,7 @@ test("without WebGL the orb stays visible in its style's colours, and Settings s
   await expect(header).toHaveAttribute("data-orb", "fallback");
   await page.screenshot({ path: join(EVIDENCE, "orb-08-settings-no-webgl.png"), fullPage: true });
 
-  // The shipped orb has no palette of its own to carry, and still shows the signature gradient rather than
-  // an empty box.
+  // The shipped orb has no palette of its own to carry, and still shows its picture rather than an empty box.
   await preset(page, "clark").click();
   await expect.poll(() => orbProfile(page)).toBe("clark");
   const previewBackground = await previewCanvas(page).evaluate((element) => getComputedStyle(element).backgroundImage);

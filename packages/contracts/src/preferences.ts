@@ -148,12 +148,13 @@ export type OrbCustomPreference = z.infer<typeof orbCustomPreferenceSchema>;
 /**
  * The orb's named profiles. `custom` is the one whose bounded patch is read from `orb.custom`.
  *
- * Six presets and `custom`. `clark` is the signature orb and the default; the others are named moods over the
+ * Seven presets and `custom`. `clark` is the signature orb and the default; `classic` is the orb the product shipped
+ * with before it; the others are named moods over the
  * same closed set of channels — palette, optics, animation rate, shell physics and one of the renderer's own
  * interior styles — so choosing one can never introduce code. A value a newer build wrote and this one does not
  * know resolves to `clark` rather than failing.
  */
-export const ORB_PROFILE_NAMES = ["clark", "calm", "jelly", "glass", "pearl", "plasma", "custom"] as const;
+export const ORB_PROFILE_NAMES = ["clark", "calm", "jelly", "glass", "pearl", "plasma", "classic", "custom"] as const;
 export const orbProfileSchema = z.enum(ORB_PROFILE_NAMES);
 export type OrbProfileName = z.infer<typeof orbProfileSchema>;
 
@@ -171,6 +172,7 @@ export const ORB_PROFILE_LABELS: Readonly<Record<OrbProfileName, string>> = {
   glass: "Glass",
   pearl: "Pearl",
   plasma: "Plasma",
+  classic: "Classic",
   custom: "Custom",
 };
 

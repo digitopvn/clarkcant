@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
+import { createContext, useContext, useEffect, useRef, useState, useSyncExternalStore, type ReactElement, type RefObject } from "react";
 
 import {
   createOrbFrameScheduler,
@@ -17,6 +17,12 @@ import { readDocumentAppearance, subscribeToDocumentTheme } from "./theme.ts";
 import { usePlatformReducedMotion } from "./typewriter.ts";
 
 /**
+ * Set by a surface around the orb that needs it held at one still frame, as while the node cannot be reached. It is not
+ * the person's motion preference, so what the orb publishes about motion stays theirs.
+ */
+export const OrbStillContext = createContext(false);
+
+/**
  * The orb.
  *
  * A canvas with the shader renderer attached, and the housekeeping that a canvas needs to be a
@@ -30,8 +36,8 @@ import { usePlatformReducedMotion } from "./typewriter.ts";
  *   - it draws less often, and at a lower resolution, when WebGL is drawn by the CPU rather than a GPU,
  *     because there an orb animated at the display's rate takes several cores of an idle machine.
  *
- * The fallback is the element's own gradient background, which is why the class stays on the
- * canvas: with WebGL the canvas paints over it, and without WebGL it is what the user sees.
+ * The fallback is a background on the element itself, set only when there is no WebGL: a still
+ * picture of the chosen profile, drawn from the same colours as the shader.
  */
 
 export interface OrbProps extends OrbOptions {
@@ -132,6 +138,8 @@ export function Orb({
    * shared hooks re-resolve the profile when the platform answer changes, so neither side holds a stale "reduced".
    */
   const reduceMotion = platformReducedMotion || profile?.reducedMotion === true;
+  const held = useContext(OrbStillContext);
+  const still = reduceMotion || held;
 
   // Held in a ref so a caller passing a fresh closure each render does not count as a change of mode.
   const onRenderModeRef = useRef(onRenderMode);
@@ -261,14 +269,14 @@ export function Orb({
 
     const start = (): void => {
       // A hidden window is drawn for nobody. A frame timer goes on there, so the loop is stopped rather than left to slow.
-      if (frames.pending || reduceMotion || document.hidden) return;
+      if (frames.pending || still || document.hidden) return;
       frames.request(loop, false);
     };
     const stop = (): void => {
       frames.cancel();
     };
 
-    if (reduceMotion) {
+    if (still) {
       // One frame, at rest, so the orb is present without moving.
       renderer.frame(0);
     } else {
@@ -280,7 +288,7 @@ export function Orb({
       invalidateRect();
       // Redrawn at once: resizing the buffer clears it, and on the reduced budget the next frame can be 60 ms away,
       // which shows as the orb blinking out while the window is resized.
-      renderer.frame(reduceMotion ? 0 : performance.now());
+      renderer.frame(still ? 0 : performance.now());
     };
     resizeRef.current = onResize;
     window.addEventListener("resize", onResize);
@@ -318,25 +326,22 @@ export function Orb({
     // object identity arrived would drop and rebuild the GPU program on every keystroke in the composer. The
     // profile key is the one exception, and it is a value rather than an object: it changes exactly when the
     // resolved profile changes, so a personalized orb rebuilds once per profile change and never per render.
-    // Reduced motion is a dependency for the same reason: it decides whether the loop runs at all, so a
-    // switch flipped while the orb is on screen stops (or restarts) it rather than waiting for a reload.
-  }, [theme, appearanceRevision, pointerTarget, profile?.key, reduceMotion]);
+    // Stillness is a dependency for the same reason: it decides whether the loop runs at all, so a switch
+    // flipped while the orb is on screen stops (or restarts) it rather than waiting for a reload.
+  }, [theme, appearanceRevision, pointerTarget, profile?.key, still]);
 
   /*
    * What the machine without WebGL shows.
    *
-   * The fallback is this element's own background, so a personalized orb has to carry its colours into it:
-   * an orb that reverts to the shipped gradient on a machine without WebGL is a preference that silently
-   * did nothing there. Nothing is set when no palette was chosen, which leaves the stylesheet in charge of
-   * the default look rather than duplicating it here.
+   * The fallback is this element's own background, so it carries the style and colours of the orb it stands in for:
+   * an orb that reverts to one fixed picture on a machine without WebGL is a preference that silently did nothing
+   * there.
    *
-   * Applied only in the fallback state. A canvas with a working context is transparent so it can composite
-   * over any surface, which means a background painted on the element shows *through* the orb rather than
-   * being covered by it — a band of gradient across the middle of a sphere that already has its own. The
-   * stylesheet scopes its own fallback background the same way, for the same reason.
+   * Applied only in the fallback state. A canvas with a working context is transparent so it can composite over any
+   * surface, which means a background painted on the element shows *through* the orb rather than being covered by
+   * it.
    */
-  const fallback =
-    failed === undefined || profile === undefined ? undefined : orbFallbackBackground(profile.palette);
+  const fallback = failed === undefined ? undefined : orbFallbackBackground(effective.palette ?? {}, effective.style);
 
   return (
     <canvas

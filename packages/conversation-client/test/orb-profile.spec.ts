@@ -55,9 +55,19 @@ describe("the shipped orb is what an empty preference draws", () => {
       pointerResponse: ORB_PHYSICS_BOUNDS.pointerResponse.default,
     });
     expect(profile.speed).toBe(ORB_MOTION_BOUNDS.speed.default);
-    // No palette override, so the stylesheet stays in charge of the default look.
+    expect(profile.style).toBe("ribbons");
+    // No palette override: the shipped colours are the renderer's own.
     expect(profile.palette).toEqual({});
-    expect(orbFallbackBackground(profile.palette)).toBeUndefined();
+  });
+
+  it("keeps the earlier look as a preset that changes nothing about it", () => {
+    const classic = resolveOrbProfile({ profile: "classic" });
+    const shipped = resolveOrbProfile({});
+    expect(classic.style).toBe("band");
+    expect(classic.palette).toEqual({});
+    expect(classic.optical).toEqual(shipped.optical);
+    expect(classic.physics).toEqual(shipped.physics);
+    expect(classic.speed).toBe(shipped.speed);
   });
 
   it("falls back to the shipped orb for a profile it cannot parse", () => {
@@ -117,16 +127,20 @@ describe("every profile is deterministic and distinct", () => {
     expect(jelly.speed).toBeGreaterThan(calm.speed);
   });
 
-  it("gives every preset but the shipped one its own colours", () => {
+  it("gives every preset its own colours or its own interior", () => {
     // A style picker whose styles all looked the same would be a control that does nothing.
-    const palettes = PRESET_NAMES.map((name) => JSON.stringify(resolveOrbProfile({ profile: name }).palette));
-    expect(new Set(palettes).size).toBe(palettes.length);
+    const looks = PRESET_NAMES.map((name) => {
+      const profile = resolveOrbProfile({ profile: name });
+      return JSON.stringify([profile.style, profile.palette]);
+    });
+    expect(new Set(looks).size).toBe(looks.length);
     expect(resolveOrbProfile({ profile: "clark" }).palette).toEqual({});
   });
 
-  it("draws the signature band unless a preset names another interior", () => {
-    expect(resolveOrbProfile({}).style).toBe("band");
-    expect(resolveOrbProfile({ profile: "custom" }).style).toBe("band");
+  it("draws the signature ribbons unless a preset names another interior", () => {
+    expect(resolveOrbProfile({}).style).toBe("ribbons");
+    expect(resolveOrbProfile({ profile: "custom" }).style).toBe("ribbons");
+    expect(resolveOrbProfile({ profile: "classic" }).style).toBe("band");
     expect(resolveOrbProfile({ profile: "pearl" }).style).toBe("pearl");
     expect(resolveOrbProfile({ profile: "plasma" }).style).toBe("plasma");
   });
@@ -155,8 +169,9 @@ describe("every profile is deterministic and distinct", () => {
 });
 
 describe("the shader's style index", () => {
-  it("maps each style to its position, and anything else to the band", () => {
-    expect(ORB_STYLES.map((style) => orbStyleIndex(style))).toEqual([0, 1, 2]);
+  it("maps each style to its position, and anything else to the ribbons", () => {
+    expect(ORB_STYLES.map((style) => orbStyleIndex(style))).toEqual([0, 1, 2, 3]);
+    expect(ORB_STYLES[0]).toBe("ribbons");
     expect(orbStyleIndex(undefined)).toBe(0);
     expect(orbStyleIndex("sparkle" as OrbStyle)).toBe(0);
   });
@@ -265,25 +280,33 @@ describe("a palette is named channels, never code", () => {
     });
     const background = orbFallbackBackground(profile.palette);
     expect(background).toContain("radial-gradient");
-    expect(background).toContain("rgb(0 255 0)");
+    expect(background).toContain("rgb(0 255 0");
     // The channels that were not chosen keep the shipped colours rather than going transparent.
     expect(background).toContain("rgb(255 255 255)");
   });
 
-  it("gives a preset's fallback its own colours, and the shipped orb none", () => {
+  it("gives each preset's still picture its own style and colours", () => {
     // Without WebGL every preset would otherwise look like every other one.
-    const plasma = resolveOrbProfile({ profile: "plasma" });
-    expect(orbFallbackBackground(plasma.palette)).toBe(orbPaletteGradient(plasma.palette));
-    expect(orbFallbackBackground(plasma.palette)).toContain("rgb(140 179 255)");
-    expect(orbFallbackBackground(resolveOrbProfile({ profile: "clark" }).palette)).toBeUndefined();
+    const stills = PRESET_NAMES.map((name) => {
+      const profile = resolveOrbProfile({ profile: name });
+      return orbFallbackBackground(profile.palette, profile.style);
+    });
+    expect(new Set(stills).size).toBe(stills.length);
+    expect(orbFallbackBackground(resolveOrbProfile({ profile: "plasma" }).palette, "plasma")).toContain("rgb(89 140 255");
   });
 
   it("fills the whole disc, so nothing behind the still orb shows through its edge", () => {
-    // Every user of the gradient clips it to a circle; a gradient that faded out before the edge left a
-    // crescent of the page visible inside the orb.
-    const gradient = orbPaletteGradient(resolveOrbProfile({ profile: "pearl" }).palette);
-    expect(gradient).toContain("farthest-corner");
-    expect(gradient).not.toContain("transparent");
+    // Every user of these clips it to a circle; a picture that faded out before the edge left a crescent of the page
+    // visible inside the orb. The bottom layer is the one that has to reach the corner.
+    const bottom = (background: string): string => background.slice(background.lastIndexOf("radial-gradient"));
+    for (const style of ORB_STYLES) {
+      const layer = bottom(orbFallbackBackground({}, style));
+      expect(layer, style).toContain("farthest-corner");
+      expect(layer, style).not.toContain("transparent");
+    }
+    const mark = orbPaletteGradient(resolveOrbProfile({ profile: "pearl" }).palette);
+    expect(mark).toContain("farthest-corner");
+    expect(mark).not.toContain("transparent");
   });
 });
 

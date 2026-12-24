@@ -10,7 +10,7 @@ import type { OrbPaletteChannel, ThemeOrb, ThemeOrbProfileName } from "@clarkcan
 /** One Orb colour: a 0–1 value per channel, sent to the shader as it is. */
 export type OrbColor = readonly [number, number, number];
 
-/** The palette the Orb shipped with, which every preset and every theme palette is laid over. */
+/** Clark's own palette, which every preset and every theme palette is laid over. */
 export const ORB_BASE_PALETTE = {
   canvas: [0.012, 0.016, 0.035],
   glowColor: [0.584, 0.424, 1.0],
@@ -32,6 +32,8 @@ export const ORB_BASE_PALETTE = {
  */
 export const ORB_PRESET_PALETTES: Readonly<Record<ThemeOrbProfileName, Readonly<Partial<Record<OrbPaletteChannel, OrbColor>>>>> = {
   clark: {},
+  // The earlier Clark look: the same colours, drawn as the classic band.
+  classic: {},
   calm: {
     glowColor: [0.36, 0.62, 0.86],
     shellMid: [0.55, 0.85, 0.9],
@@ -100,9 +102,11 @@ export function themeOrbPalette(orb: ThemeOrb | undefined): Readonly<Record<OrbP
 /**
  * The deep glass the shader draws the Orb's body with on a light page, and the page luminance where it takes over.
  *
- * Mirrors the shader's composition (`orb-shader.ts`): on a dark page the body is the page plus the Orb's light, and on a
- * light page it is this dark glass plus the Orb's light. The page's colour reaches the shader as its hex value / 255 and
- * the result is written without conversion, so a channel's value × 255 is the pixel it adds.
+ * Mirrors the classic look's composition (`orb-shader.ts`): on a dark page the body is the page plus the Orb's light,
+ * and on a light page it is this dark glass plus the Orb's light. The other looks draw their own dark glass, tinted by
+ * the shell colour, on every page; this stays the model for them too, because it counts only the light a palette adds
+ * and so never credits an Orb with visibility its colours do not give it. The page's colour reaches the shader as its
+ * hex value / 255 and the result is written without conversion, so a channel's value × 255 is the pixel it adds.
  */
 const DEEP_GLASS: OrbColor = [0.018, 0.02, 0.045];
 const SURFACE_LIGHT_EDGES = { from: 0.35, to: 0.75 } as const;

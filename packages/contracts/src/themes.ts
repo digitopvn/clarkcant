@@ -361,7 +361,7 @@ export const THEME_EFFECT_SCALE_BOUNDS = { min: 8, max: 48 } as const;
  * `custom` is the person's own tuning; a theme naming it would point at values the person set, or at none. The list
  * is written here rather than imported because the preference registry imports this module.
  */
-export const THEME_ORB_PROFILE_NAMES = ["clark", "calm", "jelly", "glass", "pearl", "plasma"] as const satisfies readonly Exclude<
+export const THEME_ORB_PROFILE_NAMES = ["clark", "calm", "jelly", "glass", "pearl", "plasma", "classic"] as const satisfies readonly Exclude<
   OrbProfileName,
   "custom"
 >[];

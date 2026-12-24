@@ -73,6 +73,10 @@ describe("the stylesheet survives being embedded in TypeScript", () => {
       "cc-thinking": ".cc-thinking-dot",
       "cc-glow-orbit": ".cc-composer-glow::before",
       "cc-tool-spin": '.cc-tool-mark[data-status="running"]',
+      "cc-orb-aura-breathe": ".cc-orb-aura-glow",
+      "cc-orb-aura-ripple": ".cc-orb-aura-ripple",
+      "cc-orb-aura-orbit": ".cc-orb-aura-orbit",
+      "cc-orb-aura-eq": ".cc-orb-aura-bar",
     };
 
     const running = [...APP_CSS.matchAll(/animation:\s*(\S+)[^;]*infinite/g)].map((match) => match[1] ?? "");

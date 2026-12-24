@@ -630,7 +630,7 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           enum: [...ORB_PROFILE_NAMES],
           description:
             "Required only for kind \"orb.select\": the Orb profile to switch to. \"clark\" is the signature default; " +
-            "\"custom\" is the person's own adjustments from Settings.",
+            "\"classic\" is the earlier look with one band across it; \"custom\" is the person's own adjustments from Settings.",
         },
         shell: {
           type: "string",
