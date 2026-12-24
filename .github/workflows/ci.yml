@@ -146,7 +146,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       # Ubuntu restricts user namespaces for executables outside its packaged browser paths.
-      # Grant only the downloaded headless shell this ability, on this disposable runner.
+      # Grant only the two downloaded browsers this ability, on this disposable runner.
       - name: Check the Chromium process sandbox for image verification
         if: >-
           runner.os == 'Linux' && (steps.scope.outcome != 'success' ||

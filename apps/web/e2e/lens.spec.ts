@@ -197,7 +197,8 @@ test("in the chat, a table's rows come before the table, and what is inside a fr
   // Opened below the conversation, the same rows are the ones that can be worked with, and they are numbered there.
   await page.locator("[data-open-live]").click();
   const live = page.locator("[data-pin-live]");
-  await expect(live.locator("[data-row-id='s1']")).toBeVisible({ timeout: 20_000 });
+  // It fades in, and what cannot be seen yet gets no number.
+  await expect(live.locator(".cc-card", { has: page.locator("[data-row-id='s1']") }).first()).toHaveCSS("opacity", "1", { timeout: 20_000 });
   await send(page, "đánh số lên");
   await expect(numbers(page).first()).toBeVisible();
   const row = Object.values(await refs(page)).findIndex((ref) => ref?.endsWith("/row:s1") === true);

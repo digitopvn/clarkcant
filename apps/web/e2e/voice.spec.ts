@@ -108,6 +108,8 @@ test("a microphone session carries audio both ways and records the transcript", 
   await openApp(page);
   await startConversation(page);
   let outputFrames = 0;
+  // The fixture answers each second of microphone audio, so the queue is empty only for a moment before the next answer.
+  // Each report is therefore compared with what had arrived when it was sent, not with what has arrived by a later look.
   let playedThrough = 0;
   page.on("websocket", (socket) => {
     if (new URL(socket.url()).pathname !== "/voice") return;
@@ -117,7 +119,7 @@ test("a microphone session carries audio both ways and records the transcript", 
     socket.on("framesent", ({ payload }) => {
       if (typeof payload !== "string" || !payload.includes("playback-drained")) return;
       const report = JSON.parse(payload);
-      if (report.type === "playback-drained" && report.version === 1) playedThrough = report.through;
+      if (report.type === "playback-drained" && report.version === 1 && report.through === outputFrames) playedThrough = report.through;
     });
   });
 
@@ -181,10 +183,10 @@ test("a microphone session carries audio both ways and records the transcript", 
   // Audio came back and was scheduled for playback, in more than one frame.
   const frames = Number(await page.locator("[data-voice-state]").getAttribute("data-voice-audio-frames"));
   expect(frames).toBeGreaterThan(1);
-  await expect.poll(() => playedThrough >= frames && playedThrough === outputFrames, {
+  await expect.poll(() => playedThrough, {
     timeout: 15_000,
     message: "the browser did not acknowledge the last queued audio frame",
-  }).toBe(true);
+  }).toBeGreaterThanOrEqual(frames);
 
   // The waveform is driven by the frames themselves, so a row of bars that never moves would be a
   // picture of a microphone rather than a reaction to one.
