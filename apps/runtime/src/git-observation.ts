@@ -130,7 +130,7 @@ function authorizedRepository(services: Services, taskId: string, binding: GitOb
 
 /** A comparison is a point-in-time read. It never grants review, approval or permission to merge. */
 export async function checkGitObservation(
-  services: Services, taskId: string, binding: GitObservationBinding, includeSelectedPatch = false,
+  services: Services, taskId: string, binding: GitObservationBinding, includeSelectedPatch = false, canBringIn?: () => boolean,
 ): Promise<GitObservationResponse> {
   const unavailable = { status: "unavailable" } as const;
   try {
@@ -149,6 +149,7 @@ export async function checkGitObservation(
       status: result.status, headSha: result.live.ref.slice(prefix.length),
       digest: result.live.digest, observedAt: result.live.observedAt,
       ...(includeSelectedPatch && repo.selected ? { canPreviewPatch: true } : {}),
+      ...(repo.selected && canBringIn?.() === true ? { canBringIn: true } : {}),
     });
   } catch {
     return unavailable;

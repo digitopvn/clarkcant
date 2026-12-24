@@ -111,7 +111,7 @@ async function readCopy(services: Services, copyId: string, path: string): Promi
 }
 
 /** An agent runs in it, the work it was made for is not over, or work that goes on in it is still to start. */
-function isInUse({ runtime: { db }, conductor }: Services, copyId: string, mine?: string): boolean {
+export function isInUse({ runtime: { db }, conductor }: Services, copyId: string, mine?: string): boolean {
   const run = lastCodingAgentRunIn(db, copyId);
   if (run !== undefined && run.endedAt === undefined) return true;
   const held = oneRow<{ lease_id: string }>(

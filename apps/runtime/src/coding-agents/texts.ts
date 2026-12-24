@@ -1,4 +1,4 @@
-import type { AppIntentLocale, CodingAgentPosture } from "@clarkcant/contracts";
+import type { AppIntentLocale, CodingAgentChange, CodingAgentPosture } from "@clarkcant/contracts";
 
 import type { InputRefusal } from "./inputs.ts";
 import type { AgentQuestion } from "./protocol.ts";
@@ -74,6 +74,9 @@ interface AgentTexts {
   reviewTitle: (agent: string) => string;
   reviewSummary: (reviewer: string, author: string) => string;
   reviewed: (reviewer: string, author: string) => string;
+  /** Written in the conversation once the person pressed it, so that it is there for whoever reads on. */
+  broughtIn: (agent: string, project: string, branch: string | undefined, files: readonly CodingAgentChange[]) => string;
+  takenOut: (agent: string, project: string, files: readonly CodingAgentChange[], left: readonly CodingAgentChange[]) => string;
   /** The language a review is asked for in, named for the agent. */
   reviewLanguage: string;
 }
@@ -85,6 +88,12 @@ const RAN_EN: Record<CodingAgentPosture, string> = {
 const RAN_VI: Record<CodingAgentPosture, string> = {
   restricted: "", "own-copy": " Nó được tự do chạy lệnh và được giữ trong bản sao đó.", "full-access": " Nó đã chạy với toàn quyền trên máy này.",
 };
+
+const FIRST_NAMED = 5;
+const namesOf = (files: readonly CodingAgentChange[], more: (count: number) => string): string =>
+  files.slice(0, FIRST_NAMED).map(({ path }) => path).join(", ") + (files.length > FIRST_NAMED ? more(files.length - FIRST_NAMED) : "");
+const namesEn = (files: readonly CodingAgentChange[]): string => namesOf(files, (count) => ` and ${String(count)} more`);
+const namesVi = (files: readonly CodingAgentChange[]): string => namesOf(files, (count) => ` và ${String(count)} tệp khác`);
 
 const EN: AgentTexts = {
   problem: ({ problem, agent, detail, input }) => {
@@ -180,6 +189,11 @@ const EN: AgentTexts = {
   reviewTitle: (agent) => `${agent}'s review`,
   reviewSummary: (reviewer, author) => `${reviewer} read these changes by ${author}. This is feedback, not an approval.`,
   reviewed: (reviewer, author) => `${reviewer} reviewed the changes by ${author}.`,
+  broughtIn: (agent, project, branch, files) =>
+    `${agent}’s changes are now in your ${project} folder${branch === undefined ? "" : ` (branch ${branch})`}: ${namesEn(files)}. Nothing was committed. You can take them out again.`,
+  takenOut: (agent, project, files, left) =>
+    (files.length === 0 ? "" : `${agent}’s changes were taken out of your ${project} folder: ${namesEn(files)}. They are still in its own copy.`) +
+    (left.length === 0 ? "" : ` You have changed ${namesEn(left)} since, so I left ${left.length === 1 ? "it" : "them"} as ${left.length === 1 ? "it is" : "they are"}.`),
   reviewLanguage: "English",
 };
 
@@ -277,6 +291,11 @@ const VI: AgentTexts = {
   reviewTitle: (agent) => `Nhận xét của ${agent}`,
   reviewSummary: (reviewer, author) => `${reviewer} đã đọc các thay đổi này của ${author}. Đây là góp ý, không phải phê duyệt.`,
   reviewed: (reviewer, author) => `${reviewer} đã nhận xét các thay đổi của ${author}.`,
+  broughtIn: (agent, project, branch, files) =>
+    `Thay đổi của ${agent} đã nằm trong thư mục ${project} của bạn${branch === undefined ? "" : ` (nhánh ${branch})`}: ${namesVi(files)}. Chưa commit gì. Bạn có thể lấy chúng ra lại.`,
+  takenOut: (agent, project, files, left) =>
+    (files.length === 0 ? "" : `Đã lấy thay đổi của ${agent} ra khỏi thư mục ${project} của bạn: ${namesVi(files)}. Chúng vẫn còn trong bản sao riêng của nó.`) +
+    (left.length === 0 ? "" : ` Bạn đã sửa tiếp ${namesVi(left)} nên tui giữ nguyên.`),
   reviewLanguage: "Vietnamese",
 };
 

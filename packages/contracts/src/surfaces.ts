@@ -644,6 +644,8 @@ export const gitObservationResponseSchema = z.union([
     digest: digestSchema, observedAt: instantSchema,
     /** Opt-in hint only. Opening the observed patch checks access and both Git identifiers again. */
     canPreviewPatch: z.literal(true).optional(),
+    /** Opt-in hint only: these are a coding agent's changes, which the person can put into the project folder. */
+    canBringIn: z.literal(true).optional(),
   }),
 ]);
 export type GitObservationResponse = z.infer<typeof gitObservationResponseSchema>;
