@@ -1623,7 +1623,14 @@ Tool references kỹ thuật nằm trong expandable details, không phải list 
 - voice credential status;
 - device pairing;
 - trình duyệt đã đăng nhập: tên, lúc đăng nhập, lần dùng gần nhất, trình duyệt nào là trình duyệt này; đăng xuất một, mọi
-  trình duyệt khác, hoặc tất cả. Thêm trình duyệt mới bằng lệnh hiện ở đó, không bao giờ bằng mã tạo trên trang này;
+  trình duyệt khác, hoặc tất cả. Thêm trình duyệt mới bằng lệnh hiện ở đó, hoặc, trong cửa sổ của chính chủ máy, bằng nút
+  **Thêm điện thoại**: liên kết dùng một lần dưới dạng mã QR và dạng chữ, kèm số phút còn lại. Liên kết rời màn hình khi đã
+  được dùng, hết hạn hoặc bị huỷ, và không bao giờ nằm trong cuộc trò chuyện hay trên canvas. Chỉ đưa ra nút này khi điện
+  thoại tới được node; nếu không, một câu nói rõ còn thiếu gì. Trình duyệt đăng nhập bằng mã không bao giờ có nút này;
+- với mỗi máy đã ghép đôi, các nút nằm cạnh câu nói có cùng tác dụng: cho chạy việc ở đây (dự án hoặc thư mục nào, chỉ xem
+  hay được sửa), thôi cho phép, và cho phép lại như cũ. Sau khi thôi, nói rõ việc đang làm dở sẽ ra sao;
+- chỉ trong ứng dụng máy tính: Clark trên máy khác. Mở bằng địa chỉ hoặc liên kết đăng nhập, mở lại, hoặc quên. Cửa sổ của
+  nó luôn nêu tên máy đó ở trên cùng, bên ngoài trang;
 - cái gì ở máy nào, gồm hai danh sách ngắn: trình duyệt này có gì (micro, máy ảnh, bộ nhớ tạm, chọn tệp, ghi màn hình,
   thông báo) và máy chạy Clark có gì (thư mục dự án, lệnh, terminal, model, giọng nói), rồi tới các máy đã ghép đôi. Thứ
   nào thiếu thì nói vì sao và làm thế nào thay thế. Thứ Clark chưa dùng tới được ghi rõ như vậy, không hiện là dùng được.

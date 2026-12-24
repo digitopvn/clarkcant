@@ -369,6 +369,7 @@ chế độ. Xem [API tác giả và quy tắc tương thích](widget-developmen
 | User/third-party UI | Isolated origin/iframe | No Node/fs/host cookies; explicit network/media/actions |
 | Tool/API/MCP service | Separate executor/service | Granted resources; OS isolation khi code không tin cậy |
 | Native Pi extension | Full Pi process code | Trusted mode hoặc sandbox entire worker; never privileged core by default |
+| Clark trên máy khác, trong ứng dụng máy tính | Trang của máy đó, trong một cửa sổ có bộ nhớ riêng | Những gì một tab trình duyệt có; không có preload bridge, tệp hay thao tác desktop của máy này |
 
 ## 8. Mini-app isolation
 
