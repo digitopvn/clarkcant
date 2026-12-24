@@ -456,7 +456,8 @@ function readOrder(tokens: readonly Token[], names: boolean): TurnWords | undefi
       // "Cái này với cái kia": the second is simply the next one that was pointed at.
       return away === undefined || (away === "there" && several) ? rest : { ...rest, away };
     }),
-    verb: whole && kept.length > 0 && references.every((reference) => reference.part === null) ? verb : null,
+    // "Bạn xóa ảnh biển à?" asks whether it was done. Without its mark the word is "ạ" as often, and that is a courtesy.
+    verb: whole && tokens.at(-1)?.word !== "à" && kept.length > 0 && references.every((reference) => reference.part === null) ? verb : null,
     ...(withdrawn ? { withdrawn } : {}),
     ...(refused ? { refused } : {}),
   };
@@ -489,7 +490,11 @@ export function readTurnCorrections(text: string, verb: TurnVerb): TurnWords[] {
   for (let length = taken(tokens, at, HESITATIONS); length > 0 && taken(tokens, at, CORRECTED) === 0; length = taken(tokens, at, HESITATIONS)) at += length;
   const length = Math.max(taken(tokens, at, CORRECTED), taken(tokens, at, CORRECTED_BY));
   if (length === 0 || at + length >= tokens.length) return [];
-  at += length;
+  // "Không phải cái bên trái, cái bên phải": run together with "không phải", the first is what was not meant.
+  const not = tokens[at + length - 1]?.pause === true ? 0 : taken(tokens, at, LEFT_ASIDE);
+  if (not < length) at += length;
+  // "Không xóa ảnh núi" says not to, where "không, xóa ảnh núi" says what was meant.
+  if (not < length && tokens[at - 1]?.pause !== true && taken(tokens, at - length, REFUSING) >= length && verbAt(tokens, at) !== undefined) return [];
   const rest = tokens.slice(at);
   const said = verbAt(rest, pastLead(rest)) === undefined ? [...asked(verb), ...rest] : rest;
   const pointed = readOrder(said, false);

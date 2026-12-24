@@ -203,6 +203,11 @@ describe("what is said right after something was done", () => {
     expect(say(text, after("sea"))).toMatchObject({ kind: "intent", intent: { kind: "canvas.remove", canvasItemIds: [id], canvasInstead: true } });
   });
 
+  it.each(["không phải cái bên trái, cái bên phải", "khong phai cai ben trai, cai ben phai", "không phải ảnh núi, kế hoạch tháng 12"])("“%s” leaves alone what it says was not meant", (text) => {
+    say("xóa ảnh biển", seen(TWO));
+    expect(say(text, after("sea"))).toMatchObject({ kind: "intent", intent: { kind: "canvas.remove", canvasItemIds: ["sitem_plan"], canvasInstead: true } });
+  });
+
   it("keeps in mind through a question that the last thing is to be taken back", () => {
     say("xóa kế hoạch tháng 12", seen(TWO));
     expect(say("à nhầm, ảnh", after("plan"))).toMatchObject({ kind: "say", marks: { state: "asking", targets: { length: 2 } } });
@@ -214,7 +219,7 @@ describe("what is said right after something was done", () => {
     expect(say("à nhầm, ảnh núi", seen(TWO))).toEqual({ kind: "intent", intent: { kind: "canvas.focus", canvasItemId: "sitem_hill" }, marks: expect.anything() });
   });
 
-  it.each(["không", "thôi", "ok", "cảm ơn", "đừng xóa ảnh núi"])("“%s” takes nothing back", (text) => {
+  it.each(["không", "thôi", "ok", "cảm ơn", "đừng xóa ảnh núi", "không xóa ảnh núi", "không phải ảnh núi"])("“%s” takes nothing back", (text) => {
     say("xóa ảnh biển", seen(TWO));
     expect(say(text, after("sea"))).toEqual({ kind: "none" });
   });
