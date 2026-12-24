@@ -212,6 +212,43 @@ describe.skipIf(process.platform === "win32")("a code name with more than one sp
     expect(tasks()).toEqual([taskId]);
   });
 
+  it("is asked about on one card when one answer of the model makes the call twice at the same time", async () => {
+    const cards: MessageBlock[] = [];
+    node.services.conductor.composeFromIntent = async ({ userMessageId, origin }) => {
+      const call = createCodingAgentTool({
+        services: () => node.services, conversationId, principalId: node.services.runtime.identity.ownerPrincipalId,
+        origin: () => origin, userMessageId: () => userMessageId, signal: () => new AbortController().signal,
+      });
+      const both = await Promise.all([params, { ...params, instructions: "Sửa giúp get user ID" }].map((one) => call.execute(one, {} as never)));
+      cards.push(...both.flatMap(({ hostBlocks }) => (hostBlocks ?? []) as unknown as MessageBlock[]));
+      return { text: "—", block: cards[0]! };
+    };
+    await tell("spoken", SAID);
+    const [card] = await until("the person is asked", () => pending().length > 0 && pending());
+    expect(cards).toHaveLength(1);
+    expect((await answer("spoken", card?.questionId ?? "", card?.options[0]?.id ?? "")).ok).toBe(true);
+    await onlyTask();
+  });
+
+  it("does not swallow other work asked for in the same message while it is asked about", async () => {
+    const answers: string[] = [];
+    node.services.conductor.composeFromIntent = async ({ userMessageId, origin }) => {
+      const call = createCodingAgentTool({
+        services: () => node.services, conversationId, principalId: node.services.runtime.identity.ownerPrincipalId,
+        origin: () => origin, userMessageId: () => userMessageId, signal: () => new AbortController().signal,
+      });
+      const asked = await call.execute(params, {} as never);
+      answers.push((await call.execute(onStart("Viết README cho Atlas"), {} as never)).text);
+      return { text: "—", block: asked.hostBlocks?.[0] as MessageBlock };
+    };
+    await tell("typed", "Hai việc cho Claude trong Atlas trên nhánh dev: sửa get user ID, và viết README");
+    await until("the person is asked", () => pending().length > 0 && pending());
+    // Only what the question is about starts with its answer, and the model is told so rather than left to think both wait.
+    expect(answers[0]).toContain("Sửa get user ID");
+    expect(answers[0]).toMatch(/not started/u);
+    expect(tasks()).toEqual([]);
+  });
+
   it("has to be one the person said, and not one they took back", async () => {
     const messageId = node.say("Giao Claude sửa get user ID, à không, sign out trong Atlas trên nhánh dev", { surface: "voice", origin: "person" });
     expect(await node.call(messageId, onStart("[[write a.txt|one]]", { symbol: "get user ID" }))).toContain("took “get user ID” back");
