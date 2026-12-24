@@ -2034,6 +2034,7 @@ ways (`readNodeView` and `readNodeViewList` in `packages/contracts/src/node-view
 | A widget's job snapshot and job list | tolerant | `status`, `progress` and `resultRefs`. A list refuses as a whole when one job does not read. Not said. |
 | A widget artifact's `attachmentRef` | tolerant | Every field. Not said: the file is attached either way. |
 | A widget dev session view | tolerant | `activation`, `latest`, `running`, `lastBuild` and `placed` (see [Reading a session view](#widget-dev-sessions)). |
+| `GET /work`: each entry | tolerant | `kind` and `state`: an entry with a value the app does not know is left out of the list. Not said. |
 | The workspace, a scene and its changes, a kept reference | tolerant | Each target, conflict and `lastLayout`, and every `reference`. An item that does not read is left out and its id reported in `unreadableItemIds`, so the surface can say so; a conflict or reference that does not read is left out. |
 | `POST /conversations/{id}/delete` | strict | It may carry a decision the person confirms. |
 | `POST /app-intents/confirm` | strict | It is the decision. |

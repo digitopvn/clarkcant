@@ -2072,6 +2072,7 @@ cách (`readNodeView` và `readNodeViewList` trong `packages/contracts/src/node-
 | Ảnh chụp và danh sách job của một widget | khoan dung | `status`, `progress` và `resultRefs`. Cả danh sách bị từ chối khi một job không đọc được. Không nói. |
 | `attachmentRef` của một artifact widget | khoan dung | Mọi trường. Không nói: tệp vẫn được đính kèm. |
 | View của một phiên phát triển widget | khoan dung | `activation`, `latest`, `running`, `lastBuild` và `placed` (xem [Đọc view của phiên](#phiên-phát-triển-widget)). |
+| `GET /work`: từng mục | khoan dung | `kind` và `state`: mục có giá trị mà ứng dụng không biết bị bỏ khỏi danh sách. Không nói. |
 | Không gian làm việc, một cảnh và các thay đổi của nó, một tham chiếu đã giữ | khoan dung | Từng đích, xung đột và `lastLayout`, cùng mọi `reference`. Mục không đọc được bị bỏ ra và mã của nó nằm trong `unreadableItemIds` để giao diện nói cho người dùng; xung đột hay tham chiếu không đọc được cũng bị bỏ ra. |
 | `POST /conversations/{id}/delete` | chặt | Câu trả lời có thể mang một quyết định người dùng xác nhận. |
 | `POST /app-intents/confirm` | chặt | Câu trả lời chính là quyết định. |

@@ -13,6 +13,7 @@ import {
   suggestionSchema,
   suggestionsResponseSchema,
   widgetDevSessionViewSchema,
+  workEntrySchema,
 } from "@clarkcant/contracts";
 import { jobSnapshotWireSchema } from "@clarkcant/widget-sdk";
 import { describe, expect, it } from "vitest";
@@ -45,6 +46,7 @@ const TOLERANT: Record<string, { shape: Record<string, unknown> }> = {
   attachmentRefSchema,
   jobSnapshotWireSchema,
   widgetDevSessionViewSchema,
+  workEntrySchema,
 };
 
 const BINDING_NAME = /approv|grant|permission|capabilit|reach|activation|consent|confirm|digest|token|waiting|decision/i;
