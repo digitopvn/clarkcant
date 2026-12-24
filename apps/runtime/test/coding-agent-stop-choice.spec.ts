@@ -83,6 +83,21 @@ describe.skipIf(process.platform === "win32")("a stop while two agents work", ()
     });
   }
 
+  for (const words of ["Dừng lại", "Dừng Claude lại"]) it(`tells two runs of one agent on the same words apart by when they began, on “${words}”`, async () => {
+    const first = await start("claude", "one");
+    await until("the first works", () => node.fake.reached("claude", "one"));
+    const second = await start("claude", "one");
+    await until("both are at work", () => [first, second].every((taskId) => node.task(taskId)?.state === "running"));
+    await say("typed", words);
+    const [card] = await until("the person is asked", () => pending().length > 0 && pending());
+    for (const { label } of card?.options ?? []) expect(label).toMatch(/ · \d\d:\d\d:\d\d$/u);
+    expect(await choose("typed", card?.questionId ?? "", { optionIds: [card?.options[0]?.id ?? ""] })).toBe(true);
+    expect((await node.settled(second)).state).toBe("cancelled");
+    expect(node.task(first)?.state).toBe("running");
+    node.fake.release("claude", "one");
+    await node.settled(first);
+  });
+
   it("takes the agent's name as the spoken answer, and nothing when that name still fits two", async () => {
     const first = await start("claude", "one");
     const second = await start("claude", "two", "Add a test");

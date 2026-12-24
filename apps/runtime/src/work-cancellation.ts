@@ -30,13 +30,15 @@ function optionId(questionId: string, work: WorkView): string {
     .digest("base64url");
 }
 
+const clock = (en: boolean): Intl.DateTimeFormat => new Intl.DateTimeFormat(en ? "en-GB" : "vi-VN", { timeStyle: "medium", hourCycle: "h23" });
+
 // Job titles can contain private text and command arguments. The reader only needs the
 // number, work kind or agent, order and time. The owner can also dismiss the question.
 function workPrompt(jobs: WorkView[], en: boolean): string {
   const names = en
     ? { background: "background job", command: "command", task: "task", job: "package job", terminal: "terminal" }
     : { background: "việc nền", command: "lệnh", task: "tác vụ", job: "việc của gói", terminal: "terminal" };
-  const time = new Intl.DateTimeFormat(en ? "en-GB" : "vi-VN", { timeStyle: "medium", hourCycle: "h23" });
+  const time = clock(en);
   const choices = jobs.map((job, index) => {
     const waiting = job.state === "queued" ? en ? "queued " : "đang chờ, " : "";
     return String(index + 1) + ", " + waiting + (job.agent ?? names[job.kind]) + ", " + time.format(new Date(job.startedAt));
@@ -64,8 +66,10 @@ export function workCancellationTurn(services: Host, conversationId: string, tex
 export function bareStopQuestion(services: Host, conversationId: string): { messageId: string; say: string; blocks: MessageBlock[] } | undefined {
   const messageId = services.conductor.newId("msg");
   const asked = askWhichWork(services, cancellableWork(conversationId), WORK_QUESTION + messageId);
-  return asked?.question && {
-    messageId, say: asked.text, blocks: [{ type: "text", format: "plain", content: asked.text, streaming: false }, asked.question],
+  // Too many to list is still work that goes on, and never “nothing to stop”.
+  return asked && {
+    messageId, say: asked.text,
+    blocks: [{ type: "text", format: "plain", content: asked.text, streaming: false }, ...(asked.question === undefined ? [] : [asked.question])],
   };
 }
 
@@ -80,9 +84,14 @@ function askWhichWork(services: Host, jobs: WorkView[], questionId: string): Awa
   if (jobs.length > 8) return unclear;
   const prompt = workPrompt(jobs, en);
   // Two agents are often given the same words, so an agent's name comes first.
-  const titles = jobs.map((job) => fitHead(redactSecrets(redactLocalPaths((job.agent ? `${job.agent} · ` : "") + job.title))
-    .replace(/\s+/gu, " ").trim(), 197));
-  if (titles.some((title) => !title) || new Set(titles).size !== titles.length) return unclear;
+  const named = jobs.map((job) => redactSecrets(redactLocalPaths((job.agent ? `${job.agent} · ` : "") + job.title)).replace(/\s+/gu, " ").trim());
+  const short = named.map((title) => fitHead(title, 197));
+  if (short.some((title) => !title)) return unclear;
+  // Two that read the same are told apart by when they began, as the question says it.
+  const titles = short.map((title, index) => {
+    const began = ` · ${clock(en).format(new Date(jobs[index]!.startedAt))}`;
+    return short.filter((other) => other === title).length === 1 ? title : fitHead(named[index]!, 197 - began.length) + began;
+  });
   const options = jobs.map((job, index) => ({
     id: optionId(questionId, job), label: String(index + 1) + ". " + titles[index]!,
   }));
