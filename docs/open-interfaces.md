@@ -1448,6 +1448,30 @@ the person asks in the conversation. The run is a task, so it is stopped with `P
 `POST /tasks/{taskId}/approvals/{approvalId}/decide`; that route now refuses a request marked by a machine surface with
 `403 PERSON_ONLY` as well.
 
+`GET /coding-agents/runs` and `GET /coding-agents/runs/{runId}` (not in `/openapi.json`) show what a run does while it
+works and what it came to ([contract](../packages/contracts/src/coding-agent-activity.ts)). Both only read. The listing
+takes `conversationId` and `limit` (default 20, at most 50) and answers `{ runs }`, this node's runs still open first,
+then the latest that ended. A run has `runId`, `taskId`, `conversationId`, `agent { runtimeId, name, version? }`, `mode`
+(`write` or `review`), `posture`, `state`, `startedAt`, `seq` and, where known, `endedAt`, `goal`,
+`asked { messageId, at, spoken }`, `project`, `fromBranch`, `copy { copyId, branch, path }`, `lastMessage { text, at }`,
+`current` (the call still running), `plan { done, total, current? }` and
+`changes { fileCount, added, removed, observedAt, final }`. The second route answers
+`{ run, events, cursor, more, dropped, plan?, changes? }` and takes `after` (the `cursor` of the last read, 0 at first)
+and `limit` (default 200, at most 500); `more` says another read has more now. `events` are what changed after `after`,
+in the order it changed: `kind: "message"` entries are the agent's own words (`question: true` when it asked the person
+something nobody could answer), and `kind: "tool"` entries are its calls, with `tool`, `name`, `status` (`running`, `ok`,
+`failed`, `declined` or `unknown`) and, where the agent reported them, `title`, `target`, `files`, `output` (the end of a
+command's output, or why a call failed), `exitCode`, `durationMs` and `endedAt`. An entry that changes is served again
+under the same `id`; `position` is its place in the run. `plan` is the agent's own list of steps and `changes` the files
+of the run's copy with their line counts, both whole each time. The node reads `changes` from the copy against the commit
+it was made from, so a run that goes on in an earlier copy includes what was already there; a `review` run has none. A run
+keeps its last 400 entries and `dropped` counts the others. Text is redacted and bounded before it is stored, paths inside
+the copy are relative to it, and no file content or diff is kept. A part an agent does not report is absent: Claude Code
+reports a command's output only when it ends and no exit code. A `restricted` Claude Code run is given no tool to run commands
+or keep a list of steps, so it reports neither, and some of its models keep no list in any posture. An unknown
+run is `404 RUN_NOT_FOUND`, and a bad query `400 INVALID_SCHEMA`. Runs and what they reported are deleted with their
+conversation.
+
 `GET /coding-agents/copies` lists the working copies those agents left on the node's machine, last changed first:
 `{ copies, omitted }`, at most 200. Each has `copyId`, `project`, `path`, `inUse`, `bytes` (at least that many when
 `bytesExact` is false) and a `digest`, and, where known, `goal`, `agent`, `branch`, `changedAt` and `onlyHere`
