@@ -159,8 +159,9 @@ export interface WrittenText {
   holds: (value: CellValue, type: ColumnType, counted?: CountedIn) => boolean;
 }
 
+/** “2 phòng”, and “số phòng: 2” with no word after it. In “phòng 2 đêm” and “đặt phòng 2 ngày” the 2 is not the rooms. */
 const countsAnother = ({ counts }: WrittenNumber, { own, others }: CountedIn): boolean =>
-  counts !== undefined && others.has(counts.after) && !own.has(counts.after) && !own.has(counts.before);
+  counts !== undefined && !own.has(counts.after) && !own.has(counts.before) && (others.has(counts.after) || (counts.after === "" && others.has(counts.before)));
 
 /** `at` is when it was written: a day said without its year is one of that year, the one before or the one after. */
 export function writtenText(text: string, locale: WrittenDateLocale, at?: string): WrittenText {

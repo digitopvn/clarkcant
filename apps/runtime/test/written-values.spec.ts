@@ -68,7 +68,9 @@ describe("finding a value in somebody's own words", () => {
     const nights = { own: new Set(["so", "dem"]), others: new Set(["so", "phong"]) };
     const holdsFor = (text: string, value: number, about = nights) => writtenText(text, "vi").holds(value, "number", about);
     for (const text of ["đặt 2 phòng", "dat 2 phong nhe", "hai phòng ở Huế", "2 phòng 3 đêm", "3 đêm 2 phòng"]) expect(holdsFor(text, 2), text).toBe(false);
+    for (const text of ["số phòng: 2", "phòng 2, đêm chưa biết", "so phong 2"]) expect(holdsFor(text, 2), text).toBe(false);
     expect(holdsFor("2 phòng 3 đêm", 3)).toBe(true);
+    for (const text of ["phòng 2 đêm", "đặt phòng 2 ngày"]) expect(holdsFor(text, 2), text).toBe(true);
     // Said of nights as well, of nothing the table counts, or in a list, where the next word starts the next thing.
     for (const text of ["2 phòng, 2 đêm", "đi 2 ngày", "Huế 3 đêm, Đà Nẵng 2", "số đêm: 2 phòng: 1", "số đêm 2\nphòng 1"]) expect(holdsFor(text, 2), text).toBe(true);
     // An amount is not a count of what follows it.
