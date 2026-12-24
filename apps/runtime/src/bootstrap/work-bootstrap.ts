@@ -4,6 +4,7 @@ import { getTask, imageEditOfTask, listSecretMetadata } from "@clarkcant/storage
 
 import { withholdFromChildren } from "../child-env.ts";
 import { answerUncertain } from "../delegation-handlers.ts";
+import { releaseFollowUps } from "../coding-agents/follow-up.ts";
 import { interruptedAgentText, recoverCodingAgentRuns } from "../coding-agents/recovery.ts";
 import { ownerHostText, ownerLocale } from "../host-text.ts";
 import { noticeText } from "../notice-text.ts";
@@ -183,7 +184,7 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
   const { db } = runtime;
   // Before the rows that record their processes are closed.
   recoverCodingAgentRuns({ db, nodeId, now: () => nowInstant(), newId: services.conductor.newId, nodeBootId, machineBootId: machineBootId() });
-  return recoverUnfinishedWork({
+  const report = recoverUnfinishedWork({
     db: runtime.db,
     nodeId,
     nodeBootId,
@@ -217,4 +218,7 @@ export function recoverNodeTasks(services: NodeServices, nodeBootId: string): Wo
     // A photo edit is looked into right after this, and its place above the composer says how that went.
     shownElsewhere: (taskId) => imageEditOfTask(runtime.db, taskId) !== undefined,
   });
+  // How everything ended is known now, so what waited for some of it can be started or asked about.
+  releaseFollowUps(services);
+  return report;
 }

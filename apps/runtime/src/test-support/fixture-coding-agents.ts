@@ -15,14 +15,23 @@ const AGENT = "(claude code|claude|codex|antigravity|agy)";
 const REVIEW = new RegExp(`^(?:nhờ|để|have|ask) ${AGENT} (?:to )?(?:xem lại|review)(?!\\p{L})`, "iu");
 const START = new RegExp(`^(?:giao|nhờ|have|ask) ${AGENT} (.+) (?:trong|in) ([\\w-]+)[.!]?$`, "iu");
 const NAMED = new RegExp(`^${AGENT}$`, "iu");
+/** “Khi Claude xong thì …”: which work it waits for is left for the node to read out of the same words. */
+const LATER = new RegExp(`^(?:khi|once) ${AGENT} (?:xong thì|is done,) `, "iu");
+const START_LATER = new RegExp(`^(?:nhờ|have) ${AGENT} (.+?)[.!]?$`, "iu");
+const ANYWAY = new RegExp(`^(?:cứ|vẫn) cho ${AGENT} bắt đầu`, "iu");
 const STEER = new RegExp(`^(?:nhắc|bảo|tell) ${AGENT}[:,]? (.+)$`, "iu");
 
 export function codingAgentFixtureCall(sentence: string): Record<string, unknown> | undefined {
-  const said = sentence.normalize("NFC").trim();
+  const whole = sentence.normalize("NFC").trim();
+  const said = whole.replace(LATER, "");
+  const anyway = ANYWAY.exec(said);
+  if (anyway !== null) return { action: "start_anyway", agent: anyway[1] };
   const review = REVIEW.exec(said);
   if (review !== null) return { action: "review", agent: review[1] };
   const start = START.exec(said);
   if (start !== null) return { action: "start", agent: start[1], instructions: start[2], project: start[3] };
+  const later = said === whole ? null : START_LATER.exec(said);
+  if (later !== null) return { action: "start", agent: later[1], instructions: later[2] };
   const steer = STEER.exec(said);
   return steer === null ? undefined : { action: "steer", agent: steer[1], instructions: steer[2] };
 }

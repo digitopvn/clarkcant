@@ -20,7 +20,7 @@ import {
   type VoiceProviderAdapter,
   recognizerRetry,
 } from "@clarkcant/voice-adapters";
-import type { RecognitionProvenance } from "@clarkcant/contracts";
+import type { AppIntentDecision, RecognitionProvenance } from "@clarkcant/contracts";
 import { catalogFamilies, catalogName, libraryEntries } from "@clarkcant/widget-catalog";
 import type { WidgetTarget } from "@clarkcant/core";
 
@@ -50,7 +50,7 @@ import {
 import type { WidgetPerformer } from "../application/widget-actions.ts";
 import { carryOutSpokenStop } from "../application/stop-turn.ts";
 import { readThemeRegistry, themeRegistryDeps } from "../application/themes.ts";
-import { cancelQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "../interactions.ts";
+import { cancelQuestion, FOLLOW_UP_QUESTION, pendingForConversation, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "../interactions.ts";
 import { redactLocalPaths } from "../model-turn.ts";
 import { credentialSources } from "../readiness.ts";
 import { voiceCredential } from "../voice-live-check.ts";
@@ -240,7 +240,10 @@ export function attachNodeVoice(deps: NodeVoiceDeps): NodeVoice {
      * answerable by a click. The newest question wins, which is the one a person reading the transcript is looking at.
      */
     pendingFor: (voiceConversationId) => {
-      const question = pendingForConversation(interactionDepsFor(deps.services, voiceConversationId)).at(-1);
+      // One about work that waited can come up while the person talks of something else, and stays as long as it stands.
+      // It must not take their next sentence for its answer: they press it, or tell Clark.
+      const question = pendingForConversation(interactionDepsFor(deps.services, voiceConversationId))
+        .findLast(({ questionId }) => !questionId.startsWith(FOLLOW_UP_QUESTION));
       return question && voiceQuestion(question);
     },
     /**
@@ -350,7 +353,7 @@ export function spokenStop(services: NodeServices, decision: AppIntentResolution
 
 export async function answerSpokenQuestion(
   services: NodeServices,
-  { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
+  { conversationId, questionId, text, optionIds, confirmed, commandLimit, cancel, symbolSignal, onAppIntent }: Parameters<NonNullable<VoiceGatewayOptions["answerQuestion"]>>[0],
 ): Promise<VoiceQuestionResult> {
   const workChoice = questionId.startsWith(WORK_QUESTION);
   if (cancel && (workChoice || questionId.startsWith(SYMBOL_QUESTION))) {
@@ -381,6 +384,13 @@ export async function answerSpokenQuestion(
     ...(symbolSignal ? { symbolSignal } : {}),
     origin: "person",
     commandLimit,
+    ...(onAppIntent && {
+      onAppIntent: (decision: AppIntentDecision) => {
+        // The voice surface reports what it did, as for a spoken sentence.
+        services.hostControl.expect(decision);
+        onAppIntent(decision);
+      },
+    }),
     at: new Date().toISOString() as never,
   });
   if (!result.ok) return { ok: false, message: result.message };

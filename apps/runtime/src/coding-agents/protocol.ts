@@ -179,6 +179,11 @@ export interface CodingAgentAdapter {
   displayName: string;
   /** Other ways a person says it, for matching what they asked. Lower case. */
   spokenNames: readonly string[];
+  /**
+   * What a transcript writes instead of its name, as patterns: spellings of the sound, and words that also mean something
+   * else. Left out while none are known, and then only its names are heard.
+   */
+  heardAs?: { sound: string; word: string };
   command: string;
   integration: RuntimeIntegration;
   /** The traits this adapter uses and the agent documents. Claimed only once a probe found a version that has them. */

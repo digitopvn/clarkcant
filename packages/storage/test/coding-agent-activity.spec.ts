@@ -86,9 +86,9 @@ describe("what a coding agent's run reported", () => {
 
   it("is added to a database that already holds runs, which have nothing reported", () => {
     db = openDatabase({ path: ":memory:" });
-    migrate(db, MIGRATIONS.filter(({ version }) => version < 58));
+    migrate(db, MIGRATIONS.filter(({ version }) => version < 59));
     open("earlier");
-    expect(migrate(db).applied).toEqual([58]);
+    expect(migrate(db).applied).toEqual([59]);
     expect(recentCodingAgentRuns(db, "node_1", { limit: 10 }).map(({ runId }) => runId)).toEqual(["earlier"]);
     expect(read("earlier")).toEqual([]);
   });

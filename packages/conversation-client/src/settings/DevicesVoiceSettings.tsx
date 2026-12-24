@@ -4,6 +4,7 @@ import type { VoiceCapabilities } from "@clarkcant/contracts";
 
 import { BrowserAccessSettings } from "./BrowserAccessSettings.tsx";
 import { MicrophoneCheck } from "../microphone-check.tsx";
+import { OtherHomes } from "./OtherHomes.tsx";
 import { PairedMachines } from "./PairedMachines.tsx";
 import { SearchSelect } from "../search-select.tsx";
 import { wakeAvailability } from "../wake-word.ts";
@@ -48,6 +49,7 @@ export function DevicesVoiceSettings({ client, prefs }: DevicesVoiceSettingsProp
   return (
     <>
       <PairedMachines client={client} />
+      <OtherHomes />
 
       <section className="cc-panel-section" data-voice-settings="true">
         <h3>{t("settings.devices.voice.heading")}</h3>

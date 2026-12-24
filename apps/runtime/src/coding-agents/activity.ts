@@ -10,6 +10,7 @@ import { readChangedFiles } from "@clarkcant/project-work";
 import { saveCodingAgentEntry, saveCodingAgentSnapshot, type CodingAgentEntryKind, type Database } from "@clarkcant/storage";
 
 import { readable, redactPath, relativeTo } from "./activity-text.ts";
+import { quotableWords } from "./agent-words.ts";
 import type { AgentObserver, AgentPlanStep, AgentToolUpdate } from "./protocol.ts";
 
 /**
@@ -32,6 +33,8 @@ const READ_CHANGES_MS = 10_000;
 
 export interface RunActivity {
   observer: Pick<AgentObserver, "said" | "wondered" | "used" | "planned">;
+  /** The last line of the latest thing it said, ready to be shown as a quote of it. Undefined while it said nothing. */
+  lastWords(): string | undefined;
   /** Start looking at the copy while the agent works. */
   watch(): void;
   /** The process has ended: close what was left running, and read the copy a last time when the agent was started. */
@@ -91,6 +94,7 @@ export function recordRunActivity(input: {
   };
   const calls = new Map<string, Call>();
   let messages = 0;
+  let quoted: string | undefined;
   let plan: { key: string; steps: CodingAgentPlan["steps"] } | undefined;
   let closed = false;
   let complained = false;
@@ -113,6 +117,8 @@ export function recordRunActivity(input: {
     if (closed) return;
     const said = text(words);
     if (said === "") return;
+    // Taken from the whole message: what is stored below keeps its start, and the last line may be past that.
+    if (!question) quoted = quotableWords(said) ?? quoted;
     const at = now();
     entry(`message:${String((messages += 1))}`, "message", {
       kind: "message", at, updatedAt: at, text: cut(said, LIMITS.message),
@@ -258,6 +264,7 @@ export function recordRunActivity(input: {
       used,
       planned,
     },
+    lastWords: () => quoted,
     watch() {
       if (closed || copy === undefined || poll !== undefined) return;
       poll = setInterval(() => {

@@ -893,9 +893,11 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
  */
 .cc-widget-library-scrim { position: fixed; inset: 0; background: color-mix(in oklab, var(--cc-code) 78%, transparent); z-index: 80; }
 .cc-widget-library {
-  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+  position: fixed; top: calc(50% + (var(--cc-safe-top) - var(--cc-safe-bottom)) / 2);
+  left: calc(50% + (var(--cc-safe-left) - var(--cc-safe-right)) / 2); transform: translate(-50%, -50%);
   /* One size for the gallery and a widget's page, so opening a card does not make the surface jump. */
-  width: min(1100px, calc(100vw - 24px)); height: calc(100vh - 32px);
+  width: min(1100px, calc(100vw - 24px - var(--cc-safe-left) - var(--cc-safe-right)));
+  height: calc(100vh - 32px - var(--cc-safe-top) - var(--cc-safe-bottom));
   display: flex; flex-direction: column;
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-modal);
   box-shadow: var(--cc-shadow-modal, 0 24px 64px color-mix(in oklab, var(--cc-code) 70%, transparent));
@@ -978,7 +980,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 
 /* A 320 px viewport is a supported width, not a degraded one: one column, and the surface still fits. */
 @media (max-width: 520px) {
-  .cc-widget-library { width: calc(100vw - 12px); max-height: calc(100vh - 16px); }
+  .cc-widget-library { width: calc(100vw - 12px - var(--cc-safe-left) - var(--cc-safe-right)); max-height: calc(100vh - 16px - var(--cc-safe-top) - var(--cc-safe-bottom)); }
   .cc-widget-grid { grid-template-columns: minmax(0, 1fr); }
   .cc-widget-library-head { flex-wrap: wrap; }
   /*
@@ -1154,46 +1156,11 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
     top: 0; left: 0; transform: none;
     width: 100vw; height: 100dvh; max-height: none;
     border: none; border-radius: 0;
-    padding-top: env(safe-area-inset-top, 0px); padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding: var(--cc-safe-top) var(--cc-safe-right) var(--cc-safe-bottom) var(--cc-safe-left);
     animation-name: cc-sheet-in;
   }
   @keyframes cc-sheet-in { from { opacity: 0; transform: translateY(12px); } to { opacity: 1; transform: none; } }
 }
-/*
- * The tab strip scrolls once the dialog is narrower than its 640 px, which happens below a viewport of 640 px
- * plus the dialog's 16 px gutters, not only at the stacking breakpoint above. Its scrollbar is hidden, so the
- * right edge fades to say there is more. The end padding and scroll padding are as wide as the fade, so the
- * last tab, or the selected one scrolled into view, stops clear of it instead of sitting half-hidden.
- */
-@media (max-width: 672px) {
-  .cc-tabs {
-    mask-image: linear-gradient(to right, #000 calc(100% - var(--cc-space-xl)), transparent);
-    padding-inline-end: var(--cc-space-xl);
-    scroll-padding-inline-end: var(--cc-space-xl);
-  }
-}
-/*
- * Where the strip's own scroll position can drive a style, each edge fades only while there is more beyond it:
- * the start edge once the strip has been scrolled, the end edge until it reaches the end. Without this, a strip
- * scrolled to its last tabs cut the first visible label in half against a hard edge.
- */
-@supports (animation-timeline: scroll()) {
-  @media (max-width: 672px) {
-    .cc-tabs {
-      mask-image: linear-gradient(to right, transparent, #000 var(--cc-tabs-fade-start), #000 calc(100% - var(--cc-tabs-fade-end)), transparent);
-      scroll-padding-inline-start: var(--cc-space-xl);
-      animation: cc-tabs-edges linear both;
-      animation-timeline: scroll(self inline);
-    }
-  }
-  @keyframes cc-tabs-edges {
-    0% { --cc-tabs-fade-start: 0px; --cc-tabs-fade-end: var(--cc-space-xl); }
-    8% { --cc-tabs-fade-start: var(--cc-space-xl); }
-    92% { --cc-tabs-fade-end: var(--cc-space-xl); }
-    100% { --cc-tabs-fade-start: var(--cc-space-xl); --cc-tabs-fade-end: 0px; }
-  }
-}
-
 /*
  * Touch. A 28 px circle is a fine target for a mouse and a miss for a thumb, so on a coarse pointer the icon
  * buttons and segments grow to the 44 px the accessibility section asks of primary touch controls. The visible

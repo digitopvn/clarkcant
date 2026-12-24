@@ -15,8 +15,6 @@ export const REGISTERED_PROPERTIES_CSS = `
 @property --cc-grid-clear-x { syntax: "<length>"; inherits: false; initial-value: -9999px; }
 @property --cc-grid-clear-y { syntax: "<length>"; inherits: false; initial-value: -9999px; }
 @property --cc-grid-clear-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --cc-tabs-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --cc-tabs-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
 `;
 
 export const BASE_CSS = `
@@ -41,7 +39,20 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.cc-shell { display: flex; flex-direction: column; height: 100vh; position: relative; overflow: hidden; isolation: isolate; }
+/*
+ * What a notch, rounded corners or a home bar take from each edge of the screen; zero everywhere else.
+ *
+ * The shell gives them way once, for everything in it. Only what is fixed to the screen instead of standing in the
+ * shell does so for itself, so nothing is moved in twice.
+ */
+:root {
+  --cc-safe-top: env(safe-area-inset-top, 0px); --cc-safe-right: env(safe-area-inset-right, 0px);
+  --cc-safe-bottom: env(safe-area-inset-bottom, 0px); --cc-safe-left: env(safe-area-inset-left, 0px);
+}
+.cc-shell {
+  display: flex; flex-direction: column; height: 100vh; position: relative; overflow: hidden; isolation: isolate;
+  padding: var(--cc-safe-top) var(--cc-safe-right) var(--cc-safe-bottom) var(--cc-safe-left);
+}
 
 /*
  * The dotted field behind everything in the shell. The shell isolates its own stacking so the field can sit at -1:
@@ -267,6 +278,7 @@ body {
   position: relative; display: flex; align-items: center; gap: var(--cc-space-xs);
   font-size: var(--cc-text-label); outline: none;
 }
+.cc-bg-mark > .cc-dot { flex: none; }
 .cc-bg-list {
   position: absolute; top: 100%; right: 0; margin: var(--cc-space-xs) 0 0; padding: var(--cc-space-sm);
   min-width: 220px; max-width: 360px; list-style: none;
@@ -276,6 +288,14 @@ body {
 }
 .cc-bg-mark:hover .cc-bg-list, .cc-bg-mark:focus-within .cc-bg-list { opacity: 1; visibility: visible; }
 .cc-bg-list li { padding: 2px 0; }
+.cc-bg-list li + li[data-background-agent] { margin-top: var(--cc-space-xs); padding-top: var(--cc-space-xs); border-top: var(--cc-line, 1px solid) var(--cc-border); }
+.cc-bg-list [data-background-agent] > [data-background-title] { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+
+/* What an agent wrote. Its name and the marks of a quote are part of it, so it cannot pass for Clark's words. */
+.cc-agent-words {
+  margin: var(--cc-space-xs) 0 0; padding-inline-start: var(--cc-space-sm); border-inline-start: 2px solid var(--cc-border);
+  font-size: var(--cc-text-label); line-height: 1.4; color: var(--cc-text-muted); overflow-wrap: anywhere;
+}
 
 /*
  * The menu that appears over a highlighted passage.
@@ -421,7 +441,8 @@ body {
   /* The count words go on a narrow header; the dot and the button stay, and the label keeps the count. */
   .cc-inbox-mark > span:last-child { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
   /* On the narrowest phone it is these words that give way, never a button at the end of the row. */
-  .cc-header-end, .cc-header-end > .cc-inbox-mark { min-width: 0; }
+  .cc-header-end, .cc-header-end > .cc-inbox-mark, .cc-header-end > .cc-bg-mark { min-width: 0; }
+  .cc-bg-mark > [data-background-count] { max-width: 9em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .cc-header-end > .cc-icon-btn { flex: none; }
 }
 }

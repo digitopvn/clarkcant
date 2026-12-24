@@ -176,6 +176,8 @@ export function takeQueryToken(page: PageAddress): string | undefined {
 export function browserLabel(userAgent: string): string {
   const browser =
     [
+      // The desktop app showing Clark on another computer.
+      ["ClarkCant", /Electron\//],
       ["Edge", /Edg(?:e|A|iOS)?\//],
       ["Opera", /OPR\//],
       ["Samsung Internet", /SamsungBrowser\//],

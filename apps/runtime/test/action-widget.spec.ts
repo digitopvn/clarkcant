@@ -67,7 +67,7 @@ let dir: string;
 let services: NodeServices;
 let conversationId: string;
 let served: Map<string, { packageId: string; generationId: string }>;
-let composed: { text: string; note: string | undefined; data: string | undefined }[];
+let composed: { text: string; note: string | undefined; data: string | undefined; personAsked: true | undefined }[];
 /** Runs while the stand-in model composes, so a test can act in the middle of a turn. */
 let duringCompose: (() => void) | undefined;
 let counter = 0;
@@ -237,7 +237,7 @@ function boot(): void {
     label: "test node",
     // Stands in for the model: records what the turn was asked, and answers.
     composeFromIntent: async (input) => {
-      composed.push({ text: input.text, note: input.note, data: input.data });
+      composed.push({ text: input.text, note: input.note, data: input.data, personAsked: input.personAsked });
       duringCompose?.();
       const reply = `Đã làm: ${input.text}`;
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
@@ -637,6 +637,8 @@ describe("pressing a bound button", () => {
     expect(composed).toHaveLength(1);
     expect(composed[0]?.text).toBe("Tóm tắt cuộc trò chuyện");
     expect(composed[0]?.note).toContain("You offered it for: Ba dòng thôi.");
+    // The words are the button's, so what only a person may ask for in their own words is not done for it.
+    expect(composed[0]?.personAsked).toBeUndefined();
     const users = buildTimeline(services, { conversationId }).messages.filter(
       (message) => (message as { role?: unknown }).role === "user",
     );

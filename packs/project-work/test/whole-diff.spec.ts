@@ -65,7 +65,7 @@ describe("everything a run changed in its checkout", () => {
 
   it("is withheld when it is too large, binary, or read under another task's checkout", async () => {
     const { path, run, input } = await work((at) => { writeFileSync(join(at, "two.txt"), "two\n".repeat(50)); });
-    expect(await checkWholeDiff(run, { ...input, maxBytes: 100 }, now)).toEqual({ status: "unavailable" });
+    expect(await checkWholeDiff(run, { ...input, maxBytes: 100 }, now)).toEqual({ status: "unavailable", unreadable: { why: "too-large" } });
     const { checkoutTaskId: _, ...own } = input;
     expect(await checkWholeDiff(run, own, now)).toEqual({ status: "unavailable" });
     expect(await checkWholeDiff(run, input, now, AbortSignal.abort())).toEqual({ status: "unavailable" });
@@ -80,7 +80,16 @@ describe("everything a run changed in its checkout", () => {
       git(at, "add", "one.txt");
       writeFileSync(join(at, "one.txt"), "one\n");
     });
-    expect(await checkWholeDiff(run, input, now)).toEqual({ status: "unavailable" });
+    expect(await checkWholeDiff(run, input, now)).toEqual({ status: "unavailable", unreadable: { why: "staged" } });
+  });
+
+  it("says when a file that is no text, or another repository inside the copy, keeps it from being opened", async () => {
+    const binary = await work((at) => { writeFileSync(join(at, "pic.bin"), Buffer.from([0, 1, 2, 3])); });
+    expect(await checkWholeDiff(binary.run, binary.input, now)).toEqual({ status: "unavailable", unreadable: { why: "not-text" } });
+    mkdirSync(join(binary.path, "sub"));
+    git(join(binary.path, "sub"), "init", "--initial-branch=main");
+    writeFileSync(join(binary.path, "sub", "a.txt"), "a\n");
+    expect(await checkWholeDiff(binary.run, binary.input, now)).toEqual({ status: "unavailable", unreadable: { why: "repository", path: "sub" } });
   });
 
   it("knows a run that changed nothing from one that did", async () => {

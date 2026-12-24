@@ -73,7 +73,7 @@ import { checkForUpdates } from "../update-checks.ts";
 import { type ModelTurn, createModelTurn } from "../model-turn.ts";
 import { writeCurrentAlias, writeModelPool } from "../model-registry.ts";
 import { createAutomationTools } from "../automation-tools.ts";
-import { controlApp, createNodeTools, createRememberTool, createSearchDirectoryTool, type CommandToolDeps } from "../node-tools.ts";
+import { controlApp, createNodeTools, createRememberTool, createSearchDirectoryTool, type CommandToolDeps, type ControlAppDeps } from "../node-tools.ts";
 import { mediaPolicyFromEnv } from "../media-views.ts";
 import { extractPdfText } from "../pdf-text.ts";
 import { type ProjectFinderDeps, indexDirectoryPath } from "../project-finder.ts";
@@ -84,6 +84,7 @@ import { createRequestSecretTool, type RequestSecretDeps } from "../request-secr
 import { commandDigest } from "../run-command.ts";
 import { captureBrowserFrame, previewPageUrl } from "./browser-frame.ts";
 import { codingAgentFixtureReply } from "./fixture-coding-agents.ts";
+import { canvasFixtureReply } from "./fixture-canvas.ts";
 import { type NodeServices } from "../services.ts";
 import { readStatedData } from "../stated-data.ts";
 import { createTaskBrowserBroker, taskProfileDir } from "../task-browser.ts";
@@ -411,6 +412,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     pointedAt?: ModelTurnInput["pointedAt"];
     widgetTarget?: ModelTurnInput["widgetTarget"];
     origin?: TurnOrigin;
+    personAsked?: true;
     /** The turn's interface language; the host-written parts of a scripted reply follow it. Vietnamese when absent. */
     locale?: AppIntentLocale;
   }): Promise<{ block: MessageBlock; text: string } | undefined> => {
@@ -759,30 +761,29 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * this a browser proof of `runAppIntent` reaching the page and reporting back, rather than a proof of the
      * fixture's own wiring. The reply is the tool's own answer, so a journey can read what the model was told.
      */
+    const appControl = (): ControlAppDeps => ({
+      db: deps.services().runtime.db,
+      nodeId: deps.services().runtime.identity.nodeId,
+      now: () => instantSchema.parse(new Date().toISOString()),
+      newId: deps.services().conductor.newId,
+      principalId: input.principal.principalId,
+      conversationId: input.conversationId as never,
+      onEvent: () => input.emit,
+      channel: () => input.channel ?? "chat",
+      personAsked: () => input.personAsked === true,
+      hostControl: deps.services().hostControl,
+    });
     const controlCalls = controlAppFixtureCalls(input.text);
     if (controlCalls !== undefined) {
       const answers: string[] = [];
       // One at a time, as a model's turn would: each call waits for the page's report before the next is made.
-      for (const controlCall of controlCalls) {
-        const outcome = await controlApp(
-          {
-            db: deps.services().runtime.db,
-            nodeId: deps.services().runtime.identity.nodeId,
-            now: () => instantSchema.parse(new Date().toISOString()),
-            newId: deps.services().conductor.newId,
-            principalId: input.principal.principalId,
-            conversationId: input.conversationId as never,
-            onEvent: () => input.emit,
-            channel: () => input.channel ?? "chat",
-            hostControl: deps.services().hostControl,
-          },
-          controlCall,
-        );
-        answers.push(outcome.say);
-      }
+      for (const controlCall of controlCalls) answers.push((await controlApp(appControl(), controlCall)).say);
       const reply = answers.join("\n");
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
     }
+
+    const canvasReply = await canvasFixtureReply(appControl(), input.text, input.dataAtStart?.() ?? "");
+    if (canvasReply !== undefined) return { text: canvasReply, block: { type: "text", format: "plain", content: canvasReply, streaming: false } };
 
     /*
      * A command that runs without a card.
@@ -835,6 +836,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         now: () => instantSchema.parse(new Date().toISOString()),
         newId: services.conductor.newId,
         ownedRoots: () => [deps.dataDir],
+        dataDir: deps.dataDir,
         kick: () => services.automation?.kick(),
       }).find((entry) => entry.name === "create_automation");
       if (tool === undefined) return undefined;
@@ -3641,7 +3643,8 @@ export function arrangeModelNode(deps: { services: NodeServices; dataDir: string
       key: "workspace.roots",
       scope: "global",
       // A background scan must retain the same absolute paths as the initial project registration.
-      value: [resolve(dataDir)],
+      // A journey that needs projects outside the node's own data names a folder of its own for them.
+      value: [resolve(dataDir), ...(process.env["CC_TEST_PROJECTS_ROOT"] === undefined ? [] : [resolve(process.env["CC_TEST_PROJECTS_ROOT"])])],
       source: "user",
     },
   );

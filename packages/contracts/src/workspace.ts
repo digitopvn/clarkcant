@@ -235,6 +235,8 @@ export const sceneCommandSchema = z.discriminatedUnion("type", [
     size: sceneSizeSchema,
     title: sceneTitleSchema.optional(),
     note: sceneNoteSchema.optional(),
+    /** Puts back something taken off, under the id it had, so that whatever names it goes on naming it. */
+    again: z.literal(true).optional(),
   }),
   z.strictObject({ ...envelope, type: z.literal("item.move"), itemId: sceneItemIdSchema, position: scenePointSchema }),
   z.strictObject({ ...envelope, type: z.literal("item.resize"), itemId: sceneItemIdSchema, size: sceneSizeSchema }),

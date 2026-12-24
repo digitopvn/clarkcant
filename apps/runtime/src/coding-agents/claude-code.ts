@@ -65,6 +65,11 @@ export const claudeCode: CodingAgentAdapter = {
   runtimeId: runtimeIdSchema.parse("rt_claude_code"),
   displayName: "Claude Code",
   spokenNames: ["claude code", "claude"],
+  heardAs: {
+    sound: "(?:c[ờơ] ?l(?:ốt|ót|ốc|ộc|âu|ao)|cl(?:ốt|ót|âu|ao))(?: đờ)?(?: (?:code|cốt|cót|cột))?|" +
+      "(?:cloude?|claude?|clode?|clawed|klaude?|cloth|clo) (?:code|cốt|cót|cột)|claud|klaude?",
+    word: "cloud|clod|clawed",
+  },
   command: "claude",
   integration: "structured-cli",
   traits: {

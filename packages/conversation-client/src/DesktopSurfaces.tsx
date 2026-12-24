@@ -812,8 +812,8 @@ export function PinnedLiveSurface({
             data-offscreen-playing={instanceId}
             style={{
               position: "fixed",
-              insetInlineEnd: "var(--cc-space-md)",
-              insetBlockEnd: "var(--cc-space-md)",
+              insetInlineEnd: "calc(var(--cc-space-md) + var(--cc-safe-right))",
+              insetBlockEnd: "calc(var(--cc-space-md) + var(--cc-safe-bottom))",
               zIndex: 20,
               display: "flex",
               gap: "var(--cc-space-sm)",

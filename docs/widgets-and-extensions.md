@@ -374,6 +374,7 @@ See [the author API and compatibility rules](widget-development.md#appearance-ap
 | User/third-party UI | Isolated origin/iframe | No Node/fs/host cookies; explicit network/media/actions |
 | Tool/API/MCP service | Separate executor/service | Granted resources; OS isolation when code is untrusted |
 | Native Pi extension | Full Pi process code | Trusted mode or sandbox entire worker; never privileged core by default |
+| Clark on another computer, in the desktop app | That computer's page, in a window with its own storage | What a browser tab gets; no preload bridge, files or desktop actions of this computer |
 
 ## 8. Mini-app isolation
 

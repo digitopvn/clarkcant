@@ -2,7 +2,11 @@
 <html lang="vi" data-cc-theme="dark">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!--
+      The page reaches the edges of a phone with a notch or rounded corners, and its own frame keeps what is on it clear
+      of them (--cc-safe-* in the stylesheet). Without viewport-fit those insets are always zero.
+    -->
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <title>ClarkCant</title>
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <!--

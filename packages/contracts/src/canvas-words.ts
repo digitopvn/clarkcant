@@ -16,7 +16,8 @@ const IT = "(?:the |this |my |cai )?canvas(?: nay| cua (?:toi|minh))?";
 const ON_IT = `(?: (?:tren|trong|o|cua|on|in|of) ${IT})`;
 const THINGS = "(?: (?:tat ca|toan bo|het|moi|cac|nhung|may|all|all of|the|these|them|everything|things?|items?|cards?|muc|thu|cai|nay))*";
 const CHOSEN = "(?:(?:cac|nhung|may) )?(?:(?:muc|cai|thu|the) )?(?:(?:da|dang|vua|toi|minh|duoc) )*chon(?: (?:nay|do))?|(?:the )?(?:selection|selected(?: (?:items|cards|things|ones))?)|(?:what|the (?:items|ones|things)) (?:i|i ve|i have|that i) (?:just )?(?:selected|chose|picked)";
-const TIDY = "(?:tu )?(?:sap xep|xep|don dep|don gon|thu don|bo tri|can chinh|don)(?: lai)?|tidy(?: up)?|clean up|re ?arrange|arrange|organi[sz]e|auto ?arrange|straighten(?: up| out)?";
+/** "Dọn hết canvas" may well be to clear it away, so that is Clark's to read. */
+const TIDY = "(?:tu )?(?:sap xep|xep|don dep|don gon|thu don|bo tri|can chinh|don(?! (?:het|tat ca|toan bo|moi thu)))(?: lai)?|tidy(?: up)?|clean up|re ?arrange|arrange|organi[sz]e|auto ?arrange|straighten(?: up| out)?";
 const NEATLY = "(?: (?:lai|cho|gon|gang|gon gang|ngan nap|up|neatly|nicely|again))*";
 const A_BIT = "(?: (?:them|len|lai|bot|ra|vao|chut|mot|ti|xiu|hon|nua|a|bit|little|more|further|closer|again))*";
 const SIDES: Readonly<Record<string, CanvasView>> = { trai: "left", left: "left", phai: "right", right: "right", tren: "up", len: "up", up: "up", duoi: "down", xuong: "down", down: "down" };

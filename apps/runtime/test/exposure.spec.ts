@@ -31,11 +31,18 @@ describe("where a node may listen", () => {
   });
 
   it("takes a public origin only as an https address with nothing after it", () => {
-    expect(ask({ host: "0.0.0.0", publicOrigin: "https://clark.example.com" })).toMatchObject({
-      ok: true,
-      exposure: { publicOrigin: "https://clark.example.com", trustedHosts: [] },
-    });
-    for (const publicOrigin of ["http://clark.example.com", "https://clark.example.com/", "https://clark.example.com/app", "clark.example.com"]) {
+    // The slash a browser's address bar adds is dropped, or no page's own address would ever be the declared one.
+    for (const publicOrigin of ["https://clark.example.com", "https://clark.example.com/"]) {
+      expect(ask({ host: "0.0.0.0", publicOrigin })).toMatchObject({
+        ok: true,
+        exposure: { publicOrigin: "https://clark.example.com", trustedHosts: [] },
+      });
+    }
+    const refused = [
+      "http://clark.example.com", "http://clark.example.com/", "https://clark.example.com/app", "https://clark.example.com//",
+      "https://clark.example.com/?a=b", "https://clark.example.com/#a", "https://me:pw@clark.example.com/", "clark.example.com",
+    ];
+    for (const publicOrigin of refused) {
       expect([publicOrigin, ask({ publicOrigin }).ok]).toEqual([publicOrigin, false]);
     }
   });

@@ -63,6 +63,8 @@ export const SYMBOL_QUESTION = "q_symbol_";
 /** The same question about work for an installed coding agent. Its answer starts that work (`coding-agents/start.ts`). */
 export const AGENT_SYMBOL_QUESTION = `${SYMBOL_QUESTION}agent_`;
 export const WORK_QUESTION = "q_work_";
+/** Whether work that waited for an agent starts although that agent did not get to its end. It has no time limit. */
+export const FOLLOW_UP_QUESTION = "q_after_";
 /** The stored host card carries the restriction across restarts and "Ask again". */
 export const PROJECT_LOOKUP_QUESTION = "lookup_";
 

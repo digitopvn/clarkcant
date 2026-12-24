@@ -25,6 +25,7 @@
 
 import { z } from "zod";
 
+import { CANVAS_STEPS_MAX, canvasChangeSchema } from "./canvas-steps.ts";
 import { TRAY_INTENT_KINDS, trayItemsSchema, trayPositionSchema, trayThingSchema, type TrayPosition, type TrayThing } from "./context-tray.ts";
 import { lensIdSchema, lensNumbersSchema, sayNumbers } from "./context-lens.ts";
 import { capabilityRefSchema } from "./grants.ts";
@@ -33,6 +34,7 @@ import { ORB_PROFILE_LABELS, SHELL_LABELS, orbProfileSchema, shellNameSchema } f
 import { sceneItemIdSchema } from "./primitives.ts";
 import type { SlashCommand } from "./slash-commands.ts";
 import { colorSchemeSchema, themeRefSchema, type ColorScheme } from "./themes.ts";
+import { WORKSPACE_LIMITS } from "./workspace.ts";
 
 /**
  * The kinds.
@@ -91,6 +93,7 @@ export const APP_INTENT_KINDS = [
   "canvas.undo",
   "canvas.redo",
   "canvas.view",
+  "canvas.change",
   "lens.open",
   "lens.choose",
   "lens.divide",
@@ -106,20 +109,24 @@ export const appIntentKindSchema = z.enum(APP_INTENT_KINDS);
 export type AppIntentKind = z.infer<typeof appIntentKindSchema>;
 
 /**
- * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, taking something off
- * their canvas, choosing by the numbers on their screen, since what is chosen is what "these" means next, or changing
- * what is in their context tray, since attaching is what lets a model see a thing.
+ * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, choosing by the numbers
+ * on their screen, since what is chosen is what "these" means next, or changing what is in their context tray, since
+ * attaching is what lets a model see a thing.
  *
  * "It took effect" decides what a task may report about itself, so it is the person's the way an approval is. The node
  * refuses these from the agent's own sources (`agent`, `voice-agent`), `control_app` does not offer them, the page's
  * executor refuses one that carries an agent's `controlId`, and the route it finally calls is person-only
  * (`isPersonOnlyRoute`). Four checks rather than one, because each surface is reachable on its own.
+ *
+ * Taking things off the canvas, and changing what is on it, is not among them. Clark does that when a person asks for it,
+ * as `canvas.change` and without asking back, because it is one step to undo. What it must never be is somebody else's
+ * idea: `control_app`, which knows whose turn it is, refuses it in a turn of background work, a widget's button, a paired
+ * computer, a program or a coding agent, and no request can bring its own steps.
  */
 export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = [
   "effect.confirmed",
   "effect.failed",
   "conversation.delete",
-  "canvas.remove",
   "lens.open",
   "lens.choose",
   "lens.divide",
@@ -188,7 +195,7 @@ export type CanvasView = z.infer<typeof canvasViewSchema>;
 export const canvasQuerySchema = z.string().trim().min(1).max(200);
 
 /** Items on the canvas, by their own ids: what an action is done to, once it is known which. */
-export const canvasItemIdsSchema = z.array(sceneItemIdSchema).min(1).max(200);
+export const canvasItemIdsSchema = z.array(sceneItemIdSchema).min(1).max(WORKSPACE_LIMITS.itemsPerScene);
 
 /** Which of its fields each canvas action may carry: one item, some items, or the words for them. */
 function canvasTargetFits(intent: { kind: AppIntentKind; canvasQuery?: string | undefined; canvasItemId?: string | undefined; canvasItemIds?: readonly string[] | undefined; canvasTitle?: string | undefined }): boolean {
@@ -306,6 +313,8 @@ export const appIntentSchema = z
     canvasPlace: canvasPlaceSchema.optional(),
     /** Carried by `canvas.view`, and by nothing else. */
     canvasView: canvasViewSchema.optional(),
+    /** What `canvas.change` does, in order. Its ids are ones the node has just found on the canvas. */
+    canvasSteps: canvasChangeSchema.optional(),
     /**
      * Carried only by `lens.choose`: the whole choice as it is after this, and the set of numbers it was said of. The
      * page takes it only while that set is up and every one of these still stands. `lens.divide` may carry both, with one
@@ -371,6 +380,10 @@ export const appIntentSchema = z
   .refine((intent) => (intent.kind === "canvas.view") === (intent.canvasView !== undefined), {
     message: "canvas.view says how the view changes, and nothing else can",
     path: ["canvasView"],
+  })
+  .refine((intent) => (intent.kind === "canvas.change") === (intent.canvasSteps !== undefined), {
+    message: "canvas.change says what to do in canvasSteps, and nothing else can",
+    path: ["canvasSteps"],
   })
   .refine((intent) => {
     const [set, numbers] = [intent.lensId !== undefined, intent.lensNumbers !== undefined];
@@ -745,6 +758,8 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi làm lại thay đổi vừa hoàn tác trên canvas nhé.";
     case "canvas.view":
       return { in: "Tôi phóng to canvas nhé.", out: "Tôi thu nhỏ canvas nhé.", left: "Tôi xem sang trái canvas nhé.", right: "Tôi xem sang phải canvas nhé.", up: "Tôi xem lên phía trên canvas nhé.", down: "Tôi xem xuống phía dưới canvas nhé." }[intent.canvasView ?? "in"];
+    case "canvas.change":
+      return "Tôi làm trên canvas đúng như bạn nói nhé. Bạn hoàn tác được.";
     case "lens.open":
       return "Tôi đánh số những gì đang thấy trên màn hình nhé.";
     case "lens.choose":
@@ -898,6 +913,8 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Redoing the change you just undid on the canvas.";
     case "canvas.view":
       return { in: "Zooming in on the canvas.", out: "Zooming out on the canvas.", left: "Looking further left on the canvas.", right: "Looking further right on the canvas.", up: "Looking further up on the canvas.", down: "Looking further down on the canvas." }[intent.canvasView ?? "in"];
+    case "canvas.change":
+      return "Doing that on the canvas. You can undo it.";
     case "lens.open":
       return "Numbering what is on the screen.";
     case "lens.choose":
@@ -1087,6 +1104,8 @@ export type AppIntentConfirmRequest = z.infer<typeof appIntentConfirmRequestSche
 export const hostControlReportSchema = z.strictObject({
   ran: z.boolean(),
   say: z.string().max(2000),
+  /** The screen that ran it, so that only its next "hoàn tác" or "à nhầm" is read as being about this. */
+  clientId: z.string().min(1).max(128).optional(),
 });
 export type HostControlReport = z.infer<typeof hostControlReportSchema>;
 
@@ -1118,6 +1137,8 @@ export const appIntentEventDocumentSchema = z.strictObject({
   canvasItemId: sceneItemIdSchema.optional(),
   /** Recorded so the audit can answer which items were taken off, chosen or grouped by name or by a press. */
   canvasItemIds: canvasItemIdsSchema.optional(),
+  /** Recorded so the audit can answer what a `canvas.change` did, in order. Names and words written there are not kept. */
+  canvasDid: z.array(z.string().min(1).max(20)).max(CANVAS_STEPS_MAX).optional(),
   /** Recorded so the audit can answer which saved tool a `tools.open` showed, or which ones it asked about. */
   savedToolId: savedToolIdSchema.optional(),
   savedToolChoiceIds: z.array(savedToolIdSchema).max(50).optional(),

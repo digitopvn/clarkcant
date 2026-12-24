@@ -368,7 +368,7 @@ div.cc-attachment { flex-wrap: wrap; }
   /* Past five lines the field scrolls; a hairline thumb, not a platform scrollbar with arrows inside the pill. */
   scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--cc-text) 22%, transparent) transparent;
   /* On a phone on its side with the keyboard open there is no room for five: the line being written stays on the screen. */
-  max-height: max(2.5em, calc(100dvh - 130px));
+  max-height: max(2.5em, calc(100dvh - 130px - var(--cc-safe-top) - var(--cc-safe-bottom)));
 }
 .cc-composer-field > textarea::placeholder { color: var(--cc-text-muted); -webkit-text-fill-color: var(--cc-text-muted); }
 .cc-composer-field > textarea::selection { background: color-mix(in oklab, var(--cc-accent) 32%, transparent); }
@@ -451,8 +451,8 @@ div.cc-attachment { flex-wrap: wrap; }
  * than loose text at the page's edge: it has to be readable when Settings is open and when nothing is.
  */
 .cc-intent-notice {
-  position: fixed; top: calc(var(--cc-desktop-chrome-height, 0px) + 56px); left: 50%; transform: translateX(-50%);
-  z-index: 75; margin: 0; max-width: min(560px, calc(100vw - 32px));
+  position: fixed; top: calc(var(--cc-desktop-chrome-height, 0px) + var(--cc-safe-top) + 56px); left: 50%; transform: translateX(-50%);
+  z-index: 75; margin: 0; max-width: min(560px, calc(100vw - 32px - 2 * max(var(--cc-safe-left), var(--cc-safe-right))));
   padding: var(--cc-space-xs) var(--cc-space-md);
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-card);
   box-shadow: var(--cc-shadow-soft, 0 12px 32px rgb(0 0 0 / 35%));

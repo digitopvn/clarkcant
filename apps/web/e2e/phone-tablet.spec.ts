@@ -528,6 +528,67 @@ test("on its side the phone keeps the line being written, and what Clark says wh
   expect(await below(page.locator("[data-voice-end]")), "the button that ends it").toBeLessThanOrEqual(0);
 });
 
+test("a notch and a home bar cover nothing, and take their own room once", async ({ browser }) => {
+  const home = await ownNode("notch");
+  const { page } = await open(browser, home, "phone");
+  // Without this a phone keeps the page away from its edges by itself, and says it takes nothing from them.
+  await expect(page.locator("meta[name='viewport']")).toHaveAttribute("content", /viewport-fit=cover/u);
+  await send(page, SHORT);
+  await expect(page.locator("[data-role='assistant']").last()).toContainText(TALK);
+
+  type Edges = Record<"top" | "right" | "bottom" | "left", number>;
+  const nothing: Edges = { top: 0, right: 0, bottom: 0, left: 0 };
+  const phone = await page.context().newCDPSession(page);
+  const takes = (insets: Edges): Promise<unknown> => phone.send("Emulation.setSafeAreaInsetsOverride", { insets });
+  /** How far what stands on this surface is from each edge of the screen. */
+  const room = (of: string): Promise<Edges> =>
+    page.locator(of).evaluateAll((all) => {
+      const boxes = all.map((one) => one.getBoundingClientRect()).filter((box) => box.width > 0 && box.height > 0);
+      const nearest = (distances: number[]): number => Math.round(Math.min(...distances));
+      return {
+        top: nearest(boxes.map((box) => box.top)), right: nearest(boxes.map((box) => innerWidth - box.right)),
+        bottom: nearest(boxes.map((box) => innerHeight - box.bottom)), left: nearest(boxes.map((box) => box.left)),
+      };
+    });
+
+  const surfaces = [
+    { name: "conversation", of: ".cc-header button, .cc-composer", open: async () => undefined, close: async () => undefined },
+    { name: "work", of: ".cc-phone-head :is(h2, button), .cc-composer", open: () => canvasMark(page).tap(), close: () => canvasMark(page).tap() },
+    {
+      name: "settings", of: ".cc-modal-head h2, .cc-modal-done",
+      open: () => page.locator(".cc-header [data-settings]").tap(), close: () => page.locator(".cc-modal-done").tap(),
+    },
+    {
+      name: "voice", of: ".cc-voice-head *, .cc-voice-controls button",
+      open: () => page.locator("button[data-voice-open='true']").tap(), close: () => page.locator("[data-voice-end]").tap(),
+    },
+  ];
+  for (const [held, size, taken] of [
+    ["upright", PHONE, { top: 47, right: 0, bottom: 34, left: 0 }],
+    ["sideways", { width: PHONE.height, height: PHONE.width }, { top: 0, right: 47, bottom: 21, left: 47 }],
+  ] as const) {
+    await page.setViewportSize(size);
+    for (const surface of surfaces) {
+      await surface.open();
+      await expect(page.locator(surface.of).first()).toBeVisible({ timeout: 20_000 });
+      await page.waitForTimeout(500);
+      const plain = await room(surface.of);
+      await takes(taken);
+      await page.waitForTimeout(300);
+      const kept = await room(surface.of);
+      await shoot(page, `notch-${held}-${surface.name}`);
+      for (const edge of ["top", "right", "bottom", "left"] as const) {
+        const what = `${surface.name}, ${held}, ${edge}: ${String(plain[edge])} without, ${String(kept[edge])} with ${String(taken[edge])} taken`;
+        expect(kept[edge], what).toBeGreaterThanOrEqual(taken[edge]);
+        expect(kept[edge], what).toBeLessThanOrEqual(plain[edge] + taken[edge] + 1);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth - innerWidth), `${surface.name}, ${held}: no scrolling sideways`).toBeLessThanOrEqual(0);
+      await takes(nothing);
+      await surface.close();
+    }
+  }
+});
+
 test("with the node away the phone shows what it last saw and how old it is, and checks words written there before it sends them", async ({ browser }) => {
   const home = await ownNode("away");
   await putNotes(api, ["sitem_plan", "Kế hoạch mở quán", 0], ["sitem_menu", "Thực đơn", 360]);

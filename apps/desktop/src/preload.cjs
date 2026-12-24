@@ -183,6 +183,14 @@ const bridge = {
   focusWindow() {
     return ipcRenderer.invoke("desktop:focusWindow");
   },
+  /** Clark on another computer, each in a window of its own that this bridge does not reach into. */
+  otherHomes: {
+    list: () => ipcRenderer.invoke("desktop:otherHomes"),
+    /** `{ address, locale }`. The address may be a sign-in link: the code in it is used and not kept. */
+    open: (input) => ipcRenderer.invoke("desktop:openOtherHome", input),
+    /** Drop an address and everything its window kept, sign-in included. */
+    forget: (origin) => ipcRenderer.invoke("desktop:forgetOtherHome", origin),
+  },
   /**
    * What the person points at outside this window: their selection, files, screenshots and a rectangle of the screen.
    *

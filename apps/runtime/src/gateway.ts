@@ -21,6 +21,7 @@ import { goOnAfterTerms } from "./mesh-tasks.ts";
 import { handleMeshRoutes } from "./routes/mesh.ts";
 import { endPairing } from "./pairing-end.ts";
 import { pairingEndedThere, tellPairingEnded } from "./pairing-farewell.ts";
+import { handlePeerAllowanceRoutes } from "./routes/peer-allowance.ts";
 import { handlePairingJoinRoutes } from "./routes/peer-join.ts";
 import { handlePeerMeshRoutes } from "./routes/peer-mesh.ts";
 import { handlePairingRoutes, handlePeerUplinkRoutes } from "./routes/peers.ts";
@@ -322,6 +323,14 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
     onQueued: () => services.peerDelivery?.kick(),
   });
   if (pairingResponse !== undefined) return pairingResponse;
+  const allowanceResponse = handlePeerAllowanceRoutes({
+    work: {
+      db: runtime.db, identity: runtime.identity, now: () => at() as Instant, newId: services.conductor.newId,
+      taskDispatch: services.taskDispatch, kickDelivery: () => services.peerDelivery?.kick(), dataDir: runtime.dataDir,
+    },
+    roots: () => [...services.projects.roots(), runtime.dataDir, process.cwd()], now: () => at() as Instant, request, segments,
+  });
+  if (allowanceResponse !== undefined) return allowanceResponse;
   const joinResponse = await handlePairingJoinRoutes({ pairing, exposure: services.exposure, request });
   if (joinResponse !== undefined) return joinResponse;
   // Where a task runs among the person's machines, and what is known of one on another.

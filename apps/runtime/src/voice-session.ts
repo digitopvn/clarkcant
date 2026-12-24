@@ -322,6 +322,8 @@ export interface VoiceGatewayOptions {
     text?: string;
     optionIds?: string[];
     confirmed?: boolean;
+    /** What Clark asks this screen to do as it carries on. */
+    onAppIntent?: (decision: AppIntentDecision) => void;
   }) => Promise<VoiceQuestionResult>;
   /**
    * What the conversation is still waiting for, when this session is not the one that asked.
@@ -2061,6 +2063,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             questionId: pending.questionId,
             ...(cancel ? { cancel: true } : {}),
             ...(check ? { symbolSignal: check.signal } : {}),
+            onAppIntent: (decision) => send({ type: "app-intent", decision }),
             ...(answer.text === undefined ? {} : { text: answer.text }),
             ...(answer.optionIds === undefined ? {} : { optionIds: answer.optionIds }),
             ...(answer.confirmed === undefined ? {} : { confirmed: answer.confirmed }),

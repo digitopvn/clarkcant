@@ -2,6 +2,7 @@ import type { ReferenceBlock, TurnOrigin } from "@clarkcant/contracts";
 
 import { eitherWay } from "./coding-agents/corrections.ts";
 import { CODING_AGENTS } from "./coding-agents/discovery.ts";
+import { withOwnNames } from "./coding-agents/heard-names.ts";
 import { nodeWork, type WorkView } from "./work-supervisor.ts";
 
 export function cancellableWork(conversationId: string) {
@@ -21,7 +22,7 @@ const spokenFor = (agent: string): readonly string[] => CODING_AGENTS.find(({ di
 /** “Claude” is Claude Code, and so is its whole name. */
 function callsAgent(agent: string | undefined, said: string): boolean {
   const name = agent?.toLowerCase();
-  const words = said.toLowerCase();
+  const words = withOwnNames(CODING_AGENTS, said);
   return name !== undefined && (name === words || name.startsWith(`${words} `) || spokenFor(agent ?? "").includes(words));
 }
 
@@ -51,7 +52,7 @@ const GOES_ON = "\\s+(?:(?:to|can|could|will|would)\\s+(?:run|work)|(?:(?:hãy|h
  */
 function agentMeant(jobs: readonly WorkView[], text: string, needsStop = false): string | undefined {
   // “Dừng Codex được không?” asks for it; every other “không” says not to.
-  const said = text.normalize("NFKC").toLowerCase().trim().replace(/ (?:được|duoc|đc|dc) (?:không|khong|ko|hông|hong)\s*[?.!]*$/u, "");
+  const said = withOwnNames(CODING_AGENTS, text).trim().replace(/ (?:được|duoc|đc|dc) (?:không|khong|ko|hông|hong)\s*[?.!]*$/u, "");
   const whole = (agent: string): string => `(?<![\\p{L}\\p{N}])(?:${namedBy(agent)})(?![\\p{L}\\p{N}])`;
   const agents = [...new Set(jobs.flatMap(({ agent }) => agent ?? []))].filter((agent) => new RegExp(whole(agent), "u").test(said));
   const [agent, another] = agents;

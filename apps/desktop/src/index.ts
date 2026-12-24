@@ -76,7 +76,20 @@ export interface DesktopBridge {
     (...input: readonly unknown[]) => Promise<{ ok: boolean; refused?: string }>
   > &
     Record<"onCollected" | "onChanged", (callback: (payload: unknown) => void) => () => void>;
+  /**
+   * Clark on another computer, each in a window of its own with nothing of this bridge in it (`other-homes.mjs`). Every
+   * answer is the list as it is now, or one word for why not.
+   */
+  otherHomes: {
+    list(): Promise<OtherHomesAnswer>;
+    open(input: { address: string; locale: "en" | "vi" }): Promise<OtherHomesAnswer>;
+    forget(origin: string): Promise<OtherHomesAnswer>;
+  };
 }
+
+export type OtherHomesAnswer =
+  | { ok: true; homes: { origin: string; open: boolean }[] }
+  | { ok: false; refused: string };
 
 /**
  * The named methods the preload exposes.
@@ -94,6 +107,7 @@ export const DESKTOP_BRIDGE_METHODS = [
   "setKeepRunningOnWindowClose",
   "status",
   "desktopContext",
+  "otherHomes",
 ] as const;
 
 export const DESKTOP_STATUS = "implemented-thin-shell";

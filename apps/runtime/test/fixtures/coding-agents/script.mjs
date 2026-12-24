@@ -31,7 +31,7 @@ export function endLeft() {
  *   [[vanish]]              exit with 0 and no word about the work
  *   [[error]]               end the turn with a structured error
  *   [[ask command]]         ask before running a command (Codex only)
- *   [[say words]]           say something to the reader
+ *   [[say words]]           write a message of its own while it works; `\n` in it starts a new line
  *   [[plan A*;B~;C]]        report the list of its steps: `*` done, `~` being done, the rest to come
  *   [[busy name|command]]   report a command that prints a line and goes on until the test creates `go-<name>`
  *
@@ -54,7 +54,7 @@ export async function follow(words, home, { readOnly = false, ask, act = async (
       note(home, "ran", { command: rest, status, said: `${stdout}${stderr}`.trim() });
       await act({ kind: "command-end", id, command: rest, status, output: `${stdout}${stderr}` });
     } else if (name === "say") {
-      await act({ kind: "say", text: rest });
+      await act({ kind: "say", text: rest.replaceAll("\\n", "\n") });
     } else if (name === "plan") {
       const steps = rest.split(";").map((step) => ({
         text: step.replace(/[*~]$/u, ""), status: step.endsWith("*") ? "completed" : step.endsWith("~") ? "in-progress" : "pending",
