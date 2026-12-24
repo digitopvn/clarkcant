@@ -48,6 +48,8 @@ interface AgentTexts {
   problem: (reason: CodingAgentRefusal) => string;
   changed: (agent: string, posture: CodingAgentPosture) => string;
   unchanged: (agent: string, posture: CodingAgentPosture) => string;
+  /** Said of a run that began and did not finish, whose report is not about its changes. Empty when it could not reach further than its copy. */
+  reached: (posture: CodingAgentPosture) => string;
   refusedSome: string;
   settingsReplaced: (agent: string, names: readonly string[]) => string;
   said: (words: string) => string;
@@ -116,11 +118,11 @@ const EN: AgentTexts = {
       case "linked-settings":
         return `Part of ${agent}’s own settings folder is a link, so Clark cannot keep ${agent} from replacing it, and nothing was started. Settings shows which part.`;
       case "failed":
-        return `${agent} stopped with an error. Whatever it changed is still in its separate copy.${quoted}`;
+        return `${agent} stopped with an error. What it changed in its separate copy is still there.${quoted}`;
       case "signed-out":
         return `${agent} could not work because its sign-in is missing or no longer valid. Sign in once in a terminal, then ask again.${quoted}`;
       case "no-result":
-        return `${agent} ended without saying how its work went, so the outcome is unknown. Whatever it changed is still in its separate copy. You can have it carry on where it stopped, or start again from those files.`;
+        return `${agent} ended without saying how its work went, so the outcome is unknown. What it changed in its separate copy is still there. You can have it carry on where it stopped, or start again from those files.`;
       case "unverified":
         return `${agent} says it finished, but Clark could not read its changes back, so they are not confirmed. Check its separate copy.`;
       case "patch-changed":
@@ -134,6 +136,7 @@ const EN: AgentTexts = {
   changed: (agent, posture) =>
     `${agent} finished. Its changes are in a separate copy of the project; review them before you use them.${RAN_EN[posture]}`,
   unchanged: (agent, posture) => `${agent} finished and changed no files in its separate copy.${RAN_EN[posture]}`,
+  reached: (posture) => posture === "full-access" ? " It ran with full access to this machine, so it may have changed things outside its copy too." : "",
   refusedSome: "Some of what it asked to do was refused.",
   settingsReplaced: (agent, names) =>
     `While it worked, part of ${agent}’s own settings was replaced (${names.join(", ")}). If that was not you, look at it before you start ${agent} yourself.`,
@@ -206,13 +209,13 @@ const VI: AgentTexts = {
       case "linked-settings":
         return `Một phần thư mục cài đặt của ${agent} là liên kết nên Clark không ngăn được ${agent} thay thế nó, vì vậy chưa bắt đầu gì. Phần Cài đặt cho biết đó là phần nào.`;
       case "failed":
-        return `${agent} dừng vì lỗi. Những gì nó đã sửa vẫn nằm trong bản sao riêng.${quoted}`;
+        return `${agent} dừng vì lỗi. Những gì nó đã sửa trong bản sao riêng vẫn còn đó.${quoted}`;
       case "signed-out":
         return `${agent} không làm được vì chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Hãy đăng nhập một lần trong terminal rồi yêu cầu lại.${quoted}`;
       case "silent-start":
         return `${agent} đã dừng trước khi bắt đầu việc nên chưa làm gì cả. Phiên bản đó không báo được lý do cho Clark; bản mới hơn thì báo được. Hãy cập nhật rồi yêu cầu lại, hoặc chạy nó một lần trong terminal để đọc xem nó báo gì.`;
       case "no-result":
-        return `${agent} đã thoát mà không báo kết quả nên chưa rõ việc đến đâu. Những gì nó đã sửa vẫn nằm trong bản sao riêng. Bạn có thể cho nó làm tiếp từ chỗ dừng hoặc bắt đầu lại từ các tệp đó.`;
+        return `${agent} đã thoát mà không báo kết quả nên chưa rõ việc đến đâu. Những gì nó đã sửa trong bản sao riêng vẫn còn đó. Bạn có thể cho nó làm tiếp từ chỗ dừng hoặc bắt đầu lại từ các tệp đó.`;
       case "unverified":
         return `${agent} báo đã xong nhưng Clark không đọc lại được thay đổi nên chưa thể xác nhận. Hãy kiểm tra bản sao riêng.`;
       case "patch-changed":
@@ -226,6 +229,7 @@ const VI: AgentTexts = {
   changed: (agent, posture) =>
     `${agent} đã làm xong. Thay đổi nằm trong một bản sao riêng của dự án; hãy xem lại trước khi dùng.${RAN_VI[posture]}`,
   unchanged: (agent, posture) => `${agent} đã làm xong và không sửa tệp nào trong bản sao riêng.${RAN_VI[posture]}`,
+  reached: (posture) => posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này nên có thể đã sửa cả những thứ ngoài bản sao của nó." : "",
   refusedSome: "Một số việc nó muốn làm đã bị từ chối.",
   settingsReplaced: (agent, names) =>
     `Trong lúc nó làm việc, một phần cài đặt của ${agent} đã bị thay thế (${names.join(", ")}). Nếu không phải bạn làm, hãy xem lại trước khi tự khởi động ${agent}.`,

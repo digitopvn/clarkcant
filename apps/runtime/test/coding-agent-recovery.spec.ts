@@ -62,6 +62,7 @@ describe.skipIf(process.platform === "win32")("a restart while a task only waits
     const said = node.said().slice(before);
     expect(said).toContain("khởi động lại khi việc còn đang chờ; việc chưa được chạy và bạn có thể yêu cầu lại");
     expect(said.match(/chưa rõ kết quả/gu)).toHaveLength(1);
+    expect(said).toMatch(/toàn quyền trên máy này/u);
     // Asked for again, it is new work with nothing in its way.
     const again = await start("[[write a.txt|one]]");
     expect((await node.settled(again)).state).toBe("succeeded");

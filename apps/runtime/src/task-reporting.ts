@@ -3,9 +3,10 @@ import { createHash } from "node:crypto";
 import type { Instant, MessageBlock, MessageRecord, RouteRejectionCode } from "@clarkcant/contracts";
 
 import { managedBranchFor } from "@clarkcant/project-work";
-import { getTask, messageById } from "@clarkcant/storage";
+import { codingAgentRunForTask, getTask, messageById } from "@clarkcant/storage";
 
 import { codingAgentOf } from "./coding-agents/task-scope.ts";
+import { agentTexts } from "./coding-agents/texts.ts";
 import { offerDashboardReview } from "./dashboard-review.ts";
 import { madeReadmeDraft } from "./delegated-inputs.ts";
 import { reportDelegatedOutcome, reportDelegatedStatus } from "./delegation.ts";
@@ -102,7 +103,10 @@ export function taskDispatchReports(
       // Said ahead of the worker's own words, which may call it done.
       const branch = made !== undefined && madeReadmeDraft(services.runtime.db, made) ? managedBranchFor(taskId) : undefined;
       const draft = branch === undefined ? "" : hostText(language).tasks.readmeDraftOnly(branch) + " ";
-      const text = hostText(language).tasks.settled(outcome, workDone(services, taskId), draft + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
+      // An agent that finished says itself how far it reached. One that was stopped or failed had the same reach.
+      const run = outcome !== "succeeded" && ran ? codingAgentRunForTask(services.runtime.db, taskId) : undefined;
+      const reached = run === undefined ? "" : agentTexts(language).reached(run.posture);
+      const text = hostText(language).tasks.settled(outcome, workDone(services, taskId), draft + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language)) + reached;
       const review = outcome === "succeeded"
         ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
         : readmeFailedCard(services, { taskId, conversationId, outcome, message, ...(reason === undefined ? {} : { reason }), at });

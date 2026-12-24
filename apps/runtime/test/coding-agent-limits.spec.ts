@@ -1,7 +1,7 @@
 import {
   CODING_AGENT_POSTURE_PREFERENCE, MACHINE_SURFACES, MACHINE_SURFACE_HEADER, codingAgentsResponseSchema,
 } from "@clarkcant/contracts";
-import { writeRegisteredPreference } from "@clarkcant/core";
+import { setPreference, writeRegisteredPreference } from "@clarkcant/core";
 import { listAuditEvents } from "@clarkcant/storage";
 import { afterEach, describe, expect } from "vitest";
 
@@ -102,6 +102,59 @@ describe.skipIf(process.platform === "win32")("how much an agent may touch", () 
     await on.settled(taskId);
     expect(on.run(taskId)?.posture).toBe("restricted");
   });
+
+  it("shows in Settings what the next run gets, also when something else or another build wrote what is stored", async () => {
+    const on = open();
+    const shown = async (): Promise<unknown> => {
+      const { preferences } = (await on.request("GET", "/preferences")).body as { preferences: { key: string; value: unknown; isDefault: boolean }[] };
+      const { value, isDefault } = preferences.find(({ key }) => key === CODING_AGENT_POSTURE_PREFERENCE)!;
+      expect(value).toBe(on.services.codingAgents?.posture());
+      return [value, isDefault];
+    };
+    const write = { principalId: on.services.runtime.identity.ownerPrincipalId, key: CODING_AGENT_POSTURE_PREFERENCE };
+    writeRegisteredPreference(on.services.conductor, { ...write, value: "full-access", source: "agent" });
+    expect(await shown()).toEqual(["restricted", false]);
+    setPreference(on.services.conductor, { ...write, scope: "node", value: "a-later-choice", source: "user" });
+    expect(await shown()).toEqual(["restricted", false]);
+
+    // The owner's own choice counts again, and undoing it goes back to what was there and says what that means.
+    expect((await on.request("PUT", path, { value: "full-access" })).body).toMatchObject({ preference: { value: "full-access" } });
+    expect((await on.request("POST", `${path}/undo`)).body).toMatchObject({ undone: true, preference: { value: "restricted" } });
+    expect(await shown()).toEqual(["restricted", false]);
+    // Nothing is left to go back to after that, so it is as if the owner had never chosen.
+    await on.request("POST", `${path}/undo`);
+    expect(await shown()).toEqual(["full-access", true]);
+  });
+
+  for (const [mode, answer, denied] of [["ask", "ask"], ["guarded", "ask"], ["autonomous", "start"], ["autonomous", "refuse", "financial"]] as const) {
+    it(`is still for the policy to start when the owner chose nothing: ${mode}, ${answer}`, async () => {
+      const on = (node = agentNode());
+      on.policy(denied === undefined ? [] : [{ effectCategory: denied, decision: "deny" }], mode);
+      const taskId = await start(on);
+      if (answer === "ask") {
+        const [item] = await until("the owner is asked", () => on.task(taskId)?.state === "waiting_approval" && on.waiting());
+        expect(item).toMatchObject({ kind: "task-approval", taskId, description: expect.stringMatching(/full access|toàn quyền/u) });
+      } else {
+        expect((await on.settled(taskId)).state).toBe(answer === "start" ? "succeeded" : "failed");
+      }
+      expect(on.fake.notes("claude", "launches")).toHaveLength(answer === "start" ? 1 : 0);
+    });
+  }
+
+  for (const ending of ["[[error]]", "[[crash]]", "[[wait on]]"]) {
+    it(`says that a run had the whole machine when it did not finish either: ${ending}`, async () => {
+      const on = (node = agentNode());
+      const taskId = await start(on, `[[write a.txt|one]] ${ending}`);
+      if (ending === "[[wait on]]") {
+        await until("the agent works", () => on.fake.reached("claude", "on"));
+        await on.request("POST", `/tasks/${taskId}/cancel`, {});
+      }
+      expect((await on.settled(taskId)).state).not.toBe("succeeded");
+      expect(on.said()).toMatch(/full access to this machine|toàn quyền trên máy này/u);
+      // It could have changed anything, so nobody is told that all of it is in the copy.
+      expect(on.said()).not.toMatch(/Whatever it changed is still in|Những gì nó đã sửa vẫn nằm trong/u);
+    });
+  }
 
   it("asks the owner first when their policy asks about any effect full access could have", async () => {
     const on = open();

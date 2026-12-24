@@ -162,7 +162,7 @@ function withoutFiles({ services: { conductor: { db } }, conversationId, message
 const REACH: Record<CodingAgentPosture, string> = {
   restricted: "Each writes only inside its own copy, and asks or is refused when it needs more, as the owner set.",
   "own-copy": "Each runs commands freely, and this machine keeps it inside its own copy, as the owner set.",
-  "full-access": "They run with full access to this machine, as the owner set.",
+  "full-access": "They run with full access to this machine.",
 };
 
 async function listing(services: Call["services"], host: CodingAgentHost, conversationId: string): Promise<string> {

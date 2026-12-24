@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import {
   CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_EXECUTION_POLICY_CONFIG, conversationIdSchema, inboxResponseSchema,
-  type AttachmentRef, type CodingAgentPosture, type MessageRecord,
+  type AttachmentRef, type CodingAgentPosture, type ExecutionPolicyConfig, type MessageRecord,
 } from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
 import { appendMessage, codingAgentRunForTask, createConversation, getTask, insertAttachment, messagesSince, nextMessageSequence } from "@clarkcant/storage";
@@ -174,9 +174,9 @@ export function agentNode(options: {
     /** The person's own answer to one waiting item. */
     decide: (item: { taskId: string; approvalId: string; operationDigest: string }, decision: "granted" | "denied") =>
       nodeRequest("POST", `/tasks/${item.taskId}/approvals/${item.approvalId}/decide`, { decision, digest: item.operationDigest }),
-    policy(rules: { effectCategory: string; decision: "deny" | "ask" }[]) {
+    policy(rules: { effectCategory: string; decision: "deny" | "ask" }[], mode: ExecutionPolicyConfig["mode"] = DEFAULT_EXECUTION_POLICY_CONFIG.mode) {
       const written = writeRegisteredPreference(services.conductor, {
-        principalId: services.runtime.identity.ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules },
+        principalId: services.runtime.identity.ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, mode, rules },
       });
       if (!written.ok) throw new Error(written.message);
     },
