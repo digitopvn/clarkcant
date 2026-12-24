@@ -222,16 +222,16 @@ const NOT_AFTER = (words: string): string => `(?<!(?:^|[^\\p{L}])(?:${words}) )`
 /** Right before an agent's name, this says not to use it: “đừng giao Claude”, “chưa cần Claude”, “neither Claude”. “Why not Claude” does not. */
 const RULED_OUT_BEFORE = new RegExp("(?:^|[\\s,;:.!?…])(?:" +
   `(?:(?<!why )(?:not|don['’]?t|do not)|never|đừng|chớ|${NOT_AFTER("à|a|ủa")}không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: (?!without )[^\\s,;:.!?…]+){0,2}(?: to)?` +
-  `|(?:${NOT_AFTER("sao(?: m[àa])?|à|a")}(?:(?:không|chưa|khỏi|chẳng) cần|(?:không|chẳng) muốn|(?:khong|chua|khoi|chang) can|(?:khong|chang) muon)|no need (?:for|to)|neither|nor|` +
+  `|(?:${NOT_AFTER("sao(?: m[àa])?|à|a")}(?:(?:không|chưa|khỏi|chẳng) cần|(?:không|chưa|chẳng) muốn|(?:khong|chua|khoi|chang) can|(?:khong|chua|chang) muon)|no need (?:for|to)|neither|nor|` +
   // “Don't start without Claude” wants it there.
   "(?<!(?:^| )(?:not|never|cannot|(?:do|does|did|ca|could|wo|would|should)n['’]?t)(?: [^\\s,;:.!?…]+){0,12} )without)" +
-  "(?: (?:dùng|giao|nhờ|gọi|hỏi|đến|tới|cho|cả|dung|nho|goi|hoi|den|toi|ca|use|using|ask|asking|have|call|involve|get))*" +
+  "(?: (?:dùng|giao|nhờ|gọi|hỏi|để|bảo|đến|tới|cho|cả|dung|nho|goi|hoi|de|bao|den|toi|ca|use|using|ask|asking|have|call|involve|get))*" +
   `|${NOT_AFTER("sao(?: m[àa])?|à|a")}(?:không|khỏi) (?:dùng|giao|nhờ|gọi|cho)` +
   // Typed without its marks, “dung” is as often “dùng”, and only the word after it tells.
   `|dung (?:giao|nho|goi|cho|de)(?: cho)?|${NOT_AFTER("sao(?: ma)?|a")}(?:khong (?:dung|giao|nho|goi|cho|phai(?: la)?)|khoi (?:dung|giao|nho|goi|cho))) $`, "u");
 /** The same said right after the name, and of nothing it would do: “Claude chưa cần đâu”, but not “Claude không cần chạy test”. */
-const RULED_OUT_AFTER = new RegExp("^(?: (?:thì|thi|cũng|cung|đều|deu))* (?:(?:(?:không|chưa|khỏi|chẳng) cần|(?:khong|chua|khoi|chang) can)(?: (?:làm|lam))?|(?<=(?:thì|thi) )(?:khỏi|khoi)|(?:is|are)(?: not|n['’]?t) needed)" +
-  "(?: (?:đâu|nữa|nhé|nha|ạ|dau|nua|nhe|any ?more|now|for now))*\\s*(?:[,;:.!…]|$)", "u");
+const RULED_OUT_AFTER = new RegExp("^(?: (?:thì|thi|cũng|cung|đều|deu))* (?:(?:(?:không|chưa|khỏi|chẳng) cần|(?:khong|chua|khoi|chang) can)(?: (?:làm|lam))?|(?:khỏi|khoi) (?:làm|lam)|(?<=(?:thì|thi|cũng|cung|đều|deu) )(?:khỏi|khoi)|(?:is|are)(?: not|n['’]?t) needed)" +
+  "(?: (?:đâu|nữa|nhé|nha|đi|ạ|dau|nua|nhe|di|any ?more|now|for now))*\\s*(?:[,;:.!…]|$)", "u");
 
 /**
  * The agents a person's words name, as whole words: “Claude’s changes” names one, “claudette” does not. One they took

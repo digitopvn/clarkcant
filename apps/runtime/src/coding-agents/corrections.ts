@@ -84,7 +84,7 @@ const RULED_OUT = [
 ].map((words) => new RegExp(typedEitherWay(words), "u"));
 /** Right between two names, what was said of the first holds for the second: “không cần Claude hay Codex”. */
 const LIKEWISE = new RegExp(`^ ${typedEitherWay("(?:hay|hoặc|và|với|lẫn|or|nor|and)")} $`, "u");
-/** Said of all the names before it, and not only of the last: “cả Claude lẫn Codex đều không cần”, “Claude, Codex đều không cần”. */
+/** Said of all the names in a list, and not only of the last: “Claude, Codex đều không cần”, but not “giao Claude, Codex không cần”. */
 const OF_ALL = /^ (?:đều|deu|are)/u;
 const LISTED = /^ ?, $/u;
 /** The name itself was ruled out, and not only something of it: “đừng đụng Atlas nữa”, but not “don't touch Atlas's tests”. */
@@ -149,7 +149,7 @@ export function whatStands<T>(said: string, mentions: readonly Said<T>[], alsoRu
     if (dismissed) {
       ruledOut.add(mention);
       drop(mention.name, index);
-      if (before !== undefined && OF_ALL.test(dismissed[0]) && (LIKEWISE.test(between) || LISTED.test(between))) drop(before.name, index);
+      if (before !== undefined && (LIKEWISE.test(between) || (OF_ALL.test(dismissed[0]) && LISTED.test(between)))) drop(before.name, index);
     }
     if (ruledOut.has(mention)) kept.delete(mention);
     if (before === undefined || before.name === mention.name) return;
