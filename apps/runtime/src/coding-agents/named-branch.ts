@@ -6,6 +6,8 @@
  * target, and two that both could be meant are never chosen between.
  */
 
+import { correctionIn, TAKES_BACK } from "./corrections.ts";
+
 export type NamedBranch =
   | { kind: "none" }
   | { kind: "one"; branch: string }
@@ -39,9 +41,6 @@ const ON = new Set(["on", "onto", "trên", "tren", "sang"]);
 const FILLER = new Set(["the", "a", "called", "named", "tên", "là"]);
 /** How a person says the marks in a name. */
 const SPOKEN_MARK = new Set(["slash", "dash", "hyphen", "underscore", "dot", "gạch", "ngang", "chéo", "dưới", "chấm", "xuyệt"]);
-/** What takes back what was just said, and the small words that come with it. */
-const TAKES_BACK = new Set(["không", "no", "mean", "meant", "sorry", "actually", "rather", "wait", "oops", "nhầm", "lộn", "ý"]);
-const AROUND = new Set(["à", "a", "i", "it", "that", "make", "use", "to", "phải", "mà", "là", "tôi", "mình", "xin", "lỗi", "ừ", "ừm", "ủa", "um", "uh", "well", "oh"]);
 /** Words after “on X” that leave X standing by itself. In “on main page” it names a page. */
 const GOES_ON = new Set([
   "and", "then", "please", "with", "using", "by", "to", "for", "so", "but", "no", "not", "or", "sorry", "actually", "i", "instead", "only", "first",
@@ -71,20 +70,6 @@ const BROKEN_THERE = new RegExp("(?:^| )(?:" +
 const NOT_THIS = /(?:^| )(?:not|không phải(?: là)?|instead of|thay vì|thay cho)$/u;
 /** Work done in a copy never does these to a branch, so ruling them out does not rule out starting from it. */
 const SENT_TO = /(?:^| )(?:push|merge|commit|deploy|release|đẩy|gộp|đưa|phát hành)(?: |$)/u;
-
-/**
- * What the words between two names do to them: take the first back, rule the second out, or leave open which.
- *
- * “dev, không phải main” rules main out. “main, à không phải, dev” takes main back: `paused` is that comma, and without
- * it nobody can tell which of the two it is.
- */
-export function correctionIn(between: readonly string[], paused: boolean): "takes-back" | "rules-out" | "either" | undefined {
-  if (!paused && /(?:^| )không phải(?: là)?$/u.test(between.join(" "))) {
-    return between[0] === "không" || between[0] === "chứ" ? "rules-out" : "either";
-  }
-  return between.some((word) => TAKES_BACK.has(word)) && between.every((word) => TAKES_BACK.has(word) || AROUND.has(word))
-    ? "takes-back" : undefined;
-}
 
 const letters = (text: string): string => text.toLowerCase().replace(/[^a-z0-9]/gu, "");
 

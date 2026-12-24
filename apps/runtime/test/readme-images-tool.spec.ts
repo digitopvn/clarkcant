@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import {
   allRows, appendMessage, createConversation, effectsForTask, getProject, getTask, listAuditEvents, messagesSince, nextMessageSequence, oneRow,
   README_RECOVERY_PREFIX, upsertProject,
 } from "@clarkcant/storage";
-import { afterEach, beforeEach, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { performEmergencyStop } from "../src/application/emergency-stop.ts";
@@ -24,6 +24,7 @@ import { recoverNodeTasks } from "../src/bootstrap/work-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
+import { projectOwnerText } from "../src/project-owner-text.ts";
 import { createReadmeImagesTool, ownsReadmeProject, readmeTaskId } from "../src/readme-images-tool.ts";
 import { readmeImagesTurn } from "../src/readme-images-turn.ts";
 import { undoReadmeDraft } from "../src/readme-review.ts";
@@ -193,6 +194,22 @@ for (const surface of ["composer", "stream", "voice"]) {
     expect(git(atlas.path, "status", "--porcelain")).toBe("");
   });
 }
+
+/** Only root can give a folder to another user. */
+describe.skipIf(process.geteuid?.() !== 0)("a project that belongs to another user of the machine", () => {
+  it("is explained with the command that puts it right, to the person and to the model, and no draft starts", async () => {
+    const text = "Thêm mấy ảnh này vào README của Atlas.";
+    const { files, db, tasks, principalId, tool, atlas } = setup("execute", text);
+    chownSync(atlas.path, 54_321, 54_321);
+    const said = projectOwnerText({ path: atlas.path, owner: 54_321, user: 0 }, "vi");
+    const [accepted] = messagesSince(db, conversationId, 0);
+    expect(await readmeImagesTurn(services, principalId, text, files.map(({ ref }) => ref)).resolveAccepted!(accepted!)).toEqual({ text: said });
+    const answer = await tool.execute({ project: "Atlas" });
+    expect(answer.text).toContain("belongs to another user of this machine");
+    expect(answer.hostBlocks).toMatchObject([{ content: said }]);
+    expect(tasks()).toEqual([]);
+  });
+});
 
 it("keeps the corrected selection on the same policy and deduplicates host and tool delivery", async () => {
   const text = "Thêm mấy ảnh vừa rồi vào README của Atlas.";

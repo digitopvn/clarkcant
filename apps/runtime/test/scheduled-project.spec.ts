@@ -1,8 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, realpathSync } from "node:fs";
+import { chownSync, mkdirSync, mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, beforeEach, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import { DEFAULT_EXECUTION_POLICY_CONFIG, instantSchema, type Instant } from "@clarkcant/contracts";
 import {
@@ -216,6 +216,33 @@ it("requires a host decision for an edit proposed from an unrelated owner turn",
   expect(getTask(db, strict[0]!.task_id)?.state).toBe("waiting_approval");
   expect(allRows(db, "SELECT run_id FROM runs")).toEqual([]);
   expect(dispatcher.work()).toEqual([]);
+});
+
+/** Only root can give a folder to another user. */
+describe.skipIf(process.geteuid?.() !== 0)("a scheduled project that belongs to another user of the machine by then", () => {
+  it("is refused with who owns it and the command that puts it right, before any worker starts", async () => {
+    await shutdown();
+    await boot({
+      CC_MODEL_PROVIDER: "openai", CC_MODEL_ID: "gpt-4o-mini", PI_CODING_AGENT_DIR: join(dir, "pi"), OPENAI_API_KEY: crypto.randomUUID(),
+    });
+    expect((await services.loadProjectWorkPack({ timeoutMs: 60_000 })).ran).toBe(true);
+    const allowed = writeRegisteredPreference(services.conductor, {
+      principalId: services.runtime.identity.ownerPrincipalId, key: EXECUTION_POLICY_PREFERENCE_KEY, source: "user",
+      value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "local-write", decision: "execute" }] },
+    });
+    if (!allowed.ok) throw new Error(allowed.message);
+    chownSync(repository, 54_321, 54_321);
+    automation.tick();
+    expect(await dispatcher.drain(30_000)).toBe(true);
+    const { db } = services.runtime;
+    const [task] = allRows<{ task_id: string; state: string }>(db, "SELECT task_id, state FROM tasks");
+    expect(task?.state).toBe("failed");
+    const said = JSON.stringify(messagesSince(db, conversationId, 0).filter((message) => message.role === "assistant").at(-1)?.blocks);
+    expect(said).toContain("the folder belongs to user number 54321, and Clark runs as user number 0");
+    expect(said).toContain(`chown -R 0 '${repository}'`);
+    expect(said).not.toContain("Check the timer");
+    expect(effectsForTask(db, task!.task_id).map((effect) => effect.state)).not.toContain("confirmed");
+  });
 });
 
 async function bootWithOtherProviderKey() {

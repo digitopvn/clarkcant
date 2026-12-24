@@ -3,6 +3,7 @@ import { type PolicyRefusal, type SuccessGateReason, type TaskSettleReason, quot
 
 import { codingAgentProblemText } from "./coding-agents/texts.ts";
 import { hostText } from "./host-text.ts";
+import { projectOwnerText } from "./project-owner-text.ts";
 import { durationWords } from "./run-command.ts";
 import type { DispatchRefusal } from "./task-settled-text.ts";
 
@@ -82,6 +83,8 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
       return "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed.";
     case "worktree-failed":
       return `refused: the task's worktree could not be prepared (${quoted(reason.detail)}); ${never}`;
+    case "project-owner":
+      return projectOwnerText(reason, "en");
     case "inputs-not-placed":
       return `refused: the files sent with this task could not be used (${quoted(reason.detail)}); ${never}`;
     case "no-browser":
@@ -153,6 +156,8 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       return "đã từ chối: ảnh chỉ được thêm vào README trong một bản sao riêng, và Git không tạo được bản sao từ thư mục đó. Dự án chưa có gì thay đổi.";
     case "worktree-failed":
       return `đã từ chối: không chuẩn bị được worktree cho việc này (${quoted(reason.detail)}); ${never}`;
+    case "project-owner":
+      return projectOwnerText(reason, "vi");
     case "inputs-not-placed":
       return `đã từ chối: không dùng được các tệp gửi kèm việc này (${quoted(reason.detail)}); ${never}`;
     case "no-browser":

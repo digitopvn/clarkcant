@@ -155,6 +155,7 @@ export {
   type RemoveOutcome,
 } from "./managed-worktree.ts";
 export { discardKeptWorktree, readKeptWorktree, type KeptWorktree } from "./kept-worktree.ts";
+export { foreignOwner, type ForeignOwner } from "./project-owner.ts";
 export { captureProjectRevision, verifyPinnedCommit, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
 export * from "./worktree-diff.ts";
 export { compareReviewedPatches } from "./reviewed-changes.ts";

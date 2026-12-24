@@ -10,7 +10,6 @@ import {
   DatabaseIsNewerError,
   MIGRATIONS,
   type Migration,
-  checkRestoreCompatibility,
   createBackup,
   currentSchemaVersion,
   migrate,
@@ -62,9 +61,12 @@ describe("opening a database a newer version wrote", () => {
     // This build goes on working on it, and claims neither the version nor the record for itself.
     expect(migrate(db)).toEqual({ from: LATEST + 2, to: LATEST + 2, applied: [] });
     expect(recordedOldestBuild(db)).toBe(oldestBuildFor(LATEST));
-    const manifest = createBackup({ db, destination: join(dir, "backup"), now: () => "2026-12-23T00:00:00.000Z" });
-    expect(checkRestoreCompatibility(manifest, LATEST)).toEqual({ ok: true, action: "none" });
-    expect(checkRestoreCompatibility(manifest, oldestBuildFor(LATEST) - 1)).toMatchObject({ ok: false });
+    // A backup of it says the same of itself: opened here, and refused by a build from before the last step it cannot follow.
+    createBackup({ db, destination: join(dir, "backup"), now: () => "2026-12-23T00:00:00.000Z" });
+    const copy = openDatabase({ path: join(dir, "backup", "backup.sqlite") });
+    expect(migrate(copy)).toEqual({ from: LATEST + 2, to: LATEST + 2, applied: [] });
+    expect(() => migrate(copy, MIGRATIONS.filter((step) => step.version < oldestBuildFor(LATEST)))).toThrow(DatabaseIsNewerError);
+    copy.close();
     // The newer one finds its own rows, with nothing to do again.
     expect(migrate(db, newer).applied).toEqual([]);
     expect(db.prepare("SELECT id FROM later_" + String(LATEST + 1)).all()).toHaveLength(1);

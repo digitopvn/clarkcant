@@ -252,6 +252,32 @@ docker compose logs -f clarkcant
 - Data (identity, database, blobs, transcripts) lives in the `clarkcant-data` volume. Losing the
   volume means losing the node's identity; [back it up](#backing-up-and-restoring) before deleting or moving it.
 
+### Working on your own project folders in Docker
+
+In Docker, Clark sees only the folders you mount. Name them in a `docker-compose.override.yml` next to
+`docker-compose.yml`; `docker compose up -d` reads it by itself, and a command that names files with `-f` needs it named too:
+
+```yaml
+services:
+  clarkcant:
+    volumes:
+      - /home/you/projects:/projects
+```
+
+A project has to belong to the user the container runs as: `node`, user number 1000. That is also the number of the first
+user on many Linux computers (`id -u` prints yours), and then there is nothing to do. Git opens a project only for its
+owner, and refuses any other with `detected dubious ownership`. Clark then starts nothing, says whose folder it is and
+shows the command that hands it over:
+
+```sh
+docker compose exec -u root clarkcant chown -R 1000 /projects/atlas
+```
+
+This changes the owner on your computer too, so a user with another number may need `sudo` to edit those files there. To
+keep a folder yours, mount a separate clone for Clark instead. Clark changes neither the owner nor Git's safety setting for
+you. Listing the folder under Git's `safe.directory` does not help: Clark reads projects without the computer's own Git
+settings.
+
 ### Keeping commands inside their project in Docker
 
 The image contains `bubblewrap`, but Docker's defaults refuse the namespaces it needs. Started as above, the node works,
@@ -343,7 +369,8 @@ docker compose start clarkcant
 
 With Docker, keep a copy of `.env` as well. On Windows, run the `tar` command without `umask`.
 
-To restore, unpack into an empty data directory and start the same version of Clark or a newer one:
+To restore, unpack into an empty data directory and start the same version of Clark or a newer one. A newer one brings
+the copy up to date as it starts; an older one that cannot read it says so, stops, and leaves the copy as it is:
 
 ```sh
 # From the checkout
@@ -374,5 +401,6 @@ docker compose up -d
 | A code is refused | It was used already, is older than 10 minutes or was mistyped. Get a new one with `clarkcant web code`. |
 | Voice says it needs HTTPS | Browsers give the microphone only to HTTPS pages and to pages on the computer running Clark. Use HTTPS or an SSH tunnel. |
 | Port 8765 is already in use | Find the old process (`lsof -i :8765`, `ss -ltnp`, `netstat -ano` on Windows) and stop it, or change the port during onboarding. |
+| Clark says a project belongs to another user | Git opens a project only for its owner. Run the command Clark shows; [Working on your own project folders in Docker](#working-on-your-own-project-folders-in-docker) explains it. |
 | Caddy cannot obtain a certificate | DNS does not point to the right place yet, or ports 80/443 are blocked; see `docker compose logs caddy`. |
 | Windows blocks running scripts | `powershell -ExecutionPolicy Bypass -File tools\install.ps1`. |

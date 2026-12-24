@@ -101,6 +101,10 @@ const DISPATCH_REFUSALS: Array<[DispatchRefusal, string]> = [
   [{ code: "draft-links-unverified" }, "Git links could not be verified in the new checkout. No README edit was made."],
   [{ code: "readme-draft-not-made" }, "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed."],
   [{ code: "worktree-failed", detail: "fatal: not a git repository" }, `refused: fatal: not a git repository; ${NEVER}`],
+  [
+    { code: "project-owner", path: "/projects/atlas", owner: 1000, user: 1001 },
+    `refused: Git does not open /projects/atlas here, because it belongs to another user (1000) than the one this node runs as (1001); ${NEVER}`,
+  ],
   [{ code: "no-browser" }, `refused: this node gives no task a browser; ${NEVER}`],
   [
     { code: "browser-policy-unknown" },

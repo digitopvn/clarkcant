@@ -9,7 +9,7 @@ import {
   releaseLease, requestApproval, runDispatchedTask, turnOriginOfIntent, type PolicyDecision,
 } from "@clarkcant/core";
 import {
-  CONTROLLED_CODE_TASK, ensureManagedWorktree, inspectionGit, pinnedCheckoutLocation, type ManagedWorktree,
+  CONTROLLED_CODE_TASK, ensureManagedWorktree, foreignOwner, inspectionGit, pinnedCheckoutLocation, type ManagedWorktree,
 } from "@clarkcant/project-work";
 import { codingAgentRun, getTask, oneRow } from "@clarkcant/storage";
 
@@ -193,7 +193,9 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
         git, signal: stopped,
       });
       if (!made.ok) {
-        await seam.refuse(job, authorized() ? { code: "worktree-failed", detail: made.message } : changed());
+        const foreign = foreignOwner(repository.path);
+        await seam.refuse(job, !authorized() ? changed()
+          : foreign ? { code: "project-owner", ...foreign } : { code: "worktree-failed", detail: made.message });
         if (made.retained) deps.onWorktreeKept?.({ taskId, conversationId, ...made.retained });
         return;
       }

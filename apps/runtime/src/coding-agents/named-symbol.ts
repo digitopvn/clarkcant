@@ -3,6 +3,7 @@
  * put another in its place, go back to one they took back, or write out a spelling they never chose.
  */
 
+import { CORRECTION } from "./corrections.ts";
 import { CODING_AGENTS } from "./discovery.ts";
 
 const WORD = /[\p{L}\p{M}\p{N}_$]+/gu;
@@ -13,8 +14,7 @@ const LONGEST_NAME = 8;
  */
 const NOT_THE_NAME = ["on", "onto", "in", "trên", "trong", "ở", "nhánh", "branch", "the", "giao", "nhờ", "bảo", "have", "ask", "let",
   ...CODING_AGENTS.flatMap(({ spokenNames }) => spokenNames)].join("|");
-const TAKEN_BACK = new RegExp("^[\\s,;:.!?…-]*(?:(?:à|ủa)\\s+không|không\\s*[,.…]|no(?:\\s*[,.…]|\\s+(?:wait|sorry))|i\\s+mean|à\\s+nhầm|nhầm(?:\\s+rồi|\\s*[,.…])" +
-  `|ý\\s+(?:tôi|mình|em|anh)\\s+là)[\\s,.…]+(?!(?:${NOT_THE_NAME})(?![\\p{L}\\p{N}_]))\\S`, "iu");
+const TAKEN_BACK = new RegExp(`^[\\s,;:.!?…-]*(?!nhầm\\s+(?!rồi))${CORRECTION}[\\s,.…]+(?!(?:${NOT_THE_NAME})(?![\\p{L}\\p{N}_]))\\S`, "iu");
 
 /** Compared without case, and without the marks nobody pronounces: “user id” is `user_id` and `userId`. */
 export const foldedName = (name: string): string => name.toLowerCase().replace(/[\s`'"“”]+|\(\)$/gu, "");

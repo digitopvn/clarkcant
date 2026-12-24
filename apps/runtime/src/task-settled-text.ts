@@ -1,5 +1,6 @@
 import type { AppIntentLocale, DataClass } from "@clarkcant/contracts";
 import type { PolicyRefusal, TaskSettleReason } from "@clarkcant/core";
+import type { ForeignOwner } from "@clarkcant/project-work";
 
 import { type CodingAgentRefusal, codingAgentProblemMessage } from "./coding-agents/texts.ts";
 import { dispatchRefusalOwnerText, settleReasonOwnerText, waitWords } from "./task-settled-owner-text.ts";
@@ -31,6 +32,8 @@ export type DispatchRefusal =
   | { code: "draft-links-unverified" }
   | { code: "no-worktree-place" }
   | { code: "worktree-failed"; detail: string }
+  /** Git opens a project only for the user who owns it, and that is not the one this node runs as. */
+  | ({ code: "project-owner" } & ForeignOwner)
   /** Pictures for a README go into a draft, and there is no checkout to draft in. */
   | { code: "readme-draft-not-made" }
   /** The files that came with a task another node handed over could not be put where its worker finds them. */
@@ -93,6 +96,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed.";
     case "worktree-failed":
       return `refused: ${reason.detail}; ${never}`;
+    case "project-owner":
+      return `refused: Git does not open ${reason.path} here, because it belongs to another user (${String(reason.owner)}) than the one this node runs as (${String(reason.user)}); ${never}`;
     case "inputs-not-placed":
       return `refused: the files sent with the task could not be used (${reason.detail}); ${never}`;
     case "no-browser":

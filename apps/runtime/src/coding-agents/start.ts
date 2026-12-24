@@ -4,7 +4,9 @@ import {
   conversationIdSchema, instantSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type TaskId, type TurnOrigin,
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, type PointedThing } from "@clarkcant/core";
-import { CONTROLLED_CODE_TASK, captureProjectRevision, discoverSymbolLocations, inspectionGit, snapshotSymbolBranches } from "@clarkcant/project-work";
+import {
+  CONTROLLED_CODE_TASK, captureProjectRevision, discoverSymbolLocations, foreignOwner, inspectionGit, snapshotSymbolBranches, type ForeignOwner,
+} from "@clarkcant/project-work";
 import { getTask, latestMessages, listProjects, messageById, type ProjectRecord } from "@clarkcant/storage";
 
 import { personTextOf } from "../browser-task-tool.ts";
@@ -13,7 +15,7 @@ import {
   AGENT_SYMBOL_QUESTION, answerQuestion, buildQuestionCard, cancelQuestion, pendingForConversation, type InteractionDeps,
 } from "../interactions.ts";
 import { matchesProjectName } from "../project-finder.ts";
-import { projectNameMatcher } from "../project-name.ts";
+import { projectOwnerAnswer } from "../project-owner-text.ts";
 import { ownerProjectRequest, verifiedLocalCheckout } from "../scheduled-project-scope.ts";
 import type { NodeServices } from "../services.ts";
 import { requestedBranch, selectedIdentifier } from "../spoken-symbol-turn.ts";
@@ -21,6 +23,7 @@ import { mayReadSymbols } from "../voice-project.ts";
 import type { InstalledAgent } from "./discovery.ts";
 import { chooseInputs, refusedInput, type AgentInput } from "./inputs.ts";
 import { branchCalled, branchNamedIn, rulesOutBranch, saysBranch } from "./named-branch.ts";
+import { projectReader } from "./named-project.ts";
 import { foldedName, nameSaidIn, spelledForThem } from "./named-symbol.ts";
 import { inputRefusalOf, prepareAgent, type CodingAgentHost } from "./run.ts";
 import { filesLine, startTexts } from "./start-texts.ts";
@@ -98,15 +101,20 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
   const message = messageById(conductor.db, conversationId, messageId);
   const said = message === undefined ? "" : personTextOf([message], conductor.nodeId);
   const theirWords = personTextOf(latestMessages(conductor.db, conversationId, 30), conductor.nodeId);
-  const mentioned = projectNameMatcher(theirWords);
-  const matches = words.project === "" ? [] : listProjects(conductor.db, conductor.nodeId, -1).filter((project) =>
-    matchesProjectName(project, words.project) && [project.name, ...project.aliases].some(mentioned));
+  const every = listProjects(conductor.db, conductor.nodeId, -1);
+  const saidOf = projectReader(theirWords, every, new Set(host.agents.flatMap(({ adapter }) => adapter.spokenNames)));
+  const called = words.project === "" ? [] : every.filter((project) => matchesProjectName(project, words.project));
+  const matches = called.filter((project) => saidOf(project) === "named");
+  if (matches.length === 0 && called.some((project) => saidOf(project) === "not-that-one")) {
+    return refuse(`The last thing the person said of the project “${words.project}” is not to use it. Use the one they named instead, or ask them which project.`);
+  }
   const project = matches.length === 1 && matches[0] ? verifiedLocalCheckout(projects, matches[0].projectId) : undefined;
   if (project === undefined) return refuse("The person has not named one Git project in the approved folders. Ask which project.");
   const asked = alreadyAsking(request, { runtimeId, projectId: project.projectId, instructions });
   if (asked !== undefined) return asked;
 
   const target = await resolveBranch(project, { said, asked: words.branch, signal });
+  if ("foreign" in target) return projectOwnerAnswer(target.foreign, ownerLocale(runtime));
   if ("why" in target) return refuse(target.why);
   const { branch, head, pinnedBranch, dirty } = target;
 
@@ -180,6 +188,7 @@ const leftBehind = (labels: readonly string[]): string[] =>
 
 type Target =
   | { branch: string; head: string; pinnedBranch: CodingAgentWork["pinnedBranch"]; dirty: boolean }
+  | { foreign: ForeignOwner }
   | { why: string };
 
 /** The branch the person's own words name, at the commit it points to now, or the one checked out when they name none. */
@@ -217,7 +226,8 @@ async function resolveBranch(project: Pick<ProjectRecord, "path" | "projectId" |
     return { branch, head, pinnedBranch, dirty: await inspectionGit(["status", "--porcelain"], root, signal) !== "" };
   } catch {
     // Git's own words can hold private paths.
-    return unread;
+    const foreign = signal.aborted ? undefined : foreignOwner(root);
+    return foreign === undefined ? unread : { foreign };
   }
 }
 

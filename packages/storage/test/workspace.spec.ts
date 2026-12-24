@@ -24,7 +24,6 @@ import {
   allRows,
   appendMessage,
   applySceneCommands,
-  checkRestoreCompatibility,
   closeDatabase,
   createBackup,
   createConversation,
@@ -547,7 +546,7 @@ describe("a database from before workspaces", () => {
     expect([before.pins, before.grants]).toMatchObject([[{ pinId: "pin_1" }], [{ grantId: "grant_1" }]]);
     const schema = schemaOf(old);
     const backup = join(dir, "before-upgrade");
-    const manifest = createBackup({ db: old, destination: backup, now: () => AT });
+    createBackup({ db: old, destination: backup, now: () => AT });
 
     // Upgrade, and use what is new.
     expect(migrate(old, MIGRATIONS.filter((migration) => migration.version <= VERSION)).applied).toEqual([VERSION]);
@@ -577,13 +576,13 @@ describe("a database from before workspaces", () => {
 
     // The backup taken before the upgrade restores for the previous build as it was, and upgrades again for this one.
     expect(verifyBackup(backup)).toMatchObject({ ok: true, schemaVersion: VERSION - 1 });
-    expect(checkRestoreCompatibility(manifest, VERSION - 1)).toEqual({ ok: true, action: "none" });
-    expect(checkRestoreCompatibility(manifest, VERSION)).toEqual({ ok: true, action: "migrate-forward" });
     const restored = join(dir, "restored.sqlite");
     copyFileSync(join(backup, "backup.sqlite"), restored);
     const back = openDatabase({ path: restored });
     expect(migrate(back, PREVIOUS).applied).toEqual([]);
     expect(currentSchemaVersion(back)).toBe(VERSION - 1);
+    expect(contents(back)).toEqual(before);
+    expect(migrate(back).applied[0]).toBe(VERSION);
     expect(contents(back)).toEqual(before);
     closeDatabase(back);
   });
