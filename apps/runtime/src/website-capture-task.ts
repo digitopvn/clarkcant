@@ -11,7 +11,7 @@ import { getTask, recordRun, type Database } from "@clarkcant/storage";
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { protectedShotFor, protectedShotText } from "./capture-sources.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
-import { captureProjectGuide, captureProjectHomepage, isPricingPath, lookupPublicWebsite, stillCurrentWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
+import { captureProjectGuide, captureProjectHomepage, isPricingPath, lookupPublicWebsite, stillCurrentWebsite, type CaptureRefusal, type Website, type WebsiteCaptureHost } from "./project-website.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { recordShotTaken } from "./shot-measurements.ts";
 import { WEBSITE_CAPTURE_CAPABILITY } from "./browser-capabilities.ts";
@@ -136,6 +136,31 @@ export function websiteReviewSource(
   return source;
 }
 
+/** Why there is no picture and what the person can do now. Never what the page itself said. */
+export function websiteCaptureRefused(vi: boolean, reason: CaptureRefusal, page: string, retake: boolean): string | undefined {
+  const own = vi ? "Bạn có thể tự chụp trang đó trong trình duyệt của mình rồi đính kèm ảnh vào tin nhắn."
+    : "You can take that picture in your own browser and attach it to a message.";
+  const said: Partial<Record<CaptureRefusal, string>> = vi ? {
+    error: `${page} trả về một trang báo lỗi chứ không phải nội dung của trang, nên Clark không giữ ảnh. Hãy mở trang để kiểm tra rồi yêu cầu lại.`,
+    challenge: `${page} yêu cầu chứng minh người truy cập là người thật, nên Clark dừng ở đó. ${own}`,
+    maintenance: `${page} đang báo bảo trì, nên Clark không giữ ảnh. Hãy yêu cầu lại khi trang hoạt động trở lại.`,
+    scripts: `${page} chỉ hiện nội dung sau khi chạy mã của trang, mà Clark mở trang công khai không chạy mã, nên chưa có gì để chụp. ${own}`,
+    unstyled: `${page} lấy kiểu trình bày từ một địa chỉ khác mà Clark không tải, nên ảnh sẽ không giống trang thật. ${own}`,
+    layout: `Đã mở được ${page} nhưng phần đầu trang bị che, đang chuyển động hoặc thiếu nội dung, nên không có ảnh nào trọn vẹn. ${own}`,
+    unavailable: `Không mở được ${page}: trang không trả lời, chuyển sang địa chỉ khác hoặc không mở công khai. Hãy kiểm tra địa chỉ trang chủ của dự án rồi yêu cầu lại.`,
+  } : {
+    error: `${page} answered with an error page instead of its content, so Clark kept no picture. Open the page to check it, then ask again.`,
+    challenge: `${page} asks visitors to prove that they are human, so Clark stopped there. ${own}`,
+    maintenance: `${page} says that it is down for maintenance, so Clark kept no picture. Ask again when it is back.`,
+    scripts: `${page} shows its content only after running the page's code. Clark opens public pages without running it, so there was nothing to capture. ${own}`,
+    unstyled: `${page} takes its styles from another address, which Clark does not load, so a picture would not look like the page. ${own}`,
+    layout: `${page} opened, but the top of it is covered, moving or incomplete, so no picture of it would be whole. ${own}`,
+    unavailable: `Could not open ${page}: it did not answer, sends visitors to another address or is not public. Check the project's homepage address, then ask again.`,
+  };
+  const text = said[reason];
+  return text && (retake ? (vi ? "Chưa thay ảnh nào. " : "No image was replaced. ") : "") + text;
+}
+
 /** This card precedes any separate dashboard consent or README draft request. */
 export function websiteCaptureSummary(
   vi: boolean, asked: { index: 0 | 1; unchanged: boolean } | { multiple: boolean; dashboard: boolean; readme: boolean; pricing?: boolean },
@@ -242,11 +267,16 @@ export async function runWebsiteCapture(input: {
       ? "Chưa thay ảnh nào. Không xác minh được vùng chụp không có thanh bên. Hãy kiểm tra cặp ảnh ban đầu."
       : "No image was replaced. I could not verify a crop without the sidebar. Check the original pair." };
   }
+  if (!result.ok && active()) {
+    const said = websiteCaptureRefused(vi, result.reason, origin + (target.guidePath ?? ""), !!retake);
+    if (said) return { ...failed, summary: said };
+  }
   if (!result.ok || !isDeepStrictEqual(result.site, target) || !active() || result.frame.bytes.length > limit) return failed;
   const fresh = { ref: origin + (target.guidePath ?? ""), frame: result.frame, slot: selected };
   const measured = [{ digest: result.frame.digest, ms }];
   const shots = [fresh];
   let capturedGuidePath = source?.capturedGuidePath;
+  let guideRefused: string | undefined;
   if (retake && source && guidePath) {
     const other = retake.review.shots[retake.index === 0 ? 1 : 0];
     const sibling = source.frames.find(({ pointer }) => pointer.digest === other.digest);
@@ -273,7 +303,8 @@ export async function runWebsiteCapture(input: {
       // invalidates the review, even when we already have pixels for the homepage.
       if (!second.ok) {
         if (second.reason === "stopped" && guideSignal.aborted) break;
-        if (second.reason !== "layout" && second.reason !== "unavailable") return failed;
+        if (["project", "metadata", "permission", "stopped"].includes(second.reason)) return failed;
+        guideRefused ??= websiteCaptureRefused(vi, second.reason, origin + path, false);
         continue;
       }
       if (!isDeepStrictEqual(second.site, guide)) return failed;
@@ -305,6 +336,7 @@ export async function runWebsiteCapture(input: {
     ? { index: asked.index, unchanged: asked.review.shots[asked.index].digest === result.frame.digest }
     : asked;
   let summary = websiteCaptureSummary(vi, outcome, result.frame, second ? "captured" : guidePath ? "unverified" : "none");
+  if (!second && guideRefused) summary += " " + guideRefused;
   if (capturedGuidePath && capturedGuidePath !== guidePath) summary += vi
     ? " Không xác minh được ảnh hướng dẫn đầu tiên nên đã dùng hướng dẫn thứ hai."
     : " The first guide could not be verified, so the preview uses the second guide.";

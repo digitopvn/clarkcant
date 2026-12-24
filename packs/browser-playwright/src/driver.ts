@@ -29,11 +29,12 @@ import {
   type BrowserCaptureRegion,
   type BrowserCaptureResult,
   type CaptureObservation,
+  type FirstScreen,
 } from "./capture.ts";
 import { SUPPORTED_OPERATIONS, managedProfileDescriptor, resolveLocator, reviewAction } from "./index.ts";
 import { captureInProcess, protectedPage, type ProtectedDocumentInput } from "./protected-process.ts";
 
-export type { BrowserCaptureArtifact, BrowserCaptureRegion, BrowserCaptureResult, BrowserCaptureSource } from "./capture.ts";
+export type { BrowserCaptureArtifact, BrowserCaptureRegion, BrowserCaptureResult, BrowserCaptureSource, FirstScreen } from "./capture.ts";
 
 /** Trusted host only. The operator owns sign-in. Handback never authorizes retention or transfer. */
 export function captureProtectedDocument(input: ProtectedDocumentInput): Promise<BrowserCaptureResult> {
@@ -101,6 +102,8 @@ export interface ObserveResult {
   captureRegions?: BrowserCaptureRegion[];
   /** Control boxes from the same layout, used only to avoid cropping through a button or link. */
   captureControls?: BrowserCaptureRegion["bounds"][];
+  /** What the first screen of a public document shows, from the same layout. */
+  firstScreen?: FirstScreen;
   /** What each stamped reference is, in the order the page lists them. */
   elements: ObservedElement[];
   /** Where the page is now, so a caller can hold it to the declared origins. */
@@ -681,10 +684,9 @@ export class BrowserDriver {
       };
     }
     const current = this.#captureObservation;
-    const captureRegions = current?.observation.observationId === observation.observationId &&
-      current.layout.stable && !containsSensitiveInput && page.frames().length === 1
-      ? structuredClone(current.layout.regions)
-      : [];
+    const settled = current?.observation.observationId === observation.observationId &&
+      current.layout.stable && !containsSensitiveInput && page.frames().length === 1;
+    const captureRegions = settled ? structuredClone(current.layout.regions) : [];
     const captureControls = this.#profile.publicDocument && current && captureRegions.length
       ? elements.flatMap(({ ref, tag, role }) => {
           const bounds = current.elements.get(ref);
@@ -692,7 +694,11 @@ export class BrowserDriver {
             bounds.width > 0 && bounds.height > 0 ? [{ ...bounds }] : [];
         })
       : undefined;
-    return { observation, elements, url: page.url(), title, captureRegions, ...(captureControls && { captureControls }) };
+    const firstScreen = settled ? current.layout.firstScreen : undefined;
+    return {
+      observation, elements, url: page.url(), title, captureRegions, ...(captureControls && { captureControls }),
+      ...(firstScreen && { firstScreen: { ...firstScreen } }),
+    };
   }
 
   /**

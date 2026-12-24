@@ -60,6 +60,15 @@ export function refuseCapture(message: string, requiresReobservation = true): Br
   return { ok: false, status: "refused", message, requiresReobservation };
 }
 
+/** The first screen of a public page as one picture. `trouble` says that it is not the page that was asked for. */
+export interface FirstScreen {
+  /** The height down to which nothing is cut or covered, in CSS pixels. Absent when there is no such picture. */
+  screen?: number;
+  /** A picture on the screen is still on its way. */
+  loading: boolean;
+  trouble?: "error" | "challenge" | "maintenance" | "scripts" | "unstyled";
+}
+
 // Chromium's layout counters advance on an unchanged full-page capture, while a CSSOM edit can move content
 // without a DOM mutation. Measure rendered fragments, including unreferenced elements and text, in an isolated
 // world. Reject oversized layouts instead of hashing a prefix and trusting the rest of the page.
@@ -278,6 +287,99 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
       }
     }
   }
+  // How far down the first screen reads as one picture, and whether it is the page at all. Only a height and
+  // one of a few fixed words leave the isolated world, never what the page says.
+  function firstScreen() {
+    const width = innerWidth, view = innerHeight;
+    const inView = box => box.width > 0 && box.height > 0 && box.top < view && box.bottom > 0 && box.left < width && box.right > 0;
+    const shown = node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+    const title = Array.from(document.querySelectorAll("h1, h2, h3, [role=heading]")).find(node => {
+      const box = node.getBoundingClientRect();
+      return shown(node) && inView(box) && box.top >= 0 && box.bottom <= view;
+    });
+    // Whatever lies over the page ends the picture above it: a cookie bar, a chat button. One that covers the page
+    // or its headline leaves no picture. A bar pinned to the top is part of the page.
+    let limit = view, loading = false;
+    const text = [], cards = [];
+    let painted = 0;
+    const heading = title?.getBoundingClientRect();
+    const seen = new Set();
+    for (const [node, fragments] of rendered) {
+      if (!fragments.length) continue;
+      let element = node;
+      if (node.nodeType === Node.TEXT_NODE) {
+        if (!node.data.trim() || !Array.from(fragments).some(inView)) continue;
+        element = node.parentElement;
+        // A paragraph, a heading or a button is kept whole, not only the line that a link stands in.
+        while (element?.parentElement && ["inline", "contents"].includes(getComputedStyle(element).display)) element = element.parentElement;
+      }
+      if (!element || seen.has(element)) continue;
+      const box = element.getBoundingClientRect();
+      if (!inView(box) || !shown(element)) continue;
+      const style = getComputedStyle(element);
+      if (element === node && ["fixed", "sticky"].includes(style.position) || element.matches('dialog[open], [role="dialog"], [aria-modal="true"]')) {
+        const background = style.pointerEvents === "none" && !element.innerText.trim();
+        const top = box.top <= 0 && box.bottom <= view / 3;
+        if (!background && !top && style.position !== "sticky") limit = Math.min(limit, box.top);
+      }
+      const media = element.matches("img, svg, picture, video, canvas, iframe, object, embed");
+      if (element.matches("img, video, canvas, iframe, object, embed")) {
+        if (element instanceof HTMLImageElement && !element.complete) loading = true;
+        // Nothing may stand in for a picture that this page did not get.
+        if (!(element instanceof HTMLImageElement) || !element.naturalWidth) limit = Math.min(limit, box.top);
+      }
+      const control = element.matches('button, input, select, textarea, summary, [role="button"]');
+      const large = media && box.height > view / 2;
+      if (element !== node || control || (media && !large)) { seen.add(element); text.push(box); continue; }
+      if (element === document.body || element === document.documentElement || box.height >= view) {
+        if (element !== document.body && element !== document.documentElement &&
+            (style.backgroundImage !== "none" || style.backgroundColor !== "rgba(0, 0, 0, 0)")) painted = Math.max(painted, box.bottom);
+        continue;
+      }
+      if (style.backgroundImage !== "none" || style.backgroundColor !== "rgba(0, 0, 0, 0)" || large) painted = Math.max(painted, box.bottom);
+      if ((style.borderTopWidth !== "0px" && style.borderBottomWidth !== "0px" && style.borderLeftWidth !== "0px") || style.boxShadow !== "none") cards.push(box);
+    }
+    const least = heading ? Math.ceil(heading.bottom) : view;
+    const cutAbove = boxes => {
+      let end = limit;
+      for (let moved = true; moved;) {
+        moved = false;
+        for (const box of boxes) if (box.top < end && box.bottom > end) { end = box.top; moved = true; }
+      }
+      return end;
+    };
+    // Rather through the frame of a long card than with nothing of it, but never through a line of text.
+    const whole = cutAbove([...text, ...cards]), through = cutAbove(text);
+    let end = whole >= through * 0.6 ? whole : through;
+    const last = Math.max(least, ...text.filter(box => box.bottom <= end).map(box => box.bottom));
+    if (end < limit) end = last + Math.min(48, (end - last) / 2);
+    else if (end - last > 160 && painted < end) end = last + 48;
+    const height = Math.floor(Math.min(end, view));
+    const screen = heading && height >= Math.max(least, 160) ? height : undefined;
+
+    // A page may say in words, with status 200, that it is not there. Only its title and headline count, and only
+    // on a page with little else on it, so an article about errors stays an article.
+    const words = (document.body?.innerText ?? "").replace(/\s+/g, " ").trim();
+    const names = [document.title, document.querySelector("h1")?.innerText ?? "", document.querySelector("h2")?.innerText ?? ""]
+      .map(name => name.replace(/\s+/g, " ").trim().toLowerCase().normalize("NFC"));
+    const said = pattern => names.some(name => pattern.test(name));
+    let trouble;
+    if (words.length < 600) {
+      if (said(/just a moment|checking your browser|verif(?:y|ying) (?:that )?you are|are you (?:a )?(?:human|robot)|attention required|security check|captcha|xác minh (?:bạn|rằng)|bạn (?:không )?(?:phải )?là (?:robot|người máy)/)) trouble = "challenge";
+      else if (said(/^(?:http |error |lỗi )?(?:40[0-9]|410|429|50[0-9]|52[0-9])(?:$| ?[-–—|:.,]| (?:error|page|not|bad|forbidden|unauthorized|internal|service|gateway|too|lỗi|không))|(?:page|site) (?:was |is |could )?not (?:be )?found|^not found|this page (?:does not|doesn.t) exist|something went wrong|internal (?:server )?error|application error|bad gateway|service unavailable|access denied|^forbidden|không tìm thấy trang|trang (?:này )?không tồn tại|(?:đã )?(?:có|xảy ra) lỗi/)) trouble = "error";
+      else if (said(/(?:down for|under|in|scheduled|undergoing) maintenance|^maintenance(?: mode)?$|be (?:right )?back (?:soon|shortly)|(?:đang|được) bảo trì|^bảo trì|(?:sẽ|sớm) (?:quay|trở) lại/)) trouble = "maintenance";
+    }
+    // Page scripts are off. A page that draws its headline with one, or fades it in, shows none here.
+    const headline = document.querySelector("h1, h2");
+    if (!trouble && !title && document.scripts.length && (words.length < 40 || (words.length < 600 && document.querySelector("noscript")) ||
+        (headline?.checkVisibility() && !shown(headline)))) trouble = "scripts";
+    // Without any of its own style sheets the page is bare text. A font that did not come is no loss.
+    const rules = sheet => { try { return sheet?.cssRules.length ?? 0; } catch { return 0; } };
+    const linked = Array.from(document.querySelectorAll('link[rel~="stylesheet"]')).filter(link => !/^https?:\/\/fonts\./i.test(link.href));
+    if (!trouble && linked.length && !linked.some(link => rules(link.sheet)) &&
+        Array.from(document.styleSheets).reduce((count, sheet) => count + rules(sheet), 0) < 20) trouble = "unstyled";
+    return { loading, ...(screen && { screen }), ...(trouble && { trouble }) };
+  }
   // Generated content may include private text. Compare only in this document's isolated world, never send
   // the text or a content digest to the host. A change advances the same revision as a DOM mutation.
   const signature = JSON.stringify(generated);
@@ -287,6 +389,7 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
   }
   return {
     changes: globalThis.captureChanges, scale: window.devicePixelRatio, geometry, textGeometry, references, regions,
+    ...(publicDocument && { firstScreen: firstScreen() }),
     stable: !globalThis.captureChanges.passwordMask && document.fonts.status === "loaded" &&
       !document.getAnimations().some(animation => animation.playState === "running")
   };
@@ -312,6 +415,7 @@ export async function readLayout(session: CDPSession, publicDocument = false) {
     textGeometry: number[];
     references: [string, Rect][];
     regions: BrowserCaptureRegion[];
+    firstScreen?: FirstScreen;
   } | null | undefined;
   if (!sample || !Array.isArray(sample.geometry)) throw new Error("browser layout revision unavailable");
   const fingerprint = createHash("sha256").update(JSON.stringify(sample.geometry)).digest("hex");
@@ -325,6 +429,7 @@ export async function readLayout(session: CDPSession, publicDocument = false) {
       fingerprint,
       textFingerprint,
       regions: sample.regions,
+      ...(sample.firstScreen && { firstScreen: sample.firstScreen }),
       viewport: { width: view.clientWidth, height: view.clientHeight, scale: sample.scale },
       stable: sample.stable,
       scroll: { x: view.pageX, y: view.pageY },
