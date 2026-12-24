@@ -243,9 +243,17 @@ test("the microphone leads the command bar, and the library opens from the heade
   await expect(library).toBeFocused();
 });
 
-test("talking keeps the stage in view, and the Orb shows listening and muted", async ({ page, request }) => {
+test("talking keeps the stage in view, and the Orb shows listening, speaking and muted", async ({ page, request }) => {
   await chooseLayout(request, "stage");
   await openApp(page);
+  // Speaking can be brief, so every state the Orb takes is written down as it happens.
+  await page.evaluate(() => {
+    const seen = new Set<string>();
+    Reflect.set(window, "orbStatesSeen", seen);
+    new MutationObserver(() => {
+      for (const aura of document.querySelectorAll(".cc-onstage-orb [data-orb-aura]")) seen.add(aura.getAttribute("data-orb-aura") ?? "");
+    }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["data-orb-aura"] });
+  });
   await page.locator('.cc-composer [data-voice-open="true"]').click();
 
   const bar = page.locator('.cc-voice-scrim[data-voice-collapsed="true"]');
@@ -257,7 +265,8 @@ test("talking keeps the stage in view, and the Orb shows listening and muted", a
 
   const orb = page.locator(".cc-onstage-orb");
   const aura = orb.locator("[data-orb-aura]");
-  await expect(aura).toHaveAttribute("data-orb-aura", /listening|speaking|working/, { timeout: 15_000 });
+  await expect.poll(() => page.evaluate(() => [...(Reflect.get(window, "orbStatesSeen") as Set<string>)]), { timeout: 15_000 }).toContain("speaking");
+  await expect(aura).toHaveAttribute("data-orb-aura", "listening", { timeout: 15_000 });
   await page.locator("[data-voice-mute]").click();
   await expect(aura).toHaveAttribute("data-orb-aura", "muted");
   // Greyed, the Orb stays where it was.
