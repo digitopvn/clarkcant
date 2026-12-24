@@ -17,8 +17,8 @@ const ME = `(?:toi${OTHER_WORD}?|minh|em)`;
 const PHOTO = "(?:(?:(?:this|the|my|that) )?(?:photo|image|picture|pic)|(?:(?:tam|buc|cai) )?(?:hinh anh|anh|hinh)(?: nay| do)?)";
 const IT = `(?:${PHOTO}|it|this)`;
 /** How much, when it is said with a word. Nothing said is an ordinary step. */
-const LITTLE = "a little bit|a bit|a little|slightly|mot chut|mot ti|mot it|mot xiu|chut xiu|chut|ti|xiu";
-const LOTS = "a lot|much|way|rat nhieu|nhieu|han";
+const LITTLE = "a little bit|a bit|a little|slightly|(?:mot chut|mot ti|mot it|mot xiu|chut xiu|chut|ti|xiu)(?: nua)?";
+const LOTS = "a lot|much|way|(?:rat |that )?nhieu|han";
 const HOW_MUCH = `(?:${LITTLE}|${LOTS})`;
 const MORE = "(?: (?:hon|len|them|nua))";
 const LAST = "(?: (?:it|that|this|(?:the |my )?last (?:change|edit|step|one)))?";
@@ -73,6 +73,10 @@ const WHICH = /^(?:(?:all|all of|tat ca)(?: |$))?(?:(?:the|this|that|these|those
 const NOT_A_THING = new RegExp(`(?:^| )(?:everything|photo|image|picture|pic|file|files|folder|background|selection|edit|edits|change|changes|step|task|and|then|or|not|from|save|send|share|upload`
   + "|anh|hinh|tep|file|thu muc|nen|phong nen|vung|khoanh|chinh sua|thay doi|buoc|toan bo|het|qua|va|roi|hoac|khong|khoi|luu|gui|chia se)(?: |$)", "u");
 
+/** Why, said before what: "the photo is too dark, brighten it". On its own it asks for nothing. */
+const REASON = new RegExp(`^(?:(?:${IT}(?: is|'s| looks| seems)?|it's) (?:(?:too|so|very|quite|rather|${LITTLE}) )?(?:dark|dim|bright|light|flat|dull)`
+  + `|${PHOTO}(?: (?:hoi|bi|rat|nhin|trong|qua${OTHER_WORD}?))* (?:toi|sang|mo|nhat|xin)(?: (?:lam|the|qua${OTHER_WORD}?))?)(?:, ?| )(?:(?:so|and|nen|vay|thi) )?(?=\\p{L})`, "u");
+
 /** The words around a request that change nothing about it. */
 const ASKED_NICELY = new RegExp(`^(?:(?:hey )?clark[, ]+)?(?:(?:please|can you|could you|would you|i want to|i would like to|i'd like to|let's|hay|lam on|vui long|giup ${ME}|${ME} muon),? )*`, "u");
 const SAID_KINDLY = new RegExp(`(?:,? (?:please|for me|now|nhe|nha|a|voi|(?:giup|gium)(?: ${ME})?|duoc khong)|(?<!(?:^| )(?:toi|sang|xoa|bo|tay)) di)*[.!]?$`, "u");
@@ -119,7 +123,7 @@ function removes(command: string): boolean {
 /** Only complete commands qualify. A removal request asks for a marked area, never guesses its coordinates. */
 export function photoEditIntent(text: string): PhotoEditIntent {
   const written = plain(text);
-  const command = (QUESTION.test(written) ? written.replace(/\?$/u, "") : written).replace(ASKED_NICELY, "").replace(SAID_KINDLY, "");
+  const command = (QUESTION.test(written) ? written.replace(/\?$/u, "") : written).replace(REASON, "").replace(ASKED_NICELY, "").replace(SAID_KINDLY, "");
 
   for (const [said, kind] of HISTORY) if (said.test(command)) return { kind };
   const brighter = BRIGHTER.test(command);

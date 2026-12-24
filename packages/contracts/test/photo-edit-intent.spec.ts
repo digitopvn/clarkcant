@@ -62,6 +62,19 @@ describe("one local photo edit", () => {
   });
 
   it.each([
+    ["The photo is too dark, brighten it", "brightness", 10], ["This photo looks a bit dark, make it brighter", "brightness", 10],
+    ["The picture is too bright, so darken it a little", "brightness", -5], ["It's too flat, increase the contrast", "contrast", 10],
+    ["Ảnh hơi tối, làm sáng lên chút", "brightness", 5], ["Ảnh tối quá, làm sáng lên", "brightness", 10], ["anh nay toi qua, lam sang len giup em", "brightness", 10],
+    ["Ảnh này bị sáng quá, giảm độ sáng xuống", "brightness", -10], ["Làm sáng ảnh này thêm chút nữa", "brightness", 5], ["Làm ảnh sáng thật nhiều", "brightness", 20],
+  ] as const)("hears the request after its reason: %s", (text, field, delta) => {
+    expect(photoEditIntent(text)).toEqual({ kind: "adjust", field, delta });
+  });
+
+  it.each(["Ảnh hơi tối", "This photo is too dark", "The photo is too dark, why?", "Ảnh này tối quá, chụp lại đi"])("takes a remark for no request: %s", (text) => {
+    expect(photoEditIntent(text)).toEqual({ kind: "clarify" });
+  });
+
+  it.each([
     ["Undo that", "undo"], ["Go back one step", "undo"], ["Hoàn tác bước vừa rồi", "undo"], ["Quay lại bước trước", "undo"], ["hoan tac di", "undo"],
     ["Show me the original", "before"], ["Compare with the original", "before"], ["Cho tôi xem ảnh gốc", "before"], ["So với ảnh gốc", "before"],
     ["Show my changes", "after"], ["Cho xem bản đã sửa", "after"], ["Làm lại bước vừa rồi", "redo"], ["Redo the last change", "redo"],
@@ -109,6 +122,7 @@ describe("a command typed beside an attached picture", () => {
     ["Cho tấm ảnh này sáng lên một chút", "adjust"],
     ["Xóa người đứng bên trái trong ảnh này", "select-removal"],
     ["lam sang anh nay", "adjust"],
+    ["Ảnh hơi tối, làm sáng lên chút", "adjust"],
   ])("edits the photo it names: %s", (text, kind) => {
     expect(typedPhotoEditIntent(text)?.kind).toBe(kind);
   });
