@@ -7,7 +7,7 @@ import { expect, type Locator, test, type Page } from "@playwright/test";
 
 import { rgbaPng } from "../../runtime/src/test-support/fake-image-service.ts";
 import { openDesktop } from "./desktop-harness.ts";
-import { gateVoice, openOrb, orb, rows, tray, type Voice } from "./orb-harness.ts";
+import { gateVoice, leavePage, openOrb, orb, rows, tray, type Voice } from "./orb-harness.ts";
 import { ORDINARY_USER, type OwnNode, startOwnNode } from "./own-node.ts";
 
 /**
@@ -60,7 +60,10 @@ test.beforeEach(() => {
     return { name, path: join(folder, name), bytes };
   });
 });
-test.afterEach(() => rmSync(folder, { recursive: true, force: true }));
+test.afterEach(async ({ page }) => {
+  rmSync(folder, { recursive: true, force: true });
+  await leavePage(page);
+});
 
 const microphone = (page: Page): Promise<Voice> => gateVoice(page, () => ({ origin: node.origin, token: node.localToken }));
 

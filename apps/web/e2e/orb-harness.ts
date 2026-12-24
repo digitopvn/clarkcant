@@ -68,6 +68,20 @@ export async function openOrb(page: Page): Promise<void> {
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
 }
 
+/**
+ * Leave the page the way a person does, so that the node hears that its talk is over. The test runner closes a page
+ * without that, and the node then holds the talk for twelve seconds, in which the next Orb is told that Clark is talking
+ * elsewhere. A page from another address than its node cannot say it as it goes, so an open Orb is closed first.
+ */
+export async function leavePage(page: Page): Promise<void> {
+  const end = page.locator("[data-voice-end]");
+  if (await end.isVisible()) {
+    const told = page.waitForResponse((answer) => answer.url().includes("/workspace/screens/") && answer.request().postData()?.includes('"voice":false') === true);
+    await Promise.all([told, end.click()]);
+  }
+  await page.goto("about:blank");
+}
+
 export const orb = (page: Page) => page.locator(".cc-voice-scrim");
 export const tray = (page: Page) => page.locator("[data-orb-tray]");
 export const rows = (page: Page, state?: "attached" | "suggested") => page.locator(state === undefined ? "[data-tray-row]" : `[data-tray-row="${state}"]`);

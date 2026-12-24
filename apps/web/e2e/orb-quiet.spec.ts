@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { openApp, openDesktop, png, setNodeLanguage } from "./desktop-harness.ts";
-import { gateVoice, openOrb, orb, rows, tray } from "./orb-harness.ts";
+import { gateVoice, leavePage, openOrb, orb, rows, tray } from "./orb-harness.ts";
 import { startOwnNode } from "./own-node.ts";
 
 /**
@@ -15,7 +15,10 @@ import { startOwnNode } from "./own-node.ts";
  * heard is scripted. That a window is hidden is said through the page's own visibility signal. A locked screen, a real
  * speaker and a real microphone are not tried here.
  */
-test.afterEach(({ page }) => setNodeLanguage(page, "vi"));
+test.afterEach(async ({ page }) => {
+  await setNodeLanguage(page, "vi");
+  await leavePage(page);
+});
 
 /** Count what the page plays and what it captures, from inside the page. */
 async function watchSound(page: Page): Promise<void> {

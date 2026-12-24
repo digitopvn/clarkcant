@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { openApp, openDesktop as openDesktopIn, png, setNodeLanguage } from "./desktop-harness.ts";
-import { gateVoice, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
+import { gateVoice, leavePage, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
 
 /**
  * The context tray on the Orb, with the chat closed.
@@ -22,6 +22,7 @@ test.beforeEach(() => {
 test.afterEach(async ({ page }) => {
   rmSync(folder, { recursive: true, force: true });
   await setNodeLanguage(page, "vi");
+  await leavePage(page);
 });
 
 const openDesktop = (page: Page, options?: Parameters<typeof openDesktopIn>[2]) =>
