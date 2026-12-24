@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, rmdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { afterEach, beforeEach, expect, it } from "vitest";
@@ -93,6 +93,27 @@ it("counts a session file it cannot remove yet as pending, and keeps its row unt
   rmSync(path, {recursive: true}); writeFileSync(path, "released lock");
   expect(sweepConversationFileCleanup(deps())).toEqual({pending: 0});
   expect(existsSync(path)).toBe(false); expect(listSessionFiles(db)).toEqual([]);
+});
+
+it("finds a session file by the path another system wrote down, never leaves its own folder, and says when one names no file", () => {
+  const sessions = join(dir, "sessions"); mkdirSync(sessions, {recursive: true});
+  const outside = join(dir, "identity.json"); writeFileSync(outside, "kept");
+  const kept = (sessionId: string, path: string) => upsertSessionFile(db, {sessionId, nodeId, principalId: owner, taskId: undefined, conversationId: id, path, byteSize: 0, ingestCursor: 0, lastIngestedAt: undefined, createdAt: AT, updatedAt: AT});
+  const written = {
+    drive: "C:\\Users\\an\\.clarkcant\\sessions\\drive.jsonl",
+    share: "\\\\may-nha\\clark\\sessions\\share.jsonl",
+    slashes: "D:/clark/sessions/slashes.jsonl",
+    climbs: "C:\\clark\\sessions\\..\\..\\climbs.jsonl",
+    earlier: "/home/an/.clarkcant/sessions/earlier.jsonl",
+  };
+  for (const [name, path] of Object.entries(written)) { writeFileSync(join(sessions, `${name}.jsonl`), "said here"); kept(`sess_${name}`, path); }
+  kept("sess_up", "C:\\clark\\sessions\\.."); kept("sess_root", "C:\\");
+  const result = remove();
+  expect(result).toMatchObject({deleted: true, pendingFiles: 2});
+  if (result.deleted) expect(result.readBack).toContain("2 files are queued for cleanup");
+  expect(readdirSync(sessions)).toEqual([]);
+  expect(readFileSync(outside, "utf8")).toBe("kept");
+  expect(listSessionFiles(db).map(({sessionId}) => sessionId).toSorted()).toEqual(["sess_root", "sess_up"]);
 });
 
 it("keeps data while a widget action is aborting or a model turn still holds the conversation", () => {
