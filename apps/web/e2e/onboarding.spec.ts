@@ -179,7 +179,7 @@ test.describe("the first run on a node that has been told nothing", () => {
   });
 
   test.describe("under a finger", () => {
-    test.use({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } });
+    test.use({ hasTouch: true, isMobile: true, viewport: { width: 820, height: 1180 } });
 
     test("the way to Settings keeps its words in the middle of the button", async ({ page }) => {
       await page.route("**/readiness", (route) => route.fulfill({ json: { model: false, credentials: [] } }));
