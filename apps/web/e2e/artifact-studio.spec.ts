@@ -33,6 +33,9 @@ const frameOf = (page: Page): FrameLocator => page.frameLocator("[data-pin-live]
 const libraryItems = (page: Page) => page.locator("[data-artifact-library] [data-library-item]");
 
 async function say(page: Page, text: string): Promise<void> {
+  // A message sent while a reply is still being written stays in the composer. What the last one drew may be on screen
+  // before its turn is over.
+  await expect(page.locator("[data-stop]")).toHaveCount(0, { timeout: 30_000 });
   await composer(page).fill(text);
   await composer(page).press("Enter");
 }
