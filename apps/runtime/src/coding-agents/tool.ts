@@ -1,6 +1,6 @@
 import {
   instantSchema, isTerminal, runIdSchema, taskIdSchema,
-  type CodingAgentChange, type CodingAgentPosture, type GitObservationBinding, type MovedCodingAgentChanges, type TaskRecord, type TurnOrigin,
+  type CodingAgentChange, type CodingAgentPosture, type MovedCodingAgentChanges, type TaskRecord, type TurnOrigin,
 } from "@clarkcant/contracts";
 import type { PointedThing } from "@clarkcant/core";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
