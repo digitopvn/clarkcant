@@ -37,9 +37,9 @@ const bars = (name: string, heights: readonly number[]): string =>
     heights.map((height, index) => `<rect x="${String(30 + index * 90)}" y="${String(200 - height)}" width="60" height="${String(height)}" fill="#24689c"/>`).join("")}</svg>`;
 // Lines of a whole number of pixels: a chart that begins between two pixels is not taken alone, so as not to cut its edge.
 const STYLE = "<style>*{margin:0;box-sizing:border-box}body{font:18px/28px Arial,sans-serif;background:#fff;color:#1b2a3a}svg{display:block}h1{font-size:40px;line-height:1.2}</style>";
-const page = (title: string, body: string): string => `<!doctype html><html lang="vi"><meta charset="utf-8"><title>${title}</title>${STYLE}${body}</html>`;
+export const page = (title: string, body: string): string => `<!doctype html><html lang="vi"><meta charset="utf-8"><title>${title}</title>${STYLE}${body}</html>`;
 
-const PAGES: Record<string, string> = {
+export const PAGES: Record<string, string> = {
   "/": page(NAME, `<style>main{padding:48px}.hero{display:grid;grid-template-columns:480px 400px;gap:60px}h2{margin-top:120px}</style><main><div class="hero"><div><h1>Mọi việc của quán ở một chỗ</h1><p>Giao việc buổi sáng, xem lại buổi tối.</p></div>${bars("Hình minh hoạ", [60, 90, 150, 120])}</div><h2>Vì sao dùng</h2><p>Không cần bảng dán tường nữa.</p></main>`),
   "/guides/first-steps": page("Bắt đầu", `<style>main{width:900px;margin:40px auto}article{padding:24px}svg{margin:24px 0}h2{margin-top:40px}</style><main><article><h1>Bắt đầu trong ba bước</h1><p>Tạo quán, mời người làm, giao việc đầu tiên.</p>${bars("Biểu đồ số việc mỗi tuần", [40, 80, 110, 170])}<h2>Sau đó</h2><p>Xem lại vào cuối tuần.</p></article></main>`),
 };
@@ -130,7 +130,7 @@ async function startScreen(): Promise<{ display: string; close: () => void }> {
 
 export type ReadmeBench = Awaited<ReturnType<typeof openReadmeBench>>;
 
-export async function openReadmeBench(browser: Browser) {
+export async function openReadmeBench(browser: Browser, { pages = PAGES, readme = README }: { pages?: Record<string, string>; readme?: string } = {}) {
   const directory = mkdtempSync(join(tmpdir(), "clarkcant-readme-"));
   const closing: (() => unknown)[] = [() => removeTestDirectory(directory)];
   const close = async (): Promise<void> => { for (const step of closing.reverse()) await step(); };
@@ -141,7 +141,7 @@ export async function openReadmeBench(browser: Browser) {
     const site = createHttps({ cert: readFileSync(certPath), key: readFileSync(keyPath) }, (request, response) => {
       const path = request.url ?? "";
       visited.push(path);
-      const body = PAGES[path];
+      const body = pages[path];
       response.writeHead(body === undefined ? 404 : 200, { "content-type": "text/html; charset=utf-8" }).end(body);
     });
     const sitePort = await listen(site);
@@ -176,7 +176,7 @@ export async function openReadmeBench(browser: Browser) {
     const before = node.output().length;
     await node.restart();
     expect(node.output().slice(before)).not.toContain("Dashboard review disabled");
-    writeFileSync(join(project, "README.md"), README);
+    writeFileSync(join(project, "README.md"), readme);
     git("add", ".");
     git("commit", "-m", "Start");
 
@@ -194,7 +194,7 @@ export async function openReadmeBench(browser: Browser) {
     await expect(client.locator("[data-composer]")).toBeVisible();
 
     return {
-      node, project, git, readme: README, page: client, dashboard, visited: (): string[] => [...visited],
+      node, project, git, readme, page: client, dashboard, visited: (): string[] => [...visited],
       owner: ownerAt(node, windows, dashboard),
       /** Say one sentence to the open conversation, about the chosen files if so asked, and leave the voice once Clark has answered. */
       say: async (words: string, about?: "the chosen files"): Promise<void> => {
