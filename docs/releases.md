@@ -48,6 +48,9 @@ version by hand.
 | `docs`, `test`, `chore`, `ci`, `style` | none |
 | any type with scope `dist`, e.g. `chore(dist): …` | patch: how a non-releasing type is marked release-affecting; its notes list it under Distribution |
 
+There is no exception while the version is still `0.x`: one breaking commit on `dev` makes the next beta `1.0.0-beta.1`,
+and a published version cannot be taken back. Mark a change as breaking only when `1.0.0` is meant to come next.
+
 When a range holds several releasing commits, the highest level wins. A range with no releasing commit plans nothing,
 and the workflow succeeds without a release.
 
@@ -138,7 +141,10 @@ the merge gate (`.github/required-checks.json`) is unchanged.
   - the job summary;
   - the `release-plan` artifact (`plan.json`, `notes.md`).
 - **quality gate** runs only when the plan releases something. It stamps the planned version and history into its
-  checkout, checks the [Chromium process sandbox](../tools/ci-chromium-sandbox.sh) on the hosted Linux runner, then runs `pnpm run verify`.
+  checkout, checks the [Chromium process sandbox](../tools/ci-chromium-sandbox.sh) on the hosted Linux runner, then runs
+  `pnpm run verify`. The browser journeys and the macOS and Windows checks belong to [CI](../.github/workflows/ci.yml),
+  which runs beside it on the same commit and which the release does not wait for. Look at that run before telling people
+  about a beta.
 - **publish beta** runs only on `dev`, only after both jobs passed, and only for a planned `-beta.N` prerelease. See
   [source betas](#source-betas).
 
