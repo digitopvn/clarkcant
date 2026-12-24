@@ -92,6 +92,20 @@ const restrictedTopics = new Set([
   "revoke", "submit", "subscribe", "unsubscribe", "update",
 ]);
 
+/** A page that shows prices, by the names such a page commonly has. It is public by its nature, so no link has to vouch for it. */
+export function isPricingPath(path: string): boolean {
+  return /^\/(?:(?:en|vi)\/)?(?:pricing|plans|gia|bang-gia)\/?$/u.test(path);
+}
+
+/** Where the README says the prices are, or the usual place. */
+async function pricingPage(markdown: string, origin: string) {
+  const { readmeLinks } = await import("@clarkcant/browser-playwright");
+  for (const link of readmeLinks(markdown)) {
+    if (link.slice(0, origin.length).toLowerCase() === origin && isPricingPath(link.slice(origin.length))) return link.slice(origin.length);
+  }
+  return "/pricing";
+}
+
 // Compare the literal destination before URL normalization can discard a port or traversal.
 // Only a short topic slug in a guide directory is eligible, never an arbitrary route.
 async function documentedGuides(markdown: string, origin: string) {
@@ -123,7 +137,7 @@ function target(projects: ProjectFinderDeps, name: string) {
 type WebsiteLookupHost = Pick<WebsiteCaptureHost, "projects" | "lookupPublicWebsite">;
 
 /** Capture and approval use the same local checks, including a fresh snapshot after the network request. */
-async function discover(host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, guide: boolean | string) {
+async function discover(host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, guide: boolean | "pricing" | (string & {})) {
   signal.throwIfAborted();
   const project = target(host.projects, name);
   if (!project) return { ok: false, reason: "project" } as const;
@@ -147,10 +161,12 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
   const origin = publicHomepage(await host.lookupPublicWebsite(repository, signal) ?? "");
   signal.throwIfAborted();
   if (!origin) return { ok: false, reason: "metadata" } as const;
-  const paths = guide ? await documentedGuides(source.text, origin) : [];
+  const exact = typeof guide === "string" && guide !== "pricing" ? guide : undefined;
+  const paths = guide === "pricing" || (exact !== undefined && isPricingPath(exact)) ? [await pricingPage(source.text, origin)]
+    : guide ? await documentedGuides(source.text, origin) : [];
   // A grant names one exact page per attempt. A retake may address the second documented page.
-  if (typeof guide === "string" && !paths.includes(guide)) return { ok: false, reason: "metadata" } as const;
-  const guidePath = typeof guide === "string" ? guide : paths[0];
+  if (exact !== undefined && !paths.includes(exact)) return { ok: false, reason: "metadata" } as const;
+  const guidePath = exact ?? paths[0];
   const current = async () => {
     const live = await snapshot();
     return live?.repositoryId === source.repositoryId && live.head === source.head &&
@@ -168,7 +184,7 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
 
 /** Resolve the exact subject of a grant without contacting the homepage or exposing the local path. */
 export async function resolveProjectHomepage(
-  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, includeGuide = false,
+  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, includeGuide: boolean | "pricing" = false,
 ): Promise<WebsitePlan | undefined> {
   try {
     const result = await discover(host, name, taskId, signal, includeGuide);

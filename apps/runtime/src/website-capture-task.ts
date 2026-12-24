@@ -11,7 +11,7 @@ import { getTask, recordRun, type Database } from "@clarkcant/storage";
 import { preferredAppIntentLocale } from "./app-intents.ts";
 import { protectedShotFor, protectedShotText } from "./capture-sources.ts";
 import { verifyProject, type ProjectFinderDeps } from "./project-finder.ts";
-import { captureProjectGuide, captureProjectHomepage, lookupPublicWebsite, stillCurrentWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
+import { captureProjectGuide, captureProjectHomepage, isPricingPath, lookupPublicWebsite, stillCurrentWebsite, type Website, type WebsiteCaptureHost } from "./project-website.ts";
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { recordShotTaken } from "./shot-measurements.ts";
 import { WEBSITE_CAPTURE_CAPABILITY } from "./browser-capabilities.ts";
@@ -60,7 +60,7 @@ function checkedWebsiteRequest(deps: TaskServiceDeps, task: TaskRecord, principa
       ? retake : undefined;
   }
   const asked = captureRequest(deps, task.conversationId, principalId, messageId, name, request.projectId);
-  return asked?.taskId === task.taskId && (!guidePath || asked.multiple) ? asked : undefined;
+  return asked?.taskId === task.taskId && (!guidePath || (asked.multiple && isPricingPath(guidePath) === asked.pricing)) ? asked : undefined;
 }
 
 export function validWebsiteTask(deps: TaskServiceDeps, task: TaskRecord, principalId: string, request: CaptureRequest) {
@@ -138,7 +138,7 @@ export function websiteReviewSource(
 
 /** This card precedes any separate dashboard consent or README draft request. */
 export function websiteCaptureSummary(
-  vi: boolean, asked: { index: 0 | 1; unchanged: boolean } | { multiple: boolean; dashboard: boolean; readme: boolean },
+  vi: boolean, asked: { index: 0 | 1; unchanged: boolean } | { multiple: boolean; dashboard: boolean; readme: boolean; pricing?: boolean },
   { width, height }: Pick<BrowserCaptureArtifact, "width" | "height">, guide: "captured" | "unverified" | "none",
 ) {
   if ("index" in asked && asked.unchanged) return vi
@@ -148,7 +148,13 @@ export function websiteCaptureSummary(
     ? `Đã chụp lại ảnh số ${asked.index + 1}. Ảnh còn lại và hạn xem trước vẫn giữ nguyên.`
     : `Retook screenshot ${asked.index + 1}. The other image and preview expiry are unchanged.`;
   let summary: string;
-  if (guide === "captured") {
+  if (asked.pricing && guide !== "none") {
+    summary = guide === "captured"
+      ? vi ? "Đã chụp trang chủ và trang giá công khai. Cả hai ảnh chỉ có trong bộ nhớ tạm."
+        : "Captured the public homepage and pricing page in memory."
+      : vi ? "Chỉ có ảnh trang chủ trong bộ nhớ tạm. Không chụp được trang giá: trang đó không có, không mở công khai hoặc không hiện nội dung."
+        : "Only the homepage is available in memory. The pricing page could not be captured: it is missing, not public or shows no content.";
+  } else if (guide === "captured") {
     summary = vi ? "Đã chụp trang chủ và trang hướng dẫn công khai. Cả hai ảnh chỉ có trong bộ nhớ tạm."
       : "Captured the public homepage and guide in memory.";
   } else if (guide === "unverified") {
@@ -314,6 +320,8 @@ export async function runWebsiteCapture(input: {
     ...(second ? { websiteShots: shots.map(({ slot }, index) => ({ slot, preview: frames[index]!.pointer })) }
       : { websitePreview: first!.pointer }),
     ...(protectedShot && { protectedShot }),
+    ...(second && capturedGuidePath && isPricingPath(capturedGuidePath) && { sectionPage: "pricing" as const }),
+    ...(("index" in asked ? source?.card.readmeProject !== undefined : asked.readme) && { readmeProject: request.name }),
   });
   recordRun(deps.db, {
     runId, taskId, taskRevision: task.revision, executionNodeId: deps.nodeId,

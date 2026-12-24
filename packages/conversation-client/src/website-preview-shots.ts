@@ -14,6 +14,8 @@ export interface WebsitePreviewActions {
   reviews?: WebsiteReviews;
   retake?: (text: string, list: HTMLElement) => void;
   replying?: boolean;
+  /** Send one message the person pressed a button for, with the pictures that are on the composer. */
+  sendWithFiles?: (text: string) => void;
   /** Hand over the picture of a page only the person can open. */
   takeShot?: TakeShot;
 }

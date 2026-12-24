@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 
 import { taskIdSchema, taskSummaryCardSchema, type SurfacePhase, type WebsiteShotEdit } from "@clarkcant/contracts";
 import { GatewayError } from "./api.ts";
@@ -51,6 +51,7 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
       taskId={card.taskId}
       cardId={card.cardId}
       shots={shots}
+      readme={card.readmeProject}
       actions={actions}
       t={t}
       locale={locale}
@@ -103,8 +104,10 @@ const PAIR_COPY: Partial<Record<State, MessageKey>> = {
 const idle = () => false;
 const noSubscription = () => () => {};
 
-function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard }: PreviewProps & {
+function ScreenshotReview({ taskId, cardId, shots, readme, actions, t, locale, dashboard }: PreviewProps & {
   dashboard: boolean;
+  /** The project whose README these pictures were asked for. */
+  readme: string | undefined;
   taskId: string;
   cardId: string;
   shots: WebsiteShot[];
@@ -158,6 +161,16 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
   }, [expires]);
 
   const inDraft = receipt === "draft" || receipt === "partial";
+  // The README step takes every picture on the message, so it is offered only while those are the reviewed ones alone.
+  const [placing, setPlacing] = useState(false);
+  const attached = submitted?.files.length ?? 0;
+  const onlyThese = receipt === "draft" && actions.chips.length === attached && actions.chips.every((chip) => chip.state === "ready");
+  useEffect(() => {
+    if (!placing || receipt === "attaching" || stage === "attaching") return;
+    setPlacing(false);
+    if (readme === undefined || !onlyThese || actions.replying) return;
+    actions.sendWithFiles?.(fillMessage(t(attached === 1 ? "blocks.website.readmeOne" : "blocks.website.readmeMany"), { project: readme }));
+  }, [placing, receipt, stage]);
   const reviewState = websiteReviewState(selected, reads, receipt);
   const closedState = receipt && receipt !== "declined" ? receipt : "closed";
   const state: State = stage === "open" ? reviewState : stage === "closed" ? closedState : stage;
@@ -306,6 +319,11 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
         <LiveNote phase={PHASE[state]} data-website-status={state}>
           {message && <span id={explanation}>{message}</span>}
         </LiveNote>
+        {readme !== undefined && actions.sendWithFiles && onlyThese && !placing && (
+          <button type="button" className="cc-action" data-website-readme="" aria-disabled={actions.replying} onClick={() => { if (!actions.replying) setPlacing(true); }}>
+            {fillMessage(t("blocks.website.readme"), { project: readme })}
+          </button>
+        )}
       </div>
       {open && pair && (
         <>
@@ -373,6 +391,17 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
               onClick={() => void attach()}
             >
               {t(both ? "blocks.website.pairAttach" : "blocks.website.attach")}
+            </button>
+          )}
+          {readme !== undefined && actions.sendWithFiles && canAttach && !actions.replying && actions.chips.length === 0 && (
+            <button
+              type="button" className="cc-action" data-website-readme="" aria-describedby={explanation}
+              onClick={() => {
+                setPlacing(true);
+                void attach();
+              }}
+            >
+              {fillMessage(t("blocks.website.readme"), { project: readme })}
             </button>
           )}
           {offeredPair && (
