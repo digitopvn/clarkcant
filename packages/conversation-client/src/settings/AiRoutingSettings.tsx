@@ -339,6 +339,7 @@ function ModelPoolSection({ client }: { client: GatewayClient }): ReactElement {
                         min={0}
                         value={profile.priority}
                         data-model-priority={profile.alias}
+                        aria-label={`${t("settings.modelPool.table.priority")}: ${profile.alias}`}
                         onChange={(event) => edit(profile.alias, { priority: Number(event.target.value) })}
                       />
                     </td>
@@ -347,6 +348,7 @@ function ModelPoolSection({ client }: { client: GatewayClient }): ReactElement {
                         type="checkbox"
                         checked={profile.enabled}
                         data-model-enabled={profile.alias}
+                        aria-label={`${t("settings.modelPool.table.enabled")}: ${profile.alias}`}
                         onChange={(event) => edit(profile.alias, { enabled: event.target.checked })}
                       />
                     </td>

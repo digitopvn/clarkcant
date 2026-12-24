@@ -276,7 +276,9 @@ export const SCENARIOS: readonly Scenario[] = [
     proofs: [
       chromium("apps/web/e2e/accessibility.spec.ts",
         "the main journey can be completed with the keyboard alone",
-        "the controls a screen reader lands on have names"),
+        "the live regions are bounded rather than re-reading the conversation"),
+      chromium("apps/web/e2e/control-names.spec.ts",
+        "every control in the chat, on the canvas, in each settings tab and on the Orb has a name to read out"),
       chromium("apps/web/e2e/canvas.spec.ts",
         "everything is done from the keyboard, without movement and without a microphone"),
     ],
