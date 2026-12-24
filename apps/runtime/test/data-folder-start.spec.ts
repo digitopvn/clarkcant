@@ -10,7 +10,7 @@ import {
 } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { restoreCommand } from "../src/data-commands.ts";
+import { pauseBeforeExit, restoreCommand } from "../src/data-commands.ts";
 import { tellAboutDataFolder } from "../src/data-folder-notices.ts";
 import { bootRuntime, type Runtime } from "../src/node.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -205,6 +205,16 @@ describe("what a start tells the person about the data folder", () => {
   });
 });
 
+describe("a start that could not copy the data", () => {
+  it("waits before it ends only as a container's own process, and only over a copy that failed after its work", () => {
+    const failed = { why: "cannot-copy", detail: "database disk image is malformed" } as const;
+    expect(pauseBeforeExit(failed, 1)).toBeGreaterThanOrEqual(10 * 60_000);
+    expect(pauseBeforeExit(failed, 4321)).toBe(0);
+    expect(pauseBeforeExit({ why: "no-space", folder: "/data/backups", needs: 2, free: 1 }, 1)).toBe(0);
+    expect(pauseBeforeExit({ why: "in-use", dataDir: "/data" }, 1)).toBe(0);
+  });
+});
+
 describe("starting after a restore was cut off", () => {
   it("finishes it before it opens anything, and says so to the log and to the person", async () => {
     leftBy(LATEST);
@@ -237,6 +247,8 @@ describe("starting after a restore was cut off", () => {
     const { status, said } = await start();
     expect(status).toBe(2);
     expect(said).toContain("Clark did not start");
+    expect(said).toContain("thiếu ");
+    expect(said).toContain("backup list --data-dir");
     expect(existsSync(join(data, "node.sqlite"))).toBe(false);
   });
 });

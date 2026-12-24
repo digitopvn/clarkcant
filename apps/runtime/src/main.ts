@@ -28,7 +28,7 @@ import { createRuntimeWiring, wireRuntime } from "./bootstrap/runtime-bootstrap.
 import { attachNodeWork } from "./bootstrap/work-bootstrap.ts";
 import { startLeaseSweeper } from "./lease-sweeper.ts";
 import { startUnknownEffectNoticeSweep } from "./effect-notices.ts";
-import { restoreCommand, UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
+import { dataCommand, pauseBeforeExit, restoreCommand, UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
 import { tellAboutDataFolder } from "./data-folder-notices.ts";
 import { performEmergencyStop } from "./application/emergency-stop.ts";
 import { STOP_GRACE_MS } from "./process-tree.ts";
@@ -101,7 +101,7 @@ function sayAtStart(words: (startup: HostText["startup"]) => string): void {
 }
 
 /** Open the node's data, or stop with the reason: a stack trace says nothing to a person who went back a version. */
-function openRuntime(options: RuntimeOptions, onRestored: (restore: FinishedRestore) => void): Runtime {
+async function openRuntime(options: RuntimeOptions, onRestored: (restore: FinishedRestore) => void): Promise<Runtime> {
   try {
     return bootRuntime({
       ...options,
@@ -119,7 +119,17 @@ function openRuntime(options: RuntimeOptions, onRestored: (restore: FinishedRest
   } catch (cause) {
     if (cause instanceof DataFolderError) {
       const { problem } = cause;
-      sayAtStart((startup) => (problem.why === "restore-unfinished" ? startup.restoreUnfinished(problem) : startup.notCopied(problem)));
+      sayAtStart((startup) =>
+        problem.why === "restore-unfinished"
+          ? startup.restoreUnfinished({ ...problem, list: dataCommand("backup list", options.dataDir) })
+          : startup.notCopied(problem));
+      const pause = pauseBeforeExit(problem);
+      if (pause > 0) {
+        sayAtStart((startup) => startup.waitingBeforeRetry(pause / 60_000));
+        // The first process of a container ignores a signal it does not listen for, and stopping it has to stay quick.
+        for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => process.exit(2));
+        await new Promise((done) => setTimeout(done, pause));
+      }
     }
     else if (cause instanceof DatabaseIsNewerError) {
       sayAtStart((startup) => startup.dataIsNewer({ dataDir: options.dataDir, found: cause.found, supported: cause.supported }));
@@ -233,7 +243,7 @@ async function main(): Promise<void> {
    * which is exactly how a choice made in Settings came to be stored and never used.
    */
   let restored: FinishedRestore | undefined;
-  const runtime = openRuntime(
+  const runtime = await openRuntime(
     { dataDir: options.dataDir, label: options.label, updateWithoutBackup: options.updateWithoutBackup },
     (restore) => { restored = restore; },
   );

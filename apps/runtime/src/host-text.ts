@@ -393,7 +393,9 @@ export interface HostText {
     /** A restore had been cut off, and this start finished it. */
     restoreFinished: (input: { dataDir: string; before: string | undefined }) => string;
     /** It could not be finished, so the start stopped rather than begin on part of the data. */
-    restoreUnfinished: (input: { dataDir: string; busy: boolean; detail: string }) => string;
+    restoreUnfinished: (input: { dataDir: string; busy: boolean; detail: string; missing?: string; list: string }) => string;
+    /** The copy failed after its work, and the process is the container's own, which is started again the moment it ends. */
+    waitingBeforeRetry: (minutes: number) => string;
   };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
@@ -970,11 +972,16 @@ const VI: HostText = {
     restoreFinished: ({ dataDir, before }) =>
       `Lần khôi phục trước vào ${dataDir} bị ngắt giữa chừng; Clark vừa làm nốt.` +
       (before === undefined ? "" : ` Dữ liệu có trước khi khôi phục được giữ ở ${before}.`),
-    restoreUnfinished: ({ dataDir, busy, detail }) =>
-      busy
-        ? `Một bản sao lưu đang được khôi phục vào ${dataDir}, nên Clark chưa khởi động. Đợi xong rồi mở lại Clark.`
-        : `Việc khôi phục bản sao lưu vào ${dataDir} bị ngắt trước khi xong và Clark không làm nốt được${detail === "" ? "" : `: ${detail}`}. ` +
-          "Clark chưa khởi động, để không bắt đầu lại với dữ liệu trống. Không có gì bị xoá: hãy sửa lỗi trên rồi mở lại Clark.",
+    restoreUnfinished: ({ dataDir, busy, detail, missing, list }) => {
+      if (busy) return `Một bản sao lưu đang được khôi phục vào ${dataDir}, nên Clark chưa khởi động. Đợi xong rồi mở lại Clark.`;
+      const why = missing !== undefined ? `: thiếu ${missing}` : detail === "" ? "" : `: ${detail}`;
+      return (
+        `Việc khôi phục bản sao lưu vào ${dataDir} bị ngắt trước khi xong và Clark không làm nốt được${why}. ` +
+        "Clark chưa khởi động, để không bắt đầu lại với dữ liệu trống. Không có gì bị xoá: hãy sửa lỗi trên rồi mở lại Clark, " +
+        `hoặc khôi phục lại một bản sao lưu; lệnh sau liệt kê các bản kèm cách khôi phục:\n  ${list}`
+      );
+    },
+    waitingBeforeRetry: (minutes) => `Clark đợi ${String(minutes)} phút rồi mới tắt, để không chép lại dữ liệu liên tục. Sửa xong thì khởi động lại Clark ngay cũng được.`,
     copying: (dataDir) =>
       `Sau bản cập nhật này, phiên bản Clark trước đó không mở được dữ liệu nữa, nên Clark đang sao lưu ${dataDir} trước khi cập nhật. Nếu có nhiều dữ liệu, việc này mất vài phút; hãy để Clark chạy tiếp.`,
     copied: ({ folder, back }) =>
@@ -1463,11 +1470,16 @@ const EN: HostText = {
     restoreFinished: ({ dataDir, before }) =>
       `The last restore into ${dataDir} was cut off part way; Clark has now finished it.` +
       (before === undefined ? "" : ` The data from before the restore is kept in ${before}.`),
-    restoreUnfinished: ({ dataDir, busy, detail }) =>
-      busy
-        ? `A backup is being put back into ${dataDir}, so Clark did not start. Wait for it to finish, then start Clark again.`
-        : `Putting a backup back into ${dataDir} was cut off, and Clark could not finish it${detail === "" ? "" : `: ${detail}`}. ` +
-          "Clark did not start, so that it does not begin again with no data. Nothing was deleted: fix what is named above, then start Clark again.",
+    restoreUnfinished: ({ dataDir, busy, detail, missing, list }) => {
+      if (busy) return `A backup is being put back into ${dataDir}, so Clark did not start. Wait for it to finish, then start Clark again.`;
+      const why = missing !== undefined ? `: ${missing} is not there` : detail === "" ? "" : `: ${detail}`;
+      return (
+        `Putting a backup back into ${dataDir} was cut off, and Clark could not finish it${why}. ` +
+        "Clark did not start, so that it does not begin again with no data. Nothing was deleted: fix what is named above and start Clark again, " +
+        `or put a backup back again; this lists them and how:\n  ${list}`
+      );
+    },
+    waitingBeforeRetry: (minutes) => `Clark waits ${String(minutes)} minutes before it stops, so that it does not copy the data over and over. Once you have fixed this you can restart Clark at once.`,
     copying: (dataDir) =>
       `After this update the version of Clark before it can no longer open the data, so Clark is backing up ${dataDir} first. With a lot of data this takes some minutes; let it run.`,
     copied: ({ folder, back }) =>

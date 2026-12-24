@@ -8,7 +8,7 @@ import { pathToFileURL } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import {
-  allRows, backUpBeforeUpdate, backUpDataFolder, backupsFolder, checkDataFolderBackup, currentSchemaVersion, DataFolderError, listDataFolderBackups,
+  allRows, backUpBeforeUpdate, backUpDataFolder, backupsFolder, checkDataFolderBackup, currentSchemaVersion, DataFolderError, forgetUnfinishedUpdate, listDataFolderBackups,
   migrate, type Migration, openDatabase, restoreDataFolder, settleUpdateBackup, untoldUpdateBackup, type DataFolderProblem,
 } from "../src/index.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -220,6 +220,30 @@ describe("an update that is cut off", () => {
     const { copy, copied } = start(CHANGES);
     expect(copied).toBe(true);
     expect(names()).toEqual([copy]);
+    expect(copy).not.toBe(old);
+    expect(look(join(backupsFolder(data), copy!), "backup.sqlite").said).toEqual(["before", "a month of use"]);
+  });
+
+  // Only a step that adds something was taken, so the version before still opens the data and may have been used for weeks.
+  it("copies again when the version before could have been used after the update stopped part way", () => {
+    expect(() => start(breaksAt(4))).toThrow("does not work here");
+    expect(look().version).toBe(3);
+    start(NOW);
+    say("a month of use");
+    const { copy, copied } = start(CHANGES);
+    expect(copied).toBe(true);
+    expect(names()).toEqual([copy]);
+    expect(look(join(backupsFolder(data), copy!), "backup.sqlite").said).toEqual(["before", "a month of use"]);
+  });
+
+  // A version that needs no copy of its own has used the data since, so the copy made before is of an earlier day.
+  it("copies again after a version in between has started on the data", () => {
+    expect(() => start(breaksAt(5))).toThrow("does not work here");
+    const [old] = names();
+    forgetUnfinishedUpdate(data, CHANGES);
+    say("a month of use");
+    const { copy, copied } = start([...CHANGES, step(5, false)]);
+    expect(copied).toBe(true);
     expect(copy).not.toBe(old);
     expect(look(join(backupsFolder(data), copy!), "backup.sqlite").said).toEqual(["before", "a month of use"]);
   });

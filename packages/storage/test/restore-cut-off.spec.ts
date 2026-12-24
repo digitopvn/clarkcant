@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -123,4 +123,24 @@ describe("a restore that is cut off", () => {
     expect(() => finishInterruptedRestore(data)).toThrow(/restore-unfinished/u);
     expect(readdirSync(data).sort()).toEqual(held);
   });
+
+  it("leaves alone one that another container may still be running, whose process numbers say nothing here", () => {
+    expect(cutOff(restoring(), 5)).toBe(true);
+    const path = join(data, "restore-not-finished.json");
+    writeFileSync(path, JSON.stringify({ ...JSON.parse(readFileSync(path, "utf8")), host: "another-container", pid: process.pid }));
+    expect(() => finishInterruptedRestore(data)).toThrow(/"busy":true/u);
+    const old = new Date(Date.now() - 120_000);
+    utimesSync(path, old, old);
+    expect(finishInterruptedRestore(data)?.backup).toBe(backup.name);
+    expect(which(data)).toBe("in the backup");
+  }, 60_000);
+
+  it("can be got out of by putting a backup back when what it was putting together is gone", () => {
+    expect(cutOff(restoring(), 5)).toBe(true);
+    for (const name of readdirSync(backupsFolder(data))) if (name.startsWith("restoring-")) rmSync(join(backupsFolder(data), name), { recursive: true });
+    restoreDataFolder({ backup: backup.folder, dataDir: data, now: () => "2026-12-24T16:00:00Z" });
+    expect(whole(data)).toBe(true);
+    expect(which(data)).toBe("in the backup");
+    expect(finishInterruptedRestore(data)).toBeUndefined();
+  }, 60_000);
 });

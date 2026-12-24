@@ -1,8 +1,8 @@
-import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 import {
-  BEFORE_UPDATE, backUpDataFolder, backupsFolder, dataFolderInUse, DataFolderError, flushToDisk, listDataFolderBackups, namesInBackups,
+  BEFORE_UPDATE, backUpDataFolder, backupsFolder, dataFolderInUse, DataFolderError, listDataFolderBackups, namesInBackups,
   type DataFolderBackup,
 } from "./data-folder-backup.ts";
 import { openDatabase } from "./db.ts";
@@ -91,10 +91,16 @@ export function backUpBeforeUpdate({ dataDir, now, migrations = MIGRATIONS, with
 
   const earlier = listDataFolderBackups(dataDir, BEFORE_UPDATE);
   const state = stateOf(dataDir);
-  // An update that was cut off: either it has taken some of its steps, or nothing has touched the data since the copy.
+  /*
+   * An update that was cut off: either nothing has touched the data since the copy, or it has taken a step the version
+   * before cannot follow, so that version cannot have been used since. Steps that only add something leave it able to,
+   * for weeks maybe, and then the copy is of an earlier day.
+   */
   const usable = earlier.find((copy) => {
     const mark = markOf(copy);
-    return mark !== undefined && (mark.state === state || (copy.schemaVersion < version && version < mark.to));
+    if (mark === undefined) return false;
+    if (mark.state === state) return true;
+    return version < mark.to && irreversibleUpgradeSteps(copy.schemaVersion, migrations).some((step) => step.version <= version);
   });
   if (usable !== undefined) return usable;
   if (without) {
@@ -104,13 +110,27 @@ export function backUpBeforeUpdate({ dataDir, now, migrations = MIGRATIONS, with
 
   for (const name of namesInBackups(dataDir, BEFORE_UPDATE)) if (name.endsWith(".partial")) remove(join(backupsFolder(dataDir), name));
   copying?.();
-  const made = backUpDataFolder({ dataDir, now, beforeUpdate: true });
-  const mark: Mark = { to: migrations.at(-1)?.version ?? version, state: stateOf(dataDir) };
-  writeFileSync(join(made.folder, MARK), JSON.stringify(mark), { mode: 0o600 });
-  flushToDisk(join(made.folder, MARK));
-  flushToDisk(made.folder);
+  const to = migrations.at(-1)?.version ?? version;
+  const made = backUpDataFolder({ dataDir, now, beforeUpdate: true, note: { file: MARK, words: () => JSON.stringify({ to, state: stateOf(dataDir) } satisfies Mark) } });
+  // One that started while the files were copied may have written what the copy does not have.
+  if (dataFolderInUse(dataDir)) throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
   for (const copy of earlier) remove(copy.folder);
   return made;
+}
+
+/**
+ * Asked once a start is through. A copy made for an update to a later version than this one is no longer that of an update
+ * under way: the data is in use again, and a later update copies it as it is by then.
+ */
+export function forgetUnfinishedUpdate(dataDir: string, migrations: readonly Migration[] = MIGRATIONS): void {
+  const supported = migrations.at(-1)?.version ?? 0;
+  try {
+    for (const copy of listDataFolderBackups(dataDir, BEFORE_UPDATE)) {
+      if ((markOf(copy)?.to ?? 0) > supported) settleUpdateBackup(copy);
+    }
+  } catch {
+    // Copies that cannot be read or written now are no reason not to start.
+  }
 }
 
 /** The copy made for the update a database at `version` has been through, until `settleUpdateBackup` says its owner knows of it. */

@@ -3,6 +3,7 @@ import {
   accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync,
   readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
 } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -91,8 +92,11 @@ export type DataFolderProblem =
   | { why: "no-space"; folder: string; needs: number; free: number }
   | { why: "in-use"; dataDir: string }
   | { why: "other-account"; dataDir: string }
-  /** A restore was cut off while it moved things, and the data folder is not whole until it is finished. `busy`: it may still be at it. */
-  | { why: "restore-unfinished"; dataDir: string; busy: boolean; detail: string }
+  /**
+   * A restore was cut off while it moved things, and the data folder is not whole until it is finished. `busy`: it may
+   * still be at it. `missing` names what finishing it did not find; `detail` is what the system said, or nothing.
+   */
+  | { why: "restore-unfinished"; dataDir: string; busy: boolean; detail: string; missing?: string }
   | { why: "not-found"; folder: string }
   | { why: "damaged"; folder: string; problems: string[] }
   | { why: "newer"; found: number; supported: number };
@@ -293,10 +297,15 @@ export interface BackUpOptions {
    * update has room too: what comes next changes the only other copy of the data.
    */
   beforeUpdate?: boolean | undefined;
+  /**
+   * A file to put in the copy's folder before it takes its name, so that a whole copy is never there without it. Its words
+   * are asked for once the database has been copied and closed.
+   */
+  note?: { file: string; words: () => string } | undefined;
 }
 
 /** Copy a node's data. The node may be running. */
-export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false }: BackUpOptions): DataFolderBackup {
+export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, note }: BackUpOptions): DataFolderBackup {
   if (existsSync(join(dataDir, RESTORE_MARK))) {
     throw new DataFolderError({ why: "restore-unfinished", dataDir: resolve(dataDir), busy: false, detail: "" });
   }
@@ -326,6 +335,7 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false }: B
       db.close();
     }
     for (const file of ["backup.sqlite", MANIFEST]) setMode(join(partial, file), 0o600);
+    if (note !== undefined) writeFileSync(join(partial, note.file), note.words(), { mode: 0o600 });
     // Asked now, while there is something to do about it, and not on the day the copy is needed.
     const { problems } = verifyBackup(partial);
     if (problems.length > 0) throw new Error(problems.join("; "));
@@ -542,6 +552,8 @@ interface RestoreMark {
   /** First what was there moves out, then the copy moves in. */
   phase: "moving-out" | "moving-in";
   pid: number;
+  /** The computer or container that number belongs to. */
+  host?: string;
 }
 
 /** Written whole or not at all, and on the disk before the step it speaks of is taken. */
@@ -557,6 +569,10 @@ function writeMark(dataDir: string, mark: RestoreMark): void {
 const presentIn = (dataDir: string): string[] => readdirSync(dataDir).filter((name) => name !== BACKUPS && !isLeftByRestore(name));
 
 const isThere = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+const flushIfThere = (path: string): void => {
+  if (existsSync(path)) flushToDisk(path);
+};
 
 function processRuns(pid: number): boolean {
   // Zero and below name whole groups of processes, which is nobody in particular.
@@ -586,22 +602,28 @@ export interface FinishedRestore {
 export function finishInterruptedRestore(dataDir: string): FinishedRestore | undefined {
   const path = join(dataDir, RESTORE_MARK);
   if (!existsSync(path)) return undefined;
-  const unfinished = (detail: string, busy = false): DataFolderError =>
-    new DataFolderError({ why: "restore-unfinished", dataDir: resolve(dataDir), busy, detail });
+  const unfinished = (detail: string, busy = false, missing?: string): DataFolderError =>
+    new DataFolderError({ why: "restore-unfinished", dataDir: resolve(dataDir), busy, detail, ...(missing === undefined ? {} : { missing }) });
   try {
     const mark = JSON.parse(readFileSync(path, "utf8")) as RestoreMark;
-    if (processRuns(mark.pid) && Date.now() - statSync(path).mtimeMs < RESTORE_AT_WORK_MS) throw unfinished("", true);
+    // Another container's process numbers say nothing here, so a fresh mark of its is taken at its word.
+    const elsewhere = mark.host !== undefined && mark.host !== hostname();
+    if (Date.now() - statSync(path).mtimeMs < RESTORE_AT_WORK_MS && (elsewhere || processRuns(mark.pid))) throw unfinished("", true);
     if (dataFolderInUse(dataDir)) throw unfinished("", true);
     const staged = resolve(dataDir, mark.staged);
     const before = resolve(dataDir, mark.before);
+    const mine = { pid: process.pid, host: hostname() };
     const putAside = (name: string): void => {
       mkdirSync(before, { recursive: true, mode: 0o700 });
       renameSync(join(dataDir, name), join(before, freeName(before, name)));
     };
+    if (mark.phase === "moving-out" && !existsSync(staged)) throw unfinished("", false, staged);
+    // Now this process's own, so that another one starting meanwhile leaves it to finish.
+    writeMark(dataDir, { ...mark, ...mine });
     if (mark.phase === "moving-out") {
-      if (!existsSync(staged)) throw unfinished(`${staged} is gone`);
       presentIn(dataDir).forEach(putAside);
-      writeMark(dataDir, { ...mark, phase: "moving-in", pid: process.pid });
+      flushIfThere(before);
+      writeMark(dataDir, { ...mark, ...mine, phase: "moving-in" });
     }
     if (existsSync(staged)) {
       for (const name of readdirSync(staged)) {
@@ -610,7 +632,7 @@ export function finishInterruptedRestore(dataDir: string): FinishedRestore | und
       }
     }
     const missing = [DATABASE, IDENTITY].find((name) => !existsSync(join(dataDir, name)));
-    if (missing !== undefined) throw unfinished(`${missing} is missing`);
+    if (missing !== undefined) throw unfinished("", false, join(resolve(dataDir), missing));
     rmSync(staged, { recursive: true, force: true, maxRetries: 3 });
     flushToDisk(dataDir);
     rmSync(path, { force: true });
@@ -642,8 +664,18 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
     if (dataFolderInUse(dataDir)) throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
   };
   refuseInUse();
-  // One that was cut off before this one is completed first, so that what it left is a whole folder to keep.
-  finishInterruptedRestore(dataDir);
+  /*
+   * One that was cut off before this one is completed first, so that what it left is a whole folder to keep. One that
+   * cannot be completed is what this restore is the way out of: what is there is kept aside like any other data, and its
+   * mark stays until this one has written its own, or is taken back.
+   */
+  let unfinishable: Buffer | undefined;
+  try {
+    finishInterruptedRestore(dataDir);
+  } catch (cause) {
+    if (!(cause instanceof DataFolderError) || cause.problem.why !== "restore-unfinished" || cause.problem.busy) throw cause;
+    unfinishable = readFileSync(join(dataDir, RESTORE_MARK));
+  }
 
   const moved: { from: string; to: string; out: boolean }[] = [];
   let mark: RestoreMark | undefined;
@@ -668,18 +700,22 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
     }
 
     const beside = dirname(staged);
+    // Their names are on the disk too before the mark says to go by them.
+    flushToDisk(staged);
+    flushToDisk(beside);
     const before = join(beside, freeName(beside, `${BEFORE}${stamp}`));
     const present = presentIn(dataDir);
     refuseInUse();
     if (present.length > 0) mkdirSync(before, { mode: 0o700 });
     const under = (path: string): string => relative(resolve(dataDir), resolve(path));
-    mark = { backup: basename(folder), staged: under(staged), before: under(before), phase: "moving-out", pid: process.pid };
+    mark = { backup: basename(folder), staged: under(staged), before: under(before), phase: "moving-out", pid: process.pid, host: hostname() };
     writeMark(dataDir, mark);
     const move = (from: string, to: string, out: boolean): void => {
       renameSync(from, to);
       moved.push({ from, to, out });
     };
     for (const name of present) move(join(dataDir, name), join(before, name), true);
+    flushIfThere(before);
     mark = { ...mark, phase: "moving-in" };
     writeMark(dataDir, mark);
     for (const name of readdirSync(staged)) move(join(staged, name), join(dataDir, name), false);
@@ -689,14 +725,20 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
     return { backup: backupOf(folder, manifest), dataDir: resolve(dataDir), before: present.length > 0 ? before : undefined };
   } catch (cause) {
     // Taken back in the order it was done, and the mark keeps saying which way is whole should this be cut off too.
-    for (const { from, to, out } of moved.reverse()) {
-      if (out && mark?.phase === "moving-in") {
-        mark = { ...mark, phase: "moving-out" };
-        writeMark(dataDir, mark);
+    try {
+      for (const { from, to, out } of moved.reverse()) {
+        if (out && mark?.phase === "moving-in") {
+          mark = { ...mark, phase: "moving-out" };
+          writeMark(dataDir, mark);
+        }
+        renameSync(to, from);
       }
-      renameSync(to, from);
+      if (unfinishable !== undefined) writeFileSync(join(dataDir, RESTORE_MARK), unfinishable, { mode: 0o600 });
+      else rmSync(join(dataDir, RESTORE_MARK), { force: true });
+    } catch {
+      // It could not be taken back either. The mark and what was put together stay, and the next start finishes it.
+      throw new DataFolderError({ why: "restore-unfinished", dataDir: resolve(dataDir), busy: false, detail: wordsOf(cause) });
     }
-    rmSync(join(dataDir, RESTORE_MARK), { force: true });
     if (staged !== undefined) rmSync(staged, { recursive: true, force: true, maxRetries: 3 });
     if (cause instanceof DataFolderError) throw cause;
     throw new DataFolderError({ why: "cannot-copy", detail: wordsOf(cause) });

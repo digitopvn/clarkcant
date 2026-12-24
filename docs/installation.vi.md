@@ -351,13 +351,18 @@ thể chưa có lệnh này. Clark chỉ giữ bản mới nhất trong số cá
 đổi tên cũng vậy. Bản cập nhật chỉ thêm thứ mới thì không tạo bản sao.
 
 Khi không tạo được bản sao, vì ổ đĩa quá đầy hoặc một Clark khác vẫn đang dùng dữ liệu, Clark dừng lại, không thay đổi gì và
-nói rõ lý do. Nếu bạn muốn cập nhật mà không sao lưu, thêm `--update-without-backup` vào một lần khởi động:
+nói rõ lý do. Trong container, nơi Clark được khởi động lại ngay khi tắt, nếu sao lưu hỏng giữa chừng thì Clark đợi 15 phút
+rồi mới tắt, để không chép lại toàn bộ liên tục; sửa xong nguyên nhân thì khởi động lại. Nếu bạn muốn cập nhật mà không
+sao lưu, thêm `--update-without-backup` vào một lần khởi động:
 
 ```sh
 node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
 
-# Với Docker: khi nó báo đang nghe thì dừng bằng Ctrl+C, rồi chạy docker compose up -d
+# Với Docker: dừng container đang chạy, chạy một lần như dưới, khi nó báo đang nghe thì dừng bằng Ctrl+C,
+# rồi khởi động lại như thường
+docker compose stop clarkcant
 docker compose run --rm clarkcant --data-dir /data --update-without-backup
+docker compose up -d
 ```
 
 Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật, chưa có ứng dụng đóng gói sẵn và chưa có bản
@@ -448,8 +453,8 @@ kèm `--data-dir` là thư mục Clark dùng khi khởi động. Hãy chạy l�
 Nếu việc khôi phục bị ngắt giữa lúc đang di chuyển tệp, do mất điện hay tiến trình bị tắt, lần khởi động kế tiếp của Clark
 sẽ làm nốt trước khi mở bất cứ thứ gì: toàn bộ bản sao đã được kiểm tra trước khi tệp đầu tiên được chuyển. Log và một tin
 trong hộp thư báo lại việc này, và dữ liệu có trước đó vẫn được giữ. Khi không làm nốt được, Clark không khởi động và nói rõ
-lý do, nên không bao giờ bắt đầu lại với dữ liệu trống; hãy sửa điều nó nêu rồi mở lại. Trong suốt quá trình không có gì bị
-xoá.
+lý do, nên không bao giờ bắt đầu lại với dữ liệu trống; hãy sửa điều nó nêu rồi mở lại, hoặc khôi phục lại một bản sao
+lưu, lúc đó vẫn làm được. Trong suốt quá trình không có gì bị xoá.
 
 Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừng cũng dùng được: giải nén nó vào một thư mục trống.
 

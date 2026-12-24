@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { type Instant, nowInstant, nodeIdSchema, principalIdSchema } from "@clarkcant/contracts";
 import type { ConductorDeps, ModelTurnInput, ModelTurnReply } from "@clarkcant/core";
-import { backUpBeforeUpdate, type Database, type DataFolderBackup, type FinishedRestore, finishInterruptedRestore, migrate, type Migration, openDatabase } from "@clarkcant/storage";
+import { backUpBeforeUpdate, type Database, type DataFolderBackup, type FinishedRestore, finishInterruptedRestore, forgetUnfinishedUpdate, migrate, type Migration, openDatabase } from "@clarkcant/storage";
 
 import type { PiAdapter } from "@clarkcant/pi-adapter";
 
@@ -256,6 +256,7 @@ export function bootRuntime(options: RuntimeOptions): Runtime {
   try {
     migrate(db, options.migrations);
     identity = readOrCreateIdentity(options.dataDir, options.label);
+    forgetUnfinishedUpdate(options.dataDir, options.migrations);
   } catch (cause) {
     db.close();
     throw cause;

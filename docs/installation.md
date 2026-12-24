@@ -359,13 +359,18 @@ have it. Only the newest of these copies is kept. The ones you made yourself sta
 An update that only adds something makes no copy.
 
 When the copy cannot be made, because the disk is too full or another Clark still uses the data, the start stops, changes
-nothing and says why. If you want the update without a backup, add `--update-without-backup` to one start:
+nothing and says why. In a container, where Clark is started again the moment it stops, a backup that failed part way
+keeps it waiting 15 minutes before it stops, so that it does not copy everything over and over; restart it once you have
+fixed the cause. If you want the update without a backup, add `--update-without-backup` to one start:
 
 ```sh
 node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
 
-# With Docker: stop it with Ctrl+C once it says it is listening, then run docker compose up -d
+# With Docker: stop the running one, run it once like this, stop that with Ctrl+C once it says it is listening,
+# then start it as usual
+docker compose stop clarkcant
 docker compose run --rm clarkcant --data-dir /data --update-without-backup
+docker compose up -d
 ```
 
 This is the only update path today. Clark has no self-updater, no packaged app and no stable release yet. `dev` publishes
@@ -454,7 +459,8 @@ put back.
 A restore that is cut off while it moves things, by a power cut or a killed process, is finished by the next start of
 Clark, before it opens anything: the whole copy was checked before the first file moved. The log and a message in the
 inbox say so, and what was there before is still kept. When it cannot be finished, Clark does not start and says why, so
-it never begins again with no data; fix what it names and start it again. Nothing is deleted on the way.
+it never begins again with no data; fix what it names and start it again, or restore a backup again, which also works
+then. Nothing is deleted on the way.
 
 A data directory you copied with another tool while Clark was stopped works as well: unpack it into an empty folder.
 
