@@ -201,6 +201,9 @@ test("the release says it is a source beta, how to run it, and which version a c
     /git clone --filter=blob:none --branch v0\.3\.0-beta\.1 https:\/\/github\.com\/digitopvn\/clarkcant\ncd clarkcant\nnode tools\/setup\.mjs/,
   );
   assert.match(body, /git fetch --tags origin\ngit checkout v0\.3\.0-beta\.1\nnode tools\/setup\.mjs/);
+  // A checkout set up by an older version holds a file git counts as changed, so the command above can be refused.
+  assert.match(body, /`chmod -x packages\/widget-cli\/src\/cli\.ts`/);
+  assert.match(body, /v0\.3\.0-beta\.1\/docs\/installation\.md#updating/);
   assert.match(body, /still calls itself 0\.2\.1 \(source\)/);
   // A tester has to know this before the first start: an older Clark does not read what the beta has written.
   assert.match(body, /An older Clark may refuse a newer database/);
