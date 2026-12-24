@@ -123,3 +123,34 @@ test("it lists a file and a saved tool, filters and searches them, and opens eac
   await expect(library(page)).toBeHidden();
   await expect(page.locator("[data-saved-tool-heading]")).toBeVisible();
 });
+
+test("a file of a package's kind that opens by asking still shows its preview and Download", async ({ page }) => {
+  // The node's answer is stood in for: what is under test is what a card of such a kind lets the person reach.
+  await page.route("**/library*", (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({
+        kinds: [{ id: "ledger", names: { en: "Ledger", vi: "Sổ cái" }, icon: "sheet", count: 1, open: { type: "prompt", prompt: { en: "Open {title}", vi: "Mở {title} trong sổ cái" } } }],
+        items: [{ itemId: "attachment:att_1", kindId: "ledger", title: "so.json", updatedAt: "2026-12-20T09:00:00.000Z", sizeBytes: 2, target: { source: "attachment", attachmentId: "att_1", mimeType: "application/json", conversationId: "conv_1" } }],
+        total: 1,
+        truncated: false,
+        problems: [{ packageId: "com.example.ledger", code: "wildcard-type", kindId: "books", message: "artifact kind books: detail" }],
+      }),
+    }),
+  );
+  await page.route("**/attachments/att_1**", (route) => route.fulfill({ status: 200, contentType: "application/json", body: "{}" }));
+  await open(page);
+  await say(page, "/library");
+  await expect(library(page)).toBeVisible({ timeout: 20_000 });
+  // A kind left out is said in the person's language, not in the package reader's words.
+  await expect(library(page).locator('[data-library-problem="wildcard-type"]')).toHaveText("com.example.ledger: loại “books” đòi cả một nhóm kiểu tệp thay vì nêu từng kiểu.");
+
+  await library(page).locator('[data-library-item="attachment:att_1"]').click();
+  await expect(library(page).locator("[data-library-view]")).toBeVisible();
+  await expect(library(page).locator("[data-library-download]")).toBeVisible();
+  await expect(composer(page)).toHaveValue("");
+  await library(page).getByRole("button", { name: "Dùng với Sổ cái" }).click();
+  await expect(library(page)).toBeHidden();
+  await expect(composer(page)).toHaveValue("Mở so.json trong sổ cái");
+});
