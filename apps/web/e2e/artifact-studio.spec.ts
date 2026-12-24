@@ -210,3 +210,51 @@ test("slides: Clark writes a deck, the person edits it with the keyboard, presen
   await expect(libraryItems(page).filter({ hasText: "Ra mắt Orb Stage" })).toHaveCount(1, { timeout: 20_000 });
   await shoot(page, "slides-library");
 });
+
+/** A composed surface with a chart over figures the person stated: what Clark makes when asked for a dashboard. */
+const SALES = {
+  title: "Doanh thu quý 4",
+  data: { sales: { rows: [
+    { id: "t10", month: "Tháng 10", revenue: 120 },
+    { id: "t11", month: "Tháng 11", revenue: 168 },
+    { id: "t12", month: "Tháng 12", revenue: 214 },
+  ] } },
+  tables: [{ key: "sales", label: "Doanh thu", columns: [{ key: "month", label: "Tháng", type: "text" }, { key: "revenue", label: "Doanh thu", type: "number" }], roles: { label: "month" } }],
+  layout: { kind: "stack", children: [
+    { kind: "widget", widget: "canvas.bar@1", rows: { table: "sales", value: "revenue" }, props: { title: "Doanh thu theo tháng" } },
+    { kind: "widget", widget: "canvas.table@1", rows: "sales", props: { title: "Bảng doanh thu" } },
+  ] },
+};
+
+test("a dashboard: a composed chart is presented, taken away as CSV, asked to update, and found again", async ({ page }) => {
+  await open(page);
+  await say(page, `bố cục JSON ${JSON.stringify(SALES)}`);
+  await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
+  await page.locator("[data-open-live]").last().click();
+  const tools = page.locator("[data-pin-live] [data-dashboard-tools]");
+  await expect(tools).toBeVisible({ timeout: 30_000 });
+
+  const download = page.waitForEvent("download");
+  await tools.locator("[data-dashboard-export]").click();
+  const csv = readFileSync(await (await download).path(), "utf8").slice(1);
+  expect(csv).toBe("Tháng,Doanh thu\r\nTháng 10,120\r\nTháng 11,168\r\nTháng 12,214\r\n");
+
+  await tools.locator("[data-dashboard-present]").click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement?.hasAttribute("data-dashboard-host") ?? false)).toBe(true);
+  await expect(tools.locator("[data-dashboard-present]")).toHaveText("Dừng trình chiếu");
+  await shoot(page, "dashboard-present");
+  await tools.locator("[data-dashboard-present]").click();
+  await expect.poll(() => page.evaluate(() => document.fullscreenElement === null)).toBe(true);
+
+  // Asking for new figures only drafts the sentence: the person sends it.
+  await tools.locator("[data-dashboard-update]").click();
+  await expect(composer(page)).toHaveValue("Cập nhật số liệu cho dashboard “Doanh thu quý 4” từ nguồn của nó.");
+  await shoot(page, "dashboard");
+  await composer(page).fill("");
+
+  await page.reload();
+  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 20_000 });
+  await say(page, "mở dashboard của tôi");
+  await expect(libraryItems(page).filter({ hasText: "Doanh thu quý 4" })).toHaveCount(1, { timeout: 20_000 });
+  await shoot(page, "dashboard-library");
+});

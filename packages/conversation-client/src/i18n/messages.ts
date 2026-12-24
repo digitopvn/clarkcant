@@ -32,6 +32,7 @@ import { MESSAGES_PHOTO_SERVICE_EN, MESSAGES_PHOTO_SERVICE_VI } from "./messages
 import { MESSAGES_PROVIDERS_EN, MESSAGES_PROVIDERS_VI } from "./messages-providers.ts";
 import { MESSAGES_MODEL_PICKER_EN, MESSAGES_MODEL_PICKER_VI } from "./messages-model-picker.ts";
 import { MESSAGES_SAVED_TOOLS_EN, MESSAGES_SAVED_TOOLS_VI } from "./messages-saved-tools.ts";
+import { MESSAGES_DASHBOARD_EN, MESSAGES_DASHBOARD_VI } from "./messages-dashboard.ts";
 import { MESSAGES_ARTIFACT_LIBRARY_EN, MESSAGES_ARTIFACT_LIBRARY_VI } from "./messages-artifact-library.ts";
 import { MESSAGES_SETTINGS_VI, MESSAGES_SETTINGS_EN } from "./messages-settings.ts";
 import { MESSAGES_SHELL_EN, MESSAGES_SHELL_VI } from "./messages-shell.ts";
@@ -73,6 +74,7 @@ export const MESSAGES_VI = {
   ...MESSAGES_MACHINES_VI,
   ...MESSAGES_PROTECTED_SHOT_VI,
   ...MESSAGES_STAGE_VI,
+  ...MESSAGES_DASHBOARD_VI,
   "settings.title": "Cài đặt",
   "settings.description": "Vài tuỳ chọn. Mọi thứ khác nằm trong hội thoại.",
   "settings.done": "Xong",
@@ -140,6 +142,7 @@ export const MESSAGES_EN = {
   ...MESSAGES_MACHINES_EN,
   ...MESSAGES_PROTECTED_SHOT_EN,
   ...MESSAGES_STAGE_EN,
+  ...MESSAGES_DASHBOARD_EN,
   "settings.title": "Settings",
   "settings.description": "A few preferences. Everything else lives in the conversation.",
   "settings.done": "Done",

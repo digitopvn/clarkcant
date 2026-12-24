@@ -1,4 +1,6 @@
-import { type RefObject, useRef } from "react";
+import { type RefObject, useEffect, useRef } from "react";
+
+import { onDraftRequest } from "../dashboard/draft-request.ts";
 
 import { GatewayError, type GatewayClient, type Timeline } from "../api.ts";
 import type { MessageKey } from "../i18n/messages.ts";
@@ -91,6 +93,8 @@ export function useLibraryHost(deps: LibraryHostDeps): LibraryHost {
     else if (pinned !== undefined) latest.current.applyTimeline(pinned.timeline);
     revealWidget(instanceId);
   };
+
+  useEffect(() => onDraftRequest(prompt), []);
 
   return {
     canShowConversation,
