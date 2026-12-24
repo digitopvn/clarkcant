@@ -126,14 +126,17 @@ const read = (blob: Blob) => readLocalPhoto(blob, new AbortController().signal);
 describe("validating a still PNG before decoding", () => {
   it("rejects mismatched types, oversized files and excessive dimensions", async () => {
     await expect(read(new Blob([png], { type: "image/jpeg" }))).rejects.toThrow("type or size");
-    await expect(read(still(new Uint8Array(8 * 1024 * 1024 + 1)))).rejects.toThrow("type or size");
-    for (const [width, height] of [[8193, 1], [1, 8193], [4096, 4097], [0, 1]] as const) {
+    await expect(read(still(new Uint8Array(25 * 1024 * 1024 + 1)))).rejects.toThrow("type or size");
+    const sized = (width: number, height: number) => {
       const bytes = Buffer.from(png);
       bytes.writeUInt32BE(width, 16);
       bytes.writeUInt32BE(height, 20);
       bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
-      await expect(read(still(bytes))).rejects.toThrow("still PNG");
-    }
+      return read(still(bytes));
+    };
+    for (const [width, height] of [[0, 1], [1, 0], [8192, 8193]] as const) await expect(sized(width, height)).rejects.not.toBeInstanceOf(ManagedPngError);
+    // Larger than an edit holds, and not more than a browser can make smaller, as it does with a JPEG.
+    for (const [width, height] of [[8193, 1], [1, 8193], [4096, 4097]] as const) await expect(sized(width, height)).rejects.toBeInstanceOf(ManagedPngError);
   });
 
   it("rejects broken checksums, truncated chunks, missing pixels and data after IEND", async () => {
@@ -147,13 +150,17 @@ describe("validating a still PNG before decoding", () => {
     }
   });
 
-  it("refuses invalid color depth, missing palettes and nonstandard compression or interlacing", async () => {
-    for (const [offset, value] of [[24, 4], [24, 16], [25, 3], [26, 1], [27, 1], [28, 1], [28, 2]] as const) {
+  it("refuses missing palettes and nonstandard depths, compression or interlacing, and leaves the other standard ones to the browser", async () => {
+    const changed = (offset: number, value: number) => {
       const bytes = Buffer.from(png);
       bytes[offset] = value;
       bytes.writeUInt32BE(crc32(bytes.subarray(12, 29)), 29);
-      await expect(read(still(bytes))).rejects.toThrow("still PNG");
+      return read(still(bytes));
+    };
+    for (const [offset, value] of [[24, 3], [25, 3], [26, 1], [27, 1], [28, 2]] as const) {
+      await expect(changed(offset, value)).rejects.not.toBeInstanceOf(ManagedPngError);
     }
+    for (const [offset, value] of [[24, 4], [24, 16], [28, 1]] as const) await expect(changed(offset, value)).rejects.toBeInstanceOf(ManagedPngError);
   });
 
   it("refuses animation chunks even with a valid checksum", async () => {

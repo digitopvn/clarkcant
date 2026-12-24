@@ -586,7 +586,7 @@ The origin stays with the work it started:
   set to 1. Only the host derives this origin. It binds the instruction, original selection and option ids,
   case-sensitive symbol and relative path, target commit, local project identity and original checkout branch
   and commit. The selection permits at most one task. Clients cannot supply a path or submit this origin to start work.
-- On the welcome screen, **Edit a photo**, a drop or a paste opens a private draft, a PNG or a JPEG. Up to four images and
+- On the welcome screen, **Edit a photo**, a drop or a paste opens a private draft, a PNG, a JPEG or a still WebP. Up to four images and
   their edits stay in this window through setup. This tray never attaches images or opens the microphone.
   Export copies before removing drafts, reloading or closing the window.
 - A picture picked on this device has an edit button in the composer: a PNG, a JPEG or a still WebP, on the node or still
@@ -598,18 +598,20 @@ The origin stays with the work it started:
   screenshot, or with a file that is not a picture attached, the words are a message to Clark. With more than one
   photo, choose one explicitly. In a signed-in browser a picked file waits there until you press Upload. A command typed
   before that stays in the box and says so.
-  Brightness, contrast and the rectangle measured in original
-  pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
+  Brightness, contrast, saturation, the square crop and the rectangle measured in original
+  pixels stay in this client. **Crop square** keeps the pixels outside it: **Undo the crop** brings them back without
+  taking back what was done since. Undo and redo apply to that attachment while it stays in this draft. Export
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
   the edited copy, attach it separately, or mark a part and press **Attach only this area**: it becomes a PNG of its own
   (a JPEG where the PNG would be over 25 MiB, as for the exported copy of a large photo) beside the original, and its chip says what it was cut from. The original still goes with the message until it is
-  removed. A plain PNG is static, noninterlaced and 8-bit, with sRGB or no color profile and without EXIF or an embedded ICC
-  profile, up to 8 MiB, 8,192 pixels per side and 16,777,216 pixels total; its own pixels are edited. A JPEG, a WebP and a PNG
-  with a color profile or EXIF are read as the browser shows them, scaled down to those pixel limits, and are not offered to an
-  image service. The panel says so; export a PNG copy and attach it to use one.
+  removed. Any picture may be up to 25 MiB, so an edited copy can always be
+  opened again. A still 8-bit PNG, noninterlaced, in sRGB or without a color profile and without EXIF, of up to 8,192 pixels per
+  side and 16,777,216 pixels in all, is edited in its own pixels. Every other still PNG, a JPEG and a WebP are read as the
+  browser shows them and scaled down to those pixel limits; the panel says when it was made smaller. A PNG that says it has
+  more than four times that many pixels, a cut-off file and an animation are refused.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
-- **Remove an object** uses an on-device fill for both private drafts and attached PNGs. Draw a tight rectangle or enter its
+- **Remove an object** uses an on-device fill for both private drafts and attached photos. Draw a tight rectangle or enter its
   coordinates, leaving some background outside. **Create preview** starts a local worker that fills the
   rectangle with surrounding colors. It works best on plain backgrounds and cannot identify objects
   automatically. No image leaves the device during the edit and there is no charge. Each photo
@@ -620,29 +622,39 @@ The origin stays with the work it started:
   processing without retry. Dismiss an unconfirmed result before starting a new request. Mark up to
   1,048,576 pixels per fill. A photo retains up to eight fills and 16 MiB of patches across undo and redo.
   If full, export and open a copy to continue without losing the current history.
-- **Remove with an image service** is a second choice in the same place, for attached PNGs whose background is
+- **Remove with an image service** is a second choice in the same place, for attached photos whose background is
   too complex for the on-device fill. It needs a key saved in Settings → AI & Routing → Photo edits. Without one, everything
   on the device still works and the panel says what is missing. Before the first send it names the picture and
-  version, the service, what leaves this machine and the listed price, or says the price is unknown. **Allow and
+  version, the service, what leaves this machine with its size in pixels and bytes, and the listed price, or says the price is unknown. **Allow and
   send** records that once for this service; later edits are one press. The key and the permission can be removed
   in Settings. The edited version and a mask of the marked area leave; the file name, your words and the conversation
-  do not. Only the marked area of what comes back is used. The version it was made from stays as it is and the
+  do not. The service takes PNG, so of a JPEG, a WebP or a PNG only the browser can read, the client makes a PNG copy of the
+  picture as it shows it. Of a cropped photo only what it shows leaves. Of a photo larger than the service takes, mark the object
+  first: only the part around it leaves. Every send, also after the permission, says which of these it is. The copy is made before the question is
+  asked, and exactly those bytes are sent: when the photo or the marked area changed in between, nothing is sent and the
+  panel says so. Only the marked area of what comes back is used. The version it was made from stays as it is and the
   original file never changes.
   You can keep editing, close the editor or start other work meanwhile. A result that arrives later is its own
   version, made from the one that was sent. Compare it, then **Use this version** or **Discard result**. Undo brings back the
   edit that was open before, and refunds nothing. Results are kept on the node until discarded: after a reload or a
-  restart, the photo is listed above the message box until you export or drop it.
+  restart, the photo is listed above the message box until you export or drop it. With the same photo open on two
+  screens, each keeps its own edits. When one discards a result the other is using, the other says that only it still has it.
   An answer that never arrives leaves the outcome unknown. Clark asks the service again by the service's own
   request id when there is one, and never sends the edit again by itself. **Send again** is your decision and says it
   may charge again. The [routes](#photo-edits-through-an-image-service) are the same for every service.
 - **Adjust by voice** is available only for attached photos. It listens for one instruction on the visible revision. Try
-  “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
+  “Brighten this photo”, “Reduce contrast by 20”, “Set brightness to 20”, “Make it black and white”, “Crop it square”, “Show
+  original”, “Show edits”, “Undo” or “Redo”. One sentence may ask for up to four changes: “a bit brighter, more contrast,
+  then crop it square”. They are one step to undo. A sentence with a part that was not understood changes nothing.
   Ordinary wording works in both languages, and Vietnamese may be typed without marks: “make this picture a bit lighter”,
   “ảnh hơi tối, làm sáng lên chút”. The default step is 10, “a little” is 5 and “a lot” is 20. A question about the
-  photo, or a request about the background or another part of a page, is not a photo command. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
-  returns `{ kind: "select-removal", brighten: true }`. This brightens the current edit and opens selection.
-  “Remove the object” opens selection alone. Neither starts processing or adopts a result. Other mixed or
-  unsupported instructions ask for clarification. Stopping the mic leaves the preview and background work in place.
+  photo, or a request about the background or another part of a page, is not a photo command. Sliders stay within −100 to 100. A value
+  beyond that is set to the nearest end, and the answer says the value that was really set. “Brighten this photo and remove the trash can”
+  brightens the current edit and opens selection.
+  “Remove the object” opens selection alone. Neither starts processing or adopts a result. An
+  unsupported instruction asks for clarification. The same sentence typed in the composer, or asked of Clark in the
+  conversation, becomes the same typed edits. Clark carries them out with the app action `photo.edit` (`photoEdits`) on the
+  photo that is open, attached or just sent. Stopping the mic leaves the preview and background work in place.
   The only fields of this `/voice` auth frame are `type`, `token` and `photoEdit: { version: 1, revision }`
   with a fresh UUID. The speech provider receives microphone audio. No picture, prompt history,
   file selection or conversation ID accompanies it. Require `photoEditVersion: 1` and `willRecord: false`
@@ -650,6 +662,11 @@ The origin stays with the work it started:
   and closes without recording a conversation turn. To receive selection suggestions, wait for
   `photoRemovalVersion: 1` in `ready` and send `{ type: "photo-removal", version: 1, revision }` once
   before audio with the same revision. Without mutual support the result stays `clarify`.
+  For everything one sentence asked for, wait for `photoEditsVersion: 2` in `ready` and send
+  `{ type: "photo-edits", version: 2, revision }` in its place. The answer is then
+  `{ type: "photo-edit", version: 2, revision, edits }` with one to four of `adjust` (a step), `set` (a value), `crop` and, last,
+  `select-removal`; or one of `undo`, `redo`, `before`, `after` and `clarify`. A client that does not ask gets one version 1 edit as
+  before, and `clarify` for a sentence version 1 has no words for: never a part of it.
   See [the schema](../packages/contracts/src/voice.ts).
   Apply only while the matching preview is still listening. A manual adjustment, closing or hiding the
   preview, a disconnect or a 30-second timeout ends the request. There is no automatic retry, tool call or export.
@@ -1005,17 +1022,22 @@ refuse the delete route and confirmation with `403 PERSON_ONLY`; agent app inten
 
 One typed request, `ImageEditRequest` in [image-edits.ts](../packages/contracts/src/image-edits.ts), whoever asked for
 it. It names the attached original and the edited version by digest, the marked region, the ordered steps that made
-that version and the size expected back, so nothing that happens later can point it at another picture. The service
+that version and the size expected back, so nothing that happens later can point it at another picture. The input is always
+a PNG. `source.copy.from` says that it is a copy the client made of a picture it shows, and what kind of file the original
+is; `part` says which pixels of that version it holds when it is not all of them, and the marked region lies within it. The node
+reads the original's own kind and size, turned as its EXIF says and scaled as the client does, and compares both with the
+request and with the PNG it was given. When anything differs it sends nothing and answers `409 IMAGE_EDIT_SOURCE_MISMATCH`. The
+copy, the part and the original's kind stay in the edit's record. The service
 sits behind [`ImageEditProvider`](../apps/runtime/src/image-edits/provider.ts); the one adapter so far is
 [FLUX Erase by Black Forest Labs](../apps/runtime/src/image-edits/bfl-erase.ts). It has been tested against a local
 stand-in, not yet against the paid service.
 
 | Method | Path | Body and answer |
 |---|---|---|
-| GET | `/image-edits/provider` | `{ offer, keySaved, allowed, refused }`. `offer` holds the service, what it is sent, its price and its size limit. Never the key |
+| GET | `/image-edits/provider` | `{ offer, keySaved, allowed, refused }`. `offer` holds the service, what it is sent, its price and its size limit. Never the key. With `?copies=1` also `copies: true` on a node that takes a copy and a part; without it, send neither |
 | PUT, DELETE | `/image-edits/key` | `{ provider, value }` to save. A host-owned secret that only that service's adapter reads. **Person-only** |
 | POST | `/image-edits` | `ImageEditRequest` — `202 { edit }`, or `200 { edit }` for a `requestId` sent before, which is not sent again. **Person-only** |
-| GET | `/image-edits?conversation=&attachment=` | `{ edits }`, newest first |
+| GET | `/image-edits?conversation=&attachment=` | `{ edits }`, newest first. Without `copies=1`, those with a copy, a part, a crop or saturation are left out, since an older client cannot read them |
 | GET | `/image-edits/{requestId}` | `{ edit }`: input, region, steps, state, charge and the service's own id |
 | GET | `/image-edits/{requestId}/result` | The finished PNG, checked against its digest |
 | POST | `/image-edits/{requestId}/check` | Asks what became of an unknown outcome and never sends. **Person-only** |
@@ -1044,7 +1066,7 @@ file is [saved-tool-file.ts](../packages/contracts/src/saved-tool-file.ts). Ever
 | POST | `/saved-tools` | Save it. `409 SAVED_TOOL_WORDS_REPEAT_DATA` until every word that repeats a data value is changed or kept by name |
 | POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Each adds a version and changes none. `expectedVersion` is required; `409 SAVED_TOOL_CHANGED` when it is no longer the newest |
 | GET | `/saved-tools/{id}/diff?from=&to=` | What changed between two versions |
-| POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — which column fills which field, example values, and what is still open; stores nothing |
+| POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — which column fills which field, example values, and what is still open; stores nothing. When it cannot open, `reasons` says why as data ([`SavedToolReason`](../packages/contracts/src/saved-tools.ts)) for the client to put in the person's language; `problems` is English text for developers |
 | POST | `/saved-tools/{id}/open` · `/variant` | Open it as a new view in a conversation (once per `requestId`), or save the fit as a tool of its own without the data. `409 SAVED_TOOL_NOT_READY` while a question is open |
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Copy, remove, bring back. A removed tool can be brought back for 30 days; after that it is erased with the next tool saved or removed |
 | GET | `/saved-tools/{id}/export` | The file. `409 SAVED_TOOL_NOT_PORTABLE` names each path, token, personal detail, sample row, code or link in it |

@@ -5,6 +5,7 @@ import {
   type CompositionTable,
   MAX_COMPOSITION_TABLES,
   ROW_ID_FIELD,
+  type SavedToolReason,
   type SavedToolRecipe,
   type SavedToolUnit,
   type SurfaceCompositionSpec,
@@ -160,8 +161,9 @@ export function tablesInUnits(
   sources: NonNullable<SurfaceCompositionSpec["tableSources"]>,
   inputs: SavedToolRecipe["inputs"],
   units: (inputId: string) => ReadonlyMap<string, SavedToolUnit> | undefined,
-): { data: CompositionDataSpec; problems: string[] } {
+): { data: CompositionDataSpec; problems: string[]; reasons: SavedToolReason[] } {
   const problems: string[] = [];
+  const reasons: SavedToolReason[] = [];
   const shifts = new Map<string, Shift>();
   const at = (table: string, field: string): string => `${table}.${field}`;
   for (const table of data.tables) {
@@ -192,11 +194,17 @@ export function tablesInUnits(
     const from = behind(table, expression);
     for (const shift of from.filter(moved)) {
       const other = from.find((entry) => sameUnit(entry.was, shift.was) && !sameUnit(entry.now, shift.now));
-      if (other !== undefined) problems.push(`"${what}" would put amounts in ${unitLabel(shift.now)} and ${unitLabel(other.now)} together`);
+      if (other !== undefined) {
+        problems.push(`"${what}" would put amounts in ${unitLabel(shift.now)} and ${unitLabel(other.now)} together`);
+        reasons.push({ kind: "mixed-units", what, units: [unitLabel(shift.now), unitLabel(other.now)] });
+      }
     }
     if (besideOwnNumber(expression, (node) => behind(table, node).some(moved))) {
       const [shift] = from.filter(moved);
-      if (shift !== undefined) problems.push(`"${what}" holds an amount of its own in ${unitLabel(shift.was)}, so amounts in ${unitLabel(shift.now)} need a rate`);
+      if (shift !== undefined) {
+        problems.push(`"${what}" holds an amount of its own in ${unitLabel(shift.was)}, so amounts in ${unitLabel(shift.now)} need a rate`);
+        reasons.push({ kind: "own-amount", what, units: [unitLabel(shift.was), unitLabel(shift.now)] });
+      }
     }
     return from;
   };
@@ -220,7 +228,7 @@ export function tablesInUnits(
   for (const transform of data.transforms ?? []) {
     for (const expression of [transform.where, ...transform.set.map((set) => set.to)]) if (expression !== undefined) check(transform.name, transform.table, expression);
   }
-  return { data: { ...data, tables }, problems: [...new Set(problems)] };
+  return { data: { ...data, tables }, problems: [...new Set(problems)], reasons };
 }
 
 /* ------------------------------------------------------------------ *
@@ -234,19 +242,21 @@ export function fillTables(request: {
   filled: ReadonlyMap<string, FilledInput>;
   datasetOf: (data: FilledInput) => { datasetId: string };
   locale: AppIntentLocale;
-}): { ok: true; tables?: CompiledTables } | { ok: false; problems: string[] } {
+}): { ok: true; tables?: CompiledTables } | { ok: false; problems: string[]; reasons: SavedToolReason[] } {
   const { recipe, composition, filled } = request;
   const { data, tableSources = [] } = composition;
   if (data === undefined) return { ok: true };
   const inUnits = tablesInUnits(data, tableSources, recipe.inputs, (inputId) => filled.get(inputId)?.units);
-  if (inUnits.problems.length > 0) return { ok: false, problems: inUnits.problems };
+  if (inUnits.problems.length > 0) return { ok: false, problems: inUnits.problems, reasons: inUnits.reasons };
   const rows: Record<string, FilledInput["rows"]> = {};
   const sources: CompiledTables["sources"] = [];
   const problems: string[] = [];
+  const reasons: SavedToolReason[] = [];
   const tables = inUnits.data.tables.map((table): CompositionTable => {
     const given = filled.get(tableSources.find((source) => source.table === table.key)?.ref.slice("input:".length) ?? "");
     if (given === undefined) {
       problems.push(`"${table.label}" has no data`);
+      reasons.push({ kind: "no-data", what: table.label });
       return table;
     }
     rows[table.key] = given.rows;
@@ -264,12 +274,28 @@ export function fillTables(request: {
       })),
     };
   });
-  if (problems.length > 0) return { ok: false, problems };
+  if (problems.length > 0) return { ok: false, problems, reasons };
+  // Checks on the tables as a whole. They name keys, which are no words for the person.
+  const refuse = (found: string[]) => ({ ok: false as const, problems: found, reasons: [{ kind: "cannot-show" as const }] });
   const spec: CompositionDataSpec = { ...inUnits.data, tables };
   const refused = checkCompositionDataSpec(spec, composition.graph?.state);
-  if (refused.length > 0) return { ok: false, problems: refused };
+  if (refused.length > 0) return refuse(refused);
   const mixed = compositionUnitProblems(spec);
-  if (mixed.length > 0) return { ok: false, problems: mixed };
+  if (mixed.length > 0) return refuse(mixed);
   const opened = startCompositionDocument(spec, rows);
-  return opened.ok ? { ok: true, tables: { data: spec, sources, rows } } : { ok: false, problems: opened.problems };
+  const named = opened.ok ? [] : sharedNames(spec, rows);
+  return opened.ok ? { ok: true, tables: { data: spec, sources, rows } } : { ...refuse(opened.problems), ...(named.length > 0 && { reasons: named }) };
+}
+
+/** The first name that two rows of a table share, for each table that has one. */
+function sharedNames({ tables }: CompositionDataSpec, rows: Readonly<Record<string, FilledInput["rows"]>>): SavedToolReason[] {
+  return tables.flatMap(({ key, label, rowId }): SavedToolReason[] => {
+    const seen = new Set<string>();
+    for (const row of rowId === undefined ? [] : rows[key] ?? []) {
+      const value = String(row[rowId!] ?? "");
+      if (value !== "" && seen.has(value)) return [{ kind: "same-name", what: label, value: value.slice(0, 80) }];
+      seen.add(value);
+    }
+    return [];
+  });
 }

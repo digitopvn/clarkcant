@@ -3,9 +3,10 @@ import { describe, expect, it, vi } from "vitest";
 import { type AppIntent, type SavedToolFieldPreview, type SavedToolInputPreview, type SavedToolPreview, type SavedToolRecipe, type SavedToolSummary, writeAmount } from "@clarkcant/contracts";
 
 import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
+import { CATALOGS } from "../src/i18n/messages.ts";
 import { standInName } from "../src/saved-tools/saved-tool-text.ts";
 import { moveWordEdits } from "../src/saved-tools/move-word-edits.ts";
-import { NO_CHOICES, fitOf, readRate, toolDataRequest, withField, withInput, withShownTable } from "../src/saved-tools/tool-data-request.ts";
+import { NO_CHOICES, fitOf, readRate, reasonTexts, toolDataRequest, withField, withInput, withShownTable } from "../src/saved-tools/tool-data-request.ts";
 import { toolsToShow } from "../src/saved-tools/tools-to-show.ts";
 
 /** What the page does with a person's saved tools before anything is drawn. How it looks is for the browser journeys. */
@@ -89,6 +90,27 @@ describe("what fits and what does not", () => {
       ],
     } as unknown as SavedToolPreview;
     expect(fitOf(preview)).toEqual({ fits: 1, total: 3, open: [{ inputId: "one", key: "b", label: "B" }] });
+  });
+});
+
+describe("why a tool cannot open although every column fits", () => {
+  it("is said in the person's language about the part they know by name, never in the node's own words", () => {
+    const reasons: NonNullable<SavedToolPreview["reasons"]> = [
+      { kind: "mixed-units", what: "Thành tiền", units: ["EUR", "VND"] },
+      { kind: "same-name", what: "Kho", value: "q1" },
+      { kind: "cannot-show", what: "Bản đồ" },
+      { kind: "cannot-show" },
+    ];
+    const said = (locale: "vi" | "en") => reasonTexts({ reasons }, (key) => CATALOGS[locale][key]);
+    expect(said("vi")).toEqual([
+      expect.stringContaining("“Thành tiền” sẽ tính chung EUR với VND"),
+      expect.stringContaining("“Kho” có hai dòng cùng tên “q1”"),
+      expect.stringContaining("“Bản đồ” không hiện được dữ liệu này"),
+    ]);
+    expect(said("en")[0]).toContain("“Thành tiền” would count EUR and VND together");
+    expect([...said("vi"), ...said("en")].join(" ")).not.toMatch(/[{}]/u);
+    // A computer that has not been updated gives no reasons. The line above the list still says that nothing was opened.
+    expect(reasonTexts({}, (key) => CATALOGS.vi[key])).toEqual([]);
   });
 });
 

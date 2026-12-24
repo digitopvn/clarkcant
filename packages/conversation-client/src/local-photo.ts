@@ -1,6 +1,6 @@
 import { fitPhoto } from "@clarkcant/contracts";
 
-import { decodePhotoPng, encodePhotoPng, fitsPhoto, ManagedPngError, MAX_FILE_BYTES, MAX_INPUT_BYTES, PngTooLargeError, type Pixels } from "./local-photo-png.ts";
+import { decodePhotoPng, encodePhotoPng, fitsPhoto, ManagedPngError, MAX_FILE_BYTES, PngTooLargeError, type Pixels } from "./local-photo-png.ts";
 import type { PhotoFill } from "./local-photo-removal.ts";
 
 /** Integer pixels in the original image, measured from its top left. */
@@ -21,7 +21,7 @@ type Layer = PhotoAdjustment & { fill?: PhotoFill };
 
 export async function readLocalPhoto(blob: Blob, signal: AbortSignal): Promise<LocalPhoto> {
   signal.throwIfAborted();
-  if (blob.type.split(";")[0]?.trim() !== "image/png" || blob.size > MAX_INPUT_BYTES) {
+  if (blob.type.split(";")[0]?.trim() !== "image/png" || blob.size > MAX_FILE_BYTES) {
     throw new Error("Unsupported photo type or size");
   }
   const bytes = await blob.arrayBuffer();
@@ -46,7 +46,7 @@ async function moves(blob: Blob): Promise<boolean> {
 
 /**
  * A picture to work on. A plain PNG is read byte for byte. What a camera or a tablet's screenshot makes, a JPEG or a PNG
- * with a color profile, or a WebP saved from a page, is read by the browser as it shows it: the right way up, in sRGB, and no larger than an edit holds.
+ * with a color profile, a WebP saved from a page, or a PNG larger than an edit holds, is read by the browser as it shows it: the right way up, in sRGB, and no larger than an edit holds.
  */
 export async function openPicture(blob: Blob, signal: AbortSignal): Promise<LocalPhoto> {
   const type = blob.type.split(";")[0]?.trim();

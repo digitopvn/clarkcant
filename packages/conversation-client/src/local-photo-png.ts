@@ -3,11 +3,12 @@ import { ATTACHMENT_LIMITS, MAX_PHOTO_EDGE, MAX_PHOTO_PIXELS } from "@clarkcant/
 // Canvas stores premultiplied colors. Read and write PNG scanlines directly so even
 // alpha 0 and 1 retain the original RGB bytes outside the selection.
 export type Pixels = Pick<ImageData, "width" | "height" | "data">;
-/** Of an edited copy: what a message can carry. */
+/** What a message can carry, so an edited copy can always be opened again. */
 export const MAX_FILE_BYTES = ATTACHMENT_LIMITS.maxBytes;
-export const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 export const MAX_EDGE = MAX_PHOTO_EDGE;
 export const MAX_PIXELS = MAX_PHOTO_PIXELS;
+/** A small file can say that it is any size. A larger picture than this is not handed to the browser to be made smaller. */
+const MAX_READ_PIXELS = 4 * MAX_PHOTO_PIXELS;
 const signature = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
 const srgbChromaticities = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000];
 
@@ -21,7 +22,10 @@ function invalid(): never {
   throw new Error(UNREADABLE);
 }
 
-/** A complete still PNG with a color profile or a camera's notes. Only a browser turns it into the colors it shows. */
+/**
+ * A complete still PNG that is not read here byte for byte: it has a color profile or a camera's notes, is stored another
+ * way, or is larger than an edit holds. Only a browser turns it into the colors it shows.
+ */
 export class ManagedPngError extends Error {
   constructor() {
     super(UNREADABLE);
@@ -49,14 +53,16 @@ function crc32(bytes: Uint8Array, start: number, end: number): number {
 function parsePng(buffer: ArrayBuffer) {
   const view = new DataView(buffer);
   const bytes = new Uint8Array(buffer);
-  if (bytes.length < 45 || bytes.length > MAX_INPUT_BYTES || !signature.every((v, i) => bytes[i] === v) ||
+  if (bytes.length < 45 || bytes.length > MAX_FILE_BYTES || !signature.every((v, i) => bytes[i] === v) ||
     view.getUint32(8) !== 13 || view.getUint32(12) !== 0x49484452) invalid();
   const width = view.getUint32(16);
   const height = view.getUint32(20);
   const color = bytes[25]!;
   const channels = [1, 0, 3, 1, 2, 0, 4][color];
-  if (!fitsPhoto(width, height) || !channels || bytes[24] !== 8 ||
-    bytes[26] !== 0 || bytes[27] !== 0 || bytes[28] !== 0) invalid();
+  const depth = bytes[24]!;
+  const interlaced = bytes[28]!;
+  if (!width || !height || width * height > MAX_READ_PIXELS || !channels || ![1, 2, 4, 8, 16].includes(depth) ||
+    bytes[26] !== 0 || bytes[27] !== 0 || interlaced > 1) invalid();
 
   let palette: Uint8Array | undefined;
   let transparency: Uint8Array | undefined;
@@ -64,7 +70,7 @@ function parsePng(buffer: ArrayBuffer) {
   // Coalesce into one bounded buffer even if the source splits IDAT into tiny chunks.
   const compressed = new Uint8Array(bytes.length);
   let length: number | undefined;
-  let managed = false;
+  let managed = depth !== 8 || interlaced === 1 || !fitsPhoto(width, height);
   let previous = "";
   for (let start = 8; start + 12 <= bytes.length;) {
     const size = view.getUint32(start);
@@ -79,10 +85,11 @@ function parsePng(buffer: ArrayBuffer) {
         break;
       case "sRGB": case "gAMA": case "cHRM": case "cICP":
         if (profiles.has(kind) || palette || length !== undefined) invalid();
-        if (kind === "sRGB" && (size !== 1 || chunk[0]! > 3)) invalid();
-        if (kind === "gAMA" && (size !== 4 || view.getUint32(pos) !== 45455)) invalid();
-        if (kind === "cHRM" && (size !== 32 || srgbChromaticities.some((v, i) => view.getUint32(pos + i * 4) !== v))) invalid();
-        if (kind === "cICP" && (size !== 4 || view.getUint32(pos) !== 0x010d0001)) invalid();
+        if (kind === "sRGB" && chunk[0]! > 3) invalid();
+        if (size !== { sRGB: 1, gAMA: 4, cHRM: 32, cICP: 4 }[kind]) invalid();
+        // Any other color space than sRGB is the browser's to read.
+        if ((kind === "gAMA" && view.getUint32(pos) !== 45455) || (kind === "cICP" && view.getUint32(pos) !== 0x010d0001) ||
+          (kind === "cHRM" && srgbChromaticities.some((v, i) => view.getUint32(pos + i * 4) !== v))) managed = true;
         profiles.add(kind);
         break;
       case "PLTE":
@@ -93,7 +100,7 @@ function parsePng(buffer: ArrayBuffer) {
       case "tRNS":
         if (transparency || length !== undefined || color === 4 || color === 6 ||
           (color === 3 ? !palette || !size || size > palette.length / 3 :
-            size !== channels * 2 || chunk.some((v, i) => i % 2 === 0 && v !== 0))) invalid();
+            size !== channels * 2 || (depth === 8 && chunk.some((v, i) => i % 2 === 0 && v !== 0)))) invalid();
         transparency = chunk;
         break;
       case "IDAT":

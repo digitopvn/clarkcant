@@ -326,7 +326,9 @@ export const imageEditSetupSchema = z.strictObject({
 export type ImageEditSetup = z.infer<typeof imageEditSetupSchema>;
 
 /** Whether a kept edit has something a page from before copies and parts cannot read. */
-export function usesCopiesOrParts({ source, part, transformations }: Pick<ImageEditView, "source" | "part" | "transformations">): boolean {
+export function usesCopiesOrParts({ source, part, transformations }: Pick<ImageEditView, "part" | "transformations"> & {
+  source: Pick<ImageEditSource, "copy">;
+}): boolean {
   return source.copy !== undefined || part !== undefined || transformations.some((step) =>
     step.kind === "adjust" ? step.saturation !== undefined || step.crop !== undefined : step.kind === "provider-edit" && step.part !== undefined);
 }

@@ -249,6 +249,24 @@ describe("following one request", () => {
     expect(node.posts).toHaveLength(1);
   });
 
+  it("says that a result was dropped on another screen when it is wanted here, and stays quiet when the node is only away", async () => {
+    for (const [cause, told] of [[new GatewayError(409, "IMAGE_EDIT_NO_RESULT", "gone"), 1], [new TypeError("fetch failed"), 0]] as const) {
+      const { node, client } = fakeNode();
+      const job = new PhotoServiceJob();
+      job.start(client, [start], input(start, 0), context);
+      await vi.waitFor(() => expect(node.posts).toHaveLength(1));
+      node.end(node.posts[0]!, { state: "ready" });
+      await settled(job, "ready");
+      const gone = vi.fn();
+      const decideImageEdit = vi.fn(() => Promise.reject(cause));
+      job.settle({ ...client, decideImageEdit }, "adopted", gone);
+      await vi.waitFor(() => expect(decideImageEdit).toHaveBeenCalledOnce());
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(gone).toHaveBeenCalledTimes(told);
+      expect(job.read().phase).toBe("idle");
+    }
+  });
+
   it("repeats only the same request when the node does not answer, and says the page is offline meanwhile", async () => {
     const { node, client } = fakeNode();
     node.down = true;

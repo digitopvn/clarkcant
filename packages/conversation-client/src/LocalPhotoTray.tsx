@@ -3,14 +3,11 @@ import { useCallback, useEffect, useRef, useState, type ClipboardEvent as ReactC
 import { nameForPastedFile } from "./attachments.ts";
 import { requestWindowMode } from "./desktop-compact.ts";
 import { useT } from "./i18n/locale-context.tsx";
-import { LocalPhotoEditor, type LocalPhotoDraft, type PhotoHistories } from "./LocalPhotoEditor.tsx";
-import { MAX_FILE_BYTES, MAX_INPUT_BYTES } from "./local-photo-png.ts";
+import { LocalPhotoEditor, opensAsPhoto, type LocalPhotoDraft, type PhotoHistories } from "./LocalPhotoEditor.tsx";
+import { MAX_FILE_BYTES } from "./local-photo-png.ts";
 import { openPicture } from "./local-photo.ts";
 
 const MAX_DRAFTS = 4;
-
-/** What the editor opens, and how large each may be. A camera's photo is a JPEG, which the editor makes smaller itself. */
-const MAX_BYTES: Partial<Record<string, number>> = { "image/png": MAX_INPUT_BYTES, "image/jpeg": MAX_FILE_BYTES };
 
 interface Drafts {
   items: LocalPhotoDraft[];
@@ -28,7 +25,7 @@ export function useLocalPhotos() {
   const add = useCallback(async (files: readonly File[], open = true) => {
     if (!files.length) return;
     let valid = files.length <= MAX_DRAFTS &&
-      files.every((file) => file.size > 0 && file.size <= (MAX_BYTES[file.type] ?? 0));
+      files.every((file) => file.size > 0 && file.size <= MAX_FILE_BYTES && opensAsPhoto(file.type));
     if (valid && !open) {
       // The editor normally validates the picture. If it cannot open, check before promising recovery.
       const { signal } = new AbortController();
@@ -125,7 +122,7 @@ export function LocalPhotoTray({ photos, compact = false }: { photos: LocalPhoto
   };
   return (
     <div className="cc-local-photos" data-local-photos={items.length} {...photos.zone}>
-      <input hidden ref={input} type="file" accept={Object.keys(MAX_BYTES).join(",")} multiple
+      <input hidden ref={input} type="file" accept="image/png,image/jpeg,image/webp" multiple
         onChange={(event) => {
           void add(Array.from(event.currentTarget.files ?? []));
           event.currentTarget.value = "";

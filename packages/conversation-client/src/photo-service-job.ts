@@ -165,13 +165,27 @@ export class PhotoServiceJob {
     }
   }
 
-  /** The person's decision. It ends the waiting here at once; the node records it, and frees a result nobody wants. */
-  settle(client: PhotoServiceClient, decision: "adopted" | "discarded"): void {
+  /**
+   * The person's decision. It ends the waiting here at once; the node records it, and frees a result nobody wants.
+   * `gone` is called when they wanted it and the node no longer has it.
+   */
+  settle(client: PhotoServiceClient, decision: "adopted" | "discarded", gone?: () => void): void {
     const { state } = this;
     this.current = undefined;
     this.notify({ phase: "idle" });
     if (state.phase === "idle" || state.phase === "refused" || (state.phase === "working" && !state.view)) return;
     // A decision the node did not hear leaves the edit offered again next time, which loses nothing.
-    void client.decideImageEdit(state.requestId, decision).catch(() => undefined);
+    if (decision === "adopted") keepServiceResult(client, state.requestId, gone);
+    else void client.decideImageEdit(state.requestId, decision).catch(() => undefined);
   }
+}
+
+/**
+ * Tell the node that a result is in use, so a reload leads back to it. `gone` hears that it was dropped meanwhile, on
+ * another screen that has the same photo open: this page still shows it, and is then the only place that has it.
+ */
+export function keepServiceResult(client: PhotoServiceClient, requestId: string, gone?: () => void): void {
+  client.decideImageEdit(requestId, "adopted").catch((cause: unknown) => {
+    if (cause instanceof GatewayError && cause.code === "IMAGE_EDIT_NO_RESULT") gone?.();
+  });
 }

@@ -598,7 +598,7 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   nguồn tác vụ này. Máy gắn lệnh với mã lựa chọn ban đầu, mã phương án, tên phân biệt hoa thường, đường dẫn
   tương đối, commit đích, định danh dự án và nhánh cùng commit đang mở ở thư mục gốc. Mỗi lựa chọn tạo tối đa
   một tác vụ. Máy khách không thể truyền đường dẫn hoặc gửi nguồn tác vụ này để bắt đầu công việc.
-- Trên màn hình chào, chọn **Chỉnh một tấm ảnh**, thả hoặc dán ảnh PNG hay JPEG để mở bản nháp riêng tư. Cửa sổ này giữ
+- Trên màn hình chào, chọn **Chỉnh một tấm ảnh**, thả hoặc dán ảnh PNG, JPEG hay WebP tĩnh để mở bản nháp riêng tư. Cửa sổ này giữ
   tối đa bốn ảnh cùng các chỉnh sửa trong lúc thiết lập. Khay này không đính kèm ảnh hay mở micro.
   Hãy xuất bản sao trước khi bỏ ảnh, tải lại trang hoặc đóng cửa sổ.
 - Ảnh chọn từ thiết bị này có nút chỉnh sửa trong ô soạn tin: PNG, JPEG hoặc WebP tĩnh, đã ở trên node hay còn chờ trong
@@ -610,19 +610,20 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   ảnh chụp màn hình, hoặc khi có đính kèm tệp không phải ảnh, câu đó là tin nhắn gửi Clark. Nếu có nhiều ảnh, hãy chọn
   ảnh cụ thể. Trong trình duyệt đã đăng nhập, tệp vừa chọn nằm lại ở đó cho tới khi bạn bấm Tải lên. Lệnh gõ trước lúc
   đó vẫn nằm trong ô soạn kèm lời nhắc.
-  Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
-  trên thiết bị này. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
+  Độ sáng, độ tương phản, độ bão hòa, phần cắt vuông và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
+  trên thiết bị này. **Cắt vuông** vẫn giữ các pixel bên ngoài: **Bỏ cắt** đưa chúng trở lại mà không mất những gì đã chỉnh
+  sau đó. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
   Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
   bản đã chỉnh, hãy đính kèm riêng bản sao, hoặc khoanh một phần rồi bấm **Đính kèm riêng vùng này**: phần đó thành một
-  tệp PNG riêng (hoặc JPEG nếu PNG vượt quá 25 MiB, bản sao xuất ra của ảnh lớn cũng vậy) cạnh ảnh gốc, có ghi cắt từ ảnh nào. Ảnh gốc vẫn đi cùng tin nhắn cho tới khi bạn bỏ ra. PNG thường là PNG
-  tĩnh 8 bit, không xen kẽ, màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC, tối đa 8 MiB, 8.192 pixel mỗi
-  cạnh và 16.777.216 pixel tổng cộng; phần sửa làm trên chính pixel của tệp. JPEG, WebP và PNG có hồ sơ màu hoặc EXIF được
-  đọc đúng như trình duyệt hiển thị, thu nhỏ cho vừa các giới hạn pixel đó, và không gửi được tới dịch vụ ảnh. Khung chỉnh
-  ảnh nói rõ điều này; muốn dùng dịch vụ, hãy xuất bản sao PNG rồi đính kèm bản sao.
+  tệp PNG riêng (hoặc JPEG nếu PNG vượt quá 25 MiB, bản sao xuất ra của ảnh lớn cũng vậy) cạnh ảnh gốc, có ghi cắt từ ảnh nào. Ảnh gốc vẫn đi cùng tin nhắn cho tới khi bạn bỏ ra. Ảnh nào cũng được tới 25 MiB, nên bản sao đã
+  chỉnh luôn mở lại được. PNG tĩnh 8 bit, không xen kẽ, màu sRGB hoặc không gắn thông tin màu, không có EXIF, tối đa 8.192 pixel
+  mỗi cạnh và 16.777.216 pixel tổng cộng được chỉnh trên chính pixel của tệp. Mọi PNG tĩnh khác, JPEG và WebP được đọc đúng
+  như trình duyệt hiển thị và thu nhỏ cho vừa các giới hạn pixel đó; khung chỉnh ảnh nói rõ khi ảnh bị thu nhỏ. PNG tự ghi
+  kích thước gấp hơn bốn lần giới hạn đó, tệp bị cụt và ảnh động bị từ chối.
   Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
   Bản desktop cũ hoặc nơi lưu không hỗ trợ thao tác này sẽ từ chối lưu. Khi dùng trình duyệt,
   tệp được tải xuống theo cài đặt của trình duyệt.
-- **Xóa vật thể** chạy trên thiết bị cho cả ảnh nháp riêng tư và PNG đính kèm. Khoanh sát vật thể hoặc nhập tọa độ,
+- **Xóa vật thể** chạy trên thiết bị cho cả ảnh nháp riêng tư và ảnh đính kèm. Khoanh sát vật thể hoặc nhập tọa độ,
   chừa một phần nền bên ngoài. **Tạo bản xem thử** bắt đầu lấp vùng khoanh bằng màu xung quanh trong
   tiến trình nền. Công cụ phù hợp với nền đơn giản và chưa tự nhận diện vật thể. Quá trình chỉnh không
   gửi ảnh ra ngoài và không tính phí. Kết quả được giữ riêng theo từng ảnh, gắn với mã băm tệp gốc,
@@ -633,28 +634,38 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Nếu chưa xác nhận được kết quả, đóng thông báo trước khi tạo yêu cầu mới.
   Mỗi lần khoanh tối đa 1.048.576 điểm ảnh. Mỗi ảnh giữ tối đa tám lần lấp vùng và 16 MiB dữ liệu vùng
   đã lấp, tính cả hoàn tác và làm lại. Khi đầy, xuất rồi mở bản sao để tiếp tục và giữ nguyên lịch sử cũ.
-- **Xóa bằng dịch vụ ảnh** là lựa chọn thứ hai ở cùng chỗ, dành cho PNG đính kèm có nền quá phức tạp với cách lấp
+- **Xóa bằng dịch vụ ảnh** là lựa chọn thứ hai ở cùng chỗ, dành cho ảnh đính kèm có nền quá phức tạp với cách lấp
   trên thiết bị. Bạn cần lưu key trong Cài đặt → AI & Định tuyến → Chỉnh ảnh. Khi chưa có key, mọi thao tác trên thiết bị vẫn
   dùng được và khung này nói rõ còn thiếu gì. Trước lần gửi đầu tiên, khung nêu ảnh và phiên bản, dịch vụ nhận,
-  những gì rời khỏi máy và giá niêm yết, hoặc nói là chưa biết giá. **Cho phép và gửi** ghi nhận một lần cho dịch
+  những gì rời khỏi máy kèm kích thước và dung lượng, và giá niêm yết, hoặc nói là chưa biết giá. **Cho phép và gửi** ghi nhận một lần cho dịch
   vụ này, các lần sau chỉ cần một lần bấm. Bạn có thể xóa key và tắt quyền trong Cài đặt. Bản ảnh đang chỉnh và mặt nạ
-  của vùng đã khoanh được gửi đi. Tên tệp, lời của bạn và cuộc trò chuyện thì không. Clark chỉ dùng phần nằm trong
+  của vùng đã khoanh được gửi đi. Tên tệp, lời của bạn và cuộc trò chuyện thì không. Dịch vụ nhận PNG, nên với
+  JPEG, WebP hoặc PNG chỉ trình duyệt đọc được, ứng dụng tạo một bản sao PNG của ảnh đúng như đang hiện. Ảnh đã cắt chỉ gửi
+  phần đang hiện. Với ảnh lớn hơn cỡ dịch vụ nhận, hãy khoanh vật thể trước: chỉ phần quanh đó rời khỏi máy. Lần gửi nào,
+  kể cả sau khi đã cho phép, cũng nói rõ là trường hợp nào. Bản sao được tạo trước khi hỏi, và đúng những byte đó được gửi:
+  nếu ảnh hay vùng khoanh thay đổi giữa chừng thì không gửi gì và khung nói rõ điều đó. Clark chỉ dùng phần nằm trong
   vùng khoanh của ảnh trả về. Phiên bản đã gửi được giữ nguyên và tệp gốc không bao giờ thay đổi.
   Trong lúc chờ, bạn cứ chỉnh tiếp, đóng trình chỉnh ảnh hoặc làm việc khác. Kết quả đến muộn là một phiên bản
   riêng, tạo từ đúng bản đã gửi. Hãy so sánh rồi chọn **Dùng bản này** hoặc **Bỏ kết quả**. Hoàn tác đưa về bản đang chỉnh
   trước đó và không hoàn lại phí. Node giữ kết quả cho tới khi bạn bỏ: sau khi tải lại trang hoặc khởi động lại, ảnh
-  được liệt kê phía trên ô nhắn tin cho tới khi bạn xuất hoặc bỏ.
+  được liệt kê phía trên ô nhắn tin cho tới khi bạn xuất hoặc bỏ. Khi mở cùng một ảnh trên hai màn hình, mỗi màn hình giữ
+  chỉnh sửa riêng. Nếu một bên bỏ kết quả mà bên kia đang dùng, bên kia báo rằng chỉ còn ở đó giữ kết quả.
   Nếu không nhận được trả lời, kết quả được ghi là chưa rõ. Clark hỏi lại dịch vụ bằng mã yêu cầu của chính dịch
   vụ khi có mã, và không bao giờ tự gửi lại. **Gửi lại** là quyết định của bạn và nút này nói rõ có thể bị tính phí lần nữa.
   Các [route](#chỉnh-ảnh-qua-dịch-vụ-ảnh) giống nhau với mọi dịch vụ.
 - **Chỉnh bằng giọng nói** chỉ dùng cho ảnh đính kèm. Tính năng này nghe một lệnh cho bản đang xem. Thử nói
-  “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Xem ảnh gốc”, “Xem bản sửa”, “Hoàn tác” hoặc “Làm lại”.
+  “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Đặt độ sáng 20”, “Độ bão hòa về 0”, “Cắt vuông”, “Xem ảnh gốc”, “Xem bản
+  sửa”, “Hoàn tác” hoặc “Làm lại”. Một câu có thể yêu cầu tới bốn thay đổi: “sáng hơn một chút, tăng tương phản rồi cắt
+  vuông”. Cả câu là một bước hoàn tác. Câu có phần chưa hiểu thì không thay đổi gì.
   Cách nói thường ngày đều dùng được ở cả hai ngôn ngữ, và tiếng Việt gõ không dấu cũng được: “ảnh hơi tối, làm sáng lên
   chút”, “make this picture a bit lighter”. Mức thay đổi mặc định là 10, “một chút” là 5, “thật nhiều” là 20. Câu hỏi về
-  bức ảnh, hay yêu cầu về nền hoặc phần khác của trang, không phải lệnh chỉnh ảnh. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
-  bên cạnh” trả về `{ kind: "select-removal", brighten: true }`, tăng độ sáng và mở công cụ khoanh vùng.
+  bức ảnh, hay yêu cầu về nền hoặc phần khác của trang, không phải lệnh chỉnh ảnh. Thanh trượt có giới hạn từ −100 đến 100. Giá trị vượt quá được đưa về
+  đầu gần nhất, và câu trả lời nói đúng giá trị đã đặt. “Làm sáng ảnh này, xoá thùng rác bên cạnh” tăng độ sáng và mở công cụ
+  khoanh vùng.
   “Xóa vật thể” chỉ mở công cụ khoanh vùng. Cả hai lệnh đều chưa chạy xử lý hoặc áp dụng kết quả.
-  Với lệnh ghép khác hoặc lệnh chưa hỗ trợ, Clark sẽ hỏi lại. Dừng mic vẫn giữ bản xem trước và công việc nền.
+  Với lệnh chưa hỗ trợ, Clark sẽ hỏi lại. Cùng câu đó khi gõ trong ô soạn, hoặc khi nhờ Clark trong hội thoại, trở thành
+  cùng các chỉnh sửa có kiểu. Clark thực hiện bằng thao tác ứng dụng `photo.edit` (`photoEdits`) trên ảnh đang mở, đang đính
+  kèm hoặc vừa gửi. Dừng mic vẫn giữ bản xem trước và công việc nền.
   Frame xác thực `/voice` chỉ có `type`, `token` và `photoEdit: { version: 1, revision }` với UUID mới.
   Dịch vụ nhận dạng nhận âm thanh từ mic. Yêu cầu không kèm ảnh, lịch sử trò chuyện, danh sách tệp
   hay mã hội thoại. Chỉ mở mic khi `ready` có `photoEditVersion: 1` và `willRecord: false`.
@@ -662,6 +673,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   lượt hội thoại. Muốn nhận gợi ý khoanh vùng, đợi `photoRemovalVersion: 1` trong `ready` rồi gửi
   `{ type: "photo-removal", version: 1, revision }` đúng một lần với cùng mã phiên bản trước khi gửi
   âm thanh. Nếu một bên chưa hỗ trợ, kết quả vẫn là `clarify`.
+  Muốn nhận mọi thứ trong một câu, đợi `photoEditsVersion: 2` trong `ready` rồi gửi
+  `{ type: "photo-edits", version: 2, revision }` thay cho frame đó. Câu trả lời khi ấy là
+  `{ type: "photo-edit", version: 2, revision, edits }` với một đến bốn mục `adjust` (tăng giảm), `set` (đặt giá trị), `crop` và,
+  ở cuối, `select-removal`; hoặc một trong `undo`, `redo`, `before`, `after` và `clarify`. Client không yêu cầu vẫn nhận một lệnh
+  phiên bản 1 như trước, và nhận `clarify` với câu mà phiên bản 1 không diễn đạt được: không bao giờ chỉ nhận một phần.
   Xem [cấu trúc dữ liệu](../packages/contracts/src/voice.ts). Chỉ áp dụng kết quả khi
   bản xem trước tương ứng vẫn đang nghe. Chỉnh thủ công, đóng hoặc ẩn bản xem trước, mất kết nối
   hoặc hết 30 giây đều dừng yêu cầu. Không tự thử lại, gọi công cụ hay xuất ảnh.
@@ -1031,17 +1047,22 @@ cùng route xác nhận bằng `403 PERSON_ONLY`; app intent do agent yêu cầu
 
 Mọi nơi yêu cầu đều dùng một cấu trúc `ImageEditRequest` trong [image-edits.ts](../packages/contracts/src/image-edits.ts).
 Yêu cầu ghi mã băm của ảnh gốc đã đính kèm và của phiên bản đang chỉnh, vùng khoanh, các bước theo thứ tự đã tạo ra phiên
-bản đó và kích thước ảnh cần nhận về, nên việc xảy ra sau đó không thể chuyển yêu cầu sang ảnh khác. Dịch vụ nằm sau
+bản đó và kích thước ảnh cần nhận về, nên việc xảy ra sau đó không thể chuyển yêu cầu sang ảnh khác. Đầu vào luôn là PNG.
+`source.copy.from` cho biết đó là bản sao do client tạo từ ảnh đang hiện, và tệp gốc thuộc loại nào; `part` cho biết bản đó
+chứa những pixel nào của phiên bản khi không phải tất cả, và vùng khoanh nằm trong đó. Node tự đọc loại và kích thước của
+tệp gốc, xoay theo EXIF và thu nhỏ giống client, rồi đối chiếu cả hai với yêu cầu và với PNG nhận được. Khi có gì không
+khớp, node không gửi gì và trả lời `409 IMAGE_EDIT_SOURCE_MISMATCH`. Bản sao, phần ảnh và loại tệp gốc được giữ trong bản ghi
+của lần chỉnh. Dịch vụ nằm sau
 [`ImageEditProvider`](../apps/runtime/src/image-edits/provider.ts). Adapter duy nhất hiện có là
 [FLUX Erase của Black Forest Labs](../apps/runtime/src/image-edits/bfl-erase.ts), đã kiểm thử với máy chủ giả lập cục bộ và
 chưa chạy với dịch vụ trả phí.
 
 | Method | Path | Body và câu trả lời |
 |---|---|---|
-| GET | `/image-edits/provider` | `{ offer, keySaved, allowed, refused }`. `offer` gồm dịch vụ, dữ liệu được gửi, giá và giới hạn kích thước. Không bao giờ có key |
+| GET | `/image-edits/provider` | `{ offer, keySaved, allowed, refused }`. `offer` gồm dịch vụ, dữ liệu được gửi, giá và giới hạn kích thước. Không bao giờ có key. Với `?copies=1`, node nhận được bản sao và một phần ảnh trả thêm `copies: true`; nếu không có thì đừng gửi hai loại đó |
 | PUT, DELETE | `/image-edits/key` | `{ provider, value }` để lưu. Đây là secret của host, chỉ adapter của dịch vụ đó đọc được. **Chỉ người dùng** |
 | POST | `/image-edits` | `ImageEditRequest` — `202 { edit }`, hoặc `200 { edit }` khi `requestId` đã gửi trước đó và không được gửi lại. **Chỉ người dùng** |
-| GET | `/image-edits?conversation=&attachment=` | `{ edits }`, mới nhất trước |
+| GET | `/image-edits?conversation=&attachment=` | `{ edits }`, mới nhất trước. Khi thiếu `copies=1`, các lần chỉnh có bản sao, một phần ảnh, phần cắt hay độ bão hòa được bỏ ra vì client cũ không đọc được |
 | GET | `/image-edits/{requestId}` | `{ edit }`: đầu vào, vùng, các bước, trạng thái, phí và mã yêu cầu của dịch vụ |
 | GET | `/image-edits/{requestId}/result` | Ảnh PNG kết quả, đã đối chiếu mã băm |
 | POST | `/image-edits/{requestId}/check` | Hỏi lại một kết quả chưa rõ, không bao giờ gửi lại ảnh. **Chỉ người dùng** |
@@ -1071,7 +1092,7 @@ người dùng mở với dữ liệu khác. Nội dung gửi và câu trả l�
 | POST | `/saved-tools` | Lưu. `409 SAVED_TOOL_WORDS_REPEAT_DATA` cho đến khi mỗi từ lặp lại giá trị dữ liệu được sửa hoặc được chọn giữ |
 | POST | `/saved-tools/{id}/versions` · `/restore` · `/undo` | Mỗi lệnh thêm một phiên bản và không sửa phiên bản nào. Bắt buộc có `expectedVersion`; `409 SAVED_TOOL_CHANGED` khi đó không còn là phiên bản mới nhất |
 | GET | `/saved-tools/{id}/diff?from=&to=` | Hai phiên bản khác nhau ở đâu |
-| POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — cột nào vào trường nào, giá trị ví dụ, và còn gì chưa rõ; không lưu gì |
+| POST | `/saved-tools/{id}/preview` | `{ sources, bindings?, words?, allow? }` — cột nào vào trường nào, giá trị ví dụ, và còn gì chưa rõ; không lưu gì. Khi không mở được, `reasons` nêu lý do dưới dạng dữ liệu ([`SavedToolReason`](../packages/contracts/src/saved-tools.ts)) để client viết bằng ngôn ngữ của người dùng; `problems` là chữ tiếng Anh cho lập trình viên |
 | POST | `/saved-tools/{id}/open` · `/variant` | Mở thành một view mới trong cuộc trò chuyện (một lần cho mỗi `requestId`), hoặc lưu cách khớp thành công cụ riêng không kèm dữ liệu. `409 SAVED_TOOL_NOT_READY` khi còn câu hỏi |
 | POST | `/saved-tools/{id}/clone` · `/undelete`; DELETE `/saved-tools/{id}` | Nhân bản, xoá, lấy lại. Công cụ đã xoá lấy lại được trong 30 ngày; sau đó nó bị xoá hẳn khi có công cụ khác được lưu hoặc xoá |
 | GET | `/saved-tools/{id}/export` | Tệp công cụ. `409 SAVED_TOOL_NOT_PORTABLE` nêu từng đường dẫn, token, thông tin cá nhân, dòng mẫu, mã hoặc liên kết trong đó |

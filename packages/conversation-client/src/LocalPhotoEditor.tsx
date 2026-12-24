@@ -18,7 +18,7 @@ import { offerPhotoEdits } from "./photo-commands.ts";
 import { changesPicture, editLook, lookOf, sameLook, type PhotoLook, type PhotoOutcome } from "./photo-edits.ts";
 import type { PhotoCopy } from "./photo-service-copy.ts";
 import { serviceRequestsIn, type ServiceRequestContext } from "./photo-service-edit.ts";
-import { PhotoServiceJob, type PhotoServiceClient } from "./photo-service-job.ts";
+import { keepServiceResult, PhotoServiceJob, type PhotoServiceClient } from "./photo-service-job.ts";
 import { EARLIER_VERSION, restoreServiceEdit } from "./photo-service-restore.ts";
 import { PhotoServiceOffer, PhotoServiceStatus, ServiceCharge, usePhotoServiceSetup } from "./PhotoServicePanel.tsx";
 import type { AddedFile } from "./use-attachment-composer.ts";
@@ -199,6 +199,7 @@ function Adjustments({
   };
   const versionName = (revision: number): string => revision === EARLIER_VERSION ? t("photo.service.earlier") :
     revision ? fillMessage(t("photo.revision"), { n: revision }) : t("photo.source");
+  const onlyHere = () => { if (mounted.current) setNotice(t("photo.service.onlyHere")); };
   /** Steps through the versions. Leaving a service's result behind says so, because its charge stays. */
   const go = (by: -1 | 1): string => {
     slide.current = undefined;
@@ -211,7 +212,7 @@ function Adjustments({
     const left = [...here].filter((id) => !there.has(id));
     // The node remembers which results are in use, so a reload shows the same picture this does.
     for (const id of left) void service?.client.decideImageEdit(id, "open").catch(() => undefined);
-    for (const id of there) if (!here.has(id)) void service?.client.decideImageEdit(id, "adopted").catch(() => undefined);
+    for (const id of there) if (service && !here.has(id)) keepServiceResult(service.client, id, onlyHere);
     setHistory({ ...history, current: next });
     const said = left.length ? t("photo.service.undone") : "";
     setNotice(said);
@@ -314,7 +315,7 @@ function Adjustments({
   };
   const settle = (decision: "adopted" | "discarded") => {
     setComparing(false);
-    if (service && remote.phase !== "idle") history.service.settle(service.client, decision);
+    if (service && remote.phase !== "idle") history.service.settle(service.client, decision, onlyHere);
     else history.job.discard();
   };
   // A panel that ends takes the pressed button with it. Focus stays among the photo's tools instead of leaving the dialog.

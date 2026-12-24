@@ -658,7 +658,13 @@ test.describe("with a service", () => {
     await expect.poll(() => service.submissions.length).toBe(1);
     const { image } = service.submissions[0]!;
     expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([2000, 2000]);
-    await editor.locator("[data-photo-result] [data-photo-adopt]").click({ timeout: 30_000 });
+    const result = editor.locator("[data-photo-result]");
+    await expect(result).toBeVisible({ timeout: 30_000 });
+    // Meanwhile it is discarded on another screen that has the photo open. It is still here, and only here.
+    const requestId = await result.getAttribute("data-photo-result");
+    expect((await api(`/image-edits/${requestId!}/decision`, { method: "POST", body: { decision: "discarded" } })).ok).toBe(true);
+    await result.locator("[data-photo-adopt]").click();
+    await expect(editor.getByText("chỉ còn trong cửa sổ này")).toBeVisible();
     await expect(editor.locator("[data-photo-size]")).toHaveText("2400 × 2000");
     await near(page, 2050 / width, 1550 / height, GREEN);
     // Neither what lies beyond the part nor what the service redrew around the mark is touched.
