@@ -80,6 +80,19 @@ export function spendSignInCode(db: Database, codeHash: string, at: Instant): Si
   return { ok: true, principalId: row.principal_id, workspaceId: row.workspace_id, label: row.label ?? undefined };
 }
 
+/** What became of a code, for whoever made it. Asking spends nothing. */
+export function signInCodeState(db: Database, codeHash: string, at: Instant): "waiting" | "used" | "expired" | undefined {
+  const row = oneRow<{ expires_at: string; used_at: string | null }>(db, "SELECT expires_at, used_at FROM web_sign_in_codes WHERE code_hash = ?", codeHash);
+  if (row === undefined) return undefined;
+  if (row.used_at !== null) return "used";
+  return at >= row.expires_at ? "expired" : "waiting";
+}
+
+/** Take back a code nobody used. One that was used stays, so the answer to a second attempt stays true. */
+export function withdrawSignInCode(db: Database, codeHash: string): boolean {
+  return Number(db.prepare("DELETE FROM web_sign_in_codes WHERE code_hash = ? AND used_at IS NULL").run(codeHash).changes) > 0;
+}
+
 export function insertWebSession(
   db: Database,
   input: {

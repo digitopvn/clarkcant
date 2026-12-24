@@ -76,8 +76,17 @@ function serverEnvironment(extra: Record<string, string>): NodeJS.ProcessEnv {
 
 const quoted = (word: string): string => `'${word.replaceAll("'", String.raw`'\''`)}'`;
 
-/** `fixtures` are gates of the node's own environment a journey turns on, such as a stand-in service. */
-export async function startOwnNode(label: string, fixtures: Record<string, string> = {}, user?: typeof ORDINARY_USER, seat?: Seat): Promise<OwnNode> {
+/**
+ * `fixtures` are gates of the node's own environment a journey turns on, such as a stand-in service. `host` is the private
+ * address of a node that other devices may open, the way one on a VPN is started.
+ */
+export async function startOwnNode(
+  label: string,
+  fixtures: Record<string, string> = {},
+  user?: typeof ORDINARY_USER,
+  seat?: Seat,
+  host = "127.0.0.1",
+): Promise<OwnNode> {
   const directory = mkdtempSync(join(tmpdir(), "clarkcant-own-node-"));
   if (user) chownSync(directory, user.uid, user.gid);
   const dataDir = join(directory, "data");
@@ -85,7 +94,7 @@ export async function startOwnNode(label: string, fixtures: Record<string, strin
   const pid = join(directory, "pid");
   writeFileSync(clock, "0");
   const port = await freePort();
-  const origin = `http://127.0.0.1:${String(port)}`;
+  const origin = `http://${host}:${String(port)}`;
   let output = "";
   let child: ChildProcess;
   let exited: Promise<void>;
@@ -103,7 +112,7 @@ export async function startOwnNode(label: string, fixtures: Record<string, strin
   };
   const start = async (): Promise<void> => {
     const seen = output.length;
-    const args = ["--import", CLOCK, "apps/runtime/src/main.ts", "--no-env-file", "--data-dir", dataDir, "--port", String(port), "--label", label, ...(seat?.args ?? [])];
+    const args = ["--import", CLOCK, "apps/runtime/src/main.ts", "--no-env-file", "--data-dir", dataDir, "--port", String(port), "--label", label, ...(host === "127.0.0.1" ? [] : ["--host", host, "--trusted-network"]), ...(seat?.args ?? [])];
     const started = serverEnvironment({ ...fixtures, CC_TEST_CLOCK_FILE: clock, ...(user && { HOME: directory }) });
     if (seat) Object.assign(started, { DISPLAY: seat.display, SHELL: "/bin/sh" });
     child = seat

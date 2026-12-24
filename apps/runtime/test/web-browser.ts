@@ -134,10 +134,10 @@ export function asOwner(node: BrowserNode, method: string, path: string, body?: 
   });
 }
 
-export async function mintCode(node: BrowserNode, label?: string): Promise<{ code: string; links: string[]; expiresAt: string }> {
+export async function mintCode(node: BrowserNode, label?: string): Promise<{ code: string; ref: string; links: string[]; expiresAt: string }> {
   const answer = await asOwner(node, "POST", "/web-sessions/codes", label === undefined ? {} : { label });
   if (answer.status !== 201) throw new Error(`no code: ${String(answer.status)} ${answer.text}`);
-  return answer.json() as { code: string; links: string[]; expiresAt: string };
+  return answer.json() as { code: string; ref: string; links: string[]; expiresAt: string };
 }
 
 export class Browser {

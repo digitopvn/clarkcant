@@ -832,6 +832,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
         now: () => instantSchema.parse(new Date().toISOString()),
         newId: services.conductor.newId,
         ownedRoots: () => [deps.dataDir],
+        dataDir: deps.dataDir,
         kick: () => services.automation?.kick(),
       }).find((entry) => entry.name === "create_automation");
       if (tool === undefined) return undefined;
@@ -3634,7 +3635,8 @@ export function arrangeModelNode(deps: { services: NodeServices; dataDir: string
       key: "workspace.roots",
       scope: "global",
       // A background scan must retain the same absolute paths as the initial project registration.
-      value: [resolve(dataDir)],
+      // A journey that needs projects outside the node's own data names a folder of its own for them.
+      value: [resolve(dataDir), ...(process.env["CC_TEST_PROJECTS_ROOT"] === undefined ? [] : [resolve(process.env["CC_TEST_PROJECTS_ROOT"])])],
       source: "user",
     },
   );

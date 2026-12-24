@@ -3,7 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WEB_SESSION_ABSOLUTE_MS, WEB_SESSION_IDLE_MS, WEB_SIGN_IN_CODE_TTL_MS } from "@clarkcant/contracts";
 import { listAuditEvents } from "@clarkcant/storage";
 
-import { sessionCookieName } from "../src/authorization.ts";
+import { type Caller, sessionCookieName } from "../src/authorization.ts";
+import type { Exposure } from "../src/exposure.ts";
+import { type GatewayRequest, SURFACE_HEADER } from "../src/routes/http.ts";
+import { handleWebSessionsRoutes } from "../src/routes/web-session.ts";
 import { type BrowserNode, Browser, asOwner, mintCode, send, signedIn, startBrowserNode } from "./web-browser.ts";
 
 /**
@@ -147,6 +150,64 @@ describe("another site", () => {
     const browser = await signedIn(node);
     const under = await browser.request("GET", "/conversations", undefined, { headers: { host: "attacker.example" } });
     expect(under.status).toBe(401);
+  });
+});
+
+describe("a code its owner is showing to a phone", () => {
+  const state = async (ref: string, method: "GET" | "DELETE" = "GET"): Promise<unknown> =>
+    (await asOwner(node, method, `/web-sessions/codes/${ref}`)).json()["state"];
+
+  it("can be asked about without being spent, and says when it was used or ran out", async () => {
+    const { code, ref } = await mintCode(node);
+    expect(ref).not.toContain(code.replaceAll("-", ""));
+    expect(await state(ref)).toBe("waiting");
+    expect((await new Browser(node).signIn(code)).status).toBe(201);
+    expect(await state(ref)).toBe("used");
+    // Too late to take back: the answer says so instead of claiming the phone was kept out.
+    expect(await state(ref, "DELETE")).toBe("used");
+
+    const late = await mintCode(node);
+    node.advance(WEB_SIGN_IN_CODE_TTL_MS);
+    expect(await state(late.ref)).toBe("expired");
+  });
+
+  it("lets nobody in once it is taken back", async () => {
+    const { code, ref } = await mintCode(node);
+    expect(await state(ref, "DELETE")).toBe("withdrawn");
+    expect((await new Browser(node).signIn(code)).status).toBe(403);
+    expect((await asOwner(node, "GET", `/web-sessions/codes/${ref}`)).status).toBe(404);
+  });
+
+  it("is the owner's business only", async () => {
+    const { ref } = await mintCode(node);
+    const browser = await signedIn(node);
+    for (const method of ["GET", "DELETE"] as const) {
+      expect((await browser.request(method, `/web-sessions/codes/${ref}`)).status).toBe(403);
+    }
+    // A model or a program acting for one cannot shut the person's phone out.
+    const relayed = await send(node.port, "DELETE", `/web-sessions/codes/${ref}`, {
+      headers: { authorization: `Bearer ${node.services.runtime.identity.localToken}`, [SURFACE_HEADER]: "mcp" },
+    });
+    expect(relayed.status).toBe(403);
+    expect(await state(ref)).toBe("waiting");
+  });
+
+  it("is offered only where a phone can open the page", () => {
+    const openAt = (exposure: Exposure, host: string, servesPage = true, caller: Caller = { kind: "owner-token" }): unknown => {
+      node.services.exposure = exposure;
+      const request = { method: "GET", path: "/web-sessions", query: {}, headers: { host }, body: "" } as unknown as GatewayRequest;
+      const answer = handleWebSessionsRoutes({ services: node.services, request, segments: ["web-sessions"], caller, servesPage });
+      return (answer?.body as { openAt?: unknown }).openAt;
+    };
+    const vpn: Exposure = { trustedHosts: ["100.64.0.9"] };
+    expect(openAt({ publicOrigin: "https://clark.example.com", trustedHosts: [] }, "127.0.0.1:4317")).toBe("https://clark.example.com");
+    expect(openAt(vpn, "100.64.0.9:4317")).toBe("http://100.64.0.9:4317");
+    // Names only this computer answers to are nowhere a phone can go.
+    expect(openAt({ trustedHosts: [] }, "127.0.0.1:4317")).toBeNull();
+    expect(openAt({ publicOrigin: "https://localhost:8443", trustedHosts: [] }, "localhost:4317")).toBeNull();
+    expect(openAt(vpn, "100.64.0.9:4317", false)).toBeNull();
+    // A signed-in browser cannot let in another, so it is not told where one could go.
+    expect(openAt(vpn, "100.64.0.9:4317", true, { kind: "web-session", session: { sessionId: "web_x", workspaceId: "default", label: "x" } })).toBeUndefined();
   });
 });
 
