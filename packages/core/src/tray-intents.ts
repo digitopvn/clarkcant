@@ -20,18 +20,18 @@ const NAMED = / (?:(?:ra )?khoi khay|trong khay|o khay|cua khay|vao khay|out of 
 const TO_MESSAGE = / (?:vao tin nhan(?: nay)?|to (?:my|the|this) message|with (?:my|the|this) message)$/;
 
 const ALL = words(
-  "het|tat ca|toan bo|het anh|tat ca anh|het cac anh|tat ca cac anh|may anh nay|may tam nay|may cai nay|may muc nay|may tep nay|nhung anh nay|nhung cai nay|nhung muc nay|cac anh nay|cac muc nay|" +
+  "het|tat ca|toan bo|het anh|tat ca anh|het cac anh|tat ca cac anh|het cac anh nay|tat ca cac anh nay|tat ca may anh nay|may anh nay|may tam nay|may cai nay|may muc nay|may tep nay|nhung anh nay|nhung cai nay|nhung muc nay|cac anh nay|cac muc nay|" +
     "all|all of them|all of these|them|them all|these|everything|it all|all the pictures|all pictures|these pictures|these images|these files|these screenshots|these photos|those",
 );
 
-const ENGLISH = /^(?:unpin|pin|attach|take out|remove|drop|delete|leave out) /;
+const ENGLISH = /^(?:unpin|pin|attach|take out|remove|drop|delete|leave out|get rid of|don t use|do not use) /;
 
 /** The openings, longest first where one begins another: "bỏ ghim ảnh 2" unpins, it does not take a thing called "ghim" out. */
 const VERBS: readonly (readonly [TrayIntent, RegExp])[] = [
   ["tray.unpin", /^(?:bo ghim|go ghim|thoi ghim|unpin) (.+)$/],
   ["tray.pin", /^(?:ghim|pin) (.+)$/],
   ["tray.attach", /^(?:dinh kem|gui kem|attach) (.+)$/],
-  ["tray.remove", /^(?:bo ra|bo|xoa|go|loai|lay ra|take out|remove|drop|delete|leave out) (.+)$/],
+  ["tray.remove", /^(?:bo ra|bo|xoa|go|loai|lay ra|dung dung|take out|remove|drop|delete|leave out|get rid of|don t use|do not use) (.+)$/],
 ];
 
 /** "Keep the first one" answers a question of Clark's more often than it is about the tray, so it is only when the tray is named. */
@@ -144,6 +144,7 @@ export function matchTrayIntent(text: string, items: number | undefined, locale:
     .replace(NAMED, (tail) => (tail === " out of the tray" ? " out" : ""))
     .replace(TO_MESSAGE, "")
     .replace(/^take (?!out )(.+) out$/, "take out $1")
+    .replace(/^lay (?!ra )(.+) ra$/, "lay ra $1")
     .replace(KEEP, named ? "pin " : "$&");
   if (CLEAR.has(said)) return answer({ kind: "tray.clear" }, items, locale);
   for (const [kind, shape] of VERBS) {

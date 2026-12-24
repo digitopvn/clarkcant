@@ -141,6 +141,15 @@ describe("what the Orb shows of an answer", () => {
     expect(orbAnswer([...messages, message("m2", "user", { type: "text" })], "m2", [])).toBeUndefined();
   });
 
+  it("is a turn that could not be answered, with the button that puts it right, until anything newer is written", () => {
+    const stuck = { type: "system-card", owner: "host", subject: "capability", status: "blocked" };
+    const messages = [message("m1", "user", { type: "text" }), message("m2", "assistant", { type: "text" }, stuck)];
+    expect(orbAnswer(messages, "m1", [])).toMatchObject({ messageId: "m2", blocks: [stuck] });
+    expect(orbAnswer(messages, "m2", [])).toBeUndefined();
+    expect(orbAnswer([...messages, message("m3", "user", { type: "text" })], "m1", [])).toBeUndefined();
+    expect(orbAnswer([message("m1", "assistant", { ...stuck, status: "done" })], undefined, [])).toBeUndefined();
+  });
+
   it("leaves a mini-app to the chat and the canvas", () => {
     expect(orbAnswer([message("m1", "assistant", { type: "surface" })], undefined, [])).toBeUndefined();
   });

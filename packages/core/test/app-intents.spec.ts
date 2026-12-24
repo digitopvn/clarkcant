@@ -751,6 +751,13 @@ describe("the appearance commands", () => {
     expect(dark?.kind === "intent" && dark.intent).toEqual({ kind: "appearance.set-color-scheme", colorScheme: "dark" });
     const light = matchAppIntent("chuyển giao diện sang sáng");
     expect(light?.kind === "intent" && light.intent).toEqual({ kind: "appearance.set-color-scheme", colorScheme: "light" });
+    // Without any marks, as many people type, the last word still says which.
+    for (const [typed, colorScheme] of [["doi sang giao dien toi", "dark"], ["chuyen giao dien sang toi", "dark"], ["doi sang giao dien sang", "light"], ["chuyen giao dien sang sang", "light"]] as const) {
+      const match = matchAppIntent(typed);
+      expect(match?.kind === "intent" && match.intent, typed).toEqual({ kind: "appearance.set-color-scheme", colorScheme });
+    }
+    expect(matchAppIntent("chuyen giao dien sang")?.kind).not.toBe("intent");
+    expect(matchAppIntent("doi giao dien sang hay toi")?.kind).not.toBe("intent");
     // No scheme named: "sang" is only "to".
     expect(matchAppIntent("chuyển giao diện sang")?.kind).not.toBe("intent");
     expect(matchAppIntent("đổi giao diện sáng hay tối")?.kind).not.toBe("intent");

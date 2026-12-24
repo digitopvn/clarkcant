@@ -1102,7 +1102,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 .cc-tabpanel .cc-fields { font-size: var(--cc-text-body-sm); line-height: var(--cc-leading-body-sm); }
 
 /* In this layer rather than beside .cc-setup-card, because the voice layer's .cc-chip padding comes later and wins. */
-.cc-setup-card > .cc-chip { padding: var(--cc-space-xs) var(--cc-space-lg); }
+.cc-setup-card > .cc-chip { padding: var(--cc-space-xs) var(--cc-space-lg); justify-content: center; }
 
 /*
  * A free-text setting takes the width the row gives it and looks like the other prose fields, rather than the

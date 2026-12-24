@@ -7,7 +7,7 @@ import { fillMessage } from "../i18n/fill-message.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
 import { dayLabel, usdLabel } from "../PhotoServicePanel.tsx";
-import { InlineStatus, ToggleSwitch } from "./controls/primitives.tsx";
+import { InlineStatus, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
 
 /**
@@ -94,10 +94,11 @@ export function PhotoEditsSettings({ client, prefs }: { client: GatewayClient; p
         </div>
       </form>
       {said && <p className="cc-panel-note" role={said.tone} data-photo-edits-said>{t(said.text)}</p>}
-      <ToggleSwitch name="photo-edits-allow" checked={allowed} label={fillMessage(t("settings.photoEdits.allow"), { company })}
-        pending={prefs.isPending(IMAGE_EDIT_ALLOWANCE_PREFERENCE)}
-        onChange={(on) => prefs.write(IMAGE_EDIT_ALLOWANCE_PREFERENCE, on ? { provider, boundary } : null)} />
-      <p className="cc-panel-note">{t("settings.photoEdits.allowHint")}</p>
+      <SettingsRow label={fillMessage(t("settings.photoEdits.allow"), { company })} description={t("settings.photoEdits.allowHint")}>
+        <ToggleSwitch name="photo-edits-allow" checked={allowed} label={fillMessage(t("settings.photoEdits.allow"), { company })}
+          pending={prefs.isPending(IMAGE_EDIT_ALLOWANCE_PREFERENCE)}
+          onChange={(on) => prefs.write(IMAGE_EDIT_ALLOWANCE_PREFERENCE, on ? { provider, boundary } : null)} />
+      </SettingsRow>
       {refused && <p className="cc-panel-note" data-photo-edits-policy>{fillMessage(t("settings.photoEdits.policy"), { tab: t("settings.tab.control") })}</p>}
       <InlineStatus status={prefs.status} forKey={IMAGE_EDIT_ALLOWANCE_PREFERENCE} />
     </section>

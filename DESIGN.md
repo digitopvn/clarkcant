@@ -423,6 +423,8 @@ The new onboarding should have at most two moments.
 - One sentence: "Say or type what you want to do."
 - CTA Get started.
 - Small secondary text: "Clark executes what you ask by default. You can change this in Settings."
+- The other language, by its own name (English / Tiếng Việt), here and on every screen shown before Settings can be
+  opened. The choice applies at once and is told to the node as soon as there is one to tell.
 
 **B. First useful action**
 - show the Orb with visible ways to speak, type or choose an action. Typing and direct controls need neither chat nor microphone access.
@@ -1464,7 +1466,8 @@ Use segmented controls, toggles and swatches:
   generated from Clark Default) and follows the system's light or dark; the conversation window is the same page as the
   web client, so a theme looks the same in normal, expanded, compact and Orb modes.
 - Language: Tiếng Việt / English — segmented control, applies immediately (no save button), sets `<html lang>`, and
-  persists across reload and devices through the preference registry (`experience.language`). Default is Vietnamese;
+  persists across reload and devices through the preference registry (`experience.language`). A screen where nobody has
+  picked a language opens in the one chosen on another; one picked on the screen itself stands. Default is Vietnamese;
   there is no "follow system" option, because no cross-platform signal for "UI language" is reliable enough not to
   silently switch a Vietnamese speaker's product language away from Vietnamese. Only default chrome (composer,
   timeline chrome, settings, error copy, voice controls, marketplace headings) is translated; agent output is never

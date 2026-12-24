@@ -39,7 +39,12 @@ export function ChangelogCardBlock({ block, t }: { block: ChangelogCard; t: Tran
 }
 
 /** The view itself, shared by the card and the Settings section so the two cannot draw the same notes differently. */
-export function ChangelogList({ view, t }: { view: ChangelogView; t: Translate }): ReactElement {
+export function ChangelogList({ view, t, folded = false }: {
+  view: ChangelogView;
+  t: Translate;
+  /** Every release closed until it is asked for: in Settings the notes sit under choices somebody came to make. */
+  folded?: boolean;
+}): ReactElement {
   const installed =
     view.installed.channel === "source"
       ? fillMessage(t("changelog.installed.source"), { version: view.installed.version })
@@ -65,7 +70,7 @@ export function ChangelogList({ view, t }: { view: ChangelogView; t: Translate }
           {view.since === undefined ? t("changelog.empty") : fillMessage(t("changelog.emptySince"), { version: view.since })}
         </p>
       ) : (
-        view.releases.map((release, index) => <Release key={release.version} release={release} open={index === 0} t={t} />)
+        view.releases.map((release, index) => <Release key={release.version} release={release} open={!folded && index === 0} t={t} />)
       )}
       <p className="cc-list-subtitle">
         <a href={view.source} target="_blank" rel="noopener noreferrer" data-changelog-source="true">

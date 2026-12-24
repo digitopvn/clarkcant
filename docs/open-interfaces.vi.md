@@ -579,7 +579,7 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   nguồn tác vụ này. Máy gắn lệnh với mã lựa chọn ban đầu, mã phương án, tên phân biệt hoa thường, đường dẫn
   tương đối, commit đích, định danh dự án và nhánh cùng commit đang mở ở thư mục gốc. Mỗi lựa chọn tạo tối đa
   một tác vụ. Máy khách không thể truyền đường dẫn hoặc gửi nguồn tác vụ này để bắt đầu công việc.
-- Trên màn hình chào, chọn **Chỉnh ảnh PNG**, thả hoặc dán ảnh để mở bản nháp riêng tư. Cửa sổ này giữ
+- Trên màn hình chào, chọn **Chỉnh một tấm ảnh**, thả hoặc dán ảnh PNG hay JPEG để mở bản nháp riêng tư. Cửa sổ này giữ
   tối đa bốn ảnh cùng các chỉnh sửa trong lúc thiết lập. Khay này không đính kèm ảnh hay mở micro.
   Hãy xuất bản sao trước khi bỏ ảnh, tải lại trang hoặc đóng cửa sổ.
 - Ảnh chọn từ thiết bị này có nút chỉnh sửa trong ô soạn tin: PNG, JPEG hoặc WebP tĩnh, đã ở trên node hay còn chờ trong

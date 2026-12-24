@@ -194,6 +194,13 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.ai.thinking.intro": "Áp dụng từ tin nhắn kế tiếp. Gõ /thinking trong cuộc trò chuyện cũng đổi được mức suy nghĩ.",
   "settings.ai.thinking.label": "Mức suy nghĩ",
   "settings.ai.thinking.default": "Tự động (mặc định của model)",
+  "settings.ai.thinking.off": "Tắt",
+  "settings.ai.thinking.minimal": "Rất ít",
+  "settings.ai.thinking.low": "Ít",
+  "settings.ai.thinking.medium": "Vừa",
+  "settings.ai.thinking.high": "Nhiều",
+  "settings.ai.thinking.xhigh": "Rất nhiều",
+  "settings.ai.thinking.max": "Tối đa",
   "settings.ai.turnLimit.label": "Thời gian tối đa một lượt",
   "settings.ai.turnLimit.none": "Không giới hạn",
   "settings.ai.turnLimit.noneNote": "Một lượt chạy đến khi xong; bấm Dừng bất cứ lúc nào.",
@@ -649,7 +656,7 @@ export const MESSAGES_SETTINGS_VI = {
 
   // SettingsPanel
   "settings.panel.nodeReadFailed": "Không đọc được trạng thái node",
-  "settings.panel.nodeConnected": "đã kết nối runtime cục bộ",
+  "settings.panel.nodeConnected": "đã kết nối",
   "settings.panel.preferencesReadFailed": "Không đọc được tuỳ chọn",
   "settings.panel.effectsReadFailed": "Không đọc được lịch sử.",
 } as const;
@@ -835,6 +842,13 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.ai.thinking.intro": "Applies from the next message. Typing /thinking in the conversation changes the thinking level too.",
   "settings.ai.thinking.label": "Thinking level",
   "settings.ai.thinking.default": "Auto (model default)",
+  "settings.ai.thinking.off": "Off",
+  "settings.ai.thinking.minimal": "Minimal",
+  "settings.ai.thinking.low": "Low",
+  "settings.ai.thinking.medium": "Medium",
+  "settings.ai.thinking.high": "High",
+  "settings.ai.thinking.xhigh": "Extra high",
+  "settings.ai.thinking.max": "Max",
   "settings.ai.turnLimit.label": "Longest a turn may run",
   "settings.ai.turnLimit.none": "No limit",
   "settings.ai.turnLimit.noneNote": "A turn runs until it is done; press Stop at any time.",
@@ -1282,7 +1296,7 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.developer.tokens.unreadable": "(could not be read)",
 
   "settings.panel.nodeReadFailed": "Could not read the node's status",
-  "settings.panel.nodeConnected": "connected to the local runtime",
+  "settings.panel.nodeConnected": "connected",
   "settings.panel.preferencesReadFailed": "Could not read preferences",
   "settings.panel.effectsReadFailed": "Could not read the history.",
 } as const satisfies Record<SettingsMessageKey, string>;

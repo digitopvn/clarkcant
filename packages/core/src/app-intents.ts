@@ -53,6 +53,7 @@ import { type Database, appendEvent } from "@clarkcant/storage";
 import { canvasCommandIntent, matchCanvasIntent, type CanvasRecall } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
+import { matchPlaceIntent } from "./place-intents.ts";
 
 /**
  * Verbs a command to the application can open with, written **with** their tone marks.
@@ -922,8 +923,10 @@ function accountedFor(bareWords: readonly string[], target: ThemeTarget | undefi
  * unambiguous "chế độ tối" and "nền sáng" forms.
  */
 function colorSchemeOf(spokenWords: readonly string[], bareWords: readonly string[]): ColorScheme | undefined {
-  const dark = spokenWords.includes("tối") || containsAny(bareWords, ["dark", "che do toi", "nen toi"]);
-  const light = spokenWords.includes("sáng") || containsAny(bareWords, ["light", "che do sang", "nen sang"]);
+  // Typed without any marks, a sentence that ends on the word is as clear: nobody stops at "… giao dien toi" meaning "tôi".
+  const unmarked = spokenWords.join(" ") === bareWords.join(" ") ? bareWords.join(" ") : "";
+  const dark = spokenWords.includes("tối") || containsAny(bareWords, ["dark", "che do toi", "nen toi"]) || /(?:sang|giao dien) toi$/.test(unmarked);
+  const light = spokenWords.includes("sáng") || containsAny(bareWords, ["light", "che do sang", "nen sang"]) || /sang(?: giao dien)? sang$/.test(unmarked);
   const system = containsAny(bareWords, ["he thong", "system", "tu dong", "automatic"]);
   const named = [dark ? "dark" : undefined, light ? "light" : undefined, system ? "system" : undefined].filter(
     (scheme): scheme is ColorScheme => scheme !== undefined,
@@ -1003,6 +1006,8 @@ export function matchAppIntent(
   if (lens !== undefined) return { kind: "intent", intent: lens };
   const savedTool = matchSavedTool(text, options?.savedToolTargets ?? (() => []), options?.locale ?? "vi");
   if (savedTool !== undefined) return savedTool;
+  const place = matchPlaceIntent(normaliseIntentText(text), settingsTabNamed);
+  if (place !== undefined) return { kind: "intent", intent: place };
   if (!isAppCommandShaped(text)) return undefined;
   const normalised = normaliseIntentText(text);
   const locale = options?.locale ?? "vi";

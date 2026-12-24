@@ -1,10 +1,12 @@
-import { type ReactElement, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   Conversation,
   DesktopChrome,
   DotGrid,
   DetachedWidgetSurface,
+  LanguageSwitch,
+  LocaleProvider,
   type DetachedBridge,
   GatewayClient,
   LocalPhotoTray,
@@ -23,6 +25,7 @@ import {
   takeQueryToken,
   takeSignInCode,
   useLocale,
+  useNodeLanguage,
   useLocalPhotos,
   useOrbProfile,
   useWebAccess,
@@ -99,6 +102,7 @@ export function App(): ReactElement {
     return <DetachedWidgetSurface bridge={detachedBridge} />;
   }
 
+  const language = useLocale();
   /**
    * The token, from the desktop shell when there is one and from the page otherwise.
    *
@@ -151,7 +155,11 @@ export function App(): ReactElement {
 
   // Nothing below is mounted before this browser is let in, so no request is made with nothing to show for itself.
   if (web.phase.kind !== "signed-in" && web.phase.kind !== "absent") {
-    return <WebSignIn phase={web.phase} onSignIn={web.signIn} onRetry={web.recheck} onReload={() => window.location.reload()} />;
+    return (
+      <LocaleProvider value={language}>
+        <WebSignIn phase={web.phase} onSignIn={web.signIn} onRetry={web.recheck} onReload={() => window.location.reload()} />
+      </LocaleProvider>
+    );
   }
   return <Workspace client={client} connected={token !== ""} isWebSession={isWebSession} />;
 }
@@ -165,7 +173,9 @@ interface WorkspaceProps {
 }
 
 function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactElement {
-  const { t } = useLocale();
+  const language = useLocale();
+  const { t } = language;
+  useNodeLanguage(client, connected, language.locale);
   const photos = useLocalPhotos();
 
   /*
@@ -260,22 +270,15 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
    * once somebody has pressed Get Started — so guarding this on `onboarded` meant the setup card appeared
    * during the first run and never again.
    */
-  useEffect(() => {
-    let cancelled = false;
-    void client
-      .readiness()
-      .then((answer) => {
-        if (!cancelled) setReadiness(answer);
-      })
-      .catch(() => {
-        // A node that cannot answer is treated as unanswered rather than as ready: the cost of asking unnecessarily is a
-        // skipped question, and the cost of not asking is a step nobody can complete.
-        if (!cancelled) setReadiness({ model: false, credentials: [] });
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [onboarded, client]);
+  const readSetup = useCallback(async (): Promise<void> => {
+    const answer = await client.readiness().catch(() => undefined);
+    // A node that cannot answer is treated as unanswered rather than as ready: the cost of asking unnecessarily is a
+    // skipped question, and the cost of not asking is a step nobody can complete. A second look that fails says
+    // nothing new, so what the node said last stands; and one that finds the same changes nothing on screen.
+    setReadiness((known) =>
+      answer === undefined ? known ?? { model: false, credentials: [] } : known?.model === answer.model ? known : answer);
+  }, [client]);
+  useEffect(() => void readSetup(), [onboarded, readSetup]);
 
   /*
    * What somebody sees the first time.
@@ -328,6 +331,9 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
                 {t("shell.onboarding.start")}
               </button>
               <LocalPhotoTray photos={photos} />
+              <LocaleProvider value={language}>
+                <LanguageSwitch />
+              </LocaleProvider>
             </div>
           </div>
         </div>
@@ -363,6 +369,9 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
                 <code>{t("shell.onboarding.notConnectedExample")}</code>. {t("shell.onboarding.notConnectedTokenNote")}
               </p>
               <LocalPhotoTray photos={photos} />
+              <LocaleProvider value={language}>
+                <LanguageSwitch />
+              </LocaleProvider>
             </div>
           </div>
         </div>
@@ -402,6 +411,7 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
        * start screen stops hedging about one that might be missing.
        */
       {...(readiness === undefined ? {} : { needsModel: !readiness.model })}
+      onSetupChange={readSetup}
       // The orb is drawn by this host, so this host is what re-resolves it after a settings write.
       onOrbChange={refreshOrbProfile}
     />

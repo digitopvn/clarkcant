@@ -78,6 +78,9 @@ const TROUBLE_WORDS: Record<VoiceTrouble, MessageKey> = {
   ended: "tray.trouble.ended",
 };
 
+/** Whose key a credential name stands for, as its owner writes its own name. */
+const KEY_OWNERS: Readonly<Record<string, string>> = { gemini: "Google Gemini" };
+
 /**
  * Fold one transcript update into what is on screen.
  *
@@ -803,6 +806,25 @@ export function VoiceOverlay({
   const latestAgent = [...utterances].reverse().find((utterance) => utterance.role === "assistant");
   const compactReview = collapsed && !!websiteEdit;
 
+  /*
+   * What is said belongs on screen: things in the tray must not push the words, and Clark's answer to them, under the
+   * controls. A line is brought in as it begins and followed while its end is in view, so somebody who went back up to
+   * the tray meanwhile is left there.
+   */
+  const spokenBody = useRef<HTMLDivElement>(null);
+  const spokenLines = useRef({ count: 0, followed: true });
+  const lineEnd = (): HTMLElement | undefined => [...(spokenBody.current?.querySelectorAll<HTMLElement>("[data-voice-transcript], [data-voice-transcript-agent]") ?? [])].at(-1);
+  useEffect(() => {
+    const began = utterances.length !== spokenLines.current.count;
+    spokenLines.current.count = utterances.length;
+    if (began || spokenLines.current.followed) void lineEnd()?.scrollIntoView({ block: "nearest" });
+  }, [utterances]);
+  const noteSpokenPosition = (): void => {
+    const end = lineEnd()?.getBoundingClientRect().bottom;
+    const edge = spokenBody.current?.getBoundingClientRect().bottom;
+    if (end !== undefined && edge !== undefined) spokenLines.current.followed = end <= edge + 1;
+  };
+
   if (client === undefined) {
     return (
       <div className="cc-voice-scrim" role="presentation" onClick={() => onClose({ focusComposer: true })}>
@@ -982,7 +1004,7 @@ export function VoiceOverlay({
           {status}
         </header>
 
-        <div className="cc-voice-body">
+        <div className="cc-voice-body" ref={spokenBody} onScroll={noteSpokenPosition}>
           <div className="cc-voice-orb" data-voice-orb="true" style={{ transform: `scale(${(1 + level * 0.06).toFixed(3)})` }}>
             <Orb
               size={190}
@@ -1070,7 +1092,7 @@ export function VoiceOverlay({
               }}
             >
               <label className="cc-credential-field">
-                <span>{t("voice.credentialLabel").replace("{name}", needsKey)}</span>
+                <span>{t("voice.credentialLabel").replace("{name}", KEY_OWNERS[needsKey] ?? needsKey)}</span>
                 <input
                   type="password"
                   name={needsKey}

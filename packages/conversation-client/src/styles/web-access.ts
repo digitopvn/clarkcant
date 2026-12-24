@@ -23,6 +23,12 @@ export const WEB_ACCESS_CSS = `
 .cc-web-access form .cc-chip { align-items: center; justify-content: center; min-height: 44px; }
 .cc-web-access form [role="alert"] { color: var(--cc-warning); text-align: start; }
 
+.cc-language-switch {
+  min-height: 44px; padding: 0 var(--cc-space-sm); border: 0; background: none; cursor: pointer;
+  font: inherit; font-size: var(--cc-text-label); color: var(--cc-text-muted); text-decoration: underline; text-underline-offset: 3px;
+}
+.cc-language-switch:hover { color: var(--cc-text); }
+
 .cc-browser-list { list-style: none; margin: 0; padding: 0; }
 .cc-browser-list .cc-panel-row { margin-top: var(--cc-space-sm); }
 .cc-machine-print, .cc-machine-field { display: grid; gap: var(--cc-space-xs); margin-top: var(--cc-space-sm); }
