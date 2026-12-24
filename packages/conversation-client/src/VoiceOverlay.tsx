@@ -13,6 +13,8 @@ import type { MessageKey } from "./i18n/messages.ts";
 import { applyVoiceProgress, type LiveVoiceReply } from "./live-reply.ts";
 import { Orb } from "./Orb.tsx";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
+import { useStageView } from "./stage/shell-store.ts";
+import { rememberSpoken, showStageVoice } from "./stage/stage-presence.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
 import type { VoiceProject, VoiceSession, VoiceTranscriptUpdate, VoiceTrouble } from "./voice-session.ts";
 import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
@@ -371,8 +373,12 @@ export function VoiceOverlay({
    *
    * The session keeps running while it is collapsed: this hides the body, not the microphone.
    */
+  // On the stage, plain talking starts as the bar: the stage's Orb shows the session and the work stays in sight. A
+  // session with files or a project to show opens whole, as it does elsewhere.
+  const onStage = useStageView().active && selectedFiles === undefined && selectedProject === undefined && !settingsHost;
   // A full-screen voice surface or a native Orb hides the review. Restoring it cannot revive a spoken reference.
-  const [minimized, setMinimized] = useState(startCollapsed || !!websiteReview || !!websiteEdit);
+  const [minimized, setMinimized] = useState(startCollapsed || !!websiteReview || !!websiteEdit || onStage);
+  const startedOnStage = useRef(onStage);
   // What the person asked to see is under this screen, so it makes way as it opens. They may still bring it back.
   useEffect(() => {
     if (aside) setMinimized(true);
@@ -800,6 +806,25 @@ export function VoiceOverlay({
     ? (selectedFiles.pickWhileSpeaking === true ? undefined : trayNow?.filenames) ?? selectedFiles.filenames
     : filesUsed.flatMap((id) => namesById.current.get(id) ?? []);
   const latestUser = [...utterances].reverse().find((utterance) => utterance.role === "user");
+  // What the stage draws of this session (`stage/stage-presence.ts`). Nothing reads it in the classic layout.
+  const hearing = live && latestUser !== undefined && !latestUser.final ? latestUser.text : undefined;
+  const heard = latestUser?.final ? latestUser.text : undefined;
+  useEffect(() => {
+    if (heard !== undefined) rememberSpoken(heard);
+  }, [heard]);
+  useEffect(() => {
+    showStageVoice({ state, muted, collapsed, hearing, expand: () => setMinimized(false) });
+  }, [collapsed, hearing, muted, state]);
+  useEffect(() => () => showStageVoice(undefined), []);
+  // The bar has no room to say what went wrong or to ask for a key, so those open the screen that does.
+  const needsScreen = trouble !== undefined || needsKey !== undefined || state === "failed";
+  useEffect(() => {
+    if (startedOnStage.current && needsScreen) setMinimized(false);
+  }, [needsScreen]);
+  // The bar covers the command bar the keyboard was in, so the keyboard comes to the bar.
+  useEffect(() => {
+    if (startedOnStage.current) expandButton.current?.focus({ preventScroll: true });
+  }, []);
   const latestAgent = [...utterances].reverse().find((utterance) => utterance.role === "assistant");
   const compactReview = collapsed && !!websiteEdit;
 
