@@ -155,8 +155,10 @@ describe("a square crop", () => {
   it.each(["Bỏ cắt", "Không cắt nữa", "Remove the crop", "Uncrop it", "Lấy lại toàn bộ ảnh"])("is taken back by %s", (text) => {
     expect(photoEdits(text)).toEqual([{ kind: "crop", shape: "whole" }]);
   });
-  it.each(["Cắt cái cây bên trái", "Cắt bỏ người đứng sau"])("is not what cutting something out means: %s", (text) => {
-    expect(photoEdits(text)).toEqual([removal]);
+  it("is not what cutting something out means", () => {
+    expect(photoEdits("Cắt bỏ người đứng sau")).toEqual([removal]);
+    // "Cắt" alone may mean cut down to as well as cut away, so it changes nothing by itself.
+    expect(photoEdits("Cắt cái cây bên trái")).toEqual([{ kind: "clarify" }]);
   });
 });
 
