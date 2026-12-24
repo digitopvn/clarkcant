@@ -22,19 +22,23 @@ const list = (page: Page): Locator => page.getByRole("listbox", { name: "Các m�
 const nine = (): object[] => Array.from({ length: 9 }, (_, at) => note(`n${String(at + 1)}`, `Ảnh quán ${String((at % 3) + 1)}`, ((at % 3) - 1) * 300, (Math.floor(at / 3) - 1) * 190));
 const refs = async (page: Page): Promise<Record<string, string | null>> => Object.fromEntries(await numbers(page).evaluateAll((all) => all.map((one) => [one.textContent ?? "", one.getAttribute("data-lens-ref")])));
 
-/** A picture of 960 by 640 that the node keeps, shown on the canvas by the widget for one. */
-async function picture(bench: Bench): Promise<object> {
+/** A picture of 960 by 640 that the node keeps, shown on the canvas by the widget for one, or several by the one for those. */
+async function picture(bench: Bench, ...alts: string[]): Promise<object> {
   const { node, api } = bench;
-  const png = rgbaPng(960, 640, Uint8Array.from({ length: 960 * 640 * 4 }, (_, at) => (at % 4 === 3 ? 255 : at % 4 === 0 ? Math.floor((at / 4 % 960) / 4) : 90)));
-  const { image: { imageId: imageRef } } = await api<{ image: { imageId: string } }>("POST", "/images", { dataBase64: png.toString("base64"), mimeType: "image/png", altText: "Mặt tiền quán" });
+  const imageRefs: string[] = [];
+  for (const [index, altText] of (alts.length === 0 ? ["Mặt tiền quán"] : alts).entries()) {
+    const png = rgbaPng(960, 640, Uint8Array.from({ length: 960 * 640 * 4 }, (_, at) => (at % 4 === 3 ? 255 : at % 4 === 0 ? Math.floor((at / 4 % 960) / 4) : 90 + index * 40)));
+    imageRefs.push((await api<{ image: { imageId: string } }>("POST", "/images", { dataBase64: png.toString("base64"), mimeType: "image/png", altText })).image.imageId);
+  }
+  const [id, props] = alts.length === 0 ? ["canvas.image@1", { imageRef: imageRefs[0], alt: "Mặt tiền quán" }] : ["canvas.gallery@1", { imageRefs, alts }];
   const { nodeId, ownerPrincipalId } = JSON.parse(readFileSync(join(node.dataDir, "identity.json"), "utf8")) as Pick<WidgetInstance, "ownerPrincipalId"> & { nodeId: string };
   const { conversationId } = await api<{ conversationId: string }>("POST", "/conversations", { title: "Ảnh quán" });
   const db = new DatabaseSync(join(node.dataDir, "node.sqlite"), { timeout: 5_000 });
   try {
     // SAFETY: ids and an instant this file writes itself; the node reads the row back through its own contract.
     upsertWidgetInstance(db, {
-      instanceId: "winst_front", definitionRef: { id: "canvas.image@1", version: "0.1.0", packageDigest: `sha256:${"b".repeat(64)}` }, ownerNodeId: nodeId, ownerPrincipalId, revision: 1, presentationRevision: 1,
-      dataRevision: 1, actionBindingRevision: 1, props: { imageRef, alt: "Mặt tiền quán" }, dataRefs: [], connectionRefs: [], actionBindingIds: [], lifecycle: "active",
+      instanceId: "winst_front", definitionRef: { id, version: "0.1.0", packageDigest: `sha256:${"b".repeat(64)}` }, ownerNodeId: nodeId, ownerPrincipalId, revision: 1, presentationRevision: 1,
+      dataRevision: 1, actionBindingRevision: 1, props, dataRefs: [], connectionRefs: [], actionBindingIds: [], lifecycle: "active",
     } as unknown as WidgetInstance, "2026-12-01T09:00:00.000Z" as Instant);
     createPin(db, { pinId: "pin_front", conversationId, instanceId: "winst_front", displayMode: "compact", position: 0, refreshPolicy: "manual", createdAt: "2026-12-01T09:00:00.000Z" } as unknown as Pin);
   } finally {
@@ -267,6 +271,22 @@ test("a picture without parts is divided twice, and the place chosen in it is wh
   expect(turnScene?.snapshot.selection).toEqual([place]);
   expect(turnScene?.snapshot.things.filter(({ ref }) => ref === place)).toHaveLength(1);
   expect(await items(bench), "choosing a place changes nothing").toHaveLength(2);
+});
+
+test("the squares on one of several pictures never come to be on another that is scrolled to", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, { ...(await picture(bench, "Mặt tiền", "Quầy bar", "Sân sau")), title: "Ảnh quán", size: { width: 360, height: 270 } });
+  const images = card(page, "front").locator("img[data-image-ref]");
+  await expect(images).toHaveCount(3, { timeout: 20_000 });
+  await expect.poll(() => images.first().evaluate((shown: HTMLImageElement) => shown.naturalWidth)).toBe(960);
+  await send(page, "đánh số lên");
+  await expect(numbers(page)).toHaveCount(1);
+  await send(page, "chia ô số 1");
+  await expect(squares(page)).toHaveCount(9);
+  await expect(numbers(page).nth(4), "which of the pictures it is in is said").toHaveAttribute("aria-label", "Ô 5: chính giữa, Mặt tiền, Ảnh quán");
+  await images.last().evaluate((last) => last.scrollIntoView({ block: "end" }));
+  await expect(images.last()).toBeInViewport({ ratio: 0.9 });
+  await expect(numbers(page), "the one they were on has given way").toHaveCount(0);
 });
 
 // A phone lists the work instead of laying it out, so the smallest screen with a canvas under a finger is a tablet.

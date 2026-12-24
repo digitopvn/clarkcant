@@ -148,6 +148,8 @@ export function createLens(deps: LensDeps) {
   }
 
   const nameOf = ({ label }: LensThing): string => (label === "" ? deps.t()("turn.unnamed") : label);
+  /** The same for what a grid is over, with which of the pictures in it that is. */
+  const areaName = ({ area, ...thing }: LensGrid["on"]): string => (area.name === "" || thing.label.includes(area.name) ? nameOf(thing) : `${area.name}, ${nameOf(thing)}`);
   /** The one thing that is chosen, when a grid can go over it. */
   const divisible = (view: LensView | undefined): LensEntry | undefined => {
     if (view === undefined || view.grid !== undefined || view.chosen.length !== 1) return undefined;
@@ -174,7 +176,7 @@ export function createLens(deps: LensDeps) {
     past = [...past, from].slice(-UNDO_MAX);
     told = new Set();
     used = Date.now();
-    const name = grid.within === undefined ? nameOf(grid.on) : say("lens.square.within", { number: grid.within, name: nameOf(grid.on) });
+    const name = grid.within === undefined ? areaName(grid.on) : say("lens.square.within", { number: grid.within, name: areaName(grid.on) });
     const entries = squaresOf(grid, (place) => say("lens.square.name", { place: say(place), name })).map((square, index): LensEntry => ({ ...square, number: index + 1, stands: true }));
     set({ view: { lensId: newId(), entries, chosen: [], undoable: true, grid }, said });
     return said;
@@ -195,7 +197,7 @@ export function createLens(deps: LensDeps) {
     if (area === undefined) throw new Error(say("lens.problem.noArea", { number }));
     const region = regionInView(area);
     if (!fits(area, region, squarePx())) throw new Error(say("lens.problem.small", { number }));
-    return putGrid({ ...view, chosen: [number] }, { on: { ...entry, area }, region, within: undefined }, say("lens.said.grid", { name: nameOf(entry) }));
+    return putGrid({ ...view, chosen: [number] }, { on: { ...entry, area }, region, within: undefined }, say("lens.said.grid", { name: areaName({ ...entry, area }) }));
   }
 
   /** A square of the first grid is divided once more, where that leaves room for the numbers. */
@@ -279,7 +281,7 @@ export function createLens(deps: LensDeps) {
       if (grid !== undefined && taken.length === 0) {
         const { on, region, within } = grid;
         const over = within === undefined ? on.ref : regionRef(on.ref, { region, of: on.area.of });
-        const name = within === undefined ? "" : say("lens.square.within", { number: within, name: nameOf(on) });
+        const name = within === undefined ? "" : say("lens.square.within", { number: within, name: areaName(on) });
         if (within !== undefined) parts.push(asBounds({ ...on, ref: over, kind: "region", label: name, rect: drawnAt(on.area, region) }));
         taken.push(over);
       }

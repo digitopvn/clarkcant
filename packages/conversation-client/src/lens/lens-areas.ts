@@ -14,6 +14,10 @@ export interface LensArea {
   seen: Rect;
   /** Its own size, which a part of it is measured in. */
   of: ThingRegion["of"];
+  /** Which picture it is: the address of an image, and for anything else what draws it. Two of one size are not the same. */
+  source: string | Element;
+  /** What an image is of, in its own words. A thing can show several. */
+  name: string;
 }
 
 const AREAS = "img,svg,canvas,iframe,embed,object";
@@ -52,7 +56,8 @@ function areaOf(element: Element, root: Element, clips: Map<Element, Edges>): Le
   const seen = meet(meet(box, picture.edges), clipOf(element, root, clips));
   if (seen.right <= seen.left || seen.bottom <= seen.top) return undefined;
   const scale = Math.min(1, EDGE_MAX / Math.max(picture.width, picture.height));
-  return { rect: rectOf(picture.edges), seen: rectOf(seen), of: { width: Math.max(1, Math.round(picture.width * scale)), height: Math.max(1, Math.round(picture.height * scale)) } };
+  const [source, name] = element instanceof HTMLImageElement ? [element.getAttribute("data-image-ref") ?? element.currentSrc, element.alt.trim()] : [element, ""];
+  return { source, name, rect: rectOf(picture.edges), seen: rectOf(seen), of: { width: Math.max(1, Math.round(picture.width * scale)), height: Math.max(1, Math.round(picture.height * scale)) } };
 }
 
 const size = ({ width, height }: Rect): number => width * height;
@@ -83,11 +88,13 @@ export const drawnAt = ({ rect, of }: LensArea, { x, y, width, height }: ImageRe
   height: (height / of.height) * rect.height,
 });
 
-export const sameSize = (a: ThingRegion["of"], b: ThingRegion["of"]): boolean => a.width === b.width && a.height === b.height;
+const sameSize = (a: ThingRegion["of"], b: ThingRegion["of"]): boolean => a.width === b.width && a.height === b.height;
+/** Whether a place in one is the same place in the other. */
+export const samePicture = (a: LensArea, b: LensArea): boolean => a.source === b.source && sameSize(a.of, b.of);
 
 /** Whether an area is still drawn where it was, with as much of it in view. */
 export const sameArea = (a: LensArea | undefined, b: LensArea | undefined): boolean =>
-  a === b || (a !== undefined && b !== undefined && sameSize(a.of, b.of) && (["rect", "seen"] as const).every((of) => (["x", "y", "width", "height"] as const).every((side) => Math.abs(a[of][side] - b[of][side]) < 0.5)));
+  a === b || (a !== undefined && b !== undefined && samePicture(a, b) && (["rect", "seen"] as const).every((of) => (["x", "y", "width", "height"] as const).every((side) => Math.abs(a[of][side] - b[of][side]) < 0.5)));
 
 /** Where the parts named by these refs are now. One whose area is not in view, or has another size, has no place. */
 export function partsAt(root: Element, refs: Iterable<string>): { ref: string; rect: Rect }[] {

@@ -231,7 +231,7 @@ describe("choosing", () => {
 });
 
 describe("a grid over something with no parts of its own", () => {
-  const picture = (over: Partial<LensArea> = {}): LensArea => ({ rect: { x: 100, y: 50, width: 640, height: 360 }, seen: { x: 100, y: 50, width: 640, height: 360 }, of: { width: 1280, height: 720 }, ...over });
+  const picture = (over: Partial<LensArea> = {}): LensArea => ({ rect: { x: 100, y: 50, width: 640, height: 360 }, seen: { x: 100, y: 50, width: 640, height: 360 }, of: { width: 1280, height: 720 }, source: "img_front", name: "", ...over });
   const divide = (...lensNumbers: number[]): string => lens.run({ kind: "lens.divide", ...(lensNumbers.length === 0 ? {} : { lensId: lens.getState().view?.lensId, lensNumbers }) } as LensIntent);
   const REF = "item:sitem_5";
   beforeEach(() => {
@@ -308,7 +308,8 @@ describe("a grid over something with no parts of its own", () => {
 
   it.each([
     ["changed", () => void (known["sitem_5"] = { title: "Ảnh khác", revision: 2, changedAt: null })],
-    ["is another size", () => void (areas[REF] = picture({ of: { width: 640, height: 640 } }))],
+    ["gives way to another one of the same size, scrolled into view in the same thing", () => void (areas[REF] = picture({ source: "img_yard" }))],
+    ["is another size",() => void (areas[REF] = picture({ of: { width: 640, height: 640 } }))],
     ["went", () => void (bounds = bounds.filter((entry) => entry.id !== "sitem_5"))],
   ])("goes when the picture %s, and no square is chosen in its place", (_, change) => {
     divide(5);
@@ -316,6 +317,14 @@ describe("a grid over something with no parts of its own", () => {
     change();
     expect(() => lens.run({ kind: "lens.choose", lensId, lensNumbers: [5] } as LensIntent)).toThrow("không còn trên màn hình");
     expect(lens.getState().view).toBeUndefined();
+  });
+
+  it("says which picture it is over, since a thing can show several", () => {
+    areas[REF] = picture({ source: "img_bar", name: "Quầy bar" });
+    expect(divide(5)).toContain("Đã chia Quầy bar, Ảnh quán thành 9 ô");
+    choose(5);
+    expect(lens.getState().view?.entries[0]?.label).toBe("góc trên bên trái, ô 5 của Quầy bar, Ảnh quán");
+    expect(lens.forTurn()?.parts.at(-1)?.label).toBe("ô 5 của Quầy bar, Ảnh quán");
   });
 
   it("is one set of numbers at a time: what was said of the things is not taken for a square", () => {
