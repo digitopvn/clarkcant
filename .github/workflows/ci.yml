@@ -293,6 +293,11 @@ jobs:
         if: steps.scope.outcome != 'success' || steps.scope.outputs.full != 'false'
         run: pnpm exec playwright install --with-deps chromium
 
+      # The README journeys need a node that checks a picture in a sandboxed browser, as the unit tests do above.
+      - name: Check the Chromium process sandbox for image verification
+        if: steps.scope.outcome != 'success' || steps.scope.outputs.full != 'false'
+        run: bash tools/ci-chromium-sandbox.sh
+
       - name: Configure the Docker Hub mirror on Linux
         if: >-
           runner.os == 'Linux' && (steps.scope.outcome != 'success' ||
