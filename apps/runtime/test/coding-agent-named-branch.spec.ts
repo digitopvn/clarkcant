@@ -31,12 +31,21 @@ describe("the branch a person's words name", () => {
     ["on dev, no, not dev, main", "main"],
     ["trên dev, không, không phải dev, main", "main"],
     ["trên dev thay vì main", "dev"],
+    ["Claude sửa lỗi build không chạy trên nhánh dev", "dev"],
+    ["app không chạy trên dev, giao Claude sửa", "dev"],
+    ["the app does not build on dev, have Claude fix it", "dev"],
+    ["tests don't pass on dev, fix them", "dev"],
+    ["sign out is not working on dev, fix it", "dev"],
+    ["the app does not build on main, fix it on dev", "dev"],
+    ["app không chạy trên main, sửa trên dev", "dev"],
+    ["why don't you do it on dev", "dev"],
+    ["sao không làm trên dev", "dev"],
   ])("“%s” is %s", (said, branch) => {
     expect(branchNamedIn(said, HEADS)).toEqual({ kind: "one", branch });
   });
 
   it.each(["fix the login test", "fix login on main page", "merge dev into main", "chi nhánh Hà Nội", "review the branch protection rules",
-    "không làm trên main", "đừng sửa thẳng trên main", "thay vì main"])(
+    "không làm trên main", "đừng sửa thẳng trên main", "thay vì main", "không chạy trên main", "please don't run it on main", "we are not working on main"])(
     "“%s” names none", (said) => {
       expect(branchNamedIn(said, HEADS)).toEqual({ kind: "none" });
     });
@@ -63,6 +72,8 @@ describe("the branch a person's words name", () => {
   it.each([
     ["không làm trên main", true], ["not on main", true], ["đừng làm trên main", true], ["dev instead of main", true], ["không phải main mà là dev", true],
     ["fix it, but don't push to main", false], ["đừng gộp vào main", false], ["don't break main", false], ["fix the main page", false], ["on main", false],
+    ["Claude sửa lỗi build không chạy trên nhánh main", false], ["it does not build on main, fix it", false], ["tests don't pass on main, fix them", false],
+    ["nhưng không chạy trên main", true], ["we are not working on main", true],
   ])("“%s” rules main out as a place to work: %s", (said, out) => {
     expect(rulesOutBranch(said, "main", HEADS)).toBe(out);
   });
@@ -79,6 +90,12 @@ describe("the name in the code a person's words say", () => {
     ["fix get user ID, I mean getUserID", "getuserid", { as: "getUserID", takenBack: false }],
     ["fix user id", "user_id", { as: "user id", takenBack: false }],
     ["fix sign out", "getuserid", undefined],
+    ["hàm get user ID nhầm tham số, sửa giúp", "getuserid", { as: "get user ID", takenBack: false }],
+    ["sửa get user ID, nhầm, sign out", "getuserid", { as: "get user ID", takenBack: true }],
+    ["sửa get user ID à nhầm sign out", "getuserid", { as: "get user ID", takenBack: true }],
+    ["Claude sửa get user ID, à không, giao Codex", "getuserid", { as: "get user ID", takenBack: false }],
+    ["have Claude fix getUserId, no wait, have Codex do it", "getuserid", { as: "getUserId", takenBack: false }],
+    ["Claude sửa get user ID, à không, Codex", "getuserid", { as: "get user ID", takenBack: false }],
   ])("“%s” for %s", (said, folded, found) => {
     expect(nameSaidIn(said, folded)).toEqual(found);
   });
@@ -108,6 +125,9 @@ describe("the agent a person's words name", () => {
     ["Use Codex instead of Claude", ["codex"]],
     ["Have Claude fix it on main, no wait, dev, and have Codex review it", ["claude", "codex"]],
     ["Sao không giao Claude sửa Atlas", ["claude"]],
+    ["Why don't you ask Claude to fix Atlas?", ["claude"]],
+    ["Why not have Claude fix Atlas", ["claude"]],
+    ["Don't ask Claude to fix Atlas", []],
     ["Đừng quên nhờ Claude viết bài kiểm thử", ["claude"]],
   ])("“%s”", (said, named) => {
     expect(agentsNamedIn(agents, said).map(({ adapter }) => adapter.spokenNames.at(-1)).sort()).toEqual(named);

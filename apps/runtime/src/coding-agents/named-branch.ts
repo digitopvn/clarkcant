@@ -55,9 +55,18 @@ const NOT_A_NAME = new Set([
   "policy", "policies", "per", "theo", "ra", "ta", "sau", "khi", "kia", "nay", "sang", "hay", "nào", "mới", "khác", "đó", "riêng", "bất", "chính",
 ]);
 const TAKEN_FROM = /(?:^| )(?:from|based(?: on)?|against|than|(?:compared?|diff)(?: it| that)? (?:to|with)|từ|dựa(?: trên| vào)?|so(?: sánh)? với)$/u;
-const NOT_THERE = /(?:^| )(?:(?:not|never|don['’]?t|do not|đừng|chớ|không phải)(?: \S+){0,4}|instead of|thay vì|thay cho)$/u;
-/** “Không làm trên main”. After “à” the same word takes something back instead: “à không, làm trên dev”. */
-const NOT_DONE_THERE = /(?:^| )(?<!(?:^| )(?:à|a|ừ|ủa) )không (?:được |nên |muốn |cần )?(?:làm|sửa|dùng|đụng|chạm|động|chạy)(?: (?:gì|việc|thẳng|trực tiếp))?$/u;
+const NOT_THERE = /(?:^| )(?:(?:(?<!why )(?:not|don['’]?t|do not)|never|đừng|chớ|không phải)(?: \S+){0,4}|instead of|thay vì|thay cho)$/u;
+/**
+ * “Không làm trên main”. After “à” the same word takes something back instead: “à không, làm trên dev”. “Chạy” and “động”
+ * say it only with nothing before them: “build không chạy trên main” tells what is wrong there.
+ */
+const NOT_DONE_THERE = new RegExp("(?:(?:^| )(?<!(?:^| )(?:à|a|ừ|ủa|sao) )không (?:được |nên |muốn |cần )?(?:làm|sửa|dùng|đụng|chạm)" +
+  "|^(?:(?:nhưng|mà|và|thì|nhớ|tôi|mình|em|anh) )*không (?:được |nên |muốn |cần )?(?:động|chạy))(?: (?:gì|việc|thẳng|trực tiếp))?$", "u");
+/** “The app does not build on main”, “test không chạy trên dev”: what is broken there, and no word against working there. */
+const BROKEN_THERE = new RegExp("(?:^| )(?:" +
+  "(?:(?:does|did|can|could) not|cannot|(?:they|these|those|[a-z]+s) (?:don['’]?t|do not)) (?:even |really |always )?(?:run|work|build|pass|compile|start|load|show|render|open|deploy)" +
+  "|(?<!(?:^| )(?:we|you|i|am) )(?:is|are|was|were) not (?:even |really |always )?(?:running|working|building|passing|compiling|starting|loading|showing|rendering|opening|deploying)" +
+  "|(?<!^|(?:^| )(?:à|a|ừ|ủa|nhưng|mà|và|thì|nhớ|tôi|mình|em|anh) )không (?:còn )?(?:chạy|động|hoạt động|build|pass|lên|hiện))(?: \\S+){0,3}$", "u");
 /** Said of the very name that follows, and of nothing done to it. */
 const NOT_THIS = /(?:^| )(?:not|không phải(?: là)?|instead of|thay vì|thay cho)$/u;
 /** Work done in a copy never does these to a branch, so ruling them out does not rule out starting from it. */
@@ -171,6 +180,8 @@ export function branchNamedIn(said: string, heads: readonly string[]): NamedBran
   const words = wordsOf(said);
   const all = mentionsIn(words, heads);
   const targets: Mention[] = [];
+  /** Where something is broken. That is where the work is, unless they also say where to do it. */
+  const broken: Mention[] = [];
   let last: Mention | undefined;
   /** “Dev, no, not dev, main”: the target was taken back, and what comes next stands in its place. */
   let vacant = false;
@@ -197,6 +208,10 @@ export function branchNamedIn(said: string, heads: readonly string[]): NamedBran
       targets.push(mention);
       continue;
     }
+    if (mention.meant && BROKEN_THERE.test(before)) {
+      broken.push(mention);
+      continue;
+    }
     if (TAKEN_FROM.test(before) || NOT_THERE.test(before) || (targets.length === 0 && NOT_DONE_THERE.test(before))) continue;
     // A second name right beside a target may be a correction nobody can hear as one, so it is not passed over.
     const beside = wasTarget && between.length <= 2 && !words.slice(previous.to, mention.from + 1).some(({ begins }) => begins);
@@ -205,6 +220,7 @@ export function branchNamedIn(said: string, heads: readonly string[]): NamedBran
       vacant = false;
     }
   }
+  if (targets.length === 0) targets.push(...broken);
   const missing = targets.find(({ branch }) => branch === undefined);
   if (missing !== undefined) return { kind: "unknown", name: missing.name };
   const branches = [...new Set(targets.flatMap(({ branch }) => branch ?? []))];
@@ -212,6 +228,8 @@ export function branchNamedIn(said: string, heads: readonly string[]): NamedBran
   if (one === undefined) return { kind: "none" };
   return branches.length === 1 ? { kind: "one", branch: one } : { kind: "several", branches };
 }
+
+const saysNotThere = (before: string): boolean => !BROKEN_THERE.test(before) && (NOT_THERE.test(before) || NOT_DONE_THERE.test(before));
 
 /** The project's own branch for a name somebody gave, or undefined when it has none, or more than one that sounds so. */
 export function branchCalled(name: string, heads: readonly string[]): string | undefined {
@@ -226,7 +244,7 @@ export function branchCalled(name: string, heads: readonly string[]): string | u
 export function saysBranch(said: string, branch: string, heads: readonly string[]): "yes" | "no" | "not-that-one" {
   const last = saidOf(said, branch, heads).at(-1);
   if (last === undefined) return "no";
-  return NOT_THERE.test(last.before) || NOT_DONE_THERE.test(last.before) ? "not-that-one" : "yes";
+  return saysNotThere(last.before) ? "not-that-one" : "yes";
 }
 
 /** Whether the person said not to work on this branch. “Don't push to main” does not say that: a copy of main never does. */
@@ -234,7 +252,7 @@ export function rulesOutBranch(said: string, branch: string, heads: readonly str
   const last = saidOf(said, branch, heads).at(-1);
   if (last === undefined) return false;
   const { before, meant } = last;
-  return NOT_THIS.test(before) || (meant && !SENT_TO.test(before) && (NOT_THERE.test(before) || NOT_DONE_THERE.test(before)));
+  return NOT_THIS.test(before) || (meant && !SENT_TO.test(before) && saysNotThere(before));
 }
 
 function saidOf(said: string, branch: string, heads: readonly string[]): { before: string; meant: boolean }[] {

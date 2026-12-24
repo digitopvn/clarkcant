@@ -217,9 +217,9 @@ export function agentNamed<T extends { adapter: CodingAgentAdapter }>(agents: re
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-/** Right before an agent's name, this says not to use it: “đừng giao Claude”, “instead of Claude”. */
+/** Right before an agent's name, this says not to use it: “đừng giao Claude”, “instead of Claude”. “Why not Claude” does not. */
 const RULED_OUT = new RegExp("(?:^|[\\s,;:.!?…])(?:" +
-  "(?:not|never|don['’]?t|do not|đừng|chớ|(?<!(?:à|a|ủa) )không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: [^\\s,;:.!?…]+){0,2}" +
+  "(?:(?<!why )(?:not|don['’]?t|do not)|never|đừng|chớ|(?<!(?:à|a|ủa) )không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: [^\\s,;:.!?…]+){0,2}" +
   "|(?<!(?:sao|à|a) )không (?:dùng|giao|nhờ|gọi|cho)) $", "u");
 /** What was asked of the agent named before this goes to the one named after it: “…, à không, giao Codex”. */
 const TAKEN_BACK = new RegExp("(?:^|[\\s,;:.!?…])" +
