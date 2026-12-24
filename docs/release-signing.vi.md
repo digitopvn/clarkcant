@@ -3,8 +3,9 @@
 > [English](release-signing.md) · Tiếng Việt
 
 Những gì maintainer chuẩn bị để các bản phát hành ClarkCant được ký số trên Windows, macOS và Linux. **CI hiện chưa có
-bước ký nào.** `.github/workflows/release.yml` chỉ lập kế hoạch và xác minh ([phát hành](releases.vi.md)). Hướng dẫn
-này ghi lại những gì các bước ký sẽ cần, để thông tin xác thực được đăng ký và thử trước khi các bước đó được thêm vào.
+bước ký nào.** `.github/workflows/release.yml` lập kế hoạch, xác minh và, trên `dev`, phát hành bản beta chỉ gồm mã
+nguồn, không có gì để ký ([phát hành](releases.vi.md)). Hướng dẫn này ghi lại những gì các bước ký sẽ cần, để thông tin
+xác thực được đăng ký và thử trước khi các bước đó được thêm vào.
 
 Mọi giá trị dưới đây là placeholder, viết dạng `<NHƯ_THẾ_NÀY>`. Không bao giờ dán thông tin xác thực thật vào issue,
 pull request, commit, log hay chat. Chỉ lưu thông tin xác thực dưới dạng secret của environment trên GitHub.

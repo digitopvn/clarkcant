@@ -304,8 +304,10 @@ cần khởi động bản cũ. Nếu nó thay đổi nhiều hơn, bản cũ n�
 khôi phục bản sao lưu đã tạo trước khi cập nhật. Điều này đúng từ database phiên bản 57, phiên bản đầu tiên có ghi điều
 đó: bản Clark từ trước đó không biết đến phần ghi này, nên chỉ quay lại một bản như vậy bằng bản sao lưu.
 
-Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật và chưa có bản phát hành nào. Cách đánh phiên
-bản, kênh stable và beta, và các bản phát hành có ký số đang được lên kế hoạch được mô tả ở [phát hành](releases.vi.md).
+Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật, chưa có trình cài đặt và chưa có bản stable. `dev`
+phát hành bản beta dưới dạng mã nguồn: checkout tag của bản đó để chạy ([bản beta từ mã
+nguồn](releases.vi.md#bản-beta-từ-mã-nguồn)). Cách đánh phiên bản, các kênh, và các bản phát hành có ký số đang được lên
+kế hoạch được mô tả ở [phát hành](releases.vi.md).
 Để xem phiên bản đang cài thay đổi gì, hãy hỏi Clark “có gì mới?”, gõ `/changelog`, hoặc mở Cài đặt → Trải nghiệm →
 Phiên bản & có gì mới. Onboarding dựng lại ghi chú của mọi bản phát hành đã công bố mà các tag của bản checkout này với
 tới được, nên chạy nó sau `git pull` sẽ mang về ghi chú của các bản phát hành mà lần pull đã tải (khởi động lại node để

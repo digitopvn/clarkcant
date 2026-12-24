@@ -9,11 +9,12 @@ import { RELEASE_NOTES_BOUNDS, releaseHistorySchema } from "../../packages/contr
 import { RELEASE_NOTES_PATH, clarkVersionDrift, clarkVersionManifests, readClarkVersion, stampVersion } from "../release/clark-version.mjs";
 import { BASELINE_VERSION, BOUNDS, historySource, releaseEntries, releaseHistory, releaseRecord } from "../release/notes-data.mjs";
 import { stampPlan } from "../release/stamp.mjs";
+import { parseYamlSubset } from "../yaml-subset-parser.mjs";
 
 /**
  * The release contract that does not need git or semantic-release: one Clark version everywhere a build carries it, the
- * release-note record and its bounds, the record the runtime embeds, and a release workflow that can publish nothing.
- * The planning itself, against real repositories, is tested by `tools/release/test/` (`pnpm --dir tools/release test`).
+ * release-note record and its bounds, the record the runtime embeds, and a release workflow that can publish only a beta.
+ * Planning and publishing themselves, against real repositories, are tested by `tools/release/test/` (`pnpm --dir tools/release test`).
  */
 
 const root = fileURLToPath(new URL("../../", import.meta.url));
@@ -205,15 +206,67 @@ describe("the release workflow", () => {
     .split("\n")
     .filter((line) => !line.trimStart().startsWith("#"))
     .join("\n");
+  interface Step {
+    uses?: string;
+    run?: string;
+    with?: Record<string, unknown>;
+    env?: Record<string, string>;
+  }
+  interface Job {
+    if?: string;
+    needs?: string | string[];
+    permissions?: Record<string, string>;
+    steps: Step[];
+  }
+  const { permissions, jobs } = parseYamlSubset(workflow) as { permissions: Record<string, string>; jobs: Record<string, Job> };
+  const publisher = jobs["publish-beta"] as Job;
 
   it("plans on pushes to the release branches and never runs on pull requests", () => {
     expect(active).toMatch(/branches: \[main, dev\]/);
     expect(active).not.toMatch(/pull_request/);
   });
 
-  it("can tag, sign or publish nothing", () => {
-    expect(active).toMatch(/permissions:\n {2}contents: read\n/);
-    expect(active).not.toMatch(/contents: write|id-token|packages: write|secrets\.|environment:/);
+  it("gives write permission to the beta job alone, and only for repository contents", () => {
+    expect(permissions).toEqual({ contents: "read" });
+    expect(Object.keys(jobs)).toEqual(["plan", "quality-gate", "publish-beta"]);
+    expect(jobs["plan"]).not.toHaveProperty("permissions");
+    expect(jobs["quality-gate"]).not.toHaveProperty("permissions");
+    expect(publisher.permissions).toEqual({ contents: "write" });
+    expect(active).not.toMatch(/id-token|packages: write|write-all|secrets\.|environment:/);
+  });
+
+  it("publishes only a beta planned on dev, after the quality gate", () => {
+    expect(publisher.needs).toEqual(["plan", "quality-gate"]);
+    // No status function, so GitHub adds success(): a failed, cancelled or skipped gate skips the job.
+    expect(publisher.if?.split("&&").map((condition) => condition.trim())).toEqual([
+      "github.ref == 'refs/heads/dev'",
+      "(github.event_name == 'push' || github.event_name == 'workflow_dispatch')",
+      "needs.plan.outputs.release == 'true'",
+      "needs.plan.outputs.prerelease == 'true'",
+      "needs.plan.outputs.channel == 'beta'",
+    ]);
+  });
+
+  it("hands the token to the publishing step only and keeps no credential in a checkout", () => {
+    expect(active.match(/github\.token|GITHUB_TOKEN|GH_TOKEN/g)).toEqual(["GH_TOKEN", "github.token"]);
+    expect(publisher.steps.at(-1)).toMatchObject({
+      env: { GH_TOKEN: "${{ github.token }}" },
+      run: "node tools/release/publish.mjs --plan release-plan/plan.json",
+    });
+    const checkouts = Object.values(jobs).flatMap((job) => job.steps.filter((step) => step.uses?.startsWith("actions/checkout@")));
+    expect(checkouts).toHaveLength(3);
+    for (const step of checkouts) expect(step.with?.["persist-credentials"]).toBe(false);
+  });
+
+  it("puts no workflow value into the beta job's shell, and runs no install script or shared cache there", () => {
+    for (const step of publisher.steps) {
+      expect(step.run ?? "").not.toContain("${{");
+      expect(step.with ?? {}).not.toHaveProperty("cache");
+      if (step.run?.includes("install") === true) expect(step.run).toContain("--ignore-scripts");
+    }
+  });
+
+  it("tags and publishes through the release scripts only", () => {
     expect(active).not.toMatch(/git (tag|push)|gh release|npm publish|semantic-release(?! in)/);
     // The plan is the only semantic-release call, and it is the dry-run script.
     expect(active).toContain("node tools/release/plan.mjs --out release-plan");
