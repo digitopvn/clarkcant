@@ -437,7 +437,8 @@ khôi phục bản sao lưu đã tạo trước khi cập nhật. Điều này �
 Clark tự tạo bản sao lưu đó. Lần khởi động đầu tiên của một bản cập nhật khiến bản cũ không mở được dữ liệu nữa sẽ chép
 thư mục dữ liệu vào `backups/before-update-<thời điểm>` trước khi thay đổi bất cứ thứ gì, nên nếu có nhiều dữ liệu thì mất
 vài phút. Log và một tin trong hộp thư cho bạn lệnh khôi phục: hãy chạy lệnh đó trước khi checkout bản cũ, vì bản cũ có
-thể chưa có lệnh này. Clark chỉ giữ bản mới nhất trong số các bản sao này. Các bản bạn tự tạo thì vẫn còn, và một bản bạn đã
+thể chưa có lệnh này. Khi lệnh chứa đường dẫn trong thư mục riêng của bạn, thứ mà hộp thư không bao giờ hiện, tin đó chỉ
+bạn tới Cài đặt → Trải nghiệm → Sao lưu để lấy lệnh. Clark chỉ giữ bản mới nhất trong số các bản sao này. Các bản bạn tự tạo thì vẫn còn, và một bản bạn đã
 đổi tên cũng vậy. Bản cập nhật chỉ thêm thứ mới thì không tạo bản sao.
 
 Khi không tạo được bản sao, vì ổ đĩa quá đầy hoặc một Clark khác vẫn đang dùng dữ liệu, Clark dừng lại, không thay đổi gì và

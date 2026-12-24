@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs";
 
-import { NOTICE_BODY_MAX, nowInstant } from "@clarkcant/contracts";
+import { NOTICE_BODY_MAX, nowInstant, redactSecrets } from "@clarkcant/contracts";
 import { currentSchemaVersion, dataFolderIsOpenToOthers, dismissNotificationByKey, type FinishedRestore, settleUpdateBackup, untoldUpdateBackup } from "@clarkcant/storage";
 
 import { dataCommand, restoreCommand } from "./data-commands.ts";
@@ -11,6 +11,12 @@ import { type NoticeServices, recordNodeNotice } from "./notices.ts";
 /** The words after `clarkcant` that close the data folder to the computer's other accounts. */
 const KEEP_PRIVATE = "status --private";
 const OPEN_TO_OTHERS = "data-folder-open";
+
+/**
+ * Whether the inbox keeps a body as it is written. It cuts a long one and takes out home paths, and a command that lost
+ * either part is not the command.
+ */
+export const keptWhole = (body: string): boolean => body.length <= NOTICE_BODY_MAX && redactSecrets(body) === body;
 
 export interface DataFolderNoticeServices extends NoticeServices {
   runtime: NoticeServices["runtime"] & { dataDir: string };
@@ -39,7 +45,7 @@ export function tellAboutDataFolder(
       recordNodeNotice(services, {
         sourceKind: "system", category: "alert", severity: "warning",
         title: say.restoreFinished.title,
-        body: whole.length <= NOTICE_BODY_MAX ? whole : say.restoreFinished.body(undefined),
+        body: keptWhole(whole) ? whole : say.restoreFinished.body(undefined),
         dedupKey: `data-folder-restore-finished:${restored.backup}:${at}`, at,
       });
     }
@@ -49,8 +55,7 @@ export function tellAboutDataFolder(
       recordNodeNotice(services, {
         sourceKind: "system", category: "update", severity: "info",
         title: say.backedUp.title,
-        // A command cut off in the middle is not the command.
-        body: whole.length <= NOTICE_BODY_MAX ? whole : say.backedUp.body(undefined),
+        body: keptWhole(whole) ? whole : say.backedUp.body(undefined),
         dedupKey: `data-folder-backed-up:${backup.name}`, at,
       });
       settleUpdateBackup(backup);
@@ -64,7 +69,7 @@ export function tellAboutDataFolder(
     const { created } = recordNodeNotice(services, {
       sourceKind: "system", category: "alert", severity: "warning",
       title: say.openToOthers.title,
-      body: whole.length <= NOTICE_BODY_MAX ? whole : say.openToOthers.body(`clarkcant ${KEEP_PRIVATE}`),
+      body: keptWhole(whole) ? whole : say.openToOthers.body(`clarkcant ${KEEP_PRIVATE}`),
       dedupKey: OPEN_TO_OTHERS, at,
     });
     if (created) log(`${say.openToOthers.title}. ${whole}`);
