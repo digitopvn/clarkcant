@@ -111,3 +111,36 @@ describe("README gallery composition", () => {
     }
   });
 });
+
+describe("a newer picture of a page", () => {
+  const picture = (page: string, id: string, folder = "docs/images/") =>
+    ({ path: `${folder}${page}-${id}.png`, alt: page.replace("-", " ") });
+  const line = ({ path, alt }: { path: string; alt: string }) => `![${alt}](${path})`;
+  const [before, after] = ["0123456789ab", "ba9876543210"] as const;
+  const readme = (...lines: string[]) => `# Tool\r\n\r\n## Screenshots\r\n\r\n${lines.join("\r\n\r\n")}\r\n\r\n## Install\r\n`;
+
+  it("takes the line of the earlier picture of that page, wherever the file was, and leaves the rest", () => {
+    const old = [line(picture("website-homepage", before, "assets/")), "![Mine](docs/images/mine.png)", line(picture("website-pricing", before))];
+    const fresh = [picture("website-homepage", after), picture("website-pricing", after)];
+    expect(composeGalleryMarkdown(readme(...old), "Screenshots", fresh))
+      .toBe(readme(line(fresh[0]!), old[1]!, line(fresh[1]!)));
+  });
+
+  it("adds the pages the README does not show yet", () => {
+    const home = picture("website-homepage", after);
+    const guide = picture("website-guide", after);
+    expect(composeGalleryMarkdown(readme(line(picture("website-homepage", before))), "Screenshots", [home, guide]))
+      .toBe(readme(line(guide), line(home)));
+  });
+
+  it("never takes a line a person wrote or reworded, or one inside an example", () => {
+    const home = picture("website-homepage", after);
+    for (const kept of [
+      `![The shop on a quiet day](docs/images/website-homepage-${before}.png)`,
+      "![website homepage](docs/images/website-homepage.png)",
+      `\`\`\`\r\n${line(picture("website-homepage", before))}\r\n\`\`\``,
+    ]) {
+      expect(composeGalleryMarkdown(readme(kept), "Screenshots", [home])).toBe(readme(line(home), kept));
+    }
+  });
+});

@@ -8,11 +8,11 @@ import { writeBlob } from "../../src/blobs.ts";
 
 export function storeSelectionFile(
   { db, dataDir, principalId, conversationId }: { db: Database; dataDir: string; principalId: string; conversationId: string },
-  id: string, bytes: Buffer, extension: "png" | "txt" = "png",
+  id: string, bytes: Buffer, extension: "png" | "txt" = "png", filename = `${id}.${extension}`,
 ) {
   const blob = writeBlob({ dataDir, bytes, extension });
   const record = {
-    attachmentId: `att_${id}`, principalId, conversationId, filename: `${id}.${extension}`,
+    attachmentId: `att_${id}`, principalId, conversationId, filename,
     mime: extension === "png" ? "image/png" : "text/plain", kind: extension === "png" ? "image" : "text",
     sizeBytes: bytes.length, sha256: blob.digest, blobPath: blob.blobPath, createdAt: nowInstant(),
   };

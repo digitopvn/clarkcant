@@ -91,10 +91,10 @@ afterEach(async () => {
   }
 }, 45_000);
 
-function shot(name: string, shade: number) {
+function shot(name: string, shade: number, filename?: string) {
   const { db, dataDir, identity } = services.runtime;
   const bytes = png(shade);
-  return { bytes, ref: storeSelectionFile({ db, dataDir, principalId: identity.ownerPrincipalId, conversationId }, name, bytes) };
+  return { bytes, ref: storeSelectionFile({ db, dataDir, principalId: identity.ownerPrincipalId, conversationId }, name, bytes, "png", filename) };
 }
 
 /** The whole direct turn, as the composer sends it: one accepted message with these pictures. */
@@ -181,6 +181,37 @@ describe("asking for the same README images again", () => {
     await settle();
     expect(readFileSync(join(root, "README.md"), "utf8")).toBe(merged);
     for (const { path } of pictures(merged)) expect(readFileSync(join(root, path)).length).toBeGreaterThan(0);
+  });
+
+  it("puts a newer picture of a page where the earlier one was, and Undo brings that one back", async () => {
+    const old = shot("first-look", 40, "website-homepage.png");
+    const first = await ask([old.ref]);
+    await settle();
+    const draft = draftOf(first.taskId!);
+    const [earlier] = pictures(draft.readme);
+    mkdirSync(join(repo, earlier!.path, ".."), { recursive: true });
+    writeFileSync(join(repo, earlier!.path), old.bytes);
+    writeFileSync(join(repo, "README.md"), draft.readme);
+    commit("add the screenshot");
+
+    const fresh = shot("second-look", 90, "website-homepage.png");
+    const second = await ask([fresh.ref]);
+    await settle();
+    expect(getTask(services.runtime.db, second.taskId!)?.state).toBe("succeeded");
+    const { root, readme } = draftOf(second.taskId!);
+    const [newer, ...others] = pictures(readme);
+    expect(others).toEqual([]);
+    expect(newer!.path).not.toBe(earlier!.path);
+    expect(readme).toBe(draft.readme.replace(earlier!.path, newer!.path));
+    expect(readFileSync(join(root, newer!.path))).toEqual(fresh.bytes);
+    expect(readFileSync(join(root, earlier!.path))).toEqual(old.bytes);
+
+    const card = readmeTaskCard(services, second.taskId!, conversationId)!;
+    const preview = await previewReadmeDraft(services, second.taskId!, card.readmeReview!);
+    expect(preview).toMatchObject({ status: "current", images: [{ path: newer!.path, sha256: fresh.ref.sha256 }] });
+    expect(await undoReadmeDraft(services, second.taskId!, card.readmeReview!)).toMatchObject({ status: "undoing" });
+    await settle();
+    expect(readFileSync(join(root, "README.md"), "utf8")).toBe(draft.readme);
   });
 
   it("starts nothing when the README already shows every image", async () => {

@@ -118,7 +118,11 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
   const preview = await verifyReadmeImages(draft.after, plan.images, signal);
   if (!preview.ok) return failure(preview.reason === "unavailable"
     ? README_DRAFT_FAILURES.preview : README_DRAFT_FAILURES.layout);
-  const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ` +
+  // A picture that shows a page again takes the line of the earlier one, so fewer lines are there than were added.
+  const kept = new Set(plan.after.split(/\r?\n/));
+  const replaced = source.text.split(/\r?\n/).filter((line) => line.startsWith("![") && !kept.has(line)).length;
+  const swapped = replaced ? `${replaced} of them in place of an earlier picture of the same page; the earlier files stay. ` : "";
+  const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ${swapped}` +
     `The offline preview verified them at ${preview.widths.join(" and ")} px. The source checkout is unchanged.`;
   const outcome = await changeReadmeDraft(input, {
     draft, startedAt, summary, operation: "apply",

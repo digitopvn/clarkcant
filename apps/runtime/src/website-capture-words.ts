@@ -53,6 +53,24 @@ const PHRASES: readonly [RegExp, string][] = [
   [/\bscreen ?shot\b|\b(?:picture|photo|image|shot)\b|\bman hinh\b|\bhinh(?: anh)?\b/gu, " _picture "],
 ];
 
+const HELP = "(?:please|clark|hey|hi|ok|giup minh|giup toi|giup em|giup|hay)";
+const UPDATE = "(?:cap nhat|lam moi|update|refresh)(?: lai)?(?: (?:the|all|cac|may|nhung|het))*";
+const SHOTS = "(?:_picture(?: chup)?(?: man hinh)?|(?:hinh|anh)(?: anh)?(?: chup)?(?: man hinh)?|(?:screen ?)?shots|pictures|photos|images)";
+const PAGE = "(?: (?:trang chu|trang gia|home ?page|pricing page))?";
+const TAIL = "(?: (?:di|nhe|nha|voi|giup|giup minh|please))*[ .!]*$";
+
+/**
+ * “Cập nhật ảnh trong README” names no page: it asks for new pictures of the public website, to go where the earlier
+ * ones are. It is read before anything else, because it has no word for taking a picture.
+ */
+function asksForNewPictures(said: string): boolean {
+  const readme = "(?:the |its |our |my |file |du an |project )*(?:@(?:['’]s)? )?read ?me(?:\\.md)?";
+  const whose = "(?: (?:(?:of|for|cua)(?: the| project| du an)* @|cua (?:no|minh)))?";
+  const tidy = said.replaceAll(/ {2,}/gu, " ");
+  return new RegExp(`^ (?:${HELP},? )*${UPDATE} (?:${SHOTS}${PAGE} (?:in|on|of|trong|o|cua) ${readme}${whose}|${readme} ${SHOTS}${whose})${TAIL}`, "u")
+    .test(tidy);
+}
+
 /**
  * @param text one message, in lower case and composed form
  * @param name the project's name in the same form, or nothing to find out whether some project could stand there
@@ -76,6 +94,15 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   const asked = /[ ,](?:co )?(?:duoc|dc) (?:khong|ko|hong|chu|k)(?: (?:nhi|a|vay|nhe|em|anh|ban|clark))?[ ?.!]*$/u;
   said = asked.test(said) ? said.replace(asked, " ") : said.replace(polite ? /[?.!]+ $/u : /[.!]+ $/u, " ");
   said = said.replace(/^ (?:(?:hey |hi |ok )?clark(?: oi)?,? )?hay /u, " ");
+  if (asksForNewPictures(said)) {
+    const pricing = /\b(?:trang gia|pricing page)\b/u.test(said);
+    const home = /\b(?:trang chu|home ?page)\b/u.test(said);
+    return {
+      multiple: !home, dashboard: false, readme: true, pricing,
+      order: pricing && !home ? ["section", "overview"] : ["overview", "section"],
+      named: said.includes("@"),
+    };
+  }
   // The README, with what is done there: “to the README”, “rồi nhét vô README”, “Multix's README needs …”.
   const other = name === undefined ? "(?:[\\p{L}\\p{N}_-]+ )?" : "";
   const file = "(?:the |its |their |our |my |file |tep |trong |project |du an |@ )*(?:project |du an )?" + other + "read ?me(?:\\.md)?(?: file)?(?: (?:of|for|cua)(?: the| project| du an)* @(?: project)?| @| cua (?:no|minh))?";
