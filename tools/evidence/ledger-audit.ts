@@ -27,6 +27,8 @@ export interface Done {
   id: string;
   kind: WorkKind | "other";
   target: string;
+  /** Where it was asked for. */
+  conversationId: string;
   /** The message the node says it was done for. */
   messageId?: string;
 }
@@ -89,21 +91,22 @@ export function readNode(dataDir: string): NodeRecord {
       };
     });
 
-    const work = rows("SELECT task_id, goal, origin, resources FROM tasks ORDER BY created_at, task_id").map((row): Done => {
+    const work = rows("SELECT task_id, conversation_id, goal, origin, resources FROM tasks ORDER BY created_at, task_id").map((row): Done => {
       const agent = fields(parsed(row.origin).codingAgent);
       const id = text(row.task_id);
-      if (typeof agent.runtimeId !== "string") return { id, kind: "other", target: text(row.goal) };
+      const conversationId = text(row.conversation_id);
+      if (typeof agent.runtimeId !== "string") return { id, kind: "other", target: text(row.goal), conversationId };
       const messageId = text(agent.messageId);
       const reviewed = fields(agent.review).taskId;
       const [resource] = list(typeof row.resources === "string" ? JSON.parse(row.resources) : []);
       return {
-        id, messageId,
+        id, messageId, conversationId,
         kind: typeof reviewed === "string" ? "review" : "code",
         target: `${agent.runtimeId} ${typeof reviewed === "string" ? reviewed : basename(text(resource?.path))}`,
       };
     });
     // An image request has a row in the effect ledger too, under a task the node opens for it. It is counted once, here.
-    const images = rows("SELECT request_id, attachment_id, effect_id FROM image_edits ORDER BY created_at, request_id");
+    const images = rows("SELECT request_id, conversation_id, attachment_id, effect_id FROM image_edits ORDER BY created_at, request_id");
     const taskOf = new Map(rows("SELECT effect_id, task_id FROM effects").map((row) => [text(row.effect_id), text(row.task_id)]));
     const taskOfImage = (image: Row): string => taskOf.get(text(image.effect_id)) ?? "";
     const ofImages = new Set(images.map(taskOfImage));
@@ -120,7 +123,7 @@ export function readNode(dataDir: string): NodeRecord {
       done: [
         ...work.filter(({ id }) => !ofImages.has(id)).flatMap((done) => withRepeats(done, repeated(done.id))),
         ...images.flatMap((image) => withRepeats(
-          { id: text(image.request_id), kind: "image", target: text(image.attachment_id) }, repeated(taskOfImage(image)))),
+          { id: text(image.request_id), kind: "image", target: text(image.attachment_id), conversationId: text(image.conversation_id) }, repeated(taskOfImage(image)))),
       ],
       pins: rows("SELECT instance_id FROM pins ORDER BY conversation_id, position").map((row) => text(row.instance_id)),
     };

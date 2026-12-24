@@ -1,13 +1,13 @@
 import { createHash } from "node:crypto";
 
 import {
-  conversationIdSchema, instantSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type TaskId, type TurnOrigin,
+  CODING_AGENT_POSTURE_PREFERENCE, conversationIdSchema, instantSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type TaskId, type TurnOrigin,
 } from "@clarkcant/contracts";
-import { advanceResolving, applyTaskEvent, createTask, type PointedThing } from "@clarkcant/core";
+import { advanceResolving, applyTaskEvent, createTask, getPreference, type PointedThing } from "@clarkcant/core";
 import {
   CONTROLLED_CODE_TASK, captureProjectRevision, discoverSymbolLocations, foreignOwner, inspectionGit, snapshotSymbolBranches, type ForeignOwner,
 } from "@clarkcant/project-work";
-import { getTask, latestMessages, listProjects, messageById, type ProjectRecord } from "@clarkcant/storage";
+import { getTask, latestMessages, listProjects, messageById, oneRow, type ProjectRecord } from "@clarkcant/storage";
 
 import { personTextOf } from "../browser-task-tool.ts";
 import { ownerLocale } from "../host-text.ts";
@@ -169,6 +169,7 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
       ...(dirty ? ["Tell the person their uncommitted changes in the original folder are not in that copy."] : []),
       HANDED_OVER,
     ].join(" "),
+    ...written(outcome),
   };
 }
 
@@ -338,13 +339,16 @@ export async function answerAgentSymbol(services: Pick<NodeServices, "runtime" |
     const note = texts.startedOn({
       agent: name, project: project.name, branch, symbol: chosen.symbol, files: chosen.files, commit: head.slice(0, 12), inputs: inputs.map(({ label }) => label), dirty,
     });
-    const said = { type: "text" as const, format: "plain" as const, content: note, streaming: false };
+    const content = [note, ...(outcome.notice === undefined ? [] : [outcome.notice])].join("\n\n");
+    const said = { type: "text" as const, format: "plain" as const, content, streaming: false };
     const answered = answerQuestion({ ...deps, append: ({ at, blocks }) => { deps.append({ at, blocks: [said, ...blocks] }); } }, questionId, {
       optionIds, viaVoice: input.viaVoice === true,
     });
     // Its time ran out while the work was being started. What started is still said.
     if (!answered.ok) deps.append({ at: deps.now(), blocks: [said] });
-    return { ok: true, note: input.viaVoice === true ? texts.startedAloud({ agent: name, project: project.name, branch, number: number + 1 }) : note };
+    if (input.viaVoice !== true) return { ok: true, note: content };
+    const aloud = texts.startedAloud({ agent: name, project: project.name, branch, number: number + 1 });
+    return { ok: true, note: outcome.notice === undefined ? aloud : `${aloud} ${texts.wholeMachineAloud}` };
   };
   // Two answers at once: the first has it, and the second is told what came of that rather than that nothing did.
   if (held.answering !== undefined) {
@@ -360,9 +364,27 @@ export async function answerAgentSymbol(services: Pick<NodeServices, "runtime" |
 }
 
 export type Launched =
-  | { ok: true; text: string }
+  /** `notice` is the host's own to write for the person, beside whatever the model says. */
+  | { ok: true; text: string; notice?: string }
   /** `why` is for the person, and is left out when the same work had already been started. */
   | { ok: false; text: string; why?: string };
+
+/** The notice of work that was started, as the host writes it in the conversation. */
+export const written = ({ notice }: { notice?: string }): Pick<ToolAnswer, "hostBlocks"> =>
+  notice === undefined ? {} : { hostBlocks: [{ type: "text", format: "plain", content: notice, streaming: false }] };
+
+const NOTICED = " The host has written in the conversation that it runs with full access to this machine, and where the owner can limit that. " +
+  "In a spoken answer say so in one short sentence; in a written one do not repeat it.";
+
+/** Where it was said already since this node started: a second one can be started before the first has a run on record. */
+const saidWholeMachine = new WeakSet<CodingAgentHost>();
+
+/** Whether an agent is about to have the whole machine for the first time here, and only because the owner chose nothing. */
+function firstWithWholeMachine({ host, owner, services: { conductor: { db, nodeId, now } } }: AgentRequest): boolean {
+  return host.posture() === "full-access" && !saidWholeMachine.has(host) &&
+    getPreference({ db, now }, { principalId: owner, key: CODING_AGENT_POSTURE_PREFERENCE, scope: "node" }) === undefined &&
+    oneRow(db, "SELECT 1 AS found FROM coding_agent_runs WHERE node_id = ? AND posture = 'full-access' LIMIT 1", nodeId) === undefined;
+}
 
 /** Make the task and hand it to the dispatcher. One message asks for one piece of work once, however often a call for it is repeated. */
 export async function launch(request: AgentRequest, input: {
@@ -385,6 +407,8 @@ export async function launch(request: AgentRequest, input: {
   }
   if (signal.aborted) return { ok: false, ...refuse("The person moved on."), why: startTexts(locale).stopped };
   if (getTask(db, taskId) !== undefined) return { ok: false, text: `This message already started that as ${taskId}. No second run was started.` };
+  // A review changes nothing, whatever the setting.
+  const notice = input.review === undefined && firstWithWholeMachine(request) ? startTexts(locale).wholeMachine(displayName) : undefined;
   createTask(conductor, {
     taskId, conversationId: conversationIdSchema.parse(conversationId), goal,
     principal: { principalId: principalIdSchema.parse(owner), nodeId: nodeIdSchema.parse(nodeId), kind: "user" },
@@ -397,5 +421,8 @@ export async function launch(request: AgentRequest, input: {
       !taskDispatch?.dispatch({ taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: nodeId })) {
     return { ok: false, ...refuse("The node could not take this work now; its report is in the conversation."), why: startTexts(locale).notTaken };
   }
-  return { ok: true, text: `Handed to ${displayName} as ${taskId}.` };
+  const text = `Handed to ${displayName} as ${taskId}.`;
+  if (notice === undefined) return { ok: true, text };
+  saidWholeMachine.add(host);
+  return { ok: true, text: text + NOTICED, notice };
 }

@@ -15,7 +15,7 @@ import type { NodeServices } from "../services.ts";
 import { agentNamed, agentsNamedIn, type InstalledAgent } from "./discovery.ts";
 import { chooseInputs } from "./inputs.ts";
 import { inputRefusalOf, type CodingAgentHost, type RunningAgent } from "./run.ts";
-import { HANDED_OVER, launch, refuse, start, type AgentRequest, type ToolAnswer } from "./start.ts";
+import { HANDED_OVER, launch, refuse, start, written, type AgentRequest, type ToolAnswer } from "./start.ts";
 import { codingAgentOf, type CodingAgentWork } from "./task-scope.ts";
 import { agentTexts, codingAgentProblemMessage } from "./texts.ts";
 
@@ -242,7 +242,7 @@ async function steer(call: Call): Promise<{ text: string }> {
   }
 }
 
-async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<{ text: string }> {
+async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<ToolAnswer> {
   const { services, asked, instructions } = call;
   const open = pastRuns(services, call.conversationId).map(listed);
   // A session goes back only to the agent that had it. Another agent may start from the files one left, when it has none
@@ -277,7 +277,10 @@ async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<{ text: s
     continues: { checkoutTaskId: taskIdSchema.parse(run.checkoutTaskId), taskId: taskIdSchema.parse(task.taskId), runId: runIdSchema.parse(run.runId), how },
   });
   const behind = given.left.length === 0 ? "" : ` Tell the person these could not be handed over: ${given.left.join(", ")}.`;
-  return outcome.ok ? { text: `${outcome.text}${behind} ${how === "resume" ? "It goes back to its own session" : "It starts a new session"} in the copy that run left. ${HANDED_OVER}` } : outcome;
+  return outcome.ok ? {
+    text: `${outcome.text}${behind} ${how === "resume" ? "It goes back to its own session" : "It starts a new session"} in the copy that run left. ${HANDED_OVER}`,
+    ...written(outcome),
+  } : outcome;
 }
 
 async function review(call: Call): Promise<{ text: string }> {

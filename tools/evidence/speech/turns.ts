@@ -19,7 +19,10 @@ export interface Turn {
   answerMs: number | null;
   /** From the end of speech to the first sound of the receipt. */
   receiptMs: number | null;
-  /** Code work, reviews and image requests the node's own tables gained. Anything else it did is for the person to see. */
+  /**
+   * Code work, reviews and image requests the node's own tables hold for this recording ten seconds after the last one was
+   * played. Anything else it did, or did later than that, is for the person to see.
+   */
   effects: number | null;
   /** Written by the person who watched. */
   completed: boolean | null;

@@ -2,6 +2,7 @@ import { imageRegionSchema, readRegionRef, type ImageRegion, type ThingRegion } 
 
 import type { Rect } from "../canvas/geometry.ts";
 import { CANVAS_CHROME, clipOf, meet, thingAt, type Edges } from "../canvas/semantic-bounds.ts";
+import { isSeen } from "../visibility.ts";
 
 /**
  * The areas on the page that are only a picture to it: a photo, a framed app, a drawing, a chart. Nothing in one has a
@@ -48,7 +49,7 @@ function drawn(element: Element, box: DOMRect): { edges: Edges; width: number; h
 
 function areaOf(element: Element, root: Element, clips: Map<Element, Edges>): LensArea | undefined {
   if (element.closest(`[${CANVAS_CHROME}]`) !== null || element.parentElement?.closest("svg") != null || element.querySelector(MARKED) !== null) return undefined;
-  if (!element.checkVisibility({ visibilityProperty: true, opacityProperty: true })) return undefined;
+  if (!isSeen(element, { opacity: true })) return undefined;
   const box = element.getBoundingClientRect();
   if (box.width < LEAST_PX || box.height < LEAST_PX) return undefined;
   const picture = drawn(element, box);
@@ -61,8 +62,10 @@ function areaOf(element: Element, root: Element, clips: Map<Element, Edges>): Le
 }
 
 const size = ({ width, height }: Rect): number => width * height;
+/** Larger to somebody who looks. Two of a gallery differ by parts of a pixel, now one way and now the other. */
+const isLarger = (area: LensArea, than: LensArea): boolean => size(area.seen) > size(than.seen) * 1.02;
 
-/** Each thing under `root` that shows such an area, by its ref, with the largest one it shows. */
+/** Each thing under `root` that shows such an area, by its ref, with the largest one it shows, or the first of several alike. */
 export function areasIn(root: Element): Map<string, LensArea> {
   const clips = new Map<Element, Edges>();
   const found = new Map<string, LensArea>();
@@ -74,7 +77,7 @@ export function areasIn(root: Element): Map<string, LensArea> {
     const item = element.closest("[data-canvas-item],[data-phone-thing]");
     for (const ref of [on?.ref, item === null ? undefined : `item:${item.getAttribute("data-canvas-item") ?? item.getAttribute("data-phone-thing") ?? ""}`]) {
       const known = ref === undefined ? undefined : found.get(ref);
-      if (ref !== undefined && (known === undefined || size(known.seen) < size(area.seen))) found.set(ref, area);
+      if (ref !== undefined && (known === undefined || isLarger(area, known))) found.set(ref, area);
     }
   }
   return found;

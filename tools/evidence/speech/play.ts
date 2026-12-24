@@ -11,10 +11,13 @@ export interface PlayDeps {
   url: string;
   token: string;
   build: EvidenceRecord["build"];
-  /** How many things the node has done so far, read from its own tables. */
-  effects?: () => number;
+  /** How many things the node has done in this conversation, read from its own tables. */
+  effects?: (conversationId: string) => number;
   /** How long to wait for an answer after the recording ends. */
   waitMs?: number;
+  /** How long after the last recording the effects are counted: work can start once the answer has been said. */
+  settleMs?: number;
+  /** Told as each recording ends, before the effects are counted. */
   played?: (turn: Turn, index: number) => void;
 }
 
@@ -25,14 +28,13 @@ type Listener = (frame: { payload: string | Buffer }) => void;
 
 const wait = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
 
-async function playOne(take: Take, pcm: Uint8Array, deps: PlayDeps): Promise<Turn> {
+async function playOne(take: Take, pcm: Uint8Array, deps: PlayDeps): Promise<{ turn: Turn; conversationId: string }> {
   // The same marks the browser journeys use, fed from this socket instead of a page's.
   const { measureVoiceTurn, isFinalVoiceAnswer } = await import("../../../apps/web/e2e/voice-turn-timing.ts");
   const timing = measureVoiceTurn();
   const listeners: Record<"framesent" | "framereceived", Listener[]> = { framesent: [], framereceived: [] };
   timing.opening();
   timing.observe({ on: (event, listener) => void listeners[event].push(listener) });
-  const before = deps.effects?.();
 
   // Without a conversation the voice provider answers by itself and the node keeps nothing. Each recording gets its own,
   // so that no sentence is understood with the help of the one before it.
@@ -115,20 +117,23 @@ async function playOne(take: Take, pcm: Uint8Array, deps: PlayDeps): Promise<Tur
     : settledAt < inputEnd ? "the node took the sentence for finished while it was still being said"
     : requests !== 1 || replies > 1 ? "more than one request or answer, so it was not timed"
     : replies === 0 || firstReturn < finalReply ? "no spoken answer in time" : undefined);
-  const total = deps.effects?.();
-  return {
+  const turn: Turn = {
     take: take.id, kept: heard, answerMs: untimed === undefined ? after(firstReturn) : null, receiptMs: untimed === undefined ? after(acknowledgement) : null,
-    effects: total === undefined || before === undefined ? null : total - before,
-    completed: null, wrongTarget: null, ...(untimed === undefined ? {} : { note: untimed }),
+    effects: null, completed: null, wrongTarget: null, ...(untimed === undefined ? {} : { note: untimed }),
   };
+  return { turn, conversationId };
 }
 
 export async function playTakes(takes: readonly { take: Take; pcm: Uint8Array }[], deps: PlayDeps): Promise<TurnLog> {
-  const turns: Turn[] = [];
+  const played: Awaited<ReturnType<typeof playOne>>[] = [];
   for (const { take, pcm } of takes) {
-    const turn = await playOne(take, pcm, deps);
-    turns.push(turn);
-    deps.played?.(turn, turns.length);
+    const one = await playOne(take, pcm, deps);
+    played.push(one);
+    deps.played?.(one.turn, played.length);
   }
+  const { effects } = deps;
+  if (effects !== undefined) await wait(deps.settleMs ?? 10_000);
+  // By conversation, and only now: what started late still belongs to the recording that asked for it.
+  const turns = played.map(({ turn, conversationId }) => ({ ...turn, effects: effects?.(conversationId) ?? null }));
   return { version: TURNS_VERSION, build: deps.build, turns };
 }

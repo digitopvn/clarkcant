@@ -171,7 +171,7 @@ describe("choosing by number", () => {
 describe("the squares of one thing", () => {
   const squares = (over: Partial<TurnLens> = {}): TurnLens => lens(9, { ...over, entries: Array.from({ length: 9 }, (_, at) => ({ number: at + 1, ref: `item:sitem_photo/region:${String((at % 3) * 100)},0,100,50@300x150`, stands: true })) as TurnLens["entries"] });
 
-  it.each(["số 5", "ô 5", "ô số 5", "ô năm", "năm", "five", "cell 5", "square five", "chọn ô 5", "chia ô 5", "ô số năm nhé"])("%s is square five", (text) => {
+  it.each(["số 5", "ô 5", "ô số 5", "ô năm", "năm", "five", "cell 5", "square five", "chọn ô 5", "chia ô 5", "ô số năm nhé", "ô thứ năm", "o thu nam", "ô thứ 5", "chọn ô thứ năm", "the fifth square", "fifth cell please", "the 5th square"])("%s is square five", (text) => {
     expect(chosen(text, squares())).toEqual([5]);
   });
 
@@ -179,7 +179,14 @@ describe("the squares of one thing", () => {
     expect(readLensTurn("làm sáng ô 5 lên", squares(), "vi")).toEqual({ kind: "things", verb: null, numbers: [5] });
     expect(readLensTurn("xóa ô 2", squares(), "vi")).toEqual({ kind: "things", verb: "remove", numbers: [2] });
     expect(readLensTurn("what is in square 3?", squares(), "en")).toEqual({ kind: "things", verb: null, numbers: [3] });
-    for (const text of ["xóa ô này đi", "tôi ở 5 ngày"]) expect(readLensTurn(text, squares(), "vi"), text).toBeUndefined();
+    expect(readLensTurn("xóa ô thứ hai", squares(), "vi")).toEqual({ kind: "things", verb: "remove", numbers: [2] });
+    expect(readLensTurn("make the fifth square brighter", squares(), "en")).toEqual({ kind: "things", verb: null, numbers: [5] });
+    expect(chosen("ô thứ nhất và ô thứ tư", squares())).toEqual([1, 4]);
+    expect(chosen("the second and third squares", squares())).toEqual([2, 3]);
+    expect(chosen("ô thứ tư", squares())).toEqual([4]);
+    for (const text of ["ô thứ năm", "ô thứ tư", "the fifth square", "fifth square", "xóa ô thứ hai", "make the fifth square brighter"]) expect(readLensTurn(text, lens(), "vi"), `${text}, and no squares are up`).toBeUndefined();
+    for (const text of ["ô thứ tư", "the 5th square"]) expect(mayNameNumbers(text), text).toBe(true);
+    for (const text of ["xóa ô này đi", "tôi ở 5 ngày", "nhắc tôi thứ tư"]) expect(readLensTurn(text, squares(), "vi"), text).toBeUndefined();
     expect(readLensTurn("ô 5", lens(), "vi"), "no squares are up").toBeUndefined();
   });
 

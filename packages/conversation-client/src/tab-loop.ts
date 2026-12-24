@@ -6,6 +6,8 @@
  * who sees it has to be able to reach it.
  */
 
+import { isSeen } from "./visibility.ts";
+
 /** Elements a dialog is allowed to move focus between. */
 export const FOCUSABLE =
   'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, summary, audio[controls], video[controls], iframe, [tabindex]:not([tabindex="-1"]):not(:disabled)';
@@ -13,7 +15,7 @@ export const FOCUSABLE =
 const OVER_DIALOGS = "[data-over-dialogs]";
 
 const tabStops = (region: Element): HTMLElement[] =>
-  [...region.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex >= 0 && element.checkVisibility({ visibilityProperty: true }));
+  [...region.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex >= 0 && isSeen(element));
 
 /** The dialog and what is drawn above it, each with the places Tab stops at. */
 function regionsOf(dialog: Element): { region: Element; stops: HTMLElement[] }[] {

@@ -1,5 +1,6 @@
 import { LENS_NUMBER_MAX } from "@clarkcant/contracts";
 
+import { isSeen } from "../visibility.ts";
 import { CANVAS_CHROME, type SemanticBounds } from "../canvas/semantic-bounds.ts";
 import type { LensArea } from "./lens-areas.ts";
 
@@ -31,6 +32,8 @@ export interface LensScreen {
   cropped: boolean;
   /** Areas that are only a picture to the page: a framed site, a drawing. Nothing inside them can be numbered. */
   plain: number;
+  /** Work and questions are listed, as on a phone. They are opened by a tap and get no numbers. */
+  work?: boolean;
 }
 
 const WHOLE = new Set(["item", "group", "widget", "artifact"]);
@@ -41,7 +44,7 @@ const WHOLE = new Set(["item", "group", "widget", "artifact"]);
  *
  * With more parts than there are numbers, only whole things are numbered. No picture is taken and no model is asked.
  */
-export function lensThings(bounds: readonly SemanticBounds[], order: readonly string[], itemOf: (itemId: string) => LensItem | undefined): Omit<LensScreen, "plain"> {
+export function lensThings(bounds: readonly SemanticBounds[], order: readonly string[], itemOf: (itemId: string) => LensItem | undefined): Pick<LensScreen, "things" | "cropped"> {
   const place = new Map(order.map((itemId, index) => [itemId, index]));
   const inOrder = (some: SemanticBounds[]): SemanticBounds[] =>
     some.map((entry, at) => ({ entry, at, on: entry.itemId === null ? order.length : (place.get(entry.itemId) ?? order.length) })).sort((a, b) => a.on - b.on || a.at - b.at).map(({ entry }) => entry);
@@ -65,7 +68,7 @@ export const sameThing = (was: LensThing, now: LensThing): boolean =>
 export function plainAreas(root: Element): number {
   const area = root.getBoundingClientRect();
   return [...root.querySelectorAll("iframe,canvas,embed,object")].filter((element) => {
-    if (element.closest(`[${CANVAS_CHROME}]`) !== null || !element.checkVisibility({ visibilityProperty: true })) return false;
+    if (element.closest(`[${CANVAS_CHROME}]`) !== null || !isSeen(element)) return false;
     const box = element.getBoundingClientRect();
     return box.width > 24 && box.height > 24 && box.right > area.left && box.left < area.right && box.bottom > area.top && box.top < area.bottom;
   }).length;

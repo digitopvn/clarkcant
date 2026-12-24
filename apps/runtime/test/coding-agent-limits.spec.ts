@@ -7,6 +7,7 @@ import { afterEach, describe, expect } from "vitest";
 
 import { trackedTests } from "../../../tools/test-cleanup.ts";
 import { CODING_AGENTS, findExecutable } from "../src/coding-agents/discovery.ts";
+import { createCodingAgentTool } from "../src/coding-agents/tool.ts";
 import { agentNode, conversationId, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
 
 /** How far a coding agent may reach, who can say so, and what is found on a machine before any is started. */
@@ -34,6 +35,53 @@ describe.skipIf(process.platform === "win32")("how much an agent may touch", () 
     expect(on.run(taskId)?.posture).toBe("full-access");
     expect((on.fake.notes("claude", "launches")[0] as { cwd: string }).cwd).toBe(on.worktree(taskId));
     expect(on.said()).toMatch(/full access to this machine|toàn quyền trên máy này/u);
+  });
+
+  it("is said before the first work of an owner who chose nothing, and not again", async () => {
+    const on = open();
+    await on.settled(await start(on));
+    expect((await on.request("POST", `${path}/undo`)).status).toBe(200);
+    const hand = async (text: string, params: Record<string, unknown>) => {
+      const messageId = on.say(text);
+      const { text: told, hostBlocks } = await createCodingAgentTool({
+        services: () => on.services, conversationId, principalId: on.services.runtime.identity.ownerPrincipalId,
+        origin: () => "person", userMessageId: () => messageId, signal: () => new AbortController().signal,
+      }).execute({ agent: "claude", ...params }, {} as never);
+      await on.settled(/as (task_agent_[0-9a-f]{64})/u.exec(told)?.[1] ?? "");
+      return { told, written: (hostBlocks ?? []).map(({ content }) => content) };
+    };
+    // Going on with work of a limited run is the first that has the whole machine.
+    const first = await hand("Have Claude carry on", { action: "continue", instructions: "[[write b.txt|two]]" });
+    expect(first.written).toEqual([expect.stringMatching(/^Claude Code chạy với toàn quyền trên máy này.*Settings → Control/u)]);
+    expect(first.told).toContain("full access to this machine");
+    const next = await hand("Have Claude work on Atlas: again", { action: "start", project: "Atlas", instructions: "[[write c.txt|three]]" });
+    expect(next.written).toEqual([]);
+    expect(next.told).not.toContain("full access");
+  });
+
+  it("is said once when two are started before the first has begun", async () => {
+    const on = (node = agentNode());
+    const messageId = on.say("Have Claude and Codex look at Atlas");
+    const tool = createCodingAgentTool({
+      services: () => on.services, conversationId, principalId: on.services.runtime.identity.ownerPrincipalId,
+      origin: () => "person", userMessageId: () => messageId, signal: () => new AbortController().signal,
+    });
+    const both = await Promise.all(["claude", "codex"].map((agent) =>
+      tool.execute({ action: "start", agent, project: "Atlas", instructions: "look" }, {} as never)));
+    expect(both.map(({ text }) => text)).toEqual([expect.stringContaining("Handed to"), expect.stringContaining("Handed to")]);
+    expect(both.flatMap(({ hostBlocks }) => hostBlocks ?? [])).toHaveLength(1);
+    for (const { text } of both) await on.settled(/as (task_agent_[0-9a-f]{64})/u.exec(text)?.[1] ?? "");
+  });
+
+  it("is not explained to an owner who chose it, or whose agents have less", async () => {
+    for (const posture of ["full-access", "restricted"] as const) {
+      const on = open({ posture });
+      const answer = await on.ask("Have Claude work on Atlas: look", { action: "start", agent: "claude", project: "Atlas", instructions: "look" });
+      expect(answer).toContain("Handed to Claude Code");
+      expect(answer).not.toContain("full access");
+      await on.close();
+      node = undefined;
+    }
   });
 
   it("is what the owner chose, and each run records what it had", async () => {

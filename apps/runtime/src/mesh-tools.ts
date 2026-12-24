@@ -13,7 +13,7 @@ import {
   meshTaskRequestSchema,
 } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
-import { getTask, latestMessages, messageById } from "@clarkcant/storage";
+import { getTask, latestMessages, listProjects, messageById } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
 import { heldRevision } from "./delegated-inputs.ts";
@@ -146,7 +146,8 @@ async function run(deps: MeshToolDeps, params: Record<string, unknown>): Promise
   const machines = knownMachines(services);
   const answered = messageById(conductor.db, conversationId, messageId);
   const asked = answered === undefined ? "" : personTextOf([answered], conductor.nodeId);
-  const given = machinesGivenAsPlace(asked, machines);
+  const projects = listProjects(conductor.db, conductor.nodeId, -1).flatMap(({ name, aliases }) => [name, ...aliases]);
+  const given = machinesGivenAsPlace(asked, machines, projects);
   const givenNames = given.map((one) => one.label).join(", ");
   if (machine === "") {
     if (given.length > 0) return refuse(`The person named a machine for this: ${givenNames}. Pass it as machine, or ask them which one they want. Tell them if it cannot take the work.`);

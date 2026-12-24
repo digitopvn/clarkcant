@@ -1,4 +1,4 @@
-import { callsOff, capturesCalled, choosePlaces, foldRecallText, readCaptureWords, type AttachmentRef, type MessageBlock } from "@clarkcant/contracts";
+import { callsOff, capturesCalled, choosePlaces, foldRecallText, readCaptureWords, saysStop, type AttachmentRef, type MessageBlock } from "@clarkcant/contracts";
 
 import { interpretDecision } from "../spoken-decision.ts";
 import { readAnswer } from "./answers.ts";
@@ -30,14 +30,23 @@ const FROM_AN_END = /^(?:the )?(?:(?<end>first|last) (?<n>\S+)|(?<many>\S+) (?<s
 /** "Tấm" folds to the same letters as "tám", which is why it is told apart as `tamʼ`. */
 const KIND = /(?<![\p{L}\p{N}])(?:anh|hinh|cai|buc|tamʼ|photos?|pictures?|screenshots?|shots?|them|those|these)(?![\p{L}\p{N}])/gu;
 
+/** "Có phải ảnh này không?" is also answered with "không phải". "Không phải, ảnh kia" says more than no, and "không phải à?" asks back. */
+const ONE = "(?: (?:one|picture|photo|screenshot))?";
+const NOT_THIS_ONE = new RegExp("^(?:(?:dạ|à|ừ),? )?(?:" +
+  "(?:không phải|khong phai)(?: (?:ảnh|hình|tấm|bức|cái|anh|hinh|tam|buc|cai))*(?: (?:này|đó|kia|ấy|nay|do|ay))?(?:,? (?:đâu|ạ|nhé|nha|rồi|dau|nhe|roi))*" +
+  `|(?:no,? )?(?:(?:it|that) (?:s|is) not|(?:it|that) isn t|not)(?: (?:this|that|it)${ONE})?)$`, "u");
+const saysNotThisOne = (text: string): boolean =>
+  !/[?？]/u.test(text) && NOT_THIS_ONE.test(text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N},.;:!]+/gu, " ").replace(/ ?[,.;:!]+ ?/gu, ", ").replace(/^ |,? $/gu, ""));
+
 /** Which of them the next words name, by their places, or `undefined` when they are about something else. */
 export function chosenPictures(text: string, refs: readonly AttachmentRef[]): number[] | "off" | undefined {
   if (callsOff(text)) return "off";
   const every = refs.map((_, at) => at);
   if (refs.length === 1) {
     const decision = interpretDecision(text);
-    if (decision === "denied") return "off";
-    if (decision === "granted" || /^(?:phai|phai roi|dung|dung roi|dung vay)$/.test(foldRecallText(text))) return every;
+    const confirmed = /^(?:phai|phai roi|dung|dung roi|dung vay)$/.test(foldRecallText(text));
+    if (decision === "denied" || saysNotThisOne(text) || (confirmed && saysStop(text))) return "off";
+    if (decision === "granted" || confirmed) return every;
   }
   const bare = text.normalize("NFC").trim().replace(WITH, "");
   const said = readAnswer(bare, null);

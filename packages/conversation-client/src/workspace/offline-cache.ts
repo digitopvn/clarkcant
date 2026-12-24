@@ -1,5 +1,7 @@
-import type { WebSessionEnd } from "@clarkcant/contracts";
+import type { SceneItem, SceneItemContents, WebSessionEnd } from "@clarkcant/contracts";
 
+import { itemTitle, lookOf } from "../canvas/item-names.ts";
+import type { MessageKey } from "../i18n/messages.ts";
 import type { TextStorage } from "./scene-drafts.ts";
 
 /**
@@ -10,7 +12,8 @@ import type { TextStorage } from "./scene-drafts.ts";
  * the workspace needs the node, so the copy offers nothing to do either.
  */
 export interface KeptCopy {
-  v: 1;
+  /** 1 could name a thing by the start of what it says, so a copy of that time is let go. */
+  v: 2;
   /** When the node last answered, on this browser's clock. */
   savedAt: string;
   /** How many decisions were waiting. What they ask is not kept. */
@@ -24,10 +27,25 @@ export const KEPT_COPY_KEY = "clarkcant.kept.v1";
 const KEEP_MS = 3 * 24 * 60 * 60_000;
 const MOST = { tasks: 30, things: 60, title: 200, note: 2_000 } as const;
 
+/**
+ * What is on the canvas, as the copy names it. On screen a thing without a name is called by the start of what it says;
+ * here that would be the contents of a widget, so it is called by what kind of thing it is. A note is kept whole anyway.
+ */
+export function thingsKept(items: readonly SceneItem[], contents: ReadonlyMap<string, SceneItemContents>, t: (key: MessageKey) => string): KeptCopy["things"] {
+  return items.map((item) => {
+    const described = contents.get(item.itemId);
+    return {
+      title: itemTitle(item, described && { ...described, summary: null }, t),
+      look: lookOf(item, described),
+      ...(item.target.kind === "note" && item.note !== null ? { note: item.note } : {}),
+    };
+  });
+}
+
 export function keepCopy(storage: TextStorage, copy: Omit<KeptCopy, "v">): void {
   const { savedAt, waiting } = copy;
   const kept: KeptCopy = {
-    v: 1,
+    v: 2,
     savedAt,
     waiting,
     // Written out field by field: a copy of the object would take along whatever else it grows.
@@ -44,19 +62,19 @@ export function keepCopy(storage: TextStorage, copy: Omit<KeptCopy, "v">): void 
 const words = (value: unknown): value is string => typeof value === "string";
 const entries = (value: unknown): Record<string, unknown>[] => (Array.isArray(value) ? value.filter((entry) => typeof entry === "object" && entry !== null) : []);
 
-/** The copy, or `undefined` when there is none this page can read or it is too old to go by. An old one is removed. */
+/** The copy, or `undefined` when there is none this page can read or it is too old to go by. Such a one is removed. */
 export function readKeptCopy(storage: TextStorage, now: Date = new Date()): KeptCopy | undefined {
   try {
     const raw = JSON.parse(storage.getItem(KEPT_COPY_KEY) ?? "null") as Record<string, unknown> | null;
-    if (raw === null || raw.v !== 1 || !words(raw.savedAt)) return undefined;
-    const age = now.getTime() - Date.parse(raw.savedAt);
-    if (!(age < KEEP_MS)) {
+    if (raw === null) return undefined;
+    const { v, savedAt } = raw;
+    if (v !== 2 || !words(savedAt) || !(now.getTime() - Date.parse(savedAt) < KEEP_MS)) {
       storage.removeItem(KEPT_COPY_KEY);
       return undefined;
     }
     return {
-      v: 1,
-      savedAt: raw.savedAt,
+      v: 2,
+      savedAt,
       waiting: typeof raw.waiting === "number" ? raw.waiting : 0,
       tasks: entries(raw.tasks).flatMap(({ title, state, at }) => (words(title) && words(state) ? [{ title, state, ...(words(at) ? { at } : {}) }] : [])),
       things: entries(raw.things).flatMap(({ title, look, note }) => (words(title) && words(look) ? [{ title, look, ...(words(note) ? { note } : {}) }] : [])),

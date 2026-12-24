@@ -62,6 +62,11 @@ describe("what a sentence points at", () => {
     for (const said of ["thôi", "bỏ qua đi", "hủy", "không cần", "never mind", "Cancel that"]) expect(callsOff(said), said).toBe(true);
     for (const said of ["không phải cái đó", "cái bên trái", "no, the left one"]) expect(callsOff(said), said).toBe(false);
   });
+
+  it("does not take “đúng” for “dừng”, which it looks like without its marks", () => {
+    for (const said of ["đúng", "Đúng nhé.", "Đúng"]) expect(callsOff(said), said).toBe(false);
+    for (const said of ["dừng", "đừng nhé", "dung"]) expect(callsOff(said), said).toBe(true);
+  });
 });
 
 describe("pictures that were just taken", () => {
@@ -111,6 +116,18 @@ describe("pictures that were just taken", () => {
     ["add to the README the shots I just took", null], ["look at the last 2 photos I just took", 2],
   ])("takes nothing else in the sentence for what they are of: %s", (text, count) => {
     expect(readCaptureWords(text)).toEqual({ count });
+  });
+
+  it.each([
+    "khách gửi ảnh vừa chụp cho tôi", "Khách hàng vừa gửi mấy ảnh vừa chụp cho mình", "khach gui anh vua chup cho toi", "khách mới gửi cho tôi ảnh trang giá vừa chụp", "Sếp gửi ảnh vừa chụp, trả lời giúp tôi",
+  ])("looks for none when somebody else sent them: %s", (text) => {
+    expect(readCaptureWords(text)).toBeUndefined();
+  });
+
+  it.each([
+    "gửi khách ảnh vừa chụp", "khách bảo gửi ảnh vừa chụp cho họ", "Clark gửi ảnh vừa chụp cho tôi", "anh nhớ gửi ảnh vừa chụp cho khách", "co the gui anh vua chup cho toi khong", "em gửi ảnh vừa chụp cho khách", "Khách hỏi, gửi ảnh vừa chụp cho họ", "khách gửi ảnh vừa chụp cho tôi, so sánh với ảnh vừa chụp",
+  ])("still looks for them when somebody else is only spoken of: %s", (text) => {
+    expect(readCaptureWords(text)).toEqual({ count: 1 });
   });
 
   it.each(["hỏi anh Nam vừa chụp cái gì", "chụp ảnh trang giá", "mở ảnh trang giá lúc nãy", "đừng gửi ảnh trang giá vừa chụp", "Don't send the pricing page shots I just took"])("asks for none: %s", (text) => {

@@ -17,6 +17,7 @@ let bounds: SemanticBounds[];
 let order: string[];
 let known: Record<string, LensItem>;
 let plain: number;
+let work: boolean;
 let areas: Record<string, LensArea>;
 let lens: Lens;
 const said = (id: string): LensItem => ({ title: "Ảnh quán", revision: 1, changedAt: null, ...known[`sitem_${id}`] });
@@ -30,10 +31,11 @@ beforeEach(() => {
   bounds = order.map((id, index) => item(id.slice(6), index * 10));
   known = {};
   plain = 0;
+  work = false;
   areas = {};
   lens = createLens({ t: () => (key: MessageKey) => MESSAGES_VI[key], locale: () => "vi", read: () => {
     const screen = lensThings(bounds, order, (id) => said(id.slice(6)));
-    return { ...screen, things: screen.things.map((thing) => ({ ...thing, area: areas[thing.ref] })), plain };
+    return { ...screen, things: screen.things.map((thing) => ({ ...thing, area: areas[thing.ref] })), plain, work };
   } });
 });
 afterEach(() => {
@@ -72,6 +74,14 @@ describe("which number a thing gets", () => {
     expect(() => lens.run({ kind: "lens.open" })).toThrow("không có cấu trúc để đọc");
     plain = 0;
     expect(() => lens.run({ kind: "lens.open" })).toThrow("chưa có gì để đánh số");
+  });
+
+  it("does not call a list of work empty, and says what on it would get a number", () => {
+    bounds = [];
+    work = true;
+    expect(() => lens.run({ kind: "lens.open" })).toThrow("Công việc và câu hỏi trong danh sách này không đánh số được");
+    bounds = [item("1")];
+    expect(lens.run({ kind: "lens.open" })).toContain("Đã đánh số 1 mục");
   });
 });
 

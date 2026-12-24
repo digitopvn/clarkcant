@@ -156,6 +156,23 @@ describe("a typed sentence that points at the screen", () => {
       expect(carried(messages().findLast(({ role }) => role === "user")?.blocks)).toEqual(candidates);
     });
 
+    it.each(["không phải", "Không phải đâu ạ", "khong phai", "không phải ảnh này", "it's not this one", "no, not that one"])("takes “%s” for a no to a single one", async (answer) => {
+      candidates = candidates.slice(0, 1);
+      await ask();
+      await type(answer);
+      expect(messages().at(-1)?.blocks[0]?.content).toBe("Được, tôi không dùng ảnh nào cả.");
+      expect(carried(messages().findLast(({ role }) => role === "user")?.blocks)).toEqual([]);
+      expect(asked).toEqual([]);
+    });
+
+    it.each(["không phải à?", "Không phải, ảnh kia", "không phải ảnh này mà là ảnh hôm qua", "không phải lúc này"])("leaves “%s” to Clark, without the picture", async (answer) => {
+      candidates = candidates.slice(0, 1);
+      await ask();
+      await type(answer);
+      expect(carried(messages().findLast(({ role }) => role === "user")?.blocks)).toEqual([]);
+      expect(asked).toHaveLength(1);
+    });
+
     it("keeps what else the sentence pointed at, and says so when the pictures cannot be found", async () => {
       await type("so sánh ảnh trang giá vừa chụp với cái bên trái", await canvas(["budget", "Ngân sách", 0, 0], ["photos", "Ảnh quán", 600, 0]), { captures: "unsure", candidates });
       await type("số 2");

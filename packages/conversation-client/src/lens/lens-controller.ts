@@ -125,7 +125,9 @@ export function createLens(deps: LensDeps) {
 
   function open(): string {
     const screen = deps.read();
-    if (screen === undefined || screen.things.length === 0) throw new Error(say(screen !== undefined && screen.plain > 0 ? "lens.problem.plain" : "lens.problem.empty"));
+    if (screen === undefined || screen.things.length === 0) {
+      throw new Error(say(screen?.work === true ? "lens.problem.work" : screen !== undefined && screen.plain > 0 ? "lens.problem.plain" : "lens.problem.empty"));
+    }
     clearInterval(following);
     past = [];
     told = new Set();

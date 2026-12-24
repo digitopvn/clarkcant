@@ -1,5 +1,5 @@
 import {
-  type AppIntentLocale, type CellValue, type ColumnType, type CompositionDataSpec, type CompositionRow, foldRecallText, readCompositionDocument,
+  type AppIntentLocale, type CellValue, type ColumnType, type CompositionDataSpec, type CompositionRow, foldRecallText, readCompositionDocument, unitOfWord,
 } from "@clarkcant/contracts";
 import { readWidgetStateRow } from "@clarkcant/core";
 import { type Database, findCompositionByInstance, latestMessages, listConversationInstanceIds } from "@clarkcant/storage";
@@ -8,7 +8,7 @@ import { attachmentRefsOf, readAttachmentText } from "./attachments.ts";
 import { type EvidenceDeps, isOwnerSpeaking } from "./memory-evidence.ts";
 import { ownText } from "./memory-forgetting.ts";
 import { delimitedCells } from "./saved-tools/sources.ts";
-import { type WrittenText, writtenText } from "./written-values.ts";
+import { type CountedIn, type WrittenText, writtenText } from "./written-values.ts";
 
 /**
  * Keeping "given by you" and "from a file" true.
@@ -33,7 +33,7 @@ const FILE_TEXT_BUDGET = 1_000_000;
 
 /** Whether the person gave this value. Everything is read once, and only when something claims to be theirs. */
 export interface Given {
-  (value: CellValue, type: ColumnType): boolean;
+  (value: CellValue, type: ColumnType, counted?: CountedIn): boolean;
   /** Whether it stands in the file Clark says it is from, or `undefined` when that file cannot be looked in. */
   inFile: (value: CellValue, type: ColumnType, source: string | undefined) => boolean | undefined;
 }
@@ -41,14 +41,14 @@ export interface Given {
 export function givenIn(deps: GivenDeps, conversationId: string, locale: AppIntentLocale): Given {
   let written: Written | undefined;
   let entered: Set<CellValue> | undefined;
-  const given = (value: CellValue, type: ColumnType): boolean => {
+  const given = (value: CellValue, type: ColumnType, counted?: CountedIn): boolean => {
     if (value === null || value === "") return true;
     // A picture is only ever one of the person's own imports: anything else was refused before this is asked.
     if (type === "picture") return true;
     // Nobody writes "true": what a yes or a no was made of is Clark's reading.
     if (typeof value === "boolean") return false;
     written ??= writtenIn(deps, conversationId, locale);
-    if (written.messages.some((text) => text.holds(value, type)) || written.files.some((file) => file.text?.holds(value, type))) return true;
+    if (written.messages.some((text) => text.holds(value, type, counted)) || written.files.some((file) => file.text?.holds(value, type))) return true;
     entered ??= enteredValues(deps.db, conversationId, deps.principalId);
     return entered.has(value);
   };
@@ -110,6 +110,16 @@ function enteredValues(db: Database, conversationId: string, principalId: string
   return new Set(rows.flatMap((row) => Object.entries(row.origins ?? {}).flatMap(([field, origin]) => (origin === "user" ? [row.cells[field] ?? null] : []))));
 }
 
+type Table = CompositionDataSpec["tables"][number];
+
+/** What a number column is called, and what the other counts beside it are. An amount in money or a measure counts nothing. */
+function countedIn(table: Table, column: Table["columns"][number]): CountedIn | undefined {
+  if (column.type !== "number") return undefined;
+  const wordsOf = (label: string): string[] => foldRecallText(label).split(" ").filter(Boolean);
+  const others = table.columns.filter((other) => other.key !== column.key && other.type === "number" && unitOfWord(other.unit ?? "") === undefined);
+  return { own: new Set(wordsOf(column.label)), others: new Set(others.flatMap((other) => wordsOf(other.label))) };
+}
+
 /**
  * The tables of a new view with each mark left only where it is true: a column nobody gave anything in is assumed, and in
  * one the person or the file gave part of, the other cells are. One said to be from a file that cannot be looked in is stated.
@@ -126,7 +136,8 @@ export function withGivenValues(spec: CompositionDataSpec, rows: Readonly<Record
       // The name rows are known by is Clark's own numbering, and no value of anybody's, unless it is also what they are called.
       if (column.key === table.rowId && column.key !== table.roles?.label) return column;
       const held = (rows[table.key] ?? []).filter((row) => (row.cells[column.key] ?? null) !== null);
-      const found = held.map((row) => (claim === "user" ? given(row.cells[column.key] ?? null, column.type) : given.inFile(row.cells[column.key] ?? null, column.type, table.source)));
+      const counted = countedIn(table, column);
+      const found = held.map((row) => (claim === "user" ? given(row.cells[column.key] ?? null, column.type, counted) : given.inFile(row.cells[column.key] ?? null, column.type, table.source)));
       if (found.includes(undefined)) {
         stated = true;
         return { ...column, origin: "stated" as const };
@@ -169,11 +180,11 @@ export function withGivenEdit(spec: CompositionDataSpec, edit: unknown, given: G
       : (edit.kind === "set" || edit.kind === "add") && isRecord(edit.cells) ? edit.cells : {};
   const checked = Object.entries(cells).flatMap(([field, value]) => {
     const column = table?.columns.find((entry) => entry.key === field);
-    if (column === undefined || (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean")) return [];
-    if (origin === "user") return [{ column, found: given(value, column.type) }];
+    if (table === undefined || column === undefined || (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean")) return [];
+    if (origin === "user") return [{ column, found: given(value, column.type, countedIn(table, column)) }];
     // The table says which file it is from. A value that stands only in another one they sent is not from there, and it is
     // not made up either: it stays what Clark says.
-    const there = given.inFile(value, column.type, table?.source);
+    const there = given.inFile(value, column.type, table.source);
     return [{ column, found: there === false && given.inFile(value, column.type, undefined) === true ? undefined : there }];
   });
   const said = origin === "user" ? edit : { ...edit, origin: checked.some(({ found }) => found === undefined) ? "stated" : "file" };

@@ -64,6 +64,21 @@ describe("finding a value in somebody's own words", () => {
     expect(holds(text, value)).toBe(false);
   });
 
+  it("does not take a small count of one thing for a count of another in the same table", () => {
+    const nights = { own: new Set(["so", "dem"]), others: new Set(["so", "phong"]) };
+    const holdsFor = (text: string, value: number, about = nights) => writtenText(text, "vi").holds(value, "number", about);
+    for (const text of ["đặt 2 phòng", "dat 2 phong nhe", "hai phòng ở Huế", "2 phòng 3 đêm", "3 đêm 2 phòng"]) expect(holdsFor(text, 2), text).toBe(false);
+    for (const text of ["số phòng: 2", "phòng 2, đêm chưa biết", "so phong 2"]) expect(holdsFor(text, 2), text).toBe(false);
+    expect(holdsFor("2 phòng 3 đêm", 3)).toBe(true);
+    for (const text of ["phòng 2 đêm", "đặt phòng 2 ngày"]) expect(holdsFor(text, 2), text).toBe(true);
+    // Said of nights as well, of nothing the table counts, or in a list, where the next word starts the next thing.
+    for (const text of ["2 phòng, 2 đêm", "đi 2 ngày", "Huế 3 đêm, Đà Nẵng 2", "số đêm: 2 phòng: 1", "số đêm 2\nphòng 1"]) expect(holdsFor(text, 2), text).toBe(true);
+    // An amount is not a count of what follows it.
+    expect(holdsFor("500k phòng đôi", 500_000)).toBe(true);
+    expect(holdsFor("120 phòng", 120)).toBe(true);
+    expect(holds("đặt 2 phòng", 2)).toBe(true);
+  });
+
   it("finds a number too long to be held exactly by the digits it was written with", () => {
     expect(holds("mã đơn 12345678901234567890", "12345678901234567890")).toBe(true);
     expect(holds("mã đơn 12345678901234567890", "12345678901234567000")).toBe(false);

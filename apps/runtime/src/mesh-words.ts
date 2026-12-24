@@ -99,6 +99,18 @@ const MACHINE_LAST = new RegExp(`^(?:the |my |our |this )?(?:(?!(?:the|on|onto|a
 /** "Máy ở studio", "the computer in the studio": where it stands is what it goes by. */
 const STANDS_IN = new RegExp(`^((?:\\S+ ){0,2}${MACHINE}) (?:dat |nam )?(?:o|tai|trong|ben|tren|in|at) (?:the |my |our )?`, "u");
 const MACHINE_BEFORE = new RegExp(` ${NOUN} $`, "u");
+/** Nothing after it, or nothing that is more of its name or a part of it: not "the Atlas server page". */
+const NO_MORE_OF_IT = "(?: (?:and|then|please|now|for me|instead|so|but|nhe|nha|di|a|giup|gium|cho|roi|va|de|luon|ngay|thoi)(?: |$)|$)";
+/**
+ * The machines a place names as a server, always by the whole name: "the Atlas server", "máy chủ Atlas". That may also be
+ * a part of a project called Atlas, and then it names none.
+ */
+const namedAsServer = (place: string, machines: readonly NamedMachine[], projects: readonly string[]): NamedMachine[] =>
+  machines.filter((machine) => [machine.label, machine.called ?? machine.label].map(foldWords).some((name) => {
+    const names = [`${name} server`, `server ${name}`, `may chu ${name}`];
+    return name !== "" && new RegExp(`^(?:(?:the|my|our|con|cai) )*(?:${names.join("|")})${NO_MORE_OF_IT}`, "u").test(place) &&
+      !projects.some((project) => [name, ...names].includes(foldWords(project)));
+  }));
 /** Folding leaves the "s" of "Duy's laptop" and "the studio's machine" as a word of its own. */
 const withoutOwner = (folded: string): string => folded.replace(/(?<=\S) s(?= |$)/gu, "");
 const NOT_THERE = / (?:dung|khong|don t|do not|not|never|except|tru)(?: \S+){0,3} $/u;
@@ -107,8 +119,9 @@ const NOT_THERE = / (?:dung|khong|don t|do not|not|never|except|tru)(?: \S+){0,3
  * The machines a text gives as the place to work: "chạy trên máy GPU", "on Studio". A place it rules out ("đừng chạy
  * trên Studio") is not one. Read from the whole name, or from part of it beside a word for a machine ("máy studio", "the
  * studio machine", "máy ở studio"), so an ordinary "on the logs" or "on the machine learning project" names none.
+ * `projects` are the names of the person's projects, which may have a server of their own.
  */
-export function machinesGivenAsPlace(text: string, machines: readonly NamedMachine[]): NamedMachine[] {
+export function machinesGivenAsPlace(text: string, machines: readonly NamedMachine[], projects: readonly string[]): NamedMachine[] {
   const given = new Set<NamedMachine>();
   for (const clause of text.split(/[,;:!?\n]+|\.\s/u)) {
     const said = ` ${foldWords(clause)} `;
@@ -122,13 +135,13 @@ export function machinesGivenAsPlace(text: string, machines: readonly NamedMachi
       const words = after.split(" ");
       const noun = MACHINE_FIRST.test(`${after} `) || (/^(?:o|tren|at) $/u.test(place[0]) && MACHINE_BEFORE.test(said.slice(0, place.index)));
       const named = MACHINE_LAST.exec(after)?.[0].split(" ").length;
-      for (let length = Math.min(words.length, 8); length > 0; length -= 1) {
+      let match: NamedMachine[] = [];
+      for (let length = Math.min(words.length, 8); length > 0 && match.length === 0; length -= 1) {
         const name = words.slice(0, length).join(" ");
         const whole = machines.filter((machine) => [machine.label, machine.called ?? machine.label].map((label) => withoutOwner(foldWords(label))).some((label) => label === name || tellingWords(label).join(" ") === name));
-        const match = whole.length > 0 || !(noun || length === named) ? whole : found(machineNamed(name, machines));
-        for (const machine of match) given.add(machine);
-        if (match.length > 0) break;
+        match = whole.length > 0 || !(noun || length === named) ? whole : found(machineNamed(name, machines));
       }
+      for (const machine of match.length > 0 ? match : namedAsServer(after, machines, projects)) given.add(machine);
     }
   }
   return [...given];

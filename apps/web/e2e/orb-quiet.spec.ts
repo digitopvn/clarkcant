@@ -265,6 +265,17 @@ test("the keyboard stays on the Orb while it covers the page, and goes back to w
   expect(await on()).toContain("behind");
 });
 
+test("the keyboard stays on the Orb in a browser that cannot be asked what is visible", async ({ page }) => {
+  await page.addInitScript(() => { Reflect.deleteProperty(Element.prototype, "checkVisibility"); });
+  await openApp(page, "vi");
+  await page.locator('button[data-voice-open="true"]').press("Enter");
+  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  for (const key of ["Tab", "Shift+Tab"]) for (let step = 0; step < 14; step += 1) {
+    await page.keyboard.press(key);
+    expect(await page.evaluate(() => document.activeElement?.closest(".cc-voice") !== null), `${key} ${String(step)}`).toBe(true);
+  }
+});
+
 /** From an Orb that cannot listen: the one way to go on in writing, without the chat having been opened. */
 async function stillTypes(page: Page, words: string): Promise<void> {
   await page.locator("[data-voice-type-instead]").press("Enter");

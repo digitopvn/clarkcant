@@ -695,11 +695,13 @@ export function VoiceOverlay({
       // One that opened over this has the keyboard, and gives it back.
       if ([...document.querySelectorAll('[aria-modal="true"]')].some((other) => other !== here)) return;
       if (event.key === "Tab") keepTabIn(event, here);
+      const at = document.activeElement;
+      if (event.key !== "Escape" || here.contains(at)) return;
+      event.preventDefault();
+      // From a question drawn above this, it leads back here. The question still waits, and nothing here has ended.
+      if (isInDialog(here, at)) here.focus({ preventScroll: true });
       // The keyboard's place can go away with a control. Escape still means this.
-      if (event.key === "Escape" && !isInDialog(here, document.activeElement)) {
-        event.preventDefault();
-        leaveNow.current();
-      }
+      else if (!event.repeat) leaveNow.current();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
@@ -946,7 +948,8 @@ export function VoiceOverlay({
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
-            leave();
+            // A key held since a question or a dialog above this had the keyboard was pressed for that.
+            if (!event.repeat) leave();
           }
         }}
         onDragOver={(event) => {

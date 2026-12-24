@@ -119,6 +119,14 @@ describe("a function pointed at from an editor", () => {
     expect((await node.request("POST", "/workspace/references", other, { "x-clarkcant-surface": "relay" })).status).toBe(201);
   });
 
+  it("is not what a sentence is about that only sounds like pointing at it", async () => {
+    await pointed();
+    for (const [text, about] of [
+      ["what does the new interface do", false], ["what will each method do", false], ["make the login function do less", false], ["lớp này có 30 học sinh", false], ["lop nay co bao nhieu hoc sinh", false], ["this class has thirty students", false],
+      ["sua interface do", true], ["giai thich ham do", true], ["what does this function do", true], ["lớp này có hai hàm trùng nhau", true], ["sửa lớp này để lưu học sinh", true], ["this class has a bug", true],
+    ] as const) expect(meantByTurn(node.services, { conversationId, text, source: "chat", evidence: undefined }).kind, text).toBe(about ? "data" : "none");
+  });
+
   it("is not taken without its lines' version, nor any other thing with lines", async () => {
     expect((await point({ revision: undefined })).status).toBe(400);
     expect((await point({ revision: "commit:HEAD" })).status).toBe(400);
@@ -272,5 +280,10 @@ describe("the example that points at code from an editor or a shell", () => {
     expect(meant.kind === "data" && JSON.parse(meant.dataAtStart())).toMatchObject({ code: [{ name: "getUserId", project: "Atlas", file: "src/user.ts", lines: "1-3", now: "there" }] });
     expect(await run("src/user.ts", "1-900")).toEqual({ code: 1, out: "src/user.ts has no line 900.\n" });
     expect(messagesSince(node.db, conversationId, 0)).toHaveLength(1);
+  });
+
+  it("counts a byte order mark as no part of the first line, as the node does", async () => {
+    writeFileSync(join(node.project, "src/user.ts"), `\uFEFF${FIRST.join("\r\n")}\r\n`);
+    expect(await run("src/user.ts", "1-3", "getUserId")).toEqual({ code: 0, out: "Clark has getUserId for 10 minutes.\n" });
   });
 });

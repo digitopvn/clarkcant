@@ -259,7 +259,11 @@ export function splitTurnVerb(sentence: string): { verb: TurnVerb | null; said: 
 
 /** Ways to call off a question that was asked: nothing is done, and it is not asked again. */
 const CALLED_OFF = /^(?:thoi|bo qua|huy|huy bo|khong|khong can|dung|cancel|never mind|nevermind|skip|no|none|forget it)(?: (?:di|nhe|nha|cam on|thanks|thank you|it|that))*$/;
-export const callsOff = (text: string): boolean => CALLED_OFF.test(foldRecallText(text));
+/** "Đúng" is yes, and folds to the same letters as "dừng" and "đừng". Without its marks it could be either, and then nothing is done. */
+const SAID_YES = /^\P{L}*đúng(?!\p{L})/iu;
+export const callsOff = (text: string): boolean => CALLED_OFF.test(foldRecallText(text)) && !SAID_YES.test(text.normalize("NFC"));
+/** "Dừng" or "đừng" written with its mark. Where the words fold to a yes, as in "dạ đừng ạ", it is a no all the same. */
+export const saysStop = (text: string): boolean => /(?<!\p{L})[dđ]ừng(?!\p{L})/iu.test(text.normalize("NFC"));
 
 export interface TurnCaptureWords {
   /** How many, or `null` for "the ones just taken". */
@@ -287,6 +291,15 @@ const GOING_ON = phrases("mà, nhưng, chỉ, hãy, cứ, rồi, và, but, and, 
 const FOR_THEM = phrases("vào, cho, lên, qua, sang, nó, chúng, hết, luôn, vô, it, them, to, into, in, for, as, on");
 const ANOTHER_THING = phrases("ảnh, hình, tệp, file, tài liệu, photo, photos, picture, pictures, image, images, screenshot, screenshots, document, report");
 const FILLERS = ["có", "phải", "to", "the", "all", "of", "thì", "là", "này", "đó", "nhé", "it", "that"] as const;
+
+/** "Khách gửi ảnh vừa chụp cho tôi": pictures somebody else took and sent, and none of the person's own. */
+const SOMEBODY = phrases("khách hàng, khách, sếp, đối tác, đồng nghiệp, họ");
+const HAS = phrases("vừa mới, vừa, mới, đã, có");
+const SENDING = phrases("gửi, đưa, chuyển, đăng, chia sẻ");
+function sentByAnother(tokens: readonly Token[]): boolean {
+  const who = taken(tokens, 0, SOMEBODY);
+  return who > 0 && taken(tokens, who + taken(tokens, who, HAS), SENDING) > 0;
+}
 
 /** Whether words after "đừng xóa ảnh vừa chụp" go on to ask for something with those pictures: "thêm vào README", "add it to …". */
 function goesOnWithThem(among: readonly Token[], start: number): boolean {
@@ -339,6 +352,7 @@ export function readCaptureWords(text: string): TurnCaptureWords | undefined {
   for (const [at, part] of parts.entries()) {
     const later = parts.slice(at + 1, at + 3).map(tokensOf);
     const said = tokensOf(part);
+    if (sentByAnother(said)) continue;
     const of = aboutPictures(said);
     if (of !== undefined) {
       if (!leftOut(said, of.from, of.to, later)) return { count: of.count, about: of.about };

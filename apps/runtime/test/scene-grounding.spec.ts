@@ -180,8 +180,17 @@ describe("a screen that changed while they spoke", () => {
 
   it("asks before touching one that says something else now, and a yes is enough", () => {
     now = [{ ...PHOTOS[0]!, title: "Hóa đơn", revision: 9 }, ...PHOTOS.slice(1)];
-    expect(say("delete the one on the left", seen(), "en")).toMatchObject({ kind: "say", say: expect.stringContaining("changed while you were speaking") });
+    expect(say("delete the one on the left", seen(), "en")).toMatchObject({ kind: "say", say: expect.stringContaining("has just changed") });
     expect(did(say("yes", undefined, "en"))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    say("xóa cái bên trái", seen());
+    expect(did(say("Đúng"))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    // Without their marks these would be a yes.
+    for (const no of ["Dạ đừng ạ", "Dừng ạ", "Đừng vậy", "Vâng, đừng", "Dừng rồi"]) {
+      say("xóa cái bên trái", seen());
+      expect(say(no), no).toMatchObject({ kind: "say", say: expect.not.stringContaining("?") });
+    }
+    say("xóa cái bên trái", seen());
+    expect(say("Đúng à?"), "asks back").toEqual({ kind: "none" });
     say("delete the one on the left", seen(), "en");
     expect(say("no", undefined, "en")).toMatchObject({ kind: "say", say: "OK, I left everything as it is." });
     expect(say("yes", undefined, "en")).toEqual({ kind: "none" });

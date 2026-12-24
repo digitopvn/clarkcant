@@ -232,6 +232,9 @@ describe.skipIf(process.platform === "win32")("a code name with more than one sp
     expect(headOf(taskId)).toBe(heads.dev);
     expect(node.fake.notes("claude", "heard")[0]?.words).toMatch(/getUserID.*src\/legacy\/session\.ts/u);
     expect(node.said()).toContain("getUserID (src/legacy/session.ts)");
+    // Nobody here chose how far an agent may reach, so the first answer that starts one says it, in writing and aloud.
+    expect(node.said().match(/Đó là mặc định, vì bạn chưa chọn mức nào khác/gu)).toHaveLength(1);
+    expect((first.ok ? first : second).said).toContain("toàn quyền trên máy này");
     // A voice reads neither a file nor a commit.
     if (how === "spoken") expect(first.said + second.said).not.toMatch(/session\.ts|[0-9a-f]{12}/u);
   });

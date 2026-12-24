@@ -15,6 +15,7 @@ import { flushSync } from "react-dom";
 import { DEFAULT_SCENE_VIEW, type SceneItem, type SceneItemId, type SceneSize } from "@clarkcant/contracts";
 
 import { useT } from "../i18n/locale-context.tsx";
+import { isSeen } from "../visibility.ts";
 import { groupEntries, itemEntries, type CanvasActionDeps } from "./canvas-actions.ts";
 import type { CanvasController } from "./canvas-controller.ts";
 import { CanvasFinder } from "./canvas-finder.tsx";
@@ -88,7 +89,7 @@ export function CanvasView(props: CanvasViewProps): ReactElement | null {
     opener.current = undefined;
     // Focus that is in the composer, or in a panel that was opened meanwhile, is where the person put it.
     if (from === undefined || !unfocused()) return;
-    const back = from instanceof HTMLElement && from !== document.body && from.isConnected && from.checkVisibility() ? from : undefined;
+    const back = from instanceof HTMLElement && from !== document.body && from.isConnected && isSeen(from) ? from : undefined;
     (back ?? composerWrap.current?.querySelector<HTMLElement>("textarea"))?.focus({ preventScroll: true });
   }, [composerWrap, open]);
   return open ? (props.phone ?? <OpenCanvas {...props} />) : null;
@@ -207,7 +208,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
       if (event.relatedTarget !== null) return;
       const { target: left } = event;
       setTimeout(() => {
-        if (!frame.isConnected || !unfocused() || (left instanceof HTMLElement && left.isConnected && left.checkVisibility({ visibilityProperty: true }))) return;
+        if (!frame.isConnected || !unfocused() || (left instanceof HTMLElement && left.isConnected && isSeen(left))) return;
         const at = controller.getState().cursor;
         ((at === undefined ? null : elementOf(at)) ?? frame).focus({ preventScroll: true });
       }, 0);

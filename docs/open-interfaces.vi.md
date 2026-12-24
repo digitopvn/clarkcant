@@ -364,8 +364,8 @@ mọi việc như trước, `/canvas` không còn được gợi ý, và câu c�
 **Mã nguồn từ trình soạn mã.** Với loại `code-symbol`, `resourceId` là mã của dự án và `symbol` là
 `{ path, name, lines: [đầu, cuối] }`: một tệp nằm trong dự án đó, tên của đoạn mã trong tệp, và nhiều nhất 2.000 dòng đếm
 từ 1. `revision` là bắt buộc, vì số dòng không có nghĩa gì khi không biết đếm trên phiên bản nào: `sha256:` kèm giá trị
-băm của đúng những dòng ấy ở dạng UTF-8, nối bằng ký tự xuống dòng và không có ký tự đó ở cuối, hoặc `commit:` kèm mã
-commit đầy đủ. Node tự đọc tệp, lần nào cũng đọc lại. Dự án phải nằm trong thư mục mà người dùng cho phép, và tệp phải nằm
+băm của đúng những dòng ấy ở dạng UTF-8, nối bằng ký tự xuống dòng và không có ký tự đó ở cuối, cũng không tính ký hiệu
+thứ tự byte (BOM) mà tệp có thể có ở đầu, hoặc `commit:` kèm mã commit đầy đủ. Node tự đọc tệp, lần nào cũng đọc lại. Dự án phải nằm trong thư mục mà người dùng cho phép, và tệp phải nằm
 trong dự án sau khi đã đi theo các liên kết. Thay đổi ở chỗ khác trong tệp không ảnh hưởng đến tham chiếu. Khi chính những
 dòng đó đổi hoặc dời chỗ thì kết quả là `REFERENCE_STALE`, kể cả ngay lúc tạo; commit không có trong kho mã này thì là
 `REFERENCE_GONE`.
