@@ -511,6 +511,8 @@ test("on its side the phone keeps the line being written, and what Clark says wh
   const { page } = await open(browser, home, "phone");
   const below = (locator: Locator): Promise<number> => locator.evaluate((one) => Math.round(one.getBoundingClientRect().bottom - innerHeight));
 
+  await send(page, SHORT);
+  await expect(page.locator("[data-role='assistant']").last()).toContainText(TALK);
   await composer(page).fill(["một", "hai", "ba", "bốn", "năm", "sáu"].join("\n"));
   // What is left above an open keyboard.
   await page.setViewportSize({ width: 740, height: 170 });
