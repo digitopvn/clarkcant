@@ -2,8 +2,8 @@
  * A widget opened to be worked in takes the stage.
  *
  * Editors such as a design canvas, a deck or a document need the room, and the Orb's hero would leave them a strip a few
- * lines high. So while a framed widget or a dashboard is open and the chat is closed, the hero steps aside (the Orb stays
- * in the command bar), the turn's own words and any approval stay above in a short scrolling strip, and the open surface
+ * lines high. So while a framed widget or a dashboard is open and the chat is closed, the hero steps aside (the header
+ * keeps the Orb's mark), the turn's own words and any approval stay above in a short scrolling strip, and the open surface
  * gets the rest.
  */
 const OPENED = '.cc-shell[data-experience="stage"][data-stage-chat="closed"] .cc-body:has(> .cc-pin-expanded :is(.cc-widget-frame, [data-dashboard-host]))';

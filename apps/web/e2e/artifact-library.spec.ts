@@ -66,8 +66,10 @@ test("it opens by saying so, says when there is nothing, and offers to create on
   await expect(library(page)).toBeVisible({ timeout: 20_000 });
   await expect(library(page).getByRole("searchbox")).toBeFocused();
   await expect(library(page).getByText("Chưa có gì ở đây.", { exact: false })).toBeVisible();
-  // No spreadsheet or text editor widget is installed on this node, so neither is offered.
-  await expect(library(page).locator("[data-library-create]")).toHaveCount(1);
+  // No spreadsheet or text editor widget is installed on this node, so neither is offered. A dashboard and a small app are
+  // made of parts every node has.
+  await expect(library(page).locator("[data-library-create]")).toHaveCount(2);
+  for (const kind of ["dashboard", "mini-app"]) await expect(library(page).locator(`[data-library-create="${kind}"]`)).toBeVisible();
   await expect(library(page).locator("[data-library-item]")).toHaveCount(0);
 
   await page.keyboard.press("Escape");
@@ -94,7 +96,9 @@ test("it lists a file and a saved tool, filters and searches them, and opens eac
   await say(page, "/library");
   await expect(library(page)).toBeVisible({ timeout: 20_000 });
   const cards = library(page).locator("[data-library-item]");
-  await expect(cards).toHaveCount(2);
+  // The file, the saved tool, and the composed view it was saved from, which holds a chart and so is a dashboard.
+  await expect(cards).toHaveCount(3);
+  await expect(library(page).locator('[data-library-kind="dashboard"]')).toHaveCount(1);
   const file = library(page).locator('[data-library-kind="spreadsheet"]');
   const tool = library(page).locator('[data-library-kind="mini-app"]');
   // The card's picture is the file's own rows.
@@ -104,7 +108,7 @@ test("it lists a file and a saved tool, filters and searches them, and opens eac
   await expect(cards).toHaveCount(1);
   await library(page).locator('[data-library-filter="spreadsheet"]').press("Shift+Tab");
   await page.keyboard.press("Enter");
-  await expect(cards).toHaveCount(2);
+  await expect(cards).toHaveCount(3);
 
   await library(page).getByRole("searchbox").fill("khong co gi ten nay");
   await expect(cards).toHaveCount(0);
