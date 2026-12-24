@@ -372,6 +372,8 @@ export const SCENARIOS: readonly Scenario[] = [
         "keeps the account covered across crop, mask, Undo and the final reviewed README image"),
       chromium("apps/web/e2e/journeys/readme-dashboard.spec.ts",
         "four pictures of a site and of a dashboard whose session ends midway stand once in the README, and Undo takes them out"),
+      chromium("apps/web/e2e/journeys/readme-one-request.spec.ts",
+        "a request in everyday words becomes a README draft after one look at the pictures"),
     ],
     openGates: ["real-speech", "real-dashboard"],
   },

@@ -90,16 +90,24 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
   // The path is a bound value here, so a directory name with quotes is safe.
   db.prepare("VACUUM INTO ?").run(databasePath);
 
-  const bytes = statSync(databasePath).size;
-  const digest = digestOfFile(databasePath);
-  const schemaVersion = currentSchemaVersion(db);
+  // Counted in the copy, never in `db`: another process may have written to that since the snapshot was taken, and a sound
+  // copy would be refused later for the rows it cannot have.
+  const copy = openDatabase({ path: databasePath, enableWal: false });
+  let schemaVersion: number;
+  let counts: Record<string, number>;
+  try {
+    schemaVersion = currentSchemaVersion(copy);
+    counts = tableCounts(copy);
+  } finally {
+    copy.close();
+  }
 
   const manifest: BackupManifest = {
     createdAt: options.now(),
     schemaVersion,
-    digest,
-    bytes,
-    tableCounts: tableCounts(db),
+    digest: digestOfFile(databasePath),
+    bytes: statSync(databasePath).size,
+    tableCounts: counts,
     migrations: MIGRATIONS.filter((migration) => migration.version <= schemaVersion).map(
       (migration) => `${migration.version}:${migration.name}`,
     ),
