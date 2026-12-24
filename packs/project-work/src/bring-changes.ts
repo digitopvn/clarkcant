@@ -58,29 +58,56 @@ const MAX_TOTAL_BYTES = 48 * 1024 * 1024;
 const same = (one: FileState, other: FileState): boolean =>
   one === null || other === null ? one === other : one.executable === other.executable && one.bytes.equals(other.bytes);
 
+/** What macOS leaves out of a name when it compares two. */
+const UNSEEN = /[\u200c-\u200f\u202a-\u202e\u206a-\u206f\ufeff]/gu;
+/** Git's own folder by any name a system opens it by: Windows also as `git~1`, and with dots, spaces or a stream after it. */
+const GITS_OWN = /^(?:\.git|git~\d+)(?:[. ]*|:.*)$/iu;
+
 /** A path in the project this may write: inside it, none of Git's own, and spelled in a way every system reads alike. */
 function writable(path: string): boolean {
-  return projectRelativePathSchema.safeParse(path).success && !path.split("/").some((part) => /^\.git[. ]*$/iu.test(part));
+  return projectRelativePathSchema.safeParse(path).success && !path.split("/").some((part) => GITS_OWN.test(part.replace(UNSEEN, "")));
 }
 
-/** What is at a path, without following a link anywhere on the way. Undefined for anything that is not a file. */
+/** What is at a path, without following a link or entering another repository on the way. Undefined for anything that is not a file. */
 async function stateAt(root: string, path: string): Promise<FileState | undefined> {
   let at = root;
   const parts = path.split("/");
+  const look = (file: string) => lstat(file).catch((cause: unknown) => {
+    if (cause instanceof Error && "code" in cause && (cause.code === "ENOENT" || cause.code === "ENOTDIR")) return null;
+    throw cause;
+  });
   for (const [index, part] of parts.entries()) {
     at = join(at, part);
-    const info = await lstat(at).catch((cause: unknown) => {
-      if (cause instanceof Error && "code" in cause && (cause.code === "ENOENT" || cause.code === "ENOTDIR")) return null;
-      throw cause;
-    });
+    const info = await look(at);
     if (info === null) return null;
     if (index < parts.length - 1 ? !info.isDirectory() : !info.isFile() || info.size > MAX_FILE_BYTES) return undefined;
     if (index === parts.length - 1) return { bytes: await readFile(at), executable: process.platform !== "win32" && (info.mode & 0o100) !== 0 };
+    if (await look(join(at, ".git")) !== null) return undefined;
   }
   return undefined;
 }
 
-const isText = (state: FileState): boolean => state !== null && !state.bytes.subarray(0, 64 * 1024).includes(0);
+const isText = (state: FileState): state is NonNullable<FileState> => state !== null && !state.bytes.subarray(0, 64 * 1024).includes(0);
+
+/** How every line of a text ends. Undefined for a mixture, for one line without an end and for what is no text. */
+function lineEnds(state: FileState): "lf" | "crlf" | undefined {
+  if (!isText(state)) return undefined;
+  const text = state.bytes.toString("latin1");
+  const [all, crlf] = [text.split("\n").length - 1, text.split("\r\n").length - 1];
+  return all === 0 ? undefined : crlf === 0 ? "lf" : crlf === all ? "crlf" : undefined;
+}
+
+/**
+ * The base and the task's version with the line ends the person's file has. Git can keep a text with other ones than it
+ * checks out (`core.autocrlf`, which Git for Windows sets, and `eol=crlf`), and the copy is made without the host's own
+ * settings. Compared as they are, every line would count as changed by the person.
+ */
+function endedLike(mine: FileState, base: FileState, theirs: FileState): { base: FileState; theirs: FileState } {
+  if (lineEnds(mine) !== "crlf" || lineEnds(base) !== "lf") return { base, theirs };
+  const ended = (state: FileState): FileState => state === null || lineEnds(state) !== "lf" ? state
+    : { ...state, bytes: Buffer.from(state.bytes.toString("latin1").replaceAll("\n", "\r\n"), "latin1") };
+  return { base: ended(base), theirs: ended(theirs) };
+}
 
 /** `mine` with the change from `base` to `theirs` made to it, or undefined when that cannot be done without choosing. */
 async function merge(mine: FileState, base: FileState, theirs: FileState, signal: AbortSignal): Promise<FileState | undefined> {
@@ -135,9 +162,11 @@ async function changedInCopy(
     if (!writable(path) || (spelled.get(path.toLowerCase()) ?? 0) > 1 || !["000000", "100644", "100755"].includes(mode)) return { path };
     const theirs = await stateAt(copy, path);
     if (theirs === undefined) return { path };
-    const base = mode === "000000" ? null
-      : { bytes: await managedGitBytes(copy, ["cat-file", "blob", sha], signal), executable: process.platform !== "win32" && mode === "100755" };
-    return { path, base, theirs };
+    if (mode === "000000") return { path, base: null, theirs };
+    // One that Git kept and that is too large to read stands in the way of itself alone.
+    if (Number((await managedGitBytes(copy, ["cat-file", "-s", sha], signal)).toString("utf8")) > MAX_FILE_BYTES) return { path };
+    const bytes = await managedGitBytes(copy, ["cat-file", "blob", sha], signal);
+    return { path, base: { bytes, executable: process.platform !== "win32" && mode === "100755" }, theirs };
   });
 }
 
@@ -156,14 +185,15 @@ export async function planBringing(input: {
   // Put in before and no longer changed in the copy: the task took it back, so the project gets rid of it as well.
   for (const file of input.earlier) if (!paths.has(file.path)) changes.push({ path: file.path, base: null, theirs: null });
   let total = 0;
-  const plan = await eachOf(changes, async ({ path, base, theirs }): Promise<PlannedFile> => {
-    if (base === undefined || theirs === undefined) return { path, change: "modified", state: "unsupported" };
-    const change = base === null ? theirs === null ? "modified" : "added" : theirs === null ? "deleted" : "modified";
+  const plan = await eachOf(changes, async ({ path, ...given }): Promise<PlannedFile> => {
+    if (given.base === undefined || given.theirs === undefined) return { path, change: "modified", state: "unsupported" };
+    const change = given.base === null ? given.theirs === null ? "modified" : "added" : given.theirs === null ? "deleted" : "modified";
     const current = await stateAt(repoPath, path);
     if (current === undefined) return { path, change, state: "unsupported" };
     const put = earlier.get(path);
     const without = put === undefined ? current : await merge(current, put.after, put.before, signal);
     const gone = !paths.has(path);
+    const { base, theirs } = endedLike(without ?? null, given.base, given.theirs);
     const after = without === undefined ? undefined : gone ? without : await merge(without, base, theirs, signal);
     if (without === undefined || after === undefined) return { path, change, state: "conflict", current };
     total += (without?.bytes.length ?? 0) + (after?.bytes.length ?? 0);
@@ -171,6 +201,20 @@ export async function planBringing(input: {
     return { path, change, state, current, brought: { path, before: without, after, given: gone ? after : theirs } };
   });
   return total > MAX_TOTAL_BYTES ? undefined : plan;
+}
+
+/**
+ * What this put into the project, when it may have been stopped while it replaced `earlier` by `next`: each file is the
+ * one the project holds. One that the task has taken back holds nothing of it any more, and is left out.
+ */
+export async function settleBrought(repoPath: string, next: readonly BroughtFile[], earlier: readonly BroughtFile[]): Promise<BroughtFile[]> {
+  const were = new Map(earlier.map((file) => [file.path, file]));
+  const settled = await eachOf(next, async (file) => {
+    const was = were.get(file.path);
+    const current = was === undefined || !writable(file.path) ? undefined : await stateAt(repoPath, file.path);
+    return was !== undefined && current !== undefined && same(current, was.after) ? was : file;
+  });
+  return settled.filter(({ before, after }) => !same(before, after));
 }
 
 /** What taking out what was put in comes to. A file the person changed so that it no longer fits is a conflict. */

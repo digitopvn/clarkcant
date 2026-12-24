@@ -253,14 +253,14 @@ async function withFeedback(call: Call, words: string, checkoutTaskId: string | 
 }
 const NO_REVIEW = "There is no review of those changes in this conversation, so there is nothing to act on. Ask the person what should be changed, or whether an agent should review them first.";
 
-/** The latest run in each working copy, newest first. Work that was gone on from is reached through what followed it. */
-function pastRuns({ conductor }: Pick<Call["services"], "conductor">, conversationId: string): PastRun[] {
+/** The latest run in each working copy, or the latest that fits, newest first. Work that was gone on from is reached through what followed it. */
+function pastRuns({ conductor }: Pick<Call["services"], "conductor">, conversationId: string, fits: (past: PastRun) => boolean = () => true): PastRun[] {
   const seen = new Set<string>();
   return codingAgentRunsFor(conductor.db, conversationId, 40).flatMap((run) => {
     if (run.nodeId !== conductor.nodeId || seen.has(run.checkoutTaskId)) return [];
     const task = getTask(conductor.db, run.taskId);
     const work = task && codingAgentOf(task);
-    if (task === undefined || work === undefined || work.review !== undefined) return [];
+    if (task === undefined || work === undefined || work.review !== undefined || !fits({ run, task, work })) return [];
     seen.add(run.checkoutTaskId);
     return [{ run, task, work }];
   }).slice(0, 12);
@@ -470,16 +470,22 @@ const STATE_OF_FILE: Record<CodingAgentChange["state"], string> = {
   ready: "", merged: " (the person changed it too; both fit)", same: " (already in the project)",
   conflict: " (the person changed the same place)", unsupported: " (Clark cannot write this one: a link, too large, or behind one)",
 };
+/** The agent chose these names. One on several lines would read as something the host says. */
 const named = (files: readonly CodingAgentChange[]): string =>
-  files.slice(0, MAX_NAMED).map(({ path, change, state }) => `- ${change} ${path}${STATE_OF_FILE[state]}`).join("\n") +
+  files.slice(0, MAX_NAMED).map(({ path, change, state }) => `- ${change} ${path.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")}${STATE_OF_FILE[state]}`).join("\n") +
   (files.length > MAX_NAMED ? `\n- and ${String(files.length - MAX_NAMED)} more` : "");
 
 /** Say what a finished run changed, put it into the project folder, or take that out again. */
 async function move(call: Call, action: "changes" | "apply" | "undo", files: readonly string[]): Promise<{ text: string }> {
   const { services } = call;
-  const open = pastRuns(services, call.conversationId).flatMap((past) => {
+  // What is in the project stays there while its agent goes on in the same copy, and when that later run fails.
+  const isIn = ({ task: { taskId } }: PastRun): boolean => {
+    const binding = agentRunBinding(services, taskId);
+    return binding !== undefined && isBroughtIn(services, taskId, binding);
+  };
+  const open = pastRuns(services, call.conversationId, action === "undo" ? isIn : undefined).flatMap((past) => {
     const binding = agentRunBinding(services, past.task.taskId);
-    return binding === undefined || (action === "undo" && !isBroughtIn(services, past.task.taskId, binding)) ? [] : [{ ...listed(past), binding }];
+    return binding === undefined ? [] : [{ ...listed(past), binding }];
   });
   const target = pick(open, call.run, call.asked, action === "undo"
     ? "Nothing an agent did in this conversation was put into the project by Clark, so there is nothing to take out."

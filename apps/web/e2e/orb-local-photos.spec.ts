@@ -70,24 +70,28 @@ async function refuseFirstExpansion(page: Page, locale: "vi" | "en", url = "/") 
   await expect(page.locator("[data-desktop-expand]")).toBeFocused();
 }
 
-test("the first screen opens a camera's JPEG for a private edit, not only a PNG", async ({ page }) => {
-  const transfers = trackTransfers(page);
-  await page.goto("/");
-  const picker = page.locator("[data-local-photos] input[type=file]");
-  expect((await picker.getAttribute("accept"))!.split(",")).toContain("image/jpeg");
-  const encoded = await page.evaluate(() => {
-    const canvas = document.createElement("canvas");
-    canvas.width = 64;
-    canvas.height = 48;
-    canvas.getContext("2d")!.fillRect(8, 8, 20, 20);
-    return canvas.toDataURL("image/jpeg").split(",")[1]!;
+for (const { mimeType, name, from } of [
+  { mimeType: "image/jpeg", name: "IMG_0042.jpg", from: "a camera's JPEG" }, { mimeType: "image/webp", name: "bien.webp", from: "a WebP saved from a page" },
+]) {
+  test(`the first screen opens ${from} for a private edit, not only a PNG`, async ({ page }) => {
+    const transfers = trackTransfers(page);
+    await page.goto("/");
+    const picker = page.locator("[data-local-photos] input[type=file]");
+    expect((await picker.getAttribute("accept"))!.split(",")).toContain(mimeType);
+    const encoded = await page.evaluate((type) => {
+      const canvas = document.createElement("canvas");
+      canvas.width = 64;
+      canvas.height = 48;
+      canvas.getContext("2d")!.fillRect(8, 8, 20, 20);
+      return canvas.toDataURL(type).split(",")[1]!;
+    }, mimeType);
+    const buffer = Buffer.from(encoded, "base64");
+    await picker.setInputFiles({ name, mimeType, buffer });
+    await expect(page.locator("[data-photo-editor]")).toHaveAttribute("data-photo-source", createHash("sha256").update(buffer).digest("hex"));
+    await expect(page.locator("[data-local-photos] [role=alert]")).toHaveCount(0);
+    expect(transfers).toEqual([]);
   });
-  const buffer = Buffer.from(encoded, "base64");
-  await picker.setInputFiles({ name: "IMG_0042.jpg", mimeType: "image/jpeg", buffer });
-  await expect(page.locator("[data-photo-editor]")).toHaveAttribute("data-photo-source", createHash("sha256").update(buffer).digest("hex"));
-  await expect(page.locator("[data-local-photos] [role=alert]")).toHaveCount(0);
-  expect(transfers).toEqual([]);
-});
+}
 
 test("a refused Orb drop explains how to reopen the private draft by keyboard without retrying", async ({ page }) => {
   const transfers = trackTransfers(page);

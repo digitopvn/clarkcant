@@ -529,4 +529,66 @@ describe("a tool made from a list with controls over it", () => {
       { sourceId: "s2", name: "trống.csv", rowCount: 0, columns: [], problem: "empty" },
     ]);
   });
+
+  it("still opens one kept when a chart named words among its fields and ignored them", async () => {
+    const toolId = await keep();
+    const { db } = running[0]!.runtime;
+    const document = JSON.parse(allRows<{ document: string }>(db, "SELECT document FROM saved_tool_versions")[0]!.document) as { composition: SurfaceCompositionSpec };
+    const chart = document.composition.sections.find((entry) => entry.definitionRef.id === "canvas.bar@1")!;
+    chart.rowsFrom = { tables: chart.rowsFrom!.tables, fields: ["name", "price"], value: "price" };
+    db.prepare("INSERT INTO saved_tool_versions SELECT tool_id, 2, origin, from_version, name, schema_version, ?, created_at FROM saved_tool_versions WHERE tool_id = ?").run(JSON.stringify(document), toolId);
+    db.prepare("UPDATE saved_tools SET current_version = 2 WHERE tool_id = ?").run(toolId);
+    const source = { sourceId: "s", name: "sach.csv", text: "name;kind;pages;bought;price\nTruyện Kiều;Thơ;320;2026-02-25;50.000 đ\nChí Phèo;Truyện;120;2026-02-05;45.000 đ\n" };
+    const opened = await open(first, toolId, { sources: [source], bindings: bind });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const shown = await first.live(opened.body.instanceId);
+    const drawn = shown.spec.sections.find((entry) => entry.definitionRef.id === "canvas.bar@1")!;
+    expect(projectPart({ sectionId: drawn.sectionId, definitionId: "canvas.bar@1", props: drawn.props, rows: drawn.rowsFrom! }, shown.tables, undefined, {}, "vi").rows)
+      .toEqual([{ label: "Truyện Kiều", "Giá": 50000 }, { label: "Chí Phèo", "Giá": 45000 }]);
+  });
+
+  it("asks for a rate when a slider was set in another currency than the new rows", async () => {
+    const [slider, table, chart] = READING.layout.children;
+    const instanceId = first.compose({
+      ...READING,
+      state: { least: { type: "number", initial: 200 } },
+      tables: [{ ...READING.tables[0]!, columns: READING.tables[0]!.columns.map((entry) => (entry.key === "price" ? { ...entry, unit: "USD" } : entry)) }],
+      layout: { kind: "stack", children: [
+        { ...slider, props: { kind: "slider", label: "Giá đến", min: 0, max: 200, step: 10 } }, { ...table, feed: [{ op: "filter-range", field: "price", key: "least", side: "to" }] }, chart,
+      ] },
+      data: { books: { rows: READING.data.books.rows.map((row) => ({ ...row, price: row.price / 1000 })) } },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Tủ sách", keepWords: draft.body.words.filter((word) => word.trace !== undefined).map((word) => word.path) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const sources = [{ sourceId: "s", name: "sach.csv", text: "name;kind;pages;bought;price\nTruyện Kiều;Thơ;320;2026-02-25;50.000 đ\nChí Phèo;Truyện;120;2026-02-05;1.250.000 đ\n" }];
+    const priced = (convert: { how: "keep" } | { how: "rate"; rate: number }) => ({ sources, bindings: [{ inputId: "data-1", sourceId: "s", fields: { price: { column: "price", convert } } }] });
+    // Kept in đồng, every row costs more than the 200 the slider ends at, and the table would open empty.
+    const kept = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, priced({ how: "keep" }));
+    expect([kept.body.ready, kept.body.problems]).toEqual([false, ['a control narrows "Giá" by an amount in USD, so amounts in VND need a rate']]);
+    const rated = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, priced({ how: "rate", rate: 0.00004 }));
+    expect([rated.body.ready, rated.body.problems]).toEqual([true, []]);
+  });
+
+  it("keeps what a choice calls yes and no", async () => {
+    const options = [{ value: "all", label: "Tất cả" }, { value: "true", label: "Đã trả tiền" }, { value: "false", label: "Còn nợ" }];
+    const instanceId = first.compose({
+      title: "Hóa đơn",
+      data: { bills: { rows: [{ name: "Điện", paid: true }, { name: "Nước", paid: false }] } },
+      state: { paid: { type: "string", initial: "" } },
+      tables: [{ key: "bills", label: "Hóa đơn", columns: [{ key: "name", label: "Tên", type: "text" }, { key: "paid", label: "Đã trả", type: "boolean" }], roles: { label: "name" } }],
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.choice@1", props: { kind: "radio", label: "Xem", options }, on: [{ event: "choice.change", steps: [{ op: "map-field", key: "paid", field: "value", map: { all: "", true: "true", false: "false" } }] }] },
+        { kind: "widget", widget: "canvas.table@1", rows: "bills", feed: [{ op: "filter-equals", field: "paid", key: "paid" }] },
+      ] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Hóa đơn", keepWords: draft.body.words.filter((word) => word.trace !== undefined).map((word) => word.path) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const opened = await open(first, saved.body.toolId, { sources: [{ sourceId: "s", name: "m.csv", text: "name,paid\nGas,có\nNet,không\n" }], bindings: bind });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const { spec } = await first.live(opened.body.instanceId);
+    expect(spec.sections.find((entry) => entry.definitionRef.id === "canvas.choice@1")?.props.options).toEqual(options);
+    expect(spec.graph?.on[0]?.steps[0]).toMatchObject({ op: "map-field", map: { all: "", true: "true", false: "false" } });
+  });
 });

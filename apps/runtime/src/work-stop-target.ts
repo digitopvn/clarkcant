@@ -32,6 +32,11 @@ const AROUND_A_STOP = eitherWay([
   "hãy", "làm", "ơn", "vui", "lòng", "bảo", "kêu", "nói", "được", "ạ",
 ]);
 
+/** Words that tell an agent something. Without a stop among them, they are about its work and not an answer. */
+const TELLS = eitherWay(["tell", "ask", "to", "can", "could", "would", "will", "cho", "hãy", "bảo", "kêu", "nói"]);
+/** Said right after its name, this lets an agent go on: “dừng lại cho Codex chạy” stops the other one. */
+const GOES_ON = "\\s+(?:(?:to|can|could|will|would)\\s+(?:run|work)|(?:(?:hãy|hay|được|duoc)\\s+)?(?:chạy|chay|làm(?!\\s+ơn)|lam(?!\\s+on)))(?![\\p{L}\\p{N}])";
+
 /**
  * The one agent at work that a person's words are about, when they are a stop, in whatever order (“bảo Codex dừng lại”,
  * “dung codex lai”, “tell Codex to stop”), or only its name, which is how someone answers when asked which one.
@@ -45,12 +50,14 @@ function agentMeant(jobs: readonly WorkView[], text: string, needsStop = false):
   });
   const [agent, another] = agents;
   if (agent === undefined || another !== undefined) return undefined;
-  const its = new Set(agent.toLowerCase().split(" "));
+  const name = agent.toLowerCase();
+  if (new RegExp(`(?:${name}|${name.split(" ")[0] ?? name})${GOES_ON}`, "u").test(said)) return undefined;
+  const its = new Set(name.split(" "));
   const rest = (said.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).filter((word) => !its.has(word));
   // Without its marks “dung” is as often “dùng” or “đừng”, and only “lai” tells.
   const stops = rest.filter((word) => STOPS.has(word) && (word !== "dung" || rest.includes("lai")));
   if (rest.some((word) => !stops.includes(word) && !AROUND_A_STOP.has(word))) return undefined;
-  return stops.length === 1 || (stops.length === 0 && !needsStop) ? agent : undefined;
+  return stops.length === 1 || (stops.length === 0 && !needsStop && !rest.some((word) => TELLS.has(word))) ? agent : undefined;
 }
 
 /** What a stop was asked for, without the words of courtesy after it. */

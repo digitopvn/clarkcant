@@ -14,7 +14,7 @@ import {
   allRows, appendMessage, createConversation, effectsForTask, getProject, getTask, listAuditEvents, messagesSince, nextMessageSequence, oneRow,
   README_RECOVERY_PREFIX, upsertProject,
 } from "@clarkcant/storage";
-import { afterEach, beforeEach, describe, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect, vi } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { performEmergencyStop } from "../src/application/emergency-stop.ts";
@@ -36,6 +36,18 @@ import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
 import { hostText, ownerHostText } from "../src/host-text.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { png, storeSelectionFile } from "./fixtures/selected-images.ts";
+
+/** While set, a draft is placed as it was before a heading with a mark in front counted as the README's gallery. */
+const earlierRule = vi.hoisted(() => ({ heading: "" }));
+vi.mock("@clarkcant/project-work", async (load) => {
+  const real = await load<typeof import("@clarkcant/project-work")>();
+  return { ...real, planReadmeImages: ((before, ...rest) => {
+    const { heading } = earlierRule;
+    if (!heading) return real.planReadmeImages(before, ...rest);
+    const plan = real.planReadmeImages(before.replace(heading, "## Pictures"), ...rest);
+    return { ...plan, after: plan.after.replace("## Pictures", heading) };
+  }) satisfies typeof real.planReadmeImages };
+});
 
 const { it, settled } = trackedTests(90_000);
 const conversationId = "conv_atlas";
@@ -448,8 +460,12 @@ for (const change of ["stop", "emergency stop", "revoked folder", "revoked file"
   });
 }
 
-async function reopenDraft() {
+async function reopenDraft(readme = original) {
   const { run, dataDir, atlas, worktreesDir, principalId, files } = setup();
+  if (readme !== original) {
+    writeFileSync(join(atlas.path, "README.md"), readme);
+    git(atlas.path, "-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-am", "another guide");
+  }
   const roots = (paths: string[]) => setPreference(services.conductor, {
     principalId, key: "workspace.roots", scope: "global", value: paths, source: "user",
   });
@@ -702,6 +718,24 @@ it("keeps the original image order and reverses only the reviewed checkout after
     expect(git(path, "status", "--porcelain", "--ignored")).toBe("");
   }
   expect(git(other.path, "worktree", "list", "--porcelain").match(/^worktree /gm)).toHaveLength(1);
+});
+
+it("still shows and undoes a draft that was placed before its README's gallery was known by that name", async () => {
+  const heading = "## 📸 Screenshots";
+  const readme = `# Atlas\n\n## Usage\n\n![Map](docs/images/map.png)\n\n${heading}\n\n![Old](media/old.png)\n`;
+  earlierRule.heading = heading;
+  const { binding, atlas, tree, check, preview, undo, undoTasks } = await reopenDraft(readme)
+    .finally(() => { earlierRule.heading = ""; });
+  expect(readFileSync(join(tree, "README.md"), "utf8")).toMatch(/^# Atlas\n\n## Screenshots\n\n!\[/);
+  expect((await check()).body).toMatchObject({ status: "current", undoAvailable: true });
+  expect((await preview()).body).toMatchObject({ status: "current", digest: binding.digest });
+  expect((await undo()).body).toEqual({ status: "undoing", digest: binding.digest });
+  expect(await dispatcher.drain(60_000)).toBe(true);
+  expect(undoTasks()).toMatchObject([{ state: "succeeded" }]);
+  for (const path of [tree, atlas.path]) {
+    expect(readFileSync(join(path, "README.md"), "utf8")).toBe(readme);
+    expect(git(path, "status", "--porcelain", "--ignored")).toBe("");
+  }
 });
 
 it("allows only a person to undo the reviewed draft once after restart, even with concurrent requests", async () => {

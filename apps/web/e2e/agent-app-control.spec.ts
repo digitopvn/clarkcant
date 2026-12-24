@@ -43,7 +43,19 @@ function token(): string {
   return parsed.localToken;
 }
 
+/**
+ * The fixture node composes without a provider, so it says it has no model, and the composer then names none. These
+ * journeys are about the model label of a node that has one, so the node is heard to say that it does.
+ */
+async function hasModel(page: Page): Promise<void> {
+  await page.route("**/readiness", async (route) => {
+    const answer = await route.fetch();
+    await route.fulfill({ response: answer, json: { ...((await answer.json()) as object), model: true } });
+  });
+}
+
 async function openApp(page: Page): Promise<void> {
+  await hasModel(page);
   await page.route("**/suggestions", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }),
   );

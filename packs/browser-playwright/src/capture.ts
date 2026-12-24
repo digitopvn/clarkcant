@@ -363,8 +363,11 @@ const DOCUMENT_REVISION = String.raw`((publicDocument) => {
     const names = [document.title, document.querySelector("h1")?.innerText ?? "", document.querySelector("h2")?.innerText ?? ""]
       .map(name => name.replace(/\s+/g, " ").trim().toLowerCase().normalize("NFC"));
     const said = pattern => names.some(name => pattern.test(name));
+    // A headline that says nothing but that is enough, however much a menu and a footer add around it.
+    const only = (names[1] || names[0].split(/ [|–—·-] /)[0]).replace(/[.!…]+$/, "");
     let trouble;
-    if (words.length < 600) {
+    if (/^(?:(?:http |error |lỗi )?(?:40[0-9]|410|50[0-9]|52[0-9])(?:[ :–—-]+(?:error|(?:page )?not found|forbidden|internal server error|bad gateway|service unavailable|không tìm thấy trang))?|(?:(?:oops|sorry)[!,.…]* )?(?:(?:this|the) )?page (?:was |is |could |can )?not (?:be )?found|not found|something went wrong|không tìm thấy trang|trang (?:này )?không tồn tại)$/.test(only)) trouble = "error";
+    else if (words.length < 600) {
       if (said(/just a moment|checking your browser|verif(?:y|ying) (?:that )?you are|are you (?:a )?(?:human|robot)|attention required|security check|captcha|xác minh (?:bạn|rằng)|bạn (?:không )?(?:phải )?là (?:robot|người máy)/)) trouble = "challenge";
       else if (said(/^(?:http |error |lỗi )?(?:40[0-9]|410|429|50[0-9]|52[0-9])(?:$| ?[-–—|:.,]| (?:error|page|not|bad|forbidden|unauthorized|internal|service|gateway|too|lỗi|không))|(?:page|site) (?:was |is |could )?not (?:be )?found|^not found|this page (?:does not|doesn.t) exist|something went wrong|internal (?:server )?error|application error|bad gateway|service unavailable|access denied|^forbidden|không tìm thấy trang|trang (?:này )?không tồn tại|(?:đã )?(?:có|xảy ra) lỗi/)) trouble = "error";
       else if (said(/(?:down for|under|in|scheduled|undergoing) maintenance|^maintenance(?: mode)?$|be (?:right )?back (?:soon|shortly)|(?:đang|được) bảo trì|^bảo trì|(?:sẽ|sớm) (?:quay|trở) lại/)) trouble = "maintenance";

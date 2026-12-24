@@ -8,6 +8,7 @@ import { allRows, createConversation } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayResponse } from "../src/gateway.ts";
+import { listMemories, rememberMemory } from "../src/memory.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 
 /** A typed sentence that points at the screen it was sent from, through the routes the composer uses. */
@@ -102,6 +103,21 @@ describe("a typed sentence that points at the screen", () => {
     expect(((await did("select all the notes")) as { intent: { canvasItemIds: string[] } }).intent.canvasItemIds).toHaveLength(72);
     for (const text of ["xóa bảng", "xóa bảng lương rồi gửi cho chị Hà", "xóa hết", "xóa bảng doanh thu"]) expect(await did(text), text).toBeUndefined();
     expect(await did("xóa bảng chi phí", { surface: "chat" }), "in the chat").toBeUndefined();
+  });
+
+  it("takes a note about something for the one on the canvas in front, and for what Clark remembers only when none is there", async () => {
+    const { runtime: { db, identity }, conductor } = services;
+    const memory = { db, now: conductor.now, newId: conductor.newId };
+    rememberMemory(memory, { principalId: identity.ownerPrincipalId, conversationId: TALK, kind: "preference", scope: "node", text: "Khách mời khai trương ăn chay" });
+    const kept = () => listMemories(memory, identity.ownerPrincipalId).length;
+    const both = await canvas(["guests", "Khách mời khai trương", 0, 0], ["trip", "Trip to Hue", 9000, 0]);
+    const snapshot = { ...both, things: both.things.slice(0, 1) };
+    for (const [text, id] of [["xóa ghi chú về khách mời", "sitem_guests"], ["xoa ghi chu ve khach moi", "sitem_guests"], ["delete the note about the trip", "sitem_trip"]] as const) {
+      expect((await type(text, snapshot))["done"]?.["appIntent"], text).toMatchObject({ intent: { kind: "canvas.remove", canvasItemIds: [id] } });
+    }
+    expect(kept()).toBe(1);
+    expect((await type("xóa ghi nhớ về khách mời khai trương", snapshot))["done"]?.["appIntent"]).toBeUndefined();
+    expect(kept(), "what it remembers is asked for by its own word").toBe(0);
   });
 
   it("asks once when two fit, does nothing meanwhile, and takes a number for the answer", async () => {
