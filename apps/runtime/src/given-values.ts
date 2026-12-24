@@ -170,7 +170,11 @@ export function withGivenEdit(spec: CompositionDataSpec, edit: unknown, given: G
   const checked = Object.entries(cells).flatMap(([field, value]) => {
     const column = table?.columns.find((entry) => entry.key === field);
     if (column === undefined || (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean")) return [];
-    return [{ column, found: origin === "user" ? given(value, column.type) : given.inFile(value, column.type, undefined) }];
+    if (origin === "user") return [{ column, found: given(value, column.type) }];
+    // The table says which file it is from. A value that stands only in another one they sent is not from there, and it is
+    // not made up either: it stays what Clark says.
+    const there = given.inFile(value, column.type, table?.source);
+    return [{ column, found: there === false && given.inFile(value, column.type, undefined) === true ? undefined : there }];
   });
   const said = origin === "user" ? edit : { ...edit, origin: checked.some(({ found }) => found === undefined) ? "stated" : "file" };
   const not = checked.flatMap(({ column, found }) => (found === false ? [column] : []));

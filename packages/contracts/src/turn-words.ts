@@ -306,10 +306,26 @@ const USING = phrases(
 /** Straight before the pictures these leave out exactly those. */
 const LEFT_OUT = phrases("ngoại trừ, trừ, bỏ qua, không phải, without, except for, except, ignore, skip, leave out, not");
 const INSTEAD = phrases("mà, nhưng, chỉ, hãy, but, just, only, instead");
+/** Refusing this keeps the pictures, and they may still be what the rest of the sentence is about. */
+const DELETING = phrases("xóa, xoá, delete");
+const GOING_ON = phrases("mà, nhưng, chỉ, hãy, cứ, rồi, và, but, and, just, then, please, instead");
+/** After a verb with no thing of its own, where the thing goes or a word that stands for it. */
+const FOR_THEM = phrases("vào, cho, lên, qua, sang, nó, chúng, hết, luôn, vô, it, them, to, into, in, for, as, on");
+const ANOTHER_THING = phrases("ảnh, hình, tệp, file, tài liệu, photo, photos, picture, pictures, image, images, screenshot, screenshots, document, report");
 const FILLERS = ["có", "phải", "to", "the", "all", "of", "thì", "là", "này", "đó", "nhé", "it", "that"] as const;
 
-/** Whether the pictures named from `from` to `to` are the ones a sentence says not to use. `next` is what follows its comma. */
-function leftOut(tokens: readonly Token[], from: number, to: number, next: readonly Token[]): boolean {
+/** Whether words after "đừng xóa ảnh vừa chụp" go on to ask for something with those pictures: "thêm vào README", "add it to …". */
+function goesOnWithThem(among: readonly Token[], start: number): boolean {
+  let at = start;
+  for (let length = taken(among, at, GOING_ON); length > 0; length = taken(among, at, GOING_ON)) at += length;
+  const verb = taken(among, at, DELETING) > 0 ? 0 : taken(among, at, USING);
+  const after = at + verb;
+  return verb > 0 && (after === among.length || taken(among, after, FOR_THEM) > 0) && !among.slice(after).some((_, offset) => taken(among, after + offset, ANOTHER_THING) > 0);
+}
+
+/** Whether the pictures named from `from` to `to` are the ones a sentence says not to use. `later` is what follows, by its commas. */
+function leftOut(tokens: readonly Token[], from: number, to: number, later: readonly (readonly Token[])[]): boolean {
+  const [next = [], afterNext = []] = later;
   const past = (among: readonly Token[], at: number): number => {
     let end = at;
     while (FILLERS.some((word) => same(among[end], word))) end += 1;
@@ -322,16 +338,22 @@ function leftOut(tokens: readonly Token[], from: number, to: number, next: reado
     const using = length === 0 ? 0 : taken(among, verb, USING);
     return using === 0 || same(among[verb + using], "được") ? 0 : verb + using;
   };
+  /** Only their deletion was refused, by the words that end at `end`. */
+  const keeps = (among: readonly Token[], end: number): boolean => DELETING.some((words) => words.every((word, index) => same(among[end - words.length + index], word)));
   for (let at = 0; at < from; at += 1) {
     const length = taken(tokens, at, LEFT_OUT);
     if (length > 0 && past(tokens, at + length) >= from) return true;
-    const end = refusal(tokens, at, REFUSED);
-    if (end > 0 && end <= from && !tokens.slice(end, from).some((_, offset) => taken(tokens, end + offset, INSTEAD) > 0)) return true;
+    // "Sao không gửi ảnh vừa chụp" wants them sent.
+    const end = same(tokens[at - 1], "sao") || same(tokens[at - 1], "why") ? 0 : refusal(tokens, at, REFUSED);
+    if (end > 0 && end <= from && !tokens.slice(end, from).some((_, offset) => taken(tokens, end + offset, INSTEAD) > 0)) {
+      return !(keeps(tokens, end) && goesOnWithThem(...(past(tokens, to) < tokens.length ? [tokens, to] as const : [next, 0] as const)));
+    }
   }
   // "Ảnh vừa chụp thì đừng gửi": they come first, and the refusal is all that is said of them.
   if (from > 0) return false;
   const rest = past(tokens, to);
-  return rest < tokens.length ? refusal(tokens, rest, REFUSED_AFTER) > 0 : refusal(next, past(next, 0), REFUSED_AFTER) > 0;
+  const [said, end, then] = rest < tokens.length ? [tokens, refusal(tokens, rest, REFUSED_AFTER), next] as const : [next, refusal(next, past(next, 0), REFUSED_AFTER), afterNext] as const;
+  return end > 0 && !(keeps(said, end) && goesOnWithThem(then, 0));
 }
 
 /**
@@ -341,12 +363,13 @@ function leftOut(tokens: readonly Token[], from: number, to: number, next: reado
 export function readCaptureWords(text: string): TurnCaptureWords | undefined {
   const parts = text.split(/[,.;:!?\n]+/).filter((part) => part.trim() !== "");
   for (const [at, part] of parts.entries()) {
+    const later = parts.slice(at + 1, at + 3).map(tokensOf);
     const folded = foldRecallText(part);
     const match = TAKEN.exec(folded) ?? TAKEN_EN.exec(folded);
     if (match === null) continue;
     const before = folded.slice(0, match.index).split(" ").filter(Boolean).length;
     const words = match[0].trim().split(" ").length;
-    if (!leftOut(tokensOf(part), before, before + words, tokensOf(parts[at + 1] ?? ""))) return howMany(match);
+    if (!leftOut(tokensOf(part), before, before + words, later)) return howMany(match);
   }
   return undefined;
 }

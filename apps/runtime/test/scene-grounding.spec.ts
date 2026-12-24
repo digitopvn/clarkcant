@@ -128,6 +128,7 @@ describe("a remark about what is on the screen", () => {
   it.each([
     "Cái này khó thật", "Cái này hay thật", "cái này đẹp quá nhỉ", "Tôi thích cái này", "cái này làm tôi nhớ Đà Lạt", "cai nay kho that", "số 3 khó thật", "mấy cái này chạy chậm ghê", "cái này không đẹp lắm",
     "this is really hard", "Wow, this one looks great", "I like this one", "that reminds me of home",
+    "chạy chậm ghê", "print quality of this one is great", "in this one the colours are lovely", "cái này in đẹp thật",
   ])("asks for nothing: “%s”", (text) => {
     expect(asksForNothing(text)).toBe(true);
   });
@@ -135,6 +136,7 @@ describe("a remark about what is on the screen", () => {
   it.each([
     "so sánh cái này với cái kia", "tóm tắt cái này", "cái này là gì?", "cái này là gì", "cái này dịch sang tiếng Anh", "cái này cần sửa lại", "cái này đúng không", "sửa giúp tôi cái này", "cái này dài quá, rút gọn đi", "hãy xem cái này", "viết chú thích cho cái bên trái",
     "cai nay dich sang tieng Anh", "what is this", "is this one right", "make this shorter", "can you check this one", "this should be blue", "this one is too long, summarize it", "xóa cái này",
+    "Làm lại cái này", "lam lai cai nay", "in cái này", "in cái này ra giấy", "print this", "email this to Nam", "ok, print this one", "redo this", "chạy lại cái này", "gọi cho người này",
   ])("asks for something: “%s”", (text) => {
     expect(asksForNothing(text)).toBe(false);
   });

@@ -79,6 +79,8 @@ describe("pictures that were just taken", () => {
   it.each([
     "Đừng gửi ảnh vừa chụp", "đừng có dùng mấy ảnh vừa chụp nhé", "dung gui anh vua chup", "không cần xem hai ảnh tôi vừa chụp", "không dùng ảnh vừa chụp", "Ảnh vừa chụp thì đừng gửi", "Ảnh vừa chụp, đừng gửi nhé",
     "gửi hết cho Nam trừ ảnh vừa chụp", "bỏ qua ảnh vừa chụp", "Don't send the screenshot I just took", "do not use the 2 photos I just took", "write it without the photos I just took", "the photo I just took, don't send it",
+    "Đừng xóa ảnh vừa chụp", "Ảnh vừa chụp thì đừng xóa", "Đừng xóa ảnh vừa chụp, xem file này", "đừng xóa ảnh vừa chụp, đừng gửi cho ai", "đừng xóa ảnh vừa chụp, thêm vào README mấy ảnh cũ", "đừng gửi ảnh vừa chụp, thêm vào README phần cài đặt",
+    "don't delete the photo I just took", "don't delete the photo I just took, open the report",
   ])("looks for none when they are not to be used: %s", (text) => {
     expect(readCaptureWords(text)).toBeUndefined();
   });
@@ -86,6 +88,8 @@ describe("pictures that were just taken", () => {
   it.each([
     "Dùng ảnh vừa chụp", "dung anh vua chup", "Đừng quên gửi ảnh vừa chụp", "đừng dịch, chỉ tóm tắt ảnh vừa chụp", "đừng mở cái bên trái mà xem ảnh vừa chụp", "Xem ảnh vừa chụp, đừng gửi cho ai", "tôi không mở được ảnh vừa chụp", "không hiểu sao ảnh vừa chụp bị mờ",
     "don't forget to attach the photo I just took", "I don't know why the screenshot I just took is blurry", "đừng gửi ảnh vừa chụp hôm qua, gửi ảnh vừa chụp",
+    "Đừng xóa ảnh vừa chụp, thêm vào README", "dung xoa anh vua chup, them vao README", "đừng xoá ảnh vừa chụp mà gửi cho Nam", "Đừng xóa ảnh vừa chụp, hãy đính kèm nó vào báo cáo", "Don't delete the photo I just took, add it to the README",
+    "do not delete the screenshot I just took, just send it to Nam", "Ảnh vừa chụp thì đừng xóa, thêm vào README", "Ảnh vừa chụp, đừng xóa nhé, thêm vào README", "Sao không gửi ảnh vừa chụp", "why don't you add the photo I just took",
   ])("still looks for them when something else is refused: %s", (text) => {
     expect(readCaptureWords(text)).toEqual({ count: 1 });
   });

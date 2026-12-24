@@ -129,6 +129,14 @@ describe("the agent a person's words name", () => {
     ["Why not have Claude fix Atlas", ["claude"]],
     ["Don't ask Claude to fix Atlas", []],
     ["Đừng quên nhờ Claude viết bài kiểm thử", ["claude"]],
+    ["Giao Codex. Không cần Claude.", ["codex"]],
+    ["Không cần Claude, Codex sửa Atlas đi", ["codex"]],
+    ["Giao Codex sửa Atlas, khỏi cần gọi Claude", ["codex"]],
+    ["Have Codex fix Atlas. No need for Claude.", ["codex"]],
+    ["Have Codex fix Atlas, no need to ask Claude", ["codex"]],
+    ["Sao không cần Claude nữa?", ["claude"]],
+    ["Giao Claude sửa Atlas, không cần hỏi lại", ["claude"]],
+    ["Không cần hỏi lại, giao Claude sửa Atlas", ["claude"]],
   ])("“%s”", (said, named) => {
     expect(agentsNamedIn(agents, said).map(({ adapter }) => adapter.spokenNames.at(-1)).sort()).toEqual(named);
   });
