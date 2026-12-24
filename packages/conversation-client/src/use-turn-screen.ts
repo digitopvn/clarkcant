@@ -70,7 +70,8 @@ export function useTurnScreen(client: GatewayClient, { controller, clientId }: P
         if (at === null) return undefined;
         const areas = areasIn(at);
         const { things, cropped } = lensThings(visibleBounds(at), open() === undefined ? [] : controller.order(), itemOf);
-        return { things: things.map((thing) => ({ ...thing, area: areas.get(thing.ref) })), cropped, plain: plainAreas(at) };
+        const work = at.querySelector("[data-phone-task],[data-phone-waiting]") !== null;
+        return { things: things.map((thing) => ({ ...thing, area: areas.get(thing.ref) })), cropped, plain: plainAreas(at), work };
       },
       squarePx: () => (window.matchMedia("(pointer: coarse)").matches ? 44 : 28),
     });

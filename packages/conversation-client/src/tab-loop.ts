@@ -12,8 +12,14 @@ export const FOCUSABLE =
 
 const OVER_DIALOGS = "[data-over-dialogs]";
 
+/** Safari before 17.4 and others of its time cannot be asked, so there it is worked out: drawn somewhere, and not made invisible. */
+const isSeen = (element: HTMLElement): boolean =>
+  typeof element.checkVisibility === "function"
+    ? element.checkVisibility({ visibilityProperty: true })
+    : element.getClientRects().length > 0 && getComputedStyle(element).visibility === "visible";
+
 const tabStops = (region: Element): HTMLElement[] =>
-  [...region.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex >= 0 && element.checkVisibility({ visibilityProperty: true }));
+  [...region.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((element) => element.tabIndex >= 0 && isSeen(element));
 
 /** The dialog and what is drawn above it, each with the places Tab stops at. */
 function regionsOf(dialog: Element): { region: Element; stops: HTMLElement[] }[] {

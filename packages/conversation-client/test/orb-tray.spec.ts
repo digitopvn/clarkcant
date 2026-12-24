@@ -59,7 +59,7 @@ describe("what the tray holds", () => {
 
 describe("the tray a sentence is about", () => {
   const at = (drawn: readonly DrawnTray[], now: DrawnTray["rows"], when: number | undefined) =>
-    rowsWhenSaid(drawn, now, when).map(({ then, now: row }) => [then.key, row?.key]);
+    rowsWhenSaid(drawn, now, when)?.map(({ then, now: row }) => [then.key, row?.key]);
 
   it("is the one that was drawn when it began, with nothing moved up into a gone thing's place", () => {
     const before = trayRows([], [ref("h1"), ref("h2"), ref("h3")]);
@@ -75,6 +75,16 @@ describe("the tray a sentence is about", () => {
     const after = trayRows([chip("b", { source: { way: "desktop", handle: "h2" } })], [ref("h1")]);
     const drawn = rememberTray(rememberTray([], { at: 0, rows: before }), { at: 10, rows: after });
     expect(at(drawn, after, 5)).toEqual([["h1", "h1"], ["h2", "b"]]);
+  });
+
+  it("is not known for a sentence older than what is remembered, and no later one is taken for it", () => {
+    const [first, second, third] = [trayRows([], [ref("h1"), ref("h2")]), trayRows([], [ref("h2"), ref("h3")]), trayRows([], [ref("h3")])];
+    let drawn = rememberTray([], { at: 0, rows: first });
+    drawn = rememberTray(drawn, { at: 10_000, rows: second });
+    expect(at(drawn, second, 5_000)).toEqual([["h1", undefined], ["h2", "h2"]]);
+    drawn = rememberTray(drawn, { at: 40_000, rows: third });
+    expect(at(drawn, third, 5_000)).toBeUndefined();
+    expect(at(drawn, third, 15_000)).toEqual([["h2", undefined], ["h3", "h3"]]);
   });
 
   it("is remembered only for as long as a sentence takes", () => {

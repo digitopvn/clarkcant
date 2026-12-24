@@ -79,9 +79,10 @@ export function rememberTray(drawn: readonly DrawnTray[], now: DrawnTray): Drawn
  * The things a sentence is about, in the order they had when it began.
  *
  * "The second one" is the second one the person was looking at. A thing brought in while they spoke is not among these,
- * and one that is gone by now is `undefined` in its place, so nothing moves up to be taken for it.
+ * and one that is gone by now is `undefined` in its place, so nothing moves up to be taken for it. For a sentence from
+ * before anything that is remembered there is no answer: a later list would give its places to other things.
  */
-export function rowsWhenSaid(drawn: readonly DrawnTray[], now: readonly TrayRow[], at: number | undefined): readonly { then: TrayRow; now: TrayRow | undefined }[] {
-  const then = at === undefined ? now : (drawn.findLast((one) => one.at <= at) ?? drawn[0])?.rows ?? now;
-  return then.map((row) => ({ then: row, now: now.find((one) => thingOf(one) === thingOf(row)) }));
+export function rowsWhenSaid(drawn: readonly DrawnTray[], now: readonly TrayRow[], at: number | undefined): readonly { then: TrayRow; now: TrayRow | undefined }[] | undefined {
+  const then = at === undefined ? now : drawn.findLast((one) => one.at <= at)?.rows;
+  return then?.map((row) => ({ then: row, now: now.find((one) => thingOf(one) === thingOf(row)) }));
 }
