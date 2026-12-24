@@ -114,7 +114,7 @@ export function readNameRequest(text: string): NameRequest | undefined {
 
   if (call > 0) {
     const [said, means] = parted(tokens, at, to);
-    return means === undefined ? undefined : { ask: "forget", meant: "called", name: means, project: said };
+    return said === undefined || means === undefined ? undefined : { ask: "forget", meant: "called", name: means, project: said };
   }
   if (at >= to) return needsNoun > 0 || (refusal > 0 && !flat) ? undefined : { ask, meant: "just" };
   const determined = taken(tokens, at, DETERMINERS);

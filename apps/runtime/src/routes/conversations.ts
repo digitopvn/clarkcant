@@ -215,6 +215,8 @@ export type ConversationServices = Pick<
   | "browser"
   | "conductor"
   | "machineRoots"
+  // A note forgotten by a typed sentence also leaves the model sessions that were given it.
+  | "memorySessions"
   | "search"
   | "jev"
   | "projects"
