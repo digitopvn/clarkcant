@@ -30,13 +30,13 @@
     },
     {
       "path": "browser-computer-use.md",
-      "bytes": 56723,
-      "sha256": "8308aaca241e4f32cf27a9727c653d55d387c2e0b5f0d429aceede7a00339f6f"
+      "bytes": 56879,
+      "sha256": "7ff129b6e54a5508da1eb2a6c31bb29b863ceede4299584cc262db0bad397a72"
     },
     {
       "path": "browser-computer-use.vi.md",
-      "bytes": 71780,
-      "sha256": "842ae701d1d9016784a8ec0a03576a032fdb092cf39008810cc4746b165352e8"
+      "bytes": 72007,
+      "sha256": "4890a94f6b4630f74bbb0976b5d814a56dafde66a7d48edd7f1caa353d152f4a"
     },
     {
       "path": "distributed-runtime.md",
@@ -140,23 +140,23 @@
     },
     {
       "path": "widget-development.md",
-      "bytes": 342232,
-      "sha256": "e1e8b6741b025ba0384ba2b929320aaa8bdb875f3747da55bf116e6288e6b040"
+      "bytes": 342833,
+      "sha256": "4fc97244138d24258218549fba341c5dc39d66eb341f270bd847b3ade734cfb1"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 415982,
-      "sha256": "2eb72d436bab675cb7ed1b3e641ef45aeea8676f74f00e946c21722e58302e36"
+      "bytes": 416741,
+      "sha256": "12e0763755553174c64629f7c4938584d78321dbc9f81357bdd5d7f4b76c0896"
     },
     {
       "path": "widgets-and-extensions.md",
-      "bytes": 83125,
-      "sha256": "bf0aa28c07677071259d0fe42578036b639c9620db4606a7a3c4dcb4418ff860"
+      "bytes": 83264,
+      "sha256": "d398e61ded1edf483820a27311f44a68e2a4b45767092315788d78da940e7654"
     },
     {
       "path": "widgets-and-extensions.vi.md",
-      "bytes": 95160,
-      "sha256": "4ca23c2af167fa3502cbe4c245544392685fe4818e1e9a5b36b9db44a9655aef"
+      "bytes": 95346,
+      "sha256": "597b85112ee7568a58b04a696cceea39136bd4bfa1331c01462a94a6cedc59e7"
     },
     {
       "path": "mini-app/jev-configuration.md",

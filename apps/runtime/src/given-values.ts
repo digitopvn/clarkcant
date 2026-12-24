@@ -161,6 +161,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> => typeof va
 /** What Clark writes into a view, with the fields nobody gave named in `assumed` whatever it says about them. */
 export function withGivenEdit(spec: CompositionDataSpec, edit: unknown, given: Given): { edit: unknown; assumed: string[] } {
   if (!isRecord(edit) || (edit.origin !== "user" && edit.origin !== "file" && edit.origin !== "stated")) return { edit, assumed: [] };
+  const { origin } = edit;
   const table = spec.tables.find((entry) => entry.key === edit.table);
   const interval = table?.roles?.interval;
   const cells: Record<string, unknown> =
@@ -169,9 +170,9 @@ export function withGivenEdit(spec: CompositionDataSpec, edit: unknown, given: G
   const checked = Object.entries(cells).flatMap(([field, value]) => {
     const column = table?.columns.find((entry) => entry.key === field);
     if (column === undefined || (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean")) return [];
-    return [{ column, found: edit.origin === "user" ? given(value, column.type) : given.inFile(value, column.type, undefined) }];
+    return [{ column, found: origin === "user" ? given(value, column.type) : given.inFile(value, column.type, undefined) }];
   });
-  if (edit.origin !== "user") edit = { ...edit, origin: checked.some(({ found }) => found === undefined) ? "stated" : "file" };
+  const said = origin === "user" ? edit : { ...edit, origin: checked.some(({ found }) => found === undefined) ? "stated" : "file" };
   const not = checked.flatMap(({ column, found }) => (found === false ? [column] : []));
-  return not.length === 0 ? { edit, assumed: [] } : { edit: { ...(edit as Record<string, unknown>), assumed: not.map((column) => column.key) }, assumed: not.map((column) => column.label) };
+  return not.length === 0 ? { edit: said, assumed: [] } : { edit: { ...said, assumed: not.map((column) => column.key) }, assumed: not.map((column) => column.label) };
 }
