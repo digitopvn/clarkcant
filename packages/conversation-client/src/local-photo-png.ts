@@ -1,4 +1,4 @@
-import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, MAX_PHOTO_EDGE, MAX_PHOTO_PIXELS } from "@clarkcant/contracts";
 
 // Canvas stores premultiplied colors. Read and write PNG scanlines directly so even
 // alpha 0 and 1 retain the original RGB bytes outside the selection.
@@ -6,8 +6,8 @@ export type Pixels = Pick<ImageData, "width" | "height" | "data">;
 /** Of an edited copy: what a message can carry. */
 export const MAX_FILE_BYTES = ATTACHMENT_LIMITS.maxBytes;
 export const MAX_INPUT_BYTES = 8 * 1024 * 1024;
-export const MAX_EDGE = 8192;
-export const MAX_PIXELS = 16 * 1024 * 1024;
+export const MAX_EDGE = MAX_PHOTO_EDGE;
+export const MAX_PIXELS = MAX_PHOTO_PIXELS;
 const signature = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
 const srgbChromaticities = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000];
 
