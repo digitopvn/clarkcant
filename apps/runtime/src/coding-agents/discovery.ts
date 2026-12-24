@@ -224,7 +224,7 @@ const RULED_OUT_BEFORE = new RegExp("(?:^|[\\s,;:.!?…])(?:" +
   `(?:(?<!why )(?:not|don['’]?t|do not)|never|đừng|chớ|${NOT_AFTER("à|a|ủa")}không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: (?!without )[^\\s,;:.!?…]+){0,2}(?: to)?` +
   `|(?:${NOT_AFTER("sao(?: m[àa])?|à|a")}(?:(?:không|chưa|khỏi|chẳng) cần|(?:khong|chua|khoi|chang) can)|no need (?:for|to)|neither|nor|` +
   // “Don't start without Claude” wants it there.
-  "(?<!(?:^| )(?:not|never|cannot|(?:do|does|did|ca|could|wo|would|should)n['’]?t)(?: [^\\s,;:.!?…]+)* )without)" +
+  "(?<!(?:^| )(?:not|never|cannot|(?:do|does|did|ca|could|wo|would|should)n['’]?t)(?: [^\\s,;:.!?…]+){0,12} )without)" +
   "(?: (?:dùng|giao|nhờ|gọi|hỏi|đến|tới|cho|cả|dung|nho|goi|hoi|den|toi|ca|use|using|ask|asking|have|call|involve|get))*" +
   `|${NOT_AFTER("sao(?: m[àa])?|à|a")}(?:không|khỏi) (?:dùng|giao|nhờ|gọi|cho)` +
   // Typed without its marks, “dung” is as often “dùng”, and only the word after it tells.

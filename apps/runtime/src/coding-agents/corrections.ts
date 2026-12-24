@@ -22,7 +22,7 @@ const PAUSE = "[,;:.!?…—–\\n]";
  * “Chết” is an oops only by itself and straight after the name: anywhere else it tells what stopped working.
  */
 export const CORRECTION = typedEitherWay(`(?:(?:à|ủa|ấy|ơ)\\s+không|(?<=(?:^|${PAUSE})\\s*)không\\s*[,.…]|` +
-  `(?<![\\p{L}\\p{N}])(?:à|ủa|ấy|ơ)\\s+quên(?:\\s+mất)?(?![\\p{L}\\p{N}])|(?<=^\\s*${PAUSE}+\\s*)chết(?:\\s+(?:rồi|cha|thật))?(?=\\s*${PAUSE})|` +
+  `(?<![\\p{L}\\p{N}])(?:à|ủa|ấy|ơ)\\s+quên(?:\\s+mất)?(?![\\p{L}\\p{N}])|(?<=^\\s{0,3}${PAUSE}{1,9}\\s{0,3})chết(?:\\s+(?:rồi|cha|thật))?(?=\\s*${PAUSE})|` +
   "no(?:\\s*[,.…]|\\s+(?:wait|sorry|no)(?![\\p{L}\\p{N}]))|i\\s+meant?(?![\\p{L}\\p{N}])|scratch\\s+that|or\\s+rather|never\\s*mind|" +
   `(?<=${PAUSE}\\s*)(?:nope|actually|sorry|oops|correction|my\\s+(?:bad|mistake)|(?:hold|hang)\\s+on|wrong\\s+(?:one|project|repo|agent)|wait(?!\\s+(?:for|until|till)\\s)|` +
   "khoan(?:\\s+đã)?|xin\\s+lỗi|(?:đổi|chuyển)\\s+(?:lại|sang|qua)|(?:sửa\\s+lại|đúng\\s+hơn)\\s+là)(?![\\p{L}\\p{N}])|" +
@@ -44,7 +44,13 @@ const SAID_AGAIN = new RegExp(`^[\\s,;:.…—–-]*(?!${MAY_ADD})${CORRECTION}(
 /** With one of these the second name joins the first, or is not where the work goes. */
 const JOINS = new RegExp(`(?<![\\p{L}\\p{N}])${typedEitherWay(
   "thêm|cả|cũng|và|với|rồi|lẫn|cùng|also|too|and|both|plus|then|đừng|chớ|không|not|don['’]?t|never|or|hay|hoặc")}(?![\\p{L}\\p{N}])`, "u");
-const JOINED_AFTER = /^\s*(?:nữa|nua|too|also|as well|(?:cũng|cung)(?! (?:được|duoc)))(?![\p{L}\p{N}])/u;
+const JOINED_AFTER = /^\s*(?:nữa|nua|too|also|as well)(?![\p{L}\p{N}])/u;
+/**
+ * “À quên, Borealis cũng lỗi” adds Borealis. After a real correction “cũng” only says that the second one will do: “Claude,
+ * à không, Codex cũng làm được”.
+ */
+const MAY_HAVE_ADDED = new RegExp(`(?<!\\p{L})${typedEitherWay("(?:quên|chết)")}(?![\\p{L}\\p{N}])(?:[\\s,;:.…—–-]|${typedEitherWay("mất|rồi|cha|thật|ở|bên|trong|sửa")})*$`, "u");
+const ALSO_AFTER = /^\s*(?:cũng|cung)(?! (?:\p{L}+ )?(?:được|duoc|ok|ổn|on|xong)(?![\p{L}\p{N}]))(?![\p{L}\p{N}])/u;
 /** “No” at the start of a message answers Clark as often as it corrects the message before. */
 const ANSWERS = /\n\s*(?:không|khong|no)[\s,.…]*(?:\p{L}+ ){0,2}$/u;
 const NOTHING_ELSE_SAID = /^\s*(?:(?:nhé|nha|cơ|mà|đi|ạ|nhe|co|ma|di|a|please)\s*)?[.!…]*\s*(?:\n|$)/u;
@@ -56,9 +62,16 @@ const SLIP = new RegExp(`(?:^| )(?:mean|meant|sorry|actually|rather|oops|nope|mi
 /** Whether somewhere in these words the person says that they misspoke. What was wrong is not always clear from them. */
 export const saysSlip = (words: readonly string[]): boolean => SLIP.test(words.join(" "));
 
-/** “Nút này không làm gì”: with a part of an app before it in the clause, this tells what is broken. */
-export const APP_PART = "(?:nút|phím|menu|form|link|trang|màn hình|lệnh|hàm|bấm|nhấn)";
-const THING_BEFORE = `(?<!(?:^|${PAUSE}\\s*)(?:(?:cái|các|mấy|những) )?${APP_PART}(?: (?!(?:và|nhưng) )[^\\s,;:.!?…—–]+){0,5} (?=không làm gì ))`;
+/**
+ * “Nút này không làm gì”: with a part of an app before it in the clause, this tells what is broken. It is a request with a
+ * word for one in between: “trang này nhớ không làm gì ở Atlas”, “trang chủ mình không làm gì”, but not “nút của mình”.
+ */
+export const APP_PART = "(?:(?:cái|các|mấy|những) )?(?:nút|phím|menu|form|link|trang|màn hình|lệnh|hàm|bấm|nhấn)" +
+  "(?: (?!(?:và|nhưng|(?<!ghi )nhớ|hãy|xin|vui lòng|tạm thời|tuyệt đối|nhất định|thôi) |(?<!của )(?:tôi|tớ|tui|mình|em|anh|chị|bạn) không làm gì(?: |$))[^\\s,;:.!?…—–]+){0,5}";
+const THING_BEFORE = `(?<!(?:^|${PAUSE}\\s*)${APP_PART} (?=không làm gì ))`;
+/** “Trang login không làm gì ở Atlas nhé” asks for it too. */
+const NOTHING_THERE = new RegExp(typedEitherWay(`không làm gì${PLACE} $`), "u");
+const ASKS_FOR_IT = /^ (?:nhé|nha|nghe|nhe)(?![\p{L}\p{N}])/u;
 /** Not this one, or no work there. What is said to be broken (“the buttons don't work in Atlas”) is not ruled out. */
 const RULED_OUT = [
   `${EDGE}(?<!why )not(?: (?:the|project|repo|repository))* $`,
@@ -70,9 +83,10 @@ const RULED_OUT = [
   `(?:^|${PAUSE}\\s*|(?:but|and|please|nhưng|mà|thì) )(?:skip|forget|ignore|leave|bỏ(?: qua)?|khỏi(?: (?:sửa|làm|đụng))?|khoan (?:sửa|làm|đụng))${PLACE} $`,
 ].map((words) => new RegExp(typedEitherWay(words), "u"));
 /** Right between two names, what was said of the first holds for the second: “không cần Claude hay Codex”. */
-const LIKEWISE = new RegExp(`^ ${typedEitherWay("(?:hay|hoặc|và|lẫn|or|nor|and)")} $`, "u");
-/** Said of all the names before it, and not only of the last: “cả Claude lẫn Codex đều không cần”. */
+const LIKEWISE = new RegExp(`^ ${typedEitherWay("(?:hay|hoặc|và|với|lẫn|or|nor|and)")} $`, "u");
+/** Said of all the names before it, and not only of the last: “cả Claude lẫn Codex đều không cần”, “Claude, Codex đều không cần”. */
 const OF_ALL = /^ (?:đều|deu|are)/u;
+const LISTED = /^ ?, $/u;
 /** The name itself was ruled out, and not only something of it: “đừng đụng Atlas nữa”, but not “don't touch Atlas's tests”. */
 const NOTHING_OF_IT = /^\s*(?:$|[,;:.!?…—–\n]|(?:nữa|mà|nhé|nha|đi|ra|nua|ma|nhe|di|alone|now|for now|any ?more|at all|but|instead)(?![\p{L}\p{N}]))/u;
 
@@ -98,7 +112,7 @@ export interface Said<T> {
 }
 
 function changeBetween(between: string, after: string): ReturnType<typeof correctionIn> {
-  if (JOINED_AFTER.test(after) || (ANSWERS.test(between) && !NOTHING_ELSE_SAID.test(after))) return undefined;
+  if (JOINED_AFTER.test(after) || (ALSO_AFTER.test(after) && MAY_HAVE_ADDED.test(between)) || (ANSWERS.test(between) && !NOTHING_ELSE_SAID.test(after))) return undefined;
   const words = between.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
   const change = correctionIn(words, new RegExp(`${PAUSE}\\s*$`, "u").test(between));
   const again = SAID_AGAIN.exec(between)?.groups?.["again"];
@@ -126,7 +140,8 @@ export function whatStands<T>(said: string, mentions: readonly Said<T>[], alsoRu
     const between = said.slice(before?.to ?? 0, mention.from);
     const after = said.slice(mention.to);
     if (before !== undefined && ruledOut.has(before) && LIKEWISE.test(between)) ruledOut.add(mention);
-    if (alsoRulesOut?.before.test(between) === true || RULED_OUT.some((words) => words.test(between))) {
+    if (alsoRulesOut?.before.test(between) === true || RULED_OUT.some((words) => words.test(between)) ||
+        (ASKS_FOR_IT.test(after) && NOTHING_THERE.test(between))) {
       ruledOut.add(mention);
       if (NOTHING_OF_IT.test(after)) drop(mention.name, index);
     }
@@ -134,7 +149,7 @@ export function whatStands<T>(said: string, mentions: readonly Said<T>[], alsoRu
     if (dismissed) {
       ruledOut.add(mention);
       drop(mention.name, index);
-      if (before !== undefined && OF_ALL.test(dismissed[0]) && LIKEWISE.test(between)) drop(before.name, index);
+      if (before !== undefined && OF_ALL.test(dismissed[0]) && (LIKEWISE.test(between) || LISTED.test(between))) drop(before.name, index);
     }
     if (ruledOut.has(mention)) kept.delete(mention);
     if (before === undefined || before.name === mention.name) return;
