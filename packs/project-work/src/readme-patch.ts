@@ -120,9 +120,10 @@ export function readmeFiles({ tracked, assets, readmes, kept }: ReadmePatch): Di
   }
   if (!changed) return;
   const files = [...changed];
+  const unshown = new Set(paths);
   for (const readme of changed) {
     const folder = posix.dirname(readme.path);
-    const left = new Set(paths);
+    const here = new Set<string>();
     for (const { lines } of readme.hunks) {
       // Git removes and re-adds the preceding line when the gallery supplies a missing final newline.
       const removed = new Set(lines.filter((line) => line.kind === "remove").map((line) => line.text));
@@ -131,12 +132,13 @@ export function readmeFiles({ tracked, assets, readmes, kept }: ReadmePatch): Di
         if (!link || removed.has(text)) continue;
         const path = posix.join(folder, link);
         if (kept.includes(path)) continue;
-        if (!left.delete(path)) return;
-        if (readme === changed[0]) files.push({ path, additions: 0, deletions: 0, hunks: [] });
+        if (!paths.has(path) || here.has(path)) return;
+        here.add(path);
+        // Listed once, where a README of the draft first shows it. The other may have the same picture already.
+        if (unshown.delete(path)) files.push({ path, additions: 0, deletions: 0, hunks: [] });
       }
     }
-    // Each README of the draft shows every picture it adds.
-    if (left.size) return;
   }
+  if (unshown.size) return;
   return codeDiffCardSchema.shape.files.safeParse(files).data;
 }

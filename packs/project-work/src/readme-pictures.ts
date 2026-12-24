@@ -32,6 +32,10 @@ const EXISTING = [
 const GITHUB = ".github/assets/";
 
 const folderOf = (path: string) => path.slice(0, path.lastIndexOf("/") + 1);
+/** A README kept with the documents, perhaps as a translation, is about the folder around them and not a part of its own. */
+const homeOf = (file: string) => folderOf(file).replace(/(?<=^|\/)(?:docs|\.github)\/(?:[a-z]{2}(?:-[a-z]{2,4})?\/)?$/i, "");
+/** A picture of the repository a README can be given a link to. Others get a copy under a name that works everywhere. */
+const linkable = /^(?:\.github\/)?(?:@?[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/;
 
 function mostUsed(paths: readonly string[]): string[] {
   const folders = new Map<string, number>();
@@ -41,10 +45,12 @@ function mostUsed(paths: readonly string[]): string[] {
 
 /**
  * Folders for new pictures, the best first: what the README does already, then what the repository has, then
- * `.github/assets` when it is there, and `docs/images`. A package's own README looks in its own folder.
+ * `.github/assets` when it is there, and `docs/images`. A package's own README looks in its own folder, also from the
+ * package's `docs`.
  */
 export function pictureFolders(readme: string, file: string, tracked: readonly string[]): string[] {
   const base = folderOf(file);
+  const home = homeOf(file);
   const links = readmePictureLinks(readme, file).filter(({ path }) => pictureFile.test(path) && portable.test(folderOf(path)) && !codeFolder.test(folderOf(path)));
   const own = links.filter(({ path }) => !mark.test(path.slice(folderOf(path).length)));
   const under = new Map<string, { name: string; pictures: boolean }>();
@@ -56,15 +62,15 @@ export function pictureFolders(readme: string, file: string, tracked: readonly s
       else under.set(folder.toLowerCase(), { name: folder, pictures: direct });
     }
   }
-  const there = EXISTING.flatMap((folder) => under.get((base + folder).toLowerCase()) ?? []).filter(({ name }) => portable.test(name));
+  const there = [...new Set([base, home])].flatMap((root) => EXISTING.flatMap((folder) => under.get((root + folder).toLowerCase()) ?? [])).filter(({ name }) => portable.test(name));
   return [...new Set([
     ...mostUsed(own.filter(({ gallery }) => gallery).map(({ path }) => path)),
     ...mostUsed(own.map(({ path }) => path)).filter((folder) => folder !== base),
     ...mostUsed(links.map(({ path }) => path)).filter((folder) => pictureFolder.test(folder)),
     ...there.filter(({ pictures }) => pictures).map(({ name }) => name),
     ...there.map(({ name }) => name),
-    ...(base === "" && under.has(GITHUB) ? [under.get(GITHUB)!.name] : []),
-    `${base}docs/images/`,
+    ...(home === "" && under.has(GITHUB) ? [under.get(GITHUB)!.name] : []),
+    `${home}docs/images/`,
   ])];
 }
 
@@ -111,10 +117,10 @@ export async function placePictures(
   if (!main || !pictures.length) throw new Error("Choose a README and a picture.");
   const base = folderOf(main.file);
   const used = [...new Set(readmes.flatMap(({ file, text }) => readmePictureLinks(text, file).map(({ path }) => folderOf(path))))].filter((folder) => portable.test(folder));
-  const roots = [...new Set([...EXISTING.map((folder) => base + folder.split("/")[0]!), GITHUB.slice(0, -1), ...used.filter(Boolean).map((folder) => folder.slice(0, -1))])];
+  const roots = [...new Set([...[base, homeOf(main.file)].flatMap((root) => EXISTING.map((folder) => root + folder.split("/")[0]!)), GITHUB.slice(0, -1), ...used.filter(Boolean).map((folder) => folder.slice(0, -1))])];
   const tracked = (await managedGitBytes(root, ["ls-files", "-z", "--", ...roots.map((name) => `:(icase)${name}`)], signal)).toString().split("\0").filter(Boolean);
   const folders = pictureFolders(main.text, main.file, tracked);
-  const there = new Map([...await alreadyThere(root, head, folders, pictures, signal), ...shown]);
+  const there = new Map([...await alreadyThere(root, head, folders, pictures, signal), ...[...shown].filter(([, path]) => linkable.test(path))]);
   const fresh = pictures.filter(({ sha256 }) => !there.has(sha256));
   const names = pictureStems(fresh.map(({ filename }) => filename));
   const words = readmes.map(({ text }) => text.toLowerCase()).join("\n");

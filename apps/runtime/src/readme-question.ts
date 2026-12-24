@@ -42,8 +42,10 @@ export function readmeAnswerOf(options: readonly { id: string; label: string }[]
 /** A typed message that answers the open question about a README, and nothing beside it. */
 export function typedReadmeAnswer(deps: InteractionDeps, text: string): { questionId: string; optionIds: string[] } | undefined {
   if (text.length > 200) return;
-  const question = pendingForConversation(deps).findLast(({ questionId }) => questionId.startsWith(README_QUESTION));
-  const answer = question && readmeAnswerOf(question.options, text);
+  // Only the question asked last. After another one, "the second" is about that one.
+  const question = pendingForConversation(deps).at(-1);
+  if (!question?.questionId.startsWith(README_QUESTION)) return;
+  const answer = readmeAnswerOf(question.options, text);
   return answer && { questionId: question.questionId, ...answer };
 }
 

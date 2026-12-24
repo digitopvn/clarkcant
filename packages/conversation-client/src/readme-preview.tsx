@@ -19,7 +19,9 @@ export function reviewedImages(review: CurrentReview, preview: Preview) {
   const readmes = files.filter(({ path }) => /(?:^|\/)readme[\w.-]*\.md$/i.test(path)).length;
   if (!preview || preview.digest !== review.digest || truncated || !readmes || !preview.images.length) return;
   const added = files.slice(readmes).map(({ path }) => path);
-  const written = files[0]!.hunks.flatMap(({ lines }) => lines.filter(({ kind }) => kind === "add").map(({ text }) => text));
+  // A picture the repository had already may be new to the second README only.
+  const written = files.slice(0, readmes).flatMap(({ hunks }) => hunks)
+    .flatMap(({ lines }) => lines.filter(({ kind }) => kind === "add").map(({ text }) => text));
   const shown = preview.images.filter(({ path }) => added.includes(path)).map(({ path }) => path);
   if (shown.length !== added.length || shown.some((path, index) => path !== added[index]) ||
     preview.images.some(({ path }) => !added.includes(path) && !written.some((line) => line.includes(path.slice(path.lastIndexOf("/") + 1))))) return;

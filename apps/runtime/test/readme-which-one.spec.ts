@@ -173,6 +173,23 @@ describe("a README in another language", () => {
     expect(preview).toMatchObject({ status: "current", images: pictures.map((path) => ({ path })) });
   });
 
+  for (const [kind, shownAt] of [["an ordinary folder", "docs/images/old.png"], ["a folder named in Vietnamese", "docs/ảnh/cu.PNG"]] as const) {
+    it(`is drafted, previewed and undone when only one of the two shows a picture already, from ${kind}`, async () => {
+      const selected = shots();
+      const shown = `${english}\n## Screenshots\n\n![Home](${shownAt})\n`;
+      project({ "README.md": shown, "README.vi.md": vietnamese, [shownAt]: selected[0]!.bytes });
+      await send("Thêm mấy ảnh này vào cả hai README của Atlas", selected.map(({ ref }) => ref));
+      await settle();
+      const [taskId] = taskIds() as [string];
+      expect(getTask(services.runtime.db, taskId)?.state).toBe("succeeded");
+      const second = shownAt.startsWith("docs/images/") ? shownAt : "docs/images/homepage.png";
+      expect(inDraft(taskId, "README.vi.md")).toContain(`![Trang chủ](${second})`);
+      const written = second === shownAt ? ["docs/images/man-hinh-ban-do.png"] : ["docs/images/man-hinh-ban-do.png", second];
+      const { preview } = await reviewAndUndo(taskId, ["README.md", "README.vi.md"], { "README.md": shown, "README.vi.md": vietnamese }, written);
+      expect(preview.status === "current" && preview.images.map(({ path }) => path).sort()).toEqual([...new Set([...written, second])].sort());
+    });
+  }
+
   it("adds to README.md when nobody named one, and says that the translation stays as it is", async () => {
     project({ "README.md": english, "README.vi.md": vietnamese });
     await send("Thêm mấy ảnh này vào README của Atlas", shots().map(({ ref }) => ref));
@@ -233,6 +250,19 @@ describe("the README of a part of the project", () => {
     expect(taskIds()).toHaveLength(1);
   });
 
+  it("leaves a number alone once another question was asked after it", async () => {
+    project({ ...monorepo, "apps/web/README.md": "# Web app\n\nThe app people open.\n" });
+    await send("Thêm mấy ảnh này vào README của web trong Atlas", shots().map(({ ref }) => ref));
+    const { db, identity: { nodeId } } = services.runtime;
+    const later = { ...question()!, questionId: "q_later", prompt: "Which colour?", options: [{ id: "a", label: "Red" }, { id: "b", label: "Blue" }] };
+    appendMessage(db, {
+      conversationId, messageId: "msg_later", authorNodeId: nodeIdSchema.parse(nodeId), role: "assistant", delivery: "accepted",
+      createdAt: services.conductor.now(), blocks: [later],
+    }, nextMessageSequence(db, conversationId));
+    await send("2");
+    expect(taskIds()).toEqual([]);
+  });
+
   it("asks and hears the answer aloud, and a skipped question starts nothing", async () => {
     project({ ...monorepo, "apps/web/README.md": "# Web app\n\nThe app people open.\n" });
     const say = async () => answerSpokenSentence(services, {
@@ -257,6 +287,13 @@ describe("the README of a part of the project", () => {
     project(monorepo);
     await send("Thêm mấy ảnh này vào README của gói mobile trong Atlas", shots().map(({ ref }) => ref));
     expect(lastText()).toBe("Tôi không thấy README nào của “mobile” trong Atlas. Những phần có README là packages/core và packages/web. Tôi chưa làm gì cả.");
+    expect(taskIds()).toEqual([]);
+  });
+
+  it("says how to ask for the part's own README when it has none in that language", async () => {
+    project(monorepo);
+    await send("Thêm mấy ảnh này vào README tiếng Việt của gói web trong Atlas", shots().map(({ ref }) => ref));
+    expect(lastText()).toBe("Atlas chưa có README tiếng Việt cho “web”, còn packages/web/README.md viết bằng ngôn ngữ khác. Tôi chưa thêm gì. Nếu bạn muốn thêm ảnh vào đó, hãy nói “README của web trong Atlas”.");
     expect(taskIds()).toEqual([]);
   });
 

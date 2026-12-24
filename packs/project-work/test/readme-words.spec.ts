@@ -61,3 +61,9 @@ it("names files after what they show, in letters every system can hold", () => {
   const [long] = pictureStems([`${"map of the old town ".repeat(9)}.png`]);
   expect(long).toBe("map-of-the-old-town-map-of-the-old-town-map-of");
 });
+
+it("does not take the name a chat app gave a picture for a description", () => {
+  const given = ["Zalo 2026-12-24 10.10.10.png", "z5123456789012_0f1e2d3c4b5a.png", "messageImage_1700000000000.png", "Signal-2026-12-24.png"];
+  expect(describePictures(given, "en")).toEqual(["Screenshot 1", "Screenshot 2", "Screenshot 3", "Screenshot 4"]);
+  expect(describePictures(["Zalo login.png"], "en")).toEqual(["Zalo login"]);
+});

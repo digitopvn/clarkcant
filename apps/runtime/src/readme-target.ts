@@ -164,7 +164,7 @@ export function readmeTexts(language: "vi" | "en", files: readonly string[] = ["
       none: (project, { what, have }, wish) => what === "part"
         ? `I found no README for “${wish.parts?.at(-1) ?? ""}” in ${project}.${have.length ? ` These parts have one: ${list(some(have), "and")}.` : ""} Nothing was started.`
         : what === "language"
-          ? `${project} has no ${wish.language === "vi" ? "Vietnamese" : "English"} README${have[0] ? `, and ${have[0]} is written in another language` : ""}. I added nothing. Ask for “the README of ${project}” if you want the pictures there.`
+          ? `${project} has no ${wish.language === "vi" ? "Vietnamese" : "English"} README${wish.parts ? ` for “${wish.parts.at(-1) ?? ""}”` : ""}${have[0] ? `, and ${have[0]} is written in another language` : ""}. I added nothing. Ask for “the README of ${wish.parts ? `${wish.parts.at(-1) ?? ""} in ` : ""}${project}” if you want the pictures there.`
           : `Git tracks no README.md in ${project}, so I have nothing to add the pictures to. Create one, commit it and ask again.`,
       other: (file) => `${file} stays as it is. To have the pictures in it too, ask again with them for “both READMEs”.`,
       alone: (file) => `I found only ${file}, so the pictures go there.`,
@@ -186,7 +186,7 @@ export function readmeTexts(language: "vi" | "en", files: readonly string[] = ["
     none: (project, { what, have }, wish) => what === "part"
       ? `Tôi không thấy README nào của “${wish.parts?.at(-1) ?? ""}” trong ${project}.${have.length ? ` Những phần có README là ${list(some(have), "và")}.` : ""} Tôi chưa làm gì cả.`
       : what === "language"
-        ? `${project} chưa có README ${wish.language === "vi" ? "tiếng Việt" : "tiếng Anh"}${have[0] ? `, còn ${have[0]} viết bằng ngôn ngữ khác` : ""}. Tôi chưa thêm gì. Nếu bạn muốn thêm ảnh vào đó, hãy nói “README của ${project}”.`
+        ? `${project} chưa có README ${wish.language === "vi" ? "tiếng Việt" : "tiếng Anh"}${wish.parts ? ` cho “${wish.parts.at(-1) ?? ""}”` : ""}${have[0] ? `, còn ${have[0]} viết bằng ngôn ngữ khác` : ""}. Tôi chưa thêm gì. Nếu bạn muốn thêm ảnh vào đó, hãy nói “README của ${wish.parts ? `${wish.parts.at(-1) ?? ""} trong ` : ""}${project}”.`
         : `Git không theo dõi README.md nào trong ${project} nên tôi chưa có chỗ để thêm ảnh. Hãy tạo tệp này, commit rồi yêu cầu lại.`,
     other: (file) => `${file} vẫn giữ nguyên. Nếu muốn thêm ảnh vào cả tệp đó, hãy gửi lại ảnh và nói “cả hai README”.`,
     alone: (file) => `Tôi chỉ thấy ${file} nên thêm ảnh vào đó.`,

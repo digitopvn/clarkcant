@@ -71,6 +71,8 @@ const machineWord = "(?:clean ?shot|screen ?shots?|screen ?capture|screen(?: rec
   "pasted(?: image)?|untitled|unnamed|download|clipboard|dsc|scr|shots?|frame|fb img|wp|pxl|telegram cloud photo size|(?:anh|hinh)(?: anh| chup)?(?: man hinh)?|man hinh|tep|file)";
 const machineName = new RegExp(`^${machineWord}(?: (?:\\d+[a-z]?|at|am|pm|sa|ch|luc|from|copy|ban sao|final|new|moi|[a-z]|(?=[a-z]*\\d)[0-9a-z]{6,}))*$`);
 const machineDate = new RegExp(`^${machineWord} (?:\\w+ )?\\d{4,}\\b`);
+/** Chat apps put their own name or a letter before the time. The name alone may well say what a picture shows. */
+const chatName = /^(?:(?:zalo|signal|message ?image) \d{4,}\b|z\d{10,}(?: [0-9a-f]+)*$)/;
 
 /** What a picture's file name says it shows. Nothing when the name was given by a machine. */
 function named(filename: string): { words: string; page?: (typeof PAGES)[number]; phone?: true } | undefined {
@@ -85,7 +87,7 @@ function named(filename: string): { words: string; page?: (typeof PAGES)[number]
   const wide = onPhone.test(plain) ? plain.replace(onPhone, "") : undefined;
   const same = wide !== undefined && PAGES.find(({ en, vi }) => [...en, ...vi].some((name) => folded(name) === wide));
   if (same) return { words, page: same, phone: true };
-  if (!/\p{L}[\p{L}\p{M}]/u.test(words) || machineName.test(plain) || machineDate.test(plain) || /^(?=.*\d)[0-9a-f ]+$/.test(plain)) return;
+  if (!/\p{L}[\p{L}\p{M}]/u.test(words) || machineName.test(plain) || machineDate.test(plain) || chatName.test(plain) || /^(?=.*\d)[0-9a-f ]+$/.test(plain)) return;
   return { words };
 }
 

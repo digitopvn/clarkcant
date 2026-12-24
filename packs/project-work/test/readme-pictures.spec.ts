@@ -95,4 +95,13 @@ describe("the files for pictures", () => {
     const none = await repository({ "README.md": "# A\n", ".gitignore": "*.png\n" });
     await expect(none([picture("map.png")])).rejects.toBeInstanceOf(PicturesIgnored);
   });
+
+  it("go to the project's own folder for a translation kept with the documents, and to the part's for a part's documents", () => {
+    expect(best("# A\n", [], "docs/vi/README.md")).toBe("docs/images/");
+    expect(best("# A\n", [], "docs/README.md")).toBe("docs/images/");
+    expect(best("# A\n", ["screenshots/a.png"], "docs/vi/README.md")).toBe("screenshots/");
+    expect(best("# A\n", [".github/assets/logo.png"], ".github/README.md")).toBe(".github/assets/");
+    expect(best("# A\n", [], "packages/web/docs/README.md")).toBe("packages/web/docs/images/");
+    expect(best("# A\n", ["screenshots/a.png"], "packages/web/README.md")).toBe("packages/web/docs/images/");
+  });
 });

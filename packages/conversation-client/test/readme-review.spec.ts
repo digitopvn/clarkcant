@@ -321,6 +321,20 @@ describe("reviewing a recorded README draft", () => {
     expect(shown(".github/assets/map.png", "docs/other.png")).toBeUndefined();
   });
 
+  it("shows the pictures when only the second README of a draft gets one the repository had already", () => {
+    const readme = (path: string, ...pictures: string[]) => ({
+      path, additions: pictures.length, deletions: 0,
+      hunks: [{ header: `@@ -2,0 +3,${String(pictures.length)} @@`, lines: pictures.map((picture) => ({ kind: "add", text: `![Map](${picture})` })) }],
+    });
+    const review = readmeReviewResponseSchema.parse({
+      ...current,
+      card: { ...current.card, files: [readme("README.md", "new.png"), readme("README.vi.md", "old.png", "new.png"), { path: "new.png", additions: 0, deletions: 0, hunks: [] }] },
+    });
+    if (review.status !== "current") throw new Error("missing review snapshot");
+    const images = ["new.png", "old.png"].map((path) => ({ path, alt: "Map", blob: new Blob() }));
+    expect(reviewedImages(review, { digest: binding.digest, images })).toEqual(images);
+  });
+
   it("offers Undo only for an explicitly reversible, current draft in both languages", () => {
     for (const draft of [current, { ...current, undoAvailable: false }]) {
       const html = view(readmeReviewResponseSchema.parse(draft));
