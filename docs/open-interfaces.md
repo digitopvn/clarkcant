@@ -47,9 +47,11 @@ A page in a browser never gets that token. It trades a single-use code from `cla
 | GET | `/web-session` | whether this browser is signed in: `{ signedIn: false, protocol, ended }` or `{ signedIn: true, protocol, proof, session }` |
 | POST | `/web-session` | `{ version, code, label? }` — trades a code for a session |
 | DELETE | `/web-session` | signs this browser out |
-| GET | `/web-sessions` | the browsers signed in |
+| GET | `/web-sessions` | the browsers signed in; the owner's token also gets `openAt`, the address another device can open, or `null` |
 | DELETE | `/web-sessions?keep=current` · `/web-sessions/{id}` | signs out every browser, every other one (`keep=current`), or one |
-| POST | `/web-sessions/codes` | `{ label? }` — a code and the links that carry it; the owner's token only |
+| POST | `/web-sessions/codes` | `{ label? }` — a code, the links that carry it, and `ref`, which names the code without revealing it; the owner's token only |
+| GET | `/web-sessions/codes/{ref}` | `{ state }`: `waiting`, `used` or `expired`; `404` `CODE_NOT_FOUND`; the owner's token only |
+| DELETE | `/web-sessions/codes/{ref}` | takes back an unused code: `{ state }` is `withdrawn`, or `used` when it was too late; the owner's token only, and never a machine surface |
 | GET | `/environment` | what this node has to work with: project folders, commands, terminals, model, voice, whether it has a display, and paired nodes |
 
 - **Two halves.** Signing in sets a cookie that scripts cannot read (`HttpOnly`, `SameSite=Strict`, and `Secure` with the
@@ -1319,7 +1321,8 @@ message without storing it. Blocked MIME types are matched after lowercasing and
 and `evidence.artifacts`.
 
 A person's own screen pairs two nodes and hands work to one. These routes take the person's token; those that start or
-change something (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm`, `/mesh/tasks`) refuse a machine surface.
+change something (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm`, `/mesh/tasks`, and `PUT` and `DELETE
+/peers/{nodeId}/allowance`) refuse a machine surface.
 
 - `GET /peers` answers `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
   answers `{ invite, code }`, and `POST /peers/join` `{ code, endpoint? }` uses that code on the other node: `201`
@@ -1331,6 +1334,12 @@ change something (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm
   `POST /peers/{nodeId}/confirm` takes the `comparison` the person saw (that `null` included) and the `fingerprint`; a
   value that is no longer the current one is `409` `COMPARISON_MISMATCH` or `FINGERPRINT_MISMATCH`. Leaving out
   `comparison` where the peer has a number is `400` `COMPARISON_NEEDED`. Between nodes, `POST /peers/claim` with `compares: true` is answered with a `salt` ([how the number is made](distributed-runtime.md#4-bootstrap-and-pairing)).
+- `PUT /peers/{nodeId}/allowance` lets a paired node's work run here: `{ places: [{ path, readOnly }] }`, one to eight
+  folders, which replace what was allowed before, or `{ restore: true }` for what was last withdrawn. It gives reading, and
+  changing files where `readOnly` is false, and nothing else. `DELETE` withdraws it. Both answer `{ worksHere, stopped, going }`:
+  `stopped` counts tasks that had not started and now will not, `going` those that run or wait for an approval and go on.
+  `GET` answers `{ worksHere, projects }`, the folders to offer. A folder that is, holds or lies in this node's data folder is refused (`400` `FOLDER_HOLDS_DATA`). What only words can give (acting outside, sending files back) is kept, and `worksHere` says so with `actsOutside` and `returnsFiles`. Refusals: `404` `PEER_UNKNOWN` or `NOTHING_ALLOWED`, `409` `NOTHING_TO_RESTORE`, `422`
+  `LOCAL_PATH_NOT_ON_NODE`, `403` `PERSON_ONLY`.
 - `POST /mesh/tasks` starts a task on the node that suits it (`meshTaskRequestSchema`: `conversationId`, `goal`,
   `resources`, and optionally `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201`
   when it was handed over or runs here, `202` with an `approvalId` when it waits for the person to agree to the terms,

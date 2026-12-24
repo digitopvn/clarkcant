@@ -136,7 +136,7 @@ and another signed-in browser carries it on.
    | Way in | Start the node with | Good to know |
    |---|---|---|
    | SSH tunnel | nothing extra | On your computer: `ssh -L 8765:127.0.0.1:8765 you@server`. Nothing new listens on the server's network. |
-   | HTTPS in front | `--public-origin https://clark.example.com`, or `CC_PUBLIC_ORIGIN` | TLS ends at a proxy on the server. The proxy has to pass the `Host` header through unchanged, add the browser's address to `X-Forwarded-For`, upgrade WebSockets and not buffer answers. Without `X-Forwarded-For`, a few wrong codes from anyone pause signing in for everyone. Keep the node's own port closed to the network. The [Docker setup with a domain](#vps-with-a-domain-name-and-https) does all of this. |
+   | HTTPS in front | `--public-origin https://clark.example.com`, or `CC_PUBLIC_ORIGIN` | TLS ends at a proxy on the server. The proxy has to pass the `Host` header through unchanged, add the browser's address to `X-Forwarded-For`, upgrade WebSockets and not buffer answers. Without `X-Forwarded-For`, a few wrong codes from anyone pause signing in for everyone. Keep the node's own port closed to the network. The [Docker setup with a domain](#vps-with-a-domain-name-and-https) does all of this, and so do the examples [without Docker](#https-without-docker). |
    | Private network such as a VPN | `--host <the server's address on it> --trusted-network` | The node does not encrypt; the network has to. Browsers allow the microphone and the clipboard button only over HTTPS or on the computer running Clark, so voice needs one of the other two. |
 
 3. On the server, run `pnpm clarkcant web code` in Clark's folder, or `docker compose exec clarkcant clarkcant web code`
@@ -158,6 +158,87 @@ nothing on the server. If the page is reopened first, your text comes back and t
 one-line message names a path such as `C:\Users\me\report.pdf` or `~/report.pdf`, Clark asks which computer you mean
 instead of looking on the server. In a longer message it takes the path as one on the server.
 
+### In a window of the desktop app
+
+The desktop app can open Clark on the server too. In Settings → Devices & Voice, under **Clark on another computer**, paste
+the link from step 3, or the server's address. It opens in a window of its own that names the server at the top. There Clark
+uses the server's files and apps; the page in that window gets nothing from the desktop app, neither this computer's files
+nor its screen. The first time a page there wants the microphone, the app asks you.
+
+The app keeps the address, never the code, so next time you only press **Open**. **Forget** closes the window and removes
+its sign-in from this computer, after which opening it needs a new code. The app opens `https://` addresses with a
+certificate it can check, and plain `http://` only on this computer or a private network. The Clark on your own computer
+stays as it is and stays the one the app starts with.
+
+This is tested between two nodes on one Linux machine. Two separate computers, macOS and Windows have not been tested yet.
+
+### HTTPS without Docker
+
+A proxy on the server ends TLS and hands every request to the node, which goes on listening on the server alone. Use one
+of the two below, with your own domain in place of `clark.example.com`, its DNS record pointing at the server, and ports
+80 and 443 open.
+
+Caddy gets the certificate and renews it by itself. It also does everything the node needs without being told. In
+`/etc/caddy/Caddyfile`:
+
+```caddy
+clark.example.com {
+	reverse_proxy 127.0.0.1:8765
+}
+```
+
+nginx has to be told, and needs a certificate you already have, such as one from Certbot. In
+`/etc/nginx/conf.d/clarkcant.conf`:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name clark.example.com;
+    ssl_certificate     /etc/letsencrypt/live/clark.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/clark.example.com/privkey.pem;
+
+    # The largest file a message can carry, as it is sent.
+    client_max_body_size 40m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+Behind either, the node is started with `--public-origin https://clark.example.com`. This systemd unit starts it with the
+server and again if it fails. In `/etc/systemd/system/clarkcant.service`:
+
+```ini
+[Unit]
+Description=ClarkCant
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=clark
+WorkingDirectory=/home/clark/clarkcant
+ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/clarkcant/.data --public-origin https://clark.example.com
+Restart=on-failure
+RestartSec=5
+# The node ends with 2 when it refuses how it was started. Starting it again would change nothing.
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Here `clark` is an ordinary user whose checkout is in `/home/clark/clarkcant`; `command -v node` says where Node is on your
+server. Then run `sudo systemctl daemon-reload` and `sudo systemctl enable --now clarkcant`. `journalctl -u clarkcant` shows
+what the node prints, the command that signs in a browser included.
+
 ## Signing browsers in and out
 
 | Command, on the computer running Clark | |
@@ -174,7 +255,12 @@ The command finds a node whose data is in `~/.clarkcant` or in the checkout's ow
 - A browser is signed out after 7 days without use, and after 30 days in any case.
 - Signing a browser out closes what it has open at once: the answer being written, voice and terminals. The work itself
   stays on the node.
-- Settings → Devices & Voice lists the same browsers and can sign them out too. A new code comes only from the command.
+- Settings → Devices & Voice lists the same browsers and can sign them out too.
+- On the computer running Clark, the same place has **Add a phone**, in the desktop app and in the window the node's own
+  address opens. It shows the one-time link as a QR code and as text, with the minutes left, and takes both off the screen
+  once the link is used, has expired or is cancelled. It needs an address a phone can open: `--public-origin`, or
+  `--trusted-network` with the phone on the same private network. Without one it says so instead. A browser that signed in
+  with a code cannot add another; there, and on a server without a screen, use the command.
 - If a code is refused as already used and it was not you, run `clarkcant web revoke --all`.
 - A signed-in browser can do what you can do in Clark, terminals and commands included, so it can read any file the
   node's own account can. Signing it out does not take back what it has read. If a stranger was signed in, also stop the
@@ -204,8 +290,15 @@ owner allowed for the other.
   changed on the way. Settings also marks a plain `http://` address, where others on the network can read what the two
   computers send unless a VPN carries it. [Distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing)
   describes what happens underneath.
-- A paired computer may still do nothing for the other until its own owner says so. Ask Clark there to let the other
-  computer work in a folder. Settings, Devices on each computer shows what the other may run there, and until when.
+- A paired computer may still do nothing for the other until its own owner says so. On the computer that is to do the
+  work, open Settings, Devices, press **Let it work here** under the other computer, choose a project or a folder, and
+  whether it may only look or also change files. Asking Clark there does the same. Neither way lets another computer into
+  Clark's data folder, or into a folder that contains it (a home folder, or a checkout that holds `.data` as in the service
+  example above): that folder has the node's token and your conversations. Settings also shows what the other may
+  run there, and until when. Adding or changing a folder there keeps what only your words can give: how much may be sent
+  back, and acting outside the files.
+- **Stop allowing** takes that back. Work that has not started will not start, and the other computer is told. Work already
+  running finishes unless you stop it; Clark says how much there is. **Allow again as before** undoes it.
 - To stop trusting a computer, choose Stop pairing in the same place.
 
 Pairing is tested between two nodes on one machine. Two separate computers have not been tested yet; the
