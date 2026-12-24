@@ -4,8 +4,9 @@ import { getInstance, matchAppIntent, type PointedThing } from "@clarkcant/core"
 import { decideAppIntent, preferredAppIntentLocale } from "../app-intents.ts";
 import { canvasCandidates, canvasNow, canvasOffered } from "../application/canvas-intents.ts";
 import type { NodeServices } from "../services.ts";
-import { captureRefusal, CAPTURES_NOTE, groundSentence, targetsForClark, TARGETS_NOTE, type GroundingDeps, type TargetMarks } from "./ground.ts";
+import { captureRefusal, CAPTURES_NOTE, groundSentence, REMARK_NOTE, targetsForClark, TARGETS_NOTE, type GroundingDeps, type TargetMarks } from "./ground.ts";
 import { referencesTo } from "./references.ts";
+import { asksForNothing } from "./remarks.ts";
 import type { TurnEvidence } from "./resolve.ts";
 
 export type { TargetMarks } from "./ground.ts";
@@ -60,9 +61,10 @@ export function meantByTurn(
     // Issued when a tool first asks, and the same ones however often it does: each is one thing that was pointed at.
     let things: readonly PointedThing[] | undefined;
     const pointedAt = () => (things ??= referencesTo(services.runtime, groundingDeps(services), { ...grounded, conversationId }));
+    const about = grounded.request === null && asksForNothing(input.text) ? REMARK_NOTE : TARGETS_NOTE;
     return {
       kind: "data", pointedAt, marks,
-      note: missing ? `${CAPTURES_NOTE} ${TARGETS_NOTE}` : TARGETS_NOTE,
+      note: missing ? `${CAPTURES_NOTE} ${about}` : about,
       dataAtStart: () => targetsForClark(groundingDeps(services), grounded, missing),
     };
   }

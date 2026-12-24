@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import type { RecallCandidate, SceneSnapshot, TurnSnapshot, TurnThing } from "@clarkcant/contracts";
 
 import { groundSentence, targetsForClark, type Grounded, type GroundingDeps } from "../src/scene-grounding/ground.ts";
+import { asksForNothing } from "../src/scene-grounding/remarks.ts";
 import { dropTargetQuestion, targetAsked } from "../src/scene-grounding/questions.ts";
 import type { TurnEvidence } from "../src/scene-grounding/resolve.ts";
 
@@ -120,6 +121,22 @@ describe("a file on the message", () => {
   it("gives way to a name that fits and to what was pressed", () => {
     expect(did(say("xóa cái ảnh biển này", attached(1)))).toEqual(["canvas.remove", ["sitem_sea"]]);
     expect(did(say("xóa ảnh này", seen(PHOTOS, { pinned: ["attachment:att_0"] }, ["item:sitem_hill"])))).toEqual(["canvas.remove", ["sitem_hill"]]);
+  });
+});
+
+describe("a remark about what is on the screen", () => {
+  it.each([
+    "Cái này khó thật", "Cái này hay thật", "cái này đẹp quá nhỉ", "Tôi thích cái này", "cái này làm tôi nhớ Đà Lạt", "cai nay kho that", "số 3 khó thật", "mấy cái này chạy chậm ghê", "cái này không đẹp lắm",
+    "this is really hard", "Wow, this one looks great", "I like this one", "that reminds me of home",
+  ])("asks for nothing: “%s”", (text) => {
+    expect(asksForNothing(text)).toBe(true);
+  });
+
+  it.each([
+    "so sánh cái này với cái kia", "tóm tắt cái này", "cái này là gì?", "cái này là gì", "cái này dịch sang tiếng Anh", "cái này cần sửa lại", "cái này đúng không", "sửa giúp tôi cái này", "cái này dài quá, rút gọn đi", "hãy xem cái này", "viết chú thích cho cái bên trái",
+    "cai nay dich sang tieng Anh", "what is this", "is this one right", "make this shorter", "can you check this one", "this should be blue", "this one is too long, summarize it", "xóa cái này",
+  ])("asks for something: “%s”", (text) => {
+    expect(asksForNothing(text)).toBe(false);
   });
 });
 

@@ -93,6 +93,22 @@ describe("a typed sentence that points at the screen", () => {
     expect(JSON.parse(asked[1]?.data ?? "{}")).toMatchObject({ why: expect.stringContaining("không thấy ảnh nào"), pointedAt: [{ name: "Ngân sách" }] });
   });
 
+  it("tells Clark what is selected without holding a remark to it, and holds a request to exactly that", async () => {
+    const notes: string[] = [];
+    services.conductor.respondWithModel = async (input) => {
+      notes.push(input.note ?? "");
+      expect(JSON.parse(input.dataAtStart?.() ?? "{}")).toMatchObject({ pointedAt: [{ name: "Ngân sách", chosenBecause: "selected" }] });
+      return { text: "Ừ.", segments: [], provider: "scripted", model: "scripted", elapsedMs: 1 };
+    };
+    const selected = { ...(await canvas(["budget", "Ngân sách", 0, 0], ["photos", "Ảnh quán", 600, 0])), selection: ["item:sitem_budget"] as TurnSnapshot["selection"] };
+    await type("Cái này khó thật", selected);
+    await type("Tóm tắt cái này thành ba ý", selected);
+    expect(notes).toHaveLength(2);
+    expect(notes[0]).toContain("does not limit");
+    expect(notes[0]).not.toMatch(/use only/i);
+    expect(notes[1]).toContain("Use only those");
+  });
+
   it("is only ever the person's: a program's message with a screen beside it does nothing to the canvas", async () => {
     const snapshot = await canvas(["budget", "Ngân sách", 0, 0], ["photos", "Ảnh quán", 600, 0]);
     const events = await type("xóa cái bên trái", snapshot, {}, {});
