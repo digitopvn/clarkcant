@@ -1119,6 +1119,7 @@ export function Conversation({
       <DesktopControls
         windowState={desktop}
         voiceOpen={voiceOpen}
+        trayItems={contextTray.count}
         orbProfile={orbProfile}
         notice={appIntents.intentNotice}
         recovery={localPhotos?.recovery}
