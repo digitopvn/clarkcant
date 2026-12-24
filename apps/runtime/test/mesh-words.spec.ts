@@ -42,6 +42,28 @@ describe("which machine a person's words name", () => {
     expect(machinesGivenAsPlace(text, [home, studio, gpu]).map(({ label }) => label)).toEqual(labels);
   });
 
+  it.each([
+    ["Run the tests on the studio machine", ["Mac Studio"]],
+    ["run the tests on our studio computer and tell me", ["Mac Studio"]],
+    ["run it on the studio's machine", ["Mac Studio"]],
+    ["run it on the computer in the studio", ["Mac Studio"]],
+    ["Chạy test trên máy studio nhé", ["Mac Studio"]],
+    ["nhờ máy ở studio chạy test", ["Mac Studio"]],
+    ["chạy trên cái máy đặt trong studio", ["Mac Studio"]],
+    ["run it on the machine learning box", ["Machine Learning Box"]],
+    ["run it on Duy's laptop", ["Duy's laptop"]],
+    ["don't run it on the studio machine", []],
+    ["đừng dùng máy ở studio", []],
+    ["run the tests on the machine", []],
+    ["chạy test trên máy", []],
+    ["run the tests on the machine learning project", []],
+    ["work on the studio machine learning project", []],
+    ["work on the studio layout", []],
+    ["work on the code for the studio, then restart the machine", []],
+  ])("%s gives %j, by the part of a name beside a word for a machine", (text, labels) => {
+    expect(machinesGivenAsPlace(text, [home, machine("Mac Studio"), machine("Machine Learning Box"), machine("Duy's laptop")]).map(({ label }) => label)).toEqual(labels);
+  });
+
   it("finds \"my laptop\" by its name before the machine they are at", () => {
     const desk = machine("Desktop", true);
     expect(machineNamed("my laptop", [desk, machine("Laptop")])).toMatchObject({ kind: "one", machine: { label: "Laptop" } });

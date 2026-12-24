@@ -90,13 +90,23 @@ export function namesMachine(text: string, machine: NamedMachine, machines: read
 }
 
 const PLACE = /(?<= )(?:tren|o|sang|qua|bang|dung|on|onto|at|using) (?=\S)/gu;
-const MACHINE_NOUN = /^(?:(?:cai|con|chiec|the|my|our|this|other) )*(?:may|laptop|pc|mac|machine|computer|server|box) /u;
+const NOUN = "(?:may tinh|may|laptop|pc|mac|machine|computer|server|box)";
+/** "Machine learning" and "máy học" are a subject, and not a machine. */
+const MACHINE = `${NOUN}(?! (?:learning|translation|vision|hoc)(?: |$))`;
+const MACHINE_FIRST = new RegExp(`^(?:(?:cai|con|chiec|the|my|our|this|other) )*${MACHINE} `, "u");
+/** "The studio machine": up to four words that say which, and then the word for a machine. */
+const MACHINE_LAST = new RegExp(`^(?:the |my |our |this )?(?:(?!(?:the|on|onto|at|in|of|for|from|to|with|and|or) )\\S+ ){1,4}${MACHINE}(?= |$)`, "u");
+/** "Máy ở studio", "the computer in the studio": where it stands is what it goes by. */
+const STANDS_IN = new RegExp(`^((?:\\S+ ){0,2}${MACHINE}) (?:dat |nam )?(?:o|tai|trong|ben|tren|in|at) (?:the |my |our )?`, "u");
+const MACHINE_BEFORE = new RegExp(` ${NOUN} $`, "u");
+/** Folding leaves the "s" of "Duy's laptop" and "the studio's machine" as a word of its own. */
+const withoutOwner = (folded: string): string => folded.replace(/(?<=\S) s(?= |$)/gu, "");
 const NOT_THERE = / (?:dung|khong|don t|do not|not|never|except|tru)(?: \S+){0,3} $/u;
 
 /**
  * The machines a text gives as the place to work: "chạy trên máy GPU", "on Studio". A place it rules out ("đừng chạy
- * trên Studio") is not one. Read from the whole name, or from part of it after a word for a machine, so an ordinary
- * "on the logs" names none.
+ * trên Studio") is not one. Read from the whole name, or from part of it beside a word for a machine ("máy studio", "the
+ * studio machine", "máy ở studio"), so an ordinary "on the logs" or "on the machine learning project" names none.
  */
 export function machinesGivenAsPlace(text: string, machines: readonly NamedMachine[]): NamedMachine[] {
   const given = new Set<NamedMachine>();
@@ -108,12 +118,14 @@ export function machinesGivenAsPlace(text: string, machines: readonly NamedMachi
     for (const place of said.matchAll(PLACE)) {
       const before = NOT_THERE.exec(said.slice(0, place.index))?.[0].trimStart();
       if (before !== undefined && !(uses && before.startsWith("dung "))) continue;
-      const words = said.slice(place.index + place[0].length).trimEnd().split(" ");
-      const noun = MACHINE_NOUN.test(`${words.join(" ")} `);
+      const after = withoutOwner(said.slice(place.index + place[0].length).trimEnd()).replace(STANDS_IN, "$1 ");
+      const words = after.split(" ");
+      const noun = MACHINE_FIRST.test(`${after} `) || (/^(?:o|tren|at) $/u.test(place[0]) && MACHINE_BEFORE.test(said.slice(0, place.index)));
+      const named = MACHINE_LAST.exec(after)?.[0].split(" ").length;
       for (let length = Math.min(words.length, 8); length > 0; length -= 1) {
         const name = words.slice(0, length).join(" ");
-        const whole = machines.filter((machine) => [machine.label, machine.called ?? machine.label].some((label) => foldWords(label) === name || tellingWords(label).join(" ") === name));
-        const match = whole.length > 0 || !noun ? whole : found(machineNamed(name, machines));
+        const whole = machines.filter((machine) => [machine.label, machine.called ?? machine.label].map((label) => withoutOwner(foldWords(label))).some((label) => label === name || tellingWords(label).join(" ") === name));
+        const match = whole.length > 0 || !(noun || length === named) ? whole : found(machineNamed(name, machines));
         for (const machine of match) given.add(machine);
         if (match.length > 0) break;
       }
