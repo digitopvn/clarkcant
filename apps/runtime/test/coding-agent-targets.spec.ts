@@ -122,7 +122,16 @@ describe.skipIf(process.platform === "win32")("the branch a person named", () =>
   it("goes to the agent they said last when they took the first one back", async () => {
     const said = "Giao Claude, à không, Codex sửa signOut trong Atlas trên nhánh dev";
     expect(await node.ask(said, onStart("[[write a.txt|one]]", { agent: "Claude" }))).toContain("does not name one agent");
+    expect(await node.ask("Giao Claude sửa signOut trong Atlas trên nhánh dev, à không, giao Codex", onStart("[[write a.txt|one]]"))).toContain("does not name one agent");
     expect(tasks()).toEqual([]);
+  });
+
+  it("is the one whose work it was when they only say to go on", async () => {
+    await node.settled(await node.started("Have Claude work on Atlas", onStart("[[write a.txt|one]]")));
+    const onward = { action: "continue", agent: "codex", from: "files", instructions: "[[write b.txt|two]]" };
+    expect(await node.ask("Cho nó làm tiếp đi", onward)).toContain("does not name Codex");
+    expect(tasks()).toHaveLength(1);
+    await node.settled(await node.started("Để Codex làm tiếp đi", onward));
   });
 
   for (const [what, said, branch, why] of [
@@ -131,6 +140,8 @@ describe.skipIf(process.platform === "win32")("the branch a person named", () =>
     ["the project does not have", "Have Claude work on Atlas on branch release", "release", "no branch called “release”"],
     ["the person only ruled out", "Have Claude work on Atlas, not on dev", "dev", "does not ask for branch dev"],
     ["is one of two they named", "Have Claude work on Atlas on main and then on dev", "dev", "more than one branch"],
+    ["is the one checked out, which they ruled out", "Nhờ Claude sửa signOut trong Atlas, không làm trên main", "", "not to work on main"],
+    ["was named before “ý tôi là”", "Nhờ Claude sửa signOut trong Atlas trên main, ý tôi là dev", "main", "said branch dev, not main"],
   ] as const) it(`is refused, with nothing started, when it is one ${what}`, async () => {
     expect(await node.ask(said, onStart("[[write a.txt|one]]", { branch }))).toContain(why);
     expect(tasks()).toEqual([]);
@@ -157,6 +168,9 @@ describe.skipIf(process.platform === "win32")("a code name with more than one sp
     const wanted = card?.options.find(({ label }) => label.endsWith("getUserID"))?.id ?? "";
     const [first, second] = await Promise.all([answer(how, card?.questionId ?? "", wanted), answer(how, card?.questionId ?? "", wanted)]);
     expect([first.ok, second.ok].filter(Boolean)).toHaveLength(1);
+    // Work did start, and neither answer nor the conversation may say that it did not.
+    expect((first.ok ? second : first).said).toMatch(/đã bắt đầu công việc rồi|already started the work/u);
+    expect(node.said()).not.toMatch(/Tui không còn giữ|no longer hold/u);
     const taskId = await onlyTask();
     expect((await answer(how, card?.questionId ?? "", wanted)).ok).toBe(false);
     expect(tasks()).toEqual([taskId]);
@@ -175,6 +189,52 @@ describe.skipIf(process.platform === "win32")("a code name with more than one sp
     const [first, second] = node.fake.notes("claude", "heard").map(({ words }) => String(words));
     expect(first).toMatch(/getUserId.*src\/user\.ts/u);
     expect(second).toMatch(/signOut.*src\/legacy\/session\.ts/u);
+  });
+
+  it("starts once however the call for it is made again while the person is asked, or after they answered", async () => {
+    const answers: string[] = [];
+    node.services.conductor.composeFromIntent = async ({ userMessageId, origin }) => {
+      const call = createCodingAgentTool({
+        services: () => node.services, conversationId, principalId: node.services.runtime.identity.ownerPrincipalId,
+        origin: () => origin, userMessageId: () => userMessageId, signal: () => new AbortController().signal,
+      });
+      const asked = await call.execute(params, {} as never);
+      for (const again of [params, onStart("Sửa nó [[write b.txt|yes]]", { branch: "dev" })]) answers.push((await call.execute(again, {} as never)).text);
+      return { text: "—", block: asked.hostBlocks?.[0] as MessageBlock };
+    };
+    await tell("spoken", SAID);
+    const [card] = await until("the person is asked", () => pending().length > 0 && pending());
+    expect(answers).toEqual([expect.stringContaining("Nothing has started"), expect.stringContaining("Nothing has started")]);
+    expect((await answer("spoken", card?.questionId ?? "", card?.options[0]?.id ?? "")).ok).toBe(true);
+    const taskId = await onlyTask();
+    const messageId = allRows<{ message_id: string }>(node.db, "SELECT message_id FROM messages WHERE role = 'user'")[0]?.message_id ?? "";
+    expect(await node.call(messageId, params)).toContain(`started ${taskId}`);
+    expect(tasks()).toEqual([taskId]);
+  });
+
+  it("has to be one the person said, and not one they took back", async () => {
+    const messageId = node.say("Giao Claude sửa get user ID, à không, sign out trong Atlas trên nhánh dev", { surface: "voice", origin: "person" });
+    expect(await node.call(messageId, onStart("[[write a.txt|one]]", { symbol: "get user ID" }))).toContain("took “get user ID” back");
+    expect(await node.call(messageId, onStart("[[write a.txt|one]]", { symbol: "delete account" }))).toContain("did not say the name “delete account”");
+    expect(tasks()).toEqual([]);
+    await node.call(messageId, onStart("[[write a.txt|one]]", { symbol: "sign out" }));
+    expect(node.task(await onlyTask())?.goal).toContain("signOut");
+  });
+
+  for (const [what, more] of [
+    ["writes one spelling into its own words", onStart("Fix getUserId [[write a.txt|one]]")], ["says nothing about a name", onStart("[[write a.txt|one]]")],
+  ] as const) it(`is asked about when the call ${what}`, async () => {
+    modelCalls(more);
+    await tell("spoken", SAID);
+    const [card] = await until("the person is asked", () => pending().length > 0 && pending());
+    expect(card?.options).toHaveLength(2);
+    expect(tasks()).toEqual([]);
+  });
+
+  it("is not asked about for a plain word nobody called a name", async () => {
+    commit({ "src/login.ts": "export const login = 1;\nexport class Login {}\n" }, "a word in two cases");
+    await node.settled(await node.started("Nhờ Claude sửa login trong Atlas", onStart("[[write a.txt|one]]")));
+    expect(pending()).toEqual([]);
   });
 
   it("is asked about in the commit's own code, whatever is changed in the original folder", async () => {

@@ -20,7 +20,8 @@ import { requestedBranch, selectedIdentifier } from "../spoken-symbol-turn.ts";
 import { mayReadSymbols } from "../voice-project.ts";
 import type { InstalledAgent } from "./discovery.ts";
 import { chooseInputs, refusedInput, type AgentInput } from "./inputs.ts";
-import { branchCalled, branchNamedIn, saysBranch } from "./named-branch.ts";
+import { branchCalled, branchNamedIn, rulesOutBranch, saysBranch } from "./named-branch.ts";
+import { foldedName, nameSaidIn, spelledForThem } from "./named-symbol.ts";
 import { inputRefusalOf, prepareAgent, type CodingAgentHost } from "./run.ts";
 import { filesLine, startTexts } from "./start-texts.ts";
 import { CODING_AGENT_TASK_PREFIX, type CodingAgentWork } from "./task-scope.ts";
@@ -61,9 +62,13 @@ export interface WaitingStart {
   head: string;
   inputs: AgentInput[];
   options: { id: string; symbol: string; files: string }[];
+  /** Set while an answer is starting the work, so that another one is told what came of the first. */
+  answering?: Promise<SymbolAnswer>;
 }
+type SymbolAnswer = { ok: true; note: string } | { ok: false; code: string; message: string };
 const WAITING_MAX = 100;
 
+const ASKING = "The person is asked which exact name they mean, on a card with the files. Nothing has started. Their answer starts it: end the turn now, do not call this again and do not choose for them.";
 export const HANDED_OVER = "End the turn now. The host posts what comes of it here. Do not poll it or say it is done.";
 const MAX_GOAL = 4_000;
 
@@ -86,17 +91,21 @@ export interface StartWords {
 }
 
 export async function start(request: AgentRequest, words: StartWords): Promise<ToolAnswer> {
-  const { services, conversationId, messageId, owner, signal } = request;
+  const { services, host, conversationId, messageId, owner, signal } = request;
   const { runtime, conductor, projects } = services;
   const { agent, instructions } = words;
   const { displayName, runtimeId } = agent.adapter;
   const message = messageById(conductor.db, conversationId, messageId);
   const said = message === undefined ? "" : personTextOf([message], conductor.nodeId);
-  const mentioned = projectNameMatcher(personTextOf(latestMessages(conductor.db, conversationId, 30), conductor.nodeId));
+  const theirWords = personTextOf(latestMessages(conductor.db, conversationId, 30), conductor.nodeId);
+  const mentioned = projectNameMatcher(theirWords);
   const matches = words.project === "" ? [] : listProjects(conductor.db, conductor.nodeId, -1).filter((project) =>
     matchesProjectName(project, words.project) && [project.name, ...project.aliases].some(mentioned));
   const project = matches.length === 1 && matches[0] ? verifiedLocalCheckout(projects, matches[0].projectId) : undefined;
   if (project === undefined) return refuse("The person has not named one Git project in the approved folders. Ask which project.");
+  // Asked about already, and their answer starts it. Another call for the same work would start it a second time.
+  if ([...host.waiting.values()].some((held) =>
+    held.messageId === messageId && held.runtimeId === runtimeId && held.projectId === project.projectId)) return { text: ASKING };
 
   const target = await resolveBranch(project, { said, asked: words.branch, signal });
   if ("why" in target) return refuse(target.why);
@@ -111,9 +120,16 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
 
   const locale = ownerLocale(runtime);
   const texts = startTexts(locale);
-  const name = codeName(words.symbol, said);
+  const name = codeName(words.symbol === "" ? spelledForThem(instructions, said) ?? "" : words.symbol, said, [project.name, ...project.aliases]);
+  if (words.symbol !== "" && name?.folded !== undefined) {
+    const here = nameSaidIn(said, name.folded);
+    if (here === undefined && nameSaidIn(theirWords, name.folded) === undefined) {
+      return refuse(`The person did not say the name “${words.symbol}”. Pass the one they said, as they said it, or leave symbol out.`);
+    }
+    if (here?.takenBack === true) return refuse(`The person took “${words.symbol}” back. Use the name they said after it.`);
+  }
   let goal = instructions;
-  if (name !== undefined && mayReadSymbols(services, messageId)) {
+  if (name?.folded !== undefined && mayReadSymbols(services, messageId)) {
     const found = (await discoverSymbolLocations({
       root: project.path, projectId: project.projectId, branch, folded: name.folded, expectedHead: head, committed: true, signal,
     }))?.matches;
@@ -129,7 +145,7 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
       return askWhichSpelling(request, {
         said: name.said, project, texts, displayName,
         held: { conversationId, messageId, runtimeId, projectId: project.projectId, goal: instructions, branch, head, inputs: given.inputs },
-        spellings,
+        spellings, left: given.left,
       });
     } else if (spellings.length === 0 && name.stated) goal = [instructions, texts.looseName(name.said)].join("\n");
   } else if (name?.stated === true) goal = [instructions, texts.looseName(name.said)].join("\n");
@@ -142,12 +158,15 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
     text: [
       outcome.text, `It works on a copy of ${project.name} from branch ${branch} at commit ${head.slice(0, 12)}.`,
       ...(given.inputs.length === 0 ? [] : [`It was given what the person attached or pointed at: ${given.inputs.map(({ label }) => label).join(", ")}.`]),
-      ...(given.left.length === 0 ? [] : [`Tell the person these could not be handed over: ${given.left.join(", ")}.`]),
+      ...leftBehind(given.left),
       ...(dirty ? ["Tell the person their uncommitted changes in the original folder are not in that copy."] : []),
       HANDED_OVER,
     ].join(" "),
   };
 }
+
+const leftBehind = (labels: readonly string[]): string[] =>
+  labels.length === 0 ? [] : [`Tell the person these could not be handed over: ${labels.join(", ")}.`];
 
 type Target =
   | { branch: string; head: string; pinnedBranch: CodingAgentWork["pinnedBranch"]; dirty: boolean }
@@ -179,6 +198,8 @@ async function resolveBranch(project: Pick<ProjectRecord, "path" | "projectId" |
         return { why: `The person's message does not ask for branch ${called}. Leave branch out to use the one checked out, or ask them.` };
       }
       branch = called;
+    } else if (rulesOutBranch(said, current, names)) {
+      return { why: `The person said not to work on ${current}, which is the branch checked out, and named no other. Ask which one, and start nothing before they say.` };
     }
     const head = heads.get(branch);
     if (head === undefined) return unread;
@@ -190,13 +211,23 @@ async function resolveBranch(project: Pick<ProjectRecord, "path" | "projectId" |
   }
 }
 
-/** One name in the code, as said and as the lookup needs it. `stated`: the call says so, and it is not only a guess from the words. */
-function codeName(asked: string, said: string): { said: string; folded: string; stated: boolean } | undefined {
-  const request = requestedBranch(said)?.request ?? said.trim().replace(/[.!?]$/u, "");
+/**
+ * One name in the code, as said and as the lookup needs it. `stated`: the call says so, and it is not only a guess from
+ * the words. A stated one no lookup can take has no `folded`, and the agent is told that its spelling is not sure.
+ */
+function codeName(asked: string, said: string, project: readonly string[]): { said: string; folded?: string; stated: boolean } | undefined {
   const stated = asked !== "";
-  const folded = stated ? asked.toLowerCase().replace(/[\s`'"“”]+/gu, "") : selectedIdentifier(request);
-  if (folded === undefined || !/^[a-z_][a-z0-9_]{2,79}$/u.test(folded)) return undefined;
-  return { said: stated ? asked : folded, folded, stated };
+  let folded = foldedName(asked);
+  if (!stated) {
+    const request = requestedBranch(said)?.request ?? said.trim().replace(/[.!?]$/u, "");
+    const place = / (?:in|trong) (?:(?:the )?project |dự án )?(\S.*)$/iu.exec(request);
+    folded = selectedIdentifier(place?.[1] !== undefined && project.some((name) => name.toLowerCase() === place[1]?.toLowerCase())
+      ? request.slice(0, place.index) : request) ?? "";
+  }
+  if (!/^[a-z_][a-z0-9_]{2,79}$/u.test(folded)) return stated ? { said: asked, stated } : undefined;
+  const as = nameSaidIn(said, folded)?.as ?? (stated ? asked : folded);
+  // “Fix login” is about signing in as much as about something called that, and nobody is asked about a plain word.
+  return stated || /\s|_|[a-z][A-Z]/u.test(as) ? { said: as, folded, stated } : undefined;
 }
 
 /** Whether the person's words have this name in them, letter for letter. */
@@ -204,13 +235,13 @@ const writes = (said: string, symbol: string): boolean => [...said.matchAll(/[\p
 
 function askWhichSpelling(request: AgentRequest, input: {
   said: string; project: Pick<ProjectRecord, "name">; texts: ReturnType<typeof startTexts>; displayName: string;
-  held: Omit<WaitingStart, "options">; spellings: readonly { symbol: string; files: string }[];
+  held: Omit<WaitingStart, "options" | "answering">; spellings: readonly { symbol: string; files: string }[]; left: readonly string[];
 }): ToolAnswer {
   const { services: { conductor }, host } = request;
-  const { said, project, texts, displayName, held, spellings } = input;
+  const { said, project, texts, displayName, held, spellings, left } = input;
   const questionId = AGENT_SYMBOL_QUESTION + digest([held.messageId, held.runtimeId, held.projectId, held.branch]).slice(0, 40);
-  const asking = `The person is asked which exact name they mean, on a card with the files. Nothing has started. Their answer starts it: end the turn now, do not call this again and do not choose for them.`;
-  if (host.waiting.has(questionId) || getTask(conductor.db, questionTaskId(conductor.nodeId, held.conversationId, questionId)) !== undefined) return { text: asking };
+  const taskId = questionTaskId(conductor.nodeId, held.conversationId, questionId);
+  if (getTask(conductor.db, taskId) !== undefined) return { text: `The person chose the name, and that started ${taskId}. No second run was started.` };
   const options = spellings.map(({ symbol, files }, index) => ({
     id: digest([questionId, held, symbol, files, index]), symbol, files,
   }));
@@ -228,14 +259,14 @@ function askWhichSpelling(request: AgentRequest, input: {
   host.waiting.set(questionId, { ...held, options });
   // SAFETY: built against the message-block union by `buildQuestionCard`; the adapter's own shape is loose, and the node
   // validates every block before it reaches a transcript.
-  return { text: asking, hostBlocks: [{ ...built.card, questionId } as unknown as Record<string, unknown>] };
+  return { text: [...leftBehind(left), ASKING].join(" "), hostBlocks: [{ ...built.card, questionId } as unknown as Record<string, unknown>] };
 }
 
 /** The person's own choice. It starts the work they asked for once; a second answer finds nothing left to start. */
 export async function answerAgentSymbol(services: Pick<NodeServices, "runtime" | "conductor" | "projects"> & Partial<Pick<NodeServices, "taskDispatch" | "codingAgents">>, deps: InteractionDeps, input: {
   questionId: string; principal: { principalId: string; nodeId: string }; origin?: TurnOrigin;
   optionIds?: unknown; text?: unknown; confirmed?: unknown; viaVoice?: boolean; symbolSignal?: AbortSignal;
-}): Promise<{ ok: true; note: string } | { ok: false; code: string; message: string }> {
+}): Promise<SymbolAnswer> {
   const { runtime, conductor, projects, codingAgents: host } = services;
   const { questionId, principal, optionIds } = input;
   const locale = ownerLocale(runtime);
@@ -248,7 +279,7 @@ export async function answerAgentSymbol(services: Pick<NodeServices, "runtime" |
     return { ok: false, code: "INVALID_ANSWER", message: texts.chooseOne };
   }
   if (question === undefined) return { ok: false, code: "QUESTION_CLOSED", message: texts.closed };
-  const closed = (why: string): { ok: false; code: string; message: string } => {
+  const closed = (why: string): SymbolAnswer => {
     cancelQuestion(deps, questionId, why);
     return { ok: false, code: "QUESTION_CLOSED", message: why };
   };
@@ -259,40 +290,50 @@ export async function answerAgentSymbol(services: Pick<NodeServices, "runtime" |
     const begun = getTask(conductor.db, questionTaskId(conductor.nodeId, deps.conversationId, questionId)) !== undefined;
     return closed(begun ? texts.already : texts.forgotten);
   }
-  // Taken before anything is awaited, so two answers at once cannot both have it.
-  host.waiting.delete(questionId);
-
-  const { messageId, projectId, branch, head, inputs } = held;
-  const agent = host.agents.find(({ adapter }) => adapter.runtimeId === held.runtimeId);
-  const project = verifiedLocalCheckout(projects, projectId);
-  if (agent === undefined || project === undefined || !ownerProjectRequest(conductor, held.conversationId, owner, messageId)) return closed(texts.forgotten);
-  const name = agent.adapter.displayName;
-  const signal = AbortSignal.any([AbortSignal.timeout(30_000), ...(input.symbolSignal ? [input.symbolSignal] : [])]);
-  let pinnedBranch: CodingAgentWork["pinnedBranch"];
-  let dirty: boolean;
-  try {
-    pinnedBranch = await captureProjectRevision({ root: project.path, projectId, branch, expectedHead: head, signal });
-    dirty = await inspectionGit(["status", "--porcelain"], project.path, signal) !== "";
-  } catch {
-    return closed(signal.aborted ? texts.notStarted(texts.stopped) : texts.moved(branch));
+  const begin = async (): Promise<SymbolAnswer> => {
+    const { messageId, projectId, branch, head, inputs } = held;
+    const agent = host.agents.find(({ adapter }) => adapter.runtimeId === held.runtimeId);
+    const project = verifiedLocalCheckout(projects, projectId);
+    if (agent === undefined || project === undefined || !ownerProjectRequest(conductor, held.conversationId, owner, messageId)) return closed(texts.forgotten);
+    const name = agent.adapter.displayName;
+    const signal = AbortSignal.any([AbortSignal.timeout(30_000), ...(input.symbolSignal ? [input.symbolSignal] : [])]);
+    let pinnedBranch: CodingAgentWork["pinnedBranch"];
+    let dirty: boolean;
+    try {
+      pinnedBranch = await captureProjectRevision({ root: project.path, projectId, branch, expectedHead: head, signal });
+      dirty = await inspectionGit(["status", "--porcelain"], project.path, signal) !== "";
+    } catch {
+      return closed(signal.aborted ? texts.notStarted(texts.stopped) : texts.moved(branch));
+    }
+    const refusal = refusedInput(runtime, owner, inputs, conductor.now());
+    if (refusal !== undefined) return closed(texts.input(refusal, name));
+    const outcome = await launch({ services, host, conversationId: held.conversationId, messageId, owner, signal }, {
+      agent, path: project.path, goal: [held.goal, texts.exactName(chosen.symbol, chosen.files)].join("\n").slice(0, MAX_GOAL), head, pinnedBranch,
+      ...(inputs.length === 0 ? {} : { inputs }), taskId: questionTaskId(conductor.nodeId, deps.conversationId, questionId),
+    });
+    if (!outcome.ok) return closed(outcome.why === undefined ? texts.already : texts.notStarted(outcome.why));
+    const note = texts.startedOn({
+      agent: name, project: project.name, branch, symbol: chosen.symbol, files: chosen.files, commit: head.slice(0, 12), inputs: inputs.map(({ label }) => label), dirty,
+    });
+    const said = { type: "text" as const, format: "plain" as const, content: note, streaming: false };
+    const answered = answerQuestion({ ...deps, append: ({ at, blocks }) => { deps.append({ at, blocks: [said, ...blocks] }); } }, questionId, {
+      optionIds, viaVoice: input.viaVoice === true,
+    });
+    // Its time ran out while the work was being started. What started is still said.
+    if (!answered.ok) deps.append({ at: deps.now(), blocks: [said] });
+    return { ok: true, note: input.viaVoice === true ? texts.startedAloud({ agent: name, project: project.name, branch, number: number + 1 }) : note };
+  };
+  // Two answers at once: the first has it, and the second is told what came of that rather than that nothing did.
+  if (held.answering !== undefined) {
+    const first = await held.answering;
+    return first.ok ? { ok: false, code: "QUESTION_CLOSED", message: texts.already } : first;
   }
-  const refusal = refusedInput(runtime, owner, inputs, conductor.now());
-  if (refusal !== undefined) return closed(texts.input(refusal, name));
-  const outcome = await launch({ services, host, conversationId: held.conversationId, messageId, owner, signal }, {
-    agent, path: project.path, goal: [held.goal, texts.exactName(chosen.symbol, chosen.files)].join("\n").slice(0, MAX_GOAL), head, pinnedBranch,
-    ...(inputs.length === 0 ? {} : { inputs }), taskId: questionTaskId(conductor.nodeId, deps.conversationId, questionId),
-  });
-  if (!outcome.ok) return closed(outcome.why === undefined ? texts.already : texts.notStarted(outcome.why));
-  const note = texts.startedOn({
-    agent: name, project: project.name, branch, symbol: chosen.symbol, files: chosen.files, commit: head.slice(0, 12), inputs: inputs.map(({ label }) => label), dirty,
-  });
-  const said = { type: "text" as const, format: "plain" as const, content: note, streaming: false };
-  const answered = answerQuestion({ ...deps, append: ({ at, blocks }) => { deps.append({ at, blocks: [said, ...blocks] }); } }, questionId, {
-    optionIds, viaVoice: input.viaVoice === true,
-  });
-  // Its time ran out while the work was being started. What started is still said.
-  if (!answered.ok) deps.append({ at: deps.now(), blocks: [said] });
-  return { ok: true, note: input.viaVoice === true ? texts.startedAloud({ agent: name, project: project.name, branch, number: number + 1 }) : note };
+  held.answering = begin();
+  try {
+    return await held.answering;
+  } finally {
+    host.waiting.delete(questionId);
+  }
 }
 
 export type Launched =
