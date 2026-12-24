@@ -349,6 +349,17 @@ clone (`git clone --depth`) holds no release history, so it shows the notes comm
 `git fetch --unshallow --tags`; the installer clones with `--filter=blob:none` to avoid that. Details:
 [releases](releases.md#the-changelog-in-clark).
 
+### Trying a beta
+
+The first start of a beta moves the database it is given forward. An older Clark may refuse a newer database, and one from
+before database version 57 opens it unaware and can misread it. So give the beta a data folder of its own:
+`node tools/setup.mjs --data-dir ../clarkcant-beta-data` sets it, and the start command it prints carries the same
+`--data-dir`. That is a new, empty node. To try the beta on your own data, or with Docker,
+[back up](#backing-up-and-restoring) first.
+
+To go back, stop the beta, check out the version you had, and run `node tools/setup.mjs --data-dir` with your earlier
+folder (`./.data` unless you chose another), or restore the backup. What you did in the beta stays in the beta.
+
 ## Backing up and restoring
 
 A node is its data directory: `identity.json` (which node this is, and the owner's token), `node.sqlite` (conversations,
