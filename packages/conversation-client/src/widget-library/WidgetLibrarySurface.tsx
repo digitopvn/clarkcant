@@ -1,7 +1,7 @@
 import { type ReactElement, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { WidgetCatalogEntry } from "@clarkcant/widget-catalog";
-import { catalogName, libraryEntries } from "@clarkcant/widget-catalog";
+import { catalogName, fixtureIn, libraryEntries } from "@clarkcant/widget-catalog";
 import {
   applyPreviewAction,
   initialPreviewState,
@@ -186,7 +186,8 @@ export function WidgetLibrarySurface({
 
   const visible = visibleEntries(allEntries, state);
   const facets = familyFacets(allEntries);
-  const fixture = selected === undefined ? undefined : fixtureById(selected, preview.fixture) ?? selected.fixtures[0];
+  const sample = selected === undefined ? undefined : fixtureById(selected, preview.fixture) ?? selected.fixtures[0];
+  const fixture = sample === undefined ? undefined : fixtureIn(sample, locale);
   const effectiveFixture =
     fixture === undefined
       ? undefined
