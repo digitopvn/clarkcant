@@ -242,7 +242,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
         }
         read = read.filter(({ source }) => reading.current.has(source.handle));
         // Asked for in a conversation the person has left since. The things still wait in the tray.
-        if (from !== undefined && now.current.conversationId !== from) throw new StillWaiting(t("tray.refused.movedOn"));
+        if (read.length > 0 && from !== undefined && now.current.conversationId !== from) throw new StillWaiting(t("tray.refused.movedOn"));
         // Together, so that the first upload makes the conversation the others go into.
         if (read.length > 0) added = await now.current.addFiles(read.map(({ file }) => file), undefined, undefined, read.map(({ source }) => source));
       } finally {
@@ -264,11 +264,11 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
     async (command: TrayCommand, at: number | undefined): Promise<TrayOutcome> => {
       const { rows, refused, dismissRefused } = now.current;
       const say = (key: MessageKey, values: Record<string, string | number> = {}): TrayOutcome => ({ kind: "done", say: fillMessage(t(key), values) });
-      if (command.kind === "tray.clear" && refused.length > 0) {
+      if (rows.length === 0) {
+        if (command.kind !== "tray.clear" || refused.length === 0) throw new Error(t("tray.refused.empty"));
         dismissRefused();
-        if (rows.length === 0) return say("tray.done.cleared", { count: refused.length });
+        return say("tray.done.cleared", { count: refused.length });
       }
-      if (rows.length === 0) throw new Error(t("tray.refused.empty"));
       const said = rowsWhenSaid(drawn.current, rows, at);
       if (said === undefined) throw new Error(t("tray.refused.changed"));
       // Attaching right after the summon key can be said before what it brought is drawn. It is then about what came.
@@ -307,6 +307,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
           return say("tray.done.removed", { name: rowName(t, meant) });
         }
         case "tray.clear":
+          if (refused.length > 0) dismissRefused();
           await drop(about);
           return say("tray.done.cleared", { count: about.length });
         case "tray.pin":
