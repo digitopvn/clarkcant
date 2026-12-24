@@ -131,10 +131,19 @@ test("a document: Clark comments and rewrites a passage, Undo restores it, and i
   expect(exported).toContain("Ghi chú **thêm** bằng tay.");
 
   // Each version is a file of its own on the node; the library shows the document, not its versions.
+  await page.locator("[data-pin-live] [data-close-live]").click();
+  await expect(page.locator("[data-pin-live]")).toHaveCount(0);
   await say(page, "/library");
   await expect(libraryItems(page)).toHaveCount(1, { timeout: 20_000 });
   await expect(libraryItems(page).first()).toHaveAttribute("data-library-kind", "document");
   await expect(libraryItems(page).first()).toContainText("Kế hoạch ra mắt beta 0.9");
+
+  // The card goes to where the document is in the conversation, and it opens as it was left.
+  await libraryItems(page).first().click();
+  await expect(page.locator("[data-artifact-library]")).toBeHidden();
+  await expect(page.locator("[data-widget-instance]").last()).toBeInViewport();
+  await openLive(page);
+  await expect(doc.locator("[data-block]").filter({ hasText: "Ghi chú thêm bằng tay." })).toBeVisible({ timeout: 20_000 });
 });
 
 test("a spreadsheet: Clark fills a column from another sheet, the person undoes or keeps it, and it comes back", async ({ page }) => {
