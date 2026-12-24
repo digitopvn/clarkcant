@@ -206,7 +206,7 @@ export function DesktopContextTray({ tray, placement, talk, onPickFiles }: Deskt
         <TrayItem
           key={row.key}
           row={row}
-          number={rows.length > 1 ? rows.indexOf(row) + 1 : undefined}
+          number={tray.numberOf(row.key)}
           picture={row.state === "attached" && images.has(row.key) ? thumbnail(row.key) : undefined}
           preview={row.state === "suggested" && tray.shown?.handle === row.item.handle ? tray.shown.preview : undefined}
           onPreview={(item) => {
@@ -475,7 +475,8 @@ function TrayItem({ row, number, picture, preview, onPreview, onAttach, onSave, 
         onRemove();
       }}
     >
-      {number !== undefined && <span className="cc-chip-index" aria-hidden="true">{number}</span>}
+      {/* Read out too: it is what the thing is called by, and above the composer it does not start at 1. */}
+      {number !== undefined && <span className="cc-chip-index" data-tray-number={number}>{number}</span>}
       {picture !== undefined && <img className="cc-chip-preview" src={picture} alt="" draggable={false} />}
       <span className="cc-desk-name">
         <bdi>{name}</bdi>

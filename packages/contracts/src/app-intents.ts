@@ -310,6 +310,8 @@ export const appIntentSchema = z
      */
     trayPosition: trayPositionSchema.optional(),
     trayThing: trayThingSchema.optional(),
+    /** The place was said as the number drawn on the thing: "ảnh 2", not "ảnh thứ hai". */
+    trayNumbered: z.literal(true).optional(),
   })
   .refine((intent) => (intent.kind.startsWith("tray.") && intent.kind !== "tray.clear") || intent.trayPosition === undefined, {
     message: "only a tray command about one thing may say which one",
@@ -319,7 +321,7 @@ export const appIntentSchema = z
     message: "tray.remove must say which thing to take out",
     path: ["trayPosition"],
   })
-  .refine((intent) => intent.trayPosition !== undefined || intent.trayThing === undefined, {
+  .refine((intent) => intent.trayPosition !== undefined || (intent.trayThing === undefined && intent.trayNumbered === undefined), {
     message: "what a thing in the tray is called goes with its place",
     path: ["trayThing"],
   })
@@ -728,13 +730,18 @@ function describeAppIntentVi(intent: AppIntent): string {
   }
 }
 
-/** "ảnh thứ 2", "the last item": a place in the tray, in the words the tray's own numbers are read in. */
-function trayPlace({ trayPosition = 1, trayThing = "item" }: { trayPosition?: TrayPosition | undefined; trayThing?: TrayThing | undefined }, locale: AppIntentLocale): string {
-  if (locale === "vi") {
-    const thing = trayThing === "picture" ? "ảnh" : "mục";
-    return trayPosition === -1 ? `${thing} cuối` : `${thing} thứ ${String(trayPosition)}`;
-  }
-  return trayPosition === -1 ? `the last ${trayThing}` : `${trayThing} ${String(trayPosition)}`;
+/** "Ảnh 2", "ảnh thứ 2", "the last item": a place in the tray, as a number where it was said as one. */
+function trayPlace(
+  { trayPosition = 1, trayThing = "item", trayNumbered }: { trayPosition?: TrayPosition | undefined; trayThing?: TrayThing | undefined; trayNumbered?: true | undefined },
+  locale: AppIntentLocale,
+): string {
+  const thing = locale === "en" ? trayThing : trayThing === "picture" ? "ảnh" : "mục";
+  if (trayPosition === -1) return locale === "en" ? `the last ${thing}` : `${thing} cuối`;
+  const place = String(trayPosition);
+  if (trayThing === "item" || trayNumbered === true) return `${thing} ${place}`;
+  if (locale === "vi") return `${thing} thứ ${place}`;
+  const tail = trayPosition % 100 >= 11 && trayPosition % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][trayPosition % 10] ?? "th");
+  return `the ${place}${tail} ${thing}`;
 }
 
 /** The English translation of `describeAppIntentVi`, kind for kind, same structure. */

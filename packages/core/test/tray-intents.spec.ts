@@ -1,4 +1,4 @@
-import { appIntentSchema, isPersonOnlyAppIntent, TRAY_INTENT_KINDS, voiceTraySchema } from "@clarkcant/contracts";
+import { appIntentSchema, describeAppIntent, isPersonOnlyAppIntent, TRAY_INTENT_KINDS, voiceTraySchema } from "@clarkcant/contracts";
 import { describe, expect, it } from "vitest";
 
 import { matchAppIntent, slashCommandAppIntent } from "../src/index.ts";
@@ -30,6 +30,39 @@ describe("short words about the context tray", () => {
   ])("reads %j while the tray holds four things", (text, intent) => {
     expect(intentOf(text, 4)).toEqual(intent);
     expect(appIntentSchema.safeParse(intent).success).toBe(true);
+  });
+
+  it.each([
+    ["bỏ ảnh 2", { kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }],
+    ["bỏ ảnh số 2", { kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }],
+    ["bỏ ảnh hai", { kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }],
+    ["remove picture 2", { kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }],
+    ["pin photo number three", { kind: "tray.pin", trayPosition: 3, trayThing: "picture", trayNumbered: true }],
+    ["bỏ ảnh thứ 2", { kind: "tray.remove", trayPosition: 2, trayThing: "picture" }],
+    ["remove the 2nd picture", { kind: "tray.remove", trayPosition: 2, trayThing: "picture" }],
+    ["bỏ mục 2", { kind: "tray.remove", trayPosition: 2, trayThing: "item" }],
+    ["ghim mục 2", { kind: "tray.pin", trayPosition: 2, trayThing: "item" }],
+    ["bỏ ghim mục 2", { kind: "tray.unpin", trayPosition: 2, trayThing: "item" }],
+    ["đính kèm mục 2", { kind: "tray.attach", trayPosition: 2, trayThing: "item" }],
+    ["remove item 2", { kind: "tray.remove", trayPosition: 2, trayThing: "item" }],
+    ["pin item 2", { kind: "tray.pin", trayPosition: 2, trayThing: "item" }],
+    ["unpin item 2", { kind: "tray.unpin", trayPosition: 2, trayThing: "item" }],
+    ["attach item 2", { kind: "tray.attach", trayPosition: 2, trayThing: "item" }],
+  ])("tells the number on a thing from its place among the pictures in %j", (text, intent) => {
+    expect(intentOf(text, 4)).toEqual(intent);
+    expect(appIntentSchema.safeParse(intent).success).toBe(true);
+  });
+
+  it("reads back a number as a number and a place as a place", () => {
+    const said = (intent: object, locale: "vi" | "en") => describeAppIntent(intent as never, locale);
+    const numbered = { kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true };
+    const counted = { kind: "tray.remove", trayPosition: 2, trayThing: "picture" };
+    expect(said(numbered, "vi")).toContain("bỏ ảnh 2 khỏi khay");
+    expect(said(counted, "vi")).toContain("bỏ ảnh thứ 2 khỏi khay");
+    expect(said(numbered, "en")).toContain("Taking picture 2 out");
+    expect(said(counted, "en")).toContain("Taking the 2nd picture out");
+    expect(said({ kind: "tray.remove", trayPosition: 2, trayThing: "item" }, "vi")).toContain("bỏ mục 2 khỏi khay");
+    expect(said({ kind: "tray.remove", trayPosition: 3, trayThing: "item" }, "en")).toContain("Taking item 3 out");
   });
 
   it("leaves the same words to Clark when the page has nothing in its tray, or says nothing about one", () => {
@@ -123,6 +156,7 @@ describe("what a tray command may carry", () => {
     expect(appIntentSchema.safeParse({ kind: "tray.clear", trayPosition: 1 }).success).toBe(false);
     expect(appIntentSchema.safeParse({ kind: "tray.pin", trayThing: "picture" }).success).toBe(false);
     expect(appIntentSchema.safeParse({ kind: "nav.home", trayPosition: 1 }).success).toBe(false);
+    expect(appIntentSchema.safeParse({ kind: "tray.pin", trayNumbered: true }).success).toBe(false);
   });
 
   it("tells a voice session a count and attachment ids, and never a name or a path", () => {

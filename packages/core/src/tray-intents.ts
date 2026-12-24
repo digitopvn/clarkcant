@@ -1,4 +1,4 @@
-import { foldRecallText, TRAY_ITEMS_MAX, type AppIntent, type AppIntentLocale, type TrayThing } from "@clarkcant/contracts";
+import { foldRecallText, TRAY_ITEMS_MAX, type AppIntent, type AppIntentLocale } from "@clarkcant/contracts";
 
 /**
  * What a sentence or a `/tray` command asks of the context tray.
@@ -90,11 +90,15 @@ function numberOf(said: string): number | undefined {
   return value >= 1 && value <= TRAY_ITEMS_MAX ? value : undefined;
 }
 
-/** Which thing the words mean, and whether it was called a picture. */
-function placeIn(said: string, english: boolean): { trayPosition: number; trayThing: TrayThing } | undefined {
+/** Which thing the words mean, whether it was called a picture, and whether by a number, "ảnh 2", and not "ảnh thứ hai". */
+function placeIn(said: string, english: boolean): Pick<AppIntent, "trayPosition" | "trayThing" | "trayNumbered"> | undefined {
   const [, picture, place = ""] = NAME_FIRST.exec(said) ?? [];
   const named = numberOf(place);
-  if (named !== undefined) return { trayPosition: named, trayThing: picture === undefined ? "item" : "picture" };
+  if (named !== undefined) {
+    if (picture === undefined) return { trayPosition: named, trayThing: "item" };
+    const numbered = /^\d+$/.test(place) || own(NUMBERS, place) !== undefined;
+    return { trayPosition: named, trayThing: "picture", ...(numbered ? { trayNumbered: true } : {}) };
+  }
   // English puts the place first. "Bỏ đầu" and "go first" name no thing at all.
   if (!english) return undefined;
   const [, ordinal = "", thing] = PLACE_FIRST.exec(said) ?? [];

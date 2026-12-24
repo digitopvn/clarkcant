@@ -134,6 +134,31 @@ test("taking one out, pinning and clearing come to the same tray by voice, by ke
   expect(JSON.stringify(told)).not.toContain("anh-");
 });
 
+test("the number on a thing is what it is called by, and words that fit two things are asked about", async ({ page }) => {
+  const voice = await gateVoice(page);
+  const { world } = await openDesktop(page);
+  const [first, second, third] = screenshots();
+  const note = join(folder, "ghi-chu.txt");
+  writeFileSync(note, "một dòng");
+  world.selection = { ok: true, source: { app: "Files" }, files: [note, first!, second!, third!], folders: 0, virtual: 0, text: "" };
+  await openOrb(page);
+  world.pressed?.();
+  await expect(names(page)).toHaveText(["ghi-chu.txt", "anh-1.png", "anh-2.png", "anh-3.png"]);
+  await expect(page.locator("[data-tray-number]")).toHaveText(["1", "2", "3", "4"]);
+
+  // Two pictures it could be: the one with a 2 on it, and the second of the pictures. Nothing is taken out for a guess.
+  await voice.sayOnTheOrb("bỏ ảnh thứ hai");
+  await expect(said(page)).toContainText("mục 2 “anh-1.png” hoặc mục 3 “anh-2.png”", { timeout: 20_000 });
+  await expect(said(page)).toContainText("Hãy nói “bỏ mục 2” hoặc “bỏ mục 3”");
+  await expect(rows(page)).toHaveCount(4);
+  await voice.sayOnTheOrb("bỏ mục 3");
+  await expect(names(page)).toHaveText(["ghi-chu.txt", "anh-1.png", "anh-3.png"], { timeout: 20_000 });
+  // The one with a 2 on it, though it is the first of the pictures.
+  await voice.sayOnTheOrb("bỏ ảnh 2");
+  await expect(names(page)).toHaveText(["ghi-chu.txt", "anh-3.png"], { timeout: 20_000 });
+  await expect(said(page)).toContainText("Đã bỏ “anh-1.png” khỏi khay");
+});
+
 test("a thing that changed or ran out of time is refused when it is used, and the tray says what to do", async ({ page }) => {
   const { world } = await openDesktop(page, { ttlMs: 6_000 });
   const files = screenshots();

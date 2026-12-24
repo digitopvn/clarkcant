@@ -6,7 +6,7 @@ import { attachmentReducer, type AttachmentChip } from "../src/attachments.ts";
 import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
 import { MESSAGES_ORB_TRAY_EN, MESSAGES_ORB_TRAY_VI } from "../src/i18n/messages-orb-tray.ts";
 import { orbAnswer } from "../src/orb-tray/orb-answer.tsx";
-import { rememberTray, rowMeant, rowsWhenSaid, sourceApps, trayRows, type DrawnTray } from "../src/orb-tray/tray-rows.ts";
+import { rememberTray, rowsMeant, rowsWhenSaid, sourceApps, trayRows, type DrawnTray } from "../src/orb-tray/tray-rows.ts";
 
 const chip = (id: string, over: Partial<AttachmentChip> = {}): AttachmentChip => ({ id, filename: `${id}.png`, mime: "image/png", sizeBytes: 10, state: "ready", attachmentId: `att_${id}`, ...over });
 const ref = (handle: string, over: object = {}): DesktopContextRef =>
@@ -24,14 +24,27 @@ describe("what the tray holds", () => {
     expect(trayRows([failed], []).map(({ key }) => key)).toEqual(["a"]);
   });
 
-  it("counts a picture among the pictures, an item among everything, and never guesses", () => {
+  it("takes the number on a thing for the thing, and never guesses when the words can mean two", () => {
     const rows = trayRows([chip("text", { mime: "text/plain" }), chip("a"), chip("b")], [ref("h1")]);
-    expect(rowMeant(rows, { trayPosition: 2, trayThing: "picture" })?.key).toBe("b");
-    expect(rowMeant(rows, { trayPosition: 2, trayThing: "item" })?.key).toBe("a");
-    expect(rowMeant(rows, { trayPosition: -1 })?.key).toBe("h1");
-    expect(rowMeant(rows, { trayPosition: 9 })).toBeUndefined();
-    expect(rowMeant(rows, {})).toBeUndefined();
-    expect(rowMeant(rows.slice(0, 1), {})?.key).toBe("text");
+    const meant = (command: Parameters<typeof rowsMeant>[1], among = rows) => rowsMeant(among, command).map(({ key }) => key);
+    expect(meant({ trayPosition: 2, trayThing: "item" })).toEqual(["a"]);
+    expect(meant({ trayPosition: -1 })).toEqual(["h1"]);
+    expect(meant({ trayPosition: 9 })).toEqual([]);
+    expect(meant({})).toEqual([]);
+    expect(meant({}, rows.slice(0, 1))).toEqual(["text"]);
+    // "Picture 2" is the one with a 2 on it.
+    expect(meant({ trayPosition: 2, trayThing: "picture", trayNumbered: true })).toEqual(["a"]);
+    // "The second picture" is that one or the second of the pictures.
+    expect(meant({ trayPosition: 2, trayThing: "picture" })).toEqual(["a", "b"]);
+    // "Picture 1" has a 1 on a text beside it: the text, or the first of the pictures.
+    expect(meant({ trayPosition: 1, trayThing: "picture", trayNumbered: true })).toEqual(["text", "a"]);
+    // "The first picture" is no text.
+    expect(meant({ trayPosition: 1, trayThing: "picture" })).toEqual(["a"]);
+    expect(meant({ trayPosition: -1, trayThing: "picture" })).toEqual(["h1"]);
+    // One thing it can be is not a guess, and pictures alone are counted as they are numbered.
+    expect(meant({ trayPosition: 2, trayThing: "picture", trayNumbered: true }, trayRows([chip("a"), chip("pdf", { mime: "application/pdf" })], []))).toEqual(["pdf"]);
+    expect(meant({ trayPosition: 2, trayThing: "picture" }, trayRows([chip("a"), chip("b")], []))).toEqual(["b"]);
+    expect(meant({ trayPosition: 2, trayThing: "picture" }, trayRows([chip("a"), chip("pdf", { mime: "application/pdf" })], []))).toEqual([]);
   });
 
   it("names each application once", () => {
@@ -85,8 +98,8 @@ describe("a tray command", () => {
   it("reaches the one tray with the place it named, and says what the tray answered", async () => {
     const asked: unknown[] = [];
     const host = { tray: async (command: unknown) => (asked.push(command), "Đã bỏ") } as unknown as AppIntentHost;
-    expect(await runAppIntent(decision({ kind: "tray.remove", trayPosition: 2, trayThing: "picture" }), host)).toEqual({ ran: true, say: "Đã bỏ" });
-    expect(asked).toEqual([{ kind: "tray.remove", trayPosition: 2, trayThing: "picture" }]);
+    expect(await runAppIntent(decision({ kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }), host)).toEqual({ ran: true, say: "Đã bỏ" });
+    expect(asked).toEqual([{ kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }]);
   });
 
   it("is refused in words where there is no tray, and when an agent asks", async () => {

@@ -18,12 +18,12 @@ import type { LocaleChoice } from "../i18n/locale.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 import type { AddedFile, AttachmentComposerState } from "../use-attachment-composer.ts";
 import { useDesktopContext } from "../use-desktop-context.ts";
-import { rememberTray, rowMeant, rowsWhenSaid, trayRows, type DrawnTray, type TrayRow } from "./tray-rows.ts";
+import { rememberTray, rowsMeant, rowsWhenSaid, trayRows, type DrawnTray, type TrayRow } from "./tray-rows.ts";
 
 type Translate = (key: MessageKey) => string;
 
 /** One of the tray's five commands, however it was given: a press, a key, a typed line or a sentence. */
-export type TrayCommand = Pick<AppIntent, "trayPosition" | "trayThing"> & { kind: TrayIntentKind; key?: string };
+export type TrayCommand = Pick<AppIntent, "trayPosition" | "trayThing" | "trayNumbered"> & { kind: TrayIntentKind; key?: string };
 
 /** What the last thing the person did came to, said once in the tray. */
 export type TrayOutcome =
@@ -56,6 +56,8 @@ export interface ContextTray {
   accept: (status: DesktopContextStatus) => void;
   /** Everything in the tray, in the order it is drawn and counted. */
   rows: readonly TrayRow[];
+  /** The number drawn on a thing, which is what it is called by. A thing alone in the tray has none. */
+  numberOf: (key: string) => number | undefined;
   /** How many things a page says its tray holds, which is all anybody outside the page is told. */
   count: number;
   outcome: TrayOutcome | undefined;
@@ -232,9 +234,19 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
       // Attaching right after the summon key can be said before what it brought is drawn. It is then about what came.
       const about = said.length === 0 && command.kind === "tray.attach" ? rows : said.flatMap(({ now: row }) => (row === undefined ? [] : [row]));
       const named = command.key !== undefined || command.trayPosition !== undefined;
-      const place = command.key === undefined ? rowMeant(said.map(({ then }) => then), command) : undefined;
-      const meant = command.key === undefined ? said.find(({ then }) => then === place)?.now : rows.find((row) => row.key === command.key);
-      if (about.length === 0 || (place !== undefined && meant === undefined)) throw new Error(t("tray.refused.changed"));
+      const places = command.key === undefined ? rowsMeant(said.map(({ then }) => then), command) : [];
+      const found = places.map((place) => said.find(({ then }) => then === place)?.now);
+      if (about.length === 0 || found.includes(undefined)) throw new Error(t("tray.refused.changed"));
+      const [first, second] = found;
+      if (first !== undefined && second !== undefined && command.kind !== "tray.clear") {
+        const [one, other] = [rows.indexOf(first) + 1, rows.indexOf(second) + 1];
+        const saying = t(`tray.say.${command.kind.slice("tray.".length) as "attach" | "remove" | "pin" | "unpin"}`);
+        throw new Error(fillMessage(t("tray.ask.which"), {
+          first: one, firstName: rowName(t, first), sayFirst: fillMessage(saying, { number: one }),
+          second: other, secondName: rowName(t, second), saySecond: fillMessage(saying, { number: other }),
+        }));
+      }
+      const meant = command.key === undefined ? first : rows.find((row) => row.key === command.key);
       if (named && meant === undefined) throw new Error(fillMessage(t("tray.refused.nothingThere"), { count: rows.length }));
       const drop = async (gone: readonly TrayRow[]): Promise<void> => {
         for (const row of gone) {
@@ -327,6 +339,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
     status,
     accept,
     rows,
+    numberOf: useCallback((key) => (rows.length > 1 ? rows.findIndex((row) => row.key === key) + 1 || undefined : undefined), [rows]),
     count: Math.min(rows.length, TRAY_ITEMS_MAX),
     outcome,
     working: working > 0,

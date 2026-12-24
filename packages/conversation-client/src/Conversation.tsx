@@ -1031,6 +1031,7 @@ export function Conversation({
           setDragging={setDragging}
           addFiles={addFiles}
           chips={chips}
+          chipNumber={contextTray.numberOf}
           chipsKept={chipsKept}
           onMoveChip={selectedFiles === undefined ? (id, by) => dispatchChips({ type: "move", id, by }) : undefined}
           onPinChip={(id, pinned) => void pressTray({ kind: pinned ? "tray.pin" : "tray.unpin", key: id })}

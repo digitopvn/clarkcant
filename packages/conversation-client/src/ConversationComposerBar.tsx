@@ -39,6 +39,8 @@ export interface ConversationComposerBarProps {
    */
   destination?: UploadDestination | undefined;
   chips: readonly AttachmentChip[];
+  /** The number drawn on a file, the same one its row in the context tray has. Without it, its place in the list. */
+  chipNumber?: ((id: string) => number | undefined) | undefined;
   /** The files are still here because a command answered the last message, and commands carry no files. */
   chipsKept?: boolean;
   onMoveChip?: ((id: string, by: -1 | 1) => void) | undefined;
@@ -103,8 +105,8 @@ export async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<str
 }
 
 function AttachmentList({
-  chips, onMoveChip, onPinChip, onRemoveChip, composerInput, preview, onEdit, onPickAgain,
-}: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onPinChip" | "onRemoveChip" | "composerInput"> & {
+  chips, chipNumber, onMoveChip, onPinChip, onRemoveChip, composerInput, preview, onEdit, onPickAgain,
+}: Pick<ConversationComposerBarProps, "chips" | "chipNumber" | "onMoveChip" | "onPinChip" | "onRemoveChip" | "composerInput"> & {
   preview: (id: string) => string | undefined;
   onEdit: (chip: AttachmentChip) => void;
   onPickAgain: (chip: AttachmentChip) => void;
@@ -127,9 +129,10 @@ function AttachmentList({
         {chips.map((chip, index) => {
           const url = chip.localImage === undefined ? undefined : preview(chip.id);
           const position = fillMessage(t("composer.attachments.position"), { index: index + 1, count: chips.length });
+          const number = chipNumber === undefined ? (chips.length > 1 ? index + 1 : undefined) : chipNumber(chip.id);
           return (
             <li key={chip.id} className="cc-tray-chip" data-attachment-chip={chip.filename} data-attachment-state={chip.state}>
-              {chips.length > 1 && <span className="cc-chip-index" aria-hidden="true">{index + 1}</span>}
+              {number !== undefined && <span className="cc-chip-index" aria-hidden="true">{number}</span>}
               {url !== undefined && (
                 <img className="cc-chip-preview" src={url} alt="" draggable={false} onError={(event) => { event.currentTarget.hidden = true; }} />
               )}
@@ -288,6 +291,7 @@ export function ConversationComposerBar({
   addFiles,
   destination,
   chips,
+  chipNumber,
   chipsKept = false,
   onMoveChip,
   onPinChip,
@@ -470,7 +474,7 @@ export function ConversationComposerBar({
           {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>
             {t(!chips.some(canEditPhoto) && chips.some(onItsWay) ? "photo.uploadFirst" : "photo.choose")}
           </p>}
-          <AttachmentList chips={chips} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onPinChip={onPinChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
+          <AttachmentList chips={chips} chipNumber={chipNumber} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onPinChip={onPinChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
             onPickAgain={(chip) => {
               pickingFor.current = chip.id;
               attachmentInput.current?.click();
