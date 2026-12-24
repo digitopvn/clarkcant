@@ -59,7 +59,8 @@ describe("catalog fixtures", () => {
   });
 
   it("has every sample in English too, still valid and still the same sample", () => {
-    const vietnamese = /[\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9]|[^\u0000-\u007f\u2013\u2026\u20ab]/u;
+    // Plain letters, and the dash, ellipsis and currency sign the samples use.
+    const vietnamese = /[^\p{ASCII}\u2013\u2026\u20ab]/u;
     const left: string[] = [];
     const invalid: string[] = [];
     for (const entry of libraryEntries()) {

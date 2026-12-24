@@ -7,6 +7,7 @@ import type { SurfacePhase } from "@clarkcant/contracts";
 import { monoFontStack } from "@clarkcant/design-tokens";
 
 import type { GatewayClient } from "./api.ts";
+import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { refusalReason, refusalSentence } from "./node-view-refusal.ts";
 import { LiveNote, PhaseBadge } from "./surface-status.tsx";
@@ -20,6 +21,7 @@ import {
   type TerminalServerFrame,
   chooseShare,
   formatShare,
+  PlainTerminalAddressError,
   renderPiEntry,
 } from "./terminal-socket.ts";
 
@@ -460,7 +462,7 @@ function LiveTerminal({
             return;
           case "session-entries":
             if (frame.initial && frame.entries.length === 0) term.write(`${tRef.current("blocks.terminal.sessionEmpty")}\r\n`);
-            for (const entry of frame.entries) term.write(renderPiEntry(entry));
+            for (const entry of frame.entries) term.write(renderPiEntry(entry, tRef.current));
             return;
           case "error":
             if (frame.code === "TERMINAL_GONE") {
@@ -477,12 +479,16 @@ function LiveTerminal({
       try {
         connection = client.openTerminalSocket({
           onFrame,
-          onClose: (reason) => {
-            if (!disposed) setPhase({ kind: "disconnected", reason });
+          onClose: (reason, code) => {
+            const said = reason === "" ? fillMessage(tRef.current("blocks.terminal.closed"), { code }) : reason;
+            if (!disposed) setPhase({ kind: "disconnected", reason: said });
           },
         });
       } catch (error) {
-        setPhase({ kind: "disconnected", reason: error instanceof Error ? error.message : String(error) });
+        const reason = error instanceof PlainTerminalAddressError
+          ? fillMessage(tRef.current("blocks.terminal.needsHttps"), { host: error.host })
+          : error instanceof Error ? error.message : String(error);
+        setPhase({ kind: "disconnected", reason });
         return;
       }
       connectionRef.current = connection;
@@ -549,7 +555,7 @@ function LiveTerminal({
     const decided = chooseShare({ selection: term.getSelection(), commands: inSession ? [] : commands, screen: screenText(term) });
     const shownTitle = viewing.kind === "own" ? title : viewing.title;
     const shownCwd = viewing.kind === "own" ? cwd : viewing.kind === "terminal" ? (info?.cwd ?? "") : "";
-    const message = formatShare(decided, { title: shownTitle, cwd: shownCwd });
+    const message = formatShare(decided, { title: shownTitle, cwd: shownCwd }, t);
     if (message !== "") share({ text: message });
   };
 
