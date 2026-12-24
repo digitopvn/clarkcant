@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
-  readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
+  accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync,
+  readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -45,6 +45,12 @@ const LEFT_OUT: ReadonlySet<string> = new Set([
   "web-sessions.seal",
 ]);
 
+const BEFORE = "before-restore-";
+const RESTORING = "restoring-";
+
+/** What a restore leaves in the data folder itself when `backups` is on another disk. It belongs to no copy either. */
+const isLeftByRestore = (path: string): boolean => path.startsWith(BEFORE) || path.startsWith(RESTORING);
+
 export interface CopiedFile {
   /** Below the data folder, with forward slashes. */
   path: string;
@@ -80,6 +86,7 @@ export type DataFolderProblem =
   /** In bytes: what the copy needs where it would be made, and what is free there. */
   | { why: "no-space"; folder: string; needs: number; free: number }
   | { why: "in-use"; dataDir: string }
+  | { why: "other-account"; dataDir: string }
   | { why: "not-found"; folder: string }
   | { why: "damaged"; folder: string; problems: string[] }
   | { why: "newer"; found: number; supported: number };
@@ -98,6 +105,11 @@ export function backupsFolder(dataDir: string): string {
   return join(dataDir, BACKUPS);
 }
 
+/** Whether a folder is where a node keeps its data, or kept it: also when part of it is damaged or gone. */
+export function holdsNodeData(dataDir: string): boolean {
+  return [DATABASE, IDENTITY, BACKUPS].some((name) => existsSync(join(dataDir, name)));
+}
+
 /** A name such as 2026-12-24T13-30-05Z, which every file system takes and which sorts by time. */
 function stampOf(at: string): string {
   return at.replace(/\.\d+/, "").replaceAll(":", "-");
@@ -110,23 +122,53 @@ function freeName(parent: string, wanted: string): string {
   }
 }
 
-const isMissing = (cause: unknown): boolean => (cause as NodeJS.ErrnoException).code === "ENOENT";
+const codeOf = (cause: unknown): string | undefined => (cause as NodeJS.ErrnoException).code;
+const isMissing = (cause: unknown): boolean => codeOf(cause) === "ENOENT";
+const isForbidden = (cause: unknown): boolean => codeOf(cause) === "EACCES" || codeOf(cause) === "EPERM";
 const wordsOf = (cause: unknown): string => (cause instanceof Error ? cause.message : String(cause));
 
-/** Everything below a folder except what is left out. A folder that goes away meanwhile has nothing in it. */
-function* walk(root: string, below = ""): Generator<{ path: string; entry: Dirent }> {
+/** Set a mode where there are modes. A disk without them, such as a Windows one in WSL, may refuse, and has none to set. */
+function setMode(path: string, mode: number): void {
+  try {
+    chmodSync(path, mode);
+  } catch (cause) {
+    if (!isForbidden(cause) && codeOf(cause) !== "ENOTSUP") throw cause;
+  }
+}
+
+type Found = { path: string; kind: "file" | "link" | "closed" | "other" };
+
+function kindOf(entry: Pick<Dirent, "isDirectory" | "isFile" | "isSymbolicLink">): Found["kind"] | "folder" {
+  return entry.isDirectory() ? "folder" : entry.isFile() ? "file" : entry.isSymbolicLink() ? "link" : "other";
+}
+
+/**
+ * Everything below a folder except what is left out. A folder that goes away meanwhile has nothing in it, and one this
+ * account may not read is named instead of ending the whole copy.
+ *
+ * A link right in the data folder is followed: that is how a person keeps `blobs` on a larger disk, and it is the node's
+ * all the same. One further down is part of what the node keeps, and stays a link.
+ */
+function* walk(root: string, below = ""): Generator<Found> {
   let entries: Dirent[];
   try {
     entries = readdirSync(join(root, below), { withFileTypes: true });
   } catch (cause) {
     if (isMissing(cause)) return;
-    throw cause;
+    if (below === "" || !isForbidden(cause)) throw cause;
+    yield { path: below, kind: "closed" };
+    return;
   }
   for (const entry of entries) {
     const path = below === "" ? entry.name : `${below}/${entry.name}`;
-    if (LEFT_OUT.has(path)) continue;
-    if (entry.isDirectory()) yield* walk(root, path);
-    else yield { path, entry };
+    if (LEFT_OUT.has(path) || isLeftByRestore(path)) continue;
+    let kind = kindOf(entry);
+    if (kind === "link" && below === "") {
+      const leadsTo = statSync(join(root, path), { throwIfNoEntry: false });
+      if (leadsTo !== undefined) kind = kindOf(leadsTo);
+    }
+    if (kind === "folder") yield* walk(root, path);
+    else yield { path, kind };
   }
 }
 
@@ -146,7 +188,7 @@ function copyFile(source: string, target: string): { bytes: number; digest: stri
         hash.update(part);
         bytes += read;
       }
-      if ((fstatSync(from).mode & 0o100) !== 0) chmodSync(target, 0o700);
+      if ((fstatSync(from).mode & 0o100) !== 0) setMode(target, 0o700);
       return { bytes, digest: `sha256:${hash.digest("hex")}` };
     } finally {
       closeSync(to);
@@ -216,7 +258,7 @@ function refuseWithoutSpace(dataDir: string, parent: string, beforeUpdate: boole
   if (free === undefined) return;
   const database = [DATABASE, `${DATABASE}-wal`].reduce((sum, name) => sum + sizeOf(join(dataDir, name)), 0);
   let files = 0;
-  for (const { path, entry } of walk(dataDir)) if (entry.isFile()) files += sizeOf(join(dataDir, ...path.split("/")));
+  for (const { path, kind } of walk(dataDir)) if (kind === "file") files += sizeOf(join(dataDir, ...path.split("/")));
   // The step that follows may write every page of the database once more before the old ones are let go.
   const needs = files + database * (beforeUpdate ? 2 : 1);
   if (free < needs) throw new DataFolderError({ why: "no-space", folder: parent, needs, free });
@@ -261,8 +303,10 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false }: B
     mkdirSync(parent, { recursive: true, mode: 0o700 });
     const name = freeName(parent, `${beforeUpdate ? BEFORE_UPDATE : ""}${stampOf(createdAt)}`);
     // Named as unfinished until everything is in it, so a copy that was cut off is never taken for one.
-    partial = join(parent, `${name}.partial`);
-    mkdirSync(partial, { mode: 0o700 });
+    const unfinished = join(parent, `${name}.partial`);
+    mkdirSync(unfinished, { mode: 0o700 });
+    // Set once it is this copy's own: the one of a copy made at the same moment is not for this one to clear away.
+    partial = unfinished;
 
     // The database first: a file it names is only ever removed later, never still to come.
     const db = openDatabase({ path: join(dataDir, DATABASE) });
@@ -272,17 +316,21 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false }: B
     } finally {
       db.close();
     }
-    for (const file of ["backup.sqlite", MANIFEST]) chmodSync(join(partial, file), 0o600);
+    for (const file of ["backup.sqlite", MANIFEST]) setMode(join(partial, file), 0o600);
+    // Asked now, while there is something to do about it, and not on the day the copy is needed.
+    const { problems } = verifyBackup(partial);
+    if (problems.length > 0) throw new Error(problems.join("; "));
 
     const files: CopiedFile[] = [];
     const links: DataFolderManifest["links"] = [];
     const unread: string[] = [];
-    for (const { path, entry } of walk(dataDir)) {
+    for (const { path, kind } of walk(dataDir)) {
       const source = join(dataDir, ...path.split("/"));
       const target = join(partial, FILES, ...path.split("/"));
       try {
-        if (entry.isSymbolicLink()) links.push({ path, to: readlinkSync(source) });
-        else if (entry.isFile()) {
+        if (kind === "closed") unread.push(path);
+        else if (kind === "link") links.push({ path, to: readlinkSync(source) });
+        else if (kind === "file") {
           let copied = copyFile(source, target);
           if (path.startsWith("sessions/") && path.endsWith(".jsonl") && dropHalfLine(target)) {
             copied = { bytes: readFileSync(target).byteLength, digest: digestOfFile(target) };
@@ -291,8 +339,7 @@ export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false }: B
         }
       } catch (cause) {
         if (isMissing(cause)) continue;
-        const { code } = cause as NodeJS.ErrnoException;
-        if (path === IDENTITY || (code !== "EACCES" && code !== "EPERM")) throw cause;
+        if (path === IDENTITY || !isForbidden(cause)) throw cause;
         rmSync(target, { force: true });
         unread.push(path);
       }
@@ -345,7 +392,8 @@ function readManifest(folder: string): DataFolderManifest | undefined {
 export function namesInBackups(dataDir: string, startingWith = ""): string[] {
   try {
     return readdirSync(backupsFolder(dataDir)).filter((name) => name.startsWith(startingWith));
-  } catch {
+  } catch (cause) {
+    if (!isMissing(cause) && codeOf(cause) !== "ENOTDIR") throw cause;
     return [];
   }
 }
@@ -368,8 +416,9 @@ export function findDataFolderBackup(dataDir: string, named: string): string {
   return basename(named) === named && existsSync(own) ? own : resolve(named);
 }
 
+/** A backslash is part of a name everywhere but on Windows, where it separates folders. */
 const staysInside = (path: unknown): path is string =>
-  typeof path === "string" && path !== "" && !isAbsolute(path) && !path.includes("\\") && !path.split("/").some((part) => part === "" || part === "." || part === "..");
+  typeof path === "string" && path !== "" && !isAbsolute(path) && (process.platform !== "win32" || !path.includes("\\")) && !path.split("/").some((part) => part === "" || part === "." || part === "..");
 
 function inspect(folder: string): { manifest: DataFolderManifest; problems: string[] } {
   const manifest = readManifest(folder);
@@ -437,6 +486,44 @@ export function dataFolderInUse(dataDir: string): boolean {
   }
 }
 
+/**
+ * Whether the data is another account's. What is put back belongs to whoever runs this and to nobody else, so that
+ * account's node could no longer open it; and without a way into the database nobody can tell whether it is in use.
+ */
+function isAnotherAccounts(dataDir: string): boolean {
+  const me = process.getuid?.();
+  if (me === undefined) return false;
+  const held = [DATABASE, IDENTITY, ""].map((name) => join(dataDir, name)).find((path) => existsSync(path));
+  if (held === undefined || statSync(held).uid === me) return false;
+  if (me === 0) return true;
+  try {
+    accessSync(held, constants.R_OK | constants.W_OK);
+    return false;
+  } catch {
+    return true;
+  }
+}
+
+/**
+ * An empty folder to put things together in, from where they move into the data folder in one step: in its `backups`, or
+ * in the data folder itself when `backups` is on another disk, which nothing can be moved to or from.
+ */
+function stage(dataDir: string, stamp: string): string {
+  const backups = backupsFolder(dataDir);
+  mkdirSync(backups, { recursive: true, mode: 0o700 });
+  const name = `${freeName(backups, `${RESTORING}${stamp}`)}.partial`;
+  const made = join(dataDir, name);
+  mkdirSync(made, { mode: 0o700 });
+  try {
+    renameSync(made, join(backups, name));
+    return join(backups, name);
+  } catch (cause) {
+    if (codeOf(cause) === "EXDEV") return made;
+    rmSync(made, { recursive: true, force: true });
+    throw cause;
+  }
+}
+
 export interface RestoredDataFolder {
   backup: DataFolderBackup;
   dataDir: string;
@@ -453,19 +540,17 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
   const { manifest, problems } = inspect(folder);
   if (problems.length > 0) throw new DataFolderError({ why: "damaged", folder, problems });
   refuseNewer(folder, manifest.schemaVersion);
+  if (isAnotherAccounts(dataDir)) throw new DataFolderError({ why: "other-account", dataDir: resolve(dataDir) });
   const refuseInUse = (): void => {
     if (dataFolderInUse(dataDir)) throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
   };
   refuseInUse();
 
-  const backups = backupsFolder(dataDir);
   const moved: { from: string; to: string }[] = [];
   let staged: string | undefined;
   try {
-    mkdirSync(backups, { recursive: true, mode: 0o700 });
     const stamp = stampOf(now());
-    staged = join(backups, `${freeName(backups, `restoring-${stamp}`)}.partial`);
-    mkdirSync(staged, { mode: 0o700 });
+    staged = stage(dataDir, stamp);
     const { digest } = copyFile(join(folder, "backup.sqlite"), join(staged, DATABASE));
     if (digest !== manifest.digest) throw new Error("the copied database is not the one that was checked");
     for (const file of manifest.files) {
@@ -478,8 +563,9 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
       symlinkSync(to, link);
     }
 
-    const before = join(backups, freeName(backups, `before-restore-${stamp}`));
-    const present = readdirSync(dataDir).filter((name) => name !== BACKUPS);
+    const beside = dirname(staged);
+    const before = join(beside, freeName(beside, `${BEFORE}${stamp}`));
+    const present = readdirSync(dataDir).filter((name) => name !== BACKUPS && !isLeftByRestore(name));
     refuseInUse();
     if (present.length > 0) mkdirSync(before, { mode: 0o700 });
     const move = (from: string, to: string): void => {

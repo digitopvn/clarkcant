@@ -141,10 +141,12 @@ function ScreenshotReview({ taskId, cardId, shots, readme, pricing, actions, t, 
   const toggle = useRef<HTMLButtonElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
   const secondButton = useRef<HTMLButtonElement>(null);
+  const readmeButton = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (stage === "attaching" && receipt && receipt !== "attaching") {
       if (document.activeElement === secondButton.current ||
+        document.activeElement === readmeButton.current ||
         (receipt !== "declined" && document.activeElement === attachButton.current)) toggle.current?.focus();
       setPendingPair(undefined);
       setStage(receipt === "declined" ? "declined" : "closed");
@@ -254,7 +256,7 @@ function ScreenshotReview({ taskId, cardId, shots, readme, pricing, actions, t, 
     } catch (cause) {
       if (controller.signal.aborted) return;
       setPendingPair(undefined);
-      if (document.activeElement === attachButton.current || document.activeElement === secondButton.current) toggle.current?.focus();
+      if ([attachButton, secondButton, readmeButton].some((button) => document.activeElement === button.current)) toggle.current?.focus();
       if (pair && rejected) {
         record(rejected, failure(cause));
         setStage("open");
@@ -323,7 +325,12 @@ function ScreenshotReview({ taskId, cardId, shots, readme, pricing, actions, t, 
           {message && <span id={explanation}>{message}</span>}
         </LiveNote>
         {readme !== undefined && actions.sendWithFiles && onlyThese && !placing && (
-          <button type="button" className="cc-action" data-website-readme="" aria-disabled={actions.replying} onClick={() => { if (!actions.replying) setPlacing(true); }}>
+          <button type="button" className="cc-action" data-website-readme="" aria-disabled={actions.replying} onClick={() => {
+            if (actions.replying) return;
+            // This button is gone at once, and the one beside it stays.
+            toggle.current?.focus();
+            setPlacing(true);
+          }}>
             {fillMessage(t("blocks.website.readme"), { project: readme })}
           </button>
         )}
@@ -367,7 +374,8 @@ function ScreenshotReview({ taskId, cardId, shots, readme, pricing, actions, t, 
         </>
       )}
       {open && !pair && <div ref={single}>{image(selected[0]!, t("blocks.website.alt"))}</div>}
-      {open && !inDraft && (
+      {/* Stays until focus has moved off a button in it: a removed button drops the keyboard at the top of the page. */}
+      {open && (!inDraft || stage === "attaching") && (
         <div className="cc-card-actions">
           {pair && both && (
             <button type="button" className="cc-action" data-website-swap="" aria-disabled={busy} onClick={() => edit("swap")}>
@@ -396,10 +404,11 @@ function ScreenshotReview({ taskId, cardId, shots, readme, pricing, actions, t, 
               {t(both ? "blocks.website.pairAttach" : "blocks.website.attach")}
             </button>
           )}
-          {readme !== undefined && actions.sendWithFiles && canAttach && !actions.replying && actions.chips.length === 0 && (
+          {readme !== undefined && actions.sendWithFiles && ((placing && busy) || (canAttach && !actions.replying && actions.chips.length === 0)) && (
             <button
-              type="button" className="cc-action" data-website-readme="" aria-describedby={explanation}
+              ref={readmeButton} type="button" className="cc-action" data-website-readme="" aria-describedby={explanation} aria-disabled={busy}
               onClick={() => {
+                if (busy) return;
                 setPlacing(true);
                 void attach();
               }}

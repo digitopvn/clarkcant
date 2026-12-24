@@ -361,9 +361,11 @@ test("a picture picked in a composed gallery reaches the carousel beside it, the
   }
 });
 
-async function surveyHistory(page: Page, request = "bố cục bản đồ"): Promise<Locator> {
+/** `recorded` is how many the conversation holds already: they are painted after the app says it is ready. */
+async function surveyHistory(page: Page, request = "bố cục bản đồ", recorded = 0): Promise<Locator> {
   await openApp(page);
   const snapshots = page.locator("[data-widget-instance][data-snapshot]").filter({ has: page.locator("[data-layout-root] [data-map-viewport]") });
+  await expect.poll(() => snapshots.count(), { timeout: 30_000 }).toBeGreaterThanOrEqual(recorded);
   const before = await snapshots.count();
   await say(page, request);
   await expect(snapshots).toHaveCount(before + 1, { timeout: 30_000 });
@@ -495,7 +497,7 @@ test.describe("a map linked to survey costs", () => {
       expect(imported.ok()).toBe(true);
     }
 
-    const history = await surveyHistory(page, "bố cục bản đồ ảnh");
+    const history = await surveyHistory(page, "bố cục bản đồ ảnh", 1);
     const savedRows = (view: Locator) => view.locator("[data-slot=table][data-availability=cached] tbody tr");
     await expect(savedRows(history)).toHaveText([/Vé tàu.*350\.000 ₫/u, /Thuê xe.*250\.000 ₫/u]);
 

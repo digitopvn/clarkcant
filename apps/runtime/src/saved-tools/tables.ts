@@ -153,13 +153,15 @@ function besideOwnNumber(expression: CompositionExpression, shifted: (node: Comp
  *
  * Money that stays in its own currency takes every formula and total made from it along. Where a formula would then put
  * two units together, or an amount written into the formula beside money in another one, there is no honest number to
- * show, so that is a reason the data does not fit and the person gives a rate instead.
+ * show, so that is a reason the data does not fit and the person gives a rate instead. The same goes for a control that
+ * keeps the rows from or up to an amount: "up to 200" was said in the old unit.
  */
 export function tablesInUnits(
   data: CompositionDataSpec,
   sources: NonNullable<SurfaceCompositionSpec["tableSources"]>,
   inputs: SavedToolRecipe["inputs"],
   units: (inputId: string) => ReadonlyMap<string, SavedToolUnit> | undefined,
+  ranges: readonly { table: string; field: string }[] = [],
 ): { data: CompositionDataSpec; problems: string[] } {
   const problems: string[] = [];
   const shifts = new Map<string, Shift>();
@@ -220,6 +222,11 @@ export function tablesInUnits(
   for (const transform of data.transforms ?? []) {
     for (const expression of [transform.where, ...transform.set.map((set) => set.to)]) if (expression !== undefined) check(transform.name, transform.table, expression);
   }
+  for (const { table, field } of ranges) {
+    const shift = behind(table, { field }).find(moved);
+    const label = data.tables.find((entry) => entry.key === table)?.columns.find((column) => column.key === field)?.label ?? field;
+    if (shift !== undefined) problems.push(`a control narrows "${label}" by an amount in ${unitLabel(shift.was)}, so amounts in ${unitLabel(shift.now)} need a rate`);
+  }
   return { data: { ...data, tables }, problems: [...new Set(problems)] };
 }
 
@@ -238,7 +245,9 @@ export function fillTables(request: {
   const { recipe, composition, filled } = request;
   const { data, tableSources = [] } = composition;
   if (data === undefined) return { ok: true };
-  const inUnits = tablesInUnits(data, tableSources, recipe.inputs, (inputId) => filled.get(inputId)?.units);
+  const ranges = (composition.graph?.feed ?? []).flatMap((feed) => (feed.op !== "filter-range" ? []
+    : (composition.sections.find((section) => section.sectionId === feed.sectionId)?.rowsFrom?.tables ?? []).map((table) => ({ table, field: feed.field }))));
+  const inUnits = tablesInUnits(data, tableSources, recipe.inputs, (inputId) => filled.get(inputId)?.units, ranges);
   if (inUnits.problems.length > 0) return { ok: false, problems: inUnits.problems };
   const rows: Record<string, FilledInput["rows"]> = {};
   const sources: CompiledTables["sources"] = [];

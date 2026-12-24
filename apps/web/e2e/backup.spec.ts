@@ -51,3 +51,13 @@ test("Settings backs up what Clark keeps, from the keyboard, and shows the way b
   const again = await openBackups(page);
   await expect(again.locator("[data-backup-newest]")).toHaveAttribute("data-backup-newest", newest ?? "");
 });
+
+test("a backup whose answer was lost is not called a failure while the node goes on making it", async ({ page }) => {
+  await page.route(`${GATEWAY}/backups`, async (route) => {
+    if (route.request().method() === "POST") return route.abort("connectionreset");
+    return route.fulfill({ json: { dataDir: DATA_DIR, making: true, backups: [] } });
+  });
+  const section = await openBackups(page);
+  await section.locator("[data-back-up='true']").click();
+  await expect(section.locator("[data-backup-outcome='running']")).not.toBeEmpty();
+});

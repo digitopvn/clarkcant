@@ -47,6 +47,8 @@ const COLOURED = /(?:^| )(?:mau \S+|do|xanh|xanh la|xanh duong|vang|tim|hong|cam
 
 /** These say nothing about which thing is meant. Any other word around a name does: "xóa trong bảng giá" is not the table. */
 const AROUND_A_NAME = new Set("cai chiec tam buc con cuon nhung cac mot muc cua toi minh tui the a an my our of item items one ones".split(" "));
+/** Between a kind of thing and what it is called: "ghi chú về khách mời", "the note about the trip". */
+const ABOUT = new Set(["ve", "about"]);
 const wordsIn = (text: string | null): string[] => foldRecallText(text ?? "").split(" ").filter(Boolean);
 /**
  * Whether this is how somebody would call it: its kind with some of its name, its name from the start, or most of it.
@@ -56,9 +58,10 @@ export function callsIt(named: string, { title, name }: RecallCandidate): boolea
   const { terms } = readRecallQuery(named);
   const answered = new Set(terms.flatMap((term) => term.words));
   const own = [title, name].map(wordsIn);
-  if (!wordsIn(named).every((word) => answered.has(word) || own.some((words) => words.includes(word)) || AROUND_A_NAME.has(word))) return false;
+  const ofAKind = terms.some((term) => term.looks.length > 0);
+  if (!wordsIn(named).every((word) => answered.has(word) || own.some((words) => words.includes(word)) || AROUND_A_NAME.has(word) || (ofAKind && ABOUT.has(word)))) return false;
   const [first] = terms;
-  return terms.some((term) => term.looks.length > 0) || own.some((words) => words.length > 0 && (words[0] === first?.words[0] || answered.size >= (2 / 3) * words.length));
+  return ofAKind || own.some((words) => words.length > 0 && (words[0] === first?.words[0] || answered.size >= (2 / 3) * words.length));
 }
 
 /** `beyond` are the things of the canvas that are out of sight. They are found by name, and by nothing else. */

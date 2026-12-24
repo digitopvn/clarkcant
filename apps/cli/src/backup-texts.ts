@@ -8,7 +8,9 @@ export interface BackupTexts {
   usage: string;
   made(backup: DataFolderBackup, own: boolean, command: CommandLine): string;
   unread(paths: readonly string[]): string;
-  setupKeys: string;
+  whichFolder(folders: readonly string[]): string;
+  noFolder(places: readonly string[]): string;
+  setupKeys(file: string): string;
   list(backups: readonly DataFolderBackup[], command: CommandLine): string;
   sound(backup: DataFolderBackup): string;
   restored(restored: RestoredDataFolder, command: CommandLine): string;
@@ -45,13 +47,17 @@ const EN: BackupTexts = {
       "",
       `To go back to it, stop Clark and run: ${command(`backup restore ${own ? backup.name : backup.folder}`)}`,
     ].join("\n"),
-  unread: (paths) => `These files could not be read, so they are not in it:\n${some(paths)}`,
-  setupKeys: "The keys you gave during setup are in the .env file of this checkout, which is not in it. Copy that file yourself.",
+  unread: (paths) => `These could not be read when the copy was made, so they are not in it:\n${some(paths)}`,
+  whichFolder: (folders) => `Clark keeps data in more than one folder here. Say which one you mean with --data-dir. Nothing was changed.\n${some(folders)}`,
+  noFolder: (places) => `Clark has no data here yet. Say which folder to put the copy in with --data-dir: the one Clark starts with. These are the usual ones:\n${some(places)}`,
+  setupKeys: (file) => `The keys you gave during setup are in ${file}, which is not in the backup. Copy that file yourself.`,
   list: (backups, command) =>
     backups.length === 0
       ? `No backup yet. Make one with: ${command("backup")}`
       : backups.map((backup) => `${backup.name}  ${when(backup.createdAt, "en")}  ${size(backup.bytes, "en")}  database version ${String(backup.schemaVersion)}`).join("\n"),
-  sound: (backup) => `${backup.folder} is complete and can be put back (${size(backup.bytes, "en")}, made ${when(backup.createdAt, "en")}).`,
+  sound: (backup) =>
+    `${backup.folder} ${backup.unread.length === 0 ? "is complete and can be put back" : "can be put back, but does not hold everything"} ` +
+    `(${size(backup.bytes, "en")}, made ${when(backup.createdAt, "en")}).`,
   restored: ({ backup, dataDir, before }, command) =>
     [
       `Clark's data in ${dataDir} is as it was at ${when(backup.createdAt, "en")}.`,
@@ -66,6 +72,8 @@ const EN: BackupTexts = {
         return `${problem.folder} is inside Clark's own data, so the copy would copy itself. Choose a folder somewhere else.`;
       case "in-use":
         return `Clark is still running on ${problem.dataDir}. Stop it, then run this again. Nothing was changed.`;
+      case "other-account":
+        return `the data in ${problem.dataDir} belongs to another account of this computer, which could not open what this one puts back. Run this as that account. Nothing was changed.`;
       case "not-found":
         return `${problem.folder} is not a backup made with this command. See the ones there are with: ${command("backup list")}`;
       case "damaged":
@@ -100,13 +108,17 @@ const VI: BackupTexts = {
       "",
       `Để quay lại bản này, tắt Clark rồi chạy: ${command(`backup restore ${own ? backup.name : backup.folder}`)}`,
     ].join("\n"),
-  unread: (paths) => `Không đọc được các tệp sau nên chúng không có trong bản sao:\n${some(paths)}`,
-  setupKeys: "Khoá bạn nhập lúc cài đặt nằm trong tệp .env của thư mục mã nguồn này, không có trong bản sao. Hãy tự chép tệp đó.",
+  unread: (paths) => `Lúc sao lưu không đọc được những mục sau, nên chúng không có trong bản sao:\n${some(paths)}`,
+  whichFolder: (folders) => `Clark có dữ liệu ở nhiều thư mục trên máy này. Chỉ ra thư mục bạn muốn bằng --data-dir. Chưa có gì thay đổi.\n${some(folders)}`,
+  noFolder: (places) => `Clark chưa có dữ liệu ở đây. Chỉ ra thư mục để đặt bản sao vào bằng --data-dir: thư mục Clark dùng khi khởi động. Thường là một trong các thư mục sau:\n${some(places)}`,
+  setupKeys: (file) => `Khoá bạn nhập lúc cài đặt nằm trong ${file}, không có trong bản sao. Hãy tự chép tệp đó.`,
   list: (backups, command) =>
     backups.length === 0
       ? `Chưa có bản sao lưu nào. Tạo một bản bằng: ${command("backup")}`
       : backups.map((backup) => `${backup.name}  ${when(backup.createdAt, "vi")}  ${size(backup.bytes, "vi")}  cơ sở dữ liệu bản ${String(backup.schemaVersion)}`).join("\n"),
-  sound: (backup) => `${backup.folder} đầy đủ và khôi phục được (${size(backup.bytes, "vi")}, tạo lúc ${when(backup.createdAt, "vi")}).`,
+  sound: (backup) =>
+    `${backup.folder} ${backup.unread.length === 0 ? "đầy đủ và khôi phục được" : "khôi phục được nhưng không có đủ mọi thứ"} ` +
+    `(${size(backup.bytes, "vi")}, tạo lúc ${when(backup.createdAt, "vi")}).`,
   restored: ({ backup, dataDir, before }, command) =>
     [
       `Dữ liệu của Clark trong ${dataDir} đã trở lại như lúc ${when(backup.createdAt, "vi")}.`,
@@ -121,6 +133,8 @@ const VI: BackupTexts = {
         return `${problem.folder} nằm trong dữ liệu của Clark, nên bản sao sẽ chép cả chính nó. Hãy chọn thư mục ở nơi khác.`;
       case "in-use":
         return `Clark vẫn đang chạy trên ${problem.dataDir}. Tắt Clark rồi chạy lại lệnh này. Chưa có gì thay đổi.`;
+      case "other-account":
+        return `dữ liệu trong ${problem.dataDir} thuộc về một tài khoản khác trên máy này, và tài khoản đó sẽ không mở được những gì tài khoản này khôi phục. Hãy chạy lệnh này bằng tài khoản đó. Chưa có gì thay đổi.`;
       case "not-found":
         return `${problem.folder} không phải bản sao lưu do lệnh này tạo. Xem các bản hiện có bằng: ${command("backup list")}`;
       case "damaged":
