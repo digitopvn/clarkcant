@@ -581,8 +581,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Trên màn hình chào, chọn **Chỉnh ảnh PNG**, thả hoặc dán ảnh để mở bản nháp riêng tư. Cửa sổ này giữ
   tối đa bốn ảnh cùng các chỉnh sửa trong lúc thiết lập. Khay này không đính kèm ảnh hay mở micro.
   Hãy xuất bản sao trước khi bỏ ảnh, tải lại trang hoặc đóng cửa sổ.
-- Ảnh chọn từ thiết bị này có nút chỉnh sửa trong ô soạn tin: PNG hoặc JPEG, đã ở trên node hay còn chờ trong trình
-  duyệt. Khi có đúng một tệp PNG đã ở trên node và không có tham chiếu
+- Ảnh chọn từ thiết bị này có nút chỉnh sửa trong ô soạn tin: PNG, JPEG hoặc WebP tĩnh, đã ở trên node hay còn chờ trong
+  trình duyệt. Ảnh loại khác, như HEIC, AVIF, TIFF hay WebP động, bị từ chối kèm các loại có thể lưu lại để dùng. Khi có
+  đúng một ảnh như vậy đã ở trên node và không có tham chiếu
   khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Gõ “Làm sáng ảnh này, xoá thùng rác bên cạnh” cũng mở
   bản xem trước và thực hiện ngay tại đó, giống hệt khi nói câu này với **Chỉnh bằng giọng nói**. Câu đó không
   được gửi thành tin nhắn. Lệnh phải nhắc đến ảnh hoặc hình. Nếu không, chẳng hạn “Tăng độ tương phản” bên cạnh một
@@ -595,8 +596,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   bản đã chỉnh, hãy đính kèm riêng bản sao, hoặc khoanh một phần rồi bấm **Đính kèm riêng vùng này**: phần đó thành một
   tệp PNG riêng (hoặc JPEG nếu PNG vượt quá 25 MiB, bản sao xuất ra của ảnh lớn cũng vậy) cạnh ảnh gốc, có ghi cắt từ ảnh nào. Ảnh gốc vẫn đi cùng tin nhắn cho tới khi bạn bỏ ra. PNG thường là PNG
   tĩnh 8 bit, không xen kẽ, màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC, tối đa 8 MiB, 8.192 pixel mỗi
-  cạnh và 16.777.216 pixel tổng cộng; phần sửa làm trên chính pixel của tệp. JPEG và PNG có hồ sơ màu hoặc EXIF được đọc
-  đúng như trình duyệt hiển thị, thu nhỏ cho vừa các giới hạn pixel đó, và không gửi được tới dịch vụ ảnh.
+  cạnh và 16.777.216 pixel tổng cộng; phần sửa làm trên chính pixel của tệp. JPEG, WebP và PNG có hồ sơ màu hoặc EXIF được
+  đọc đúng như trình duyệt hiển thị, thu nhỏ cho vừa các giới hạn pixel đó, và không gửi được tới dịch vụ ảnh. Khung chỉnh
+  ảnh nói rõ điều này; muốn dùng dịch vụ, hãy xuất bản sao PNG rồi đính kèm bản sao.
   Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
   Bản desktop cũ hoặc nơi lưu không hỗ trợ thao tác này sẽ từ chối lưu. Khi dùng trình duyệt,
   tệp được tải xuống theo cài đặt của trình duyệt.
@@ -627,7 +629,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Các [route](#chỉnh-ảnh-qua-dịch-vụ-ảnh) giống nhau với mọi dịch vụ.
 - **Chỉnh bằng giọng nói** chỉ dùng cho ảnh đính kèm. Tính năng này nghe một lệnh cho bản đang xem. Thử nói
   “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Xem ảnh gốc”, “Xem bản sửa”, “Hoàn tác” hoặc “Làm lại”.
-  Mức thay đổi mặc định là 10. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
+  Cách nói thường ngày đều dùng được ở cả hai ngôn ngữ, và tiếng Việt gõ không dấu cũng được: “ảnh hơi tối, làm sáng lên
+  chút”, “make this picture a bit lighter”. Mức thay đổi mặc định là 10, “một chút” là 5, “thật nhiều” là 20. Câu hỏi về
+  bức ảnh, hay yêu cầu về nền hoặc phần khác của trang, không phải lệnh chỉnh ảnh. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
   bên cạnh” trả về `{ kind: "select-removal", brighten: true }`, tăng độ sáng và mở công cụ khoanh vùng.
   “Xóa vật thể” chỉ mở công cụ khoanh vùng. Cả hai lệnh đều chưa chạy xử lý hoặc áp dụng kết quả.
   Với lệnh ghép khác hoặc lệnh chưa hỗ trợ, Clark sẽ hỏi lại. Dừng mic vẫn giữ bản xem trước và công việc nền.
