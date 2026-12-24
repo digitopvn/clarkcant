@@ -33,9 +33,35 @@ text: the editor refuses when it is busy, when nothing usable is selected or whe
 `expected`, and Ctrl+Z undoes the change. See
 [widget development §10.3](https://github.com/digitopvn/clarkcant/blob/main/docs/widget-development.md#103-actions-clark-performs-actionsperform1).
 
+## Documents
+
+The package's second facet, `com.clarkcant.reference.text-editor.document@1`, is a document written in Markdown with an
+outline, comments and versions. The library of what the person and Clark made opens it for its "Document" kind.
+
+- **Versions.** Each save is a Markdown file of its own, written through `artifacts@1`; widget state names the last
+  eight, who wrote each (the person or Clark), the comments and a pending change. Every state write carries the
+  revision it was built from, so a view that fell behind reloads the newer version instead of writing over it. The
+  library hides these version files and lists one card for the document.
+- **Editing.** Headings, paragraphs, lists, tables, quotes and code are edited as Markdown, one block at a time. A file
+  up to 1 MiB can be opened; the version before stays in the history, and "Undo last version" or a version's "Restore"
+  brings it back.
+- **Comments.** A comment is anchored to the text of a block, not its position. When that text is no longer there, the
+  comment says it is stale. A comment is a note: it changes no text and grants nothing, and it is never read as an
+  instruction.
+- **Clark.** The widget offers `rewrite` (one block, checked against the hash Clark read), `write` (append, or replace
+  the version Clark read) and `comment` through `actions.perform@1`. Clark's change to the text is shown with the old
+  words struck through until the person presses **Keep** or **Undo**; one change waits at a time, and nothing is
+  applied to a passage that changed after Clark read it.
+- **Export and attach.** Markdown or plain text through the host's export prompt, or a copy put in the composer. There
+  is no PDF or Word export: the frame cannot print, and neither type is one the host's artifact broker accepts.
+- **Props:** `title`, `locale` (`vi` or `en`) and `markdown` (up to 8,000 characters), which becomes the first version.
+
+The browser journey is `apps/web/e2e/artifact-docs.spec.ts`, and unit tests are in `test/document.spec.ts`.
+
 ## Files
 
 - `clarkcant.json` — the manifest (schema version 2).
+- `widgets/document/` — the document editor: `document-core.js` and `blocks.js` hold its rules as pure functions.
 - `widgets/main/widget.json` — props (`title`, `rewriteBinding`), the state schema, sizing and the text fallback.
 - `widgets/main/editor-core.js` — the editor's rules as pure functions, tested in `test/editor-core.spec.ts`.
 - `widgets/main/main.js` — the frame code: the DOM, the SDK calls and the keyboard shortcuts (Ctrl/Cmd+S saves,
