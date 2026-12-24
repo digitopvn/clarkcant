@@ -34,15 +34,33 @@ const fileRow = (row: FileColumns): LibraryFileRow => ({
   conversationId: row.conversation_id ?? undefined,
 });
 
-/** The files widgets finished making, newest first. A working file is not finished, and a picked file was not made here. */
-export function listFinalizedArtifacts(db: Database, ownerPrincipalId: string, limit: number): LibraryFileRow[] {
+/**
+ * The files widgets finished making, newest first. A working file is not finished, and a picked file was not made here.
+ *
+ * A file that the saved state of a widget of `contentOf` refers to is that widget's content, such as a document's
+ * versions: the widget is what gets listed, so its files are not listed beside it.
+ */
+export function listFinalizedArtifacts(
+  db: Database,
+  ownerPrincipalId: string,
+  limit: number,
+  contentOf: readonly string[] = [],
+): LibraryFileRow[] {
+  const notContent =
+    contentOf.length === 0
+      ? ""
+      : `AND NOT EXISTS (SELECT 1 FROM widget_instances w JOIN widget_state s ON s.instance_id = w.instance_id
+                          WHERE w.owner_principal_id = f.owner_principal_id
+                            AND w.definition_id IN (${contentOf.map(() => "?").join(", ")})
+                            AND instr(s.document, '"' || f.artifact_id || '"') > 0)`;
   return allRows<FileColumns>(
     db,
-    `SELECT artifact_id AS id, display_name AS name, mime_type, size_bytes, created_at, conversation_id
-       FROM artifacts
-      WHERE owner_principal_id = ? AND kind = 'finalized' AND state = 'sealed'
-      ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+    `SELECT f.artifact_id AS id, f.display_name AS name, f.mime_type, f.size_bytes, f.created_at, f.conversation_id
+       FROM artifacts f
+      WHERE f.owner_principal_id = ? AND f.kind = 'finalized' AND f.state = 'sealed' ${notContent}
+      ORDER BY f.created_at DESC, f.rowid DESC LIMIT ?`,
     ownerPrincipalId,
+    ...contentOf,
     limit,
   ).map(fileRow);
 }

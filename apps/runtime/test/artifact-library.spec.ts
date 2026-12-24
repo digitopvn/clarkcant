@@ -142,6 +142,23 @@ describe("GET /library", () => {
     expect(read.items.find((item) => item.target.source === "widget")?.target).toEqual({ source: "widget", conversationId, instanceId: sheet });
   });
 
+  it("does not list a file a listed widget's saved state holds beside that widget", async () => {
+    const conversationId = await conversation();
+    const document = placeWidget(conversationId, "com.clarkcant.reference.text-editor.document@1", "Kế hoạch");
+    const widget = `/conversations/${conversationId}/widgets/${document}/artifacts`;
+    const created = await call("POST", widget, { mimeType: "text/markdown", name: "Kế hoạch.md" });
+    const { artifactId } = (created.body as { artifactRef: { artifactId: string } }).artifactRef;
+    await call("POST", `${widget}/${artifactId}/chunks`, { offset: 0, contentBase64: Buffer.from("# Kế hoạch\n").toString("base64") });
+    await call("POST", `${widget}/${artifactId}/finalize`);
+    expect((await library()).items.map((item) => item.target.source).sort()).toEqual(["artifact", "widget"]);
+
+    services.runtime.db
+      .prepare("INSERT INTO widget_state (instance_id, state_version, state_revision, document, updated_at) VALUES (?, 0, 1, ?, ?)")
+      .run(document, JSON.stringify({ revisions: [{ n: 1, ref: { v: 1, artifactId } }] }), new Date().toISOString());
+
+    expect((await library()).items.map((item) => [item.title, item.target.source])).toEqual([["Kế hoạch", "widget"]]);
+  });
+
   it("lists a saved tool as a mini-app with its version", async () => {
     const conversationId = await conversation();
     const data = readStatedData(surveyMiniApp.data);

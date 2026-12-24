@@ -155,7 +155,9 @@ function readItems(
       { itemId: `${target.source}:${row.id}`, title: row.name, updatedAt: row.createdAt, sizeBytes: row.sizeBytes, target },
     );
   };
-  const artifacts = listFinalizedArtifacts(db, owner, limit + 1);
+  // The widgets listed below; the files their saved state holds are their content, not items of their own.
+  const definitionIds = [...new Set(kinds.flatMap((kind) => kind.recognise.flatMap((rule) => (rule.type === "widget" ? rule.definitionIds : []))))];
+  const artifacts = listFinalizedArtifacts(db, owner, limit + 1, definitionIds);
   if (artifacts.length > limit) truncated = true;
   for (const row of artifacts.slice(0, limit)) {
     file(row, {
@@ -172,7 +174,6 @@ function readItems(
     file(row, { source: "attachment", attachmentId: row.id, mimeType: row.mimeType, conversationId: row.conversationId });
   }
 
-  const definitionIds = [...new Set(kinds.flatMap((kind) => kind.recognise.flatMap((rule) => (rule.type === "widget" ? rule.definitionIds : []))))];
   const widgets = listHeldWidgetInstances(db, owner, definitionIds, limit + 1);
   if (widgets.length > limit) truncated = true;
   for (const widget of widgets.slice(0, limit)) {

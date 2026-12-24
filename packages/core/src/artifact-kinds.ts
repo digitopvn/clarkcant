@@ -1,44 +1,18 @@
 import { ARTIFACT_KIND_SCHEMA_VERSION, type ArtifactKindDeclaration } from "@clarkcant/contracts";
 
+import { OFFICE_ARTIFACT_KINDS } from "./artifact-kinds-office.ts";
+
 /**
  * The kinds the host registers itself, for what it already keeps: files widgets made or people attached, saved tools,
- * and the widgets of the reference spreadsheet and text editor packages. They are written in the same declarative form
+ * and the widgets of the reference document and spreadsheet editors (`artifact-kinds-office.ts`). They are written in the same declarative form
  * an installed package uses, so the library has one path for both.
  */
-
-const SPREADSHEET_WIDGET = "com.example.spreadsheet.main@1";
-const TEXT_EDITOR_WIDGET = "com.clarkcant.reference.text-editor.main@1";
 
 const v = ARTIFACT_KIND_SCHEMA_VERSION;
 const source = { type: "source" } as const;
 
 const SPECIFIC_KINDS: readonly ArtifactKindDeclaration[] = [
-  {
-    schemaVersion: v,
-    id: "document",
-    names: { en: "Document", vi: "Tài liệu" },
-    description: { en: "Plans, notes, reports", vi: "Kế hoạch, ghi chú, báo cáo" },
-    icon: "document",
-    recognise: [
-      { type: "widget", definitionIds: [TEXT_EDITOR_WIDGET] },
-      { type: "file", mimeTypes: ["text/markdown", "text/plain", "application/pdf"] },
-    ],
-    open: source,
-    create: { prompt: { en: "Create a document about ", vi: "Tạo tài liệu về " }, widget: TEXT_EDITOR_WIDGET },
-  },
-  {
-    schemaVersion: v,
-    id: "spreadsheet",
-    names: { en: "Spreadsheet", vi: "Bảng tính" },
-    description: { en: "Figures, formulas, CSV", vi: "Số liệu, công thức, CSV" },
-    icon: "sheet",
-    recognise: [
-      { type: "widget", definitionIds: [SPREADSHEET_WIDGET] },
-      { type: "file", mimeTypes: ["text/csv", "text/tab-separated-values"] },
-    ],
-    open: source,
-    create: { prompt: { en: "Create a spreadsheet for ", vi: "Tạo bảng tính về " }, widget: SPREADSHEET_WIDGET },
-  },
+  ...OFFICE_ARTIFACT_KINDS,
   {
     schemaVersion: v,
     id: "mini-app",
