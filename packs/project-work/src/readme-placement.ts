@@ -7,7 +7,9 @@ import type { GalleryImage } from "./readme-gallery.ts";
 
 // Only ordinary image paragraphs and table cells suggest a directory. Never adopt arbitrary repository paths.
 const localImage = /^!\[[^\][\\]*\]\((?:\.\/)?((?:(?:assets|docs(?:-[\w-]+)?|gallery|images|img|media|public|screenshots|static)\/){0,4})[\w-][\w.-]*\.(?:png|webp|jpe?g|gif|svg)\)$/i;
-const galleryTitle = /^(?:demo|gallery|screenshots?|ảnh chụp(?: màn hình)?|thư viện ảnh)$/iu;
+const galleryTitle = /^(?:demo|gallery|previews?|screenshots?|screens|(?:hình )?ảnh|hình(?: chụp)?|ảnh (?:chụp|minh họa|minh hoạ)|(?:ảnh|hình) chụp màn hình|thư viện ảnh|xem trước)$/iu;
+/** "📸 Screenshots" and "Screenshots:" are that section too. */
+const bareTitle = (heading: string) => heading.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
 
 /**
  * Where new images go: the README's own gallery, else the section that holds `beside`, else a section of their own. A
@@ -30,7 +32,7 @@ function placement(before: string, beside?: string) {
       if (title[1] === "##" && heading) {
         section = { heading, folders: new Set<string>() };
         named.push(heading.toLowerCase());
-        if (galleryTitle.test(heading)) galleries.push(section);
+        if (galleryTitle.test(bareTitle(heading))) galleries.push(section);
       }
       continue;
     }
@@ -44,7 +46,7 @@ function placement(before: string, beside?: string) {
     }
   }
   if (named.filter((heading) => heading === holding?.heading.toLowerCase()).length > 1) holding = undefined;
-  const gallery = (galleries.length === 1 ? galleries[0] : galleries.find(({ heading }) => /^screenshots$/i.test(heading))) ?? holding;
+  const gallery = (galleries.length === 1 ? galleries[0] : galleries.find(({ heading }) => /^screenshots$/i.test(bareTitle(heading)))) ?? holding;
   const choices = gallery?.folders.size ? gallery.folders : folders;
   return { heading: gallery?.heading ?? "Screenshots", folder: choices.size === 1 ? [...choices][0] : "" };
 }

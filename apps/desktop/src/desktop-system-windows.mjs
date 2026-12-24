@@ -85,7 +85,10 @@ export const KEPT_OUT_VARIABLE = "CLARK_KEPT_OUT";
  *
  * In Explorer, its selected items. Elsewhere, the selected text the focused control offers to assistive technology,
  * unless the control is a password. An Explorer window with several tabs is reported as such: the Shell lists every tab
- * under the same window and does not say which one is showing, so choosing one would be a guess.
+ * under the same window and does not say which one is showing, so choosing one would be a guess. The icons on the desktop
+ * itself are in none of those windows, which is reported as such too: it is not the same as nothing being selected.
+ *
+ * A zip file is a folder to the Shell as well as a file, so whether there is a file at the path decides.
  *
  * In an app that is kept out nothing is looked at beyond its name, compared the way `isSensitiveApp` does.
  */
@@ -106,8 +109,10 @@ if($at){
     $tabs=@((New-Object -ComObject Shell.Application).Windows() | Where-Object { [int64]$_.HWND -eq $at.id })
     $answer.tabs=$tabs.Count
     if($tabs.Count -eq 1){
-      $answer.items=@($tabs[0].Document.SelectedItems() | Select-Object -First 65 | ForEach-Object { @{path=[string]$_.Path;folder=[bool]$_.IsFolder;file=[bool]$_.IsFileSystem} })
+      $answer.items=@($tabs[0].Document.SelectedItems() | Select-Object -First 65 | ForEach-Object { @{path=[string]$_.Path;folder=([bool]$_.IsFolder -and -not [IO.File]::Exists([string]$_.Path));file=[bool]$_.IsFileSystem} })
     }
+  } elseif($at.kind -eq 'Progman' -or $at.kind -eq 'WorkerW'){
+    $answer.kind='desktop'
   } elseif(-not $behind){
     $answer.kind='text'
     Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes
@@ -152,12 +157,13 @@ export function readWindowsInventory(stdout) {
 /** The selection script's answer, or nothing when it is not one. */
 export function readWindowsSelection(stdout) {
   const answer = parse(stdout);
-  if (typeof answer !== "object" || answer === null || !["none", "explorer", "text"].includes(answer.kind)) return undefined;
+  if (typeof answer !== "object" || answer === null || !["none", "explorer", "desktop", "text"].includes(answer.kind)) return undefined;
   const front = answer.front;
   const source = typeof front === "object" && front !== null
     ? { app: text(front.app, 200), windowId: id(front.id), windowTitle: text(front.title, 300) }
     : undefined;
   if (answer.secret === true) return { source, secret: true };
+  if (answer.kind === "desktop") return { source, unreadable: true };
   if (answer.kind === "explorer") {
     if (!Array.isArray(answer.items) || !whole(answer.tabs)) return undefined;
     if (answer.tabs > 1) return { source, severalTabs: true };

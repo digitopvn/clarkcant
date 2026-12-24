@@ -1,7 +1,7 @@
 /// <reference lib="dom" />
 import { createHash } from "node:crypto";
 
-import { readmeGalleryLines, type Digest } from "@clarkcant/contracts";
+import { plainInlineHtml, readmeGalleryLines, type Digest } from "@clarkcant/contracts";
 import { Marked } from "marked";
 import { chromium, type Browser } from "playwright";
 
@@ -45,7 +45,7 @@ function render(markdown: string, files: ReadonlyMap<string, Buffer>) {
     gfm: true,
     renderer: {
       html({ text }) {
-        if (/^\s*<!--(?:(?!-->)[\s\S])*-->\s*$/.test(text)) return "";
+        if (/^\s*<!--(?:(?!-->)[\s\S])*-->\s*$/.test(text) || plainInlineHtml(text.trim())) return "";
         throw new Error("Unsupported HTML in the README.");
       },
       image({ href }) {

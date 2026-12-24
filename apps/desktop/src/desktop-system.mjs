@@ -41,6 +41,12 @@ export const SENSITIVE_APPS = Object.freeze([
   "seahorse", "gcrprompter", "pinentry", "polkit", "lxqtpolicykit", "kwalletmanager", "orgkdepolkit", "orggnomeseahorse",
 ]);
 
+/**
+ * How long the first question about a selection may take on macOS. The system puts its own question to the person first,
+ * and holds the program back until they answer, so ending it sooner would call an open question a failure.
+ */
+const PERSON_ANSWERS_MS = 60_000;
+
 const plain = (name) => name.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 
 /** The starts of the names of every app that is kept out. Letters and digits only. @param {readonly string[]} excluded */
@@ -94,11 +100,14 @@ export function createDesktopSystem(input) {
     };
   };
 
-  const helper = async (signal, script, read, told = {}) => {
+  const helper = async (signal, script, read, { told = {}, asksPerson = false } = {}) => {
     const answer = session.kind === "windows"
       ? await run(powershellPath(env), powershellArgs(script), { signal, told })
-      : await run(OSASCRIPT, script, { signal });
-    if (!answer.ok) return { ok: false, refused: session.kind === "macos" && deniedByMacos(answer.stderr) ? "OS_PERMISSION" : "HELPER_FAILED" };
+      : await run(OSASCRIPT, script, { signal, ...(asksPerson ? { timeoutMs: PERSON_ANSWERS_MS } : {}) });
+    if (!answer.ok) {
+      const notAllowed = session.kind === "macos" && (deniedByMacos(answer.stderr) || (asksPerson && answer.reason === "timeout"));
+      return { ok: false, refused: notAllowed ? "OS_PERMISSION" : "HELPER_FAILED" };
+    }
     const found = read(answer.stdout);
     return found === undefined ? { ok: false, refused: "HELPER_FAILED" } : { ok: true, found };
   };
@@ -135,10 +144,10 @@ export function createDesktopSystem(input) {
   async function selection(signal) {
     let answer;
     if (session.kind === "windows") {
-      answer = await helper(signal, selectionScript(ownPid), readWindowsSelection, { [KEPT_OUT_VARIABLE]: keptOut(excluded()).join(" ") });
+      answer = await helper(signal, selectionScript(ownPid), readWindowsSelection, { told: { [KEPT_OUT_VARIABLE]: keptOut(excluded()).join(" ") } });
     } else if (session.kind === "macos") {
       const trusted = input.accessibilityTrusted?.() === true;
-      answer = await helper(signal, osascriptArgs(MACOS_SELECTION, ownPid, trusted ? 1 : 0, keptOut(excluded()).join(" "), SENSITIVE_APPS.join(" ")), (stdout) => readMacosSelection(stdout, fileURLToPath));
+      answer = await helper(signal, osascriptArgs(MACOS_SELECTION, ownPid, trusted ? 1 : 0, keptOut(excluded()).join(" "), SENSITIVE_APPS.join(" ")), (stdout) => readMacosSelection(stdout, fileURLToPath), { asksPerson: known.selection !== "ok" });
     } else if (session.kind === "x11") {
       answer = await x11Selection();
     } else {
@@ -146,9 +155,10 @@ export function createDesktopSystem(input) {
     }
     known.selection = answer.ok ? "ok" : answer.refused;
     if (!answer.ok) return answer;
-    const { source, bundle = "", files = [], folders = 0, virtual = 0, text = "", severalTabs, secret } = answer.found;
+    const { source, bundle = "", files = [], folders = 0, virtual = 0, text = "", severalTabs, unreadable, secret } = answer.found;
     if (answer.found.text !== undefined) known.text = "ok";
     if (secret === true || isSensitiveApp(source?.app ?? "", excluded()) || isSensitiveApp(bundle)) return { ok: false, refused: "SENSITIVE_SURFACE" };
+    if (unreadable === true) return { ok: false, refused: "UNSUPPORTED" };
     if (severalTabs === true) return { ok: false, refused: "SEVERAL_TABS" };
     if (source === undefined || (files.length === 0 && folders === 0 && virtual === 0 && text.trim() === "")) {
       return { ok: false, refused: "NOTHING_SELECTED" };

@@ -595,6 +595,34 @@ it("names one distinct eligible backup guide before approval and never accepts a
   expect(projects.db.prepare("SELECT run_id FROM runs").all()).toEqual([]);
 });
 
+it("captures the pricing page somebody names in their own words, and says so in the goal they approve", async () => {
+  const origin = "https://multix.invalid";
+  index("Multix", "first", true, "# Multix\n\n[Guide](" + origin + "/guide/intro)\n");
+  policy("media-capture", "ask");
+  const id = message("chụp giùm trang chủ với trang giá của Multix rồi nhét vô README");
+  const taskId = requested(id)!;
+  const reply = await createWebsiteCaptureTool(inputs(id), async () => origin).execute({ project: "Multix" });
+  expect(reply.text).toContain("trang giá");
+  expect(await dispatcher.drain(20_000)).toBe(true);
+  const task = taskRecordSchema.parse(getTask(projects.db, taskId));
+  expect(task.goal).toContain("trang giá tại " + origin + "/pricing");
+  expect(task.goal).not.toContain("hướng dẫn");
+  expect(task.origin).toMatchObject({ websiteCapture: { guidePath: "/pricing" } });
+});
+
+it("takes the only project there is when none was named, and otherwise asks which with a sentence that works", async () => {
+  index();
+  const unnamed = "add a hero shot and the pricing page to the readme";
+  expect(requested(message(unnamed))).toBeDefined();
+  index("Atlas");
+  const id = message(unnamed);
+  expect(requested(id)).toBeUndefined();
+  const { text } = await createWebsiteCaptureTool(inputs(id)).execute({ project: "Multix" });
+  expect(text).toMatch(/Atlas, Multix|Multix, Atlas/u);
+  const example = /“([^”]+)”/u.exec(text)?.[1] ?? "";
+  expect(requested(message(example), text.includes("của Atlas") ? "Atlas" : "Multix")).toBeDefined();
+});
+
 for (const change of ["access", "capture", "project"] as const) {
   it(`refuses the parked capture if ${change} changes before approval`, async () => {
     index("Multix", "first", true);

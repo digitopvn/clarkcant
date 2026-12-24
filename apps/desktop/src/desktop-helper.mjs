@@ -11,7 +11,11 @@ import { spawn } from "node:child_process";
 
 const HELPER_TIMEOUT_MS = 4_000;
 const HELPER_MAX_BYTES = 1024 * 1024;
-const PASSED_ENV = ["SystemRoot", "windir", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "PSModulePath", "HOME", "USER", "LANG", "TMPDIR"];
+/**
+ * `PSModulePath` stays behind on purpose. Under a terminal running PowerShell 7 it names that version's modules, which
+ * Windows PowerShell finds first and cannot load; without it, Windows PowerShell looks in its own places.
+ */
+const PASSED_ENV = ["SystemRoot", "windir", "TEMP", "TMP", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "HOME", "USER", "LANG", "TMPDIR"];
 
 /**
  * @param {string} file an absolute path

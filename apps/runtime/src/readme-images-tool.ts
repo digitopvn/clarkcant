@@ -54,21 +54,42 @@ export function ownsReadmeProject(projects: ProjectFinderDeps, path: string): bo
   });
 }
 
+/** Said at the end without changing what is asked. A project may be called such a word, so both readings are kept. */
+const PLEASE = "(?:,? (?:nhé|nha|nhen|nhe|đi|với|luôn|please|thanks|(?:giúp|giùm|gium|hộ)(?: (?:mình|tôi|em|minh))?))";
+const UNMARKED: Record<string, string> = {
+  them: "thêm", chen: "chèn", dua: "đưa", gan: "gắn", nhet: "nhét", dan: "dán", vao: "vào", vo: "vô", len: "lên", may: "mấy", cac: "các",
+  nhung: "những", anh: "ảnh", hinh: "hình", tam: "tấm", buc: "bức", cai: "cái", nay: "này", vua: "vừa", chup: "chụp", roi: "rồi", ca: "cả",
+};
+
+/** A person who writes without the marks says the same. The project's name is never read that way. */
+function withMarks(request: string): string {
+  const place = /[^\p{ASCII}]/u.test(request) ? null : / (?:vao|vo|len) /u.exec(request);
+  if (!place) return request;
+  const until = place.index + place[0].length;
+  return request.slice(0, until).replace(/[a-z]+/gu, (word) => UNMARKED[word] ?? word) +
+    request.slice(until).replace(/\breadme cua /u, "readme của ").replace(/\b(readme (?:của )?)du an /u, "$1dự án ");
+}
+
 /** Recognize a placement before routing. Check the exact count when binding the stored selection. */
 export function readmePlacement(text: string, count?: number) {
-  const request = text.normalize().toLowerCase().trim().replace(/\s+/gu, " ").replace(/[.!]$/, "")
-    .replace(/\bread\s?me(?:\.md)?\b/gu, "readme");
-  const action = /^(?:(?:hey )?clark,? )?(?:(?:please|hãy|giúp mình|giúp tôi|làm ơn) )?(?:add|append|include|insert|put|embed|place|thêm|chèn|đưa|gắn|bổ sung) /u.exec(request);
+  let request = withMarks(text.normalize().toLowerCase().trim().replace(/\s+/gu, " ").replace(/\bread\s?me(?:\.md)?\b/gu, "readme"));
+  const polite = /^((?:(?:hey |hi )?clark,? )?)(?:can|could|would|will) you (?:please )?/u;
+  if (polite.test(request)) request = request.replace(polite, "$1").replace(/\?$/, "");
+  request = request.replace(/[.!]$/, "").replace(/^((?:(?:hey |hi )?clark,? )?)i (?:want|need) (?=these|those|the |both|all )/u, "$1put ");
+  const action = /^(?:(?:(?:hey|hi) )?clark(?: ơi)?,? )?(?:(?:please|hãy|(?:giúp|giùm|nhờ)(?: (?:mình|tôi|em))?|làm ơn) )?(add|append|include|insert|put|embed|place|use|drop|thêm|chèn|đưa|gắn|bổ sung|nhét|dán|bỏ|cho) /u.exec(request);
   if (!action) return;
-  const [, selection, destination] = /^(.+?) (?:to|in|into|on|vào|vô|trong|lên) (.+)$/u.exec(request.slice(action[0].length)) ?? [];
+  // “Bỏ … trong README” and “drop … in the README” may just as well mean to take them out.
+  const where = action[1] === "bỏ" || action[1] === "drop" ? "into|vào|vô" : "to|in|into|on|vào|vô|trong|lên";
+  const [, selection, destination] = new RegExp(`^(.+?) (?:${where}) (.+)$`, "u").exec(request.slice(action[0].length)) ?? [];
   if (!selection || !destination || !/\breadme\b/u.test(destination)) return;
   const units = ["one một", "two hai", "three ba", "four bốn", "five năm", "six sáu", "seven bảy", "eight tám"];
   const counts = count === undefined ? units.flatMap((unit, i) => [String(i + 1), ...unit.split(" ")])
     : [String(count), ...(units[count - 1]?.split(" ") ?? [])];
-  const words = selection.replace(/^(?:those|the|these) same /u, "these ").replace(/ vừa (?:rồi|chọn|gửi)$/u, " này").split(" ");
-  if (!words.some((word) => /^(these|this|all|images?|photos?|pictures?|screenshots?|files?|pngs?|ảnh|hình|tệp)$/u.test(word))) return;
+  const words = selection.replace(/^(?:those|the|these) same /u, "these ").replace(/ (?:vừa|mới) (?:rồi|chọn|gửi|chụp|chụp xong)$/u, " này")
+    .replace(/^(?:both|cả)(?: of)?(?= (?!2 |hai ))/u, "2").replace(/^cả /u, "").split(" ");
+  if (!words.some((word) => /^(these|this|all|images?|photos?|pictures?|screenshots?|files?|pngs?|ảnh|hình|tấm|bức|tệp)$/u.test(word))) return;
   if (!words.every((word) => counts.includes(word) ||
-    /^(these|the|this|my|all|selected|attached|images?|photos?|pictures?|screenshots?|files?|pngs?|mấy|các|những|ảnh|hình|chụp|màn|tệp|này|đã|chọn|đính|kèm)$/u.test(word))) return;
+    /^(these|the|this|my|all|selected|attached|images?|photos?|pictures?|screenshots?|files?|pngs?|mấy|các|những|ảnh|hình|tấm|bức|cái|chụp|màn|tệp|này|đã|chọn|đính|kèm)$/u.test(word))) return;
   if (words.includes("this") && count !== undefined && count !== 1) return;
   return destination;
 }
@@ -77,8 +98,8 @@ export function readmePlacement(text: string, count?: number) {
 function projectsInPlacement(text: string, count: number) {
   const destination = readmePlacement(text, count);
   if (!destination) return new Set<string>();
-  const before = /^(.+) readme(?: (?:nhé|nha|please))?$/u.exec(destination);
-  const after = /^(?:(?:the|file|tệp) )?readme (?:for|of|của|cho|dự án|project) (.+)$/u.exec(destination);
+  const before = new RegExp(`^(.+) readme${PLEASE}*$`, "u").exec(destination);
+  const after = /^(?:(?:the|file|tệp) )?readme (?:for |of |của |cho |dự án |project )?(.+)$/u.exec(destination);
   const raw = before?.[1] ?? after?.[1];
   if (!raw) return new Set<string>();
   const names = new Set([raw]);
@@ -90,12 +111,12 @@ function projectsInPlacement(text: string, count: number) {
     optional(/['’]s$/u);
   } else {
     optional(/^(?:the|dự án|project) /u);
-    optional(/ (?:nhé|nha|please)$/u);
+    for (let more = 0; more < 3; more++) optional(new RegExp(PLEASE + "$", "u"));
   }
   optional(/ project$/u);
   for (const name of names) {
     if (!/^[\p{L}\p{N}][\p{L}\p{M}\p{N} ._-]{0,99}$/u.test(name) || /\breadme\b/u.test(name) ||
-      /^(?:the|file|tệp|project|dự án|nhé|nha|please)$/u.test(name)) names.delete(name);
+      /^(?:the|file|tệp|project|dự án)$/u.test(name) || new RegExp(`^${PLEASE}+$`, "u").test(" " + name)) names.delete(name);
   }
   return names;
 }

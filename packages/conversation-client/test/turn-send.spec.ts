@@ -929,6 +929,18 @@ describe("a file that has not left this browser", () => {
     }
   });
 
+  it("goes with a message a surface sent about it, and leaves the composer once that message is taken", async () => {
+    const { render, messages, dispatched, streams, cleared } = harness([READY]);
+    const sending = render().send("Add this screenshot to the Atlas README.", { references: [], withFiles: true });
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    streams[0]?.();
+    await sending;
+    expect(messages[0]?.attachmentIds).toEqual([(READY as { attachmentId?: string }).attachmentId]);
+    expect(dispatched).toContainEqual({ type: "sent", chipIds: [READY.id] });
+    // What the person was typing is theirs and stays.
+    expect(cleared).toEqual([]);
+  });
+
   it("waits beside the composer while a command that carries no files runs", async () => {
     const { render, messages, dispatched, streams } = harness([LOCAL, READY]);
     const sending = render().send("/changelog", { leaveFiles: true });

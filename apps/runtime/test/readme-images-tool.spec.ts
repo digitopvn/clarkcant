@@ -923,6 +923,11 @@ it("drafts the four voice selections once in a separate checkout and records a v
 for (const instruction of [
   "Thêm mấy ảnh vừa rồi vào README của Atlas.",
   "Add those same images to the README of Atlas.",
+  "nhét mấy tấm này vô README Atlas giùm mình nha",
+  "Clark ơi, đưa các hình vừa chụp vào README dự án Atlas đi",
+  "them may anh nay vao README cua Atlas",
+  "Can you drop these screenshots into the Atlas README?",
+  "I want these pictures in the README for Atlas, please",
 ]) {
   it("accepts the corrected project and selection once: " + instruction, async () => {
     const { run, tasks } = setup("execute", instruction);
@@ -974,6 +979,11 @@ for (const instruction of [
   "Translate “Add these to the Atlas README”.",
   "Thêm ảnh vào README của Atlas khi mình đồng ý.",
   "Thêm ảnh vào README của Atlas được không?",
+  "Bỏ mấy ảnh này trong README của Atlas.",
+  "Drop these images in the Atlas README.",
+  "Can you add these to the Atlas README or not?",
+  "Mình không muốn thêm mấy ảnh này vào README của Atlas.",
+  "Cho mình xem ảnh này vào README của Atlas thế nào",
 ]) {
   it("refuses a proposed write for: " + instruction, async () => {
     const { tool, tasks } = setup("execute", instruction);

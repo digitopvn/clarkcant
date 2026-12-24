@@ -2,6 +2,7 @@ import type { AttachmentRef } from "@clarkcant/contracts";
 
 import { type DecideDeps, decideToolFamily } from "./jev-decider.ts";
 import { projectContinuation } from "./project-name.ts";
+import { readCaptureWords } from "./website-capture-words.ts";
 
 /**
  * Progressive tool disclosure: which of the conversation's tools a turn is offered.
@@ -311,6 +312,8 @@ export function imageToolScope(
     const urlOnly = /^(?:(?:of|the|public|anh|man hinh|cua|trang chu|trang web|cong khai|website|webpage|home ?page|site|at|tai) )*(?:now )?(?:(?:please|nhe|nha|giup minh|giup toi) )?$/u;
     if (!address.test(text) || !urlOnly.test(subject)) return "website";
   }
+  // The same request in another order or with other words: “add a hero shot of Atlas to the README”.
+  if (!hasImages && readCaptureWords(text.normalize().toLowerCase().trim().replace(/\s+/gu, " "), undefined)) return "website";
   if (!hasImages) return;
   if (readme) return "readme";
   // Speech recognition can drop the destination entirely. Earlier turns, filenames and other prompt

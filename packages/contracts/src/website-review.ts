@@ -15,10 +15,21 @@ export const websiteReviewSchema = z.strictObject({
 });
 export type WebsiteReview = z.infer<typeof websiteReviewSchema>;
 
+const UNMARKED: Record<string, string> = {
+  chup: "chụp", lai: "lại", anh: "ảnh", hinh: "hình", tam: "tấm", buc: "bức", so: "số", thu: "thứ", dau: "đầu", tien: "tiên", nhat: "nhất",
+  cuoi: "cuối", cung: "cùng", bo: "bỏ", di: "đi", nhe: "nhé", gium: "giùm", minh: "mình", khong: "không", lay: "lấy", mot: "một", cai: "cái",
+};
+
+/** The same request typed without the Vietnamese marks. Only a sentence that begins with it is read that way. */
+function withMarks(text: string): string {
+  if (/[^\p{ASCII}]/u.test(text) || !/^chup lai /iu.test(text)) return text;
+  return text.toLowerCase().replace(/[a-z]+/gu, (word) => UNMARKED[word] ?? word);
+}
+
 function reviewCommand(text: string): string {
-  return text.normalize().toLowerCase().trim().replace(/[ \t]+/g, " ")
+  return withMarks(text.trim()).normalize().toLowerCase().trim().replace(/[ \t]+/g, " ")
     .replace(/^(?:(?:hey )?clark,? )?(?:(?:please|hãy|giúp mình|giúp tôi|làm ơn) )?/u, "")
-    .replace(/(?: please| nhé| nha| giúp mình| giúp tôi)?[.!]?$/u, "");
+    .replace(/(?:,? (?:please|nhé|nha|nhen|đi|(?:giúp|giùm|hộ)(?: (?:mình|tôi|em))?)){0,3}[.!]?$/u, "");
 }
 
 /** Local edits need no image data or capture authority. An omitted shot can still be restored. */
@@ -53,7 +64,7 @@ export function websiteShotEditIntent(text: string): WebsiteShotEdit | "clarify"
   return undefined;
 }
 
-const sidebarSuffix = /,? (?:without (?:the )?side ?bar|omit (?:the )?side ?bar|(?:bỏ|không lấy) (?:thanh bên|side ?bar))$/u;
+const sidebarSuffix = /,? (?:without (?:the )?side ?bar|omit (?:the )?side ?bar|(?:bỏ|không lấy|không có) (?:thanh bên|side ?bar))$/u;
 
 /** A dashboard retry refers to the original pair. It never selects a public image or grants capture. */
 export function websiteReviewIntent(text: string): ReturnType<typeof websiteRetakeIntent> | { dashboardRetry: true; withoutSidebar?: true } {
@@ -72,7 +83,14 @@ export function websiteRetakeIntent(text: string) {
 }
 
 /** Only a complete, single, numbered request can select an image. Never infer a URL or a different crop. */
-function numberedRetake(command: string): { index: 0 | 1; withoutSidebar: boolean; chartOnly?: true } | "clarify" | undefined {
+function numberedRetake(said: string): { index: 0 | 1; withoutSidebar: boolean; chartOnly?: true } | "clarify" | undefined {
+  // “The first one”, “tấm đầu tiên” and “the last one” of a pair are its first and its second picture.
+  const command = said.replace(/^(?:can|could|would) you (?:please )?(retake .+)\?$/u, "$1")
+    .replace(/^redo (?=(?:the )?(?:(?:first|second|last) (?:one|screen ?shot|shot|image|photo|picture)|(?:screen ?shot|shot|image|photo|picture) (?:number )?#?\d))/u, "retake ")
+    .replace(/^(retake (?:the )?)last(?= )/u, "$1second").replace(/^(retake (?:the )?(?:first|second)) (?:one|photo)\b/u, "$1 image")
+    .replace(/^chụp lại (?:(?:cái )?(?:tấm|bức)|cái)(?: (?:ảnh|hình))?(?= )/u, "chụp lại ảnh")
+    .replace(/^(chụp lại (?:ảnh|hình)(?: màn hình)?) đầu(?: tiên)?(?=,| |$)/u, "$1 thứ nhất")
+    .replace(/^(chụp lại (?:ảnh|hình)(?: màn hình)?) cuối(?: cùng)?(?=,| |$)/u, "$1 thứ hai");
   if (/^(?:retake(?: the)?|chụp lại)$/u.test(command)) return "clarify";
   if (!/^(?:retake (?:the )?(?:screen ?shot|shot|image|photo|picture|first|second|number|#?\d)|chụp lại (?:ảnh|hình|số|screen ?shot|thứ|#?\d))/u.test(command)) return;
   const beforeSidebar = command.replace(sidebarSuffix, "");

@@ -85,6 +85,8 @@ export interface SendOptions {
   references?: readonly ComposerReference[];
   /** The files on the composer stay there, wherever they are: a command carries none. */
   leaveFiles?: boolean;
+  /** A surface's own message that takes the files on the composer with it, because they are what it is about. */
+  withFiles?: boolean;
   /** Only the person's typed request or the review's Retake button may refer to an open screenshot pair. */
   readWebsiteReview?: () => WebsiteReview | undefined;
   editWebsiteReview?: (edit: WebsiteShotEdit) => boolean;
@@ -368,7 +370,7 @@ export function useTurnSend({
 
       // A selected file still uploading must remain with this draft, rather than being silently omitted from a turn.
       // The same for one that has not left this browser, which `useSendWithFiles` uploads first.
-      const carriesFiles = !standalone && options.leaveFiles !== true;
+      const carriesFiles = (!standalone || options.withFiles === true) && options.leaveFiles !== true;
       if (carriesFiles && chips.some((chip) => chip.state === "checking" || chip.state === "local" || chip.state === "again")) return;
 
       // Capture before clearing the draft or following the new message moves the review off screen.
@@ -473,7 +475,7 @@ export function useTurnSend({
           if (keep) setChipsKept(true);
           else dispatchChips({ type: "sent", chipIds: sentChipIds });
           onReferencesSent();
-        }
+        } else if (carriesFiles) dispatchChips({ type: "sent", chipIds: sentChipIds });
       } catch (cause) {
         if (sessionGeneration.current !== generation) return;
         if (replyWasCutOff(cause)) {
@@ -482,7 +484,7 @@ export function useTurnSend({
           if (!standalone) {
             dispatchChips({ type: "sent", chipIds: carriesFiles ? readyChipIds(chips) : [] });
             onReferencesSent();
-          }
+          } else if (carriesFiles) dispatchChips({ type: "sent", chipIds: readyChipIds(chips) });
           setLive([]);
           cutOff.current = true;
           setError(t("webAccess.reply.cutOff"));

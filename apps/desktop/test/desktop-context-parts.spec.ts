@@ -100,6 +100,17 @@ describe("a system helper", () => {
     }
   });
 
+  it("is not told where another PowerShell keeps its modules, which Windows PowerShell would find first and fail to load", async () => {
+    const before = process.env["PSModulePath"];
+    process.env["PSModulePath"] = "C:\\Program Files\\PowerShell\\7\\Modules";
+    try {
+      expect(await node("process.stdout.write(String(process.env.PSModulePath))")).toEqual({ ok: true, stdout: "undefined" });
+    } finally {
+      if (before === undefined) delete process.env["PSModulePath"];
+      else process.env["PSModulePath"] = before;
+    }
+  });
+
   it("is ended when it takes too long, says too much, fails or is not there", async () => {
     expect(await node("setInterval(() => {}, 1000)", { timeoutMs: 100 })).toMatchObject({ ok: false, reason: "timeout" });
     expect(await node("process.stdout.write('x'.repeat(5000))", { maxBytes: 1000 })).toMatchObject({ ok: false, reason: "too-large" });

@@ -1027,10 +1027,10 @@ export function useBlockActions({
     () => ({
       ...(addFiles && chips && conversationId && timeline?.conversationId === conversationId ? {
         websitePreview: {
-          conversationId, addFiles, chips,
+          conversationId, addFiles, chips, replying,
+          sendWithFiles: (text) => send(text, { references: [], withFiles: true }),
           ...(websiteReviews && {
             reviews: websiteReviews,
-            replying,
             retake: (text, list) => send(text, { references: [], readWebsiteReview: () => websiteReviews.capture(list)?.review }),
           }),
           async read(taskId, binding, signal) {
