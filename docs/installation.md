@@ -293,7 +293,8 @@ owner allowed for the other.
 - A paired computer may still do nothing for the other until its own owner says so. On the computer that is to do the
   work, open Settings, Devices, press **Let it work here** under the other computer, choose a project or a folder, and
   whether it may only look or also change files. Asking Clark there does the same. Settings also shows what the other may
-  run there, and until when.
+  run there, and until when. Adding or changing a folder there keeps what only your words can give: how much may be sent
+  back, and acting outside the files.
 - **Stop allowing** takes that back. Work that has not started will not start, and the other computer is told. Work already
   running finishes unless you stop it; Clark says how much there is. **Allow again as before** undoes it.
 - To stop trusting a computer, choose Stop pairing in the same place.

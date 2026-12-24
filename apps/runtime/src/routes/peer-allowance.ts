@@ -1,10 +1,10 @@
 import { type Instant, type PeerAllowanceAnswer, type PeerAllowanceChoices, WEB_SESSION_ERRORS, isPersonOnlyRoute, machineSurfaceOf, peerAllowanceRequestSchema, personOnlyRefusal } from "@clarkcant/contracts";
-import { getPeer } from "@clarkcant/storage";
+import { getPeer, livePeerAllowance } from "@clarkcant/storage";
 
 import { confirmedPeer } from "../delegation.ts";
 import { worksHere } from "../pairing-join.ts";
 import {
-  type PeerWorkDeps, type PeerWorkLeft, allowPeerWork, allowedPaths, conversationForPeerWork, offeredPlaces, readPlaces, restorePeerWork, withdrawPeerWork,
+  type PeerWorkDeps, type PeerWorkLeft, allowPeerWork, allowedPaths, conversationForPeerWork, keepingWhatWasNotChanged, offeredPlaces, readPlaces, restorePeerWork, withdrawPeerWork,
 } from "../peer-allowance.ts";
 import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
 
@@ -72,6 +72,10 @@ export function handlePeerAllowanceRoutes(deps: PeerAllowanceRouteDeps): Gateway
   if (!chosen.ok) {
     return fail(400, chosen.code, chosen.code === "FOLDER_MISSING" ? `there is no folder at ${chosen.path}` : `${chosen.path} is not inside a folder this node works in`);
   }
-  const allowed = allowPeerWork(work, { peerNodeId, conversationId: conversationForPeerWork(work, peerNodeId), resources: chosen.resources, allowedCategories: chosen.allowedCategories });
+  const allowed = allowPeerWork(work, {
+    peerNodeId,
+    conversationId: conversationForPeerWork(work, peerNodeId),
+    ...keepingWhatWasNotChanged(livePeerAllowance(db, peerNodeId, deps.now())?.grant, chosen),
+  });
   return allowed.ok ? answer({ stopped: allowed.stopped, going: allowed.going }) : fail(400, "INVALID_SCHEMA", allowed.message);
 }

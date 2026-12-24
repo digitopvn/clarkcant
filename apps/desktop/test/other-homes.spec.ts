@@ -71,6 +71,7 @@ interface Asked {
   message: string;
   detail: string;
   buttons: string[];
+  defaultId: number;
 }
 
 const NOT_SIGNED_IN = '{"signedIn":false,"protocol":{"min":1,"max":1}}';
@@ -336,6 +337,28 @@ describe("the window that shows another home", () => {
     // A new window is a new question.
     only(at.windows).close();
     expect(listening()).toBe(false);
+  });
+
+  it("never takes Enter for a yes to what the other computer's page asks, and hands it no certificate of this one", async () => {
+    await at.homes.open({ address: HOME, locale: "en" });
+    const page = only(at.views).webContents;
+    at.world.press = 1;
+    page.openHandler?.({ url: "https://docs.example/page" });
+    await settle();
+    await new Promise((resolve) => at.sessions.get(partitionOf(HOME))?.permit?.(undefined, "media", resolve, { requestingUrl: `${HOME}/`, mediaTypes: ["audio"] }));
+    expect(at.asked.map((question) => question.buttons[question.defaultId])).toEqual(["No", "No"]);
+
+    let prevented = false;
+    let handed: unknown[] | undefined;
+    page.emit("select-client-certificate", { preventDefault: () => (prevented = true) }, `${HOME}/`, [{ subjectName: "mine" }], (...chosen: unknown[]) => (handed = chosen));
+    expect(prevented).toBe(true);
+    expect(handed).toEqual([]);
+  });
+
+  it("forgets nothing when it is named no address", async () => {
+    for (const given of [undefined, 1, { origin: HOME }, "not an address"]) {
+      expect(await at.homes.forget(given as never), String(given)).toEqual({ ok: false, refused: "address" });
+    }
   });
 
   it("says when the other computer is lost, and never offers to go on past a bad certificate", async () => {

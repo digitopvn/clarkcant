@@ -286,6 +286,8 @@ phép máy kia.
 - Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Trên máy sẽ làm việc, mở Cài đặt, mục
   Thiết bị, bấm **Cho chạy việc ở đây** dưới tên máy kia, chọn một dự án hoặc một thư mục, và chọn chỉ xem hay được sửa
   tệp. Nhờ Clark trên máy đó cũng có kết quả như vậy. Cài đặt cũng cho biết máy kia được chạy việc ở đâu, tới khi nào.
+  Thêm hay đổi thư mục ở đó vẫn giữ những gì chỉ lời nói mới cho được: được gửi về bao nhiêu, và được làm gì ngoài các
+  tệp.
 - **Thôi cho phép** rút lại quyền đó. Việc chưa bắt đầu sẽ không chạy nữa, và máy kia được báo. Việc đang chạy vẫn làm cho
   xong, trừ khi bạn dừng nó; Clark cho biết còn bao nhiêu việc như vậy. **Cho phép lại như cũ** đưa mọi thứ về như trước.
 - Để thôi tin một máy, chọn Ngừng ghép ở cùng chỗ đó.

@@ -180,6 +180,36 @@ export function readPlaces(places: readonly { path: string; readOnly: boolean }[
   };
 }
 
+/**
+ * What a press leaves as it was. The person chooses folders and whether their files may change, nothing else: so a folder
+ * they did not change keeps the way it was given (a repository alone stays a copy of its own), and what only words can
+ * give, how much may be sent back and effects beyond files, is not taken away by adding a folder.
+ */
+export function keepingWhatWasNotChanged(
+  former: Grant | undefined,
+  chosen: { resources: TaskResource[]; allowedCategories: EffectCategory[] },
+): { resources: TaskResource[]; allowedCategories: EffectCategory[]; maxArtifactBytes?: number } {
+  if (former === undefined) return chosen;
+  const changes = (resources: readonly { kind: string; access?: string }[]): boolean =>
+    resources.some(({ kind, access }) => kind === "repository" || access !== "read");
+  const resources = [...new Set(chosen.resources.map(({ path }) => path))].flatMap((path) => {
+    const now = chosen.resources.filter((resource) => resource.path === path);
+    const before: TaskResource[] = former.resources.flatMap(({ resourceId, kind, access }): TaskResource[] => {
+      if (resourceId !== path) return [];
+      if (kind === "repository") return [{ kind, path }];
+      return kind === "folder" ? [{ kind, path, access: access === "read" ? "read" : "write" }] : [];
+    });
+    return before.length > 0 && changes(before) === changes(now) ? before : now;
+  });
+  const beyondFiles = (former.allowedEffectCategories ?? []).filter((effect) => effect !== "read" && effect !== "local-write");
+  const maxArtifactBytes = former.budget?.maxArtifactBytes;
+  return {
+    resources,
+    allowedCategories: [...chosen.allowedCategories, ...beyondFiles],
+    ...(maxArtifactBytes === undefined ? {} : { maxArtifactBytes }),
+  };
+}
+
 /** The folders a machine may work in now, by path. */
 export function allowedPaths(db: Database, peerNodeId: string, at: Instant): string[] {
   return (livePeerAllowance(db, peerNodeId, at)?.grant.resources ?? []).map(({ resourceId }) => resourceId);

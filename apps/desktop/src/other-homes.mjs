@@ -180,7 +180,10 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
   async function mayListen(origin) {
     const home = open.get(origin);
     if (home === undefined || home.listens) return home !== undefined;
+    // Asked when the other computer's page decides, maybe while somebody is typing: Enter must not be the yes.
     const chosen = await ask(home, {
+      type: "question",
+      defaultId: 1,
       message: say(home.locale, "microphone", { home: shortName(origin) }),
       detail: say(home.locale, "microphoneDetail"),
       buttons: [say(home.locale, "allow"), say(home.locale, "no")],
@@ -195,7 +198,7 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
     if (home.asking || home.window.isDestroyed()) return undefined;
     home.asking = true;
     try {
-      return (await dialog.showMessageBox(home.window, { type: "question", defaultId: 0, cancelId: 1, ...question })).response;
+      return (await dialog.showMessageBox(home.window, { cancelId: 1, ...question })).response;
     } finally {
       home.asking = false;
     }
@@ -252,6 +255,8 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
       const link = normalizeExternalUrl(target);
       if (!link.ok) return;
       const chosen = await ask(home, {
+        type: "question",
+        defaultId: 1,
         message: say(locale, "link", { link: new URL(link.url).host }),
         detail: `${link.url.slice(0, 300)}\n\n${say(locale, "linkFrom", { home: name })}`,
         buttons: [say(locale, "open"), say(locale, "no")],
@@ -263,6 +268,7 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
     const lost = async (reason) => {
       const chosen = await ask(home, {
         type: "warning",
+        defaultId: 0,
         message: say(locale, "lost", { home: name }),
         detail: say(locale, isCertificateFailure(reason) ? "certificate" : "unreachable"),
         buttons: [say(locale, "again"), say(locale, "close")],
@@ -288,6 +294,11 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
       if (isMainFrame && code !== LOAD_ABORTED) void lost(description);
     });
     page.on("render-process-gone", () => void lost(""));
+    // Nobody is asked and Electron would hand over the first certificate this computer holds: none goes.
+    page.on("select-client-certificate", (event, _url, _certificates, answer) => {
+      event.preventDefault();
+      answer();
+    });
     // The menu's Reload acts on the window's own document, which is the strip.
     page.on("before-input-event", (event, input) => {
       if (input.type !== "keyDown" || (input.key !== "F5" && !((input.control || input.meta) && input.key.toLowerCase() === "r"))) return;
@@ -321,7 +332,7 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
     },
     /** Forget an address: its window closes, and the sign-in it kept on this computer is erased. */
     async forget(origin) {
-      if (readHomeAddress(origin).origin !== origin) return { ok: false, refused: "address" };
+      if (typeof origin !== "string" || readHomeAddress(origin).origin !== origin) return { ok: false, refused: "address" };
       open.get(origin)?.window.close();
       remember(remembered().filter((known) => known !== origin));
       const own = sessionOf(origin);

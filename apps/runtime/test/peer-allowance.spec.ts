@@ -211,6 +211,35 @@ describe("taking it back", { timeout: 60_000 }, () => {
     expect(await gpu.ask("PUT", allowanceOf(home), { restore: true })).toMatchObject({ status: 409, body: { code: "NOTHING_TO_RESTORE" } });
   });
 
+  it("keeps what words gave when a press adds a folder or changes one", async () => {
+    const { gpu, home, onGpu } = await twoMachines(nodes);
+    const repo = project(gpu, "clark", { git: true });
+    const more = project(gpu, "photos");
+    await allow(gpu, onGpu, home, { folders: [{ path: gpu.root, access: "write" }], effects: ["read", "local-write", "external-write"], maxArtifactBytes: 5_000 });
+    const live = () => livePeerAllowance(gpu.services.runtime.db, identityOf(home).nodeId, new Date().toISOString() as Instant)?.grant;
+    const places = () => live()?.resources.map(({ resourceId, kind, access }) => [resourceId, kind, access]);
+
+    // What the page sends back for what was there already, with one folder more.
+    expect((await gpu.ask("PUT", allowanceOf(home), { places: [{ path: gpu.root, readOnly: false }, { path: more, readOnly: true }] })).status).toBe(200);
+    expect(places()).toEqual([[gpu.root, "folder", "write"], [more, "folder", "read"]]);
+    expect(live()?.allowedEffectCategories).toEqual(["read", "local-write", "external-write"]);
+    expect(live()?.budget?.maxArtifactBytes).toBe(5_000);
+
+    // A folder whose files may no longer change is given the new way.
+    await gpu.ask("PUT", allowanceOf(home), { places: [{ path: gpu.root, readOnly: true }] });
+    expect(places()).toEqual([[gpu.root, "folder", "read"]]);
+
+    // A repository given on its own stays a copy of its own: adding a folder does not open it for writing in place.
+    const { db, identity } = gpu.services.runtime;
+    await createAutomationTools({
+      db, nodeId: identity.nodeId, principalId: identity.ownerPrincipalId, ownerPrincipalId: identity.ownerPrincipalId, conversationId: onGpu,
+      now: () => new Date().toISOString() as Instant, newId: gpu.services.conductor.newId, ownedRoots: () => [gpu.root], kick: () => undefined,
+    }).find((one) => one.name === "allow_peer_tasks")?.execute({ peer: identityOf(home).nodeId, repositories: [repo], allowedEffects: ["read", "local-write"] } as never);
+    expect(places()).toEqual([[repo, "repository", "write"]]);
+    await gpu.ask("PUT", allowanceOf(home), { places: [{ path: repo, readOnly: false }, { path: more, readOnly: true }] });
+    expect(places()).toEqual([[repo, "repository", "write"], [more, "folder", "read"]]);
+  });
+
   it("stops work that waits when its folder is no longer among those allowed", async () => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes, { other: { hang: true } });
     mkdirSync(join(gpu.root, "other"));
