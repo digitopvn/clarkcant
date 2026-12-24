@@ -490,7 +490,7 @@ export async function guardOperation(deps: DecideDeps, input: OperationGuardInpu
      */
     const effect = input.state["effect"] ?? "không rõ";
     const family = input.state["commandClass"] ?? "không rõ";
-    return { status: "deny", reason: `guardrail từ chối nhóm ${family}, ảnh hưởng ${effect}`, ...decidedBy };
+    return { status: "deny", reason: `rào chắn từ chối nhóm ${family}, ảnh hưởng ${effect}`, ...decidedBy };
   }
   if (choice !== "constrain") {
     return { status: "unavailable", reason: `the guardrail chose something that was not an option: ${choice}` };
@@ -532,7 +532,7 @@ export async function guardOperation(deps: DecideDeps, input: OperationGuardInpu
   if (!offered.some((entry) => entry.id === constraintId)) {
     return { status: "unavailable", reason: "the guardrail chose a narrowing the host never offered" };
   }
-  return { status: "constrain", constraintId, reason: "guardrail yêu cầu thu hẹp phạm vi", ...narrowing.decidedBy };
+  return { status: "constrain", constraintId, reason: "rào chắn yêu cầu thu hẹp phạm vi", ...narrowing.decidedBy };
 }
 
 /**

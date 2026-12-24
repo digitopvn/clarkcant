@@ -352,7 +352,7 @@ export function preflightCommand(input: {
     return {
       ok: false,
       code: "UNKNOWN_DIRECTORY",
-      message: "Cần một thư mục để chạy lệnh, và node này không có thư mục mặc định nào.",
+      message: "Cần một thư mục để chạy lệnh, và Clark không có thư mục mặc định nào.",
     };
   }
 
@@ -363,7 +363,7 @@ export function preflightCommand(input: {
     return {
       ok: false,
       code: "OUTSIDE_OWNED_RESOURCES",
-      message: `Thư mục ${cwd} nằm ngoài những thư mục node này sở hữu (${owned}). Hãy chọn một thư mục trong đó.`,
+      message: `Thư mục ${cwd} nằm ngoài những thư mục Clark được dùng (${owned}). Hãy chọn một thư mục trong đó.`,
     };
   }
 
@@ -373,7 +373,7 @@ export function preflightCommand(input: {
     return {
       ok: false,
       code: "UNKNOWN_DIRECTORY",
-      message: `Thư mục ${cwd} không tồn tại trên node này. Kiểm tra lại đường dẫn rồi thử lại.`,
+      message: `Thư mục ${cwd} không có trên máy đang chạy Clark. Kiểm tra lại đường dẫn rồi thử lại.`,
     };
   }
 
@@ -453,7 +453,7 @@ export function applyGuardrailConstraints(
         return {
           ok: false,
           code: "GUARDRAIL_WIDENS",
-          message: `guardrail xin thêm thời gian (${constraint.value} ms > ${next.budget.timeoutMs} ms), và nó chỉ được thu hẹp.`,
+          message: `rào chắn xin thêm thời gian (${constraint.value} ms > ${next.budget.timeoutMs} ms), và nó chỉ được thu hẹp.`,
         };
       }
       next = { ...next, budget: { ...next.budget, timeoutMs: constraint.value } };
@@ -462,7 +462,7 @@ export function applyGuardrailConstraints(
         return {
           ok: false,
           code: "GUARDRAIL_WIDENS",
-          message: `guardrail xin nới trần output (${constraint.value} > ${next.budget.maxOutputBytes} byte), và nó chỉ được thu hẹp.`,
+          message: `rào chắn xin nới giới hạn kết quả (${constraint.value} > ${next.budget.maxOutputBytes} byte), và nó chỉ được thu hẹp.`,
         };
       }
       next = { ...next, budget: { ...next.budget, maxOutputBytes: constraint.value } };
@@ -476,7 +476,7 @@ export function applyGuardrailConstraints(
         return {
           ok: false,
           code: "GUARDRAIL_WIDENS",
-          message: `guardrail xin chạy ở ${target}, ngoài thư mục ${next.cwd} mà host đã xác định.`,
+          message: `rào chắn xin chạy ở ${target}, ngoài thư mục ${next.cwd} mà Clark đã xác định.`,
         };
       }
       next = { ...next, cwd: target };

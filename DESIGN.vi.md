@@ -232,7 +232,7 @@ canvas đều phải giữ các quy tắc sau:
   nói có thể chỉ hai thứ thì được hỏi lại, không đoán.
 - Những gì chỉ để hỗ trợ thao tác (viền chọn, tay nắm, số, thanh công cụ) mang `data-canvas-chrome` và không xuất hiện trong
   ảnh chụp, bản in hay bản xuất.
-- Canvas tắt được ở Settings › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
+- Canvas tắt được ở Cài đặt › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
 
 ### 2.3 Wake phrase
 

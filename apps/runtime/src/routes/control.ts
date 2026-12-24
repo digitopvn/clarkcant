@@ -441,7 +441,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
         ? services.controlSessions.takeover(sessionId, at)
         : services.controlSessions.stop(sessionId, at);
     if (session === undefined) {
-      return fail(409, "CONTROL_SESSION_UNAVAILABLE", "Không đổi được phiên này vì phiên không tồn tại hoặc đã dừng.", {
+      return fail(409, "CONTROL_SESSION_UNAVAILABLE", "Không đổi được vì việc điều khiển này không còn hoặc đã dừng.", {
         sessionId,
       });
     }

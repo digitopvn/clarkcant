@@ -122,7 +122,7 @@ export function listRuntimeCandidates(deps: RuntimeCandidateDeps): RuntimeCandid
     candidates.push({
       id: `runtime:voice:${session.voice_session_id}`,
       kind: "voice-session",
-      label: `phiên thoại đang mở (${session.state})`,
+      label: `đang nói chuyện (${session.state})`,
       capabilities: [],
       live: session.state !== "ended",
       load: 1,

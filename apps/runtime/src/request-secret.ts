@@ -142,7 +142,7 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
           type: "credential-card",
           owner: "host",
           requestId: deps.newId("cred"),
-          purpose: fitHead(description === "" ? `Node này cần ${label}.` : description, CARD_PROSE_MAX),
+          purpose: fitHead(description === "" ? `Clark cần ${label}.` : description, CARD_PROSE_MAX),
           destination: "vault-node",
           fields: [{ name, label: fitHead(label, FIELD_LABEL_MAX), masked: true, hostOwned: true }],
           ...(shownDescription === "" ? {} : { description: shownDescription }),

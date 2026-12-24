@@ -785,7 +785,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
     },
     {
       name: "list_peers",
-      label: "Xem các node đã ghép đôi",
+      label: "Xem các máy đã ghép đôi",
       description:
         "List the user's other nodes this one is paired with, by the name the user knows each by and its node id, what each may run here, and what each says it " +
         "can run for this node now. Use it before handing a task automation to one (create_automation executor) or " +

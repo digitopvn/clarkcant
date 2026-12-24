@@ -86,7 +86,7 @@ function resolve(
 ): { ok: true; metadata: SecretMetadata; value: string } | SecretDenial {
   const metadata = getSecretMetadata(deps.db, deps.principalId, request.name);
   if (metadata === undefined) {
-    return { ok: false, code: "SECRET_NOT_FOUND", message: `node này chưa có secret “${request.name}”.` };
+    return { ok: false, code: "SECRET_NOT_FOUND", message: `Clark chưa có khóa “${request.name}”.` };
   }
 
   // An empty list means nobody recorded a consumer, which is how every secret stored before this existed looks. It

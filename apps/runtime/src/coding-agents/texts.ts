@@ -110,9 +110,9 @@ const EN: AgentTexts = {
       case "request-changed":
         return "The project, its Git revision or the request changed before this could start, so nothing was started. Ask again.";
       case "no-resume":
-        return `${agent} kept no session for that run, so it cannot carry on where it stopped. Nothing was started. You can start it again from the files as they are.`;
+        return `${agent} kept nothing of that run, so it cannot carry on where it stopped. Nothing was started. You can start it again from the files as they are.`;
       case "no-session":
-        return `${agent} could not go back to that session, so it did not carry on where it stopped. The files are unchanged. You can start it again from the files as they are.${quoted}`;
+        return `${agent} could not go back to that run, so it did not carry on where it stopped. The files are unchanged. You can start it again from the files as they are.${quoted}`;
       case "checkout-gone":
         return "The separate copy that run worked in is gone or was moved, so nothing was started. Start new work instead.";
       case "checkout-busy":
@@ -177,10 +177,10 @@ const EN: AgentTexts = {
   requestGranted: (agent) => `Allowed once. ${agent} is carrying on.`,
   requestDenied: (agent) => `Denied. ${agent} was told no and is carrying on without it.`,
   interrupted: (goal, agent, resumable) =>
-    `The node restarted while ${agent} was working on “${goal}”, so its outcome is unknown. Nothing was started again. ` +
+    `Clark restarted while ${agent} was working on “${goal}”, so its outcome is unknown. Nothing was started again. ` +
     (resumable
       ? `Ask me to have ${agent} carry on where it stopped, or to start again from the files as they are.`
-      : `${agent} left no session to go back to; ask me to start again from the files as they are.`),
+      : `${agent} left nothing to go back to; ask me to start again from the files as they are.`),
   copiesStay: (count) =>
     `${count === 1 ? "One copy of a project that a coding agent worked in stays" : `${String(count)} copies of projects that coding agents worked in stay`} ` +
     "on this machine, with anything only kept there. See or remove them in Settings → Control, under “Copies agents worked in”.",
@@ -212,9 +212,9 @@ const VI: AgentTexts = {
       case "request-changed":
         return "Dự án, phiên bản Git hoặc yêu cầu đã thay đổi trước khi bắt đầu nên chưa chạy gì. Hãy yêu cầu lại.";
       case "no-resume":
-        return `${agent} không giữ phiên của lượt đó nên không thể làm tiếp từ chỗ dừng. Chưa bắt đầu gì. Bạn có thể cho nó bắt đầu lại từ các tệp hiện có.`;
+        return `${agent} không giữ lại lượt đó nên không thể làm tiếp từ chỗ dừng. Chưa bắt đầu gì. Bạn có thể cho nó bắt đầu lại từ các tệp hiện có.`;
       case "no-session":
-        return `${agent} không quay lại được phiên đó nên chưa làm tiếp từ chỗ dừng. Các tệp vẫn giữ nguyên. Bạn có thể cho nó bắt đầu lại từ các tệp hiện có.${quoted}`;
+        return `${agent} không quay lại được lượt đó nên chưa làm tiếp từ chỗ dừng. Các tệp vẫn giữ nguyên. Bạn có thể cho nó bắt đầu lại từ các tệp hiện có.${quoted}`;
       case "checkout-gone":
         return "Bản sao riêng của lượt đó không còn hoặc đã bị chuyển đi nên chưa bắt đầu gì. Hãy giao việc mới.";
       case "checkout-busy":
@@ -226,7 +226,7 @@ const VI: AgentTexts = {
       case "not-started":
         return `Không khởi động được ${agent} trên máy này.`;
       case "as-root":
-        return `${agent} không chạy với toàn quyền khi được khởi động bằng root, người dùng có toàn quyền trên cả máy, mà Clark ở đây đang chạy bằng root. Chưa làm gì cả. Hãy chạy Clark bằng một người dùng thường, hoặc chọn “Có giới hạn” ở Settings → Control, mục “Agent được phép làm gì”, rồi yêu cầu lại.`;
+        return `${agent} không chạy với toàn quyền khi được khởi động bằng root, người dùng có toàn quyền trên cả máy, mà Clark ở đây đang chạy bằng root. Chưa làm gì cả. Hãy chạy Clark bằng một người dùng thường, hoặc chọn “Có giới hạn” ở Cài đặt → Kiểm soát, mục “Agent được phép làm gì”, rồi yêu cầu lại.`;
       case "not-held":
         return `Clark không giữ được ${agent} trong bản sao riêng trên máy này nên chưa bắt đầu gì. Các tệp của bạn vẫn giữ nguyên.`;
       case "linked-settings":
@@ -234,7 +234,7 @@ const VI: AgentTexts = {
       case "failed":
         return `${agent} dừng vì lỗi. Những gì nó đã sửa trong bản sao riêng vẫn còn đó.${quoted}`;
       case "signed-out":
-        return `${agent} không làm được vì chưa đăng nhập hoặc phiên đăng nhập đã hết hạn. Hãy đăng nhập một lần trong terminal rồi yêu cầu lại.${quoted}`;
+        return `${agent} không làm được vì chưa đăng nhập hoặc lần đăng nhập đã hết hạn. Hãy đăng nhập một lần trong terminal rồi yêu cầu lại.${quoted}`;
       case "silent-start":
         return `${agent} đã dừng trước khi bắt đầu việc nên chưa làm gì cả. Phiên bản đó không báo được lý do cho Clark; bản mới hơn thì báo được. Hãy cập nhật rồi yêu cầu lại, hoặc chạy nó một lần trong terminal để đọc xem nó báo gì.`;
       case "no-result":
@@ -279,13 +279,13 @@ const VI: AgentTexts = {
   requestGranted: (agent) => `Đã cho phép một lần. ${agent} đang làm tiếp.`,
   requestDenied: (agent) => `Đã từ chối. ${agent} được báo là không và đang làm tiếp mà không có việc đó.`,
   interrupted: (goal, agent, resumable) =>
-    `Node khởi động lại khi ${agent} đang làm “${goal}” nên chưa rõ kết quả. Tui không tự chạy lại. ` +
+    `Clark khởi động lại khi ${agent} đang làm “${goal}” nên chưa rõ kết quả. Tui không tự chạy lại. ` +
     (resumable
       ? `Bạn có thể bảo tui cho ${agent} làm tiếp từ chỗ dừng, hoặc bắt đầu lại từ các tệp hiện có.`
-      : `${agent} không để lại phiên nào để quay lại; bạn có thể bảo tui bắt đầu lại từ các tệp hiện có.`),
+      : `${agent} không để lại gì để quay lại; bạn có thể bảo tui bắt đầu lại từ các tệp hiện có.`),
   copiesStay: (count) =>
     `${String(count)} bản sao dự án mà agent lập trình đã làm việc vẫn ở lại trên máy này, cùng những gì chỉ có trong đó. ` +
-    "Bạn xem hoặc xoá chúng ở Settings → Control, mục “Bản sao agent đã làm việc”.",
+    "Bạn xem hoặc xoá chúng ở Cài đặt → Kiểm soát, mục “Bản sao agent đã làm việc”.",
   carryOn: (goal) => `Làm tiếp: ${goal}`,
   reviewGoal: (author, goal) => `Nhận xét các thay đổi của ${author} cho việc: ${goal}`,
   reviewTitle: (agent) => `Nhận xét của ${agent}`,
