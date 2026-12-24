@@ -391,6 +391,31 @@ describe("the window that shows another home", () => {
     expect(only(at.views).webContents.loaded).toEqual([`${HOME}/`, LINK]);
   });
 
+  it("picks no Bluetooth device for a page, which Electron would do by itself", async () => {
+    const world = desktop();
+    await world.homes.open({ address: HOME, locale: "en" });
+    const page = world.views[0]?.webContents;
+    let prevented = false;
+    let picked: unknown;
+    page?.emit("select-bluetooth-device", { preventDefault: () => (prevented = true) }, [{ deviceId: "watch" }], (device: string) => (picked = device));
+    expect([prevented, picked]).toEqual([true, ""]);
+  });
+
+  it("starts an open page again for a new sign-in link it only moved to, and not one that loaded anew", async () => {
+    const world = desktop();
+    await world.homes.open({ address: HOME, locale: "en" });
+    const page = world.views[0]?.webContents;
+    await world.homes.open({ address: LINK, locale: "en" });
+    expect(page?.loaded.at(-1)).toBe(LINK);
+    page?.emit("did-navigate-in-page");
+    expect(page?.reloaded).toBe(1);
+
+    await world.homes.open({ address: LINK, locale: "en" });
+    page?.emit("did-navigate");
+    page?.emit("did-navigate-in-page");
+    expect(page?.reloaded).toBe(1);
+  });
+
   it("reloads the page and not the strip", async () => {
     await at.homes.open({ address: HOME, locale: "en" });
     const page = only(at.views).webContents;

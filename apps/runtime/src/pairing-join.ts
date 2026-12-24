@@ -194,8 +194,11 @@ export function worksHere(db: Database, peer: PeerRecord, at: Instant): NonNulla
   for (const { resourceId, kind, access } of allowed.grant.resources) {
     places.set(resourceId, (places.get(resourceId) ?? true) && kind !== "repository" && access === "read");
   }
+  const effects = allowed.grant.allowedEffectCategories ?? [];
   return {
     places: [...places].map(([name, readOnly]) => ({ name, readOnly })),
+    ...(effects.some((effect) => effect === "external-write" || effect === "communication") ? { actsOutside: true } : {}),
+    ...((allowed.grant.budget?.maxArtifactBytes ?? 0) > 0 ? { returnsFiles: true } : {}),
     until: allowed.grant.expiresAt,
   };
 }

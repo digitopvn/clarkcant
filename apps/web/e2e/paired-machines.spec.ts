@@ -1,4 +1,6 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, mkdtempSync } from "node:fs";
+import { rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { type Browser, type BrowserContext, type Locator, type Page, expect, test } from "@playwright/test";
@@ -23,9 +25,10 @@ const contexts: BrowserContext[] = [];
 test.beforeAll(async () => {
   mkdirSync(EVIDENCE, { recursive: true });
   desk = await startOwnNode("Desk");
-  studio = await startOwnNode("Studio");
-  // Two projects beside the one a scripted computer has. Clark looks for projects each time it starts.
-  studioWork = join(studio.dataDir, "workspace");
+  // Two projects outside Clark's data folder, which no other computer is let into: the one a scripted computer has is in
+  // there, so it is not offered. Clark looks for projects each time it starts.
+  studioWork = mkdtempSync(join(tmpdir(), "clarkcant-studio-projects-"));
+  studio = await startOwnNode("Studio", { CC_TEST_PROJECTS_ROOT: studioWork });
   for (const project of ["harbour-photos", "harbour-ledger"]) mkdirSync(join(studioWork, project, ".git"), { recursive: true });
   await studio.restart();
 });
@@ -35,6 +38,7 @@ test.afterEach(async () => {
 test.afterAll(async () => {
   await desk.stop();
   await studio.stop();
+  await rm(studioWork, { recursive: true, force: true });
 });
 
 /** The owner's devices in Settings, in the app on that computer or, `signedIn`, in a browser that signed in to it. */
@@ -124,7 +128,7 @@ test("two computers are paired with a code, once the person compared them on bot
   };
   // Leaving it changes nothing and gives the button back, with Settings still open: one Escape for the list, one more.
   await place.click();
-  await expect(form.locator("[data-search-option]")).toHaveCount(3);
+  await expect(form.locator("[data-search-option]")).toHaveCount(2);
   await place.press("Escape");
   await expect(form.locator("[data-search-option]")).toHaveCount(0);
   await place.press("Escape");

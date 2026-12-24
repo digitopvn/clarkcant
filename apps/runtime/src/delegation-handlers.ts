@@ -163,6 +163,7 @@ export function peerDelegationHandlers(services: NodeServices, now: () => Instan
         receiveDelegate(
           {
             ...deps,
+            dataDir: runtime.dataDir,
             readRemote: readOriginRemote,
             startTask: startTaskIn(services),
             collectInputs: (taskId) => void collectInputs(inputIntakeDeps(services, now), taskId),

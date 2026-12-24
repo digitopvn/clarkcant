@@ -41,7 +41,7 @@ export function handlePeerAllowanceRoutes(deps: PeerAllowanceRouteDeps): Gateway
 
   if (request.method === "GET") {
     return json(200, {
-      worksHere: worksHere(db, peer, deps.now()), projects: offeredPlaces(db, identity.nodeId, deps.roots()),
+      worksHere: worksHere(db, peer, deps.now()), projects: offeredPlaces(db, identity.nodeId, deps.roots(), work.dataDir),
     } satisfies PeerAllowanceChoices);
   }
 
@@ -55,7 +55,11 @@ export function handlePeerAllowanceRoutes(deps: PeerAllowanceRouteDeps): Gateway
   const read = peerAllowanceRequestSchema.safeParse(parsed.value);
   if (!read.success) return fail(400, "INVALID_SCHEMA", "send every folder that peer may work in, as places: [{ path, readOnly }], or restore: true right after withdrawing");
   if ("restore" in read.data) {
-    return restorePeerWork(work, peerNodeId)
+    const restored = restorePeerWork(work, peerNodeId);
+    if (restored === "holds-data") {
+      return fail(400, "FOLDER_HOLDS_DATA", "what that peer was allowed before takes in the folder of Clark's own data, so it is not given again");
+    }
+    return restored === "restored"
       ? answer({ stopped: 0, going: 0 })
       : fail(409, "NOTHING_TO_RESTORE", "nothing that peer was allowed in this pairing was withdrawn, or it has run out since");
   }
@@ -63,14 +67,23 @@ export function handlePeerAllowanceRoutes(deps: PeerAllowanceRouteDeps): Gateway
   if (request.webSession !== undefined) {
     // A folder somebody writes in a browser is one on the device in their hands. From there it is one of this node's
     // projects, or a folder that peer already has.
-    const known = new Set([...offeredPlaces(db, identity.nodeId, deps.roots()).map(({ path }) => path), ...allowedPaths(db, peerNodeId, deps.now())]);
+    const known = new Set([...offeredPlaces(db, identity.nodeId, deps.roots(), work.dataDir).map(({ path }) => path), ...allowedPaths(db, peerNodeId, deps.now())]);
     if (places.some(({ path }) => !known.has(path))) {
       return fail(422, WEB_SESSION_ERRORS.localPath, "from a browser, choose among the projects this node knows; another folder is named on the computer itself");
     }
   }
-  const chosen = readPlaces(places, deps.roots());
+  // A folder it already had that can no longer be given, gone or now taking in Clark's data, is left out rather than
+  // standing in the way of the others: that only takes away.
+  const former = new Set(allowedPaths(db, peerNodeId, deps.now()));
+  const usable = places.filter((place) => !former.has(place.path) || readPlaces([place], deps.roots(), work.dataDir).ok);
+  const chosen = readPlaces(usable.length === 0 ? places : usable, deps.roots(), work.dataDir);
   if (!chosen.ok) {
-    return fail(400, chosen.code, chosen.code === "FOLDER_MISSING" ? `there is no folder at ${chosen.path}` : `${chosen.path} is not inside a folder this node works in`);
+    const why = {
+      FOLDER_MISSING: `there is no folder at ${chosen.path}`,
+      FOLDER_NOT_OURS: `${chosen.path} is not inside a folder this node works in`,
+      FOLDER_HOLDS_DATA: `${chosen.path} is, or holds, the folder of Clark's own data, which no other machine is let into`,
+    }[chosen.code];
+    return fail(400, chosen.code, why);
   }
   const allowed = allowPeerWork(work, {
     peerNodeId,

@@ -1338,7 +1338,7 @@ change something (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm
   folders, which replace what was allowed before, or `{ restore: true }` for what was last withdrawn. It gives reading, and
   changing files where `readOnly` is false, and nothing else. `DELETE` withdraws it. Both answer `{ worksHere, stopped, going }`:
   `stopped` counts tasks that had not started and now will not, `going` those that run or wait for an approval and go on.
-  `GET` answers `{ worksHere, projects }`, the folders to offer. Further effects allowed in words end with the next `PUT`. Refusals: `404` `PEER_UNKNOWN` or `NOTHING_ALLOWED`, `409` `NOTHING_TO_RESTORE`, `422`
+  `GET` answers `{ worksHere, projects }`, the folders to offer. A folder that is, holds or lies in this node's data folder is refused (`400` `FOLDER_HOLDS_DATA`). What only words can give (acting outside, sending files back) is kept, and `worksHere` says so with `actsOutside` and `returnsFiles`. Refusals: `404` `PEER_UNKNOWN` or `NOTHING_ALLOWED`, `409` `NOTHING_TO_RESTORE`, `422`
   `LOCAL_PATH_NOT_ON_NODE`, `403` `PERSON_ONLY`.
 - `POST /mesh/tasks` starts a task on the node that suits it (`meshTaskRequestSchema`: `conversationId`, `goal`,
   `resources`, and optionally `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201`

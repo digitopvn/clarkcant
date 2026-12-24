@@ -164,10 +164,12 @@ function AllowForm({ name, worksHere, busy, choose, pickFolder, onAllow, onClose
         value={readOnly ? "read" : "write"}
         options={[
           { value: "read", label: t("machines.accessRead"), note: t("machines.accessReadNote") },
-          { value: "write", label: t("machines.accessWrite"), note: t("machines.accessWriteNote") },
+          { value: "write", label: t("machines.accessWrite"), note: t(worksHere?.actsOutside === true ? "machines.accessWriteNoteOutside" : "machines.accessWriteNote") },
         ]}
         onChange={(access) => setReadOnly(access === "read")}
       />
+      {worksHere?.actsOutside === true && <p className="cc-panel-note" data-machine-acts-outside="true">{t("machines.actsOutside")}</p>}
+      {worksHere?.returnsFiles === true && <p className="cc-panel-note" data-machine-returns-files="true">{t("machines.returnsFiles")}</p>}
       <div className="cc-panel-row">
         <button type="submit" className="cc-action" data-machine-allow-submit="true" aria-disabled={busy || path === ""}>{t("machines.allowDo")}</button>
         <button type="button" className="cc-action" data-machine-allow-cancel="true" onClick={onClose}>{t("machines.allowCancel")}</button>

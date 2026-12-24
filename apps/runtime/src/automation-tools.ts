@@ -88,6 +88,8 @@ export interface AutomationToolDeps {
   ownerPrincipalId?: string;
   /** Wake the outbox, so what was just written for a peer reaches it now rather than on the next round. */
   kickDelivery?: () => void;
+  /** This node's data folder, which no other machine is let into. Absent, no machine is let in from here. */
+  dataDir?: string;
   /** What this node runs for a paired machine, so taking back what it may do here also stops what waits to start. */
   taskDispatch?: () => TaskDispatcher | undefined;
   /** This node's key fingerprint, which a grant it sends is confirmed under. Absent, no work is handed to a peer. */
@@ -859,11 +861,14 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         if (deps.principalId !== owner) return { text: "Only this node's owner can let another node run work here." };
         const peer = typeof params.peer === "string" ? params.peer.trim() : "";
         if (!confirmedPeer(deps.db, peer)) return { text: `${peer || "That"} is not a paired node; call list_peers to see them.` };
+        const { dataDir } = deps;
+        if (params.stop !== true && dataDir === undefined) return { text: "This node cannot let another node run work here from this place." };
         const work: PeerWorkDeps = {
           db: deps.db,
           identity: { nodeId: deps.nodeId, ownerPrincipalId: owner, fingerprint: deps.fingerprint ?? "" },
           now: deps.now,
           newId: deps.newId,
+          dataDir: dataDir ?? "",
           taskDispatch: deps.taskDispatch?.(),
           kickDelivery: deps.kickDelivery,
         };
@@ -887,7 +892,10 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           allowedCategories: effects.allowedCategories,
           ...(fileBytes.bytes === undefined ? {} : { maxArtifactBytes: fileBytes.bytes }),
         });
-        if (!allowed.ok) return { text: `Not allowed: ${allowed.message}` };
+        if (!allowed.ok) {
+          const say = ownerHostText({ db: deps.db, identity: { ownerPrincipalId: owner } });
+          return { text: allowed.holdsData === undefined ? `Not allowed: ${allowed.message}` : say.delegation.holdsClarkData(allowed.holdsData) };
+        }
         const files =
           fileBytes.bytes === undefined || fileBytes.bytes === 0
             ? " Files its runs write here stay here."

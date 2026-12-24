@@ -218,6 +218,21 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
     }
   }
 
+  /**
+   * A new sign-in link in a window that is already open. When the page is at the address the link names, Chromium only
+   * moves to the new fragment, and the page reads a code when it starts: so it is started again.
+   */
+  function signInAgain(page, url) {
+    const restart = () => {
+      page.off("did-navigate", other);
+      page.reload();
+    };
+    const other = () => page.off("did-navigate-in-page", restart);
+    page.once("did-navigate-in-page", restart);
+    page.once("did-navigate", other);
+    void page.loadURL(url).catch(() => undefined);
+  }
+
   function show(origin, url, locale) {
     const name = shortName(origin);
     const window = new BrowserWindow({
@@ -294,6 +309,11 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
       if (isMainFrame && code !== LOAD_ABORTED) void lost(description);
     });
     page.on("render-process-gone", () => void lost(""));
+    // Electron picks the first Bluetooth device it finds when nobody answers: nobody's is picked.
+    page.on("select-bluetooth-device", (event, _devices, answer) => {
+      event.preventDefault();
+      answer("");
+    });
     // Nobody is asked and Electron would hand over the first certificate this computer holds: none goes.
     page.on("select-client-certificate", (event, _url, _certificates, answer) => {
       event.preventDefault();
@@ -323,7 +343,7 @@ export function createOtherHomes({ electron, openExternal, settings, icon, platf
       if (already === undefined) show(origin, url, input.locale === "en" ? "en" : "vi");
       else {
         // A link with a new code signs the window in again; the address alone only brings it forward.
-        if (url !== `${origin}/`) void already.page.loadURL(url).catch(() => undefined);
+        if (url !== `${origin}/`) signInAgain(already.page, url);
         if (already.window.isMinimized()) already.window.restore();
         already.window.focus();
       }

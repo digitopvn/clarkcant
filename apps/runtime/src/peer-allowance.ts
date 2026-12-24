@@ -16,6 +16,7 @@ import {
   revokePeerAllowance,
 } from "@clarkcant/storage";
 
+import { touchesClarkData } from "./clark-data-folder.ts";
 import { TASK_GRANT_LIFETIME_MS, type DelegationDeps, grantResource, queueResult, taskGrant } from "./delegation.ts";
 import { inspectProjectDirectory } from "./project-finder.ts";
 import { type TaskDispatcher, stopTask } from "./task-dispatch.ts";
@@ -28,6 +29,8 @@ import { type TaskDispatcher, stopTask } from "./task-dispatch.ts";
  * started here ever will, and what is under way goes on until it ends or somebody stops it.
  */
 export interface PeerWorkDeps extends DelegationDeps {
+  /** This node's data folder, which no other machine is let into. */
+  dataDir: string;
   /** What this node runs and what waits in its queue. Absent where nothing runs, as in a node without a model. */
   taskDispatch?: TaskDispatcher | undefined;
   /** Something was queued for the machine: deliver it now rather than at the next pass. */
@@ -57,7 +60,9 @@ export function allowPeerWork(
     allowedCategories: readonly EffectCategory[];
     maxArtifactBytes?: number;
   },
-): ({ ok: true } & PeerWorkLeft) | { ok: false; message: string } {
+): ({ ok: true } & PeerWorkLeft) | { ok: false; message: string; holdsData?: string } {
+  const holdsData = input.resources.find(({ path }) => touchesClarkData(path, deps.dataDir))?.path;
+  if (holdsData !== undefined) return { ok: false, message: `${holdsData} is, or holds, the folder of Clark's own data`, holdsData };
   const built = taskGrant({
     grantId: deps.newId("alw"),
     ownerPrincipalId: deps.identity.ownerPrincipalId,
@@ -85,14 +90,15 @@ export function withdrawPeerWork(deps: PeerWorkDeps, peerNodeId: string): PeerWo
  * Undo a withdrawal: the same places, effects and end as before it. Only within the pairing it was given in, since a
  * machine that is paired again starts with nothing.
  */
-export function restorePeerWork(deps: PeerWorkDeps, peerNodeId: string): boolean {
+export function restorePeerWork(deps: PeerWorkDeps, peerNodeId: string): "restored" | "nothing" | "holds-data" {
   const { db } = deps;
   const former = getPeerAllowance(db, peerNodeId);
   const peer = getPeer(db, peerNodeId);
-  if (former?.revokedAt === undefined || peer === undefined || Date.parse(former.revokedAt) < Date.parse(peer.pairedAt)) return false;
-  if (Date.parse(former.grant.expiresAt) <= Date.parse(deps.now())) return false;
+  if (former?.revokedAt === undefined || peer === undefined || Date.parse(former.revokedAt) < Date.parse(peer.pairedAt)) return "nothing";
+  if (Date.parse(former.grant.expiresAt) <= Date.parse(deps.now())) return "nothing";
+  if (former.grant.resources.some(({ resourceId }) => touchesClarkData(resourceId, deps.dataDir))) return "holds-data";
   putPeerAllowance(db, { peerNodeId, ownerPrincipalId: former.ownerPrincipalId, conversationId: former.conversationId, grant: former.grant, at: deps.now() });
-  return true;
+  return "restored";
 }
 
 /** Whether a permission still reaches everything a task was handed over with. */
@@ -145,15 +151,15 @@ function stopUnstarted(deps: PeerWorkDeps, peerNodeId: string, keep: (task: Task
 const PROJECTS_OFFERED = 500;
 
 /** The projects this node knows and still works in, as places to choose. */
-export function offeredPlaces(db: Database, nodeId: string, roots: readonly string[]): { name: string; path: string }[] {
+export function offeredPlaces(db: Database, nodeId: string, roots: readonly string[], dataDir: string): { name: string; path: string }[] {
   return listProjects(db, nodeId, PROJECTS_OFFERED)
-    .filter(({ path }) => inspectProjectDirectory(roots, path).ok)
+    .filter(({ path }) => inspectProjectDirectory(roots, path).ok && !touchesClarkData(path, dataDir))
     .map(({ name, path }) => ({ name: name.trim() || basename(path), path }));
 }
 
 export type PlacesRead =
   | { ok: true; resources: TaskResource[]; allowedCategories: EffectCategory[] }
-  | { ok: false; code: "FOLDER_NOT_OURS" | "FOLDER_MISSING"; path: string };
+  | { ok: false; code: "FOLDER_NOT_OURS" | "FOLDER_MISSING" | "FOLDER_HOLDS_DATA"; path: string };
 
 /**
  * The folders a person chose, as what a grant names them by.
@@ -161,13 +167,14 @@ export type PlacesRead =
  * A project under Git whose files may change is given both ways a task can work in it: in the folder, and in a copy of
  * its own beside it. Which of the two is used is for the task to say, and no word a person should have to know.
  */
-export function readPlaces(places: readonly { path: string; readOnly: boolean }[], roots: readonly string[]): PlacesRead {
+export function readPlaces(places: readonly { path: string; readOnly: boolean }[], roots: readonly string[], dataDir: string): PlacesRead {
   const resources = new Map<string, TaskResource[]>();
   for (const { path: given, readOnly } of places) {
     if (!isAbsolute(given)) return { ok: false, code: "FOLDER_NOT_OURS", path: given };
     const path = resolve(given);
     const found = inspectProjectDirectory(roots, path);
     if (!found.ok) return { ok: false, code: found.code === "OUTSIDE_APPROVED_ROOTS" ? "FOLDER_NOT_OURS" : "FOLDER_MISSING", path };
+    if (touchesClarkData(path, dataDir)) return { ok: false, code: "FOLDER_HOLDS_DATA", path };
     resources.set(path, [
       { kind: "folder", path, access: readOnly ? "read" : "write" },
       ...(!readOnly && existsSync(join(path, ".git")) ? [{ kind: "repository" as const, path }] : []),

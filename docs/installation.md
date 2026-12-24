@@ -292,7 +292,9 @@ owner allowed for the other.
   describes what happens underneath.
 - A paired computer may still do nothing for the other until its own owner says so. On the computer that is to do the
   work, open Settings, Devices, press **Let it work here** under the other computer, choose a project or a folder, and
-  whether it may only look or also change files. Asking Clark there does the same. Settings also shows what the other may
+  whether it may only look or also change files. Asking Clark there does the same. Neither way lets another computer into
+  Clark's data folder, or into a folder that contains it (a home folder, or a checkout that holds `.data` as in the service
+  example above): that folder has the node's token and your conversations. Settings also shows what the other may
   run there, and until when. Adding or changing a folder there keeps what only your words can give: how much may be sent
   back, and acting outside the files.
 - **Stop allowing** takes that back. Work that has not started will not start, and the other computer is told. Work already

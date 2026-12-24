@@ -71,7 +71,13 @@ export const pairedMachineSchema = z.object({
   revokedAt: z.string().nullable(),
   /** What this machine's owner lets that one run work in, until when; null when nothing. Absent from a build that does not say. */
   worksHere: z
-    .object({ places: z.array(z.object({ name: z.string().min(1), readOnly: z.boolean() })), until: z.string() })
+    .object({
+      places: z.array(z.object({ name: z.string().min(1), readOnly: z.boolean() })),
+      until: z.string(),
+      /** Words gave it more than files: to send or change things outside, or to be sent back what its runs write. */
+      actsOutside: z.boolean().optional(),
+      returnsFiles: z.boolean().optional(),
+    })
     .nullable()
     .optional(),
 });

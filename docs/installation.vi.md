@@ -285,7 +285,9 @@ phép máy kia.
   tả những gì diễn ra bên dưới.
 - Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Trên máy sẽ làm việc, mở Cài đặt, mục
   Thiết bị, bấm **Cho chạy việc ở đây** dưới tên máy kia, chọn một dự án hoặc một thư mục, và chọn chỉ xem hay được sửa
-  tệp. Nhờ Clark trên máy đó cũng có kết quả như vậy. Cài đặt cũng cho biết máy kia được chạy việc ở đâu, tới khi nào.
+  tệp. Nhờ Clark trên máy đó cũng có kết quả như vậy. Cả hai cách đều không cho máy khác vào thư mục dữ liệu của Clark, hay
+  thư mục chứa nó (thư mục nhà, hoặc bản checkout có `.data` như ví dụ dịch vụ ở trên): trong đó có khoá của node và các
+  cuộc trò chuyện của bạn. Cài đặt cũng cho biết máy kia được chạy việc ở đâu, tới khi nào.
   Thêm hay đổi thư mục ở đó vẫn giữ những gì chỉ lời nói mới cho được: được gửi về bao nhiêu, và được làm gì ngoài các
   tệp.
 - **Thôi cho phép** rút lại quyền đó. Việc chưa bắt đầu sẽ không chạy nữa, và máy kia được báo. Việc đang chạy vẫn làm cho

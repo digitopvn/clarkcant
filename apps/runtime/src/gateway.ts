@@ -325,7 +325,7 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
   const allowanceResponse = handlePeerAllowanceRoutes({
     work: {
       db: runtime.db, identity: runtime.identity, now: () => at() as Instant, newId: services.conductor.newId,
-      taskDispatch: services.taskDispatch, kickDelivery: () => services.peerDelivery?.kick(),
+      taskDispatch: services.taskDispatch, kickDelivery: () => services.peerDelivery?.kick(), dataDir: runtime.dataDir,
     },
     roots: () => [...services.projects.roots(), runtime.dataDir, process.cwd()], now: () => at() as Instant, request, segments,
   });

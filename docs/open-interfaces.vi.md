@@ -1365,7 +1365,7 @@ giao diện cho máy. `PUT` và `DELETE /peers/{nodeId}/allowance` cũng vậy.
   tám thư mục, thay cho những gì đã cho phép trước đó, hoặc `{ restore: true }` để lấy lại những gì vừa rút. Nó cho đọc, và
   cho sửa tệp ở nơi `readOnly` là false, không gì hơn. `DELETE` rút lại. Cả hai trả về `{ worksHere, stopped, going }`:
   `stopped` đếm các task chưa bắt đầu và nay sẽ không chạy, `going` đếm các task đang chạy hoặc đang chờ duyệt và vẫn đi
-  tiếp. `GET` trả về `{ worksHere, projects }`, các thư mục có thể đưa ra. Các effect khác từng cho phép bằng lời sẽ hết khi có `PUT` tiếp theo. Từ chối: `404` `PEER_UNKNOWN` hoặc `NOTHING_ALLOWED`, `409` `NOTHING_TO_RESTORE`, `422`
+  tiếp. `GET` trả về `{ worksHere, projects }`, các thư mục có thể đưa ra. Thư mục là, chứa hoặc nằm trong thư mục dữ liệu của node này thì bị từ chối (`400` `FOLDER_HOLDS_DATA`). Những gì chỉ lời nói mới cho được (làm ra bên ngoài, gửi tệp về) được giữ lại, và `worksHere` cho biết bằng `actsOutside` và `returnsFiles`. Từ chối: `404` `PEER_UNKNOWN` hoặc `NOTHING_ALLOWED`, `409` `NOTHING_TO_RESTORE`, `422`
   `LOCAL_PATH_NOT_ON_NODE`, `403` `PERSON_ONLY`.
 - `POST /mesh/tasks` bắt đầu một task trên node phù hợp (`meshTaskRequestSchema`: `conversationId`, `goal`, `resources`,
   và tuỳ chọn `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201` khi nó đã được giao

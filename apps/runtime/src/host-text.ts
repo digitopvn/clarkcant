@@ -206,6 +206,8 @@ export interface HostText {
     handOverNoticeTitle: string;
     notAllowed: (peer: string, summary: string) => string;
     outsideAllowance: (peer: string, summary: string, path: string) => string;
+    /** A folder that is, or holds, Clark's own data was to be given to another machine, which is never done. */
+    holdsClarkData: (path: string) => string;
     handedOverWaiting: (peer: string, summary: string) => string;
     handedOverRunning: (peer: string, summary: string) => string;
   };
@@ -779,6 +781,8 @@ const VI: HostText = {
       `${peer} muốn chạy việc ${summary} trên máy này, nhưng bạn chưa cho phép máy đó chạy việc ở đây nên việc không chạy. ` +
       "Nếu muốn, hãy nói với Clark những thư mục và quyền máy đó được dùng.",
     outsideAllowance: (peer, summary, path) => `${peer} muốn chạy việc ${summary} ở ${path}, ngoài những gì bạn cho máy đó, nên việc không chạy.`,
+    holdsClarkData: (path) =>
+      `Chưa cho phép gì: ${path} là hoặc chứa thư mục dữ liệu của Clark, nơi giữ khoá và toàn bộ cuộc trò chuyện của bạn, nên không máy nào khác được vào. Hãy chọn một thư mục dự án khác.`,
     handedOverWaiting: (peer, summary) =>
       `${peer} giao việc ${summary}, nhưng máy này lúc này chưa sẵn sàng cho loại việc đó. ` +
       "Việc được giữ và tự chạy trong phạm vi bạn đã cho phép khi máy sẵn sàng.",
@@ -1249,6 +1253,8 @@ const EN: HostText = {
       `${peer} wants to run ${summary} on this machine, but you have not allowed that machine to run work here, so it did not run. ` +
       "If you want it to, tell Clark which folders and permissions that machine may use.",
     outsideAllowance: (peer, summary, path) => `${peer} wants to run ${summary} in ${path}, outside what you allowed that machine, so it did not run.`,
+    holdsClarkData: (path) =>
+      `Nothing was allowed: ${path} is, or holds, Clark's data folder, where your keys and all your conversations are, so no other machine is let into it. Choose another project folder.`,
     handedOverWaiting: (peer, summary) =>
       `${peer} handed over ${summary}, but this machine is not ready for that kind of work right now. ` +
       "It is kept and runs by itself, within what you allowed, once this machine is ready.",

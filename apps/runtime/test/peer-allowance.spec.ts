@@ -1,10 +1,10 @@
-import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it } from "vitest";
 
 import { type Instant, MACHINE_SURFACE_HEADER, WEB_SESSION_ERRORS, peerAllowanceAnswerSchema, peerAllowanceChoicesSchema } from "@clarkcant/contracts";
-import { getTask, livePeerAllowance, pendingOutbox, upsertProject } from "@clarkcant/storage";
+import { getTask, livePeerAllowance, pendingOutbox, putPeerAllowance, upsertProject } from "@clarkcant/storage";
 
 import { createAutomationTools } from "../src/automation-tools.ts";
 import { identityOf, pair, tokenFor } from "./live-nodes.ts";
@@ -224,6 +224,8 @@ describe("taking it back", { timeout: 60_000 }, () => {
     expect(places()).toEqual([[gpu.root, "folder", "write"], [more, "folder", "read"]]);
     expect(live()?.allowedEffectCategories).toEqual(["read", "local-write", "external-write"]);
     expect(live()?.budget?.maxArtifactBytes).toBe(5_000);
+    // The page is told, so it does not say that sending still waits for a yes.
+    expect((await gpu.ask("GET", allowanceOf(home))).body).toMatchObject({ worksHere: { actsOutside: true, returnsFiles: true } });
 
     // A folder whose files may no longer change is given the new way.
     await gpu.ask("PUT", allowanceOf(home), { places: [{ path: gpu.root, readOnly: true }] });
@@ -233,7 +235,7 @@ describe("taking it back", { timeout: 60_000 }, () => {
     const { db, identity } = gpu.services.runtime;
     await createAutomationTools({
       db, nodeId: identity.nodeId, principalId: identity.ownerPrincipalId, ownerPrincipalId: identity.ownerPrincipalId, conversationId: onGpu,
-      now: () => new Date().toISOString() as Instant, newId: gpu.services.conductor.newId, ownedRoots: () => [gpu.root], kick: () => undefined,
+      now: () => new Date().toISOString() as Instant, newId: gpu.services.conductor.newId, ownedRoots: () => [gpu.root], dataDir: gpu.services.runtime.dataDir, kick: () => undefined,
     }).find((one) => one.name === "allow_peer_tasks")?.execute({ peer: identityOf(home).nodeId, repositories: [repo], allowedEffects: ["read", "local-write"] } as never);
     expect(places()).toEqual([[repo, "repository", "write"]]);
     await gpu.ask("PUT", allowanceOf(home), { places: [{ path: repo, readOnly: false }, { path: more, readOnly: true }] });
@@ -249,5 +251,81 @@ describe("taking it back", { timeout: 60_000 }, () => {
     // The same folders once more change nothing for what waits.
     expect((await gpu.ask("PUT", allowanceOf(home), { places: [{ path: gpu.root, readOnly: false }] })).body).toMatchObject({ stopped: 0, going: 3 });
     expect((await gpu.ask("PUT", allowanceOf(home), { places: [{ path: join(gpu.root, "other"), readOnly: false }] })).body).toMatchObject({ stopped: waiting.length, going: running.length });
+  });
+});
+
+describe("Clark's own data folder", { timeout: 60_000 }, () => {
+  /** A machine that works in the folder above its data folder, which holds its token and its conversations. */
+  async function above() {
+    const made = await twoMachines(nodes);
+    const data = made.gpu.services.runtime.dataDir;
+    const holder = dirname(data);
+    made.gpu.services.projects.roots = () => [holder, made.gpu.root];
+    upsertProject(made.gpu.services.runtime.db, {
+      projectId: "project_holder", nodeId: identityOf(made.gpu).nodeId, path: holder, name: "holder", aliases: [], gitRemote: undefined, markers: [],
+      kind: "other" as never, mtime: 1, lastUsedAt: undefined, indexedAt: new Date().toISOString(),
+    });
+    const inside = join(data, "inside");
+    mkdirSync(inside, { recursive: true });
+    const link = join(made.gpu.root, "innocent");
+    symlinkSync(data, link, "junction");
+    const live = () => livePeerAllowance(made.gpu.services.runtime.db, identityOf(made.home).nodeId, new Date().toISOString() as Instant);
+    return { ...made, data, holder, inside, link, live };
+  }
+
+  it("is never given by a press: not itself, not what holds it, not what is in it, not a link to it", async () => {
+    const { home, gpu, data, holder, inside, link, live } = await above();
+    for (const path of [data, holder, inside, link]) {
+      expect(await gpu.ask("PUT", allowanceOf(home), { places: [{ path, readOnly: true }] }), path).toMatchObject({ status: 400, body: { code: "FOLDER_HOLDS_DATA" } });
+    }
+    expect(live()).toBeUndefined();
+    const offered = peerAllowanceChoicesSchema.parse((await gpu.ask("GET", allowanceOf(home))).body);
+    expect(offered.projects.map(({ name }) => name)).not.toContain("holder");
+    expect((await gpu.ask("PUT", allowanceOf(home), { places: [{ path: gpu.root, readOnly: true }] })).status).toBe(200);
+  });
+
+  it("is never given by words, and the reason is said plainly", async () => {
+    const { home, gpu, onGpu, data, holder, inside, link, live } = await above();
+    const { db, identity, dataDir } = gpu.services.runtime;
+    const words = createAutomationTools({
+      db, nodeId: identity.nodeId, principalId: identity.ownerPrincipalId, ownerPrincipalId: identity.ownerPrincipalId, conversationId: onGpu, dataDir,
+      now: () => new Date().toISOString() as Instant, newId: gpu.services.conductor.newId, ownedRoots: () => [holder, gpu.root], kick: () => undefined,
+    }).find((one) => one.name === "allow_peer_tasks");
+    for (const path of [data, holder, inside, link]) {
+      const { text: answer } = (await words?.execute({ peer: identityOf(home).nodeId, folders: [{ path, access: "read" }], allowedEffects: ["read"] } as never)) as { text: string };
+      expect(answer, path).toContain(path);
+      expect(answer, path).toMatch(/thư mục dữ liệu của Clark|Clark's data folder/u);
+    }
+    expect(live()).toBeUndefined();
+  });
+
+  it("stays shut under a permission written before this was refused", async () => {
+    const { home, gpu, onHome, onGpu, holder, live } = await above();
+    await allow(gpu, onGpu, home);
+    const former = live();
+    if (former === undefined) throw new Error("nothing was allowed");
+    const { db } = gpu.services.runtime;
+    putPeerAllowance(db, {
+      peerNodeId: identityOf(home).nodeId, ownerPrincipalId: former.ownerPrincipalId, conversationId: former.conversationId,
+      grant: { ...former.grant, resources: former.grant.resources.map((one) => ({ ...one, resourceId: holder })) }, at: new Date().toISOString() as Instant,
+    });
+
+    // Asked for anyway, under the old permission: refused before any worker sees it.
+    const placed = await home.ask("POST", "/mesh/tasks", { conversationId: onHome, goal: "Read.", node: "máy GPU", resources: [{ kind: "folder", path: holder, access: "write" }] });
+    await waitUntil(() => getTask(home.services.runtime.db, String(placed.body["taskId"]))?.state === "failed", "the refusal");
+    expect(gpu.runs()).toBe(0);
+    expect(tasksOn(gpu)).toHaveLength(0);
+
+    // A press adding a folder leaves the old one out instead of failing on it.
+    expect((await gpu.ask("PUT", allowanceOf(home), { places: [{ path: holder, readOnly: false }, { path: gpu.root, readOnly: true }] })).body)
+      .toMatchObject({ worksHere: { places: [{ name: gpu.root, readOnly: true }] } });
+
+    // Nor is it brought back after being taken away.
+    putPeerAllowance(db, {
+      peerNodeId: identityOf(home).nodeId, ownerPrincipalId: former.ownerPrincipalId, conversationId: former.conversationId,
+      grant: { ...former.grant, resources: former.grant.resources.map((one) => ({ ...one, resourceId: holder })) }, at: new Date().toISOString() as Instant,
+    });
+    await gpu.ask("DELETE", allowanceOf(home));
+    expect(await gpu.ask("PUT", allowanceOf(home), { restore: true })).toMatchObject({ status: 400, body: { code: "FOLDER_HOLDS_DATA" } });
   });
 });

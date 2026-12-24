@@ -120,6 +120,14 @@ export async function runOtherHomesSmoke() {
       inside.kept,
     );
 
+    // A new link while the window is open: the page has to start again to read the code.
+    await look("window.startedBefore = true");
+    const restarted = new Promise((resolve) => page.once("did-finish-load", resolve));
+    await homes.open({ address: `${address}/#signin=1111-1111-1111-1111`, locale: "en" });
+    await Promise.race([restarted, new Promise((resolve) => setTimeout(resolve, 3_000))]);
+    const anew = await look("[window.startedBefore === undefined, location.hash]");
+    check("a new sign-in link starts the open page again, with its code", anew[0] === true && anew[1] === "#signin=1111-1111-1111-1111", anew);
+
     const forgotten = await homes.forget(address);
     await homes.open({ address, locale: "en" });
     const [again] = homes.windows();
