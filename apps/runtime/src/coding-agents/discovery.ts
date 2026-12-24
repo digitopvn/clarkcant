@@ -12,8 +12,8 @@ import {
 import { probeTools } from "./agent-process.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
+import { whatStands } from "./corrections.ts";
 import { holdAgent, type HoldAnswer } from "./hold.ts";
-import { correctionIn } from "./named-branch.ts";
 import type { AgentProbe, CodingAgentAdapter } from "./protocol.ts";
 
 /** The agents this node knows how to run. Another one is an adapter added here; nothing that calls this changes. */
@@ -221,10 +221,6 @@ export function agentNamed<T extends { adapter: CodingAgentAdapter }>(agents: re
 const RULED_OUT = new RegExp("(?:^|[\\s,;:.!?…])(?:" +
   "(?:not|never|don['’]?t|do not|đừng|chớ|(?<!(?:à|a|ủa) )không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: [^\\s,;:.!?…]+){0,2}" +
   "|(?<!(?:sao|à|a) )không (?:dùng|giao|nhờ|gọi|cho)) $", "u");
-/** What was asked of the agent named before this goes to the one named after it: “…, à không, giao Codex”. */
-const TAKEN_BACK = new RegExp("(?:^|[\\s,;:.!?…])" +
-  "(?:(?:à|ủa) không|không[,.…]|no(?:[,.…]| wait| sorry)|i mean|scratch that|nhầm(?: rồi)?|ý (?:tôi|mình|em|anh) là)[\\s,.…]*(?:wait[\\s,.…]*)?" +
-  "(?:(?:thôi|hãy|để|giao|nhờ|bảo|cho|gọi|dùng|have|ask|let|get|use|give it to|hand it to) ){0,2}$", "u");
 
 /**
  * The agents a person's words name, as whole words: “Claude’s changes” names one, “claudette” does not. One they took
@@ -235,20 +231,8 @@ export function agentsNamedIn<T extends { adapter: CodingAgentAdapter }>(agents:
   const mentions = agents.flatMap((agent) => {
     const names = [...agent.adapter.spokenNames].sort((one, other) => other.length - one.length).join("|");
     return [...said.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(?:${names})(?![\\p{L}\\p{N}])`, "gu"))]
-      .map((found) => ({ agent, from: found.index, to: found.index + found[0].length }));
+      .map((found) => ({ name: agent, from: found.index, to: found.index + found[0].length }));
   }).sort((one, other) => one.from - other.from);
-  const kept = new Set(mentions);
-  mentions.forEach((mention, index) => {
-    const before = mentions[index - 1];
-    if (RULED_OUT.test(said.slice(before?.to ?? 0, mention.from))) kept.delete(mention);
-    if (before === undefined || before.agent === mention.agent) return;
-    const between = said.slice(before.to, mention.from);
-    const spoken = between.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
-    const change = correctionIn(spoken, /[,;:.!?…]\s*$/u.test(between));
-    if (change === "takes-back" || TAKEN_BACK.test(between)) {
-      for (const earlier of mentions.slice(0, index)) if (earlier.agent === before.agent) kept.delete(earlier);
-    }
-    else if (change === "rules-out" || (spoken.length === 1 && spoken[0] === "not")) kept.delete(mention);
-  });
-  return agents.filter((agent) => [...kept].some((mention) => mention.agent === agent));
+  const { named, unclear } = whatStands(said, mentions, RULED_OUT);
+  return agents.filter((agent) => named.has(agent) || unclear.has(agent));
 }

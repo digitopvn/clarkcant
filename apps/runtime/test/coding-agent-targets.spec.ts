@@ -149,6 +149,18 @@ describe.skipIf(process.platform === "win32")("the branch a person named", () =>
   });
 });
 
+describe.skipIf(process.platform === "win32")("the project a person named", () => {
+  it("is not one they took back or ruled out, whatever the call says, until they name it again", async () => {
+    node.say("Mở Atlas đi");
+    for (const said of ["Nhờ Claude sửa ở Atlas, à không, Borealis", "Have Claude fix it in Atlas, no wait, Borealis", "Nhờ Claude sửa, không phải Atlas mà là Borealis"]) {
+      expect(await node.ask(said, onStart("[[write a.txt|one]]"))).toContain("said of the project “Atlas” is not to use it");
+    }
+    expect(tasks()).toEqual([]);
+    expect(await node.ask("Thôi, nhờ Claude cứ sửa Atlas", onStart("[[write a.txt|one]]"))).toContain("Handed to Claude Code");
+    await onlyTask();
+  });
+});
+
 describe.skipIf(process.platform === "win32")("a code name with more than one spelling", () => {
   const SAID = "Giao Claude sửa get user ID trong Atlas trên main, à không, nhánh dev";
   const params = onStart("Sửa get user ID [[write done.txt|yes]]", { branch: "dev", symbol: "get user ID" });

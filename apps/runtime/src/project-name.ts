@@ -15,6 +15,21 @@ export function projectNameMatcher(text: string): (name: string) => boolean {
   };
 }
 
+/**
+ * Every place where one of these names was said, in order. A longer name takes the words of a shorter one inside it:
+ * “Atlas Web” does not also name Atlas, and the words of a project's own name are never read as anything else.
+ */
+export function projectNamesIn(text: string, names: Iterable<string>): { name: string; from: number; to: number }[] {
+  const said = text.normalize().toLowerCase();
+  const all = [...new Set([...names].map((name) => name.normalize().toLowerCase()))]
+    .filter((name) => name !== "" && said.includes(name))
+    .flatMap((name) => [...said.matchAll(exactProjectName(name))].map(({ index }) => ({ name, from: index, to: index + name.length })))
+    .sort((one, other) => (other.to - other.from) - (one.to - one.from));
+  const kept: typeof all = [];
+  for (const one of all) if (!kept.some((longer) => one.from < longer.to && longer.from < one.to)) kept.push(one);
+  return kept.sort((one, other) => one.from - other.from);
+}
+
 export function mentionsProject(text: string, name: string): boolean {
   return projectNameMatcher(text)(name);
 }

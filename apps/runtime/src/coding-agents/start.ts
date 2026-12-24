@@ -13,7 +13,6 @@ import {
   AGENT_SYMBOL_QUESTION, answerQuestion, buildQuestionCard, cancelQuestion, pendingForConversation, type InteractionDeps,
 } from "../interactions.ts";
 import { matchesProjectName } from "../project-finder.ts";
-import { projectNameMatcher } from "../project-name.ts";
 import { ownerProjectRequest, verifiedLocalCheckout } from "../scheduled-project-scope.ts";
 import type { NodeServices } from "../services.ts";
 import { requestedBranch, selectedIdentifier } from "../spoken-symbol-turn.ts";
@@ -21,6 +20,7 @@ import { mayReadSymbols } from "../voice-project.ts";
 import type { InstalledAgent } from "./discovery.ts";
 import { chooseInputs, refusedInput, type AgentInput } from "./inputs.ts";
 import { branchCalled, branchNamedIn, rulesOutBranch, saysBranch } from "./named-branch.ts";
+import { projectReader } from "./named-project.ts";
 import { foldedName, nameSaidIn, spelledForThem } from "./named-symbol.ts";
 import { inputRefusalOf, prepareAgent, type CodingAgentHost } from "./run.ts";
 import { filesLine, startTexts } from "./start-texts.ts";
@@ -98,9 +98,13 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
   const message = messageById(conductor.db, conversationId, messageId);
   const said = message === undefined ? "" : personTextOf([message], conductor.nodeId);
   const theirWords = personTextOf(latestMessages(conductor.db, conversationId, 30), conductor.nodeId);
-  const mentioned = projectNameMatcher(theirWords);
-  const matches = words.project === "" ? [] : listProjects(conductor.db, conductor.nodeId, -1).filter((project) =>
-    matchesProjectName(project, words.project) && [project.name, ...project.aliases].some(mentioned));
+  const every = listProjects(conductor.db, conductor.nodeId, -1);
+  const saidOf = projectReader(theirWords, every, new Set(host.agents.flatMap(({ adapter }) => adapter.spokenNames)));
+  const called = words.project === "" ? [] : every.filter((project) => matchesProjectName(project, words.project));
+  const matches = called.filter((project) => saidOf(project) === "named");
+  if (matches.length === 0 && called.some((project) => saidOf(project) === "not-that-one")) {
+    return refuse(`The last thing the person said of the project “${words.project}” is not to use it. Use the one they named instead, or ask them which project.`);
+  }
   const project = matches.length === 1 && matches[0] ? verifiedLocalCheckout(projects, matches[0].projectId) : undefined;
   if (project === undefined) return refuse("The person has not named one Git project in the approved folders. Ask which project.");
   // Asked about already, and their answer starts it. Another call for the same work would start it a second time.

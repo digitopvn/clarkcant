@@ -3,11 +3,12 @@
  * put another in its place, go back to one they took back, or write out a spelling they never chose.
  */
 
+import { CORRECTION } from "./corrections.ts";
+
 const WORD = /[\p{L}\p{M}\p{N}_$]+/gu;
 const LONGEST_NAME = 8;
 /** Said right after a name, this takes it back. “Get user ID, à không, trên dev” corrects where, not which name. */
-const TAKEN_BACK =
-  /^[\s,;:.!?…-]*(?:(?:à|ủa)\s+không|không\s*[,.…]|no(?:\s*[,.…]|\s+(?:wait|sorry))|i\s+mean|(?:à\s+)?nhầm|ý\s+(?:tôi|mình|em|anh)\s+là)[\s,.…]+(?!(?:on|onto|in|trên|trong|ở|nhánh|branch|the)\s)\S/iu;
+const TAKEN_BACK = new RegExp(`^[\\s,;:.!?…-]*${CORRECTION}[\\s,.…]+(?!(?:on|onto|in|trên|trong|ở|nhánh|branch|the)\\s)\\S`, "iu");
 
 /** Compared without case, and without the marks nobody pronounces: “user id” is `user_id` and `userId`. */
 export const foldedName = (name: string): string => name.toLowerCase().replace(/[\s`'"“”]+|\(\)$/gu, "");
