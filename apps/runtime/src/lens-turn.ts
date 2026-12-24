@@ -217,7 +217,7 @@ function readPutRight(sentence: string, lens: TurnLens, locale: "vi" | "en"): Le
     const only = rest.replace(DROPPED, "");
     const bare = only === "" && (verb === "group" || verb === "remove") && !EITHER.has(said) && said !== "bo";
     if (lens.chosen.length > 0 && (bare || (ONLY_THEM.test(only) && speaksOfThem(text)))) {
-      return about(lens.chosen.join(" "), (numbers) => ({ kind: "things", verb: verb === "select" ? null : verb, numbers }));
+      return about(lens.chosen.join(" "), (numbers) => ({ kind: "things", verb, numbers }));
     }
     const all = allChosen(rest.replace(DROPPED, ""), lens.chosen);
     if (all !== undefined && !/ (?:canvas|man hinh|screen)(?: |$)/.test(foldRecallText(text))) return about(all.join(" "), (numbers) => ({ kind: "things", verb, numbers }));

@@ -288,6 +288,7 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.canvasItemId === undefined ? {} : { canvasItemId: request.canvasItemId }),
     ...(request.canvasItemIds === undefined ? {} : { canvasItemIds: request.canvasItemIds }),
     ...(request.canvasPlace === undefined ? {} : { canvasPlace: request.canvasPlace }),
+    ...(request.canvasView === undefined ? {} : { canvasView: request.canvasView }),
     ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
     ...(request.savedToolSource === undefined ? {} : { savedToolSource: request.savedToolSource }),
     ...(request.trayPosition === undefined ? {} : { trayPosition: request.trayPosition }),

@@ -323,11 +323,17 @@ the agent's `control_app`:
 | `canvas.select` | Chooses what `canvasQuery` says: names, places in reading order, a range, an exception ("2 to 5 except 3") |
 | `canvas.back` | Goes to the item before this one |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back. `canvasItemIds` can say which items to group or choose, in place of the selection or the words. |
+| `canvas.undo`, `canvas.redo` | Takes back the last change this screen made to the canvas, and does it again. What can be taken back is kept for the tab, so it is still there after a reload. A thing that was changed since is left as it is, and that is said. |
+| `canvas.ungroup` | Takes the group that is chosen apart |
+| `canvas.view` | Looks closer (`canvasView` `in`), from further away (`out`), or `left`, `right`, `up` or `down` along it, on this screen only |
 | `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. Only a person can ask for it. |
 | `lens.open`, `lens.close` | Puts a number on everything in view that has one to take, and puts the numbers away. They work in the conversation too, without the canvas. |
 | `lens.choose` | Makes `lensNumbers` the whole choice for the numbers `lensId` names. |
 | `lens.divide` | Puts nine numbered squares over one thing that has no parts of its own: the one that is chosen, or the one number in `lensNumbers` of `lensId`. Both are given or neither. |
 | `lens.undo` | Takes the last choice back |
+
+With the canvas in front, a sentence need not name it: "phóng to", "undo that", "gom lại" and "tidy up" are then about the
+canvas. In the conversation the same words are an ordinary turn, unless they say "canvas".
 
 **Words that do not settle it.** The node looks for what a person says in names, summaries, table titles and column names.
 When exactly one item answers all of them, it opens, and no model is asked. When several answer as well as each other, or

@@ -219,6 +219,8 @@ canvas đều phải giữ các quy tắc sau:
 - Một cảnh là trạng thái duy nhất. Mỗi màn hình chỉ giữ riêng góc nhìn, độ phóng to và lựa chọn của mình.
 - Việc gì kéo thả làm được thì cũng có phím, có chỗ trong dạng danh sách và có câu để nói. Danh sách là chính canvas đó,
   không phải bản rút gọn.
+- Điều người dùng đã đổi thì trả lại được và làm lại được (Ctrl hoặc Cmd+Z, thêm Shift để làm lại), kể cả sau khi tải lại
+  trang. Chỉ trả lại thay đổi của chính màn hình này, và không bao giờ ghi đè lên điều người khác đã đổi từ lúc đó.
 - Câu trả lời mới, việc vừa xong hay chỉnh sửa từ màn hình khác chỉ được báo bằng một dòng. Không bao giờ dời góc nhìn,
   chiếm bàn phím hay tự mở thứ gì.
 - Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
@@ -898,6 +900,9 @@ Khi chưa rõ là cái nào, Clark hỏi đúng một câu về phần còn thi�
 - số đi theo thứ của nó khi thứ đó di chuyển, và mất khi thứ đó đổi nội dung hoặc ra khỏi tầm nhìn. Các số đang hiện không dồn lại để lấp chỗ trống;
 - một thanh nhỏ cho biết đã chọn bao nhiêu, cùng các nút Hoàn tác, Dùng các mục này và Cất các số. Thanh này đứng vào chỗ thanh công cụ của canvas, và số nằm gần nó sẽ lùi xuống khi thứ mang số còn chỗ;
 - với trình đọc màn hình, các số là một danh sách được đọc theo thứ tự. Phím mũi tên, gõ số, phím cách, Shift để chọn một khoảng, hoàn tác và Escape đều dùng được. Những số mất đi vì trang thay đổi được báo đúng một lần, nhẹ nhàng, khi trang đã đứng yên. Trên màn hình cảm ứng, số của một thứ trọn vẹn rộng 44 px; số của một hàng giữ 24 px vì các hàng nằm sát nhau hơn bề ngang ngón tay;
+- số được nói theo cách người ta vẫn nói: bằng chữ hoặc chữ số, một khoảng, tính từ một đầu (“hai cái cuối”), có trừ ra
+  (“tất cả trừ bốn”, “trừ số sáu”) hoặc sửa giữa chừng (“số 3, à không, số 5”). Số đã trừ ra hay đã rút lại thì không bao
+  giờ bị đụng tới. Câu hiểu được hai cách (“hai bảy” là 27, hoặc 2 và 7) thì Clark hỏi lại;
 - chọn thì chỉ là chọn. Việc làm tiếp theo được yêu cầu bằng lời hoặc bằng nút, và được quyết định như mọi việc khác;
 - những gì bên trong một tấm ảnh, một ứng dụng trong khung hay một hình vẽ thì không có số, và Clark nói rõ điều đó. Khi đã
   chọn đúng một thứ như vậy, nói “chia ô” hoặc bấm nút Chia ô sẽ đặt chín ô có số lên phần đang thấy của nó. Ô được chọn lại

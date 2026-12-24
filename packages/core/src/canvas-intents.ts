@@ -1,10 +1,11 @@
-import { foldRecallText, type AppIntent, type AppIntentKind, type CanvasPlace } from "@clarkcant/contracts";
+import { foldRecallText, type AppIntent, type AppIntentKind, type CanvasPlace, type CanvasView } from "@clarkcant/contracts";
 
 /**
  * What a sentence or a `/canvas` command asks of the canvas.
  *
- * Two shapes. The fixed phrases are whole sentences, so "mở canvas" is a command and "canvas element trong HTML là gì"
- * is a question for Clark. The other shape goes to one thing, named in the person's own words, and it is only a command
+ * Two shapes. A command is a whole sentence: something to do, and the canvas it is done to, with nothing left over. So
+ * "mở canvas ra xem nào" is one, and "canvas element trong HTML là gì" is a question for Clark. While the canvas is what
+ * the person is looking at, "hoàn tác" and "phóng to" need not name it. The other shape goes to one thing, named in the person's own words, and it is only a command
  * when something on the canvas answers those words: "quay lại ảnh hồi nãy" with no photo on the canvas is said to Clark
  * like any other sentence.
  */
@@ -36,7 +37,52 @@ const WHOLE: Readonly<Record<string, CanvasIntentKind>> = Object.fromEntries(
   ).flatMap(([kind, phrases]) => phrases.map((phrase) => [phrase, kind])),
 );
 
-const POLITE = /(?: (?:giup toi|cho toi|di|nhe|nha|please|for me))+$/;
+/** The canvas, as the thing something is done to. */
+const IT = "(?:the |this |my |cai )?canvas(?: nay| cua (?:toi|minh))?";
+const ON_IT = `(?: (?:tren|trong|o|cua|on|in|of) ${IT})`;
+const THINGS = "(?: (?:tat ca|toan bo|het|moi|cac|nhung|may|all|all of|the|these|them|everything|things?|items?|cards?|muc|thu|cai|nay))*";
+const CHOSEN = "(?:(?:cac|nhung|may) )?(?:(?:muc|cai|thu|the) )?(?:(?:da|dang|vua|toi|minh|duoc) )*chon(?: (?:nay|do))?|(?:the )?(?:selection|selected(?: (?:items|cards|things|ones))?)|(?:what|the (?:items|ones|things)) (?:i|i ve|i have|that i) (?:just )?(?:selected|chose|picked)";
+const TIDY = "(?:tu )?(?:sap xep|xep|don dep|don gon|thu don|bo tri|can chinh|don)(?: lai)?|tidy(?: up)?|clean up|re ?arrange|arrange|organi[sz]e|auto ?arrange|straighten(?: up| out)?";
+const NEATLY = "(?: (?:lai|cho|gon|gang|gon gang|ngan nap|up|neatly|nicely|again))*";
+const A_BIT = "(?: (?:them|len|lai|bot|ra|vao|chut|mot|ti|xiu|hon|nua|a|bit|little|more|further|closer|again))*";
+const SIDES: Readonly<Record<string, CanvasView>> = { trai: "left", left: "left", phai: "right", right: "right", tren: "up", len: "up", up: "up", duoi: "down", xuong: "down", down: "down" };
+const SIDE = "(?:(?:ve|sang|qua|ben|phia|len|xuong|to|the) )*(trai|phai|tren|duoi|len|xuong|left|right|up|down)";
+
+/** What is done to the canvas, said with it named. */
+const TO_IT: readonly (readonly [CanvasIntentKind, RegExp])[] = [
+  ["canvas.open", new RegExp(`^(?:mo|bat|hien|xem|vao|den|sang|qua|(?:chuyen|doi) (?:sang|qua)|(?:quay|tro) (?:lai|ve)|ve|open(?: up)?|show(?: me)?|bring (?:up|back)|pull up|(?:go|get|switch|return|take me)(?: back)? to) ${IT}(?: (?:len|ra|lai|xem|up))*$`)],
+  ["nav.conversation", new RegExp(`^(?:dong|thoat|thoat khoi|thoat ra khoi|roi|roi khoi|tat|an|cat|close|leave|exit|hide|get out of|put away) ${IT}(?: lai)?$`)],
+  ["canvas.overview", new RegExp(`^(?:(?:xem|hien|nhin|thay|see|show|show me|view|fit) )?(?:toan (?:bo|canh)|het|tat ca|moi thu|the (?:whole|entire|full)|the overview of|(?:all|everything)(?: (?:on|in|of))?)(?: (?:cac muc|moi thu|cac thu))?(?: (?:tren|trong|cua))? ${IT}$`)],
+  ["canvas.arrange", new RegExp(`^(?:${TIDY})(?:${THINGS}(?: (?:tren|trong|on|in))?) ${IT}${NEATLY}$`)],
+  ["canvas.group", new RegExp(`^(?:gom nhom|gom|nhom|gop|group)(?: lai)? (?:${CHOSEN})(?: (?:lai|thanh|vao|mot|nhom|into|one|a|group|together|with|nhau|voi))*${ON_IT}?$`)],
+  ["canvas.ungroup", new RegExp(`^(?:(?:bo|tach|ra|go|huy) (?:gom )?nhom|bo gom|ungroup|break up|split)(?: (?:${CHOSEN}|the group|nhom nay|nay|this group|them|these))?${ON_IT}$`)],
+  ["canvas.undo", new RegExp(`^(?:hoan tac|undo)(?: (?:lai|that|it|(?:thay doi|thao tac|viec|buoc)(?: (?:vua roi|vua lam|cuoi|cuoi cung|gan nhat))?|(?:the|my) last (?:change|thing|step|action|one)|the change))?(?:${ON_IT}| ${IT})$`)],
+  ["canvas.redo", new RegExp(`^(?:lam lai(?: (?:thay doi|thao tac|viec|buoc))?(?: vua hoan tac)?|redo(?: (?:that|it|the last (?:change|thing|step)|what i undid))?)${ON_IT}$`)],
+];
+/** The same said while the canvas is in front of the person, where only the canvas can be meant. "Làm lại" alone may well be Clark's answer. */
+const HERE: readonly (readonly [CanvasIntentKind, RegExp])[] = [
+  ["canvas.overview", /^(?:(?:xem|hien|nhin) (?:toan (?:bo|canh)|het|tat ca|moi thu)|toan canh|zoom to fit|fit (?:everything|all)(?: in)?|(?:show|see) (?:everything|(?:it|them) all|the whole thing)|zoom (?:all the way out|out all the way))$/],
+  ["canvas.arrange", new RegExp(`^(?:(?:tu )?(?:sap xep|xep|don dep|don)(?: lai)?${THINGS} (?:gon|gon gang|ngan nap|lai)|(?:tu )?sap xep(?: lai)?(?: (?:cac muc|moi thu|tat ca|het))?|don (?:dep|gon)(?: lai)?|(?:tidy|clean) (?:this |it |things |everything )?up|(?:arrange|rearrange|tidy|organi[sz]e) (?:everything|things|the items|all of them|them|it all))$`)],
+  ["canvas.group", new RegExp(`^(?:gom nhom|gom|nhom|gop)(?: lai)(?: (?:thanh|mot|nhom|voi|nhau))*$|^(?:gom nhom|group them|group these|group)$`)],
+  ["canvas.ungroup", new RegExp(`^(?:(?:bo|tach|ra|go|huy) (?:gom )?nhom|bo gom|ungroup)(?: (?:${CHOSEN}|nay|nhom nay|them|these|this group|this|it))?$`)],
+  ["canvas.undo", /^(?:hoan tac|undo)(?: (?:lai|di|that|it|(?:thay doi|thao tac|viec|buoc)(?: (?:vua roi|vua lam|cuoi|cuoi cung|gan nhat))?|(?:the|my) last (?:change|thing|step|action|one)))?$|^(?:tra lai nhu cu|tra ve nhu cu|lay lai (?:cai|muc) vua (?:xoa|go|bo)|(?:put|bring) (?:it|that|them) back)$/],
+  ["canvas.redo", /^(?:redo(?: (?:that|it|the last (?:change|thing|step)))?|lam lai (?:(?:thay doi|thao tac|viec|buoc|cai) )?vua hoan tac)$/],
+];
+const ZOOMS: readonly (readonly [CanvasView, RegExp, RegExp])[] = [
+  ["in", new RegExp(`^(?:phong to|phong lon|zoom(?: in| vao| gan)|lai gan|zoom to)${A_BIT}$`), new RegExp(`^(?:phong to|phong lon|zoom in|zoom vao|zoom)(?: on| in on| into)? ${IT}${A_BIT}$`)],
+  ["out", new RegExp(`^(?:thu nho|thu lai|zoom(?: out| ra| xa| nho))${A_BIT}$`), new RegExp(`^(?:thu nho|zoom out|zoom ra)(?: on| of| from)? ${IT}${A_BIT}$`)],
+];
+const ALONG = new RegExp(`^(?:pan|scroll|cuon|luot|keo|look|xem tiep|(?:move|slide) (?:the )?(?:view|screen)|keo man hinh|di chuyen man hinh)(?: (?:the view|man hinh))?${A_BIT} ${SIDE}${A_BIT}$|^(?:sang|qua) (?:ben )?(trai|phai)${A_BIT}$|^(?:len|xuong) (?:phia )?(tren|duoi)${A_BIT}$`);
+const ALONG_IT = new RegExp(`^(?:pan|scroll|cuon|luot|keo|move|slide|di chuyen|dich|di) ${IT}${A_BIT} ${SIDE}${A_BIT}$`);
+
+function viewOf(sentence: string, here: boolean): CanvasView | undefined {
+  const zoom = ZOOMS.find(([, bare, named]) => named.test(sentence) || (here && bare.test(sentence)))?.[0];
+  const side = zoom === undefined ? (ALONG_IT.exec(sentence) ?? (here ? ALONG.exec(sentence) : null))?.slice(1).find((found) => found !== undefined) : undefined;
+  return zoom ?? (side === undefined ? undefined : SIDES[side]);
+}
+
+const ASKED = /^(?:(?:clark oi|nay clark|hey clark|ok clark|clark|oi|please|hay|lam on|vui long|giup toi|giup minh|cho toi|cho minh|(?:toi|minh) (?:muon|can)|can you|could you|would you|will you|i want to|i d like to|let s|lets|now|gio|bay gio|ok|okay|roi) )+/;
+const POLITE = /(?: (?:giup toi|giup minh|cho toi|cho minh|di|nhe|nha|voi|nao|a|duoc khong|please|for me|now|thanks|thank you))+$/;
 /** "… trên canvas": the canvas is named, so a name it does not hold is answered rather than passed on. */
 const ON_CANVAS = /^(?:quay lai|tro lai|mo lai|mo|xem lai|xem|tim|den|dua toi den|phong vao|phong to|go back to|go to|return to|back to|open|show me|show|find|focus on|focus|zoom in on|zoom to|take me to) (.+) (?:tren canvas|trong canvas|on the canvas|on canvas|in the canvas)$/;
 const RETURN = /^(?:quay lai|tro lai|mo lai|xem lai|cho toi xem lai|dua toi ve|go back to|return to|back to|take me back to|reopen|show me) (.+)$/;
@@ -56,6 +102,22 @@ function asWritten(text: string, folded: string, part: string): string {
 /** Whether something on the canvas answers these words. Only the node can say, so it hands this in. */
 export type CanvasRecall = (query: string) => boolean;
 
+/** A whole sentence that is a command to the canvas. `here`: it is what the person is looking at, so it need not be named. */
+function commandIn(sentence: string, here: boolean): AppIntent | undefined {
+  const kind = [...TO_IT, ...(here ? HERE : [])].find(([, said]) => said.test(sentence))?.[0];
+  if (kind !== undefined) return { kind };
+  const view = viewOf(sentence, here);
+  return view === undefined ? undefined : { kind: "canvas.view", canvasView: view };
+}
+
+/** What a sentence that names no canvas asks of it, said while the canvas is in front of the person. */
+export function matchOnCanvas(text: string): AppIntent | undefined {
+  if (text.length > 200) return undefined;
+  const folded = foldRecallText(text);
+  // Tried as it was said first: "đi" is politeness after "hoàn tác", and in "kéo sang phải đi" as well, but never the command itself.
+  return [folded, folded.replace(ASKED, "").replace(POLITE, "")].map((sentence) => commandIn(sentence, true)).find((intent) => intent !== undefined);
+}
+
 export function matchCanvasIntent(text: string, recalls: CanvasRecall | undefined): AppIntent | undefined {
   if (text.length > 200) return undefined;
   const folded = foldRecallText(text);
@@ -64,6 +126,8 @@ export function matchCanvasIntent(text: string, recalls: CanvasRecall | undefine
   if (whole !== undefined) return { kind: whole };
   const place = Object.hasOwn(PLACED, sentence) ? PLACED[sentence] : undefined;
   if (place !== undefined) return { kind: "canvas.open", canvasPlace: place };
+  const command = commandIn(sentence.replace(ASKED, ""), false);
+  if (command !== undefined) return command;
   const named = ON_CANVAS.exec(sentence)?.[1];
   if (named !== undefined) return { kind: "canvas.focus", canvasQuery: asWritten(text, folded, named) };
   if (SELECT.test(sentence)) return selectIntent(text);
@@ -95,8 +159,15 @@ const ARGUMENTS: Readonly<Record<string, AppIntentKind>> = {
   group: "canvas.group",
   nhom: "canvas.group",
   "gom nhom": "canvas.group",
-  undo: "canvas.undo-layout",
-  "hoan tac": "canvas.undo-layout",
+  ungroup: "canvas.ungroup",
+  "bo nhom": "canvas.ungroup",
+  "tach nhom": "canvas.ungroup",
+  undo: "canvas.undo",
+  "hoan tac": "canvas.undo",
+  redo: "canvas.redo",
+  "lam lai": "canvas.redo",
+  "undo layout": "canvas.undo-layout",
+  "hoan tac sap xep": "canvas.undo-layout",
   back: "canvas.back",
   "quay lai": "canvas.back",
   numbers: "lens.open",
@@ -123,5 +194,7 @@ export function canvasCommandIntent(argument: string): AppIntent {
   if (/^(?:chon|select|pick) \S/.test(folded)) return selectIntent(argument);
   if (Object.hasOwn(PLACES, folded)) return { kind: "canvas.open", canvasPlace: PLACES[folded] as CanvasPlace };
   const kind = Object.hasOwn(ARGUMENTS, folded) ? ARGUMENTS[folded] : undefined;
-  return kind === undefined ? { kind: "canvas.focus", canvasQuery: argument.trim().slice(0, 200) } : { kind };
+  if (kind !== undefined) return { kind };
+  const view = viewOf(folded, true);
+  return view !== undefined ? { kind: "canvas.view", canvasView: view } : { kind: "canvas.focus", canvasQuery: argument.trim().slice(0, 200) };
 }

@@ -3,6 +3,7 @@ import {
   WORKSPACE_LIMITS,
   recallSceneItems,
   type CanvasPlace,
+  type CanvasView,
   type SceneConflict,
   type SceneConflictChoice,
   type SceneEdit,
@@ -34,7 +35,7 @@ import type { CanvasIntent } from "./canvas-intent.ts";
 import { readVisits, withVisit, writeVisits } from "./canvas-recents.ts";
 import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
 import { isBeside, readNotes, shownItems, writeNotes, type CanvasSheet, type CanvasSpace, type CanvasState } from "./canvas-state.ts";
-import { boundsOf, clampZoom, fitCamera, rectOf, revealCamera, zoomAbout, type Camera } from "./geometry.ts";
+import { boundsOf, clampZoom, fitCamera, intersects, rectOf, revealCamera, zoomAbout, type Camera } from "./geometry.ts";
 import { groupBoxes } from "./group-boxes.ts";
 import { firstWords, groupTitle, itemTitle, recallCandidates } from "./item-names.ts";
 import { chooseLive } from "./live-budget.ts";
@@ -65,6 +66,9 @@ const SIZES: Readonly<Record<CanvasThing["kind"], SceneSize>> = {
   "background-work": CARD_SIZE,
   conversation: CARD_SIZE,
 };
+/** How much nearer one "zoom in" goes, and how much of the view one "further left" passes: enough to be seen, with something of before still there. */
+const SPOKEN_ZOOM = 1.5;
+const SPOKEN_STEP = 0.6;
 /** Room kept free above a fitted view, where the toolbar floats. */
 const FIT_MARGIN = 40;
 /** The tools over the top edge and the zoom over the bottom one (`.cc-canvas-bar`, `.cc-canvas-foot`), with their distance to it. */
@@ -871,6 +875,16 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       case "canvas.undo-layout":
         if (!undoLayout()) return nothing("canvas.problem.noLayout");
         return state.said?.text;
+      case "canvas.ungroup": {
+        if (!ungroup(state.store?.view.selection ?? [])) return nothing("canvas.problem.nothingGrouped");
+        return state.said?.text;
+      }
+      case "canvas.undo":
+      case "canvas.redo":
+        if (!(intent.kind === "canvas.undo" ? undo() : redo())) throw new Error(state.said?.text ?? t("canvas.said.nothingToUndo"));
+        return state.said?.text;
+      case "canvas.view":
+        return changeView(intent.canvasView ?? "in");
       case "canvas.back": {
         const item = back();
         return item === undefined ? nothing("canvas.problem.noEarlier") : say("canvas.said.focused", { title: named(item) });
@@ -890,6 +904,27 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     }
     const item = addResult(result);
     if (item !== undefined) askFocus(item.itemId);
+  }
+
+  /** Nearer, further away or along to one side, and why not when there is nothing more to see that way. */
+  function changeView(view: CanvasView): string {
+    if (state.store?.view.focusItemId != null) store?.setView({ focusItemId: null });
+    set({ space: "map" });
+    const from = camera();
+    const { area } = state;
+    if (view === "in" || view === "out") {
+      const next = zoomAbout(from, from.zoom * (view === "in" ? SPOKEN_ZOOM : 1 / SPOKEN_ZOOM), { x: area.width / 2, y: area.height / 2 }, area);
+      if (next.zoom === from.zoom) throw new Error(t(view === "in" ? "canvas.problem.nearest" : "canvas.problem.furthest"));
+      look(next);
+      return say("canvas.zoom.now", { percent: Math.round(next.zoom * 100) });
+    }
+    const [across, along] = [area.width / from.zoom, area.height / from.zoom];
+    const by = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[view];
+    const next = { ...from, x: from.x + (by[0] ?? 0) * across * SPOKEN_STEP, y: from.y + (by[1] ?? 0) * along * SPOKEN_STEP };
+    const seen = { x: next.x - across / 2, y: next.y - along / 2, width: across, height: along };
+    if (!shown().some((item) => intersects(rectOf(item), seen))) throw new Error(t("canvas.problem.nothingThere"));
+    look(next);
+    return say("canvas.said.looked");
   }
 
   function overview(): void {

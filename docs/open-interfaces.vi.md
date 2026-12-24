@@ -330,11 +330,17 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `canvas.select` | Chọn những gì `canvasQuery` nói: tên, số thứ tự đọc, một khoảng, một ngoại lệ ("2 đến 5 trừ 3") |
 | `canvas.back` | Quay lại mục đã xem trước đó |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước. `canvasItemIds` có thể nói rõ các mục cần nhóm hoặc chọn, thay cho lựa chọn hiện tại hay lời nói. |
+| `canvas.undo`, `canvas.redo` | Trả lại thay đổi gần nhất mà màn hình này đã làm trên canvas, và làm lại thay đổi đó. Những gì trả lại được giữ theo tab, nên tải lại trang vẫn còn. Thứ đã đổi kể từ đó thì để nguyên và có lời báo. |
+| `canvas.ungroup` | Tách nhóm đang được chọn |
+| `canvas.view` | Nhìn gần hơn (`canvasView` là `in`), nhìn từ xa hơn (`out`), hoặc dời góc nhìn sang `left`, `right`, `up`, `down`; chỉ trên màn hình này |
 | `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. Chỉ con người mới yêu cầu được. |
 | `lens.open`, `lens.close` | Đánh số mọi thứ đang thấy có thể mang số, và cất các số đi. Dùng được cả trong hội thoại, không cần canvas. |
 | `lens.choose` | Lấy `lensNumbers` làm toàn bộ lựa chọn cho nhóm số mà `lensId` chỉ tới. |
 | `lens.divide` | Đặt chín ô có số lên một thứ không có phần nào bên trong để đánh số: thứ đang được chọn, hoặc đúng một số trong `lensNumbers` của `lensId`. Hai trường này có cả hai hoặc không có trường nào. |
 | `lens.undo` | Trả lại lựa chọn trước |
+
+Khi canvas đang ở trước mặt, câu nói không cần gọi tên canvas: "phóng to", "hoàn tác", "gom lại" hay "dọn gọn lại" đều là nói
+về canvas. Trong hội thoại, những lời đó là một lượt bình thường, trừ khi có nhắc tới "canvas".
 
 **Khi lời nói chưa đủ rõ.** Node tìm điều người dùng nói trong tên, phần tóm tắt, tên bảng và tên cột. Khi đúng một mục khớp
 hết các từ đó thì mục đó được mở, không hỏi model nào. Khi nhiều mục khớp ngang nhau, hoặc còn từ không khớp ("báo giá Việt

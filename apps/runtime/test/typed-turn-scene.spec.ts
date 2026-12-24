@@ -67,6 +67,18 @@ describe("a typed sentence that points at the screen", () => {
     expect(events["done"]?.["appIntent"]).toMatchObject({ kind: "intent", intent: { kind: "canvas.remove", canvasItemIds: ["sitem_budget"] } });
   });
 
+  it("needs no name for the canvas while it is in front of the person, and does nothing to it from the chat", async () => {
+    services.conductor.respondWithModel = async () => ({ text: "Ý bạn là sao?", segments: [], provider: "scripted", model: "scripted", elapsedMs: 1 });
+    const snapshot = await canvas(["budget", "Ngân sách", 0, 0]);
+    for (const [text, intent] of [
+      ["hoàn tác", { kind: "canvas.undo" }], ["undo that please", { kind: "canvas.undo" }], ["thu nhỏ lại", { kind: "canvas.view", canvasView: "out" }],
+      ["cuộn sang phải", { kind: "canvas.view", canvasView: "right" }], ["sắp xếp lại các mục", { kind: "canvas.arrange" }], ["tách nhóm", { kind: "canvas.ungroup" }],
+    ] as const) {
+      expect((await type(text, snapshot))["done"]?.["appIntent"], text).toMatchObject({ kind: "intent", intent });
+      expect((await type(text, { ...snapshot, surface: "chat" }))["done"]?.["appIntent"], `${text}, in the chat`).not.toMatchObject({ kind: "intent" });
+    }
+  });
+
   it("asks once when two fit, does nothing meanwhile, and takes a number for the answer", async () => {
     const snapshot = await canvas(["first", "Bảng giá", 0, 0], ["second", "Bảng ca", 0, 300], ["photos", "Ảnh quán", 600, 0]);
     const asked = await type("xóa cái bên trái", snapshot);

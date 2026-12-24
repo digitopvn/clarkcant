@@ -210,6 +210,17 @@ describe("a sentence spoken about what is on the screen", () => {
     expect(answered).toEqual([]);
   });
 
+  it("needs no name for the canvas while it is what they look at", async () => {
+    const on = await open();
+    await begin(on);
+    await finish(on, "Hoàn tác giúp mình.");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.undo" }]));
+    await begin(on);
+    await finish(on, "Zoom out a bit.");
+    await vi.waitFor(() => expect(on.intents()).toMatchObject([{ kind: "canvas.undo" }, { kind: "canvas.view", canvasView: "out" }]));
+    expect(answered).toEqual([]);
+  });
+
   it("does nothing for words that are still being written down, and nothing twice", async () => {
     const on = await open();
     await begin(on);

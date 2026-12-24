@@ -4,12 +4,14 @@ import {
   ATTACHMENT_LIMITS,
   BUILTIN_CLARK_THEME_REF,
   CANVAS_PLACES,
+  CANVAS_VIEWS,
   ORB_PROFILE_NAMES,
   SETTINGS_TABS,
   SETTINGS_TAB_LABELS,
   appIntentSchema,
   attachmentIdSchema,
   canvasPlaceSchema,
+  canvasViewSchema,
   colorSchemeSchema,
   describeAppIntent,
   memoryKindSchema,
@@ -470,6 +472,10 @@ const CONTROL_APP_KINDS = [
   "canvas.group",
   "canvas.undo-layout",
   "canvas.back",
+  "canvas.ungroup",
+  "canvas.undo",
+  "canvas.redo",
+  "canvas.view",
   "tools.open",
   "tools.save",
 ] as const;
@@ -534,6 +540,7 @@ const CONTROL_APP_MISSING_PARAMETER: Partial<Record<string, string>> = {
   "orb.select": `orb.select cần orbProfile là một trong: ${ORB_PROFILE_NAMES.join(", ")}.`,
   "appearance.set-theme": "appearance.set-theme cần theme: tên, id hoặc themeRef của một chủ đề đã cài.",
   "canvas.select": "canvas.select cần canvasQuery: các mục cần chọn, như \"tất cả ảnh\" hoặc \"2 đến 5 trừ 3\".",
+  "canvas.view": `canvas.view cần canvasView là một trong: ${CANVAS_VIEWS.join(", ")}.`,
   "appearance.set-color-scheme": `appearance.set-color-scheme cần colorScheme là một trong: ${COLOR_SCHEMES.join(", ")}.`,
 };
 
@@ -588,7 +595,8 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "or change the appearance: switch to an installed theme by its name, set light/dark/system, reset to Clark " +
       "Default, or open the list of themes (each saved the same way the Settings controls save it), " +
       "or show the person's canvas: open it, put the result they are looking at on it, go to one thing on it named in " +
-      "their own words, select things on it, show all of it, tidy it, group what is selected, undo the last layout, or go back to what they " +
+      "their own words, select things on it, show all of it, tidy it, group or ungroup what is selected, take back their last change on it or do it again " +
+      "(canvas.undo, canvas.redo), undo only the last layout, zoom or look to one side (canvas.view), or go back to what they " +
       "had open before, " +
       "or open the tools the person saved (tools.open), or open the form that saves the newest mini-app in this " +
       "conversation as a tool (tools.save: the person reviews it and saves; you cannot save, change or export one). " +
@@ -655,6 +663,11 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           enum: [...CANVAS_PLACES],
           description:
             "Only for kind \"canvas.open\", and only when the person says where: \"beside\" the chat, or \"instead\" of it in the whole window.",
+        },
+        canvasView: {
+          type: "string",
+          enum: [...CANVAS_VIEWS],
+          description: "Required for kind \"canvas.view\": \"in\" or \"out\" to zoom, or the side to look further to. Nothing on the canvas moves.",
         },
         savedTool: {
           type: "string",
@@ -738,6 +751,7 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
       ? { canvasQuery: params.canvasQuery.trim().slice(0, 200) }
       : {}),
     ...(kind === "canvas.open" && canvasPlaceSchema.safeParse(params.canvasPlace).success ? { canvasPlace: params.canvasPlace } : {}),
+    ...(kind === "canvas.view" && canvasViewSchema.safeParse(params.canvasView).success ? { canvasView: params.canvasView } : {}),
   });
   if (!parsed.success) {
     return {

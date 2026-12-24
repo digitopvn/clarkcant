@@ -161,6 +161,26 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     english: "go back to the previous item",
   },
   {
+    kind: "canvas.ungroup",
+    vietnamese: ["bỏ nhóm trên canvas"],
+    english: "ungroup these on the canvas",
+  },
+  {
+    kind: "canvas.undo",
+    vietnamese: ["hoàn tác trên canvas"],
+    english: "undo the last change on the canvas",
+  },
+  {
+    kind: "canvas.redo",
+    vietnamese: ["làm lại trên canvas"],
+    english: "redo that on the canvas",
+  },
+  {
+    kind: "canvas.view",
+    vietnamese: ["phóng to canvas", "kéo canvas sang trái"],
+    english: "zoom in on the canvas",
+  },
+  {
     kind: "lens.open",
     vietnamese: ["đánh số lên", "đánh số lại giúp tôi", "hiện số lên"],
     english: "number everything",

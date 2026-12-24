@@ -267,6 +267,40 @@ describe("arranging and taking it back", () => {
     expect(again.canvas.getState().store?.refused).toEqual([]);
   });
 
+  it("carries out what is asked in words: undo, redo, ungroup, and a nearer or a further view", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai");
+    const { canvas, titled, items } = on;
+    canvas.remove([titled("Hai").itemId]);
+    expect(await canvas.run({ kind: "canvas.undo" })).toBe(vi_["canvas.said.undone"]);
+    expect(items()).toHaveLength(2);
+    expect(await canvas.run({ kind: "canvas.redo" })).toBe(vi_["canvas.said.redone"]);
+    expect(items()).toHaveLength(1);
+    await expect(canvas.run({ kind: "canvas.redo" })).rejects.toThrow(vi_["canvas.said.nothingToRedo"]);
+
+    canvas.select([titled("Một").itemId]);
+    await expect(canvas.run({ kind: "canvas.ungroup" })).rejects.toThrow(vi_["canvas.problem.nothingGrouped"]);
+    await canvas.run({ kind: "canvas.group" });
+    await canvas.run({ kind: "canvas.ungroup" });
+    expect(titled("Một").groupId).toBeNull();
+
+    await canvas.run({ kind: "canvas.overview" });
+    const [position, before] = [titled("Một").position, canvas.camera()];
+    await canvas.run({ kind: "canvas.view", canvasView: "in" });
+    expect(canvas.camera().zoom).toBeGreaterThan(before.zoom);
+    for (let at = 0; at < 20; at += 1) await canvas.run({ kind: "canvas.view", canvasView: "in" }).catch(() => undefined);
+    await expect(canvas.run({ kind: "canvas.view", canvasView: "in" })).rejects.toThrow(vi_["canvas.problem.nearest"]);
+    await canvas.run({ kind: "canvas.overview" });
+    const { x } = canvas.camera();
+    await canvas.run({ kind: "canvas.view", canvasView: "out" });
+    await canvas.run({ kind: "canvas.view", canvasView: "out" });
+    await expect((async () => {
+      for (let at = 0; at < 20; at += 1) await canvas.run({ kind: "canvas.view", canvasView: "left" });
+    })(), "it stops while something is still in view").rejects.toThrow(vi_["canvas.problem.nothingThere"]);
+    expect(canvas.camera().x).toBeLessThanOrEqual(x);
+    expect(titled("Một").position, "only the view moves").toEqual(position);
+  });
+
   it("takes nothing back on another canvas, or from words that are not its own", async () => {
     const tab = storageOr(() => undefined);
     const on = await opened("desktop", { tab });

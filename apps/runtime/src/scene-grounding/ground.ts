@@ -15,6 +15,7 @@ import {
   type TurnVerb,
   type TurnWords,
 } from "@clarkcant/contracts";
+import { matchOnCanvas } from "@clarkcant/core";
 
 import { numbersGone, readLensTurn } from "../lens-turn.ts";
 import { interpretDecision } from "../spoken-decision.ts";
@@ -78,6 +79,9 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
       return proceed(deps, conversationId, { ...question, settled }, question.sentence);
     }
   }
+  // With the canvas in front of them, "hoàn tác" and "phóng to" are about it though nobody says so. The app's own commands keep their meaning.
+  const here = evidence?.snapshot.surface === "canvas" && !deps.isCommand(text) ? matchOnCanvas(text) : undefined;
+  if (here !== undefined) return { kind: "intent", intent: here, marks: NOTHING };
   const read = readTurnWords(text);
   if (read === undefined || evidence === undefined || goesBack(text, read) || deps.isCommand(text)) return { kind: "none" };
   const outcomes = resolveReferences(read.references, evidence, describe);

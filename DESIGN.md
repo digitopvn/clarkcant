@@ -220,6 +220,8 @@ rules hold for anything added to it:
 
 - One scene is the only state. A view of it keeps its camera, zoom and selection for its own screen and nothing else.
 - Everything a drag does has a key, a place in the list view and a sentence. The list is the same canvas, not a lesser one.
+- What a person changed can be taken back and done again (Ctrl or Cmd+Z, with Shift to do it again), also after a reload.
+  It takes back this screen's own changes only, and never writes over what somebody else changed since.
 - A reply, a finished job or another screen's edit may say so in one line. It never moves the view, takes the keyboard or
   opens anything.
 - At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in
@@ -918,6 +920,9 @@ When it is not clear which one is meant, Clark asks one question about the part 
 - a number stays with its thing while that moves and goes when it changes or leaves the view. Numbers already up never close the gap;
 - one small bar says how many are chosen and holds Undo, Use these and Close. It takes the place of the canvas's own bar, and a number near it moves down where its thing has room;
 - the numbers are one list for a screen reader, read in order. Arrows, a typed number, Space, Shift for a stretch, Undo and Escape all work. Numbers that went because the page changed are announced once, politely, when the page has come to rest. On touch the number of a whole thing is 44 px; a row's stays at 24 px, since rows stand closer together than a finger is wide;
+- numbers are said as people say them: in words or figures, as a stretch, from an end ("the last two"), with some left out
+  ("all but four", "trừ số sáu") or put right half-way ("số 3, à không, số 5"). What was left out or taken back is never
+  acted on. Where a sentence can be two things ("hai bảy" is 27, or 2 and 7), Clark asks;
 - choosing only chooses. What is done next is asked for in words or by a control, and is decided like any other action;
 - what is inside a picture, a framed app or a drawing has no number, and Clark says so. Once one such thing is chosen,
   "chia ô" or "Divide into squares" puts nine numbered squares over the part of it that is in view. A chosen square is
