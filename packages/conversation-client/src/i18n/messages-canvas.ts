@@ -149,7 +149,7 @@ export const MESSAGES_CANVAS_VI = {
   "canvas.problem.furthest": "Canvas đã ở mức xa nhất.",
   "canvas.problem.nothingThere": "Phía đó không còn mục nào nên tôi giữ nguyên chỗ đang xem.",
   "canvas.problem.noEarlier": "Không có mục nào trước đó để quay lại.",
-  "canvas.problem.off": "Canvas đang tắt nên tôi chưa mở. Bạn bật lại ở Settings › Trải nghiệm.",
+  "canvas.problem.off": "Canvas đang tắt nên tôi chưa mở. Bạn bật lại ở Cài đặt › Trải nghiệm.",
   "canvas.settings.label": "Dùng canvas",
   "canvas.settings.description": "Một chỗ rộng để đặt kết quả và ghi chú cạnh nhau. Khi tắt, mọi việc làm trong chat như bình thường; những gì đã đặt trên canvas vẫn được giữ.",
   "canvas.said.noteFull": "Một ghi chú giữ được 8.000 ký tự. Phần dài hơn chưa được đưa vào.",

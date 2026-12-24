@@ -106,8 +106,8 @@ test.describe("the first run", () => {
     await expect(page.locator("[data-onboarding='true']")).toBeVisible({ timeout: 15_000 });
     await expect(page.locator("[data-onboarding='true'] h1")).toHaveText("ClarkCant");
     // The sentence says what to do rather than what the product is: the first screen is the one place a person
-    // has nothing to go on, and "Nói điều bạn muốn làm" is the instruction the rest of the interface assumes.
-    await expect(page.locator("[data-onboarding='true'] p")).toContainText("Nói điều bạn muốn làm");
+    // has nothing to go on. It asks for one thing and names no way of saying it, so it is true without a microphone too.
+    await expect(page.locator("[data-onboarding='true'] p")).toContainText("Cho Clark biết một việc bạn muốn làm xong");
     // Nothing is asked for before anything has been tried. The wizard this replaced asked for a provider, a model
     // and a key here, which is where a real key ends up in a screenshot.
     await expect(page.locator("[data-onboarding-key-input='true']")).toHaveCount(0);

@@ -8,7 +8,7 @@
  */
 
 export const MESSAGES_INTENTS_VI = {
-  "intents.deletionQuestion": "Policy yêu cầu xác nhận xoá",
+  "intents.deletionQuestion": "Bạn xác nhận xoá nhé?",
   "intents.delete": "Xoá hội thoại",
   "intents.cancel": "Giữ hội thoại",
   "intents.deleting": "Đang xử lý…",
@@ -18,7 +18,7 @@ export const MESSAGES_INTENTS_VI = {
   "intents.settingsWindowUnavailable": "Không mở được Cài đặt. Hãy mở rộng cửa sổ rồi thử lại.",
   "intents.settingsWindowTooSmall": "Cửa sổ quá nhỏ để mở Cài đặt. Hãy mở rộng và kéo cửa sổ lớn hơn rồi thử lại.",
   "intents.settingsSuperseded": "Đã bỏ qua yêu cầu mở Cài đặt trước đó vì bạn đã chọn thao tác khác.",
-  "intents.commandLookupFailed": "Không hỏi được node về lệnh đó.",
+  "intents.commandLookupFailed": "Không hỏi được Clark về lệnh đó.",
   "intents.commandWaits": "Gửi {command} được khi Clark trả lời xong. Lệnh vẫn nằm trong ô soạn tin; bấm Dừng nếu muốn kết thúc câu trả lời ngay.",
   "intents.newConversationKept": "Đã mở cuộc trò chuyện mới. Cuộc trước vẫn được giữ; mở lại bất cứ lúc nào bằng /sessions.",
   "intents.newConversationKeptReplying":
@@ -29,7 +29,7 @@ export const MESSAGES_INTENTS_VI = {
 export type MessageIntentsKey = keyof typeof MESSAGES_INTENTS_VI;
 
 export const MESSAGES_INTENTS_EN = {
-  "intents.deletionQuestion": "Policy asks to confirm deletion",
+  "intents.deletionQuestion": "Delete it?",
   "intents.delete": "Delete conversation",
   "intents.cancel": "Keep conversation",
   "intents.deleting": "Processing…",
@@ -39,7 +39,7 @@ export const MESSAGES_INTENTS_EN = {
   "intents.settingsWindowUnavailable": "Could not open Settings. Expand the window and try again.",
   "intents.settingsWindowTooSmall": "The window is too small for Settings. Expand it, resize it and try again.",
   "intents.settingsSuperseded": "Skipped the earlier Settings request because you chose another action.",
-  "intents.commandLookupFailed": "Could not ask the node about that command.",
+  "intents.commandLookupFailed": "Could not ask Clark about that command.",
   "intents.commandWaits": "{command} can be sent once Clark finishes this reply. It stays in the composer; press Stop to end the reply now.",
   "intents.newConversationKept": "Started a new conversation. The previous one is kept; reopen it any time with /sessions.",
   "intents.newConversationKeptReplying":

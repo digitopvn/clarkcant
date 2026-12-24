@@ -108,7 +108,7 @@ test("a first message that never reaches the node says so and gives the start sc
 
   // Said in the interface's language, with what was kept and what to do next, not as the browser's "Failed to fetch".
   const failure = page.locator("[data-send-error='true']");
-  await expect(failure).toContainText("không kết nối tới node");
+  await expect(failure).toContainText("không kết nối tới Clark");
   await expect(failure).toContainText("vẫn còn trong ô nhập");
   await expect(failure).not.toContainText("fetch");
   await expect(composer).toHaveValue(MESSAGE);

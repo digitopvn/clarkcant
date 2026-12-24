@@ -47,6 +47,8 @@ The default UI only shows what's needed for the current step. Technical detail o
 
 Do not put node IDs, digests, package generations, action bindings, token budgets or provider internals on the main surface if the user doesn't need them.
 
+The same goes for words. What a person reads or hears names Clark, their computer, the conversation and the work, in everyday Vietnamese or English, never the parts underneath: not node, session, runtime, capability, lease or the id of a tool. A technical word stays only where the person is a developer looking at that very thing. A unit test reads both message files for such words, and each exception it allows is listed there with its reason.
+
 ### 1.3 User-owned autonomy
 
 The default execution policy is **Autonomous**.
@@ -422,7 +424,8 @@ The new onboarding should have at most two moments.
 
 **A. Welcome**
 - ClarkCant + orb.
-- One sentence: "Say or type what you want to do."
+- One sentence that asks for one thing and names no way of saying it, so it is as true for a person without a microphone:
+  "Tell Clark one thing you want done."
 - CTA Get started.
 - Small secondary text: "Clark executes what you ask by default. You can change this in Settings."
 - The other language, by its own name (English / Tiếng Việt), here and on every screen shown before Settings can be
@@ -1539,7 +1542,7 @@ Don't show contrast debugging to consumers; put it in the Developer section.
   small typed decisions. It shows the provider and model in effect, a badge for what chose them (Settings, the
   environment, or the default), the status — ready, local-only, misconfigured, no key, or off — with the decider's own
   reason and what to do about it, and the last call since the node started. A segmented control offers Follow
-  environment, TypeSafe Jev, Cloudflare Clef and OpenRouter; Cloudflare adds its model choice and an account-id field,
+  environment, TypeSafe, Cloudflare Clef and OpenRouter; Cloudflare adds its model choice and an account-id field,
   OpenRouter a pinned model-slug field that is saved only once a slug is entered (a router such as `openrouter/auto`
   is refused with the node's reason). Each provider has a key card that says where its key comes from (saved on its
   card, saved in Credentials for TypeSafe, the environment, or none); Cloudflare's and OpenRouter's have a password
@@ -1574,7 +1577,7 @@ This is an important new tab.
 
 Each option has a 1–2 line concrete description.
 
-**Jev guardrails**
+**Guardrails**
 
 - editable instruction text;
 - presets;

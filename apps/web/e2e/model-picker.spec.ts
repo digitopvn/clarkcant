@@ -171,7 +171,7 @@ test("a catalogue that cannot be read says so with a retry, and an empty one say
   await page.route("**/model", rewriteGet((body) => ({ ...body, catalogue: [] })));
   await send(page, "/model");
   const empty = lastCard(page, "model").locator(".cc-model-picker[data-state='ready']");
-  await expect(empty).toContainText("Node này chưa có model nào để chọn", { timeout: 20_000 });
+  await expect(empty).toContainText("Clark chưa có model nào để chọn", { timeout: 20_000 });
   await expect(empty.getByRole("button", { name: "Dùng model này" })).toHaveCount(0);
 });
 

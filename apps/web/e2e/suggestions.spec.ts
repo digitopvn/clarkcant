@@ -176,7 +176,7 @@ test.describe("reopening the suggested conversation without a model", () => {
     await seedConversation(request, "Phiên khác");
     const before = workCounts();
     await chip.press("Enter");
-    await expect(page.getByRole("status").filter({ hasText: "Không xác định được phiên này" })).toBeVisible();
+    await expect(page.getByRole("status").filter({ hasText: "Không mở được cuộc trò chuyện này" })).toBeVisible();
     await expect(chip).toBeFocused();
     expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBeNull();
     expect(workCounts()).toEqual(before);
@@ -199,7 +199,7 @@ test.describe("reopening the suggested conversation without a model", () => {
     } finally {
       timeline.release();
     }
-    await expect(page.getByText(/Không xác định được phiên này/)).toBeVisible();
+    await expect(page.getByText(/Không mở được cuộc trò chuyện này/)).toBeVisible();
     expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBeNull();
   });
 
@@ -211,7 +211,7 @@ test.describe("reopening the suggested conversation without a model", () => {
       route.continue({ url: route.request().url().replace(offered, other) }),
     );
     await page.locator('[data-suggestion-source="conversation"]').tap();
-    await expect(page.getByText(/Không xác định được phiên này/)).toBeVisible();
+    await expect(page.getByText(/Không mở được cuộc trò chuyện này/)).toBeVisible();
     await expect(page.locator('.cc-row[data-role="user"]')).toHaveCount(0);
     expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBeNull();
   });
