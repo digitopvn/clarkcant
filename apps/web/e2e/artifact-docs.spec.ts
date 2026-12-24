@@ -158,7 +158,77 @@ test("a document: Clark comments and rewrites a passage, Undo restores it, and i
   await expect(page.locator("[data-pin-id]")).toHaveCount(0);
 });
 
-test("on the stage, the library opens the chat where an earlier document is, from this conversation or another", async ({ page }) => {
+test("a document: a save that another window got in front of keeps what was typed, to be saved again", async ({ page, context }) => {
+  await install("com.clarkcant.reference.text-editor");
+  await open(page);
+  await say(page, "đặt tài liệu mẫu");
+  await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
+  await openLive(page);
+  const doc = frameOf(page);
+  await expect(doc.locator("[data-doc-save='saved']")).toBeVisible({ timeout: 20_000 });
+
+  const otherPage = await context.newPage();
+  await open(otherPage);
+  await otherPage.getByRole("button", { name: /Mở lại cuộc trò chuyện gần nhất/u }).click();
+  await openLive(otherPage);
+  const other = frameOf(otherPage);
+  await expect(other.locator("[data-doc-save='saved']")).toBeVisible({ timeout: 20_000 });
+
+  const block = (frame: FrameLocator, text: string) => frame.locator("[data-block]").filter({ hasText: text });
+  const addIn = async (frame: FrameLocator, text: string): Promise<void> => {
+    await frame.locator("[data-doc-add]").click();
+    await frame.locator("[data-doc-source]").fill(text);
+    await frame.locator("[data-doc-done]").click();
+    await expect(block(frame, text)).toBeVisible({ timeout: 20_000 });
+  };
+
+  // Typed here and not yet saved, while the other window saves a paragraph of its own.
+  await block(doc, PARAGRAPH).dblclick();
+  await doc.locator("[data-doc-source]").fill("Câu viết ở cửa sổ một.");
+  await addIn(other, "Đoạn thêm ở cửa sổ hai.");
+
+  await doc.locator("[data-doc-done]").click();
+  await expect(doc.locator("[data-doc-status='conflict']")).toBeVisible({ timeout: 20_000 });
+  await expect(doc.locator("[data-doc-source]")).toHaveValue("Câu viết ở cửa sổ một.");
+  await expect(block(doc, "Đoạn thêm ở cửa sổ hai.")).toBeVisible();
+  await doc.locator("[data-doc-done]").click();
+  await expect(block(doc, "Câu viết ở cửa sổ một.")).toBeVisible({ timeout: 20_000 });
+  await expect(block(doc, "Đoạn thêm ở cửa sổ hai.")).toBeVisible();
+  await expect(doc.locator("[data-doc-editor]")).toHaveCount(0);
+
+  // The paragraph being edited is rewritten elsewhere: the typed text goes in beside it, not over it.
+  await otherPage.reload();
+  await openLive(otherPage);
+  await block(other, "Câu viết ở cửa sổ một.").dblclick();
+  await block(doc, "Câu viết ở cửa sổ một.").dblclick();
+  await doc.locator("[data-doc-source]").fill("Cửa sổ một sửa câu này.");
+  await other.locator("[data-doc-source]").fill("Cửa sổ hai đã sửa câu này.");
+  await other.locator("[data-doc-done]").click();
+  await expect(block(other, "Cửa sổ hai đã sửa câu này.")).toBeVisible({ timeout: 20_000 });
+
+  await doc.locator("[data-doc-done]").click();
+  await expect(doc.locator("[data-doc-status='conflict']")).toBeVisible({ timeout: 20_000 });
+  await expect(doc.locator("[data-doc-source]")).toHaveValue("Cửa sổ một sửa câu này.");
+  await doc.locator("[data-doc-done]").click();
+  await expect(block(doc, "Cửa sổ một sửa câu này.")).toBeVisible({ timeout: 20_000 });
+  await expect(block(doc, "Cửa sổ hai đã sửa câu này.")).toBeVisible();
+
+  // A comment that is refused stays in its box too.
+  await otherPage.reload();
+  await openLive(otherPage);
+  await addIn(other, "Thêm một đoạn nữa.");
+  await doc.locator("[data-doc-new-comment]").fill("Lời nhắn chưa gửi được.");
+  await doc.locator("[data-doc-add-comment]").click();
+  // Refused: the document is read again, which brings in the other window's paragraph.
+  await expect(block(doc, "Thêm một đoạn nữa.")).toBeVisible({ timeout: 20_000 });
+  await expect(doc.locator("[data-comment]")).toHaveCount(0);
+  await expect(doc.locator("[data-doc-new-comment]")).toHaveValue("Lời nhắn chưa gửi được.");
+  await doc.locator("[data-doc-add-comment]").click();
+  await expect(doc.locator("[data-comment]")).toContainText("Lời nhắn chưa gửi được.", { timeout: 20_000 });
+  await otherPage.close();
+});
+
+test("on the stage, the library opens the chat where an earlier document is, from this conversation or another",async ({ page }) => {
   await install("com.clarkcant.reference.text-editor");
   const chosen = await fetch(`${node.origin}/preferences/experience.shell`, {
     method: "PUT",

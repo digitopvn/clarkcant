@@ -268,7 +268,6 @@ function start() {
     state = readDocumentState(api.state.get());
     revision = api.state.revision();
     beforeText = undefined;
-    editing = undefined;
     const head = headOf(state.revisions);
     if (head === undefined) {
       blocks = [];
@@ -453,6 +452,30 @@ function start() {
     return box;
   }
 
+  /**
+   * What the person is typing outlives the text under it: another view can change the document before it is saved. The
+   * editor follows its paragraph. When that paragraph was changed or removed, the typed text goes in as a new one at the
+   * end, so it never replaces words the person has not seen; an editor nothing was typed in just closes.
+   */
+  function placeDraft() {
+    if (editing === undefined) return;
+    if (!editing.insert) {
+      if (blocks[editing.index]?.source === editing.before) return;
+      const same = blocks.flatMap((entry, index) => (entry.source === editing.before ? [index] : []));
+      if (same.length > 0) {
+        editing.index = same.sort((a, b) => Math.abs(a - editing.index) - Math.abs(b - editing.index))[0];
+        return;
+      }
+      if (editing.value === editing.before) {
+        editing = undefined;
+        return;
+      }
+      editing.insert = true;
+      editing.before = "";
+    }
+    editing.index = blocks.length;
+  }
+
   function editorFor() {
     const box = element("div", { class: "editor", "data-doc-editor": "" });
     const area = element("textarea", { "aria-label": t().source, "data-doc-source": "", rows: String(Math.min(14, editing.value.split("\n").length + 2)) });
@@ -505,6 +528,10 @@ function start() {
   }
 
   function renderBody() {
+    const typing = body.querySelector("[data-doc-source]");
+    // Kept over a redraw, so a change from elsewhere does not take the caret out of the box.
+    const caret = typing !== null && typing === document.activeElement ? [typing.selectionStart, typing.selectionEnd] : undefined;
+    placeDraft();
     const nodes = [];
     const change = state.pending === null ? undefined : changeBanner();
     const commentCounts = new Map();
@@ -553,6 +580,11 @@ function start() {
     body.setAttribute("aria-label", title());
     body.replaceChildren(...nodes);
     markCurrent();
+    if (caret !== undefined) {
+      const area = body.querySelector("[data-doc-source]");
+      area?.focus();
+      area?.setSelectionRange(...caret);
+    }
   }
 
   /**
@@ -624,8 +656,13 @@ function start() {
           say("refused", t().commentsFull);
           return;
         }
+        const typed = reply.value;
         replyDrafts.delete(comment.id);
-        void saveNotes({ comments: added.comments });
+        void saveNotes({ comments: added.comments }).then((kept) => {
+          if (kept) return;
+          replyDrafts.set(comment.id, typed);
+          renderSide();
+        });
       });
       card.append(reply);
     }
@@ -666,23 +703,28 @@ function start() {
     if (!readOnly() && blocks.length > 0) {
       const form = element("form", { class: "new-comment" });
       const field = element("textarea", { rows: "2", "data-doc-new-comment": "", "aria-label": t().comment, placeholder: t().commentPlaceholder, maxlength: String(DOC_LIMITS.commentChars) });
-      const add = element("button", { type: "submit", "data-doc-add-comment": "" }, t().addComment);
+      // Not a submit button: the host's frame allows no form submission, so the browser would never send one.
+      const add = element("button", { type: "button", "data-doc-add-comment": "" }, t().addComment);
       field.value = commentDraft;
       field.addEventListener("input", () => {
         commentDraft = field.value;
       });
       form.append(field, add);
-      form.addEventListener("submit", (event) => {
-        event.preventDefault();
+      add.addEventListener("click", () => {
         const added = addComment(state, blocks, { id: randomId(), index: current, text: field.value, by: "you", time: new Date().toISOString() });
         if (!added.ok) {
           if (added.reason === "full") say("refused", t().commentsFull);
           return;
         }
+        const typed = field.value;
         commentDraft = "";
         void saveNotes({ comments: added.comments }).then((kept) => {
-          if (kept) say("saved", t().commented);
-          else commentDraft = field.value;
+          if (kept) {
+            say("saved", t().commented);
+            return;
+          }
+          commentDraft ||= typed;
+          renderSide();
         });
       });
       parts.push(form);
@@ -724,7 +766,8 @@ function start() {
 
   function startEditing(index, insert) {
     if (readOnly() || working) return;
-    editing = { index, insert, value: insert ? "" : blocks[index].source };
+    const before = insert ? "" : blocks[index].source;
+    editing = { index, insert, before, value: before };
     if (!insert) current = index;
     renderBody();
     body.querySelector("[data-doc-source]")?.focus();
@@ -739,9 +782,8 @@ function start() {
 
   async function finishEditing() {
     if (editing === undefined) return;
-    const { index, insert, value } = editing;
+    const { index, insert, before, value } = editing;
     const added = parseBlocks(value);
-    const before = insert ? "" : blocks[index].source;
     if (serializeBlocks(added).trimEnd() === before.trimEnd()) {
       cancelEditing();
       return;
@@ -749,7 +791,10 @@ function start() {
     const next = [...blocks.slice(0, index), ...added, ...blocks.slice(index + (insert ? 0 : 1))];
     // The typed text stays in the box until it is saved.
     const kept = await commit(next, "you", state.revisions.length === 0 ? "start" : "edit");
-    if (!kept) return;
+    if (!kept) {
+      body.querySelector("[data-doc-source]")?.focus();
+      return;
+    }
     editing = undefined;
     current = Math.min(index, Math.max(0, blocks.length - 1));
     render();
