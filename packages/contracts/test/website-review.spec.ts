@@ -236,6 +236,12 @@ describe("a numbered website correction", () => {
     expect(websiteReviewSchema.safeParse({ ...review, chartOnly: true }).success).toBe(false);
   });
 
+  it.each([
+    "bỏ ảnh 1 và 2 khỏi khay", "bỏ ảnh 2 khỏi khay", "Bỏ ảnh thứ hai trong khay nhé", "remove picture 2 from the tray", "remove pictures 1 and 2 from my tray",
+  ])("leaves a sentence that names the tray to the tray, with a preview open or not: %s", (text) => {
+    for (const count of [undefined, 2, 3]) expect(websiteShotEditIntent(text, count), text).toBeUndefined();
+  });
+
   it("requires a strict revision and distinct slots and digests in display order, one of them public", () => {
     const dashboard = { slot: "dashboard" };
     for (const shots of [[section, home], [home], [dashboard, home, section]]) expect(websiteReviewSchema.parse({ ...review, shots })).toEqual({ ...review, shots });

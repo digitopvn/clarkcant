@@ -127,6 +127,8 @@ function position(word: string, count: number): number {
  */
 export function websiteShotEditIntent(text: string, count?: number): WebsiteShotEdit | "clarify" | undefined {
   const command = reviewCommand(text);
+  // A sentence that names the tray is about the tray, whatever preview is open beside it.
+  if (/(?<!\p{L})(?:khay|tray)(?!\p{L})/u.test(command)) return undefined;
   if (count === undefined && !/screen ?shot|màn hình/u.test(command)) return undefined;
   const shown = count ?? 2;
   const numbers = (patterns: readonly RegExp[]) => {
