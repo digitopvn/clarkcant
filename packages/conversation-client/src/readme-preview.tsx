@@ -10,12 +10,19 @@ type CurrentReview = Extract<ReadmeReviewResponse, { status: "current" }>;
 type Preview = Awaited<ReturnType<GatewayClient["previewReadme"]>>;
 export type ReadmePreviewReader = (signal: AbortSignal) => Promise<Preview>;
 
-/** The reviewed diff lists README.md first, then the PNGs in document order. Never show a subset. */
+/**
+ * The reviewed diff lists the changed READMEs first, then the PNGs it adds in document order. Never show a subset. The
+ * preview may also hold pictures the repository had already, which the diff only names in the README's own lines.
+ */
 export function reviewedImages(review: CurrentReview, preview: Preview) {
   const { files, truncated } = review.card;
-  if (!preview || preview.digest !== review.digest || truncated || files[0]?.path !== "README.md" ||
-    !preview.images.length || preview.images.length !== files.length - 1 ||
-    preview.images.some(({ path }, index) => path !== files[index + 1]?.path)) return;
+  const readmes = files.filter(({ path }) => /(?:^|\/)readme[\w.-]*\.md$/i.test(path)).length;
+  if (!preview || preview.digest !== review.digest || truncated || !readmes || !preview.images.length) return;
+  const added = files.slice(readmes).map(({ path }) => path);
+  const written = files[0]!.hunks.flatMap(({ lines }) => lines.filter(({ kind }) => kind === "add").map(({ text }) => text));
+  const shown = preview.images.filter(({ path }) => added.includes(path)).map(({ path }) => path);
+  if (shown.length !== added.length || shown.some((path, index) => path !== added[index]) ||
+    preview.images.some(({ path }) => !added.includes(path) && !written.some((line) => line.includes(path.slice(path.lastIndexOf("/") + 1))))) return;
   return preview.images;
 }
 
