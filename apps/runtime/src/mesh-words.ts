@@ -89,6 +89,18 @@ export function namesMachine(text: string, machine: NamedMachine, machines: read
   });
 }
 
+/** Any machine at all, called by what it is: "máy đã ghép", "my other devices". */
+const A_MACHINE = /\s(?:may|may tinh|may chu|thiet bi|laptop|macbook|pc|mac|machines?|computers?|devices?|workstations?|servers?|paired|ghep)\s/u;
+
+/**
+ * Whether a text may be about a machine this node is paired with. Said loosely on purpose: it decides what Clark is
+ * offered to answer with, never what is done, and a node paired with none has nothing to say about them.
+ */
+export function speaksOfAMachine(text: string, machines: readonly NamedMachine[]): boolean {
+  const others = machines.filter((machine) => !machine.here);
+  return others.length > 0 && (A_MACHINE.test(` ${foldWords(text)} `) || others.some((machine) => namesMachine(text, machine, machines)));
+}
+
 const PLACE = /(?<= )(?:tren|o|sang|qua|bang|dung|on|onto|at|using) (?=\S)/gu;
 const NOUN = "(?:may tinh|may|tram|laptop|macbook|pc|mac|machine|computer|workstation|station|server|box)";
 /** "Machine learning" and "máy học" are a subject, and not a machine. */

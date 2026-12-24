@@ -26,6 +26,7 @@ export const WEB_ACCESS_CSS = `
 .cc-browser-list { list-style: none; margin: 0; padding: 0; }
 .cc-browser-list .cc-panel-row { margin-top: var(--cc-space-sm); }
 .cc-machine-print, .cc-machine-field { display: grid; gap: var(--cc-space-xs); margin-top: var(--cc-space-sm); }
+.cc-machine-works { overflow-wrap: anywhere; }
 .cc-machine-print code, .cc-machine-code { overflow-wrap: anywhere; user-select: all; font-size: var(--cc-text-label); }
 .cc-machine-code {
   padding: var(--cc-space-xs) var(--cc-space-sm); border-radius: var(--cc-radius-badge);

@@ -48,6 +48,8 @@ import {
 
 import { TASK_GRANT_LIFETIME_MS, taskGrant, withdrawGrant, writeGrant } from "./delegation.ts";
 import { polledGithubRepositories } from "./github-polling.ts";
+import { ownerHostText } from "./host-text.ts";
+import { machineNameAt } from "./machine-names.ts";
 import { type PeerCapabilityAnswer, capabilityWarning, describePeerCapabilities } from "./peer-capabilities.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { GITHUB_SELF_LOGINS_PREFERENCE, GITHUB_SIGNAL_PATH, githubSelfLogins } from "./routes/github-signals.ts";
@@ -785,7 +787,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
       name: "list_peers",
       label: "Xem các node đã ghép đôi",
       description:
-        "List the user's other nodes this one is paired with, by node id, what each may run here, and what each says it " +
+        "List the user's other nodes this one is paired with, by the name the user knows each by and its node id, what each may run here, and what each says it " +
         "can run for this node now. Use it before handing a task automation to one (create_automation executor) or " +
         "letting one run work here (allow_peer_tasks).",
       parameters: { type: "object", additionalProperties: false, properties: {} },
@@ -794,6 +796,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         const at = deps.now();
         const peers = listPeers(deps.db).filter((peer) => peer.trustedAt !== null && peer.revokedAt === null);
         if (peers.length === 0) return { text: "This node is not paired with any other node." };
+        const say = ownerHostText({ db: deps.db, identity: { ownerPrincipalId: owner } });
         // Asked together, so one slow node costs the listing one wait rather than one each.
         const there = await Promise.all(
           peers.map(async (peer) =>
@@ -810,7 +813,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
                   : `may run work here in ${allowance.grant.resources
                       .map((resource) => `${resource.resourceId} (${resource.kind === "repository" ? "repository" : resource.access})`)
                       .join(", ")}, may ${(allowance.grant.allowedEffectCategories ?? []).join(", ") || "only read"}`;
-              return `- ${peer.peerNodeId} · fingerprint ${peer.fingerprint} · ${here}${there[index] ?? ""}`;
+              return `- “${machineNameAt(peer, say)}” · ${peer.peerNodeId} · fingerprint ${peer.fingerprint} · ${here}${there[index] ?? ""}`;
             })
             .join("\n"),
         };

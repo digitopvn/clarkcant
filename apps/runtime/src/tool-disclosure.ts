@@ -357,12 +357,16 @@ export async function planToolDisclosure(input: {
   text: string;
   usedLastTurn: readonly string[];
   focusedWidget?: boolean;
+  /** The message may be about a paired machine, whose name no list of hints can hold. */
+  aboutMachine?: boolean;
   decider?: DecideDeps;
 }): Promise<ToolDisclosurePlan> {
   if (input.mode === "all") return { active: undefined, families: [], reason: "all" };
 
   const families = hintedFamilies(input.text);
   if (input.focusedWidget) families.add("widgets");
+  // What a machine may do here is said about it by name, and in as many ways as people have.
+  if (input.aboutMachine === true) families.add("automation");
   for (const tool of input.usedLastTurn) {
     const family = familyOf(tool);
     if (family !== undefined) families.add(family);

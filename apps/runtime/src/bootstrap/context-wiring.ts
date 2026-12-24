@@ -14,6 +14,7 @@ import {
 } from "../context-planner.ts";
 import { type DecideDeps, decideSessionRebuild } from "../jev-decider.ts";
 import { memoryBrief } from "../memory.ts";
+import { type NamedMachine, speaksOfAMachine } from "../mesh-words.ts";
 import type { createModelTurn } from "../model-turn.ts";
 import { sessionPolicyFromEnv } from "../session-policy.ts";
 import { textOfMessage } from "../session-search.ts";
@@ -48,6 +49,8 @@ export interface ContextWiringDeps {
   historyPrincipalId: () => string | undefined;
   /** The Jev selector, when this node has one; only asked when `CLARKCANT_CONTEXT_DECIDER=jev`. */
   decider: () => DecideDeps | undefined;
+  /** This node and those it is paired with, by the names the person uses; absent, no machine is spoken of. */
+  machines?: () => readonly NamedMachine[];
   newId: (prefix: string) => string;
 }
 
@@ -175,7 +178,8 @@ export function contextWiring(deps: ContextWiringDeps): ContextWiring {
       ? {}
       : {
           toolDisclosure: async (input) => {
-            const plan = await planToolDisclosure({ mode: "progressive", ...input, ...contextDecider() });
+            const aboutMachine = speaksOfAMachine(input.text, deps.machines?.() ?? []);
+            const plan = await planToolDisclosure({ mode: "progressive", ...input, aboutMachine, ...contextDecider() });
             if (plan.active !== undefined) {
               process.stderr.write(
                 `${JSON.stringify({

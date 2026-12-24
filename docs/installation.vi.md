@@ -201,7 +201,7 @@ phép máy kia.
   nhau trừ khi có VPN bọc bên ngoài. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
   tả những gì diễn ra bên dưới.
 - Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Hãy nhờ Clark trên máy đó cho máy kia
-  làm việc trong một thư mục.
+  làm việc trong một thư mục. Cài đặt, mục Thiết bị trên mỗi máy hiện máy kia được chạy việc ở đâu, tới khi nào.
 - Để thôi tin một máy, chọn Ngừng ghép ở cùng chỗ đó.
 
 Việc ghép đôi đã được kiểm thử giữa hai node trên cùng một máy. Hai máy tính riêng biệt thì chưa;

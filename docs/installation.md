@@ -205,7 +205,7 @@ owner allowed for the other.
   computers send unless a VPN carries it. [Distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing)
   describes what happens underneath.
 - A paired computer may still do nothing for the other until its own owner says so. Ask Clark there to let the other
-  computer work in a folder.
+  computer work in a folder. Settings, Devices on each computer shows what the other may run there, and until when.
 - To stop trusting a computer, choose Stop pairing in the same place.
 
 Pairing is tested between two nodes on one machine. Two separate computers have not been tested yet; the
