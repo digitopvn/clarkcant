@@ -43,6 +43,63 @@ describe("choosing by number", () => {
     expect(chosen(text)).toEqual(numbers);
   });
 
+  it.each([
+    ["số 4, à không, số 5", [5]],
+    ["số 4 à nhầm số 5", [5]],
+    ["số 3 đến 8, ý tôi là 3 đến 7", [3, 4, 5, 6, 7]],
+    ["number four, no, five", [5]],
+    ["number four, I mean five", [5]],
+    ["four, sorry, five", [5]],
+    ["à không, số 5", [5]],
+    ["no, number five", [5]],
+    ["ý mình là số 5", [5]],
+    ["không phải số 4, số 5", [5]],
+    ["không phải số 4 mà là số 5", [5]],
+    ["not four, five", [5]],
+  ])("takes what was said last for “%s”, never what was taken back", (text, numbers) => {
+    expect(chosen(text)).toEqual(numbers);
+    expect(chosen(text, lens(30, { chosen: [4] }))).toEqual(numbers);
+  });
+
+  it("carries a correction over to what is to be done", () => {
+    expect(readLensTurn("xóa số 4, à không, số 5", lens(), "vi")).toEqual({ kind: "things", verb: "remove", numbers: [5] });
+    expect(readLensTurn("open 3, I mean the last one", lens(), "en")).toEqual({ kind: "things", verb: "open", numbers: [30] });
+    expect(readLensTurn("xóa số 4, à không, mở số 5", lens(), "vi")).toEqual({ kind: "things", verb: "open", numbers: [5] });
+    expect(readLensTurn("compare 2 with 6, no wait, 2 with 7", lens(), "en")).toEqual({ kind: "things", verb: null, numbers: [2, 7] });
+    expect(readLensTurn("tóm tắt số 4, à nhầm, số 5", lens(), "vi")).toEqual({ kind: "things", verb: null, numbers: [5] });
+  });
+
+  it.each(["dạ số 5", "ờ số 5", "ừm, số 5 nhé", "số 5 ạ", "số 5 thôi", "chỉ số 5 thôi", "chỉ lấy số 5", "con số 5", "ok number five", "just number five please", "only 5"])("chooses by itself for “%s”, whatever small words are around it", (text) => {
+    expect(chosen(text)).toEqual([5]);
+  });
+
+  it("changes one number for another", () => {
+    const some = lens(30, { chosen: [3, 4] });
+    for (const text of ["thay số 4 bằng số 5", "đổi 4 thành 5", "đổi số 4 sang số 5", "replace four with five", "change 4 to 5", "swap four for five"]) expect(chosen(text, some), text).toEqual([3, 5]);
+    expect(readLensTurn("đổi màu số 3 thành đỏ", some, "vi"), "a colour is no number").toEqual({ kind: "things", verb: null, numbers: [3] });
+  });
+
+  it("adds and takes away however that is said", () => {
+    const some = lens(30, { chosen: [3, 4, 5], undoable: true });
+    for (const text of ["số 9 nữa", "9 too", "nine as well", "cả số 9 nữa", "cho số 9 vào"]) expect(chosen(text, some), text).toEqual([3, 4, 5, 9]);
+    for (const text of ["không lấy số 4 nữa", "take out four", "skip 4", "bỏ qua số 4", "không cần số 4", "all but four"]) expect(chosen(text, some), text).toEqual(text === "all but four" ? [1, 2, 3, ...Array.from({ length: 26 }, (_, at) => at + 5)] : [3, 5]);
+  });
+
+  it("counts from the end of what is chosen when something is to go from it", () => {
+    const some = lens(30, { chosen: [3, 4, 5] });
+    for (const [text, left] of [["bỏ cái cuối cùng", [3, 4]], ["bỏ cái đầu tiên ra", [4, 5]], ["drop the last two", [3]]] as const) expect(chosen(text, some), text).toEqual(left);
+    expect(chosen("thêm hai cái cuối", some), "and from the end of all of them when more is to come").toEqual([3, 4, 5, 29, 30]);
+    expect(readLensTurn("thêm 5 cái nữa", some, "vi"), "how many more is not which").toBeUndefined();
+  });
+
+  it("asks when two small numbers in a row could also be one large one", () => {
+    expect(chosen("hai bảy")).toBe("Bạn muốn nói số 27, hay số 2 và số 7? Tôi chưa chọn gì.");
+    expect(readLensTurn("xóa số hai bảy", lens(), "vi")).toEqual({ kind: "say", say: "Bạn muốn nói số 27, hay số 2 và số 7? Tôi chưa chọn gì." });
+    expect(chosen("hai bảy", lens(12)), "there is no 27").toEqual([2, 7]);
+    for (const text of ["hai, bảy", "hai và bảy", "số hai số bảy"]) expect(chosen(text), text).toEqual([2, 7]);
+    expect(chosen("một hai ba")).toEqual([1, 2, 3]);
+  });
+
   it("refuses a number that is not there or was said twice, and says what there is", () => {
     expect(chosen("3 tới 40", lens(30))).toBe(`Không có số ${sayNumbers(Array.from({ length: 10 }, (_, at) => at + 31), "vi")} nên tôi chưa chọn gì. Đang có số 1 đến 30.`);
     expect(chosen("số 2, 5 và 2")).toBe("Bạn nói số 2 hai lần nên tôi chưa chọn gì. Đang có số 1 đến 30.");
@@ -85,12 +142,32 @@ describe("choosing by number", () => {
     ["tóm tắt số 3 giúp tôi", null, [3]],
     ["số 3 là gì vậy?", null, [3]],
     ["so sánh số 3 tới 8 trừ số 6 về giá", null, [3, 4, 5, 7, 8]],
+    ["compare 2 to 7", null, [2, 7]],
+    ["compare number 2 to number 7", null, [2, 7]],
+    ["compare numbers 2 to 5", null, [2, 3, 4, 5]],
+    ["compare 2-5", null, [2, 3, 4, 5]],
+    ["tóm tắt 3 cái đầu tiên", null, [1, 2, 3]],
   ])("%s names things for something else to be done with", (text, verb, numbers) => {
     expect(readLensTurn(text, lens(), "vi")).toEqual({ kind: "things", verb, numbers });
   });
 
   it.each(["doanh số 3 tháng qua thế nào?", "so sánh 2 ảnh bên trái", "so sánh hai cái này", "viết báo cáo năm 2026", "3 ngày nữa nhắc tôi nhé", "mở canvas", "xóa cái này"])("%s has no number of these in it", (text) => {
     expect(readLensTurn(text, lens(), "vi")).toBeUndefined();
+  });
+
+  it("never hands on the number that was to be left out", () => {
+    const nine = lens(6);
+    for (const text of ["so sánh tất cả trừ số 4", "tóm tắt mọi thứ trừ số 4", "compare everything except number 4", "summarize all but number 4", "gửi hết trừ số 4 cho Nam"]) {
+      expect(readLensTurn(text, nine, "vi"), text).toEqual({ kind: "things", verb: null, numbers: [1, 2, 3, 5, 6] });
+    }
+    expect(readLensTurn("gửi bảng giá trừ số 4", nine, "vi"), "what it is left out of is not numbered").toBeUndefined();
+  });
+
+  it("does it to what is chosen when only 'them' or nothing is named", () => {
+    const some = lens(9, { chosen: [2, 7] });
+    for (const text of ["gom chúng lại", "group them", "gom lại", "gom nhóm lại nhé"]) expect(readLensTurn(text, some, "vi"), text).toEqual({ kind: "things", verb: "group", numbers: [2, 7] });
+    for (const text of ["xóa chúng đi", "delete them"]) expect(readLensTurn(text, some, "vi"), text).toEqual({ kind: "things", verb: "remove", numbers: [2, 7] });
+    for (const text of ["gom lại", "group them"]) expect(readLensTurn(text, lens(9), "vi"), `${text}, and nothing is chosen`).toBeUndefined();
   });
 
   it("takes 'them' for the choice only once there is one", () => {
@@ -165,6 +242,8 @@ describe("choosing by number", () => {
     expect(matchAppIntent("đánh số trang trong Word thế nào?")).toBeUndefined();
     expect(mayNameNumbers("số bảy")).toBe(true);
     expect(mayNameNumbers("chào bạn")).toBe(false);
+    for (const text of ["cái cuối cùng", "the last one", "gom lại", "xóa chúng đi", "group them"]) expect(mayNameNumbers(text), text).toBe(true);
+    for (const text of ["bà ấy đến sau", "gom hết hóa đơn tháng này"]) expect(mayNameNumbers(text), text).toBe(false);
   });
 });
 

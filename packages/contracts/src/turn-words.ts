@@ -1,7 +1,7 @@
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { aboutPictures } from "./capture-about.ts";
 import { foldRecallText, readRecallQuery } from "./scene-recall.ts";
-import { foldForNumbers, onlyNaming, readPlaces, separateFives } from "./spoken-places.ts";
+import { foldForNumbers, onlyNaming, readPlaces, spellOutNumbers } from "./spoken-places.ts";
 import { phrases, same, taken, tokensOf, type Token } from "./word-tokens.ts";
 
 /**
@@ -236,7 +236,7 @@ export function readTurnWords(text: string): TurnWords | undefined {
  */
 export function splitTurnVerb(sentence: string): { verb: TurnVerb | null; said: string; rest: string } {
   // First, so that the words read below and the numbers read in them stay one for one.
-  const text = separateFives(sentence);
+  const text = spellOutNumbers(sentence);
   const tokens = tokensOf(text);
   let start = 0;
   for (let length = taken(tokens, start, POLITE_BEFORE); length > 0; length = taken(tokens, start, POLITE_BEFORE)) start += length;
