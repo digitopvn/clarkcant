@@ -295,10 +295,10 @@ function Adjustments({
     setSaving(true);
     setNotice("");
     try {
-      const png = await exportPhoto(adjustPhoto(source, edit));
+      const copy = await exportPhoto(adjustPhoto(source, edit));
       if (!mounted.current) return;
-      const result = await saveForPerson(png, editedPhotoName(chip.filename), {
-        mimeType: "image/png", labels: desktopDialogLabels(t), createOnly: true,
+      const result = await saveForPerson(copy, editedPhotoName(chip.filename, "edited", copy.type), {
+        mimeType: copy.type, labels: desktopDialogLabels(t), createOnly: true,
       });
       // The person has the file now, so its service results no longer wait to be finished.
       if (result.outcome !== "cancelled") {
@@ -322,10 +322,10 @@ function Adjustments({
     setSaving(true);
     setNotice("");
     try {
-      const name = editedPhotoName(chip.filename, "crop");
-      const png = await exportPhoto(cropPhoto(source, edit, region));
+      const part = await exportPhoto(cropPhoto(source, edit, region));
+      const name = editedPhotoName(chip.filename, "crop", part.type);
       if (!mounted.current) return;
-      const became = await onCrop(new File([png], name, { type: "image/png" }));
+      const became = await onCrop(new File([part], name, { type: part.type }));
       if (!mounted.current) return;
       setNotice(became?.state === "failed" ? became.reason : fillMessage(t(became?.state === "added" ? "photo.cropped" : "photo.cropFailed"), { name }));
     } catch {
