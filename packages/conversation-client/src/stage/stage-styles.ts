@@ -9,7 +9,11 @@ const CLOSED = `${S}[data-stage-chat="closed"]`;
 const OPEN = `${S}[data-stage-chat="open"]`;
 /** From this width the drawer sits beside the stage; below it, the drawer is the screen. */
 const WIDE = "900px";
-
+/** A collapsed voice session without a website review's outcome, which needs its own shape (`styles/voice.ts`). */
+const VOICE_BAR = `${S} .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice:not(:has(> .cc-voice-review-outcome:not(:empty)))`;
+/* The same microphone in the label's grey, which reads on both themes: generated content cannot take the text colour. */
+const SAID_MIC =
+  "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23868296' stroke-width='2.4' stroke-linecap='round'%3E%3Crect x='9' y='3' width='6' height='11' rx='3'/%3E%3Cpath d='M5 11a7 7 0 0 0 14 0M12 18v3'/%3E%3C/svg%3E\")";
 export const STAGE_CSS = `
 ${S} {
   background:
@@ -20,68 +24,135 @@ ${S} {
 ${S} :is(.cc-dot-grid, .cc-orb-stage, .cc-hero-orb) { display: none; }
 ${S} .cc-body { position: relative; }
 
-/* The header: model, what needs the person, light or dark, settings and the way into the chat. */
+/* The header: model, what needs the person, the library, light or dark, settings and the way into the chat. */
 ${S} .cc-header { min-height: 60px; }
 ${S} .cc-header-end .cc-icon-btn { width: 40px; height: 40px; }
 ${S} .cc-onstage-model {
-  min-height: 34px; max-width: 24ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-  padding: 0 14px; border-radius: 999px; border: 1px solid var(--cc-border);
+  display: inline-flex; align-items: center; gap: 6px; min-height: 34px; max-width: 24ch;
+  padding: 0 12px; border-radius: 999px; border: 1px solid var(--cc-border);
   background: var(--cc-stage-surface); color: var(--cc-text-muted); cursor: pointer;
   font: var(--cc-text-label) var(--cc-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
 }
+${S} .cc-onstage-model span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+${S} .cc-onstage-model svg { flex: none; }
 ${S} .cc-onstage-chat {
   display: inline-flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px;
   border-radius: 12px; border: 1px solid var(--cc-stage-line-strong); background: transparent;
   color: var(--cc-text); font: inherit; font-weight: 700; cursor: pointer;
 }
-${S} .cc-onstage-chat[aria-expanded="true"] { background: var(--cc-stage-highlight); }
+${S} .cc-onstage-chat[aria-expanded="true"] { background: var(--cc-stage-highlight); color: var(--cc-stage-primary); }
 ${S} .cc-onstage-chat kbd, ${S} .cc-onstage-kbd {
   font: var(--cc-text-meta) var(--cc-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); color: var(--cc-text-tertiary);
 }
 
 /* The Orb. Its canvas is wider than the ball, so the light around it is never cut off; only the ball takes the pointer. */
-${S} .cc-onstage-top { position: relative; z-index: 0; flex: none; display: flex; flex-direction: column; align-items: center; gap: 8px; padding-top: 12px; }
+${S} .cc-onstage-top { position: relative; z-index: 0; flex: none; box-sizing: border-box; }
 ${S}[data-canvas-open] .cc-onstage-top { display: none; }
+${S} .cc-onstage-core { display: flex; flex-direction: column; align-items: center; gap: 8px; min-width: 0; }
 ${S} .cc-onstage-orb { position: relative; flex: none; }
 ${S} .cc-onstage-orb > .cc-orb-aura { position: absolute; inset: 0; }
+/* The aura greys the Orb with a filter, which makes this wrapper what the canvas is placed in: it must fill the Orb. */
+${S} .cc-onstage-orb .cc-orb-aura-orb { position: absolute; inset: 0; }
 ${S} .cc-onstage-orb canvas { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); pointer-events: none; }
 ${S} .cc-onstage-talk { position: absolute; inset: 0; padding: 0; border: 0; border-radius: 999px; background: transparent; cursor: pointer; }
 ${S} .cc-onstage-talk:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 4px; }
 ${S} .cc-onstage-status { margin: 0; min-height: 1.4em; font-size: var(--cc-text-label); color: var(--cc-text-muted); }
+${S} .cc-onstage-hearing {
+  margin: 0; max-width: 520px; text-align: center; font-size: var(--cc-text-body-lg); font-weight: 600;
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
 
+/* Cards, the steps and the lines to them. */
+${S} .cc-onstage-result { min-width: 0; text-align: start; border-radius: 22px; }
+${S} .cc-onstage-result:focus { outline: none; }
+${S} .cc-onstage-result:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 3px; }
+${S} :is(.cc-onstage-result, .cc-assistant-body) > .cc-card { border-radius: 22px; box-shadow: var(--cc-stage-shadow); margin: 0; }
+${S} .cc-onstage-result .cc-row { animation: none; }
+${S} .cc-onstage-result .cc-assistant > .cc-avatar { display: none; }
+${S} .cc-onstage-links { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; pointer-events: none; color: var(--cc-text-tertiary); opacity: 0.6; }
+${S} .cc-onstage-links path { fill: none; stroke: currentColor; stroke-width: 1.2; stroke-dasharray: 2 6; stroke-linecap: round; }
+${S} .cc-onstage-links circle { fill: currentColor; }
+${S} .cc-onstage-steps {
+  list-style: none; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px;
+  width: 100%; max-width: 840px; margin: 4px auto 0; padding: 0;
+}
+${S} .cc-onstage-step {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 12px; border: 0; border-radius: 999px;
+  background: var(--cc-stage-chip); color: var(--cc-text-muted); font: inherit; font-size: var(--cc-text-label); font-weight: 600; cursor: pointer;
+}
+${S} .cc-onstage-step-mark { color: var(--cc-success); }
+${S} .cc-onstage-step[data-step-status="failed"] { color: var(--cc-danger); background: var(--cc-stage-danger-fill); }
+${S} .cc-onstage-step[data-step-status="failed"] .cc-onstage-step-mark { color: var(--cc-danger); }
+${S} .cc-onstage-step[data-step-status="running"] .cc-onstage-step-mark { color: var(--cc-text-muted); }
+${S} .cc-onstage-step-label { max-width: 36ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+${S} .cc-onstage-step-time, ${S} .cc-onstage-elapsed { font-size: var(--cc-text-label); font-weight: 500; color: var(--cc-text-tertiary); }
+
+/* A row whose every block is drawn elsewhere has nothing to show. */
+${S} .cc-row[data-role="assistant"]:has(.cc-assistant-body:empty) { display: none; }
 ${S} .cc-timeline { padding-bottom: var(--cc-space-lg); }
-${S} .cc-assistant-body > .cc-card { border-radius: 22px; box-shadow: var(--cc-stage-shadow); }
 
-/* Chat closed: the current turn in the middle of the stage, its results as cards under it. */
-${CLOSED} .cc-onstage-top { margin-top: auto; }
-${CLOSED}[data-view="conversation"] .cc-onstage-top { margin-top: 0; }
+/* Chat closed: the Orb with the turn's cards beside it, and the turn's words under it. */
+${CLOSED} .cc-onstage-top {
+  display: grid; grid-template-columns: minmax(0, 372px) minmax(240px, 552px) minmax(0, 372px); justify-content: center;
+  align-items: start; width: 100%; margin-top: auto; padding: clamp(8px, 6vh, 56px) 16px 0;
+}
+${CLOSED}[data-view="conversation"] .cc-onstage-top { margin-top: 0; z-index: 1; }
+${CLOSED} .cc-onstage-core { grid-column: 2; grid-row: 1; margin-top: clamp(0px, 5.5vh, 48px); }
+${CLOSED} .cc-onstage-headline { display: none; }
+${CLOSED} .cc-onstage-results { display: contents; }
+/* The columns reach down beside the words without pushing them: their margin box is empty, so the row is the Orb's. */
+${CLOSED} .cc-onstage-side {
+  --cc-stage-side-room: max(240px, calc(100dvh - 60px - clamp(8px, 6vh, 56px) - 116px));
+  grid-row: 1; display: flex; flex-direction: column; gap: 16px; min-width: 0;
+  /* A column longer than the stage scrolls. The padding keeps the shadows. */
+  max-height: var(--cc-stage-side-room); margin: 0 -24px calc(-1 * var(--cc-stage-side-room)); padding: 0 24px 44px;
+  overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin;
+}
+/* With cards beside them, the turn's words keep to the middle column. */
+${CLOSED} .cc-body:has(.cc-onstage-result) :is(.cc-timeline, .cc-onstage-steps) {
+  max-width: min(584px, calc(100vw - 608px)); margin-inline: auto;
+}
+${CLOSED} .cc-onstage-side[data-side="start"] { grid-column: 1; }
+${CLOSED} .cc-onstage-side[data-side="end"] { grid-column: 3; }
 ${CLOSED} .cc-timeline { width: 100%; box-sizing: border-box; padding-top: var(--cc-space-xs); }
 ${CLOSED} .cc-row[data-role="user"] { align-items: center; }
 ${CLOSED} .cc-row[data-role="user"] .cc-bubble {
-  max-width: 640px; background: transparent; border: 0; box-shadow: none; text-align: center; text-wrap: balance;
-  font-size: clamp(19px, 2.8vh, 26px); line-height: 1.3; font-weight: 700;
+  max-width: 760px; max-height: calc(1.3em * 5 + 40px); overflow-y: auto; background: transparent; border: 0; box-shadow: none;
+  text-align: center; text-wrap: balance; font-size: clamp(20px, 3vh, 27px); line-height: 1.3; font-weight: 700; letter-spacing: -0.02em;
 }
 ${CLOSED} .cc-row[data-role="user"] .cc-bubble::before {
-  content: var(--cc-stage-said); display: block; margin-bottom: 6px;
+  content: var(--cc-stage-asked); display: block; margin-bottom: 10px;
   font-size: var(--cc-text-label); font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--cc-text-tertiary);
 }
+${CLOSED} .cc-row[data-role="user"][data-stage-spoken] .cc-bubble::before { content: ${SAID_MIC} "\\00a0\\00a0" var(--cc-stage-said); }
+${CLOSED} .cc-row[data-role="user"] .cc-bubble p:first-child::before { content: "“"; }
+${CLOSED} .cc-row[data-role="user"] .cc-bubble p:last-child::after { content: "”"; }
 ${CLOSED} .cc-assistant > .cc-avatar { display: none; }
-${CLOSED} .cc-assistant-body > .cc-text { width: 100%; max-width: 640px; margin-inline: auto; text-align: center; }
-${CLOSED} .cc-assistant-body > .cc-text :is(ul, ol, pre, table, blockquote) { text-align: start; }
+${CLOSED} .cc-assistant-body > .cc-evidence { justify-content: center; }
+${CLOSED} .cc-assistant-body > .cc-text {
+  width: 100%; max-width: 640px; margin-inline: auto; text-align: center;
+  font-size: var(--cc-text-body-lg); line-height: 1.55; color: var(--cc-text-muted);
+}
+${CLOSED} .cc-assistant-body > .cc-text[data-stage-lines], ${CLOSED} .cc-assistant-body > .cc-text :is(ul, ol, pre, table, blockquote) {
+  text-align: start;
+}
 
-/* The command bar. Stop is a control of its own here; the drawer's composer keeps send and stop in one place. */
+/* The command bar: the microphone, what is typed, and Stop as a control of its own. */
 ${CLOSED} .cc-composer-wrap { margin-top: auto; padding-bottom: 24px; }
 ${CLOSED} .cc-composer-shell {
-  display: flex; align-items: center; gap: 10px; max-width: 700px; min-height: 68px; padding: 6px 10px 6px 6px;
+  display: flex; align-items: center; gap: 10px; max-width: 700px; min-height: 68px; padding: 6px 10px;
   border-radius: 999px; background: var(--cc-card); border: 1px solid var(--cc-stage-line-strong); box-shadow: var(--cc-stage-shadow);
 }
 ${CLOSED} .cc-composer-shell:focus-within { border-color: color-mix(in oklab, var(--cc-focus) 70%, var(--cc-border)); }
 ${CLOSED} .cc-composer-glow { display: none; }
-${CLOSED} .cc-composer { flex: 1; min-width: 0; min-height: 0; background: transparent; border: 0; box-shadow: none; padding-block: 0; }
-${CLOSED} .cc-composer [data-stop="true"] { display: none; }
+${CLOSED} .cc-composer { flex: 1; min-width: 0; min-height: 0; background: transparent; border: 0; box-shadow: none; padding: 0; reading-flow: flex-visual; }
+${CLOSED} .cc-composer [data-stop="true"], ${CLOSED} .cc-composer [data-send="true"]:disabled { display: none; }
+${CLOSED} .cc-composer :is([data-attachment-open], [data-attachment-camera]) { order: 1; }
+${CLOSED} .cc-composer [data-send="true"] { order: 2; }
+/* Off until pressed: the filled microphone is kept for one that is on. */
 ${CLOSED} .cc-composer [data-voice-open="true"] {
-  width: 48px; height: 48px; flex: none; border-color: transparent;
-  background: var(--cc-stage-primary); color: var(--cc-stage-on-primary); box-shadow: 0 0 0 5px var(--cc-stage-highlight);
+  order: -1; width: 48px; height: 48px; flex: none; border-radius: 999px;
+  border: 1px solid var(--cc-stage-line-strong); background: var(--cc-stage-chip); color: var(--cc-text);
 }
 ${S} .cc-onstage-kbd { flex: none; padding: 2px 6px; border: 1px solid var(--cc-border); border-radius: 6px; }
 ${S} .cc-onstage-divider { flex: none; width: 1px; height: 28px; background: var(--cc-border); }
@@ -91,13 +162,80 @@ ${S} .cc-onstage-stop {
   background: var(--cc-stage-danger-fill); color: var(--cc-danger); font: inherit; font-weight: 700;
 }
 ${S} .cc-onstage-stop:disabled { opacity: 0.45; cursor: default; }
-${CLOSED} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
-${CLOSED} .cc-hint[data-statusline="true"] { display: none; }
+${S} .cc-model-switch:not(:has([data-model-note="true"])) { display: none; }
+${S} .cc-hint[data-statusline="true"] { display: none; }
 
-/* Chat open: the transcript and composer become a drawer; the stage keeps the Orb, pins and canvas. */
-${OPEN} .cc-onstage-chat-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 14px 8px 18px; position: relative; z-index: 1; }
+/* Talking: the open session is the command bar, with the microphone that is on where the microphone was. */
+${VOICE_BAR} {
+  position: relative; overflow: visible; flex-direction: row; align-items: center; gap: 10px; width: min(100% - 24px, 700px); min-height: 68px;
+  margin-bottom: 24px; padding: 0 10px; border-radius: 999px; border: 1px solid var(--cc-stage-line-strong);
+  box-shadow: var(--cc-stage-shadow);
+}
+${VOICE_BAR} .cc-voice-controls { display: contents; }
+${VOICE_BAR} .cc-voice-head { order: 1; flex: none; padding: 0; }
+${VOICE_BAR} .cc-brand { display: none; }
+${VOICE_BAR} .cc-voice-status { max-width: 22ch; }
+${VOICE_BAR} .cc-voice-body { order: 2; flex: 1; min-width: 0; padding: 0; overflow: hidden; }
+/* Adding files while talking sits above the bar, like a chip, and opens upwards. */
+${VOICE_BAR} .cc-orb-tray-wrap {
+  position: absolute; bottom: calc(100% + 10px); left: 50%; transform: translateX(-50%); flex-direction: column-reverse;
+  width: max-content; max-width: min(40rem, calc(100vw - 32px));
+}
+${VOICE_BAR} .cc-orb-tray-add {
+  min-height: 36px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--cc-stage-line-strong);
+  background: var(--cc-stage-surface); text-decoration: none;
+}
+${VOICE_BAR} .cc-orb-tray-wrap > .cc-desk-panel { background: var(--cc-stage-surface); box-shadow: var(--cc-stage-shadow); }
+${VOICE_BAR} [data-voice-type-instead] > span:not(.cc-voice-action-icon) {
+  position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+}
+${VOICE_BAR} .cc-voice-action { order: 3; flex: none; }
+${VOICE_BAR} .cc-voice-action-icon { width: 40px; height: 40px; }
+${VOICE_BAR} [data-voice-mute] { order: 0; }
+${VOICE_BAR} [data-voice-mute] .cc-voice-action-icon { width: 48px; height: 48px; }
+${VOICE_BAR} [data-voice-mute][data-muted="false"]:not(:disabled) .cc-voice-action-icon {
+  border-color: transparent; background: var(--cc-stage-primary); color: var(--cc-stage-on-primary); box-shadow: 0 0 0 5px var(--cc-stage-highlight);
+}
+${VOICE_BAR} .cc-onstage-stop { order: 4; }
+
+/* Chat open: the transcript and composer become a drawer; the stage keeps the Orb, the newest cards, pins and canvas. */
+${OPEN} .cc-onstage-chat-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 14px 14px 10px 20px;
+  position: relative; z-index: 1; border-bottom: 1px solid var(--cc-border);
+}
 ${S} .cc-onstage-chat-head h2 { margin: 0; font-size: var(--cc-text-body-lg); }
 ${S} .cc-onstage-chat-head p { margin: 0; font-size: var(--cc-text-label); color: var(--cc-text-muted); }
+${OPEN} .cc-row[data-role="user"][data-stage-at]::before {
+  content: attr(data-stage-at); display: block; font-size: var(--cc-text-label); color: var(--cc-text-tertiary);
+}
+${OPEN} [data-row-id][data-stage-day]::before {
+  content: attr(data-stage-day); display: block; align-self: center; text-align: center;
+  font-size: var(--cc-text-label); font-weight: 700; color: var(--cc-text-tertiary);
+}
+${OPEN} .cc-row[data-role="user"] .cc-bubble {
+  border-radius: 18px 18px 6px 18px; background: var(--cc-stage-highlight); border: 1px solid var(--cc-border);
+}
+${OPEN} .cc-composer-glow { display: none; }
+${OPEN} .cc-composer-shell { border-radius: 18px; }
+${OPEN} .cc-composer {
+  flex-wrap: wrap; row-gap: 4px; border-radius: 18px; padding: 8px 10px; background: var(--cc-stage-surface);
+  border-color: var(--cc-stage-line-strong); reading-flow: flex-visual;
+}
+${OPEN} .cc-composer-field { order: -1; flex-basis: 100%; }
+${OPEN} .cc-composer [data-voice-open="true"] { margin-inline-start: auto; border-radius: 999px; background: var(--cc-stage-chip); }
+${OPEN} .cc-composer :is([data-send="true"], [data-stop="true"]) { border-radius: 999px; background: var(--cc-stage-primary); color: var(--cc-stage-on-primary); }
+${S} .cc-onstage-refs { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; padding-inline-start: 34px; }
+${S} .cc-onstage-ref {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px; align-items: center; max-width: 100%; padding: 8px 14px 8px 10px; cursor: pointer;
+  border: 1px solid var(--cc-stage-line-strong); border-radius: 14px; background: var(--cc-stage-surface); color: var(--cc-text);
+  font: inherit; text-align: start;
+}
+${S} .cc-onstage-ref-title { font-size: var(--cc-text-body-sm); font-weight: 700; overflow-wrap: anywhere; }
+${S} .cc-onstage-ref-note { font-size: var(--cc-text-label); color: var(--cc-text-tertiary); }
+${S} .cc-onstage-ref-mark {
+  grid-row: span 2; display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px;
+  background: var(--cc-stage-chip); color: var(--cc-stage-primary);
+}
 
 @media (min-width: ${WIDE}) {
   ${OPEN} .cc-body {
@@ -109,7 +247,18 @@ ${S} .cc-onstage-chat-head p { margin: 0; font-size: var(--cc-text-label); color
     background: var(--cc-card); border: 1px solid var(--cc-border); box-shadow: var(--cc-stage-shadow);
   }
   ${OPEN} .cc-body > * { grid-column: 2; min-width: 0; }
-  ${OPEN} .cc-onstage-top { grid-column: 1; grid-row: 1 / -1; align-self: start; justify-self: start; padding: 16px 24px; }
+  ${OPEN} .cc-onstage-top {
+    grid-column: 1; grid-row: 1 / -1; min-height: 0; display: grid; grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr); column-gap: 24px; row-gap: 16px; padding: 16px 16px 0 40px;
+  }
+  ${OPEN} .cc-onstage-core { grid-column: 1; grid-row: 1; }
+  ${OPEN} .cc-onstage-headline { grid-column: 2; grid-row: 1; align-self: center; max-width: 620px; min-width: 0; }
+  ${OPEN} .cc-onstage-results {
+    grid-column: 1 / -1; grid-row: 2; min-height: 0; max-width: 888px; display: flex; flex-direction: column; gap: 16px;
+    overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; margin: -8px -24px 0; padding: 8px 24px 40px;
+  }
+  ${OPEN} .cc-onstage-side { display: contents; }
+  ${OPEN} .cc-onstage-result { flex: none; }
   ${OPEN} .cc-onstage-chat-head { grid-row: 1; }
   ${OPEN} .cc-scroll { grid-row: 2; visibility: visible; }
   ${OPEN} .cc-composer-wrap { grid-row: 5; margin-top: 0; padding: 8px 12px 12px; }
@@ -117,20 +266,43 @@ ${S} .cc-onstage-chat-head p { margin: 0; font-size: var(--cc-text-label); color
   ${OPEN}[data-canvas-open] .cc-body > :is(.cc-pins, .cc-pin-expanded) { margin-top: 0; }
   ${OPEN} .cc-body > .cc-canvas { grid-column: 1; grid-row: 1 / -1; inset: 0; border: 0; }
   ${OPEN}[data-canvas-open="beside"] .cc-body { padding-inline-end: 16px; }
+  /* The voice bar stands where the drawer's composer is. */
+  ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] { justify-content: flex-end; }
+  ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice { width: 384px; margin: 0 28px 28px 0; gap: 6px; }
+  ${OPEN} .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice-status { max-width: 10ch; }
 }
+.cc-onstage-headline-main, .cc-onstage-headline-detail {
+  margin: 0; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.cc-onstage-headline-main { font-size: var(--cc-text-heading-md); font-weight: 700; letter-spacing: -0.02em; }
+.cc-onstage-headline-detail { margin-top: 6px; line-height: 1.5; color: var(--cc-text-muted); }
 @media (max-width: 899.98px) {
   ${OPEN} .cc-onstage-top { display: none; }
 }
 @media (max-width: 599px) {
   ${S} .cc-onstage-model, ${S} .cc-onstage-chat kbd { display: none; }
+  /* The header has to hold five controls: the mark, the inbox and the chat say their names to assistive tech only. */
+  ${S} .cc-header > .cc-brand > span, ${S} .cc-header .cc-inbox-mark > span:not(.cc-dot) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+  ${S} .cc-header-end { gap: 6px; }
+  ${S} .cc-onstage-chat { width: 44px; justify-content: center; gap: 0; padding: 0; font-size: 0; }
   ${CLOSED} .cc-onstage-kbd, ${CLOSED} .cc-onstage-divider { display: none; }
+  ${CLOSED} .cc-onstage-top { grid-template-columns: 0 minmax(0, 1fr) 0; }
   ${CLOSED} .cc-composer-wrap { padding: 8px 8px 12px; }
   ${CLOSED} .cc-composer-shell { min-height: 56px; gap: 4px; padding: 4px; }
-  ${CLOSED} .cc-composer [data-voice-open="true"] { width: 44px; height: 44px; box-shadow: 0 0 0 3px var(--cc-stage-highlight); }
+  ${CLOSED} .cc-composer [data-voice-open="true"] { width: 44px; height: 44px; }
   ${S} .cc-onstage-stop { height: 44px; padding: 0 12px; }
+  ${CLOSED} .cc-composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  ${VOICE_BAR} { gap: 4px; min-height: 56px; margin-bottom: 12px; padding: 0 4px; }
+  ${VOICE_BAR} .cc-voice-body { visibility: hidden; }
+  ${VOICE_BAR} .cc-voice-status { max-width: 9ch; }
+  ${VOICE_BAR} .cc-voice-action-icon, ${VOICE_BAR} [data-voice-mute] .cc-voice-action-icon { width: 36px; height: 36px; }
+  ${VOICE_BAR} .cc-onstage-stop { width: 40px; padding: 0; gap: 0; font-size: 0; }
 }
 @media (pointer: coarse) {
-  ${S} .cc-onstage-chat, ${S} .cc-onstage-model { min-height: 44px; }
+  ${S} .cc-onstage-chat, ${S} .cc-onstage-model, ${S} .cc-onstage-step { min-height: 44px; }
   ${S} .cc-header-end .cc-icon-btn { width: 44px; height: 44px; }
+  ${VOICE_BAR} .cc-voice-action-icon { width: 44px; height: 44px; }
 }
 `;
