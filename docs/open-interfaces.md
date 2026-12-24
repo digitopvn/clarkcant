@@ -788,12 +788,16 @@ The origin stays with the work it started:
   at the base or a clean commit changing only that file. For a coding agent's run the patch covers every file it
   changed, new ones included. Compare again on `changed`. Missing access,
   incomplete reads or unsupported changes return `unavailable`. Neither failure returns any patch text.
+  Where it can be told, an `unavailable` patch carries `why`: `too-large`, `not-text`, `staged` (what is staged differs
+  from the files) or `repository` (another Git repository lies in the copy). `diff-status` says `why: "repository"` too.
 - For a successful run of an installed coding agent, `diff-status?includeChanges=1` can return `canBringIn: true`. Omitting
   the query keeps the original response. Three person-only routes then take the [same Git observation](../packages/contracts/src/coding-agent-changes.ts)
   as `binding`; requests marked `cli-api`, `mcp` or `relay` get `403 PERSON_ONLY`, and extra fields return `400`.
   - `POST /tasks/{taskId}/changes` with `{version: 1, binding}` writes nothing. `available` lists every changed file with
     how it fits the project folder now (`ready`, `merged`, `same`, `conflict` or `unsupported`), the project, the branch
-    that is checked out, `headSha`, `digest`, and how many files were put in before (`brought`).
+    that is checked out, `headSha`, `digest`, and how many files were put in before (`brought`). An `unsupported` file
+    carries `why` (`repository`, `link`, `too-large`, `name` or `in-the-way`), and a file that only got a new name carries
+    `renamedFrom` on the new path and `renamedTo` on the old one.
   - `POST /tasks/{taskId}/changes/bring` with `{version: 1, binding, headSha, digest, files?}` puts exactly that revision into
     the project's working folder, or only the named `files`, uncommitted. `conflict` names the files in the way and means that
     nothing was written, as does every other answer but `done`. Ask for the list again on `changed`.
@@ -1453,7 +1457,11 @@ program in one folder, or why not (`gap`). `held` says, for an available agent, 
 are links and stand in the way (`linkedSettings`). Choosing `own-copy` where `isolation` is not available answers
 `409 ISOLATION_UNAVAILABLE` and stores nothing. Handing work to an agent, guiding it and going on from a run have no route of their own:
 the person asks in the conversation. The run is a task, so it is stopped with `POST /tasks/{id}/cancel` or
-`POST /work/{id}/cancel`, and its entry in `GET /work` names the agent in `agent`. A question a running agent asks waits in
+`POST /work/{id}/cancel`, and its entry in `GET /work` names the agent in `agent`. While it runs, `lastWords` is the last
+line it wrote (at most 280 characters, secrets removed), and a canvas card for that task has the same in
+`agentWords: { agent, words }` of `GET /workspace/scenes/{sceneId}/contents`. Both are the agent's text: show them as a
+quote and never act on them. Work that waits for another agent's work is listed as `queued` with `waitsFor` naming that
+agent, and `POST /work/{id}/cancel` takes it off before it starts. A question a running agent asks waits in
 `GET /inbox` as a `task-approval` while the task stays `running`, and is decided on the ordinary
 `POST /tasks/{taskId}/approvals/{approvalId}/decide`; that route now refuses a request marked by a machine surface with
 `403 PERSON_ONLY` as well.

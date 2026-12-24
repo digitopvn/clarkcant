@@ -123,6 +123,10 @@ export const codex: CodingAgentAdapter = {
   runtimeId: runtimeIdSchema.parse("rt_codex"),
   displayName: "Codex",
   spokenNames: ["codex"],
+  heardAs: {
+    sound: "(?:cô|cố|cốt|cót|côt|co|cô ?đờ) ?(?:đéc|đếc|đéch|đếch|đét|đết|đéx|đếx|đẹc|dex)(?: ?(?:xờ?|sờ?))?|kodex|codax|cordex|code ?dex",
+    word: "codecs?|code (?:x|ex)",
+  },
   command: "codex",
   integration: "native-protocol",
   traits: {

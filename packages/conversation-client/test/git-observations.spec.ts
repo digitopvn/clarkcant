@@ -7,6 +7,7 @@ import {
   type SelectedPatchResponse,
 } from "@clarkcant/contracts";
 import { GatewayClient, type TimelineMessage } from "../src/api.ts";
+import { AgentChangesList } from "../src/agent-changes.tsx";
 import { renderBlock, type BlockActions } from "../src/blocks.tsx";
 import { GitObservations, GitObservationView } from "../src/git-observations.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
@@ -669,6 +670,44 @@ describe("inspecting the selected file against its admitted base", () => {
       const html = view({ status }, "en", closed, { patchReview });
       expect(html).toContain("data-patch-review-findings");
       expect(html).not.toContain("data-patch-review-comparison");
+    }
+  });
+});
+
+describe("why a change cannot be opened or written", () => {
+  const vi_ = (key: MessageKey) => CATALOGS.vi[key];
+  const nothing = () => {};
+
+  it("says of each file why it cannot be written, and that one only got a new name", () => {
+    const view = {
+      status: "available" as const, project: "Atlas", headSha: binding.headSha, digest: binding.digest, brought: 0, files: [
+        { path: "old.ts", change: "deleted" as const, state: "ready" as const, renamedTo: "new.ts" },
+        { path: "new.ts", change: "added" as const, state: "ready" as const, renamedFrom: "old.ts" },
+        { path: "vendor/x.txt", change: "added" as const, state: "unsupported" as const, why: "repository" as const },
+      ],
+    };
+    const html = renderToStaticMarkup(createElement(AgentChangesList, {
+      view, left: new Set<string>(), moving: undefined, outcome: undefined, t: vi_, onToggle: nothing, onChoose: nothing, onMove: nothing,
+    }));
+    expect(html).toContain("chỉ đổi tên, nay là new.ts");
+    expect(html).toContain("chỉ đổi tên, trước đây là old.ts");
+    expect(html).toContain("Thêm mới · nằm trong một kho Git khác bên trong dự án");
+  });
+
+  it("says why the comparison is unavailable when another repository lies in the copy", () => {
+    for (const locale of ["en", "vi"] as const) {
+      const html = renderToStaticMarkup(createElement(GitObservationView, {
+        binding, ordinal: 1, multiple: false, onCheck: nothing, locale, t: (key: MessageKey) => CATALOGS[locale][key],
+        result: gitObservationResponseSchema.parse({ status: "unavailable", why: "repository" }),
+      }));
+      expect(html).toContain(CATALOGS[locale]["blocks.git.repository-inside"]);
+    }
+  });
+
+  it("accepts the reasons a patch cannot be opened, each with its own words", () => {
+    for (const why of ["repository", "staged", "too-large", "not-text"] as const) {
+      expect(selectedPatchResponseSchema.parse({ status: "unavailable", why })).toEqual({ status: "unavailable", why });
+      expect(CATALOGS.vi[`blocks.selectedPatch.why.${why}`]).not.toBe(CATALOGS.en[`blocks.selectedPatch.why.${why}`]);
     }
   });
 });

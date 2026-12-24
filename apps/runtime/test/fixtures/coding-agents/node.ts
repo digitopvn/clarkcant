@@ -12,6 +12,7 @@ import { appendMessage, codingAgentRunForTask, createConversation, getTask, inse
 
 import { attachmentRefFromRecord } from "../../../src/attachments.ts";
 import { writeBlob } from "../../../src/blobs.ts";
+import { releaseFollowUps } from "../../../src/coding-agents/follow-up.ts";
 import { createCodingAgentHost } from "../../../src/coding-agents/host.ts";
 import { createCodingAgentTool } from "../../../src/coding-agents/tool.ts";
 import { indexDirectoryPath } from "../../../src/project-finder.ts";
@@ -77,7 +78,7 @@ export function agentNode(options: {
     const codingAgents = createCodingAgentHost(services, fake.source);
     services.codingAgents = codingAgents;
     services.taskDispatch = createTaskDispatcher({
-      conductor, codingAgents, ...taskDispatchReports(services), scheduledProjects: services.projects,
+      conductor, codingAgents, ...taskDispatchReports(services), onRunEnded: () => { releaseFollowUps(services); }, scheduledProjects: services.projects,
       ownerPrincipalId: () => runtime.identity.ownerPrincipalId, ownedRoots: () => [join(dir, "projects"), runtime.dataDir],
       projectRoots: () => services.projects.roots(), worktreesDir: () => join(runtime.dataDir, "worktrees"), journal, ...options.dispatcher,
     });
