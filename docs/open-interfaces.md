@@ -566,7 +566,7 @@ The origin stays with the work it started:
   set to 1. Only the host derives this origin. It binds the instruction, original selection and option ids,
   case-sensitive symbol and relative path, target commit, local project identity and original checkout branch
   and commit. The selection permits at most one task. Clients cannot supply a path or submit this origin to start work.
-- On the welcome screen, **Edit a PNG**, a drop or a paste opens a private draft. Up to four images and
+- On the welcome screen, **Edit a photo**, a drop or a paste opens a private draft, a PNG or a JPEG. Up to four images and
   their edits stay in this window through setup. This tray never attaches images or opens the microphone.
   Export copies before removing drafts, reloading or closing the window.
 - A picture picked on this device has an edit button in the composer: a PNG or a JPEG, on the node or still waiting in the
