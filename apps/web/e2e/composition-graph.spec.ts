@@ -678,25 +678,9 @@ test.describe("a map linked to survey costs", () => {
   });
 
   test("clearing a shared city filter also clears the specific station picked on the map", async ({ page }) => {
-    await page.addInitScript(() => {
-      const scope = window as unknown as { __log: string[] };
-      scope.__log = [];
-      const at = () => String(Math.round(performance.now()));
-      for (const type of ["touchstart", "touchend", "pointerdown", "pointercancel", "click"]) document.addEventListener(type, (event) => {
-        const on = event.target as Element;
-        scope.__log.push(`${at()} ${type} ${on.tagName} ${on.getAttribute("data-map-select") ?? on.className} in ${on.closest("[data-widget-instance]")?.getAttribute("data-widget-instance") ?? "-"}`);
-      }, true);
-      new MutationObserver((all) => { for (const one of all) {
-        if (one.type === "attributes") { scope.__log.push(`${at()} pressed ${(one.target as Element).getAttribute("aria-pressed")}`); continue; }
-        for (const [name, list] of [["added", one.addedNodes], ["removed", one.removedNodes]] as const) for (const node of list) if (node instanceof Element && (node.matches("[data-map-select]") || node.querySelector("[data-map-select]") !== null)) scope.__log.push(`${at()} ${name} ${node.className} ${node.querySelector("[data-widget-instance]")?.getAttribute("data-widget-instance") ?? ""}`);
-      } }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-pressed"] });
-      document.addEventListener("scroll", (event) => scope.__log.push(`${at()} scroll ${String(Math.round((event.target as Element).scrollTop ?? 0))}`), true);
-    });
     const history = await surveyHistory(page, "bố cục bản đồ nhóm");
     const station = history.locator("[data-map-select='station']");
     await station.tap();
-    await page.waitForTimeout(4000);
-    console.log("RESULT", await station.getAttribute("aria-pressed"), JSON.stringify((await page.evaluate(() => (window as unknown as { __log: string[] }).__log)).slice(-22)));
     await expect(station).toHaveAttribute("aria-pressed", "true");
     await expect(costs(history)).toHaveText([/Vé tàu/u]);
     const city = history.locator("[data-search-input]");
