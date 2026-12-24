@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { closePageAfterEach } from "./close-page.ts";
+import { saysItIsOpen } from "./screens-bench.ts";
 
 closePageAfterEach();
 
@@ -150,7 +151,8 @@ test.describe("reopening the suggested conversation without a model", () => {
         const before = workCounts();
         const writes: string[] = [];
         page.on("request", (outgoing) => {
-          if (!["GET", "OPTIONS"].includes(outgoing.method())) writes.push(new URL(outgoing.url()).pathname);
+          const { pathname } = new URL(outgoing.url());
+          if (!["GET", "OPTIONS"].includes(outgoing.method()) && !saysItIsOpen(pathname)) writes.push(pathname);
         });
 
         if (input === "keyboard") await chip.press("Enter");

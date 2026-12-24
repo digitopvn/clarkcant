@@ -146,3 +146,9 @@ export async function putNotes(api: Api, ...notes: readonly (readonly [id: strin
 
 /** Everything the page keeps in this browser, as one text to look for words in. */
 export const keptText = (page: Page): Promise<string> => page.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]));
+
+/**
+ * A page saying that it is open, which it does every few seconds. It carries a shape, a conversation's id and three
+ * answers of yes or no, so a journey that allows no message, upload or started work leaves it out of its count.
+ */
+export const saysItIsOpen = (pathname: string): boolean => /^\/workspace\/screens\/[^/]+$/u.test(pathname);

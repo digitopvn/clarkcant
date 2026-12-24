@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
+import { saysItIsOpen } from "./screens-bench.ts";
 
 const NODE_PORT = process.env.CC_E2E_NODE_PORT;
 if (!NODE_PORT) throw new Error("Run the photo journey through playwright.config.ts");
@@ -82,7 +83,7 @@ function watchTransfers(page: Page) {
   const transfers: string[] = [];
   page.on("request", (request) => {
     const { pathname, protocol } = new URL(request.url());
-    if ((protocol === "http:" || protocol === "https:") && request.method() !== "OPTIONS" &&
+    if ((protocol === "http:" || protocol === "https:") && request.method() !== "OPTIONS" && !saysItIsOpen(pathname) &&
       (request.method() !== "GET" || pathname.startsWith("/attachments/"))) transfers.push(pathname);
   });
   return transfers;
