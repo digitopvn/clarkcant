@@ -340,6 +340,22 @@ cần khởi động bản cũ. Nếu nó thay đổi nhiều hơn, bản cũ n�
 khôi phục bản sao lưu đã tạo trước khi cập nhật. Điều này đúng từ database phiên bản 57, phiên bản đầu tiên có ghi điều
 đó: bản Clark từ trước đó không biết đến phần ghi này, nên chỉ quay lại một bản như vậy bằng bản sao lưu.
 
+Clark tự tạo bản sao lưu đó. Lần khởi động đầu tiên của một bản cập nhật khiến bản cũ không mở được dữ liệu nữa sẽ chép
+thư mục dữ liệu vào `backups/before-update-<thời điểm>` trước khi thay đổi bất cứ thứ gì, nên nếu có nhiều dữ liệu thì mất
+vài phút. Log và một tin trong hộp thư cho bạn lệnh khôi phục: hãy chạy lệnh đó trước khi checkout bản cũ, vì bản cũ có
+thể chưa có lệnh này. Clark chỉ giữ bản mới nhất trong số các bản sao này. Các bản bạn tự tạo thì vẫn còn, và một bản bạn đã
+đổi tên cũng vậy. Bản cập nhật chỉ thêm thứ mới thì không tạo bản sao.
+
+Khi không tạo được bản sao, vì ổ đĩa quá đầy hoặc một Clark khác vẫn đang dùng dữ liệu, Clark dừng lại, không thay đổi gì và
+nói rõ lý do. Nếu bạn muốn cập nhật mà không sao lưu, thêm `--update-without-backup` vào một lần khởi động:
+
+```sh
+node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
+
+# Với Docker: khi nó báo đang nghe thì dừng bằng Ctrl+C, rồi chạy docker compose up -d
+docker compose run --rm clarkcant --data-dir /data --update-without-backup
+```
+
 Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật, chưa có ứng dụng đóng gói sẵn và chưa có bản
 stable. `dev` phát hành bản beta dưới dạng mã nguồn: checkout tag của bản đó để chạy, và checkout tag kế tiếp thay cho
 `git pull` để cập nhật ([bản beta từ mã nguồn](releases.vi.md#bản-beta-từ-mã-nguồn)). Cách đánh phiên bản, các kênh, và các bản phát hành có ký số đang được lên
@@ -427,6 +443,19 @@ Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừn
   `clarkcant web revoke --all`.
 - **Đừng bao giờ chạy bản gốc và bản sao cùng lúc.** Với trình duyệt của bạn và với các máy đã ghép đôi, chúng là cùng một
   node.
+
+### Các tài khoản khác trên cùng máy
+
+Thư mục dữ liệu do Clark tạo chỉ tài khoản của bạn mở được. Thư mục có từ bản 0.3.0-beta.4 trở về trước, hoặc do bạn tự tạo,
+có thể mở được từ các tài khoản khác trên máy, cùng với những tệp bạn đã gửi Clark. Clark để nguyên như vậy, vì có thể bạn
+cố ý dùng chung, và báo cho bạn một lần trong hộp thư. Để đóng lại, kể cả khi Clark đang chạy:
+
+```sh
+pnpm clarkcant status --private --data-dir ./.data
+```
+
+Trên Windows, ai mở được một thư mục được đặt trong Properties của thư mục đó, thẻ Security. Ở đó lệnh này chỉ nói vậy và
+không thay đổi gì.
 
 ## Xử lý sự cố
 

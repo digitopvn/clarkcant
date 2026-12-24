@@ -348,6 +348,22 @@ nothing and stops, and going back means restoring the backup made before the upd
 on, the first that writes it down: a version of Clark from before that does not know the record, so go back to one only
 with the backup.
 
+Clark makes that backup itself. The first start of an update that shuts the older version out copies the data directory
+to `backups/before-update-<time>` before it changes anything, so with a lot of data it takes some minutes. The log and a
+message in the inbox give the command that puts it back: run it before you check out the older version, which may not
+have it. Only the newest of these copies is kept. The ones you made yourself stay, and so does one you give another name.
+An update that only adds something makes no copy.
+
+When the copy cannot be made, because the disk is too full or another Clark still uses the data, the start stops, changes
+nothing and says why. If you want the update without a backup, add `--update-without-backup` to one start:
+
+```sh
+node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
+
+# With Docker: stop it with Ctrl+C once it says it is listening, then run docker compose up -d
+docker compose run --rm clarkcant --data-dir /data --update-without-backup
+```
+
 This is the only update path today. Clark has no self-updater, no packaged app and no stable release yet. `dev` publishes
 betas as source: check out their tag to run one, and the next tag instead of `git pull` to update it
 ([source betas](releases.md#source-betas)). Versioning, the channels and
@@ -434,6 +450,18 @@ A data directory you copied with another tool while Clark was stopped works as w
   `clarkcant web revoke --all` after that.
 - **Never run the original and the copy at the same time.** They are the same node, to your browsers and to paired
   computers.
+
+### Other accounts on the same computer
+
+A data directory Clark makes can only be opened by your account. One from 0.3.0-beta.4 or older, or one you made yourself,
+may be open to the computer's other accounts, and the files you sent Clark with it. Clark leaves it as it is, because you
+may share it on purpose, and tells you once in the inbox. To close it, also while Clark runs:
+
+```sh
+pnpm clarkcant status --private --data-dir ./.data
+```
+
+On Windows, who may open a folder is set in its Properties, under Security. The command says so there and changes nothing.
 
 ## Troubleshooting
 

@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import {
-  chmodSync, closeSync, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync,
-  renameSync, rmSync, symlinkSync, writeFileSync, writeSync, type Dirent,
+  chmodSync, closeSync, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync, readSync, readdirSync,
+  readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
 } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
@@ -27,6 +27,8 @@ const BACKUPS = "backups";
 const FILES = "files";
 const MANIFEST = "manifest.json";
 const LAYOUT = 1;
+/** What the names of the copies an update made start with. One a person made is named by its time alone. */
+export const BEFORE_UPDATE = "before-update-";
 
 /** What a copy leaves out, by its path in the data folder. */
 const LEFT_OUT: ReadonlySet<string> = new Set([
@@ -75,6 +77,8 @@ export type DataFolderProblem =
   | { why: "no-data"; dataDir: string }
   | { why: "inside-data"; folder: string }
   | { why: "cannot-copy"; detail: string }
+  /** In bytes: what the copy needs where it would be made, and what is free there. */
+  | { why: "no-space"; folder: string; needs: number; free: number }
   | { why: "in-use"; dataDir: string }
   | { why: "not-found"; folder: string }
   | { why: "damaged"; folder: string; problems: string[] }
@@ -187,15 +191,64 @@ function isWithin(root: string, path: string): boolean {
   return below === "" || (!below.startsWith("..") && !isAbsolute(below));
 }
 
+const sizeOf = (path: string): number => {
+  try {
+    return lstatSync(path).size;
+  } catch (cause) {
+    if (isMissing(cause)) return 0;
+    throw cause;
+  }
+};
+
+/** What is free where a folder is or would be. Unknown on a disk that does not say. */
+function freeAt(folder: string): number | undefined {
+  try {
+    const { bavail, blocks, bsize } = statfsSync(existsSync(folder) ? folder : dirname(folder));
+    return blocks > 0 ? bavail * bsize : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Asked before the first byte is written: a disk filled to the end is trouble for everything else on it too. */
+function refuseWithoutSpace(dataDir: string, parent: string, beforeUpdate: boolean): void {
+  const free = freeAt(parent);
+  if (free === undefined) return;
+  const database = [DATABASE, `${DATABASE}-wal`].reduce((sum, name) => sum + sizeOf(join(dataDir, name)), 0);
+  let files = 0;
+  for (const { path, entry } of walk(dataDir)) if (entry.isFile()) files += sizeOf(join(dataDir, ...path.split("/")));
+  // The step that follows may write every page of the database once more before the old ones are let go.
+  const needs = files + database * (beforeUpdate ? 2 : 1);
+  if (free < needs) throw new DataFolderError({ why: "no-space", folder: parent, needs, free });
+}
+
+/** Wait until a file or a folder is on the disk itself, where a power cut leaves it. */
+export function flushToDisk(path: string): void {
+  const folder = statSync(path).isDirectory();
+  // Windows keeps no such promise for a folder, and refuses to be asked.
+  if (folder && process.platform === "win32") return;
+  const file = openSync(path, folder ? "r" : "r+");
+  try {
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+}
+
 export interface BackUpOptions {
   dataDir: string;
   /** The folder to put the copy in, under a name of its own. The data folder's `backups` when none is named. */
   into?: string | undefined;
   now: () => string;
+  /**
+   * Made because an update needs a way back, and named for it. It is on the disk before this answers, and only where the
+   * update has room too: what comes next changes the only other copy of the data.
+   */
+  beforeUpdate?: boolean | undefined;
 }
 
 /** Copy a node's data. The node may be running. */
-export function backUpDataFolder({ dataDir, into, now }: BackUpOptions): DataFolderBackup {
+export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false }: BackUpOptions): DataFolderBackup {
   if (!existsSync(join(dataDir, DATABASE)) || !existsSync(join(dataDir, IDENTITY))) throw new DataFolderError({ why: "no-data", dataDir: resolve(dataDir) });
   const parent = resolve(into ?? backupsFolder(dataDir));
   const root = realOf(dataDir);
@@ -204,8 +257,9 @@ export function backUpDataFolder({ dataDir, into, now }: BackUpOptions): DataFol
   const createdAt = now();
   let partial: string | undefined;
   try {
+    refuseWithoutSpace(dataDir, parent, beforeUpdate);
     mkdirSync(parent, { recursive: true, mode: 0o700 });
-    const name = freeName(parent, stampOf(createdAt));
+    const name = freeName(parent, `${beforeUpdate ? BEFORE_UPDATE : ""}${stampOf(createdAt)}`);
     // Named as unfinished until everything is in it, so a copy that was cut off is never taken for one.
     partial = join(parent, `${name}.partial`);
     mkdirSync(partial, { mode: 0o700 });
@@ -249,10 +303,16 @@ export function backUpDataFolder({ dataDir, into, now }: BackUpOptions): DataFol
     };
     writeFileSync(join(partial, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
     const folder = join(parent, name);
+    if (beforeUpdate) {
+      const below = readdirSync(partial, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isSymbolicLink());
+      for (const path of [...below.map((entry) => join(entry.parentPath, entry.name)), partial]) flushToDisk(path);
+    }
     renameSync(partial, folder);
+    if (beforeUpdate) flushToDisk(parent);
     return backupOf(folder, manifest);
   } catch (cause) {
     if (partial !== undefined) rmSync(partial, { recursive: true, force: true, maxRetries: 3 });
+    if (cause instanceof DataFolderError) throw cause;
     throw new DataFolderError({ why: "cannot-copy", detail: wordsOf(cause) });
   }
 }
@@ -281,15 +341,18 @@ function readManifest(folder: string): DataFolderManifest | undefined {
   return manifest as DataFolderManifest;
 }
 
-/** The copies kept with a node's data, newest first. One that was cut off is not among them. */
-export function listDataFolderBackups(dataDir: string): DataFolderBackup[] {
-  let names: string[];
+/** What is in the `backups` folder under names that start like this, whole or not. */
+export function namesInBackups(dataDir: string, startingWith = ""): string[] {
   try {
-    names = readdirSync(backupsFolder(dataDir));
+    return readdirSync(backupsFolder(dataDir)).filter((name) => name.startsWith(startingWith));
   } catch {
     return [];
   }
-  return names
+}
+
+/** The copies kept with a node's data, newest first. One that was cut off is not among them. */
+export function listDataFolderBackups(dataDir: string, startingWith = ""): DataFolderBackup[] {
+  return namesInBackups(dataDir, startingWith)
     .filter((name) => !name.endsWith(".partial"))
     .flatMap((name) => {
       const folder = join(backupsFolder(dataDir), name);
@@ -354,8 +417,8 @@ const SQLITE_BUSY = 5;
 
 /**
  * Whether a node has this database open. An open connection holds a lock for as long as it lives, whatever version of
- * Clark it belongs to, and leaving the write-ahead log needs that lock alone. A database too damaged to answer is in
- * nobody's use: it is the reason somebody is putting a copy back.
+ * Clark it belongs to, and reading the write-ahead log without sharing it needs that lock alone. Asking writes nothing.
+ * A database too damaged to answer is in nobody's use: it is the reason somebody is putting a copy back.
  */
 export function dataFolderInUse(dataDir: string): boolean {
   const path = join(dataDir, DATABASE);
@@ -364,7 +427,8 @@ export function dataFolderInUse(dataDir: string): boolean {
   try {
     db = new DatabaseSync(path);
     db.exec("PRAGMA busy_timeout = 500");
-    db.exec("PRAGMA journal_mode = DELETE");
+    db.exec("PRAGMA locking_mode = EXCLUSIVE");
+    db.prepare("SELECT COUNT(*) FROM sqlite_master").get();
     return false;
   } catch (cause) {
     return (Number((cause as { errcode?: unknown }).errcode) & 0xff) === SQLITE_BUSY;

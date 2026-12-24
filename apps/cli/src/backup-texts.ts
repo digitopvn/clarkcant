@@ -77,6 +77,11 @@ const EN: BackupTexts = {
         );
       case "cannot-copy":
         return `the copy could not be finished, and nothing was changed: ${problem.detail}`;
+      case "no-space":
+        return (
+          `there is not enough room in ${problem.folder}: the copy needs ${size(problem.needs, "en")} and ${size(problem.free, "en")} is free. ` +
+          `Nothing was changed. Make room, or put it on another disk: ${command("backup --to <folder>")}`
+        );
     }
   },
   closed: (dataDir) => `Only your account can open ${dataDir} now. The other accounts on this computer cannot.`,
@@ -127,6 +132,11 @@ const VI: BackupTexts = {
         );
       case "cannot-copy":
         return `không chép xong được, và chưa có gì thay đổi: ${problem.detail}`;
+      case "no-space":
+        return (
+          `không đủ chỗ trống ở ${problem.folder}: bản sao cần ${size(problem.needs, "vi")} mà chỉ còn ${size(problem.free, "vi")}. ` +
+          `Chưa có gì thay đổi. Hãy dọn bớt chỗ, hoặc để bản sao ở ổ đĩa khác: ${command("backup --to <thư mục>")}`
+        );
     }
   },
   closed: (dataDir) => `Giờ chỉ tài khoản của bạn mở được ${dataDir}. Các tài khoản khác trên máy này không mở được.`,

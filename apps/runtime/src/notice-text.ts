@@ -86,6 +86,11 @@ export interface NoticeText {
     tokenRefused: (secretName: string, repository: string, status: number) => string;
     refused: (repository: string, status: number) => string;
   };
+  /** What a start found out about the node's data folder (`data-folder-notices.ts`). No `command` is one too long to show. */
+  dataFolder: {
+    backedUp: { title: string; body: (command: string | undefined) => string };
+    openToOthers: { title: string; body: (command: string) => string };
+  };
   /** The owner of a paired machine ended the pairing there (`pairing-farewell.ts`). */
   pairingEnded: { title: string; body: (name: string) => string };
   /** Messages between paired nodes that were given up on, and a pairing stuck on one (`peer-skip.ts`). */
@@ -251,6 +256,20 @@ const VI: NoticeText = {
       `GitHub từ chối token “${secretName}” khi node đọc sự kiện của ${repository} (${String(status)}): token có thể đã hết hạn hoặc không có quyền đọc repository này. Hãy nói với Clark để lưu lại token; node thử lại ngay khi có token mới.`,
     refused: (repository, status) =>
       `GitHub không cho node này đọc sự kiện của ${repository} (${String(status)}). Nếu đây là repository riêng tư, hãy nói với Clark để lưu token GitHub cho việc theo dõi repository này; node thử lại ngay khi có token.`,
+  },
+  dataFolder: {
+    backedUp: {
+      title: "Đã sao lưu dữ liệu trước khi cập nhật",
+      body: (command) =>
+        "Phiên bản Clark trước đó không mở được dữ liệu này nữa. Để quay lại phiên bản đó, tắt Clark, " +
+        (command === undefined ? "chạy lệnh ở Cài đặt → Trải nghiệm → Sao lưu" : "chạy lệnh ở cuối tin này") +
+        ", rồi mở phiên bản đó. Những gì bạn làm từ lúc cập nhật không có trong bản sao lưu." +
+        (command === undefined ? "" : ` ${command}`),
+    },
+    openToOthers: {
+      title: "Tài khoản khác trên máy này mở được dữ liệu của Clark",
+      body: (command) => `Các tệp bạn gửi Clark nằm trong thư mục dữ liệu của Clark, và tài khoản khác vào được thư mục đó. Để chỉ mình bạn vào được, chạy lệnh: ${command}`,
+    },
   },
   pairingEnded: {
     title: "Một máy đã ngừng ghép với máy này",
@@ -444,6 +463,20 @@ const EN: NoticeText = {
       `GitHub refused the token “${secretName}” when the node read the events of ${repository} (${String(status)}): the token may have expired or may not be allowed to read this repository. Ask Clark to save the token again; the node tries again as soon as there is a new one.`,
     refused: (repository, status) =>
       `GitHub does not let this node read the events of ${repository} (${String(status)}). If this is a private repository, ask Clark to save a GitHub token for watching it; the node tries again as soon as there is one.`,
+  },
+  dataFolder: {
+    backedUp: {
+      title: "Your data was backed up before the update",
+      body: (command) =>
+        "The version of Clark before this one can no longer open it. To go back to that version, stop Clark, " +
+        (command === undefined ? "run the command in Settings → Experience → Backups" : "run the command at the end of this message") +
+        ", then start that version. What you do after the update is not in the backup." +
+        (command === undefined ? "" : ` ${command}`),
+    },
+    openToOthers: {
+      title: "Other accounts on this computer can open Clark's data",
+      body: (command) => `The files you sent Clark are in its data folder, and other accounts can go into that folder. To keep it to yourself, run: ${command}`,
+    },
   },
   pairingEnded: {
     title: "A machine ended its pairing with this one",
