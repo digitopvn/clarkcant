@@ -2746,8 +2746,8 @@ export class GatewayClient {
     return this.#call("POST", `/conversations/${conversationId}/widgets/${instanceId}/live-owner`, input);
   }
 
-  releaseLiveOwner(conversationId: string, instanceId: string, ownerToken: string): Promise<{ released: boolean }> {
-    return this.#call("DELETE", `/conversations/${conversationId}/widgets/${instanceId}/live-owner`, { ownerToken });
+  releaseLiveOwner(conversationId: string, instanceId: string, ownerToken: string, options: { keepalive?: true } = {}): Promise<{ released: boolean }> {
+    return this.#call("DELETE", `/conversations/${conversationId}/widgets/${instanceId}/live-owner`, { ownerToken }, options);
   }
 
   /**

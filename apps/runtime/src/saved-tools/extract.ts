@@ -1,4 +1,5 @@
 import {
+  ROW_ID_FIELD,
   type AppIntentLocale,
   type CompositionGraph,
   type CompositionSection,
@@ -182,7 +183,7 @@ class Extraction {
     for (const table of composition.data.tables) for (const name of [table.key, ...table.columns.map((column) => column.key)]) this.fieldNames.add(name);
     for (const { table, label, fields } of compositionInputTables(composition.data)) {
       const rows = tables.get(table) ?? [];
-      const asked = fields.flatMap((field): SavedToolField[] => {
+      const asked = fields.map((field) => (field.field === ROW_ID_FIELD && field.label === ROW_ID_FIELD ? { ...field, label: this.text.rowCode } : field)).flatMap((field): SavedToolField[] => {
         if (field.type === "picture" || field.type === "crop") {
           this.leftOut.push({ what: field.label, reason: "pictures" });
           return [];
@@ -254,7 +255,7 @@ class Extraction {
           use(data.columns.find((name) => typeof data.rows[0]?.[name] === "number"));
         }
       }
-      for (const feed of graph?.feed ?? []) if (feed.sectionId === section.sectionId && feed.op === "filter-equals") use(feed.field);
+      for (const feed of graph?.feed ?? []) if (feed.sectionId === section.sectionId && (feed.op === "filter-equals" || feed.op === "filter-range")) use(feed.field);
     }
     // A part this code does not know may name a column too; asking for one too many is better than breaking it.
     use(rest);
@@ -357,7 +358,7 @@ class Extraction {
 
   /** Whether a filter compares this place of a part, which makes it a value the part cannot do without. */
   comparedIn(section: CompositionSection, place: string): boolean {
-    return (this.graph?.feed ?? []).some((feed) => feed.op === "filter-equals" && feed.sectionId === section.sectionId && feed.field === place);
+    return (this.graph?.feed ?? []).some((feed) => (feed.op === "filter-equals" || feed.op === "filter-range") && feed.sectionId === section.sectionId && feed.field === place);
   }
 }
 

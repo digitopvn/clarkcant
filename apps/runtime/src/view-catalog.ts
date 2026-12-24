@@ -22,6 +22,7 @@ import {
   INPUT_KINDS,
   MAX_COMPOSITION_SECTIONS,
   MAX_FORM_FIELDS,
+  MAX_TABLE_ROWS,
   MAX_GRAPH_KEYS,
   MAX_GRAPH_MAP_ENTRIES,
   MAX_GRID_COLUMNS,
@@ -244,18 +245,21 @@ export const TABLE_EXAMPLE = {
 const TABLE_NOTES =
   `When the person will change rows, move or choose them, or needs calculations, give props.tables over the top-level data and let parts show them: ` +
   `a leaf takes "rows" ("<table>", a list of tables on a track, or {"table","fields","label","value","group"}) instead of props that carry data. ` +
+  `A bar, line or donut draws "value" (a bar several side by side with "fields") and names each row by "label"; with "group" it draws one mark for each value of that field, adding "value" up, or counting the rows when there is no "value". ` +
+  `At most ${String(MAX_TABLE_ROWS)} rows a table. ` +
   `Parts that take rows: ${Object.keys(ROW_PARTS).join(", ")}; canvas.sketch@1 {title, prompt, examples} takes an optional drawing or example. ` +
   `Each table: "data" (the dataset, its key when left out), columns {key,label,type ${COLUMN_TYPES.join("|")},unit,options,min,max,step,required,editable,origin,calculate} ` +
   `(leave out only a column whose name already reads well to the person; label every other one in their language), roles {label,note,picture,crop,group,place{longitude,latitude},interval{start,duration,arrange ${INTERVAL_ARRANGEMENTS.join("|")}},choose{field,mode one|many}}, ` +
   `follows (rows that stop matching when another table's row changes), rank {by,order,label}, totals. ` +
   `A calculation is a value, {"field"}, {"input":"<state key>"}, {"op","args"}, {"lookup":{"table","by","field"}} or {"total":"sum|average|min|max|count","of","from","matching":{"theirs","mine"}}; ` +
-  `ops: ${EXPRESSION_OPS.join("|")}. Never a formula as text and never code. ` +
+  `ops: ${EXPRESSION_OPS.join("|")}. "mine" is a field of this row, never a value: to count or add up only some rows, total a calculated column such as {"op":"if","args":[{"field":"done"},1,0]}. Never a formula as text and never code. ` +
   `Amounts in two units are never added, subtracted or compared: multiply one by a rate first, and show the rate. ` +
   `Give a day the type date, copied as the person or the file wrote it or as YYYY-MM-DD; when 3/4/2026 could be two days you are told, and you ask. ` +
   `days-between takes the earlier and the later date and is the only thing worked out from dates. ` +
   `Set origin (${VALUE_ORIGINS.filter((origin) => origin !== "stated").join("|")}) truthfully; user stays only on a value in the person's own words or file, file only on one that stands in that file (name it in source), and the rest shows as assumed. Leave a value nobody gave null: rows without coordinates are listed as unmapped, and a required column is asked for on the surface. ` +
   `A picture column holds exact import descriptions. For candidates to choose from use canvas.picks@1. ` +
-  `Rows are narrowed with "query", "filter-equals" or {"op":"filter-range","field","key","side":"from"|"to"}; track.select and picks.select give {selectedId}, a row id or "". ` +
+  `Rows are narrowed with "query", "filter-equals" or {"op":"filter-range","field","key","side":"from"|"to"}. Here filter-equals also takes a string-list key and keeps the rows that hold any of its values: ` +
+  `a row.select on one part narrows another by "id", or by the field that holds those ids. Text compares with a number or true/false as it reads ("5", "false"). track.select and picks.select give {selectedId}, a row id or "". ` +
   `When part of the request has no operation here, build the rest and say so in props.gaps; never claim it was done, and nothing is installed by it. ` +
   `Change a view that is already shown with edit_view instead of drawing it again. Example call arguments: ${JSON.stringify(TABLE_EXAMPLE)}`;
 
@@ -405,13 +409,15 @@ export function buildViewCatalog(
         `Omit pictureAlts for newest first. Limits: ${String(pictureLimit(GALLERY))} per gallery, ${String(pictureLimit(CAROUSEL))} per carousel. Never supply imageRefs or alts in layout props. ` +
         `To connect widgets, declare props.state as {"<key>":{"type":"string"|"number"|"boolean"|"string-list","initial":...}} ` +
         `(at most ${String(MAX_GRAPH_KEYS)} keys) and give leaves "on" and "feed" lists. "on" entries are {"event":"...","steps":[...]}: ` +
-        `canvas.search@1 emits query.change {query}, canvas.choice@1 choice.change {value}, canvas.input@1 input.change {value}, ` +
+        `canvas.search@1 {label} emits query.change {query}, canvas.choice@1 {label, kind, options:[{value,label}]} choice.change {value}, canvas.input@1 {label, kind, min, max, step} input.change {value}, ` +
         `canvas.list@1 selection.change {selected}, canvas.table@1 row.select {rowIds}, canvas.calendar@1 date.select {date}, canvas.timeline@1 timeline.select {selectedId}, canvas.tree@1 tree.select {selectedId} and tree.toggle {nodeId, expanded}, canvas.diagram@1 diagram.select {selectedId}, ` +
         `canvas.map@1 map.select {selectedId} (feature id or "" when cleared). Use select-field to keep selectedId in a string key initialized to "". When mapping ids to labels, include fallback "" to clear. ` +
         `Gallery and carousel leaves emit media.select {selectedIndex} (number from 0). To link pictures to a map, use map-field on selectedIndex with {"0":"<feature id>","1":"<another id>"} ` +
         `in picture order to write the same key as map.select. Map every index (up to ${String(MAX_GRAPH_MAP_ENTRIES)} entries) or give a fallback. ` +
         `Steps: {"op":"select-field","key","field"}, {"op":"set","key","value"}, {"op":"toggle","key","field"?}, {"op":"copy","key","from"}, ` +
         `{"op":"append"|"remove","key","field"}, {"op":"map-field","key","field","map":{...},"fallback"?}, {"op":"take","key","field","count"}, {"op":"count","key","field"}. ` +
+        `A select or radio reports text, chips or a multiselect a list, a toggle or checkbox true/false, a number or slider a number, a date YYYY-MM-DD; the key has that type, or map-field turns one into the other. ` +
+        `A key at "" or an empty list filters nothing, which is also what an emptied control gives: map an option that means everything to "", and a toggle that only narrows when on with {"true":"<value>","false":""}. ` +
         `"feed" entries are {"op":"query","key"} for a table or list, or {"op":"filter-equals","field","key"} for a table column, ` +
         `a list's title/subtitle/meta, or a chart's "series". A choice or input is placed only with an "on" rule; ` +
         `with no props.state, a search box narrows every table by itself.` +

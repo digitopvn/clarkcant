@@ -570,8 +570,9 @@ The origin stays with the work it started:
 - On the welcome screen, **Edit a PNG**, a drop or a paste opens a private draft. Up to four images and
   their edits stay in this window through setup. This tray never attaches images or opens the microphone.
   Export copies before removing drafts, reloading or closing the window.
-- A picture picked on this device has an edit button in the composer: a PNG or a JPEG, on the node or still waiting in the
-  browser. With one PNG on the node and no other references,
+- A picture picked on this device has an edit button in the composer: a PNG, a JPEG or a still WebP, on the node or still
+  waiting in the browser. A picture of another kind, such as HEIC, AVIF, TIFF or an animated WebP, is refused with the
+  kinds to save it as. With one such photo on the node and no other references,
   type “Edit this photo” to open the same preview. A typed “Brighten this photo and remove the trash can”
   opens it too and is carried out there, exactly as the same words spoken to **Adjust by voice**; it is not
   sent as a message. A command has to name the photo or image. Without that, as in “Increase contrast” beside a
@@ -584,9 +585,9 @@ The origin stays with the work it started:
   the edited copy, attach it separately, or mark a part and press **Attach only this area**: it becomes a PNG of its own
   (a JPEG where the PNG would be over 25 MiB, as for the exported copy of a large photo) beside the original, and its chip says what it was cut from. The original still goes with the message until it is
   removed. A plain PNG is static, noninterlaced and 8-bit, with sRGB or no color profile and without EXIF or an embedded ICC
-  profile, up to 8 MiB, 8,192 pixels per side and 16,777,216 pixels total; its own pixels are edited. A JPEG and a PNG with a
-  color profile or EXIF are read as the browser shows them, scaled down to those pixel limits, and are not offered to an
-  image service.
+  profile, up to 8 MiB, 8,192 pixels per side and 16,777,216 pixels total; its own pixels are edited. A JPEG, a WebP and a PNG
+  with a color profile or EXIF are read as the browser shows them, scaled down to those pixel limits, and are not offered to an
+  image service. The panel says so; export a PNG copy and attach it to use one.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
 - **Remove an object** uses an on-device fill for both private drafts and attached PNGs. Draw a tight rectangle or enter its
@@ -617,7 +618,9 @@ The origin stays with the work it started:
   may charge again. The [routes](#photo-edits-through-an-image-service) are the same for every service.
 - **Adjust by voice** is available only for attached photos. It listens for one instruction on the visible revision. Try
   “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
-  The default step is 10. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
+  Ordinary wording works in both languages, and Vietnamese may be typed without marks: “make this picture a bit lighter”,
+  “ảnh hơi tối, làm sáng lên chút”. The default step is 10, “a little” is 5 and “a lot” is 20. A question about the
+  photo, or a request about the background or another part of a page, is not a photo command. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
   returns `{ kind: "select-removal", brighten: true }`. This brightens the current edit and opens selection.
   “Remove the object” opens selection alone. Neither starts processing or adopts a result. Other mixed or
   unsupported instructions ask for clarification. Stopping the mic leaves the preview and background work in place.

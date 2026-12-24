@@ -16,7 +16,7 @@ import { oneLineText } from "./text-rules.ts";
  * - **Feed**: a leaf reads state through one of the inputs its definition accepts: a table's or a list's query, or an
  *   exact-match filter on a table column, a list field or a chart's series, or a named calculation on a details card.
  *   A leaf that shows rows of the surface's own tables (`composition-tables.ts`) is narrowed by any of their fields,
- *   exactly or by a range, whatever it draws them as.
+ *   to one value, to any of a list of values or by a range, whatever it draws them as.
  *
  * A leaf never names a sibling. It says which state it writes and which state it reads, so two widgets are connected
  * only through a value the host holds, can check, can store with a revision and can describe to the agent.
@@ -433,9 +433,17 @@ export function checkCompositionGraph(
       } else {
         const holds = feed.field === "id" ? "text" : Object.hasOwn(fields, feed.field) ? fields[feed.field] : undefined;
         if (holds === undefined) problems.push(`${where}: these rows have no field "${feed.field}"; their fields are id, ${Object.keys(fields).join(", ")}`);
-        else if (type === "string-list") problems.push(`${where} filters on a list; a filter compares one value`);
-        else if (feed.op === "filter-range" && (holds === "boolean" || type === "boolean")) problems.push(`${where}: true and false have no range`);
-        else if (type !== undefined && (type === "string" ? "text" : type) !== holds) problems.push(`${where} compares ${type} "${feed.key}" with "${feed.field}", which holds ${holds}`);
+        else if (type === undefined) return;
+        else if (feed.op === "filter-equals") {
+          // Text and lists of text are what a choice and a selection carry, and are compared with what a cell reads as.
+          if ((type === "number" || type === "boolean") && type !== holds) problems.push(`${where} compares ${type} "${feed.key}" with "${feed.field}", which holds ${holds}; hold it in a string key`);
+        } else if (type === "string-list") problems.push(`${where} reads a list; a range compares one value`);
+        else if (holds === "boolean" || type === "boolean") problems.push(`${where}: true and false have no range`);
+        else if ((type === "string" ? "text" : type) !== holds) {
+          problems.push(`${where} compares ${type} "${feed.key}" with "${feed.field}", which holds ${holds}; ${holds === "number"
+            ? 'hold it in a number key, which a slider or number input writes with select-field and a choice with map-field, such as "map":{"3":3}'
+            : "hold it in a string key"}`);
+        }
       }
       return;
     }
@@ -502,6 +510,11 @@ function payloadField(type: EventFieldType, value: unknown, name: string): { ok:
   return { ok: true, value: value as GraphValue };
 }
 
+/** What a key holds when its control holds nothing: no text, no values, or the number or answer it started at. */
+function unsetValue(decl: GraphStateDecl): GraphValue {
+  return decl.type === "string" ? "" : decl.type === "string-list" ? [] : decl.initial;
+}
+
 function sameValue(left: GraphValue | undefined, right: GraphValue): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
 }
@@ -537,6 +550,9 @@ export function applyGraphEvent(
     return payloadField(type, payload[name], name);
   };
 
+  // A control a person emptied carries "". It names no value, so a rule that says nothing about it ends the filter.
+  const emptied = spec.echo === "value" && payload.value === "";
+
   const next: GraphValues = { ...current };
   for (const step of rule.steps) {
     const decl = graph.state[step.key];
@@ -569,6 +585,7 @@ export function applyGraphEvent(
         }
         const field = read(step.field);
         if (!field.ok) return field;
+        if (emptied) continue;
         const item = String(field.value);
         const list = Array.isArray(next[step.key]) ? (next[step.key] as string[]) : [];
         written = list.includes(item) ? list.filter((entry) => entry !== item) : [...list, item];
@@ -585,6 +602,7 @@ export function applyGraphEvent(
         const field = read(step.field);
         if (!field.ok) return field;
         if (Array.isArray(field.value)) return { ok: false, problem: `"${step.field}" is a list; ${step.op} takes one value` };
+        if (emptied) continue;
         const item = String(field.value);
         const list = Array.isArray(next[step.key]) ? (next[step.key] as string[]) : [];
         written = step.op === "append" ? (list.includes(item) ? list : [...list, item]) : list.filter((entry) => entry !== item);
@@ -593,14 +611,14 @@ export function applyGraphEvent(
       case "select-field": {
         const field = read(step.field);
         if (!field.ok) return field;
-        written = Array.isArray(field.value) ? [...field.value] : field.value;
+        written = emptied ? unsetValue(decl) : Array.isArray(field.value) ? [...field.value] : field.value;
         break;
       }
       case "map-field": {
         const field = read(step.field);
         if (!field.ok) return field;
         if (Array.isArray(field.value)) return { ok: false, problem: `"${step.field}" is a list; map-field maps one value` };
-        const mapped = Object.hasOwn(step.map, String(field.value)) ? step.map[String(field.value)] : step.fallback;
+        const mapped = Object.hasOwn(step.map, String(field.value)) ? step.map[String(field.value)] : step.fallback ?? (emptied ? unsetValue(decl) : undefined);
         if (mapped === undefined) return { ok: false, problem: `"${String(field.value)}" has no mapping and the step has no fallback` };
         written = mapped;
         break;
@@ -635,9 +653,15 @@ export function applyGraphEvent(
 /** An empty text or an empty list means "no filter", so a cleared control shows everything again. */
 function filters(value: GraphValue | undefined): boolean {
   if (value === undefined) return false;
-  if (typeof value === "string") return value !== "";
-  if (Array.isArray(value)) return false;
+  if (typeof value === "string" || Array.isArray(value)) return value.length > 0;
   return true;
+}
+
+/** Whether a cell is the value a filter holds, or one of them. A choice says "5" or "false" for what a cell holds as 5 or no. */
+function isValue(cell: string | number | boolean | null, value: GraphValue): boolean {
+  if (cell === null) return false;
+  if (Array.isArray(value)) return value.includes(String(cell));
+  return typeof value === "string" ? String(cell) === value : cell === value;
 }
 
 /** Whether a row stays in view: it matches every filter its part reads, and holds the words searched for. */
@@ -659,7 +683,7 @@ export function graphKeepsRow(
     }
     const cell = feed.field === "id" && !Object.hasOwn(row.cells, "id") ? row.id : row.cells[feed.field] ?? null;
     if (feed.op === "filter-equals") {
-      if (cell !== value) return false;
+      if (value === undefined || !isValue(cell, value)) return false;
     } else if (cell === null || typeof cell !== typeof value || (feed.side === "from" ? cell < (value as typeof cell) : cell > (value as typeof cell))) {
       return false;
     }
@@ -684,7 +708,7 @@ export function graphFeedState(
     const value = values[feed.key];
     if (feed.op === "query") {
       state.query = typeof value === "string" ? value : "";
-    } else if (feed.op === "filter-equals" && filters(value)) {
+    } else if (feed.op === "filter-equals" && filters(value) && !Array.isArray(value)) {
       exact[feed.field] = value as string | number | boolean;
     }
   }
@@ -700,6 +724,13 @@ export function graphFeedState(
     if (step !== undefined) {
       const value = values[step.key];
       state[echo] = media && !isPictureIndex(value, section.props) ? null : value;
+    } else if (echo === "value") {
+      // The option its rule turned into what the key holds, when only one could have been.
+      const mapped = rule.steps.find((candidate) => candidate.op === "map-field" && candidate.field === echo);
+      if (mapped?.op !== "map-field") continue;
+      const options = Object.keys(mapped.map).filter((option) => sameValue(mapped.map[option], values[mapped.key] as GraphValue));
+      if (options.length !== 1) continue;
+      state[echo] = section.props?.kind === "toggle" || section.props?.kind === "checkbox" ? options[0] === "true" : options[0];
     } else if (rule.event === "map.select" || media) {
       // A place can stand for a map point or a picture. Only a unique mapping identifies it on reopen.
       const mapped = rule.steps.find((candidate) => candidate.op === "map-field" && candidate.field === echo);

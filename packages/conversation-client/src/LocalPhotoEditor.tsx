@@ -23,13 +23,16 @@ import { usePhotoVoice, type PhotoVoiceClient } from "./use-photo-voice.ts";
 
 type ReadyPhoto = AttachmentChip & { localImage: Blob; attachmentId: string };
 export type LocalPhotoDraft = { id: string; filename: string; localImage: Blob; attachmentId?: never };
+/** The kinds of picture the editor reads. */
+export const opensAsPhoto = (mime: string): boolean => mime === "image/png" || mime === "image/jpeg" || mime === "image/webp";
+
 export function canEditPhoto(chip: AttachmentChip): chip is ReadyPhoto {
-  return chip.state === "ready" && chip.mime === "image/png" && !!chip.localImage && !!chip.attachmentId;
+  return chip.state === "ready" && opensAsPhoto(chip.mime) && !!chip.localImage && !!chip.attachmentId;
 }
 
 /** A photo or a screenshot the editor opens, stored on the node or still waiting in this browser. */
 export function canOpenPhoto(chip: AttachmentChip): chip is ReadyPhoto | (AttachmentChip & LocalPhotoDraft) {
-  if (!chip.localImage || (chip.mime !== "image/png" && chip.mime !== "image/jpeg")) return false;
+  if (!chip.localImage || !opensAsPhoto(chip.mime)) return false;
   return chip.state === "local" ? chip.attachmentId === undefined : chip.state === "ready" && !!chip.attachmentId;
 }
 
@@ -103,14 +106,18 @@ function PhotoDialog({ chip, histories, onClose, voiceClient, service, command, 
     <Modal open onClose={onClose} title={t("photo.title")} width="860px">
       {failed ? <p data-photo-error role="alert">{t(globalThis.isSecureContext === false ? "photo.insecure" : "photo.failed")}</p> :
         opened ? <Adjustments chip={chip} {...opened} histories={histories} command={command} onCrop={onCrop} onClose={onClose}
-          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId && !opened.photo.converted ? service : undefined} /> : <p role="status">{t("photo.read")}</p>}
+          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId && !opened.photo.converted ? service : undefined}
+          copyFirst={!!chip.attachmentId && !!service && opened.photo.converted === true} /> : <p role="status">{t("photo.read")}</p>}
     </Modal>
   );
 }
 
 function Adjustments({
-  chip, photo, history: opened, restored, histories, voiceClient, service, command, onCrop, onClose,
-}: EditorProps & OpenedPhoto): ReactElement {
+  chip, photo, history: opened, restored, histories, voiceClient, service, copyFirst, command, onCrop, onClose,
+}: EditorProps & OpenedPhoto & {
+  /** An image service would take a copy of this picture, not the picture itself. */
+  copyFirst: boolean;
+}): ReactElement {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [history, setHistory] = useState<PhotoHistory>(opened);
@@ -237,6 +244,26 @@ function Adjustments({
   };
   // Only this client owns the pixels. The node can suggest one change, never save or send.
   const voice = usePhotoVoice(voiceClient, (intent) => perform(intent));
+  const spoken = useRef<HTMLParagraphElement | null>(null);
+  /**
+   * Closes the microphone as a press begins. Its line keeps its height until the press is over: a line more or less there
+   * moves everything below it, and the button pressed would no longer be under the pointer when it is let go.
+   */
+  const press = () => {
+    const line = spoken.current;
+    if (line) {
+      line.style.height = `${line.getBoundingClientRect().height}px`;
+      const over = new AbortController();
+      const letGo = () => {
+        over.abort();
+        // After the click that this press ends in.
+        window.setTimeout(() => { line.style.height = ""; });
+      };
+      window.addEventListener("pointerup", letGo, { signal: over.signal });
+      window.addEventListener("pointercancel", letGo, { signal: over.signal });
+    }
+    voice.stop();
+  };
   const commanded = useRef(false);
   useEffect(() => {
     if (!command || commanded.current) return;
@@ -406,6 +433,7 @@ function Adjustments({
                   {t("photo.cancelMark")}
                 </button>
               </div>
+              {copyFirst && <p className="cc-photo-note" data-photo-service="copy-first">{t("photo.service.copyFirst")}</p>}
               {service && (
                 <PhotoServiceOffer client={service.client} service={offered} filename={chip.filename} version={versionName(history.current)}
                   width={width} height={height} blocked={before || !!limit || !validRemoval(source, mark)}
@@ -477,14 +505,14 @@ function Adjustments({
               aria-pressed={voice.phase !== "idle"} onClick={voice.toggle}>
               {t(voice.phase === "idle" ? "photo.voice" : "photo.voiceStop")}
             </button>
-            <p role="status" data-photo-voice-notice>
+            <p ref={spoken} role="status" data-photo-voice-notice>
               {voice.phase === "opening" ? t("photo.voiceOpening") : voice.phase === "listening" ?
                 t("photo.voiceListening") : voice.message || t("photo.voiceHint")}
             </p>
           </>
         )}
         <fieldset className="cc-photo-tools" disabled={saving || !!viewing} onInputCapture={voice.stop}
-          onPointerDownCapture={voice.stop} onClickCapture={voice.stop}>
+          onPointerDownCapture={press} onClickCapture={voice.stop}>
           {(["brightness", "contrast"] as const).map((field) => (
             <label key={field}>
               <span className="cc-photo-meta">{t(`photo.${field}`)}<output>{edit[field]}</output></span>
@@ -492,6 +520,9 @@ function Adjustments({
                 type="range" min={-100} max={100} value={edit[field]} aria-label={t(`photo.${field}`)}
                 {...(field === "brightness" ? { "data-photo-brightness": true } : { "data-photo-contrast": true })}
                 onPointerDown={() => { slide.current = history; }}
+                // A key held down is one change like a drag, not one version for every step it passes.
+                onKeyDown={(event) => { if (!event.repeat) slide.current = history; }}
+                onKeyUp={() => { slide.current = undefined; }}
                 onLostPointerCapture={() => { slide.current = undefined; }}
                 onPointerUp={() => { slide.current = undefined; }}
                 onBlur={() => { slide.current = undefined; }}

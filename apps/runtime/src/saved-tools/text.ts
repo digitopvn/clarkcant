@@ -9,6 +9,8 @@ export type ContentPlace =
   | "title" | "subtitle" | "meta" | "label" | "description" | "longitude" | "latitude" | "code" | "at" | "actor" | "value" | "detail" | "max";
 
 export interface SavedToolText {
+  /** The column that names a row, where the tool gives it no name of its own. */
+  rowCode: string;
   places: Record<ContentPlace, string>;
   dataName: string;
   sampleTitle: (title: string) => string;
@@ -24,6 +26,7 @@ export interface SavedToolText {
 }
 
 const VI: SavedToolText = {
+  rowCode: "Mã dòng",
   places: {
     title: "Tên mục",
     subtitle: "Dòng phụ",
@@ -54,6 +57,7 @@ const VI: SavedToolText = {
 };
 
 const EN: SavedToolText = {
+  rowCode: "Row code",
   places: {
     title: "Item name",
     subtitle: "Second line",

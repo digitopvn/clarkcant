@@ -226,8 +226,15 @@ export function clientAccepts(input: {
   sizeBytes: number;
 }): { ok: true } | { ok: false; code: string; message: string } {
   const outcome = validateAttachmentCandidate({ ...input, usedBytes: 0 });
-  return outcome.ok ? { ok: true } : { ok: false, code: outcome.code, message: outcome.message };
+  if (outcome.ok) return { ok: true };
+  const picture = outcome.code === "ATTACHMENT_TYPE_UNSUPPORTED" && (input.mime.startsWith("image/") || OTHER_PICTURES.test(input.filename));
+  return { ok: false, code: picture ? PICTURE_TYPE_UNSUPPORTED : outcome.code, message: outcome.message };
 }
+
+/** A picture in a format nothing here reads, which its owner can save as one that is. */
+export const PICTURE_TYPE_UNSUPPORTED = "PICTURE_TYPE_UNSUPPORTED";
+/** Pictures by name: a computer that does not know the format picks the file without a type. */
+const OTHER_PICTURES = /\.(?:heic|heif|avif|tiff?|bmp|svg|jxl|dng|cr2|cr3|nef|arw)$/iu;
 
 /**
  * A size a person can read.

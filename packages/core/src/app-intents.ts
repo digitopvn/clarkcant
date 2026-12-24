@@ -686,6 +686,18 @@ const TOOL_OPENERS: readonly string[] = ["mo cong cu ", "mo lai cong cu ", "open
 /** "Open the site survey tool", where the name stands before the word. */
 const NAME_BEFORE_TOOL = /^open (?:my|the) (.+) tool$/u;
 
+/** Words around a request that change nothing about it, in the bare spelling. */
+const ASKED_KINDLY = /^(?:(?:(?:hey )?clark(?: oi)?|hay|lam on|giup (?:toi|minh)|please|can you|could you)[, ]+)*(?:cho (?:toi|minh) (?=xem |mo ))?/u;
+const SAID_KINDLY = /(?:,? (?:giup (?:toi|minh|em)|nhe|nha|di|a|please|for me))+$/u;
+/** "Lưu bảng này thành công cụ", "keep this as a tool": what is shown is kept, whatever it is called. */
+const SAVE_THIS = new RegExp(
+  "^(?:(?:luu|giu)(?: lai)?(?: (?:(?:cai|bang|ban|widget|mini-app|bieu do) (?:nay|do)|no))?(?: lai)? (?:thanh|lam)(?: mot)? cong cu(?: de (?:dung|xai) lai)?|luu(?: lai)? cong cu nay"
+  + "|(?:save|keep) (?:this|it|that)(?: (?:table|widget|mini-app|view|chart))? as (?:a|my)(?: reusable)? tool(?: (?:i can|to) reuse)?|save this tool)$", "u",
+);
+const SHOW_SAVED = new RegExp(
+  "^(?:(?:mo|xem)(?: giup (?:toi|minh))? (?:(?:cac|nhung) )?cong cu (?:(?:toi|minh) )?da luu|(?:open|show)(?: me)? (?:my saved tools|the saved tools|(?:the )?tools i(?:'ve| have)? saved))$", "u",
+);
+
 /** How many tools a question offers. The rest are found by typing more of the name. */
 const MAX_TOOL_CHOICES = 50;
 
@@ -736,10 +748,15 @@ export function savedToolNamed(asked: string, targets: readonly SavedToolTarget[
 
 /** "Mở công cụ đã lưu <tên>", "open my saved tool <name>": the tool a sentence names, or `undefined` when it names none. */
 function matchSavedTool(text: string, targets: () => readonly SavedToolTarget[], locale: AppIntentLocale): AppIntentMatch | undefined {
-  const bare = normaliseIntentText(text).replace(/[.!?]+$/gu, "");
-  if (wholeSentenceMatch(bare) !== undefined) return undefined;
+  const said = normaliseIntentText(text).replace(/[.!?]+$/gu, "");
+  if (wholeSentenceMatch(said) !== undefined) return undefined;
+  const lead = ASKED_KINDLY.exec(said)?.[0] ?? "";
+  const bare = said.slice(lead.length).replace(SAID_KINDLY, "");
+  if (SAVE_THIS.test(bare)) return { kind: "intent", intent: { kind: "tools.save" } };
+  if (SHOW_SAVED.test(bare)) return { kind: "intent", intent: { kind: "tools.open" } };
   // The bare spelling has a word for every word that was typed, so the name is read from the words after the opening.
-  const words = text.trim().split(/\s+/u);
+  const first = lead === "" ? 0 : lead.trim().split(" ").length;
+  const words = text.trim().split(/\s+/u).slice(first, first + bare.split(" ").length);
   const after = (opener: string): string[] => words.slice(opener.trim().split(" ").length);
   const saved = SAVED_TOOL_OPENERS.find((candidate) => bare.startsWith(candidate));
   const plain = TOOL_OPENERS.find((candidate) => bare.startsWith(candidate));

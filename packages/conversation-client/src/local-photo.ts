@@ -12,6 +12,7 @@ export interface LocalPhoto {
 }
 
 const PREVIEW_EDGE = 1024;
+const JPEG = "image/jpeg";
 export const MAX_PHOTO_FILLS = 8;
 type Layer = PhotoAdjustment & { fill?: PhotoFill };
 
@@ -34,12 +35,20 @@ async function digestOf(bytes: ArrayBuffer): Promise<string> {
   return Array.from(new Uint8Array(hash), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** Whether a WebP file holds a moving picture, by the flag in its extended header. */
+async function moves(blob: Blob): Promise<boolean> {
+  const head = new Uint8Array(await blob.slice(0, 21).arrayBuffer());
+  return String.fromCharCode(...head.subarray(12, 16)) === "VP8X" && ((head[20] ?? 0) & 2) !== 0;
+}
+
 /**
  * A picture to work on. A plain PNG is read byte for byte. What a camera or a tablet's screenshot makes, a JPEG or a PNG
- * with a color profile, is read by the browser as it shows it: the right way up, in sRGB, and no larger than an edit holds.
+ * with a color profile, or a WebP saved from a page, is read by the browser as it shows it: the right way up, in sRGB, and no larger than an edit holds.
  */
 export async function openPicture(blob: Blob, signal: AbortSignal): Promise<LocalPhoto> {
-  if (blob.type.split(";")[0]?.trim() !== "image/jpeg") {
+  const type = blob.type.split(";")[0]?.trim();
+  if (type === "image/webp" && await moves(blob)) throw new Error("Unsupported animated photo");
+  if (type !== JPEG && type !== "image/webp") {
     try {
       return await readLocalPhoto(blob, signal);
     } catch (cause) {
@@ -142,8 +151,6 @@ export function cropPixels(image: Pixels, { x, y, width, height }: PhotoRegion):
 export function cropPhoto(source: Pixels, edit: Layer, region: PhotoRegion): Pixels {
   return { width: region.width, height: region.height, data: cropPixels(photoPixels(source, edit), region) };
 }
-
-const JPEG = "image/jpeg";
 
 /**
  * A version as a file. A PNG keeps every pixel, and of a camera's photo it is several times larger than the photo was. One

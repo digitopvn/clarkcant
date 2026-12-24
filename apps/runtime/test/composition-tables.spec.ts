@@ -267,6 +267,62 @@ describe("refusing a surface that could not work or was not asked for", () => {
   });
 });
 
+describe("a control that could never do what it says", () => {
+  const leaf = (widget: string, extra: Record<string, unknown>) => ({ kind: "widget", widget, ...extra });
+  const says = (values: readonly string[]) => values.map((value) => ({ value, label: value }));
+  const BOOKS = (choice: Record<string, unknown>, state: Record<string, unknown>, steps: unknown[], feed: Record<string, unknown> = { op: "filter-equals", field: "status", key: "status" }, column: Record<string, unknown> = {}): Proposal => ({
+    data: { books: { rows: [{ title: "Dune", stars: 5, status: "Read", owned: true }, { title: "Emma", stars: null, status: "To read", owned: false }] } },
+    props: {
+      state,
+      tables: [{ key: "books", label: "Books", columns: [{ key: "title", label: "Title" }, { key: "status", label: "Status", ...column }], roles: { label: "title" } }],
+      layout: { kind: "stack", children: [
+        leaf("canvas.choice@1", { props: { kind: "select", label: "Status", ...choice }, on: [{ event: "choice.change", steps }] }),
+        leaf("canvas.table@1", { rows: "books", feed: [feed] }),
+      ] },
+    },
+  });
+  const text = { status: { type: "string", initial: "" } };
+  const picks = [{ op: "select-field", key: "status", field: "value" }];
+  let asked = 0;
+  // Each under a message of its own: the same message again answers with the surface it already made.
+  const problems = (proposal: Proposal): string => {
+    asked += 1;
+    const outcome = compose(proposal, `msg_control_${String(asked)}`);
+    return outcome.ok ? "" : outcome.problems?.join("; ") ?? "";
+  };
+
+  it("refuses an option that would hide every row, and its own words repair it", () => {
+    const refused = problems(BOOKS({ options: says(["All", "Read", "To read"]) }, { status: { type: "string", initial: "All" } }, picks));
+    expect(refused).toContain('"All"');
+    const step = /\{"op":"map-field".*?\}\}/u.exec(refused)?.[0];
+    expect(step === undefined ? undefined : JSON.parse(step)).toEqual({ op: "map-field", key: "status", field: "value", map: { All: "", Read: "Read", "To read": "To read" } });
+    expect(refused).toContain('start "status" at ""');
+    expect(problems(BOOKS({ options: says(["All", "Read", "To read"]) }, text, [JSON.parse(step ?? "null")]))).toBe("");
+    // Mapped, and still opening on a word no row holds.
+    expect(problems(BOOKS({ options: says(["All", "Read"]) }, { status: { type: "string", initial: "All" } }, [{ op: "map-field", key: "status", field: "value", map: { All: "", Read: "Read" } }]))).toMatch(/starts at "All".*no row/u);
+  });
+
+  it("takes an option no row holds yet once its column lists it, and one a number or a yes and no can hold", () => {
+    const later = { options: says(["Read", "To read", "Lent out"]) };
+    expect(problems(BOOKS(later, text, picks))).toMatch(/"Lent out".*options of "status"/u);
+    expect(problems(BOOKS(later, text, picks, undefined, { options: ["Read", "To read", "Lent out"] }))).toBe("");
+    expect(problems(BOOKS({ options: says(["1", "5"]) }, text, picks, { op: "filter-equals", field: "stars", key: "status" }))).toBe("");
+    expect(problems(BOOKS({ options: says(["five"]) }, text, picks, { op: "filter-equals", field: "stars", key: "status" }))).toContain('"five"');
+    expect(problems(BOOKS({ options: says(["true", "false"]) }, text, picks, { op: "filter-equals", field: "owned", key: "status" }))).toBe("");
+  });
+
+  it("refuses a control whose value its key can never hold, and an option its map says nothing about", () => {
+    const range = { op: "filter-range", field: "stars", key: "status", side: "from" };
+    const number = { status: { type: "number", initial: 0 } };
+    expect(problems(BOOKS({ options: says(["3", "4"]) }, number, picks, range))).toContain('"map":{"3":3,"4":4}');
+    expect(problems(BOOKS({ options: says(["3", "4"]) }, number, [{ op: "map-field", key: "status", field: "value", map: { 3: 3, 4: 4 } }], range))).toBe("");
+    expect(problems(BOOKS({ kind: "multiselect", options: says(["Read"]) }, text, picks))).toMatch(/"status".*string-list/u);
+    expect(problems(BOOKS({ kind: "multiselect", options: says(["Read", "To read"]) }, { status: { type: "string-list", initial: [] } }, picks))).toBe("");
+    expect(problems(BOOKS({ kind: "toggle", options: undefined }, text, picks, { op: "filter-equals", field: "owned", key: "status" }))).toContain('"map":{"true":"true","false":""}');
+    expect(problems(BOOKS({ options: says(["Read", "To read"]) }, text, [{ op: "map-field", key: "status", field: "value", map: { Read: "Read" } }]))).toMatch(/"To read".*map/u);
+  });
+});
+
 describe("dates as people write them", () => {
   const TRIPS = (dates: readonly (string | null)[], table: Record<string, unknown> = {}): Proposal => ({
     data: { trips: { rows: dates.map((from, index) => ({ id: `t${String(index + 1)}`, from, nights: index + 1 })) } },

@@ -532,6 +532,8 @@ export interface SavedToolSourceView {
   rowCount: number;
   columns: SavedToolColumnView[];
   problem?: "empty" | "not-a-table" | "too-many-rows" | "too-many-columns" | "bad-header" | "long-cell";
+  /** The most rows, columns or letters this node reads, when that is the problem. */
+  limit?: number;
 }
 
 export interface SavedToolInputPreview {
