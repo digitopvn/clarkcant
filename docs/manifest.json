@@ -100,13 +100,13 @@
     },
     {
       "path": "platform-smoke.md",
-      "bytes": 19386,
-      "sha256": "af117213c11f2f028fb381c6a6047e2e3a6b5c505bb67164410dff1b694a56cb"
+      "bytes": 19478,
+      "sha256": "d58e1c1abeb47c0deac5e581268749efa0994050c8cbc168adc2d1ec1c35964b"
     },
     {
       "path": "platform-smoke.vi.md",
-      "bytes": 23644,
-      "sha256": "0570dc21ed322a46f03c19c0efdcdce4bc2341fa67b339e4d97b02abe750632e"
+      "bytes": 23761,
+      "sha256": "40ab82870bcf37e96b7ef57fa7da344eb3e22c05ef1886c367a2d9951a98235c"
     },
     {
       "path": "research-and-decisions.md",

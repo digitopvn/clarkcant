@@ -392,10 +392,14 @@ export const RELEASE_BOXES: readonly Scenario[] = [
     title: "Somebody who does not program invents a tool from two sources, edits, saves and reuses it on a small screen",
     issues: [783, 789, 791, 794],
     proofs: [
+      chromium("apps/web/e2e/composition-tables.spec.ts",
+        "a survey keeps a place nobody gave off the map, ranks by a rule said in words and lets its table be edited"),
       chromium("apps/web/e2e/saved-tools.spec.ts",
+        "tables a person changed are kept as a tool, and opened on another client's rows they can still be changed, totalled and taken back",
         "files that were changed, are too large or come from a newer version import nothing, and a tool with a missing part goes on without it or with another one on a phone"),
     ],
     openGates: ["people", "phone-and-tablet", "paid-models"],
+    note: "Three journeys cover it in parts. No one test goes from the idea to using the tool again on a small screen.",
   },
   {
     id: "BOX-3",
