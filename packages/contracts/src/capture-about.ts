@@ -35,6 +35,11 @@ const DOING = phrases(
     "send, show, share, give, bring, use, attach, include, add, take, upload, look at, look, read, open, post, analyze, analyse, compare, summarize, summarise, describe, explain, translate, " +
     "crop, check, review, see, get, find, grab, put, turn, make, edit, print, save, copy, move, insert, paste, delete, want, need",
 );
+/** What pages and screens are called, though a word of it alone would end what a picture is of or say to do something. */
+const NAMES = phrases("thanh toán, thành viên, thành công, đăng nhập, đăng ký, đăng kí, đăng xuất, di động, mở rộng, dịch vụ, xem trước");
+/** Whether the sentence goes on from this word, which is then no part of what the pictures are of. */
+const leaves = (tokens: readonly Token[], at: number, words: readonly string[][]): boolean =>
+  taken(tokens, at, words) > 0 && taken(tokens, at, NAMES) === 0 && (at === 0 || taken(tokens, at - 1, NAMES) === 0);
 /** "Send Nam shots I just took": who gets them stands where what they are of would. */
 const GIVING = phrases("send, show, share, give, bring");
 
@@ -61,7 +66,7 @@ const numberIn = (token: Token | undefined): number | undefined => {
 function namedFrom(tokens: readonly Token[], at: number): Token[] {
   const start = at + taken(tokens, at, THE);
   let end = start;
-  while (end < Math.min(tokens.length, start + ABOUT_MAX) && taken(tokens, end, GOES_ON) === 0 && taken(tokens, end, DOING) === 0) end += 1;
+  while (end < Math.min(tokens.length, start + ABOUT_MAX) && !leaves(tokens, end, GOES_ON) && !leaves(tokens, end, DOING)) end += 1;
   return tokens.slice(start, end);
 }
 
@@ -72,7 +77,7 @@ function vietnamese(tokens: readonly Token[]): PicturesAbout | undefined {
     const verb = taken(tokens, at, TAKEN);
     if (verb === 0) continue;
     let noun = -1;
-    for (let back = at - 1; back >= Math.max(0, at - ABOUT_MAX - 5) && noun < 0 && taken(tokens, back, GOES_ON) === 0; back -= 1) {
+    for (let back = at - 1; back >= Math.max(0, at - ABOUT_MAX - 5) && noun < 0 && !leaves(tokens, back, GOES_ON); back -= 1) {
       if (taken(tokens, back, PICTURES) > 0 && (unmarked || tokens[back]?.word !== "anh") && !same(tokens[back - 1], "chụp")) noun = back;
     }
     if (noun < 0) continue;
