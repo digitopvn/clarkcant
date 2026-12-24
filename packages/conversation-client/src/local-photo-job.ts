@@ -1,6 +1,6 @@
 import type { LocalPhoto } from "./local-photo.ts";
 import {
-  removalFitsHistory, validRemoval, type PhotoRevision, type RemovalInput, type RemovalOutput, type RemovalRequest,
+  filledFrom, removalFitsHistory, validRemoval, type PhotoRevision, type RemovalInput, type RemovalOutput, type RemovalRequest,
 } from "./local-photo-removal.ts";
 
 type RemovalState =
@@ -63,7 +63,7 @@ export class LocalPhotoJob {
         if (inputSha256 === outputSha256) return finish({ phase: "unchanged" });
         finish({
           phase: "ready",
-          result: { id, brightness: 0, contrast: 0, fill: {
+          result: { ...filledFrom(edit), id, fill: {
             ...input, provider: "local-edge-fill@1", inputSha256, outputSha256, patch,
           } },
         });

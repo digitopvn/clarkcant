@@ -34,6 +34,7 @@ import { ORB_PROFILE_LABELS, orbProfileSchema } from "./preferences.ts";
 import { sceneItemIdSchema } from "./primitives.ts";
 import type { SlashCommand } from "./slash-commands.ts";
 import { colorSchemeSchema, themeRefSchema, type ColorScheme } from "./themes.ts";
+import { photoEditsSchema } from "./voice.ts";
 import { WORKSPACE_LIMITS } from "./workspace.ts";
 
 /**
@@ -100,6 +101,7 @@ export const APP_INTENT_KINDS = [
   "lens.close",
   "tools.open",
   "tools.save",
+  "photo.edit",
   ...TRAY_INTENT_KINDS,
 ] as const;
 
@@ -335,6 +337,12 @@ export const appIntentSchema = z
     /** Carried only by `tools.save`: the mini-app meant, pressed under or open when it was said. Without it, the newest one. */
     savedToolSource: z.string().min(1).max(128).optional(),
     /**
+     * Carried by `photo.edit`, and by nothing else: what to do to the photo that is open, or to the one photo beside the
+     * composer, in the same typed form a spoken or a typed sentence about it becomes. It changes a preview on this page
+     * only, as one step to undo, and marking what to remove still waits for the person.
+     */
+    photoEdits: photoEditsSchema.optional(),
+    /**
      * Carried only by a `tray.` kind: which thing in the tray, by its place there. Required to take one out; left out,
      * attaching and pinning are about everything they can be about.
      */
@@ -349,6 +357,10 @@ export const appIntentSchema = z
     trayThing: trayThingSchema.optional(),
     /** The place was said as the number drawn on the thing: "ảnh 2", not "ảnh thứ hai". */
     trayNumbered: z.literal(true).optional(),
+  })
+  .refine((intent) => (intent.kind === "photo.edit") === (intent.photoEdits !== undefined && intent.photoEdits[0]?.kind !== "clarify"), {
+    message: "photo.edit says what to change in the photo, and nothing else can",
+    path: ["photoEdits"],
   })
   .refine((intent) => (intent.kind.startsWith("tray.") && intent.kind !== "tray.clear") || intent.trayPosition === undefined, {
     message: "only a tray command about one thing may say which one",
@@ -782,6 +794,8 @@ function describeAppIntentVi(intent: AppIntent): string {
     }
     case "tools.save":
       return `Tôi mở phần lưu widget ${intent.savedToolSource === undefined ? "mới nhất ở đây" : "này"} thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.`;
+    case "photo.edit":
+      return "Tôi chỉnh ảnh nhé.";
     case "tray.attach":
       return intent.trayPosition === undefined ? "Tôi đính kèm những gì đang có trong khay nhé." : `Tôi đính kèm ${trayPlace(intent, "vi")} nhé.`;
     case "tray.remove":
@@ -960,6 +974,8 @@ function describeAppIntentEn(intent: AppIntent): string {
     }
     case "tools.save":
       return `Opening the form that saves ${intent.savedToolSource === undefined ? "the newest widget here" : "this widget"} as a tool. Nothing is saved until you press Save.`;
+    case "photo.edit":
+      return "Editing the photo.";
     case "tray.attach":
       return intent.trayPosition === undefined ? "Attaching what is in the tray." : `Attaching ${trayPlace(intent, "en")}.`;
     case "tray.remove":

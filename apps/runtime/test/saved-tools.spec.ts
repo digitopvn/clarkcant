@@ -287,6 +287,9 @@ describe("the same tool in a second project on another device", () => {
 
     const settled = (await second.call<SavedToolPreview>("POST", `/saved-tools/${toolId}/preview`, { sources: [source], bindings: [siteName, keepEuros] })).body;
     expect(settled).toMatchObject({ ready: true, problems: [] });
+    const emptied = settled.inputs.map(({ inputId }) => ({ inputId, sourceId: null }));
+    expect((await second.call<SavedToolPreview>("POST", `/saved-tools/${toolId}/preview`, { sources: [source], bindings: emptied })).body)
+      .toMatchObject({ ready: false, reasons: [{ kind: "nothing-left" }] });
     expect(columnOf(settled, 0, "label")).toMatchObject({ column: "Site name", why: "chosen" });
     const before = footprint(second);
     const body = { conversationId: "conv_second", requestId: "request-0001", sources: [source], bindings: [siteName, keepEuros] };

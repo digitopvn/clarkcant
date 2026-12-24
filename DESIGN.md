@@ -283,6 +283,12 @@ and a narrow window on a desktop stays a desktop.
 - **A part of a picture can go in its place.** The photo editor attaches the marked area as a picture of its own, which
   says what it was cut from. The original stays as it was, and stays with the message until the person removes it. This
   works before anything has left the device, by finger and by keyboard.
+- **One sentence about a photo is one step,** spoken, typed or asked of Clark: up to four changes, done in order and undone
+  together. A value past the end of its slider is set to the end, and the answer says the value that was really set. A
+  sentence with a part that was not understood changes nothing.
+- **What leaves for an image service is shown before it leaves.** The panel says whether it is the whole picture, a copy made
+  from it or a part of it, its size, who gets it and what it may cost, also after the person allowed it once. What was
+  shown is what is sent. If the photo changed in between, nothing is sent and the panel says so.
 - **Away from the node, a screen shows its last copy** and how old it is, with nothing to approve or start. A note changed
   meanwhile waits in the browser and is checked against the newest version before it is sent; when both changed, both are
   kept until the person chooses.

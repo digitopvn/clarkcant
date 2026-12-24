@@ -53,7 +53,7 @@ const colorAt = (page: Page, x: number, y: number): Promise<number[]> => page.lo
   (canvas: HTMLCanvasElement, at) => [...canvas.getContext("2d")!.getImageData(Math.floor(at.x * canvas.width), Math.floor(at.y * canvas.height), 1, 1).data], { x, y },
 );
 
-test("a camera's photo is edited from a typed command, the right way up, and says how an image service could take it", async ({ page }) => {
+test("a camera's photo is edited from a typed command, the right way up, and an image service can be set up for it too", async ({ page }) => {
   await open(page);
   const original = onItsSide(await halves(page, "image/jpeg"));
   await attach(page, "IMG_2041.jpg", "image/jpeg", original);
@@ -69,7 +69,16 @@ test("a camera's photo is edited from a typed command, the right way up, and say
   expect(bottom[2]!).toBeGreaterThan(bottom[0]!);
 
   await editor.locator("[data-photo-remove]").click();
+  await expect(editor.locator('[data-photo-service="no-key"]')).toContainText("Black Forest Labs");
+  await editor.locator("[data-photo-cancel-mark]").click();
+  // A computer from before copies does not say that it takes one. Nothing it would refuse is offered.
+  await page.route("**/image-edits/provider*", async (route) => {
+    const { copies: _copies, ...setup } = await (await route.fetch()).json() as Record<string, unknown>;
+    await route.fulfill({ json: { ...setup, keySaved: true, allowed: true } });
+  });
+  await editor.locator("[data-photo-remove]").click();
   await expect(editor.locator('[data-photo-service="copy-first"]')).toContainText("Xuất bản sao PNG");
+  await expect(editor.locator("[data-photo-service-send], [data-photo-service-allow]")).toHaveCount(0);
   await editor.locator("[data-photo-cancel-mark]").click();
   const [download] = await Promise.all([page.waitForEvent("download"), editor.locator("[data-photo-export]").click()]);
   expect(download.suggestedFilename()).toBe("IMG_2041-edited.png");

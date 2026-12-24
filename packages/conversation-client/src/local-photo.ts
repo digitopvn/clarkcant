@@ -1,14 +1,17 @@
-import { decodePhotoPng, encodePhotoPng, fitsPhoto, ManagedPngError, MAX_EDGE, MAX_FILE_BYTES, MAX_INPUT_BYTES, MAX_PIXELS, PngTooLargeError, type Pixels } from "./local-photo-png.ts";
+import { fitPhoto } from "@clarkcant/contracts";
+
+import { decodePhotoPng, encodePhotoPng, fitsPhoto, ManagedPngError, MAX_FILE_BYTES, PngTooLargeError, type Pixels } from "./local-photo-png.ts";
 import type { PhotoFill } from "./local-photo-removal.ts";
 
 /** Integer pixels in the original image, measured from its top left. */
 export interface PhotoRegion { x: number; y: number; width: number; height: number }
-export interface PhotoAdjustment { brightness: number; contrast: number; region?: PhotoRegion }
+/** `saturation` is there once the colors were changed. A version from before there was one has none. */
+export interface PhotoAdjustment { brightness: number; contrast: number; saturation?: number; region?: PhotoRegion }
 export interface LocalPhoto {
   source: ImageData;
   sha256: string;
-  /** Read by the browser: these are the colors it shows, and not the file's own pixels. */
-  converted?: true;
+  /** The file's own kind when the browser read it: these are the colors it shows, and not the file's own pixels. */
+  converted?: "image/png" | "image/jpeg" | "image/webp";
 }
 
 const PREVIEW_EDGE = 1024;
@@ -18,7 +21,7 @@ type Layer = PhotoAdjustment & { fill?: PhotoFill };
 
 export async function readLocalPhoto(blob: Blob, signal: AbortSignal): Promise<LocalPhoto> {
   signal.throwIfAborted();
-  if (blob.type.split(";")[0]?.trim() !== "image/png" || blob.size > MAX_INPUT_BYTES) {
+  if (blob.type.split(";")[0]?.trim() !== "image/png" || blob.size > MAX_FILE_BYTES) {
     throw new Error("Unsupported photo type or size");
   }
   const bytes = await blob.arrayBuffer();
@@ -43,7 +46,7 @@ async function moves(blob: Blob): Promise<boolean> {
 
 /**
  * A picture to work on. A plain PNG is read byte for byte. What a camera or a tablet's screenshot makes, a JPEG or a PNG
- * with a color profile, or a WebP saved from a page, is read by the browser as it shows it: the right way up, in sRGB, and no larger than an edit holds.
+ * with a color profile, a WebP saved from a page, or a PNG larger than an edit holds, is read by the browser as it shows it: the right way up, in sRGB, and no larger than an edit holds.
  */
 export async function openPicture(blob: Blob, signal: AbortSignal): Promise<LocalPhoto> {
   const type = blob.type.split(";")[0]?.trim();
@@ -55,30 +58,58 @@ export async function openPicture(blob: Blob, signal: AbortSignal): Promise<Loca
       if (!(cause instanceof ManagedPngError)) throw cause;
     }
   }
-  const sha256 = await digestOf(await blob.arrayBuffer());
+  const bytes = await blob.arrayBuffer();
+  const sha256 = await digestOf(bytes);
+  // By its first byte, as the browser reads it, and not by a name that may be wrong.
+  const [first] = new Uint8Array(bytes);
+  const converted = first === 0x89 ? "image/png" : first === 0xff ? JPEG : "image/webp";
   const picture = await createImageBitmap(blob);
   try {
     signal.throwIfAborted();
-    const scale = Math.min(1, MAX_EDGE / Math.max(picture.width, picture.height), Math.sqrt(MAX_PIXELS / (picture.width * picture.height)));
-    const width = Math.max(1, Math.floor(picture.width * scale));
-    const height = Math.max(1, Math.floor(picture.height * scale));
+    const { width, height } = fitPhoto(picture.width, picture.height);
     const context = new OffscreenCanvas(width, height).getContext("2d");
     if (!context) throw new Error("Cannot read this picture");
     context.drawImage(picture, 0, 0, width, height);
-    return { source: context.getImageData(0, 0, width, height), sha256, converted: true };
+    return { source: context.getImageData(0, 0, width, height), sha256, converted };
   } finally {
     picture.close();
   }
 }
 
-/** Sample pixel centres in source coordinates so a preview never shifts or widens the edit on export. */
-export function photoPixels(source: Pixels, edit: Layer, preview = false): Pixels {
+/** The largest square of what is shown, around the marked area when there is one. */
+export function squareOf(view: PhotoRegion, around: PhotoRegion = view): PhotoRegion {
+  const side = Math.min(view.width, view.height);
+  const start = (from: number, length: number, at: number, extent: number): number =>
+    Math.max(from, Math.min(from + length - side, Math.round(at + (extent - side) / 2)));
+  return { x: start(view.x, view.width, around.x, around.width), y: start(view.y, view.height, around.y, around.height), width: side, height: side };
+}
+
+/** The part of an area that is shown, or nothing when none of it is. */
+export function shownPart(area: PhotoRegion, view: PhotoRegion): PhotoRegion | undefined {
+  const x = Math.max(area.x, view.x);
+  const y = Math.max(area.y, view.y);
+  const width = Math.min(area.x + area.width, view.x + view.width) - x;
+  const height = Math.min(area.y + area.height, view.y + view.height) - y;
+  return width > 0 && height > 0 ? { x, y, width, height } : undefined;
+}
+
+export const sameArea = (one: PhotoRegion | undefined, other: PhotoRegion | undefined): boolean =>
+  one === other || (!!one && !!other && one.x === other.x && one.y === other.y && one.width === other.width && one.height === other.height);
+
+/**
+ * Sample pixel centres in source coordinates so a preview never shifts or widens the edit on export.
+ * `view` is the part to draw. Areas and patches stay in the original's own coordinates, whatever part that is.
+ */
+export function photoPixels(
+  source: Pixels, edit: Layer, preview = false, view: PhotoRegion = { x: 0, y: 0, width: source.width, height: source.height },
+): Pixels {
   if (!fitsPhoto(source.width, source.height) || source.data.length !== source.width * source.height * 4) {
     throw new Error("Invalid source pixels");
   }
-  const scale = preview ? Math.min(1, PREVIEW_EDGE / Math.max(source.width, source.height)) : 1;
-  const width = Math.max(1, Math.round(source.width * scale));
-  const height = Math.max(1, Math.round(source.height * scale));
+  checkArea(source, view);
+  const scale = preview ? Math.min(1, PREVIEW_EDGE / Math.max(view.width, view.height)) : 1;
+  const width = Math.max(1, Math.round(view.width * scale));
+  const height = Math.max(1, Math.round(view.height * scale));
   const image = { width, height, data: new Uint8ClampedArray(width * height * 4) };
   const layers = [edit];
   for (let fill = edit.fill; fill; fill = fill.edit.fill) {
@@ -86,30 +117,34 @@ export function photoPixels(source: Pixels, edit: Layer, preview = false): Pixel
     layers.push(fill.edit);
   }
   // Reuse one sampled buffer. Comparing and undoing never reconstruct a full-size image per layer.
-  for (const layer of layers.reverse()) drawLayer(source, image, layer);
+  for (const layer of layers.reverse()) drawLayer(source, image, layer, view);
   return image;
 }
 
-function drawLayer(source: Pixels, image: Pixels, edit: Layer): void {
-  const { brightness, contrast, fill, region = { x: 0, y: 0, width: source.width, height: source.height } } = edit;
-  if (![brightness, contrast].every((v) => Number.isInteger(v) && Math.abs(v) <= 100)) {
+function checkArea(source: Pixels, { x, y, width, height }: PhotoRegion): void {
+  if (![x, y, width, height].every(Number.isInteger) || x < 0 || y < 0 || width <= 0 || height <= 0 ||
+    x + width > source.width || y + height > source.height) {
+    throw new RangeError("Invalid photo region");
+  }
+}
+
+function drawLayer(source: Pixels, image: Pixels, edit: Layer, view: PhotoRegion): void {
+  const { brightness, contrast, saturation = 0, fill, region = { x: 0, y: 0, width: source.width, height: source.height } } = edit;
+  if (![brightness, contrast, saturation].every((v) => Number.isInteger(v) && Math.abs(v) <= 100)) {
     throw new RangeError("Invalid photo adjustment");
   }
+  checkArea(source, region);
   const { x, y } = region;
   const right = x + region.width;
   const bottom = y + region.height;
-  if (![x, y, region.width, region.height].every(Number.isInteger) || x < 0 || y < 0 ||
-    right <= x || bottom <= y || right > source.width || bottom > source.height) {
-    throw new RangeError("Invalid photo region");
-  }
   const { width, height, data } = image;
   const patch = fill?.region;
   const colors = Uint8ClampedArray.from({ length: 256 }, (_, v) =>
     Math.round((v - 127.5) * (1 + contrast / 100) + 127.5 + brightness * 255 / 100));
   for (let row = 0; row < height; row++) {
-    const sy = Math.floor((row + 0.5) * source.height / height);
+    const sy = view.y + Math.floor((row + 0.5) * view.height / height);
     for (let col = 0; col < width; col++) {
-      const sx = Math.floor((col + 0.5) * source.width / width);
+      const sx = view.x + Math.floor((col + 0.5) * view.width / width);
       const to = (row * width + col) * 4;
       let from = fill ? to : (sy * source.width + sx) * 4;
       let pixels = fill ? data : source.data;
@@ -123,18 +158,23 @@ function drawLayer(source: Pixels, image: Pixels, edit: Layer): void {
         const value = pixels[from + channel]!;
         data[to + channel] = apply ? colors[value]! : value;
       }
+      if (apply && saturation) {
+        // How far a color is from the gray that looks as bright. At -100 only that gray is left.
+        const gray = 0.2126 * data[to]! + 0.7152 * data[to + 1]! + 0.0722 * data[to + 2]!;
+        for (let channel = 0; channel < 3; channel++) data[to + channel] = gray + (data[to + channel]! - gray) * (1 + saturation / 100);
+      }
       data[to + 3] = alpha;
     }
   }
 }
 
-export function adjustPhoto(source: ImageData, edit: Layer): ImageData {
-  const { data, width, height } = photoPixels(source, edit);
+export function adjustPhoto(source: ImageData, edit: Layer, view?: PhotoRegion): ImageData {
+  const { data, width, height } = photoPixels(source, edit, false, view);
   return new ImageData(data, width, height);
 }
 
-export function previewPhoto(source: ImageData, edit: Layer): ImageData {
-  const { data, width, height } = photoPixels(source, edit, true);
+export function previewPhoto(source: ImageData, edit: Layer, view?: PhotoRegion): ImageData {
+  const { data, width, height } = photoPixels(source, edit, true, view);
   return new ImageData(data, width, height);
 }
 
@@ -149,7 +189,7 @@ export function cropPixels(image: Pixels, { x, y, width, height }: PhotoRegion):
 
 /** One area of a version as a picture of its own, in the original's own pixels. */
 export function cropPhoto(source: Pixels, edit: Layer, region: PhotoRegion): Pixels {
-  return { width: region.width, height: region.height, data: cropPixels(photoPixels(source, edit), region) };
+  return photoPixels(source, edit, false, region);
 }
 
 /**

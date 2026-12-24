@@ -96,8 +96,9 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
       "giao dien", "cai dat", "settings", "setting", "theme", "mở", "open", "man hinh", "screen", "ui", "nut", "button",
       "ban do", "map", "tile", "tiles", "widget", "widgets", "che do", "dark", "light", "tối", "sáng",
       "canvas", "quay lai", "tro lai", "xem lai", "go back", "back to",
+      "ảnh", "photo", "picture", "brightness", "contrast", "tuong phan", "bao hoa", "crop", "cắt",
     ],
-    about: "operating the app itself: settings, theme, screens, widgets on screen, map tiles",
+    about: "operating the app itself: settings, theme, screens, widgets on screen, map tiles, and simple edits of an open or attached photo",
   },
   widgets: {
     tools: ["develop_widget", "place_widget", "perform_widget_action"],
