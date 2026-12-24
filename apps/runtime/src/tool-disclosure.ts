@@ -83,11 +83,11 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
     hints: [
       "task", "tasks", "viec", "cong viec", "background", "chay nen", "stop", "dừng", "huy", "cancel", "browser",
       "trinh duyet", "website", "web", "site", "homepage", "home page", "trang", "runtime", "worker", "dang chay", "running",
-      "claude", "codex", "coding agent", "agent lap trinh", "may nao", "tren may", "may kia", "may khac", "sang may", "gpu",
+      "claude", "codex", "antigravity", "anti gravity", "agy", "coding agent","agent lap trinh", "may nao", "tren may", "may kia", "may khac", "sang may", "gpu",
       "machine", "computer", "laptop", "which machine", "node",
     ],
     about:
-      "background work: listing, stopping or starting tasks and browser tasks, handing work to Claude Code or Codex, and running " +
+      "background work: listing, stopping or starting tasks and browser tasks, handing work to Claude Code, Codex or Antigravity (agy), and running" +
       "work on another of the person's machines or saying which one runs it",
   },
   interface: {

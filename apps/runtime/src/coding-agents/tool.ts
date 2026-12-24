@@ -61,7 +61,7 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
     name: "use_coding_agent",
     label: "Giao việc cho agent lập trình",
     description:
-      "Hand work to a coding agent installed on this machine, such as Claude Code or Codex, when the person asks for one by name. " +
+      "Hand work to a coding agent installed on this machine, such as Claude Code, Codex or Antigravity (also called agy), when the person asks for one by name. " +
       "It works in the background in its own Git worktree of the project and leaves the original folder alone until the person has its work put there. " +
       "Actions: list (what is installed, and this conversation's runs with their ids); start (agent, project, instructions, and the " +
       "branch and code name when the person said them); " +
@@ -72,7 +72,7 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
       "Pass `run` only with an id from list. If a call says more than one run fits, ask the person which one. To stop one, use stop_work. " +
       "What the person attached to their message or pointed at on the screen goes along with start and continue by itself. " +
       "Never retry a refusal with another agent, project, branch or run the person did not name.",
-    promptSnippet: "use_coding_agent — hand a task to Claude Code or Codex on this machine, guide it, continue it, have one review another's changes, or put its work into the project",
+    promptSnippet: "use_coding_agent — hand a task to Claude Code, Codex or Antigravity (agy) on this machine, guide it, continue it, have one review another's changes, or put its work into the project",
     parameters: {
       type: "object", additionalProperties: false, required: ["action"],
       properties: {
