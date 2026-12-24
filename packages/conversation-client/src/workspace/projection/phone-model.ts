@@ -8,6 +8,9 @@ export interface PhoneTask {
   title: string;
   state: WorkEntry["state"];
   agent?: string | undefined;
+  /** The agent it waits for, and the last line its own agent wrote while it works. */
+  waitsFor?: string | undefined;
+  lastWords?: string | undefined;
   conversationId?: string | undefined;
   startedAt?: string | undefined;
   endedAt?: string | undefined;
@@ -76,10 +79,10 @@ export function phoneWork(input: {
   items: readonly SceneItem[];
 }): PhoneWorkLists {
   const tasks = new Map(cardsOf(input.messages, input.conversationId).map((task) => [task.id, task]));
-  for (const { workId, kind, title, state, agent, conversationId, startedAt, endedAt } of input.work) {
+  for (const { workId, kind, title, state, agent, waitsFor, lastWords, conversationId, startedAt, endedAt } of input.work) {
     if (kind === "terminal") continue;
     // The card is written when the work has ended, so while the node still lists it as going the node is the newer one.
-    tasks.set(workId, { id: workId, title, state, agent, conversationId, startedAt, endedAt, card: tasks.get(workId)?.card });
+    tasks.set(workId, { id: workId, title, state, agent, waitsFor, lastWords, conversationId, startedAt, endedAt, card: tasks.get(workId)?.card });
   }
   const all = [...tasks.values()].sort(newest);
   return {

@@ -17,6 +17,7 @@ import { enforceSendBoundary } from "../send-boundary.ts";
 import { recordWorkerUsage } from "../worker-usage.ts";
 import { runAgentProcess, runVerdict } from "./agent-process.ts";
 import type { AskingRun, AgentRequests } from "./agent-requests.ts";
+import { quotableWords } from "./agent-words.ts";
 import { cachesOfCopy } from "./copy-caches.ts";
 import type { InstalledAgent } from "./discovery.ts";
 import { contentRefusal, inputsFolder, placeInputs, removeLeftInputs, type InputRefusal, type PlacedInputs, type ReadInput, type readInputs } from "./inputs.ts";
@@ -82,6 +83,8 @@ export interface RunningAgent {
   mode: "write" | "review";
   /** Whether it can be given guidance now: its session is open, it is this node's to steer, and nothing ended it. */
   steerable(): boolean;
+  /** The last line it wrote, ready to be shown as a quote of it. Undefined while it wrote nothing. */
+  lastWords(): string | undefined;
   steer(words: string): Promise<SteerResult | "secret">;
   /** Write down that a stop was asked for, and end the agent with what it started. The process's exit is what confirms it. */
   stop(): Promise<void>;
@@ -224,6 +227,7 @@ export async function runCodingAgentTask(input: {
   const mode = work.review === undefined ? "write" : "review";
   let started = false;
   let refusedSome = false;
+  let lastWords: string | undefined;
   const wondered: string[] = [];
   const failed = (problem: CodingAgentProblem, detail?: string): AgentTaskEnd => ({
     started, verdict: "failed", refusal: refusalOf(problem, name, detail), changed: false, refusedSome,
@@ -305,7 +309,7 @@ export async function runCodingAgentTask(input: {
   const steerable = (): boolean =>
     mode === "write" && current() && maySessionAct({ authority: "managed", features: agent.features(), action: "steer" });
   const live = (session: AgentSession, end: () => Promise<void>): RunningAgent => ({
-    taskId: task.taskId, runId, conversationId: task.conversationId, runtimeId: adapter.runtimeId, name, mode, steerable,
+    taskId: task.taskId, runId, conversationId: task.conversationId, runtimeId: adapter.runtimeId, name, mode, steerable, lastWords: () => lastWords,
     async steer(words) {
       const guidance = words.trim();
       if (guidance === "" || guidance.length > MAX_STEER_CHARS || !steerable()) return "refused";
@@ -356,7 +360,7 @@ export async function runCodingAgentTask(input: {
         // A stop that came before the agent named itself is still a stop.
         if (input.ending()) noteCodingAgentRun(db, runId, { state: "stop-requested" });
       },
-      said: () => undefined,
+      said: (text) => { lastWords = quotableWords(text) ?? lastWords; },
       ask: (question) => (input.ending() || !input.authorized() ? Promise.resolve(false) : input.requests.ask(asking, question)),
       refused: () => { refusedSome = true; },
       wondered: (question) => { if (wondered.length < MAX_WONDERED) wondered.push(redactSecrets(question)); },

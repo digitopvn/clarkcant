@@ -41,6 +41,7 @@ export const SCREENS_CSS = `
   display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; font-weight: 600; overflow-wrap: anywhere;
 }
 .cc-phone-row-about { font-size: var(--cc-text-label); line-height: 1.35; color: var(--cc-text-muted); overflow-wrap: anywhere; }
+.cc-phone-row > .cc-agent-words { margin: 0 var(--cc-space-sm) var(--cc-space-sm); }
 .cc-phone-detail { display: grid; gap: var(--cc-space-sm); min-width: 0; padding: 0 var(--cc-space-sm) var(--cc-space-sm); }
 .cc-phone-detail > * { min-width: 0; }
 .cc-phone-detail p { margin: 0; }
