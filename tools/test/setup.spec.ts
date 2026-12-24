@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 
 import { parseEnvFile } from "@clarkcant/pi-adapter";
 
-import { checkPlain, meetsVersion, parseFlags, quoteEnv, readEnv, signInCommand, upsertEnv } from "../setup.mjs";
+import { backupCommand, checkPlain, meetsVersion, parseFlags, quoteEnv, readEnv, signInCommand, upsertEnv } from "../setup.mjs";
 
 describe("upsertEnv", () => {
   it("replaces an assignment in place and keeps comments and unrelated lines", () => {
@@ -77,6 +77,17 @@ describe("parseFlags", () => {
     expect(() => parseFlags(["--mode", "k8s"])).toThrow("k8s");
     expect(() => parseFlags(["--provider", "acme"])).toThrow("--provider");
     expect(() => parseFlags(["--model"])).toThrow("needs a value");
+  });
+});
+
+describe("backupCommand", () => {
+  it("copies what a node kept before a newer version opens it, wherever that is", () => {
+    expect(backupCommand("local", { dataDir: "../my clark" })).toBe('pnpm clarkcant backup --data-dir "../my clark"');
+    // The image that was just built has the command, also when the container still running does not.
+    expect(backupCommand("docker", {})).toBe("docker compose run --rm --entrypoint clarkcant clarkcant backup");
+    expect(backupCommand("docker-public", {})).toBe(
+      "docker compose -f docker-compose.yml -f docker/compose.public.yml run --rm --entrypoint clarkcant clarkcant backup",
+    );
   });
 });
 

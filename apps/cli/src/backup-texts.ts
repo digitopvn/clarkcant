@@ -20,6 +20,12 @@ const size = (bytes: number, locale: string): string =>
     ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.max(1, bytes / 1_000))} KB`
     : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1_000_000)} MB`;
 
+/** By this computer's clock, which is the one the person reads. */
+const when = (instant: string, locale: string): string => {
+  const at = new Date(instant);
+  return Number.isNaN(at.getTime()) ? instant : new Intl.DateTimeFormat(locale, { dateStyle: "medium", timeStyle: "short" }).format(at);
+};
+
 const some = (lines: readonly string[]): string =>
   [...lines.slice(0, 10).map((line) => `  ${line}`), ...(lines.length > 10 ? [`  … +${String(lines.length - 10)}`] : [])].join("\n");
 
@@ -38,11 +44,11 @@ const EN: BackupTexts = {
   list: (backups, command) =>
     backups.length === 0
       ? `No backup yet. Make one with: ${command("backup")}`
-      : backups.map((backup) => `${backup.name}  ${size(backup.bytes, "en")}  database version ${String(backup.schemaVersion)}`).join("\n"),
-  sound: (backup) => `${backup.folder} is complete and can be put back (${size(backup.bytes, "en")}, made ${backup.createdAt}).`,
+      : backups.map((backup) => `${backup.name}  ${when(backup.createdAt, "en")}  ${size(backup.bytes, "en")}  database version ${String(backup.schemaVersion)}`).join("\n"),
+  sound: (backup) => `${backup.folder} is complete and can be put back (${size(backup.bytes, "en")}, made ${when(backup.createdAt, "en")}).`,
   restored: ({ backup, dataDir, before }, command) =>
     [
-      `Clark's data in ${dataDir} is as it was at ${backup.createdAt}.`,
+      `Clark's data in ${dataDir} is as it was at ${when(backup.createdAt, "en")}.`,
       ...(before === undefined ? [] : [`What was there before is kept in ${before}. Delete it when you no longer need it.`]),
       `Start Clark again. Browsers have to sign in again: ${command("web code")}`,
     ].join("\n"),
@@ -84,11 +90,11 @@ const VI: BackupTexts = {
   list: (backups, command) =>
     backups.length === 0
       ? `Chưa có bản sao lưu nào. Tạo một bản bằng: ${command("backup")}`
-      : backups.map((backup) => `${backup.name}  ${size(backup.bytes, "vi")}  cơ sở dữ liệu bản ${String(backup.schemaVersion)}`).join("\n"),
-  sound: (backup) => `${backup.folder} đầy đủ và khôi phục được (${size(backup.bytes, "vi")}, tạo lúc ${backup.createdAt}).`,
+      : backups.map((backup) => `${backup.name}  ${when(backup.createdAt, "vi")}  ${size(backup.bytes, "vi")}  cơ sở dữ liệu bản ${String(backup.schemaVersion)}`).join("\n"),
+  sound: (backup) => `${backup.folder} đầy đủ và khôi phục được (${size(backup.bytes, "vi")}, tạo lúc ${when(backup.createdAt, "vi")}).`,
   restored: ({ backup, dataDir, before }, command) =>
     [
-      `Dữ liệu của Clark trong ${dataDir} đã trở lại như lúc ${backup.createdAt}.`,
+      `Dữ liệu của Clark trong ${dataDir} đã trở lại như lúc ${when(backup.createdAt, "vi")}.`,
       ...(before === undefined ? [] : [`Những gì có ở đó trước khi khôi phục được giữ trong ${before}. Xoá thư mục này khi bạn không cần nữa.`]),
       `Mở lại Clark. Các trình duyệt phải đăng nhập lại: ${command("web code")}`,
     ].join("\n"),

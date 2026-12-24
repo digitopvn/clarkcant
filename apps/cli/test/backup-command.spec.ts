@@ -52,7 +52,7 @@ describe("clarkcant backup", () => {
 
     expect(await clarkcant(["backup", "check", name])).toMatchObject({ status: 0, out: expect.stringContaining("is complete and can be put back") });
     expect(await clarkcant(["backup", "check", name])).toMatchObject({ status: 0 });
-    expect((await clarkcant(["backup", "list"])).out).toMatch(new RegExp(`^${name}  [\\d,.]+ [KM]B  database version \\d+\\n$`));
+    expect((await clarkcant(["backup", "list"])).out).toMatch(new RegExp(`^${name}  .+  [\\d,.]+ [KM]B  database version \\d+\\n$`));
 
     const running = await clarkcant(["backup", "restore", name]);
     expect(running).toMatchObject({ status: 1, out: "" });

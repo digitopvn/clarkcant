@@ -365,6 +365,11 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
 }
 
 async function backup(rest: string[], flags: Map<string, string | true>, io: CliIo, asJson: boolean): Promise<number> {
+  // Node announces its own SQLite as an experiment the moment it is loaded, which reads like a warning about the backup.
+  const { emitWarning } = process;
+  process.emitWarning = ((warning: string | Error, ...rest: never[]): void => {
+    if (!String(warning).startsWith("SQLite is an experimental feature")) emitWarning.call(process, warning, ...rest);
+  }) as typeof process.emitWarning;
   // Loaded for this command alone: no other one needs a database.
   const { backupCommand } = await import("./backup-command.ts");
   const to = flags.get("to");
