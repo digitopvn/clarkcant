@@ -5,6 +5,7 @@ import {
   readRegionRef,
   readTurnWords,
   recallSceneItems,
+  saysStop,
   type AppIntent,
   type RecallCandidate,
   type SceneSnapshot,
@@ -140,8 +141,9 @@ function answerTo(question: TargetQuestion, text: string, evidence: TurnEvidence
   if (callsOff(text)) return "off";
   if (kind === "changed") {
     const decision = interpretDecision(text);
-    if (decision === "denied") return "off";
-    if (decision === "granted" || CONFIRMED.test(foldRecallText(text))) return answered(options);
+    const confirmed = !/[?？]/u.test(text) && CONFIRMED.test(foldRecallText(text));
+    if (decision === "denied" || (confirmed && saysStop(text))) return "off";
+    if (decision === "granted" || confirmed) return answered(options);
   }
   const again = readTurnWords(text);
   // A whole new request is that request, whatever was being asked.

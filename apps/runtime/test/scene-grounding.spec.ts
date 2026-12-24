@@ -184,6 +184,13 @@ describe("a screen that changed while they spoke", () => {
     expect(did(say("yes", undefined, "en"))).toEqual(["canvas.remove", ["sitem_sea"]]);
     say("xóa cái bên trái", seen());
     expect(did(say("Đúng"))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    // Without their marks these would be a yes.
+    for (const no of ["Dạ đừng ạ", "Dừng ạ", "Đừng vậy", "Vâng, đừng", "Dừng rồi"]) {
+      say("xóa cái bên trái", seen());
+      expect(say(no), no).toMatchObject({ kind: "say", say: expect.not.stringContaining("?") });
+    }
+    say("xóa cái bên trái", seen());
+    expect(say("Đúng à?"), "asks back").toEqual({ kind: "none" });
     say("delete the one on the left", seen(), "en");
     expect(say("no", undefined, "en")).toMatchObject({ kind: "say", say: "OK, I left everything as it is." });
     expect(say("yes", undefined, "en")).toEqual({ kind: "none" });

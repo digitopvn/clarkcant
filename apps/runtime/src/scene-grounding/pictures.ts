@@ -1,4 +1,4 @@
-import { callsOff, capturesCalled, choosePlaces, foldRecallText, readCaptureWords, type AttachmentRef, type MessageBlock } from "@clarkcant/contracts";
+import { callsOff, capturesCalled, choosePlaces, foldRecallText, readCaptureWords, saysStop, type AttachmentRef, type MessageBlock } from "@clarkcant/contracts";
 
 import { interpretDecision } from "../spoken-decision.ts";
 import { readAnswer } from "./answers.ts";
@@ -44,8 +44,9 @@ export function chosenPictures(text: string, refs: readonly AttachmentRef[]): nu
   const every = refs.map((_, at) => at);
   if (refs.length === 1) {
     const decision = interpretDecision(text);
-    if (decision === "denied" || saysNotThisOne(text)) return "off";
-    if (decision === "granted" || /^(?:phai|phai roi|dung|dung roi|dung vay)$/.test(foldRecallText(text))) return every;
+    const confirmed = /^(?:phai|phai roi|dung|dung roi|dung vay)$/.test(foldRecallText(text));
+    if (decision === "denied" || saysNotThisOne(text) || (confirmed && saysStop(text))) return "off";
+    if (decision === "granted" || confirmed) return every;
   }
   const bare = text.normalize("NFC").trim().replace(WITH, "");
   const said = readAnswer(bare, null);

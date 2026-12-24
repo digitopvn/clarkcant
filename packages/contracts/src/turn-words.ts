@@ -262,6 +262,8 @@ const CALLED_OFF = /^(?:thoi|bo qua|huy|huy bo|khong|khong can|dung|cancel|never
 /** "Đúng" is yes, and folds to the same letters as "dừng" and "đừng". Without its marks it could be either, and then nothing is done. */
 const SAID_YES = /^\P{L}*đúng(?!\p{L})/iu;
 export const callsOff = (text: string): boolean => CALLED_OFF.test(foldRecallText(text)) && !SAID_YES.test(text.normalize("NFC"));
+/** "Dừng" or "đừng" written with its mark. Where the words fold to a yes, as in "dạ đừng ạ", it is a no all the same. */
+export const saysStop = (text: string): boolean => /(?<!\p{L})[dđ]ừng(?!\p{L})/iu.test(text.normalize("NFC"));
 
 export interface TurnCaptureWords {
   /** How many, or `null` for "the ones just taken". */
