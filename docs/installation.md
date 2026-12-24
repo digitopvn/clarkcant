@@ -326,17 +326,20 @@ browser or the owner's token.
 
 ```sh
 git pull
-node tools/setup.mjs            # keeps .env, reinstalls dependencies or rebuilds the image
-docker compose up -d --build    # with Docker
+node tools/setup.mjs                        # keeps .env, reinstalls dependencies or rebuilds the image
+pnpm clarkcant backup --data-dir ./.data    # before the new version starts
 ```
+
+Then restart the node, or run `docker compose up -d` with Docker. Setup prints the [backup](#backing-up-and-restoring)
+command for your folder, or for Docker. It is safe while the older version still runs, and it copies data from a version
+that had no such command.
 
 If git refuses because of local changes to `packages/widget-cli/src/cli.ts` that you did not make, run
 `chmod a-x packages/widget-cli/src/cli.ts` and try again. Setting up 0.3.0-beta.3 or older on Linux or macOS marked that
 file as executable, which git counts as a change. The command leaves its content alone.
 
-[Back up](#backing-up-and-restoring) first, then restart the node. Browsers stay signed in. A page left open from
-before asks to be reloaded if it is too old for the node. An update moves the database forward, and the
-database writes down the oldest version of Clark that may still open it. Where an update only added something the older
+Browsers stay signed in. A page left open from before asks to be reloaded if it is too old for the node. An update moves
+the database forward, and the database writes down the oldest version of Clark that may still open it. Where an update only added something the older
 version never reads, going back is starting the older version. Where it changed more, the older version says so, changes
 nothing and stops, and going back means restoring the backup made before the update. This holds from database version 57
 on, the first that writes it down: a version of Clark from before that does not know the record, so go back to one only
@@ -359,48 +362,73 @@ clone (`git clone --depth`) holds no release history, so it shows the notes comm
 The first start of a beta moves the database it is given forward. An older Clark may refuse a newer database, and one from
 before database version 57 opens it unaware and can misread it. So give the beta a data folder of its own:
 `node tools/setup.mjs --data-dir ../clarkcant-beta-data` sets it, and the start command it prints carries the same
-`--data-dir`. That is a new, empty node. To try the beta on your own data, or with Docker,
-[back up](#backing-up-and-restoring) first.
+`--data-dir`. That is a new, empty node.
 
-To go back, stop the beta, check out the version you had, and run `node tools/setup.mjs --data-dir` with your earlier
-folder (`./.data` unless you chose another), or restore the backup. What you did in the beta stays in the beta.
+To try the beta on your own data, or with Docker, leave out `--data-dir` and run the
+[backup](#backing-up-and-restoring) command that setup prints before you start the beta.
+
+To go back:
+
+1. Stop the beta.
+2. If it ran on your own data, restore the backup now, while the beta is still checked out: 0.2.1 has no such command.
+3. Check out the version you had and run `node tools/setup.mjs --data-dir` with your earlier folder (`./.data` unless you
+   chose another). If git refuses, see [Updating](#updating).
+4. Start it. What you did in the beta stays in the beta, or in `backups/before-restore-<time>`.
 
 ## Backing up and restoring
 
 A node is its data directory: `identity.json` (which node this is, and the owner's token), `node.sqlite` (conversations,
-tasks, settings, the keys you gave Clark in the app), `blobs` (files you sent) and `sessions`. Provider keys from
-onboarding are in `.env` in the checkout. A backup holds all of these readable, so keep it encrypted and to yourself. The
-project folders Clark works in are not part of it.
+tasks, settings, the keys you gave Clark in the app), `blobs` (files you sent) and `sessions`. A backup holds these in
+readable form, so keep it to yourself. The project folders Clark works in are not part of it.
 
-Stop the node first. A database copied while the node writes to it can open without an error and still be wrong.
+Clark can keep running while it is copied:
 
 ```sh
-# From the checkout, with the node stopped; .data is the node's --data-dir
-(umask 077 && tar -czf ../clarkcant-backup.tgz .data .env)
+# From the checkout; .data is the node's --data-dir
+pnpm clarkcant backup --data-dir ./.data
+
+# With Docker
+docker compose exec clarkcant clarkcant backup
+```
+
+Or press **Back up now** in Settings → Experience → Backups. Both write a folder named after the time it was made into
+`backups` in the data directory, and say how to go back to it. The rest of the command:
+
+| Command | What it does |
+|---|---|
+| `clarkcant backup --to <folder>` | makes the copy inside a folder somewhere else, such as on another disk |
+| `clarkcant backup list` | lists the copies in the data directory |
+| `clarkcant backup check <name or folder>` | says whether a copy is complete, and changes nothing |
+| `clarkcant backup restore <name or folder>` | puts a copy back |
+
+- **The copies are on the same disk as the data**, and with Docker in the same volume. Keep one somewhere else too:
+  with `--to`, or from Docker with `docker compose cp clarkcant:/data/backups ../clarkcant-backups`.
+- **Not in a copy:** earlier copies, sign-ins, the profiles of the browser Clark drives, and `.env` in the checkout, which
+  holds the provider keys from onboarding. Copy `.env` yourself.
+- Do not copy the data directory by hand while Clark runs. A database copied while the node writes to it can open without
+  an error and still be wrong.
+
+To go back, stop Clark, restore, and start the same version of Clark or a newer one:
+
+```sh
+# From the checkout, with the node stopped
+pnpm clarkcant backup restore 2026-12-24T13-30-05Z --data-dir ./.data
 
 # With Docker
 docker compose stop clarkcant
-(umask 077 && docker compose run --rm -T --entrypoint tar clarkcant -czf - -C /data . > ../clarkcant-data.tgz)
-docker compose start clarkcant
-```
-
-With Docker, keep a copy of `.env` as well. On Windows, run the `tar` command without `umask`.
-
-To restore, unpack into an empty data directory and start the same version of Clark or a newer one. A newer one brings
-the copy up to date as it starts; an older one that cannot read it says so, stops, and leaves the copy as it is:
-
-```sh
-# From the checkout
-tar -xzf ../clarkcant-backup.tgz
-
-# With Docker, into a new volume
-docker compose run --rm -T --entrypoint tar clarkcant -xzf - -C /data < ../clarkcant-data.tgz
+docker compose run --rm --entrypoint clarkcant clarkcant backup restore 2026-12-24T13-30-05Z
 docker compose up -d
 ```
 
-- **Every browser has to sign in again** once a copy of the data directory is unpacked, because the copy also remembers
-  sign-ins from when it was made, including browsers you signed out since. Rolling back a whole disk or virtual machine
-  looks the same as never having stopped, so run `clarkcant web revoke --all` after that.
+The command checks the copy first. It changes nothing when the copy is damaged, was made by a newer Clark, or Clark is
+still running. What was there before is kept in `backups/before-restore-<time>`; delete it when you no longer need it. To
+move to another computer or a new volume, put the copy where the command can read it and name its folder instead.
+
+A data directory you copied with another tool while Clark was stopped works as well: unpack it into an empty folder.
+
+- **Every browser has to sign in again** after going back, because the copy is from before some of them signed in or out.
+  Rolling back a whole disk or virtual machine looks the same as never having stopped, so run
+  `clarkcant web revoke --all` after that.
 - **Never run the original and the copy at the same time.** They are the same node, to your browsers and to paired
   computers.
 

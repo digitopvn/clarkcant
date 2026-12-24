@@ -319,15 +319,19 @@ chỉ công khai của mình (`CC_PUBLIC_ORIGIN`), nơi duy nhất trình duyệ
 
 ```sh
 git pull
-node tools/setup.mjs            # giữ nguyên .env, cài lại phụ thuộc hoặc dựng lại image
-docker compose up -d --build    # với Docker
+node tools/setup.mjs                        # giữ .env, cài lại dependency hoặc build lại image
+pnpm clarkcant backup --data-dir ./.data    # trước khi bản mới khởi động
 ```
+
+Sau đó khởi động lại node, hoặc chạy `docker compose up -d` với Docker. Setup in sẵn lệnh
+[sao lưu](#sao-lưu-và-khôi-phục) cho thư mục của bạn, hoặc cho Docker. Lệnh này chạy được khi bản cũ còn đang chạy, và chép
+được cả dữ liệu của một bản chưa có lệnh đó.
 
 Nếu git từ chối vì `packages/widget-cli/src/cli.ts` có thay đổi mà bạn không hề sửa, hãy chạy
 `chmod a-x packages/widget-cli/src/cli.ts` rồi thử lại. Khi cài bản 0.3.0-beta.3 trở về trước trên Linux hoặc macOS, tệp này
 bị đánh dấu là chạy được, và git coi đó là một thay đổi. Lệnh trên không đụng tới nội dung tệp.
 
-[Sao lưu](#sao-lưu-và-khôi-phục) trước, rồi khởi động lại node. Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
+Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
 trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và database ghi lại
 phiên bản Clark cũ nhất vẫn được mở nó. Nếu bản cập nhật chỉ thêm những thứ bản cũ không bao giờ đọc, muốn quay lại chỉ
 cần khởi động bản cũ. Nếu nó thay đổi nhiều hơn, bản cũ nói rõ điều đó, không thay đổi gì và dừng lại, và muốn quay lại thì
@@ -351,48 +355,74 @@ chú đã commit kèm bản checkout cho đến khi chạy `git fetch --unshallo
 Lần khởi động đầu tiên của bản beta sẽ nâng cấp database được giao cho nó. Bản Clark cũ hơn có thể từ chối mở database mới
 hơn, còn bản từ trước database phiên bản 57 vẫn mở mà không biết và có thể đọc sai. Vì vậy hãy cho bản beta một thư mục dữ
 liệu riêng: `node tools/setup.mjs --data-dir ../clarkcant-beta-data` đặt thư mục đó, và lệnh khởi động nó in ra mang
-cùng `--data-dir`. Đó là một node mới, chưa có gì. Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, hãy
-[sao lưu](#sao-lưu-và-khôi-phục) trước.
+cùng `--data-dir`. Đó là một node mới, chưa có gì.
 
-Để quay lại, dừng bản beta, checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ
-(`./.data` nếu bạn không chọn thư mục khác), hoặc khôi phục bản sao lưu. Những gì bạn làm trong bản beta vẫn ở lại bản beta.
+Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, hãy bỏ `--data-dir` và chạy lệnh
+[sao lưu](#sao-lưu-và-khôi-phục) mà setup in ra trước khi khởi động bản beta.
+
+Để quay lại:
+
+1. Dừng bản beta.
+2. Nếu nó đã chạy trên dữ liệu của bạn, khôi phục bản sao lưu ngay lúc này, khi checkout vẫn là bản beta: bản 0.2.1 không
+   có lệnh đó.
+3. Checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ (`./.data` nếu bạn không
+   chọn thư mục khác). Nếu git từ chối, xem [Cập nhật](#cập-nhật).
+4. Khởi động nó. Những gì bạn làm trong bản beta vẫn ở lại bản beta, hoặc nằm trong `backups/before-restore-<thời điểm>`.
 
 ## Sao lưu và khôi phục
 
 Một node chính là thư mục dữ liệu của nó: `identity.json` (đây là node nào, và token của chủ máy), `node.sqlite` (cuộc trò
-chuyện, công việc, cài đặt, các khoá bạn đưa cho Clark trong ứng dụng), `blobs` (tệp bạn đã gửi) và `sessions`. Khoá của
-nhà cung cấp nhập khi onboarding nằm trong `.env` ở checkout. Bản sao lưu chứa tất cả ở dạng đọc được, nên hãy mã hoá và
-giữ riêng cho mình. Các thư mục dự án mà Clark làm việc không nằm trong đó.
+chuyện, công việc, cài đặt, các khoá bạn đưa cho Clark trong ứng dụng), `blobs` (tệp bạn đã gửi) và `sessions`. Bản sao lưu
+chứa những thứ này ở dạng đọc được, nên hãy giữ riêng cho mình. Các thư mục dự án mà Clark làm việc không nằm trong đó.
 
-Dừng node trước. Database được chép trong lúc node đang ghi có thể mở được bình thường mà nội dung vẫn sai.
+Clark vẫn chạy được trong lúc sao lưu:
 
 ```sh
-# Từ checkout, khi node đã dừng; .data là --data-dir của node
-(umask 077 && tar -czf ../clarkcant-backup.tgz .data .env)
+# Từ checkout; .data là --data-dir của node
+pnpm clarkcant backup --data-dir ./.data
+
+# Với Docker
+docker compose exec clarkcant clarkcant backup
+```
+
+Hoặc bấm **Sao lưu ngay** ở Cài đặt → Trải nghiệm → Sao lưu. Cả hai cách đều ghi một thư mục mang tên thời điểm tạo vào
+`backups` trong thư mục dữ liệu, rồi nói cách quay lại. Các lệnh còn lại:
+
+| Lệnh | Để làm gì |
+|---|---|
+| `clarkcant backup --to <thư mục>` | tạo bản sao bên trong một thư mục ở nơi khác, như trên ổ đĩa khác |
+| `clarkcant backup list` | liệt kê các bản sao trong thư mục dữ liệu |
+| `clarkcant backup check <tên hoặc thư mục>` | cho biết bản sao có đầy đủ không, và không thay đổi gì |
+| `clarkcant backup restore <tên hoặc thư mục>` | khôi phục một bản sao |
+
+- **Các bản sao nằm cùng ổ đĩa với dữ liệu**, còn với Docker thì cùng volume. Hãy giữ thêm một bản ở nơi khác: bằng `--to`,
+  hoặc lấy ra khỏi Docker bằng `docker compose cp clarkcant:/data/backups ../clarkcant-backups`.
+- **Không có trong bản sao:** các bản sao trước đó, các phiên đăng nhập, hồ sơ của trình duyệt mà Clark điều khiển, và
+  `.env` ở checkout, nơi giữ khoá của nhà cung cấp nhập khi onboarding. Hãy tự chép `.env`.
+- Đừng tự chép thư mục dữ liệu trong lúc Clark đang chạy. Database được chép trong lúc node đang ghi có thể mở được bình
+  thường mà nội dung vẫn sai.
+
+Để quay lại, tắt Clark, khôi phục, rồi khởi động đúng phiên bản Clark đó hoặc bản mới hơn:
+
+```sh
+# Từ checkout, khi node đã dừng
+pnpm clarkcant backup restore 2026-12-24T13-30-05Z --data-dir ./.data
 
 # Với Docker
 docker compose stop clarkcant
-(umask 077 && docker compose run --rm -T --entrypoint tar clarkcant -czf - -C /data . > ../clarkcant-data.tgz)
-docker compose start clarkcant
-```
-
-Với Docker, hãy giữ thêm một bản của `.env`. Trên Windows, chạy lệnh `tar` mà không cần `umask`.
-
-Để khôi phục, giải nén vào một thư mục dữ liệu trống rồi khởi động đúng phiên bản Clark đó hoặc bản mới hơn. Bản mới hơn
-sẽ nâng cấp bản sao ngay khi khởi động; bản cũ hơn không đọc được thì báo rõ, dừng lại và giữ nguyên bản sao:
-
-```sh
-# Từ checkout
-tar -xzf ../clarkcant-backup.tgz
-
-# Với Docker, vào một volume mới
-docker compose run --rm -T --entrypoint tar clarkcant -xzf - -C /data < ../clarkcant-data.tgz
+docker compose run --rm --entrypoint clarkcant clarkcant backup restore 2026-12-24T13-30-05Z
 docker compose up -d
 ```
 
-- **Mọi trình duyệt phải đăng nhập lại** sau khi bản sao của thư mục dữ liệu được giải nén, vì bản sao vẫn nhớ các phiên
-  đăng nhập có lúc nó được tạo, kể cả những trình duyệt bạn đã đăng xuất sau đó. Quay lại bản chụp của cả ổ đĩa hay máy
-  ảo thì node không nhận ra được, nên sau đó hãy chạy `clarkcant web revoke --all`.
+Lệnh này kiểm tra bản sao trước. Nó không thay đổi gì khi bản sao bị hỏng, khi bản sao do một bản Clark mới hơn tạo ra,
+hoặc khi Clark vẫn đang chạy. Những gì có trước đó được giữ trong `backups/before-restore-<thời điểm>`; xoá đi khi bạn
+không cần nữa. Để chuyển sang máy khác hoặc volume mới, đặt bản sao ở nơi lệnh đọc được rồi ghi thư mục của nó thay cho tên.
+
+Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừng cũng dùng được: giải nén nó vào một thư mục trống.
+
+- **Mọi trình duyệt phải đăng nhập lại** sau khi quay lại, vì bản sao có từ trước khi một số trình duyệt đăng nhập hoặc
+  đăng xuất. Quay lại bản chụp của cả ổ đĩa hay máy ảo thì node không nhận ra được, nên sau đó hãy chạy
+  `clarkcant web revoke --all`.
 - **Đừng bao giờ chạy bản gốc và bản sao cùng lúc.** Với trình duyệt của bạn và với các máy đã ghép đôi, chúng là cùng một
   node.
 
