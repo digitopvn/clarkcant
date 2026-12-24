@@ -193,5 +193,8 @@ describe("putting an agent's work into the project", () => {
     mkdirSync(join(node.project, "sub"));
     expect(await press(taskId)).toMatchObject({ status: "done" });
     expect(inProject("sub/b.md")).toContain("two");
+    // A folder that only held what is taken out goes with it.
+    await takeOut(taskId);
+    expect(existsSync(join(node.project, "sub"))).toBe(false);
   });
 });

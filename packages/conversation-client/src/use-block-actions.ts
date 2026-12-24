@@ -1085,6 +1085,15 @@ export function useBlockActions({
             preview: (taskId, request, signal, options) => request.binding.conversationId === conversationId
               ? client.previewSelectedPatch(taskId, request, signal, options)
               : Promise.resolve({ status: "unavailable" }),
+            changes: {
+              read: (taskId, binding, signal) => binding.conversationId === conversationId
+                ? client.readAgentChanges(taskId, binding, signal) : Promise.resolve({ status: "unavailable" }),
+              bring: (taskId, request) => request.binding.conversationId === conversationId
+                ? client.bringAgentChanges(taskId, request) : Promise.resolve({ status: "unavailable" }),
+              takeOut: (taskId, binding) => binding.conversationId === conversationId
+                ? client.takeOutAgentChanges(taskId, binding) : Promise.resolve({ status: "unavailable" }),
+              refresh: () => refreshTimeline?.(),
+            },
             review: {
               start: (taskId, request) => request.binding.conversationId === conversationId
                 ? client.reviewSelectedPatch(taskId, request)

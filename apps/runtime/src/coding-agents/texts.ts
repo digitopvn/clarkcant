@@ -148,7 +148,7 @@ const EN: AgentTexts = {
     }
   },
   changed: (agent, posture) =>
-    `${agent} finished. Its changes are in a separate copy of the project; review them before you use them.${RAN_EN[posture]}`,
+    `${agent} finished. Its changes are in a separate copy of the project. Look at them, then tell me to use them and I’ll put them in your own folder.${RAN_EN[posture]}`,
   unchanged: (agent, posture) => `${agent} finished and changed no files in its separate copy.${RAN_EN[posture]}`,
   reached: (posture) => posture === "full-access" ? " It ran with full access to this machine, so it may have changed things outside its copy too." : "",
   refusedSome: "Some of what it asked to do was refused.",
@@ -250,7 +250,7 @@ const VI: AgentTexts = {
     }
   },
   changed: (agent, posture) =>
-    `${agent} đã làm xong. Thay đổi nằm trong một bản sao riêng của dự án; hãy xem lại trước khi dùng.${RAN_VI[posture]}`,
+    `${agent} đã làm xong. Thay đổi nằm trong một bản sao riêng của dự án. Bạn xem lại rồi bảo tui dùng, tui sẽ đưa chúng vào thư mục của bạn.${RAN_VI[posture]}`,
   unchanged: (agent, posture) => `${agent} đã làm xong và không sửa tệp nào trong bản sao riêng.${RAN_VI[posture]}`,
   reached: (posture) => posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này nên có thể đã sửa cả những thứ ngoài bản sao của nó." : "",
   refusedSome: "Một số việc nó muốn làm đã bị từ chối.",

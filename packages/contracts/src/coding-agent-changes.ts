@@ -37,6 +37,7 @@ export type CodingAgentChangesResponse = z.infer<typeof codingAgentChangesRespon
  * named. Written to the working folder only, never staged or committed.
  */
 export const bringCodingAgentChangesSchema = selectedPatchRequestSchema.extend({ files: z.array(codingAgentChangeSchema.shape.path).min(1).max(2_000).optional() });
+export type BringCodingAgentChanges = z.infer<typeof bringCodingAgentChangesSchema>;
 /** `POST /tasks/:id/changes/take-out`: take out what was put in from this copy, and nothing else. */
 export const takeOutCodingAgentChangesSchema = codingAgentChangesRequestSchema;
 

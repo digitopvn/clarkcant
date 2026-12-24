@@ -1,0 +1,85 @@
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { expect, test, type Page } from "@playwright/test";
+
+import { openBench } from "./journeys/release-bench.ts";
+
+/**
+ * A person takes an agent's work into their own project, some of it or all of it, and back out.
+ *
+ * The node, the project's Git, the agent's copy and what is written are real. The agent is a stand-in, and so is the
+ * model's choice to call its tool.
+ */
+test.describe.configure({ timeout: 150_000 });
+test.skip(process.platform === "win32", "the stand-in coding agents are shell scripts, which Windows does not start");
+
+const EVIDENCE = join(process.cwd(), "plans", "reports", "evidence");
+const shoot = async (page: Page, name: string): Promise<void> => {
+  mkdirSync(EVIDENCE, { recursive: true });
+  await page.screenshot({ path: join(EVIDENCE, `agent-changes-${name}.png`) });
+};
+
+test("the changed files go into the project as chosen, beside the person's own work, and come out again", async ({ browser }) => {
+  const bench = await openBench(browser, "chat", false);
+  const { page, project, agents } = bench;
+  const mine = (name: string): string => join(project, name);
+  try {
+    agents.script("claude", "[[write account.ts|export function getUserId() { return 2; }]][[write cai-dat/huong-dan.md|# Cài đặt]][[write cai-dat/ghi-chu.md|Ghi chú]]");
+    await bench.tell("Giao Claude viết phần cài đặt trong demo-app");
+    const compare = page.locator("[data-diff-status]");
+    await expect(compare).toBeVisible({ timeout: 30_000 });
+    expect(readFileSync(mine("account.ts"), "utf8")).toContain("return 1;");
+    // Meanwhile the person changed the same line themselves.
+    writeFileSync(mine("account.ts"), "export function getUserId() { return 7; }\n");
+
+    await expect(page.getByText(/Lần chạy Claude Code này dùng 150 token/u)).toBeVisible();
+    await compare.click();
+    const changes = page.locator("[data-agent-changes]");
+    const opener = changes.locator("[data-agent-changes-toggle]");
+    await expect(opener).toHaveText("Dùng thay đổi này trong dự án");
+    await opener.focus();
+    await page.keyboard.press("Enter");
+    await expect(changes.locator("[data-agent-change]")).toHaveCount(3);
+    await expect(changes.locator("[data-agent-change='conflict']")).toContainText("bạn đã sửa đúng chỗ này");
+    await expect(changes.locator("[data-agent-change='conflict'] input")).toBeDisabled();
+    const bring = changes.locator("[data-agent-changes-bring]");
+    await expect(bring).toHaveText("Đưa 2 tệp vào dự án");
+    await changes.scrollIntoViewIfNeeded();
+    await shoot(page, "list");
+
+    // Only one of them, by keyboard alone.
+    await changes.getByRole("checkbox", { name: /ghi-chu/u }).focus();
+    await page.keyboard.press("Space");
+    await expect(bring).toHaveText("Đưa 1 tệp vào dự án");
+    await bring.focus();
+    await page.keyboard.press("Enter");
+    await expect(changes.locator("[data-agent-changes-outcome='done']")).toContainText("cai-dat/huong-dan.md");
+    expect(readFileSync(mine("cai-dat/huong-dan.md"), "utf8")).toContain("# Cài đặt");
+    expect(existsSync(mine("cai-dat/ghi-chu.md"))).toBe(false);
+    expect(readFileSync(mine("account.ts"), "utf8")).toContain("return 7;");
+    // The conversation has it too, for whoever reads on elsewhere.
+    await expect(page.getByText(/Thay đổi của Claude Code đã nằm trong thư mục demo-app/u)).toBeVisible();
+
+    // On a phone in the dark, the rest goes in and all of it comes out.
+    await page.emulateMedia({ colorScheme: "dark" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await changes.scrollIntoViewIfNeeded();
+    await changes.getByRole("checkbox", { name: /ghi-chu/u }).check();
+    await shoot(page, "phone");
+    expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    await bring.focus();
+    await page.keyboard.press("Enter");
+    await expect.poll(() => existsSync(mine("cai-dat/ghi-chu.md"))).toBe(true);
+    await expect(bring).toHaveCount(0);
+    await expect(opener, "the keyboard stays here when the button has nothing left to do").toBeFocused();
+    await changes.locator("[data-agent-changes-take-out]").click();
+    await expect(changes.locator("[data-agent-changes-outcome='done']")).toContainText("Đã lấy ra khỏi thư mục demo-app");
+    await shoot(page, "taken-out");
+    expect(existsSync(mine("cai-dat"))).toBe(false);
+    expect(readFileSync(mine("account.ts"), "utf8")).toContain("return 7;");
+    expect(agents.notes("claude", "launches")).toHaveLength(1);
+  } finally {
+    await bench.close();
+  }
+});
