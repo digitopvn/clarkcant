@@ -295,7 +295,8 @@ describe("a paired Clark's notice", () => {
     expect(told).toContain("Thiết bị desk đã nhận nhưng không ghi thông báo “Pin laptop còn 5%”");
     expect(told).toContain("chưa cho phép làm việc với Clark này");
     expect(told).toContain("sẽ không gửi lại");
-    expect(told).toContain("allow_peer_tasks");
+    expect(told).toContain("hãy bảo Clark trên thiết bị đó cho phép máy này chạy việc ở đó");
+    expect(told).not.toMatch(/\b[a-z]+_[a-z_]+\b/u);
     // The row it went out in says so too, and stays acknowledged: nothing retries it.
     const refusedRow = allRows<{ last_error: string | null; acknowledged_at: string | null; document: string }>(
       b.services.runtime.db,

@@ -1,6 +1,6 @@
 import { type ReactElement } from "react";
 
-import { type WidgetCatalogEntry, catalogName } from "@clarkcant/widget-catalog";
+import { type WidgetCatalogEntry, catalogName, fixtureIn } from "@clarkcant/widget-catalog";
 
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { familyLabel } from "./family-labels.ts";
@@ -88,7 +88,7 @@ export function WidgetGallery({ entries, onSelect, showDescription = false }: Wi
                     {entry.definition.textFallback}
                   </span>
                 ) : (
-                  <WidgetPreview entry={entry} fixture={fixture} />
+                  <WidgetPreview entry={entry} fixture={fixtureIn(fixture, locale)} />
                 )}
               </span>
               <span className="cc-widget-card-meta">

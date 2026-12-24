@@ -296,7 +296,7 @@ export function createWorkSupervisor(
     const open = running.get(workId);
     if (open !== undefined) {
       open.controller.abort(
-        new WorkAbort(reason, reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng việc này"),
+        new WorkAbort(reason, reason === "shutdown" ? "Clark đang tắt" : "người dùng đã dừng việc này"),
       );
       // The run can still be unwinding. Its settlement records the outcome, including a failed deadline.
       return "requested";

@@ -122,7 +122,7 @@ describe("a workflow's report, in the person's language", () => {
     expect(read).toContain("it only reads, so nothing changed");
     expect(read).not.toContain("unknown");
     const refused = workflowMessage(en, stoppedReport({ status: "refused" }, "POLICY_REFUSED"));
-    expect(refused).toContain("your policy does not allow this step, so it was not sent");
+    expect(refused).toContain("your settings do not allow this step, so it was not sent");
   });
 
   it("says a run stopped before any step was sent changed nothing", () => {

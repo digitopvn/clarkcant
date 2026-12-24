@@ -2,7 +2,7 @@ import { useMemo, useRef, useState, type CSSProperties, type ReactElement } from
 
 import { type ThemeDocument, type AppearanceCustomization, checkThemeDocument } from "@clarkcant/contracts";
 import { appearanceDeclarations, backdropPattern, compileAppearance, auditThemeDocument, customizedTheme, CLARK_THEME, themeDrawProblem } from "@clarkcant/design-tokens";
-import { CATALOG_ENTRIES } from "@clarkcant/widget-catalog";
+import { CATALOG_ENTRIES, fixtureIn } from "@clarkcant/widget-catalog";
 
 import { ApprovalCardBlock, ConnectionCardBlock, TextBlock } from "./blocks.tsx";
 import { ConversationComposerBar } from "./ConversationComposerBar.tsx";
@@ -13,7 +13,7 @@ import { Orb } from "./Orb.tsx";
 import { resolveOrbProfile } from "./orb-profile.ts";
 import { Modal } from "./Modal.tsx";
 import { SettingsRow, SegmentedControl, ToggleSwitch } from "./settings/controls/primitives.tsx";
-import { useT } from "./i18n/locale-context.tsx";
+import { useLocale, useT } from "./i18n/locale-context.tsx";
 import { usePlatformReducedMotion } from "./typewriter.ts";
 
 export interface ThemeLabPreviewProps {
@@ -27,6 +27,7 @@ export interface ThemeLabPreviewProps {
 /** Production component specimens with local-only example state; no gateway client or privileged action exists here. */
 export function ThemeLabPreview({ theme, themeRef, problem, customization }: ThemeLabPreviewProps): ReactElement {
   const t = useT();
+  const locale = useLocale();
   const [scheme, setScheme] = useState<"dark" | "light">("dark");
   const [viewport, setViewport] = useState<"normal" | "narrow" | "compact">("normal");
   const [chosenReduced, setReduced] = useState(false);
@@ -93,7 +94,7 @@ export function ThemeLabPreview({ theme, themeRef, problem, customization }: The
         </div>
       </section>
       <SettingsRow label={t("themeLab.settings")}><ToggleSwitch name="example-motion" label={t("themeLab.reduced")} checked={reduced} onChange={setReduced} /></SettingsRow>
-      {widget === undefined || fixture === undefined ? null : <WidgetPreview entry={widget} fixture={fixture} />}
+      {widget === undefined || fixture === undefined ? null : <WidgetPreview entry={widget} fixture={fixtureIn(fixture, locale)} />}
       <ApprovalCardBlock block={{ owner: "host", operationDescription: t("themeLab.approval"), decision: "preview", effectCategory: "destructive" }} />
       <p className="cc-error" role="status">{t("themeLab.error")}</p>
       <section aria-label={t("themeLab.status")}>

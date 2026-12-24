@@ -318,7 +318,7 @@ describe.skipIf(process.platform === "win32")("going on from an earlier run", ()
     node.db.prepare("UPDATE coding_agent_runs SET native_session_id = 'thr_gone' WHERE task_id = ?").run(first);
     const lost = await node.started("Have Codex carry on", { action: "continue", agent: "codex", instructions: "[[write b.txt|two]]" });
     expect((await node.settled(lost)).state).toBe("failed");
-    expect(node.said()).toMatch(/could not go back to that session|không quay lại được phiên đó/u);
+    expect(node.said()).toMatch(/could not go back to that run|không quay lại được lượt đó/u);
     expect(existsSync(join(node.worktree(first) ?? "", "b.txt"))).toBe(false);
     // Never a new session passed off as the old one.
     expect(node.fake.notes("codex", "turns")).toHaveLength(1);

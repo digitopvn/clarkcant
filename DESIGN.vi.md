@@ -47,6 +47,8 @@ Default UI chỉ hiển thị điều cần cho bước hiện tại. Chi tiết
 
 Không đưa node ID, digest, package generation, action binding, token budget hoặc provider internals lên main surface nếu user không cần chúng.
 
+Câu chữ cũng vậy. Những gì người dùng đọc hoặc nghe chỉ gọi tên Clark, máy của họ, cuộc trò chuyện và công việc, bằng tiếng Việt hoặc tiếng Anh thường ngày, không gọi tên các bộ phận bên dưới: không node, session, runtime, capability, lease hay id của công cụ. Từ kỹ thuật chỉ ở lại nơi người dùng là lập trình viên đang xem đúng thứ đó. Một unit test đọc cả hai tệp câu chữ để tìm các từ này, và mỗi ngoại lệ được phép đều ghi lý do ngay trong test. Các mẫu có sẵn của Thư viện widget được viết một lần và ghép với câu chữ tiếng Anh, nên mẫu mới cần đủ cả hai.
+
 ### 1.3 User-owned autonomy
 
 Default execution policy là **Autonomous**.
@@ -239,7 +241,7 @@ canvas đều phải giữ các quy tắc sau:
   nói có thể chỉ hai thứ thì được hỏi lại, không đoán.
 - Những gì chỉ để hỗ trợ thao tác (viền chọn, tay nắm, số, thanh công cụ) mang `data-canvas-chrome` và không xuất hiện trong
   ảnh chụp, bản in hay bản xuất.
-- Canvas tắt được ở Settings › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
+- Canvas tắt được ở Cài đặt › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
 
 ### 2.3 Wake phrase
 
@@ -428,7 +430,8 @@ Onboarding mới nên có tối đa hai khoảnh khắc.
 
 **A. Welcome**
 - ClarkCant + orb.
-- Một câu: “Nói hoặc gõ điều bạn muốn làm.”
+- Một câu xin đúng một việc và không nêu cách nói ra, nên cũng đúng với người không có micro:
+  “Cho Clark biết một việc bạn muốn làm xong.”
 - CTA Bắt đầu.
 - Secondary text nhỏ: “Clark mặc định tự thực thi việc bạn giao. Có thể đổi trong Settings.”
 - Ngôn ngữ còn lại, bằng chính tên của nó (English / Tiếng Việt), ở đây và ở mọi màn hình hiện ra trước khi mở được
@@ -597,7 +600,7 @@ Giữ chronology:
 
     text → reasoning → tool → text
 
-Tool activity mặc định compact, kể cả khi lệnh đang chạy; lệnh lỗi tự mở ra lý do. Expand khi user muốn xem arguments/result.
+Tool activity mặc định compact, kể cả khi lệnh đang chạy; lệnh lỗi tự mở ra lý do. Expand khi user muốn xem thêm. Phần viết cho model (tham số, tên công cụ trong chương trình và nội dung công cụ trả cho model) nằm sâu thêm một lần bấm, trong Chi tiết kỹ thuật; dòng lệnh cùng đầu ra của nó, và biên nhận của việc user đã duyệt, được hiện thẳng.
 
 Từ ba bước làm việc liên tiếp trở lên (suy luận, lời gọi công cụ và phần kiểm chứng bên dưới) được gộp thành một dòng cho biết đã làm bao nhiêu bước và bao nhiêu bước lỗi; mở ra thì thấy đủ các bước theo đúng thứ tự. Khi câu trả lời đang chạy, bước mới nhất luôn nằm ngoài nhóm.
 
@@ -887,6 +890,7 @@ Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nó
 
 - Khay chỉ hiện khi có thứ bên trong. Khay nói có bao nhiêu mục và đến từ ứng dụng nào, không bao giờ nói đường dẫn. Thứ đưa vào từ máy nằm chờ với viền nét đứt và chữ “Chưa gửi”. Thứ sẽ đi kèm có viền liền và hình của nó. Thứ người dùng tự thả, dán hoặc chọn thì đi kèm ngay; ngoài ra không gì được đính kèm khi người dùng chưa bảo. Trong trình duyệt đăng nhập vào máy khác, tệp ở lại trong trang, và nút của khay nói rõ tệp sẽ tới máy nào.
 - Số vẽ trên một thứ chính là số để nói. “Mục 3” là thứ mang số 3. “Ảnh 2” là thứ mang số 2 khi thứ đó là ảnh, và là thứ duy nhất phù hợp khi chỉ có một. Khi câu nói hợp với hai thứ, chẳng hạn ảnh thứ hai trong các ảnh và ảnh mang số 2, không gì bị đổi: khay gọi tên cả hai và chỉ cách nói cho từng thứ.
+- Bỏ được nhiều thứ trong một câu: “bỏ ảnh 2 và 3”, “bỏ hai ảnh cuối”, “bỏ hết trừ ảnh đầu”. Tất cả cùng được bỏ; nếu có số không tồn tại thì không bỏ gì, và khay nói rõ điều đó. Khi đếm theo số và đếm theo thứ tự ra hai kết quả khác nhau, khay hỏi lại các số.
 - Tối đa ba tệp bị từ chối thì hiện từng tệp kèm lý do. Nhiều hơn thì gộp thành một dòng có số lượng, bên dưới là từng lý do với số tệp; tên tệp mở ra khi cần. Trình đọc màn hình chỉ đọc số lượng một lần.
 - Cửa sổ Orb nhỏ khi không nói cũng hiện khay đang có bao nhiêu mục, và nút mở của nó được mô tả bằng số đó.
 - Bỏ một mục, xoá hết, ghim và đính kèm cho cùng kết quả dù bằng giọng nói, bàn phím (Delete trên một dòng, Enter trên nút) hay con trỏ. Tệp đã ghim đi kèm mọi tin nhắn cho tới khi bỏ ghim. Bỏ khỏi khay không đụng tới bản gốc.
@@ -895,6 +899,8 @@ Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nó
 - Trong trình duyệt, khay cho thả, dán và chọn tệp, đồng thời nói rằng phần còn lại cần ứng dụng trên máy.
 - Một lần bấm sẽ đính kèm những gì đang chờ và bắt đầu nói về chúng. Khi Clark không nghe được, nút của khay nhường chỗ cho đúng một bước tiếp theo nằm dưới lý do. Đóng Orb, tắt micro hoặc ẩn cửa sổ trước khi đính kèm xong là rút lại yêu cầu: các mục vẫn ở trong khay và Clark không nghe.
 - Câu hỏi, yêu cầu duyệt, hoặc bản nháp đã xong, bị dừng hay bị lỗi trong lúc Orb đang mở được vẽ dưới phụ đề với các nút của nó, và được cuộn tới nếu nằm dưới mép. Bản nháp bị lỗi nói rõ lý do, rằng bản gốc vẫn giữ nguyên và bước tiếp theo. Mini-app vẫn ở trong chat và trên canvas.
+
+Orb nhỏ là một hàng nút đều nhau, không có chữ. Mỗi nút vẫn có tên cho trình đọc màn hình và hiện tên khi trỏ vào.
 
 **Chỗ cần yên tĩnh.** Tiếng của Clark và micro là hai công tắc và hai cụm chữ trong dòng trạng thái. Tắt tiếng sẽ ngắt ngay phần đang phát, còn phụ đề, các lựa chọn và micro giữ nguyên. Clark không nói loa của máy có đang tắt hay không, vì không thể biết.
 
@@ -1554,7 +1560,7 @@ Không hiển thị contrast debugging cho consumer; đưa vào Developer sectio
   trả lời những quyết định nhỏ, có kiểu của Clark. Mục này hiện provider và model đang có hiệu lực, một nhãn cho biết
   ai đã chọn chúng (Cài đặt, môi trường hay mặc định), trạng thái — sẵn sàng, chỉ cục bộ, cấu hình sai, chưa có khoá,
   hoặc đã tắt — kèm lý do của chính bộ quyết định và việc cần làm, và lần gọi gần nhất kể từ khi node khởi động. Một
-  segmented control cho chọn Theo môi trường, TypeSafe Jev, Cloudflare Clef và OpenRouter; Cloudflare có thêm lựa
+  segmented control cho chọn Theo môi trường, TypeSafe, Cloudflare Clef và OpenRouter; Cloudflare có thêm lựa
   chọn model và ô account id, OpenRouter có ô model slug được ghim, chỉ được lưu khi đã nhập slug (router như
   `openrouter/auto` bị từ chối kèm lý do của node). Mỗi provider có một thẻ key cho biết key đến từ đâu (lưu trên
   thẻ, lưu trong Thông tin xác thực với TypeSafe, môi trường, hoặc chưa có); thẻ Cloudflare và OpenRouter có ô mật
@@ -1589,7 +1595,7 @@ Provider/model switch nên autosave sau selection. Personal instructions áp d�
 
 Mỗi option có 1–2 dòng mô tả cụ thể.
 
-**Jev guardrails**
+**Rào chắn (Guardrails)**
 
 - editable instruction text;
 - presets;

@@ -550,7 +550,7 @@ describe("the slash commands that are app intents", () => {
     const vi = slashCommandAppIntent({ command: "settings", argument: "billing" }, "vi");
     expect(vi).toEqual({
       kind: "refused",
-      say: `Settings không có tab “billing”. Các tab: ${SETTINGS_TABS.map((tab) => SETTINGS_TAB_LABELS[tab].vi).join(", ")}. Gõ /settings để mở Settings.`,
+      say: `Cài đặt không có mục “billing”. Các mục: ${SETTINGS_TABS.map((tab) => SETTINGS_TAB_LABELS[tab].vi).join(", ")}. Gõ /settings để mở Cài đặt.`,
     });
     expect(vi?.kind === "refused" && vi.say).toContain("Thiết bị & Giọng nói");
     const en = slashCommandAppIntent({ command: "settings", argument: "billing" }, "en");

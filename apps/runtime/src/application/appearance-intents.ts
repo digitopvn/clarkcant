@@ -63,7 +63,7 @@ export function checkThemeChoice(
     return {
       ok: false,
       say: en
-        ? "This node cannot read its list of themes, so I have not changed the appearance."
+        ? "I could not read the list of themes, so I have not changed the appearance."
         : "Máy này chưa đọc được danh sách chủ đề, nên tôi chưa đổi giao diện.",
     };
   }
@@ -77,7 +77,7 @@ export function checkThemeChoice(
     return {
       ok: false,
       say: en
-        ? `The theme “${shown}” cannot be drawn on this node, so I have not changed the appearance. Themes available: ${availableNames(registry)}.`
+        ? `The theme “${shown}” cannot be used here, so I have not changed the appearance. Themes available: ${availableNames(registry)}.`
         : `Chủ đề “${shown}” chưa dùng được trên máy này, nên tôi chưa đổi giao diện. Các chủ đề đang có: ${availableNames(registry)}.`,
     };
   }

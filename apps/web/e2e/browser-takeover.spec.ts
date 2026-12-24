@@ -66,7 +66,7 @@ test("a takeover changes who may act, and a stop ends the session", async ({ pag
   await expect(frame).toHaveCount(1);
   const picture = frame.locator("img");
   await expect(picture).toBeVisible({ timeout: 20_000 });
-  await expect(picture).toHaveAttribute("alt", /Ảnh chụp màn hình phiên/);
+  await expect(picture).toHaveAttribute("alt", /Ảnh chụp màn hình /);
   await expect(frame.locator("figcaption")).toContainText("không phải màn hình trực tiếp");
 
   /*

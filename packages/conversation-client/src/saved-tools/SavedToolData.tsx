@@ -302,7 +302,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
             {preview.problems.length > 0 && (
               <details className="cc-saved-tool-more">
                 <summary>{t("savedTools.open.details")}</summary>
-                <ul lang="en">{preview.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>
+                <ul>{preview.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>
               </details>
             )}
             {acting.error !== undefined && <p className="cc-field-error" role="alert" data-saved-tool-error="true">{acting.error}</p>}

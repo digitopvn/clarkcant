@@ -104,13 +104,13 @@ describe("the profiles a background job could run on", () => {
       }),
     );
     expect(outcome.eligible.map((entry) => entry.alias)).toEqual(["anthropic"]);
-    expect(outcome.rejected[0]?.reason).toContain("credential");
+    expect(outcome.rejected[0]?.reason).toContain("chưa có khóa");
   });
 
   it("leaves out a provider that is not healthy", () => {
     const outcome = filterBackgroundCandidates(filterInput({ isHealthy: () => false }));
     expect(outcome.eligible).toEqual([]);
-    expect(outcome.rejected[0]?.reason).toContain("không khoẻ");
+    expect(outcome.rejected[0]?.reason).toContain("đang gặp sự cố");
   });
 
   it("leaves out a model that cannot call tools, but only when tools are needed", () => {

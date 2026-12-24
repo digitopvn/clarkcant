@@ -647,7 +647,7 @@ export function saveVariant(deps: SavedToolDeps, toolId: string, request: SavedT
     })),
     composition: {
       ...composition,
-      ...(composition.data === undefined ? {} : { data: tablesInUnits(composition.data, composition.tableSources ?? [], left.inputs, (inputId) => filled.get(inputId)?.units).data }),
+      ...(composition.data === undefined ? {} : { data: tablesInUnits(composition.data, composition.tableSources ?? [], left.inputs, (inputId) => filled.get(inputId)?.units, localeOf(deps)).data }),
       sections: units.length === 0 ? composition.sections : composition.sections.map((section) => ({
         ...section,
         props: {

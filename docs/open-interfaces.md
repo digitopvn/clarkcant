@@ -450,6 +450,9 @@ once: Clark then gets what the words point at, and [carries it out](#a-whole-req
 end leave everything as it was. For two minutes after a sentence changed the canvas, "hoàn tác" or "undo" in the same
 conversation, on the same screen, takes that back, and "à không, cái bên phải" takes it back and does it to the right one: the intent then carries
 `canvasInstead: true`. At any other time "hoàn tác trên canvas" and "undo on the canvas" do it.
+Said at another screen, even one showing only the conversation, nothing there is undone: Clark says the change was made on the
+other screen. Words that name the removed thing ("lấy lại mục vừa xoá", "restore what I deleted") bring back what was removed
+last, whatever was changed since: the intent is `canvas.undo` with `canvasRemoval: true`.
 
 A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data
 about those things. A remark that asks for nothing to be done, such as "cái này khó thật", tells Clark what is selected
@@ -604,6 +607,10 @@ The origin stays with the work it started:
   number drawn on the thing, “picture 2”. On a session opened with `attachmentSelection`, add `attachmentIds`:
   they replace the files the next request takes. An ordinary microphone never gains a file this way. A typed message
   and `POST /app-intents` carry the same count as `trayItems`.
+- `tray.remove` names one thing in `trayPosition` or several in `trayPositions`, where a number below zero counts from the
+  end. With `trayExcept` those are the ones that stay, and every other `item` or `picture` goes. A client takes out all it
+  names or, when one is not there, nothing. A client that reads only `trayPosition` finds no place in such an intent and
+  must ask which thing is meant.
 - To check a code name in one selected project, include [`projectSelection`](../packages/contracts/src/composer-references.ts)
   in the local `/voice` auth frame with `version: 1`, the same `conversationId`, `projectId`, the exact indexed
   `label` and a fresh UUID `revision` for this selection. Omit attachment and website offers. Require

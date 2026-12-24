@@ -154,10 +154,12 @@ describe("one account of the screen for speech and typing", () => {
 
   it("goes with what is asked of the canvas in front, though nothing is pointed at, and not from the conversation", () => {
     const page = createTurnScreen(deps());
-    const asked = ["hoàn tác", "phóng to", "scroll right", "mở bảng lương", "take me to the map", "xóa bảng lương", "chọn tất cả ảnh"];
+    const asked = ["phóng to", "scroll right", "mở bảng lương", "take me to the map", "xóa bảng lương", "chọn tất cả ảnh"];
     for (const text of asked) expect(page.forMessage(text), text).toEqual({ snapshot: shown, captures: undefined });
     shown = { ...shown, surface: "chat" };
     for (const text of asked) expect(page.forMessage(text), `${text}, in the conversation`).toBeUndefined();
+    // A take-back says which screen it is said at, wherever on it the person is.
+    for (const text of ["à nhầm", "hoàn tác"]) expect(page.forMessage(text), text).toEqual({ snapshot: shown, captures: undefined });
   });
 });
 

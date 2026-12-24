@@ -1,4 +1,4 @@
-import { mayAskCanvas, mayMeanScreen, readCaptureWords, readTurnWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
+import { mayAskCanvas, mayMeanScreen, readCaptureWords, readTurnWords, takesBackLast, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
 
 import type { Press } from "./turn-presses.ts";
 import { createScreenMemory } from "./turn-snapshot.ts";
@@ -87,7 +87,8 @@ export function createTurnScreen({ clientId, read, settle, numbered = () => fals
       if (!points && !mayMeanScreen(text) && !mayAskCanvas(text)) return undefined;
       settle?.();
       const snapshot = read();
-      return snapshot === null || (!points && snapshot.surface !== "canvas") ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
+      // A take-back says which screen it is said at even from the conversation: another screen's change is not this one's to undo.
+      return snapshot === null || (!points && !takesBackLast(text) && snapshot.surface !== "canvas") ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
     },
     captures,
     show,

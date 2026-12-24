@@ -266,7 +266,7 @@ describe("the start screen's chips follow the owner's interface language", () =>
 
     const offered = await chips();
     expect(offered.find((chip) => chip.source === "conversation")).toMatchObject({
-      label: "Reopen the last session",
+      label: "Reopen the last conversation",
       sourceLabel: "carry on where you left off",
     });
     expect(JSON.stringify(offered)).not.toMatch(VIETNAMESE_LETTER);
@@ -275,7 +275,7 @@ describe("the start screen's chips follow the owner's interface language", () =>
   it("writes them in the same Vietnamese as before when no language was ever chosen", async () => {
     const offered = await chips();
     expect(offered.find((chip) => chip.source === "conversation")).toMatchObject({
-      label: "Mở lại phiên gần nhất",
+      label: "Mở lại cuộc trò chuyện gần nhất",
       sourceLabel: "tiếp tục từ chỗ đã dừng",
     });
   });
@@ -343,19 +343,19 @@ describe("an inbox notice the node records follows its owner's interface languag
   it("words a package job's notice title and body in one language: English when the owner chose it", async () => {
     expect((await request("PUT", "/preferences/experience.language", { value: "en" })).status).toBe(200);
     const { title, body, note } = await interruptedJob();
-    expect(title).toBe("A package job did not finish");
+    expect(title).toBe("A package did not finish its work");
     expect(body).toBe(
-      "The package job for example.export@1 was interrupted when the node restarted. Its service may have completed its effect; review it before retrying.",
+      "example.export@1 was interrupted when Clark restarted. The package may have finished part of it; review it before retrying.",
     );
     expect(`${title} ${body ?? ""}`).not.toMatch(VIETNAMESE_LETTER);
-    expect(note).toContain("The package job for example.export@1 was interrupted");
+    expect(note).toContain("example.export@1 was interrupted");
   });
 
   it("words a package job's notice title and body in one language: Vietnamese by default", async () => {
     const { title, body, note } = await interruptedJob();
-    expect(title).toBe("Một job của package không xong");
-    expect(body).toMatch(/^Job của package cho example\.export@1 bị gián đoạn khi node khởi động lại\./u);
-    expect(note).toContain("Job của package cho example.export@1 bị gián đoạn");
+    expect(title).toBe("Việc của một gói không xong");
+    expect(body).toMatch(/^Việc example\.export@1 của gói bị gián đoạn khi Clark khởi động lại\./u);
+    expect(note).toContain("Việc example.export@1 của gói bị gián đoạn");
   });
 
   /** Record a notice whose title cleans down to nothing, as one a paired node sent can, and read its title back. */

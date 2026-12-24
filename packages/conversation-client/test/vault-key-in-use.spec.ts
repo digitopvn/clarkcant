@@ -76,7 +76,7 @@ describe("which key is in use", () => {
     expect(credentialSourceLine(FROM_ENVIRONMENT, "typesafe")).toBe("settings.credentials.source.environment");
     const html = drawRow(FROM_ENVIRONMENT, { t: vietnamese });
     expect(html).toContain('data-credential-source="environment"');
-    expect(html).toContain("Đang dùng: khoá từ biến môi trường của node. Khoá lưu ở đây sẽ được dùng thay cho khoá đó.");
+    expect(html).toContain("Đang dùng: khoá từ biến môi trường của máy đang chạy Clark. Khoá lưu ở đây sẽ được dùng thay cho khoá đó.");
   });
 
   it("says nothing about a source when no key is in use, or when an older node did not report one", () => {

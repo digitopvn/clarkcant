@@ -92,7 +92,7 @@ export async function handleTerminalRoutes(deps: TerminalRouteDeps): Promise<Gat
   if (segments.length === 3 && segments[2] === "commands" && request.method === "GET") {
     const terminalId = decodeURIComponent(segments[1] ?? "");
     if (services.terminals.get(terminalId) === undefined) {
-      return fail(404, "TERMINAL_GONE", "Terminal này không còn trên node.", { terminalId });
+      return fail(404, "TERMINAL_GONE", "Terminal này không còn nữa.", { terminalId });
     }
     return json(200, { terminalId, commands: services.terminals.commands(terminalId) });
   }

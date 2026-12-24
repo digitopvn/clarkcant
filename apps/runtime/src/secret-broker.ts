@@ -86,7 +86,7 @@ function resolve(
 ): { ok: true; metadata: SecretMetadata; value: string } | SecretDenial {
   const metadata = getSecretMetadata(deps.db, deps.principalId, request.name);
   if (metadata === undefined) {
-    return { ok: false, code: "SECRET_NOT_FOUND", message: `node này chưa có secret “${request.name}”.` };
+    return { ok: false, code: "SECRET_NOT_FOUND", message: `Clark chưa có khóa “${request.name}”.` };
   }
 
   // An empty list means nobody recorded a consumer, which is how every secret stored before this existed looks. It
@@ -113,11 +113,11 @@ function resolve(
   // store instead.
   const backend = secretBackendFor(deps.db, deps.principalId, metadata.backend);
   if (backend === undefined) {
-    return { ok: false, code: "BACKEND_UNAVAILABLE", message: `Không có backend ${metadata.backend} trong build này.` };
+    return { ok: false, code: "BACKEND_UNAVAILABLE", message: `Bản Clark này không đọc được nơi lưu khoá “${metadata.backend}”.` };
   }
   const value = backend.read(metadata.backendRef);
   if (value === undefined) {
-    return { ok: false, code: "SECRET_NOT_FOUND", message: `“${request.name}” có metadata nhưng không còn giá trị.` };
+    return { ok: false, code: "SECRET_NOT_FOUND", message: `“${request.name}” vẫn còn tên nhưng giá trị đã mất.` };
   }
 
   markSecretUsed(deps.db, deps.principalId, request.name, deps.now());

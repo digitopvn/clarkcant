@@ -16,6 +16,7 @@ import {
 
 import type { CompiledTables } from "../compose-tables.ts";
 import type { FilledInput } from "./binding.ts";
+import { savedToolText } from "./text.ts";
 import { sameUnit, unitLabel, unitNamed } from "./values.ts";
 
 /**
@@ -161,9 +162,11 @@ export function tablesInUnits(
   sources: NonNullable<SurfaceCompositionSpec["tableSources"]>,
   inputs: SavedToolRecipe["inputs"],
   units: (inputId: string) => ReadonlyMap<string, SavedToolUnit> | undefined,
+  locale: AppIntentLocale,
   ranges: readonly { table: string; field: string }[] = [],
 ): { data: CompositionDataSpec; problems: string[] } {
   const problems: string[] = [];
+  const say = savedToolText(locale).problem;
   const shifts = new Map<string, Shift>();
   const at = (table: string, field: string): string => `${table}.${field}`;
   for (const table of data.tables) {
@@ -194,11 +197,11 @@ export function tablesInUnits(
     const from = behind(table, expression);
     for (const shift of from.filter(moved)) {
       const other = from.find((entry) => sameUnit(entry.was, shift.was) && !sameUnit(entry.now, shift.now));
-      if (other !== undefined) problems.push(`"${what}" would put amounts in ${unitLabel(shift.now)} and ${unitLabel(other.now)} together`);
+      if (other !== undefined) problems.push(say.twoUnitsTogether(what, unitLabel(shift.now), unitLabel(other.now)));
     }
     if (besideOwnNumber(expression, (node) => behind(table, node).some(moved))) {
       const [shift] = from.filter(moved);
-      if (shift !== undefined) problems.push(`"${what}" holds an amount of its own in ${unitLabel(shift.was)}, so amounts in ${unitLabel(shift.now)} need a rate`);
+      if (shift !== undefined) problems.push(say.needsRate(what, unitLabel(shift.was), unitLabel(shift.now)));
     }
     return from;
   };
@@ -234,6 +237,13 @@ export function tablesInUnits(
  * New rows
  * ------------------------------------------------------------------ */
 
+/** The first name two rows share, in the column that names a row. */
+function sameName(table: CompositionTable, rows: FilledInput["rows"]): string | undefined {
+  if (table.rowId === undefined) return undefined;
+  const names = rows.map((row) => String(row[table.rowId ?? ""] ?? "")).filter((name) => name !== "");
+  return names.find((name, index) => names.indexOf(name) !== index);
+}
+
 /** The tables with the new rows under them, held to the same rules as tables a model has just proposed. */
 export function fillTables(request: {
   recipe: SavedToolRecipe;
@@ -247,15 +257,16 @@ export function fillTables(request: {
   if (data === undefined) return { ok: true };
   const ranges = (composition.graph?.feed ?? []).flatMap((feed) => (feed.op !== "filter-range" ? []
     : (composition.sections.find((section) => section.sectionId === feed.sectionId)?.rowsFrom?.tables ?? []).map((table) => ({ table, field: feed.field }))));
-  const inUnits = tablesInUnits(data, tableSources, recipe.inputs, (inputId) => filled.get(inputId)?.units, ranges);
+  const inUnits = tablesInUnits(data, tableSources, recipe.inputs, (inputId) => filled.get(inputId)?.units, request.locale, ranges);
   if (inUnits.problems.length > 0) return { ok: false, problems: inUnits.problems };
   const rows: Record<string, FilledInput["rows"]> = {};
   const sources: CompiledTables["sources"] = [];
   const problems: string[] = [];
+  const say = savedToolText(request.locale).problem;
   const tables = inUnits.data.tables.map((table): CompositionTable => {
     const given = filled.get(tableSources.find((source) => source.table === table.key)?.ref.slice("input:".length) ?? "");
     if (given === undefined) {
-      problems.push(`"${table.label}" has no data`);
+      problems.push(say.noData(table.label));
       return table;
     }
     rows[table.key] = given.rows;
@@ -276,9 +287,14 @@ export function fillTables(request: {
   if (problems.length > 0) return { ok: false, problems };
   const spec: CompositionDataSpec = { ...inUnits.data, tables };
   const refused = checkCompositionDataSpec(spec, composition.graph?.state);
-  if (refused.length > 0) return { ok: false, problems: refused };
+  if (refused.length > 0) return { ok: false, problems: [say.tablesDoNotFit] };
   const mixed = compositionUnitProblems(spec);
-  if (mixed.length > 0) return { ok: false, problems: mixed };
+  if (mixed.length > 0) return { ok: false, problems: [say.tablesDoNotFit] };
   const opened = startCompositionDocument(spec, rows);
-  return opened.ok ? { ok: true, tables: { data: spec, sources, rows } } : { ok: false, problems: opened.problems };
+  if (opened.ok) return { ok: true, tables: { data: spec, sources, rows } };
+  const twice = tables.flatMap((table) => {
+    const name = sameName(table, rows[table.key] ?? []);
+    return name === undefined ? [] : [say.sameRowName(table.label, name)];
+  });
+  return { ok: false, problems: twice.length > 0 ? twice : [say.tablesDoNotFit] };
 }

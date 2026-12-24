@@ -144,7 +144,7 @@ describe("checkForUpdates — packages and widgets", () => {
     const notices = listNotifications(services.runtime.db, services.runtime.identity.ownerPrincipalId);
     const nativeNotice = notices.find((notice) => notice.title.includes("com.example.native"));
     const isolatedNotice = notices.find((notice) => notice.title.includes("com.example.isolated"));
-    expect(nativeNotice?.body).toContain("extension Pi gốc");
+    expect(nativeNotice?.body).toContain("tiện ích gốc của Pi");
     expect(isolatedNotice?.body).toContain("widget cách ly");
     // AGENTS.md: the two lanes must never read with the same wording.
     expect(nativeNotice?.body).not.toEqual(isolatedNotice?.body);
@@ -526,7 +526,7 @@ describe("runUpdateCheckOnce", () => {
     expect(notice?.body).toContain("2.0.0");
     // The directory entry's riskTier is "trusted-native"; the notice must carry that lane's wording, not the
     // isolated-widget one.
-    expect(notice?.body).toContain("extension Pi gốc");
+    expect(notice?.body).toContain("tiện ích gốc của Pi");
   });
 
   it("finds an update in a listing with a field this node does not read, and the notice names it", async () => {

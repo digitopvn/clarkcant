@@ -293,6 +293,8 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
     ...(request.savedToolSource === undefined ? {} : { savedToolSource: request.savedToolSource }),
     ...(request.trayPosition === undefined ? {} : { trayPosition: request.trayPosition }),
+    ...(request.trayPositions === undefined ? {} : { trayPositions: request.trayPositions }),
+    ...(request.trayExcept === undefined ? {} : { trayExcept: request.trayExcept }),
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };
@@ -714,14 +716,14 @@ const NOTICE_ACTION_LABEL_EN: Record<NoticeOperationId, string> = {
 
 const UNAVAILABLE_VI: Record<NoticeActionUnavailable, string> = {
   "conversation-gone": "cuộc trò chuyện của nó không còn",
-  "work-gone": "node không còn bản ghi của việc đó",
+  "work-gone": "Clark không còn bản ghi của việc đó",
   "package-gone": "gói đó không còn được cài",
   "already-current": "gói đã ở phiên bản đó rồi",
 };
 
 const UNAVAILABLE_EN: Record<NoticeActionUnavailable, string> = {
   "conversation-gone": "its conversation is gone",
-  "work-gone": "the node no longer keeps a record of that work",
+  "work-gone": "Clark no longer has a record of that work",
   "package-gone": "that package is no longer installed",
   "already-current": "the package is already at that version",
 };

@@ -218,7 +218,7 @@ describe("control_app", () => {
       { principalId: services.runtime.identity.ownerPrincipalId, key: "experience.language", scope: "global", value: "en", source: "user" },
     );
     const refused = decideControlApp(withThemes(), { kind: "appearance.set-theme", theme: "camouflage" });
-    expect(refused).toMatchObject({ status: "refused", say: expect.stringContaining("cannot be drawn on this node") as unknown as string });
+    expect(refused).toMatchObject({ status: "refused", say: expect.stringContaining("cannot be used here") as unknown as string });
     const delivered = decideControlApp(withThemes(), { kind: "appearance.set-theme", theme: "Clark Default" });
     expect(delivered.status).toBe("delivered");
     expect(delivered.say).toBe(describeAppIntent({ kind: "appearance.set-theme", themeRef: BUILTIN_CLARK_THEME_REF, themeName: "Clark Default" }, "en"));
@@ -245,8 +245,8 @@ describe("control_app answers with what the screen did", () => {
     const sent: ModelTurnEvent[] = [];
     const answer = controlApp({ ...deps(live(sent)), hostControl: services.hostControl }, { kind: "settings.tab", tab: "ai" });
     await Promise.resolve();
-    expect(services.hostControl.settle(controlIdOf(sent[0]), { ran: true, say: "Tôi mở Settings ở tab AI & Routing nhé." })).toBe(true);
-    expect(await answer).toEqual({ status: "done", say: expect.stringContaining("AI & Routing") as unknown as string });
+    expect(services.hostControl.settle(controlIdOf(sent[0]), { ran: true, say: "Tôi mở Cài đặt ở mục AI & Định tuyến nhé." })).toBe(true);
+    expect(await answer).toEqual({ status: "done", say: expect.stringContaining("AI & Định tuyến") as unknown as string });
   });
 
   it("is failed, with the page's reason, when the page could not do it", async () => {

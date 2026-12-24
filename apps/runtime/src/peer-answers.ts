@@ -15,6 +15,17 @@ export const PEER_ANSWERS = {
   undecided: "the owner of that machine did not decide in time, so nothing was run",
   /** ClarkCant there went down while the task was open. */
   restarted: "ClarkCant on that machine restarted before it ended, so its result is not known; it does not run again by itself",
+  /** The work was not taken: the owner there allows this machine none. */
+  notAllowed: "this node's owner has not allowed that peer to run tasks here",
+  revoked: "the grant this hand-over names was revoked",
+  expired: "the grant this hand-over names has expired",
+  /** What the work would touch is not among the folders its owner allows. The folder's path stands before it. */
+  outside: "grant does not include the requested resource",
+  /** A request in a form that build does not know. */
+  unreadable: "the hand-over is not one this node can read",
+  /** Stopped as asked, before anything ran or while nothing did. */
+  stopped: "stopped on request",
+  stoppedEarly: "stopped before it was started",
 } as const;
 
 export type PeerAnswer = keyof typeof PEER_ANSWERS;
@@ -25,6 +36,9 @@ const KNOWN = new Map<string, PeerAnswer>([
   ["chủ máy đã từ chối việc cần duyệt, nên không có gì được chạy", "declined"],
   ["yêu cầu duyệt đã hết hạn mà chủ máy chưa quyết định, nên không có gì được chạy", "undecided"],
   ["Node chạy việc này đã khởi động lại giữa chừng, nên kết quả chưa rõ; nó sẽ không tự chạy lại.", "restarted"],
+  ["đã dừng theo yêu cầu", "stopped"],
+  ["stopped before a worker was started for it", "stoppedEarly"],
+  ["this node holds no grant from that peer under that id", "notAllowed"],
 ]);
 
 /** The opening of an answer about a README that got pictures there: a draft on this branch, and nothing applied. */
@@ -43,6 +57,11 @@ export const KEPT_BECAUSE = {
 /** The same reasons, in the words of the owner who reads them. */
 export type KeptBecause = Record<keyof typeof KEPT_BECAUSE, (value: string) => string>;
 
+/** The reasons that carry one number, as they travel. */
+export const runsUsedUp = (runs: number): string => `the grant this hand-over names allows ${String(runs)} run(s), and they are used up`;
+const RUNS_USED_UP = /^the grant this hand-over names allows (\d{1,9}) run\(s\), and they are used up$/u;
+const NOT_READY = /^this node cannot run [\w.@-]{1,200} right now$/u;
+
 const KEPT = " Not sent back: ";
 /** Added to an answer about files that stayed: which and why, or that the owner there lets none go. */
 export const keptFiles = (files: readonly string[]): string => `${KEPT}${files.join("; ")}.`;
@@ -56,6 +75,10 @@ export function peerAnswerText(message: string, say: HostText): string {
   if (branch !== undefined && draft !== undefined && message.startsWith(draft)) return say.tasks.readmeDraftOnly(branch) + peerAnswerText(message.slice(draft.length), say);
   const known = KNOWN.get(message);
   if (known !== undefined) return say.delegation.peerAnswers[known];
+  if (message.endsWith(`: ${PEER_ANSWERS.outside}`)) return say.delegation.peerAnswers.outside;
+  if (NOT_READY.test(message)) return say.delegation.peerNotReady;
+  const runs = RUNS_USED_UP.exec(message)?.[1];
+  if (runs !== undefined) return say.delegation.peerRunsUsedUp(Number(runs));
   if (message.endsWith(NO_FILES_ALLOWED)) return `${message.slice(0, -NO_FILES_ALLOWED.length)} ${say.delegation.filesStayThere}`;
   const at = message.lastIndexOf(KEPT);
   if (at < 0) return message;

@@ -2,6 +2,7 @@ import {
   callsOff,
   choosePlaces,
   foldRecallText,
+  asksForRemoved,
   matchOnCanvas,
   nameOnCanvas,
   onlyRecalledItem,
@@ -93,9 +94,16 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
       return proceed(deps, conversationId, { ...question, settled }, question.sentence);
     }
   }
-  if ((done === "remove" || done === "group" || done === "change") && takesBackLast(text)) return { kind: "intent", intent: { kind: "canvas.undo" }, marks: NOTHING };
+  if ((done === "remove" || done === "group" || done === "change") && takesBackLast(text)) return { kind: "intent", intent: { kind: "canvas.undo", ...(asksForRemoved(text) && { canvasRemoval: true as const }) }, marks: NOTHING };
+  const onCanvas = evidence?.snapshot.surface === "canvas";
+  // "À nhầm" about something another screen did: this one's own steps are older, and are not what is meant.
+  if (done === undefined && (last?.verb === "remove" || last?.verb === "group" || last?.verb === "change") && takesBackLast(text) && !(onCanvas && matchOnCanvas(text) !== undefined)) {
+    keepDone(conversationId, last, deps.now);
+    return { kind: "say", say: words(deps).otherScreen, marks: NOTHING };
+  }
   if (evidence === undefined || deps.isCommand(text)) return { kind: "none" };
-  const onCanvas = evidence.snapshot.surface === "canvas";
+  // A bare take-back with only the conversation in front of them has nothing of this screen's to be about.
+  if (!onCanvas && takesBackLast(text)) return { kind: "none" };
   // With the canvas in front of them, "hoàn tác" and "phóng to" are about it though nobody says so. The app's own commands keep their meaning.
   const here = onCanvas ? matchOnCanvas(text) : undefined;
   if (here !== undefined) return { kind: "intent", intent: here, marks: NOTHING };
@@ -439,6 +447,7 @@ export function captureRefusal(locale: "vi" | "en", refused: Exclude<TurnCapture
 
 interface Words {
   leftAlone: string;
+  otherScreen: string;
   verb(verb: TurnVerb | null): string;
   which(options: readonly TurnTarget[], verb: string): string;
   gone(label: string, verb: string): string;
@@ -453,6 +462,7 @@ function words({ locale }: Pick<GroundingDeps, "locale">): Words {
   if (locale === "en") {
     return {
       leftAlone: "OK, I left everything as it is.",
+      otherScreen: "That was done on your other screen, so I have not undone anything here. Say it there.",
       verb: (verb) => (verb === "remove" ? "take off the canvas" : verb === "open" ? "open" : verb === "group" ? "group" : verb === "select" ? "select" : "mean"),
       which: (options, verb) => (options.length === 0 ? `Which one do you want to ${verb}? Press it or say its name.` : `${options.length === 1 ? "I see" : "It could be"} ${listed(options)}. Which one do you want to ${verb}?`),
       gone: (label, verb) => `${quoted(label)} is no longer there, so I have not done anything. Is there another one you want to ${verb}?`,
@@ -463,6 +473,7 @@ function words({ locale }: Pick<GroundingDeps, "locale">): Words {
   }
   return {
     leftAlone: "Được, tôi giữ nguyên mọi thứ.",
+    otherScreen: "Việc đó làm ở màn hình kia, nên tôi chưa hoàn tác gì ở đây. Bạn nói ở màn hình đó nhé.",
     verb: (verb) => (verb === "remove" ? "bỏ khỏi canvas" : verb === "open" ? "mở" : verb === "group" ? "gom lại" : verb === "select" ? "chọn" : "nói tới"),
     which: (options, verb) => (options.length === 0 ? `Bạn muốn ${verb} mục nào? Bạn bấm vào nó hoặc nói tên nhé.` : `${options.length === 1 ? "Tôi thấy" : "Có thể là"} ${listed(options)}. Bạn muốn ${verb} mục nào?`),
     gone: (label, verb) => `${quoted(label)} không còn ở đó nữa nên tôi chưa làm gì. Bạn có muốn ${verb} mục khác không?`,

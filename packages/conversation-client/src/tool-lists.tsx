@@ -47,9 +47,9 @@ export function ToolLists({ client }: { client: GatewayClient }): ReactElement {
   if (problem !== undefined) return <p className="cc-panel-note">{problem}</p>;
   if (lists === undefined) return <p className="cc-panel-note">{t("widgets.toolLists.loading")}</p>;
 
-  // Each tool by what it does in the reader's language, with its name beside it for anyone matching it to a log. The
-  // description is what the model is told, written for the model and in its language: one click away rather than a
-  // paragraph of instructions under every row, so the list reads as a list of abilities.
+  // Each tool by what it does in the reader's language, so the list reads as a list of abilities. Its name in the program,
+  // for matching it to a log, and what the model is told about it, written for the model and in its language, are one
+  // click away.
   const section = (list: "node" | "agent", title: string, rows: ToolRow[], empty: string): ReactElement => (
     <>
       <h4 className="cc-tool-list-heading">{title}</h4>
@@ -60,13 +60,11 @@ export function ToolLists({ client }: { client: GatewayClient }): ReactElement {
           {rows.map((row) => (
             <li key={row.name}>
               <span className="cc-tool-list-label">{row.label === "" ? row.name : row.label}</span>
-              <code>{row.name}</code>
-              {row.description !== "" && (
-                <details className="cc-tool-why">
-                  <summary>{t("widgets.toolLists.modelNote")}</summary>
-                  <p className="cc-panel-note">{row.description}</p>
-                </details>
-              )}
+              <details className="cc-tool-why">
+                <summary>{t("widgets.toolLists.modelNote")}</summary>
+                <code>{row.name}</code>
+                {row.description !== "" && <p className="cc-panel-note">{row.description}</p>}
+              </details>
             </li>
           ))}
         </ul>

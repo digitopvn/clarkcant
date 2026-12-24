@@ -765,6 +765,9 @@ counts into a number. The graph is data the host owns and checks, built from thr
 | `canvas.track@1` | `track.select` | `selectedId` |
 | `canvas.picks@1` | `picks.select` | `selectedId` |
 
+A state value holds at most 50 list entries. A longer pick (the 51st row of a table) is not written: the parts that follow keep
+the previous pick and the surface says so.
+
 ```json
 {
   "state": { "metric": { "type": "string", "initial": "completed" } },

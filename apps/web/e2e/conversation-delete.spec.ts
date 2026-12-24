@@ -47,7 +47,7 @@ for (const width of [1280, 390]) for (const colorScheme of ["light", "dark"] as 
     await setPolicy(request, "guarded");
     const id = await open(page);
     await say(page, "xoá hội thoại này");
-    const question = page.getByRole("region", {name: "Policy yêu cầu xác nhận xoá"});
+    const question = page.getByRole("region", {name: "Bạn xác nhận xoá nhé?"});
     await expect(question).toBeVisible();
     expect(await question.evaluate((element) => getComputedStyle(element).animationName)).toBe("none");
     await expect(question).toContainText("Không thể Hoàn tác");

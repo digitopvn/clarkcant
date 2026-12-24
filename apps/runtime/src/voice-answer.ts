@@ -28,8 +28,8 @@ export function spokenAnswer(blocks: readonly MessageBlock[], english: boolean):
     if (block.type !== "system-card" || (block.status !== "blocked" && block.status !== "failed")) continue;
     if (block.fields.some(({ value }) => value === MODEL_DATA_CLASS_UNAVAILABLE)) {
       return english
-        ? "I couldn't send this request under your data policy. Check the details in Chat."
-        : "Chính sách dữ liệu của bạn không cho phép gửi yêu cầu này. Hãy xem chi tiết trong cuộc trò chuyện.";
+        ? "I couldn't send this request under your data settings. Check the details in Chat."
+        : "Cài đặt dữ liệu của bạn không cho phép gửi yêu cầu này. Hãy xem chi tiết trong cuộc trò chuyện.";
     }
     return english
       ? "I couldn't finish answering. Your request is in Chat. Check the details there before trying again."

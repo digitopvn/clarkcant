@@ -323,7 +323,7 @@ test("a voice session that expired is said with one next step on the Orb, keeps 
   await expect(rows(page, "attached")).toHaveCount(1);
   voice.fromNode(JSON.stringify({ type: "state", state: "failed", detail: "" }));
   const trouble = page.locator('[data-voice-trouble="ended"]');
-  await expect(trouble.getByRole("alert")).toContainText("đã hết hạn hoặc mất kết nối");
+  await expect(trouble.getByRole("alert")).toContainText("đã hết giờ hoặc mất kết nối");
   await expect(trouble.getByRole("button")).toHaveCount(1);
   await expect(trouble.getByRole("button")).toBeInViewport();
   // The tray offers no second way to start, and does not say Clark is listening.

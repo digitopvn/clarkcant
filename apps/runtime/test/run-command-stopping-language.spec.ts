@@ -14,9 +14,9 @@ describe("a command refused while the node stops", () => {
     refuseNewCommands();
     const english = await runCommand({ command: "echo hi", cwd: process.cwd(), scope: "unconfined" }, { language: "en" });
     expect(english).toMatchObject({ exitCode: null, stdout: "", timedOut: false });
-    expect(english.stderr).toBe("the node is shutting down, so the command was not run; nothing was done");
+    expect(english.stderr).toBe("Clark is shutting down, so the command was not run; nothing was done");
 
     const vietnamese = await runCommand({ command: "echo hi", cwd: process.cwd(), scope: "unconfined" });
-    expect(vietnamese.stderr).toBe("node đang tắt nên lệnh không được chạy; không có gì được thực hiện");
+    expect(vietnamese.stderr).toBe("Clark đang tắt nên lệnh không được chạy; không có gì được thực hiện");
   });
 });

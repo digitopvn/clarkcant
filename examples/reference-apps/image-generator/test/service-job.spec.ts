@@ -234,7 +234,7 @@ describe("the image generator service", () => {
     expect(Buffer.from(read.bytes).equals(renderImage("a red kite over the river"))).toBe(true);
     // Another widget cannot read it by its ref.
     expect(readArtifactRange(broker, { principalId: PRINCIPAL, instanceId: "winst_other", artifactId: ref.artifactId, offset: 0, length: 10 }).ok).toBe(false);
-    expect(notices.join("\n")).toContain(`The package job for ${GENERATE} completed and produced`);
+    expect(notices.join("\n")).toContain(`The package finished ${GENERATE} and made`);
 
     // Every provider request was one the node signed; none was made without the key. Starting the image was the one
     // POST, its prompt in the body (the fake refuses one in the URL); following it and fetching it were reads.

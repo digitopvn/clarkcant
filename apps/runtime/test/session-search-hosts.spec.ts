@@ -218,7 +218,7 @@ const FIXTURES = {
     owner: "host",
     cardId: "card_cmd",
     command: "sessions",
-    title: "Phiên làm việc",
+    title: "Việc và trò chuyện",
     rows: [
       {
         rowId: "conversation:conv_2",

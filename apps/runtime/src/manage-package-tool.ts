@@ -161,7 +161,7 @@ export function createManagePackageTool(deps: ManagePackageToolDeps): ToolDefini
       if (packageId === "") return { text: "Cần packageId; gọi action list để lấy đúng id." };
       const origin = deps.origin?.();
       if (action === "enable_instructions" || action === "disable_instructions") {
-        if (instructions === undefined) return { text: "Node này không bật hướng dẫn từ gói." };
+        if (instructions === undefined) return { text: "Clark không bật hướng dẫn từ gói." };
         const project = typeof params.project === "string" ? params.project.trim() : "";
         if (project === "") return { text: "Cần project: đường dẫn tuyệt đối của thư mục dự án." };
         const outcome = requestPackageInstructions(instructions, {
