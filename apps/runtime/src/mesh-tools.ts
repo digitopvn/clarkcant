@@ -13,14 +13,14 @@ import {
   meshTaskRequestSchema,
 } from "@clarkcant/contracts";
 import type { ToolDefinition } from "@clarkcant/pi-adapter";
-import { getTask, latestMessages, listProjects, messageById } from "@clarkcant/storage";
+import { getTask, latestMessages, messageById } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
 import { heldRevision } from "./delegated-inputs.ts";
 import { ownerHostText } from "./host-text.ts";
 import { workOf } from "./machine-names.ts";
 import { placementOf, placementsIn, reconcileTask } from "./mesh-reconcile.ts";
-import { type MeshClient, type MeshServices, knownMachines, ownerMeshTexts, placeTask } from "./mesh-tasks.ts";
+import { type MeshClient, type MeshServices, knownMachines, ownerMeshTexts, placeTask, projectNames } from "./mesh-tasks.ts";
 import { asksToStop, machineNamed, machinesGivenAsPlace, namesMachine } from "./mesh-words.ts";
 import { ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { stopTaskForPerson } from "./task-stop.ts";
@@ -146,8 +146,7 @@ async function run(deps: MeshToolDeps, params: Record<string, unknown>): Promise
   const machines = knownMachines(services);
   const answered = messageById(conductor.db, conversationId, messageId);
   const asked = answered === undefined ? "" : personTextOf([answered], conductor.nodeId);
-  const projects = listProjects(conductor.db, conductor.nodeId, -1).flatMap(({ name, aliases }) => [name, ...aliases]);
-  const given = machinesGivenAsPlace(asked, machines, projects);
+  const given = machinesGivenAsPlace(asked, machines, projectNames(services));
   const givenNames = given.map((one) => one.label).join(", ");
   if (machine === "") {
     if (given.length > 0) return refuse(`The person named a machine for this: ${givenNames}. Pass it as machine, or ask them which one they want. Tell them if it cannot take the work.`);

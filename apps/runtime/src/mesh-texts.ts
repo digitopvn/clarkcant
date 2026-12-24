@@ -137,7 +137,7 @@ const VI: MeshTexts = {
       case "DATA_CLASS":
         return `Việc này có thông tin nhạy cảm hơn mức được gửi sang ${label}.`;
       case "DATA_KEPT_HERE":
-        return `Bạn đã yêu cầu giữ dữ liệu trên máy này, nên không gửi sang ${label}.`;
+        return `Bạn đã yêu cầu giữ dữ liệu trên máy này, nên không gửi sang ${label}. Nếu bạn đổi ý, hãy nói: cứ gửi sang ${label}.`;
       case "ARTIFACT_CHANGED":
         return "Tệp cần gửi không còn đúng bản đã được duyệt.";
       case "SUMMARY_STALE":
@@ -289,7 +289,7 @@ const EN: MeshTexts = {
       case "DATA_CLASS":
         return `This carries information more sensitive than may be sent to ${label}.`;
       case "DATA_KEPT_HERE":
-        return `You asked to keep your data on this machine, so nothing is sent to ${label}.`;
+        return `You asked to keep your data on this machine, so nothing is sent to ${label}. If you change your mind, say: you can send it to ${label}.`;
       case "ARTIFACT_CHANGED":
         return "A file to be sent is no longer the version that was approved.";
       case "SUMMARY_STALE":
