@@ -331,6 +331,7 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `canvas.back` | Quay lại mục đã xem trước đó |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước. `canvasItemIds` có thể nói rõ các mục cần nhóm hoặc chọn, thay cho lựa chọn hiện tại hay lời nói. |
 | `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. Chỉ con người mới yêu cầu được. |
+| `canvas.undo` | Hoàn tác thay đổi gần nhất trên canvas. Chỉ con người mới yêu cầu được. |
 | `lens.open`, `lens.close` | Đánh số mọi thứ đang thấy có thể mang số, và cất các số đi. Dùng được cả trong hội thoại, không cần canvas. |
 | `lens.choose` | Lấy `lensNumbers` làm toàn bộ lựa chọn cho nhóm số mà `lensId` chỉ tới. |
 | `lens.divide` | Đặt chín ô có số lên một thứ không có phần nào bên trong để đánh số: thứ đang được chọn, hoặc đúng một số trong `lensNumbers` của `lensId`. Hai trường này có cả hai hoặc không có trường nào. |
@@ -404,6 +405,16 @@ phút khi câu hỏi về câu đó còn chờ trả lời, và không bao giờ
 `asking`, câu trả lời là một câu hỏi về đúng thứ còn thiếu, và một câu đáp như "số 2" hoặc "ảnh số 2" sẽ làm tiếp câu ban đầu. Chỉ lời đáp
 nói đúng cái nào mới được coi là câu trả lời: "đừng xóa ảnh núi" hay "gửi ảnh núi cho Nam" là câu mới, và câu hỏi được bỏ đi. Với `gone`,
 thứ đó không còn hoặc đã đổi, và không có gì khác được dùng thay cho nó.
+
+**Khi không chỉ vào đâu.** Một yêu cầu trọn câu cho canvas cũng có thể gọi thứ cần làm bằng tên ("xóa ảnh biển"), bằng thứ tự
+hoặc kích thước ("mở cái thứ ba", "xóa ảnh to nhất"), bằng một góc, bằng thứ nằm cạnh nó ("ảnh bên cạnh cái này"), hoặc bằng
+"nó" và "cái còn lại". Mọi từ trong tên phải khớp với thứ đó, nên câu nói về chuyện khác vẫn tới Clark. Chỉ con người mới bỏ
+được mục khỏi canvas hoặc hoàn tác, nên Clark được dặn chỉ cách làm thay vì tự thử.
+
+**Khi đổi ý.** Trong câu "xóa cái bên trái, à nhầm, cái bên phải", chỉ cái sau cùng là cái cần xóa. "Thôi khỏi" hoặc "never
+mind" ở cuối câu giữ nguyên mọi thứ. Trong hai phút sau khi một câu làm canvas thay đổi, "hoàn tác" hoặc "undo" trong cùng
+cuộc trò chuyện sẽ trả lại như trước, còn "à không, cái bên phải" thì trả lại rồi làm với đúng cái đó: intent khi ấy có thêm
+`canvasInstead: true`. Vào lúc khác, hãy nói "hoàn tác trên canvas" hoặc "undo on the canvas".
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
 những thứ ấy. Lời nhận xét không nhờ làm gì, như "cái này khó thật", cho Clark biết đang chọn gì mà không giới hạn câu trả
@@ -1089,6 +1100,10 @@ Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài
   trả lời của Clark. Phần trích dẫn, khối mã và văn bản dán vào trong tin nhắn không phải lời chủ máy; văn bản đi kèm yêu
   cầu dịch, tóm tắt hoặc trả lời nó cũng vậy. Khi tự học chưa bật, chủ máy còn phải yêu cầu nhớ. "Đừng nhớ điều này" áp
   dụng cho chính tin nhắn đó, và nếu nói ngay sau một tin nhắn thì cho cả tin trước: ghi nhớ vừa giữ từ đó bị xoá.
+- **Quên bằng cách nói đó là chuyện gì.** "Quên chuyện mình thích trà đi", "xóa ghi nhớ về trà" hay "forget that I like tea",
+  nói hoặc gõ, sẽ xóa đúng một ghi nhớ nói đủ những điều đó, và câu trả lời cho thấy ghi nhớ nào. Khi có thể là nhiều ghi
+  nhớ thì chưa xóa gì, và các ghi nhớ ấy được nêu ra. Chỉ một từ chung chung ("quên chuyện deadline đi") thì được hỏi lại trước.
+  Đây là câu trả lời của chính node cho người dùng: không hỏi mô hình nào, và Clark không xóa được ghi nhớ.
 - **Không bao giờ giữ mật khẩu hay khoá.** `remember` cắt bỏ chúng trước khi lưu. Tự học, Cài đặt và tệp nhập bỏ cả câu,
   và cũng làm vậy với địa chỉ email, số điện thoại hoặc thư mục riêng. Mật khẩu nói bằng lời thường ("mã PIN của tôi là
   ...") bị `remember` và tự học từ chối; Cài đặt và tệp nhập chỉ nhận ra theo hình dạng.

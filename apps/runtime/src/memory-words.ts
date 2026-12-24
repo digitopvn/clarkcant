@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { containsSecretShape, redactSecrets } from "@clarkcant/contracts";
+import { containsSecretShape, foldRecallText, redactSecrets, withoutCourtesies } from "@clarkcant/contracts";
 
 /**
  * How two sentences are compared, and which ones may never become something Clark remembers.
@@ -210,6 +210,62 @@ export function asksNotToKeep(message: string): "this" | "before" | undefined {
   const at = Math.min(...ASKED_NOT_TO.map((pattern) => pattern.exec(text)?.index ?? Infinity));
   if (at === Infinity) return undefined;
   return text.slice(0, at).split(/\s+/u).filter(Boolean).length <= LEADING_WORDS ? "before" : "this";
+}
+
+/** Something said to be forgotten in so many words, not only pointed at: "quên chuyện mình thích trà đi", "forget that I like tea". */
+export interface ForgetRequest {
+  /** What it is about, in the person's words. */
+  about: string;
+  /** Whether it can only be meant for what Clark remembers. "Forget about the deadline" is also said to somebody who worries. */
+  explicit: boolean;
+  /** Whether the message asks for nothing besides. */
+  whole: boolean;
+}
+
+const HELPING = "(?:(?:giúp|hộ|giùm|dùm|cho) (?:mình|tôi|tui|em|anh|chị) )?";
+const MATTER = "(?:cái )?(?:chuyện|điều|việc|vụ)(?: là| rằng)?";
+const NOTE = "(?:cái |mục |điều |những điều |các )*(?:ghi nhớ|ghi chú|(?:mà )?(?:bạn |em |clark )?(?:đã |đang )?(?:ghi )?nhớ)";
+const FORGETTING: readonly { explicit: boolean; said: RegExp }[] = [
+  { explicit: true, said: new RegExp(`^(?:xóa|xoá|bỏ|gỡ|quên) ${HELPING}${NOTE} (?:về|là|rằng|nói (?:về|là|rằng))(?: ${MATTER})? (.+)$`, "u") },
+  { explicit: true, said: new RegExp(`^(?:xóa|xoá|bỏ|gỡ) ${HELPING}(?:${MATTER} )?(.+?)(?: ra)? khỏi (?:bộ|trí) nhớ$`, "u") },
+  { explicit: true, said: new RegExp(`^(?:đừng|không cần|khỏi|khỏi cần) (?:ghi )?nhớ (?:${MATTER}|là|rằng|về) (.+?)(?: nữa)?$`, "u") },
+  { explicit: true, said: /^(?:delete|remove|erase|drop|forget) (?:the |my |your |that |any )?(?:memory|memories|note|notes) (?:about|that|of|on|saying|saying that) (.+)$/u },
+  { explicit: true, said: /^(?:delete|remove|erase|take|drop) (.+?) (?:from|out of) (?:your |the )?memory$/u },
+  { explicit: true, said: /^(?:stop remembering|(?:don't|do not) remember|forget (?:what|everything|anything) you (?:remember|know) about) (?:that )?(.+?)(?: any ?more)?$/u },
+  { explicit: true, said: /^forget that ((?:i|i'm|i've|we|we're|my|our) .+)$/u },
+  { explicit: false, said: new RegExp(`^quên ${HELPING}(?:${MATTER}|rằng|là|về) (.+)$`, "u") },
+  { explicit: false, said: /^forget (?:about )?(.+)$/u },
+];
+const withoutMarks = (text: string): string => text.normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
+/** The same patterns for a sentence typed without a single mark. */
+const FORGETTING_PLAIN = FORGETTING.map(({ explicit, said }) => ({ explicit, said: new RegExp(withoutMarks(said.source), "u") }));
+/** Only pointed at: which one that is, the conversation says (`asksNotToKeep`). */
+const ONLY_POINTED = /^(?:này|nay|do|day|đó|đấy|ấy|kia|vừa|nãy|lúc nãy|this|that|it|what|those|these)(?=$|[\s,.;!])/u;
+
+export function forgetRequest(message: string): ForgetRequest | undefined {
+  if (message.length > SENTENCE_MAX_CHARS || isQuestion(message)) return undefined;
+  const [first = "", ...rest] = visibleText(message).split(/(?<=[^\s,.;!])[,.;!]+(?=\s|$)/u).map((part) => withoutCourtesies(part)).filter((part) => part !== "");
+  // The words before a comma can be only the lead: "Clark ơi, quên chuyện …".
+  const said = memoryKey(first).replaceAll("’", "'");
+  for (const { explicit, said: pattern } of withoutMarks(said) === said ? FORGETTING_PLAIN : FORGETTING) {
+    const about = pattern.exec(said)?.[1];
+    if (about === undefined) continue;
+    return ONLY_POINTED.test(about) || wordsOf(about).about.size === 0 ? undefined : { about, explicit, whole: rest.length === 0 };
+  }
+  return undefined;
+}
+
+/** How many of the words that say what a request is about there are, and whether the note says every one of them. */
+export function saysAllOf(about: string, note: string): { words: number; all: boolean } {
+  const asked = wordsOf(about).about;
+  const whole = wordsOf(note).about;
+  if ([...asked].every((word) => whole.has(word))) return { words: asked.size, all: asked.size > 0 };
+  // Typed without the marks, as many people do. With one mark in it, a word is only ever the word it says.
+  if (foldRecallText(about) !== memoryKey(about)) return { words: asked.size, all: false };
+  const plain = new Set([...COMMON].map(foldRecallText));
+  const bare = [...asked].filter((word) => !plain.has(word));
+  const folded = new Set([...whole].map(foldRecallText));
+  return { words: bare.length, all: bare.length > 0 && bare.every((word) => folded.has(word)) };
 }
 
 /** Whether somebody asked for something to be remembered, asked for it not to be, or said neither. */

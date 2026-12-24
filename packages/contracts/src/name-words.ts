@@ -63,6 +63,11 @@ function past(tokens: readonly Token[], at: number, among: readonly (readonly st
   return from;
 }
 
+/** Where each word of a sentence stands in it, one for one with its tokens. */
+const spansOf = (said: string) => Array.from(said.matchAll(/[\p{L}\p{N}\p{M}]+/gu), (match) => [match.index, match.index + match[0].length] as const);
+
+const BEFORE_A_REQUEST = [...ANSWERED, ...POLITE_BEFORE].sort((a, b) => b.length - a.length);
+
 export function readNameRequest(text: string): NameRequest | undefined {
   if (text.length > 160) return undefined;
   if (LISTED.test(foldRecallText(text).replace(/^(?:clark oi|nay clark|hey clark|ok|cho (?:toi|minh) hoi) /, "").replace(/ (?:vay|the|a|nhe|nha|roi|please|now)$/, ""))) {
@@ -82,7 +87,7 @@ export function readNameRequest(text: string): NameRequest | undefined {
     else if (everywhere > 0) place ??= "everywhere";
     to -= length;
   }
-  let at = past(tokens, 0, [...ANSWERED, ...POLITE_BEFORE].sort((a, b) => b.length - a.length));
+  let at = past(tokens, 0, BEFORE_A_REQUEST);
   const only = taken(tokens, at, ONLY);
   at += only;
   if (at >= to) return only > 0 && place === "here" ? { ask: "here", meant: "just" } : undefined;
@@ -170,7 +175,7 @@ export interface NameCorrection {
 export function readNameCorrection(text: string): NameCorrection | undefined {
   const said = text.normalize("NFC");
   const tokens = tokensOf(said);
-  const spans = Array.from(said.matchAll(/[\p{L}\p{N}\p{M}]+/gu), (match) => [match.index, match.index + match[0].length] as const);
+  const spans = spansOf(said);
   if (said.length > 200 || said.includes("?") || spans.length !== tokens.length) return undefined;
   let at = 0;
   let corrected = false;
@@ -210,4 +215,16 @@ export function readNameCorrection(text: string): NameCorrection | undefined {
   const [from] = spans[at]!;
   const [, end] = spans[to - 1]!;
   return { name: said.slice(from, end), corrected };
+}
+
+/** A sentence in its own letters, without the courtesies and hesitations around what it says. */
+export function withoutCourtesies(text: string): string {
+  const said = text.normalize("NFC");
+  const tokens = tokensOf(said);
+  const spans = spansOf(said);
+  if (spans.length !== tokens.length) return said.trim();
+  const from = past(tokens, 0, BEFORE_A_REQUEST);
+  let to = tokens.length;
+  for (let length = endingWith(tokens, from + 1, to, POLITE_AFTER); length > 0; length = endingWith(tokens, from + 1, to, POLITE_AFTER)) to -= length;
+  return from >= to ? "" : said.slice(spans[from]![0], spans[to - 1]![1]);
 }

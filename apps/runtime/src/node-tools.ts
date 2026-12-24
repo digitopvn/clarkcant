@@ -1639,7 +1639,8 @@ export function createRememberTool(input: {
       "remember by yourself in Settings. Write it in the " +
       "user's own words and language: a note that is not something they said is refused. Secrets " +
       "are removed before it is stored. Everything stored is listed in the app's Memory tab, where the " +
-      "user can read it and delete it.",
+      "user can read it and delete it. You cannot forget a note yourself. The user can, by saying or typing " +
+      "“quên chuyện …” or “forget that …” with what it is about.",
     parameters: {
       type: "object",
       additionalProperties: false,
