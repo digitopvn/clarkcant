@@ -264,11 +264,19 @@ export async function previewReadmeDraft(
       if (!blob.ok) return unavailable;
       sources.push({ filename: ref.filename, digest: ref.sha256, bytes: blob.bytes });
     }
-    const plan = planReadmeImages(checkpoint.before, sources, draft.request.beside);
     const [readme, ...assets] = review.card.files;
     if (readme?.path !== "README.md" || assets.length !== drawn.length) return unavailable;
     const added = new Set(readme.hunks.flatMap(({ lines }) =>
       lines.filter((line) => line.kind === "add").map((line) => line.text)));
+    // A draft made before more gallery names were known may use another folder. The reviewed files say which.
+    const plan = [false, true].flatMap((earlier) => {
+      try {
+        return planReadmeImages(checkpoint.before, sources, draft.request.beside, earlier);
+      } catch {
+        return [];
+      }
+    }).find(({ images }) => images.every(({ path }, index) => assets[index]?.path === path));
+    if (!plan) return unavailable;
     const images = [];
     for (const [index, { path, alt }] of plan.images.entries()) {
       if (assets[index]?.path !== path || !added.has(`![${alt}](${path})`)) return unavailable;
