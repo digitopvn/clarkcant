@@ -17,6 +17,7 @@ import {
 } from "./composition-view.ts";
 import { readEditDates } from "./edit-dates.ts";
 import { givenIn, withGivenEdit } from "./given-values.ts";
+import { isRounded } from "./stated-data.ts";
 import { pressWidgetBinding } from "./widget-perform-tool.ts";
 
 /**
@@ -112,6 +113,11 @@ export function createEditViewTool(deps: EditViewToolDeps): ToolDefinition {
 
       const needsEdit = action === "preview" || action === "propose" || action === "edit";
       if (needsEdit && (typeof params.edit !== "object" || params.edit === null || Array.isArray(params.edit))) return { text: `${action} needs "edit". Nothing was changed.` };
+      const cells = needsEdit ? (params.edit as { cells?: unknown }).cells : undefined;
+      const [rounded] = Object.entries(typeof cells === "object" && cells !== null ? cells : {}).find(([, value]) => isRounded(value)) ?? [];
+      if (rounded !== undefined) {
+        return { text: `Not done: ${inertLine(rounded)} has more digits than a number keeps exactly, so another number would be written. A field of text holds it, copied as it stands. Nothing was changed.` };
+      }
       const locale = services.conductor.locale?.(owner) ?? "vi";
       const dated = needsEdit ? readEditDates(view.spec, params.edit, locale) : undefined;
       if (dated?.ok === false) return { text: `Not done: ${inertLine(dated.problem)}. Nothing was changed.` };

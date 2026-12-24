@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { basename, join } from "node:path";
+import { join, win32 } from "node:path";
 
 import { isWithinRoot } from "./path-roots.ts";
 import { type Instant, nowInstant } from "@clarkcant/contracts";
@@ -40,10 +40,16 @@ export function sessionsDirectory(dataDir: string): string {
 /**
  * Where a session's file is now. Its path is as it was when the session began, so a node whose folder was moved, or
  * restored into another one, has the file in its own. The answer is never outside this node's own folder.
+ *
+ * The path may be another system's. Windows's rules part it at a slash, a backslash and a drive letter, and a session's
+ * file has none of them in its name. A path that names no file is the folder itself, which cannot be read or removed as
+ * a file, so whoever clears it up says that it could not.
  */
 export function sessionFileHere(dataDir: string, path: string): string {
   const directory = sessionsDirectory(dataDir);
-  return isWithinRoot(directory, path) ? path : join(directory, basename(path));
+  if (isWithinRoot(directory, path)) return path;
+  const name = win32.basename(path);
+  return name === ".." ? directory : join(directory, name);
 }
 
 export function ensureSessionsDirectory(dataDir: string): string {

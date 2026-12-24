@@ -162,6 +162,13 @@ describe("the release suite's judge", () => {
     expect(judged().findings).toEqual([]);
   });
 
+  it("reads in which conversation each piece of work was asked for", () => {
+    db.exec("INSERT INTO conversations SELECT 'conv_2', home_node_id, title, created_at, updated_at FROM conversations WHERE conversation_id = 'conv_1'");
+    db.exec("UPDATE tasks SET conversation_id = 'conv_2' WHERE task_id = 'task_review'");
+    const { done } = readNode(join(dir, "node"));
+    expect(new Set(done.map(({ kind, conversationId }) => `${kind} ${conversationId}`))).toEqual(new Set(["code conv_1", "review conv_2", "image conv_1"]));
+  });
+
   it("fails on a request nothing was done about", () => {
     db.prepare("DELETE FROM tasks WHERE task_id = 'task_review'").run();
     only("never-done", REVIEW);

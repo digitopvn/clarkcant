@@ -62,28 +62,45 @@ function writingsOf(digits: string): string[] {
   return readings;
 }
 
-function numbersIn(text: string): number[] {
+/** A number somebody wrote, with the words right before and after it when it is a small one that can count something. */
+interface WrittenNumber {
+  value: number;
+  counts?: { before: string; after: string };
+}
+
+/** The word of a label in front of a number, as in "số đêm: 2". In "3 đêm 2 phòng" it belongs to the number before it. */
+const WORD_BEFORE = /(?<!\d[ \t]*)(?<!\p{L})(\p{L}+)[ \t]*:?[ \t]*$/u;
+const WORD_AFTER = /^[ \t]*(\p{L}+)/u;
+
+function numbersIn(text: string): WrittenNumber[] {
   const written = text.normalize("NFC").toLowerCase().replace(/[\u00a0\u202f]/gu, " ")
     .replace(WORDED, (word) => NUMBER_WORDS[word] ?? word).replace(FIVE, "5");
-  const found: number[] = [];
+  const found: WrittenNumber[] = [];
+  const add = (values: readonly number[]): void => void found.push(...values.map((value) => ({ value })));
   let before: { end: number; value: number; times: number } | undefined;
   for (const match of written.matchAll(NUMBER)) {
     const [whole, digits = "", percent, scale, more, half, apart] = match;
     const readings = readingsOf(digits);
-    found.push(...readings);
-    if (percent !== undefined) found.push(...readings.map((value) => value / 100));
+    if (/^\d{1,2}$/u.test(digits) && percent === undefined && scale === undefined) {
+      const counts = {
+        before: foldRecallText(WORD_BEFORE.exec(written.slice(Math.max(0, match.index - 40), match.index))?.[1] ?? ""),
+        after: foldRecallText(WORD_AFTER.exec(written.slice(match.index + digits.length, match.index + 40))?.[1] ?? ""),
+      };
+      found.push(...readings.map((value) => ({ value, counts })));
+    } else add(readings);
+    if (percent !== undefined) add(readings.map((value) => value / 100));
     let last: typeof before;
     if (scale !== undefined) {
       const times = timesOf(scale);
       const extra = half === undefined ? (more === undefined ? 0 : Number(more) / 10 ** more.length) : 0.5;
       const scaled = readings.map((value) => (value + extra) * times);
-      found.push(...scaled, ...(extra === 0 ? [] : readings.map((value) => value + extra)));
-      if (apart !== undefined) found.push(...readings.map((value) => (value + Number(apart) / 10 ** apart.length) * times));
+      add([...scaled, ...(extra === 0 ? [] : readings.map((value) => value + extra))]);
+      if (apart !== undefined) add(readings.map((value) => (value + Number(apart) / 10 ** apart.length) * times));
       const [value] = scaled;
       if (value !== undefined) {
         // "2 triệu 500 nghìn" is one amount said in two parts.
         const sum = before !== undefined && before.times > times && written.slice(before.end, match.index).trim() === "" ? before.value + value : value;
-        if (sum !== value) found.push(sum);
+        if (sum !== value) add([sum]);
         last = { end: match.index + whole.length, value: sum, times };
       }
     }
@@ -130,22 +147,32 @@ function saidFrom(said: readonly string[], start: number, asked: readonly string
   return false;
 }
 
+/** The words, folded, that name a column, and those that name the other things its table counts. */
+export interface CountedIn {
+  own: ReadonlySet<string>;
+  others: ReadonlySet<string>;
+}
+
 /** One thing somebody wrote: a message, or a file they gave. */
 export interface WrittenText {
-  holds: (value: CellValue, type: ColumnType) => boolean;
+  /** With `counted`, the 2 of "2 phòng" is the rooms of a table that counts rooms, and not its nights. */
+  holds: (value: CellValue, type: ColumnType, counted?: CountedIn) => boolean;
 }
+
+const countsAnother = ({ counts }: WrittenNumber, { own, others }: CountedIn): boolean =>
+  counts !== undefined && others.has(counts.after) && !own.has(counts.after) && !own.has(counts.before);
 
 /** `at` is when it was written: a day said without its year is one of that year, the one before or the one after. */
 export function writtenText(text: string, locale: WrittenDateLocale, at?: string): WrittenText {
-  let numbers: number[] | undefined;
+  let numbers: WrittenNumber[] | undefined;
   let words: { said: string[]; places: Map<string, number[]> } | undefined;
   let days: { written: string[]; order: DateOrder | undefined } | undefined;
-  const holdsNumber = (value: number) => {
+  const holdsNumber = (value: number, counted: CountedIn | undefined) => {
     numbers ??= numbersIn(text);
     // A cost is often kept as a negative amount, and nobody says "minus" for one.
     const size = Math.abs(value);
     // Only what counting in binary leaves: a đồng more on two billion is another amount.
-    return numbers.some((entry) => Math.abs(entry - size) <= 1e-14 * Math.max(1, size));
+    return numbers.some((entry) => Math.abs(entry.value - size) <= 1e-14 * Math.max(1, size) && (counted === undefined || !countsAnother(entry, counted)));
   };
   const holdsWords = (value: string) => {
     if (words === undefined) {
@@ -174,8 +201,8 @@ export function writtenText(text: string, locale: WrittenDateLocale, at?: string
     });
   };
   return {
-    holds: (value, type) => {
-      if (typeof value === "number") return holdsNumber(value);
+    holds: (value, type, counted) => {
+      if (typeof value === "number") return holdsNumber(value, counted);
       if (typeof value !== "string") return false;
       return type === "date" && isIsoDay(value) ? holdsDay(value) : holdsWords(value);
     },

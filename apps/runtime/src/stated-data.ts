@@ -162,7 +162,7 @@ function readOne(name: string, value: unknown): StatedDataset | string {
 }
 
 /** A whole number this long was rounded when the call was read. One written with zeros, such as 6e23, was not. */
-const isRounded = (cell: StatedCell | undefined): boolean =>
+export const isRounded = (cell: unknown): boolean =>
   typeof cell === "number" && Number.isInteger(cell) && !Number.isSafeInteger(cell) && String(Math.abs(cell)).replace(/e.*$|0+$|\./gu, "").length > 15;
 
 function cellProblem(cell: unknown): string | undefined {

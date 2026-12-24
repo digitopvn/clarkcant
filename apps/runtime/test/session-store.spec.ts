@@ -21,6 +21,7 @@ import {
   listSessions,
   redactRegisteredSession,
   registerSessionFile,
+  sessionFileHere,
   sessionsDirectory,
   summariseSessions,
 } from "../src/session-store.ts";
@@ -109,6 +110,26 @@ describe("registering a transcript", () => {
     // Re-registering the same session must not rewind what has already been ingested.
     expect(again.record.ingestCursor).toBe(12);
     expect(listSessions(deps)).toHaveLength(1);
+  });
+});
+
+describe("a path written down before the folder was moved", () => {
+  it.each([
+    ["C:\\Users\\an\\.clarkcant\\sessions\\a.jsonl", "a.jsonl"],
+    ["C:a.jsonl", "a.jsonl"],
+    ["\\\\may-nha\\clark\\sessions\\a.jsonl", "a.jsonl"],
+    ["/home/an/.clarkcant/sessions/a.jsonl", "a.jsonl"],
+    // No file is named, so it is the folder itself, which cannot be read or removed as one.
+    ["C:\\clark\\sessions\\..", "."],
+    ["/home/an/.clarkcant/..", "."],
+    ["C:\\", "."],
+  ])("%s is %s in this node's own folder", (path, name) => {
+    expect(sessionFileHere(dir, path)).toBe(join(sessionsDirectory(dir), name));
+  });
+
+  it("stays as it is when it is in that folder already", () => {
+    const path = join(sessionsDirectory(dir), "a.jsonl");
+    expect(sessionFileHere(dir, path)).toBe(path);
   });
 });
 

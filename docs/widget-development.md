@@ -899,8 +899,9 @@ than a page can redo while a person drags.
   "From the person" is checked on the node: Clark may say it only of a value that is in the person's own messages in the
   conversation, in a text, CSV or PDF file they sent there, or that they typed into a surface. Numbers count in either
   language's style ("1.200.000", "1,200,000", "1,2 triệu"). A name counts when it was said as a name, not when its words
-  stand apart in a text, and a day said without a year counts for the year around it. Any other value is kept and marked as assumed, value by value,
-  and `edit_view` says which. What a reply or a program wrote is no evidence, and a picture or recording cannot be read as one.
+  stand apart in a text, and a day said without a year counts for the year around it. In a table that counts rooms and nights,
+  the 2 of "2 phòng" is the rooms and not the nights. Any other value is kept and marked as assumed, value by value,
+  and `edit_view` says which. It refuses a whole number with more digits than a number keeps exactly. What a reply or a program wrote is no evidence, and a picture or recording cannot be read as one.
   "From a file" is looked up in the text of that file: the one `source` names, or else the files the person sent there. A
   value that does not stand in it is assumed. When there is no such text here to look in, as for a spreadsheet, a picture
   or a file that was not sent, the node marks the values `stated` and the surface says that this is what Clark says. A

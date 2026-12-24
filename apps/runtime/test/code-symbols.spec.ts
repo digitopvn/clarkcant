@@ -281,4 +281,9 @@ describe("the example that points at code from an editor or a shell", () => {
     expect(await run("src/user.ts", "1-900")).toEqual({ code: 1, out: "src/user.ts has no line 900.\n" });
     expect(messagesSince(node.db, conversationId, 0)).toHaveLength(1);
   });
+
+  it("counts a byte order mark as no part of the first line, as the node does", async () => {
+    writeFileSync(join(node.project, "src/user.ts"), `\uFEFF${FIRST.join("\r\n")}\r\n`);
+    expect(await run("src/user.ts", "1-3", "getUserId")).toEqual({ code: 0, out: "Clark has getUserId for 10 minutes.\n" });
+  });
 });

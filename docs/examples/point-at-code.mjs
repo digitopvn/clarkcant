@@ -58,9 +58,10 @@ const { suggestions } = await ask("GET", `/composer/suggestions?trigger=@&q=${en
 const projects = suggestions.filter(({ ref }) => ref?.kind === "project" && ref.label === folder);
 if (projects.length !== 1) stop(projects.length === 0 ? `Clark does not know a project called ${folder} yet.` : `Clark knows ${projects.length} projects called ${folder}.`);
 
-// The digest of exactly those lines, joined by a line feed and without one at the end. If they change before Clark uses
-// them, Clark says so. `commit:<whole commit id>` works too, for an editor that shows a commit.
-const lines = readFileSync(file, "utf8").split(/\r?\n/).slice(from - 1, to);
+// The digest of exactly those lines, joined by a line feed and without one at the end. A byte order mark is no part of the
+// first one, and TextDecoder leaves it out. If they change before Clark uses them, Clark says so. `commit:<whole commit id>`
+// works too, for an editor that shows a commit.
+const lines = new TextDecoder().decode(readFileSync(file)).split(/\r?\n/).slice(from - 1, to);
 if (lines.length !== to - from + 1) stop(`${path} has no line ${to}.`);
 
 const { reference } = await ask("POST", "/workspace/references", {
