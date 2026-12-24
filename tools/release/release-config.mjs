@@ -33,12 +33,24 @@
 /** The tag every release gets. The widget tooling's own tags (`widget-tooling-v*`) never match it. */
 export const TAG_FORMAT = "v${version}";
 
+/** The tag of a version. */
+export function tagOf(version) {
+  return TAG_FORMAT.replace("${version}", version);
+}
+
 /** The prerelease identifier of the beta channel. */
 export const BETA_PRERELEASE = "beta";
 
+/**
+ * `dev` names no semantic-release channel. semantic-release keeps the channel of a published version in a git note
+ * beside its tag (`refs/notes/semantic-release-v<version>`), and leaves out a tag whose note does not name the branch's
+ * channel: with `channel: "beta"` and no note it plans `-beta.1` again after `-beta.1` was published. Clark reads the
+ * channel from the version itself (`isPrerelease` in `notes-data.mjs`), so the tag alone is the record of a release and
+ * there is no second ref that could be missing or disagree. `test/publish.test.mjs` proves the sequence.
+ */
 export const BRANCHES = [
   { name: "main" },
-  { name: "dev", channel: "beta", prerelease: BETA_PRERELEASE },
+  { name: "dev", channel: false, prerelease: BETA_PRERELEASE },
 ];
 
 /** Release-affecting scope: a commit of any type with this scope releases a patch. */
@@ -111,7 +123,7 @@ export const NOTES_GENERATOR_OPTIONS = { preset: PRESET, presetConfig: { types: 
  *
  * Only the analyzer and the notes generator are loaded: planning computes a version and notes and changes nothing.
  * No plugin that tags, pushes, publishes to npm or creates a GitHub Release is configured, so even a run without
- * `dryRun` could not publish. Publishing is added with the signed artifact stages (see `docs/releases.md`).
+ * `dryRun` could not publish. `publish.mjs` publishes a planned beta, in a job of its own (see `docs/releases.md`).
  *
  * `repositoryUrl` is the local checkout: semantic-release reads tags and notes from it and never needs a token.
  */

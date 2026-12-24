@@ -25,10 +25,11 @@ import { Writable } from "node:stream";
 import semanticRelease from "semantic-release";
 
 import { compareReleaseVersions, releaseHistorySchema } from "../../packages/contracts/src/release-notes.ts";
+import { annotateFailure, writeSummary } from "./actions.mjs";
 import { RELEASE_NOTES_PATH, readClarkVersion } from "./clark-version.mjs";
-import { REPO_ROOT, buildHistory, resolveCommit, tagOf } from "./history.mjs";
+import { REPO_ROOT, buildHistory, resolveCommit } from "./history.mjs";
 import { BASELINE_VERSION, releaseHistory } from "./notes-data.mjs";
-import { planOptions } from "./release-config.mjs";
+import { planOptions, tagOf } from "./release-config.mjs";
 
 /** The commit the committed baseline record ends at, which is where the baseline tag belongs; `undefined` if unreadable. */
 function baselineCommit(repoRoot) {
@@ -60,12 +61,6 @@ function writeOutputs(values) {
   const path = process.env.GITHUB_OUTPUT;
   if (path === undefined || path === "") return;
   appendFileSync(path, Object.entries(values).map(([key, value]) => `${key}=${value}\n`).join(""));
-}
-
-function writeSummary(markdown) {
-  const path = process.env.GITHUB_STEP_SUMMARY;
-  if (path === undefined || path === "") return;
-  appendFileSync(path, `${markdown}\n`);
 }
 
 export async function plan({ repoRoot = REPO_ROOT, out }) {
@@ -138,7 +133,7 @@ export async function plan({ repoRoot = REPO_ROOT, out }) {
       `### Release plan: ${planned.tag} (${planned.channel}, ${planned.type})`,
       "",
       `Previous: ${planned.previousVersion ?? "none"} · range ${planned.commitRange.from ?? "first commit"}..${planned.commitRange.to}`,
-      `${record.entries.length} entries${record.omittedEntries > 0 ? `, ${record.omittedEntries} more counted` : ""}. Nothing was tagged or published.`,
+      `${record.entries.length} entries${record.omittedEntries > 0 ? `, ${record.omittedEntries} more counted` : ""}. Planning tags and publishes nothing.`,
       "",
       record.notes,
     ].join("\n"),
@@ -156,12 +151,7 @@ if (process.argv[1] !== undefined && fileURLToPath(import.meta.url) === resolve(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     process.stderr.write(`release plan failed: ${message}\n`);
-    if (process.env.GITHUB_ACTIONS === "true") {
-      // An annotation puts the reason on the run's page, not only in the log.
-      const escaped = message.replaceAll("%", "%25").replaceAll("\r", "%0D").replaceAll("\n", "%0A");
-      process.stdout.write(`::error title=Release plan failed::${escaped}\n`);
-      writeSummary(`### Release plan failed\n\n${message}`);
-    }
+    annotateFailure("Release plan failed", message);
     process.exitCode = 1;
   }
 }

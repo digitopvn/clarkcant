@@ -1,9 +1,10 @@
 name: Release
 
-# Plans the next ClarkCant release and checks that the planned build holds together. It publishes nothing.
+# Plans the next ClarkCant release, checks that the planned build holds together and, on `dev` only, publishes it as a
+# source beta: a tag and a GitHub prerelease with the generated notes. A run on `main` publishes nothing.
 #
 # The release contract is in docs/releases.md: Conventional Commits decide the version (tools/release/release-config.mjs),
-# `main` releases stable versions and `dev` releases `-beta.N` prereleases, and every build embeds the release history it
+# `main` plans stable versions and `dev` plans `-beta.N` prereleases, and every build embeds the release history it
 # belongs to (apps/runtime/release-notes.json, checked by packages/contracts/src/release-notes.ts).
 #
 # What runs today:
@@ -12,13 +13,16 @@ name: Release
 #     and uploads plan.json and notes.md. A push that releases nothing (docs, tests, chores, CI) is a successful no-op.
 #   - quality gate: when the plan releases something, stamps the planned version and history into this checkout's
 #     manifests and release record (never committed back) and runs the repository's full verification on it.
+#   - publish beta: when both passed for a `-beta.N` prerelease on `dev`, tags the planned commit and creates the
+#     prerelease (tools/release/publish.mjs). It attaches no file. Running it again for the same commit changes nothing.
 #
-# What does not exist yet, deliberately, so this workflow cannot tag, sign or publish anything:
+# What does not exist yet, deliberately, so this workflow cannot build, sign or ship an installer or a stable release:
 #   - per-OS packaging (Windows, macOS, Linux/Omarchy), decided by docs/research/adr-004-desktop-packaging.md;
 #   - signing and notarization (docs/release-signing.md lists the credentials and the TEST-before-PROD order);
-#   - creating the tag and the GitHub release, and the update feeds an update service would read.
-# No job here has write permission, an environment, or a secret. Adding any of those stages is a reviewed change to
-# this file, gated by a protected environment.
+#   - stable releases from `main`, and the update feeds an update service would read.
+# `publish beta` is the only job with write permission (`contents`). It hands its token to one step, and no checkout keeps
+# one. No job has an environment or a secret. Adding any of the missing stages is a reviewed change to this file, gated
+# by a protected environment.
 #
 # Not run on pull requests: the merge gate (.github/required-checks.json, enforced against ci.yml) is unchanged. It
 # needs the `v0.2.1` baseline tag (docs/releases.md, "Before the first release"); without it the plan job fails and
@@ -138,3 +142,47 @@ jobs:
 
       - name: Verify
         run: pnpm run verify
+
+  publish-beta:
+    name: publish beta
+    needs: [plan, quality-gate]
+    # Skipped unless both jobs above succeeded: a condition without a status function implies success(). The script
+    # checks the branch, the event and the plan again.
+    if: >-
+      github.ref == 'refs/heads/dev' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch') &&
+      needs.plan.outputs.release == 'true' &&
+      needs.plan.outputs.prerelease == 'true' &&
+      needs.plan.outputs.channel == 'beta'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      # The commit the plan and the gate ran on, with its history: the script compares it with what is published.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Enable corepack
+        run: corepack enable
+
+      # No shared cache in the job that can write.
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+
+      # Only what the plan's contract imports, and no package's install script.
+      - name: Install the release-notes contract
+        run: pnpm install --frozen-lockfile --ignore-scripts --filter @clarkcant/contracts
+
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: release-plan
+          path: release-plan
+
+      - name: Tag the commit and create the prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node tools/release/publish.mjs --plan release-plan/plan.json

@@ -2,14 +2,16 @@
 
 > English (default) · [Tiếng Việt](releases.vi.md)
 
-How ClarkCant versions, plans and describes a release. This page covers the release contract (#508, step 0), the plan
-and quality-gate workflow, and the changelog capability. **Nothing is published yet.** Packaging, signing, publishing
-and the self-updater are later steps, listed under [Not built yet](#not-built-yet).
+How ClarkCant versions, plans, publishes and describes a release. This page covers the release contract (#508, step 0),
+the release workflow, source betas, and the changelog capability. **Only `dev` publishes, and only
+[source betas](#source-betas): a tag and its notes, with no installer.** Stable releases, packaging, signing and the
+self-updater are later steps, listed under [Not built yet](#not-built-yet).
 
 The machine-owned sources are authoritative where this page summarises them:
 
 - rules: [`tools/release/release-config.mjs`](../tools/release/release-config.mjs)
 - plan: [`tools/release/plan.mjs`](../tools/release/plan.mjs)
+- beta publishing: [`tools/release/publish.mjs`](../tools/release/publish.mjs)
 - version stamping: [`tools/release/clark-version.mjs`](../tools/release/clark-version.mjs)
 - workflow: [`.github/workflows/release.yml`](../.github/workflows/release.yml)
 - release-note data contract: [`packages/contracts/src/release-notes.ts`](../packages/contracts/src/release-notes.ts)
@@ -56,7 +58,8 @@ and the workflow succeeds without a release.
 | `main` | stable | `1.4.0` | `v1.4.0` |
 | `dev` | beta | `1.5.0-beta.1`, `1.5.0-beta.2`, … | `v1.5.0-beta.1` |
 
-A beta never reaches the stable channel. Merging `dev` into `main` releases the stable version.
+A beta never reaches the stable channel. Merging `dev` into `main` plans the stable version. Today that plan is checked
+and not published: only the `dev` row produces a release.
 
 ## Release-note data
 
@@ -74,9 +77,10 @@ The artifact summary stays empty until signed build stages exist: a record never
 published. Records are bounded: up to 100 entries per release, 40,000 characters of notes, and 20 releases per build.
 
 A build embeds the history it belongs to (`releaseHistorySchema`): its own version and channel, then its releases
-newest first. The history ends at the **baseline**: `0.2.1`, the source history before the first published release. The
-baseline is labelled as history, never as a published release. The committed record was generated from real git
-history with `node tools/release/history.mjs --seed <commit>`.
+newest first. The history ends at the **baseline**: `0.2.1`, the source history before the first published release. A
+history longer than the bound keeps the newest 20 records and no longer reaches the baseline. The baseline is labelled as
+history, never as a published release. The committed record was generated from real git history with
+`node tools/release/history.mjs --seed <commit>`.
 
 ## The changelog in Clark
 
@@ -135,8 +139,12 @@ the merge gate (`.github/required-checks.json`) is unchanged.
   - the `release-plan` artifact (`plan.json`, `notes.md`).
 - **quality gate** runs only when the plan releases something. It stamps the planned version and history into its
   checkout, checks the [Chromium process sandbox](../tools/ci-chromium-sandbox.sh) on the hosted Linux runner, then runs `pnpm run verify`.
+- **publish beta** runs only on `dev`, only after both jobs passed, and only for a planned `-beta.N` prerelease. See
+  [source betas](#source-betas).
 
-No job has write permission, an environment or a secret, and none creates a tag or a release.
+`publish beta` is the only job with write permission, for the repository's contents. It hands its token to the publishing
+step only, and no checkout keeps one. No job has an environment or a secret. A run on `main` creates no tag and no
+release.
 
 The release tooling is an isolated pnpm project in `tools/release/`, with its own exact-pinned lockfile. To run it
 locally:
@@ -147,6 +155,39 @@ corepack pnpm --dir tools/release test
 node tools/release/plan.mjs --out release-plan   # needs the baseline tag
 ```
 
+## Source betas
+
+A source beta is an annotated tag `v<version>-beta.N` and a GitHub prerelease with the generated notes. It has no
+installer, package, checksum or update feed, and its text says so. It is never marked as the latest release.
+
+`publish.mjs` tags exactly the commit that was planned and checked, then creates the prerelease. Before it acts, it holds
+`plan.json` to its contract and reads the tags and `dev` from GitHub again:
+
+- **The tag is already on this commit:** it creates the prerelease if that is missing, and otherwise changes nothing. So
+  when a run stops halfway, re-run its failed jobs. If GitHub refuses the tag to the job, a maintainer can push the same
+  annotated tag on the same commit and re-run it.
+- **The version is taken by another commit, or a published release already contains this commit or is newer:** the job
+  fails and says which. A late re-run cannot move a tag or publish an older commit over a newer one. The newest commit of
+  `dev` gets its own version from its own run.
+- **`dev` moved on while the gate ran:** the checked commit is published and the run says where `dev` is now. Runs on
+  `dev` wait for each other, and GitHub keeps only the newest waiting one, so several quick pushes can share one beta.
+
+The tag is the only record the next plan reads, so `-beta.2` follows `-beta.1`. Never delete or move a published beta
+tag: the next plan would use its version again.
+
+**Run a beta** from a git checkout (all options: [installation](installation.md)):
+
+```sh
+git clone --filter=blob:none --branch v0.3.0-beta.1 https://github.com/digitopvn/clarkcant
+cd clarkcant
+node tools/setup.mjs
+```
+
+In an existing checkout, [back up](installation.md#backing-up-and-restoring) first, then `git fetch --tags origin`,
+`git checkout <tag>` and `node tools/setup.mjs`. Replace the tag with one from the
+[releases page](https://github.com/digitopvn/clarkcant/releases). The checkout keeps the version of its source tree and
+the `source` channel; its changelog lists the beta ([the changelog in Clark](#the-changelog-in-clark)).
+
 ## Before the first release
 
 A maintainer does these once, after the release contract merges:
@@ -155,14 +196,15 @@ A maintainer does these once, after the release contract merges:
    `git tag -a v0.2.1 806c39686b2b531a4671f519e7d8072041b2a494 -m "baseline: history before the first release"`,
    then `git push origin v0.2.1`. Without it, the plan job fails with that instruction instead of planning `1.0.0`.
 2. Create `dev` from `main` and give it a ruleset, as `main` has: pull requests only, no force push, no deletion.
-3. Configure the signing environments when credentials exist ([release signing](release-signing.md)).
+3. Configure the signing environments when credentials exist ([release signing](release-signing.md)). Source betas need
+   none.
 
 ## Not built yet
 
 | Step | What | Blocked by |
 |---|---|---|
 | 1 | Packaging spike: Windows MSIX vs Squirrel, macOS bundle, Linux/Omarchy | Decision: [ADR-004](research/adr-004-desktop-packaging.md) (proposal), #193 for Omarchy |
-| 2 | Build, sign, verify and publish matrix; checksums; GitHub Release; channel feed | Step 1; signing credentials ([release signing](release-signing.md)) |
+| 2 | Build, sign, verify and publish matrix; checksums; installers on the GitHub release; stable releases from `main`; channel feed | Step 1; signing credentials ([release signing](release-signing.md)) |
 | 3 | UpdateService and staging | Step 1 |
 | 4 | Supervisor, activation planner, clean next launch | Step 3 |
 | 5 | Migration, health check, rollback | Step 4 |
