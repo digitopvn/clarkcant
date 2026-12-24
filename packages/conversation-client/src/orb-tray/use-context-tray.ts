@@ -35,6 +35,9 @@ export type TrayOutcome =
   | { kind: "done"; say: string }
   | { kind: "not-attached"; name: string; reason: string };
 
+/** What was to be attached still waits in the tray, and nothing the person did since says so. */
+class StillWaiting extends Error {}
+
 /** A refusal in words: what did not happen, and what to do now. */
 export function refusalText(t: Translate, refusal: ContextRefusal): string {
   const words = t(`desk.refused.${refusal.refused}`);
@@ -123,9 +126,9 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
    * What a command came to. Commands overlap, and attaching takes as long as its file: one that is done after a later one
    * was answered does not talk over it. That something is not with the message is said all the same, as nothing else would.
    */
-  const conclude = useCallback((turn: number, came: TrayOutcome | undefined): void => {
+  const conclude = useCallback((turn: number, came: TrayOutcome | undefined, unsaid = came?.kind === "refused" || came?.kind === "not-attached"): void => {
     const late = turn < turns.current.said;
-    if (late && came?.kind !== "refused" && came?.kind !== "not-attached") return;
+    if (late && !unsaid) return;
     if (!late) turns.current.said = turn;
     setOutcome(came);
   }, []);
@@ -239,7 +242,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
         }
         read = read.filter(({ source }) => reading.current.has(source.handle));
         // Asked for in a conversation the person has left since. The things still wait in the tray.
-        if (from !== undefined && now.current.conversationId !== from) throw new Error(t("tray.refused.movedOn"));
+        if (from !== undefined && now.current.conversationId !== from) throw new StillWaiting(t("tray.refused.movedOn"));
         // Together, so that the first upload makes the conversation the others go into.
         if (read.length > 0) added = await now.current.addFiles(read.map(({ file }) => file), undefined, undefined, read.map(({ source }) => source));
       } finally {
@@ -267,6 +270,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
       }
       if (rows.length === 0) throw new Error(t("tray.refused.empty"));
       const said = rowsWhenSaid(drawn.current, rows, at);
+      if (said === undefined) throw new Error(t("tray.refused.changed"));
       // Attaching right after the summon key can be said before what it brought is drawn. It is then about what came.
       const about = said.length === 0 && command.kind === "tray.attach" ? rows : said.flatMap(({ now: row }) => (row === undefined ? [] : [row]));
       const named = command.key !== undefined || command.trayPosition !== undefined;
@@ -342,7 +346,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
         return came;
       } catch (cause) {
         // Said in the tray for a spoken command too: with the chat closed there is no other place to read it.
-        conclude(turn, { kind: "done", say: cause instanceof Error ? cause.message : String(cause) });
+        conclude(turn, { kind: "done", say: cause instanceof Error ? cause.message : String(cause) }, cause instanceof StillWaiting);
         throw cause;
       } finally {
         setWorking((running) => running - 1);
