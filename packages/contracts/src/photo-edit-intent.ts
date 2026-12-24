@@ -10,7 +10,7 @@ import type { PhotoEditIntent } from "./voice.ts";
 /** Ends a word that only looks like the one a command uses: "tôi" is me, "tối" is dark, and both fold to "toi". */
 const OTHER_WORD = "\u02bc";
 const WRITTEN: Readonly<Record<string, string>> = {
-  anh: "ảnh", toi: "tối", bo: "bỏ", nen: "nền", vung: "vùng", qua: "qua", khoi: "khỏi", va: "và", roi: "rồi",
+  anh: "ảnh", toi: "tối", bo: "bỏ", nen: "nền", vung: "vùng", qua: "qua", khoi: "khỏi", va: "và", roi: "rồi", tay: "tẩy", gi: "gì",
 };
 
 const ME = `(?:toi${OTHER_WORD}?|minh|em)`;
@@ -67,11 +67,11 @@ const LEVEL_COMPARED = new RegExp(`^(?:give ${IT} )?(?:(${HOW_MUCH}) )?(more|hig
 /** "Tăng độ sáng lên 20" names where to end, which is not how much to add. */
 const TO_A_LEVEL = new RegExp(` (?:len|xuong|to|toi${OTHER_WORD}|den|thanh) (?:muc )?(?:\\d|(?:mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi)(?: (?!chut|ti|it|xiu)|$))`, "u");
 
-const REMOVE = new RegExp(`^(?:remove|erase|delete|get rid of|take out|clean up|(?:xoa|tay|bo|loai|cat)(?: bo| di)?(?: (?:giup|gium)(?: ${ME})?)?) (.+?)(?: (?:from|in|on|khoi|trong|o|tren) ${PHOTO})?$`, "u");
+const REMOVE = new RegExp(`^(?:remove|erase|delete|get rid of|take out|clean up|(?:(?:xoa|tay|bo)(?: bo| di)?|(?:loai|cat) bo)(?: (?:giup|gium)(?: ${ME})?)?) (.+?)(?: (?:from|in|on|khoi|trong|o|tren) ${PHOTO})?$`, "u");
 const WHICH = /^(?:(?:all|all of|tat ca)(?: |$))?(?:(?:the|this|that|these|those|a|an|my|cai|nhung|cac|may|chiec)(?: |$))?/u;
-/** What a removal may not name: the picture itself, a version of it, what is behind everything, or a second request. */
+/** What a removal may not name: the picture itself, a version of it, what is behind everything, a question, or a second request. */
 const NOT_A_THING = new RegExp(`(?:^| )(?:everything|photo|image|picture|pic|file|files|folder|background|selection|edit|edits|change|changes|step|task|and|then|or|not|from|save|send|share|upload`
-  + "|anh|hinh|tep|file|thu muc|nen|phong nen|vung|khoanh|chinh sua|thay doi|buoc|toan bo|het|qua|va|roi|hoac|khong|khoi|luu|gui|chia se)(?: |$)", "u");
+  + "|anh|hinh|tep|file|thu muc|nen|phong nen|vung|khoanh|chinh sua|thay doi|buoc|toan bo|het|qua|va|roi|hoac|khong|khoi|luu|gui|chia se|gi)(?: |$)|^(?:ai|di)$", "u");
 
 /** Why, said before what: "the photo is too dark, brighten it". On its own it asks for nothing. */
 const REASON = new RegExp(`^(?:(?:${IT}(?: is|'s| looks| seems)?|it's) (?:(?:too|so|very|quite|rather|${LITTLE}) )?(?:dark|dim|bright|light|flat|dull)`

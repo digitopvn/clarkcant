@@ -316,6 +316,8 @@ class Extraction {
     for (const { section: target, field, step } of writes.flatMap((step) => this.filteredBy(step.key).map((found) => ({ ...found, step })))) {
       const at = this.#fieldBehind(target, field);
       if (at === undefined) continue;
+      // Yes and no are the same two answers in any data, so what the tool calls them stays.
+      if (at.collected.input.fields.some((entry) => entry.key === at.key && entry.type === "boolean")) continue;
       const seen = new Set(at.collected.rows.map((row) => row[at.key] ?? null).filter((value) => !isBlank(value)).map(String));
       const kept = options.filter((option) => !seen.has(String(option.value)));
       if (kept.length === options.length) continue;
