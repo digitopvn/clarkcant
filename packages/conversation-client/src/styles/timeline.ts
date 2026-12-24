@@ -263,6 +263,7 @@ export const TIMELINE_CSS = `
  * paragraph under it rather than the page's own display sizes. The first and last child lose their
  * margins: a message is one block of prose, and its outer edges should sit flush in the row.
  */
+.cc-md, .cc-text { overflow-wrap: break-word; }
 .cc-md > *:first-child { margin-top: 0; }
 .cc-md > *:last-child { margin-bottom: 0; }
 .cc-md p { margin: 0 0 var(--cc-space-sm); }

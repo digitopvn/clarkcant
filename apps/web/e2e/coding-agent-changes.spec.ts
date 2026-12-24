@@ -68,6 +68,10 @@ test("the changed files go into the project as chosen, beside the person's own w
     await changes.getByRole("checkbox", { name: /ghi-chu/u }).check();
     await shoot(page, "phone");
     expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+    // Where the copy is kept is one long word: all of it can be read here as well.
+    const cut = await page.locator(".cc-assistant-body").filter({ hasText: "worktrees" }).evaluateAll((all) =>
+      all.flatMap((body) => [body, ...body.querySelectorAll("*")]).filter((one) => one.scrollWidth > one.clientWidth + 1 && one.clientWidth > 0).map((one) => one.className));
+    expect(cut).toEqual([]);
     await bring.focus();
     await page.keyboard.press("Enter");
     await expect.poll(() => existsSync(mine("cai-dat/ghi-chu.md"))).toBe(true);
