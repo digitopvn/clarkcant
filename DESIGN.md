@@ -868,11 +868,12 @@ Interrupting speech stops playback. Cancelling a task names the run and reports 
 
 With chat closed, the Orb carries one small tray of what the next sentence is about. It is the tray above the composer drawn in a second place, never a second list: a thing taken out in one is out of both.
 
-- The tray is there only while it holds something. It says how many there are and which app they came from, never a path. A thing brought in from the desktop waits with a dashed edge and "Not sent yet". What will go along has a solid edge and its picture. What the person drops, pastes or picks goes along at once; nothing else is attached until the person says so.
+- The tray is there only while it holds something. It says how many there are and which app they came from, never a path. A thing brought in from the desktop waits with a dashed edge and "Not sent yet". What will go along has a solid edge and its picture. What the person drops, pastes or picks goes along at once; nothing else is attached until the person says so. In a browser signed in to another computer a file stays in the page, and the tray's button names the computer it would go to.
 - Remove one, clear all, pin and attach have the same result by voice, by keyboard (Delete on a row, Enter on its button) and by pointer. A pinned file goes with every message until it is unpinned. Taking a thing out never touches the original.
+- A sentence is about the tray as it was when the person began to speak. If the thing they meant is gone by then, nothing is changed and the tray says so; nothing moves up to be taken for it. "Keep" is about the tray only when the tray is named.
 - A thing that changed or ran out of time is refused when it is used, and the tray says to bring it in again.
 - In a browser the tray offers drop, paste and the file picker, and says the rest needs the desktop app.
-- One press attaches what waits and starts a conversation about it. While Clark cannot listen, the tray's own button gives way to the one next step under the reason.
+- One press attaches what waits and starts a conversation about it. While Clark cannot listen, the tray's own button gives way to the one next step under the reason. Closing the Orb, turning the microphone off or hiding the window before the things are attached takes the request back: they stay in the tray and nothing listens.
 - A question, an approval or a finished draft that comes while the Orb is open is drawn under the caption with its own buttons, and scrolled to when it would be below the edge. Mini-apps stay in the chat and on the canvas.
 
 **Quiet room.** Clark's voice and the microphone are two switches and two words in the status line. Turning the voice off stops what is playing and leaves the captions, the choices and the microphone as they were. Clark does not say whether the computer's own sound is off, since it cannot know.

@@ -26,7 +26,7 @@ function failureOf(cause: unknown): Failure {
 /** A carried file whose bytes could not be read again, from the conversation left behind or from the person's disk. */
 const NOT_READ_BACK = "CARRY_NOT_READ_BACK";
 
-/** The node's refusals, each said in the person's language when a carried file meets one. */
+/** The node's refusals, each said in the person's language: the node's and the client's own sentences are English. */
 const REFUSAL_KEYS: Readonly<Record<AttachmentRefusalCode, MessageKey>> = {
   ATTACHMENT_NAME_NOT_ALLOWED: "shell.attachment.refused.name",
   ATTACHMENT_TYPE_UNSUPPORTED: "shell.attachment.refused.typeUnsupported",
@@ -35,8 +35,10 @@ const REFUSAL_KEYS: Readonly<Record<AttachmentRefusalCode, MessageKey>> = {
   ATTACHMENT_QUOTA_EXCEEDED: "shell.attachment.refused.quota",
 };
 
-function refusalKey(code: string | undefined): MessageKey | undefined {
-  return code !== undefined && Object.hasOwn(REFUSAL_KEYS, code) ? REFUSAL_KEYS[code as AttachmentRefusalCode] : undefined;
+/** A refusal in the person's language, or nothing for a failure that is not one of the known ones. */
+function refusalWords(code: string | undefined, t: (key: MessageKey) => string): string | undefined {
+  if (code === undefined || !Object.hasOwn(REFUSAL_KEYS, code)) return undefined;
+  return t(REFUSAL_KEYS[code as AttachmentRefusalCode]).replace("{max}", String(ATTACHMENT_LIMITS.maxBytes / 1_048_576));
 }
 
 /** An ordered selection can require a fresh grant for its last file after earlier uploads finish. */
@@ -75,8 +77,11 @@ export interface AttachmentComposerState {
     /** Where they came from: one for all of them, or one for each in the same order. */
     source?: ChipSource | readonly ChipSource[],
   ) => Promise<readonly AddedFile[]>;
-  /** Send the files that are still only in this browser to the node. Nothing leaves the page before this. */
-  uploadHeld: () => Promise<void>;
+  /**
+   * Send the files that are still only in this browser to the node, all of them or the chips named. Nothing leaves the
+   * page before this. Answers what became of each, in the order asked for.
+   */
+  uploadHeld: (ids?: readonly string[]) => Promise<readonly AddedFile[]>;
   /**
    * Take a file off the message. One on its way to the node is cancelled there too, so that neither half of it nor a
    * finished copy is left behind.
@@ -336,7 +341,7 @@ export function useAttachmentComposer({
           // Known here already, so it is said now rather than after the person has agreed to send it.
           const accepted = clientAccepts(chip);
           if (!accepted.ok) {
-            failed(chip, accepted.message);
+            failed(chip, refusalWords(accepted.code, t) ?? accepted.message);
             continue;
           }
           held.current.set(chip.id, file);
@@ -355,24 +360,25 @@ export function useAttachmentComposer({
         const file = files[index];
         return file === undefined ? [] : [{ chip, bytes: async () => new Uint8Array(await file.arrayBuffer()) }];
       });
-      // A file picked here is refused with the node's own sentence.
-      const stored = await store(considered, conversationId, (failure) => failure.message, confirmLast);
+      const stored = await store(considered, conversationId, (failure) => refusalWords(failure.code, t) ?? failure.message, confirmLast);
       for (const [id, outcome] of stored) became.set(id, outcome);
       return outcomes();
     },
     [chips, conversationId, holdFiles, onErrorCleared, store, t],
   );
 
-  const uploadHeld = useCallback(async () => {
+  const uploadHeld = useCallback(async (ids?: readonly string[]): Promise<readonly AddedFile[]> => {
     const considered = chips.flatMap((chip) => {
-      const file = chip.state === "local" ? held.current.get(chip.id) : undefined;
+      const file = chip.state === "local" && ids?.includes(chip.id) !== false ? held.current.get(chip.id) : undefined;
       return file === undefined ? [] : [{ chip, bytes: async () => new Uint8Array(await file.arrayBuffer()) }];
     });
-    if (considered.length === 0) return;
+    const outcomes = (became?: ReadonlyMap<string, AddedFile>): readonly AddedFile[] =>
+      (ids ?? considered.map(({ chip }) => chip.id)).map((id) => became?.get(id) ?? { state: "removed" });
+    if (considered.length === 0) return outcomes();
     onErrorCleared();
     dispatchChips({ type: "uploading", ids: considered.map(({ chip }) => chip.id) });
-    await store(considered, conversationId, (failure) => failure.message);
-  }, [chips, conversationId, onErrorCleared, store]);
+    return outcomes(await store(considered, conversationId, (failure) => refusalWords(failure.code, t) ?? failure.message));
+  }, [chips, conversationId, onErrorCleared, store, t]);
 
   const removeChip = useCallback(
     (id: string) => {
@@ -451,12 +457,8 @@ export function useAttachmentComposer({
         return [{ chip, bytes: readAgain }];
       });
       // Every reason a carried chip gives is in the person's language; the node's and the client's sentences are English.
-      const explain = (failure: Failure): string => {
-        if (failure.code === NOT_READ_BACK) return t("shell.attachment.notReadBack");
-        const key = refusalKey(failure.code);
-        if (key === undefined) return t("shell.attachment.notStored");
-        return t(key).replace("{max}", String(ATTACHMENT_LIMITS.maxBytes / 1_048_576));
-      };
+      const explain = (failure: Failure): string =>
+        failure.code === NOT_READ_BACK ? t("shell.attachment.notReadBack") : (refusalWords(failure.code, t) ?? t("shell.attachment.notStored"));
       // A new conversation, never the one in view: the restart that called this has just left it.
       void store(considered, undefined, explain);
     },

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { openApp, openDesktop as openDesktopIn, png, setNodeLanguage } from "./desktop-harness.ts";
-import { gateVoice, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
+import { endVoice, gateVoice, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
 
 /**
  * The context tray on the Orb, with the chat closed.
@@ -35,6 +35,8 @@ function screenshots(): string[] {
     return path;
   });
 }
+
+test.afterEach(({ page }) => endVoice(page));
 
 test("what was selected is on the Orb with its count and source, and one press and one sentence send it", async ({ page }) => {
   const voice = await gateVoice(page);

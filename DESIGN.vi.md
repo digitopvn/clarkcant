@@ -849,11 +849,12 @@ Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt ch
 
 Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nói tiếp theo nhắc tới. Đó là khay phía trên ô soạn được vẽ ở chỗ thứ hai, không phải danh sách thứ hai: bỏ một thứ ở bên này thì bên kia cũng không còn.
 
-- Khay chỉ hiện khi có thứ bên trong. Khay nói có bao nhiêu mục và đến từ ứng dụng nào, không bao giờ nói đường dẫn. Thứ đưa vào từ máy nằm chờ với viền nét đứt và chữ “Chưa gửi”. Thứ sẽ đi kèm có viền liền và hình của nó. Thứ người dùng tự thả, dán hoặc chọn thì đi kèm ngay; ngoài ra không gì được đính kèm khi người dùng chưa bảo.
+- Khay chỉ hiện khi có thứ bên trong. Khay nói có bao nhiêu mục và đến từ ứng dụng nào, không bao giờ nói đường dẫn. Thứ đưa vào từ máy nằm chờ với viền nét đứt và chữ “Chưa gửi”. Thứ sẽ đi kèm có viền liền và hình của nó. Thứ người dùng tự thả, dán hoặc chọn thì đi kèm ngay; ngoài ra không gì được đính kèm khi người dùng chưa bảo. Trong trình duyệt đăng nhập vào máy khác, tệp ở lại trong trang, và nút của khay nói rõ tệp sẽ tới máy nào.
 - Bỏ một mục, xoá hết, ghim và đính kèm cho cùng kết quả dù bằng giọng nói, bàn phím (Delete trên một dòng, Enter trên nút) hay con trỏ. Tệp đã ghim đi kèm mọi tin nhắn cho tới khi bỏ ghim. Bỏ khỏi khay không đụng tới bản gốc.
+- Một câu nói là về khay như lúc người dùng bắt đầu nói. Nếu lúc đó thứ được nhắc tới đã không còn, không gì bị đổi và khay nói rõ điều đó; không mục nào dồn lên để bị hiểu nhầm là nó. “Giữ lại” chỉ là lệnh cho khay khi câu có nhắc tới khay.
 - Thứ đã thay đổi hoặc hết hạn bị từ chối lúc dùng, và khay bảo đưa vào lại.
 - Trong trình duyệt, khay cho thả, dán và chọn tệp, đồng thời nói rằng phần còn lại cần ứng dụng trên máy.
-- Một lần bấm sẽ đính kèm những gì đang chờ và bắt đầu nói về chúng. Khi Clark không nghe được, nút của khay nhường chỗ cho đúng một bước tiếp theo nằm dưới lý do.
+- Một lần bấm sẽ đính kèm những gì đang chờ và bắt đầu nói về chúng. Khi Clark không nghe được, nút của khay nhường chỗ cho đúng một bước tiếp theo nằm dưới lý do. Đóng Orb, tắt micro hoặc ẩn cửa sổ trước khi đính kèm xong là rút lại yêu cầu: các mục vẫn ở trong khay và Clark không nghe.
 - Câu hỏi, yêu cầu duyệt hoặc bản nháp xong trong lúc Orb đang mở được vẽ dưới phụ đề với các nút của nó, và được cuộn tới nếu nằm dưới mép. Mini-app vẫn ở trong chat và trên canvas.
 
 **Chỗ cần yên tĩnh.** Tiếng của Clark và micro là hai công tắc và hai cụm chữ trong dòng trạng thái. Tắt tiếng sẽ ngắt ngay phần đang phát, còn phụ đề, các lựa chọn và micro giữ nguyên. Clark không nói loa của máy có đang tắt hay không, vì không thể biết.

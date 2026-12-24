@@ -47,6 +47,19 @@ function page() {
 const of = <T extends TurnSceneFromPage["type"]>(sent: readonly TurnSceneFromPage[], type: T) => sent.filter((frame): frame is Extract<TurnSceneFromPage, { type: T }> => frame.type === type);
 
 describe("the page's account of a spoken sentence", () => {
+  it("says once when the words that became final began, and forgets it when the microphone is let go", () => {
+    const { scene, audio } = page();
+    for (const at of [1_000, 1_100, 1_200, 5_000]) audio(at);
+    expect(scene.began()).toBeUndefined();
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 1, sample: 2_400 });
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 2, sample: 3_200 });
+    expect(scene.began()).toBe(1_050);
+    expect(scene.began()).toBeUndefined();
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 3, sample: 3_200 });
+    scene.setMuted(true);
+    expect(scene.began()).toBeUndefined();
+  });
+
   it("turns the sample speech began at into the moment it was heard, whenever it is asked", () => {
     const { scene, audio, asked } = page();
     for (const at of [1_000, 1_100, 1_200, 5_000]) audio(at);

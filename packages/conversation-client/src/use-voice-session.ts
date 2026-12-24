@@ -34,8 +34,8 @@ export interface VoiceSessionState {
   websiteEdit: WebsiteEditSelection | undefined;
   openVoiceWithFiles: (files: VoiceAttachments) => void;
   /**
-   * The same from a microphone that is already open: the running session ends and one that carries these files takes its
-   * place. The person asked for it, by a press or by saying "attach these"; nothing else does.
+   * The same from an Orb that is already open: the running session ends and one that carries these files takes its
+   * place. The person asked for it, by a press or by saying "attach these"; nothing else does, and a closed Orb stays so.
    */
   talkAboutFiles: (files: VoiceAttachments) => void;
   /** Changes when one session takes the place of another, so the surface that owns the microphone starts over. */
@@ -133,7 +133,7 @@ export function useVoiceSession({
     if (conversationId !== undefined && !voiceOpen) setVoice({ client, conversationId, files });
   };
   const talkAboutFiles = (files: VoiceAttachments): void => {
-    if (conversationId !== undefined) setVoice((current) => ({ client, conversationId, files, turn: (current?.turn ?? 0) + 1 }));
+    if (conversationId !== undefined) setVoice((current) => current && { client, conversationId, files, turn: (current.turn ?? 0) + 1 });
   };
   useLayoutEffect(() => {
     // Retire the revision in the same commit that hides the overlay, before the next socket event.
