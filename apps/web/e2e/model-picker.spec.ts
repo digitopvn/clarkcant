@@ -185,7 +185,7 @@ test("the picker fits a narrow screen", async ({ page }) => {
   expect(overflow).toBeLessThanOrEqual(0);
   // Search and provider stack rather than squeeze side by side, and the apply button stays inside the card.
   const search = await picker.getByRole("searchbox", { name: "Tìm model" }).boundingBox();
-  const provider = await picker.getByRole("combobox", { name: "Provider" }).boundingBox();
+  const provider = await picker.getByRole("combobox", { name: "Nhà cung cấp" }).boundingBox();
   expect(provider?.y ?? 0).toBeGreaterThan((search?.y ?? 0) + (search?.height ?? 0) - 1);
   const card = await lastCard(page, "model").boundingBox();
   const apply = await picker.getByRole("button", { name: "Dùng model này" }).boundingBox();
@@ -378,7 +378,7 @@ test("by keyboard, focus lands on the next step after Cancel and Switch model, n
 
   await picker.getByRole("searchbox", { name: "Tìm model" }).focus();
   await page.keyboard.press("Tab");
-  await expect(picker.getByRole("combobox", { name: "Provider" })).toBeFocused();
+  await expect(picker.getByRole("combobox", { name: "Nhà cung cấp" })).toBeFocused();
   await page.keyboard.press("Tab");
   const radio = picker.locator('[data-model="fake/fake-model-large"] input[type="radio"]');
   await expect(radio).toBeFocused();

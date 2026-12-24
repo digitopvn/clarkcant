@@ -330,7 +330,7 @@ test("the extensions tab tells the node's tools from the agent's", async ({ page
   // would make this test depend on how a fixture node happens to be configured rather than on whether the tab says
   // what the node says. The registration itself is covered where it is built: apps/runtime/test/tool-catalogue.spec.ts.
   await expect(page.getByRole("heading", { name: "Của Clark" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("heading", { name: "Của bộ máy trả lời (Pi)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Của bộ máy trả lời (Pi)", exact: true })).toBeVisible();
 
   await page.screenshot({ path: join(EVIDENCE, "tools-tab.png") });
 });

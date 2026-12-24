@@ -152,7 +152,9 @@ test("a filter changed on one screen is what the control on the other screen sho
 });
 
 test("a pick longer than other parts can follow is said, not dropped in silence", async ({ page }) => {
-  const rows = Array.from({ length: 51 }, (_, index) => ({ id: `m${String(index)}`, name: `Sách ${String(index)}`, genre: "Tiểu thuyết", stars: 4, done: false, pages: 100 + index }));
+  const genres = ["Tiểu thuyết", "Truyện dài", "Kỹ năng"];
+  // Every value a control offers has to be in some row, or the layout does not compile.
+  const rows = Array.from({ length: 51 }, (_, index) => ({ id: `m${String(index)}`, name: `Sách ${String(index)}`, genre: genres[index % 3], stars: 4 + (index % 2), done: index % 2 === 0, pages: 100 + index }));
   const many = structuredClone(BOOKS) as { data: { books: { rows: unknown[] } }; layout: { children: { widget?: string; props?: Record<string, unknown> }[] } };
   many.data.books.rows = rows;
   const table = many.layout.children.find((part) => part.widget === "canvas.table@1")!;
