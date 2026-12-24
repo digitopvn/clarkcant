@@ -256,7 +256,7 @@ export async function previewReadmeDraft(
     if (!currentReadmeSelection(services.conductor, conversationId, principalId, refs)) return unavailable;
     // Apply already decoded these PNGs. Verify the exact bytes again and rebuild the same placement,
     // even if the original repository has since moved to another branch.
-    const sources = [];
+    const sources: Parameters<typeof planReadmeImages>[1][number][] = [];
     const drawn = readmeImagesToAdd(draft.request, refs);
     for (const ref of drawn) {
       if (ref.kind !== "image" || ref.mime !== "image/png" || !attachmentRefSchema.safeParse(ref).success) return unavailable;
