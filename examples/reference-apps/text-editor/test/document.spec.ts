@@ -46,7 +46,7 @@ describe("a document read as blocks", () => {
     const blocks = parseBlocks(SOURCE);
     expect(blocks.map((block) => block.type)).toEqual(["heading", "heading", "paragraph", "bullets", "table", "code"]);
     expect(serializeBlocks(blocks)).toBe(`${SOURCE}\n`);
-    expect(outlineOf(blocks).map((heading) => [heading.index, heading.level, heading.text])).toEqual([
+    expect(outlineOf(blocks).map((heading: { index: number; level: number; text: string }) => [heading.index, heading.level, heading.text])).toEqual([
       [0, 1, "Launch plan"],
       [1, 2, "Schedule"],
     ]);
@@ -76,7 +76,7 @@ describe("a document read as blocks", () => {
 describe("a comment's anchor after the text changes", () => {
   const blocks = parseBlocks(SOURCE);
   const added = addComment({ comments: [] }, blocks, { id: "c1", index: 2, text: "Windows too?", by: "you", time: TIME });
-  const comment = added.ok ? added.comments[0]! : undefined;
+  const comment = added.ok ? added.comments![0]! : undefined;
 
   it("follows the passage when blocks are added above it", () => {
     const next = parseBlocks(`A new first line.\n\n${SOURCE}`);
@@ -96,7 +96,7 @@ describe("a comment's anchor after the text changes", () => {
   it("takes replies, reopening the thread, and refuses an empty one", () => {
     const state = { comments: [{ ...comment!, done: true }] };
     const replied = addReply(state, "c1", { text: "Yes, moved.", by: "clark", time: TIME });
-    expect(replied.ok && replied.comments[0]).toMatchObject({ done: false, replies: [{ by: "clark", text: "Yes, moved." }] });
+    expect(replied.ok && replied.comments![0]).toMatchObject({ done: false, replies: [{ by: "clark", text: "Yes, moved." }] });
     expect(addReply(state, "c1", { text: "  ", by: "you", time: TIME })).toEqual({ ok: false, reason: "empty" });
   });
 
@@ -106,7 +106,7 @@ describe("a comment's anchor after the text changes", () => {
     for (let n = 0; n <= DOC_LIMITS.comments; n += 1) {
       result = addComment({ comments }, blocks, { id: `c${String(n)}`, index: 2, text: "x".repeat(DOC_LIMITS.commentChars), by: "you", time: TIME });
       if (!result.ok) break;
-      comments = result.comments;
+      comments = result.comments!;
     }
     expect(result).toEqual({ ok: false, reason: "full" });
     expect(Buffer.byteLength(JSON.stringify({ comments }))).toBeLessThan(WIDGET_STATE_MAX_BYTES);

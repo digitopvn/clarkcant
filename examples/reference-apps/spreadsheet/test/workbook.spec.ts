@@ -63,7 +63,7 @@ describe("filling cells for Clark", () => {
     expect(shiftFormula("=A1", 0, -1)).toBeUndefined();
     const plan = planFill({ range: "D", formula: "=ROUND(B2*2,0)" }, usage.used());
     expect(plan.ok && plan.range).toBe("D2:D4");
-    expect(plan.ok && plan.cells.map((cell) => cell.value)).toEqual(["=ROUND(B2*2,0)", "=ROUND(B3*2,0)", "=ROUND(B4*2,0)"]);
+    expect(plan.ok && plan.cells!.map((cell: { value: string }) => cell.value)).toEqual(["=ROUND(B2*2,0)", "=ROUND(B3*2,0)", "=ROUND(B4*2,0)"]);
   });
 
   it("refuses a request it cannot carry out whole", () => {
@@ -111,7 +111,7 @@ describe("the chart read from a sheet", () => {
 describe("saving several sheets", () => {
   it("keeps names, raw text and formulas through one file", () => {
     const read = parseWorkbook(serializeWorkbook(book()));
-    expect(read.map((entry) => entry.name)).toEqual(["December", "Giá"]);
+    expect(read.map((entry: { name: string }) => entry.name)).toEqual(["December", "Giá"]);
     expect(read[0]!.sheet.raw(3, 1)).toBe("=SUM(B2:B3)");
     expect(() => parseWorkbook("{}")).toThrow();
     expect(parseEditKey(editKey(2, "B3"))).toEqual({ sheet: 2, cell: "B3" });

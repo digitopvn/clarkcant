@@ -837,14 +837,16 @@ function start() {
   const exportAs = (extension, mimeType, text) =>
     run(async () => {
       const copy = await writeFile(text, mimeType, fileName(extension));
-      const saved = await api.artifacts.export(copy, { suggestedName: fileName(extension) });
-      // The host has its own copy by now, or none was wanted; this one is given back either way.
-      if (!saved) {
+      let saved;
+      try {
+        saved = await api.artifacts.export(copy, { suggestedName: fileName(extension) });
+      } finally {
+        // The host has its own bytes by now, or none were wanted: the copy is given back either way, so an export
+        // does not leave a second file beside the document in the library.
         void discard(copy);
-        say("cancelled", t().exportCancelled);
-        return;
       }
-      say("exported", t().exported);
+      if (saved) say("exported", t().exported);
+      else say("cancelled", t().exportCancelled);
     });
   exportMd.addEventListener("click", () => void exportAs("md", "text/markdown", serializeBlocks(blocks)));
   exportTxt.addEventListener("click", () => void exportAs("txt", "text/plain", plainDocument(blocks)));

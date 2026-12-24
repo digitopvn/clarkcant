@@ -187,6 +187,7 @@ export function semanticDocument({ title, blocks, current, version, comments, pe
   const summary = vi
     ? `Tài liệu “${title}”, bản ${String(version)}, ${String(blocks.length)} đoạn, ${String(open.length)} bình luận đang mở.`
     : `Document “${title}”, version ${String(version)}, ${String(blocks.length)} blocks, ${String(open.length)} open comments.`;
+  /** @type {Record<string, string | number | boolean | string[]>} */
   const values = { title: clip(title, DOC_LIMITS.excerptChars), version, blocks: blocks.length };
   const outline = outlineOf(blocks)
     .slice(0, 12)
