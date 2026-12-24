@@ -218,6 +218,19 @@ describe("arranging and taking it back", () => {
     expect(titles()).toContain("Ba");
   });
 
+  it("still takes back what a sentence did when the page was loaded again before the correction", async () => {
+    const before = await opened();
+    await withNotes(before, "Một", "Hai", "Ba");
+    await before.canvas.run({ kind: "canvas.remove", canvasItemIds: [before.titled("Một").itemId] });
+    await before.synced();
+    before.canvas.dispose();
+
+    const { canvas, titled, items, synced } = await opened("desktop", before);
+    await canvas.run({ kind: "canvas.remove", canvasItemIds: [titled("Hai").itemId], canvasInstead: true });
+    await synced();
+    expect(items().map((item) => item.title).sort()).toEqual(["Ba", "Một"]);
+  });
+
   it("does again what was taken back, until something new is done", async () => {
     const on = await opened();
     await withNotes(on, "Một", "Hai", "Ba");

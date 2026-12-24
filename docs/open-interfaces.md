@@ -411,12 +411,13 @@ sentences, and the question is dropped. With `gone` the thing is no longer there
 
 **Without pointing.** A whole request for the canvas can also say its thing by name ("xóa ảnh biển"), by order or size ("open
 the third one", "xóa ảnh to nhất"), by a corner, by what stands next to it ("the photo next to this one") or as "nó" and "the
-other one". Every word of the name has to fit the thing, so a sentence that is about something else goes to Clark. Only a
-person can take things off the canvas or undo, so Clark is told to say how instead of trying.
+other one". Every word of the name has to fit the thing, so a sentence that is about something else goes to Clark. So do a
+question ("bạn xóa ảnh biển à?") and "bỏ" with only a name, unless it says "khỏi canvas". "Xóa ghi chú về khách mời" is the
+note on the canvas in front, and a note Clark remembers only when none there is called that. Only a person can take things off the canvas or undo, so Clark is told to say how instead of trying.
 
 **Changing one's mind.** In "xóa cái bên trái, à nhầm, cái bên phải" only the last one is meant. "Thôi khỏi" and "never mind" at the
 end leave everything as it was. For two minutes after a sentence changed the canvas, "hoàn tác" or "undo" in the same
-conversation takes that back, and "à không, cái bên phải" takes it back and does it to the right one: the intent then carries
+conversation, on the same screen, takes that back, and "à không, cái bên phải" takes it back and does it to the right one: the intent then carries
 `canvasInstead: true`. At any other time "hoàn tác trên canvas" and "undo on the canvas" do it.
 
 A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data

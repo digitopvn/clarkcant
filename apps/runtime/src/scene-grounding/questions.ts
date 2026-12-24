@@ -46,8 +46,8 @@ function shelf<Question>() {
   };
 }
 
-/** What the last sentence did on the canvas, while the next one may still take it back or say what was meant instead. */
-const dones = shelf<TurnVerb>();
+/** What the last sentence did on the canvas and the screen it was said at, while the next one may still take it back or say what was meant instead. */
+const dones = shelf<{ verb: TurnVerb; clientId: string }>();
 export const keepDone = dones.ask;
 export const takeDone = dones.take;
 

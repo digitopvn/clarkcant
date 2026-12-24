@@ -1166,6 +1166,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   .cc-icon-btn { width: 44px; height: 44px; }
   /* button.cc-chip, because an attachment chip is an <li> whose control is its remove button, not the chip. */
   .cc-segmented > .cc-badge, .cc-tab, button.cc-chip { min-height: 44px; }
+  .cc-segmented > .cc-badge { min-width: 44px; }
   .cc-chip-remove { min-width: 44px; min-height: 44px; }
   .cc-tabpanel :is(.cc-chip-row, .cc-panel-row) > .cc-chip { min-height: 44px; }
   /* The way home and the inbox, where a decision waits, are pressed as often as the round buttons beside them. */

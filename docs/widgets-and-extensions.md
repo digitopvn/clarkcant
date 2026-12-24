@@ -203,6 +203,7 @@ This records which parts of §4 are already in the repo and which are still desi
   - Tables a person can change are kept with their columns, units, formulas, totals, order and saved transformations as the
     person left them, and each asks for data of its own. Opened on other rows they can be changed and undone again. When a
     currency is kept as it is in the new data, the formulas follow; ones that would mix two currencies wait for a rate.
+    So does a control that narrows by an amount in the tool's own currency.
     Pictures and crops in a table are left behind. A column of dates stays one.
   - The person sees every word that travels before the tool is saved, a column's name in code included when it says more
     than its label, and can change it. Tables and state behind controls, whose names in code nobody sees, get plain ones.

@@ -158,6 +158,15 @@ function decorationEnd(lines: readonly string[], start: number) {
   return i;
 }
 
+/** The code fence that is open after this line. Words between backticks on one line open none, and only a bare mark closes one. */
+function fenceAfter(line: string, open: string | undefined) {
+  const mark = /^(?:`{3,}|~{3,})/.exec(line)?.[0];
+  if (!mark) return open;
+  const rest = line.slice(mark.length).trim();
+  if (open !== undefined) return mark.startsWith(open) && !rest ? undefined : open;
+  return mark.startsWith("`") && rest.includes("`") ? undefined : mark;
+}
+
 // `<div align="center">` on a line of its own only centers the Markdown between it and its `</div>`. Both lines are
 // left out of the preview and everything between them stays Markdown.
 function centeredMarkdownEnd(lines: readonly string[], start: number): number | undefined {
@@ -165,8 +174,7 @@ function centeredMarkdownEnd(lines: readonly string[], start: number): number | 
   let fence: string | undefined;
   for (let i = start + 1; i < lines.length; i++) {
     const line = (lines[i] ?? "").trim();
-    const marker = /^(`{3,}|~{3,})/.exec(line)?.[1];
-    if (marker) fence = fence === undefined ? marker : marker.startsWith(fence) ? undefined : fence;
+    fence = fenceAfter(line, fence);
     if (fence !== undefined || !/<\/?div\b/i.test(line)) continue;
     return /^<\/div>$/i.test(line) && blank(lines[i - 1]) && blank(lines[i + 1]) ? i : undefined;
   }
@@ -178,8 +186,7 @@ function foldedEnd(lines: readonly string[], start: number) {
   let fence: string | undefined;
   for (let i = start + 1; i < lines.length; i++) {
     const line = (lines[i] ?? "").trim();
-    const marker = /^(`{3,}|~{3,})/.exec(line)?.[1];
-    if (marker) fence = fence === undefined ? marker : marker.startsWith(fence) ? undefined : fence;
+    fence = fenceAfter(line, fence);
     if (fence !== undefined || !/<\/?details\b/i.test(line)) continue;
     if (!/^<\/details>$/i.test(line) || !blank(lines[i + 1])) unsupported();
     return i + 1;

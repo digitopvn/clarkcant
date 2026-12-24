@@ -431,6 +431,10 @@ If git refuses because of local changes to `packages/widget-cli/src/cli.ts` that
 `chmod a-x packages/widget-cli/src/cli.ts` and try again. Setting up 0.3.0-beta.3 or older on Linux or macOS marked that
 file as executable, which git counts as a change. The command leaves its content alone.
 
+On Linux and macOS a new data directory is closed to the computer's other accounts, and so are the database and the
+identity file of an older one. The rest of an older directory keeps the access it had. If other people use the computer,
+close it once: `chmod 700 .data`.
+
 Browsers stay signed in. A page left open from before asks to be reloaded if it is too old for the node. An update moves
 the database forward, and the database writes down the oldest version of Clark that may still open it. Where an update only added something the older
 version never reads, going back is starting the older version. Where it changed more, the older version says so, changes
@@ -498,6 +502,8 @@ Or press **Back up now** in Settings → Experience → Backups. Both write a fo
   with `--to`, or from Docker with `docker compose cp clarkcant:/data/backups ../clarkcant-backups`.
 - **Not in a copy:** earlier copies, sign-ins, the profiles of the browser Clark drives, and `.env` in the checkout, which
   holds the provider keys from onboarding. Copy `.env` yourself.
+- **Where the command looks:** in `~/.clarkcant` and in the checkout's `.data`, unless `--data-dir` names another folder.
+  When both hold data it asks which one you mean. A folder it may not read is left out of the copy and named.
 - Do not copy the data directory by hand while Clark runs. A database copied while the node writes to it can open without
   an error and still be wrong.
 
@@ -515,10 +521,13 @@ docker compose up -d
 
 The command checks the copy first. It changes nothing when the copy is damaged, was made by a newer Clark, or Clark is
 still running. What was there before is kept in `backups/before-restore-<time>`; delete it when you no longer need it. To
-move to another computer or a new volume, put the copy where the command can read it and name its folder instead.
+move to another computer or a new volume, put the copy where the command can read it and name its folder instead, with
+`--data-dir` for the folder Clark starts with. Run it as the account Clark runs as: that account alone can open what is
+put back.
 
 A data directory you copied with another tool while Clark was stopped works as well: unpack it into an empty folder.
 
+- **What you took back since is there again**, such as a computer you unpaired or a key you removed. Take it away again.
 - **Every browser has to sign in again** after going back, because the copy is from before some of them signed in or out.
   Rolling back a whole disk or virtual machine looks the same as never having stopped, so run
   `clarkcant web revoke --all` after that.
