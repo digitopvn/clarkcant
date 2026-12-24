@@ -28,7 +28,7 @@ function stop(): void {
   node = undefined;
 }
 
-async function clarkcant(argv: string[], environment: Record<string, string> = { LANG: "en_US.UTF-8" }, checkout?: string) {
+async function clarkcant(argv: string[], environment: Record<string, string> = { LANG: "en_US.UTF-8" }, where: { checkout?: string; inDocker?: boolean } = {}) {
   let out = "";
   let err = "";
   const status = await runCli(argv, {
@@ -36,7 +36,7 @@ async function clarkcant(argv: string[], environment: Record<string, string> = {
     stdout: (text) => (out += text),
     stderr: (text) => (err += text),
     fetch: () => Promise.reject(new Error("backup asked a node")),
-    ...(checkout === undefined ? {} : { checkout }),
+    ...where,
   });
   return { status, out, err };
 }
@@ -80,6 +80,16 @@ describe("clarkcant backup", () => {
     expect((await clarkcant(["backup", "restore", "hôm-qua"], vi)).err).toContain("không phải bản sao lưu");
   });
 
+  it("names commands that work from outside the container it runs in", async () => {
+    const { out } = await clarkcant(["backup"], { LANG: "en_US.UTF-8" }, { inDocker: true });
+    // Of a container that is stopped, and a copy that is not thrown away with the container that made it.
+    expect(out).toContain(`docker compose run --rm --entrypoint clarkcant clarkcant backup restore ${only()}`);
+    expect(out).toContain("docker compose cp clarkcant:/data/backups <folder>");
+    stop();
+    const back = await clarkcant(["backup", "restore", only()], { LANG: "en_US.UTF-8" }, { inDocker: true });
+    expect(back.out).toContain("docker compose exec clarkcant clarkcant web code");
+  });
+
   it("puts the copy in the folder that was named, and answers programs in JSON", async () => {
     const { status, out } = await clarkcant(["backup", "--to", join(dir, "usb"), "--json"]);
     expect(status).toBe(0);
@@ -110,6 +120,13 @@ describe("clarkcant backup", () => {
     expect(existsSync(join(data, "backups"))).toBe(false);
   });
 
+  it("refuses a folder a script left empty, instead of taking another one", async () => {
+    for (const flag of ["--data-dir", "--to"]) {
+      expect(await clarkcant(["backup", flag, ""])).toMatchObject({ status: 1, out: "", err: expect.stringContaining(`${flag} needs a value`) });
+    }
+    expect(existsSync(join(data, "backups"))).toBe(false);
+  });
+
   it("says where it looked when there is no data there", async () => {
     const { status, err } = await clarkcant(["backup", "--data-dir", join(dir, "nothing")]);
     expect(status).toBe(1);
@@ -136,7 +153,7 @@ describe("the data folder nobody named", () => {
 
   const nodeIn = (folder: string): void => bootRuntime({ dataDir: folder, label: "another clark" }).close();
   const unnamed = async (argv: string[], environment: Record<string, string> = {}) =>
-    await clarkcant(argv, { LANG: "en_US.UTF-8", CLARKCANT_DATA_DIR: "", ...environment }, checkout);
+    await clarkcant(argv, { LANG: "en_US.UTF-8", CLARKCANT_DATA_DIR: "", ...environment }, { checkout });
 
   it("is the one there is, and the way back names it", async () => {
     nodeIn(join(checkout, ".data"));

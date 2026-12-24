@@ -46,6 +46,8 @@ export interface CliIo {
   ownAddresses?: () => readonly string[];
   /** The folder of the checkout this command runs from. */
   checkout?: string;
+  /** Whether this runs in the node's container, where the person who reads the answer is not. */
+  inDocker?: boolean;
 }
 
 /** The data folder onboarding offers, from the checkout's own folder. */
@@ -403,12 +405,19 @@ async function backup(rest: string[], flags: Map<string, string | true>, io: Cli
   const to = flags.get("to");
   // `pnpm clarkcant` says so in the environment, and a checkout has no `clarkcant` of its own to run.
   const name = io.env.npm_lifecycle_event === "clarkcant" ? "pnpm clarkcant" : "clarkcant";
+  const typed = (words: string, folder: string): string => {
+    if (io.inDocker !== true) return `${name} ${words}${folder}`;
+    // A folder inside the container goes with it, so what is wanted elsewhere is copied out.
+    if (words.startsWith("backup --to ")) return words.replace("backup --to", "docker compose cp clarkcant:/data/backups");
+    // Clark is stopped when a copy is put back, and running when a browser signs in.
+    return `docker compose ${words.startsWith("backup") ? "run --rm --entrypoint clarkcant" : "exec clarkcant"} clarkcant ${words}${folder}`;
+  };
   try {
     return backupCommand({
       rest,
       dataDir: namedDataDir(flags, io),
       places: usualDataDirs(io),
-      command: (words, dataDir) => `${name} ${words}${dataDir === undefined ? "" : ` --data-dir ${/\s/.test(dataDir) ? `"${dataDir}"` : dataDir}`}`,
+      command: (words, dataDir) => typed(words, dataDir === undefined ? "" : ` --data-dir ${/\s/.test(dataDir) ? `"${dataDir}"` : dataDir}`),
       nameDataDir: flags.has("data-dir"),
       to: typeof to === "string" ? to : undefined,
       environment: io.env,
