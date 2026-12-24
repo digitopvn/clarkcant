@@ -151,7 +151,9 @@ export function isBroughtIn(services: Services, taskId: string, binding: GitObse
   }
 }
 
-const listed = (files: readonly PlannedFile[]): CodingAgentChange[] => files.map(({ path, change, state }) => ({ path, change, state }));
+const listed = (files: readonly PlannedFile[]): CodingAgentChange[] => files.map(({ path, change, state, why, renamedFrom, renamedTo }) => ({
+  path, change, state, ...(why === undefined ? {} : { why }), ...(renamedFrom === undefined ? {} : { renamedFrom }), ...(renamedTo === undefined ? {} : { renamedTo }),
+}));
 const inTheWay = ({ state }: PlannedFile): boolean => state === "conflict" || state === "unsupported";
 
 async function folderOf({ project, repoPath }: Target, signal: AbortSignal): Promise<{ project: string; branch?: string }> {
@@ -207,8 +209,10 @@ export async function bringAgentChanges(
       if (plan === undefined) return { status: "too-large" };
       // What was read is what was shown, and not something written into the copy while it was being read.
       if (!await asked()) return { status: "changed" };
-      const wanted = files === undefined ? plan : plan.filter(({ path }) => files.includes(path));
-      if (files !== undefined && wanted.length !== new Set(files).size) return { status: "changed" };
+      if (files !== undefined && files.some((file) => !plan.some(({ path }) => path === file))) return { status: "changed" };
+      // A new name is one change: asked for by either side of it, both go in, never leaving two copies or none.
+      const wanted = files === undefined ? plan
+        : plan.filter(({ path, renamedFrom, renamedTo }) => [path, renamedFrom, renamedTo].some((one) => one !== undefined && files.includes(one)));
       const blocked = wanted.filter(inTheWay);
       if (blocked.length > 0) return { status: "conflict", ...await folderOf(target, signal), files: listed(blocked) };
       const written = wanted.filter(({ state }) => state !== "same");

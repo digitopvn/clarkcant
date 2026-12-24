@@ -126,9 +126,10 @@ import {
 } from "../channels/channel-tool-gate.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
-  type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
+  type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, FOLLOW_UP_QUESTION, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
 } from "../interactions.ts";
 import { answerWorkQuestion, bareStopQuestion, workCancellationTurn } from "../work-cancellation.ts";
+import { answerFollowUp } from "../coding-agents/follow-up.ts";
 import { answerAgentSymbol } from "../coding-agents/start.ts";
 import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
@@ -813,6 +814,7 @@ export async function answerQuestionForNode(
   const deps = interactionDepsFor(services, input.conversationId);
   if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
   if (input.questionId.startsWith(AGENT_SYMBOL_QUESTION)) return answerAgentSymbol(services, deps, input);
+  if (input.questionId.startsWith(FOLLOW_UP_QUESTION)) return answerFollowUp(services, deps, input);
   if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
   const answered = answerQuestion(deps, input.questionId, {
     text: input.text,

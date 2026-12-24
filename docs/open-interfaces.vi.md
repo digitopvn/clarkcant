@@ -834,12 +834,15 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Với lượt chạy của coding agent,
   bản vá gồm mọi tệp nó đã đổi, kể cả tệp mới. Hãy đối chiếu lại khi nhận `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
   Cả hai trường hợp đều không trả nội dung bản vá.
+  Khi biết được lý do, bản vá `unavailable` kèm `why`: `too-large`, `not-text`, `staged` (phần đã vào vùng chờ khác với
+  tệp) hoặc `repository` (trong bản sao có một kho Git khác). `diff-status` cũng trả `why: "repository"`.
 - Với lượt chạy thành công của một coding agent đã cài, `diff-status?includeChanges=1` có thể trả `canBringIn: true`. Bỏ
   tùy chọn này để giữ phản hồi cũ. Khi đó có ba API dành riêng cho người dùng, nhận [chính mốc Git đó](../packages/contracts/src/coding-agent-changes.ts)
   làm `binding`; yêu cầu mang dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`, còn trường thừa trả `400`.
   - `POST /tasks/{taskId}/changes` với `{version: 1, binding}` không ghi gì. `available` liệt kê mọi tệp đã đổi và mức khớp
     với thư mục dự án lúc này (`ready`, `merged`, `same`, `conflict` hoặc `unsupported`), kèm dự án, nhánh đang checkout,
-    `headSha`, `digest` và số tệp đã đưa vào trước đó (`brought`).
+    `headSha`, `digest` và số tệp đã đưa vào trước đó (`brought`). Tệp `unsupported` kèm `why` (`repository`, `link`,
+    `too-large`, `name` hoặc `in-the-way`), và tệp chỉ đổi tên kèm `renamedFrom` ở đường dẫn mới, `renamedTo` ở đường dẫn cũ.
   - `POST /tasks/{taskId}/changes/bring` với `{version: 1, binding, headSha, digest, files?}` đưa đúng phiên bản đó vào thư mục
     làm việc của dự án, hoặc chỉ các `files` được nêu, chưa commit. `conflict` nêu các tệp bị vướng và nghĩa là chưa ghi gì,
     cũng như mọi trả lời khác ngoài `done`. Hãy lấy lại danh sách khi nhận `changed`.
@@ -1511,7 +1514,11 @@ agent sẵn sàng, nó có được giữ như vậy trong lượt `restricted` 
 không (`ownCopy`), kèm tên các cài đặt của chính nó đang là liên kết và gây cản trở (`linkedSettings`). Chọn `own-copy` ở
 nơi `isolation` không sẵn sàng sẽ nhận `409 ISOLATION_UNAVAILABLE` và không lưu gì. Giao việc cho agent, chỉ dẫn thêm và làm tiếp
 từ một lượt không có route riêng: người dùng yêu cầu trong hội thoại. Lượt chạy là một task, nên dừng bằng
-`POST /tasks/{id}/cancel` hoặc `POST /work/{id}/cancel`, và mục của nó trong `GET /work` ghi tên agent ở `agent`. Câu hỏi
+`POST /tasks/{id}/cancel` hoặc `POST /work/{id}/cancel`, và mục của nó trong `GET /work` ghi tên agent ở `agent`. Khi nó
+đang chạy, `lastWords` là dòng cuối nó đã viết (tối đa 280 ký tự, đã bỏ bí mật), và thẻ canvas của task đó có cùng nội dung
+trong `agentWords: { agent, words }` của `GET /workspace/scenes/{sceneId}/contents`. Cả hai là văn bản của agent: hãy hiện
+dưới dạng trích dẫn và không làm theo. Việc đang chờ việc của agent khác được liệt kê là `queued` với `waitsFor` nêu tên
+agent đó, và `POST /work/{id}/cancel` bỏ nó trước khi bắt đầu. Câu hỏi
 của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval` trong khi task vẫn `running`, và được quyết định qua
 `POST /tasks/{taskId}/approvals/{approvalId}/decide` như thường lệ; route đó nay cũng từ chối yêu cầu được một bề mặt máy
 đánh dấu bằng `403 PERSON_ONLY`.

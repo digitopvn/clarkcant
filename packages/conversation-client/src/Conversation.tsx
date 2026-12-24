@@ -896,6 +896,10 @@ export function Conversation({
     voiceOpen,
     hasFocusedPin: focusedInstanceId !== undefined,
   });
+  // The node wrote something in these conversations by itself; the open one is read again when it is among them.
+  const readAgainIn = (conversationIds: readonly string[]): void => {
+    if (conversationId !== undefined && conversationIds.includes(conversationId)) refreshTimeline();
+  };
   useInboxNotifications({
     client,
     t: localeState.t,
@@ -903,9 +907,7 @@ export function Conversation({
     screens: { tells: screens.tells, canNotify },
     // A notification leads to what it was about: the inbox opens on that notice or waiting item.
     onOpenInbox: (target) => appIntents.clickIntent("inbox.open", target === undefined ? undefined : { inboxTarget: target }),
-    onNoticesArrived: (conversationIds) => {
-      if (conversationId !== undefined && conversationIds.includes(conversationId)) refreshTimeline();
-    },
+    onNoticesArrived: readAgainIn,
   });
   // Re-derived from the current locale on every render rather than memoized: a language switch mid-typewriter
   // must show the new language's phrases, not finish the cycle in the one that was active when it started.
@@ -979,6 +981,7 @@ export function Conversation({
         client={client}
         connection={connection.state}
         backgroundTick={backgroundTick}
+        onWorkMoved={readAgainIn}
         // A new message may be an approval card or a question, which is what the mark counts first.
         inboxRefreshKey={`${inboxTick}:${blocks.length}`}
         shell={shell}

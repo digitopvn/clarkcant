@@ -126,6 +126,7 @@ export * from "./workspace.ts";
 export * from "./workspace-scene.ts";
 export * from "./scene-contents.ts";
 export * from "./work-list.ts";
+export * from "./task-follow-ups.ts";
 export * from "./workspace-screens.ts";
 export * from "./scene-reading.ts";
 export * from "./scene-recall.ts";

@@ -43,6 +43,8 @@ export interface WorkView {
   state: WorkState;
   /** The installed coding agent doing the work, by the name it goes by, when one is. */
   agent?: string;
+  /** The agent this waits for: it starts only once that one is done. */
+  waitsFor?: string;
   conversationId?: string;
   startedAt: string;
   endedAt?: string;

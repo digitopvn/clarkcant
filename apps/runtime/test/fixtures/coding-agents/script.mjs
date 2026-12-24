@@ -26,6 +26,7 @@ export function endLeft() {
  *   [[run command]]         run a shell command where the agent runs, and note what it printed and how it ended
  *   [[leave command]]       start one in a session of its own, as Codex does with its commands, and go on
  *   [[wait name]]           work until the test creates `go-<name>` in the agent's own folder
+ *   [[say words]]           write a message of its own while it works; `\n` in it starts a new line
  *   [[stubborn]]            ignore the polite signal, as a process that is slow to stop does
  *   [[crash]]               exit with an error and no word about the work
  *   [[vanish]]              exit with 0 and no word about the work
@@ -34,7 +35,7 @@ export function endLeft() {
  *
  * Words with none of these are followed as the `script` the test left in the agent's folder, if it left one.
  */
-export async function follow(words, home, { readOnly = false, ask } = {}) {
+export async function follow(words, home, { readOnly = false, ask, say } = {}) {
   const script = !words.includes("[[") && existsSync(state(home, "script")) ? readFileSync(state(home, "script"), "utf8") : words;
   for (const [, name, rest = ""] of script.matchAll(/\[\[(\w+)(?: ([^\]]*))?\]\]/gu)) {
     if (name === "scribble" || (name === "write" && !readOnly)) {
@@ -50,6 +51,8 @@ export async function follow(words, home, { readOnly = false, ask } = {}) {
     } else if (name === "wait") {
       writeFileSync(state(home, `at-${rest}`), "");
       while (!existsSync(state(home, `go-${rest}`))) await sleep(20);
+    } else if (name === "say") {
+      await say?.(rest.replaceAll("\\n", "\n"));
     } else if (name === "stubborn") {
       process.on("SIGTERM", () => undefined);
     } else if (name === "crash") {
