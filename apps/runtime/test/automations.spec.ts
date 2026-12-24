@@ -312,8 +312,8 @@ describe("a task set up in the conversation", () => {
     const waiting = assistantTexts(conversationId).filter((text) => text.includes("đang chờ"));
     expect(waiting).toHaveLength(1);
     // Why it waits, in the same language as the sentence around it.
-    expect(waiting[0]).toContain("đang chờ capability ");
-    expect(waiting[0]).not.toContain("waiting for capability");
+    expect(waiting[0]).toContain("đang chờ tính năng ");
+    expect(waiting[0]).not.toContain("waiting for");
     registerCapability({ db: services.runtime.db, nodeId: services.runtime.identity.nodeId }, codeChange());
     service?.tick();
     expect(dispatched).toHaveLength(1);

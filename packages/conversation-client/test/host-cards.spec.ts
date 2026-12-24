@@ -128,7 +128,7 @@ describe("a project picker", () => {
 
   it("says plainly when the node has approved no root", () => {
     const element = ProjectPickerCardBlock({ block: { ...PICKER, roots: [] } });
-    expect(textOf(element)).toContain("chưa được cấp project root nào");
+    expect(textOf(element)).toContain("chưa được phép vào thư mục dự án nào");
   });
 
   it("does not offer to widen the workspace from the card", () => {
@@ -197,7 +197,7 @@ describe("a card's actions", () => {
     const reasons = findAll(element, "data-action-blocked-reason");
     expect(reasons).toHaveLength(1);
     // A limitation the user cannot read is a limitation they will report as a bug.
-    expect(textOf(reasons[0]!)).toContain("chưa nối được");
+    expect(textOf(reasons[0]!)).toContain("chưa mở được trình soạn thảo");
   });
 });
 

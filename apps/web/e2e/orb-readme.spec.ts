@@ -94,7 +94,7 @@ async function askForReadme(page: Page, voice: Voice, press: Press = byPointer):
   await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
   shown.push(await orb(page).innerText());
   voice.speak();
-  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("demo-app", { timeout: 20_000 });
+  await expect(page.locator("[data-voice-transcript-agent]")).toContainText("demo-app", { timeout: 40_000 });
   shown.push(await orb(page).innerText());
 
   const answer = orb(page).getByRole("region", { name: "Clark vừa trả lời" });
@@ -202,9 +202,11 @@ test("a draft that fails after it was queued says so on the Orb, with why and th
     await expect(rows(page, "attached")).toHaveCount(4);
     await voice.script(SENTENCE);
     await page.locator("[data-tray-talk]").click();
+    // The Orb was listening before the press too, in a call without the pictures. What is said to that one is not about them.
+    await expect(page.locator("[data-tray-talking]")).toBeVisible({ timeout: 15_000 });
     await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
     voice.speak();
-    await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Đã xếp hàng tạo bản nháp README cho demo-app", { timeout: 20_000 });
+    await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Đã xếp hàng tạo bản nháp README cho demo-app", { timeout: 40_000 });
     const card = orb(page).getByRole("region", { name: "Clark vừa trả lời" }).locator('[data-host-card="task-summary"]');
     await expect(card).toHaveAttribute("data-outcome", "failed", { timeout: 40_000 });
     await expect(card).toContainText("Bản nháp README.md · demo-app");

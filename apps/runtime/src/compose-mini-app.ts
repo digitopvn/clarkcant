@@ -906,7 +906,7 @@ function templateCandidates(registry: CatalogRegistry): MiniAppCandidateSet {
     {
       ref: "inline:metrics:live",
       kind: "tasks" as const,
-      label: "Task của node này",
+      label: "Việc của Clark",
       scale: rowScale(1),
       freshness: "live" as const,
     },

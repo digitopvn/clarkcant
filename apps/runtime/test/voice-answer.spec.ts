@@ -72,7 +72,7 @@ describe("the words read back after a voice turn", () => {
     expect(spokenAnswer([blocked], false)).toContain("Hãy xem chi tiết");
     expect(spokenAnswer([blocked], true)).not.toMatch(/HTTP|503|upstream|Provider|model-turn-failed/);
     const policy = { ...blocked, fields: [{ label: "Loại lỗi", value: MODEL_DATA_CLASS_UNAVAILABLE }] };
-    expect(spokenAnswer([policy], false)).toContain("Chính sách dữ liệu");
+    expect(spokenAnswer([policy], false)).toContain("Cài đặt dữ liệu");
   });
 
   it("leaves pending choices to the session even after a failed tool", () => {

@@ -2,6 +2,7 @@ import { appIntentSchema, describeAppIntent, isPersonOnlyAppIntent, TRAY_INTENT_
 import { describe, expect, it } from "vitest";
 
 import { matchAppIntent, slashCommandAppIntent } from "../src/index.ts";
+import { matchTrayIntent } from "../src/tray-intents.ts";
 
 const read = (text: string, trayItems?: number) => matchAppIntent(text, { trayItems });
 const intentOf = (text: string, trayItems?: number) => {
@@ -126,6 +127,90 @@ describe("short words about the context tray", () => {
   });
 });
 
+describe("several things out of the tray at once", () => {
+  const out = (trayPositions: number[], trayThing: string, more: object = {}) => ({ kind: "tray.remove", trayPositions, trayThing, ...more });
+  const byNumber = { trayNumbered: true };
+
+  it.each([
+    ["bỏ ảnh 2 và 3", out([2, 3], "picture", byNumber)],
+    ["Clark ơi, bỏ ảnh 2, 3 và 5 giúp mình với ạ", out([2, 3, 5], "picture", byNumber)],
+    ["bỏ ảnh hai và ba", out([2, 3], "picture", byNumber)],
+    ["bỏ ảnh số hai với ảnh số bốn đi", out([2, 4], "picture", byNumber)],
+    ["bo anh 2 va 3", out([2, 3], "picture", byNumber)],
+    ["xoá mục 1, 3", out([1, 3], "item")],
+    ["gỡ mục 2 đến 4", out([2, 3, 4], "item")],
+    ["gỡ ảnh 2, 3 và 4 ra", out([2, 3, 4], "picture", byNumber)],
+    ["bỏ bớt ảnh 2 và 3 ra đi", out([2, 3], "picture", byNumber)],
+    ["bỏ ảnh 2-4", out([2, 3, 4], "picture", byNumber)],
+    ["bỏ tấm thứ hai và thứ ba", out([2, 3], "picture")],
+    ["bỏ hai ảnh cuối", out([-1, -2], "picture")],
+    ["bỏ bớt 2 tấm cuối cùng đi", out([-1, -2], "picture")],
+    ["bỏ 3 cái đầu", out([1, 2, 3], "item")],
+    ["bỏ ảnh đầu và ảnh cuối", out([1, -1], "picture")],
+    ["lấy ảnh 2 và 3 ra", out([2, 3], "picture", byNumber)],
+    ["bỏ ảnh 2 và 3 khỏi khay", out([2, 3], "picture", byNumber)],
+    ["remove pictures 2 and 3", out([2, 3], "picture", byNumber)],
+    ["remove images two, three, and five please", out([2, 3, 5], "picture", byNumber)],
+    ["remove the last two pictures", out([-1, -2], "picture")],
+    ["drop the last two", out([-1, -2], "item")],
+    ["take the first 3 screenshots out", out([1, 2, 3], "picture")],
+    ["take the second and third pictures out of the tray", out([2, 3], "picture")],
+    ["get rid of the first and the last one", out([1, -1], "item")],
+    ["delete items 2 to 4", out([2, 3, 4], "item")],
+  ])("reads %j", (text, intent) => {
+    expect(intentOf(text, 6)).toEqual(intent);
+    expect(appIntentSchema.safeParse(intent).success).toBe(true);
+  });
+
+  it.each([
+    ["bỏ hết trừ ảnh đầu", out([1], "picture", { trayExcept: "item" })],
+    ["xoá tất cả ngoại trừ tấm cuối ra", out([-1], "picture", { trayExcept: "item" })],
+    ["bỏ hết trừ ảnh 2 và 3 nhé", out([2, 3], "picture", { trayExcept: "item", ...byNumber })],
+    ["bỏ tất cả ảnh trừ ảnh đầu", out([1], "picture", { trayExcept: "picture" })],
+    ["giữ ảnh đầu, bỏ hết còn lại", out([1], "picture", { trayExcept: "item" })],
+    ["chỉ giữ lại hai ảnh đầu trong khay", out([1, 2], "picture", { trayExcept: "item" })],
+    ["remove everything except the first picture", out([1], "picture", { trayExcept: "item" })],
+    ["remove all but the last two", out([-1, -2], "item", { trayExcept: "item" })],
+    ["remove all the pictures except pictures 1 and 3", out([1, 3], "picture", { trayExcept: "picture", ...byNumber })],
+    ["keep the first one and remove the rest", out([1], "item", { trayExcept: "item" })],
+  ])("reads what stays in %j", (text, intent) => {
+    expect(intentOf(text, 6)).toEqual(intent);
+    expect(appIntentSchema.safeParse(intent).success).toBe(true);
+  });
+
+  it.each([
+    "bỏ 2 và 3", "bỏ thứ hai và thứ ba", "bỏ đầu và cuối", "bỏ hai ảnh", "remove three pictures", "remove 2 and 3", "bỏ ảnh 2 và 3 rồi thêm phần còn lại vào README", "bỏ ảnh 2 và mục 3",
+    "bỏ ảnh 2.5", "bỏ ảnh 4 đến 2", "bỏ hết trừ hai cái", "remove all but two", "remove everything except the logo", "bỏ ảnh anh Hai và anh Ba", "ghim ảnh 2 và 3", "chỉ giữ ảnh đầu", "bỏ ảnh 0 và 1",
+  ])("leaves %j to Clark, as it does not say which things in the tray", (text) => {
+    expect(intentOf(text, 6)?.kind ?? "none").not.toMatch(/^tray\./);
+    expect(read(text, 6)).toEqual(read(text));
+  });
+
+  it("says one thing as the one place it is, whatever way it was said", () => {
+    expect(intentOf("bỏ 1 ảnh cuối", 4)).toEqual({ kind: "tray.remove", trayPosition: -1, trayThing: "picture" });
+    expect(intentOf("bỏ ảnh 2 và 2", 4)).toEqual({ kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true });
+  });
+
+  it("takes nothing out when one of the numbers is not there, or when the one thing is what stays", () => {
+    const nothing = { kind: "refused", say: "Trong khay có 4 mục nên tôi chưa đổi gì." };
+    for (const text of ["bỏ ảnh 2 và 9", "bỏ 5 ảnh cuối", "bỏ hết trừ ảnh 7"]) expect(read(text, 4), text).toEqual(nothing);
+    expect(read("bỏ hết trừ ảnh đầu", 1)).toEqual({ kind: "refused", say: "Trong khay có 1 mục nên tôi chưa đổi gì." });
+  });
+
+  it("is said back as the person said it", () => {
+    const said = (intent: object, locale: "vi" | "en") => describeAppIntent(intent as never, locale);
+    expect(said(out([2, 3], "picture", byNumber), "vi")).toContain("bỏ ảnh 2 và 3 khỏi khay");
+    expect(said(out([2, 3, 4], "item"), "en")).toContain("Taking items 2 to 4 out");
+    expect(said(out([-1, -2], "picture"), "vi")).toContain("bỏ 2 ảnh cuối khỏi khay");
+    expect(said(out([-1, -2], "picture"), "en")).toContain("Taking the last 2 pictures out");
+    expect(said(out([1, 2], "picture"), "en")).toContain("the first 2 pictures");
+    expect(said(out([2, -1], "picture"), "en")).toContain("the 2nd picture and the last picture");
+    expect(said(out([-2], "picture", { trayExcept: "item" }), "vi")).toContain("trừ ảnh thứ 2 từ cuối lên");
+    expect(said(out([1], "picture", { trayExcept: "item" }), "vi")).toContain("bỏ hết khỏi khay, trừ ảnh đầu tiên");
+    expect(said(out([1], "picture", { trayExcept: "picture" }), "en")).toContain("Taking every picture out of the tray except the first picture");
+  });
+});
+
 describe("/tray", () => {
   const typed = (argument: string, trayItems?: number) => slashCommandAppIntent({ command: "tray", argument }, "en", { trayItems });
 
@@ -134,6 +219,10 @@ describe("/tray", () => {
     ["remove 2", { kind: "tray.remove", trayPosition: 2, trayThing: "item" }],
     ["bỏ 2", { kind: "tray.remove", trayPosition: 2, trayThing: "item" }],
     ["remove last", { kind: "tray.remove", trayPosition: -1, trayThing: "item" }],
+    ["remove 2 3", { kind: "tray.remove", trayPositions: [2, 3], trayThing: "item" }],
+    ["bỏ 1, 3", { kind: "tray.remove", trayPositions: [1, 3], trayThing: "item" }],
+    ["remove 2-4", { kind: "tray.remove", trayPositions: [2, 3, 4], trayThing: "item" }],
+    ["remove last two", { kind: "tray.remove", trayPositions: [-1, -2], trayThing: "item" }],
     ["clear", { kind: "tray.clear" }],
     ["pin 1", { kind: "tray.pin", trayPosition: 1, trayThing: "item" }],
     ["unpin", { kind: "tray.unpin" }],
@@ -157,6 +246,10 @@ describe("what a tray command may carry", () => {
     expect(appIntentSchema.safeParse({ kind: "tray.pin", trayThing: "picture" }).success).toBe(false);
     expect(appIntentSchema.safeParse({ kind: "nav.home", trayPosition: 1 }).success).toBe(false);
     expect(appIntentSchema.safeParse({ kind: "tray.pin", trayNumbered: true }).success).toBe(false);
+    for (const several of [
+      { kind: "tray.pin", trayPositions: [1, 2] }, { kind: "tray.clear", trayPositions: [1, 2] }, { kind: "tray.remove", trayPositions: [2] }, { kind: "tray.remove", trayPositions: [2, 2] },
+      { kind: "tray.remove", trayPosition: 1, trayPositions: [1, 2] }, { kind: "tray.remove", trayPosition: 1, trayExcept: "item" }, { kind: "tray.remove", trayPositions: [0, 1] }, { kind: "nav.home", trayExcept: "item" },
+    ]) expect(appIntentSchema.safeParse(several).success, JSON.stringify(several)).toBe(false);
   });
 
   it("tells a voice session a count and attachment ids, and never a name or a path", () => {
@@ -164,5 +257,12 @@ describe("what a tray command may carry", () => {
     expect(voiceTraySchema.safeParse(frame).success).toBe(true);
     expect(voiceTraySchema.safeParse({ ...frame, items: 100 }).success).toBe(false);
     expect(voiceTraySchema.safeParse({ ...frame, names: ["shot.png"] }).success).toBe(false);
+  });
+});
+
+describe("a word that only folds onto one of the tray's", () => {
+  it("reads \"lẫn\" as \"and\", and not \"lần\", a time", () => {
+    expect(matchTrayIntent("bỏ ảnh 2 lần 3", 6, "vi")).toBeUndefined();
+    expect(matchTrayIntent("bỏ ảnh 2 lẫn 3", 6, "vi")).toMatchObject({ intent: { trayPositions: [2, 3] } });
   });
 });

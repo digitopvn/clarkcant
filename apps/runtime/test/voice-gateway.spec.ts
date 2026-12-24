@@ -5134,7 +5134,7 @@ describe("a spoken command to the application", () => {
     kind: "intent",
     intent: { kind: "settings.open" },
     requiresConfirmation: false,
-    readBack: "Tôi mở Settings nhé.",
+    readBack: "Tôi mở Cài đặt nhé.",
   };
 
   const QUIT_QUESTION: AppIntentDecision = {

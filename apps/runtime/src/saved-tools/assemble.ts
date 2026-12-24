@@ -34,6 +34,7 @@ import type { StatedLayoutDataset } from "../stated-data.ts";
 import type { FilledInput } from "./binding.ts";
 import { pruneComposition, replaceRefs } from "./prune.ts";
 import { fillTables, tablesWith } from "./tables.ts";
+import { savedToolText } from "./text.ts";
 import { isBlank, sameUnit, unitLabel, unitNamed } from "./values.ts";
 
 /**
@@ -73,9 +74,7 @@ export type Assembled =
     }
   | { ok: false; problems: string[]; reasons: SavedToolReason[] };
 
-const NOTHING_LEFT = {
-  ok: false as const, problems: ["there is nothing left to show: every part was left out"], reasons: [{ kind: "nothing-left" as const }],
-};
+const nothingLeft = (problem: string) => ({ ok: false as const, problems: [problem], reasons: [{ kind: "nothing-left" as const }] });
 
 function record(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -194,19 +193,17 @@ function differentPlaces(fill: SavedToolFill, rows: readonly SavedToolRow[]): Sa
 }
 
 /** The step that writes a chosen item's or option's value, written for the ones there are now. */
-function linkStep(step: GraphStep, codes: ReadonlyMap<string, string>): GraphStep | string {
+function linkStep(step: GraphStep, codes: ReadonlyMap<string, string>): GraphStep | undefined {
   if (step.op === "map-field" && step.field === "value") {
     // The tool's own options keep what they write; each value of the new data writes itself.
     const map = { ...Object.fromEntries(codes), ...step.map };
     return Object.keys(map).length > MAX_GRAPH_MAP_ENTRIES
-      ? `the data has ${String(codes.size)} different values to choose from, and one choice links at most ${String(MAX_GRAPH_MAP_ENTRIES - Object.keys(step.map).length)}`
+      ? undefined
       : { ...step, map };
   }
   if (step.op !== "select-field" || step.field !== "selectedId") return step;
   if ([...codes].every(([id, code]) => id === code)) return step;
-  if (codes.size + 1 > MAX_GRAPH_MAP_ENTRIES) {
-    return `more than ${String(MAX_GRAPH_MAP_ENTRIES - 1)} items share the values other parts filter by; give each item its own value or leave the link out`;
-  }
+  if (codes.size + 1 > MAX_GRAPH_MAP_ENTRIES) return undefined;
   return { op: "map-field", key: step.key, field: step.field, map: { "": "", ...Object.fromEntries(codes) }, fallback: "" };
 }
 
@@ -254,7 +251,8 @@ export function assembleTool(input: AssembleInput): Assembled {
     if (!reasons.some((reason) => reason.kind === kind && "what" in reason && reason.what === what)) reasons.push({ kind, what });
   };
   const kept = pruneComposition(recipe.composition, partsLeftOut(recipe, filled, input.allowed));
-  if (kept === undefined) return NOTHING_LEFT;
+  const say = savedToolText(locale).problem;
+  if (kept === undefined) return nothingLeft(say.nothingLeft);
 
   const datasets = new Map<string, StatedLayoutDataset>();
   const datasetFor = (data: FilledInput): StatedLayoutDataset => {
@@ -273,10 +271,10 @@ export function assembleTool(input: AssembleInput): Assembled {
   const emptied = new Set<string>();
 
   for (const section of kept.sections) {
-    const where = `"${section.sectionId}" (${section.definitionRef.id})`;
+    const part = savedToolPartName(section);
     const entry = registry.get(section.definitionRef.id, section.definitionRef.version);
     if (entry === undefined || definitionDigest(entry.definition) !== section.definitionRef.digest) {
-      keepsFrom(section, `${where} is not on this node as the tool was made with it`, "missing-part");
+      keepsFrom(section, say.partMissing(part), "missing-part");
       continue;
     }
     if (section.rowsFrom !== undefined || section.slot === "sketch") {
@@ -284,9 +282,9 @@ export function assembleTool(input: AssembleInput): Assembled {
       const leaf = compileLeaf(
         { proposal: undefined, registry, rowsBySlot: {}, initialState: state, locale, ...(tables === undefined ? {} : { tables }) },
         { kind: "widget", widget: section.definitionRef.id, props: section.props, ...(section.rowsFrom === undefined ? {} : { rows: rowsNow(section.rowsFrom, section.definitionRef.id, tables?.data) }) },
-        true, `"${savedToolPartName(section)}"`, refused,
+        true, `"${part}"`, refused,
       );
-      for (const problem of refused) keepsFrom(section, problem);
+      if (refused.length > 0) keepsFrom(section, say.cannotShow(part));
       if (leaf !== undefined) sections.push({ ...leaf, sectionId: section.sectionId, slot: section.slot, definitionRef: section.definitionRef });
       continue;
     }
@@ -327,18 +325,16 @@ export function assembleTool(input: AssembleInput): Assembled {
 
     const validation = validateProps(entry.definition, props);
     if (!validation.ok) {
-      keepsFrom(section, `${where} cannot show this data: ${validation.problems.join(", ")}`);
+      keepsFrom(section, say.cannotShow(part));
       continue;
     }
     if (stated !== undefined) {
       const feed = (kept.graph?.feed ?? []).filter((candidate) => candidate.sectionId === section.sectionId);
       const problem = statedLeafProblem({ kind: "widget", widget: section.definitionRef.id, props, feed }, stated, props);
-      if (problem !== undefined) keepsFrom(section, `${where}: ${problem}`);
-      if (data !== undefined && chartUnitsDisagree(section.props, data.units)) {
-        keepsFrom(section, `${where} draws amounts in different units on one scale`, "one-scale");
-      }
+      if (problem !== undefined) keepsFrom(section, say.cannotShow(part));
+      if (data !== undefined && chartUnitsDisagree(section.props, data.units)) keepsFrom(section, say.twoUnitsInPart(part), "one-scale");
     }
-    for (const problem of primitivePropsProblems(section.definitionRef.id, props)) keepsFrom(section, `${where}: ${problem}`);
+    if (primitivePropsProblems(section.definitionRef.id, props).length > 0) keepsFrom(section, say.cannotShow(part));
     const dataRefs = typeof props.datasetRef === "string" ? [props.datasetRef] : [];
     sections.push({
       sectionId: section.sectionId, slot: section.slot, definitionRef: section.definitionRef, props, dataRefs,
@@ -348,10 +344,10 @@ export function assembleTool(input: AssembleInput): Assembled {
         : hostText(locale).miniApp.describeSavedRows(String(props.title || hostText(locale).miniApp.slotTitle.other), stated.rows.length),
     });
   }
-  if (problems.length > 0) return { ok: false, problems, reasons };
+  if (problems.length > 0) return { ok: false, problems: [...new Set(problems)], reasons };
 
   const arranged = pruneComposition(kept, emptied);
-  if (arranged === undefined) return NOTHING_LEFT;
+  if (arranged === undefined) return nothingLeft(say.nothingLeft);
   let graph: CompositionGraph | undefined = arranged.graph;
   if (graph !== undefined && codesOf.size > 0) {
     graph = { ...graph, on: graph.on.map((rule) => {
@@ -359,14 +355,15 @@ export function assembleTool(input: AssembleInput): Assembled {
       if (codes === undefined) return rule;
       const steps = rule.steps.flatMap((step) => {
         const made = linkStep(step, codes);
-        if (typeof made !== "string") return [made];
-        keepsFrom(arranged.sections.find(({ sectionId }) => sectionId === rule.sectionId) ?? { sectionId: rule.sectionId, props: {} }, `"${rule.sectionId}": ${made}`);
+        if (made !== undefined) return [made];
+        const from = arranged.sections.find(({ sectionId }) => sectionId === rule.sectionId) ?? { sectionId: rule.sectionId, props: {} };
+        keepsFrom(from, say.tooManyValues(savedToolPartName(from)));
         return [];
       });
       return { ...rule, steps };
     }) };
   }
-  if (problems.length > 0) return { ok: false, problems, reasons };
+  if (problems.length > 0) return { ok: false, problems: [...new Set(problems)], reasons };
 
   const refs = new Map([...datasets].map(([inputId, dataset]) => [`input:${inputId}`, dataset.datasetId]));
   const { sections: _sections, data: _data, tableSources: _sources, ...rest } = arranged;

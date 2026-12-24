@@ -12,6 +12,7 @@
 
 export * from "./registry.ts";
 export * from "./fixtures.ts";
+export { fixtureIn } from "./fixture-words.ts";
 export * from "./search.ts";
 export * from "./preview.ts";
 export * from "./validate-props.ts";

@@ -1,6 +1,6 @@
 import type { ReactElement } from "react";
 
-import type { SceneItem, SceneItemContents } from "@clarkcant/contracts";
+import { readingRuns, type SceneItem, type SceneItemContents } from "@clarkcant/contracts";
 
 import { useT } from "../i18n/locale-context.tsx";
 import type { CanvasController } from "./canvas-controller.ts";
@@ -9,7 +9,6 @@ import { NameField } from "./canvas-item.tsx";
 import type { CanvasState } from "./canvas-state.ts";
 import type { GroupBox } from "./group-boxes.ts";
 import { activityOf, groupTitle, lookName, lookOf, stateSentence } from "./item-names.ts";
-import { readingRuns } from "./reading-runs.ts";
 import { toggleSelected } from "./selection.ts";
 
 export interface CanvasListProps {

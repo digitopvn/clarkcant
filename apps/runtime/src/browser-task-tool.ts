@@ -66,7 +66,7 @@ export interface BrowserTaskToolDeps {
 const NO_TOOL_CAPABLE_MODEL: Readonly<Record<"vi" | "en", string>> = {
   vi:
     "Không model nào đang cấu hình ở đây gọi được tool, nên không model nào dùng được trình duyệt. " +
-    "Hãy chọn một model gọi được tool trong Cài đặt → AI & Định tuyến → Chọn provider và model.",
+    "Hãy chọn một model dùng được công cụ trong Cài đặt → AI & Định tuyến.",
   en:
     "None of the models set up here can call tools, so none of them can use the browser. " +
     "Choose one that can in Settings → AI & Routing → Choose provider and model.",

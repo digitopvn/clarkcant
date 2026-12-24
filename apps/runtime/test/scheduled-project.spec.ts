@@ -338,7 +338,7 @@ it("honors a local write prohibition added after the owner scheduled the work", 
     value: { ...DEFAULT_EXECUTION_POLICY_CONFIG, rules: [{ effectCategory: "local-write", decision: "deny" }] },
   });
   if (!result.ok) throw new Error(result.message);
-  expectWaiting(/policy does not allow/);
+  expectWaiting(/settings do not allow/);
 });
 
 it("rechecks workspace access after the repository was indexed and scheduled", () => {

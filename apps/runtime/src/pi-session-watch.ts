@@ -113,11 +113,11 @@ export function parsePiSessionLine(line: string): PiSessionEntry[] {
   };
 
   if (entry.type === "session") {
-    push({ at, kind: "session", text: typeof entry.cwd === "string" ? `Phiên bắt đầu trong ${entry.cwd}` : "Phiên bắt đầu" });
+    push({ at, kind: "session", text: typeof entry.cwd === "string" ? `Bắt đầu trong ${entry.cwd}` : "Bắt đầu" });
     return out;
   }
   if (entry.type === "compaction") {
-    push({ at, kind: "note", text: "Pi đã tóm gọn ngữ cảnh của phiên." });
+    push({ at, kind: "note", text: "Clark đã tóm gọn phần trước." });
     return out;
   }
   if (entry.type !== "message" || typeof entry.message !== "object" || entry.message === null) return out;
@@ -203,7 +203,7 @@ function describeFile(path: string, source: "node" | "pi", now: number): PiSessi
   }
   return {
     ref: createHash("sha256").update(path).digest("hex").slice(0, 16),
-    title: clip(redactSecrets(title === "" ? "Phiên chưa có tin nhắn" : title), 120),
+    title: clip(redactSecrets(title === "" ? "Chưa có tin nhắn" : title), 120),
     cwd,
     source,
     updatedAt: stat.mtime.toISOString(),
@@ -267,9 +267,9 @@ export function createPiSessionWatcher(options: { roots: () => readonly PiSessio
     watch(ref, onEntries) {
       if (!paths.has(ref)) list();
       const known = paths.get(ref);
-      if (known === undefined) return { ok: false, reason: "Không tìm thấy phiên Pi này nữa." };
+      if (known === undefined) return { ok: false, reason: "Không tìm thấy việc này nữa." };
       const summary = describeFile(known.path, known.source, now());
-      if (summary === undefined) return { ok: false, reason: "Không đọc được transcript của phiên Pi này." };
+      if (summary === undefined) return { ok: false, reason: "Không đọc được nội dung của việc này." };
 
       let offset = 0;
       let carry = "";
@@ -293,7 +293,7 @@ export function createPiSessionWatcher(options: { roots: () => readonly PiSessio
         const entries = parseLines(text);
         onEntries(entries.slice(-LIMITS.initialEntries), true);
       } catch {
-        return { ok: false, reason: "Không đọc được transcript của phiên Pi này." };
+        return { ok: false, reason: "Không đọc được nội dung của việc này." };
       }
 
       const poll = (): void => {

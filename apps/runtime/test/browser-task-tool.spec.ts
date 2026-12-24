@@ -302,7 +302,7 @@ describe("start_browser_task", () => {
 
     expect(result.text).toContain("Not started");
     expect(result.text).toContain("No task was created");
-    expect(result.text).toContain("Cài đặt → AI & Định tuyến → Chọn provider và model");
+    expect(result.text).toContain("Cài đặt → AI & Định tuyến");
     expect(result.text).not.toContain("Started browser task");
     expect(tasksInConversation()).toEqual([]);
     expect(jobs).toEqual([]);

@@ -186,7 +186,7 @@ test("attachment cards read no bytes until one is downloaded, then read only tha
   }));
   expect(tones.failure).not.toBe(tones.size);
   await expect(failure).toHaveText(
-    /^(?:Không đọc được ba\.txt từ node\. Chưa có gì được tải về và cuộc hội thoại vẫn giữ nguyên; bấm Thử lại để thử lại\.|Could not read ba\.txt from the node\. Nothing was downloaded and the conversation is unchanged; press Try again to retry\.)$/u,
+    /^(?:Không đọc được ba\.txt\. Chưa có gì được tải về và cuộc hội thoại vẫn giữ nguyên; bấm Thử lại để thử lại\.|Could not read ba\.txt\. Nothing was downloaded and the conversation is unchanged; press Try again to retry\.)$/u,
   );
   await expect(retry).toHaveAccessibleName(/^(?:Thử lại|Try again)$/u);
   await expect(retry).toBeFocused();

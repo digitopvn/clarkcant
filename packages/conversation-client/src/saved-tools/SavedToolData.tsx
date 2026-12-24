@@ -303,6 +303,12 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
             {reasonTexts(preview, t).length > 0 && (
               <ul data-saved-tool-reasons="true">{reasonTexts(preview, t).map((reason) => <li key={reason}>{reason}</li>)}</ul>
             )}
+            {preview.problems.length > 0 && (
+              <details className="cc-saved-tool-more">
+                <summary>{t("savedTools.open.details")}</summary>
+                <ul>{preview.problems.map((problem) => <li key={problem}>{problem}</li>)}</ul>
+              </details>
+            )}
             {acting.error !== undefined && <p className="cc-field-error" role="alert" data-saved-tool-error="true">{acting.error}</p>}
             <div className="cc-saved-tool-actions">
               <ToolButton primary={ready} name="open" blocked={!ready || busy} onPress={() => void open()}>{t(hasConversation ? "savedTools.open.submit" : "savedTools.open.submitNew")}</ToolButton>

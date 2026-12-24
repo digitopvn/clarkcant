@@ -207,7 +207,7 @@ describe("the host's sentence for a settled task", () => {
       expect(taskSettledText({ message: "", reason }), reason.code).toContain(quote);
     }
     expect(taskSettledText({ message: "", reason: { code: "worker-failed", detail: "spawn ENOENT" } }, "en")).toBe(
-      "the worker could not run: “spawn ENOENT”",
+      "it could not run: “spawn ENOENT”",
     );
     expect(
       taskSettledText({ message: "", reason: { code: "not-accepted", gate: { kind: "nothing-verified" }, runSummary: "ran the tests" } }, "en"),

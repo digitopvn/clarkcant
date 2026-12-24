@@ -327,6 +327,8 @@ export interface VoiceGatewayOptions {
     text?: string;
     optionIds?: string[];
     confirmed?: boolean;
+    /** What Clark asks this screen to do as it carries on. */
+    onAppIntent?: (decision: AppIntentDecision) => void;
   }) => Promise<VoiceQuestionResult>;
   /**
    * What the conversation is still waiting for, when this session is not the one that asked.
@@ -1771,7 +1773,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
          * speech back; without one it produced neither.
          */
         const unbound =
-          "Phiên thoại này chưa gắn với hội thoại nào, nên tui không có chỗ để trả lời. Bạn mở lại voice khi đang ở trong hội thoại giúp tui nhé.";
+          "Cuộc nói chuyện này chưa gắn với hội thoại nào, nên tui không có chỗ để trả lời. Bạn bấm nói lại khi đang ở trong hội thoại giúp tui nhé.";
         send({ type: "transcript", role: "assistant", text: unbound, final: true });
         say(unbound);
         return;
@@ -1874,7 +1876,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (onset.ambiguousStart && (pending || waitingWidget || waitingIntent)) {
         const said = locale() === "en"
           ? "I couldn't tell when that answer started, so I skipped it. Try again after the question. If this continues, restart voice."
-          : "Mình không xác định được lúc bạn bắt đầu trả lời nên đã bỏ qua câu đó. Hãy chờ hỏi xong rồi trả lời lại. Nếu vẫn gặp lỗi, hãy mở phiên thoại mới.";
+          : "Mình không xác định được lúc bạn bắt đầu trả lời nên đã bỏ qua câu đó. Hãy chờ hỏi xong rồi trả lời lại. Nếu vẫn gặp lỗi, hãy bắt đầu nói chuyện lại.";
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
         return;
@@ -2066,6 +2068,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             questionId: pending.questionId,
             ...(cancel ? { cancel: true } : {}),
             ...(check ? { symbolSignal: check.signal } : {}),
+            onAppIntent: (decision) => send({ type: "app-intent", decision }),
             ...(answer.text === undefined ? {} : { text: answer.text }),
             ...(answer.optionIds === undefined ? {} : { optionIds: answer.optionIds }),
             ...(answer.confirmed === undefined ? {} : { confirmed: answer.confirmed }),

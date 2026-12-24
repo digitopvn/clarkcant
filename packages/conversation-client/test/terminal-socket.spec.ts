@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 
+import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
 import {
   chooseShare,
   connectTerminalSocket,
@@ -10,6 +11,9 @@ import {
 } from "../src/terminal-socket.ts";
 
 /** The terminal card's rules that need no DOM: where the socket goes, what a share sends, how a transcript draws. */
+
+const vi = (key: MessageKey): string => CATALOGS.vi[key];
+const en = (key: MessageKey): string => CATALOGS.en[key];
 
 const finished = (overrides: Partial<TerminalCommandView> = {}): TerminalCommandView => ({
   id: "cmd_1",
@@ -49,6 +53,7 @@ describe("what the share button sends", () => {
     const message = formatShare(
       { kind: "command", record: finished({ output: "text ``` inside" }) },
       { title: "app", cwd: "/work/app" },
+      vi,
     );
     expect(message).toContain("(`/work/app`)");
     expect(message).toContain("$ `pnpm test` — exit 1");
@@ -59,21 +64,35 @@ describe("what the share button sends", () => {
     const message = formatShare(
       { kind: "command", record: finished({ command: "rm _tmp_ `x`" }) },
       { title: "app", cwd: "D:\\work\\.claude\\app" },
+      vi,
     );
     expect(message).toContain("(`D:\\work\\.claude\\app`)");
     expect(message).toContain("$ `` rm _tmp_ `x` `` — exit 1");
   });
 
   it("says when only the end was kept", () => {
-    const message = formatShare({ kind: "screen", text: "x".repeat(20_000) }, { title: "t", cwd: "/" });
+    const message = formatShare({ kind: "screen", text: "x".repeat(20_000) }, { title: "t", cwd: "/" }, vi);
     expect(message).toContain("chỉ phần cuối");
     expect(message.length).toBeLessThan(12_200);
   });
 });
 
+describe("the language of what the terminal card says", () => {
+  it("shares and labels in the language the person reads", () => {
+    const record = finished({ output: "", exitCode: null, truncated: true });
+    expect(formatShare({ kind: "command", record }, { title: "app", cwd: "/w" }, en)).toBe(
+      "Result of a command in the terminal app (`/w`):\n$ `pnpm test` — the shell gave no exit code — only the end\n```\n(printed nothing)\n```",
+    );
+    expect(formatShare({ kind: "selection", text: "x" }, { title: "app", cwd: "/w" }, vi)).toContain("Đoạn tôi chọn trong terminal app (`/w`):");
+    const entry = { at: null, kind: "tool-result", text: "ok" } as const;
+    expect(renderPiEntry(entry, en)).toContain("← result");
+    expect(renderPiEntry(entry, vi)).toContain("← kết quả");
+  });
+});
+
 describe("drawing a Pi transcript", () => {
   it("strips escape sequences from the transcript so they cannot drive the terminal", () => {
-    const drawn = renderPiEntry({ at: "2026-09-24T01:02:03.000Z", kind: "tool-result", text: "ok\u001b]0;evil\u0007\u001b[2J" });
+    const drawn = renderPiEntry({ at: "2026-09-24T01:02:03.000Z", kind: "tool-result", text: "ok\u001b]0;evil\u0007\u001b[2J" }, vi);
     expect(drawn).not.toContain("]0;evil\u0007");
     expect(drawn).not.toContain("\u001b[2J");
     expect(drawn).toContain("01:02:03");

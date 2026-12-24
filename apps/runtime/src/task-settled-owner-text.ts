@@ -35,10 +35,10 @@ export function dispatchRefusalOwnerText(reason: DispatchRefusal, locale: AppInt
 }
 
 function dispatchRefusalEn(reason: DispatchRefusal): string {
-  const never = "the worker was never started";
+  const never = "it was never started";
   switch (reason.code) {
     case "stopped-before-start":
-      return "stopped before a worker was started for it";
+      return "stopped before it was started";
     case "capability-busy":
       return `${reason.waitedMs === undefined ? "another task is using what this one needs" : `other tasks were using what this one needs for the ${waitWords(reason.waitedMs, "en")} it waited`}${reason.detail === undefined ? "" : ` (${quoted(reason.detail)})`}; it was not run, and you can ask for it again`;
     case "browser-not-asked":
@@ -58,10 +58,10 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
       const what = reason.unread
         ? reason.checked === "model"
           ? `what ${reason.model} may receive could not be read`
-          : "what the models this machine could start its worker on may receive could not be read"
+          : "what the models this machine could use may receive could not be read"
         : reason.checked === "model"
           ? `${reason.model} may not receive ${reason.dataClass} data`
-          : `${reason.model} may not receive ${reason.dataClass} data, nor may any model this machine could start its worker on`;
+          : `${reason.model} may not receive ${reason.dataClass} data, nor may any model this machine could use`;
       const next = reason.unread
         ? `run the task again; if this keeps happening, check the model's profile in ${SETTINGS.en}`
         : `choose a model that may receive ${reason.dataClass} data (such as one that runs on this machine), or allow ${reason.dataClass} for that model in ${SETTINGS.en}, and run the task again`;
@@ -90,15 +90,15 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "no-browser":
       return `refused: this machine gives no task a browser; ${never}`;
     case "browser-policy-unknown":
-      return `refused: the execution policy was never asked about this task, because this machine has no browser for tasks set up; ${never}`;
+      return `refused: this task was never checked against your settings, because this machine has no browser for tasks set up; ${never}`;
     case "wall-clock":
-      return `the time budget of ${durationWords(reason.maxMs, "en")} ran out before the worker finished; nothing it did was verified; raise the task's budget or run it again`;
+      return `the time budget of ${durationWords(reason.maxMs, "en")} ran out before it finished; nothing it did was verified; raise the task's budget or run it again`;
     case "stopped-during-run":
-      return "stopped on request before the worker finished; nothing it did was verified";
+      return "stopped on request before it finished; nothing it did was verified";
     case "token-budget":
-      return `the token budget of ${String(reason.maxTokens)} was exceeded (the worker used ${String(reason.used)}); the run already happened but is not accepted, and can be retried with a higher budget`;
+      return `the token budget of ${String(reason.maxTokens)} was exceeded (it used ${String(reason.used)}); the run already happened but is not accepted, and can be retried with a higher budget`;
     case "worker-failed":
-      return `the worker could not run: ${quoted(reason.detail)}`;
+      return `it could not run: ${quoted(reason.detail)}`;
     case "coding-agent":
       return codingAgentProblemText(reason, "en");
     case "shutting-down":
@@ -106,15 +106,15 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "restarted-while-waiting":
       return "ClarkCant on this machine restarted while the task was still waiting; it was not run, and you can ask for it again";
     case "queue-full":
-      return `this machine already has ${String(reason.running)} task workers running and ${String(reason.waiting)} waiting, which is its limit; the task was not run and can be retried once one finishes`;
+      return `this machine already has ${String(reason.running)} tasks running and ${String(reason.waiting)} waiting, which is its limit; the task was not run and can be retried once one finishes`;
   }
 }
 
 function dispatchRefusalVi(reason: DispatchRefusal): string {
-  const never = "worker chưa hề được khởi động";
+  const never = "việc chưa hề được bắt đầu";
   switch (reason.code) {
     case "stopped-before-start":
-      return "đã dừng trước khi có worker nào được khởi động cho việc này";
+      return "đã dừng trước khi việc này được bắt đầu";
     case "capability-busy":
       return `${reason.waitedMs === undefined ? "một việc khác đang dùng thứ việc này cần" : `các việc khác đã dùng thứ việc này cần suốt ${waitWords(reason.waitedMs, "vi")} nó chờ`}${reason.detail === undefined ? "" : ` (${quoted(reason.detail)})`}; việc chưa được chạy và bạn có thể yêu cầu lại`;
     case "browser-not-asked":
@@ -131,10 +131,10 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
       const what = reason.unread
         ? reason.checked === "model"
           ? `không đọc được thông tin model ${reason.model} được phép nhận loại dữ liệu nào`
-          : "không đọc được thông tin các model mà máy này có thể dùng cho worker được phép nhận loại dữ liệu nào"
+          : "không đọc được thông tin các model mà máy này có thể dùng được phép nhận loại dữ liệu nào"
         : reason.checked === "model"
           ? `${reason.model} không được nhận dữ liệu ${reason.dataClass}`
-          : `${reason.model} không được nhận dữ liệu ${reason.dataClass}, và không model nào máy này có thể dùng cho worker được nhận`;
+          : `${reason.model} không được nhận dữ liệu ${reason.dataClass}, và không model nào máy này có thể dùng được nhận`;
       const next = reason.unread
         ? `hãy chạy lại việc; nếu vẫn lặp lại, kiểm tra hồ sơ của model trong ${SETTINGS.vi}`
         : `hãy chọn một model được nhận dữ liệu ${reason.dataClass} (chẳng hạn một model chạy trên máy này), hoặc cho phép ${reason.dataClass} với model đó trong ${SETTINGS.vi}, rồi chạy lại việc`;
@@ -165,13 +165,13 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "browser-policy-unknown":
       return `đã từ chối: chính sách thực thi chưa được hỏi về việc này, vì máy này chưa cài đặt trình duyệt cho việc; ${never}`;
     case "wall-clock":
-      return `đã hết thời gian cho phép (${durationWords(reason.maxMs, "vi")}) trước khi worker xong; chưa có gì nó làm được xác minh; hãy tăng giới hạn của việc hoặc chạy lại`;
+      return `đã hết thời gian cho phép (${durationWords(reason.maxMs, "vi")}) trước khi xong; chưa có gì đã làm được xác minh; hãy tăng giới hạn của việc hoặc chạy lại`;
     case "stopped-during-run":
-      return "đã dừng theo yêu cầu trước khi worker xong; chưa có gì nó làm được xác minh";
+      return "đã dừng theo yêu cầu trước khi xong; chưa có gì đã làm được xác minh";
     case "token-budget":
-      return `đã vượt giới hạn ${String(reason.maxTokens)} token (worker đã dùng ${String(reason.used)}); lần chạy đã diễn ra nhưng kết quả không được nhận, và có thể chạy lại với giới hạn cao hơn`;
+      return `đã vượt giới hạn ${String(reason.maxTokens)} token (đã dùng ${String(reason.used)}); lần chạy đã diễn ra nhưng kết quả không được nhận, và có thể chạy lại với giới hạn cao hơn`;
     case "worker-failed":
-      return `worker không chạy được: ${quoted(reason.detail)}`;
+      return `không chạy được: ${quoted(reason.detail)}`;
     case "coding-agent":
       return codingAgentProblemText(reason, "vi");
     case "shutting-down":
@@ -179,7 +179,7 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "restarted-while-waiting":
       return "ClarkCant trên máy này khởi động lại khi việc còn đang chờ; việc chưa được chạy và bạn có thể yêu cầu lại";
     case "queue-full":
-      return `máy này đã có ${String(reason.running)} worker đang chạy và ${String(reason.waiting)} việc đang chờ, là mức tối đa; việc chưa được chạy và có thể thử lại khi có một việc xong`;
+      return `máy này đã có ${String(reason.running)} việc đang chạy và ${String(reason.waiting)} việc đang chờ, là mức tối đa; việc chưa được chạy và có thể thử lại khi có một việc xong`;
   }
 }
 

@@ -172,6 +172,18 @@ test("dragging a duration previews named calculations and undo preserves an inde
   await expect(result(restored, "Audio")).toHaveText("In sync");
 });
 
+/**
+ * The table shows the rows a search finds, and no other. It follows the search box when the browser has time to, after the
+ * node has been told, so on a busy computer every row is still there for a while.
+ */
+const narrowedTo = (rows: Locator, query: string): Promise<void> =>
+  expect
+    .poll(async () => {
+      const shown = await rows.allTextContents();
+      return shown.length > 0 && shown.every((row) => row.toLowerCase().includes(query.toLowerCase()));
+    }, { timeout: 15_000 })
+    .toBe(true);
+
 test("a choice switches the chart's series and a search narrows the table, and the live surface keeps both", async ({ page, request }, testInfo) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -207,7 +219,7 @@ test("a choice switches the chart's series and a search narrows the table, and t
   const table = live.locator("[data-slot='table']");
   const rows = table.locator("tbody tr[data-row-id]");
   await expect(rows.first()).toBeVisible({ timeout: 15_000 });
-  const all = await rows.count();
+  expect(await rows.count()).toBeGreaterThan(1);
   const firstCell = ((await rows.first().locator("td").first().textContent()) ?? "").trim();
   expect(firstCell).not.toBe("");
   const searched = page.waitForRequest(
@@ -217,12 +229,7 @@ test("a choice switches the chart's series and a search narrows the table, and t
   await search.pressSequentially(firstCell);
   await search.press("Enter");
   await searched;
-  await expect.poll(async () => rows.count()).toBeGreaterThan(0);
-  const narrowed = await rows.evaluateAll(
-    (elements, query) => elements.every((row) => (row.textContent ?? "").toLowerCase().includes(query.toLowerCase())),
-    firstCell,
-  );
-  expect(narrowed).toBe(true);
+  await narrowedTo(rows, firstCell);
   await pin.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("graph-live-desktop.png") });
 
@@ -248,13 +255,7 @@ test("a choice switches the chart's series and a search narrows the table, and t
   await expect(again.getByRole("radio", { name: "Việc tạo" })).toBeChecked();
   await expect(again.locator("[data-slot='search'] [data-search-input]")).toHaveValue(firstCell);
   const kept = again.locator("[data-slot='table'] tbody tr[data-row-id]");
-  await expect.poll(async () => kept.count()).toBeLessThanOrEqual(all);
-  expect(
-    await kept.evaluateAll(
-      (elements, query) => elements.every((row) => (row.textContent ?? "").toLowerCase().includes(query.toLowerCase())),
-      firstCell,
-    ),
-  ).toBe(true);
+  await narrowedTo(kept, firstCell);
 
   // Narrow: the choice, the search box, the chart and the table stack, and nothing is wider than the screen.
   await page.setViewportSize({ width: 375, height: 812 });

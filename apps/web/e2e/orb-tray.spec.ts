@@ -157,6 +157,35 @@ test("the number on a thing is what it is called by, and words that fit two thin
   await expect(said(page)).toContainText("Đã bỏ “anh-1.png” khỏi khay");
 });
 
+test("several things go out of the tray in one sentence, spoken or typed, and none when a number is not there", async ({ page }) => {
+  const voice = await gateVoice(page);
+  const { world } = await openDesktop(page);
+  const files = screenshots();
+  world.selection = { ok: true, source: { app: "Files" }, files, folders: 0, virtual: 0, text: "" };
+  await openOrb(page);
+  world.pressed?.();
+  await expect(rows(page)).toHaveCount(4);
+
+  await voice.sayOnTheOrb("bỏ ảnh 2 và 9");
+  await expect(orb(page)).toContainText("Trong khay có 4 mục nên tôi chưa đổi gì", { timeout: 20_000 });
+  await expect(rows(page)).toHaveCount(4);
+  await voice.sayOnTheOrb("bỏ ảnh 2 và 3");
+  await expect(names(page)).toHaveText(["anh-1.png", "anh-4.png"], { timeout: 20_000 });
+  await expect(said(page)).toContainText("Đã bỏ 2 mục khỏi khay. Các tệp gốc vẫn nguyên.");
+  await voice.sayOnTheOrb("bỏ hết trừ ảnh đầu");
+  await expect(names(page)).toHaveText(["anh-1.png"], { timeout: 20_000 });
+
+  // The four are brought in once more, beside the one that stayed.
+  world.pressed?.();
+  await expect(rows(page)).toHaveCount(5);
+  await page.locator("[data-voice-end]").click();
+  await expect(orb(page)).toHaveCount(0);
+  await page.locator("textarea").first().fill("bỏ hai ảnh cuối");
+  await page.locator("textarea").first().press("Enter");
+  await expect(rows(page)).toHaveCount(3, { timeout: 20_000 });
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText("bỏ 2 ảnh cuối khỏi khay");
+});
+
 test("a thing that changed or ran out of time is refused when it is used, and the tray says what to do", async ({ page }) => {
   const { world } = await openDesktop(page, { ttlMs: 6_000 });
   const files = screenshots();

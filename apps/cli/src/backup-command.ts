@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import {
-  backUpDataFolder, checkDataFolderBackup, DataFolderError, findDataFolderBackup, holdsNodeData, listDataFolderBackups, restoreDataFolder,
+  backUpDataFolder, checkDataFolderBackup, closeDataFolder, DataFolderError, findDataFolderBackup, holdsNodeData, listDataFolderBackups,
+  restoreDataFolder,
 } from "@clarkcant/storage";
 
 import { backupTexts, type BackupTexts, type CommandLine } from "./backup-texts.ts";
@@ -21,6 +23,8 @@ export interface BackupCommandContext {
   places: readonly [string, ...string[]];
   /** The whole command to type, as this person runs it: with `pnpm` from a checkout, and for a data folder when one is given. */
   command: (words: string, dataDir?: string) => string;
+  /** The folder of the checkout this command runs from, whose `.env` holds what was typed during setup. */
+  checkout: string | undefined;
   /** Whether the person names the folder in the command itself, so that what it answers has to name it too. */
   nameDataDir: boolean;
   to: string | undefined;
@@ -61,7 +65,8 @@ export function backupCommand(context: BackupCommandContext): number {
         const backup = backUpDataFolder({ dataDir, into: to, now });
         print(backup, () => texts.made(backup, to === undefined, command));
         warnUnread(backup);
-        if (existsSync(".env")) warn(texts.setupKeys);
+        const keys = context.checkout === undefined ? undefined : join(context.checkout, ".env");
+        if (keys !== undefined && existsSync(keys)) warn(texts.setupKeys(keys));
         return 0;
       }
       case "list": {
@@ -88,4 +93,25 @@ export function backupCommand(context: BackupCommandContext): number {
     if (cause instanceof DataFolderError) return refuse(texts.problem(cause.problem, command));
     throw cause;
   }
+}
+
+/** `clarkcant status --private`: close the data folder to the computer's other accounts. The node may be running. */
+export function keepPrivateCommand(context: BackupCommandContext): number {
+  const { environment, print, refuse } = context;
+  const texts = backupTexts(environment);
+  const dataDir = context.dataDir ?? findDataDir(context, texts, false);
+  const command: CommandLine = (words) => context.command(words, context.nameDataDir ? dataDir : undefined);
+  const folder = resolve(dataDir);
+  // A folder that is not a node's is somebody else's business, whoever may open it.
+  if (!existsSync(join(folder, "identity.json"))) return refuse(texts.problem({ why: "no-data", dataDir: folder }, command));
+  let outcome: ReturnType<typeof closeDataFolder>;
+  try {
+    outcome = closeDataFolder(folder);
+  } catch (cause) {
+    return refuse(texts.notClosed(folder, cause instanceof Error ? cause.message : String(cause)));
+  }
+  if (outcome === "not-here") return refuse(texts.closedElsewhere);
+  if (outcome === "kept-open") return refuse(texts.keptOpen(folder));
+  print({ dataDir: folder, private: true }, () => texts.closed(folder));
+  return 0;
 }

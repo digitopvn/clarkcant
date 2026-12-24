@@ -162,7 +162,7 @@ test("a delete the person declines keeps the files on the composer", async ({ pa
     await openWithFile(page);
     const sent = await say(page, "xoá hội thoại này");
     expect(attachmentIds(sent)).toHaveLength(1);
-    const question = page.getByRole("region", { name: "Policy yêu cầu xác nhận xoá" });
+    const question = page.getByRole("region", { name: "Bạn xác nhận xoá nhé?" });
     await expect(question).toBeVisible();
     await question.getByRole("button", { name: "Giữ hội thoại" }).click();
     await expect(question).toHaveCount(0);

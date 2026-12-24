@@ -72,8 +72,8 @@ export function developFolderCard(input: {
       command: "develop",
       title: say("Thư mục Clark được phát triển", "Folders Clark may develop in"),
       detail: say(
-        "Những thư mục bạn đã chọn, kể cả mọi thư mục bên trong. Thu hồi một thư mục thì Clark không tự bắt đầu phiên ở đó nữa, trừ khi nó nằm trong một thư mục khác Clark vẫn được dùng; phiên đang chạy và widget của nó vẫn giữ nguyên. Không gian widget riêng của Clark không nằm trong danh sách này.",
-        "The folders you chose, each including every folder inside it. Forget one and Clark no longer starts sessions there on its own, unless it lies inside another folder Clark may still use; a running session and its widget stay as they are. Clark's own widget workspace is not listed here.",
+        "Những thư mục bạn đã chọn, kể cả mọi thư mục bên trong. Thu hồi một thư mục thì Clark không tự làm việc ở đó nữa, trừ khi nó nằm trong một thư mục khác Clark vẫn được dùng; widget đang phát triển vẫn giữ nguyên. Không gian widget riêng của Clark không nằm trong danh sách này.",
+        "The folders you chose, each including every folder inside it. Forget one and Clark no longer works there on its own, unless it lies inside another folder Clark may still use; a widget being developed stays as it is. Clark's own widget workspace is not listed here.",
       ),
       rows: chosenRows,
       empty: say("Chưa có thư mục nào bạn đã chọn cho Clark.", "You have not chosen any folder for Clark."),
@@ -91,7 +91,7 @@ export function developFolderCard(input: {
           ? say("Đây là thư mục chia sẻ qua mạng hoặc đường dẫn thiết bị, nên không phát triển từ đó được. Hãy chọn một thư mục trên ổ đĩa của máy này.", "This is a network share or device path, which is not developed from. Choose a folder on this machine's own drives.")
           : proposed.problem === "relative"
             ? say("Đây không phải đường dẫn đầy đủ. Hãy chọn thư mục bên dưới, hoặc gõ đường dẫn đầy đủ của nó.", "This is not a full path. Choose the folder below, or type its full path.")
-            : say("Hiện không tìm thấy thư mục này trên node. Hãy kiểm tra đường dẫn, hoặc chọn thư mục bên dưới.", "This folder is not found on the node now. Check the path, or choose the folder below."),
+            : say("Hiện không tìm thấy thư mục này trên máy đang chạy Clark. Hãy kiểm tra đường dẫn, hoặc chọn thư mục bên dưới.", "This folder is not found on the computer running Clark. Check the path, or choose the folder below."),
       actions: [],
     });
   } else if (proposed !== undefined) {
@@ -100,9 +100,9 @@ export function developFolderCard(input: {
     const resolvedNote = differs ? say(`Đường dẫn được đưa ra là ${shown(proposed.given, 200)}; nó trỏ tới thư mục này. `, `The path given was ${shown(proposed.given, 200)}; it leads to this folder. `) : "";
     const keptNote =
       proposed.broad === "drive"
-        ? say("Đây là cả một ổ đĩa: Clark chỉ theo dõi nó trong phiên này và không giữ quyền phát triển ở đó.", "This is a whole drive: Clark watches it for this session only and keeps no access to it.")
+        ? say("Đây là cả một ổ đĩa: Clark chỉ theo dõi nó trong lần này và không giữ quyền phát triển ở đó.", "This is a whole drive: Clark watches it this time only and keeps no access to it.")
         : proposed.broad === "home"
-          ? say("Đây là thư mục home của bạn: Clark chỉ theo dõi nó trong phiên này và không giữ quyền phát triển ở đó.", "This is your home folder: Clark watches it for this session only and keeps no access to it.")
+          ? say("Đây là thư mục home của bạn: Clark chỉ theo dõi nó trong lần này và không giữ quyền phát triển ở đó.", "This is your home folder: Clark watches it this time only and keeps no access to it.")
           : say("Sau đó Clark cũng được phát triển trong thư mục này và mọi thư mục bên trong nó, cho tới khi bạn thu hồi.", "Afterwards Clark may also develop in this folder and every folder inside it, until you forget it.");
     rows.push({
       rowId: "proposed",

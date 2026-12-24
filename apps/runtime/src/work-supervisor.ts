@@ -43,6 +43,8 @@ export interface WorkView {
   state: WorkState;
   /** The installed coding agent doing the work, by the name it goes by, when one is. */
   agent?: string;
+  /** The agent this waits for: it starts only once that one is done. */
+  waitsFor?: string;
   conversationId?: string;
   startedAt: string;
   endedAt?: string;
@@ -292,7 +294,7 @@ export function createWorkSupervisor(
     const open = running.get(workId);
     if (open !== undefined) {
       open.controller.abort(
-        new WorkAbort(reason, reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng việc này"),
+        new WorkAbort(reason, reason === "shutdown" ? "Clark đang tắt" : "người dùng đã dừng việc này"),
       );
       // The run can still be unwinding. Its settlement records the outcome, including a failed deadline.
       return "requested";

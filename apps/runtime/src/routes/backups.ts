@@ -1,11 +1,10 @@
-import { existsSync } from "node:fs";
 import { resolve } from "node:path";
-import { fileURLToPath } from "node:url";
 import { Worker } from "node:worker_threads";
 
 import type { DataBackup, DataBackups } from "@clarkcant/contracts";
 import { listDataFolderBackups, type DataFolderBackup } from "@clarkcant/storage";
 
+import { restoreCommand } from "../data-commands.ts";
 import type { NodeServices } from "../services.ts";
 import { type GatewayRequest, type GatewayResponse, fail, json } from "./http.ts";
 
@@ -18,16 +17,6 @@ const LISTED = 50;
 
 /** Data folders a copy is being made of. A second one at the same time would only take disk and time. */
 const making = new Set<string>();
-
-const SOURCE = fileURLToPath(new URL("../../../..", import.meta.url));
-
-/** The node is stopped when this runs, so it names the installation it belongs to and works from any folder. */
-export function restoreCommand(name: string, dataDir: string, inDocker = existsSync("/.dockerenv"), source = SOURCE): string {
-  // The container's own data folder is the one the command takes by itself.
-  if (inDocker) return `docker compose run --rm --entrypoint clarkcant clarkcant backup restore ${name}`;
-  const quoted = (path: string): string => (/\s/.test(path) ? `"${path}"` : path);
-  return `pnpm -C ${quoted(resolve(source))} clarkcant backup restore ${name} --data-dir ${quoted(resolve(dataDir))}`;
-}
 
 const shown = ({ name, folder, createdAt, bytes, unread }: DataFolderBackup, dataDir: string): DataBackup => ({
   name, folder: resolve(folder), createdAt, bytes, unread: unread.length, restore: restoreCommand(name, dataDir),

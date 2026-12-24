@@ -1,5 +1,5 @@
 import { nowInstant } from "@clarkcant/contracts";
-import { appendAuditEvent } from "@clarkcant/storage";
+import { appendAuditEvent, dropWaitingFollowUps } from "@clarkcant/storage";
 import type { Database } from "@clarkcant/storage";
 
 import { stopDashboardReview } from "../dashboard-review.ts";
@@ -81,7 +81,9 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
   // Dispatched task workers are their own child processes, outside `stopRunningCommands`'s registry
   // (which only tracks the guarded-command path) and outside the turn control (which only tracks model
   // turns). A stop that reached everything else and left a worker running would not be an emergency stop.
-  const tasks = (deps.taskDispatch?.stopAll() ?? 0) + reviews;
+  // What waits for one of them goes first, or the end of that one would be asked about. A node that goes down keeps it.
+  const waiting = shutdown ? 0 : dropWaitingFollowUps(deps.db, deps.nodeId, nowInstant());
+  const tasks = (deps.taskDispatch?.stopAll() ?? 0) + reviews + waiting;
   const terminals = deps.terminals?.stopAll() ?? 0;
   // Before the services go down: a widget's call withdrawn first is reported as stopped, with its effect unknown, rather
   // than as a service that vanished mid-call.
@@ -100,7 +102,7 @@ export async function performEmergencyStop(deps: EmergencyStopDeps): Promise<Eme
       principalId: deps.ownerPrincipalId,
       nodeId: deps.nodeId,
       kind: "stop",
-      summary: `${shutdown ? "tắt node" : "dừng khẩn cấp"}: ${commands} lệnh, ${turns} lượt, ${background} việc nền, ${jobs} package job, ${tasks} worker task, ${terminals} terminal, ${services} service${actions > 0 ? `, ${String(actions)} thao tác trong cuộc trò chuyện` : ""}`,
+      summary: `${shutdown ? "tắt Clark" : "dừng khẩn cấp"}: ${commands} lệnh, ${turns} lượt, ${background} việc nền, ${jobs} việc của gói, ${tasks} việc được giao, ${terminals} cửa sổ lệnh, ${services} dịch vụ${actions > 0 ? `, ${String(actions)} thao tác trong cuộc trò chuyện` : ""}`,
       outcome: "stopped",
       at: nowInstant(),
     });

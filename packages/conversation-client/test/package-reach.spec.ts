@@ -45,7 +45,7 @@ describe("what a package reaches", () => {
     const html = inLocale("vi", createElement(PackageReach, { reach }));
     expect(html).toContain("Gửi yêu cầu tới https://api.example.com qua Clark, kèm khóa LOOKUP_API_KEY");
     expect(html).toContain("Cần khóa LOOKUP_API_KEY do bạn cung cấp");
-    expect(html).toContain("Có thể nhận token trình duyệt ngắn hạn từ example.maps cho geocode:read, tiles:read");
+    expect(html).toContain("Có thể nhận mã truy cập ngắn hạn từ example.maps cho geocode:read, tiles:read");
   });
 
   it("shows nothing for a package that reaches nothing, and reads only a well-formed reach from the wire", () => {

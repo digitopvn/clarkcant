@@ -478,6 +478,8 @@ test.describe("with a service", () => {
     service.onSubmit = "drop";
     const send = editor.locator("[data-photo-service-send]");
     await expect(send).toHaveText("Remove with FLUX Erase");
+    // Disabled until the copy that would be sent is ready, and a disabled button takes no focus.
+    await expect(send).toBeEnabled();
     await send.focus();
     await page.keyboard.press("Enter");
 

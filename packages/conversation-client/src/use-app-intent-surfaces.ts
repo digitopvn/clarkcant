@@ -181,6 +181,8 @@ export interface AppIntentSurfacesDeps {
   resetAppearance?: () => Promise<void>;
   /** The canvas's own actions (`useCanvasSurface`), and how it is left. Absent where there is no canvas to open. */
   canvas?: { run: (intent: CanvasIntent) => Promise<string | void>; close: () => void } | undefined;
+  /** This screen's own id, sent with its report of an action Clark asked for. */
+  clientId?: string | undefined;
   /** The numbers on what is shown (`useTurnScreen`). */
   lens?: { run: (intent: LensIntent) => string } | undefined;
   /** The context tray's commands, for one that was typed or said (`useContextTray`). */
@@ -224,6 +226,7 @@ export function useAppIntentSurfaces({
   setColorScheme,
   resetAppearance,
   canvas,
+  clientId,
   lens,
   tray,
   openMiniApp,
@@ -601,11 +604,11 @@ export function useAppIntentSurfaces({
         // An action the agent asked for is reported back, run or not: the agent's tool is waiting to
         // tell the model whether the screen changed, and "sent" is not an answer it may give as "done".
         if (decision.kind === "intent" && decision.controlId !== undefined) {
-          client.reportHostControl(decision.controlId, run).catch(() => undefined);
+          client.reportHostControl(decision.controlId, { ...run, ...(clientId === undefined ? {} : { clientId }) }).catch(() => undefined);
         }
       });
     },
-    [client, intentHost, actOnNotice, latestMessageId, t],
+    [client, intentHost, actOnNotice, latestMessageId, t, clientId],
   );
 
   const answerDeletion = useCallback((granted: boolean): void => {

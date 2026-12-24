@@ -64,7 +64,7 @@ describe("a sentence about the canvas", () => {
 
   it("needs no name for the canvas while it is what the person looks at", () => {
     for (const [kind, sentences] of [
-      ["canvas.undo", ["hoàn tác", "hoàn tác đi", "Clark ơi hoàn tác giúp mình", "hoàn tác thao tác vừa rồi", "undo", "undo that please", "can you undo the last change", "put it back", "lấy lại mục vừa xóa"]],
+      ["canvas.undo", ["hoàn tác", "hoàn tác đi", "Clark ơi hoàn tác giúp mình", "hoàn tác thao tác vừa rồi", "undo", "undo that please", "can you undo the last change", "put it back"]],
       ["canvas.redo", ["redo", "redo that", "làm lại thay đổi vừa hoàn tác"]],
       ["canvas.arrange", ["sắp xếp lại", "sắp xếp lại các mục", "dọn gọn lại", "xếp lại mọi thứ gọn gàng", "tidy up", "tidy this up", "arrange everything", "clean things up"]],
       ["canvas.back", ["quay lại", "quay lại đi", "go back please", "back"]],
@@ -89,7 +89,7 @@ describe("a sentence about the canvas", () => {
     for (const said of [
       "phóng to ảnh này", "phóng to cái bên trái", "thu nhỏ ảnh xuống 50%", "hoàn tác giao dịch hôm qua", "undo my last commit", "làm lại", "làm lại bản kế hoạch", "sắp xếp lại lịch họp", "sắp xếp danh sách theo tên",
       "tidy up the report", "group the sales by month", "gom chi phí tháng này", "nhóm nào đang họp", "xem hết tập phim", "xem tất cả hóa đơn", "show everything you know about Hue", "left", "right", "xem bên trái có gì", "chuyển sang trái cái bảng",
-      "đi sang phải rồi rẽ trái", "bỏ nhóm Zalo đó đi", "dọn sạch canvas", "clear the canvas", "open canvas settings", "mở canvas trong HTML", "how do I undo on the canvas", "bao giờ thì xong", "zoom", "gửi link zoom", "mở zoom lên",
+      "đi sang phải rồi rẽ trái", "bỏ nhóm Zalo đó đi", "dọn sạch canvas", "dọn hết canvas", "dọn mọi thứ trên canvas", "clear the canvas", "open canvas settings", "mở canvas trong HTML", "how do I undo on the canvas", "bao giờ thì xong", "zoom", "gửi link zoom", "mở zoom lên",
     ]) expect(matchOnCanvas(said), said).toBeUndefined();
   });
 

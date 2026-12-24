@@ -132,7 +132,7 @@ function detailLine(state: DirectoryIndexState, entry: DirectoryEntry): string {
 export function createSearchDirectoryTool(input: SearchDirectoryToolInput): ToolDefinition {
   return {
     name: "search_directory",
-    label: "Tìm gói trong directory",
+    label: "Tìm gói trong danh mục",
     description:
       "Search every configured package directory (the person's index file, marketplaces they added, and the ClarkCant " +
       "Marketplace) for a widget or package to install, or pass packageId to get every listed version of one package " +

@@ -345,7 +345,7 @@ describe("a reply that cannot be promised", () => {
     expect(adapter.sends).toHaveLength(0);
     const reply = transcript().find((message) => message.role === "assistant");
     expect(channelDeliveryReceiptsForMessage(services.runtime.db, reply?.messageId ?? "")).toMatchObject([{ state: "held" }]);
-    expect(textOf(transcript().at(-1) as MessageRecord)).toMatch(/fake-chat vì chính sách của bạn.*Cài đặt → Điều khiển/);
+    expect(textOf(transcript().at(-1) as MessageRecord)).toMatch(/fake-chat vì cài đặt của bạn\. .*Cài đặt → Kiểm soát/);
   });
 });
 

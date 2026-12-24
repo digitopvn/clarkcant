@@ -199,7 +199,7 @@ test("the bearer token is never written into the page", async ({ page }) => {
 test("an unauthenticated client is told what it needs instead of failing silently", async ({ page }) => {
   await page.goto("/");
   await expect(page.locator("[data-needs-token='true']")).toBeVisible();
-  await expect(page.locator(".cc-status")).toContainText("Chưa có token");
+  await expect(page.locator(".cc-status")).toContainText("Chưa có khóa truy cập");
 });
 
 test("a highlighted passage can be attached to the next prompt", async ({ page }) => {
@@ -252,7 +252,7 @@ test("a selected passage can be sent to a background session", async ({ page }) 
   // A fixture node does have a model turn, so this is the accepted path rather than a refusal, and the status is what
   // says so. It outlives the menu it was clicked in: the menu goes away with the selection, and an answer that vanished
   // with it would be an answer nobody could read.
-  await expect(page.locator("[data-selection-status='true']")).toContainText(/phiên nền/i);
+  await expect(page.locator("[data-selection-status='true']")).toContainText(/chế độ nền/i);
 
   // And the header now reports the work it started: this is the count the mark exists for, and it is the only way the
   // number is verifiable in a browser - the registry fills when something asks for background work, not on its own.

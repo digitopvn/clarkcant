@@ -50,9 +50,11 @@ riêng mình ([cài đặt](installation.vi.md#cho-trình-duyệt-đăng-nhập-
 | GET | `/web-session` | trình duyệt này đã đăng nhập chưa: `{ signedIn: false, protocol, ended }` hoặc `{ signedIn: true, protocol, proof, session }` |
 | POST | `/web-session` | `{ version, code, label? }` — đổi mã lấy phiên |
 | DELETE | `/web-session` | đăng xuất trình duyệt này |
-| GET | `/web-sessions` | các trình duyệt đang đăng nhập |
+| GET | `/web-sessions` | các trình duyệt đang đăng nhập; token của chủ máy còn nhận được `openAt`, địa chỉ mà thiết bị khác mở được, hoặc `null` |
 | DELETE | `/web-sessions?keep=current` · `/web-sessions/{id}` | đăng xuất mọi trình duyệt, mọi trình duyệt khác (`keep=current`), hoặc một trình duyệt |
-| POST | `/web-sessions/codes` | `{ label? }` — một mã và các liên kết chứa mã đó; chỉ dành cho token của chủ máy |
+| POST | `/web-sessions/codes` | `{ label? }` — một mã, các liên kết chứa mã đó, và `ref`, tên của mã mà không để lộ mã; chỉ dành cho token của chủ máy |
+| GET | `/web-sessions/codes/{ref}` | `{ state }`: `waiting`, `used` hoặc `expired`; `404` `CODE_NOT_FOUND`; chỉ dành cho token của chủ máy |
+| DELETE | `/web-sessions/codes/{ref}` | rút lại một mã chưa dùng: `{ state }` là `withdrawn`, hoặc `used` khi đã muộn; chỉ dành cho token của chủ máy, và không bao giờ cho một giao diện cho máy |
 | GET | `/environment` | node này có gì để làm việc: thư mục dự án, lệnh, terminal, model, giọng nói, có màn hình hay không, và các node đã ghép đôi |
 
 - **Hai nửa.** Khi đăng nhập, node đặt một cookie mà script không đọc được (`HttpOnly`, `SameSite=Strict`, thêm `Secure` và
@@ -334,8 +336,8 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `canvas.undo`, `canvas.redo` | Trả lại thay đổi gần nhất mà màn hình này đã làm trên canvas, và làm lại thay đổi đó. Những gì trả lại được giữ theo tab, nên tải lại trang vẫn còn. Thứ đã đổi kể từ đó thì để nguyên và có lời báo. |
 | `canvas.ungroup` | Tách nhóm đang được chọn |
 | `canvas.view` | Nhìn gần hơn (`canvasView` là `in`), nhìn từ xa hơn (`out`), hoặc dời góc nhìn sang `left`, `right`, `up`, `down`; chỉ trên màn hình này |
-| `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. Chỉ con người mới yêu cầu được. |
-| `canvas.undo` | Hoàn tác thay đổi gần nhất trên canvas. Chỉ con người mới yêu cầu được. |
+| `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. |
+| `canvas.change` | Làm mọi việc trong một yêu cầu theo đúng thứ tự, và hoàn tác được trong một lần: `canvasSteps`. Chỉ Clark gửi intent này, cho người đã yêu cầu. Xem [bên dưới](#một-yêu-cầu-trọn-vẹn-cho-canvas). |
 | `lens.open`, `lens.close` | Đánh số mọi thứ đang thấy có thể mang số, và cất các số đi. Dùng được cả trong hội thoại, không cần canvas. |
 | `lens.choose` | Lấy `lensNumbers` làm toàn bộ lựa chọn cho nhóm số mà `lensId` chỉ tới. |
 | `lens.divide` | Đặt chín ô có số lên một thứ không có phần nào bên trong để đánh số: thứ đang được chọn, hoặc đúng một số trong `lensNumbers` của `lensId`. Hai trường này có cả hai hoặc không có trường nào. |
@@ -353,19 +355,47 @@ giới hạn (nhiều nhất 30 mục: id, tên, loại và mô tả ngắn, dư
 hỏi lại ý người dùng là mục nào. Danh sách chỉ gồm những gì chính canvas đang hiện. Một lần bấm hay lệnh `/canvas` thì nêu
 những mục có thể là mục được nói tới, hoặc mục gần nhất, và không mở mục nào.
 
+#### Một yêu cầu trọn vẹn cho canvas
+
+Điều gì canvas không có sẵn câu để hiểu thì tới Clark, và yêu cầu nhiều việc cùng lúc cũng vậy. `control_app` cho Clark hai
+loại để làm việc đó:
+
+- `canvas.look` đọc những gì đang có và không đổi gì. Mỗi mục là một dòng dữ liệu: `canvasItemId`, con số người dùng thấy
+  bên cạnh nó, tên, loại, mô tả ngắn, nhóm, vị trí ước chừng bằng lời và bằng toạ độ canvas, kích thước và có đang ghim hay
+  không. Nhiều nhất 120 mục được liệt kê kèm vị trí.
+- `canvas.change` nhận `canvasSteps`, từ 1 tới 20 bước theo đúng thứ tự cần làm. Các bước là `open`, `view`, `select`,
+  `remove`, `move`, `size`, `front`, `back`, `pin`, `unpin`, `rename`, `note`, `group`, `ungroup` và `arrange`; cấu trúc của chúng nằm trong
+  [`canvas-steps.ts`](../packages/contracts/src/canvas-steps.ts). Một bước gọi các mục bằng mã, bằng mã của nhóm, bằng tham
+  chiếu của thứ người dùng vừa chỉ vào, hoặc bằng `all`, kèm `except` cho những gì giữ lại.
+
+Node kiểm tra cả danh sách với canvas đúng như lúc đó, rồi màn hình kiểm tra lại. Nếu có một thứ không còn ở đó hoặc một
+bước không làm được thì không làm gì cả, và Clark được cho biết đó là bước nào và đang có những gì để chọn. Thứ đang ghim
+không bị dời hay đổi kích thước, trừ khi một bước trước đó bỏ ghim nó; `all` để yên những thứ đang ghim. Những gì màn hình
+đã làm được gửi lại cho Clark bằng lời, và “hoàn tác” hoặc “undo” trong hai phút sau đó trả lại tất cả.
+
+**Ai yêu cầu được.** Không việc nào ở đây chờ xác nhận, vì hoàn tác một lần là xong. Do đó danh sách, cùng `canvas.undo`
+và `canvas.redo` của Clark (cái nào cũng có thể lấy mất đồ), chỉ được thực hiện trong lượt do con người bắt đầu ngay trên node này: gõ trong ứng dụng, nói, hoặc trả lời một câu hỏi của Clark.
+`control_app` từ chối trong lượt của việc chạy nền, của nút trong một widget, của máy đã ghép đôi, của chương trình dùng API
+hoặc MCP, và của coding agent. Câu trả lời chỉ được tính khi lượt đã hỏi câu đó cũng do con người bắt đầu: đồng ý với
+một câu hỏi phát sinh từ các lượt kể trên không cho chúng thêm quyền gì. `POST /app-intents` không nhận `canvasSteps` từ bất kỳ ai. Nhật ký kiểm tra ghi lại loại bước
+nào đã làm với mục nào, không ghi tên hay lời trong ghi chú.
+
+`POST /conversations/:id/questions/:questionId/answer` đưa cho ứng dụng những gì Clark yêu cầu màn hình làm khi tiếp tục
+công việc, trong `hostControl`: một danh sách quyết định, giống quyết định đi kèm câu trả lời của một tin nhắn.
+
 **Widget mà chat chưa nhận được** vẫn ở trên canvas; canvas vẫn mở và nói rõ điều đó cho tới lần thử tiếp theo.
 
 `experience.canvas` (mặc định bật; Settings › Trải nghiệm) tắt canvas. Mọi thứ trên đó được giữ nguyên, chat vẫn làm được
 mọi việc như trước, `/canvas` không còn được gợi ý, và câu có nhắc tới canvas được trả lời bằng cách bật lại.
 
 **Cho các phần khác của client.** `@clarkcant/conversation-client` xuất những gì ống ngắm, mục tiêu giọng nói, giao diện
-điện thoại hay phần xuất ảnh cần, nên không phần nào phải đọc markup của canvas:
+điện thoại hay phần xuất ảnh cần, nên không phần nào phải đọc markup của canvas. Thứ tự đọc duy nhất mà danh sách, số để
+nói, khoảng chọn, bàn phím và Clark dùng chung là `readingRuns` trong `@clarkcant/contracts`.
 
 | Module | Dùng để |
 |---|---|
 | `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` liệt kê những gì đang hiện trên màn hình thành từng thứ: `ref` không đổi khi thu phóng, sắp lại hay vẽ lại một hàng, kèm nhãn, loại và khung theo toạ độ `viewport`, `canvas` hoặc `scene`. `boundsOf` tìm lại một thứ. Dùng được cho cả canvas và hội thoại cùng các widget đang mở trong đó; widget đang mở mới là đối tượng, không phải bản nằm trong tin nhắn. Widget tự đánh dấu các phần của mình bằng `data-semantic-node="loại:mã"`. |
 | `canvas/selection.ts` | Chọn theo khoảng, theo vùng khoanh và theo lời, chỉ dựa trên mã |
-| `canvas/reading-runs.ts` | Một thứ tự đọc duy nhất cho danh sách, số để nói, khoảng chọn và bàn phím |
 | `canvas/canvas-capture.ts` | `withoutChrome(canvas, take)` chạy `take` trong lúc viền chọn, tay nắm, số và thanh công cụ được ẩn |
 | `canvas/canvas-results.ts` | `thingKey` và `CanvasResult`: những gì đặt được lên canvas, mỗi thứ một định danh |
 | `workspace/turn-snapshot.ts` | Những gì trang này đang hiện, dưới dạng `TurnSnapshot`, và bộ nhớ ngắn về nó trong lúc micro đang mở |
@@ -418,13 +448,18 @@ thứ đó không còn hoặc đã đổi, và không có gì khác được dù
 **Khi không chỉ vào đâu.** Một yêu cầu trọn câu cho canvas cũng có thể gọi thứ cần làm bằng tên ("xóa ảnh biển"), bằng thứ tự
 hoặc kích thước ("mở cái thứ ba", "xóa ảnh to nhất"), bằng một góc, bằng thứ nằm cạnh nó ("ảnh bên cạnh cái này"), hoặc bằng
 "nó" và "cái còn lại". Mọi từ trong tên phải khớp với thứ đó, nên câu nói về chuyện khác vẫn tới Clark. Câu hỏi ("bạn xóa
-ảnh biển à?") và chữ "bỏ" chỉ đi với một cái tên cũng vậy, trừ khi có nói "khỏi canvas". "Xóa ghi chú về khách mời" là ghi chú
-trên canvas trước mặt, và chỉ khi ở đó không có cái nào tên như vậy mới là điều Clark ghi nhớ. Chỉ con người mới bỏ được mục khỏi canvas hoặc hoàn tác, nên Clark được dặn chỉ cách làm thay vì tự thử.
+ảnh biển à?") và chữ "bỏ" chỉ đi với một cái tên cũng vậy, trừ khi có nói "khỏi canvas". "Xóa ghi chú về khách mời" là ghi
+chú trên canvas trước mặt, và chỉ khi ở đó không có cái nào tên như vậy mới là điều Clark ghi nhớ. Câu nhờ điều canvas không
+có sẵn câu để hiểu ("đổi tên cái này thành Ngân sách", "make this bigger") hoặc nhờ hai việc cùng lúc cũng tới Clark: khi đó
+Clark nhận được những gì lời nói chỉ vào, rồi [thực hiện](#một-yêu-cầu-trọn-vẹn-cho-canvas).
 
 **Khi đổi ý.** Trong câu "xóa cái bên trái, à nhầm, cái bên phải", chỉ cái sau cùng là cái cần xóa. "Thôi khỏi" hoặc "never
 mind" ở cuối câu giữ nguyên mọi thứ. Trong hai phút sau khi một câu làm canvas thay đổi, "hoàn tác" hoặc "undo" trong cùng
 cuộc trò chuyện, trên cùng màn hình, sẽ trả lại như trước, còn "à không, cái bên phải" thì trả lại rồi làm với đúng cái đó: intent khi ấy có thêm
 `canvasInstead: true`. Vào lúc khác, hãy nói "hoàn tác trên canvas" hoặc "undo on the canvas".
+Nói câu đó ở màn hình khác, kể cả màn hình chỉ có cuộc trò chuyện, thì ở đó không có gì bị hoàn tác: Clark báo rằng thay đổi
+đã làm ở màn hình kia. Câu gọi đúng thứ đã bỏ ("lấy lại mục vừa xoá", "restore what I deleted") thì lấy lại thứ bị bỏ gần
+nhất, dù sau đó đã đổi thêm gì: intent là `canvas.undo` kèm `canvasRemoval: true`.
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
 những thứ ấy. Lời nhận xét không nhờ làm gì, như "cái này khó thật", cho Clark biết đang chọn gì mà không giới hạn câu trả
@@ -573,6 +608,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   lời nói thường. Với phiên mở kèm `attachmentSelection`, thêm `attachmentIds`: chúng thay các tệp mà yêu cầu tiếp theo
   mang theo. Micro thường không bao giờ nhận thêm tệp theo cách này. Tin nhắn gõ và `POST /app-intents` mang cùng con số
   đó trong `trayItems`. Lệnh có `trayNumbered: true` khi vị trí được nói bằng số vẽ trên mục, “ảnh 2”.
+- `tray.remove` nêu một mục trong `trayPosition` hoặc nhiều mục trong `trayPositions`, số âm được đếm từ cuối lên. Khi có
+  `trayExcept`, đó là những mục được giữ lại, còn mọi `item` hoặc `picture` khác được bỏ ra. Ứng dụng bỏ tất cả những mục
+  đã nêu, hoặc không bỏ mục nào nếu thiếu một mục. Ứng dụng chỉ đọc `trayPosition` sẽ không thấy vị trí nào trong lệnh này
+  và phải hỏi lại là mục nào.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.
@@ -818,12 +857,15 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Với lượt chạy của coding agent,
   bản vá gồm mọi tệp nó đã đổi, kể cả tệp mới. Hãy đối chiếu lại khi nhận `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
   Cả hai trường hợp đều không trả nội dung bản vá.
+  Khi biết được lý do, bản vá `unavailable` kèm `why`: `too-large`, `not-text`, `staged` (phần đã vào vùng chờ khác với
+  tệp) hoặc `repository` (trong bản sao có một kho Git khác). `diff-status` cũng trả `why: "repository"`.
 - Với lượt chạy thành công của một coding agent đã cài, `diff-status?includeChanges=1` có thể trả `canBringIn: true`. Bỏ
   tùy chọn này để giữ phản hồi cũ. Khi đó có ba API dành riêng cho người dùng, nhận [chính mốc Git đó](../packages/contracts/src/coding-agent-changes.ts)
   làm `binding`; yêu cầu mang dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`, còn trường thừa trả `400`.
   - `POST /tasks/{taskId}/changes` với `{version: 1, binding}` không ghi gì. `available` liệt kê mọi tệp đã đổi và mức khớp
     với thư mục dự án lúc này (`ready`, `merged`, `same`, `conflict` hoặc `unsupported`), kèm dự án, nhánh đang checkout,
-    `headSha`, `digest` và số tệp đã đưa vào trước đó (`brought`).
+    `headSha`, `digest` và số tệp đã đưa vào trước đó (`brought`). Tệp `unsupported` kèm `why` (`repository`, `link`,
+    `too-large`, `name` hoặc `in-the-way`), và tệp chỉ đổi tên kèm `renamedFrom` ở đường dẫn mới, `renamedTo` ở đường dẫn cũ.
   - `POST /tasks/{taskId}/changes/bring` với `{version: 1, binding, headSha, digest, files?}` đưa đúng phiên bản đó vào thư mục
     làm việc của dự án, hoặc chỉ các `files` được nêu, chưa commit. `conflict` nêu các tệp bị vướng và nghĩa là chưa ghi gì,
     cũng như mọi trả lời khác ngoài `done`. Hãy lấy lại danh sách khi nhận `changed`.
@@ -1368,7 +1410,7 @@ thức 1; feature được quảng bá là thứ đánh phiên bản cho các l�
 
 Màn hình của chính người dùng ghép hai node và giao việc cho một node. Các route này nhận token của người đó; những route
 bắt đầu hoặc thay đổi điều gì (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm`, `/mesh/tasks`) từ chối một
-giao diện cho máy.
+giao diện cho máy. `PUT` và `DELETE /peers/{nodeId}/allowance` cũng vậy.
 
 - `GET /peers` trả về `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
   trả về `{ invite, code }`, và `POST /peers/join` `{ code, endpoint? }` dùng mã đó ở node kia: `201` `{ self, peer }` với
@@ -1380,6 +1422,12 @@ giao diện cho máy.
   `POST /peers/{nodeId}/confirm` nhận `comparison` mà người dùng đã thấy (kể cả `null` đó) và `fingerprint`; một giá trị
   không còn là giá trị hiện tại thì nhận `409` `COMPARISON_MISMATCH` hoặc `FINGERPRINT_MISMATCH`. Thiếu `comparison`
   khi peer có con số thì nhận `400` `COMPARISON_NEEDED`. Giữa các node, `POST /peers/claim` với `compares: true` được trả lời kèm một `salt` ([cách tạo con số](distributed-runtime.vi.md#4-bootstrap-và-pairing)).
+- `PUT /peers/{nodeId}/allowance` cho việc của một node đã ghép chạy ở đây: `{ places: [{ path, readOnly }] }`, từ một tới
+  tám thư mục, thay cho những gì đã cho phép trước đó, hoặc `{ restore: true }` để lấy lại những gì vừa rút. Nó cho đọc, và
+  cho sửa tệp ở nơi `readOnly` là false, không gì hơn. `DELETE` rút lại. Cả hai trả về `{ worksHere, stopped, going }`:
+  `stopped` đếm các task chưa bắt đầu và nay sẽ không chạy, `going` đếm các task đang chạy hoặc đang chờ duyệt và vẫn đi
+  tiếp. `GET` trả về `{ worksHere, projects }`, các thư mục có thể đưa ra. Thư mục là, chứa hoặc nằm trong thư mục dữ liệu của node này thì bị từ chối (`400` `FOLDER_HOLDS_DATA`). Những gì chỉ lời nói mới cho được (làm ra bên ngoài, gửi tệp về) được giữ lại, và `worksHere` cho biết bằng `actsOutside` và `returnsFiles`. Từ chối: `404` `PEER_UNKNOWN` hoặc `NOTHING_ALLOWED`, `409` `NOTHING_TO_RESTORE`, `422`
+  `LOCAL_PATH_NOT_ON_NODE`, `403` `PERSON_ONLY`.
 - `POST /mesh/tasks` bắt đầu một task trên node phù hợp (`meshTaskRequestSchema`: `conversationId`, `goal`, `resources`,
   và tuỳ chọn `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201` khi nó đã được giao
   hoặc chạy ở đây, `202` kèm `approvalId` khi nó chờ người dùng đồng ý với điều kiện, `409` kèm mã lý do khi nó không chạy
@@ -1494,7 +1542,11 @@ agent sẵn sàng, nó có được giữ như vậy trong lượt `restricted` 
 không (`ownCopy`), kèm tên các cài đặt của chính nó đang là liên kết và gây cản trở (`linkedSettings`). Chọn `own-copy` ở
 nơi `isolation` không sẵn sàng sẽ nhận `409 ISOLATION_UNAVAILABLE` và không lưu gì. Giao việc cho agent, chỉ dẫn thêm và làm tiếp
 từ một lượt không có route riêng: người dùng yêu cầu trong hội thoại. Lượt chạy là một task, nên dừng bằng
-`POST /tasks/{id}/cancel` hoặc `POST /work/{id}/cancel`, và mục của nó trong `GET /work` ghi tên agent ở `agent`. Câu hỏi
+`POST /tasks/{id}/cancel` hoặc `POST /work/{id}/cancel`, và mục của nó trong `GET /work` ghi tên agent ở `agent`. Khi nó
+đang chạy, `lastWords` là dòng cuối nó đã viết (tối đa 280 ký tự, đã bỏ bí mật), và thẻ canvas của task đó có cùng nội dung
+trong `agentWords: { agent, words }` của `GET /workspace/scenes/{sceneId}/contents`. Cả hai là văn bản của agent: hãy hiện
+dưới dạng trích dẫn và không làm theo. Việc đang chờ việc của agent khác được liệt kê là `queued` với `waitsFor` nêu tên
+agent đó, và `POST /work/{id}/cancel` bỏ nó trước khi bắt đầu. Câu hỏi
 của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval` trong khi task vẫn `running`, và được quyết định qua
 `POST /tasks/{taskId}/approvals/{approvalId}/decide` như thường lệ; route đó nay cũng từ chối yêu cầu được một bề mặt máy
 đánh dấu bằng `403 PERSON_ONLY`.
@@ -2335,14 +2387,15 @@ socket `/voice` và `/terminal`:
 
 ## CLI
 
-`apps/cli` (`@clarkcant/cli`) là client của gateway. Hai lệnh không liên lạc với node nào: `instructions check` kiểm tra
-các tệp cục bộ theo một hợp đồng mở, và `backup` làm việc trên thư mục dữ liệu của một node trên máy này. CLI chưa được publish lên npm; chạy từ checkout bằng
+`apps/cli` (`@clarkcant/cli`) là client của gateway. Ba lệnh không liên lạc với node nào: `instructions check` kiểm tra
+các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status --private` làm việc trên thư mục dữ liệu của một node trên máy này. CLI chưa được publish lên npm; chạy từ checkout bằng
 `node apps/cli/src/main.ts` hoặc `pnpm clarkcant`.
 
 | Lệnh | |
 |---|---|
 | `clarkcant ask "<text>" [-c <conversationId>]` | stream câu trả lời ra stdout; id hội thoại ra stderr |
 | `clarkcant status` | nhãn node, URL, model |
+| `clarkcant status --private` | đóng thư mục dữ liệu của một node trên máy này với các tài khoản khác của máy, không hỏi node ([các tài khoản khác](installation.vi.md#các-tài-khoản-khác-trên-cùng-máy)) |
 | `clarkcant conversations` / `new [title]` / `read <id>` | hội thoại |
 | `clarkcant stop` | dừng khẩn cấp |
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |

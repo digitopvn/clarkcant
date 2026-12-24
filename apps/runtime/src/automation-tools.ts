@@ -34,28 +34,27 @@ import {
 import {
   type Database,
   getGrant,
-  getPeer,
   getSecretMetadata,
   getSignalPollState,
   listPeers,
   listPersistentIntents,
   livePeerAllowance,
-  putPeerAllowance,
   recentIntentRuns,
-  revokePeerAllowance,
   secretBackendFor,
 } from "@clarkcant/storage";
 
-import { TASK_GRANT_LIFETIME_MS, taskGrant, withdrawGrant, writeGrant } from "./delegation.ts";
+import { TASK_GRANT_LIFETIME_MS, confirmedPeer, taskGrant, withdrawGrant, writeGrant } from "./delegation.ts";
 import { polledGithubRepositories } from "./github-polling.ts";
 import { ownerHostText } from "./host-text.ts";
 import { machineNameAt } from "./machine-names.ts";
+import { type PeerWorkDeps, type PeerWorkLeft, allowPeerWork, withdrawPeerWork } from "./peer-allowance.ts";
 import { type PeerCapabilityAnswer, capabilityWarning, describePeerCapabilities } from "./peer-capabilities.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { GITHUB_SELF_LOGINS_PREFERENCE, GITHUB_SIGNAL_PATH, githubSelfLogins } from "./routes/github-signals.ts";
 import type { ProjectFinderDeps } from "./project-finder.ts";
 import { namedTimerFields, namedTimerProject, ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { WEBHOOK_SIGNAL_PATH_PREFIX } from "./routes/webhook-signals.ts";
+import type { TaskDispatcher } from "./task-dispatch.ts";
 
 /**
  * "From now on, when X happens, do Y", as tools the main agent calls.
@@ -89,6 +88,10 @@ export interface AutomationToolDeps {
   ownerPrincipalId?: string;
   /** Wake the outbox, so what was just written for a peer reaches it now rather than on the next round. */
   kickDelivery?: () => void;
+  /** This node's data folder, which no other machine is let into. Absent, no machine is let in from here. */
+  dataDir?: string;
+  /** What this node runs for a paired machine, so taking back what it may do here also stops what waits to start. */
+  taskDispatch?: () => TaskDispatcher | undefined;
   /** This node's key fingerprint, which a grant it sends is confirmed under. Absent, no work is handed to a peer. */
   fingerprint?: string;
   /** Ask a paired node what it can run for this one. Absent, nothing is asked and nothing is said about it. */
@@ -302,9 +305,12 @@ function readMaxArtifactBytes(value: unknown, handedOver: boolean): { ok: true; 
   return { ok: true, bytes: value };
 }
 
-function confirmedPeer(db: Database, peerNodeId: string): boolean {
-  const peer = getPeer(db, peerNodeId);
-  return peer !== undefined && peer.trustedAt !== null && peer.revokedAt === null;
+/** What became of the work a machine had handed over, after what it may do here changed. */
+function describeWorkLeft({ stopped, going }: PeerWorkLeft): string {
+  return (
+    (stopped === 0 ? "" : ` ${String(stopped)} of its tasks had not started and were cancelled.`) +
+    (going === 0 ? "" : ` ${String(going)} already under way goes on until it ends or is stopped.`)
+  );
 }
 
 function describePlaces(resources: readonly TaskResource[]): string {
@@ -785,7 +791,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
     },
     {
       name: "list_peers",
-      label: "Xem các node đã ghép đôi",
+      label: "Xem các máy đã ghép đôi",
       description:
         "List the user's other nodes this one is paired with, by the name the user knows each by and its node id, what each may run here, and what each says it " +
         "can run for this node now. Use it before handing a task automation to one (create_automation executor) or " +
@@ -855,12 +861,20 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         if (deps.principalId !== owner) return { text: "Only this node's owner can let another node run work here." };
         const peer = typeof params.peer === "string" ? params.peer.trim() : "";
         if (!confirmedPeer(deps.db, peer)) return { text: `${peer || "That"} is not a paired node; call list_peers to see them.` };
+        const { dataDir } = deps;
+        if (params.stop !== true && dataDir === undefined) return { text: "This node cannot let another node run work here from this place." };
+        const work: PeerWorkDeps = {
+          db: deps.db,
+          identity: { nodeId: deps.nodeId, ownerPrincipalId: owner, fingerprint: deps.fingerprint ?? "" },
+          now: deps.now,
+          newId: deps.newId,
+          dataDir: dataDir ?? "",
+          taskDispatch: deps.taskDispatch?.(),
+          kickDelivery: deps.kickDelivery,
+        };
         if (params.stop === true) {
-          return {
-            text: revokePeerAllowance(deps.db, peer, deps.now())
-              ? `${peer} may no longer run work here. What it already started goes on until it ends or is stopped.`
-              : `${peer} was not allowed to run work here.`,
-          };
+          const left = withdrawPeerWork(work, peer);
+          return { text: left === undefined ? `${peer} was not allowed to run work here.` : `${peer} may no longer run work here.${describeWorkLeft(left)}` };
         }
         const resources = readResources(params, ownedResources(deps.ownedRoots()));
         if (!resources.ok) return { text: resources.text };
@@ -871,20 +885,17 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
         if (!effects.ok) return { text: effects.text };
         const fileBytes = readMaxArtifactBytes(params.maxArtifactBytes, true);
         if (!fileBytes.ok) return { text: fileBytes.text };
-        // Written as a grant from that node to this one, so it intersects with that node's own grant field by field. Its
-        // byte budget is how much of what a run writes here this node's owner lets go back; none unless they said so.
-        const built = taskGrant({
-          grantId: deps.newId("alw"),
-          ownerPrincipalId: owner,
-          senderNodeId: peer,
-          receiverNodeId: deps.nodeId,
+        const allowed = allowPeerWork(work, {
+          peerNodeId: peer,
+          conversationId: deps.conversationId,
           resources: resources.resources,
           allowedCategories: effects.allowedCategories,
-          expiresAt: grantExpiry(),
           ...(fileBytes.bytes === undefined ? {} : { maxArtifactBytes: fileBytes.bytes }),
         });
-        if (!built.ok) return { text: `Not allowed: ${built.message}` };
-        putPeerAllowance(deps.db, { peerNodeId: peer, ownerPrincipalId: owner, conversationId: deps.conversationId, grant: built.grant, at: deps.now() });
+        if (!allowed.ok) {
+          const say = ownerHostText({ db: deps.db, identity: { ownerPrincipalId: owner } });
+          return { text: allowed.holdsData === undefined ? `Not allowed: ${allowed.message}` : say.delegation.holdsClarkData(allowed.holdsData) };
+        }
         const files =
           fileBytes.bytes === undefined || fileBytes.bytes === 0
             ? " Files its runs write here stay here."
@@ -893,7 +904,7 @@ export function createAutomationTools(deps: AutomationToolDeps): ToolDefinition[
           text:
             `${peer} may now run the tasks it hands over here, in ${describePlaces(resources.resources)}, and may ` +
             `${effects.allowedCategories.join(", ") || "only read"} without asking. Anything outside that is refused, a ` +
-            `risky effect outside it waits for the user, and that work reports in this conversation.${files}`,
+            `risky effect outside it waits for the user, and that work reports in this conversation.${files}${allowed.stopped === 0 ? "" : describeWorkLeft(allowed)}`,
         };
       },
     },

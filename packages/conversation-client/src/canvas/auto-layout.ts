@@ -1,6 +1,6 @@
-import type { SceneGroup, SceneItem, SceneItemId, ScenePoint } from "@clarkcant/contracts";
+import { readingOrder, type SceneGroup, type SceneItem, type SceneItemId, type ScenePoint } from "@clarkcant/contracts";
 
-import { boundsOf, inflate, intersects, readingOrder, rectOf, type Rect } from "./geometry.ts";
+import { boundsOf, inflate, intersects, rectOf, type Rect } from "./geometry.ts";
 
 /** Room between two items, and around a group so its outline and name do not touch the next one. */
 export const LAYOUT_GAP = 24;

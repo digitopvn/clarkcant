@@ -655,7 +655,7 @@ describe("a widget dev session", () => {
     const missing = join(dir, "missing");
     const nothing = services.widgetDev?.folderCard({ proposed: missing, locale: "en" }).rows[0];
     expect(nothing).toMatchObject({ rowId: "proposed", label: missing, actions: [] });
-    expect(nothing?.note).toContain("not found on the node now");
+    expect(nothing?.note).toContain("not found on the computer running Clark");
     expect(nothing?.note).not.toContain("Afterwards Clark may also develop");
     // Nor does a relative path, or a network share or device path, which a press could only fail on.
     expect(services.widgetDev?.folderCard({ proposed: "projects/timer", locale: "en" }).rows[0]).toMatchObject({ actions: [], note: expect.stringContaining("not a full path") });

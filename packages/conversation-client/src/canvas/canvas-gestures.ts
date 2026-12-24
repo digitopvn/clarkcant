@@ -1,10 +1,10 @@
 import { flushSync } from "react-dom";
 
-import type { SceneItem, ScenePoint } from "@clarkcant/contracts";
+import { readingOrder, type SceneItem, type ScenePoint } from "@clarkcant/contracts";
 
 import { SMALLEST_ITEM, type CanvasController } from "./canvas-controller.ts";
 import { shownItems } from "./canvas-state.ts";
-import { clampZoom, intersects, panBy, readingOrder, rectBetween, rectOf, toViewport, zoomAbout, type Camera } from "./geometry.ts";
+import { clampZoom, intersects, panBy, rectBetween, rectOf, toViewport, zoomAbout, type Camera } from "./geometry.ts";
 import { selectLasso, toggleSelected } from "./selection.ts";
 
 /** Further than this and a press is a drag. A finger is less steady than a mouse. */
@@ -227,8 +227,11 @@ export function attachCanvasGestures(stage: HTMLElement, world: HTMLElement, las
         if (dx !== 0 || dy !== 0) controller.resize(ended.item.itemId, ended.size);
       } else if (ended.kind === "drag") {
         if (ended.moved) {
-          controller.move(ended.itemIds, dx, dy);
-          uncover(ended.itemIds);
+          // Dropping a thing on top of another is one thing the hand did.
+          controller.asOne(() => {
+            controller.move(ended.itemIds, dx, dy);
+            uncover(ended.itemIds);
+          });
         } else press(ended.itemId, ended.itemIds, ended.add);
       } else if (ended.kind === "lasso") {
         if (ended.moved) controller.select(under(ended.from, ended.to, ended.already), { bulk: true });
