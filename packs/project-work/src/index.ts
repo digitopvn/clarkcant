@@ -156,6 +156,7 @@ export {
   type RemoveOutcome,
 } from "./managed-worktree.ts";
 export * from "./bring-changes.ts";
+export { readChangedFiles, type ChangedFile, type ChangedFiles } from "./changed-files.ts";
 export { discardKeptWorktree, readKeptWorktree, type KeptWorktree } from "./kept-worktree.ts";
 export { foreignOwner, type ForeignOwner } from "./project-owner.ts";
 export { managedGitBytes } from "./managed-git.ts";

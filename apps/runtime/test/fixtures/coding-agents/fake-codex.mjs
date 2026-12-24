@@ -36,12 +36,49 @@ function ask(threadId) {
   });
 }
 
+let calls = 0;
+const forms = { pending: "pending", "in-progress": "inProgress", completed: "completed" };
+/** What the script does, as the app server's notifications report it. */
+function reporter(threadId) {
+  const item = (method, fields) => send({ method, params: { threadId, turnId, item: fields } });
+  const next = () => `call_${String((calls += 1))}`;
+  const command = (id, fields) => ({ id, type: "commandExecution", cwd: process.cwd(), commandActions: [], ...fields });
+  return async (event) => {
+    if (event.kind === "say") await item("item/completed", { id: next(), type: "agentMessage", text: event.text });
+    if (event.kind === "write") {
+      const id = next();
+      const changes = [{ path: event.path, kind: event.added ? { type: "add" } : { type: "update", move_path: null }, diff: "" }];
+      await item("item/started", { id, type: "fileChange", changes, status: "inProgress" });
+      await item("item/completed", { id, type: "fileChange", changes, status: "completed" });
+    }
+    if (event.kind === "command-start") {
+      const id = next();
+      await item("item/started", command(id, { command: event.command, status: "inProgress" }));
+      return id;
+    }
+    if (event.kind === "command-output") {
+      await send({ method: "item/commandExecution/outputDelta", params: { threadId, turnId, itemId: event.id, delta: event.text } });
+    }
+    if (event.kind === "command-end") {
+      await item("item/completed", command(event.id, {
+        command: event.command, status: event.status === 0 ? "completed" : "failed", aggregatedOutput: event.output,
+        exitCode: event.status, durationMs: 12,
+      }));
+    }
+    if (event.kind === "plan") {
+      const plan = event.steps.map(({ text, status }) => ({ step: text, status: forms[status] }));
+      await send({ method: "turn/plan/updated", params: { threadId, turnId, plan } });
+    }
+    return undefined;
+  };
+}
+
 async function run(threadId, words, readOnly) {
   await send({ method: "turn/started", params: { threadId, turn: { id: turnId, status: "inProgress" } } });
   await send({ method: "thread/something/new", params: { threadId, value: true } });
   // Another thread of the same server. Nothing it says is about this run.
   await send({ method: "turn/completed", params: { threadId: "thr_other", turn: { id: "turn_other", status: "completed" } } });
-  const { error } = await follow(words, home, { readOnly, ask: ask(threadId) });
+  const { error } = await follow(words, home, { readOnly, ask: ask(threadId), act: reporter(threadId) });
   if (interrupted) return;
   const said = /BEGIN (\S+)/u.test(words) ? "account.ts:1 returns a constant, so every caller gets the same id." : "Đã xong phần được giao.";
   await send({ method: "item/completed", params: { threadId, turnId, item: { id: "item_2", type: "agentMessage", text: said } } });

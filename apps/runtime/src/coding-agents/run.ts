@@ -15,11 +15,12 @@ import { appendAuditEvent, codingAgentRun, endCodingAgentRun, noteCodingAgentRun
 
 import { enforceSendBoundary } from "../send-boundary.ts";
 import { recordWorkerUsage } from "../worker-usage.ts";
+import { recordRunActivity } from "./activity.ts";
 import { runAgentProcess, runVerdict } from "./agent-process.ts";
 import type { AskingRun, AgentRequests } from "./agent-requests.ts";
 import { cachesOfCopy } from "./copy-caches.ts";
 import type { InstalledAgent } from "./discovery.ts";
-import { contentRefusal, inputsFolder, placeInputs, removeLeftInputs, type InputRefusal, type PlacedInputs, type ReadInput, type readInputs } from "./inputs.ts";
+import { contentRefusal, inputsFolder, isInInputsFolder, placeInputs, removeLeftInputs, type InputRefusal, type PlacedInputs, type ReadInput, type readInputs } from "./inputs.ts";
 import { atLeast, type AgentSession, type AgentUsage, type CodingAgentAdapter, type SteerResult } from "./protocol.ts";
 import type { WaitingStart } from "./start.ts";
 import type { CodingAgentWork } from "./task-scope.ts";
@@ -332,6 +333,11 @@ export async function runCodingAgentTask(input: {
     audit("command", `${name} was given ${String(given.files.length)} of the person's files to read`, "done");
   }
   audit("command", `${withVersion(agent, version)} started in its own worktree (${input.posture}${mode === "review" ? ", reading only" : ""}${held ? ", held by the system" : ""})`, "done");
+  // What the agent reports while it works, and what its copy holds. A review changes nothing, so it has no copy to read.
+  const activity = recordRunActivity({
+    db, runId, now: deps.now, folder: tree.path,
+    ...(mode === "write" && tree.baseSha !== undefined ? { copy: { repoPath: tree.repoPath, baseSha: tree.baseSha, exclude: isInInputsFolder } } : {}),
+  });
   const running = runAgentProcess({
     adapter, executable, source: host.source(),
     ...(held ? { hold: (tempDir: string) => agent.hold({
@@ -356,20 +362,28 @@ export async function runCodingAgentTask(input: {
         // A stop that came before the agent named itself is still a stop.
         if (input.ending()) noteCodingAgentRun(db, runId, { state: "stop-requested" });
       },
-      said: () => undefined,
+      // What another session than the one asked for says is not this run's.
+      said: (words) => { if (!foreign) activity.observer.said(words); },
+      used: (update) => { if (!foreign) activity.observer.used(update); },
+      planned: (steps) => { if (!foreign) activity.observer.planned(steps); },
       ask: (question) => (input.ending() || !input.authorized() ? Promise.resolve(false) : input.requests.ask(asking, question)),
       refused: () => { refusedSome = true; },
-      wondered: (question) => { if (wondered.length < MAX_WONDERED) wondered.push(redactSecrets(question)); },
+      wondered: (question) => {
+        if (!foreign) activity.observer.wondered(question);
+        if (wondered.length < MAX_WONDERED) wondered.push(redactSecrets(question));
+      },
     },
     onStarted(process, session, end) {
       stop = end;
       started = true;
       input.onChild(process, live(session, end));
+      activity.watch();
     },
   });
-  const end = await running.catch((cause: unknown) => {
+  const end = await running.catch(async (cause: unknown) => {
     // A run this node can no longer follow is not one it can say anything about.
     void stop?.();
+    await activity.finish(started);
     if (db.isOpen) endCodingAgentRun(db, runId, "unknown", deps.now());
     throw cause;
   }).finally(() => {
@@ -381,6 +395,8 @@ export async function runCodingAgentTask(input: {
 
   // A project's own rules often ask for a new branch for each change. What was done on one is still this run's.
   if (mode === "write") await returnToManagedBranch(tree, AbortSignal.timeout(10_000)).catch(() => undefined);
+  // Before the run is closed, so whoever sees that it ended also sees what it left.
+  await activity.finish(started);
 
   // Storage can close under a run that outlasts the node's shutdown. The next boot settles it from its open row.
   if (!db.isOpen) return failed("no-result");
