@@ -37,6 +37,8 @@ export interface ResourceNow {
   operations: readonly ResourceOperation[];
   /** The conversation it belongs to, which takes a kept reference along when it is deleted. */
   conversationId?: string;
+  /** What it says, as a file of its own, for a kind this node keeps nowhere but where it was found. */
+  copy?: { name: string; text: string };
 }
 
 /** `undefined`: this node holds nothing by that id. */

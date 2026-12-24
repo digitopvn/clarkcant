@@ -622,6 +622,22 @@ describe("a value Clark says comes from a file", () => {
     await tool().execute({ action: "edit", edit: { kind: "set", table: "quotes", row: "h2", cells: { price: 970_000 }, origin: "file" } });
     expect(await originsOf(instanceId)).toEqual(["file", "file file", "file stated"]);
   });
+
+  it("is looked up in the file the table names, and no other, when it is changed", async () => {
+    said("Đây là báo giá", {}, [sent("quotes.csv", CSV)]);
+    const change = async (instanceId: string, price: number) => {
+      await tool().execute({ action: "edit", edit: { kind: "set", table: "quotes", row: "h2", cells: { price }, origin: "file" } });
+      return (await originsOf(instanceId))[2];
+    };
+    const elsewhere = place(FROM_FILE(HOTELS, "bao-gia-2026.xlsx, sheet 2"), "msg_absent");
+    expect(await change(elsewhere, 990_000), "the file it names is not here to look in").toBe("stated stated");
+    expect(await change(elsewhere, 980_000), "it stands in a file the table does not name").toBe("stated stated");
+    const named = place(FROM_FILE(HOTELS, "quotes.csv"), "msg_present");
+    expect(await change(named, 990_000)).toBe("file assumed");
+    expect(await change(named, 980_000)).toBe("file file");
+    said("Và báo giá mới", {}, [sent("newer.csv", "name,price\nKhách sạn Bến Xuân,970000\n")]);
+    expect(await change(named, 970_000), "sent since, and not the file the table names").toBe("file stated");
+  });
 });
 
 describe("a transformation said in words", () => {

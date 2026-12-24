@@ -13,7 +13,7 @@ import type { VoiceActivity, VoiceProviderAdapter } from "@clarkcant/voice-adapt
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayResponse } from "../src/gateway.ts";
-import { meantByTurn } from "../src/scene-grounding/index.ts";
+import { meantAloud } from "../src/bootstrap/voice-bootstrap.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { attachVoiceGateway, type VoiceGateway, type VoiceGatewayOptions } from "../src/voice-session.ts";
 
@@ -181,7 +181,7 @@ beforeEach(async () => {
   server = createServer();
   gateway = attachVoiceGateway({
     server, services, credential: () => "scripted", createAdapter: () => speech,
-    meantBySentence: (input) => meantByTurn(services, { ...input, source: "voice" }),
+    meantBySentence: (input) => meantAloud(services, input),
     answer: (input) => {
       answered.push(input);
       return Promise.resolve({ reply: "Xong.", recordedMessages: 2 });
@@ -396,6 +396,27 @@ describe("a sentence spoken about what is on the screen", () => {
     await begin(on);
     await finish(on, "Đọc giúp tôi ảnh vừa chụp");
     await vi.waitFor(() => expect(answered[0]?.attachmentRefs).toMatchObject([{ attachmentId }]));
+  });
+
+  it("asks which pictures were meant when no name says, shows them, and brings the one that is answered", async () => {
+    const files: string[] = [];
+    for (const name of ["shot-1.txt", "shot-2.txt"]) {
+      const { body } = await call("POST", "/attachments", { filename: name, conversationId: TALK, mime: "text/plain", contentBase64: Buffer.from(name).toString("base64") });
+      files.push((body as { attachmentRef: { attachmentId: string } }).attachmentRef.attachmentId);
+    }
+    const on = await open();
+    on.captures = { attachmentIds: files, refused: "unsure" };
+    await begin(on);
+    await finish(on, "So sánh mấy ảnh trang giá vừa chụp");
+    await vi.waitFor(() => expect(on.said().join(" ")).toContain("“trang giá”"));
+    expect(on.frames.find((frame) => frame["type"] === "turn-captures-ask")).toMatchObject({ count: null, about: "trang giá" });
+    expect(answered).toEqual([]);
+    expect(JSON.stringify((await call("GET", `/conversations/${TALK}/timeline`)).body)).toContain(files[1]);
+
+    await begin(on);
+    await finish(on, "Số 2");
+    await vi.waitFor(() => expect(answered[0]?.attachmentRefs).toMatchObject([{ attachmentId: files[1] }]));
+    expect(answered[0]?.pointed?.data()).toContain("So sánh mấy ảnh trang giá vừa chụp");
   });
 });
 

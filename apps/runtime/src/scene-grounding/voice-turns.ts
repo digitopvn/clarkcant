@@ -6,6 +6,7 @@ import {
   turnSceneFromPageSchema,
   turnSceneOfferSchema,
   type TurnCaptureRefusal,
+  type TurnCaptureWords,
   type TurnPress,
   type TurnSnapshot,
   type TurnTargets,
@@ -248,8 +249,8 @@ export class VoiceTurnScene {
   }
 
   /** The newest pictures in the folder the person allowed, by the page that can reach it. */
-  async captures(turn: number, count: number | null): Promise<{ attachmentIds: string[]; refused: TurnCaptureRefusal | null }> {
-    const asked = this.#send({ type: "turn-captures-ask", version: TURN_SCENE_VERSION, turn, count });
+  async captures(turn: number, { count, about }: TurnCaptureWords): Promise<{ attachmentIds: string[]; refused: TurnCaptureRefusal | null }> {
+    const asked = this.#send({ type: "turn-captures-ask", version: TURN_SCENE_VERSION, turn, count, ...(about !== undefined && { about }) });
     const answer = asked ? await this.#wait<{ attachmentIds: string[]; refused: TurnCaptureRefusal | null }>(`captures:${String(turn)}`, CAPTURES_MS) : undefined;
     if (answer === undefined) return { attachmentIds: [], refused: "failed" };
     return answer.refused === null && answer.attachmentIds.length === 0 ? { attachmentIds: [], refused: "none" } : answer;
@@ -277,6 +278,8 @@ export interface SpokenTurn {
   evidence?: TurnEvidence | undefined;
   /** Why "the pictures I just took" could not be read. */
   captures?: TurnCaptureRefusal | null;
+  /** Files that may be those pictures, to be asked about and not used before that. */
+  candidates?: string[];
 }
 
 /**
@@ -291,7 +294,8 @@ export async function settleSpokenTurn(scene: VoiceTurnScene, spoken: SpokenTurn
   else scene.release(moment);
   const pictures = about.files ? readCaptureWords(text) : undefined;
   if (pictures === undefined) return undefined;
-  const { attachmentIds, refused } = await scene.captures(moment.turn, pictures.count);
+  const { attachmentIds, refused } = await scene.captures(moment.turn, pictures);
   spoken.captures = refused;
+  if (refused === "unsure") spoken.candidates = attachmentIds;
   return refused === null ? attachmentIds : undefined;
 }

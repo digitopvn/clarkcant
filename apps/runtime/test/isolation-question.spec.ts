@@ -433,3 +433,47 @@ describe("a background task that reaches a command this computer cannot isolate"
     expect(allRows(services.runtime.db, "SELECT 1 FROM approvals WHERE task_id = ?", taskId)).toEqual([]);
   });
 });
+
+describe("a node nobody has used yet", () => {
+  /** Everything that asks the person to allow something: the approvals, the cards in the conversations, what waits. */
+  const asked = () => ({
+    approvals: allRows(services.runtime.db, "SELECT approval_id FROM approvals").length,
+    cards: allRows<{ document: string }>(services.runtime.db, "SELECT document FROM messages")
+      .flatMap(({ document }) => (JSON.parse(document) as { blocks: { type: string }[] }).blocks)
+      .filter(({ type }) => type === "approval-card" || type === "question-card" || type === "credential-card").length,
+    waiting: readInbox(services, at()).waiting.length,
+  });
+  /** What a page reads before anybody has touched it. */
+  async function open(): Promise<void> {
+    for (const path of ["/node", "/readiness", "/environment", "/preferences", "/autonomy", "/voice/capabilities", "/workspace", "/conversations", "/inbox", "/suggestions"]) {
+      expect((await request("GET", path)).status, path).toBe(200);
+    }
+  }
+
+  it("asks nothing when it starts, is opened and answers, and one thing once when the first command needs it", async () => {
+    const none = { approvals: 0, cards: 0, waiting: 0 };
+    await open();
+    expect(asked()).toEqual(none);
+    const made = await request("POST", "/conversations", { title: "Lần đầu" });
+    expect(made.status).toBe(201);
+    const id = (made.body["conversation"] as { conversationId: string } | undefined)?.conversationId ?? String(made.body["conversationId"]);
+    for (const text of ["Chào Clark", "Tóm tắt giúp mình ba ý"]) {
+      expect((await request("POST", `/conversations/${id}/messages`, { text })).status).toBeLessThan(300);
+    }
+    expect(heard).toHaveLength(2);
+    expect(asked()).toEqual(none);
+
+    // The first thing that does need the person's word is asked once, however often it is tried and the page is opened.
+    const once = { approvals: 1, cards: 1, waiting: 1 };
+    for (const command of ["echo one > made.txt", "echo one > made.txt", "echo two > made.txt"]) {
+      await propose(createRunCommandTool(commandDeps(id)), id, command);
+      await open();
+      expect(asked(), command).toEqual(once);
+    }
+    services.runtime.close();
+    services = bootNodeServices({ dataDir: join(home, "node"), label: "Isolation question" });
+    gateway = { ...gateway, services };
+    await open();
+    expect(asked()).toEqual(once);
+  });
+});

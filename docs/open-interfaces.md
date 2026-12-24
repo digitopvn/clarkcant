@@ -212,7 +212,7 @@ The app's [canvas](#the-canvas) shows the workspace's default scene. These route
 | POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. Only the person may call it: [machine surfaces](#mcp) are refused with `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT takes `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. One screen's own view: it changes no revision, and no other screen receives it. The node keeps the 32 used most recently for each scene. |
 | GET | `/workspace/references` | – → `{ references }`, the ones the person kept |
-| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
+| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, symbol?, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` when it may be used for that now |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; it no longer expires |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
@@ -283,7 +283,7 @@ long, how sensitive it is and the most that may be done with it. Its `handle` is
 resource's own id. It lasts 10 minutes unless asked otherwise, at most 24 hours, and is gone with a restart; only one the
 person keeps is written down. A reference is not permission: the node looks up the resource, its version and what is
 allowed each time one is used. The kinds it reads are `conversation`, `task`, `background-work`, `widget-instance`,
-`artifact` and `attachment`. Pointing at something that is not there is `404 RESOURCE_NOT_FOUND`. Using a reference is
+`artifact`, `attachment` and `code-symbol`. Pointing at something that is not there is `404 RESOURCE_NOT_FOUND`. Using a reference is
 refused with one of these:
 
 | Code | Status | Meaning |
@@ -354,6 +354,22 @@ an export needs, so none of them reads the canvas's markup:
 | `workspace/turn-snapshot.ts` | What this page shows, as a `TurnSnapshot`, and the short memory of it kept while the microphone is on |
 | `lens/lens-numbering.ts` | What gets a number and in which order |
 
+**Code from an editor.** With the kind `code-symbol`, `resourceId` is the project's id and `symbol` is
+`{ path, name, lines: [first, last] }`: a file inside that project, what the code is called there, and at most 2,000
+lines counted from 1. `revision` is required, because a line number means nothing without the version it was counted in:
+`sha256:` with the digest of exactly those lines as UTF-8, joined by a line feed and without one at the end, or `commit:`
+with a whole commit id. The node reads the file itself, each time. The project has to be in a folder the person allows,
+and the file inside the project once links are followed. A change elsewhere in the file leaves the reference as it was.
+When its own lines changed or moved it is `REFERENCE_STALE`, also when it is being made; a commit this repository does not
+have is `REFERENCE_GONE`.
+
+"Sửa hàm này", "have Claude fix this function" and "mấy hàm này" then mean the code pointed at last, or all of it for as
+long as each reference lasts. Clark is told the project, the file and the lines, and a coding agent the person names is
+handed those lines as one of its inputs. When the code changed in between, Clark says so and starts nothing. Lines that
+hold a key are not handed to an agent. With nothing pointed at, the sentence is read as before.
+[`docs/examples/point-at-code.mjs`](examples/point-at-code.mjs) sends one from a shell or from any editor that can
+run a command: `node docs/examples/point-at-code.mjs src/account.ts 12-30 getUserId`. There is no editor extension.
+
 ### What a sentence points at
 
 "Xóa cái bên trái", "compare this with the one before" and "mấy ảnh vừa chụp" are about the screen as it was when the
@@ -370,7 +386,8 @@ up to two minutes while a question about that sentence waits for its answer, and
 | Typed | `turnScene: { version: 1, snapshot, captures }` in the message body, taken as the message is sent. A body that does not read is treated as if the page had said nothing. |
 | Spoken | `turnScene: { version: 1, clientId }` in the `/voice` auth frame, and `turnSceneVersion: 1` in `ready`. The node sends `turn-scene-ask` with the audio sample at which speech began, and the page answers `turn-scene` with what it showed then. |
 | Pressed while speaking | `turn-press` when the button or finger comes up where it went down, with the audio samples before and after it. At the end of the sentence `turn-presses-ask` is answered by `turn-presses-sent`. Where the pointer passes or rests is never sent, and a press from another page is not joined to the sentence. A drag, a scroll, a finger held down and a second finger are no press. A phone's list counts as the canvas. |
-| Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. "Mấy ảnh vừa chụp" reads the last 15 minutes, and a number ("hai ảnh vừa chụp") reaches back at most a day. A sentence that says not to use them ("đừng gửi ảnh vừa chụp") asks for none. When they cannot be brought, Clark still gets the sentence, with the reason beside it. |
+| Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. "Mấy ảnh vừa chụp" reads the last 15 minutes, and a number ("hai ảnh vừa chụp") reaches back at most a day. A sentence that says not to use them ("đừng gửi ảnh vừa chụp") asks for none. "Đừng xóa ảnh vừa chụp, thêm vào README" does use them, and brings them. When they cannot be brought, Clark still gets the sentence, with the reason beside it. |
+| Pictures of something | "Mấy ảnh trang giá vừa chụp" and "the pricing page shots I just took" carry `about` in `turn-captures-ask`. The page compares those words with the file name of each of the 12 newest pictures and with the title of the window it was taken of, when the capture kept one. It brings the ones that say so and no others. When that leaves it open, or matches nothing, `refused` is `unsure`: at most 8 pictures are stored for the conversation, a typed message names them in `turnScene.candidates` and carries none of them, and Clark asks which with each picture shown under a number. "Số 2", "hai cái đầu" or "tất cả" carries on with the sentence. No picture is looked at to decide, so one whose name says nothing has to be chosen by the person. |
 
 `turn-targets`, a frame on `/voice` and an event of the message stream, says what was taken to be meant and why:
 `named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` or `answered`, strongest first. With

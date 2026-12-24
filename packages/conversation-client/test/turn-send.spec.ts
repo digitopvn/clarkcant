@@ -176,6 +176,19 @@ describe("a message about pictures that were just taken", () => {
     expect(messages[0]).toMatchObject({ attachmentIds: [], turnScene: { captures: "unsupported" } });
   });
 
+  it("carries none of the pictures that are only to be asked about, and names them beside the screen", async () => {
+    const { turnScreen } = screenAsked();
+    const captures = vi.fn(async () => ({ attachmentIds: ["att_a", "att_b"], refused: "unsure" as const }));
+    const forMessage = () => ({ snapshot: { v: 1 } as never, captures: null, about: "trang giá" });
+    const { render, streams, messages } = harness([], undefined, { turnScreen: { ...turnScreen, captures, forMessage } });
+    const sending = render().send("so sánh mấy ảnh trang giá vừa chụp");
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    streams[0]?.();
+    await sending;
+    expect(captures).toHaveBeenCalledWith(expect.any(String), null, "trang giá");
+    expect(messages[0]).toMatchObject({ attachmentIds: [], turnScene: { captures: "unsure", candidates: ["att_a", "att_b"] } });
+  });
+
   it("is about the picture on it when there is one, so the folder is not looked in and nothing refuses it", async () => {
     const { counts, turnScreen } = screenAsked();
     const { render, streams, messages } = harness([READY], undefined, { turnScreen });

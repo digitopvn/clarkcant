@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { callsOff, readCaptureWords, readTurnWords, type TurnReference } from "../src/index.ts";
+import { callsOff, chooseCaptures, readCaptureWords, readTurnWords, type TurnReference } from "../src/index.ts";
 
 const ref = (by: TurnReference["by"], rest: Partial<TurnReference> = {}): TurnReference => ({ by, place: null, count: 1, named: "", part: null, ...rest });
 
@@ -79,6 +79,8 @@ describe("pictures that were just taken", () => {
   it.each([
     "Đừng gửi ảnh vừa chụp", "đừng có dùng mấy ảnh vừa chụp nhé", "dung gui anh vua chup", "không cần xem hai ảnh tôi vừa chụp", "không dùng ảnh vừa chụp", "Ảnh vừa chụp thì đừng gửi", "Ảnh vừa chụp, đừng gửi nhé",
     "gửi hết cho Nam trừ ảnh vừa chụp", "bỏ qua ảnh vừa chụp", "Don't send the screenshot I just took", "do not use the 2 photos I just took", "write it without the photos I just took", "the photo I just took, don't send it",
+    "Đừng xóa ảnh vừa chụp", "Ảnh vừa chụp thì đừng xóa", "Đừng xóa ảnh vừa chụp, xem file này", "đừng xóa ảnh vừa chụp, đừng gửi cho ai", "đừng xóa ảnh vừa chụp, thêm vào README mấy ảnh cũ", "đừng gửi ảnh vừa chụp, thêm vào README phần cài đặt",
+    "don't delete the photo I just took", "don't delete the photo I just took, open the report",
   ])("looks for none when they are not to be used: %s", (text) => {
     expect(readCaptureWords(text)).toBeUndefined();
   });
@@ -86,7 +88,52 @@ describe("pictures that were just taken", () => {
   it.each([
     "Dùng ảnh vừa chụp", "dung anh vua chup", "Đừng quên gửi ảnh vừa chụp", "đừng dịch, chỉ tóm tắt ảnh vừa chụp", "đừng mở cái bên trái mà xem ảnh vừa chụp", "Xem ảnh vừa chụp, đừng gửi cho ai", "tôi không mở được ảnh vừa chụp", "không hiểu sao ảnh vừa chụp bị mờ",
     "don't forget to attach the photo I just took", "I don't know why the screenshot I just took is blurry", "đừng gửi ảnh vừa chụp hôm qua, gửi ảnh vừa chụp",
+    "Đừng xóa ảnh vừa chụp, thêm vào README", "dung xoa anh vua chup, them vao README", "đừng xoá ảnh vừa chụp mà gửi cho Nam", "Đừng xóa ảnh vừa chụp, hãy đính kèm nó vào báo cáo", "Don't delete the photo I just took, add it to the README",
+    "do not delete the screenshot I just took, just send it to Nam", "Ảnh vừa chụp thì đừng xóa, thêm vào README", "Ảnh vừa chụp, đừng xóa nhé, thêm vào README", "Sao không gửi ảnh vừa chụp", "why don't you add the photo I just took",
   ])("still looks for them when something else is refused: %s", (text) => {
     expect(readCaptureWords(text)).toEqual({ count: 1 });
+  });
+
+  it.each([
+    ["Mấy ảnh trang giá vừa chụp có gì khác nhau?", null, "trang giá"], ["so sánh hai ảnh trang giá tôi vừa chụp", 2, "trang giá"], ["thêm tấm ảnh trang giá mà mình mới chụp vào README", 1, "trang giá"],
+    ["đọc ảnh chụp màn hình trang giá vừa chụp", 1, "trang giá"], ["gửi mấy ảnh vừa chụp trang giá cho Nam", null, "trang giá"], ["xem ảnh vừa chụp của trang giá nhé", 1, "trang giá"], ["may anh trang gia vua chup", null, "trang gia"],
+    ["compare the pricing page shots I just took", null, "pricing page"], ["use two pricing page screenshots I just took", 2, "pricing page"], ["look at the latest pricing page screenshot I just took", 1, "pricing page"],
+    ["compare the screenshots of the pricing page I just took", null, "pricing page"], ["compare the shots I've just taken of the pricing page and tell me", null, "pricing page"],
+    ["đừng gửi ảnh trang giá vừa chụp, gửi ảnh trang chủ vừa chụp", 1, "trang chủ"], ["đừng xóa ảnh trang giá vừa chụp, thêm vào README", 1, "trang giá"],
+  ])("keeps what they were said to be of: %s", (text, count, about) => {
+    expect(readCaptureWords(text)).toEqual({ count, about });
+  });
+
+  it.each([
+    ["thêm ảnh vừa chụp vào trang giá", 1], ["xem ảnh vừa chụp của tôi", 1], ["gửi ảnh vừa chụp màn hình cho Nam", 1], ["send Nam the shots I just took", null], ["send Nam shots I just took", null],
+    ["add to the README the shots I just took", null], ["look at the last 2 photos I just took", 2],
+  ])("takes nothing else in the sentence for what they are of: %s", (text, count) => {
+    expect(readCaptureWords(text)).toEqual({ count });
+  });
+
+  it.each(["hỏi anh Nam vừa chụp cái gì", "chụp ảnh trang giá", "mở ảnh trang giá lúc nãy", "đừng gửi ảnh trang giá vừa chụp", "Don't send the pricing page shots I just took"])("asks for none: %s", (text) => {
+    expect(readCaptureWords(text)).toBeUndefined();
+  });
+});
+
+describe("which of the pictures just taken are the ones that were named", () => {
+  const files = (...names: string[]) => names.map((name) => ({ name }));
+
+  it("is sure when the names, or the windows they are of, settle it", () => {
+    expect(chooseCaptures("trang giá", null, files("trang-gia-1.png", "Trang giá 2.png", "Báo cáo.png"))).toEqual({ sure: true, at: [0, 1] });
+    expect(chooseCaptures("trang giá", 1, files("Screenshot 2026-12-24 at 10.01.22.png", "trang-gia-1.png"))).toEqual({ sure: true, at: [1] });
+    expect(chooseCaptures("pricing page", null, [{ name: "Screenshot 1.png", window: "Pricing | Acme" }, { name: "PricingPage2.png" }, { name: "Screenshot 2.png", window: "Inbox" }])).toEqual({ sure: true, at: [0, 1] });
+  });
+
+  it("is never sure because they are the newest, and puts the likeliest first", () => {
+    expect(chooseCaptures("trang giá", null, files("Screenshot 1.png", "Screenshot 2.png"))).toEqual({ sure: false, at: [0, 1] });
+    // One that says nothing about itself may be one more of them.
+    expect(chooseCaptures("trang giá", null, files("Screenshot 1.png", "trang-gia-1.png"))).toEqual({ sure: false, at: [1, 0] });
+    // More of them than were asked for, and fewer.
+    expect(chooseCaptures("trang giá", 1, files("a.png", "trang-gia-1.png", "trang-gia-2.png"))).toEqual({ sure: false, at: [1, 2] });
+    expect(chooseCaptures("trang giá", 2, files("Trang gia đình.png", "trang-gia-1.png"))).toEqual({ sure: false, at: [1, 0] });
+    // Words every capture has tell none of them apart.
+    expect(chooseCaptures("trang web", null, files("trang web.png"))).toEqual({ sure: false, at: [0] });
+    expect(chooseCaptures("trang giá", null, [])).toEqual({ sure: false, at: [] });
   });
 });

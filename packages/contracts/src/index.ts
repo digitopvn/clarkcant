@@ -128,6 +128,7 @@ export * from "./workspace-screens.ts";
 export * from "./scene-recall.ts";
 export * from "./spoken-places.ts";
 export * from "./turn-words.ts";
+export { chooseCaptures, capturesCalled, type CaptureChoice, type CaptureShown } from "./capture-about.ts";
 export * from "./context-lens.ts";
 export * from "./turn-snapshot.ts";
 export * from "./resource-references.ts";

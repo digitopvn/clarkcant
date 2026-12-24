@@ -390,7 +390,7 @@ export interface VoiceGatewayOptions {
    * What a finished sentence points at, out of what was on the screen when it began: a question or a canvas action of the
    * host's, or the things themselves for the agent. The typed message goes through the same reading.
    */
-  meantBySentence?: (input: { conversationId: ConversationId; text: string; evidence: TurnEvidence | undefined; captures: TurnCaptureRefusal | null | undefined }) => MeantTurn;
+  meantBySentence?: (input: { conversationId: ConversationId; text: string; evidence: TurnEvidence | undefined; captures: TurnCaptureRefusal | null | undefined; candidates: readonly string[] | undefined }) => MeantTurn;
   /** Injected by tests so the transport can be exercised without a provider. */
   createAdapter?: () => VoiceProviderAdapter;
   /** A separate adapter that accepts only reply text and identifies its speech frames. */
@@ -2092,7 +2092,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // command, and anything else reaches the agent with exactly those things beside it.
       const spoken = onset.spoken;
       const meant = !spoken || symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length
-        ? undefined : options.meantBySentence?.({ conversationId: askIn, text, evidence: spoken.evidence, captures: spoken.captures });
+        ? undefined : options.meantBySentence?.({ conversationId: askIn, text, evidence: spoken.evidence, captures: spoken.captures, candidates: spoken.candidates });
       if (spoken && meant) turnScene?.show(spoken.moment.turn, meant.kind === "none" ? { state: "none", targets: [] } : meant.marks);
       if (meant?.kind === "say" || meant?.kind === "intent") {
         if (meant.kind === "intent") send({ type: "app-intent", decision: meant.decision });
@@ -2101,6 +2101,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         say(said);
         return;
       }
+      // Pictures that were asked about and have now been chosen go with this sentence like files that were picked for it.
+      if (meant?.kind === "data" && meant.pictures) selection = { refs: meant.pictures, expiresAt: Date.parse(now()) + 120_000 };
       const pointed = meant?.kind === "data" ? { note: meant.note, data: meant.dataAtStart, things: meant.pointedAt } : undefined;
       const resolveIntent = pointed || symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {

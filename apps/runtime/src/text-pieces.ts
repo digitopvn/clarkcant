@@ -1,3 +1,7 @@
+import { setImmediate } from "node:timers/promises";
+
+import { ATTACHMENT_LIMITS, type AppIntentLocale } from "@clarkcant/contracts";
+
 /**
  * The text of a file in pieces small enough to be read one at a time, so that all of a long file can be looked through
  * without holding up everything else this node is doing.
@@ -6,6 +10,9 @@
  * two, as long as it is shorter than that overlap; the longest private key in use is a quarter of it.
  */
 export const TEXT_PIECE = { bytes: 256 * 1024, overlap: 16 * 1024 } as const;
+
+/** The longest text that is looked through for a password or a key: the most one attached file can hold. */
+export const CHECKED_TEXT_BYTES = ATTACHMENT_LIMITS.maxBytes;
 
 /** How the text of these bytes is written, or undefined when they are a picture or another file that is not text. */
 export function textEncodingOf(bytes: Uint8Array): "utf-8" | "utf-16le" | "utf-16be" | undefined {
@@ -57,3 +64,34 @@ export function* textPieces(bytes: Uint8Array): Generator<string, void, undefine
   }
   if (text !== "") yield text;
 }
+
+/**
+ * Show every piece of a file's text to `look`, one at a time with a pause between, so a long file holds nothing else up.
+ *
+ * It ends early once `look` answers false or `signal` is aborted. A text longer than can be read is answered
+ * "too-large" without a look, because nobody could say what is in it. A file that is not text has nothing to show.
+ */
+export async function lookThroughText(bytes: Uint8Array, look: (piece: string) => boolean, signal?: AbortSignal): Promise<"seen" | "ended" | "too-large"> {
+  if (textEncodingOf(bytes) === undefined) return "seen";
+  if (bytes.byteLength > CHECKED_TEXT_BYTES) return "too-large";
+  for (const piece of textPieces(bytes)) {
+    if (!look(piece)) return "ended";
+    await setImmediate();
+    if (signal?.aborted === true) return "ended";
+  }
+  return "seen";
+}
+
+const CHECKED_MB = String(CHECKED_TEXT_BYTES / 1024 / 1024);
+
+/** The start of the sentence that says why a file was held back for what is in it. Each caller says what did not happen. */
+export const heldBackText: Readonly<Record<AppIntentLocale, { secret: (name: string) => string; tooLarge: (name: string) => string }>> = {
+  en: {
+    secret: (name) => `“${name}” holds what looks like a password or key`,
+    tooLarge: (name) => `“${name}” is too large to be checked for passwords and keys (${CHECKED_MB} MB at most)`,
+  },
+  vi: {
+    secret: (name) => `“${name}” có vẻ chứa mật khẩu hoặc khóa`,
+    tooLarge: (name) => `“${name}” quá lớn để kiểm tra xem có mật khẩu hoặc khóa hay không (tối đa ${CHECKED_MB} MB)`,
+  },
+};

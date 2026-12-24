@@ -40,18 +40,18 @@
     },
     {
       "path": "distributed-runtime.md",
-      "bytes": 49677,
-      "sha256": "52219baa1082b5c9d45872fd4d40d8dabdb482e92a274b7acdbf5b0ad19e7ea7"
+      "bytes": 49904,
+      "sha256": "a7570b9b3e05ffde51c3603de1d5e1ec807d1980e6402e7e0c05a9d9f02859fe"
     },
     {
       "path": "distributed-runtime.vi.md",
-      "bytes": 59838,
-      "sha256": "1510eb571e6b59bde153e47f27d2328fc452f68ee526a8a086322aa3fcd0c8ad"
+      "bytes": 60146,
+      "sha256": "d918a1bdfb882b80afaed84d0ccd715270cc331f7ed566dcf837e4df5899f2dc"
     },
     {
       "path": "examples/README.md",
-      "bytes": 957,
-      "sha256": "97b92d6f524e98f5261e485a00adc1cd5fa6948f0dc6d8255bec5b979da9a4ea"
+      "bytes": 1295,
+      "sha256": "ad4e9ddd0ef029edd0f3a57b60f7e5a55e45faa007cd0469959ca5f793237d55"
     },
     {
       "path": "examples/calendar-widget.json",

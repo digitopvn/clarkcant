@@ -16,6 +16,7 @@ import {
   type ReferenceBlock,
   type ResourceProfile,
   type ResourceRequest,
+  ATTACHMENT_LIMITS,
   COMPOSER_SURFACE_HEADER,
   HOST_WRITTEN_MESSAGE_VERSION,
   type TurnOrigin,
@@ -1294,14 +1295,17 @@ async function readSentMessage(
   const scene = turnSceneSentSchema.safeParse(input.turnScene).data;
   // The same reading a spoken sentence gets. Nothing is pressed while typing, so what was chosen and open says it.
   const meant = input.origin === "person" ? meantByTurn(services, {
-    conversationId, text, source: "chat", captures: scene?.captures, evidence: scene && { snapshot: scene.snapshot, pressed: [], lost: false },
+    conversationId, text, source: "chat", captures: scene?.captures, candidates: scene?.candidates, evidence: scene && { snapshot: scene.snapshot, pressed: [], lost: false },
   }) : { kind: "none" as const };
   if (meant.kind === "say" || meant.kind === "intent") {
     const said = meant.kind === "say" ? meant.say : meant.decision.readBack;
-    const appended = appendHostReply(services, { conversationId, text: said, at: at() as never });
+    const shown: MessageBlock[] = meant.kind === "say" ? (meant.shown ?? []) : [];
+    const appended = appendHostReply(services, { conversationId, blocks: [{ type: "text", format: "plain", content: said, streaming: false }, ...shown], at: at() as never });
     return { kind: "intent", ...(meant.kind === "intent" && { asked: meant.decision }), said, messageId: appended.messageId, marks: meant.marks };
   }
-  if (meant.kind === "data") return { kind: "message", attachmentRefs: attachments.refs, pointed: meant };
+  if (meant.kind === "data") {
+    return { kind: "message", attachmentRefs: [...(meant.pictures ?? []), ...attachments.refs].slice(0, ATTACHMENT_LIMITS.maxPerMessage), pointed: meant };
+  }
   const asked = typedAppIntent(services, conversationId, text, at, { openMiniApp, trayItems });
   if (asked.kind !== "none" && !(asked.kind === "refused" && attachedFiles && namesNoCommand(services, text))) {
     const said = answerTypedIntent(services, conversationId, asked);

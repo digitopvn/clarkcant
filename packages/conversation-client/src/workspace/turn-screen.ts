@@ -17,6 +17,7 @@ const DRAWN_MS = 50;
 
 export type TurnMarks = Pick<TurnTargets, "state" | "targets">;
 export interface TurnCaptures {
+  /** The pictures that were meant. With `unsure`, the ones to ask about: they are not what was asked for until one is chosen. */
   attachmentIds: string[];
   refused: TurnCaptureRefusal | null;
 }
@@ -28,9 +29,9 @@ export interface TurnScreen {
   /** The screen at a moment (`performance.now()`), or `null` for a page that does not know. */
   at: (time: number | null) => TurnSnapshot | null;
   /** For a typed message: the screen it is sent from, and only when its words point at something. */
-  forMessage: (text: string) => { snapshot: TurnSnapshot; captures: number | null | undefined } | undefined;
-  /** Stores the newest pictures of the folder the person allowed as files of this conversation. */
-  captures: (conversationId: string, count: number | null) => Promise<TurnCaptures>;
+  forMessage: (text: string) => { snapshot: TurnSnapshot; captures: number | null | undefined; about?: string | undefined } | undefined;
+  /** Stores the newest pictures of the folder the person allowed as files of this conversation: those `about` something, when it was said. */
+  captures: (conversationId: string, count: number | null, about?: string) => Promise<TurnCaptures>;
   show: (marks: TurnMarks) => void;
 }
 
@@ -81,7 +82,7 @@ export function createTurnScreen({ clientId, read, numbered = () => false, onCha
       const pictures = readCaptureWords(text);
       if (pictures === undefined && !numbered() && readTurnWords(text) === undefined) return undefined;
       const snapshot = read();
-      return snapshot === null ? undefined : { snapshot, captures: pictures?.count };
+      return snapshot === null ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
     },
     captures,
     show,

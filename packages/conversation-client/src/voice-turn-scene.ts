@@ -144,7 +144,7 @@ export function createVoiceTurnScene(deps: {
         answerPresses();
       } else {
         const { turn } = message;
-        void screen.captures(conversationId, message.count).then(
+        void screen.captures(conversationId, message.count, message.about).then(
           (captures) => send({ type: "turn-captures", version, turn, ...captures } as TurnSceneFromPage),
           () => send({ type: "turn-captures", version, turn, attachmentIds: [], refused: "failed" }),
         );

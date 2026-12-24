@@ -217,7 +217,7 @@ công bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các
 | POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` là `{ use: "current" }`, `{ use: "draft", commandId }` hoặc, với tiêu đề hay ghi chú, `{ use: "text", text }`. Chỉ người dùng được gọi route này: các [bề mặt máy](#mcp) bị từ chối với `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT nhận `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. Đây là góc nhìn riêng của một màn hình: nó không làm đổi revision nào, và không màn hình nào khác nhận được. Node giữ 32 góc nhìn dùng gần đây nhất cho mỗi cảnh. |
 | GET | `/workspace/references` | – → `{ references }`, những tham chiếu người dùng đã giữ lại |
-| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
+| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, symbol?, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` khi hiện được phép dùng cho thao tác đó |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; tham chiếu không còn hết hạn |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
@@ -288,8 +288,8 @@ node đó; node chưa ghép đôi là `TARGET_NODE_UNKNOWN`.
 bao lâu, nhạy cảm đến đâu và tối đa được làm gì với nó. `handle` là chuỗi ngẫu nhiên thay cho mã riêng của tài nguyên. Tham
 chiếu có hiệu lực 10 phút nếu không yêu cầu khác, tối đa 24 giờ, và mất khi node khởi động lại; chỉ tham chiếu được người
 dùng giữ lại mới được ghi xuống. Tham chiếu không phải là quyền: mỗi lần dùng, node tra lại tài nguyên, phiên bản và những
-gì đang được phép. Các loại node đọc được là `conversation`, `task`, `background-work`, `widget-instance`, `artifact` và
-`attachment`. Chỉ vào thứ không tồn tại nhận `404 RESOURCE_NOT_FOUND`. Khi dùng một tham chiếu, node từ chối bằng một trong
+gì đang được phép. Các loại node đọc được là `conversation`, `task`, `background-work`, `widget-instance`, `artifact`,
+`attachment` và `code-symbol`. Chỉ vào thứ không tồn tại nhận `404 RESOURCE_NOT_FOUND`. Khi dùng một tham chiếu, node từ chối bằng một trong
 các mã sau:
 
 | Mã | Trạng thái | Ý nghĩa |
@@ -361,6 +361,23 @@ mọi việc như trước, `/canvas` không còn được gợi ý, và câu c�
 | `workspace/turn-snapshot.ts` | Những gì trang này đang hiện, dưới dạng `TurnSnapshot`, và bộ nhớ ngắn về nó trong lúc micro đang mở |
 | `lens/lens-numbering.ts` | Những gì được đánh số và theo thứ tự nào |
 
+**Mã nguồn từ trình soạn mã.** Với loại `code-symbol`, `resourceId` là mã của dự án và `symbol` là
+`{ path, name, lines: [đầu, cuối] }`: một tệp nằm trong dự án đó, tên của đoạn mã trong tệp, và nhiều nhất 2.000 dòng đếm
+từ 1. `revision` là bắt buộc, vì số dòng không có nghĩa gì khi không biết đếm trên phiên bản nào: `sha256:` kèm giá trị
+băm của đúng những dòng ấy ở dạng UTF-8, nối bằng ký tự xuống dòng và không có ký tự đó ở cuối, hoặc `commit:` kèm mã
+commit đầy đủ. Node tự đọc tệp, lần nào cũng đọc lại. Dự án phải nằm trong thư mục mà người dùng cho phép, và tệp phải nằm
+trong dự án sau khi đã đi theo các liên kết. Thay đổi ở chỗ khác trong tệp không ảnh hưởng đến tham chiếu. Khi chính những
+dòng đó đổi hoặc dời chỗ thì kết quả là `REFERENCE_STALE`, kể cả ngay lúc tạo; commit không có trong kho mã này thì là
+`REFERENCE_GONE`.
+
+Sau đó "sửa hàm này", "have Claude fix this function" và "mấy hàm này" nói về đoạn mã vừa được chỉ vào gần nhất, hoặc tất
+cả những đoạn mà tham chiếu còn hiệu lực. Clark được cho biết dự án, tệp và các dòng, còn coding agent mà người dùng gọi
+tên nhận đúng những dòng ấy làm một phần đầu vào. Nếu mã đã đổi trong lúc đó, Clark nói rõ và không bắt đầu gì. Những dòng
+có chứa khóa bí mật thì không được đưa cho agent. Khi chưa chỉ vào đâu, câu nói được hiểu như trước.
+[`docs/examples/point-at-code.mjs`](examples/point-at-code.mjs) gửi một tham chiếu như vậy từ shell hoặc từ bất kỳ
+trình soạn mã nào chạy được lệnh: `node docs/examples/point-at-code.mjs src/account.ts 12-30 getUserId`. Chưa có phần mở
+rộng nào cho trình soạn mã.
+
 ### Câu nói đang chỉ vào cái gì
 
 "Xóa cái bên trái", "compare this with the one before" và "mấy ảnh vừa chụp" nói về màn hình đúng lúc câu bắt đầu. Trang
@@ -377,7 +394,8 @@ phút khi câu hỏi về câu đó còn chờ trả lời, và không bao giờ
 | Gõ | `turnScene: { version: 1, snapshot, captures }` trong thân tin nhắn, lấy đúng lúc gửi. Phần này không đọc được thì coi như trang không nói gì. |
 | Nói | `turnScene: { version: 1, clientId }` trong khung xác thực của `/voice`, và `turnSceneVersion: 1` trong `ready`. Node gửi `turn-scene-ask` kèm mẫu âm thanh mà tại đó tiếng nói bắt đầu, và trang trả lời `turn-scene` với những gì đã hiện lúc ấy. |
 | Bấm trong lúc nói | `turn-press` khi nút hoặc ngón tay nhấc lên đúng chỗ đã nhấn xuống, kèm số mẫu âm thanh trước và sau đó. Cuối câu, `turn-presses-ask` được trả lời bằng `turn-presses-sent`. Chỗ con trỏ đi qua hay dừng lại không bao giờ được gửi, và lần bấm từ trang khác không được gộp vào câu. Kéo, cuộn, nhấn giữ ngón tay và chạm thêm ngón thứ hai không tính là bấm. Danh sách trên điện thoại được coi như canvas. |
-| Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. "Mấy ảnh vừa chụp" chỉ đọc ảnh trong 15 phút gần nhất, còn khi nói số lượng ("hai ảnh vừa chụp") thì tìm lại nhiều nhất là một ngày. Câu bảo đừng dùng ảnh ("đừng gửi ảnh vừa chụp") thì không tìm ảnh nào. Khi không lấy được ảnh, Clark vẫn nhận câu nói, kèm lý do. |
+| Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. "Mấy ảnh vừa chụp" chỉ đọc ảnh trong 15 phút gần nhất, còn khi nói số lượng ("hai ảnh vừa chụp") thì tìm lại nhiều nhất là một ngày. Câu bảo đừng dùng ảnh ("đừng gửi ảnh vừa chụp") thì không tìm ảnh nào. "Đừng xóa ảnh vừa chụp, thêm vào README" thì có dùng ảnh, nên ảnh được mang theo. Khi không lấy được ảnh, Clark vẫn nhận câu nói, kèm lý do. |
+| Ảnh chụp một thứ cụ thể | "Mấy ảnh trang giá vừa chụp" và "the pricing page shots I just took" mang theo `about` trong `turn-captures-ask`. Trang so những từ ấy với tên tệp của 12 ảnh mới nhất và với tiêu đề của cửa sổ được chụp, nếu lần chụp có lưu lại. Trang chỉ mang những ảnh có tên nói đúng như vậy. Khi tên ảnh chưa cho biết chắc hoặc không ảnh nào khớp, `refused` là `unsure`: nhiều nhất 8 ảnh được lưu cho hội thoại, tin nhắn gõ nêu chúng trong `turnScene.candidates` mà không mang theo ảnh nào, và Clark hỏi là ảnh nào, kèm từng ảnh có đánh số. "Số 2", "hai cái đầu" hoặc "tất cả" sẽ làm tiếp câu ban đầu. Không ảnh nào bị xem nội dung để quyết định, nên ảnh có tên không nói lên điều gì thì người dùng phải tự chọn. |
 
 `turn-targets`, là một khung trên `/voice` và một sự kiện của luồng tin nhắn, cho biết đã hiểu là cái nào và vì sao:
 `named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` hoặc `answered`, mạnh nhất đứng trước. Với

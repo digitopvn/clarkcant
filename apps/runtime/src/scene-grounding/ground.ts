@@ -260,7 +260,7 @@ function everythingWhole(deps: GroundingDeps, { snapshot }: TurnEvidence): TurnT
  * What the sentence points at, for Clark, read again as the turn starts. The names are the things' own words, so they
  * travel as data, and one that has gone meanwhile is said to be gone instead of being left out.
  */
-export function targetsForClark(deps: GroundingDeps, { request, targets, evidence }: Extract<Grounded, { kind: "data" }>, beside: Record<string, string> = {}): string {
+export function targetsForClark(deps: GroundingDeps, { request, targets, evidence }: Extract<Grounded, { kind: "data" }>, beside: Record<string, unknown> = {}): string {
   return JSON.stringify({
     ...beside,
     ...(request === null ? {} : { request }),
@@ -315,7 +315,7 @@ export const CAPTURES_NOTE = [
 ].join(" ");
 
 /** Why "the pictures I just took" could not be used. Nothing older or from anywhere else is offered in their place. */
-export function captureRefusal(locale: "vi" | "en", refused: TurnCaptureRefusal): string {
+export function captureRefusal(locale: "vi" | "en", refused: Exclude<TurnCaptureRefusal, "unsure">): string {
   const [vi, en] = {
     off: ["Tôi chưa được phép xem thư mục ảnh chụp màn hình nên chưa lấy ảnh nào. Bạn bật quyền này trong mục “Từ máy của bạn” cạnh ô nhập nhé.", "I am not allowed to look in your screenshots folder, so I have not taken any picture. You can allow it under “From your computer” beside the message box."],
     none: ["Tôi không thấy ảnh nào vừa chụp trong thư mục bạn đã cho phép.", "I see no picture taken just now in the folder you allowed."],

@@ -24,7 +24,7 @@ import {
   type UnreadableSnapshot,
 } from "@clarkcant/storage";
 import { readCredential } from "@clarkcant/storage";
-import { DECISION_CREDENTIAL_NAMES, type DecisionProviderSelection } from "@clarkcant/contracts";
+import { CODE_SYMBOL_KIND, DECISION_CREDENTIAL_NAMES, type DecisionProviderSelection } from "@clarkcant/contracts";
 import type { ModelCatalogue } from "@clarkcant/pi-adapter";
 import type { ProviderAuthPort } from "./application/provider-sign-in.ts";
 import { FAMILY_BY_DEFINITION, WIDGETS as CATALOG_WIDGETS } from "@clarkcant/data-canvas";
@@ -68,7 +68,9 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 
 import { type ComposeDeps } from "./compose-mini-app.ts";
 import { createCompositionHost } from "./composition-host.ts";
+import { codeSymbolReader } from "./code-symbols.ts";
 import { type ProjectFinderDeps } from "./project-finder.ts";
+import { resourceReferencesOf } from "./resource-references.ts";
 import { resolveCorrectionAndOffer } from "./heard-name-offer.ts";
 import { resolveLocalProject } from "./local-project-turn.ts";
 import type { MemoryLearning } from "./memory-learning.ts";
@@ -786,6 +788,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
       budget: () => searchDecisionBudget(jevRuntime.config, { timeoutMs: decisionTimeoutMsFromEnv(process.env) }),
     },
   };
+  resourceReferencesOf(runtime).register(CODE_SYMBOL_KIND, codeSymbolReader(projects));
 
   const projectSessions = options.projectSessions ?? createProjectSessionStarter({
     sessionDir: sessionsDirectory(runtime.dataDir),

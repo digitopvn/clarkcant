@@ -111,21 +111,31 @@ export const turnPressSchema = z.strictObject({
 });
 export type TurnPress = z.infer<typeof turnPressSchema>;
 export const turnPressesSentSchema = z.strictObject({ type: z.literal("turn-presses-sent"), version, turn, sequence: sequence.or(z.literal(0)) });
-/** Why pictures that were just taken could not be used. `off`: the person has not allowed that folder. */
-export const TURN_CAPTURE_REFUSALS = ["off", "none", "unsupported", "failed"] as const;
+/**
+ * Why pictures that were just taken could not be used. `off`: the person has not allowed that folder. `unsure`: they were
+ * said to be of something and no name settles which those are, so the ones that come with it are only to be asked about.
+ */
+export const TURN_CAPTURE_REFUSALS = ["off", "none", "unsupported", "failed", "unsure"] as const;
 export type TurnCaptureRefusal = (typeof TURN_CAPTURE_REFUSALS)[number];
+const capturedSchema = z.array(attachmentIdSchema).max(TURN_SCENE_LIMITS.captures);
 export const turnCapturesSchema = z.strictObject({
   type: z.literal("turn-captures"),
   version,
   turn,
-  attachmentIds: z.array(attachmentIdSchema).max(TURN_SCENE_LIMITS.captures),
+  attachmentIds: capturedSchema,
   refused: z.enum(TURN_CAPTURE_REFUSALS).nullable(),
 });
 export const turnSceneFromPageSchema = z.discriminatedUnion("type", [turnSceneAnswerSchema, turnPressSchema, turnPressesSentSchema, turnCapturesSchema]);
 export type TurnSceneFromPage = z.infer<typeof turnSceneFromPageSchema>;
 
 /** With a typed message: what was on the screen as it was sent, and why pictures it asked for could not be brought. */
-export const turnSceneSentSchema = z.strictObject({ version, snapshot: turnSnapshotSchema, captures: z.enum(TURN_CAPTURE_REFUSALS).nullable() });
+export const turnSceneSentSchema = z.strictObject({
+  version,
+  snapshot: turnSnapshotSchema,
+  captures: z.enum(TURN_CAPTURE_REFUSALS).nullable(),
+  /** With `unsure`: files of this conversation to ask about. The message does not carry them. */
+  candidates: capturedSchema.optional(),
+});
 export type TurnSceneSent = z.infer<typeof turnSceneSentSchema>;
 
 /** Why a thing was taken to be the one that was meant, strongest first. */
@@ -141,6 +151,8 @@ export const turnCapturesAskSchema = z.strictObject({
   turn,
   /** How many were asked for, or `null` for "the ones just taken". */
   count: z.int().min(1).max(TURN_SCENE_LIMITS.captures).nullable(),
+  /** What they were said to be of, when that was said. */
+  about: z.string().min(1).max(TURN_SCENE_LIMITS.labelChars).optional(),
 });
 export const turnTargetsSchema = z.strictObject({
   type: z.literal("turn-targets"),

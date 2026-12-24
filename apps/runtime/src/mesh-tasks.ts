@@ -314,10 +314,10 @@ async function decide(services: MeshServices, now: () => Instant, shape: TaskSha
 type Refused = Extract<PlaceOutcome, { kind: "refused" }>;
 
 /** The request, read against this node: the node named, the files checked, and how sensitive it all is. */
-function readRequest(
+async function readRequest(
   services: MeshServices,
   request: MeshTaskRequest,
-): { ok: true; shape: TaskShape; inputs: HomeRouteDocument["inputs"]; keepHere: boolean } | { ok: false; refused: Refused } {
+): Promise<{ ok: true; shape: TaskShape; inputs: HomeRouteDocument["inputs"]; keepHere: boolean } | { ok: false; refused: Refused }> {
   const { db, dataDir, identity } = services.runtime;
   const say = meshTexts(ownerLocale(services.runtime));
   const refuse = (code: Refused["code"], text: string): { ok: false; refused: Refused } => ({ ok: false, refused: { kind: "refused", code, text } });
@@ -337,7 +337,7 @@ function readRequest(
     if (match.kind === "several") return refuse("NODE_AMBIGUOUS", say.ambiguousName(request.node, match.machines.map((machine) => machine.label)));
     namedNodeId = match.machine.nodeId;
   }
-  const files = approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, request.conversationId, request.inputs ?? []);
+  const files = await approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, request.conversationId, request.inputs ?? []);
   if (!files.ok) return refuse(files.code, files.message);
 
   // A folder of this machine is named the way its owner allowed it; one elsewhere is that machine's to read.
@@ -436,7 +436,7 @@ function auditRefusal(services: MeshServices, at: Instant, refused: Refused): Re
 
 /** Where a task would run, and why, without starting it. */
 export async function previewPlacement(services: MeshServices, now: () => Instant, request: MeshTaskRequest, client: MeshClient = {}): Promise<{ ok: true; decision: RouteDecision } | { ok: false; refused: Refused }> {
-  const read = readRequest(services, request);
+  const read = await readRequest(services, request);
   if (!read.ok) return read;
   const earlier = earlierRun(services, { ...read.shape, conversationId: request.conversationId });
   if (earlier !== undefined) return { ok: false, refused: refusedEarlier(services, earlier) };
@@ -459,7 +459,7 @@ export async function placeTask(
 ): Promise<PlaceOutcome> {
   const { request } = input;
   const { db, identity } = services.runtime;
-  const read = readRequest(services, request);
+  const read = await readRequest(services, request);
   if (!read.ok) return auditRefusal(services, now(), read.refused);
   const { shape } = read;
   const about = { ...shape, conversationId: request.conversationId, ...(input.stoppedBefore === undefined ? {} : { stoppedBefore: input.stoppedBefore }) };
@@ -583,8 +583,10 @@ async function goOn(services: MeshServices, now: () => Instant, taskId: string, 
     settledOn: true,
   };
   const placed = decided ?? (await decide(services, now, shape, client));
+  const wanted: MeshInput[] = route.document.inputs.map(({ artifactId, digest, placeIn }) => ({ artifactId, digest, ...(placeIn === undefined ? {} : { placeIn }) }));
+  const files = await approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, getTask(db, taskId)?.conversationId ?? "", wanted);
   const state = getTask(db, taskId)?.state;
-  // Stopped, or gone on by another call, while the node was answering.
+  // Stopped, or gone on by another call, while the node was answering or the files were read.
   if (state !== "resolving" && state !== "dispatched") return { kind: "refused", code: "NOT_STARTED", text: say.noLongerWaiting, taskId };
   // The same work asked for twice waits on two questions. Once it left on the answer to one, the other starts nothing.
   const earlier = decided === undefined ? earlierRun(services, { goal: request.goal, resources: request.resources }) : undefined;
@@ -593,8 +595,6 @@ async function goOn(services: MeshServices, now: () => Instant, taskId: string, 
   if (!placed.outcome.ok) return failBeforeLeaving(services, now, route, placed.outcome.code, decision.reason, decision);
   if (placed.readiness === undefined) return failBeforeLeaving(services, now, route, "UNREACHABLE", say.rejected("UNREACHABLE", labelOf(services, route.nodeId).label, false), decision);
 
-  const wanted: MeshInput[] = route.document.inputs.map(({ artifactId, digest, placeIn }) => ({ artifactId, digest, ...(placeIn === undefined ? {} : { placeIn }) }));
-  const files = approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, getTask(db, taskId)?.conversationId ?? "", wanted);
   if (!files.ok) return failBeforeLeaving(services, now, route, files.code, files.message, decision);
 
   const { cost } = placed.readiness;
