@@ -116,6 +116,27 @@ export const VERBS_AROUND: readonly { verb: TurnVerb; before: readonly string[][
   { verb: "group", before: phrases("put"), after: phrases("into one group, into a group, in one group, in a group, together") },
 ];
 
+/**
+ * What a hand does to a thing on the canvas and only Clark can be asked for in words. Straight after one of these "nó",
+ * "this" and "nhóm này" are things on the screen. "Đẩy nó lên", "push it" and "chuyển nó sang tiếng Anh" are not here:
+ * they are said as often of other things.
+ */
+export const HANDLING = phrases("đổi tên cho, đổi tên, đặt tên cho, đặt tên, đặt lại tên cho, dời, di chuyển, kéo, ghim, bỏ ghim, gỡ ghim, thu nhỏ, rename, name, move, drag, pin, unpin, resize, enlarge, shrink, ungroup");
+/** These only when a size follows what they are said of: "làm nó to hơn", "make this bigger". */
+export const MAKING = phrases("làm cho, làm, cho, make");
+export const SIZES = phrases("to, lớn, bự, nhỏ, bé, rộng, big, bigger, larger, small, smaller, wider, twice as big, half as big");
+/** The thing in hand, said in ways that are too common to be read anywhere else. */
+export const IN_HAND: readonly { count: number | null; among: readonly string[][] }[] = [
+  { count: 1, among: phrases("nó, it, this, that") },
+  {
+    count: null,
+    among: phrases(
+      "chúng, chúng nó, tụi nó, them, these, those, nhóm này, nhóm đó, nhóm kia, this group, that group, " +
+        "các mục đang chọn, những mục đang chọn, mấy mục đang chọn, mục đang chọn, những cái đang chọn, mấy cái đang chọn, cái đang chọn, những gì đang chọn, the selected ones, the selected items, the selected things, the selected one, the selection, what i selected",
+    ),
+  },
+];
+
 /** Who is spoken to. As the first word only before a verb: without its mark "ảnh" is also written "anh". */
 export const SPOKEN_TO = phrases("em, anh, chị, bạn, bác, chú, cô");
 export const HESITATIONS = phrases("à, ờ, ừ, ừm, ờm, ơ, ủa, um, uh, er, hmm, hm, ok, okay, oke, ô kê, well");

@@ -49,6 +49,24 @@ describe("what a sentence points at", () => {
     expect(readTurnWords("delete the left one, no wait, the right one")).toEqual({ references: [ref("place", { place: "right" })], verb: "remove" });
   });
 
+  it("knows the thing in hand by what a hand does to it, and leaves doing it to Clark", () => {
+    for (const said of [
+      "đổi tên cái này thành Ngân sách", "doi ten cai nay thanh Ngan sach", "đổi tên nó thành Ngân sách", "rename this to Budget", "rename it to Budget please", "dời cái này sang trái", "dời nó sang trái giúp tôi",
+      "move this next to the price list", "move it to the left", "ghim nó", "unpin it", "làm nó to hơn", "make this bigger", "make it smaller", "drag that to the right",
+    ]) {
+      expect(readTurnWords(said), said).toEqual({ references: [ref("this")], verb: null });
+    }
+    for (const said of ["đổi tên nhóm này thành Đi chơi", "rename this group to Trip", "ghim các mục đang chọn", "dời chúng sang phải", "move them up", "move the selected items down", "làm chúng nhỏ lại"]) {
+      expect(readTurnWords(said), said).toEqual({ references: [ref("this", { count: null })], verb: null });
+    }
+    // The same small words said of anything else.
+    for (const said of ["make it shorter", "make this a table", "làm nó đi", "push it", "đẩy nó lên GitHub", "what does it mean", "nó là gì", "call it a day", "fix this bug for me", "rename the file to notes.md"]) {
+      expect(readTurnWords(said)?.references.some((reference) => reference.named === "" && reference.by === "this") ?? false, said).toBe(false);
+    }
+    // “Tên” is no ten, and ten is still ten.
+    expect(readTurnWords("select these ten items")?.references).toEqual([ref("this", { count: 10 })]);
+  });
+
   it("does not take a word for another that only looks like it without its marks", () => {
     expect(readTurnWords("mở cái đỏ")).toBeUndefined();
     expect(readTurnWords("hôm đó trời mưa")).toBeUndefined();
