@@ -227,6 +227,7 @@ describe("asking which", () => {
 
   it.each([
     ["bỏ số 2", "lake"], ["xóa số 2 nhé", "lake"], ["số 2 nhé", "lake"], ["bỏ ảnh hồ", "lake"], ["ừ, cái ảnh hồ ấy", "lake"], ["ý tôi là ảnh biển", "sea"], ["chọn số 2", "lake"], ["the second one please", "lake"],
+    ["à, ảnh hồ ạ", "lake"], ["cái ảnh hồ nọ", "lake"],
   ])("takes “%s”, said as people answer, for exactly that one", (answer, id) => {
     say("xóa cái bên trái", seen(STACKED));
     expect(did(say(answer, seen(STACKED)))).toEqual(["canvas.remove", [`sitem_${id}`]]);
@@ -234,6 +235,7 @@ describe("asking which", () => {
 
   it.each([
     "đừng xóa ảnh hồ", "không phải ảnh hồ", "Gửi ảnh hồ cho Nam nhé", "mở ảnh hồ", "ảnh hồ chụp ở đâu vậy?", "đổi tên ảnh hồ", "don't delete ảnh hồ", "để sau nhé",
+    "no, ảnh hồ", "ảnh hồ, no", "no, cái này", "ảnh hồ à?",
   ])("does not take “%s” for an answer, though it names one of them", (text) => {
     say("xóa cái bên trái", seen(STACKED));
     expect(did(say(text, seen(STACKED)))).not.toEqual(["canvas.remove", expect.anything()]);
