@@ -160,13 +160,13 @@
     },
     {
       "path": "mini-app/jev-configuration.md",
-      "bytes": 35241,
-      "sha256": "53fe641d9a7d422257fe8e1cfc9c22e1ec0bcede029c9d57bfd9d2fb20b3e7d2"
+      "bytes": 35237,
+      "sha256": "efcf8fb491ff19679bec9dbc4ef6a5960cb052a87f0e924d9c626b64e7da7098"
     },
     {
       "path": "mini-app/jev-configuration.vi.md",
-      "bytes": 40433,
-      "sha256": "60d31a327626619a285c2837e5c8576134777efd00fb37d95959d8332b0cb905"
+      "bytes": 40429,
+      "sha256": "d322fa101a8c930319e9c62b8251fad28e90c60ab67eb2ca605260380b430a26"
     },
     {
       "path": "voice-live-provider.md",
