@@ -117,7 +117,7 @@ describe("an inbox notice is worded in its owner's language", () => {
       expect(wording(notice)).not.toMatch(VIETNAMESE_LETTER);
     }
     expect(worker("en").title).toBe("Background work has an unknown outcome");
-    expect(update("en").body).toBe("1.0.0 → 1.1.0 · source npm · native Pi extension — runs in the same process");
+    expect(update("en").body).toBe("1.0.0 → 1.1.0 · source npm · native Pi extension — runs inside Clark");
     expect(outage("refused", "en").body).toContain("(code 503)");
     expect(turnedDown("RATE_LIMITED", "en").body).toMatch(/more than \d+ notices in one minute/u);
     // A reason this node does not know is still quoted as the peer's own words.
@@ -127,7 +127,7 @@ describe("an inbox notice is worded in its owner's language", () => {
   it("keeps the Vietnamese words the node wrote before when no language is named", () => {
     expect(worker().title).toBe("Việc chạy nền chưa rõ kết quả");
     expect(update().title).toBe("Có bản cập nhật: pkg.weather");
-    expect(update().body).toBe("1.0.0 → 1.1.0 · nguồn npm · extension Pi gốc — chạy cùng tiến trình");
+    expect(update().body).toBe("1.0.0 → 1.1.0 · nguồn npm · tiện ích gốc của Pi — chạy ngay trong Clark");
     expect(outage("unreachable").title).toBe("Không gửi được tới thiết bị khác");
     expect(outage("unreachable").body).toMatch(/^Không gửi được tới thiết bị laptop ít nhất từ lúc .+ ngày .+: thiết bị đó không trả lời\./u);
     expect(turnedDown("RATE_LIMITED").body).toMatch(/quá \d+ thông báo trong một phút/u);

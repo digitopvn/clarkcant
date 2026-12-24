@@ -126,7 +126,7 @@ const VI: NoticeText = {
       declarative: "chỉ dữ liệu",
       "isolated-ui": "widget cách ly",
       service: "service riêng tiến trình",
-      "trusted-native": "extension Pi gốc — chạy cùng tiến trình",
+      "trusted-native": "tiện ích gốc của Pi — chạy ngay trong Clark",
     },
     body: (current, next, source, lane, from) =>
       `${current} → ${next} · ${from === undefined ? `nguồn ${source}` : `từ ${from} (${source})`} · ${lane}`,
@@ -177,7 +177,7 @@ const VI: NoticeText = {
     reasons: {
       PEER_NOT_ALLOWED: {
         why: () => "chủ của thiết bị đó chưa cho phép làm việc với Clark này",
-        next: "Nếu muốn thiết bị đó nhận thông báo từ máy này, hãy bảo Clark trên thiết bị đó cho phép máy này chạy việc ở đó, trong những thư mục nào (công cụ allow_peer_tasks), rồi gửi lại.",
+        next: "Nếu muốn thiết bị đó nhận thông báo từ máy này, hãy bảo Clark trên thiết bị đó cho phép máy này chạy việc ở đó, trong những thư mục nào rồi gửi lại.",
       },
       RATE_LIMITED: {
         why: (perMinute) => `máy này đã gửi tới đó quá ${String(perMinute)} thông báo trong một phút`,
@@ -223,34 +223,34 @@ const VI: NoticeText = {
     question: "Câu hỏi đã hết hạn, không có ai trả lời",
   },
   packageJob: {
-    completed: "Một job của package đã xong",
-    cancelled: "Một job của package đã bị dừng",
-    other: "Một job của package không xong",
+    completed: "Việc của một gói đã xong",
+    cancelled: "Việc của một gói đã bị dừng",
+    other: "Việc của một gói không xong",
   },
   packageJobEnded: {
-    completed: (ref) => `Job của package cho ${ref} đã xong. Widget của nó hiện kết quả.`,
+    completed: (ref) => `Việc ${ref} của gói đã xong. Widget của nó hiện kết quả.`,
     produced: (ref, names, more, count) =>
-      `Job của package cho ${ref} đã xong và tạo ra ${names}${more > 0 ? ` và ${String(more)} tệp khác` : ""}. ` +
+      `Việc ${ref} của gói đã xong và tạo ra ${names}${more > 0 ? ` và ${String(more)} tệp khác` : ""}. ` +
       `Mở widget của nó để dùng ${count === 1 ? "tệp này" : "các tệp này"}.`,
     notSent: (ref) =>
-      `Job của package cho ${ref} đã kết thúc trước khi yêu cầu được gửi. Chưa có gì chạy; có thể bắt đầu lại từ widget của nó.`,
+      `Việc ${ref} của gói đã kết thúc trước khi yêu cầu được gửi. Chưa có gì chạy; có thể bắt đầu lại từ widget của nó.`,
     stopped: (ref) =>
-      `Job của package cho ${ref} đã bị dừng. Service có thể đã hoàn tất tác động trước khi nhận lệnh dừng; ` +
+      `Việc ${ref} của gói đã bị dừng. Gói có thể đã làm xong một phần trước khi nhận lệnh dừng; ` +
       "hãy kiểm tra kết quả trước khi chạy lại.",
     failed: (ref) =>
-      `Job của package cho ${ref} không thành công. Service có thể đã làm một phần việc; hãy kiểm tra kết quả trước khi chạy lại.`,
+      `Việc ${ref} của gói không thành công. Gói có thể đã làm một phần việc; hãy kiểm tra kết quả trước khi chạy lại.`,
     interrupted: (ref) =>
-      `Job của package cho ${ref} bị gián đoạn khi node khởi động lại. Service của nó có thể đã hoàn tất tác động; ` +
+      `Việc ${ref} của gói bị gián đoạn khi Clark khởi động lại. Gói có thể đã làm xong một phần; ` +
       "hãy xem lại trước khi thử lại.",
   },
   githubPolling: {
     title: (repository) => `Chưa theo dõi được ${repository}`,
     keepsFailing: (repository, failures, reason) =>
-      `Chưa đọc được sự kiện GitHub của ${repository} sau ${String(failures)} lần thử (${reason}). Node vẫn thử lại, thưa dần, và các việc tự động về repository này chờ đến khi đọc được.`,
+      `Chưa đọc được sự kiện GitHub của ${repository} sau ${String(failures)} lần thử (${reason}). Clark vẫn thử lại, thưa dần, và các việc tự động về repository này chờ đến khi đọc được.`,
     tokenRefused: (secretName, repository, status) =>
-      `GitHub từ chối token “${secretName}” khi node đọc sự kiện của ${repository} (${String(status)}): token có thể đã hết hạn hoặc không có quyền đọc repository này. Hãy nói với Clark để lưu lại token; node thử lại ngay khi có token mới.`,
+      `GitHub từ chối khóa “${secretName}” khi Clark đọc sự kiện của ${repository} (${String(status)}): khóa có thể đã hết hạn hoặc không có quyền đọc repository này. Hãy nói với Clark để lưu lại khóa; Clark thử lại ngay khi có khóa mới.`,
     refused: (repository, status) =>
-      `GitHub không cho node này đọc sự kiện của ${repository} (${String(status)}). Nếu đây là repository riêng tư, hãy nói với Clark để lưu token GitHub cho việc theo dõi repository này; node thử lại ngay khi có token.`,
+      `GitHub không cho Clark đọc sự kiện của ${repository} (${String(status)}). Nếu đây là repository riêng tư, hãy nói với Clark để lưu khóa GitHub cho việc theo dõi repository này; Clark thử lại ngay khi có khóa.`,
   },
   pairingEnded: {
     title: "Một máy đã ngừng ghép với máy này",
@@ -320,7 +320,7 @@ const EN: NoticeText = {
       declarative: "data only",
       "isolated-ui": "isolated widget",
       service: "service in its own process",
-      "trusted-native": "native Pi extension — runs in the same process",
+      "trusted-native": "native Pi extension — runs inside Clark",
     },
     body: (current, next, source, lane, from) =>
       `${current} → ${next} · ${from === undefined ? `source ${source}` : `from ${from} (${source})`} · ${lane}`,
@@ -371,7 +371,7 @@ const EN: NoticeText = {
     reasons: {
       PEER_NOT_ALLOWED: {
         why: () => "that device's owner has not allowed working with this Clark",
-        next: "If you want that device to take notices from this machine, tell Clark on that device to let this machine run work there, and in which folders (the allow_peer_tasks tool), then send again.",
+        next: "If you want that device to take notices from this machine, tell Clark on that device to let this machine run work there, and in which folders, then send again.",
       },
       RATE_LIMITED: {
         why: (perMinute) => `this machine sent it more than ${String(perMinute)} notices in one minute`,
@@ -417,33 +417,33 @@ const EN: NoticeText = {
     question: "A question expired with nobody answering",
   },
   packageJob: {
-    completed: "A package job finished",
-    cancelled: "A package job was stopped",
-    other: "A package job did not finish",
+    completed: "A package finished its work",
+    cancelled: "A package was stopped",
+    other: "A package did not finish its work",
   },
   packageJobEnded: {
-    completed: (ref) => `The package job for ${ref} completed. Its widget shows the result.`,
+    completed: (ref) => `The package finished ${ref}. Its widget shows the result.`,
     produced: (ref, names, more, count) =>
-      `The package job for ${ref} completed and produced ${names}${more > 0 ? ` and ${String(more)} more` : ""}. ` +
+      `The package finished ${ref} and made ${names}${more > 0 ? ` and ${String(more)} more` : ""}. ` +
       `Open its widget to use ${count === 1 ? "it" : "them"}.`,
-    notSent: (ref) => `The package job for ${ref} ended before its request was sent. Nothing ran; it can be started again from its widget.`,
+    notSent: (ref) => `${ref} ended before the package was asked. Nothing ran; it can be started again from its widget.`,
     stopped: (ref) =>
-      `The package job for ${ref} was stopped. The service may have finished its effect before it received the cancellation; ` +
+      `${ref} was stopped. The package may have finished part of it before the stop arrived; ` +
       "check the result before starting it again.",
     failed: (ref) =>
-      `The package job for ${ref} failed. The service may have done part of its work; check the result before starting it again.`,
+      `${ref} failed. The package may have done part of it; check the result before starting it again.`,
     interrupted: (ref) =>
-      `The package job for ${ref} was interrupted when the node restarted. Its service may have completed its effect; ` +
+      `${ref} was interrupted when Clark restarted. The package may have finished part of it; ` +
       "review it before retrying.",
   },
   githubPolling: {
     title: (repository) => `Cannot watch ${repository} yet`,
     keepsFailing: (repository, failures, reason) =>
-      `Could not read the GitHub events of ${repository} after ${String(failures)} ${failures === 1 ? "try" : "tries"} (${reason}). The node keeps trying, less and less often, and automations about this repository wait until it can read them.`,
+      `Could not read the GitHub events of ${repository} after ${String(failures)} ${failures === 1 ? "try" : "tries"} (${reason}). Clark keeps trying, less and less often, and automations about this repository wait until it can read them.`,
     tokenRefused: (secretName, repository, status) =>
-      `GitHub refused the token “${secretName}” when the node read the events of ${repository} (${String(status)}): the token may have expired or may not be allowed to read this repository. Ask Clark to save the token again; the node tries again as soon as there is a new one.`,
+      `GitHub refused the key “${secretName}” when Clark read the events of ${repository} (${String(status)}): the key may have expired or may not be allowed to read this repository. Ask Clark to save the key again; Clark tries again as soon as there is a new one.`,
     refused: (repository, status) =>
-      `GitHub does not let this node read the events of ${repository} (${String(status)}). If this is a private repository, ask Clark to save a GitHub token for watching it; the node tries again as soon as there is one.`,
+      `GitHub does not let Clark read the events of ${repository} (${String(status)}). If this is a private repository, ask Clark to save a GitHub key for watching it; Clark tries again as soon as there is one.`,
   },
   pairingEnded: {
     title: "A machine ended its pairing with this one",

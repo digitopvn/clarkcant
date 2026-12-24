@@ -99,7 +99,7 @@ export type NoticeOperationOutcome =
  * the route refuses it anyway, because the route is reachable without the panel.
  */
 export const SUPPRESSION_TOO_BROAD_MESSAGE =
-  "Không tắt báo được cho loại thông báo này: nó không gắn với một việc tự động, nguồn, gói hay node cụ thể, nên tắt báo sẽ tắt luôn cả lời nhắc và thông báo của những việc khác. Bạn vẫn có thể bỏ hoặc hoãn riêng thông báo này.";
+  "Không tắt báo được cho loại thông báo này: nó không gắn với một việc tự động, nguồn, gói hay máy cụ thể, nên tắt báo sẽ tắt luôn cả lời nhắc và thông báo của những việc khác. Bạn vẫn có thể bỏ hoặc hoãn riêng thông báo này.";
 
 /**
  * The end of a snooze as the node stores it, or nothing when it is not after `now` and within `NOTICE_SNOOZE_MAX_MS`.

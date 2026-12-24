@@ -146,7 +146,7 @@ test.describe("reopening the suggested conversation without a model", () => {
         }, locale);
         await openApp(page);
         await expect(page.locator("[data-needs-model]")).toBeVisible();
-        const chip = page.getByRole("button", { name: locale === "vi" ? /Mở lại phiên gần nhất/ : /Reopen the last session/ });
+        const chip = page.getByRole("button", { name: locale === "vi" ? /Mở lại cuộc trò chuyện gần nhất/ : /Reopen the last conversation/ });
         await expect(chip).toBeVisible();
         const before = workCounts();
         const writes: string[] = [];

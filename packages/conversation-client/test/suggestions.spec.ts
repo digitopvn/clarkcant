@@ -19,10 +19,10 @@ function clientWhose(answer: () => Promise<Suggestion[]>): GatewayClient {
 
 const SUGGESTION: Suggestion = {
   suggestionId: "sug_conversation_convone",
-  label: "Mở lại phiên gần nhất",
-  text: "Cho tui xem lại phiên làm việc gần nhất",
+  label: "Mở lại cuộc trò chuyện gần nhất",
+  text: "Cho tui xem lại cuộc trò chuyện gần nhất",
   source: "conversation",
-  sourceLabel: "phiên gần nhất",
+  sourceLabel: "tiếp tục từ chỗ đã dừng",
   at: "2026-09-19T12:00:00.000Z",
 } as Suggestion;
 
@@ -48,9 +48,9 @@ describe("a node that answers", () => {
 
   it("the source label travels with the suggestion, because a chip shows why it is there", async () => {
     const offered = await fetchSuggestions(clientWhose(async () => [SUGGESTION]));
-    expect(offered[0]?.sourceLabel).toBe("phiên gần nhất");
+    expect(offered[0]?.sourceLabel).toBe("tiếp tục từ chỗ đã dừng");
     // The node still supplies text for compatibility with other clients.
-    expect(offered[0]?.text).toContain("phiên làm việc gần nhất");
+    expect(offered[0]?.text).toContain("cuộc trò chuyện gần nhất");
   });
 });
 
@@ -58,7 +58,7 @@ describe("the recent conversation offered by the node", () => {
   const offer = { ...SUGGESTION, ref: "conv_one" };
 
   it("matches the exact identity even when the display text has been translated", () => {
-    expect(suggestedConversationId(offer, [{ ...offer, label: "Reopen the last session" }])).toBe("conv_one");
+    expect(suggestedConversationId(offer, [{ ...offer, label: "Reopen the last conversation" }])).toBe("conv_one");
   });
 
   it("never infers an id from the words, the suggestion id or another kind of reference", () => {

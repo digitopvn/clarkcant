@@ -47,7 +47,7 @@ import { answerUncertain, artifactIntakeDeps, settleUndeliveredTasks } from "../
 import { sweepExpired } from "../src/expiry-notices.ts";
 import { hostText } from "../src/host-text.ts";
 import { peerName, workOf } from "../src/machine-names.ts";
-import { PEER_ANSWERS, peerAnswerText } from "../src/peer-answers.ts";
+import { PEER_ANSWERS, peerAnswerText, runsUsedUp } from "../src/peer-answers.ts";
 import { startPeerDelivery } from "../src/peer-signals.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
@@ -350,7 +350,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
 
     await waitUntil(() => said(a, onA).some((text) => text.startsWith('Không xong ("')), "A to hear it did not run");
     expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain(
-      `${nameOn(a, b)} không chạy việc này: this node's owner has not allowed that peer to run tasks here`,
+      `${nameOn(a, b)} không chạy việc này: chủ máy đó chưa cho phép máy này chạy việc ở đó`,
     );
     expect(tasksOn(b)).toEqual([]);
     expect(existsSync(join(b.root, "notes.md"))).toBe(false);
@@ -372,7 +372,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     await signal(a, "note-1");
 
     await waitUntil(() => said(a, onA).some((text) => text.startsWith('Không xong ("')), "A to hear it did not run");
-    expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain("grant does not include the requested resource");
+    expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain("việc cần một thư mục nằm ngoài những gì chủ máy đó cho phép");
     expect(said(b, onB).some((text) => text.includes(`ở ${elsewhere}, ngoài những gì bạn cho máy đó`))).toBe(true);
     expect(tasksOn(b)).toEqual([]);
   });
@@ -467,7 +467,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     await waitUntil(() => getTask(a.services.runtime.db, second)?.state === "cancelled", "A's second task to be stopped");
     const told = said(a, onA).find((text) => text.startsWith(`Đã hủy (${workOn(a, second)})`));
     expect(told).toContain(`${nameOn(a, b)} không chạy việc này`);
-    expect(told).toContain("stopped before a worker was started for it");
+    expect(told).toContain("đã dừng trước khi việc bắt đầu");
     expect(tasksOn(b).map((task) => task.state)).toEqual(["running", "cancelled"]);
     expect(said(a, onA).some((text) => text.startsWith(`Chưa rõ kết quả (${workOn(a, second)})`))).toBe(false);
   });
@@ -509,7 +509,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     await signal(a, "note-1");
 
     await waitUntil(() => said(a, onA).some((text) => text.startsWith('Không xong ("')), "A to hear it did not run");
-    expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain("the grant this hand-over names was revoked");
+    expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain("chủ máy đó đã thu hồi quyền chạy việc ở đó");
     expect(tasksOn(b)).toEqual([]);
   });
 
@@ -712,6 +712,12 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
       [PEER_ANSWERS.declined, "chủ máy đã từ chối việc cần duyệt, nên không có gì được chạy", "its owner declined it", "chủ máy đã từ chối"],
       [PEER_ANSWERS.undecided, "yêu cầu duyệt đã hết hạn mà chủ máy chưa quyết định, nên không có gì được chạy", "its owner did not decide in time", "chủ máy chưa quyết định kịp"],
       [PEER_ANSWERS.restarted, "Node chạy việc này đã khởi động lại giữa chừng, nên kết quả chưa rõ; nó sẽ không tự chạy lại.", "ClarkCant there restarted", "ClarkCant trên máy đó đã khởi động lại"],
+      [PEER_ANSWERS.notAllowed, "this node holds no grant from that peer under that id", "its owner has not allowed this machine", "chủ máy đó chưa cho phép"],
+      [PEER_ANSWERS.stopped, "đã dừng theo yêu cầu", "stopped as you asked", "đã dừng theo yêu cầu"],
+      [PEER_ANSWERS.stoppedEarly, "stopped before a worker was started for it", "it was stopped before it started", "đã dừng trước khi việc bắt đầu"],
+      [`/home/x/notes: ${PEER_ANSWERS.outside}`, PEER_ANSWERS.outside.replace(/^/u, "/srv/a: "), "a folder outside what its owner allows", "nằm ngoài những gì chủ máy đó cho phép"],
+      ["this node cannot run project.code.change@1 right now", "this node cannot run browser.browse@1 right now", "not ready for this kind of work", "hiện chưa sẵn sàng"],
+      [runsUsedUp(1), runsUsedUp(3), "its owner allows", "chủ máy đó chỉ cho chạy"],
     ] as const) {
       for (const message of [sent, earlier]) {
         expect(peerAnswerText(message, say.en)).toContain(en);
@@ -976,7 +982,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     await signal(a, "note-2");
     await waitUntil(() => tasksOn(a)[1]?.state === "failed", "the second run to be refused");
     expect(said(a, onA).filter((text) => text.startsWith("Không xong (")).at(-1)).toContain(
-      "allows 1 run(s), and they are used up",
+      "chủ máy đó chỉ cho chạy 1 lần, và đã dùng hết",
     );
     expect(tasksOn(b)).toHaveLength(1);
   });
@@ -1132,7 +1138,7 @@ describe("what the other node can run, asked before a task is handed to it", { t
 
     await waitUntil(() => said(a, onA).some((text) => text.startsWith('Không xong ("')), "A to hear it did not run");
     expect(said(a, onA).find((text) => text.startsWith('Không xong ("'))).toContain(
-      `${nameOn(a, b)} không chạy việc này: this node cannot run project.code.change@1 right now`,
+      `${nameOn(a, b)} không chạy việc này: máy đó hiện chưa sẵn sàng cho loại việc này`,
     );
     expect(tasksOn(b)[0]?.state).toBe("failed");
   });
