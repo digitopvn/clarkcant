@@ -1,4 +1,7 @@
-import type { CodingAgentPosture, RuntimeFeatureName, RuntimeIntegration, RuntimeId } from "@clarkcant/contracts";
+import type {
+  CodingAgentPlanStepStatus, CodingAgentPosture, CodingAgentToolKind, CodingAgentToolStatus, RuntimeFeatureName, RuntimeIntegration,
+  RuntimeId,
+} from "@clarkcant/contracts";
 
 /**
  * What the host needs from a coding agent installed on this node, whatever protocol it speaks.
@@ -44,6 +47,34 @@ export type AgentOutcome =
   /** `as-root`: the agent does not work without questions for the user that owns the machine, and did not start. */
   | { kind: "failed"; reason: "error" | "signed-out" | "no-session" | "as-root"; detail?: string; usage?: AgentUsage };
 
+/**
+ * What an agent reported about one of its tool calls. Sent when the call starts and again as more is known; a field left
+ * out keeps what was said before. Text is the agent's, as it arrived: the host redacts and bounds it before it is kept.
+ */
+export interface AgentToolUpdate {
+  /** The agent's own id for the call. */
+  id: string;
+  tool: CodingAgentToolKind;
+  /** What the agent calls the tool. */
+  name: string;
+  status?: Exclude<CodingAgentToolStatus, "unknown">;
+  title?: string;
+  target?: string;
+  files?: readonly string[];
+  /** The whole output so far, or why the call failed. */
+  output?: string;
+  /** More output, to go after what arrived before. */
+  outputDelta?: string;
+  exitCode?: number;
+  durationMs?: number;
+}
+
+/** One step of the list an agent keeps of its own work. */
+export interface AgentPlanStep {
+  text: string;
+  status: CodingAgentPlanStepStatus;
+}
+
 /** What the host hears while a run is going. */
 export interface AgentObserver {
   /** The agent named its session, and its version when it says one. */
@@ -56,6 +87,10 @@ export interface AgentObserver {
   refused(): void;
   /** The agent asked the person something in words, and was told that nobody can answer while it works. */
   wondered(question: string): void;
+  /** The agent started a tool call, or said more about one. */
+  used(update: AgentToolUpdate): void;
+  /** The agent's list of its own steps, whole, as it now stands. */
+  planned(steps: readonly AgentPlanStep[]): void;
 }
 
 export interface AgentChannel {

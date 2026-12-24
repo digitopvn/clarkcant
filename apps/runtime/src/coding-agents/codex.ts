@@ -1,5 +1,6 @@
 import { runtimeIdSchema } from "@clarkcant/contracts";
 
+import { codexActivity } from "./codex-activity.ts";
 import {
   count, record, text, versionIn,
   type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings, type AgentUsage,
@@ -163,6 +164,7 @@ class CodexSession implements AgentSession {
   readonly #channel: AgentChannel;
   readonly #observer: AgentObserver;
   readonly #requests: Requests;
+  readonly #activity: ReturnType<typeof codexActivity>;
   /** The system keeps it in its copy, and the owner chose not to be asked about what it does there. */
   readonly #free: boolean;
   #threadId: string | undefined;
@@ -182,6 +184,7 @@ class CodexSession implements AgentSession {
     this.#channel = channel;
     this.#observer = observer;
     this.#requests = new Requests(channel);
+    this.#activity = codexActivity(observer);
     this.#free = launch.posture === "own-copy" && launch.mode === "write";
   }
 
@@ -220,12 +223,22 @@ class CodexSession implements AgentSession {
         if (item.type === "fileChange" && typeof item.id === "string" && paths.length > 0 && paths.every((path) => typeof path === "string")) {
           this.#changes.set(item.id, paths.join(", "));
         }
+        if (this.#thisTurn(params)) this.#activity.item(item, "started");
         return;
       }
+      case "item/commandExecution/outputDelta":
+        if (this.#thisTurn(params)) this.#activity.outputDelta(params);
+        return;
+      case "turn/plan/updated":
+        if (this.#thisTurn(params)) this.#activity.plan(params);
+        return;
       case "item/completed": {
-        if (params.turnId !== undefined && this.#turnId !== undefined && params.turnId !== this.#turnId) return;
+        if (!this.#thisTurn(params)) return;
         const item = record(params.item);
-        if (item.type !== "agentMessage") return;
+        if (item.type !== "agentMessage") {
+          this.#activity.item(item, "completed");
+          return;
+        }
         const said = text(item.text);
         if (said === undefined) return;
         this.#lastMessage = said;
@@ -246,6 +259,11 @@ class CodexSession implements AgentSession {
       default:
         return;
     }
+  }
+
+  /** Whether a notification is about the turn this run is in, or says nothing about which. */
+  #thisTurn(params: Record<string, unknown>): boolean {
+    return params.turnId === undefined || this.#turnId === undefined || params.turnId === this.#turnId;
   }
 
   async steer(words: string): Promise<SteerResult> {

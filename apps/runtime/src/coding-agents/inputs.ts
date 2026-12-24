@@ -205,6 +205,9 @@ const FOLDER = /^\.clark-inputs-[0-9a-f]{8}$/u;
 /** The folder one run's inputs are in, named from the agent's own. */
 export const inputsFolder = (runId: string): string => `.clark-inputs-${createHash("sha256").update(runId).digest("hex").slice(0, 8)}`;
 
+/** Whether a path inside a copy is in such a folder: what was handed over is not work the agent did. */
+export const isInInputsFolder = (path: string): boolean => FOLDER.test(path.split("/", 1)[0] ?? "");
+
 export interface PlacedInputs {
   /** Take them away again. Answers whether nothing of them is left. */
   remove(): boolean;
