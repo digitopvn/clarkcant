@@ -44,6 +44,15 @@ async function clarkcant(argv: string[], environment: Record<string, string> = {
 const only = (): string => readdirSync(join(data, "backups"))[0] ?? "";
 
 describe("clarkcant backup", () => {
+  it("names the keys file of the checkout it runs from, from whichever folder it is run", async () => {
+    const checkout = join(dir, "source");
+    mkdirSync(checkout);
+    expect((await clarkcant(["backup"], { LANG: "en_US.UTF-8" }, { checkout })).err).toBe("");
+    writeFileSync(join(checkout, ".env"), "");
+    expect((await clarkcant(["backup"], { LANG: "en_US.UTF-8" }, { checkout })).err).toContain(join(checkout, ".env"));
+    expect((await clarkcant(["backup"])).err).toBe("");
+  });
+
   it("copies a running node, checks the copy, and puts it back once the node is stopped", async () => {
     const made = await clarkcant(["backup"]);
     expect(made).toMatchObject({ status: 0, err: "" });

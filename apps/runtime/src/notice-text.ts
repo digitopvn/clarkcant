@@ -88,6 +88,7 @@ export interface NoticeText {
   };
   /** What a start found out about the node's data folder (`data-folder-notices.ts`). No `command` is one too long to show. */
   dataFolder: {
+    restoreFinished: { title: string; body: (before: string | undefined) => string };
     backedUp: { title: string; body: (command: string | undefined) => string };
     openToOthers: { title: string; body: (command: string) => string };
   };
@@ -258,6 +259,12 @@ const VI: NoticeText = {
       `GitHub không cho node này đọc sự kiện của ${repository} (${String(status)}). Nếu đây là repository riêng tư, hãy nói với Clark để lưu token GitHub cho việc theo dõi repository này; node thử lại ngay khi có token.`,
   },
   dataFolder: {
+    restoreFinished: {
+      title: "Đã khôi phục nốt bản sao lưu bị ngắt",
+      body: (before) =>
+        "Lần khôi phục trước bị ngắt giữa chừng và Clark đã làm nốt khi khởi động." +
+        (before === undefined ? " Dữ liệu có trước đó vẫn được giữ trong thư mục sao lưu." : ` Dữ liệu có trước đó được giữ ở ${before}`),
+    },
     backedUp: {
       title: "Đã sao lưu dữ liệu trước khi cập nhật",
       body: (command) =>
@@ -465,6 +472,12 @@ const EN: NoticeText = {
       `GitHub does not let this node read the events of ${repository} (${String(status)}). If this is a private repository, ask Clark to save a GitHub token for watching it; the node tries again as soon as there is one.`,
   },
   dataFolder: {
+    restoreFinished: {
+      title: "A restore that was cut off is finished",
+      body: (before) =>
+        "The last restore was cut off part way, and Clark finished it while starting." +
+        (before === undefined ? " What was there before is still kept with the backups." : ` What was there before is kept in ${before}`),
+    },
     backedUp: {
       title: "Your data was backed up before the update",
       body: (command) =>

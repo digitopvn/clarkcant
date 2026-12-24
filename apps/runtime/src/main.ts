@@ -15,7 +15,7 @@ import { nowInstant } from "@clarkcant/contracts";
 import { resolveFrameAncestors } from "@clarkcant/core";
 import { confinement } from "@clarkcant/execution-supervisor";
 import { applyEnvFile } from "@clarkcant/pi-adapter";
-import { DatabaseIsNewerError, DataFolderError } from "@clarkcant/storage";
+import { DatabaseIsNewerError, DataFolderError, type FinishedRestore } from "@clarkcant/storage";
 
 import { createNodeServer } from "./server.ts";
 import { sweepTaskWorktrees } from "./worktree-sweep.ts";
@@ -101,10 +101,14 @@ function sayAtStart(words: (startup: HostText["startup"]) => string): void {
 }
 
 /** Open the node's data, or stop with the reason: a stack trace says nothing to a person who went back a version. */
-function openRuntime(options: RuntimeOptions): Runtime {
+function openRuntime(options: RuntimeOptions, onRestored: (restore: FinishedRestore) => void): Runtime {
   try {
     return bootRuntime({
       ...options,
+      onRestoreFinished: (restore) => {
+        sayAtStart((startup) => startup.restoreFinished({ dataDir: resolve(options.dataDir), before: restore.before }));
+        onRestored(restore);
+      },
       onUpdateCopy: (copy) => {
         sayAtStart((startup) =>
           copy === "copying"
@@ -113,7 +117,10 @@ function openRuntime(options: RuntimeOptions): Runtime {
       },
     });
   } catch (cause) {
-    if (cause instanceof DataFolderError) sayAtStart((startup) => startup.notCopied(cause.problem));
+    if (cause instanceof DataFolderError) {
+      const { problem } = cause;
+      sayAtStart((startup) => (problem.why === "restore-unfinished" ? startup.restoreUnfinished(problem) : startup.notCopied(problem)));
+    }
     else if (cause instanceof DatabaseIsNewerError) {
       sayAtStart((startup) => startup.dataIsNewer({ dataDir: options.dataDir, found: cause.found, supported: cause.supported }));
     } else throw cause;
@@ -225,7 +232,11 @@ async function main(): Promise<void> {
    * database file is one connection. Opening it later would mean the turn had already decided this node has no model,
    * which is exactly how a choice made in Settings came to be stored and never used.
    */
-  const runtime = openRuntime({ dataDir: options.dataDir, label: options.label, updateWithoutBackup: options.updateWithoutBackup });
+  let restored: FinishedRestore | undefined;
+  const runtime = openRuntime(
+    { dataDir: options.dataDir, label: options.label, updateWithoutBackup: options.updateWithoutBackup },
+    (restore) => { restored = restore; },
+  );
 
   /*
    * The model a person chose, the background routing, and the turn itself.
@@ -275,7 +286,7 @@ async function main(): Promise<void> {
   });
 
   services.exposure = bind.exposure;
-  tellAboutDataFolder(services, (line) => process.stderr.write(`${line}\n`));
+  tellAboutDataFolder(services, (line) => process.stderr.write(`${line}\n`), { restored });
 
   const dashboard = options.dashboardReview === undefined ? undefined
     : await configureDashboardReview(services.runtime.db, options.dashboardReview);

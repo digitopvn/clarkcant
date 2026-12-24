@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statfsSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, statfsSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -135,7 +135,7 @@ describe("what a start tells the person about the data folder", () => {
   let made = 0;
   const tell = (runtime: Runtime, inDocker = false): string[] => {
     const log: string[] = [];
-    tellAboutDataFolder({ runtime, conductor: { newId: (prefix) => `${prefix}_${String((made += 1))}` } }, (line) => log.push(line), inDocker);
+    tellAboutDataFolder({ runtime, conductor: { newId: (prefix) => `${prefix}_${String((made += 1))}` } }, (line) => log.push(line), { inDocker });
     return log;
   };
   const notices = (runtime: Runtime) => listNotifications(runtime.db, runtime.identity.ownerPrincipalId);
@@ -202,5 +202,41 @@ describe("what a start tells the person about the data folder", () => {
     const [name] = readdirSync(backupsFolder(data));
     expect(checkDataFolderBackup(join(backupsFolder(data), name!)).schemaVersion).toBe(LATEST);
     expect(currentSchemaVersion(runtime.db)).toBe(LATEST + 1);
+  });
+});
+
+describe("starting after a restore was cut off", () => {
+  it("finishes it before it opens anything, and says so to the log and to the person", async () => {
+    leftBy(LATEST);
+    await start();
+    const kept = join(backupsFolder(data), "before-restore-2026-12-24T15-00-00Z");
+    const staged = join(backupsFolder(data), "restoring-2026-12-24T15-00-00Z.partial");
+    mkdirSync(staged, { recursive: true });
+    mkdirSync(kept);
+    // As a kill between the two halves leaves it: the old data has moved out and the new has not moved in.
+    for (const name of ["node.sqlite", "identity.json"]) {
+      copyFileSync(join(data, name), join(staged, name));
+      renameSync(join(data, name), join(kept, name));
+    }
+    writeFileSync(join(data, "restore-not-finished.json"), JSON.stringify({
+      backup: "2026-12-24T13-30-05Z", staged: "backups/restoring-2026-12-24T15-00-00Z.partial",
+      before: "backups/before-restore-2026-12-24T15-00-00Z", phase: "moving-in", pid: 0,
+    }));
+    const { said } = await start();
+    expect(said).toContain("was cut off part way");
+    expect(said).toContain("bị ngắt giữa chừng");
+    expect(existsSync(join(data, "restore-not-finished.json"))).toBe(false);
+    expect(inbox().map(({ title }) => title)).toContainEqual(expect.stringMatching(/cut off|bị ngắt/u));
+  });
+
+  it("does not start on a folder it cannot make whole", async () => {
+    mkdirSync(data, { mode: 0o700 });
+    writeFileSync(join(data, "restore-not-finished.json"), JSON.stringify({
+      backup: "gone", staged: "backups/restoring-gone.partial", before: "backups/before-restore-gone", phase: "moving-in", pid: 0,
+    }));
+    const { status, said } = await start();
+    expect(status).toBe(2);
+    expect(said).toContain("Clark did not start");
+    expect(existsSync(join(data, "node.sqlite"))).toBe(false);
   });
 });

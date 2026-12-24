@@ -390,6 +390,10 @@ export interface HostText {
     copied: (input: { folder: string; back: string }) => string;
     /** There is no such copy, so the start stopped before the update. */
     notCopied: (problem: DataFolderProblem) => string;
+    /** A restore had been cut off, and this start finished it. */
+    restoreFinished: (input: { dataDir: string; before: string | undefined }) => string;
+    /** It could not be finished, so the start stopped rather than begin on part of the data. */
+    restoreUnfinished: (input: { dataDir: string; busy: boolean; detail: string }) => string;
   };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
@@ -963,6 +967,14 @@ const VI: HostText = {
     dataIsNewer: ({ dataDir, found, supported }) =>
       `Dữ liệu trong ${dataDir} do một phiên bản Clark mới hơn ghi (cơ sở dữ liệu phiên bản ${String(found)}, bản này đọc được tới ${String(supported)}). ` +
       "Clark chưa khởi động và chưa thay đổi gì. Hãy cập nhật Clark, hoặc khôi phục một bản sao lưu được tạo bằng phiên bản này.",
+    restoreFinished: ({ dataDir, before }) =>
+      `Lần khôi phục trước vào ${dataDir} bị ngắt giữa chừng; Clark vừa làm nốt.` +
+      (before === undefined ? "" : ` Dữ liệu có trước khi khôi phục được giữ ở ${before}.`),
+    restoreUnfinished: ({ dataDir, busy, detail }) =>
+      busy
+        ? `Một bản sao lưu đang được khôi phục vào ${dataDir}, nên Clark chưa khởi động. Đợi xong rồi mở lại Clark.`
+        : `Việc khôi phục bản sao lưu vào ${dataDir} bị ngắt trước khi xong và Clark không làm nốt được${detail === "" ? "" : `: ${detail}`}. ` +
+          "Clark chưa khởi động, để không bắt đầu lại với dữ liệu trống. Không có gì bị xoá: hãy sửa lỗi trên rồi mở lại Clark.",
     copying: (dataDir) =>
       `Sau bản cập nhật này, phiên bản Clark trước đó không mở được dữ liệu nữa, nên Clark đang sao lưu ${dataDir} trước khi cập nhật. Nếu có nhiều dữ liệu, việc này mất vài phút; hãy để Clark chạy tiếp.`,
     copied: ({ folder, back }) =>
@@ -1448,6 +1460,14 @@ const EN: HostText = {
     dataIsNewer: ({ dataDir, found, supported }) =>
       `The data in ${dataDir} was written by a newer version of Clark (database version ${String(found)}; this version reads up to ${String(supported)}). ` +
       "Clark did not start and changed nothing. Update Clark, or restore a backup made with this version.",
+    restoreFinished: ({ dataDir, before }) =>
+      `The last restore into ${dataDir} was cut off part way; Clark has now finished it.` +
+      (before === undefined ? "" : ` The data from before the restore is kept in ${before}.`),
+    restoreUnfinished: ({ dataDir, busy, detail }) =>
+      busy
+        ? `A backup is being put back into ${dataDir}, so Clark did not start. Wait for it to finish, then start Clark again.`
+        : `Putting a backup back into ${dataDir} was cut off, and Clark could not finish it${detail === "" ? "" : `: ${detail}`}. ` +
+          "Clark did not start, so that it does not begin again with no data. Nothing was deleted: fix what is named above, then start Clark again.",
     copying: (dataDir) =>
       `After this update the version of Clark before it can no longer open the data, so Clark is backing up ${dataDir} first. With a lot of data this takes some minutes; let it run.`,
     copied: ({ folder, back }) =>

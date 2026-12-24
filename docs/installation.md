@@ -451,6 +451,11 @@ move to another computer or a new volume, put the copy where the command can rea
 `--data-dir` for the folder Clark starts with. Run it as the account Clark runs as: that account alone can open what is
 put back.
 
+A restore that is cut off while it moves things, by a power cut or a killed process, is finished by the next start of
+Clark, before it opens anything: the whole copy was checked before the first file moved. The log and a message in the
+inbox say so, and what was there before is still kept. When it cannot be finished, Clark does not start and says why, so
+it never begins again with no data; fix what it names and start it again. Nothing is deleted on the way.
+
 A data directory you copied with another tool while Clark was stopped works as well: unpack it into an empty folder.
 
 - **What you took back since is there again**, such as a computer you unpaired or a key you removed. Take it away again.

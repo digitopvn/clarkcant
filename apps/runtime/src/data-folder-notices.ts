@@ -1,7 +1,7 @@
 import { existsSync } from "node:fs";
 
 import { NOTICE_BODY_MAX, nowInstant } from "@clarkcant/contracts";
-import { currentSchemaVersion, dataFolderIsOpenToOthers, dismissNotificationByKey, settleUpdateBackup, untoldUpdateBackup } from "@clarkcant/storage";
+import { currentSchemaVersion, dataFolderIsOpenToOthers, dismissNotificationByKey, type FinishedRestore, settleUpdateBackup, untoldUpdateBackup } from "@clarkcant/storage";
 
 import { dataCommand, restoreCommand } from "./data-commands.ts";
 import { ownerLocale } from "./host-text.ts";
@@ -17,18 +17,32 @@ export interface DataFolderNoticeServices extends NoticeServices {
 }
 
 /**
- * What a start has to tell the node's owner about the data folder, each once: that it was backed up before an update the
+ * What a start has to tell the node's owner about the data folder, each once: that it finished a restore which had been
+ * cut off, that the data was backed up before an update the
  * version before cannot follow, and that other accounts of the computer can go into it.
  *
  * Told through the inbox, since the person is seldom at the terminal the node runs in. The folder is left as it is:
  * another account may be using it on purpose. In a container there is no other account, and what it cannot see is the
  * computer's.
  */
-export function tellAboutDataFolder(services: DataFolderNoticeServices, log: (line: string) => void, inDocker = existsSync("/.dockerenv")): void {
+export function tellAboutDataFolder(
+  services: DataFolderNoticeServices,
+  log: (line: string) => void,
+  { inDocker = existsSync("/.dockerenv"), restored }: { inDocker?: boolean; restored?: FinishedRestore | undefined } = {},
+): void {
   const { db, dataDir, identity } = services.runtime;
   const say = noticeText(ownerLocale(services.runtime)).dataFolder;
   const at = nowInstant();
   try {
+    if (restored !== undefined) {
+      const whole = say.restoreFinished.body(restored.before);
+      recordNodeNotice(services, {
+        sourceKind: "system", category: "alert", severity: "warning",
+        title: say.restoreFinished.title,
+        body: whole.length <= NOTICE_BODY_MAX ? whole : say.restoreFinished.body(undefined),
+        dedupKey: `data-folder-restore-finished:${restored.backup}:${at}`, at,
+      });
+    }
     const backup = untoldUpdateBackup(dataDir, currentSchemaVersion(db));
     if (backup !== undefined) {
       const whole = say.backedUp.body(restoreCommand(backup.name, dataDir, inDocker));

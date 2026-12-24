@@ -85,6 +85,11 @@ const EN: BackupTexts = {
         );
       case "cannot-copy":
         return `the copy could not be finished, and nothing was changed: ${problem.detail}`;
+      case "restore-unfinished":
+        return problem.busy
+          ? `a backup is being put back into ${problem.dataDir} right now. Wait for it to finish, then try again.`
+          : `putting a backup back into ${problem.dataDir} was cut off before it finished${problem.detail === "" ? "" : `: ${problem.detail}`}. ` +
+              "Start Clark once, which finishes it, then try again.";
       case "no-space":
         return (
           `there is not enough room in ${problem.folder}: the copy needs ${size(problem.needs, "en")} and ${size(problem.free, "en")} is free. ` +
@@ -146,6 +151,11 @@ const VI: BackupTexts = {
         );
       case "cannot-copy":
         return `không chép xong được, và chưa có gì thay đổi: ${problem.detail}`;
+      case "restore-unfinished":
+        return problem.busy
+          ? `một bản sao lưu đang được khôi phục vào ${problem.dataDir}. Hãy đợi xong rồi thử lại.`
+          : `việc khôi phục bản sao lưu vào ${problem.dataDir} bị ngắt trước khi xong${problem.detail === "" ? "" : `: ${problem.detail}`}. ` +
+              "Hãy mở Clark một lần để Clark làm nốt, rồi thử lại.";
       case "no-space":
         return (
           `không đủ chỗ trống ở ${problem.folder}: bản sao cần ${size(problem.needs, "vi")} mà chỉ còn ${size(problem.free, "vi")}. ` +

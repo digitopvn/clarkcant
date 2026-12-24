@@ -445,6 +445,12 @@ không cần nữa. Để chuyển sang máy khác hoặc volume mới, đặt b
 kèm `--data-dir` là thư mục Clark dùng khi khởi động. Hãy chạy lệnh bằng chính tài khoản chạy Clark: chỉ tài khoản đó mở
 được những gì được khôi phục.
 
+Nếu việc khôi phục bị ngắt giữa lúc đang di chuyển tệp, do mất điện hay tiến trình bị tắt, lần khởi động kế tiếp của Clark
+sẽ làm nốt trước khi mở bất cứ thứ gì: toàn bộ bản sao đã được kiểm tra trước khi tệp đầu tiên được chuyển. Log và một tin
+trong hộp thư báo lại việc này, và dữ liệu có trước đó vẫn được giữ. Khi không làm nốt được, Clark không khởi động và nói rõ
+lý do, nên không bao giờ bắt đầu lại với dữ liệu trống; hãy sửa điều nó nêu rồi mở lại. Trong suốt quá trình không có gì bị
+xoá.
+
 Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừng cũng dùng được: giải nén nó vào một thư mục trống.
 
 - **Những gì bạn đã gỡ sau lúc sao lưu sẽ có lại**, như máy đã bỏ ghép nối hoặc khoá đã xoá. Hãy gỡ lại lần nữa.

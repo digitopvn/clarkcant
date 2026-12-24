@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { type Instant, nowInstant, nodeIdSchema, principalIdSchema } from "@clarkcant/contracts";
 import type { ConductorDeps, ModelTurnInput, ModelTurnReply } from "@clarkcant/core";
-import { backUpBeforeUpdate, type Database, type DataFolderBackup, migrate, type Migration, openDatabase } from "@clarkcant/storage";
+import { backUpBeforeUpdate, type Database, type DataFolderBackup, type FinishedRestore, finishInterruptedRestore, migrate, type Migration, openDatabase } from "@clarkcant/storage";
 
 import type { PiAdapter } from "@clarkcant/pi-adapter";
 
@@ -87,6 +87,8 @@ export interface RuntimeOptions {
   updateWithoutBackup?: boolean;
   /** Told when the data is about to be copied before such a step, and where the copy is once there is one. */
   onUpdateCopy?: (copy: DataFolderBackup | "copying") => void;
+  /** Told when this start finished a restore that had been cut off. */
+  onRestoreFinished?: (restore: FinishedRestore) => void;
   /**
    * Answers a turn with a model, when this node has one.
    *
@@ -231,6 +233,9 @@ function keepPrivate(path: string): void {
 export function bootRuntime(options: RuntimeOptions): Runtime {
   // Conversations are in it as they were said, so another account of this computer has no business in a new one.
   mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
+  // Before a database is created: a folder a restore left half way would pass for one with no data.
+  const restore = finishInterruptedRestore(options.dataDir);
+  if (restore !== undefined) options.onRestoreFinished?.(restore);
   const path = join(options.dataDir, "node.sqlite");
   keepPrivate(path);
   const copy = backUpBeforeUpdate({
