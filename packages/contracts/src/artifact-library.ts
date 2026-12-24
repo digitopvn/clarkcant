@@ -163,6 +163,33 @@ export const artifactLibraryKindSchema = z.strictObject({
 });
 export type ArtifactLibraryKind = z.infer<typeof artifactLibraryKindSchema>;
 
+/** Why a package's kind was left out, so an interface can say it in the person's language. */
+export const ARTIFACT_KIND_PROBLEM_CODES = [
+  "unreadable",
+  "too-large",
+  "not-json",
+  "invalid",
+  "id-mismatch",
+  "saved-tool",
+  "foreign-widget",
+  "wildcard-type",
+  "create-without-widget",
+  "create-foreign-widget",
+  "duplicate",
+] as const;
+export const artifactKindProblemCodeSchema = z.enum(ARTIFACT_KIND_PROBLEM_CODES);
+export type ArtifactKindProblemCode = z.infer<typeof artifactKindProblemCodeSchema>;
+
+export const artifactKindProblemSchema = z.strictObject({
+  packageId: z.string(),
+  code: artifactKindProblemCodeSchema,
+  /** The kind's id as the package's manifest names it. */
+  kindId: z.string(),
+  /** The detail, for the person who builds the package. */
+  message: z.string(),
+});
+export type ArtifactKindProblem = z.infer<typeof artifactKindProblemSchema>;
+
 export const artifactLibraryResponseSchema = z.strictObject({
   kinds: z.array(artifactLibraryKindSchema),
   items: z.array(artifactLibraryItemSchema).max(ARTIFACT_LIBRARY_LIMITS.items),
@@ -170,8 +197,8 @@ export const artifactLibraryResponseSchema = z.strictObject({
   total: z.int().nonnegative(),
   /** Whether items were left out of this answer. */
   truncated: z.boolean(),
-  /** Kinds a package declares that could not be read, and why. */
-  problems: z.array(z.strictObject({ packageId: z.string(), message: z.string() })),
+  /** Kinds a package declares that were left out, and why. */
+  problems: z.array(artifactKindProblemSchema),
 });
 export type ArtifactLibraryResponse = z.infer<typeof artifactLibraryResponseSchema>;
 

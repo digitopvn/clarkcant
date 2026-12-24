@@ -1,4 +1,9 @@
-import { ARTIFACT_KIND_SCHEMA_VERSION, type ArtifactKindDeclaration } from "@clarkcant/contracts";
+import {
+  ARTIFACT_KIND_SCHEMA_VERSION,
+  artifactKindFor,
+  type ArtifactKindDeclaration,
+  type ArtifactKindProblem,
+} from "@clarkcant/contracts";
 
 import { OFFICE_ARTIFACT_KINDS } from "./artifact-kinds-office.ts";
 
@@ -46,13 +51,17 @@ const CATCH_ALL_KIND: ArtifactKindDeclaration = {
 
 export interface PackageArtifactKind {
   packageId: string;
+  /** The widgets the package ships. */
+  widgets: readonly string[];
   declaration: ArtifactKindDeclaration;
 }
 
 export interface ArtifactKindRegistry {
   /** In order of precedence: the host's specific kinds, the packages' kinds, then the kind that takes what is left. */
   kinds: ArtifactKindDeclaration[];
-  problems: { packageId: string; message: string }[];
+  /** For each package kind, the widgets its package ships. The host's kinds are not listed. */
+  packageWidgets: ReadonlyMap<string, ReadonlySet<string>>;
+  problems: ArtifactKindProblem[];
 }
 
 /**
@@ -64,14 +73,32 @@ export interface ArtifactKindRegistry {
 export function artifactKindRegistry(fromPackages: readonly PackageArtifactKind[]): ArtifactKindRegistry {
   const claimed = new Set<string>([...SPECIFIC_KINDS, CATCH_ALL_KIND].map((kind) => kind.id));
   const added: ArtifactKindDeclaration[] = [];
-  const problems: ArtifactKindRegistry["problems"] = [];
-  for (const { packageId, declaration } of fromPackages) {
+  const packageWidgets = new Map<string, ReadonlySet<string>>();
+  const problems: ArtifactKindProblem[] = [];
+  for (const { packageId, widgets, declaration } of fromPackages) {
     if (claimed.has(declaration.id)) {
-      problems.push({ packageId, message: `the artifact kind "${declaration.id}" is already registered` });
+      problems.push({ packageId, code: "duplicate", kindId: declaration.id, message: `the artifact kind "${declaration.id}" is already registered` });
       continue;
     }
     claimed.add(declaration.id);
     added.push(declaration);
+    packageWidgets.set(declaration.id, new Set(widgets));
   }
-  return { kinds: [...SPECIFIC_KINDS, ...added, CATCH_ALL_KIND], problems };
+  return { kinds: [...SPECIFIC_KINDS, ...added, CATCH_ALL_KIND], packageWidgets, problems };
+}
+
+/**
+ * The kind of a file. A package's file rule takes a file the person brought or one the package's own widgets made, never
+ * one another widget made: that work stays listed where it was before the package was installed.
+ */
+export function artifactKindForFile(
+  registry: ArtifactKindRegistry,
+  file: { mimeType: string; madeBy?: string | undefined },
+): ArtifactKindDeclaration | undefined {
+  const { madeBy } = file;
+  const open = registry.kinds.filter((kind) => {
+    const widgets = registry.packageWidgets.get(kind.id);
+    return widgets === undefined || madeBy === undefined || widgets.has(madeBy);
+  });
+  return artifactKindFor(open, { source: "file", mimeType: file.mimeType });
 }

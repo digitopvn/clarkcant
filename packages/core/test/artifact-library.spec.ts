@@ -6,7 +6,7 @@ import type { ArtifactKindDeclaration } from "@clarkcant/contracts";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
 import { matchAppIntent } from "../src/app-intents.ts";
-import { artifactKindRegistry } from "../src/artifact-kinds.ts";
+import { artifactKindForFile, artifactKindRegistry } from "../src/artifact-kinds.ts";
 import { ARTIFACT_KIND_DOCUMENT_MAX_BYTES, installedArtifactKinds } from "../src/installed-artifact-kinds.ts";
 
 /**
@@ -85,6 +85,7 @@ describe("installedArtifactKinds", () => {
     ["a create that opens another package's widget", { create: { prompt: { en: "a ", vi: "a " }, widget: "com.example.other@1" } }, "does not ship"],
     ["a create that names no widget", { create: { prompt: { en: "a ", vi: "a " } } }, "must name one of this package's widgets"],
     ["an id the manifest did not give it", { id: "other" }, "does not match"],
+    ["a whole family of file types", { recognise: [{ type: "file", mimeTypes: ["application/*"] }] }, "names each file type exactly"],
     ["a field the contract does not have", { script: "run.js" }, "script"],
   ])("refuses a kind that claims %s, and keeps the package's other kinds", (_, override, reason) => {
     writePackage({ ledger: declaration("ledger", override), journal: declaration("journal") });
@@ -92,7 +93,8 @@ describe("installedArtifactKinds", () => {
     const outcome = read();
 
     expect(outcome.ok && outcome.kinds.map((kind) => kind.id)).toEqual(["journal"]);
-    expect(outcome.ok && outcome.problems.join(" ")).toContain(reason);
+    expect(outcome.ok && outcome.problems.map((problem) => problem.message).join(" ")).toContain(reason);
+    expect(outcome.ok && outcome.problems.map((problem) => problem.kindId)).toEqual(["ledger"]);
   });
 
   it("refuses an oversized declaration unread", () => {
@@ -101,7 +103,7 @@ describe("installedArtifactKinds", () => {
     const outcome = read();
 
     expect(outcome.ok && outcome.kinds).toEqual([]);
-    expect(outcome.ok && outcome.problems.join(" ")).toContain("byte limit");
+    expect(outcome.ok && outcome.problems).toEqual([expect.objectContaining({ code: "too-large", kindId: "ledger" })]);
   });
 
   it("reads nothing from bytes this node does not hold", () => {
@@ -116,7 +118,7 @@ describe("artifactKindRegistry", () => {
   const added = { ...(declaration("ledger") as object), open: { type: "source" } } as ArtifactKindDeclaration;
 
   it("puts a package's kind after the host's own and before the one that takes what is left", () => {
-    const { kinds, problems } = artifactKindRegistry([{ packageId: PACKAGE_ID, declaration: added }]);
+    const { kinds, problems } = artifactKindRegistry([{ packageId: PACKAGE_ID, widgets: [WIDGET], declaration: added }]);
 
     expect(kinds.map((kind) => kind.id)).toEqual(["document", "spreadsheet", "mini-app", "image", "ledger", "file"]);
     expect(problems).toEqual([]);
@@ -124,14 +126,34 @@ describe("artifactKindRegistry", () => {
 
   it("lets no package replace a kind that is already registered", () => {
     const { kinds, problems } = artifactKindRegistry([
-      { packageId: PACKAGE_ID, declaration: { ...added, id: "document" } },
-      { packageId: PACKAGE_ID, declaration: added },
-      { packageId: "com.example.second", declaration: added },
+      { packageId: PACKAGE_ID, widgets: [WIDGET], declaration: { ...added, id: "document" } },
+      { packageId: PACKAGE_ID, widgets: [WIDGET], declaration: added },
+      { packageId: "com.example.second", widgets: [], declaration: added },
     ]);
 
     expect(kinds.filter((kind) => kind.id === "document")).toHaveLength(1);
     expect(kinds.filter((kind) => kind.id === "ledger")).toHaveLength(1);
     expect(problems.map((problem) => problem.packageId)).toEqual([PACKAGE_ID, "com.example.second"]);
+  });
+});
+
+describe("the kind of a file", () => {
+  const ledger = {
+    ...(declaration("ledger") as object),
+    recognise: [{ type: "file", mimeTypes: ["application/json"] }],
+    open: { type: "source" },
+  } as ArtifactKindDeclaration;
+  const registry = artifactKindRegistry([{ packageId: PACKAGE_ID, widgets: [WIDGET], declaration: ledger }]);
+
+  it("may be a package's for a file the person brought or the package's own widget made", () => {
+    expect(artifactKindForFile(registry, { mimeType: "application/json" })?.id).toBe("ledger");
+    expect(artifactKindForFile(registry, { mimeType: "application/json", madeBy: WIDGET })?.id).toBe("ledger");
+  });
+
+  it("is not a package's for a file another widget made", () => {
+    expect(artifactKindForFile(registry, { mimeType: "application/json", madeBy: "com.example.other.main@1" })?.id).toBe("file");
+    // The host's kinds are not a package's: they list whatever made the file.
+    expect(artifactKindForFile(registry, { mimeType: "text/markdown", madeBy: "com.example.other.main@1" })?.id).toBe("document");
   });
 });
 

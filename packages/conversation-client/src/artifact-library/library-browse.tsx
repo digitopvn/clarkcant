@@ -1,4 +1,4 @@
-import type { ArtifactLibraryItem, ArtifactLibraryKind, ArtifactLibraryResponse } from "@clarkcant/contracts";
+import type { ArtifactKindProblemCode, ArtifactLibraryItem, ArtifactLibraryKind, ArtifactLibraryResponse } from "@clarkcant/contracts";
 import type { ReactElement } from "react";
 
 import { useLocale, useT } from "../i18n/locale-context.tsx";
@@ -7,6 +7,20 @@ import type { MessageKey } from "../i18n/messages.ts";
 import { relativeTime, sizeLabel } from "./library-format.ts";
 import { LibraryIcon } from "./library-icons.tsx";
 import { CardPreview, type PreviewClient } from "./library-preview.tsx";
+
+const PROBLEM_MESSAGE: Record<ArtifactKindProblemCode, MessageKey> = {
+  unreadable: "artifacts.problem.unreadable",
+  "too-large": "artifacts.problem.tooLarge",
+  "not-json": "artifacts.problem.notJson",
+  invalid: "artifacts.problem.invalid",
+  "id-mismatch": "artifacts.problem.idMismatch",
+  "saved-tool": "artifacts.problem.savedTool",
+  "foreign-widget": "artifacts.problem.foreignWidget",
+  "wildcard-type": "artifacts.problem.wildcardType",
+  "create-without-widget": "artifacts.problem.createWithoutWidget",
+  "create-foreign-widget": "artifacts.problem.createForeignWidget",
+  duplicate: "artifacts.problem.duplicate",
+};
 
 /**
  * The library's browse page, drawn from one answer of the node: what can be created, the filters with their counts and
@@ -191,8 +205,8 @@ export function LibraryBrowse({
           <p>{t("artifacts.problems")}</p>
           <ul>
             {data.problems.map((problem) => (
-              <li key={`${problem.packageId}:${problem.message}`}>
-                {problem.packageId}: {problem.message}
+              <li key={`${problem.packageId}:${problem.kindId}:${problem.code}`} data-library-problem={problem.code}>
+                {t(PROBLEM_MESSAGE[problem.code]).replace("{package}", () => problem.packageId).replace("{kind}", () => problem.kindId)}
               </li>
             ))}
           </ul>

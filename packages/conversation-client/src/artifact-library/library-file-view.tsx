@@ -23,6 +23,7 @@ export function LibraryFileView({
   meta,
   onBack,
   onShowConversation,
+  asking,
 }: {
   client: FileViewClient;
   item: ArtifactLibraryItem;
@@ -31,6 +32,8 @@ export function LibraryFileView({
   onBack: () => void;
   /** Absent when the file has no conversation, or the person cannot be taken to it now. */
   onShowConversation: (() => void) | undefined;
+  /** What the file's kind offers to ask Clark about it, for a kind that opens that way. */
+  asking?: { kind: string; onAsk: () => void } | undefined;
 }): ReactElement {
   const t = useT();
   const back = useRef<HTMLButtonElement>(null);
@@ -68,6 +71,11 @@ export function LibraryFileView({
           <h3 id="cc-library-view-title">{item.title}</h3>
           <p>{meta}</p>
         </div>
+        {asking !== undefined && (
+          <button type="button" className="cc-action" onClick={asking.onAsk} data-library-ask="true">
+            {t("artifacts.useKind").replace("{kind}", () => asking.kind)}
+          </button>
+        )}
         {onShowConversation !== undefined && (
           <button type="button" className="cc-action" onClick={onShowConversation} data-library-show-conversation="true">
             {t("artifacts.showConversation")}

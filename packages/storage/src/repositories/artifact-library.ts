@@ -14,6 +14,8 @@ export interface LibraryFileRow {
   sizeBytes: number;
   createdAt: string;
   conversationId: string | undefined;
+  /** The definition of the widget that made it, when a widget did. */
+  madeBy: string | undefined;
 }
 
 interface FileColumns {
@@ -23,6 +25,7 @@ interface FileColumns {
   size_bytes: number;
   created_at: string;
   conversation_id: string | null;
+  made_by: string | null;
 }
 
 const fileRow = (row: FileColumns): LibraryFileRow => ({
@@ -32,6 +35,7 @@ const fileRow = (row: FileColumns): LibraryFileRow => ({
   sizeBytes: Number(row.size_bytes),
   createdAt: row.created_at,
   conversationId: row.conversation_id ?? undefined,
+  madeBy: row.made_by ?? undefined,
 });
 
 /**
@@ -55,8 +59,10 @@ export function listFinalizedArtifacts(
                             AND instr(s.document, '"' || f.artifact_id || '"') > 0)`;
   return allRows<FileColumns>(
     db,
-    `SELECT f.artifact_id AS id, f.display_name AS name, f.mime_type, f.size_bytes, f.created_at, f.conversation_id
+    `SELECT f.artifact_id AS id, f.display_name AS name, f.mime_type, f.size_bytes, f.created_at, f.conversation_id,
+            p.definition_id AS made_by
        FROM artifacts f
+       LEFT JOIN widget_instances p ON p.instance_id = f.instance_id
       WHERE f.owner_principal_id = ? AND f.kind = 'finalized' AND f.state = 'sealed' ${notContent}
       ORDER BY f.created_at DESC, f.rowid DESC LIMIT ?`,
     ownerPrincipalId,
@@ -74,8 +80,11 @@ export function listFinalizedArtifacts(
 export function listSentAttachments(db: Database, principalId: string, limit: number): LibraryFileRow[] {
   return allRows<FileColumns>(
     db,
-    `SELECT a.attachment_id AS id, a.filename AS name, a.mime AS mime_type, a.size_bytes, a.created_at, a.conversation_id
+    `SELECT a.attachment_id AS id, a.filename AS name, a.mime AS mime_type, a.size_bytes, a.created_at, a.conversation_id,
+            p.definition_id AS made_by
        FROM attachments a
+       LEFT JOIN artifacts source ON source.artifact_id = a.source_artifact_id
+       LEFT JOIN widget_instances p ON p.instance_id = source.instance_id
       WHERE a.principal_id = ?
         AND EXISTS (SELECT 1 FROM messages m
                      WHERE m.conversation_id = a.conversation_id AND instr(m.document, a.attachment_id) > 0)

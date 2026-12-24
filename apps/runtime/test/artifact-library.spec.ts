@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { artifactLibraryResponseSchema, type ArtifactLibraryResponse } from "@clarkcant/contracts";
+import { ARTIFACT_LIBRARY_LIMITS, artifactLibraryResponseSchema, type ArtifactLibraryResponse } from "@clarkcant/contracts";
 import { createInstance, pinInstance } from "@clarkcant/core";
 import { TABLE } from "@clarkcant/data-canvas";
 
@@ -203,6 +203,28 @@ describe("GET /library", () => {
     expect(Object.fromEntries(filtered.kinds.map((kind) => [kind.id, kind.count]))).toMatchObject({ document: 1, spreadsheet: 1 });
   });
 
+  it("finds by name what is older than the newest of its source, and says when it left some out", async () => {
+    const insert = services.runtime.db.prepare(
+      `INSERT INTO artifacts
+         (artifact_id, digest, size_bytes, mime_type, classification, origin_node_id, created_at, owner_principal_id, kind, state, display_name)
+       VALUES (?, 'sha256:x', 1, 'text/csv', 'private', ?, ?, ?, 'finalized', 'sealed', ?)`,
+    );
+    const { nodeId, ownerPrincipalId } = services.runtime.identity;
+    for (let index = 0; index <= ARTIFACT_LIBRARY_LIMITS.perSource; index += 1) {
+      const at = new Date(Date.parse(AT) + index * 1000).toISOString();
+      insert.run(`art_${String(index)}`, nodeId, at, ownerPrincipalId, index === 0 ? "Sổ cũ nhất.csv" : `bảng ${String(index)}.csv`);
+    }
+
+    const all = await library();
+    expect(all.truncated).toBe(true);
+    expect(all.total).toBe(ARTIFACT_LIBRARY_LIMITS.perSource);
+    expect(all.items.map((item) => item.title)).not.toContain("Sổ cũ nhất.csv");
+
+    const found = await library("?q=so%20cu");
+    expect(found.items.map((item) => item.title)).toEqual(["Sổ cũ nhất.csv"]);
+    expect(found).toMatchObject({ total: 1, truncated: false });
+  });
+
   it("refuses a query it does not understand", async () => {
     expect((await call("GET", "/library?sort=name")).status).toBe(400);
     expect((await call("GET", `/library?q=${"a".repeat(121)}`)).status).toBe(400);
@@ -305,5 +327,20 @@ describe("a kind an installed package declares", () => {
     expect(read.problems).toEqual([]);
     expect(read.items.map((item) => item.kindId)).toEqual(["ledger"]);
     expect(read.kinds.find((kind) => kind.id === "ledger")).toMatchObject({ names: { vi: "Sổ cái" }, count: 1 });
+  });
+
+  it("leaves a file another widget made where it was listed", async () => {
+    const conversationId = await conversation();
+    const other = placeWidget(conversationId, TABLE.id, "Một bảng khác");
+    const widget = `/conversations/${conversationId}/widgets/${other}/artifacts`;
+    const created = await call("POST", widget, { mimeType: "application/json", name: "xuất.json" });
+    expect(created.status).toBe(201);
+    const { artifactId } = (created.body as { artifactRef: { artifactId: string } }).artifactRef;
+    await call("POST", `${widget}/${artifactId}/chunks`, { offset: 0, contentBase64: Buffer.from("{}").toString("base64") });
+    expect((await call("POST", `${widget}/${artifactId}/finalize`)).status).toBe(200);
+
+    install();
+
+    expect((await library()).items.map((item) => [item.title, item.kindId])).toEqual([["xuất.json", "file"]]);
   });
 });

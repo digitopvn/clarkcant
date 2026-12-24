@@ -7,6 +7,7 @@ import {
   stripBidiControls,
   type ArtifactCandidate,
   type ArtifactKindDeclaration,
+  type ArtifactKindProblem,
   type ArtifactLibraryItem,
   type ArtifactLibraryKind,
   type ArtifactLibraryQuery,
@@ -15,12 +16,14 @@ import {
   type Instant,
 } from "@clarkcant/contracts";
 import {
+  artifactKindForFile,
   artifactKindRegistry,
   installedArtifactKinds,
   listInstalledPackages,
   normaliseIntentText,
   readDirectory,
   resolveLocalSource,
+  type ArtifactKindRegistry,
   type PackageArtifactKind,
 } from "@clarkcant/core";
 import {
@@ -49,10 +52,10 @@ export type ArtifactLibraryServices = Pick<NodeServices, "runtime" | "conductor"
 export function readArtifactLibrary(services: ArtifactLibraryServices, query: ArtifactLibraryQuery): ArtifactLibraryResponse {
   const fromPackages = readPackageKinds(services);
   const registry = artifactKindRegistry(fromPackages.kinds);
-  const found = readItems(services, registry.kinds);
-
   const needle = normaliseIntentText(query.q ?? "");
-  const matching = needle === "" ? found.items : found.items.filter((item) => normaliseIntentText(item.title).includes(needle));
+  const found = readItems(services, registry, needle);
+
+  const matching = found.items;
   const counts = new Map<string, number>();
   for (const item of matching) counts.set(item.kindId, (counts.get(item.kindId) ?? 0) + 1);
   const chosen = (query.kind === undefined ? matching : matching.filter((item) => item.kindId === query.kind)).sort(
@@ -91,13 +94,13 @@ function isPlaceable(services: ArtifactLibraryServices, widgetId: string): boole
 /** The kinds the installed packages declare, read from the bytes each running generation was installed from. */
 function readPackageKinds(services: ArtifactLibraryServices): {
   kinds: PackageArtifactKind[];
-  problems: { packageId: string; message: string }[];
+  problems: ArtifactKindProblem[];
 } {
   const { db, identity, dataDir } = services.runtime;
   const installed = listInstalledPackages({ db, nodeId: identity.nodeId, now: nowInstant, newId: services.conductor.newId });
   const index = installed.length === 0 ? undefined : readDirectory({ env: process.env, dataDir });
   const kinds: PackageArtifactKind[] = [];
-  const problems: { packageId: string; message: string }[] = [];
+  const problems: ArtifactKindProblem[] = [];
   if (index?.kind !== "configured") return { kinds, problems };
 
   const cacheRoot = join(dataDir, "package-cache");
@@ -107,59 +110,77 @@ function readPackageKinds(services: ArtifactLibraryServices): {
     if (listed === undefined) continue;
     const read = installedArtifactKinds({ source: resolveLocalSource(listed, cacheRoot, pkg), skippedAtInstall: pkg.skippedFacets });
     if (!read.ok) continue;
-    kinds.push(...read.kinds.map((declaration) => ({ packageId: listed.packageId, declaration })));
-    problems.push(...read.problems.map((message) => ({ packageId: listed.packageId, message })));
+    kinds.push(...read.kinds.map((declaration) => ({ packageId: listed.packageId, widgets: read.widgets, declaration })));
+    problems.push(...read.problems.map((problem) => ({ packageId: listed.packageId, ...problem })));
   }
   return { kinds, problems };
 }
 
+/** No limit, as SQLite reads it. */
+const EVERY_ROW = -1;
+
+/**
+ * What the node keeps, sorted into kinds. Without search words each source gives its newest ones only. With them every
+ * name is looked at first, so an old thing is found by searching for it.
+ */
 function readItems(
   services: ArtifactLibraryServices,
-  kinds: readonly ArtifactKindDeclaration[],
+  registry: ArtifactKindRegistry,
+  needle: string,
 ): { items: ArtifactLibraryItem[]; truncated: boolean } {
   const { db, identity } = services.runtime;
   const owner = identity.ownerPrincipalId;
   const limit = ARTIFACT_LIBRARY_LIMITS.perSource;
+  const searching = needle !== "";
+  /** One row more than is kept, to know whether any were left out. */
+  const read = searching ? EVERY_ROW : limit + 1;
   const items: ArtifactLibraryItem[] = [];
   let truncated = false;
 
-  const add = (
-    candidate: ArtifactCandidate,
-    item: { itemId: string; title: string; updatedAt: string; sizeBytes?: number; version?: number; target: ArtifactTarget },
-  ): void => {
-    const kind = artifactKindFor(kinds, candidate);
-    if (kind === undefined) return;
-    const title = stripBidiControls(item.title).trim().slice(0, ARTIFACT_LIBRARY_LIMITS.titleMaxChars);
-    items.push({ ...item, kindId: kind.id, title: title === "" ? item.itemId : title, updatedAt: item.updatedAt as Instant });
+  /** The newest of a source's rows, or all of them while searching. */
+  const newest = <T>(rows: readonly T[]): readonly T[] => {
+    if (searching) return rows;
+    if (rows.length > limit) truncated = true;
+    return rows.slice(0, limit);
   };
 
-  const tools = listSavedTools(db, owner);
-  if (tools.length > limit) truncated = true;
+  const add = (
+    kind: ArtifactKindDeclaration | undefined,
+    item: { itemId: string; title: string; updatedAt: string; sizeBytes?: number; version?: number; target: ArtifactTarget },
+  ): void => {
+    if (kind === undefined) return;
+    const cleaned = stripBidiControls(item.title).trim().slice(0, ARTIFACT_LIBRARY_LIMITS.titleMaxChars);
+    const title = cleaned === "" ? item.itemId : cleaned;
+    if (searching && !normaliseIntentText(title).includes(needle)) return;
+    items.push({ ...item, kindId: kind.id, title, updatedAt: item.updatedAt as Instant });
+  };
+  const kindOf = (candidate: ArtifactCandidate): ArtifactKindDeclaration | undefined => artifactKindFor(registry.kinds, candidate);
+
   const names = new Map(listSavedToolNames(db, owner).map((tool) => [tool.toolId, tool.name]));
-  for (const tool of tools.slice(0, limit)) {
-    add(
-      { source: "saved-tool" },
-      {
-        itemId: `saved-tool:${tool.toolId}`,
-        title: names.get(tool.toolId) ?? tool.toolId,
-        updatedAt: tool.updatedAt,
-        version: tool.currentVersion,
-        target: { source: "saved-tool", toolId: tool.toolId },
-      },
-    );
+  for (const tool of newest(listSavedTools(db, owner))) {
+    add(kindOf({ source: "saved-tool" }), {
+      itemId: `saved-tool:${tool.toolId}`,
+      title: names.get(tool.toolId) ?? tool.toolId,
+      updatedAt: tool.updatedAt,
+      version: tool.currentVersion,
+      target: { source: "saved-tool", toolId: tool.toolId },
+    });
   }
 
   const file = (row: LibraryFileRow, target: ArtifactTarget): void => {
-    add(
-      { source: "file", mimeType: row.mimeType },
-      { itemId: `${target.source}:${row.id}`, title: row.name, updatedAt: row.createdAt, sizeBytes: row.sizeBytes, target },
-    );
+    add(artifactKindForFile(registry, { mimeType: row.mimeType, madeBy: row.madeBy }), {
+      itemId: `${target.source}:${row.id}`,
+      title: row.name,
+      updatedAt: row.createdAt,
+      sizeBytes: row.sizeBytes,
+      target,
+    });
   };
   // The widgets listed below; the files their saved state holds are their content, not items of their own.
-  const definitionIds = [...new Set(kinds.flatMap((kind) => kind.recognise.flatMap((rule) => (rule.type === "widget" ? rule.definitionIds : []))))];
-  const artifacts = listFinalizedArtifacts(db, owner, limit + 1, definitionIds);
-  if (artifacts.length > limit) truncated = true;
-  for (const row of artifacts.slice(0, limit)) {
+  const definitionIds = [
+    ...new Set(registry.kinds.flatMap((kind) => kind.recognise.flatMap((rule) => (rule.type === "widget" ? rule.definitionIds : [])))),
+  ];
+  for (const row of newest(listFinalizedArtifacts(db, owner, read, definitionIds))) {
     file(row, {
       source: "artifact",
       artifactId: row.id,
@@ -167,25 +188,18 @@ function readItems(
       ...(row.conversationId === undefined ? {} : { conversationId: row.conversationId }),
     });
   }
-  const attachments = listSentAttachments(db, owner, limit + 1);
-  if (attachments.length > limit) truncated = true;
-  for (const row of attachments.slice(0, limit)) {
+  for (const row of newest(listSentAttachments(db, owner, read))) {
     if (row.conversationId === undefined) continue;
     file(row, { source: "attachment", attachmentId: row.id, mimeType: row.mimeType, conversationId: row.conversationId });
   }
 
-  const widgets = listHeldWidgetInstances(db, owner, definitionIds, limit + 1);
-  if (widgets.length > limit) truncated = true;
-  for (const widget of widgets.slice(0, limit)) {
-    add(
-      { source: "widget", definitionId: widget.definitionId },
-      {
-        itemId: `widget:${widget.instanceId}`,
-        title: titleOf(widget.document) ?? widget.definitionId,
-        updatedAt: widget.updatedAt,
-        target: { source: "widget", conversationId: widget.conversationId, instanceId: widget.instanceId },
-      },
-    );
+  for (const widget of newest(listHeldWidgetInstances(db, owner, definitionIds, read))) {
+    add(kindOf({ source: "widget", definitionId: widget.definitionId }), {
+      itemId: `widget:${widget.instanceId}`,
+      title: titleOf(widget.document) ?? widget.definitionId,
+      updatedAt: widget.updatedAt,
+      target: { source: "widget", conversationId: widget.conversationId, instanceId: widget.instanceId },
+    });
   }
 
   return { items, truncated };

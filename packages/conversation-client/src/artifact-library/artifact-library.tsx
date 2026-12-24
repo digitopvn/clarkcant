@@ -143,31 +143,38 @@ export function ArtifactLibrary({
   const data = read.data;
   const kinds = data?.kinds ?? [];
 
+  /** The sentence a kind that opens by asking puts in the composer for this item, when it is one of those. */
+  const askingFor = (item: ArtifactLibraryItem): { kind: string; prompt: string } | undefined => {
+    const kind = kindById(kinds, item.kindId);
+    if (kind?.open.type !== "prompt") return undefined;
+    const title = item.title.replace(/\s+/g, " ");
+    return { kind: kind.names[locale], prompt: kind.open.prompt[locale].replaceAll("{title}", () => title) };
+  };
+
+  /*
+   * A file is always shown here first, with its preview and Download: a package's kind decides how it is listed and what
+   * else can be asked about it, never that the file itself can no longer be reached.
+   */
   const openItem = (item: ArtifactLibraryItem): void => {
-    const open = kindById(kinds, item.kindId)?.open;
-    if (open?.type === "prompt") {
-      const title = item.title.replace(/\s+/g, " ");
-      void request(item.itemId, { type: "prompt", prompt: open.prompt[locale].replaceAll("{title}", () => title) });
+    const target: ArtifactTarget = item.target;
+    if (target.source === "artifact" || target.source === "attachment") {
+      setOpenError(undefined);
+      returnTo.current = item.itemId;
+      setViewing(item);
       return;
     }
-    const target: ArtifactTarget = item.target;
-    switch (target.source) {
-      case "saved-tool":
-        void request(item.itemId, { type: "saved-tool", toolId: target.toolId });
-        return;
-      case "widget":
-        void request(item.itemId, { type: "widget", conversationId: target.conversationId, instanceId: target.instanceId });
-        return;
-      case "artifact":
-      case "attachment":
-        setOpenError(undefined);
-        returnTo.current = item.itemId;
-        setViewing(item);
+    const asking = askingFor(item);
+    if (asking !== undefined) {
+      void request(item.itemId, { type: "prompt", prompt: asking.prompt });
+      return;
     }
+    if (target.source === "saved-tool") void request(item.itemId, { type: "saved-tool", toolId: target.toolId });
+    else void request(item.itemId, { type: "widget", conversationId: target.conversationId, instanceId: target.instanceId });
   };
 
   const viewedTarget =
     viewing !== undefined && (viewing.target.source === "artifact" || viewing.target.source === "attachment") ? viewing.target : undefined;
+  const viewedAsking = viewing === undefined ? undefined : askingFor(viewing);
 
   return (
     <>
@@ -228,6 +235,11 @@ export function ArtifactLibrary({
               target={viewedTarget}
               meta={itemMeta(viewing, kinds, now(), locale, t)}
               onBack={closeView}
+              asking={
+                viewedAsking === undefined
+                  ? undefined
+                  : { kind: viewedAsking.kind, onAsk: () => void request(viewing.itemId, { type: "prompt", prompt: viewedAsking.prompt }) }
+              }
               onShowConversation={
                 viewedTarget.conversationId !== undefined && canShowConversation(viewedTarget.conversationId)
                   ? () => void request(viewing.itemId, { type: "conversation", conversationId: viewedTarget.conversationId! })
