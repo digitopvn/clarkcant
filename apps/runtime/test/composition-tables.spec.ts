@@ -575,6 +575,55 @@ describe("a value Clark says the person gave", () => {
   });
 });
 
+describe("a value Clark says comes from a file", () => {
+  const FROM_FILE = (rows: Record<string, unknown>[], source?: string): Proposal => ({
+    data: { quotes: { rows } },
+    props: {
+      title: "Báo giá", layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: "quotes" }] },
+      tables: [{ key: "quotes", label: "Báo giá", origin: "file", ...(source === undefined ? {} : { source }), rowId: "id", roles: { label: "name" }, columns: [
+        { key: "name", label: "Nơi ở", type: "text" }, { key: "price", label: "Giá một đêm", type: "number", unit: "VND" },
+      ] }],
+    },
+  });
+  const HOTELS = [{ id: "h1", name: "Khách sạn Sông Hương", price: 1_200_000 }, { id: "h2", name: "Khách sạn Bến Xuân", price: 950_000 }];
+  const CSV = `name,price\nKhách sạn Sông Hương,1200000\nKhách sạn Bến Xuân,980000\n`;
+  const originsOf = async (instanceId: string) => {
+    const { spec, data } = await live(instanceId);
+    if (spec.data === undefined || data?.document === undefined) throw new Error("no tables");
+    const [table] = deriveTables(spec.data, data.document.tables);
+    return [spec.data.tables[0]?.origin, ...(table?.rows.map((row) => `${String(row.origins.name)} ${String(row.origins.price)}`) ?? [])];
+  };
+
+  it("is looked up in the file they sent, and is assumed when it does not stand there", async () => {
+    said("Đây là báo giá", {}, [sent("quotes.csv", CSV)]);
+    expect(await originsOf(place(FROM_FILE(HOTELS)))).toEqual(["file", "file file", "file assumed"]);
+    expect(await originsOf(place(FROM_FILE(HOTELS, "quotes.csv"), "msg_named"))).toEqual(["file", "file file", "file assumed"]);
+    expect(await originsOf(place(FROM_FILE([{ id: "h1", name: "Khách sạn Vĩ Dạ", price: 1 }]), "msg_none"))).toEqual(["assumed", "assumed assumed"]);
+  });
+
+  it("is only what Clark says when no text of the file is here to look in", async () => {
+    expect(await originsOf(place(FROM_FILE(HOTELS)))).toEqual(["stated", "stated stated", "stated stated"]);
+    said("Đây là báo giá", {}, [sent("quotes.csv", CSV)]);
+    expect(await originsOf(place(FROM_FILE(HOTELS, "bao-gia-2026.xlsx, sheet 2"), "msg_other")), "another file than the one that is here").toEqual(["stated", "stated stated", "stated stated"]);
+    const picture = { ...sent("scan.csv", "x"), kind: "image", mime: "image/png", filename: "scan.png" };
+    said("Và ảnh chụp báo giá", {}, [picture]);
+    expect(await originsOf(place(FROM_FILE(HOTELS), "msg_picture")), "the price may stand in the picture").toEqual(["stated", "file stated", "file stated"]);
+  });
+
+  it("is held to the same in a change", async () => {
+    said("Đây là báo giá", {}, [sent("quotes.csv", CSV)]);
+    const instanceId = place(FROM_FILE(HOTELS));
+    const { text } = await tool().execute({ action: "edit", edit: { kind: "set", table: "quotes", row: "h2", cells: { price: 990_000 }, origin: "file" } });
+    expect(text).toContain("Marked as assumed");
+    expect(await originsOf(instanceId)).toEqual(["file", "file file", "file assumed"]);
+    await tool().execute({ action: "edit", edit: { kind: "set", table: "quotes", row: "h2", cells: { price: 980_000 }, origin: "file" } });
+    expect(await originsOf(instanceId)).toEqual(["file", "file file", "file file"]);
+    services.runtime.db.prepare("DELETE FROM messages WHERE conversation_id = ? AND message_id LIKE 'msg_said_%'").run(CONVERSATION);
+    await tool().execute({ action: "edit", edit: { kind: "set", table: "quotes", row: "h2", cells: { price: 970_000 }, origin: "file" } });
+    expect(await originsOf(instanceId)).toEqual(["file", "file file", "file stated"]);
+  });
+});
+
 describe("a transformation said in words", () => {
   const SHORTER = { kind: "transform", transform: { name: "Rút ngắn mỗi cảnh 25%", table: "scenes", set: [{ field: "duration", to: { op: "multiply", args: [{ field: "duration" }, 0.75] } }] }, save: true };
 

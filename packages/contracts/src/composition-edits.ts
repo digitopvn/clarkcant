@@ -109,12 +109,12 @@ export type PartRows = z.infer<typeof partRowsSchema>;
 
 export const compositionEditSchema = z.discriminatedUnion("kind", [
   /** Write fields of one row: a typed number, a caption, a corrected crop, a position put on a map. */
-  z.strictObject({ kind: z.literal("set"), ...tableRow, cells: cellsSchema, origin: z.enum(["user", "file", "assumed"]).optional(), ...assumedFields }),
+  z.strictObject({ kind: z.literal("set"), ...tableRow, cells: cellsSchema, origin: z.enum(["user", "file", "stated", "assumed"]).optional(), ...assumedFields }),
   /** Move a stretch or change how long it lasts. */
   z.strictObject({ kind: z.literal("move"), ...tableRow, start: z.number().optional(), duration: z.number().optional(), origin: z.enum(["user", "assumed"]).optional(), ...assumedFields }),
   /** Put a row before another one, or last. */
   z.strictObject({ kind: z.literal("place"), ...tableRow, before: rowSchema.nullable() }),
-  z.strictObject({ kind: z.literal("add"), table: compositionTableKeySchema, cells: z.record(compositionFieldSchema, cellSchema), before: rowSchema.nullable().optional(), origin: z.enum(["user", "file", "assumed"]).optional(), ...assumedFields }),
+  z.strictObject({ kind: z.literal("add"), table: compositionTableKeySchema, cells: z.record(compositionFieldSchema, cellSchema), before: rowSchema.nullable().optional(), origin: z.enum(["user", "file", "stated", "assumed"]).optional(), ...assumedFields }),
   z.strictObject({ kind: z.literal("remove"), ...tableRow }),
   /** Choose a row (true), leave it out (false) or take the choice back (null). */
   z.strictObject({ kind: z.literal("choose"), ...tableRow, chosen: z.boolean().nullable() }),

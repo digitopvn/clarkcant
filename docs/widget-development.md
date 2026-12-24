@@ -892,7 +892,8 @@ than a page can redo while a person drags.
   makes the change again only when they ask.
 - **A change to many rows can wait.** A proposed one lists each row and total before and after, moves nothing, and is
   applied or dropped.
-- **Where a value came from is said.** Each value is from the person, from a file, calculated, or assumed by Clark. A
+- **Where a value came from is said.** Each value is from the person, from a file, said by Clark to be from a file (`stated`),
+  calculated, or assumed by Clark. A
   part drawn from assumed values says so in words, through its calculations too. A row without coordinates is listed as
   unmapped and gets no pin, and a missing `required` value is asked for on the surface.
   "From the person" is checked on the node: Clark may say it only of a value that is in the person's own messages in the
@@ -900,6 +901,10 @@ than a page can redo while a person drags.
   language's style ("1.200.000", "1,200,000", "1,2 triệu"). A name counts when it was said as a name, not when its words
   stand apart in a text, and a day said without a year counts for the year around it. Any other value is kept and marked as assumed, value by value,
   and `edit_view` says which. What a reply or a program wrote is no evidence, and a picture or recording cannot be read as one.
+  "From a file" is looked up in the text of that file: the one `source` names, or else the files the person sent there. A
+  value that does not stand in it is assumed. When there is no such text here to look in, as for a spreadsheet, a picture
+  or a file that was not sent, the node marks the values `stated` and the surface says that this is what Clark says. A
+  proposal cannot set `stated` itself to any effect: it is checked like `file`.
   The person can confirm an assumed value as it stands. A total added up while a value is empty names that value, and one
   labelled in another unit than what it adds up is refused.
 - **No part grants anything.** `canvas.action@1`, `canvas.form@1` and the host's own cards are refused inside the
