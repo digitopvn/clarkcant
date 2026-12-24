@@ -101,7 +101,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   padding: var(--cc-space-sm) 0; border-bottom: var(--cc-line, 1px solid) var(--cc-border);
 }
 .cc-tool-row:last-of-type { border-bottom: none; }
-.cc-tool-row code { font-family: var(--cc-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: var(--cc-text-mono-sm); line-height: var(--cc-leading-mono-sm); color: var(--cc-text); }
+.cc-tool-row code { font-family: var(--cc-font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: var(--cc-text-mono-sm); line-height: var(--cc-leading-mono-sm); color: var(--cc-text-muted); }
 .cc-tool-blocked { color: var(--cc-text-muted); }
 .cc-tool-why { margin-top: var(--cc-space-xxs); font-size: var(--cc-text-label); }
 .cc-tool-why > summary { cursor: pointer; width: fit-content; color: var(--cc-text-tertiary); }
