@@ -26,7 +26,7 @@ export function ScreensNotice({ screens, conversationId, onOpenConversation, onF
   const there = asking?.conversationId ?? undefined;
   const apart = there !== undefined && there !== conversationId && onOpenConversation !== undefined;
   return (
-    <section className="cc-screens-notice" role="status" data-screens-notice={asking === undefined ? "moved" : "asking"}>
+    <section className="cc-screens-notice" role="status" data-over-dialogs data-screens-notice={asking === undefined ? "moved" : "asking"}>
       <p>{fillMessage(t(asking === undefined ? "screens.moved" : apart ? "screens.askApart" : "screens.ask"), { screen: where })}</p>
       <div className="cc-card-actions">
         {apart && (

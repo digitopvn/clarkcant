@@ -54,6 +54,7 @@ import { useConnectionStatus } from "./use-connection-status.ts";
 import { ConnectionNotice } from "./connection-notice.tsx";
 import { useActiveModel } from "./use-active-model.ts";
 import { useModelAlias } from "./use-model-alias.ts";
+import type { PhotoMicrophone, PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useDynamicSuggestions } from "./use-dynamic-suggestions.ts";
 import { useInputModalityState } from "./use-input-modality-state.ts";
 import { usePolicyModeState } from "./use-policy-mode-state.ts";
@@ -482,17 +483,31 @@ export function Conversation({
   const canNotify = useRef(false);
   /** The voice view is open and neither hears nor speaks, so the person is not talking here. */
   const [voiceSilent, setVoiceSilent] = useState(false);
+  /** The microphone of the photo editor, which is a talk like any other. */
+  const [photoMicrophone, setPhotoMicrophone] = useState<PhotoMicrophone>();
+  /** The one that was closed because the person went on elsewhere: "go on here" is about that photo, while it is open. */
+  const photoLeft = useRef<PhotoMicrophone>(undefined);
   const screens = useScreens({
     client,
     clientId: canvas.clientId,
     conversationId,
-    voice: voiceOpening || (voiceOpen && !voiceSilent),
+    voice: voiceOpening || (voiceOpen && !voiceSilent) || photoMicrophone !== undefined,
     canNotify,
-    onLetGo: () => setVoiceOpen(false),
-    open: openVoice,
+    onLetGo: () => {
+      photoLeft.current = photoMicrophone;
+      photoMicrophone?.stop();
+      setVoiceOpen(false);
+    },
+    open: () => (photoLeft.current?.again() === true ? undefined : openVoice()),
   });
   const { talk } = screens;
   const askFirst = (open: () => void): void => void talk(open);
+  const openVoiceNow = useRef(openVoice);
+  openVoiceNow.current = openVoice;
+  const photoVoice = useMemo<PhotoVoiceClient>(
+    () => ({ openVoiceSession: (options) => client.openVoiceSession(options), talk: (open) => void talk(() => (open() ? undefined : openVoiceNow.current())), onMicrophone: setPhotoMicrophone }),
+    [client, talk],
+  );
   closeVoice.current = () => setVoiceOpen(false);
   pickingFiles.current = selectedFiles?.pickWhileSpeaking === true ? selectedFiles.chipIds : [];
   /*
@@ -1069,7 +1084,7 @@ export function Conversation({
           onOpenVoiceWithFiles={(files) => void talk(() => openVoiceWithFiles(files))}
           onOpenVoiceWithProject={() => void talk(openVoiceWithProject)}
           voiceOpening={voiceOpening || voiceOpen}
-          photoVoiceClient={voiceOpening || voiceOpen ? undefined : client}
+          photoVoiceClient={voiceOpening || voiceOpen ? undefined : photoVoice}
           photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: () => void appIntents.openSettings("ai") }}
           modelAlias={modelAlias}
           modelNote={modelNote}

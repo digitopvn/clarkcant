@@ -13,6 +13,7 @@
 import { type CSSProperties, type ReactElement, type ReactNode, useCallback, useEffect, useId, useRef } from "react";
 
 import { useT } from "./i18n/locale-context.tsx";
+import { FOCUSABLE, keepTabIn } from "./tab-loop.ts";
 
 export interface ModalProps {
   open: boolean;
@@ -33,10 +34,6 @@ export interface ModalProps {
   width?: string;
 }
 
-/** Elements a modal is allowed to move focus between. */
-const FOCUSABLE =
-  'a[href], button:enabled, input:enabled, select:enabled, textarea:enabled, [tabindex]:not([tabindex="-1"]):not(:disabled)';
-
 /**
  * Where focus goes when the dialog closes.
  *
@@ -47,7 +44,7 @@ const FOCUSABLE =
  * `<body>` — a keyboard user has to find their place again from scratch. The composer input is the fallback: it is
  * present whenever a conversation is on screen at all, which is true of every surface a modal opens over.
  */
-function returnFocusTarget(opener: Element | null): HTMLElement | null {
+export function returnFocusTarget(opener: Element | null): HTMLElement | null {
   if (opener instanceof HTMLElement && opener.isConnected) return opener;
   if (typeof document === "undefined") return null;
   return document.querySelector<HTMLElement>('[data-composer="true"]');
@@ -76,21 +73,7 @@ export function Modal({ open, onClose, title, description, children, actions, wi
 
       // Cycled inside the dialog rather than allowed to escape to the page behind it, which is
       // still on screen and would otherwise be reachable by keyboard while visually covered.
-      const node = dialog.current;
-      if (node === null) return;
-      const focusable = Array.from(node.querySelectorAll<HTMLElement>(FOCUSABLE));
-      if (focusable.length === 0) return;
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (first === undefined || last === undefined) return;
-
-      if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
+      if (dialog.current !== null) keepTabIn(event, dialog.current);
     },
     [onClose],
   );

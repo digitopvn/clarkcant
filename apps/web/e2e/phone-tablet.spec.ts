@@ -214,6 +214,45 @@ test("a voice view whose microphone is off does not hold the talk, and turning i
   await expect(desktop.page.locator("[data-voice-state='listening']")).toBeVisible();
 });
 
+test("the photo's microphone asks first, holds the talk while it is on, and lets it go", async ({ browser }) => {
+  const home = await ownNode("photo talk");
+  const desktop = await open(browser, home, "desktop");
+  await send(desktop.page, SHORT);
+  await expect(desktop.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  await desktop.page.locator("[data-attachment-input]").setInputFiles({ name: "quan-ca-phe.png", mimeType: "image/png", buffer: photo() });
+  await desktop.page.locator("[data-transfer-upload]").click();
+  await desktop.page.locator("[data-attachment-chip][data-attachment-state='ready'] [data-photo-edit]").click();
+  const microphone = desktop.page.locator("[data-photo-voice]");
+  await expect(microphone).toBeEnabled();
+  const phone = await open(browser, home, "phone");
+  await phone.page.locator("button[data-voice-open='true']").tap();
+  await expect(phone.page.locator("[data-voice-state='listening']")).toBeVisible();
+
+  // By keyboard: the question is drawn above the editor, and Tab goes round both.
+  await microphone.press("Enter");
+  const asking = desktop.page.locator("[data-screens-notice='asking']");
+  await expect(asking).toBeVisible();
+  expect(desktop.calls(), "nothing opened before the person chose").toBe(0);
+  const here = asking.locator("[data-screens-here]");
+  for (let step = 0; step < 40 && !(await here.evaluate((button) => button === document.activeElement)); step += 1) {
+    await desktop.page.keyboard.press("Tab");
+    expect(await desktop.page.evaluate(() => document.activeElement?.closest("[data-modal='true'], [data-over-dialogs]") !== null), "Tab stays in the editor and the question above it").toBe(true);
+  }
+  await expect(here).toBeFocused();
+  await desktop.page.keyboard.press("Enter");
+  await expect(phone.page.locator("[data-screens-notice='moved']")).toBeVisible({ timeout: 15_000 });
+  await expect(microphone).toHaveAttribute("aria-pressed", "true", { timeout: 15_000 });
+
+  // It has the talk now, so the phone asks, and taking it back turns this microphone off and leaves the photo open.
+  await phone.page.locator("[data-screens-stay]").tap();
+  await phone.page.locator("button[data-voice-open='true']").tap();
+  await phone.page.locator("[data-screens-notice='asking'] [data-screens-here]").tap();
+  await expect(microphone).toHaveAttribute("aria-pressed", "false", { timeout: 15_000 });
+  await expect(desktop.page.locator("[data-screens-notice='moved']")).toBeVisible();
+  await expect(desktop.page.locator("[data-photo-editor]")).toBeVisible();
+  await expect(phone.page.locator("[data-voice-end]")).toBeVisible({ timeout: 15_000 });
+});
+
 /** The same tab again, the way a browser duplicates one: what the tab keeps for itself comes along. */
 async function duplicate({ context, page }: Screen): Promise<Page> {
   const [copy] = await Promise.all([context.waitForEvent("page"), page.evaluate(() => void window.open(window.location.href))]);
