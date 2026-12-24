@@ -173,7 +173,20 @@ describe("changes put into the project", () => {
     base = git(project, "rev-parse", "HEAD");
     rmSync(join(copy, "film.bin"));
     write(copy, "new.txt", "agent\n");
-    expect(states(await plan())).toEqual({ "film.bin": "modified unsupported", "new.txt": "added ready" });
+    const files = await plan();
+    expect(states(files)).toEqual({ "film.bin": "modified unsupported", "new.txt": "added ready" });
+    expect(files[0]?.why).toBe("too-large");
+  });
+
+  it("mark a file that only got a new name, and nothing that also changed or is one of several alike", async () => {
+    mkdirSync(join(copy, "new"));
+    renameSync(join(copy, "old/gone.txt"), join(copy, "new/name.txt"));
+    write(copy, "run.sh", "echo ho\n");
+    renameSync(join(copy, "run.sh"), join(copy, "start.sh"));
+    const marks = Object.fromEntries((await plan()).map(({ path, renamedFrom, renamedTo }) => [path, renamedFrom ?? renamedTo]));
+    expect(marks).toEqual({ "new/name.txt": "old/gone.txt", "old/gone.txt": "new/name.txt", "run.sh": undefined, "start.sh": undefined });
+    write(copy, "twin.txt", "to be deleted\n");
+    expect((await plan()).every(({ renamedFrom, renamedTo }) => renamedFrom === undefined && renamedTo === undefined)).toBe(true);
   });
 
   it("stop at a file that changed after it was looked at, with nothing written", async () => {
@@ -195,7 +208,9 @@ describe.skipIf(process.platform === "win32")("changes that would leave the proj
     symlinkSync("/etc/hosts", join(copy, "hosts"));
     renameSync(join(project, "old"), join(dir, "moved"));
     symlinkSync(outside, join(project, "old"));
-    expect(states(await plan())).toEqual({ hosts: "modified unsupported", "old/gone.txt": "modified unsupported" });
+    const files = await plan();
+    expect(states(files)).toEqual({ hosts: "modified unsupported", "old/gone.txt": "modified unsupported" });
+    expect(files.map(({ why }) => why)).toEqual(["link", "link"]);
     const planted = { path: ".git/hooks/post-commit", before: null, after: { bytes: Buffer.from("x"), executable: true }, given: null };
     expect(states(await planTakingOut(project, [planted], signal()))).toEqual({ ".git/hooks/post-commit": "deleted unsupported" });
     expect(readdirSync(outside)).toEqual([]);
@@ -207,7 +222,9 @@ describe.skipIf(process.platform === "win32")("changes that would leave the proj
     write(copy, "vendor/x.txt", "agent\n");
     write(copy, "git~1/hooks/post-commit", "agent\n");
     write(copy, ".g\u200cit/config", "agent\n");
-    expect(Object.values(states(await plan()))).toEqual(["modified unsupported", "modified unsupported", "added unsupported"]);
+    const files = await plan();
+    expect(Object.values(states(files))).toEqual(["modified unsupported", "modified unsupported", "added unsupported"]);
+    expect(Object.fromEntries(files.map(({ path, why }) => [path, why]))).toEqual({ ".g\u200cit/config": "name", "git~1/hooks/post-commit": "name", "vendor/x.txt": "repository" });
   });
 });
 

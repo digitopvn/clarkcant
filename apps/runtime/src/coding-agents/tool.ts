@@ -12,8 +12,11 @@ import { ownerLocale } from "../host-text.ts";
 import { ownerProjectRequest } from "../scheduled-project-scope.ts";
 import { attachmentRefsForMessage } from "../attachments.ts";
 import type { NodeServices } from "../services.ts";
+import { waitsInWords } from "./after-words.ts";
 import { bringAgentChanges, isBroughtIn, readAgentChanges, takeOutAgentChanges } from "./bring.ts";
-import { agentNamed, agentsNamedIn, type InstalledAgent } from "./discovery.ts";
+import { typedEitherWay } from "./corrections.ts";
+import { agentMentions, agentNamed, agentsNamedIn, type InstalledAgent } from "./discovery.ts";
+import { agentWork, followUpsIn, openAgentWork, startHeldAnyway, waitFor, type AgentWork } from "./follow-up.ts";
 import { chooseInputs } from "./inputs.ts";
 import { handedReview, latestReview } from "./review-feedback.ts";
 import { inputRefusalOf, type CodingAgentHost, type RunningAgent } from "./run.ts";
@@ -30,7 +33,7 @@ import { agentTexts, codingAgentProblemMessage } from "./texts.ts";
  * say: it is the owner's setting, read here.
  */
 export interface CodingAgentToolDeps {
-  services: () => Pick<NodeServices, "runtime" | "conductor" | "projects" | "taskDispatch" | "codingAgents">;
+  services: () => Pick<NodeServices, "runtime" | "conductor" | "projects" | "taskDispatch" | "codingAgents" | "search">;
   conversationId: string;
   principalId: string;
   origin: () => TurnOrigin | undefined;
@@ -40,7 +43,7 @@ export interface CodingAgentToolDeps {
   pointedAt?: () => readonly PointedThing[];
 }
 
-const ACTIONS = ["list", "start", "steer", "continue", "review", "changes", "apply", "undo"] as const;
+const ACTIONS = ["list", "start", "steer", "continue", "review", "start_anyway", "changes", "apply", "undo"] as const;
 const MAX_WORDS = 3_000;
 const STATE = {
   available: "ready", "not-installed": "not installed", "not-signed-in": "installed, not signed in",
@@ -67,8 +70,11 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
       "branch and code name when the person said them); " +
       "steer (tell a running agent something, in instructions); continue (go on from an ended run: from `session` to carry on " +
       "where it stopped, or from `files` to start a new session on what it left; with_review when it should act on a review); review (have the agent read another run's changes); " +
+      "start_anyway (only when the person says so: start work that did not start because the work it waited for did not succeed); " +
       "changes (which files a finished run changed, and whether each fits the project folder now); apply (when the person asks to use, keep or " +
       "accept the work: put it in their own project folder, uncommitted; `files` for only some of it); undo (take out again exactly what apply put in). " +
+      "When the person wants one agent's work once another's is done (“khi Claude xong thì Codex rà lại”), call start, continue or review for the later one " +
+      "with `after`: it waits and starts by itself. If both are asked for at once, start the first one, then pass the id it answers with. " +
       "Pass `run` only with an id from list. If a call says more than one run fits, ask the person which one. To stop one, use stop_work. " +
       "What the person attached to their message or pointed at on the screen goes along with start and continue by itself. " +
       "Never retry a refusal with another agent, project, branch or run the person did not name.",
@@ -77,7 +83,10 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
       type: "object", additionalProperties: false, required: ["action"],
       properties: {
         action: { type: "string", enum: [...ACTIONS] },
-        agent: { type: "string", maxLength: 80, description: "The agent as the person named it." },
+        agent: {
+          type: "string", maxLength: 80,
+          description: "The agent as the person named it. A transcript can write “Cloud Code” or “cờ lốt” for Claude Code, and “cô đéc” for Codex.",
+        },
         project: { type: "string", maxLength: 100, description: "start: the project as the person named it." },
         instructions: { type: "string", maxLength: MAX_WORDS, description: "What the person wants done or said, complete on its own." },
         branch: {
@@ -97,6 +106,11 @@ export function createCodingAgentTool(deps: CodingAgentToolDeps): ToolDefinition
           description: "apply: paths from changes, when the person wants only some of the files. Left out, all of them.",
         },
         run: { type: "string", maxLength: 128, description: "An id from list, when the person's words pick out that run." },
+        after: {
+          type: "string", maxLength: 128,
+          description: "start, continue, review: the id (from start or list) of the work this one waits for, when the person wants it only once that is done. " +
+            "It then goes on in what that one made; leave `project` and `branch` out unless the person named others for this one.",
+        },
         with_review: {
           type: "boolean",
           description: "steer, continue: true when the person wants the agent to act on a review of its changes (“sửa theo góp ý đó”). The host hands the latest one over; the agent has not read it.",
@@ -121,7 +135,7 @@ async function use(deps: CodingAgentToolDeps, params: Record<string, unknown>): 
     return refuse("Only the owner, typing or speaking to this node, can use a coding agent.");
   }
   const action = ACTIONS.find((name) => name === params.action);
-  if (action === undefined) return refuse("Choose list, start, steer, continue, review, changes, apply or undo.");
+  if (action === undefined) return refuse("Choose list, start, steer, continue, review, start_anyway, changes, apply or undo.");
   if (action === "list") return { text: await listing(services, host, conversationId) };
 
   const message = messageById(conductor.db, conversationId, messageId);
@@ -134,8 +148,14 @@ async function use(deps: CodingAgentToolDeps, params: Record<string, unknown>): 
   const call: Call = {
     services, host, conversationId, messageId, signal, asked, named,
     owner: deps.principalId, instructions: words(params.instructions).slice(0, MAX_WORDS), run: words(params.run),
-    withReview: params.with_review === true, inputs: params.inputs, pointedAt: deps.pointedAt?.() ?? [],
+    withReview: params.with_review === true, inputs: params.inputs, pointedAt: deps.pointedAt?.() ?? [], said,
   };
+  let first: AgentWork | undefined;
+  if (action === "start" || action === "continue" || action === "review") {
+    const waits = waitsForWhat(call, words(params.after));
+    if ("text" in waits) return waits;
+    first = waits.first;
+  }
   switch (action) {
     case "steer":
       return withoutFiles(call, await steer(call), "A running agent is told words only");
@@ -145,16 +165,18 @@ async function use(deps: CodingAgentToolDeps, params: Record<string, unknown>): 
       if (call.instructions === "") return refuse("Say what the agent should do.");
       return start(call, {
         agent: asked, project: words(params.project), instructions: call.instructions, branch: words(params.branch), symbol: words(params.symbol),
-        inputs: call.inputs, pointedAt: call.pointedAt,
+        inputs: call.inputs, pointedAt: call.pointedAt, ...(first === undefined ? {} : { after: first }),
       });
+    case "start_anyway":
+      return withoutFiles(call, await startAnyway(call), "It starts with what it was given when it was asked for");
     case "continue":
-      return goOn(call, params.from === "files" ? "checkpoint" : "resume");
+      return first === undefined ? goOn(call, params.from === "files" ? "checkpoint" : "resume") : goOnAfter(call, first);
     case "changes":
     case "apply":
     case "undo":
       return move(call, action, Array.isArray(params.files) ? params.files.map(words).filter(Boolean) : []);
     case "review":
-      return withoutFiles(call, await review(call), "A review reads one set of changes only");
+      return withoutFiles(call, await (first === undefined ? review(call) : reviewAfter(call, first)), "A review reads one set of changes only");
   }
 }
 
@@ -169,6 +191,8 @@ interface Call extends AgentRequest {
   /** What the call hands over, and what the person pointed at besides what they attached. */
   inputs: unknown;
   pointedAt: readonly PointedThing[];
+  /** The person's message. */
+  said: string;
 }
 
 /** Says that what came with the message went nowhere, so nobody believes an agent has seen it. */
@@ -192,13 +216,21 @@ async function listing(services: Call["services"], host: CodingAgentHost, conver
   const reviews = await Promise.all(past.slice(0, MAX_REVIEWS_LISTED).map(async ({ run, task }) => ({
     taskId: task.taskId, review: await latestReview(services, conversationId, run.checkoutTaskId),
   })));
+  const waiting = followUpsIn(services, conversationId).flatMap((one) => {
+    const [work, before] = [agentWork(services, host, conversationId, one.taskId), agentWork(services, host, conversationId, one.afterTaskId)];
+    const about = work === undefined ? "" : work.goal.replace(/\s+/gu, " ").slice(0, 160);
+    return work === undefined ? [] : [`- ${work.taskId} · ${work.name} · ${one.state === "held"
+      ? "not started, because what it waited for did not succeed: start_anyway starts it, if the person says so"
+      : `waits for ${before === undefined ? "other work" : `${before.name} (${before.taskId})`}, not started`} · ${about}`];
+  });
   return [
     "Agents on this machine:",
     ...host.agents.map(({ adapter, state }) => `- ${adapter.displayName}: ${STATE[state]}`),
     REACH[host.posture()],
     "The owner can change that in Settings; nobody else can.",
     ...queued.map(({ workId, agent, title }) => `- ${workId} · ${String(agent)} · waiting its turn, not started · ${title.replace(/\s+/gu, " ").slice(0, 160)}`),
-    ...(past.length === 0 ? queued.length > 0 ? [] : ["No runs in this conversation yet."] : ["This conversation's runs, newest first:"]),
+    ...waiting,
+    ...(past.length === 0 ? queued.length + waiting.length > 0 ? [] : ["No runs in this conversation yet."] : ["This conversation's runs, newest first:"]),
     ...past.map(({ run, task }) =>
       `- ${task.taskId} · ${run.runtimeName} · ${live.has(task.taskId) ? "running" : run.endedAt === undefined ? "starting or stopping" : run.state} · ` +
       task.goal.replace(/\s+/gu, " ").slice(0, 160)),
@@ -295,7 +327,7 @@ async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<ToolAnswe
   if ("text" in target) return target;
   const { run, task, work } = target.one;
   if (run.endedAt === undefined || (!isTerminal(task.state) && task.state !== "uncertain")) {
-    return refuse(`${run.runtimeName} is still working on that. Steer it, or stop it first.`);
+    return refuse(`${run.runtimeName} is still working on that. Steer it, stop it first, or have this start once it is done: call again with \`after\` and that id.`);
   }
   const agent = asked ?? call.host.agents.find(({ adapter }) => adapter.runtimeId === run.runtimeId);
   const path = task.resources?.[0]?.path;
@@ -328,9 +360,111 @@ async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<ToolAnswe
   } : outcome;
 }
 
+const NO_REVIEWER = "The person's message does not name one agent to review. Ask which one they want.";
+
+/**
+ * The work this one is to wait for: what the call names, or what the person's own words do when the call leaves it out.
+ * Their words can only add the wait. Nothing starts at once that they asked for later.
+ */
+function waitsForWhat({ services, host, conversationId, messageId, asked, said }: Call, after: string): { first: AgentWork | undefined } | { text: string } {
+  const open = openAgentWork(services, host, conversationId);
+  const [byId, named] = after === "" ? [] : [agentWork(services, host, conversationId, after), agentNamed(host.agents, after)];
+  if (byId !== undefined) return { first: byId };
+  if (after !== "" && named === undefined) return refuse("`after` is not the id of an agent's work in this conversation. Call list for the current ones.");
+  const meant = named === undefined ? asked && waitsInWords(host.agents, said, asked) : { first: named, givesFirst: false };
+  if (meant === undefined) return { first: undefined };
+  const { first } = meant;
+  const theirs = first === undefined ? open : open.filter(({ runtimeId }) => runtimeId === first.adapter.runtimeId);
+  const [one, another] = theirs;
+  if (another !== undefined) {
+    return refuse(["More than one piece of work fits what this one waits for. Pass `after` with the right id, or ask the person which:",
+      ...theirs.map(({ taskId, name, goal }) => `- ${taskId} · ${name} · ${goal.replace(/\s+/gu, " ").slice(0, 120)}`)].join("\n"));
+  }
+  if (one !== undefined) return { first: one };
+  if (first === undefined) return { first: undefined };
+  const { displayName, runtimeId } = first.adapter;
+  const done = codingAgentRunsFor(services.conductor.db, conversationId, 40).filter((run) => run.runtimeId === runtimeId)
+    .flatMap(({ taskId }) => agentWork(services, host, conversationId, taskId) ?? []);
+  if (named !== undefined && done[0] !== undefined) return { first: done[0] };
+  if (named === undefined && (meant.givesFirst ? done.some(({ work }) => work.messageId === messageId) : done.length > 0)) return { first: undefined };
+  return refuse(meant.givesFirst
+    ? `The person wants this only once ${displayName} is done, and ${displayName} has not been given its part yet. Start that first, then call this again with \`after\` and the id it answers with.`
+    : `${displayName} has no work in this conversation to wait for. Ask the person what should be done first.`);
+}
+
+/** Go on from work that is not over yet, once it is. */
+async function goOnAfter(call: Call, first: AgentWork): Promise<ToolAnswer> {
+  const { services, host, instructions } = call;
+  const agent = call.asked ?? host.agents.find(({ adapter }) => adapter.runtimeId === first.runtimeId);
+  if (agent === undefined || (agent.adapter.runtimeId !== first.runtimeId && !call.named.includes(agent))) {
+    return refuse("The person's message does not name one agent for this. Ask which one they want.");
+  }
+  if (instructions === "" && !call.withReview) return refuse("Say what the agent should do then.");
+  const given = chooseInputs(services.runtime, {
+    conversationId: call.conversationId, messageId: call.messageId, principalId: call.owner, pointedAt: call.pointedAt, wanted: call.inputs,
+    at: instantSchema.parse(services.conductor.now()),
+  });
+  if (!given.ok) {
+    return refuse(given.refusal === undefined ? given.why : codingAgentProblemMessage(inputRefusalOf(given.refusal, agent.adapter.displayName)));
+  }
+  const { path, work: { head, pinnedBranch } } = first;
+  return waitFor(call, first, {
+    agent, what: "made", goal: instructions, path, head, pinnedBranch, withReview: call.withReview, left: given.left,
+    ...(given.inputs.length === 0 ? {} : { inputs: given.inputs }),
+  });
+}
+
+async function reviewAfter(call: Call, first: AgentWork): Promise<ToolAnswer> {
+  const { asked, instructions } = call;
+  if (asked === undefined || !call.named.includes(asked)) return refuse(NO_REVIEWER);
+  const { path, work: { head, pinnedBranch } } = first;
+  return waitFor(call, first, { agent: asked, what: "review", goal: instructions, path, head, pinnedBranch });
+}
+
+const wordsOf = (pattern: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])(?:${pattern})(?![\\p{L}\\p{N}])`, "u");
+/** What a person says to have something start that was held. */
+const GO_ON = wordsOf(`${typedEitherWay("(?:cứ|vẫn|kệ|bắt đầu|chạy|tiếp tục|làm luôn|làm đi)")}|anyway|start|go ahead|go on|continue|run it|do it`);
+/** “Cho Codex rà đi”, “let Codex have it”: said right before its name. */
+const LETS = new RegExp(`(?<![\\p{L}\\p{N}])(?:cho|để|de|let|have)(?: (?:con|thằng|thang|agent|the))?$`, "u");
+/** Any of these can turn the same words around, and then the press on the card is how it starts. */
+// “Chớ” only as it is written: without its marks it is “cho”, which asks for it.
+const NOT_NOW = wordsOf(`${typedEitherWay("(?:đừng|khoan|chưa|khỏi|không|thôi|bỏ|huỷ|hủy|dừng|ngừng)")}|chớ|ko|not|no|never|don['’]?t|do not|stop|cancel|wait|leave`);
+const NO_MATTER = wordsOf(`${typedEitherWay("không sao")}|no problem|no worries`);
+/** “Cho Codex chạy được không?” asks for it. Any other question only asks how things stand. */
+const PLEASE = /(?<![\p{L}\p{N}])(?:được|duoc|đc|dc) (?:không|khong|ko)\s*\?*$|(?<![\p{L}\p{N}])(?:can|could|will) you(?![\p{L}\p{N}])/u;
+const SHORT_WORDS = 8;
+
+/** Whether the person's own words ask for it to start. Naming the agent alone does not, and neither does asking about it. */
+function asksToGoOn({ host, said, named }: Call): boolean {
+  const all = said.normalize("NFKC").toLowerCase().trim().replace(/[.!…]+$/u, "");
+  const plain = all.replace(PLEASE, "").replace(new RegExp(NO_MATTER, "gu"), "").replace(/\?+$/u, "").trim();
+  const asks = PLEASE.test(all);
+  if (NOT_NOW.test(plain) || (!asks && /\?|(?<![\p{L}\p{N}])(?:hả|à)$/u.test(all))) return false;
+  const { said: compared, mentions } = agentMentions(host.agents, plain);
+  if (mentions.some(({ from }) => LETS.test(compared.slice(0, from).trim()))) return true;
+  return GO_ON.test(plain) && (named.length > 0 || plain.split(/\s+/u).length <= SHORT_WORDS);
+}
+
+async function startAnyway(call: Call): Promise<ToolAnswer> {
+  const { services, host, conversationId } = call;
+  if (!asksToGoOn(call)) return refuse("The person did not plainly ask for it to start. Only they decide that: by saying so, or with the button on the question here.");
+  const held = followUpsIn(services, conversationId).filter(({ state }) => state === "held").flatMap((one) => {
+    const work = agentWork(services, host, conversationId, one.taskId);
+    return work === undefined ? [] : [{ one, taskId: work.taskId, runtimeId: work.runtimeId, label: `${work.name} · ${work.goal.slice(0, 120)}` }];
+  });
+  const target = pick(held, call.run, call.asked, "Nothing here was held back from starting.");
+  if ("text" in target) return target;
+  const started = await startHeldAnyway(services, conversationId, target.one.one);
+  return started.ok ? { text: `${started.note} The host has written that here. End the turn now.` } : refuse(started.message);
+}
+
 async function review(call: Call): Promise<{ text: string }> {
   const { services, asked, instructions } = call;
-  if (asked === undefined || !call.named.includes(asked)) return refuse("The person's message does not name one agent to review. Ask which one they want.");
+  if (asked === undefined || !call.named.includes(asked)) return refuse(NO_REVIEWER);
+  const working = agentWork(services, call.host, call.conversationId, call.run);
+  if (working?.open === true) {
+    return refuse(`${working.name} is still working on that. To have ${asked.adapter.displayName} read it once it is done, call again with \`after\` and that id.`);
+  }
   const candidates = pastRuns(services, call.conversationId).filter(({ task }) => agentRunBinding(services, task.taskId) !== undefined).map(listed);
   // “Have Codex review what Claude did” names both: the other one is whose changes are meant.
   const others = call.named.filter((agent) => agent !== asked);
@@ -355,11 +489,20 @@ async function review(call: Call): Promise<{ text: string }> {
 const MAX_NAMED = 40;
 const STATE_OF_FILE: Record<CodingAgentChange["state"], string> = {
   ready: "", merged: " (the person changed it too; both fit)", same: " (already in the project)",
-  conflict: " (the person changed the same place)", unsupported: " (Clark cannot write this one: a link, too large, or behind one)",
+  conflict: " (the person changed the same place)", unsupported: " (Clark cannot write this one)",
+};
+const NOT_WRITTEN: Record<NonNullable<CodingAgentChange["why"]>, string> = {
+  repository: "it lies in another Git repository inside the project", link: "it is a link", "too-large": "it is too large",
+  name: "its name is one Clark does not write", "in-the-way": "something that is not a file is where it goes",
 };
 /** The agent chose these names. One on several lines would read as something the host says. */
+const oneLine = (path: string): string => path.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ");
+const stateOf = ({ state, why, renamedFrom, renamedTo }: CodingAgentChange): string =>
+  (why === undefined ? STATE_OF_FILE[state] : ` (Clark cannot write this one: ${NOT_WRITTEN[why]})`) +
+  (renamedFrom === undefined ? "" : ` (only a new name, was ${oneLine(renamedFrom)})`) +
+  (renamedTo === undefined ? "" : ` (only a new name, now ${oneLine(renamedTo)})`);
 const named = (files: readonly CodingAgentChange[]): string =>
-  files.slice(0, MAX_NAMED).map(({ path, change, state }) => `- ${change} ${path.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")}${STATE_OF_FILE[state]}`).join("\n") +
+  files.slice(0, MAX_NAMED).map((file) => `- ${file.change} ${oneLine(file.path)}${stateOf(file)}`).join("\n") +
   (files.length > MAX_NAMED ? `\n- and ${String(files.length - MAX_NAMED)} more` : "");
 
 /** Say what a finished run changed, put it into the project folder, or take that out again. */

@@ -218,7 +218,8 @@ export function GitObservationView({ binding, ordinal, multiple, result, onCheck
   const comparison = changedSinceCheck ? null : "headSha" in result
     ? fillMessage(t(reviewMatch ? `blocks.patchReview.${reviewMatch}` : result.status === "current" ? "blocks.git.current" :
       result.headSha === binding.headSha ? "blocks.git.sameHead" : "blocks.git.stale"), label(result))
-    : result.status === "idle" ? null : t(`blocks.git.${result.status}`);
+    : result.status === "idle" ? null
+    : t(result.status === "unavailable" && result.why === "repository" ? "blocks.git.repository-inside" : `blocks.git.${result.status}`);
   return (
     <div data-git-observation={ordinal} style={{ overflowWrap: "anywhere" }}>
       <p className="cc-freshness" style={{ margin: 0 }} data-git-recorded="true">
@@ -275,7 +276,8 @@ function SelectedPatch({ controls: { state, toggle }, base, when, t }: {
   const changes = "headSha" in state ? state.sinceReview : undefined;
   const caption = "headSha" in state
     ? fillMessage(t(`blocks.selectedPatch.${state.status}`), { base: base.slice(0, 12), at: when.format(new Date(state.observedAt)) })
-    : state.status === "closed" ? null : t(`blocks.selectedPatch.${state.status}`);
+    : state.status === "closed" ? null
+    : t(state.status === "unavailable" && state.why !== undefined ? `blocks.selectedPatch.why.${state.why}` : `blocks.selectedPatch.${state.status}`);
   return (
     <div className="cc-card-stack" aria-live="off">
       <div className="cc-card-actions">

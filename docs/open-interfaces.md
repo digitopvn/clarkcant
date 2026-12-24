@@ -329,8 +329,8 @@ the agent's `control_app`:
 | `canvas.undo`, `canvas.redo` | Takes back the last change this screen made to the canvas, and does it again. What can be taken back is kept for the tab, so it is still there after a reload. A thing that was changed since is left as it is, and that is said. |
 | `canvas.ungroup` | Takes the group that is chosen apart |
 | `canvas.view` | Looks closer (`canvasView` `in`), from further away (`out`), or `left`, `right`, `up` or `down` along it, on this screen only |
-| `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. Only a person can ask for it. |
-| `canvas.undo` | Takes the last change to the canvas back. Only a person can ask for it. |
+| `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. |
+| `canvas.change` | Does everything one request asks for, in order, as one step to undo: `canvasSteps`. Only Clark sends it, for the person who asked. See [below](#a-whole-request-for-the-canvas). |
 | `lens.open`, `lens.close` | Puts a number on everything in view that has one to take, and puts the numbers away. They work in the conversation too, without the canvas. |
 | `lens.choose` | Makes `lensNumbers` the whole choice for the numbers `lensId` names. |
 | `lens.divide` | Puts nine numbered squares over one thing that has no parts of its own: the one that is chosen, or the one number in `lensNumbers` of `lensId`. Both are given or neither. |
@@ -348,19 +348,48 @@ answers unsettled words with a bounded list (at most 30 items: id, name, kind an
 either opens one by `canvasItemId` or asks which was meant. The list holds only what the canvas itself shows. A press or
 `/canvas` command says which ones could be meant, or which came closest, and opens none.
 
+#### A whole request for the canvas
+
+What the canvas has no sentence of its own for goes to Clark, and so does a request for more than one thing. `control_app`
+gives Clark two kinds for it:
+
+- `canvas.look` reads what is there and changes nothing. Each item is one line of data: `canvasItemId`, the number the
+  person sees beside it, name, kind, a short description, its group, its rough place in words and in canvas coordinates,
+  its size and whether it is pinned. At most 120 items are listed with their places.
+- `canvas.change` takes `canvasSteps`, 1 to 20 steps in the order they are to be done. The steps are `open`, `view`,
+  `select`, `remove`, `move`, `size`, `front`, `back`, `pin`, `unpin`, `rename`, `note`, `group`, `ungroup` and `arrange`; their shapes are in
+  [`canvas-steps.ts`](../packages/contracts/src/canvas-steps.ts). A step names things by id, by the id of a group, by the
+  reference of something the person pointed at, or as `all`, with `except` for what stays.
+
+The node checks the whole list against the canvas as it is, and the screen checks it again. If one thing is not there or
+one step cannot be done, nothing is done, and Clark is told which step and what there is to choose from. A pinned thing is
+not moved or resized unless a step before it unpins it; `all` leaves pinned things where they are. What the screen did
+comes back to Clark in words, and “undo” or “hoàn tác” within two minutes takes back all of it.
+
+**Who can ask.** Nothing here waits for a yes, because it is one step to undo. The list, and Clark's `canvas.undo` and
+`canvas.redo` (either of which can take things away), are therefore only carried out in a
+turn that a person started on this node, by typing in the app, by speaking or by answering a question of Clark's.
+`control_app` refuses it in a turn of background work, of a widget's button, of a paired computer, of a program that uses
+the API or MCP, and of a coding agent. An answer counts only when the turn that asked the question was one a person
+started: a yes to a question raised by one of those turns gives them nothing more. `POST /app-intents` takes no `canvasSteps` from anyone. The audit keeps which kinds of
+step were done to which items, without names or the words of a note.
+
+`POST /conversations/:id/questions/:questionId/answer` hands the app what Clark asked of the screen while it carried on, as
+`hostControl`: a list of decisions, the same as the one in a message's answer.
+
 **A widget the chat could not take over** stays on the canvas, which stays open and says so until the next try.
 
 `experience.canvas` (on by default; Settings › Experience) turns it off. Everything on it is kept, chat does everything
 as before, `/canvas` is not suggested, and a sentence that names the canvas is answered with how to turn it on.
 
 **For other parts of the client.** `@clarkcant/conversation-client` exports what a lens, a voice target, a phone view or
-an export needs, so none of them reads the canvas's markup:
+an export needs, so none of them reads the canvas's markup. The one reading order that the list, the spoken
+numbers, ranges, the keyboard and Clark share is `readingRuns` in `@clarkcant/contracts`.
 
 | Module | Use |
 |---|---|
 | `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` lists what is on screen as things: a `ref` that survives zoom, reflow and a redrawn row, a label, a kind and a rectangle in `viewport`, `canvas` or `scene` coordinates. `boundsOf` finds one again. It works on the canvas and on the conversation with the widgets opened in it; an opened widget is the thing, not the copy of it in its message. A widget marks its own parts with `data-semantic-node="kind:id"`. |
 | `canvas/selection.ts` | Ranges, lassos and choices in words, over ids alone |
-| `canvas/reading-runs.ts` | The one reading order that the list, the spoken numbers, ranges and the keyboard share |
 | `canvas/canvas-capture.ts` | `withoutChrome(canvas, take)` runs `take` while outlines, handles, numbers and toolbars are hidden |
 | `canvas/canvas-results.ts` | `thingKey` and `CanvasResult`: what can be put on the canvas, under one identity |
 | `workspace/turn-snapshot.ts` | What this page shows, as a `TurnSnapshot`, and the short memory of it kept while the microphone is on |
@@ -413,7 +442,9 @@ sentences, and the question is dropped. With `gone` the thing is no longer there
 the third one", "xóa ảnh to nhất"), by a corner, by what stands next to it ("the photo next to this one") or as "nó" and "the
 other one". Every word of the name has to fit the thing, so a sentence that is about something else goes to Clark. So do a
 question ("bạn xóa ảnh biển à?") and "bỏ" with only a name, unless it says "khỏi canvas". "Xóa ghi chú về khách mời" is the
-note on the canvas in front, and a note Clark remembers only when none there is called that. Only a person can take things off the canvas or undo, so Clark is told to say how instead of trying.
+note on the canvas in front, and a note Clark remembers only when none there is called that. So does a sentence that asks
+for something the canvas has no sentence for ("đổi tên cái này thành Ngân sách", "make this bigger") or for two things at
+once: Clark then gets what the words point at, and [carries it out](#a-whole-request-for-the-canvas).
 
 **Changing one's mind.** In "xóa cái bên trái, à nhầm, cái bên phải" only the last one is meant. "Thôi khỏi" and "never mind" at the
 end leave everything as it was. For two minutes after a sentence changed the canvas, "hoàn tác" or "undo" in the same
@@ -788,12 +819,16 @@ The origin stays with the work it started:
   at the base or a clean commit changing only that file. For a coding agent's run the patch covers every file it
   changed, new ones included. Compare again on `changed`. Missing access,
   incomplete reads or unsupported changes return `unavailable`. Neither failure returns any patch text.
+  Where it can be told, an `unavailable` patch carries `why`: `too-large`, `not-text`, `staged` (what is staged differs
+  from the files) or `repository` (another Git repository lies in the copy). `diff-status` says `why: "repository"` too.
 - For a successful run of an installed coding agent, `diff-status?includeChanges=1` can return `canBringIn: true`. Omitting
   the query keeps the original response. Three person-only routes then take the [same Git observation](../packages/contracts/src/coding-agent-changes.ts)
   as `binding`; requests marked `cli-api`, `mcp` or `relay` get `403 PERSON_ONLY`, and extra fields return `400`.
   - `POST /tasks/{taskId}/changes` with `{version: 1, binding}` writes nothing. `available` lists every changed file with
     how it fits the project folder now (`ready`, `merged`, `same`, `conflict` or `unsupported`), the project, the branch
-    that is checked out, `headSha`, `digest`, and how many files were put in before (`brought`).
+    that is checked out, `headSha`, `digest`, and how many files were put in before (`brought`). An `unsupported` file
+    carries `why` (`repository`, `link`, `too-large`, `name` or `in-the-way`), and a file that only got a new name carries
+    `renamedFrom` on the new path and `renamedTo` on the old one.
   - `POST /tasks/{taskId}/changes/bring` with `{version: 1, binding, headSha, digest, files?}` puts exactly that revision into
     the project's working folder, or only the named `files`, uncommitted. `conflict` names the files in the way and means that
     nothing was written, as does every other answer but `done`. Ask for the list again on `changed`.
@@ -1453,7 +1488,11 @@ program in one folder, or why not (`gap`). `held` says, for an available agent, 
 are links and stand in the way (`linkedSettings`). Choosing `own-copy` where `isolation` is not available answers
 `409 ISOLATION_UNAVAILABLE` and stores nothing. Handing work to an agent, guiding it and going on from a run have no route of their own:
 the person asks in the conversation. The run is a task, so it is stopped with `POST /tasks/{id}/cancel` or
-`POST /work/{id}/cancel`, and its entry in `GET /work` names the agent in `agent`. A question a running agent asks waits in
+`POST /work/{id}/cancel`, and its entry in `GET /work` names the agent in `agent`. While it runs, `lastWords` is the last
+line it wrote (at most 280 characters, secrets removed), and a canvas card for that task has the same in
+`agentWords: { agent, words }` of `GET /workspace/scenes/{sceneId}/contents`. Both are the agent's text: show them as a
+quote and never act on them. Work that waits for another agent's work is listed as `queued` with `waitsFor` naming that
+agent, and `POST /work/{id}/cancel` takes it off before it starts. A question a running agent asks waits in
 `GET /inbox` as a `task-approval` while the task stays `running`, and is decided on the ordinary
 `POST /tasks/{taskId}/approvals/{approvalId}/decide`; that route now refuses a request marked by a machine surface with
 `403 PERSON_ONLY` as well.

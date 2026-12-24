@@ -7,12 +7,16 @@ import { gitObservationBindingSchema, selectedPatchRequestSchema } from "./surfa
  *
  * `ready`: it goes in as the agent left it. `merged`: the person changed it as well and both changes fit. `same`: the
  * project has it already. `conflict`: both changed the same place, so it is the person's to settle. `unsupported`: a link,
- * a very large file or one Clark does not write.
+ * a very large file or one Clark does not write; `why` says which. `renamedFrom` and `renamedTo` mark a file that only
+ * got a new name, seen from the new path and from the old one.
  */
 export const codingAgentChangeSchema = z.strictObject({
   path: z.string().min(1).max(4_096),
   change: z.enum(["added", "modified", "deleted"]),
   state: z.enum(["ready", "merged", "same", "conflict", "unsupported"]),
+  why: z.enum(["repository", "link", "too-large", "name", "in-the-way"]).optional(),
+  renamedFrom: z.string().min(1).max(4_096).optional(),
+  renamedTo: z.string().min(1).max(4_096).optional(),
 });
 export type CodingAgentChange = z.infer<typeof codingAgentChangeSchema>;
 

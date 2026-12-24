@@ -12,7 +12,8 @@ import {
 import { probeTools } from "./agent-process.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
-import { whatStands } from "./corrections.ts";
+import { whatStands, type Said } from "./corrections.ts";
+import { heard, isAskedFor, plainWords, WORD_EDGE } from "./heard-names.ts";
 import { holdAgent, type HoldAnswer } from "./hold.ts";
 import { type AgentProgram, npmShim } from "./npm-shim.ts";
 import type { AgentProbe, CodingAgentAdapter } from "./protocol.ts";
@@ -215,8 +216,8 @@ export class InstalledAgent implements AgentRuntimeAdapter {
 
 /** The agent a person named, when what they said names exactly one of them. */
 export function agentNamed<T extends { adapter: CodingAgentAdapter }>(agents: readonly T[], name: string): T | undefined {
-  const said = name.normalize("NFKC").trim().toLowerCase().replace(/[\s_-]+/gu, " ");
-  const matches = agents.filter(({ adapter }) => adapter.runtimeId === name || adapter.spokenNames.includes(said));
+  const said = plainWords(name).trim();
+  const matches = agents.filter(({ adapter }) => adapter.runtimeId === name || adapter.spokenNames.includes(said) || heard(adapter, "^(?:", ")$").test(said));
   return matches.length === 1 ? matches[0] : undefined;
 }
 
@@ -244,12 +245,25 @@ const RULED_OUT_AFTER = new RegExp("^(?: (?:thì|thi|cũng|cung|đều|deu))* (?
  * back (“Claude, à không, Codex”) or ruled out (“Codex, not Claude”) is not named.
  */
 export function agentsNamedIn<T extends { adapter: CodingAgentAdapter }>(agents: readonly T[], words: string): T[] {
-  const said = words.normalize("NFKC").toLowerCase().replace(/[\s_-]+/gu, " ");
-  const mentions = agents.flatMap((agent) => {
-    const names = [...agent.adapter.spokenNames].sort((one, other) => other.length - one.length).join("|");
-    return [...said.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(?:${names})(?![\\p{L}\\p{N}])`, "gu"))]
-      .map((found) => ({ name: agent, from: found.index, to: found.index + found[0].length }));
-  }).sort((one, other) => one.from - other.from);
+  const { said, mentions } = agentMentions(agents, words);
   const { named, unclear } = whatStands(said, mentions, { before: RULED_OUT_BEFORE, after: RULED_OUT_AFTER });
   return agents.filter((agent) => named.has(agent) || unclear.has(agent));
+}
+
+/** Every place where these words say an agent's name, in the words as they are compared. */
+export function agentMentions<T extends { adapter: CodingAgentAdapter }>(agents: readonly T[], words: string): { said: string; mentions: Said<T>[] } {
+  const said = plainWords(words);
+  const all = agents.flatMap((agent) => {
+    const { spokenNames } = agent.adapter;
+    const names = new RegExp(`${WORD_EDGE.before}(?:${[...spokenNames].sort((one, other) => other.length - one.length).join("|")})${WORD_EDGE.after}`, "gu");
+    const at = (found: RegExpExecArray): Said<T> => ({ name: agent, from: found.index, to: found.index + found[0].length });
+    return [
+      ...[...said.matchAll(names)].map(at),
+      ...[...said.matchAll(heard(agent.adapter, `${WORD_EDGE.before}(?:`, `)${WORD_EDGE.after}`))].map((found) => ({ ...at(found), word: found.groups?.["word"] !== undefined }))
+        .filter(({ word, from, to }) => isAskedFor(said.slice(0, from), said.slice(to), word)),
+    ];
+  }).sort((one, other) => one.from - other.from || other.to - one.to);
+  // “Claude cốt” is the name and also what a transcript makes of its longer form. It is said once.
+  const mentions = all.filter((one, index) => !all.slice(0, index).some((other) => other.name === one.name && one.from < other.to));
+  return { said, mentions: mentions.map(({ name, from, to }) => ({ name, from, to })) };
 }

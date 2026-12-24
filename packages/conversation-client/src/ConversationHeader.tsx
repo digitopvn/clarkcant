@@ -12,6 +12,8 @@ export interface ConversationHeaderProps {
   client: GatewayClient;
   connection: ConnectionState;
   backgroundTick: number;
+  /** An agent's work ended or began: the conversations the node has written that in. */
+  onWorkMoved?: (conversationIds: readonly string[]) => void;
   /** Changes when something may have changed the inbox, so its mark reads again now. */
   inboxRefreshKey: string;
   shell: RefObject<HTMLDivElement | null>;
@@ -35,6 +37,7 @@ export function ConversationHeader({
   client,
   connection,
   backgroundTick,
+  onWorkMoved,
   inboxRefreshKey,
   shell,
   orbProfile,
@@ -67,7 +70,7 @@ export function ConversationHeader({
         {/* The work behind the conversation. Absent while there is none: a header that always said "0" would be a
             permanent line of noise, and the count only matters when it is not zero. `backgroundTick` is what makes it
             appear at once for work that may already be over by the next poll. */}
-        <BackgroundSessionsMark client={client} refreshKey={backgroundTick} />
+        <BackgroundSessionsMark client={client} refreshKey={backgroundTick} {...(onWorkMoved === undefined ? {} : { onWorkMoved })} />
         {/* The way to the inbox, always there once the node answers; it carries a count while something waits or is new. */}
         <InboxMark client={client} refreshKey={inboxRefreshKey} onOpen={onOpenInbox} />
         {canvasMark}

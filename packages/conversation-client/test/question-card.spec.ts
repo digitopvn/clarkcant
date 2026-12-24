@@ -202,6 +202,20 @@ describe("an answer the node does not take", () => {
     expect(await refused(new GatewayError(409, "QUESTION_CLOSED", "closed"))).toEqual({ refreshes: 1, said: "inbox.refused.questionClosed" });
   });
 
+  it("does what Clark asks of the screen once the answer is taken, in order", async () => {
+    const done: unknown[] = [];
+    let actions: BlockActions = {};
+    renderToStaticMarkup(createElement(() => {
+      actions = useBlockActions({
+        client: { answerQuestion: () => Promise.resolve({ ok: true, note: "", timeline: { messages: [] }, hostControl: ["open", "change"] }) } as unknown as GatewayClient,
+        conversationId: "conv_1", t: (key) => key, timeline: undefined, applyTimeline: () => void done.push("timeline"), setError: () => {}, send: () => {}, runIntent: (decision) => void done.push(decision),
+      });
+      return null;
+    }));
+    actions.onQuestionAnswer?.({ questionId: "q_1", optionIds: ["clarkcant"] });
+    await vi.waitFor(() => expect(done).toEqual(["timeline", "open", "change"]));
+  });
+
   it("leaves the choices when the answer did not get through", async () => {
     expect((await refused(new GatewayError(503, "UNAVAILABLE", "later"))).refreshes).toBe(0);
   });

@@ -174,7 +174,6 @@ export * from "./workspace/index.ts";
 // What a lens, a spoken target, a phone view or an export builds on, so that none of them reads the canvas's markup.
 export { CANVAS_CHROME, boundsOf, visibleBounds, type BoundsOptions, type BoundsSpace, type SemanticBounds } from "./canvas/semantic-bounds.ts";
 export { inOrder, selectFromWords, selectLasso, selectRange, toggleSelected } from "./canvas/selection.ts";
-export { readingRuns, type ReadingRun } from "./canvas/reading-runs.ts";
 export { withoutChrome } from "./canvas/canvas-capture.ts";
 export { resultIn, thingKey, type CanvasResult, type CanvasThing } from "./canvas/canvas-results.ts";
 export type { CanvasController } from "./canvas/canvas-controller.ts";

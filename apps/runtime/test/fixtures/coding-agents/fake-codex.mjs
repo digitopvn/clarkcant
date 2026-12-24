@@ -41,7 +41,10 @@ async function run(threadId, words, readOnly) {
   await send({ method: "thread/something/new", params: { threadId, value: true } });
   // Another thread of the same server. Nothing it says is about this run.
   await send({ method: "turn/completed", params: { threadId: "thr_other", turn: { id: "turn_other", status: "completed" } } });
-  const { error } = await follow(words, home, { readOnly, ask: ask(threadId) });
+  const { error } = await follow(words, home, {
+    readOnly, ask: ask(threadId),
+    say: (text) => send({ method: "item/completed", params: { threadId, turnId, item: { id: "item_said", type: "agentMessage", text } } }),
+  });
   if (interrupted) return;
   const said = /BEGIN (\S+)/u.test(words) ? "account.ts:1 returns a constant, so every caller gets the same id." : "Đã xong phần được giao.";
   await send({ method: "item/completed", params: { threadId, turnId, item: { id: "item_2", type: "agentMessage", text: said } } });
