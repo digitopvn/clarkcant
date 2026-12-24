@@ -73,6 +73,8 @@ export function createScreens(): Screens {
     report(clientId, report, at) {
       const now = Date.parse(at);
       const before = held.get(clientId);
+      // A page nobody has heard of does not open with its microphone on: this one was asleep until it was forgotten.
+      const awoke = before === undefined && report.voice ? [...held.values()].find((other) => talks(other, now)) : undefined;
       const screen: Held = {
         report,
         seen: now,
@@ -80,11 +82,11 @@ export function createScreens(): Screens {
         // Having the microphone is what it was waiting for.
         taking: before?.taking === true && !report.voice,
         // Told until it has let go, however many answers were lost on the way.
-        movedTo: before !== undefined && (before.report.voice ? report.voice : !report.voice) ? before.movedTo : null,
+        movedTo: before !== undefined && (before.report.voice ? report.voice : !report.voice) ? before.movedTo : awoke === undefined ? null : { shape: awoke.report.shape, at },
       };
       held.set(clientId, screen);
       // Two screens that opened the microphone at once: the later press is the one the person means.
-      if (report.voice && before?.report.voice !== true) sendAway(clientId, report.shape, at);
+      if (report.voice && before?.report.voice !== true && awoke === undefined) sendAway(clientId, report.shape, at);
       forget(now);
       return answer(clientId, now);
     },
