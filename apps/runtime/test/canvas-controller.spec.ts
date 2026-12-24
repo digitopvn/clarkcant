@@ -353,6 +353,37 @@ describe("arranging and taking it back", () => {
     expect(here.items().map((item) => item.title)).toEqual(["Danh sách", "Khác"]);
   });
 
+  it("does not take away a thing it added once somebody else has written in it, the first time or again", async () => {
+    const desktop = await opened();
+    await withNotes(desktop, "Khách mời");
+    const { itemId } = desktop.titled("Khách mời");
+    const tablet = await opened("tablet");
+    tablet.canvas.writeNote(itemId, "Chú Bảy, cô Tư");
+    tablet.canvas.keepNote(itemId);
+    await tablet.synced();
+    desktop.canvas.refresh();
+    await vi.waitFor(() => expect(desktop.titled("Khách mời").note).toBe("Chú Bảy, cô Tư"));
+    for (let step = 0; step < 4; step += 1) desktop.canvas.undo();
+    await desktop.synced();
+    expect(desktop.items().map((item) => item.note)).toEqual(["Chú Bảy, cô Tư"]);
+  });
+
+  it("taken back offline leaves what another screen did meanwhile", async () => {
+    const desktop = await opened();
+    await withNotes(desktop, "Khách mời");
+    const { itemId, position } = desktop.titled("Khách mời");
+    const tablet = await opened("tablet");
+    tablet.wire.online = false;
+    tablet.canvas.move([itemId], 500, 0);
+    tablet.canvas.undo();
+    desktop.canvas.move([itemId], 0, 300);
+    await desktop.synced();
+    tablet.wire.online = true;
+    tablet.canvas.refresh();
+    await tablet.synced();
+    expect(tablet.titled("Khách mời").position).toEqual({ x: position.x, y: position.y + 300 });
+  });
+
   it("moves nothing that is pinned and says why", async () => {
     const on = await opened();
     await withNotes(on, "Ghim");

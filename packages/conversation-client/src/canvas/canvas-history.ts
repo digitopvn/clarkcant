@@ -25,7 +25,7 @@ interface Member {
 export type CanvasStep =
   /** `commandId`: the one command that arranged them all, which the node can take back exactly. */
   | { kind: "arranged"; placements: readonly { itemId: ItemId; from: Box; to: Box }[]; commandId?: string }
-  /** `item` is set once it was taken off again, as it was then. */
+  /** `item`: as it was when it was last put there or taken off. */
   | { kind: "added"; itemId: ItemId; item?: SceneItem }
   | { kind: "removed"; items: readonly SceneItem[]; titles: Titles }
   | { kind: "grouped"; groupId: GroupId; members: readonly Member[]; titles: Titles }
@@ -62,6 +62,9 @@ interface Kept {
 const sameBox = (item: SceneItem, box: Box): boolean =>
   (box.position === undefined || (item.position.x === box.position.x && item.position.y === box.position.y)) &&
   (box.size === undefined || (item.size.width === box.size.width && item.size.height === box.size.height));
+
+/** Nobody has written in it since. Taking it away would take their words with it. */
+const saysTheSame = (item: SceneItem, before: SceneItem): boolean => item.title === before.title && item.note === before.note;
 
 export const titlesOf = (scene: VisibleScene | null): Titles => Object.fromEntries((scene?.groups ?? []).map((group) => [group.groupId, group.title]));
 
@@ -211,7 +214,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
       }
       case "added": {
         const item = itemOf(step.itemId);
-        return item !== undefined && send({ type: "item.remove", itemId: item.itemId }).ok ? { ...step, item } : undefined;
+        return item !== undefined && saysTheSame(item, step.item ?? item) && send({ type: "item.remove", itemId: item.itemId }).ok ? { ...step, item } : undefined;
       }
       case "removed":
         // One a newer edit from another screen kept is still there, and putting it back would make a second.
@@ -244,9 +247,12 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
         return sent?.ok === true ? { kind: step.kind, placements: step.placements, commandId: sent.commandId } : undefined;
       }
       case "added":
-        return step.item !== undefined && itemOf(step.itemId) === undefined && putBack([step.item], {}) ? { kind: step.kind, itemId: step.itemId } : undefined;
+        return step.item !== undefined && itemOf(step.itemId) === undefined && putBack([step.item], {}) ? step : undefined;
       case "removed": {
-        const items = step.items.flatMap((item) => itemOf(item.itemId) ?? []);
+        const items = step.items.flatMap((before) => {
+          const item = itemOf(before.itemId);
+          return item !== undefined && saysTheSame(item, before) ? [item] : [];
+        });
         const titles = { ...step.titles, ...titlesOf(scene()) };
         const gone = items.filter((item) => send({ type: "item.remove", itemId: item.itemId }).ok);
         return gone.length === 0 ? undefined : { kind: step.kind, items: gone, titles };
@@ -314,7 +320,8 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     /** Something new was done, after which what had been taken back is not done again. */
     record(step: CanvasStep): void {
       here();
-      keep({ undos: [...undos, step], redos: [] });
+      const item = step.kind === "added" ? itemOf(step.itemId) : undefined;
+      keep({ undos: [...undos, item === undefined ? step : { ...step, item }], redos: [] });
     },
     undo: (): HistoryResult => back(() => true),
     undoLayout: (): HistoryResult => back((step) => step.kind === "arranged"),
