@@ -39,7 +39,7 @@ describe("which machine a person's words name", () => {
     ["tóm tắt log huấn luyện trên thư mục logs", []],
     ["summarise the notes on the training logs", []],
   ])("%s gives %j as the place", (text, labels) => {
-    expect(machinesGivenAsPlace(text, [home, studio, gpu]).map(({ label }) => label)).toEqual(labels);
+    expect(machinesGivenAsPlace(text, [home, studio, gpu], []).map(({ label }) => label)).toEqual(labels);
   });
 
   it.each([
@@ -61,7 +61,36 @@ describe("which machine a person's words name", () => {
     ["work on the studio layout", []],
     ["work on the code for the studio, then restart the machine", []],
   ])("%s gives %j, by the part of a name beside a word for a machine", (text, labels) => {
-    expect(machinesGivenAsPlace(text, [home, machine("Mac Studio"), machine("Machine Learning Box"), machine("Duy's laptop")]).map(({ label }) => label)).toEqual(labels);
+    expect(machinesGivenAsPlace(text, [home, machine("Mac Studio"), machine("Machine Learning Box"), machine("Duy's laptop")], []).map(({ label }) => label)).toEqual(labels);
+  });
+
+  it.each([
+    ["Run it on the Atlas server", ["Atlas"]],
+    ["run the tests on the Atlas server and tell me", ["Atlas"]],
+    ["Chạy test trên máy chủ Atlas nhé", ["Atlas"]],
+    ["chay test tren may chu atlas", ["Atlas"]],
+    ["chạy trên server Atlas giúp tôi", ["Atlas"]],
+    ["đừng chạy trên máy chủ Atlas", []],
+    ["don't run it on the Atlas server", []],
+    ["look at the Atlas server logs", []],
+    ["fix the title on the Atlas server page", []],
+    ["chạy trên máy chủ Atlas Web", []],
+    ["run it on the server", []],
+    ["chạy trên máy chủ", []],
+    // A server called by part of a name may be any server.
+    ["run it on the studio server", []],
+  ])("%s gives %j, when a server is said by the whole name of a computer", (text, labels) => {
+    const machines = [home, machine("Atlas"), machine("Mac Studio")];
+    expect(machinesGivenAsPlace(text, machines, ["Borealis", "Atlas Web"]).map(({ label }) => label)).toEqual(labels);
+  });
+
+  it("does not take a project's server for the computer of the same name", () => {
+    const machines = [home, machine("Atlas")];
+    for (const text of ["Run it on the Atlas server", "chạy trên máy chủ Atlas", "chạy trên server Atlas"]) {
+      expect(machinesGivenAsPlace(text, machines, ["atlas"]), text).toEqual([]);
+      expect(machinesGivenAsPlace(text, machines, ["Atlas Server", "Máy chủ Atlas"]), text).toEqual([]);
+    }
+    expect(machinesGivenAsPlace("chạy trên máy Atlas", machines, ["Atlas"]).map(({ label }) => label), "a computer is what was said").toEqual(["Atlas"]);
   });
 
   it("finds \"my laptop\" by its name before the machine they are at", () => {

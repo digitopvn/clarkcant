@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it } from "vitest";
 
 import { setPreference } from "@clarkcant/core";
-import { getGrant, getTask, getTaskRoute } from "@clarkcant/storage";
+import { getGrant, getTask, getTaskRoute, upsertProject } from "@clarkcant/storage";
 
 import { identityOf, pair } from "./live-nodes.ts";
 import { type MeshNode, allow, conversation, meshNodes, questionOn, said, says, tasksOn, twoMachines, useTool, waitUntil } from "./mesh-nodes.ts";
@@ -92,6 +92,19 @@ describe("asking Clark to run work on one of the person's machines", { timeout: 
     expect(await useTool(home, onHome, messageId, "run_on_machine", { ...logs(gpu), machine: "máy GPU" })).toContain("Nothing was started");
     expect(tasksOn(gpu)).toEqual([]);
     expect(tasksOn(home)).toEqual([]);
+  });
+});
+
+describe("a machine named as a server", { timeout: 60_000 }, () => {
+  it("is the computer of that name, unless a project of the person's goes by it too", async () => {
+    const { home, onHome, gpu } = await twoMachines(nodes);
+    await pair(home, await nodes.start("Studio"), { advertise: true });
+    // Refused for its effects, so nothing starts whichever way the machine is read.
+    const call = { ...logs(gpu), allowedEffects: ["credential"] };
+    expect(await useTool(home, onHome, says(home, onHome, "Tóm tắt log, chạy trên máy chủ Studio"), "run_on_machine", call)).toContain("The person named a machine for this: Studio");
+    const { db, nodeId } = home.services.conductor;
+    upsertProject(db, { projectId: "prj_studio", nodeId, path: "/work/studio", name: "studio", aliases: [], gitRemote: undefined, markers: [], kind: "generic", mtime: 0, lastUsedAt: undefined, indexedAt: "2026-12-24T00:00:00.000Z" });
+    expect(await useTool(home, onHome, says(home, onHome, "Tóm tắt log, chạy trên máy chủ Studio"), "run_on_machine", call)).toContain("A task may be given");
   });
 });
 
