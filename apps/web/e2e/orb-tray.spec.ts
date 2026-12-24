@@ -263,3 +263,35 @@ test("in a browser the Orb takes a dropped, a pasted and a picked file, and says
   // An ordinary microphone was open all along. These go with a sentence only once the person says so.
   await expect(page.locator("[data-tray-talk]")).toHaveText("Nói về 3 mục này");
 });
+
+for (const [width, height] of [[1280, 800], [390, 844], [640, 400]] as const) {
+  test(`with four pictures in the tray, what is said and Clark's answer are on a ${String(width)} by ${String(height)} screen`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    const voice = await gateVoice(page);
+    await openApp(page);
+    await openOrb(page);
+    await page.locator("[data-attachment-input]").setInputFiles(
+      await Promise.all([1, 2, 3, 4].map(async (number) => ({ name: `anh-${String(number)}.png`, mimeType: "image/png", buffer: png(20, 20, number * 50) }))),
+    );
+    await expect(rows(page, "attached")).toHaveCount(4, { timeout: 20_000 });
+    /** A page still holds a line that its controls cover, so its place on the screen is measured. */
+    const onScreen = (line: string) => page.locator(line).evaluate((element) => {
+      const { top, bottom } = element.getBoundingClientRect();
+      const body = element.closest(".cc-voice-body")!.getBoundingClientRect();
+      return top >= body.top - 1 && bottom <= body.bottom + 1;
+    });
+    const line = (role: "user" | "assistant", text: string, final: boolean) => voice.fromNode(JSON.stringify({ type: "transcript", role, text, final }));
+    line("user", "Bốn ảnh này chụp ở đâu?", true);
+    await expect.poll(() => onScreen("[data-voice-transcript]")).toBe(true);
+    line("assistant", "Cả bốn ảnh", false);
+    line("assistant", "Cả bốn ảnh đều chụp ở bến Bạch Đằng, ".repeat(4), false);
+    await expect.poll(() => onScreen("[data-voice-transcript-agent]")).toBe(true);
+
+    // Whoever goes back up to the tray while the answer is still being written stays there.
+    await page.locator(".cc-voice-body").evaluate((body) => { body.scrollTop = 0; });
+    await page.waitForTimeout(100);
+    line("assistant", "Cả bốn ảnh đều chụp ở bến Bạch Đằng, ".repeat(5), true);
+    await expect(page.locator("[data-voice-transcript-agent]")).toHaveText("Cả bốn ảnh đều chụp ở bến Bạch Đằng, ".repeat(5).trim());
+    expect(await page.locator(".cc-voice-body").evaluate((body) => body.scrollTop)).toBe(0);
+  });
+}
