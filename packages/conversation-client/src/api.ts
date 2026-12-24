@@ -17,6 +17,8 @@ import type {
   CodingAgentCopiesResponse,
   CodingAgentCopy,
   CodingAgentsResponse,
+  CodingAgentRunDetail,
+  CodingAgentRunsResponse,
   BringCodingAgentChanges,
   CodingAgentChangesResponse,
   CompositionDataSpec,
@@ -61,6 +63,8 @@ import {
   desktopShotRequestSchema,
   codingAgentCopiesResponseSchema,
   codingAgentsResponseSchema,
+  codingAgentRunDetailSchema,
+  codingAgentRunsResponseSchema,
   COMPOSER_SURFACE_HEADER,
   IMAGE_EDIT_ALLOWANCE_PREFERENCE,
   MAP_TILES_OFFLINE_REASONS,
@@ -1983,6 +1987,32 @@ export class GatewayClient {
   /** The coding agents the node finds installed now, and whether each can be handed work. Starts none of them. */
   async codingAgents(signal: AbortSignal): Promise<CodingAgentsResponse> {
     return codingAgentsResponseSchema.parse(await this.#call("GET", "/coding-agents", undefined, { cache: "no-store", signal }));
+  }
+
+  /** The coding agent runs open now and the latest that ended, newest first, each summed up. One conversation's, or all. */
+  async codingAgentRuns(filter: { conversationId?: string; limit?: number; signal?: AbortSignal } = {}): Promise<CodingAgentRunsResponse> {
+    const { conversationId, limit, signal } = filter;
+    const query = new URLSearchParams({
+      ...(conversationId === undefined ? {} : { conversationId }), ...(limit === undefined ? {} : { limit: String(limit) }),
+    }).toString();
+    return codingAgentRunsResponseSchema.parse(await this.#call(
+      "GET", `/coding-agents/runs${query === "" ? "" : `?${query}`}`, undefined, { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+    ));
+  }
+
+  /**
+   * One run, with what it reported after the cursor `after`. Read from 0 first, then pass back `cursor`; `more` says to
+   * read again at once. An entry that changed comes back under the same `id`.
+   */
+  async codingAgentRun(runId: string, page: { after?: number; limit?: number; signal?: AbortSignal } = {}): Promise<CodingAgentRunDetail> {
+    const { after, limit, signal } = page;
+    const query = new URLSearchParams({
+      ...(after === undefined ? {} : { after: String(after) }), ...(limit === undefined ? {} : { limit: String(limit) }),
+    }).toString();
+    return codingAgentRunDetailSchema.parse(await this.#call(
+      "GET", `/coding-agents/runs/${encodeURIComponent(runId)}${query === "" ? "" : `?${query}`}`, undefined,
+      { cache: "no-store", ...(signal === undefined ? {} : { signal }) },
+    ));
   }
 
   /** The copies of projects that coding agents worked in and that are still on the node's machine, read there now. */
