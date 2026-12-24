@@ -1,4 +1,4 @@
-import { mayAskCanvas, mayMeanScreen, readCaptureWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
+import { mayAskCanvas, mayMeanScreen, readCaptureWords, readTurnWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
 
 import type { Press } from "./turn-presses.ts";
 import { createScreenMemory } from "./turn-snapshot.ts";
@@ -82,9 +82,9 @@ export function createTurnScreen({ clientId, read, settle, numbered = () => fals
     at: memory.at,
     forMessage(text) {
       const pictures = readCaptureWords(text);
-      const points = pictures !== undefined || numbered() || mayMeanScreen(text);
-      // Whether something there has the name that is said is for the node to find out.
-      if (!points && !mayAskCanvas(text)) return undefined;
+      const points = pictures !== undefined || numbered() || readTurnWords(text) !== undefined;
+      // What is called by its name can only be meant with the canvas in front. Whether it is there is for the node to find out.
+      if (!points && !mayMeanScreen(text) && !mayAskCanvas(text)) return undefined;
       settle?.();
       const snapshot = read();
       return snapshot === null || (!points && snapshot.surface !== "canvas") ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
