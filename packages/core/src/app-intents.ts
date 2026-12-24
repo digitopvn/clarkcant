@@ -53,6 +53,7 @@ import { type Database, appendEvent } from "@clarkcant/storage";
 import { canvasCommandIntent, matchCanvasIntent, type CanvasRecall } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
+import { matchPlaceIntent } from "./place-intents.ts";
 
 /**
  * Verbs a command to the application can open with, written **with** their tone marks.
@@ -986,6 +987,8 @@ export function matchAppIntent(
   if (lens !== undefined) return { kind: "intent", intent: lens };
   const savedTool = matchSavedTool(text, options?.savedToolTargets ?? (() => []), options?.locale ?? "vi");
   if (savedTool !== undefined) return savedTool;
+  const place = matchPlaceIntent(normaliseIntentText(text), settingsTabNamed);
+  if (place !== undefined) return { kind: "intent", intent: place };
   if (!isAppCommandShaped(text)) return undefined;
   const normalised = normaliseIntentText(text);
   const locale = options?.locale ?? "vi";
