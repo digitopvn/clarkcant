@@ -218,6 +218,13 @@ test("a voice view that failed does not hold the talk, and one whose microphone 
   const asking = desktop.page.locator("[data-screens-notice='asking']");
   await expect(asking).toBeVisible();
   await expect(again, "nothing starts until the person chose").toBeVisible();
+  // Escape on that question leads back to the voice view. It answers nothing and closes nothing.
+  await asking.locator("[data-screens-here]").focus();
+  await desktop.page.keyboard.press("Escape");
+  await expect(desktop.page.locator(".cc-voice")).toBeFocused();
+  await expect(asking).toBeVisible();
+  await expect(again).toBeVisible();
+  await expect(phone.page.locator("[data-voice-state='listening']"), "the phone keeps the talk").toBeVisible();
   await asking.locator("[data-screens-here]").click();
   await expect(phone.page.locator("[data-screens-notice='moved']")).toBeVisible({ timeout: 15_000 });
   await expect(desktop.page.locator("[data-voice-state='listening']")).toBeVisible({ timeout: 15_000 });
@@ -402,6 +409,10 @@ test("a question the phone does not have in full cannot be approved there, says 
   await expect(waiting).toHaveCount(1);
   await expect(waiting).toContainText("Chưa đủ để duyệt");
   await shoot(phone.page, "phone-waiting");
+  // A question gets no number, and being told that nothing is there would be untrue.
+  await send(phone.page, "đánh số lên");
+  await expect(phone.page.getByText("Công việc và câu hỏi trong danh sách này không đánh số được")).toBeVisible();
+  await shoot(phone.page, "phone-no-numbers");
   await waiting.locator("button").tap();
   const inbox = phone.page.getByRole("dialog");
   await expect(inbox.locator("[data-held-back='true']")).toContainText("Ở đây chưa có toàn bộ lệnh");
