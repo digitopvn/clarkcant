@@ -19,6 +19,13 @@ export const trayItemsSchema = z.int().min(0).max(TRAY_ITEMS_MAX);
 export const trayPositionSchema = z.union([z.literal(-1), z.int().min(1).max(TRAY_ITEMS_MAX)]);
 export type TrayPosition = z.infer<typeof trayPositionSchema>;
 
+/** Several places at once. Below zero they are counted from the end: `-1` is the last one and `-2` the one before it. */
+export const trayPositionsSchema = z
+  .array(z.union([z.int().min(-TRAY_ITEMS_MAX).max(-1), z.int().min(1).max(TRAY_ITEMS_MAX)]))
+  .min(1)
+  .max(TRAY_ITEMS_MAX)
+  .refine((places) => new Set(places).size === places.length, { error: "the same place twice" });
+
 /**
  * What the person called it. "Ảnh thứ hai" can be the thing numbered 2 or the second of the pictures, which only the page
  * can tell apart. "Ảnh 2" (`trayNumbered`) is the number drawn on the thing.

@@ -572,6 +572,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   lời nói thường. Với phiên mở kèm `attachmentSelection`, thêm `attachmentIds`: chúng thay các tệp mà yêu cầu tiếp theo
   mang theo. Micro thường không bao giờ nhận thêm tệp theo cách này. Tin nhắn gõ và `POST /app-intents` mang cùng con số
   đó trong `trayItems`. Lệnh có `trayNumbered: true` khi vị trí được nói bằng số vẽ trên mục, “ảnh 2”.
+- `tray.remove` nêu một mục trong `trayPosition` hoặc nhiều mục trong `trayPositions`, số âm được đếm từ cuối lên. Khi có
+  `trayExcept`, đó là những mục được giữ lại, còn mọi `item` hoặc `picture` khác được bỏ ra. Ứng dụng bỏ tất cả những mục
+  đã nêu, hoặc không bỏ mục nào nếu thiếu một mục. Ứng dụng chỉ đọc `trayPosition` sẽ không thấy vị trí nào trong lệnh này
+  và phải hỏi lại là mục nào.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.

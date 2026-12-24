@@ -570,6 +570,10 @@ The origin stays with the work it started:
   number drawn on the thing, “picture 2”. On a session opened with `attachmentSelection`, add `attachmentIds`:
   they replace the files the next request takes. An ordinary microphone never gains a file this way. A typed message
   and `POST /app-intents` carry the same count as `trayItems`.
+- `tray.remove` names one thing in `trayPosition` or several in `trayPositions`, where a number below zero counts from the
+  end. With `trayExcept` those are the ones that stay, and every other `item` or `picture` goes. A client takes out all it
+  names or, when one is not there, nothing. A client that reads only `trayPosition` finds no place in such an intent and
+  must ask which thing is meant.
 - To check a code name in one selected project, include [`projectSelection`](../packages/contracts/src/composer-references.ts)
   in the local `/voice` auth frame with `version: 1`, the same `conversationId`, `projectId`, the exact indexed
   `label` and a fresh UUID `revision` for this selection. Omit attachment and website offers. Require

@@ -6,7 +6,7 @@ import { attachmentReducer, type AttachmentChip } from "../src/attachments.ts";
 import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
 import { MESSAGES_ORB_TRAY_EN, MESSAGES_ORB_TRAY_VI } from "../src/i18n/messages-orb-tray.ts";
 import { orbAnswer } from "../src/orb-tray/orb-answer.tsx";
-import { rememberTray, rowsMeant, rowsWhenSaid, sourceApps, trayRows, type DrawnTray } from "../src/orb-tray/tray-rows.ts";
+import { rememberTray, rowsMeant, rowsWhenSaid, severalMeant, sourceApps, trayRows, type DrawnTray } from "../src/orb-tray/tray-rows.ts";
 
 const chip = (id: string, over: Partial<AttachmentChip> = {}): AttachmentChip => ({ id, filename: `${id}.png`, mime: "image/png", sizeBytes: 10, state: "ready", attachmentId: `att_${id}`, ...over });
 const ref = (handle: string, over: object = {}): DesktopContextRef =>
@@ -45,6 +45,25 @@ describe("what the tray holds", () => {
     expect(meant({ trayPosition: 2, trayThing: "picture", trayNumbered: true }, trayRows([chip("a"), chip("pdf", { mime: "application/pdf" })], []))).toEqual(["pdf"]);
     expect(meant({ trayPosition: 2, trayThing: "picture" }, trayRows([chip("a"), chip("b")], []))).toEqual(["b"]);
     expect(meant({ trayPosition: 2, trayThing: "picture" }, trayRows([chip("a"), chip("pdf", { mime: "application/pdf" })], []))).toEqual([]);
+  });
+
+  it("takes several by their numbers or by their order, all of them or none, and never guesses between the two", () => {
+    const [text, a, b, c] = [chip("text", { mime: "text/plain" }), chip("a"), chip("b"), chip("c")];
+    const meant = (command: Parameters<typeof severalMeant>[1], ...chips: AttachmentChip[]) => {
+      const rows = severalMeant(trayRows(chips, []), command);
+      return Array.isArray(rows) ? rows.map(({ key }: { key: string }) => key) : rows;
+    };
+    const numbered = { trayThing: "picture", trayNumbered: true } as const;
+    expect(meant({ trayPositions: [2, 3], ...numbered }, a!, b!, c!)).toEqual(["b", "c"]);
+    expect(meant({ trayPositions: [2, 3], ...numbered }, text!, a!, b!, c!)).toEqual(["a", "b"]);
+    expect(meant({ trayPositions: [2, 9], ...numbered }, a!, b!, c!)).toBeUndefined();
+    expect(meant({ trayPositions: [1, 3], trayThing: "item" }, text!, a!, b!)).toEqual(["text", "b"]);
+    // A 1 on a text, and a first and a second picture beside it.
+    expect(meant({ trayPositions: [1, 2], ...numbered }, text!, a!, b!)).toBe("unclear");
+    expect(meant({ trayPositions: [1, 2], trayThing: "picture" }, text!, a!, b!)).toEqual(["a", "b"]);
+    expect(meant({ trayPositions: [2, 3], trayThing: "picture" }, text!, a!, b!, c!)).toBe("unclear");
+    expect(meant({ trayPositions: [-1, -2], trayThing: "picture" }, a!, b!, text!)).toEqual(["b", "a"]);
+    expect(meant({ trayPositions: [-1, -2], trayThing: "item" }, a!, b!, text!)).toEqual(["text", "b"]);
   });
 
   it("does not count or number files that were refused in a crowd", () => {
@@ -115,6 +134,16 @@ describe("a tray command", () => {
     const host = { tray: async (command: unknown) => (asked.push(command), "Đã bỏ") } as unknown as AppIntentHost;
     expect(await runAppIntent(decision({ kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }), host)).toEqual({ ran: true, say: "Đã bỏ" });
     expect(asked).toEqual([{ kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }]);
+  });
+
+  it("carries several places as they are, and one from before several could be named is asked which it means", async () => {
+    const asked: Record<string, unknown>[] = [];
+    const host = { tray: async (command: Record<string, unknown>) => (asked.push(command), "Đã bỏ") } as unknown as AppIntentHost;
+    await runAppIntent(decision({ kind: "tray.remove", trayPositions: [2, 3], trayExcept: "item", trayThing: "picture" }), host);
+    expect(asked).toEqual([{ kind: "tray.remove", trayPositions: [2, 3], trayExcept: "item", trayThing: "picture" }]);
+    // Such a page reads only `trayPosition`, and takes something out unasked only where the tray holds a single thing.
+    const before = { trayPosition: (asked[0] as { trayPosition?: 1 }).trayPosition, trayThing: "picture" } as const;
+    expect(rowsMeant(trayRows([chip("a"), chip("b"), chip("c")], []), before)).toEqual([]);
   });
 
   it("is refused in words where there is no tray, and when an agent asks", async () => {

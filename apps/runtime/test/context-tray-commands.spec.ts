@@ -66,6 +66,19 @@ describe("a typed command about the context tray", () => {
     }
   });
 
+  it("reads several places in one sentence, and refuses them all when one is not there", async () => {
+    expect((await type("bỏ ảnh 2 và 3", { trayItems: 4 })).body).toMatchObject({
+      appIntent: { kind: "intent", readBack: expect.stringContaining("bỏ ảnh 2 và 3"), intent: { kind: "tray.remove", trayPositions: [2, 3], trayThing: "picture", trayNumbered: true } },
+    });
+    expect((await type("bỏ hết trừ ảnh đầu", { trayItems: 4 })).body).toMatchObject({
+      appIntent: { kind: "intent", intent: { kind: "tray.remove", trayPositions: [1], trayExcept: "item" } },
+    });
+    expect((await type("bỏ ảnh 2 và 9", { trayItems: 4 })).body).toMatchObject({ appIntent: { kind: "refused" } });
+    expect((await post("/app-intents", { kind: "tray.remove", trayPositions: [2, 3], source: "click", conversationId })).body).toMatchObject({
+      decision: { kind: "intent", intent: { kind: "tray.remove", trayPositions: [2, 3] } },
+    });
+  });
+
   it("answers /tray like the sentence, and through /app-intents for a sentence typed during a reply", async () => {
     expect((await type("/tray remove 2", { trayItems: 4 })).body).toMatchObject({
       appIntent: { kind: "intent", intent: { kind: "tray.remove", trayPosition: 2, trayThing: "item" } },
@@ -82,6 +95,8 @@ describe("a typed command about the context tray", () => {
       expect(JSON.stringify(asked.body), source).not.toContain('"tray.clear"');
       const named = await post("/app-intents", { kind: "tray.attach", source, conversationId });
       expect(JSON.stringify(named.body), source).not.toContain('"kind":"intent"');
+      const several = await post("/app-intents", { kind: "tray.remove", trayPositions: [1, 2], source, conversationId });
+      expect(JSON.stringify(several.body), source).not.toContain('"kind":"intent"');
     }
   });
 });

@@ -1,4 +1,6 @@
-import { foldRecallText, TRAY_ITEMS_MAX, type AppIntent, type AppIntentLocale } from "@clarkcant/contracts";
+import { foldRecallText, type AppIntent, type AppIntentLocale } from "@clarkcant/contracts";
+
+import { asTrayPlaces, foldPlaces, onePlace, own, placeOf, severalPlaces } from "./tray-places.ts";
 
 /**
  * What a sentence or a `/tray` command asks of the context tray.
@@ -13,15 +15,15 @@ export type TrayMatch = { kind: "intent"; intent: AppIntent } | { kind: "refused
 
 const words = (list: string): ReadonlySet<string> => new Set(list.split("|"));
 
-const POLITE_BEFORE = /^(?:(?:clark oi|clark|nay clark|hey clark|please|giup toi|hay|lam on|can you|could you) )+/;
-const POLITE = /(?: (?:giup toi|cho toi|di|nhe|nha|please|for me))+$/;
+const POLITE_BEFORE = /^(?:(?:clark oi|clark|nay clark|hey clark|please|giup toi|giup minh|hay|lam on|can you|could you|would you) )+/;
+const POLITE = /(?: (?:giup toi|giup minh|giup tui|cho toi|cho minh|cho tui|luon|voi|di|nhe|nha|a|please|for me|now))+$/;
 /** "… khỏi khay", "… from the tray": the tray is named. */
 const NAMED = / (?:(?:ra )?khoi khay|trong khay|o khay|cua khay|vao khay|out of the tray|from the tray|off the tray|in the tray|to the tray|in my tray|from my tray)$/;
 const TO_MESSAGE = / (?:vao tin nhan(?: nay)?|to (?:my|the|this) message|with (?:my|the|this) message)$/;
 
 const ALL = words(
-  "het|tat ca|toan bo|het anh|tat ca anh|het cac anh|tat ca cac anh|het cac anh nay|tat ca cac anh nay|tat ca may anh nay|may anh nay|may tam nay|may cai nay|may muc nay|may tep nay|nhung anh nay|nhung cai nay|nhung muc nay|cac anh nay|cac muc nay|" +
-    "all|all of them|all of these|them|them all|these|everything|it all|all the pictures|all pictures|these pictures|these images|these files|these screenshots|these photos|those",
+  "het|tat ca|toan bo|moi thu|tat ca moi thu|het anh|tat ca anh|tat ca hinh|het cac anh|tat ca cac anh|het cac anh nay|tat ca cac anh nay|tat ca may anh nay|may anh nay|may tam nay|may cai nay|may muc nay|may tep nay|nhung anh nay|nhung cai nay|nhung muc nay|cac anh nay|cac muc nay|" +
+    "all|all of them|all of these|them|them all|these|everything|it all|all the pictures|all pictures|all of the pictures|every picture|all the images|all images|all the photos|all photos|these pictures|these images|these files|these screenshots|these photos|those",
 );
 
 const ENGLISH = /^(?:unpin|pin|attach|take out|remove|drop|delete|leave out|get rid of|don t use|do not use) /;
@@ -31,7 +33,7 @@ const VERBS: readonly (readonly [TrayIntent, RegExp])[] = [
   ["tray.unpin", /^(?:bo ghim|go ghim|thoi ghim|unpin) (.+)$/],
   ["tray.pin", /^(?:ghim|pin) (.+)$/],
   ["tray.attach", /^(?:dinh kem|gui kem|attach) (.+)$/],
-  ["tray.remove", /^(?:bo ra|bo|xoa|go|loai|lay ra|dung dung|take out|remove|drop|delete|leave out|get rid of|don t use|do not use) (.+)$/],
+  ["tray.remove", /^(?:bo ra|bo bot|bo luon|bo|xoa bot|xoa luon|xoa|go|loai|lay ra|dung dung|take out|remove|drop|delete|leave out|get rid of|don t use|do not use) (.+)$/],
 ];
 
 /** "Keep the first one" answers a question of Clark's more often than it is about the tray, so it is only when the tray is named. */
@@ -43,25 +45,6 @@ const CLEAR_TRAY = words(
 );
 const CLEAR = words("clear all|clear them all|clear everything|clear these");
 
-const ORDINALS: Readonly<Record<string, number>> = {
-  "dau tien": 1, dau: 1, "thu nhat": 1, "thu hai": 2, "thu nhi": 2, "thu ba": 3, "thu tu": 4, "thu bon": 4,
-  "thu nam": 5, "thu sau": 6, "thu bay": 7, "thu tam": 8, "thu chin": 9, "thu muoi": 10,
-  cuoi: -1, "cuoi cung": -1, "sau cung": -1,
-  first: 1, second: 2, third: 3, fourth: 4, fifth: 5, sixth: 6, seventh: 7, eighth: 8, ninth: 9, tenth: 10, last: -1,
-};
-const NUMBERS: Readonly<Record<string, number>> = {
-  mot: 1, hai: 2, ba: 3, bon: 4, nam: 5, sau: 6, bay: 7, tam: 8, chin: 9, muoi: 10,
-  one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10,
-};
-const PICTURE = "(?:tam anh|tam hinh|buc anh|buc hinh|hinh anh|anh chup|anh|hinh|tam|picture|image|photo|screenshot)";
-const ITEM = "(?:muc|cai|tep|file|doan chu|item|thing|one|text)";
-/** "ảnh thứ hai", "mục số 2", "picture 2". */
-const NAME_FIRST = new RegExp(`^(?:(${PICTURE})|${ITEM}) (?:so |number |no )?(.+)$`);
-/** "the second picture", "2nd one", "the last". */
-const PLACE_FIRST = new RegExp(`^(?:the )?(\\S+)(?: (?:(${PICTURE})|${ITEM}))?$`);
-
-const own = <Value>(table: Readonly<Record<string, Value>>, key: string): Value | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
-
 /**
  * How the words that fold onto a command's are written with their marks: "bỏ anh Hai", "bỏ ảnh sau" and "bỏ hình nấm" are
  * about a person, the next picture and a mushroom, and none of them about a place in the tray.
@@ -70,6 +53,7 @@ const WRITTEN: Readonly<Record<string, readonly string[]>> = {
   anh: ["ảnh"], hinh: ["hình"], tam: ["tấm", "tám"], buc: ["bức"], muc: ["mục"], cai: ["cái"], tep: ["tệp"], thu: ["thứ"], so: ["số"],
   dau: ["đầu"], tien: ["tiên"], cuoi: ["cuối"], nhat: ["nhất"], nhi: ["nhì"], ba: ["ba"], tu: ["tư"], bon: ["bốn"], nam: ["năm"], sau: ["sáu"],
   bay: ["bảy"], chin: ["chín"], muoi: ["mười"], mot: ["một"], bo: ["bỏ", "bộ"], go: ["gỡ"], loai: ["loại"], het: ["hết"],
+  va: ["và"], tru: ["trừ"], den: ["đến"],
 };
 
 /** Whether a sentence written with its marks has one of these words with other marks, which makes it another word. */
@@ -83,42 +67,35 @@ function saysAnotherWord(text: string): boolean {
   });
 }
 
-function numberOf(said: string): number | undefined {
-  const digits = said.replace(/^thu (?=\d)/, "").replace(/^(\d+)(?:st|nd|rd|th)$/, "$1");
-  if (!/^\d{1,2}$/.test(digits)) return own(ORDINALS, said) ?? own(NUMBERS, said);
-  const value = Number(digits);
-  return value >= 1 && value <= TRAY_ITEMS_MAX ? value : undefined;
+/** "Hết trừ ảnh đầu", "everything except pictures 1 and 3". */
+const EXCEPT = /^(.+?) (?:ngoai tru|chi tru|tru|except for|except|apart from|other than|but) (.+?)(?: ra)?$/;
+/** "Giữ ảnh đầu, bỏ hết còn lại", "keep the first one and remove the rest". */
+const KEEP_THEN_REST = /^(?:chi )?(?:giu lai|giu|keep)(?: only)? (.+?)(?: va| roi| and)? (?:bo|xoa|go|remove|drop|delete)(?: di)?(?: het| tat ca)?(?: (?:phan )?con lai| (?:may|nhung|cac) (?:cai|anh|muc) (?:kia|khac|con lai)| the rest| the others| all the others| everything else)$/;
+/** Said of the tray by name: "chỉ giữ ảnh đầu trong khay". */
+const KEEP_ONLY = /^(?:chi giu lai|chi giu|keep only|only keep|just keep) (.+)$/;
+const PICTURES = /(?:^| )(?:anh|hinh|tam|pictures?|images|photos|screenshots)(?: |$)/;
+
+/** What the words name stays, and everything else, or every other picture, is taken out. */
+function allBut(kept: string, goes: "picture" | "item", english: boolean): AppIntent | undefined {
+  const named = onePlace(kept, english) ?? severalPlaces(kept, { english });
+  return named === undefined ? undefined : { kind: "tray.remove", ...asTrayPlaces(named, goes) };
 }
 
-/** Which thing the words mean, whether it was called a picture, and whether by a number, "ảnh 2", and not "ảnh thứ hai". */
-function placeIn(said: string, english: boolean): Pick<AppIntent, "trayPosition" | "trayThing" | "trayNumbered"> | undefined {
-  const [, picture, place = ""] = NAME_FIRST.exec(said) ?? [];
-  const named = numberOf(place);
-  if (named !== undefined) {
-    if (picture === undefined) return { trayPosition: named, trayThing: "item" };
-    const numbered = /^\d+$/.test(place) || own(NUMBERS, place) !== undefined;
-    return { trayPosition: named, trayThing: "picture", ...(numbered ? { trayNumbered: true } : {}) };
-  }
-  // English puts the place first. "Bỏ đầu" and "go first" name no thing at all.
-  if (!english) return undefined;
-  const [, ordinal = "", thing] = PLACE_FIRST.exec(said) ?? [];
-  // A bare number is not a place: "bỏ hai" says nothing about the second thing. "The second" and "2nd" do.
-  if (own(ORDINALS, ordinal) === undefined && !/^\d+(?:st|nd|rd|th)$/.test(ordinal)) return undefined;
-  const asked = numberOf(ordinal);
-  return asked === undefined ? undefined : { trayPosition: asked, trayThing: thing === undefined ? "item" : "picture" };
-}
-
-/** What the words after a verb are about: everything, one place, or neither, which makes the sentence no command. */
+/** What the words after a verb are about: everything, one thing, several of them, or none, which makes the sentence no command. */
 function about(kind: TrayIntent, said: string, english: boolean): AppIntent | undefined {
   if (ALL.has(said)) return kind === "tray.remove" ? { kind: "tray.clear" } : { kind };
-  const place = placeIn(said, english);
-  return place === undefined ? undefined : { kind, ...place };
+  const [, all = "", kept] = (kind === "tray.remove" && EXCEPT.exec(said)) || [];
+  if (kept !== undefined) return ALL.has(all) ? allBut(kept, PICTURES.test(all) ? "picture" : "item", english) : undefined;
+  const named = onePlace(said, english) ?? (kind === "tray.remove" ? severalPlaces(said, { english }) : undefined);
+  return named === undefined ? undefined : { kind, ...asTrayPlaces(named) };
 }
 
 /** The answer to a tray command, given how many things the page said its tray holds. */
 function answer(intent: AppIntent, items: number | undefined, locale: AppIntentLocale): TrayMatch {
   if (items === 0) return { kind: "refused", say: locale === "en" ? "There is nothing in the tray." : "Trong khay chưa có gì." };
-  if (items !== undefined && intent.trayPosition !== undefined && intent.trayPosition > items) {
+  const furthest = Math.max(intent.trayPosition ?? 0, ...(intent.trayPositions ?? []).map(Math.abs));
+  // One thing cannot be all but itself, and a page from before several could be named would take it out.
+  if (items !== undefined && (furthest > items || (items === 1 && intent.trayExcept !== undefined))) {
     const count = String(items);
     return {
       kind: "refused",
@@ -135,7 +112,8 @@ function answer(intent: AppIntent, items: number | undefined, locale: AppIntentL
 export function matchTrayIntent(text: string, items: number | undefined, locale: AppIntentLocale): TrayMatch | undefined {
   if (text.length > 120) return undefined;
   if (saysAnotherWord(text)) return undefined;
-  const sentence = foldRecallText(text).replace(POLITE_BEFORE, "").replace(POLITE, "");
+  const sentence = foldPlaces(text)?.replace(POLITE_BEFORE, "").replace(POLITE, "").replace(/ va$/, "");
+  if (sentence === undefined) return undefined;
   if (CLEAR_TRAY.has(sentence)) return answer({ kind: "tray.clear" }, items, locale);
   const named = NAMED.test(sentence);
   if (!named && (items ?? 0) === 0) return undefined;
@@ -144,13 +122,18 @@ export function matchTrayIntent(text: string, items: number | undefined, locale:
     .replace(NAMED, (tail) => (tail === " out of the tray" ? " out" : ""))
     .replace(TO_MESSAGE, "")
     .replace(/^take (?!out )(.+) out$/, "take out $1")
-    .replace(/^lay (?!ra )(.+) ra$/, "lay ra $1")
-    .replace(KEEP, named ? "pin " : "$&");
+    .replace(/^lay (?!ra )(.+) ra$/, "lay ra $1");
   if (CLEAR.has(said)) return answer({ kind: "tray.clear" }, items, locale);
+  const stays = KEEP_THEN_REST.exec(said)?.[1] ?? (named ? KEEP_ONLY.exec(said)?.[1] : undefined);
+  if (stays !== undefined) {
+    const intent = allBut(stays, "item", /^(?:keep|only|just) /.test(said));
+    return intent === undefined ? undefined : answer(intent, items, locale);
+  }
+  const command = named ? said.replace(KEEP, "pin ") : said;
   for (const [kind, shape] of VERBS) {
-    const rest = shape.exec(said)?.[1];
+    const rest = shape.exec(command)?.[1];
     if (rest === undefined) continue;
-    const intent = about(kind, rest, ENGLISH.test(said));
+    const intent = about(kind, rest, ENGLISH.test(command));
     return intent === undefined ? undefined : answer(intent, items, locale);
   }
   return undefined;
@@ -173,16 +156,19 @@ const COMMANDS: Readonly<Record<string, TrayIntent>> = {
 /** `/tray clear`, `/tray remove 2`, `/tray pin`. Anything else says what can follow it. */
 export function trayCommandIntent(argument: string, items: number | undefined, locale: AppIntentLocale): TrayMatch {
   const typed = foldRecallText(argument).split(" ");
-  const trayPosition = numberOf(typed.at(-1) ?? "");
+  const trayPosition = placeOf(typed.at(-1) ?? "");
   const kind = own(COMMANDS, (trayPosition === undefined ? typed : typed.slice(0, -1)).join(" "));
   if (kind !== undefined && (trayPosition === undefined ? kind !== "tray.remove" : kind !== "tray.clear")) {
     return answer({ kind, ...(trayPosition === undefined ? {} : { trayPosition, trayThing: "item" }) }, items, locale);
   }
+  const several = /^(?:remove|bo) (.+)$/.exec(foldPlaces(argument) ?? "")?.[1];
+  const named = several === undefined ? undefined : severalPlaces(several, { english: true, bare: true });
+  if (named !== undefined) return answer({ kind: "tray.remove", ...asTrayPlaces(named) }, items, locale);
   return {
     kind: "refused",
     say:
       locale === "en"
-        ? "Type /tray attach, /tray remove 2, /tray pin 1, /tray unpin or /tray clear."
-        : "Gõ /tray attach, /tray remove 2, /tray pin 1, /tray unpin hoặc /tray clear.",
+        ? "Type /tray attach, /tray remove 2, /tray remove 2 3, /tray pin 1, /tray unpin or /tray clear."
+        : "Gõ /tray attach, /tray remove 2, /tray remove 2 3, /tray pin 1, /tray unpin hoặc /tray clear.",
   };
 }

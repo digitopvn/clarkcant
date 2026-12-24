@@ -292,6 +292,8 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
     ...(request.savedToolSource === undefined ? {} : { savedToolSource: request.savedToolSource }),
     ...(request.trayPosition === undefined ? {} : { trayPosition: request.trayPosition }),
+    ...(request.trayPositions === undefined ? {} : { trayPositions: request.trayPositions }),
+    ...(request.trayExcept === undefined ? {} : { trayExcept: request.trayExcept }),
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };

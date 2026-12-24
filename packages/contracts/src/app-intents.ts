@@ -25,7 +25,7 @@
 
 import { z } from "zod";
 
-import { TRAY_INTENT_KINDS, trayItemsSchema, trayPositionSchema, trayThingSchema, type TrayPosition, type TrayThing } from "./context-tray.ts";
+import { TRAY_INTENT_KINDS, trayItemsSchema, trayPositionSchema, trayPositionsSchema, trayThingSchema, type TrayPosition, type TrayThing } from "./context-tray.ts";
 import { lensIdSchema, lensNumbersSchema, sayNumbers } from "./context-lens.ts";
 import { capabilityRefSchema } from "./grants.ts";
 import { NOTICE_DISMISS_UNDO_WINDOW_MS, type NoticeOperationId, inboxTargetSchema, noticeOperationIdSchema } from "./inbox.ts";
@@ -328,6 +328,13 @@ export const appIntentSchema = z
      * attaching and pinning are about everything they can be about.
      */
     trayPosition: trayPositionSchema.optional(),
+    /**
+     * Carried only by `tray.remove`, in place of `trayPosition`: several things at once, "bỏ ảnh 2 và 3". A page from before
+     * this reads a removal that names no place, and asks which one. One thing is therefore always said as `trayPosition`.
+     */
+    trayPositions: trayPositionsSchema.optional(),
+    /** These are the ones that stay, "bỏ hết trừ ảnh đầu", and this is what goes: every other thing, or every other picture. */
+    trayExcept: trayThingSchema.optional(),
     trayThing: trayThingSchema.optional(),
     /** The place was said as the number drawn on the thing: "ảnh 2", not "ảnh thứ hai". */
     trayNumbered: z.literal(true).optional(),
@@ -336,11 +343,15 @@ export const appIntentSchema = z
     message: "only a tray command about one thing may say which one",
     path: ["trayPosition"],
   })
-  .refine((intent) => intent.kind !== "tray.remove" || intent.trayPosition !== undefined, {
-    message: "tray.remove must say which thing to take out",
+  .refine((intent) => intent.kind !== "tray.remove" || (intent.trayPosition === undefined) !== (intent.trayPositions === undefined), {
+    message: "tray.remove must say which thing to take out, or which things",
     path: ["trayPosition"],
   })
-  .refine((intent) => intent.trayPosition !== undefined || (intent.trayThing === undefined && intent.trayNumbered === undefined), {
+  .refine((intent) => (intent.kind === "tray.remove" && (intent.trayPositions?.length ?? 0) > (intent.trayExcept === undefined ? 1 : 0)) || (intent.trayPositions ?? intent.trayExcept) === undefined, {
+    message: "only tray.remove may name several things, and one thing goes in trayPosition",
+    path: ["trayPositions"],
+  })
+  .refine((intent) => (intent.trayPosition ?? intent.trayPositions) !== undefined || (intent.trayThing === undefined && intent.trayNumbered === undefined), {
     message: "what a thing in the tray is called goes with its place",
     path: ["trayThing"],
   })
@@ -753,7 +764,10 @@ function describeAppIntentVi(intent: AppIntent): string {
     case "tray.attach":
       return intent.trayPosition === undefined ? "Tôi đính kèm những gì đang có trong khay nhé." : `Tôi đính kèm ${trayPlace(intent, "vi")} nhé.`;
     case "tray.remove":
-      return `Tôi bỏ ${trayPlace(intent, "vi")} khỏi khay nhé. Tệp gốc vẫn nguyên.`;
+      if (intent.trayExcept !== undefined) return `Tôi bỏ hết ${intent.trayExcept === "picture" ? "ảnh " : ""}khỏi khay, trừ ${trayPlaces(intent, "vi")} nhé. Các tệp gốc vẫn nguyên.`;
+      return intent.trayPositions === undefined
+        ? `Tôi bỏ ${trayPlace(intent, "vi")} khỏi khay nhé. Tệp gốc vẫn nguyên.`
+        : `Tôi bỏ ${trayPlaces(intent, "vi")} khỏi khay nhé. Các tệp gốc vẫn nguyên.`;
     case "tray.clear":
       return "Tôi dọn trống khay nhé. Các tệp gốc vẫn nguyên.";
     case "tray.pin":
@@ -780,9 +794,33 @@ function trayPlace(
   if (trayPosition === -1) return locale === "en" ? `the last ${thing}` : `${thing} cuối`;
   const place = String(trayPosition);
   if (trayThing === "item" || trayNumbered === true) return `${thing} ${place}`;
-  if (locale === "vi") return `${thing} thứ ${place}`;
-  const tail = trayPosition % 100 >= 11 && trayPosition % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][trayPosition % 10] ?? "th");
-  return `the ${place}${tail} ${thing}`;
+  if (trayPosition === 1) return locale === "en" ? `the first ${thing}` : `${thing} đầu tiên`;
+  return locale === "vi" ? `${thing} thứ ${place}` : `the ${nth(trayPosition)} ${thing}`;
+}
+
+const nth = (place: number): string => `${String(place)}${place % 100 >= 11 && place % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][place % 10] ?? "th")}`;
+
+/** "Ảnh 2 và 3", "2 ảnh cuối", "the first 2 pictures": several places, said as one thing where they are one. */
+function trayPlaces(
+  { trayPositions = [], trayThing = "item", trayNumbered }: Pick<AppIntent, "trayPositions" | "trayThing" | "trayNumbered">,
+  locale: AppIntentLocale,
+): string {
+  const [only = 1, ...more] = trayPositions;
+  if (more.length === 0 && only >= -1) return trayPlace({ trayPosition: only as TrayPosition, trayThing, trayNumbered }, locale);
+  const thing = locale === "en" ? `${trayThing}s` : trayThing === "picture" ? "ảnh" : "mục";
+  const count = trayPositions.length;
+  const inOrder = trayPositions.map(Math.abs).sort((a, b) => a - b).every((place, index) => place === index + 1);
+  if (inOrder && trayPositions.every((place) => place < 0)) return locale === "en" ? `the last ${String(count)} ${thing}` : `${String(count)} ${thing} cuối`;
+  if (trayPositions.every((place) => place > 0)) {
+    if (trayThing === "item" || trayNumbered === true) return `${thing} ${sayNumbers(trayPositions, locale)}`;
+    if (inOrder) return locale === "en" ? `the first ${String(count)} ${thing}` : `${String(count)} ${thing} đầu`;
+  }
+  const each = trayPositions.map((place) => {
+    if (place >= -1) return trayPlace({ trayPosition: place as TrayPosition, trayThing, trayNumbered }, locale);
+    return locale === "en" ? `the ${nth(-place)} ${trayThing} from the end` : `${thing} thứ ${String(-place)} từ cuối lên`;
+  });
+  const end = each.pop() ?? "";
+  return each.length === 0 ? end : `${each.join(", ")} ${locale === "en" ? "and" : "và"} ${end}`;
 }
 
 /** The English translation of `describeAppIntentVi`, kind for kind, same structure. */
@@ -902,7 +940,10 @@ function describeAppIntentEn(intent: AppIntent): string {
     case "tray.attach":
       return intent.trayPosition === undefined ? "Attaching what is in the tray." : `Attaching ${trayPlace(intent, "en")}.`;
     case "tray.remove":
-      return `Taking ${trayPlace(intent, "en")} out of the tray. The original file is untouched.`;
+      if (intent.trayExcept !== undefined) return `Taking ${intent.trayExcept === "picture" ? "every picture" : "everything"} out of the tray except ${trayPlaces(intent, "en")}. The original files are untouched.`;
+      return intent.trayPositions === undefined
+        ? `Taking ${trayPlace(intent, "en")} out of the tray. The original file is untouched.`
+        : `Taking ${trayPlaces(intent, "en")} out of the tray. The original files are untouched.`;
     case "tray.clear":
       return "Emptying the tray. The original files are untouched.";
     case "tray.pin":
@@ -1039,6 +1080,9 @@ export const appIntentRequestSchema = z
     trayItems: trayItemsSchema.optional(),
     /** Carried so a press in the tray can say which thing it is about. */
     trayPosition: trayPositionSchema.optional(),
+    /** The same for several things, and for everything but these. */
+    trayPositions: trayPositionsSchema.optional(),
+    trayExcept: trayThingSchema.optional(),
     /** The mini-app the person has open or selected, which is what "save this as a tool" is about. Nothing else reads it. */
     openMiniApp: openMiniAppSchema.optional(),
     conversationId: z.string().min(1).max(128).optional(),
