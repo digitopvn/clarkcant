@@ -33,7 +33,7 @@ const AGY_MINIMUM = "1.5.30";
  * both and beside them. It puts `antigravity-cli/bin` first on the path of every command it runs, writes its own
  * `agentapi` there before the first one, and unpacks its own skills and plugins into `antigravity-cli/builtin` as it
  * starts; a command fails when `agentapi` cannot be written. `cli-server.json` is how to reach an `agy` the person has
- * open, and `oauth_creds.json` is the sign-in of Gemini CLI.
+ * open; `oauth_creds.json` is the sign-in of Gemini CLI, and `.env` is where Gemini CLI lets a person keep its key.
  */
 const SETTINGS: AgentSettings = {
   folder: ".gemini",
@@ -49,7 +49,7 @@ const SETTINGS: AgentSettings = {
   ],
   outOfSight: [],
   refilled: ["antigravity-cli/bin", "antigravity-cli/builtin"],
-  hidden: ["antigravity-cli/cli-server.json", "oauth_creds.json"],
+  hidden: ["antigravity-cli/cli-server.json", "oauth_creds.json", ".env"],
 };
 
 /** A request past this without an answer means the server is not going to give one. A turn has no such limit. */

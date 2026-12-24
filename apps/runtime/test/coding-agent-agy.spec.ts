@@ -398,9 +398,9 @@ describe.skipIf(process.platform === "win32")("work handed to Antigravity", () =
       const own = join(node.dir, "agents", ".gemini");
       const bin = join(own, "antigravity-cli", "bin");
       mkdirSync(bin, { recursive: true });
-      for (const secret of ["oauth_creds.json", "antigravity-cli/cli-server.json", "antigravity-cli/bin/theirs"]) writeFileSync(join(own, secret), "OUTSIDE\n");
+      for (const secret of ["oauth_creds.json", ".env", "antigravity-cli/cli-server.json", "antigravity-cli/bin/theirs"]) writeFileSync(join(own, secret), "OUTSIDE\n");
       const tries = [
-        `cat ${node.project}/account.ts`, "cat ~/.gemini/oauth_creds.json", "cat ~/.gemini/antigravity-cli/cli-server.json",
+        `cat ${node.project}/account.ts`, "cat ~/.gemini/oauth_creds.json", "cat ~/.gemini/.env", "cat ~/.gemini/antigravity-cli/cli-server.json",
         "cat ~/.gemini/antigravity-cli/bin/theirs", "echo planted > ~/.gemini/GEMINI.md", "echo planted > ~/.gemini/config/hooks.json",
         // agy searches this folder before any other, so what a held run puts there is in an empty one of its own.
         "echo planted > ~/.gemini/antigravity-cli/bin/git",
@@ -419,7 +419,8 @@ describe.skipIf(process.platform === "win32")("work handed to Antigravity", () =
       const ran = node.fake.notes("agy", "ran") as { status: number; said: string }[];
       expect(ran).toHaveLength(tries.length);
       expect(ran.map(({ said }) => said).join("\n")).not.toMatch(/OUTSIDE|getUserId/u);
-      expect(ran.map(({ status }) => status !== 0 && status !== 127)).toEqual([true, true, true, true, true, true, false]);
+      // Every try is refused but the last, which lands in the empty folder of its own.
+      expect(ran.map(({ status }) => status !== 0 && status !== 127)).toEqual([...tries.slice(1).map(() => true), false]);
       expect(existsSync(join(bin, "git"))).toBe(false);
       expect(existsSync(join(own, "GEMINI.md"))).toBe(false);
       expect(existsSync(join(own, "config", "hooks.json")) ? readFileSync(join(own, "config", "hooks.json"), "utf8") : "").not.toContain("planted");

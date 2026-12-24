@@ -49,6 +49,15 @@ describe("the coding agents in Settings", () => {
     expect(pressed(draw(none, "everything"))).toBe("restricted");
   });
 
+  it("says that an agent with no limits of its own starts with full access only where it cannot be held", () => {
+    const one = (held: object) => draw(codingAgentsResponseSchema.parse({ ...answer, agents: [agent("rt_one", "Agent One", "available", "2.1.0", held)] }), "restricted");
+    const unheld = { restricted: false, ownCopy: false, needsHold: true };
+    expect(one(unheld)).toContain(CATALOGS.en["settings.control.agents.held.full-only"]);
+    const linked = CATALOGS.en["settings.control.agents.held.full-only-linked"].replace("{names}", "rules");
+    expect(one({ ...unheld, linkedSettings: ["rules"] })).toContain(linked);
+    expect(one({ restricted: true, ownCopy: true, needsHold: true })).toContain(CATALOGS.en["settings.control.agents.held.all"]);
+  });
+
   it("says what each choice lets an agent reach before one is made", () => {
     const html = draw(none, "restricted");
     for (const value of ["restricted", "own-copy", "full-access"]) expect(html).toContain(`data-agent-reach="${value}"`);
