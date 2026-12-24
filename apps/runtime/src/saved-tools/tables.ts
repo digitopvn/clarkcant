@@ -70,6 +70,16 @@ export function tablesFor(composition: Pick<SurfaceCompositionSpec, "sections" |
   };
 }
 
+/** What parts report when a row of theirs is chosen: the names of rows. */
+const ROWS_CHOSEN: ReadonlySet<string> = new Set(["rowIds", "selectedId", "selected"]);
+
+/** The tables an expression finds one row of by its name. */
+function lookedUp(expression: CompositionExpression): string[] {
+  if (expression === null || typeof expression !== "object") return [];
+  if ("lookup" in expression) return [expression.lookup.table];
+  return "op" in expression ? expression.args.flatMap(lookedUp) : [];
+}
+
 /** The columns of each table something depends on: a formula, a total, a name, a place, a stretch of time, a filter. */
 export function columnsNeeded(composition: SurfaceCompositionSpec): Map<string, Set<string>> {
   const needed = new Map((composition.data?.tables ?? []).map((table) => [table.key, new Set<string>()]));
@@ -85,10 +95,13 @@ export function columnsNeeded(composition: SurfaceCompositionSpec): Map<string, 
     for (const expression of calculations(table)) {
       const reads = expressionReads(expression);
       need(table.key, ...reads.fields);
+      if (reads.fields.includes(ROW_ID_FIELD)) named(table.key);
       for (const read of reads.tables) {
         need(read.table, read.field);
-        if (read.table !== table.key) named(read.table);
+        // Adding a table up needs no names; finding one of its rows by name does.
+        if (read.field === ROW_ID_FIELD) named(read.table);
       }
+      for (const key of lookedUp(expression)) if (key !== table.key) named(key);
     }
     for (const total of table.totals ?? []) need(table.key, total.of);
     for (const follows of table.follows ?? []) {
@@ -98,6 +111,14 @@ export function columnsNeeded(composition: SurfaceCompositionSpec): Map<string, 
     }
     const { label, place, interval } = table.roles ?? {};
     need(table.key, label, place?.longitude, place?.latitude, interval?.duration, interval?.start);
+  }
+  const tablesOf = (sectionId: string): string[] => composition.sections.find((section) => section.sectionId === sectionId)?.rowsFrom?.tables ?? [];
+  // Rows chosen in one table can narrow another by the column that says which of them it means.
+  for (const feed of composition.graph?.feed ?? []) {
+    if (feed.op !== "filter-equals" || feed.field === ROW_ID_FIELD) continue;
+    for (const rule of composition.graph?.on ?? []) {
+      if (rule.steps.some((step) => "field" in step && step.key === feed.key && ROWS_CHOSEN.has(step.field ?? ""))) for (const key of tablesOf(rule.sectionId)) named(key);
+    }
   }
   for (const section of composition.sections) {
     const compared = (composition.graph?.feed ?? []).flatMap((feed) => ((feed.op === "filter-equals" || feed.op === "filter-range") && feed.sectionId === section.sectionId ? [feed.field] : []));

@@ -464,4 +464,69 @@ describe("a tool made from a list with controls over it", () => {
     // The first rows had names of their own; these have none, and no column of invented ones is shown.
     expect(section("canvas.table@1")?.rowsFrom?.fields).toEqual(["name", "bought", "price"]);
   });
+
+  it("asks for the names of rows only where other rows are found by them", async () => {
+    const instanceId = first.compose({
+      title: "Thói quen",
+      data: {
+        habits: { rows: [{ id: "doc", name: "Đọc sách" }, { id: "chay", name: "Chạy bộ" }] },
+        log: { rows: [{ id: "l1", habit: "doc", minutes: 20 }, { id: "l2", habit: "chay", minutes: 30 }] },
+        week: { rows: [{ name: "Tuần này" }] },
+      },
+      tables: [
+        { key: "habits", label: "Thói quen", columns: [{ key: "name", label: "Tên" }, { key: "spent", label: "Số phút", type: "number", calculate: { total: "sum", of: "minutes", from: "log", matching: { theirs: "habit", mine: "id" } } }], roles: { label: "name" } },
+        { key: "log", label: "Nhật ký", columns: [{ key: "habit", label: "Mã thói quen" }, { key: "minutes", label: "Phút", type: "number" }], roles: { label: "habit" } },
+        { key: "week", label: "Cả tuần", columns: [{ key: "name", label: "Tuần" }, { key: "all", label: "Tổng phút", type: "number", calculate: { total: "sum", of: "minutes", from: "log" } }], roles: { label: "name" } },
+      ],
+      layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: "habits" }, { kind: "widget", widget: "canvas.table@1", rows: "log" }, { kind: "widget", widget: "canvas.table@1", rows: "week" }] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Theo dõi", keepWords: draft.body.words.filter((word) => word.trace !== undefined).map((word) => word.path) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const { body } = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, { sources: [], bindings: [] });
+    const asked = Object.fromEntries(body.inputs.map((input) => [input.label, input.fields.filter((field) => field.required).map((field) => field.key)]));
+    // The log says which habit it means by the habit's own name; nothing says which line of the log it means.
+    expect(asked["Thói quen"]).toEqual(expect.arrayContaining(["id", "name"]));
+    expect(asked["Nhật ký"]).toEqual(expect.arrayContaining(["habit", "minutes"]));
+    expect(asked["Nhật ký"]).not.toContain("id");
+  });
+
+  it("asks for the names of rows a person picks to narrow another table", async () => {
+    const instanceId = first.compose({
+      title: "Phòng",
+      data: {
+        rooms: { rows: [{ id: "a", name: "Phòng khách" }, { id: "b", name: "Bếp" }] },
+        things: { rows: [{ name: "Ghế", room: "a" }, { name: "Nồi", room: "b" }] },
+      },
+      tables: [
+        { key: "rooms", label: "Phòng", columns: [{ key: "name", label: "Tên phòng" }], roles: { label: "name" } },
+        { key: "things", label: "Đồ đạc", columns: [{ key: "name", label: "Món đồ" }, { key: "room", label: "Mã phòng" }], roles: { label: "name" } },
+      ],
+      state: { room: { type: "string-list", initial: [] } },
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.table@1", rows: "rooms", props: { selection: "single" }, on: [{ event: "row.select", steps: [{ op: "select-field", key: "room", field: "rowIds" }] }] },
+        { kind: "widget", widget: "canvas.table@1", rows: "things", feed: [{ op: "filter-equals", field: "room", key: "room" }] },
+      ] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Kiểm kê", keepWords: draft.body.words.filter((word) => word.trace !== undefined).map((word) => word.path) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const { body } = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, { sources: [], bindings: [] });
+    const asked = Object.fromEntries(body.inputs.map((input) => [input.label, input.fields.filter((field) => field.required).map((field) => field.key)]));
+    expect(asked["Phòng"]).toContain("id");
+    expect(asked["Đồ đạc"]).toEqual(expect.arrayContaining(["name", "room"]));
+  });
+
+  it("says how many rows it reads when a file holds more, and that a file has none", async () => {
+    const toolId = await keep();
+    const file = (rows: number) => `Tên,Giá,Đã mua\n${"Gạo,120000,không\n".repeat(rows)}`;
+    const { body } = await first.call<SavedToolPreview>("POST", `/saved-tools/${toolId}/preview`, {
+      sources: [{ sourceId: "s1", name: "nhiều.csv", text: file(5_000) }, { sourceId: "s2", name: "trống.csv", text: file(0) }], bindings: [],
+    });
+    expect(body.ready).toBe(false);
+    expect(body.sources).toEqual([
+      { sourceId: "s1", name: "nhiều.csv", rowCount: 0, columns: [], problem: "too-many-rows", limit: 500 },
+      { sourceId: "s2", name: "trống.csv", rowCount: 0, columns: [], problem: "empty" },
+    ]);
+  });
 });
