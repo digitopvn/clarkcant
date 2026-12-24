@@ -321,7 +321,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     record(step: CanvasStep): void {
       here();
       const item = step.kind === "added" ? itemOf(step.itemId) : undefined;
-      keep({ undos: [...undos, item === undefined ? step : { ...step, item }], redos: [] });
+      keep({ undos: [...undos, step.kind === "added" && item !== undefined ? { ...step, item } : step], redos: [] });
     },
     undo: (): HistoryResult => back(() => true),
     undoLayout: (): HistoryResult => back((step) => step.kind === "arranged"),

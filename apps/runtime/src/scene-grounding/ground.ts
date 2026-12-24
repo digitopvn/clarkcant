@@ -110,7 +110,7 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
 /** Whether one thing on the canvas is what these words name. Without its kind they have to be in its name: what a note says is not what it is called. */
 function answersTo({ candidates }: GroundingDeps, query: string): boolean {
   const settles = (among: readonly RecallCandidate[]): boolean => recallSettles(query, recallSceneItems(query, among));
-  return settles(candidates) && (recallSaysKind(query) || settles(candidates.map((candidate) => ({ ...candidate, summary: null, headings: null, conversationTitle: null }))));
+  return settles(candidates) && (recallSaysKind(query) || settles(candidates.map((candidate) => ({ ...candidate, summary: null, headings: [], conversationTitle: null }))));
 }
 
 /** What is done to things on the canvas that are called by their name or their kind, or `undefined` when nothing there is called that. */

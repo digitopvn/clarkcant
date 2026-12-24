@@ -36,6 +36,7 @@ import {
   type AppIntentKind,
   type AppIntentLocale,
   type AppIntentSource,
+  type CanvasRecall,
   type ColorScheme,
   type ConfirmationToken,
   type ConversationId,
