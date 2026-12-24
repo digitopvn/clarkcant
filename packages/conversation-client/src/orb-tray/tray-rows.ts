@@ -1,6 +1,6 @@
 import type { AppIntent, DesktopContextRef } from "@clarkcant/contracts";
 
-import type { AttachmentChip } from "../attachments.ts";
+import { splitRefused, type AttachmentChip } from "../attachments.ts";
 
 /**
  * One thing in the context tray.
@@ -16,11 +16,11 @@ export type TrayRow =
  * What the tray holds, in the order it is drawn and counted: what is attached first, then what is only suggested.
  *
  * A thing that is being attached is listed once, as the copy on its way. One whose copy failed is still suggested, so it
- * can be tried again, and its failed copy is left to the composer, which says why.
+ * can be tried again, and its failed copy is left to the composer, which says why. A crowd of refused files is no row here.
  */
 export function trayRows(chips: readonly AttachmentChip[], items: readonly DesktopContextRef[]): TrayRow[] {
   const held = new Set(items.map((item) => item.handle as string));
-  const attached = chips.filter((chip) => !(chip.state === "failed" && chip.source?.handle !== undefined && held.has(chip.source.handle)));
+  const attached = splitRefused(chips).listed.filter((chip) => !(chip.state === "failed" && chip.source?.handle !== undefined && held.has(chip.source.handle)));
   const copied = new Set(attached.flatMap((chip) => (chip.source?.handle === undefined ? [] : [chip.source.handle])));
   return [
     ...attached.map((chip): TrayRow => ({ state: "attached", key: chip.id, chip })),

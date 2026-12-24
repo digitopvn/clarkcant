@@ -3,13 +3,14 @@ import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, t
 import { referenceToken } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
-import { formatFileSize, heldFiles, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
+import { formatFileSize, heldFiles, splitRefused, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { LocalPhotoEditor, canEditPhoto, type PhotoCommand, type PhotoHistory, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
 import { PhotoEditRecovery } from "./PhotoEditRecovery.tsx";
+import { RefusedFiles } from "./refused-files.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
 import { onItsWay, photoCommandTarget, typedPhotoCommand } from "./typed-photo-edit.ts";
 import type { ActiveModel } from "./use-active-model.ts";
@@ -373,8 +374,9 @@ export function ConversationComposerBar({
   const held = destination === undefined ? 0 : heldFiles(chips).ids.length;
   const sendLabel =
     held === 0 ? t("composer.send") : fillMessage(t("webAccess.files.sendWithUpload"), { count: held, node: destination?.label ?? "" });
-  const files = voiceAttachments(chips);
-  const fileCount = files?.attachmentIds.length ?? chips.length;
+  const { listed, refused } = splitRefused(chips);
+  const files = voiceAttachments(listed);
+  const fileCount = files?.attachmentIds.length ?? listed.length;
   // The voice picker borrows the same still previews. Stored widget files have no local bytes to preview.
   const images = new Map<string, Blob>();
   for (const chip of chips) if (chip.localImage !== undefined) images.set(chip.id, chip.localImage);
@@ -474,14 +476,21 @@ export function ConversationComposerBar({
           {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>
             {t(!chips.some(canEditPhoto) && chips.some(onItsWay) ? "photo.uploadFirst" : "photo.choose")}
           </p>}
-          <AttachmentList chips={chips} chipNumber={chipNumber} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onPinChip={onPinChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
+          <RefusedFiles
+            files={refused}
+            onDismiss={() => {
+              for (const chip of refused) onRemoveChip(chip.id);
+              composerInput.current?.focus();
+            }}
+          />
+          {listed.length > 0 && <AttachmentList chips={listed} chipNumber={chipNumber} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onPinChip={onPinChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
             onPickAgain={(chip) => {
               pickingFor.current = chip.id;
               attachmentInput.current?.click();
             }}
-          />
+          />}
           {destination !== undefined && <HeldFiles chips={chips} destination={destination} />}
-          {onOpenVoiceWithFiles !== undefined && (
+          {onOpenVoiceWithFiles !== undefined && listed.length > 0 && (
             <button
               type="button"
               className="cc-action"

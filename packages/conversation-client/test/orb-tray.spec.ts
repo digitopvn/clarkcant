@@ -47,6 +47,11 @@ describe("what the tray holds", () => {
     expect(meant({ trayPosition: 2, trayThing: "picture" }, trayRows([chip("a"), chip("pdf", { mime: "application/pdf" })], []))).toEqual([]);
   });
 
+  it("does not count or number files that were refused in a crowd", () => {
+    const refused = Array.from({ length: 200 }, (_, index) => chip(`no${String(index)}`, { state: "failed", reason: "type" }));
+    expect(trayRows([...refused, chip("a")], [ref("h1")]).map(({ key }) => key)).toEqual(["a", "h1"]);
+  });
+
   it("names each application once", () => {
     expect(sourceApps(trayRows([chip("a", { source: { way: "desktop", app: "Files" } }), chip("b")], [ref("h1"), ref("h2", { source: { app: "Editor" } })]))).toEqual(["Files", "Editor"]);
   });

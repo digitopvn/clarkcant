@@ -146,6 +146,10 @@ export const MESSAGES_SHELL_VI = {
   "shell.background.queuedSuffix": " — đang chờ",
 
   "shell.attachment.tooMany": "một tin nhắn chỉ mang được {max} tệp",
+  "shell.attachment.refusedMany": "{count} tệp chưa đính kèm được.",
+  "shell.attachment.refusedReason": "{count} tệp: {reason}",
+  "shell.attachment.refusedReasonOne": "1 tệp: {reason}",
+  "shell.attachment.refusedDismiss": "Ẩn thông báo này",
   "shell.attachment.notReadBack": "không đọc lại được tệp này để mang sang cuộc trò chuyện mới; hãy đính kèm lại",
   "shell.attachment.notCarried": "tệp này chưa tải lên xong khi cuộc trò chuyện đổi; hãy đính kèm lại",
   "shell.attachment.notStored": "không lưu được tệp này vào cuộc trò chuyện mới; hãy đính kèm lại",
@@ -614,6 +618,10 @@ export const MESSAGES_SHELL_EN = {
   "shell.background.queuedSuffix": " — waiting",
 
   "shell.attachment.tooMany": "one message can only carry {max} files",
+  "shell.attachment.refusedMany": "{count} files could not be attached.",
+  "shell.attachment.refusedReason": "{count} files: {reason}",
+  "shell.attachment.refusedReasonOne": "1 file: {reason}",
+  "shell.attachment.refusedDismiss": "Hide this",
   "shell.attachment.notReadBack": "this file could not be read again to bring it into the new conversation; attach it again",
   "shell.attachment.notCarried": "this file was still uploading when the conversation changed; attach it again",
   "shell.attachment.notStored": "this file could not be stored in the new conversation; attach it again",

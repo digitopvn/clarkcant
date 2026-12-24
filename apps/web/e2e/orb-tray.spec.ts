@@ -177,6 +177,47 @@ test("a thing that changed or ran out of time is refused when it is used, and th
   await expect(tray(page)).toHaveCount(0, { timeout: 15_000 });
 });
 
+test("many files refused at once are one sentence with the reasons, and their names are there to open", async ({ page }) => {
+  await openApp(page, "vi");
+  const drop = (target: string) =>
+    page.locator(target).evaluate((element, bytes) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(bytes)], "anh.png", { type: "image/png" }));
+      for (let index = 1; index < 200; index += 1) transfer.items.add(new File(["MZ"], `cai-${String(index)}.exe`, { type: "application/x-msdownload" }));
+      element.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    }, [...png(20, 20, 30)]);
+  const refused = (place: string) => page.locator(`${place} [data-refused-files]`);
+
+  await drop("[data-composer-drop]");
+  const above = refused("[data-attachment-chips]");
+  await expect(above.locator("[data-refused-count]")).toHaveText("199 tệp chưa đính kèm được.");
+  await expect(page.locator("[data-attachment-chip]")).toHaveCount(1);
+  // Seven could have gone with the message and are of the wrong type. The others are past what a message carries.
+  await expect(above.locator("summary")).toHaveText(["7 tệp: loại tệp này không được nhận", "192 tệp: một tin nhắn chỉ mang được 8 tệp"]);
+  await expect(above.getByText("cai-1.exe", { exact: true })).toBeHidden();
+  await above.locator("summary").first().press("Enter");
+  await expect(above.getByText("cai-1.exe", { exact: true })).toBeVisible();
+  expect((await above.boundingBox())!.height).toBeLessThan(400);
+  await page.screenshot({ path: join(folder, "refused-composer.png") });
+  await above.locator("[data-refused-dismiss]").press("Enter");
+  await expect(above).toHaveCount(0);
+  await expect(page.locator("[data-composer]")).toBeFocused();
+  await expect(page.locator("[data-attachment-chip]")).toHaveCount(1);
+  await page.locator("[data-attachment-remove]").click();
+
+  await openOrb(page);
+  await drop(".cc-voice");
+  const orbRefused = refused(".cc-orb-tray-wrap");
+  await expect(orbRefused.locator("[data-refused-count]")).toHaveText("199 tệp chưa đính kèm được.");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.locator("[data-tray-heading]")).toHaveText("1 mục");
+  await orbRefused.locator("[data-refused-dismiss]").press("Enter");
+  await expect(orbRefused).toHaveCount(0);
+  await expect(page.locator("[data-tray-ways]")).toBeFocused();
+  await expect(rows(page)).toHaveCount(1);
+  await endVoice(page);
+});
+
 test("in a browser the Orb takes a dropped, a pasted and a picked file, and says why there is no more", async ({ page }) => {
   await openApp(page, "vi");
   await openOrb(page);

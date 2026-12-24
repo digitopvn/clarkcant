@@ -21,6 +21,7 @@ import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
 import { sourceApps, type TrayRow } from "./orb-tray/tray-rows.ts";
 import { refName, refusalText, rowName, turnOnGrant, type ContextTray, type TrayOutcome } from "./orb-tray/use-context-tray.ts";
+import { RefusedFiles } from "./refused-files.tsx";
 import { useObjectUrls } from "./use-object-urls.ts";
 
 export { refName, refusalText };
@@ -269,6 +270,13 @@ export function DesktopContextTray({ tray, placement, talk, onPickFiles }: Deskt
               ))}
           </section>
         )}
+        <RefusedFiles
+          files={tray.refused}
+          onDismiss={() => {
+            remember();
+            tray.dismissRefused();
+          }}
+        />
         {problem}
         <div className="cc-orb-tray-ways">
           <button
