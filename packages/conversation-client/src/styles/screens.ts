@@ -9,13 +9,12 @@ export const SCREENS_CSS = `
 .cc-phone { display: flex; flex-direction: column; background: var(--cc-canvas); }
 .cc-phone-head {
   flex: none; display: flex; align-items: center; gap: var(--cc-space-xs); padding: var(--cc-space-xs) var(--cc-space-md);
-  padding-inline: max(var(--cc-space-md), env(safe-area-inset-left)) max(var(--cc-space-md), env(safe-area-inset-right));
 }
 .cc-phone-head h2 { margin: 0 auto 0 0; font-size: var(--cc-text-title-sm, 1.125rem); }
 .cc-phone-head :is(.cc-icon-btn, .cc-action) { min-width: 44px; min-height: 44px; }
 .cc-phone-lists {
   flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;
-  padding: 0 max(var(--cc-space-md), env(safe-area-inset-right)) var(--cc-space-md) max(var(--cc-space-md), env(safe-area-inset-left));
+  padding: 0 var(--cc-space-md) var(--cc-space-md);
 }
 /* A row of its own under the list, not over it: what is being read is never behind what was just said. */
 .cc-phone .cc-canvas-foot { position: static; flex: none; padding: 0 var(--cc-space-xs) var(--cc-space-xs); }
@@ -77,8 +76,8 @@ export const SCREENS_CSS = `
 .cc-not-shown { margin: 0; padding-inline-start: var(--cc-space-sm); border-inline-start: 2px solid var(--cc-warning); color: var(--cc-text); }
 
 .cc-screens-notice {
-  position: fixed; top: calc(var(--cc-desktop-chrome-height, 0px) + 56px); left: 50%; transform: translateX(-50%); z-index: 76;
-  width: min(460px, calc(100vw - 24px)); padding: var(--cc-space-sm) var(--cc-space-md);
+  position: fixed; top: calc(var(--cc-desktop-chrome-height, 0px) + var(--cc-safe-top) + 56px); left: 50%; transform: translateX(-50%); z-index: 76;
+  width: min(460px, calc(100vw - 24px - 2 * max(var(--cc-safe-left), var(--cc-safe-right)))); padding: var(--cc-space-sm) var(--cc-space-md);
   background: var(--cc-elevated); color: var(--cc-text); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-card);
   box-shadow: var(--cc-shadow-soft, 0 12px 32px rgb(0 0 0 / 35%)); font-size: var(--cc-text-body-sm); line-height: var(--cc-leading-body-sm);
 }

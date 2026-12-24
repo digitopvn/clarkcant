@@ -15,8 +15,6 @@ export const REGISTERED_PROPERTIES_CSS = `
 @property --cc-grid-clear-x { syntax: "<length>"; inherits: false; initial-value: -9999px; }
 @property --cc-grid-clear-y { syntax: "<length>"; inherits: false; initial-value: -9999px; }
 @property --cc-grid-clear-r { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --cc-tabs-fade-start { syntax: "<length>"; inherits: false; initial-value: 0px; }
-@property --cc-tabs-fade-end { syntax: "<length>"; inherits: false; initial-value: 0px; }
 `;
 
 export const BASE_CSS = `
@@ -41,7 +39,20 @@ body {
   -webkit-font-smoothing: antialiased;
 }
 
-.cc-shell { display: flex; flex-direction: column; height: 100vh; position: relative; overflow: hidden; isolation: isolate; }
+/*
+ * What a notch, rounded corners or a home bar take from each edge of the screen; zero everywhere else.
+ *
+ * The shell gives them way once, for everything in it. Only what is fixed to the screen instead of standing in the
+ * shell does so for itself, so nothing is moved in twice.
+ */
+:root {
+  --cc-safe-top: env(safe-area-inset-top, 0px); --cc-safe-right: env(safe-area-inset-right, 0px);
+  --cc-safe-bottom: env(safe-area-inset-bottom, 0px); --cc-safe-left: env(safe-area-inset-left, 0px);
+}
+.cc-shell {
+  display: flex; flex-direction: column; height: 100vh; position: relative; overflow: hidden; isolation: isolate;
+  padding: var(--cc-safe-top) var(--cc-safe-right) var(--cc-safe-bottom) var(--cc-safe-left);
+}
 
 /*
  * The dotted field behind everything in the shell. The shell isolates its own stacking so the field can sit at -1:

@@ -490,7 +490,7 @@ export async function refreshProjectIndex(
 }
 
 /** Check the spelling before touching the filesystem. The same root must also own the real target. */
-function inspectProjectDirectory(roots: readonly string[], path: string) {
+export function inspectProjectDirectory(roots: readonly string[], path: string) {
   const outside = {
     ok: false, code: "OUTSIDE_APPROVED_ROOTS", message: "that directory is not inside an approved root",
   } as const;

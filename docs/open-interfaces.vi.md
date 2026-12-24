@@ -50,9 +50,11 @@ riêng mình ([cài đặt](installation.vi.md#cho-trình-duyệt-đăng-nhập-
 | GET | `/web-session` | trình duyệt này đã đăng nhập chưa: `{ signedIn: false, protocol, ended }` hoặc `{ signedIn: true, protocol, proof, session }` |
 | POST | `/web-session` | `{ version, code, label? }` — đổi mã lấy phiên |
 | DELETE | `/web-session` | đăng xuất trình duyệt này |
-| GET | `/web-sessions` | các trình duyệt đang đăng nhập |
+| GET | `/web-sessions` | các trình duyệt đang đăng nhập; token của chủ máy còn nhận được `openAt`, địa chỉ mà thiết bị khác mở được, hoặc `null` |
 | DELETE | `/web-sessions?keep=current` · `/web-sessions/{id}` | đăng xuất mọi trình duyệt, mọi trình duyệt khác (`keep=current`), hoặc một trình duyệt |
-| POST | `/web-sessions/codes` | `{ label? }` — một mã và các liên kết chứa mã đó; chỉ dành cho token của chủ máy |
+| POST | `/web-sessions/codes` | `{ label? }` — một mã, các liên kết chứa mã đó, và `ref`, tên của mã mà không để lộ mã; chỉ dành cho token của chủ máy |
+| GET | `/web-sessions/codes/{ref}` | `{ state }`: `waiting`, `used` hoặc `expired`; `404` `CODE_NOT_FOUND`; chỉ dành cho token của chủ máy |
+| DELETE | `/web-sessions/codes/{ref}` | rút lại một mã chưa dùng: `{ state }` là `withdrawn`, hoặc `used` khi đã muộn; chỉ dành cho token của chủ máy, và không bao giờ cho một giao diện cho máy |
 | GET | `/environment` | node này có gì để làm việc: thư mục dự án, lệnh, terminal, model, giọng nói, có màn hình hay không, và các node đã ghép đôi |
 
 - **Hai nửa.** Khi đăng nhập, node đặt một cookie mà script không đọc được (`HttpOnly`, `SameSite=Strict`, thêm `Secure` và
@@ -1350,7 +1352,7 @@ thức 1; feature được quảng bá là thứ đánh phiên bản cho các l�
 
 Màn hình của chính người dùng ghép hai node và giao việc cho một node. Các route này nhận token của người đó; những route
 bắt đầu hoặc thay đổi điều gì (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm`, `/mesh/tasks`) từ chối một
-giao diện cho máy.
+giao diện cho máy. `PUT` và `DELETE /peers/{nodeId}/allowance` cũng vậy.
 
 - `GET /peers` trả về `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
   trả về `{ invite, code }`, và `POST /peers/join` `{ code, endpoint? }` dùng mã đó ở node kia: `201` `{ self, peer }` với
@@ -1362,6 +1364,12 @@ giao diện cho máy.
   `POST /peers/{nodeId}/confirm` nhận `comparison` mà người dùng đã thấy (kể cả `null` đó) và `fingerprint`; một giá trị
   không còn là giá trị hiện tại thì nhận `409` `COMPARISON_MISMATCH` hoặc `FINGERPRINT_MISMATCH`. Thiếu `comparison`
   khi peer có con số thì nhận `400` `COMPARISON_NEEDED`. Giữa các node, `POST /peers/claim` với `compares: true` được trả lời kèm một `salt` ([cách tạo con số](distributed-runtime.vi.md#4-bootstrap-và-pairing)).
+- `PUT /peers/{nodeId}/allowance` cho việc của một node đã ghép chạy ở đây: `{ places: [{ path, readOnly }] }`, từ một tới
+  tám thư mục, thay cho những gì đã cho phép trước đó, hoặc `{ restore: true }` để lấy lại những gì vừa rút. Nó cho đọc, và
+  cho sửa tệp ở nơi `readOnly` là false, không gì hơn. `DELETE` rút lại. Cả hai trả về `{ worksHere, stopped, going }`:
+  `stopped` đếm các task chưa bắt đầu và nay sẽ không chạy, `going` đếm các task đang chạy hoặc đang chờ duyệt và vẫn đi
+  tiếp. `GET` trả về `{ worksHere, projects }`, các thư mục có thể đưa ra. Thư mục là, chứa hoặc nằm trong thư mục dữ liệu của node này thì bị từ chối (`400` `FOLDER_HOLDS_DATA`). Những gì chỉ lời nói mới cho được (làm ra bên ngoài, gửi tệp về) được giữ lại, và `worksHere` cho biết bằng `actsOutside` và `returnsFiles`. Từ chối: `404` `PEER_UNKNOWN` hoặc `NOTHING_ALLOWED`, `409` `NOTHING_TO_RESTORE`, `422`
+  `LOCAL_PATH_NOT_ON_NODE`, `403` `PERSON_ONLY`.
 - `POST /mesh/tasks` bắt đầu một task trên node phù hợp (`meshTaskRequestSchema`: `conversationId`, `goal`, `resources`,
   và tuỳ chọn `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201` khi nó đã được giao
   hoặc chạy ở đây, `202` kèm `approvalId` khi nó chờ người dùng đồng ý với điều kiện, `409` kèm mã lý do khi nó không chạy
@@ -2321,14 +2329,15 @@ socket `/voice` và `/terminal`:
 
 ## CLI
 
-`apps/cli` (`@clarkcant/cli`) là client của gateway. Hai lệnh không liên lạc với node nào: `instructions check` kiểm tra
-các tệp cục bộ theo một hợp đồng mở, và `backup` làm việc trên thư mục dữ liệu của một node trên máy này. CLI chưa được publish lên npm; chạy từ checkout bằng
+`apps/cli` (`@clarkcant/cli`) là client của gateway. Ba lệnh không liên lạc với node nào: `instructions check` kiểm tra
+các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status --private` làm việc trên thư mục dữ liệu của một node trên máy này. CLI chưa được publish lên npm; chạy từ checkout bằng
 `node apps/cli/src/main.ts` hoặc `pnpm clarkcant`.
 
 | Lệnh | |
 |---|---|
 | `clarkcant ask "<text>" [-c <conversationId>]` | stream câu trả lời ra stdout; id hội thoại ra stderr |
 | `clarkcant status` | nhãn node, URL, model |
+| `clarkcant status --private` | đóng thư mục dữ liệu của một node trên máy này với các tài khoản khác của máy, không hỏi node ([các tài khoản khác](installation.vi.md#các-tài-khoản-khác-trên-cùng-máy)) |
 | `clarkcant conversations` / `new [title]` / `read <id>` | hội thoại |
 | `clarkcant stop` | dừng khẩn cấp |
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |

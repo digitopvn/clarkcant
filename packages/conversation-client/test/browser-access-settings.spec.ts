@@ -4,9 +4,12 @@ import { describe, expect, it } from "vitest";
 
 import { BROWSER_CAPABILITIES, type BrowserCapability, type BrowserCapabilityState, type NodeEnvironment, type WebSessionView } from "@clarkcant/contracts";
 
+import { GatewayClient } from "../src/api.ts";
 import { type BrowserSurroundings, browserCapabilities } from "../src/browser-capabilities.ts";
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
+import { qrModules, qrPath } from "../src/qr-code.ts";
+import { AddPhone, PhoneLinkCard, type PhoneLinkCardProps } from "../src/settings/AddPhone.tsx";
 import { BrowserList, type BrowserListProps, Places } from "../src/settings/BrowserAccessSettings.tsx";
 
 /** What this browser offers, what the node offers, and which browsers are signed in. */
@@ -195,5 +198,77 @@ describe("the list of signed-in browsers", () => {
   it("says how to add a browser, and that an older node cannot", () => {
     expect(list({ reading: { kind: "known", sessions: [] } })).toContain("clarkcant web code");
     expect(list({ reading: { kind: "older" } })).not.toContain("clarkcant web code");
+  });
+});
+
+describe("adding a phone", () => {
+  const LINK = "https://clark.example.com/#signin=ABCD-EFGH-JKMN-PQRS";
+  const card = (over: Partial<PhoneLinkCardProps> = {}, locale: "vi" | "en" = "en"): string =>
+    draw(
+      createElement(PhoneLinkCard, { url: LINK, minutesLeft: 9.2, busy: false, copied: undefined, onCopy: () => undefined, onWithdraw: () => undefined, ...over }),
+      locale,
+    );
+  /** The client over a node that answers with these, and what it was asked. */
+  const nodeAnswering = (answers: { status: number; body: unknown }[]): { client: GatewayClient; asked: string[] } => {
+    const asked: string[] = [];
+    const client = new GatewayClient({
+      baseUrl: "http://node.test",
+      token: "owner",
+      fetchImpl: async (url, init) => {
+        asked.push(`${init?.method ?? "GET"} ${new URL(String(url)).pathname}`);
+        const { status, body } = answers.shift() ?? { status: 500, body: {} };
+        return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+      },
+    });
+    return { client, asked };
+  };
+  const REF = "a".repeat(43);
+  const made = (links: string[]): unknown => ({ code: "ABCD-EFGH-JKMN-PQRS", ref: REF, expiresAt: "2026-01-02T03:14:05.000Z", workspaceId: "default", links });
+
+  it("shows the link as a picture and as text, with how long it lasts", () => {
+    const html = card();
+    expect(html).toContain(LINK);
+    expect(html).toContain(qrPath(qrModules(LINK) ?? []));
+    expect(html).toContain("works once, for 10 more minutes");
+    expect(card({ minutesLeft: 0.4 })).toContain("less than a minute");
+    expect(card({}, "vi")).toContain("còn 10 phút");
+  });
+
+  it("says a phone has to be on the private network only where that is what protects it", () => {
+    expect(card()).not.toContain("data-phone-network");
+    expect(card({ url: "http://100.64.0.9:4317/#signin=ABCD-EFGH-JKMN-PQRS" })).toContain("same private network");
+  });
+
+  it("shows the link alone when it is too long to draw", () => {
+    const html = card({ url: `https://${"a".repeat(420)}.example/#signin=ABCD-EFGH-JKMN-PQRS` });
+    expect(html).not.toContain("<svg");
+    expect(html).toContain(CATALOGS.en["webAccess.phone.open"]);
+  });
+
+  it("says in one sentence what is missing when no phone could open it, and offers no button", () => {
+    const { client } = nodeAnswering([]);
+    const html = draw(createElement(AddPhone, { client, openAt: null, onUsed: () => undefined }));
+    expect(html).toContain(inMarkup(CATALOGS.en["webAccess.phone.nowhere"]));
+    expect(html).not.toContain("<button");
+    expect(draw(createElement(AddPhone, { client, openAt: "https://clark.example.com", onUsed: () => undefined }))).toContain("data-phone-add");
+  });
+
+  it("hands over the link of the address a phone can reach, never this computer's own", async () => {
+    const { client } = nodeAnswering([{ status: 201, body: made(["http://127.0.0.1:4317/#signin=ABCD-EFGH-JKMN-PQRS", LINK]) }]);
+    expect(await client.makePhoneLink("https://clark.example.com")).toEqual({ url: LINK, ref: REF });
+  });
+
+  it("takes the code back when none of its links would open on a phone", async () => {
+    const { client, asked } = nodeAnswering([
+      { status: 201, body: made(["http://127.0.0.1:4317/#signin=ABCD-EFGH-JKMN-PQRS"]) },
+      { status: 200, body: { state: "withdrawn" } },
+    ]);
+    await expect(client.makePhoneLink("https://clark.example.com")).rejects.toThrow();
+    expect(asked).toEqual(["POST /web-sessions/codes", `DELETE /web-sessions/codes/${REF}`]);
+  });
+
+  it("counts a link the node no longer knows as over", async () => {
+    const { client } = nodeAnswering([{ status: 404, body: { code: "CODE_NOT_FOUND", message: "x" } }]);
+    expect(await client.phoneLinkState(REF)).toBe("expired");
   });
 });

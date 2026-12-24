@@ -40,6 +40,7 @@ corepack enable
 pnpm install
 
 # 2. Smoke của desktop shell — mong đợi: exit 0 và JSON có "failed": []
+#    Nó cũng mở một cửa sổ thứ hai tới một home khác, và kiểm tra rằng cửa sổ đó không nhận được gì của ứng dụng.
 pnpm --filter @clarkcant/app-desktop run smoke
 
 # 3. Node chạy thật, để nhìn cửa sổ

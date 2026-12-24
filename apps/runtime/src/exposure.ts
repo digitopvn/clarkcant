@@ -56,7 +56,8 @@ export function isPrivateAddress(address: string): boolean {
 function readPublicOrigin(value: string): { ok: true; origin: string } | { ok: false; message: string } {
   try {
     const url = new URL(value);
-    if (url.origin === value && url.protocol === "https:") return { ok: true, origin: value };
+    // An address copied from a browser ends in a slash, which says nothing more than the address without it.
+    if (url.protocol === "https:" && [url.origin, `${url.origin}/`].includes(value)) return { ok: true, origin: url.origin };
   } catch {
     // Said below, in the same words as any other value that is not one.
   }

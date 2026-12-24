@@ -14,6 +14,7 @@ import {
 
 import { type AuthorizationServices, type Caller, readCookie, sessionCookieName } from "../authorization.ts";
 import { clientAddress, pageAddress } from "../exposure.ts";
+import { reachableEndpoint } from "../pairing-join.ts";
 import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, bearer, fail, json, readJson } from "./http.ts";
 
 /**
@@ -27,10 +28,12 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, bearer, fail
  *
  * After it, for the person (`handleWebSessionsRoutes`):
  *
- *   GET    /web-sessions          every browser signed in to this node
+ *   GET    /web-sessions          every browser signed in to this node, and for the owner where a phone could open it
  *   DELETE /web-sessions/:id      end one, and close what it has open
  *   DELETE /web-sessions          end all of them; `?keep=current` spares the one asking
  *   POST   /web-sessions/codes    issue a sign-in code. The owner's bearer only: a browser session cannot let in another
+ *   GET    /web-sessions/codes/:ref  whether it was used yet, for whoever is showing it
+ *   DELETE /web-sessions/codes/:ref  take it back while nobody has used it
  */
 
 const COOKIE_FLAGS = "Path=/; HttpOnly; SameSite=Strict";
@@ -150,7 +153,8 @@ export function handleWebSessionsRoutes(deps: {
   const currentId = caller.kind === "web-session" ? caller.session.sessionId : undefined;
 
   if (segments.length === 1 && request.method === "GET") {
-    return { ...json(200, { sessions: services.webAccess.list(currentId) }), cache: "no-store" };
+    const openAt = deps.servesPage ? (reachableEndpoint(services.exposure, request.headers.host) ?? null) : null;
+    return { ...json(200, { sessions: services.webAccess.list(currentId), ...(currentId === undefined ? { openAt } : {}) }), cache: "no-store" };
   }
   if (segments.length === 1 && request.method === "DELETE") {
     const ended = services.webAccess.endAll(request.query.keep === "current" ? { except: currentId } : {});
@@ -162,14 +166,21 @@ export function handleWebSessionsRoutes(deps: {
     if (!body.ok) return body.response;
     const parsed = webSignInCodeRequestSchema.safeParse(body.value);
     if (!parsed.success) return fail(400, "INVALID_SCHEMA", "a code may carry a label of up to 80 characters and nothing else");
-    const { code, expiresAt } = services.webAccess.mintCode({ label: parsed.data.label });
+    const { code, ref, expiresAt } = services.webAccess.mintCode({ label: parsed.data.label });
     const answer: WebSignInCode = {
       code: formatSignInCode(code),
+      ref,
       expiresAt,
       workspaceId: services.webAccess.workspaceId,
       links: deps.servesPage ? pageOrigins(services, request).map((origin) => `${origin}/#${WEB_SIGN_IN_FRAGMENT}=${formatSignInCode(code)}`) : [],
     };
     return { ...json(201, answer), cache: "no-store" };
+  }
+  if (segments.length === 3 && segments[1] === "codes") {
+    if (request.method !== "GET" && request.method !== "DELETE") return fail(405, "METHOD_NOT_ALLOWED", "use GET or DELETE");
+    const ref = segments[2] ?? "";
+    const state = request.method === "GET" ? services.webAccess.codeState(ref) : services.webAccess.withdrawCode(ref);
+    return state === undefined ? fail(404, "CODE_NOT_FOUND", "no sign-in code is known by that name") : { ...json(200, { state }), cache: "no-store" };
   }
   if (segments.length === 2 && request.method === "DELETE") {
     return services.webAccess.end(segments[1] ?? "", "revoked")
