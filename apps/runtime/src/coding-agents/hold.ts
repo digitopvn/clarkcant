@@ -1,6 +1,6 @@
 import { lstatSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { changesBehind, confineLaunch, confinement, createExecutionScope, isInside, makeOwnCaches, realPath, SETUP_FAILED_EXIT } from "@clarkcant/execution-supervisor";
 
@@ -104,6 +104,8 @@ function standInFor(path: string, neutral: string | undefined): boolean {
   const counted = standIns.get(path);
   if (counted === undefined && there(path) !== undefined) return false;
   if (counted === undefined || there(path) === undefined) {
+    // A setting can sit a folder down, in one the agent has not made yet. That folder is the agent's own and stays.
+    mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
     if (neutral === undefined) mkdirSync(path, { mode: 0o700 });
     else writeFileSync(path, neutral, { mode: 0o600, flag: "wx" });
   }
@@ -128,7 +130,7 @@ function takeAway(path: string, neutral: string | undefined): void {
 
 /** Where the agent keeps its settings here, made when it is not there yet, as the agent itself would. */
 function settingsFolder(settings: AgentSettings, source: NodeJS.ProcessEnv, home: string): { folder: string; named: string; moved: boolean } | undefined {
-  const elsewhere = source[settings.variable];
+  const elsewhere = settings.variable === undefined ? undefined : source[settings.variable];
   const moved = elsewhere !== undefined && elsewhere !== "";
   const named = moved ? elsewhere : join(home, settings.folder);
   if (there(named) === undefined) mkdirSync(named, { recursive: true, mode: 0o700 });
@@ -157,17 +159,28 @@ export function holdAgent(request: HoldRequest): HoldAnswer {
     makeOwnCaches(caches, { home, cacheHome: source.XDG_CACHE_HOME });
 
     const entry = (name: string): string => join(own.folder, name);
-    const decides = [...settings.decides, ...(own.moved ? settings.beside.map((name) => ({ name, neutral: "{}\n" })) : [])];
-    for (const { name, neutral } of [...decides, ...settings.outOfSight.map((folder) => ({ name: folder, neutral: undefined }))]) {
+    // The folders of its settings it writes: the whole one, or for an agent that needs less, some inside it.
+    const written = settings.within?.map(entry) ?? [own.folder];
+    for (const path of written) if (there(path) === undefined) mkdirSync(path, { mode: 0o700 });
+    // An empty folder of its own is a mount, which macOS has not got: there it reads what is there.
+    const mounts = state.mechanism !== "sandbox-exec";
+    const refilled = settings.refilled ?? [];
+    const outOfSight = [...settings.outOfSight, ...(mounts ? refilled : [])];
+    const decides: AgentSettings["decides"] = [
+      ...settings.decides, ...(mounts ? [] : refilled.map((name) => ({ name }))),
+      ...(own.moved ? settings.beside.map((name) => ({ name, neutral: "{}\n" })) : []),
+    ];
+    for (const { name, neutral } of [...decides, ...outOfSight.map((folder) => ({ name: folder, neutral: undefined }))]) {
       if (standInFor(entry(name), neutral)) made.push({ path: entry(name), neutral });
     }
     const kept = [...new Set([...decides.map(({ name }) => name), ...readdirSync(own.folder).filter((name) => !settings.writes.test(name))])]
-      .filter((name) => !settings.outOfSight.includes(name));
+      // What is outside the folders it writes is read and no more, so it needs nothing of its own to stay as it is.
+      .filter((name) => !outOfSight.includes(name) && written.includes(dirname(entry(name))));
     // macOS keeps a link itself, which leaves what it leads to; elsewhere a link can be replaced whatever it leads to.
-    const agentWrites = [own.folder, copy, realPath(tempDir) ?? tempDir];
+    const agentWrites = [...written, copy, realPath(tempDir) ?? tempDir];
     const replaceable = (name: string): boolean => state.mechanism !== "sandbox-exec" || changesBehind(entry(name), agentWrites, kept.map(entry));
     const isLink = (name: string): boolean => there(entry(name)) === "link";
-    const links = [...kept.filter((name) => isLink(name) && replaceable(name)), ...settings.outOfSight.filter(isLink)];
+    const links = [...kept.filter((name) => isLink(name) && replaceable(name)), ...outOfSight.filter(isLink)];
     if (strict && links.length > 0) {
       release();
       return { ok: false, why: "linked-settings", names: links };
@@ -177,11 +190,12 @@ export function holdAgent(request: HoldRequest): HoldAnswer {
 
     const agentSocket = typeof process.getuid === "function" ? [`/run/user/${String(process.getuid())}/gnupg`] : [];
     const scope = createExecutionScope({
-      writable: request.mode === "write" ? [copy, own.folder] : [own.folder],
+      writable: request.mode === "write" ? [copy, ...written] : written,
       readable: request.mode === "write" ? [] : [copy],
       hidden: [
         ...request.hidden, ...SPEAKS_FOR_THE_PERSON.map((name) => join(home, name)), ...agentSocket,
-        ...settings.outOfSight.map(entry).filter((path) => there(path) !== "link"),
+        ...outOfSight.map(entry).filter((path) => there(path) !== "link"),
+        ...(settings.hidden ?? []).map(entry).filter((path) => there(path) === "other"),
       ],
       tempDir, caches, git: "read-only", fixed,
     });

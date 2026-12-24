@@ -140,9 +140,18 @@ export interface AgentProbeTools {
  * gone back to. What decides what it runs the next time, for the person and outside any hold, is kept as it is.
  */
 export interface AgentSettings {
-  /** The variable a person moves the folder with, and the folder's name in the home folder when they have not. */
-  variable: string;
+  /**
+   * The variable a person moves the folder with, when the agent documents one, and the folder's name in the home folder
+   * when they have not.
+   */
+  variable?: string;
   folder: string;
+  /**
+   * For an agent that writes only in some folders of that one: those folders. A held agent then reads the folder itself
+   * and changes only what is in these, so a setting at its top cannot be changed or made. `decides` names what inside
+   * them it may not change either.
+   */
+  within?: readonly string[];
   /** Files it keeps in the home folder, beside that one, and inside it once it has been moved. Read, never written. */
   beside: readonly string[];
   /** Names it writes as it works. Anything else already there is the person's, whether or not it is known here. */
@@ -154,6 +163,14 @@ export interface AgentSettings {
    * while it is open. Copies of other projects too. The agent gets empty ones of its own where the system can do that.
    */
   outOfSight: readonly string[];
+  /**
+   * Folders it fills by itself with what it then runs or follows. What a held run left in one would be used later
+   * outside any hold, so it gets an empty one of its own where the system can give it that. Elsewhere it reads the one
+   * that is there, and can change nothing in it.
+   */
+  refilled?: readonly string[];
+  /** Single files in it that would let it act as the person. A held agent does not see the ones that are there. */
+  hidden?: readonly string[];
 }
 
 export interface CodingAgentAdapter {
@@ -168,6 +185,13 @@ export interface CodingAgentAdapter {
   traits: Partial<Record<RuntimeFeatureName, "supported" | "unsupported">>;
   settings: AgentSettings;
   environment?: Readonly<Record<string, string>>;
+  /** Variables of the person's own environment it needs to find its sign-in. No key or token is named here. */
+  passes?: readonly string[];
+  /**
+   * It has no limits of its own to rely on. Short of full access it runs only where the system can hold it to its copy,
+   * and not at all where the system cannot.
+   */
+  needsHold?: true;
   /** The first version that says why it did not start, when an older one Clark also runs only exits. */
   explainsStartFrom?: string;
   probe(tools: AgentProbeTools): Promise<AgentProbe>;
@@ -190,6 +214,18 @@ export function record(value: unknown): Record<string, unknown> {
 export function text(value: unknown, max = MAX_AGENT_TEXT): string | undefined {
   return typeof value === "string" && value.trim() !== "" ? value.trim().slice(0, max) : undefined;
 }
+
+/** The longest command or list of files put to the person. A longer one is refused: a yes covers what they could read. */
+const MAX_ASKED_CHARS = 4_000;
+
+/** What a yes would cover, only when all of it can be shown. */
+export function whole(value: unknown): string | undefined {
+  return typeof value === "string" && value.length <= MAX_ASKED_CHARS ? text(value) : undefined;
+}
+
+/** The answer to a question in words. It says that the host gives it, so nothing passes for the person's own choice. */
+export const NOBODY_ANSWERS =
+  "Nobody can answer while you work. Decide by what was asked and what the project already does, and say in your final message what you decided and why.";
 
 export function count(value: unknown): number | undefined {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : undefined;

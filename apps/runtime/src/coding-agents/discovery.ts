@@ -10,6 +10,7 @@ import {
 } from "@clarkcant/contracts";
 
 import { probeTools } from "./agent-process.ts";
+import { agy } from "./agy.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
 import { whatStands } from "./corrections.ts";
@@ -17,7 +18,7 @@ import { holdAgent, type HoldAnswer } from "./hold.ts";
 import type { AgentProbe, CodingAgentAdapter } from "./protocol.ts";
 
 /** The agents this node knows how to run. Another one is an adapter added here; nothing that calls this changes. */
-export const CODING_AGENTS: readonly CodingAgentAdapter[] = [claudeCode, codex];
+export const CODING_AGENTS: readonly CodingAgentAdapter[] = [claudeCode, codex, agy];
 
 /** How long an answer is reused. A person who signs in or installs one and asks again gets a new answer. */
 const FRESH_MS = 30_000;
@@ -27,8 +28,9 @@ const HOLDS_MS = 10 * 60_000;
 /**
  * What the operating system can hold this agent to here, found by running its own status commands held.
  *
- * `restricted`: it keeps to its limits and is held as well. `ownCopy`: it can be let work freely, because the hold alone
- * keeps it in its copy. `linked` names the settings of its that are links, which is why it cannot.
+ * `restricted`: it keeps to its limits and is held as well; for one with no limits of its own, the hold is all of them.
+ * `ownCopy`: it can be let work freely, because the hold alone keeps it in its copy. `linked` names the settings of
+ * its that are links, which is why it cannot.
  */
 export interface AgentHolds {
   restricted: boolean;
@@ -142,7 +144,13 @@ export class InstalledAgent implements AgentRuntimeAdapter {
     return {
       descriptor: this.descriptor(), state: this.#state,
       ...(this.#state === "available"
-        ? { held: { restricted, ownCopy, ...(linked === undefined ? {} : { linkedSettings: linked.slice(0, 20) }) } } : {}),
+        ? {
+            held: {
+              restricted, ownCopy, ...(linked === undefined ? {} : { linkedSettings: linked.slice(0, 20) }),
+              ...(this.adapter.needsHold === true ? { needsHold: true } : {}),
+            },
+          }
+        : {}),
     };
   }
 
@@ -203,7 +211,8 @@ export class InstalledAgent implements AgentRuntimeAdapter {
       if (!works) return NO_HOLD;
       const strict = this.hold({ ...at, strict: true });
       if (strict.ok) strict.hold.release();
-      return { restricted: nests, ownCopy: strict.ok, ...(strict.ok || strict.names === undefined ? {} : { linked: strict.names }) };
+      const restricted = this.adapter.needsHold === true ? strict.ok : nests;
+      return { restricted, ownCopy: strict.ok, ...(strict.ok || strict.names === undefined ? {} : { linked: strict.names }) };
     } finally {
       await rm(scratch, { recursive: true, force: true }).catch(() => undefined);
     }

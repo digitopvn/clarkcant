@@ -364,7 +364,7 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.control.agents.posture.label": "Agent được phép làm gì",
   "settings.control.agents.posture.restricted.label": "Có giới hạn",
   "settings.control.agents.posture.restricted.note":
-    "Agent chỉ sửa được tệp trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, nhưng lệnh không có internet, và nó vẫn dùng được những công cụ bạn đã kết nối với nó.",
+    "Agent chỉ sửa được tệp trong bản sao riêng. Khi nó cần hơn thế, Clark hỏi bạn từng lần nếu agent hỗ trợ, nếu không thì từ chối. Ở mức này Claude Code không chạy được lệnh hay bài kiểm thử. Codex chạy được, nhưng lệnh không có internet, và nó vẫn dùng được những công cụ bạn đã kết nối với nó. Antigravity hỏi bạn trước khi chạy lệnh, trừ lệnh mà cài đặt của chính nó đã cho phép, và chỉ khởi động được khi máy này giữ được nó trong bản sao.",
   "settings.control.agents.posture.own-copy.label": "Tự do trong bản sao của nó",
   "settings.control.agents.posture.own-copy.note":
     "Agent chạy lệnh và bài kiểm thử mà không hỏi bạn từng lệnh, và máy này giữ nó trong bản sao của nó. Nó không mở được dự án khác, dữ liệu riêng của Clark, hay khóa và mật khẩu lưu thành tệp, và không commit hay sửa được lịch sử Git. Nó dùng được internet và các chương trình đang chạy trên máy này, cùng phần đăng nhập, ghi chú và các phiên cũ của chính nó. Nó tải gói vào bộ nhớ đệm riêng của bản sao, nên lần cài đầu tiên chậm hơn; bộ nhớ đệm các công cụ của bạn dùng thì nó chỉ đọc được. Trên máy Mac, nó vẫn với tới được Keychain của bạn.",
@@ -391,6 +391,10 @@ export const MESSAGES_SETTINGS_VI = {
     "Ở mức “Có giới hạn”, máy này giữ nó trong bản sao. Mức “Tự do trong bản sao của nó” sẽ không khởi động nó, vì một phần cài đặt của nó là liên kết: {names}.",
   "settings.control.agents.held.none":
     "Máy này không giữ được nó trong bản sao. Nó chỉ tự giữ giới hạn của mình và vẫn đọc được các tệp khác của bạn. Mức “Tự do trong bản sao của nó” sẽ không khởi động nó.",
+  "settings.control.agents.held.full-only":
+    "Trên máy này nó không chạy được khi bị giữ trong bản sao, mà nó không có giới hạn riêng nào đủ tin cậy. Chỉ mức “Toàn quyền trên máy này” khởi động được nó.",
+  "settings.control.agents.held.full-only-linked":
+    "Nó không có giới hạn riêng nào đủ tin cậy, và máy này không giữ được nó trong bản sao vì một phần cài đặt của nó là liên kết: {names}. Chỉ mức “Toàn quyền trên máy này” khởi động được nó.",
   "settings.control.copies.heading": "Bản sao agent đã làm việc",
   "settings.control.copies.intro":
     "Mỗi agent làm trong một bản sao riêng của dự án. Những gì nó viết ở lại đó cho đến khi bạn đưa vào dự án, và bản sao ở lại cho đến khi bạn xoá.",
@@ -1011,7 +1015,7 @@ export const MESSAGES_SETTINGS_EN = {
   "settings.control.agents.posture.label": "What an agent may do",
   "settings.control.agents.posture.restricted.label": "Limited",
   "settings.control.agents.posture.restricted.note":
-    "An agent changes files only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, but its commands have no internet, and it can still use the tools you connected to it.",
+    "An agent changes files only in its own copy. When it needs more, Clark asks you each time if the agent supports that, and refuses if it doesn’t. Claude Code can’t run commands or tests this way. Codex can, but its commands have no internet, and it can still use the tools you connected to it. Antigravity asks you before it runs a command, unless its own settings already allow that one, and starts only where this machine can keep it in its copy.",
   "settings.control.agents.posture.own-copy.label": "Free in its own copy",
   "settings.control.agents.posture.own-copy.note":
     "An agent runs commands and tests without asking you about each one, and this machine keeps it in its copy. It can’t open your other projects, Clark’s own data, or keys and passwords kept as files, and it can’t commit or change Git history. It can use the internet and programs running on this machine, and its own sign-in, notes and past sessions. It downloads packages into caches that belong to its copy, so a first install is slower; the ones your own tools install from it can only read. On a Mac, your Keychain stays within its reach.",
@@ -1038,6 +1042,10 @@ export const MESSAGES_SETTINGS_EN = {
     "With “Limited” this machine keeps it in its copy. “Free in its own copy” won’t start it, because part of its settings is a link: {names}.",
   "settings.control.agents.held.none":
     "This machine can’t keep it in its copy. It only keeps to its own limits, and can still read your other files. “Free in its own copy” won’t start it.",
+  "settings.control.agents.held.full-only":
+    "It doesn’t run kept in its copy on this machine, and it has no limits of its own to rely on. Only “Full access to this machine” starts it.",
+  "settings.control.agents.held.full-only-linked":
+    "It has no limits of its own to rely on, and this machine can’t keep it in its copy because part of its settings is a link: {names}. Only “Full access to this machine” starts it.",
   "settings.control.copies.heading": "Copies agents worked in",
   "settings.control.copies.intro":
     "Each agent works in a separate copy of the project. What it writes stays there until you bring it into the project, and the copy stays until you remove it.",
