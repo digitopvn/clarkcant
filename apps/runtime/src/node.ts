@@ -1,5 +1,5 @@
 import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Instant, nowInstant, nodeIdSchema, principalIdSchema } from "@clarkcant/contracts";
@@ -184,13 +184,13 @@ function readOrCreateIdentity(dataDir: string, label: string): NodeIdentity {
     ...createNodeKey(),
   };
 
-  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   writeIdentity(path, identity);
   return identity;
 }
 
 function writeIdentity(path: string, identity: NodeIdentity): void {
-  writeFileSync(path, `${JSON.stringify(identity, null, 2)}\n`);
+  writeFileSync(path, `${JSON.stringify(identity, null, 2)}\n`, { mode: 0o600 });
   // The token in this file authorizes local commands, so it is owner-readable only.
   chmodSync(path, 0o600);
 }
@@ -201,15 +201,32 @@ export function runtimeDescription(): { node: string; platform: string; arch: st
 }
 
 /**
+ * Keep the database to the account the node runs as.
+ *
+ * It holds every conversation and the keys the person gave Clark, and a server has other accounts. SQLite creates the
+ * file readable by all of them and gives the files beside it the mode the database has, so the mode is set before it is
+ * opened. A file system without modes keeps what it has: that is no reason not to start.
+ */
+function openPrivately(path: string): Database {
+  try {
+    closeSync(openSync(path, "a", 0o600));
+    for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
+  } catch {
+    // Said by the open below when the file cannot be used at all.
+  }
+  return openDatabase({ path });
+}
+
+/**
  * Boot a node.
  *
  * Migrations run here rather than lazily on first use, so a schema problem surfaces at
  * startup instead of during a user's first command.
  */
 export function bootRuntime(options: RuntimeOptions): Runtime {
-  mkdirSync(options.dataDir, { recursive: true });
+  mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
   // The database first: data this build cannot use is refused before anything is written beside it.
-  const db = openDatabase({ path: join(options.dataDir, "node.sqlite") });
+  const db = openPrivately(join(options.dataDir, "node.sqlite"));
   let identity: NodeIdentity;
   try {
     migrate(db);
