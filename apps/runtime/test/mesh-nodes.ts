@@ -10,6 +10,7 @@ import { registerCapability, setPreference } from "@clarkcant/core";
 import { CONTROLLED_CODE_TASK } from "@clarkcant/project-work";
 import { allRows, appendMessage, getTask, nextMessageSequence, oneRow, parseJson } from "@clarkcant/storage";
 
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { startAutomationService } from "../src/automation-service.ts";
 import { createAutomationTools } from "../src/automation-tools.ts";
 import { placeInputs } from "../src/delegated-inputs.ts";
@@ -38,7 +39,7 @@ export interface MeshNode extends LiveNode {
   /** How many times a worker was started here. */
   runs: () => number;
   /** The person's own request to this node. */
-  ask: (method: "GET" | "POST", path: string, body?: unknown) => Promise<CallResult>;
+  ask: (method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) => Promise<CallResult>;
 }
 
 export interface MeshNodeOptions {
@@ -62,15 +63,22 @@ export function meshNodes(): {
   stopAll: () => Promise<void>;
 } {
   const nodes = liveNodes();
+  const work = new Set<string>();
   return {
-    stopAll: nodes.stopAll,
+    async stopAll() {
+      await nodes.stopAll();
+      for (const directory of work) await removeTestDirectory(directory);
+      work.clear();
+    },
     async start(label, options = {}, again) {
       let root = "";
       let runs = 0;
       let watch: MeshWatch = { pass: () => Promise.resolve() };
       const node = await nodes.start(label, (services) => {
         const { db, dataDir, identity } = services.runtime;
-        root = join(dataDir, "work");
+        // Beside the data folder, not in it: no other machine is let into that one.
+        root = `${dataDir}-work`;
+        work.add(root);
         mkdirSync(root, { recursive: true });
         // Both nodes share this disk, so each is told which folders are its own.
         setPreference(services.conductor, { principalId: identity.ownerPrincipalId, key: "workspace.roots", scope: "global", value: [root], source: "user" });
@@ -170,7 +178,10 @@ export async function allow(
     now,
     newId: node.services.conductor.newId,
     ownedRoots: () => [node.root],
+    dataDir: node.services.runtime.dataDir,
     kick: () => undefined,
+    taskDispatch: () => node.services.taskDispatch,
+    kickDelivery: () => node.services.peerDelivery?.kick(),
   }).find((one) => one.name === "allow_peer_tasks");
   if (tool === undefined) throw new Error("no allow_peer_tasks tool");
   const params =

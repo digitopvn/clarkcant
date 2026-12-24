@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { dataBackupSchema, dataBackupsSchema } from "@clarkcant/contracts";
 import { checkDataFolderBackup } from "@clarkcant/storage";
 
-import { restoreCommand } from "../src/routes/backups.ts";
+import { restoreCommand } from "../src/data-commands.ts";
 import { asOwner, type BrowserNode, signedIn, startBrowserNode } from "./web-browser.ts";
 
 let node: BrowserNode;

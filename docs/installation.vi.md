@@ -133,7 +133,7 @@ công việc vẫn chạy tiếp, và một trình duyệt khác đã đăng nh�
    | Đường vào | Khởi động node với | Cần biết |
    |---|---|---|
    | Đường hầm SSH | không cần gì thêm | Trên máy của bạn: `ssh -L 8765:127.0.0.1:8765 you@server`. Mạng của máy chủ không có thêm cổng nào mở. |
-   | HTTPS phía trước | `--public-origin https://clark.example.com`, hoặc `CC_PUBLIC_ORIGIN` | TLS kết thúc ở một proxy trên máy chủ. Proxy phải giữ nguyên header `Host`, thêm địa chỉ của trình duyệt vào `X-Forwarded-For`, nâng cấp được WebSocket và không giữ lại câu trả lời để gửi một lần. Thiếu `X-Forwarded-For` thì chỉ vài mã sai của bất kỳ ai cũng làm mọi người tạm thời không đăng nhập được. Đừng mở cổng của chính node ra mạng. [Cách cài Docker với tên miền](#vps-với-tên-miền-và-https) làm sẵn tất cả. |
+   | HTTPS phía trước | `--public-origin https://clark.example.com`, hoặc `CC_PUBLIC_ORIGIN` | TLS kết thúc ở một proxy trên máy chủ. Proxy phải giữ nguyên header `Host`, thêm địa chỉ của trình duyệt vào `X-Forwarded-For`, nâng cấp được WebSocket và không giữ lại câu trả lời để gửi một lần. Thiếu `X-Forwarded-For` thì chỉ vài mã sai của bất kỳ ai cũng làm mọi người tạm thời không đăng nhập được. Đừng mở cổng của chính node ra mạng. [Cách cài Docker với tên miền](#vps-với-tên-miền-và-https) làm sẵn tất cả, và các ví dụ [không cần Docker](#https-không-cần-docker) cũng vậy. |
    | Mạng riêng như VPN | `--host <địa chỉ của máy chủ trên mạng đó> --trusted-network` | Node không mã hoá; mạng phải làm việc đó. Trình duyệt chỉ cho dùng micro và nút sao chép qua HTTPS hoặc trên chính máy chạy Clark, nên muốn nói chuyện thì cần một trong hai cách trên. |
 
 3. Trên máy chủ, chạy `pnpm clarkcant web code` trong thư mục của Clark, hoặc `docker compose exec clarkcant clarkcant web code`
@@ -154,6 +154,84 @@ lại gì. Nếu trang bị mở lại trước khi gửi, phần chữ vẫn c�
 một dòng nêu một đường dẫn như `C:\Users\me\report.pdf` hay `~/report.pdf`, Clark hỏi bạn muốn nói máy nào chứ không
 tìm trên máy chủ. Trong tin nhắn dài hơn, Clark hiểu đó là đường dẫn trên máy chủ.
 
+### Trong một cửa sổ của ứng dụng máy tính
+
+Ứng dụng máy tính cũng mở được Clark trên máy chủ. Trong Cài đặt → Thiết bị & Giọng nói, ở phần **Clark trên máy khác**, dán
+liên kết ở bước 3 hoặc nhập địa chỉ của máy chủ. Clark mở trong một cửa sổ riêng, có tên máy chủ ở trên cùng. Ở đó Clark
+dùng tệp và ứng dụng của máy chủ; trang trong cửa sổ này không nhận được gì từ ứng dụng máy tính, kể cả tệp và màn hình của
+máy bạn. Lần đầu trang ở đó cần micro, ứng dụng sẽ hỏi bạn.
+
+Ứng dụng nhớ địa chỉ, không bao giờ nhớ mã, nên lần sau bạn chỉ cần bấm **Mở**. **Quên** đóng cửa sổ và xoá phiên đăng nhập
+của nó khỏi máy này, sau đó muốn mở lại thì cần mã mới. Ứng dụng mở địa chỉ `https://` có chứng chỉ kiểm được, còn `http://`
+thì chỉ trên chính máy này hoặc trong mạng riêng. Clark trên máy của bạn vẫn như cũ và vẫn là thứ ứng dụng mở đầu tiên.
+
+Tính năng này đã được kiểm thử giữa hai node trên cùng một máy Linux. Hai máy tính riêng biệt, macOS và Windows thì chưa.
+
+### HTTPS không cần Docker
+
+Một proxy trên máy chủ nhận TLS rồi chuyển mọi yêu cầu cho node, còn node vẫn chỉ nghe trên chính máy chủ. Dùng một trong
+hai cách dưới đây, thay `clark.example.com` bằng tên miền của bạn, với bản ghi DNS trỏ về máy chủ và cổng 80, 443 đã mở.
+
+Caddy tự lấy và tự gia hạn chứng chỉ. Nó cũng làm sẵn mọi thứ node cần mà không phải khai báo. Trong `/etc/caddy/Caddyfile`:
+
+```caddy
+clark.example.com {
+	reverse_proxy 127.0.0.1:8765
+}
+```
+
+Với nginx thì phải khai báo từng điều, và cần có sẵn chứng chỉ, chẳng hạn lấy bằng Certbot. Trong
+`/etc/nginx/conf.d/clarkcant.conf`:
+
+```nginx
+server {
+    listen 443 ssl;
+    server_name clark.example.com;
+    ssl_certificate     /etc/letsencrypt/live/clark.example.com/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/clark.example.com/privkey.pem;
+
+    # Tệp lớn nhất mà một tin nhắn mang theo được, tính theo lúc gửi đi.
+    client_max_body_size 40m;
+
+    location / {
+        proxy_pass http://127.0.0.1:8765;
+        proxy_http_version 1.1;
+        proxy_set_header Host $http_host;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_buffering off;
+        proxy_read_timeout 1h;
+    }
+}
+```
+
+Với cả hai cách, node được khởi động với `--public-origin https://clark.example.com`. Unit systemd này khởi động node cùng
+máy chủ, và khởi động lại khi node hỏng. Trong `/etc/systemd/system/clarkcant.service`:
+
+```ini
+[Unit]
+Description=ClarkCant
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=clark
+WorkingDirectory=/home/clark/clarkcant
+ExecStart=/usr/bin/node apps/runtime/src/main.ts --data-dir /home/clark/clarkcant/.data --public-origin https://clark.example.com
+Restart=on-failure
+RestartSec=5
+# Node kết thúc với mã 2 khi từ chối cách nó được khởi động. Khởi động lại cũng không thay đổi gì.
+RestartPreventExitStatus=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+Ở đây `clark` là một người dùng thường, có checkout ở `/home/clark/clarkcant`; `command -v node` cho biết Node nằm ở đâu trên
+máy chủ của bạn. Sau đó chạy `sudo systemctl daemon-reload` và `sudo systemctl enable --now clarkcant`.
+`journalctl -u clarkcant` cho xem những gì node in ra, kể cả lệnh để trình duyệt đăng nhập.
+
 ## Cho trình duyệt đăng nhập và đăng xuất
 
 | Lệnh, trên máy chạy Clark | |
@@ -170,7 +248,12 @@ checkout đó. Với node khác, thêm `--data-dir` của node, và thêm `--url
 - Trình duyệt bị đăng xuất sau 7 ngày không dùng, và sau 30 ngày trong mọi trường hợp.
 - Đăng xuất một trình duyệt sẽ đóng ngay những gì nó đang mở: câu trả lời đang viết, giọng nói và terminal. Công việc
   vẫn còn trên node.
-- Cài đặt → Thiết bị & Giọng nói cũng liệt kê và đăng xuất được các trình duyệt này. Mã mới chỉ lấy được bằng lệnh.
+- Cài đặt → Thiết bị & Giọng nói cũng liệt kê và đăng xuất được các trình duyệt này.
+- Trên máy đang chạy Clark, cùng chỗ đó có nút **Thêm điện thoại**, trong ứng dụng máy tính và trong cửa sổ mở bằng địa chỉ
+  của chính node. Nút này hiện liên kết dùng một lần dưới dạng mã QR và dạng chữ, kèm số phút còn lại, rồi cất cả hai khỏi
+  màn hình khi liên kết đã được dùng, hết hạn hoặc bị huỷ. Cần có một địa chỉ mà điện thoại mở được: `--public-origin`,
+  hoặc `--trusted-network` khi điện thoại ở cùng mạng riêng. Nếu chưa có, Clark nói rõ còn thiếu gì. Trình duyệt đăng nhập
+  bằng mã không thêm được thiết bị khác; ở đó, và trên máy chủ không có màn hình, hãy dùng lệnh.
 - Nếu mã bị từ chối vì đã được dùng mà không phải bạn dùng, hãy chạy `clarkcant web revoke --all`.
 - Trình duyệt đã đăng nhập làm được những gì bạn làm được trong Clark, kể cả terminal và lệnh, nên đọc được mọi tệp mà tài
   khoản chạy node đọc được. Đăng xuất nó không lấy lại được những gì nó đã đọc. Nếu từng có người lạ đăng nhập, hãy dừng
@@ -200,8 +283,15 @@ phép máy kia.
   hay không. Cài đặt cũng đánh dấu một địa chỉ `http://` thường, nơi người khác trong mạng đọc được những gì hai máy gửi
   nhau trừ khi có VPN bọc bên ngoài. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
   tả những gì diễn ra bên dưới.
-- Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Hãy nhờ Clark trên máy đó cho máy kia
-  làm việc trong một thư mục. Cài đặt, mục Thiết bị trên mỗi máy hiện máy kia được chạy việc ở đâu, tới khi nào.
+- Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Trên máy sẽ làm việc, mở Cài đặt, mục
+  Thiết bị, bấm **Cho chạy việc ở đây** dưới tên máy kia, chọn một dự án hoặc một thư mục, và chọn chỉ xem hay được sửa
+  tệp. Nhờ Clark trên máy đó cũng có kết quả như vậy. Cả hai cách đều không cho máy khác vào thư mục dữ liệu của Clark, hay
+  thư mục chứa nó (thư mục nhà, hoặc bản checkout có `.data` như ví dụ dịch vụ ở trên): trong đó có khoá của node và các
+  cuộc trò chuyện của bạn. Cài đặt cũng cho biết máy kia được chạy việc ở đâu, tới khi nào.
+  Thêm hay đổi thư mục ở đó vẫn giữ những gì chỉ lời nói mới cho được: được gửi về bao nhiêu, và được làm gì ngoài các
+  tệp.
+- **Thôi cho phép** rút lại quyền đó. Việc chưa bắt đầu sẽ không chạy nữa, và máy kia được báo. Việc đang chạy vẫn làm cho
+  xong, trừ khi bạn dừng nó; Clark cho biết còn bao nhiêu việc như vậy. **Cho phép lại như cũ** đưa mọi thứ về như trước.
 - Để thôi tin một máy, chọn Ngừng ghép ở cùng chỗ đó.
 
 Việc ghép đôi đã được kiểm thử giữa hai node trên cùng một máy. Hai máy tính riêng biệt thì chưa;
@@ -344,6 +434,27 @@ cần khởi động bản cũ. Nếu nó thay đổi nhiều hơn, bản cũ n�
 khôi phục bản sao lưu đã tạo trước khi cập nhật. Điều này đúng từ database phiên bản 57, phiên bản đầu tiên có ghi điều
 đó: bản Clark từ trước đó không biết đến phần ghi này, nên chỉ quay lại một bản như vậy bằng bản sao lưu.
 
+Clark tự tạo bản sao lưu đó. Lần khởi động đầu tiên của một bản cập nhật khiến bản cũ không mở được dữ liệu nữa sẽ chép
+thư mục dữ liệu vào `backups/before-update-<thời điểm>` trước khi thay đổi bất cứ thứ gì, nên nếu có nhiều dữ liệu thì mất
+vài phút. Log và một tin trong hộp thư cho bạn lệnh khôi phục: hãy chạy lệnh đó trước khi checkout bản cũ, vì bản cũ có
+thể chưa có lệnh này. Clark chỉ giữ bản mới nhất trong số các bản sao này. Các bản bạn tự tạo thì vẫn còn, và một bản bạn đã
+đổi tên cũng vậy. Bản cập nhật chỉ thêm thứ mới thì không tạo bản sao.
+
+Khi không tạo được bản sao, vì ổ đĩa quá đầy hoặc một Clark khác vẫn đang dùng dữ liệu, Clark dừng lại, không thay đổi gì và
+nói rõ lý do. Trong container, nơi Clark được khởi động lại ngay khi tắt, nếu sao lưu hỏng giữa chừng thì Clark đợi 15 phút
+rồi mới tắt, để không chép lại toàn bộ liên tục; sửa xong nguyên nhân thì khởi động lại. Nếu bạn muốn cập nhật mà không
+sao lưu, thêm `--update-without-backup` vào một lần khởi động:
+
+```sh
+node apps/runtime/src/main.ts --data-dir ./.data --update-without-backup
+
+# Với Docker: dừng container đang chạy, chạy một lần như dưới, khi nó báo đang nghe thì dừng bằng Ctrl+C,
+# rồi khởi động lại như thường
+docker compose stop clarkcant
+docker compose run --rm clarkcant --data-dir /data --update-without-backup
+docker compose up -d
+```
+
 Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật, chưa có ứng dụng đóng gói sẵn và chưa có bản
 stable. `dev` phát hành bản beta dưới dạng mã nguồn: checkout tag của bản đó để chạy, và checkout tag kế tiếp thay cho
 `git pull` để cập nhật ([bản beta từ mã nguồn](releases.vi.md#bản-beta-từ-mã-nguồn)). Cách đánh phiên bản, các kênh, và các bản phát hành có ký số đang được lên
@@ -429,6 +540,12 @@ không cần nữa. Để chuyển sang máy khác hoặc volume mới, đặt b
 kèm `--data-dir` là thư mục Clark dùng khi khởi động. Hãy chạy lệnh bằng chính tài khoản chạy Clark: chỉ tài khoản đó mở
 được những gì được khôi phục.
 
+Nếu việc khôi phục bị ngắt giữa lúc đang di chuyển tệp, do mất điện hay tiến trình bị tắt, lần khởi động kế tiếp của Clark
+sẽ làm nốt trước khi mở bất cứ thứ gì: toàn bộ bản sao đã được kiểm tra trước khi tệp đầu tiên được chuyển. Log và một tin
+trong hộp thư báo lại việc này, và dữ liệu có trước đó vẫn được giữ. Khi không làm nốt được, Clark không khởi động và nói rõ
+lý do, nên không bao giờ bắt đầu lại với dữ liệu trống; hãy sửa điều nó nêu rồi mở lại, hoặc khôi phục lại một bản sao
+lưu, lúc đó vẫn làm được. Trong suốt quá trình không có gì bị xoá.
+
 Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừng cũng dùng được: giải nén nó vào một thư mục trống.
 
 - **Những gì bạn đã gỡ sau lúc sao lưu sẽ có lại**, như máy đã bỏ ghép nối hoặc khoá đã xoá. Hãy gỡ lại lần nữa.
@@ -437,6 +554,19 @@ Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừn
   `clarkcant web revoke --all`.
 - **Đừng bao giờ chạy bản gốc và bản sao cùng lúc.** Với trình duyệt của bạn và với các máy đã ghép đôi, chúng là cùng một
   node.
+
+### Các tài khoản khác trên cùng máy
+
+Thư mục dữ liệu do Clark tạo chỉ tài khoản của bạn mở được. Thư mục có từ bản 0.3.0-beta.4 trở về trước, hoặc do bạn tự tạo,
+có thể mở được từ các tài khoản khác trên máy, cùng với những tệp bạn đã gửi Clark. Clark để nguyên như vậy, vì có thể bạn
+cố ý dùng chung, và báo cho bạn một lần trong hộp thư. Để đóng lại, kể cả khi Clark đang chạy:
+
+```sh
+pnpm clarkcant status --private --data-dir ./.data
+```
+
+Trên Windows, ai mở được một thư mục được đặt trong Properties của thư mục đó, thẻ Security. Ở đó lệnh này chỉ nói vậy và
+không thay đổi gì.
 
 ## Xử lý sự cố
 

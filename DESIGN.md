@@ -1663,7 +1663,14 @@ Technical tool references live in expandable details, not the main list.
 - voice credential status;
 - device pairing;
 - signed-in browsers: name, when it signed in and was last used, which one this is; sign out one, every other, or all.
-  A new browser is let in with the command shown there, never with a code made on this page;
+  A new one is let in with the command shown there or, in the owner's own window, with **Add a phone**: the one-time link
+  as a QR code and as text, with the minutes left. The link leaves the screen when it is used, expires or is cancelled, and
+  is never put in the conversation or on the canvas. Offer it only when a phone can reach this node; otherwise one sentence
+  says what is missing. A browser that signed in with a code never gets the button;
+- for each paired computer, buttons beside the sentence that does the same: let it work here (which project or folder, and
+  only look or also change), stop allowing, and allow again as before. After stopping, say what happens to work under way;
+- desktop app only: Clark on another computer. Open it by address or sign-in link, open it again, or forget it. Its window
+  always names that computer at the top, outside the page;
 - what is on which computer, as two short lists: what this browser offers (microphone, camera, clipboard, file picker,
   screen capture, notifications) and what the computer running Clark offers (project folders, commands, terminals,
   model, voice), then paired computers. Anything missing says why and what to do instead. Something Clark does not use

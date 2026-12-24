@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
 import {
-  accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, ftruncateSync, mkdirSync, openSync, readFileSync, readSync, readdirSync, readlinkSync, realpathSync,
-  renameSync, rmSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
+  accessSync, chmodSync, closeSync, constants, existsSync, fstatSync, fsyncSync, ftruncateSync, lstatSync, mkdirSync, openSync, readFileSync,
+  readSync, readdirSync, readlinkSync, realpathSync, renameSync, rmSync, statfsSync, statSync, symlinkSync, writeFileSync, writeSync, type Dirent,
 } from "node:fs";
+import { hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -27,6 +28,8 @@ const BACKUPS = "backups";
 const FILES = "files";
 const MANIFEST = "manifest.json";
 const LAYOUT = 1;
+/** What the names of the copies an update made start with. One a person made is named by its time alone. */
+export const BEFORE_UPDATE = "before-update-";
 
 /** What a copy leaves out, by its path in the data folder. */
 const LEFT_OUT: ReadonlySet<string> = new Set([
@@ -45,9 +48,13 @@ const LEFT_OUT: ReadonlySet<string> = new Set([
 
 const BEFORE = "before-restore-";
 const RESTORING = "restoring-";
+/** In the data folder while a restore moves things about. One that is still there says the restore was cut off. */
+const RESTORE_MARK = "restore-not-finished.json";
+/** How long after its last step a restore whose process still runs is taken to be at work, rather than gone. */
+const RESTORE_AT_WORK_MS = 60_000;
 
 /** What a restore leaves in the data folder itself when `backups` is on another disk. It belongs to no copy either. */
-const isLeftByRestore = (path: string): boolean => path.startsWith(BEFORE) || path.startsWith(RESTORING);
+const isLeftByRestore = (path: string): boolean => path.startsWith(BEFORE) || path.startsWith(RESTORING) || path.startsWith(RESTORE_MARK);
 
 export interface CopiedFile {
   /** Below the data folder, with forward slashes. */
@@ -81,8 +88,15 @@ export type DataFolderProblem =
   | { why: "no-data"; dataDir: string }
   | { why: "inside-data"; folder: string }
   | { why: "cannot-copy"; detail: string }
+  /** In bytes: what the copy needs where it would be made, and what is free there. */
+  | { why: "no-space"; folder: string; needs: number; free: number }
   | { why: "in-use"; dataDir: string }
   | { why: "other-account"; dataDir: string }
+  /**
+   * A restore was cut off while it moved things, and the data folder is not whole until it is finished. `busy`: it may
+   * still be at it. `missing` names what finishing it did not find; `detail` is what the system said, or nothing.
+   */
+  | { why: "restore-unfinished"; dataDir: string; busy: boolean; detail: string; missing?: string }
   | { why: "not-found"; folder: string }
   | { why: "damaged"; folder: string; problems: string[] }
   | { why: "newer"; found: number; supported: number };
@@ -229,15 +243,72 @@ function isWithin(root: string, path: string): boolean {
   return below === "" || (!below.startsWith("..") && !isAbsolute(below));
 }
 
+const sizeOf = (path: string): number => {
+  try {
+    return lstatSync(path).size;
+  } catch (cause) {
+    if (isMissing(cause)) return 0;
+    throw cause;
+  }
+};
+
+/** What is free where a folder is or would be. Unknown on a disk that does not say. */
+function freeAt(folder: string): number | undefined {
+  try {
+    const { bavail, blocks, bsize } = statfsSync(existsSync(folder) ? folder : dirname(folder));
+    return blocks > 0 ? bavail * bsize : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** Asked before the first byte is written: a disk filled to the end is trouble for everything else on it too. */
+function refuseWithoutSpace(dataDir: string, parent: string, beforeUpdate: boolean): void {
+  const free = freeAt(parent);
+  if (free === undefined) return;
+  const database = [DATABASE, `${DATABASE}-wal`].reduce((sum, name) => sum + sizeOf(join(dataDir, name)), 0);
+  let files = 0;
+  for (const { path, kind } of walk(dataDir)) if (kind === "file") files += sizeOf(join(dataDir, ...path.split("/")));
+  // The step that follows may write every page of the database once more before the old ones are let go.
+  const needs = files + database * (beforeUpdate ? 2 : 1);
+  if (free < needs) throw new DataFolderError({ why: "no-space", folder: parent, needs, free });
+}
+
+/** Wait until a file or a folder is on the disk itself, where a power cut leaves it. */
+export function flushToDisk(path: string): void {
+  const folder = statSync(path).isDirectory();
+  // Windows keeps no such promise for a folder, and refuses to be asked.
+  if (folder && process.platform === "win32") return;
+  const file = openSync(path, folder ? "r" : "r+");
+  try {
+    fsyncSync(file);
+  } finally {
+    closeSync(file);
+  }
+}
+
 export interface BackUpOptions {
   dataDir: string;
   /** The folder to put the copy in, under a name of its own. The data folder's `backups` when none is named. */
   into?: string | undefined;
   now: () => string;
+  /**
+   * Made because an update needs a way back, and named for it. It is on the disk before this answers, and only where the
+   * update has room too: what comes next changes the only other copy of the data.
+   */
+  beforeUpdate?: boolean | undefined;
+  /**
+   * A file to put in the copy's folder before it takes its name, so that a whole copy is never there without it. Its words
+   * are asked for once the database has been copied and closed.
+   */
+  note?: { file: string; words: () => string } | undefined;
 }
 
 /** Copy a node's data. The node may be running. */
-export function backUpDataFolder({ dataDir, into, now }: BackUpOptions): DataFolderBackup {
+export function backUpDataFolder({ dataDir, into, now, beforeUpdate = false, note }: BackUpOptions): DataFolderBackup {
+  if (existsSync(join(dataDir, RESTORE_MARK))) {
+    throw new DataFolderError({ why: "restore-unfinished", dataDir: resolve(dataDir), busy: false, detail: "" });
+  }
   if (!existsSync(join(dataDir, DATABASE)) || !existsSync(join(dataDir, IDENTITY))) throw new DataFolderError({ why: "no-data", dataDir: resolve(dataDir) });
   const parent = resolve(into ?? backupsFolder(dataDir));
   const root = realOf(dataDir);
@@ -246,8 +317,9 @@ export function backUpDataFolder({ dataDir, into, now }: BackUpOptions): DataFol
   const createdAt = now();
   let partial: string | undefined;
   try {
+    refuseWithoutSpace(dataDir, parent, beforeUpdate);
     mkdirSync(parent, { recursive: true, mode: 0o700 });
-    const name = freeName(parent, stampOf(createdAt));
+    const name = freeName(parent, `${beforeUpdate ? BEFORE_UPDATE : ""}${stampOf(createdAt)}`);
     // Named as unfinished until everything is in it, so a copy that was cut off is never taken for one.
     const unfinished = join(parent, `${name}.partial`);
     mkdirSync(unfinished, { mode: 0o700 });
@@ -263,6 +335,7 @@ export function backUpDataFolder({ dataDir, into, now }: BackUpOptions): DataFol
       db.close();
     }
     for (const file of ["backup.sqlite", MANIFEST]) setMode(join(partial, file), 0o600);
+    if (note !== undefined) writeFileSync(join(partial, note.file), note.words(), { mode: 0o600 });
     // Asked now, while there is something to do about it, and not on the day the copy is needed.
     const { problems } = verifyBackup(partial);
     if (problems.length > 0) throw new Error(problems.join("; "));
@@ -296,10 +369,16 @@ export function backUpDataFolder({ dataDir, into, now }: BackUpOptions): DataFol
     };
     writeFileSync(join(partial, MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`);
     const folder = join(parent, name);
+    if (beforeUpdate) {
+      const below = readdirSync(partial, { recursive: true, withFileTypes: true }).filter((entry) => !entry.isSymbolicLink());
+      for (const path of [...below.map((entry) => join(entry.parentPath, entry.name)), partial]) flushToDisk(path);
+    }
     renameSync(partial, folder);
+    if (beforeUpdate) flushToDisk(parent);
     return backupOf(folder, manifest);
   } catch (cause) {
     if (partial !== undefined) rmSync(partial, { recursive: true, force: true, maxRetries: 3 });
+    if (cause instanceof DataFolderError) throw cause;
     throw new DataFolderError({ why: "cannot-copy", detail: wordsOf(cause) });
   }
 }
@@ -328,16 +407,19 @@ function readManifest(folder: string): DataFolderManifest | undefined {
   return manifest as DataFolderManifest;
 }
 
-/** The copies kept with a node's data, newest first. One that was cut off is not among them. */
-export function listDataFolderBackups(dataDir: string): DataFolderBackup[] {
-  let names: string[];
+/** What is in the `backups` folder under names that start like this, whole or not. */
+export function namesInBackups(dataDir: string, startingWith = ""): string[] {
   try {
-    names = readdirSync(backupsFolder(dataDir));
+    return readdirSync(backupsFolder(dataDir)).filter((name) => name.startsWith(startingWith));
   } catch (cause) {
     if (!isMissing(cause) && codeOf(cause) !== "ENOTDIR") throw cause;
     return [];
   }
-  return names
+}
+
+/** The copies kept with a node's data, newest first. One that was cut off is not among them. */
+export function listDataFolderBackups(dataDir: string, startingWith = ""): DataFolderBackup[] {
+  return namesInBackups(dataDir, startingWith)
     .filter((name) => !name.endsWith(".partial"))
     .flatMap((name) => {
       const folder = join(backupsFolder(dataDir), name);
@@ -403,8 +485,8 @@ const SQLITE_BUSY = 5;
 
 /**
  * Whether a node has this database open. An open connection holds a lock for as long as it lives, whatever version of
- * Clark it belongs to, and leaving the write-ahead log needs that lock alone. A database too damaged to answer is in
- * nobody's use: it is the reason somebody is putting a copy back.
+ * Clark it belongs to, and reading the write-ahead log without sharing it needs that lock alone. Asking writes nothing.
+ * A database too damaged to answer is in nobody's use: it is the reason somebody is putting a copy back.
  */
 export function dataFolderInUse(dataDir: string): boolean {
   const path = join(dataDir, DATABASE);
@@ -413,7 +495,8 @@ export function dataFolderInUse(dataDir: string): boolean {
   try {
     db = new DatabaseSync(path);
     db.exec("PRAGMA busy_timeout = 500");
-    db.exec("PRAGMA journal_mode = DELETE");
+    db.exec("PRAGMA locking_mode = EXCLUSIVE");
+    db.prepare("SELECT COUNT(*) FROM sqlite_master").get();
     return false;
   } catch (cause) {
     return (Number((cause as { errcode?: unknown }).errcode) & 0xff) === SQLITE_BUSY;
@@ -460,6 +543,106 @@ function stage(dataDir: string, stamp: string): string {
   }
 }
 
+interface RestoreMark {
+  /** The copy that is being put back, by its name. */
+  backup: string;
+  /** Where the new data is put together, and where the old goes: both as seen from the data folder. */
+  staged: string;
+  before: string;
+  /** First what was there moves out, then the copy moves in. */
+  phase: "moving-out" | "moving-in";
+  pid: number;
+  /** The computer or container that number belongs to. */
+  host?: string;
+}
+
+/** Written whole or not at all, and on the disk before the step it speaks of is taken. */
+function writeMark(dataDir: string, mark: RestoreMark): void {
+  const path = join(dataDir, RESTORE_MARK);
+  writeFileSync(`${path}.partial`, JSON.stringify(mark), { mode: 0o600 });
+  flushToDisk(`${path}.partial`);
+  renameSync(`${path}.partial`, path);
+  flushToDisk(dataDir);
+}
+
+/** What the data folder holds as its own: everything but the copies and what restores leave. */
+const presentIn = (dataDir: string): string[] => readdirSync(dataDir).filter((name) => name !== BACKUPS && !isLeftByRestore(name));
+
+const isThere = (path: string): boolean => lstatSync(path, { throwIfNoEntry: false }) !== undefined;
+
+const flushIfThere = (path: string): void => {
+  if (existsSync(path)) flushToDisk(path);
+};
+
+function processRuns(pid: number): boolean {
+  // Zero and below name whole groups of processes, which is nobody in particular.
+  if (!(pid > 0) || pid === process.pid) return false;
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (cause) {
+    return codeOf(cause) === "EPERM";
+  }
+}
+
+export interface FinishedRestore {
+  /** The name of the copy that was being put back. */
+  backup: string;
+  /** Where what was there before the restore is kept. Absent when there was nothing. */
+  before: string | undefined;
+}
+
+/**
+ * Finish a restore that was cut off while it moved things. Asked before anything opens or creates a database here: a
+ * folder caught half way holds no data, or only part of it, and a node started on it would begin empty.
+ *
+ * Forwards is the safe way: the whole copy was put together and compared before the first thing moved. Nothing is
+ * deleted; what is in the way goes where the data from before the restore is kept.
+ */
+export function finishInterruptedRestore(dataDir: string): FinishedRestore | undefined {
+  const path = join(dataDir, RESTORE_MARK);
+  if (!existsSync(path)) return undefined;
+  const unfinished = (detail: string, busy = false, missing?: string): DataFolderError =>
+    new DataFolderError({ why: "restore-unfinished", dataDir: resolve(dataDir), busy, detail, ...(missing === undefined ? {} : { missing }) });
+  try {
+    const mark = JSON.parse(readFileSync(path, "utf8")) as RestoreMark;
+    // Another container's process numbers say nothing here, so a fresh mark of its is taken at its word.
+    const elsewhere = mark.host !== undefined && mark.host !== hostname();
+    if (Date.now() - statSync(path).mtimeMs < RESTORE_AT_WORK_MS && (elsewhere || processRuns(mark.pid))) throw unfinished("", true);
+    if (dataFolderInUse(dataDir)) throw unfinished("", true);
+    const staged = resolve(dataDir, mark.staged);
+    const before = resolve(dataDir, mark.before);
+    const mine = { pid: process.pid, host: hostname() };
+    const putAside = (name: string): void => {
+      mkdirSync(before, { recursive: true, mode: 0o700 });
+      renameSync(join(dataDir, name), join(before, freeName(before, name)));
+    };
+    if (mark.phase === "moving-out" && !existsSync(staged)) throw unfinished("", false, staged);
+    // Now this process's own, so that another one starting meanwhile leaves it to finish.
+    writeMark(dataDir, { ...mark, ...mine });
+    if (mark.phase === "moving-out") {
+      presentIn(dataDir).forEach(putAside);
+      flushIfThere(before);
+      writeMark(dataDir, { ...mark, ...mine, phase: "moving-in" });
+    }
+    if (existsSync(staged)) {
+      for (const name of readdirSync(staged)) {
+        if (isThere(join(dataDir, name))) putAside(name);
+        renameSync(join(staged, name), join(dataDir, name));
+      }
+    }
+    const missing = [DATABASE, IDENTITY].find((name) => !existsSync(join(dataDir, name)));
+    if (missing !== undefined) throw unfinished("", false, join(resolve(dataDir), missing));
+    rmSync(staged, { recursive: true, force: true, maxRetries: 3 });
+    flushToDisk(dataDir);
+    rmSync(path, { force: true });
+    return { backup: mark.backup, before: existsSync(before) ? before : undefined };
+  } catch (cause) {
+    if (cause instanceof DataFolderError) throw cause;
+    throw unfinished(wordsOf(cause));
+  }
+}
+
 export interface RestoredDataFolder {
   backup: DataFolderBackup;
   dataDir: string;
@@ -481,8 +664,21 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
     if (dataFolderInUse(dataDir)) throw new DataFolderError({ why: "in-use", dataDir: resolve(dataDir) });
   };
   refuseInUse();
+  /*
+   * One that was cut off before this one is completed first, so that what it left is a whole folder to keep. One that
+   * cannot be completed is what this restore is the way out of: what is there is kept aside like any other data, and its
+   * mark stays until this one has written its own, or is taken back.
+   */
+  let unfinishable: Buffer | undefined;
+  try {
+    finishInterruptedRestore(dataDir);
+  } catch (cause) {
+    if (!(cause instanceof DataFolderError) || cause.problem.why !== "restore-unfinished" || cause.problem.busy) throw cause;
+    unfinishable = readFileSync(join(dataDir, RESTORE_MARK));
+  }
 
-  const moved: { from: string; to: string }[] = [];
+  const moved: { from: string; to: string; out: boolean }[] = [];
+  let mark: RestoreMark | undefined;
   let staged: string | undefined;
   try {
     const stamp = stampOf(now());
@@ -499,21 +695,50 @@ export function restoreDataFolder({ backup: folder, dataDir, now }: { backup: st
       symlinkSync(to, link);
     }
 
+    for (const entry of readdirSync(staged, { recursive: true, withFileTypes: true })) {
+      if (!entry.isSymbolicLink()) flushToDisk(join(entry.parentPath, entry.name));
+    }
+
     const beside = dirname(staged);
+    // Their names are on the disk too before the mark says to go by them.
+    flushToDisk(staged);
+    flushToDisk(beside);
     const before = join(beside, freeName(beside, `${BEFORE}${stamp}`));
-    const present = readdirSync(dataDir).filter((name) => name !== BACKUPS && !isLeftByRestore(name));
+    const present = presentIn(dataDir);
     refuseInUse();
     if (present.length > 0) mkdirSync(before, { mode: 0o700 });
-    const move = (from: string, to: string): void => {
+    const under = (path: string): string => relative(resolve(dataDir), resolve(path));
+    mark = { backup: basename(folder), staged: under(staged), before: under(before), phase: "moving-out", pid: process.pid, host: hostname() };
+    writeMark(dataDir, mark);
+    const move = (from: string, to: string, out: boolean): void => {
       renameSync(from, to);
-      moved.push({ from, to });
+      moved.push({ from, to, out });
     };
-    for (const name of present) move(join(dataDir, name), join(before, name));
-    for (const name of readdirSync(staged)) move(join(staged, name), join(dataDir, name));
+    for (const name of present) move(join(dataDir, name), join(before, name), true);
+    flushIfThere(before);
+    mark = { ...mark, phase: "moving-in" };
+    writeMark(dataDir, mark);
+    for (const name of readdirSync(staged)) move(join(staged, name), join(dataDir, name), false);
     rmSync(staged, { recursive: true, force: true });
+    flushToDisk(dataDir);
+    rmSync(join(dataDir, RESTORE_MARK), { force: true });
     return { backup: backupOf(folder, manifest), dataDir: resolve(dataDir), before: present.length > 0 ? before : undefined };
   } catch (cause) {
-    for (const { from, to } of moved.reverse()) renameSync(to, from);
+    // Taken back in the order it was done, and the mark keeps saying which way is whole should this be cut off too.
+    try {
+      for (const { from, to, out } of moved.reverse()) {
+        if (out && mark?.phase === "moving-in") {
+          mark = { ...mark, phase: "moving-out" };
+          writeMark(dataDir, mark);
+        }
+        renameSync(to, from);
+      }
+      if (unfinishable !== undefined) writeFileSync(join(dataDir, RESTORE_MARK), unfinishable, { mode: 0o600 });
+      else rmSync(join(dataDir, RESTORE_MARK), { force: true });
+    } catch {
+      // It could not be taken back either. The mark and what was put together stay, and the next start finishes it.
+      throw new DataFolderError({ why: "restore-unfinished", dataDir: resolve(dataDir), busy: false, detail: wordsOf(cause) });
+    }
     if (staged !== undefined) rmSync(staged, { recursive: true, force: true, maxRetries: 3 });
     if (cause instanceof DataFolderError) throw cause;
     throw new DataFolderError({ why: "cannot-copy", detail: wordsOf(cause) });

@@ -1,8 +1,9 @@
 import { type AppIntentConfirmationFailure, type AppIntentLocale, type CompositionOperation, type EffectCategory, nowInstant } from "@clarkcant/contracts";
 import type { ConfinementGap } from "@clarkcant/execution-supervisor";
-import type { Database } from "@clarkcant/storage";
+import type { Database, DataFolderProblem } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
+import { UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
 import { KEPT_BECAUSE, type KeptBecause, type PeerAnswer } from "./peer-answers.ts";
 import type { ReadmeDraftFailure } from "./readme-draft-failure.ts";
 
@@ -206,6 +207,8 @@ export interface HostText {
     handOverNoticeTitle: string;
     notAllowed: (peer: string, summary: string) => string;
     outsideAllowance: (peer: string, summary: string, path: string) => string;
+    /** A folder that is, or holds, Clark's own data was to be given to another machine, which is never done. */
+    holdsClarkData: (path: string) => string;
     handedOverWaiting: (peer: string, summary: string) => string;
     handedOverRunning: (peer: string, summary: string) => string;
   };
@@ -384,6 +387,17 @@ export interface HostText {
   startup: {
     /** The data was written by a newer version, named by the database versions each side knows. */
     dataIsNewer: (input: { dataDir: string; found: number; supported: number }) => string;
+    /** The data is being copied, because the version before cannot open what this update makes of it. */
+    copying: (dataDir: string) => string;
+    copied: (input: { folder: string; back: string }) => string;
+    /** There is no such copy, so the start stopped before the update. */
+    notCopied: (problem: DataFolderProblem) => string;
+    /** A restore had been cut off, and this start finished it. */
+    restoreFinished: (input: { dataDir: string; before: string | undefined }) => string;
+    /** It could not be finished, so the start stopped rather than begin on part of the data. */
+    restoreUnfinished: (input: { dataDir: string; busy: boolean; detail: string; missing?: string; list: string }) => string;
+    /** The copy failed after its work, and the process is the container's own, which is started again the moment it ends. */
+    waitingBeforeRetry: (minutes: number) => string;
   };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
@@ -527,6 +541,12 @@ const EN_EFFECT_CATEGORY: Record<EffectCategory, string> = {
   communication: "send a message (email, chat, ...)",
   "media-capture": "record audio or video",
 };
+
+/** A size to weigh against the room on a disk, never shown as nothing. */
+const sizeWords = (bytes: number, locale: AppIntentLocale): string =>
+  bytes < 1e9
+    ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(Math.max(0.1, bytes / 1e6))} MB`
+    : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1e9)} GB`;
 
 const VI: HostText = {
   captures: {
@@ -779,6 +799,8 @@ const VI: HostText = {
       `${peer} muốn chạy việc ${summary} trên máy này, nhưng bạn chưa cho phép máy đó chạy việc ở đây nên việc không chạy. ` +
       "Nếu muốn, hãy nói với Clark những thư mục và quyền máy đó được dùng.",
     outsideAllowance: (peer, summary, path) => `${peer} muốn chạy việc ${summary} ở ${path}, ngoài những gì bạn cho máy đó, nên việc không chạy.`,
+    holdsClarkData: (path) =>
+      `Chưa cho phép gì: ${path} là hoặc chứa thư mục dữ liệu của Clark, nơi giữ khoá và toàn bộ cuộc trò chuyện của bạn, nên không máy nào khác được vào. Hãy chọn một thư mục dự án khác.`,
     handedOverWaiting: (peer, summary) =>
       `${peer} giao việc ${summary}, nhưng máy này lúc này chưa sẵn sàng cho loại việc đó. ` +
       "Việc được giữ và tự chạy trong phạm vi bạn đã cho phép khi máy sẵn sàng.",
@@ -951,6 +973,35 @@ const VI: HostText = {
     dataIsNewer: ({ dataDir, found, supported }) =>
       `Dữ liệu trong ${dataDir} do một phiên bản Clark mới hơn ghi (cơ sở dữ liệu phiên bản ${String(found)}, bản này đọc được tới ${String(supported)}). ` +
       "Clark chưa khởi động và chưa thay đổi gì. Hãy cập nhật Clark, hoặc khôi phục một bản sao lưu được tạo bằng phiên bản này.",
+    restoreFinished: ({ dataDir, before }) =>
+      `Lần khôi phục trước vào ${dataDir} bị ngắt giữa chừng; Clark vừa làm nốt.` +
+      (before === undefined ? "" : ` Dữ liệu có trước khi khôi phục được giữ ở ${before}.`),
+    restoreUnfinished: ({ dataDir, busy, detail, missing, list }) => {
+      if (busy) return `Một bản sao lưu đang được khôi phục vào ${dataDir}, nên Clark chưa khởi động. Đợi xong rồi mở lại Clark.`;
+      const why = missing !== undefined ? `: thiếu ${missing}` : detail === "" ? "" : `: ${detail}`;
+      return (
+        `Việc khôi phục bản sao lưu vào ${dataDir} bị ngắt trước khi xong và Clark không làm nốt được${why}. ` +
+        "Clark chưa khởi động, để không bắt đầu lại với dữ liệu trống. Không có gì bị xoá: hãy sửa lỗi trên rồi mở lại Clark, " +
+        `hoặc khôi phục lại một bản sao lưu; lệnh sau liệt kê các bản kèm cách khôi phục:\n  ${list}`
+      );
+    },
+    waitingBeforeRetry: (minutes) => `Clark đợi ${String(minutes)} phút rồi mới tắt, để không chép lại dữ liệu liên tục. Sửa xong thì khởi động lại Clark ngay cũng được.`,
+    copying: (dataDir) =>
+      `Sau bản cập nhật này, phiên bản Clark trước đó không mở được dữ liệu nữa, nên Clark đang sao lưu ${dataDir} trước khi cập nhật. Nếu có nhiều dữ liệu, việc này mất vài phút; hãy để Clark chạy tiếp.`,
+    copied: ({ folder, back }) =>
+      `Bản sao lưu nằm ở ${folder}. Để quay lại phiên bản trước: tắt Clark, chạy lệnh sau, rồi mở phiên bản đó.\n  ${back}`,
+    notCopied: (problem) => {
+      const start = "Clark chưa khởi động và chưa thay đổi gì. Sau bản cập nhật này, phiên bản Clark trước đó không mở được dữ liệu nữa, nên phải sao lưu trước, ";
+      const without = ` Để cập nhật mà không sao lưu, mở Clark một lần với ${UPDATE_WITHOUT_BACKUP}; khi đó không quay lại được.`;
+      switch (problem.why) {
+        case "no-space":
+          return `${start}nhưng không đủ chỗ trống: ${problem.folder} cần ${sizeWords(problem.needs, "vi")} mà chỉ còn ${sizeWords(problem.free, "vi")}. Hãy dọn bớt chỗ rồi mở lại Clark.${without}`;
+        case "in-use":
+          return `${start}nhưng một Clark khác vẫn đang dùng ${problem.dataDir}. Hãy tắt nó rồi mở lại Clark.`;
+        default:
+          return `${start}nhưng không sao lưu được${problem.why === "cannot-copy" ? `: ${problem.detail}` : ""}.${without}`;
+      }
+    },
   },
   channels: {
     replyNotSent: (provider, cause) => {
@@ -1249,6 +1300,8 @@ const EN: HostText = {
       `${peer} wants to run ${summary} on this machine, but you have not allowed that machine to run work here, so it did not run. ` +
       "If you want it to, tell Clark which folders and permissions that machine may use.",
     outsideAllowance: (peer, summary, path) => `${peer} wants to run ${summary} in ${path}, outside what you allowed that machine, so it did not run.`,
+    holdsClarkData: (path) =>
+      `Nothing was allowed: ${path} is, or holds, Clark's data folder, where your keys and all your conversations are, so no other machine is let into it. Choose another project folder.`,
     handedOverWaiting: (peer, summary) =>
       `${peer} handed over ${summary}, but this machine is not ready for that kind of work right now. ` +
       "It is kept and runs by itself, within what you allowed, once this machine is ready.",
@@ -1420,6 +1473,35 @@ const EN: HostText = {
     dataIsNewer: ({ dataDir, found, supported }) =>
       `The data in ${dataDir} was written by a newer version of Clark (database version ${String(found)}; this version reads up to ${String(supported)}). ` +
       "Clark did not start and changed nothing. Update Clark, or restore a backup made with this version.",
+    restoreFinished: ({ dataDir, before }) =>
+      `The last restore into ${dataDir} was cut off part way; Clark has now finished it.` +
+      (before === undefined ? "" : ` The data from before the restore is kept in ${before}.`),
+    restoreUnfinished: ({ dataDir, busy, detail, missing, list }) => {
+      if (busy) return `A backup is being put back into ${dataDir}, so Clark did not start. Wait for it to finish, then start Clark again.`;
+      const why = missing !== undefined ? `: ${missing} is not there` : detail === "" ? "" : `: ${detail}`;
+      return (
+        `Putting a backup back into ${dataDir} was cut off, and Clark could not finish it${why}. ` +
+        "Clark did not start, so that it does not begin again with no data. Nothing was deleted: fix what is named above and start Clark again, " +
+        `or put a backup back again; this lists them and how:\n  ${list}`
+      );
+    },
+    waitingBeforeRetry: (minutes) => `Clark waits ${String(minutes)} minutes before it stops, so that it does not copy the data over and over. Once you have fixed this you can restart Clark at once.`,
+    copying: (dataDir) =>
+      `After this update the version of Clark before it can no longer open the data, so Clark is backing up ${dataDir} first. With a lot of data this takes some minutes; let it run.`,
+    copied: ({ folder, back }) =>
+      `The backup is in ${folder}. To go back to the version before: stop Clark, run this command, then start that version.\n  ${back}`,
+    notCopied: (problem) => {
+      const start = "Clark did not start and changed nothing. After this update the version of Clark before it can no longer open the data, so it has to be backed up first, ";
+      const without = ` To update without a backup, start Clark once with ${UPDATE_WITHOUT_BACKUP}; there is no way back then.`;
+      switch (problem.why) {
+        case "no-space":
+          return `${start}and there is not enough room: ${problem.folder} needs ${sizeWords(problem.needs, "en")} and has ${sizeWords(problem.free, "en")} free. Make room, then start Clark again.${without}`;
+        case "in-use":
+          return `${start}and another Clark is still using ${problem.dataDir}. Stop it, then start Clark again.`;
+        default:
+          return `${start}and the backup could not be made${problem.why === "cannot-copy" ? `: ${problem.detail}` : ""}.${without}`;
+      }
+    },
   },
   channels: {
     replyNotSent: (provider, cause) => {

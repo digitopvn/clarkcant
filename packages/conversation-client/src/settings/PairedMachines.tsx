@@ -1,6 +1,6 @@
 import { type ReactElement, useCallback, useEffect, useId, useState } from "react";
 
-import type { PairedMachine, PairingList } from "@clarkcant/contracts";
+import type { PairedMachine, PairingList, PeerAllowanceAnswer, PeerAllowanceChoices } from "@clarkcant/contracts";
 
 import { GatewayError, type GatewayClient } from "../api.ts";
 import { readableInstant } from "../blocks.tsx";
@@ -8,7 +8,9 @@ import { fillMessage } from "../i18n/fill-message.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
 import { MESSAGES_MACHINES_VI } from "../i18n/messages-machines.ts";
+import { canPickFolder, pickFolderOnDesktop } from "../desktop-compact.ts";
 import { SettingsRow } from "./controls/primitives.tsx";
+import { type MachinePlace, MachineWork } from "./MachineWork.tsx";
 
 /**
  * The person's other computers, and introducing one to this one.
@@ -26,6 +28,8 @@ export interface MachinesOutcome {
   tone: "done" | "failed";
   key: MessageKey;
   name?: string;
+  /** What became of the work that computer had handed over, when what it may do here changed. */
+  work?: Pick<PeerAllowanceAnswer, "stopped" | "going">;
 }
 
 export interface PairedMachinesViewProps {
@@ -40,6 +44,13 @@ export interface PairedMachinesViewProps {
   onJoin: (code: string, address: string) => void;
   onConfirm: (machine: PairedMachine) => void;
   onEnd: (machine: PairedMachine) => void;
+  /** The computer whose permission was just taken back here, which one press gives again. */
+  withdrawn: string | undefined;
+  projectsFor: (machine: PairedMachine) => Promise<PeerAllowanceChoices["projects"]>;
+  pickFolder: (() => Promise<string | undefined>) | undefined;
+  onAllow: (machine: PairedMachine, places: MachinePlace[]) => Promise<boolean>;
+  onAgain: (machine: PairedMachine) => void;
+  onWithdraw: (machine: PairedMachine) => void;
 }
 
 /** While somebody is standing at two screens, the other one's half shows up here without asking for it. */
@@ -76,6 +87,7 @@ export function PairedMachines({ client }: { client: GatewayClient }): ReactElem
   const [code, setCode] = useState<string | undefined>(undefined);
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<MachinesOutcome | undefined>(undefined);
+  const [withdrawn, setWithdrawn] = useState<string | undefined>(undefined);
 
   const read = useCallback(async (): Promise<void> => {
     try {
@@ -97,17 +109,20 @@ export function PairedMachines({ client }: { client: GatewayClient }): ReactElem
     return () => clearInterval(timer);
   }, [watching, read]);
 
-  const act = async (work: () => Promise<MachinesOutcome | undefined>): Promise<void> => {
-    if (busy) return;
+  const act = async (work: () => Promise<MachinesOutcome | undefined>): Promise<boolean> => {
+    if (busy) return false;
     setBusy(true);
     setOutcome(undefined);
+    let done = true;
     try {
       setOutcome(await work());
     } catch (cause) {
+      done = false;
       setOutcome({ tone: "failed", key: refusalKey(cause) });
     }
     await read();
     setBusy(false);
+    return done;
   };
 
   return (
@@ -157,12 +172,46 @@ export function PairedMachines({ client }: { client: GatewayClient }): ReactElem
             return { tone: "done", key: "machines.ended", name: machineName(machine) };
           })
         }
+        withdrawn={withdrawn}
+        projectsFor={(machine) => client.projectsForMachine(machine)}
+        // A folder chosen in this computer's dialog names one on the computer Clark runs on only when they are the same.
+        pickFolder={
+          canPickFolder() && client.nodeOnThisMachine()
+            ? async () => {
+                const picked = await pickFolderOnDesktop(t("machines.placePick"));
+                return picked.kind === "picked" ? picked.path : undefined;
+              }
+            : undefined
+        }
+        onAllow={(machine, places) =>
+          act(async () => {
+            const work = await client.allowMachine(machine, { places });
+            setWithdrawn(undefined);
+            return { tone: "done", key: "machines.allowed", name: machineName(machine), work };
+          })
+        }
+        onAgain={(machine) =>
+          void act(async () => {
+            const work = await client.allowMachine(machine, { restore: true });
+            setWithdrawn(undefined);
+            return { tone: "done", key: "machines.allowed", name: machineName(machine), work };
+          })
+        }
+        onWithdraw={(machine) =>
+          void act(async () => {
+            const work = await client.withdrawMachine(machine);
+            setWithdrawn(machine.nodeId);
+            return { tone: "done", key: "machines.withdrawn", name: machineName(machine), work };
+          })
+        }
       />
     </section>
   );
 }
 
-export function PairedMachinesView({ reading, code, busy, outcome, onMake, onCopy, onJoin, onConfirm, onEnd }: PairedMachinesViewProps): ReactElement {
+export function PairedMachinesView({
+  reading, code, busy, outcome, onMake, onCopy, onJoin, onConfirm, onEnd, withdrawn, projectsFor, pickFolder, onAllow, onAgain, onWithdraw,
+}: PairedMachinesViewProps): ReactElement {
   const t = useT();
   const locale = useLocale();
   const field = useId();
@@ -244,6 +293,12 @@ export function PairedMachinesView({ reading, code, busy, outcome, onMake, onCop
                         })}
                   </p>
                 )}
+                {!waiting && machine.worksHere !== undefined && (
+                  <MachineWork
+                    name={name} worksHere={machine.worksHere} busy={busy} withdrawn={withdrawn === machine.nodeId} pickFolder={pickFolder}
+                    choose={() => projectsFor(machine)} onAllow={(places) => onAllow(machine, places)} onAgain={() => onAgain(machine)} onWithdraw={() => onWithdraw(machine)}
+                  />
+                )}
                 {plain(machine.endpoint)}
               </li>
             );
@@ -291,7 +346,11 @@ export function PairedMachinesView({ reading, code, busy, outcome, onMake, onCop
         </div>
       </form>
       <p className="cc-panel-note" role="status" data-machines-outcome={outcome?.tone} data-tone={outcome?.tone === "failed" ? "error" : undefined}>
-        {outcome === undefined ? "" : fillMessage(t(outcome.key), { name: outcome.name ?? "" })}
+        {outcome === undefined ? "" : [
+          fillMessage(t(outcome.key), { name: outcome.name ?? "" }),
+          ...(outcome.work === undefined || outcome.work.stopped === 0 ? [] : [fillMessage(t("machines.workStopped"), { count: outcome.work.stopped })]),
+          ...(outcome.work === undefined || outcome.work.going === 0 ? [] : [fillMessage(t("machines.workGoing"), { count: outcome.work.going })]),
+        ].join(" ")}
       </p>
     </>
   );

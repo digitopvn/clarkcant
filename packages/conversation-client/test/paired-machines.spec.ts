@@ -23,7 +23,8 @@ function draw(more: Partial<PairedMachinesViewProps> & { peers?: PairedMachine[]
   const nothing = () => undefined;
   const element = createElement(PairedMachinesView, {
     reading: { kind: "known", list: { self: { nodeId: "node_01self", label: "Desk", fingerprint: "WXYZ 1234 5678 9012", ...(endpoint === undefined ? {} : { endpoint }) }, peers } },
-    code: undefined, busy: false, outcome: undefined, onMake: nothing, onCopy: nothing, onJoin: nothing, onConfirm: nothing, onEnd: nothing, ...props,
+    code: undefined, busy: false, outcome: undefined, onMake: nothing, onCopy: nothing, onJoin: nothing, onConfirm: nothing, onEnd: nothing,
+    withdrawn: undefined, projectsFor: () => Promise.resolve([]), pickFolder: undefined, onAllow: () => Promise.resolve(true), onAgain: nothing, onWithdraw: nothing, ...props,
   });
   return renderToStaticMarkup(createElement(LocaleProvider, { value: { locale, setLocale: nothing, t }, children: element }));
 }
@@ -89,6 +90,31 @@ describe("the person's other computers", () => {
 
     // One nobody has confirmed may run nothing, and an older Clark does not say.
     expect(draw({ peers: [machine({ trustedAt: null, worksHere: null }), machine({ nodeId: "node_02", label: "Old" })] }, locale)).not.toContain("data-machine-works");
+  });
+
+  it.each(["vi", "en"] as const)("are let in and kept out with a button beside that sentence, each named for its computer, in %s", (locale) => {
+    const named = (key: MessageKey) => CATALOGS[locale][key].replace("{name}", "Studio");
+    const none = draw({ peers: [machine({ worksHere: null })] }, locale);
+    expect(none).toContain(named("machines.allowNamed"));
+    expect(none).not.toMatch(/data-machine-(?:withdraw|again)=/u);
+
+    const allowed = { places: [{ name: "/home/a/Ảnh", readOnly: false }], until: "2027-09-16T10:00:00.000Z" };
+    const some = draw({ peers: [machine({ worksHere: allowed })] }, locale);
+    for (const key of ["machines.allowMoreNamed", "machines.withdrawNamed"] as const) expect(some).toContain(named(key));
+
+    // Taking it back is undone with one press, on the computer it was taken from and no other.
+    const taken = draw({ withdrawn: "node_01hidden", peers: [machine({ worksHere: null }), machine({ nodeId: "node_02", label: "Laptop", worksHere: null })] }, locale);
+    expect(taken.match(/data-machine-again=/gu)).toHaveLength(1);
+    expect(taken).toContain(named("machines.againNamed"));
+
+    // Nothing to press on one that waits to be confirmed, or where Clark is too old to say what it may do.
+    expect(draw({ peers: [machine({ trustedAt: null, worksHere: null }), machine({ nodeId: "node_02" })] }, locale)).not.toContain("data-machine-allow=");
+  });
+
+  it("say what became of their work when they are kept out, and only when there was some", () => {
+    const said = (work: { stopped: number; going: number }) => draw({ outcome: { tone: "done", key: "machines.withdrawn", name: "Studio", work } });
+    expect(said({ stopped: 2, going: 1 })).toContain("Studio may no longer run work here. Not started yet, now cancelled: 2. Under way, going on until it ends or you stop it: 1.");
+    expect(said({ stopped: 0, going: 0 })).toContain("Studio may no longer run work here.<");
   });
 
   it("leave the list once the pairing ended", () => {

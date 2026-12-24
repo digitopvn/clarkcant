@@ -41,6 +41,7 @@ corepack enable
 pnpm install
 
 # 2. Desktop shell smoke — expected: exit 0 and JSON with "failed": []
+#    It also opens a second window on another home, and checks that this window gets nothing of the desktop app.
 pnpm --filter @clarkcant/app-desktop run smoke
 
 # 3. A real running node, to look at the window

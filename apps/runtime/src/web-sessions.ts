@@ -22,11 +22,13 @@ import {
   insertWebSession,
   keepWebSessionSeal,
   openWebSessions,
+  signInCodeState,
   spendSignInCode,
   touchWebSession,
   webSessionById,
   webSessionBySecretHash,
   webSessionSeal,
+  withdrawSignInCode,
 } from "@clarkcant/storage";
 
 import { tokenMatches } from "./routes/http.ts";
@@ -95,14 +97,16 @@ export class WebAccess {
   }
 
   /** Issue a single-use code. The only copy of it is the one returned. */
-  mintCode(input: { label?: string | undefined }): { code: string; expiresAt: Instant } {
+  mintCode(input: { label?: string | undefined }): { code: string; ref: string; expiresAt: Instant } {
     const { db, identity, now } = this.#options;
     const at = now();
     // One random byte per character, masked to 5 bits: the alphabet has exactly 32 letters, so none is likelier.
     const code = [...randomBytes(SIGN_IN_CODE_LENGTH)].map((byte) => SIGN_IN_CODE_ALPHABET[byte & 31]).join("");
     const expiresAt = plus(at, WEB_SIGN_IN_CODE_TTL_MS);
+    // 80 random bits, so the hash gives nobody the code back and can name it in an address.
+    const ref = sha256(code);
     insertSignInCode(db, {
-      codeHash: sha256(code),
+      codeHash: ref,
       principalId: identity.ownerPrincipalId,
       workspaceId: this.workspaceId,
       ...(input.label === undefined ? {} : { label: input.label }),
@@ -110,7 +114,20 @@ export class WebAccess {
       expiresAt,
     });
     this.#audit("a sign-in code for a browser was issued", "done");
-    return { code, expiresAt };
+    return { code, ref, expiresAt };
+  }
+
+  codeState(ref: string): "waiting" | "used" | "expired" | undefined {
+    return signInCodeState(this.#options.db, ref, this.#options.now());
+  }
+
+  /** Take back a code nobody used yet. Answers what is true of it now. */
+  withdrawCode(ref: string): "withdrawn" | "used" | undefined {
+    if (withdrawSignInCode(this.#options.db, ref)) {
+      this.#audit("a sign-in code for a browser was taken back unused", "done");
+      return "withdrawn";
+    }
+    return this.codeState(ref) === "used" ? "used" : undefined;
   }
 
   /** Trade a code for a session. `client` is who is asking, for the throttle; it is not kept. */
