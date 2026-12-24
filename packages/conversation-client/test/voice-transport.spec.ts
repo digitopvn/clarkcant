@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { VOICE_PROGRESS_VERSION, websiteReviewSchema } from "@clarkcant/contracts";
+import { VOICE_PROGRESS_VERSION, type WebsiteEditOutcome, type WebsiteShotEdit, websiteReviewSchema } from "@clarkcant/contracts";
 
 import { GatewayClient } from "../src/api.ts";
 import { CATALOGS } from "../src/i18n/messages.ts";
@@ -338,7 +338,7 @@ describe("one spoken edit in a local photo preview", () => {
       { ...options, photoEdit: { ...photoEdit, attachmentId: "att_one" } },
       { ...options, conversationId: "conv_photo" },
       { ...options, attachmentIds: ["att_one"] },
-      { ...options, websiteEdit: { revision: "rev_1", current: () => true, apply: () => true } },
+      { ...options, websiteEdit: { revision: "rev_1", count: 2, current: () => true, apply: () => "applied" as const } },
     ];
     for (const conflict of invalid) await expect(open(h, conflict)).rejects.toThrow();
     expect(h.sent).toEqual([]);
@@ -484,7 +484,7 @@ describe("one spoken lookup in a chosen project", () => {
       { attachmentIds: ["att_one"] },
       { attachmentIds: ["att_one", "att_two"], pickWhileSpeaking: true },
       { websiteReview: { review, current: () => true } },
-      { websiteEdit: { revision: "rev_1", current: () => true, apply: () => true } },
+      { websiteEdit: { revision: "rev_1", count: 2, current: () => true, apply: () => "applied" as const } },
     ];
     for (const conflict of invalid) {
       await expect(open(h, { conversationId, project, ...conflict })).rejects.toThrow(CATALOGS.vi["voice.projectUnavailable"]);
@@ -540,21 +540,21 @@ describe("the website review at voice open", () => {
   const requestId = "edit_1";
   const revision = review.revision;
   const freezeEdit = JSON.stringify({ type: "freeze-website-edit", requestId });
-  const request = { type: "apply-website-edit", requestId, revision, edit: "swap" };
-  const bothVersions = { websiteReviewVersion: 1, websiteEditVersion: 1 };
+  const request = { type: "apply-website-edit", requestId, revision, edit: { swap: [1, 2] } };
+  const bothVersions = { websiteReviewVersion: 1, websiteEditVersion: 2 };
 
-  it.each(["swap", "omit-first", "omit-second", "undo"])("applies %s once, only after checking the opening view twice", async (edit) => {
+  it.each<WebsiteShotEdit>([{ swap: [1, 2] }, { swap: [3, 1] }, { omit: 2 }, "undo"])("applies %j once, only after checking the opening view twice", async (edit) => {
     const h = harness(undefined, bothVersions);
     const current = vi.fn(() => true);
-    const apply = vi.fn(() => true);
+    const apply = vi.fn((): WebsiteEditOutcome => "applied");
     const websiteReview = edit === "undo" ? undefined : { review, current };
     const session = await open(h, {
-      conversationId, ...(websiteReview && { websiteReview }), websiteEdit: { revision, current, apply },
+      conversationId, ...(websiteReview && { websiteReview }), websiteEdit: { revision, count: 3, current, apply },
     });
     for (const final of [false, true]) h.deliver(JSON.stringify({ type: "transcript", role: "user", text: "Swap screenshots", final }));
     expect(h.sent).toEqual([{
       type: "auth", token: "a-token", playbackVersion: 1, conversationId,
-      ...(websiteReview && { websiteReview: review }), websiteEdit: { version: 1, revision },
+      ...(websiteReview && { websiteReview: review }), websiteEdit: { version: 2, revision, count: 3 },
     }]);
     expect(current).not.toHaveBeenCalled();
     expect(apply).not.toHaveBeenCalled();
@@ -564,8 +564,8 @@ describe("the website review at voice open", () => {
     h.deliver(JSON.stringify({ ...request, edit }));
     expect(h.sent.slice(1)).toEqual([
       { type: "website-edit-current", requestId, current: true },
-      { type: "website-edit-result", requestId, applied: true },
-      { type: "website-edit-result", requestId, applied: false },
+      { type: "website-edit-result", requestId, outcome: "applied" },
+      { type: "website-edit-result", requestId, outcome: "unavailable" },
     ]);
     expect(current).toHaveBeenCalledTimes(2);
     expect(apply).toHaveBeenCalledExactlyOnceWith(edit);
@@ -585,8 +585,8 @@ describe("the website review at voice open", () => {
   it.each(["edit", "retake"])("consumes both opening options on the first %s freeze", async (first) => {
     const h = harness(undefined, bothVersions);
     const current = () => true;
-    const apply = vi.fn(() => true);
-    const session = await open(h, { conversationId, websiteReview: { review, current }, websiteEdit: { revision, current, apply } });
+    const apply = vi.fn((): WebsiteEditOutcome => "applied");
+    const session = await open(h, { conversationId, websiteReview: { review, current }, websiteEdit: { revision, count: 3, current, apply } });
     h.deliver(first === "edit" ? freezeEdit : freeze);
     h.deliver(first === "edit" ? freeze : freezeEdit);
     expect(h.sent.slice(1)).toMatchObject([{ current: true }, { current: false }]);
@@ -596,18 +596,18 @@ describe("the website review at voice open", () => {
   });
 
   it.each([
-    { requestId: "another" }, { revision: "new" }, { edit: "delete" }, { url: "https://example.com" }, { requestId: 42 },
+    { requestId: "another" }, { revision: "new" }, { edit: "delete" }, { edit: { omit: 0 } }, { url: "https://example.com" }, { requestId: 42 },
   ])("rejects a mismatched or malformed edit %j and a later replay", async (changes) => {
     const h = harness(undefined, bothVersions);
-    const apply = vi.fn(() => true);
-    const session = await open(h, { conversationId, websiteEdit: { revision, current: () => true, apply } });
+    const apply = vi.fn((): WebsiteEditOutcome => "applied");
+    const session = await open(h, { conversationId, websiteEdit: { revision, count: 3, current: () => true, apply } });
     h.deliver(freezeEdit);
     h.deliver(JSON.stringify({ ...request, ...changes }));
     const id = "requestId" in changes ? changes.requestId : requestId;
-    expect(h.sent.slice(2)).toEqual(typeof id === "string" ? [{ type: "website-edit-result", requestId: id, applied: false }] : []);
+    expect(h.sent.slice(2)).toEqual(typeof id === "string" ? [{ type: "website-edit-result", requestId: id, outcome: "unavailable" }] : []);
     h.deliver(JSON.stringify(request));
     expect(apply).not.toHaveBeenCalled();
-    expect(h.sent.at(-1)).toEqual({ type: "website-edit-result", requestId, applied: false });
+    expect(h.sent.at(-1)).toEqual({ type: "website-edit-result", requestId, outcome: "unavailable" });
     await session.end();
   });
 
@@ -616,11 +616,11 @@ describe("the website review at voice open", () => {
       const h = harness(undefined, bothVersions);
       const controller = new AbortController();
       let current = reason !== "stale at freeze";
-      const apply = vi.fn(() => false);
-      const session = await open(h, { conversationId, signal: controller.signal, websiteEdit: { revision, current: () => current, apply } });
+      const apply = vi.fn((): WebsiteEditOutcome => "nothing");
+      const session = await open(h, { conversationId, signal: controller.signal, websiteEdit: { revision, count: 3, current: () => current, apply } });
       const now = vi.spyOn(performance, "now").mockReturnValue(100);
       try {
-        if (reason === "malformed freeze") h.deliver(JSON.stringify({ type: "freeze-website-edit", requestId, edit: "swap" }));
+        if (reason === "malformed freeze") h.deliver(JSON.stringify({ type: "freeze-website-edit", requestId, edit: "undo" }));
         if (reason !== "no freeze") h.deliver(freezeEdit);
         if (reason === "stale at freeze" || reason === "malformed freeze") {
           expect(h.sent.at(-1)).toEqual({ type: "website-edit-current", requestId, current: false });
@@ -634,15 +634,15 @@ describe("the website review at voice open", () => {
         now.mockRestore();
       }
       expect(apply).toHaveBeenCalledTimes(reason === "refused" ? 1 : 0);
-      expect(h.sent.at(-1)).toEqual({ type: "website-edit-result", requestId, applied: false });
+      expect(h.sent.at(-1)).toEqual({ type: "website-edit-result", requestId, outcome: reason === "refused" ? "nothing" : "unavailable" });
       await session.end();
     },
   );
 
   it("cannot apply an edit in flight when End has stopped capture", async () => {
-    const h = harness(undefined, { autoEnd: false, websiteEditVersion: 1 });
-    const apply = vi.fn(() => true);
-    const session = await open(h, { conversationId, websiteEdit: { revision, current: () => true, apply } });
+    const h = harness(undefined, { autoEnd: false, websiteEditVersion: 2 });
+    const apply = vi.fn((): WebsiteEditOutcome => "applied");
+    const session = await open(h, { conversationId, websiteEdit: { revision, count: 3, current: () => true, apply } });
     h.deliver(freezeEdit);
     const ending = session.end();
     h.deliver(JSON.stringify(request));
@@ -652,13 +652,13 @@ describe("the website review at voice open", () => {
     await ending;
   });
 
-  it.each([undefined, 2])("keeps voice and retakes usable without negotiating edits (got %s)", async (websiteEditVersion) => {
+  it.each([undefined, 1])("keeps voice and retakes usable without negotiating edits (got %s)", async (websiteEditVersion) => {
     const h = harness(undefined, { websiteReviewVersion: 1, websiteEditVersion });
-    const apply = vi.fn(() => true);
+    const apply = vi.fn((): WebsiteEditOutcome => "applied");
     const current = () => true;
     const unsupported = vi.fn();
     const session = await open(h, {
-      conversationId, websiteReview: { review, current }, websiteEdit: { revision, current, apply },
+      conversationId, websiteReview: { review, current }, websiteEdit: { revision, count: 3, current, apply },
     }, { onWebsiteEditUnavailable: unsupported });
     expect(unsupported).toHaveBeenCalledOnce();
     h.deliver(freezeEdit);
@@ -671,7 +671,7 @@ describe("the website review at voice open", () => {
 
   it("rejects an unbound edit, a different revision or simultaneous file selection before auth", async () => {
     const h = harness(1, bothVersions);
-    const websiteEdit = { revision, current: () => true, apply: () => true };
+    const websiteEdit = { revision, count: 3, current: () => true, apply: (): WebsiteEditOutcome => "applied" };
     await expect(open(h, { websiteEdit })).rejects.toThrow();
     await expect(open(h, { conversationId, websiteEdit: { ...websiteEdit, revision: "" } })).rejects.toThrow();
     await expect(open(h, { conversationId, websiteEdit, websiteReview: { review: { ...review, revision: "other" }, current: () => true } })).rejects.toThrow();

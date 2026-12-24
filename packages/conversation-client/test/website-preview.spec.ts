@@ -3,18 +3,18 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 
-import { ATTACHMENT_LIMITS, type WebsiteShotEdit } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, type WebsiteEditOutcome, type WebsiteShotEdit } from "@clarkcant/contracts";
 import { GatewayClient } from "../src/api.ts";
 import { attachmentReducer, type AttachmentChip } from "../src/attachments.ts";
 import { renderBlock } from "../src/blocks.tsx";
 import { CATALOGS, type MessageKey } from "../src/i18n/messages.ts";
 import { useAttachmentComposer } from "../src/use-attachment-composer.ts";
 import { useBlockActions } from "../src/use-block-actions.ts";
-import {
-  attachWebsitePreview, WebsitePreview, websiteAttachmentState, websiteReviewState, type WebsitePreviewActions,
-} from "../src/website-preview.tsx";
+import { WebsitePreview, websiteAttachmentState, websiteReviewState, type WebsitePreviewActions } from "../src/website-preview.tsx";
 import { websitePreviewSchema } from "../src/website-preview-bytes.ts";
-import { attachWebsiteShots, editWebsiteShots, websiteShotReceipt, type WebsiteShot } from "../src/website-preview-shots.ts";
+import {
+  attachWebsiteShots, editWebsiteShots, includeWebsiteShot, websiteEditSaid, websiteShotReceipt, type ShotHistory, type WebsiteShot,
+} from "../src/website-preview-shots.ts";
 import { createWebsiteReviews } from "../src/website-reviews.ts";
 
 const png = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=", "base64");
@@ -34,6 +34,13 @@ const guide = websitePreviewSchema.parse({ ...binding, digest: `sha256:${createH
 const overviewShot: WebsiteShot = { slot: "overview", preview: binding };
 const guideShot: WebsiteShot = { slot: "section", preview: guide };
 const pair = { ...summary, websitePreview: undefined, websiteShots: [overviewShot, guideShot] };
+const dashboardPng = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
+const dashboardShot: WebsiteShot = {
+  slot: "dashboard", taskId: "task_home",
+  preview: websitePreviewSchema.parse({ ...binding, digest: `sha256:${createHash("sha256").update(dashboardPng).digest("hex")}` }),
+};
+const ownDashboard: WebsiteShot = { slot: "dashboard", preview: dashboardShot.preview, file: new File([dashboardPng], "dashboard.png", { type: "image/png" }) };
+const dashboardImage = () => new Response(dashboardPng, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
 const guideImage = () => new Response(guidePng, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
 
 function reviewList() {
@@ -57,6 +64,63 @@ function reviewTab() {
   return { nodeId: "node_home", storage, values };
 }
 
+const { taskId, cardId } = summary;
+const own: WebsiteShot[] = pair.websiteShots;
+const whole: ShotHistory = [["overview", "section"]];
+const edited = (history: ShotHistory, ...edits: WebsiteShotEdit[]) => edits.reduce((now, change) => editWebsiteShots(now, change).history, history);
+const swapped = edited(whole, { swap: [1, 2] });
+const omitted = edited(swapped, { omit: 2 });
+const chosen = (history: ShotHistory) => history.at(-1)!.map((slot) => own.find((shot) => shot.slot === slot)!);
+
+describe("changing which pictures are chosen", () => {
+  const three: ShotHistory = [["overview", "section", "dashboard"]];
+
+  it("swaps, leaves out and restores by the numbers on screen", () => {
+    expect(edited(three, { swap: [1, 3] }).at(-1)).toEqual(["dashboard", "section", "overview"]);
+    expect(edited(three, { swap: [1, 3] }, { omit: 2 }).at(-1)).toEqual(["dashboard", "overview"]);
+    expect(edited(three, { swap: [1, 3] }, { omit: 2 }, "undo", "undo")).toEqual(three);
+  });
+
+  it("changes nothing, and says why, for a number that is not there, the last picture and an empty Undo", () => {
+    const cases: [ShotHistory, WebsiteShotEdit, WebsiteEditOutcome][] = [
+      [whole, { swap: [1, 3] }, "missing"], [whole, { swap: [3, 1] }, "missing"], [whole, { omit: 3 }, "missing"],
+      [omitted, { omit: 1 }, "last"], [omitted, { omit: 2 }, "missing"], [whole, "undo", "nothing"],
+    ];
+    for (const [history, change, outcome] of cases) expect(editWebsiteShots(history, change)).toEqual({ outcome, history });
+  });
+
+  it("counts only the pictures that are there, and keeps the place of the one still waited for", () => {
+    const waiting: ShotHistory = [["overview", "dashboard", "section"]];
+    const shown = (slot: string) => slot !== "dashboard";
+    expect(editWebsiteShots(waiting, { omit: 3 }, shown).outcome).toBe("missing");
+    const moved = editWebsiteShots(waiting, { swap: [1, 2] }, shown).history;
+    expect(moved.at(-1)).toEqual(["section", "dashboard", "overview"]);
+    const alone = editWebsiteShots(moved, { omit: 2 }, shown).history;
+    expect(alone.at(-1)).toEqual(["section", "dashboard"]);
+    expect(editWebsiteShots(alone, { omit: 1 }, shown).outcome).toBe("last");
+    expect(editWebsiteShots(alone, { omit: 1 }).history.at(-1)).toEqual(["dashboard"]);
+    // Leaving out a picture that is gone since then is not a change Undo could show.
+    const left = edited(waiting, { omit: 2 });
+    expect(editWebsiteShots(left, "undo", shown).outcome).toBe("nothing");
+    expect(includeWebsiteShot(left, "dashboard").at(-1)).toEqual(["overview", "dashboard", "section"]);
+    expect(includeWebsiteShot(waiting, "dashboard")).toBe(waiting);
+  });
+
+  it.each<[WebsiteShotEdit, WebsiteEditOutcome, number | undefined, string]>([
+    [{ swap: [1, 3] }, "applied", 3, "Đã đổi chỗ ảnh 1 và ảnh 3."],
+    [{ omit: 2 }, "applied", 3, "Đã bỏ ảnh 2. Bạn có thể hoàn tác."],
+    ["undo", "applied", 3, "Đã hoàn tác."],
+    [{ swap: [1, 3] }, "missing", 2, "Không có ảnh số 3. Bộ này có 2 ảnh, tôi chưa đổi gì."],
+    [{ omit: 2 }, "missing", 1, "Không có ảnh số 2. Bộ này chỉ có 1 ảnh, tôi chưa đổi gì."],
+    [{ omit: 1 }, "last", 1, "Đây là ảnh cuối cùng của bộ này nên tôi không bỏ. Tôi chưa đổi gì."],
+    ["undo", "nothing", 2, "Không có thay đổi nào để hoàn tác."],
+    [{ omit: 1 }, "unavailable", undefined, "Tôi chưa đổi gì. Hãy mở một bản xem trước ảnh rồi thử lại."],
+  ])("says what came of it: %j, %s", (change, outcome, count, said) => {
+    expect(websiteEditSaid((key) => CATALOGS.vi[key], change, outcome, count)).toBe(said);
+    expect(websiteEditSaid((key) => CATALOGS.en[key], change, outcome, count)).not.toMatch(/\{|undefined/u);
+  });
+});
+
 describe("website review edits after a tab reload", () => {
   it("keeps a single and a pair from opening the shared store before the initial identity read", () => {
     const { draw, requests } = page();
@@ -75,236 +139,37 @@ describe("website review edits after a tab reload", () => {
   it("allows a fresh exact pair from a node whose clock runs a minute ahead", () => {
     const tab = reviewTab();
     const expiresAt = new Date(Date.now() + 660_000).toISOString();
-    const shots = websiteShots.map(({ slot, preview }) => ({ slot, preview: websitePreviewSchema.parse({ ...preview, expiresAt }) }));
-    const history = editWebsiteShots([shots], "swap");
-    createWebsiteReviews(binding.conversationId, tab).save(taskId, cardId, history);
+    const shots = own.map(({ slot, preview }) => ({ slot, preview: websitePreviewSchema.parse({ ...preview, expiresAt }) }));
+    createWebsiteReviews(binding.conversationId, tab).save(taskId, cardId, shots, swapped);
     const reload = createWebsiteReviews(binding.conversationId, tab);
-    expect(reload.resume(taskId, cardId, shots)?.history).toEqual(history);
-    expect(reload.resume(taskId, cardId, websiteShots)).toBeUndefined();
+    expect(reload.resume(taskId, cardId, shots)?.history).toEqual(swapped);
+    expect(reload.resume(taskId, cardId, own)).toBeUndefined();
   });
 
-  it("keeps open readers and saved choices in use if the node identity arrives late", () => {
+  it("keeps open readers, saved choices and the person's dashboard in use if the node identity arrives late", () => {
     const reviews = createWebsiteReviews(binding.conversationId);
-    const { taskId, cardId, websiteShots } = pair;
     expect(reviews.inUse()).toBe(false);
-    const close = reviews.register(reviewList().list, taskId, cardId, websiteShots, false);
+    const close = reviews.register(reviewList().list, taskId, cardId, own, false);
     expect(reviews.inUse()).toBe(true);
-    reviews.save(taskId, cardId, editWebsiteShots([websiteShots], "swap"));
+    reviews.save(taskId, cardId, own, swapped);
     close();
     expect(reviews.inUse()).toBe(true);
-    reviews.save(taskId, cardId, [websiteShots]);
+    reviews.save(taskId, cardId, own, whole);
     expect(reviews.inUse()).toBe(false);
+    reviews.dashboards.set(taskId, dashboardShot);
+    expect(reviews.inUse()).toBe(true);
   });
 
-  const { taskId, cardId, websiteShots } = pair;
-  const swapped = editWebsiteShots([websiteShots], "swap");
-  const omitted = editWebsiteShots(swapped, "omit-second");
-
-  it("rebuilds Undo from the current card, without re-opening, reading or targeting it", () => {
+  it("rebuilds Undo for the current card, without re-opening, reading or targeting it", () => {
     const tab = reviewTab();
     const reload = () => createWebsiteReviews(binding.conversationId, tab);
-    reload().save(taskId, cardId, omitted);
+    reload().save(taskId, cardId, own, omitted);
     const reviews = reload();
-    const fresh = structuredClone(websiteShots);
+    const fresh = structuredClone(own);
     const restored = reviews.resume(taskId, cardId, fresh)!;
-    expect(restored.history).toEqual(omitted);
-    expect(restored.history.at(-1)![0]).toBe(fresh[1]);
-    expect(restored.submitted).toBeUndefined();
+    expect(restored).toEqual({ history: omitted, submitted: undefined });
     expect(reviews.capture()).toBeUndefined();
     expect(reviews.captureEdit()).toBeUndefined();
-    const { draw, requests } = page();
-    const html = renderToStaticMarkup(createElement(WebsitePreview, {
-      block: pair, actions: { ...draw(pair).actions!, reviews }, t: (key) => CATALOGS.en[key], locale: "en",
-    }));
-    expect(html).toContain('data-website-preview="closed" aria-expanded="false"');
-    expect(html).toContain("Preview screenshot");
-    expect(requests).toHaveLength(0);
-    reviews.save(taskId, cardId, editWebsiteShots(restored.history, "undo"));
-    const back = reload();
-    expect(back.resume(taskId, cardId, fresh)?.history).toEqual(swapped);
-    back.save(taskId, cardId, editWebsiteShots(swapped, "undo"));
-    expect(reload().resume(taskId, cardId, fresh)).toBeUndefined();
-    expect(tab.values.size).toBe(0);
-  });
-
-  it("keeps a live upload in memory only, without changing the saved choice", async () => {
-    const tab = reviewTab();
-    const reviews = createWebsiteReviews(binding.conversationId, tab);
-    const { draw } = page(guideImage);
-    const actions = draw(pair).actions!;
-    reviews.save(taskId, cardId, omitted);
-    const initial = [...tab.values];
-    const files = await attachWebsiteShots(taskId, omitted.at(-1)!, () => actions, new AbortController().signal,
-      undefined, (submitted) => reviews.save(taskId, cardId, omitted, submitted));
-    expect(reviews.resume(taskId, cardId, websiteShots)?.submitted?.files[0]?.has(files![0]!)).toBe(true);
-    expect([...tab.values]).toEqual(initial);
-    const after = createWebsiteReviews(binding.conversationId, tab);
-    expect(after.resume(taskId, cardId, websiteShots)).toEqual({ history: omitted, submitted: undefined });
-  });
-
-  it("isolates nodes and conversations, even if another store was created before the first edit", () => {
-    const tab = reviewTab();
-    const other = { ...tab, nodeId: "node_other" };
-    const home = createWebsiteReviews(binding.conversationId, tab);
-    const away = createWebsiteReviews(binding.conversationId, other);
-    home.save(taskId, cardId, swapped);
-    expect(createWebsiteReviews(binding.conversationId, other).resume(taskId, cardId, websiteShots)).toBeUndefined();
-    expect(createWebsiteReviews("conv_two", tab).resume(taskId, cardId, websiteShots)).toBeUndefined();
-    away.save(taskId, cardId, omitted);
-    expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, websiteShots)?.history).toEqual(swapped);
-    home.save(taskId, cardId, [websiteShots]);
-    expect(createWebsiteReviews(binding.conversationId, other).resume(taskId, cardId, websiteShots)?.history).toEqual(omitted);
-  });
-
-  it("ignores corrupt and oversized data without writing during initialization or resume", () => {
-    const tab = reviewTab();
-    createWebsiteReviews(binding.conversationId, tab).save(taskId, cardId, omitted);
-    const [key, raw] = [...tab.values][0]!;
-    const choice = { nodeId: tab.nodeId, taskId, cardId, shots: websiteShots, swaps: 1, omit: "omit-second" };
-    expect(JSON.parse(raw)).toEqual([choice]);
-    let writes = 0;
-    tab.storage.setItem = tab.storage.removeItem = () => { writes += 1; };
-    for (const bad of [
-      "[", "null", " ".repeat(16_384) + raw, JSON.stringify(Array(9).fill(choice)),
-      ...[{ swaps: -1 }, { swaps: 0.5 }, { swaps: 10_000 }, { omit: "undo" }, { revision: "old" },
-        { shots: [guideShot] }, { shots: [overviewShot, overviewShot] },
-      ].map((change) => JSON.stringify([{ ...choice, ...change }])),
-    ]) {
-      tab.values.set(key, bad);
-      expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, websiteShots)).toBeUndefined();
-    }
-    expect(writes).toBe(0);
-  });
-
-  it("keeps live edits and Undo usable when tab reads, writes or removal fail", () => {
-    const tab = reviewTab();
-    const reviews = createWebsiteReviews(binding.conversationId, tab);
-    reviews.save(taskId, cardId, swapped);
-    const unavailable = () => { throw new Error("Storage unavailable"); };
-    tab.storage.setItem = unavailable;
-    reviews.save(taskId, cardId, omitted);
-    expect(reviews.resume(taskId, cardId, websiteShots)?.history).toEqual(omitted);
-    expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, websiteShots)).toBeUndefined();
-    tab.storage.getItem = tab.storage.removeItem = unavailable;
-    const blocked = createWebsiteReviews(binding.conversationId, tab);
-    blocked.save(taskId, cardId, swapped);
-    expect(blocked.resume(taskId, cardId, websiteShots)?.history).toEqual(swapped);
-    blocked.save(taskId, cardId, [websiteShots]);
-    expect(blocked.resume(taskId, cardId, websiteShots)).toBeUndefined();
-  });
-
-  it("bounds the saved edits while retaining the displayed order through repeated swaps and an omission", () => {
-    const tab = reviewTab();
-    let history: readonly WebsiteShot[][] = [websiteShots];
-    for (let i = 0; i < 131; i++) history = editWebsiteShots(history, "swap");
-    history = editWebsiteShots(history, "omit-first");
-    const reviews = createWebsiteReviews(binding.conversationId, tab);
-    for (let i = 0; i < 9; i++) reviews.save(`task_${i}`, cardId, history);
-    expect(reviews.resume("task_8", cardId, websiteShots)?.history).toEqual(history);
-    const after = createWebsiteReviews(binding.conversationId, tab);
-    expect(after.resume("task_0", cardId, websiteShots)).toBeUndefined();
-    const restored = after.resume("task_8", cardId, websiteShots)!.history;
-    expect(restored.length).toBeLessThanOrEqual(130);
-    expect(restored.slice(-3)).toEqual(history.slice(-3));
-  });
-});
-
-describe("the numbered website review on screen", () => {
-  it("binds a local edit once to the displayed revision and allows only Undo after a remounted omission", () => {
-    const reviews = createWebsiteReviews(binding.conversationId);
-    const { taskId, cardId, websiteShots } = pair;
-    let history: readonly WebsiteShot[][] = [websiteShots];
-    function mount() {
-      return reviews.register(reviewList().list, taskId, cardId, history.at(-1)!, true, {
-        original: history[0]!,
-        apply(change: WebsiteShotEdit) {
-          const next = editWebsiteShots(history, change);
-          if (next === history) return false;
-          history = next;
-          reviews.save(taskId, cardId, history);
-          return true;
-        },
-      });
-    }
-    const close = mount();
-    const first = reviews.captureEdit()!;
-    expect(first.revision).toBe(reviews.capture()!.review.revision);
-    expect(first.current()).toBe(true);
-    expect(first.apply("undo")).toBe(false);
-    expect(first.apply("swap")).toBe(false);
-    const swap = reviews.captureEdit()!;
-    expect(swap.apply("swap")).toBe(true);
-    expect(swap.current()).toBe(false);
-    expect(swap.apply("swap")).toBe(false);
-    close();
-    const closeSwapped = mount();
-    const omit = reviews.captureEdit()!;
-    expect(omit.revision).not.toBe(swap.revision);
-    expect(omit.apply("omit-second")).toBe(true);
-    expect(history.at(-1)).toEqual([guideShot]);
-    closeSwapped();
-
-    history = reviews.resume(taskId, cardId, structuredClone(websiteShots))!.history;
-    const closeOmitted = mount();
-    expect(reviews.capture()).toBeUndefined();
-    expect(reviews.captureEdit()!.apply("swap")).toBe(false);
-    expect(reviews.captureEdit()!.apply("omit-first")).toBe(false);
-    expect(reviews.captureEdit()!.apply("undo")).toBe(true);
-    expect(history.at(-1)).toEqual([guideShot, overviewShot]);
-    closeOmitted();
-    const closeRestored = mount();
-    expect(reviews.captureEdit()!.apply("omit-first")).toBe(true);
-    expect(history.at(-1)).toEqual([overviewShot]);
-    closeRestored();
-  });
-
-  it("rejects a hidden, ambiguous, expired or replaced edit target even when the same list returns", () => {
-    const reviews = createWebsiteReviews(binding.conversationId);
-    const { taskId, cardId, websiteShots } = pair;
-    const one = reviewList();
-    const editor = { original: websiteShots, apply: () => { throw new Error("A stale edit reached the card"); } };
-    const mount = () => reviews.register(one.list, taskId, cardId, websiteShots, true, editor);
-    const close = mount();
-    const initial = reviews.captureEdit()!;
-    const hideOther = reviews.register(reviewList().list, "task_two", "run_two", [guideShot], false);
-    expect(reviews.captureEdit()).toBeUndefined();
-    hideOther();
-    expect(initial.apply("swap")).toBe(false);
-    const visible = reviews.captureEdit()!;
-    one.bounds.top = 300;
-    expect(visible.apply("omit-second")).toBe(false);
-    expect(reviews.captureEdit()).toBeUndefined();
-    one.bounds.top = 20;
-    const prior = reviews.captureEdit()!;
-    close();
-    const unmount = mount();
-    expect(prior.apply("omit-first")).toBe(false);
-    const fresh = reviews.captureEdit()!;
-    vi.useFakeTimers();
-    try {
-      vi.setSystemTime(Date.parse(binding.expiresAt));
-      expect(fresh.apply("swap")).toBe(false);
-      expect(reviews.captureEdit()).toBeUndefined();
-    } finally {
-      vi.useRealTimers();
-      unmount();
-    }
-  });
-
-  it("restores order, omission and Undo from the card without reviving a numbered selection", () => {
-    const reviews = createWebsiteReviews(binding.conversationId);
-    const swapped = editWebsiteShots([pair.websiteShots], "swap");
-    const close = reviews.register(reviewList().list, pair.taskId, pair.cardId, swapped.at(-1)!, true);
-    const previous = reviews.capture()!;
-    close();
-    const omitted = editWebsiteShots(swapped, "omit-second");
-    reviews.save(pair.taskId, pair.cardId, omitted);
-
-    const fresh = structuredClone(pair.websiteShots);
-    const resumed = reviews.resume(pair.taskId, pair.cardId, fresh)!;
-    expect(resumed.history).toEqual(omitted);
-    expect(resumed.history.at(-1)![0]).toBe(fresh[1]);
-    expect(reviews.capture()).toBeUndefined();
     const { draw, requests } = page();
     const html = renderToStaticMarkup(createElement(WebsitePreview, {
       block: pair, actions: { ...draw(pair).actions!, reviews }, t: (key) => CATALOGS.en[key], locale: "en",
@@ -313,87 +178,259 @@ describe("the numbered website review on screen", () => {
     expect(html).toContain("Preview screenshot");
     expect(html).not.toMatch(/<img|data-website-attach|data-website-retake/u);
     expect(requests).toHaveLength(0);
+    reviews.save(taskId, cardId, own, edited(restored.history, "undo"));
+    const back = reload();
+    expect(back.resume(taskId, cardId, fresh)?.history).toEqual(swapped);
+    back.save(taskId, cardId, own, edited(swapped, "undo"));
+    expect(reload().resume(taskId, cardId, fresh)).toBeUndefined();
+    expect(tab.values.size).toBe(0);
+  });
 
-    const restored = editWebsiteShots(resumed.history, "undo");
-    expect(restored).toEqual(swapped);
-    const list = reviewList().list;
-    const loading = reviews.register(list, pair.taskId, pair.cardId, restored.at(-1)!, false);
+  it("remembers where the dashboard belongs, and never the picture", () => {
+    const tab = reviewTab();
+    const reviews = createWebsiteReviews(binding.conversationId, tab);
+    reviews.dashboards.set(taskId, dashboardShot);
+    const history = edited([["overview", "dashboard", "section"]], { swap: [1, 2] });
+    reviews.save(taskId, cardId, own, history);
+    expect([...tab.values.values()].join()).not.toContain(dashboardShot.preview.digest);
+    const reload = createWebsiteReviews(binding.conversationId, tab);
+    expect(reload.resume(taskId, cardId, own)?.history).toEqual(history);
+    expect(reload.dashboards.of(taskId)).toBeUndefined();
+  });
+
+  it("keeps a live upload in memory only, without changing the saved choice", async () => {
+    const tab = reviewTab();
+    const reviews = createWebsiteReviews(binding.conversationId, tab);
+    const { draw } = page(guideImage);
+    const actions = draw(pair).actions!;
+    reviews.save(taskId, cardId, own, omitted);
+    const initial = [...tab.values];
+    const files = await attachWebsiteShots(taskId, chosen(omitted), () => actions, new AbortController().signal,
+      undefined, (submitted) => reviews.save(taskId, cardId, own, omitted, submitted));
+    expect(reviews.resume(taskId, cardId, own)?.submitted?.files[0]?.has(files![0]!)).toBe(true);
+    expect([...tab.values]).toEqual(initial);
+    const after = createWebsiteReviews(binding.conversationId, tab);
+    expect(after.resume(taskId, cardId, own)).toEqual({ history: omitted, submitted: undefined });
+  });
+
+  it("isolates nodes and conversations, even if another store was created before the first edit", () => {
+    const tab = reviewTab();
+    const other = { ...tab, nodeId: "node_other" };
+    const home = createWebsiteReviews(binding.conversationId, tab);
+    const away = createWebsiteReviews(binding.conversationId, other);
+    home.save(taskId, cardId, own, swapped);
+    expect(createWebsiteReviews(binding.conversationId, other).resume(taskId, cardId, own)).toBeUndefined();
+    expect(createWebsiteReviews("conv_two", tab).resume(taskId, cardId, own)).toBeUndefined();
+    away.save(taskId, cardId, own, omitted);
+    expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, own)?.history).toEqual(swapped);
+    home.save(taskId, cardId, own, whole);
+    expect(createWebsiteReviews(binding.conversationId, other).resume(taskId, cardId, own)?.history).toEqual(omitted);
+  });
+
+  it("ignores corrupt and oversized data without writing during initialization or resume", () => {
+    const tab = reviewTab();
+    createWebsiteReviews(binding.conversationId, tab).save(taskId, cardId, own, omitted);
+    const [key, raw] = [...tab.values][0]!;
+    const choice = { nodeId: tab.nodeId, taskId, cardId, previews: [binding, guide], history: omitted };
+    expect(JSON.parse(raw)).toEqual([choice]);
+    let writes = 0;
+    tab.storage.setItem = tab.storage.removeItem = () => { writes += 1; };
+    for (const bad of [
+      "[", "null", " ".repeat(16_384) + raw, JSON.stringify(Array(9).fill(choice)),
+      ...[{ history: whole }, { history: [...whole, []] }, { history: [["overview"], ["section"]] }, { history: [...whole, ["overview", "overview"]] },
+        { history: [...whole, ["overview", "settings"]] }, { history: Array(40).fill(whole[0]) }, { revision: "old" },
+        { previews: [guide] }, { previews: [binding, binding] },
+      ].map((change) => JSON.stringify([{ ...choice, ...change }])),
+    ]) {
+      tab.values.set(key, bad);
+      expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, own), bad.slice(0, 200)).toBeUndefined();
+    }
+    expect(writes).toBe(0);
+  });
+
+  it("keeps live edits and Undo usable when tab reads, writes or removal fail", () => {
+    const tab = reviewTab();
+    const reviews = createWebsiteReviews(binding.conversationId, tab);
+    reviews.save(taskId, cardId, own, swapped);
+    const unavailable = () => { throw new Error("Storage unavailable"); };
+    tab.storage.setItem = unavailable;
+    reviews.save(taskId, cardId, own, omitted);
+    expect(reviews.resume(taskId, cardId, own)?.history).toEqual(omitted);
+    expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, own)).toBeUndefined();
+    tab.storage.getItem = tab.storage.removeItem = unavailable;
+    const blocked = createWebsiteReviews(binding.conversationId, tab);
+    blocked.save(taskId, cardId, own, swapped);
+    expect(blocked.resume(taskId, cardId, own)?.history).toEqual(swapped);
+    blocked.save(taskId, cardId, own, whole);
+    expect(blocked.resume(taskId, cardId, own)).toBeUndefined();
+  });
+
+  it("bounds the saved edits while retaining the displayed order through repeated swaps and an omission", () => {
+    const tab = reviewTab();
+    const history = edited(whole, ...Array.from({ length: 131 }, (): WebsiteShotEdit => ({ swap: [1, 2] })), { omit: 1 });
+    const reviews = createWebsiteReviews(binding.conversationId, tab);
+    for (let i = 0; i < 9; i++) reviews.save(`task_${i}`, cardId, own, history);
+    expect(reviews.resume("task_8", cardId, own)?.history).toEqual(history);
+    const after = createWebsiteReviews(binding.conversationId, tab);
+    expect(after.resume("task_0", cardId, own)).toBeUndefined();
+    const restored = after.resume("task_8", cardId, own)!.history;
+    expect(restored.length).toBeLessThanOrEqual(32);
+    expect(restored[0]).toEqual(whole[0]);
+    expect(restored.slice(-3)).toEqual(history.slice(-3));
+  });
+});
+
+describe("the numbered website review on screen", () => {
+  it("binds a local edit once to the displayed revision, and offers a retake of whatever is left", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    let history = whole;
+    function mount() {
+      return reviews.register(reviewList().list, taskId, cardId, chosen(history), true, (change) => {
+        const next = editWebsiteShots(history, change);
+        history = next.history;
+        reviews.save(taskId, cardId, own, history);
+        return next.outcome;
+      });
+    }
+    const close = mount();
+    const first = reviews.captureEdit()!;
+    expect(first).toMatchObject({ revision: reviews.capture()!.review.revision, count: 2 });
+    expect(first.current()).toBe(true);
+    expect(first.apply("undo")).toBe("nothing");
+    expect(first.apply({ swap: [1, 2] })).toBe("unavailable");
+    expect(reviews.captureEdit()!.apply({ omit: 3 })).toBe("missing");
+    const swap = reviews.captureEdit()!;
+    expect(swap.apply({ swap: [1, 2] })).toBe("applied");
+    expect(swap.current()).toBe(false);
+    expect(swap.apply({ swap: [1, 2] })).toBe("unavailable");
+    close();
+    const closeSwapped = mount();
+    const omit = reviews.captureEdit()!;
+    expect(omit.revision).not.toBe(swap.revision);
+    expect(omit.apply({ omit: 2 })).toBe("applied");
+    expect(history.at(-1)).toEqual(["section"]);
+    closeSwapped();
+
+    history = reviews.resume(taskId, cardId, structuredClone(own))!.history;
+    const closeOmitted = mount();
+    // One picture is a selection as well: it can be taken again, and it is the last one.
+    expect(reviews.capture()!.review.shots).toEqual([{ slot: "section", digest: guide.digest }]);
+    expect(reviews.captureEdit()!.count).toBe(1);
+    expect(reviews.captureEdit()!.apply({ omit: 1 })).toBe("last");
+    expect(reviews.captureEdit()!.apply({ swap: [1, 2] })).toBe("missing");
+    expect(reviews.captureEdit()!.apply("undo")).toBe("applied");
+    expect(history.at(-1)).toEqual(["section", "overview"]);
+    closeOmitted();
+  });
+
+  it("rejects a hidden, ambiguous, expired or replaced edit target even when the same list returns", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const one = reviewList();
+    const mount = () => reviews.register(one.list, taskId, cardId, own, true, () => { throw new Error("A stale edit reached the card"); });
+    const close = mount();
+    const initial = reviews.captureEdit()!;
+    const hideOther = reviews.register(reviewList().list, "task_two", "run_two", [guideShot], false);
+    expect(reviews.captureEdit()).toBeUndefined();
+    hideOther();
+    expect(initial.apply({ swap: [1, 2] })).toBe("unavailable");
+    const visible = reviews.captureEdit()!;
+    one.bounds.top = 300;
+    expect(visible.apply({ omit: 2 })).toBe("unavailable");
+    expect(reviews.captureEdit()).toBeUndefined();
+    one.bounds.top = 20;
+    const prior = reviews.captureEdit()!;
+    close();
+    const unmount = mount();
+    expect(prior.apply({ omit: 1 })).toBe("unavailable");
+    const fresh = reviews.captureEdit()!;
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.parse(binding.expiresAt));
+      expect(fresh.apply({ swap: [1, 2] })).toBe("unavailable");
+      expect(reviews.captureEdit()).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
+      unmount();
+    }
+  });
+
+  it("never revives a numbered selection by reopening the same pictures", () => {
+    const reviews = createWebsiteReviews(binding.conversationId);
+    const close = reviews.register(reviewList().list, taskId, cardId, chosen(swapped), true);
+    const previous = reviews.capture()!;
+    close();
+    expect(reviews.capture()).toBeUndefined();
+    const { list } = reviewList();
+    const loading = reviews.register(list, taskId, cardId, chosen(swapped), false);
     expect(reviews.capture()).toBeUndefined();
     loading();
-    const hide = reviews.register(list, pair.taskId, pair.cardId, restored.at(-1)!, true);
+    const hide = reviews.register(list, taskId, cardId, chosen(swapped), true);
     const current = reviews.capture()!;
     expect(current.review.shots).toEqual(previous.review.shots);
     expect(current.review.revision).not.toBe(previous.review.revision);
     expect(previous.current()).toBe(false);
     hide();
-    reviews.save(pair.taskId, pair.cardId, editWebsiteShots(restored, "undo"));
-    expect(reviews.resume(pair.taskId, pair.cardId, fresh)).toBeUndefined();
   });
 
   it.each([false, true])("limits edits to the original task, card, ordered bindings, conversation and preview lifetime (reload: %s)", (reload) => {
     const tab = reload ? reviewTab() : undefined;
     const initial = createWebsiteReviews(binding.conversationId, tab);
-    const edited = editWebsiteShots([pair.websiteShots], "omit-second");
-    initial.save(pair.taskId, pair.cardId, edited);
+    const history = edited(whole, { omit: 2 });
+    initial.save(taskId, cardId, own, history);
     const reviews = reload ? createWebsiteReviews(binding.conversationId, tab) : initial;
-    const { taskId, cardId, websiteShots } = pair;
-    expect(reviews.resume("task_other", cardId, websiteShots)).toBeUndefined();
-    expect(reviews.resume(taskId, "run_other", websiteShots)).toBeUndefined();
-    expect(reviews.resume(taskId, cardId, websiteShots.toReversed())).toBeUndefined();
+    expect(reviews.resume("task_other", cardId, own)).toBeUndefined();
+    expect(reviews.resume(taskId, "run_other", own)).toBeUndefined();
+    expect(reviews.resume(taskId, cardId, own.toReversed())).toBeUndefined();
     const later = new Date(Date.parse(binding.expiresAt) + 60_000).toISOString();
     for (const change of [{ digest: `sha256:${"a".repeat(64)}` }, { width: 2 }, { conversationId: "conv_two" }]) {
       const changed = { ...guideShot, preview: websitePreviewSchema.parse({ ...guide, ...change }) };
       expect(reviews.resume(taskId, cardId, [overviewShot, changed])).toBeUndefined();
     }
-    expect(reviews.resume(taskId, cardId, websiteShots.map(({ slot, preview }) => ({
+    expect(reviews.resume(taskId, cardId, own.map(({ slot, preview }) => ({
       slot, preview: websitePreviewSchema.parse({ ...preview, expiresAt: later }),
     })))).toBeUndefined();
-    expect(createWebsiteReviews(binding.conversationId).resume(taskId, cardId, websiteShots)).toBeUndefined();
+    expect(createWebsiteReviews(binding.conversationId).resume(taskId, cardId, own)).toBeUndefined();
     const other = createWebsiteReviews("conv_two");
-    other.save(taskId, cardId, edited);
-    expect(other.resume(taskId, cardId, websiteShots)).toBeUndefined();
+    other.save(taskId, cardId, own, history);
+    expect(other.resume(taskId, cardId, own)).toBeUndefined();
     vi.useFakeTimers();
     try {
       vi.setSystemTime(Date.parse(binding.expiresAt) - 1);
-      expect(reviews.resume(taskId, cardId, websiteShots)?.history).toEqual(edited);
+      expect(reviews.resume(taskId, cardId, own)?.history).toEqual(history);
       vi.advanceTimersByTime(1);
-      expect(reviews.resume(taskId, cardId, websiteShots)).toBeUndefined();
-      expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, websiteShots)).toBeUndefined();
+      expect(reviews.resume(taskId, cardId, own)).toBeUndefined();
+      expect(createWebsiteReviews(binding.conversationId, tab).resume(taskId, cardId, own)).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }
   });
 
-  it("freezes only slot and digest in display order and never revives a selection across a swap, Undo or reopening", () => {
+  it("freezes only slot and digest in display order, and only the place of the person's own picture", () => {
     const reviews = createWebsiteReviews(binding.conversationId);
     const { list } = reviewList();
-    const register = (shots: WebsiteShot[]) => reviews.register(list, summary.taskId, summary.cardId, shots, true);
-    const close = register(pair.websiteShots);
+    const register = (shots: WebsiteShot[]) => reviews.register(list, taskId, cardId, shots, true);
+    const close = register(own);
     const initial = reviews.capture()!;
     expect(initial.current()).toBe(true);
     expect(reviews.capture(list)?.review.revision).toBe(initial.review.revision);
     close();
-    const swapped = editWebsiteShots([pair.websiteShots], "swap");
-    const closeSwapped = register(swapped.at(-1)!);
+    const closeAll = register([guideShot, dashboardShot, overviewShot]);
     const second = reviews.capture()!;
     expect(second.review).toEqual({
-      version: 1, taskId: summary.taskId, cardId: summary.cardId, conversationId: binding.conversationId,
-      revision: expect.any(String),
-      shots: [{ slot: "section", digest: guide.digest }, { slot: "overview", digest: binding.digest }],
+      version: 1, taskId, cardId, conversationId: binding.conversationId, revision: expect.any(String),
+      shots: [{ slot: "section", digest: guide.digest }, { slot: "dashboard" }, { slot: "overview", digest: binding.digest }],
     });
-    closeSwapped();
-    const closeRestored = register(editWebsiteShots(swapped, "undo").at(-1)!);
-    const restored = reviews.capture()!;
+    closeAll();
     expect(initial.current()).toBe(false);
     expect(second.current()).toBe(false);
-    expect(restored.current()).toBe(true);
-    closeRestored();
-    expect(reviews.capture()).toBeUndefined();
-    const closeReopened = register(pair.websiteShots);
-    expect(restored.current()).toBe(false);
-    const revisions = [initial, second, restored, reviews.capture()!].map(({ review }) => review.revision);
-    expect(new Set(revisions).size).toBe(4);
+    const closeReopened = register(own);
+    expect(new Set([initial, second, reviews.capture()!].map(({ review }) => review.revision)).size).toBe(3);
     closeReopened();
+    // With only the person's own picture left there is nothing the node could take again.
+    const closeAlone = reviews.register(list, taskId, cardId, [dashboardShot], true, () => "last");
+    expect(reviews.capture()).toBeUndefined();
+    expect(reviews.captureEdit()?.count).toBe(1);
+    closeAlone();
   });
 
   it("checks the viewport synchronously and rejects a second visible preview, including one with an omitted shot", () => {
@@ -402,7 +439,7 @@ describe("the numbered website review on screen", () => {
     const two = reviewList();
     one.bounds.top = 305;
     one.bounds.bottom = 450;
-    const close = reviews.register(one.list, summary.taskId, summary.cardId, pair.websiteShots, true);
+    const close = reviews.register(one.list, taskId, cardId, own, true);
     expect(reviews.capture()).toBeUndefined();
     one.bounds.top = 299;
     const selection = reviews.capture()!;
@@ -428,28 +465,24 @@ describe("the numbered website review on screen", () => {
     expect(beforeUnmount.current()).toBe(false);
   });
 
-  it("never targets an incomplete, expired, duplicate or foreign pair", () => {
+  it("never targets an incomplete, expired, duplicate or foreign selection", () => {
     const reviews = createWebsiteReviews(binding.conversationId);
     const { list } = reviewList();
-    const expired = pair.websiteShots.map(({ slot, preview }) => ({
+    const expired = own.map(({ slot, preview }) => ({
       slot, preview: websitePreviewSchema.parse({ ...preview, expiresAt: new Date(0).toISOString() }),
     }));
     for (const shots of [
-      [guideShot], [overviewShot, overviewShot], expired,
+      [overviewShot, overviewShot], expired,
       [overviewShot, { ...guideShot, preview: websitePreviewSchema.parse({ ...guide, conversationId: "conv_other" }) }],
     ]) {
-      const close = reviews.register(list, summary.taskId, summary.cardId, shots, true, {
-        original: shots, apply: () => { throw new Error("Invalid preview"); },
-      });
+      const close = reviews.register(list, taskId, cardId, shots, true);
       expect(reviews.capture()).toBeUndefined();
-      expect(reviews.captureEdit()).toBeUndefined();
       close();
     }
-    const close = reviews.register(list, summary.taskId, summary.cardId, pair.websiteShots, false, {
-      original: pair.websiteShots, apply: () => { throw new Error("Preview still loading"); },
-    });
+    // A picture that is still loading, or would not load, can be left out by its number. It cannot be taken again yet.
+    const close = reviews.register(list, taskId, cardId, own, false, () => "applied");
     expect(reviews.capture()).toBeUndefined();
-    expect(reviews.captureEdit()).toBeUndefined();
+    expect(reviews.captureEdit()?.apply({ omit: 1 })).toBe("applied");
     close();
   });
 });
@@ -494,87 +527,58 @@ function page(reply: () => Response | Promise<Response> = image, refuseUpload = 
   return { draw, requests, client };
 }
 
-describe("attaching a shared dashboard as the second screenshot", () => {
-  const bytes = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR4nGP4z8DwHwAFAAH/iZk9HQAAAABJRU5ErkJggg==", "base64");
-  const dashboard: WebsiteShot = {
-    slot: "single",
-    preview: websitePreviewSchema.parse({
-      ...binding,
-      digest: `sha256:${createHash("sha256").update(bytes).digest("hex")}`,
-    }),
-  };
-  const { taskId, cardId, websiteShots } = pair;
-
-  it("needs a unique, open, verified pair with matching task, conversation and deadline", () => {
-    const reviews = createWebsiteReviews(binding.conversationId);
-    const match = () => reviews.forDashboard(taskId, dashboard.preview);
-    const mount = (shots: WebsiteShot[], ready = true) => reviews.register(reviewList().list, taskId, cardId, shots, ready);
-    for (const close of [mount(websiteShots, false), mount([overviewShot]), mount([dashboard])]) {
-      expect(match()).toBeUndefined();
-      close();
+describe("the dashboard among the public pictures", () => {
+  it("belongs to the request it was asked in, never replaces the person's own choice, and stays left out", () => {
+    const { dashboards } = createWebsiteReviews(binding.conversationId);
+    let told = 0;
+    const stop = dashboards.subscribe(() => { told += 1; });
+    expect(dashboards.of(taskId)).toBeUndefined();
+    dashboards.set(taskId, ownDashboard);
+    dashboards.offer(taskId, dashboardShot);
+    expect(dashboards.of(taskId)).toBe(ownDashboard);
+    expect(dashboards.of("task_other")).toBeUndefined();
+    dashboards.leaveOut(taskId, true);
+    expect(dashboards.isLeftOut(taskId)).toBe(true);
+    dashboards.set(taskId, dashboardShot);
+    expect(dashboards.isLeftOut(taskId)).toBe(false);
+    expect(told).toBe(2);
+    stop();
+    vi.useFakeTimers();
+    try {
+      vi.setSystemTime(Date.parse(binding.expiresAt));
+      expect(dashboards.of(taskId)).toBeUndefined();
+    } finally {
+      vi.useRealTimers();
     }
-    const close = mount(websiteShots);
-    const initial = match()!;
-    expect(initial.first).toEqual(overviewShot);
-    expect(reviews.forDashboard("task_other", dashboard.preview)).toBeUndefined();
-    for (const change of [{ conversationId: "conv_other" }, { expiresAt: new Date(0).toISOString() },
-      { digest: guide.digest }, { digest: binding.digest }]) {
-      expect(reviews.forDashboard(taskId, websitePreviewSchema.parse({ ...dashboard.preview, ...change }))).toBeUndefined();
-    }
-    const duplicate = mount(websiteShots);
-    expect(match()).toBeUndefined();
-    duplicate();
-    close();
-    expect(match()).toBeUndefined();
-    mount(websiteShots);
-    expect(match()).not.toBe(initial);
   });
 
-  it.each([false, true])("uploads exactly the retained first PNG and dashboard in order (swapped: %s)", async (swap) => {
-    const reviews = createWebsiteReviews(binding.conversationId);
-    const shots = swap ? websiteShots.toReversed() : websiteShots;
-    reviews.register(reviewList().list, taskId, cardId, shots, true);
-    const source = reviews.forDashboard(taskId, dashboard.preview)!;
-    let count = 0;
-    const { draw, requests } = page(() => count++ === 0 ? (swap ? guideImage() : image())
-      : new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "no-store" } }));
-    const actions = { ...draw().actions!, reviews };
-    const signal = new AbortController().signal;
-    await expect(attachWebsiteShots(taskId, [shots[0]!, dashboard], () => actions, signal)).rejects.toThrow();
-    expect(requests).toHaveLength(0);
-    const files = await attachWebsiteShots(taskId, [dashboard], () => actions, signal, undefined, undefined, source);
-    expect(files?.map((file) => file.name)).toEqual([swap ? "website-guide.png" : "website-homepage.png", "dashboard.png"]);
-    expect(Buffer.from(await files![0]!.arrayBuffer())).toEqual(swap ? guidePng : png);
-    expect(Buffer.from(await files![1]!.arrayBuffer()).equals(bytes)).toBe(true);
-    expect(requests.map((request) => new URL(request.url).pathname.split("/").at(-1)))
-      .toEqual(["website-preview", "website-preview", "attachments", "website-preview", "attachments"]);
-    expect(await requests[3]!.json()).toEqual(dashboard.preview);
-    expect(reviews.forDashboard(taskId, dashboard.preview)).toBe(source);
+  it("attaches everything in the chosen order: what the node holds is read again, the person's own picture never leaves before", async () => {
+    let reads = 0;
+    const { requests, draw } = page(() => ++reads === 1 ? guideImage() : image());
+    const actions = draw(pair).actions!;
+    const files = await attachWebsiteShots("task_retake", [guideShot, ownDashboard, overviewShot], () => actions, new AbortController().signal,
+      undefined, undefined, "website-pricing.png");
+    expect(files?.map((file) => file.name)).toEqual(["website-pricing.png", "dashboard.png", "website-homepage.png"]);
+    expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+      "/tasks/task_retake/website-preview", "/tasks/task_retake/website-preview", "/attachments", "/attachments", "/attachments",
+    ]);
+    expect(await requests[3]!.json()).toMatchObject({ filename: "dashboard.png", contentBase64: dashboardPng.toString("base64") });
   });
 
-  it("keeps an existing attachment and rejects a stale or unbound choice before reading", async () => {
-    const reviews = createWebsiteReviews(binding.conversationId);
-    const close = reviews.register(reviewList().list, taskId, cardId, websiteShots, true);
-    const source = reviews.forDashboard(taskId, dashboard.preview)!;
-    const { draw, requests } = page();
-    const actions = { ...draw().actions!, reviews };
-    const chips: AttachmentChip[] = [{ id: "chip", filename: "own.png", mime: "image/png", sizeBytes: 10, state: "checking" }];
-    const attach = (current: WebsitePreviewActions, shot = dashboard) => attachWebsiteShots(taskId, [shot],
-      () => current, new AbortController().signal, undefined, undefined, source);
-    await expect(attach({ ...actions, chips })).rejects.toMatchObject({ code: "PREVIEW_CHANGED" });
-    await expect(attach(actions, guideShot)).rejects.toMatchObject({ code: "PREVIEW_CHANGED" });
-    await expect(attach({ ...actions, replying: true })).rejects.toMatchObject({ code: "PREVIEW_CHANGED" });
-    close();
-    await expect(attach(actions)).rejects.toMatchObject({ code: "PREVIEW_CHANGED" });
-    expect(chips).toHaveLength(1);
-    expect(requests).toHaveLength(0);
+  it("reads a dashboard the node holds from the request it was asked in", async () => {
+    const replies = [image(), dashboardImage(), dashboardImage()];
+    const { requests, draw } = page(() => replies.shift()!);
+    const actions = draw(pair).actions!;
+    const files = await attachWebsiteShots("task_retake", [overviewShot, dashboardShot], () => actions, new AbortController().signal);
+    expect(files).toHaveLength(2);
+    // Asked again after the first upload, right before the private picture is stored.
+    expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
+      "/tasks/task_retake/website-preview", `/tasks/${taskId}/website-preview`, "/attachments", `/tasks/${taskId}/website-preview`, "/attachments",
+    ]);
   });
 
-  it.each(["revoked", "digest", "expired", "refused", "abort", "draft", "chips", "conversation", "review", "during-read"])(
-    "does not store the dashboard if the first upload stalls and the selection becomes invalid (%s)", async (change) => {
-      const reviews = createWebsiteReviews(binding.conversationId);
-      const close = reviews.register(reviewList().list, taskId, cardId, websiteShots, true);
-      const source = reviews.forDashboard(taskId, dashboard.preview)!;
+  it.each(["revoked", "digest", "expired", "refused", "abort", "conversation"])(
+    "does not store the node's dashboard if the first upload stalls and it may no longer be used (%s)", async (change) => {
       const controller = new AbortController();
       let start!: () => void;
       let release!: () => void;
@@ -583,22 +587,14 @@ describe("attaching a shared dashboard as the second screenshot", () => {
       let reads = 0;
       const { draw, requests } = page(() => {
         if (++reads === 1) return image();
-        if (reads === 3) {
-          if (change === "revoked") return new Response(null, { status: 410 });
-          if (change === "digest") return guideImage();
-          if (change === "during-read") reviews.composerChanged();
-        }
-        return new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
+        if (reads === 3 && change === "revoked") return new Response(null, { status: 410 });
+        return reads === 3 && change === "digest" ? guideImage() : dashboardImage();
       }, change === "refused", () => { start(); return stalled; });
-      let active: WebsitePreviewActions = { ...draw().actions!, reviews };
-      const batch = attachWebsiteShots(taskId, [dashboard], () => active, controller.signal,
-        undefined, undefined, source);
+      let active: WebsitePreviewActions = draw().actions!;
+      const batch = attachWebsiteShots(taskId, [overviewShot, dashboardShot, guideShot].slice(0, 2), () => active, controller.signal);
       await started;
       expect(reads).toBe(2);
-      if (change === "draft") reviews.composerChanged();
-      if (change === "chips") active = { ...active, chips: [] };
       if (change === "conversation") active = { ...active, conversationId: "conv_other" };
-      if (change === "review") close();
       if (change === "abort") controller.abort();
       const clock = change === "expired" ? vi.spyOn(Date, "now").mockReturnValue(Date.parse(binding.expiresAt)) : undefined;
       try {
@@ -610,36 +606,6 @@ describe("attaching a shared dashboard as the second screenshot", () => {
       const uploads = requests.filter((request) => new URL(request.url).pathname === "/attachments");
       expect(uploads).toHaveLength(1);
       expect(await uploads[0]!.json()).toMatchObject({ filename: "website-homepage.png", conversationId: binding.conversationId });
-      expect(reads).toBe(["revoked", "digest", "during-read"].includes(change) ? 3 : 2);
-    },
-  );
-
-  it.each(["draft", "chips", "reply", "conversation", "pair", "node", "revoked", "digest"])(
-    "stops before either upload on a late change to %s", async (change) => {
-      const reviews = createWebsiteReviews(binding.conversationId);
-      const close = reviews.register(reviewList().list, taskId, cardId, websiteShots, true);
-      const source = reviews.forDashboard(taskId, dashboard.preview)!;
-      let reads = 0;
-      const { draw, requests } = page(() => {
-        if (!reads++) return image();
-        if (change === "draft") reviews.composerChanged();
-        if (change === "chips") actions = { ...actions, chips: [...actions.chips] };
-        if (change === "reply") actions = { ...actions, replying: true };
-        if (change === "conversation") actions = { ...actions, conversationId: "conv_other" };
-        if (change === "node") actions = { ...actions, reviews: createWebsiteReviews(binding.conversationId) };
-        if (change === "pair") {
-          close();
-          reviews.register(reviewList().list, taskId, cardId, websiteShots, true);
-        }
-        if (change === "revoked") return new Response(null, { status: 410 });
-        if (change === "digest") return guideImage();
-        return new Response(bytes, { headers: { "content-type": "image/png", "cache-control": "no-store" } });
-      });
-      let actions: WebsitePreviewActions = { ...draw().actions!, reviews };
-      await expect(attachWebsiteShots(taskId, [dashboard], () => actions, new AbortController().signal,
-        undefined, undefined, source)).rejects.toThrow();
-      expect(reads).toBe(2);
-      expect(requests).toHaveLength(2);
     },
   );
 });
@@ -653,10 +619,10 @@ describe("reviewing a homepage and guide", () => {
     const { draw, requests } = page(image, refused, () => { started(); return response; });
     const reviews = createWebsiteReviews(binding.conversationId);
     const actions = { ...draw(pair).actions!, reviews };
-    const history = editWebsiteShots([pair.websiteShots], "omit-second");
+    const history = edited(whole, { omit: 2 });
     const controller = new AbortController();
-    const batch = attachWebsiteShots(pair.taskId, history.at(-1)!, () => actions, controller.signal,
-      undefined, (submitted) => reviews.save(pair.taskId, pair.cardId, history, submitted));
+    const batch = attachWebsiteShots(pair.taskId, chosen(history), () => actions, controller.signal,
+      undefined, (submitted) => reviews.save(pair.taskId, pair.cardId, own, history, submitted));
     await uploading;
     controller.abort(); // The submitting row left the transcript after the composer took ownership.
     const remount = (chips: readonly AttachmentChip[]) => renderToStaticMarkup(createElement(WebsitePreview, {
@@ -681,7 +647,7 @@ describe("reviewing a homepage and guide", () => {
     const settled = attachmentReducer(chips, refused
       ? { type: "failed", id: "chip_1", reason: "Quota exceeded" }
       : { type: "stored", id: "chip_1", attachmentId: "att_one" });
-    expect(websiteReviewState(history.at(-1)!, { overview: "ready" }, websiteShotReceipt(settled, submission.files)))
+    expect(websiteReviewState(chosen(history), { overview: "ready" }, websiteShotReceipt(settled, submission.files)))
       .toBe(refused ? "ready" : "draft");
     expect(remount(settled)).toContain(`data-website-preview="${refused ? "closed" : "draft"}" aria-expanded="false" aria-disabled="false"`);
     expect(remount([])).toContain('data-website-preview="closed" aria-expanded="false" aria-disabled="false"');
@@ -693,9 +659,9 @@ describe("reviewing a homepage and guide", () => {
     const { requests, draw } = page(() => ++reads === 1 ? guideImage() : image());
     const reviews = createWebsiteReviews(binding.conversationId);
     const actions = { ...draw(pair).actions!, reviews };
-    const history = editWebsiteShots([pair.websiteShots], "swap");
-    const files = (await attachWebsiteShots(pair.taskId, history.at(-1)!, () => actions, new AbortController().signal,
-      undefined, (submitted) => reviews.save(pair.taskId, pair.cardId, history, submitted)))!;
+    const history = swapped;
+    const files = (await attachWebsiteShots(pair.taskId, chosen(history), () => actions, new AbortController().signal,
+      undefined, (submitted) => reviews.save(pair.taskId, pair.cardId, own, history, submitted)))!;
     const chips = files.map((file, index): AttachmentChip => ({
       id: `chip_${index}`, filename: file.name, mime: file.type, sizeBytes: file.size, localImage: file,
       state: "ready", attachmentId: `att_${index}`,
@@ -714,7 +680,7 @@ describe("reviewing a homepage and guide", () => {
     expect(remount([])).toContain('data-website-preview="closed"');
     const resumed = reviews.resume(pair.taskId, pair.cardId, pair.websiteShots)!;
     const reopened = (retained: readonly AttachmentChip[]) => websiteReviewState(
-      resumed.history.at(-1)!, { overview: "ready", section: "ready" }, websiteShotReceipt(retained, resumed.submitted!.files),
+      chosen(resumed.history), { overview: "ready", section: "ready" }, websiteShotReceipt(retained, resumed.submitted!.files),
     );
     expect(reopened(chips)).toBe("draft");
     expect(reopened([{ ...chips[0]!, state: "checking" }])).toBe("attaching");
@@ -752,16 +718,9 @@ describe("reviewing a homepage and guide", () => {
     let reads = 0;
     const { requests, draw } = page(() => ++reads === 1 ? guideImage() : image());
     const actions = draw(pair).actions!;
-    const initial = [pair.websiteShots];
-    const swapped = editWebsiteShots(initial, "swap");
-    const omitted = editWebsiteShots(swapped, "omit-first");
-    expect(omitted.at(-1)).toEqual([overviewShot]);
-    expect(editWebsiteShots(omitted, "omit-first")).toBe(omitted);
-    const restored = editWebsiteShots(omitted, "undo");
-    expect(restored.at(-1)).toEqual([guideShot, overviewShot]);
-    expect(editWebsiteShots(restored, "undo")).toEqual(initial);
+    expect(chosen(edited(swapped, { omit: 1 }))).toEqual([overviewShot]);
     expect(requests).toHaveLength(0);
-    const files = await attachWebsiteShots(pair.taskId, restored.at(-1)!, () => actions, new AbortController().signal);
+    const files = await attachWebsiteShots(pair.taskId, chosen(swapped), () => actions, new AbortController().signal);
     expect(files?.map((file) => file.name)).toEqual(["website-guide.png", "website-homepage.png"]);
     expect(requests.map((request) => new URL(request.url).pathname)).toEqual([
       "/tasks/task_home/website-preview", "/tasks/task_home/website-preview", "/attachments", "/attachments",
@@ -784,7 +743,7 @@ describe("reviewing a homepage and guide", () => {
       .rejects.toThrow("digest changed");
     expect(rejected).toEqual([guideShot]);
     expect(requests).toHaveLength(2);
-    const selected = editWebsiteShots([pair.websiteShots], "omit-second").at(-1)!;
+    const selected = chosen(edited(whole, { omit: 2 }));
     const files = await attachWebsiteShots(pair.taskId, selected, () => actions, signal);
     expect(files?.map((file) => file.name)).toEqual(["website-homepage.png"]);
     expect(requests).toHaveLength(4);
@@ -876,7 +835,7 @@ describe("a temporary website screenshot", () => {
     const blob = await actions.read(summary.taskId, binding, signal);
     expect(Buffer.from(await blob.arrayBuffer())).toEqual(png);
     expect(requests).toHaveLength(1);
-    await attachWebsitePreview(summary.taskId, binding, () => actions, signal);
+    await attachWebsiteShots(summary.taskId, [overviewShot], () => actions, signal);
     expect(requests).toHaveLength(3);
     for (const request of requests.slice(0, 2)) {
       expect(request.url).toBe("http://127.0.0.1:8765/tasks/task_home/website-preview");
@@ -888,7 +847,7 @@ describe("a temporary website screenshot", () => {
     }
     expect(requests[2]!.url).toBe("http://127.0.0.1:8765/attachments");
     expect(await requests[2]!.json()).toEqual({
-      conversationId: binding.conversationId, filename: "website-screenshot.png", mime: "image/png", contentBase64: png.toString("base64"),
+      conversationId: binding.conversationId, filename: "website-homepage.png", mime: "image/png", contentBase64: png.toString("base64"),
       // Names this transfer, so leaving it can be told to the node as well.
       uploadId: expect.stringMatching(/^up_[0-9a-f]{32}$/),
     });
@@ -911,17 +870,17 @@ describe("a temporary website screenshot", () => {
       id: `chip_${index}`, filename: "other.png", mime: "image/png", sizeBytes: 70, state: "ready", attachmentId: `att_${index}`,
     }));
     const signal = new AbortController().signal;
-    expect(await attachWebsitePreview(summary.taskId, binding, () => ({ ...actions, chips: full }), signal)).toBeUndefined();
+    expect(await attachWebsiteShots(summary.taskId, [overviewShot], () => ({ ...actions, chips: full }), signal)).toBeUndefined();
     expect(requests).toHaveLength(0);
     const available = { ...actions, chips: full.slice(1) };
-    expect(await attachWebsitePreview(summary.taskId, binding, () => available, signal)).toBeInstanceOf(File);
+    expect(await attachWebsiteShots(summary.taskId, [overviewShot], () => available, signal)).toHaveLength(1);
     expect(requests.map((request) => new URL(request.url).pathname)).toEqual(["/tasks/task_home/website-preview", "/attachments"]);
   });
 
   it("requires the matching ready chip even when addFiles resolves on upload refusal or removal", async () => {
     const { draw, requests } = page(image, true);
     const actions = draw().actions!;
-    const file = (await attachWebsitePreview(summary.taskId, binding, () => actions, new AbortController().signal))!;
+    const file = (await attachWebsiteShots(summary.taskId, [overviewShot], () => actions, new AbortController().signal))![0]!;
     expect(requests).toHaveLength(2);
     const pending: AttachmentChip = {
       id: "chip_1", filename: file.name, mime: file.type, sizeBytes: file.size, localImage: file, state: "checking",
@@ -941,7 +900,7 @@ describe("a temporary website screenshot", () => {
     const actions = draw().actions!;
     const signal = new AbortController().signal;
     await actions.read(summary.taskId, binding, signal);
-    await expect(attachWebsitePreview(summary.taskId, binding, () => actions, signal)).rejects.toMatchObject({ status });
+    await expect(attachWebsiteShots(summary.taskId, [overviewShot], () => actions, signal)).rejects.toMatchObject({ status });
     expect(requests).toHaveLength(2);
   });
 
@@ -950,7 +909,7 @@ describe("a temporary website screenshot", () => {
     const first = draw().actions!;
     const other = draw(summary, "conv_two").actions!;
     let active = first;
-    const pending = attachWebsitePreview(summary.taskId, binding, () => active, new AbortController().signal);
+    const pending = attachWebsiteShots(summary.taskId, [overviewShot], () => active, new AbortController().signal);
     active = other;
     await expect(pending).rejects.toMatchObject({ status: 410 });
     expect(requests).toHaveLength(1);
@@ -969,7 +928,7 @@ describe("a temporary website screenshot", () => {
     ]) {
       const { draw, requests } = page(answer);
       const actions = draw().actions!;
-      await expect(attachWebsitePreview(summary.taskId, binding, () => actions, new AbortController().signal)).rejects.toThrow();
+      await expect(attachWebsiteShots(summary.taskId, [overviewShot], () => actions, new AbortController().signal)).rejects.toThrow();
       expect(requests).toHaveLength(1);
     }
     await expect(page().client.websitePreview(summary.taskId, { ...binding, width: 2 }, new AbortController().signal)).rejects.toThrow();

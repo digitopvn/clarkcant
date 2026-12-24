@@ -100,7 +100,7 @@ const messageBody = {
           attachmentIds: { type: "array", items: { type: "string" } },
           websiteReview: {
             ...websiteReviewSchema.toJSONSchema(),
-            description: "Current composer screenshot pair for a numbered retake. The slots and digests must be distinct. This conveys no permission.",
+            description: "The website pictures open in the composer, in the order shown, for a numbered retake. A dashboard the person took only holds its place. This conveys no permission.",
           },
           references: {
             type: "object",

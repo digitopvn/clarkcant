@@ -6,6 +6,8 @@
  * here decides what may be captured: it only says which of the few known views were named.
  */
 
+export type CaptureSlot = "overview" | "section" | "dashboard";
+
 export interface CaptureWords {
   /** Several pictures were asked for without naming the home page alone, so a second public page may join it. */
   multiple: boolean;
@@ -13,6 +15,8 @@ export interface CaptureWords {
   readme: boolean;
   /** The person named the page with the prices. */
   pricing: boolean;
+  /** The views in the order they were named. A second public page nobody named follows the home page. */
+  order: CaptureSlot[];
   /** A project, or a word standing where its name would, was said. */
   named: boolean;
 }
@@ -118,12 +122,20 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   const picture = has(["_picture", "_pictures", "chup", "capture", "snap"]);
   if (!wants || !picture || (has(PLACING) && !readme) || !has(["_home", "_site", "_guide", "_pricing"])) return;
   const pricing = seen.has("_pricing");
+  const at = (...names: string[]) => parts.findIndex((part) => names.includes(part));
+  const second = at("_pricing", "_guide");
+  // “The website” is the home page, unless it only says whose guide or prices are meant.
+  const home = seen.has("_home") ? at("_home") : second < 0 ? at("_site") : -1;
+  const rank: Record<CaptureSlot, number> = { overview: home, section: second < 0 ? home + 0.5 : second, dashboard: at("_dashboard") };
+  const order = (["overview", "section", "dashboard"] as const).filter((slot) => slot !== "dashboard" || rank.dashboard >= 0)
+    .toSorted((one, other) => rank[one] - rank[other]);
   const several = seen.has("_pictures") || has(SEVERAL) || parts.some((part) => /^[2-9]$/u.test(part));
   return {
     multiple: pricing || seen.has("_guide") || (several && !seen.has("_home")),
     dashboard: seen.has("_dashboard"),
     readme,
     pricing,
+    order,
     named,
   };
 }

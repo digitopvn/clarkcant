@@ -15,6 +15,7 @@ import { captureProjectGuide, captureProjectHomepage, isPricingPath, lookupPubli
 import { ownsReadmeProject } from "./readme-images-tool.ts";
 import { recordShotTaken } from "./shot-measurements.ts";
 import { WEBSITE_CAPTURE_CAPABILITY } from "./browser-capabilities.ts";
+import type { CaptureSlot } from "./website-capture-words.ts";
 import { captureRequest, type CaptureRequest, websiteCaptureGoal, websiteRetakeRequested } from "./website-capture-tool.ts";
 
 type Card = ReturnType<typeof taskSummaryCardSchema.parse>;
@@ -24,6 +25,8 @@ type Preview = { card: Card; request: CaptureRequest; frames: Frame[]; granted: 
 // Keep bounded, volatile pixels separate from both the attachment store and durable evidence.
 const previews = new WeakMap<Database, Map<string, Preview>>();
 const previewLifetime = 10 * 60_000;
+// One request with its retakes, and room for another. A dashboard picture lives as long as the request it was asked in.
+const MAX_FRAMES = 8;
 
 function retain(db: Database, preview: Preview) {
   const items = previews.get(db) ?? new Map<string, Preview>();
@@ -32,7 +35,7 @@ function retain(db: Database, preview: Preview) {
   let count = preview.frames.length;
   for (const item of items.values()) count += item.frames.length;
   for (const [key, item] of items) {
-    if (count <= 4) break;
+    if (count <= MAX_FRAMES) break;
     items.delete(key);
     count -= item.frames.length;
   }
@@ -56,7 +59,7 @@ function checkedWebsiteRequest(deps: TaskServiceDeps, task: TaskRecord, principa
     request.guidePath === request.alternateGuidePath))) return;
   const { messageId, name, retake, guidePath } = request;
   if (retake) {
-    return guidePath && websiteRetakeRequested(deps, task.conversationId, principalId, messageId, retake) === task.taskId
+    return (guidePath || retake.review.shots.every(({ slot }) => slot !== "section")) && websiteRetakeRequested(deps, task.conversationId, principalId, messageId, retake) === task.taskId
       ? retake : undefined;
   }
   const asked = captureRequest(deps, task.conversationId, principalId, messageId, name, request.projectId);
@@ -122,15 +125,20 @@ export function dashboardSource(
   return decision("read") === "execute" && ["ask", "execute"].includes(decision("media-capture")) ? source : undefined;
 }
 
-/** Only the host supplies pixels and site metadata. The client may permute the two visible slots. */
+/** Only the host supplies pixels and site metadata. The client may choose and order the pictures it was given. */
 export function websiteReviewSource(
   deps: TaskServiceDeps, projects: ProjectFinderDeps, principalId: string, review: WebsiteReview,
 ) {
   const source = previews.get(deps.db)?.get(review.taskId);
-  if (!source?.card.websiteShots || source.card.cardId !== review.cardId || !source.capturedGuidePath) return;
-  for (const { slot, digest } of review.shots) {
-    const pointer = source.card.websiteShots.find((shot) => shot.slot === slot)?.preview;
-    if (!pointer || pointer.conversationId !== review.conversationId || pointer.digest !== digest ||
+  if (source?.card.cardId !== review.cardId) return;
+  const { websiteShots, websitePreview } = source.card;
+  const kept = websiteShots ?? (websitePreview ? [{ slot: "overview" as const, preview: websitePreview }] : []);
+  for (const shot of review.shots) {
+    // The person's own picture is not the host's to vouch for, and never one it takes again.
+    if (shot.slot === "dashboard") continue;
+    const pointer = kept.find(({ slot }) => slot === shot.slot)?.preview;
+    if (!pointer || pointer.conversationId !== review.conversationId || pointer.digest !== shot.digest ||
+      (shot.slot === "section" && !source.capturedGuidePath) ||
       !websitePreviewBytes(deps, projects, principalId, review.taskId, pointer)) return;
   }
   return source;
@@ -192,17 +200,17 @@ function scriptedNote(vi: boolean, taken: readonly TakenPage[]): string {
 /** What was taken, what is missing, and the one step that comes next. The preview itself says how long it lasts. */
 export function websiteCaptureSummary(
   vi: boolean,
-  asked: { index: number; unchanged: boolean } | { multiple: boolean; readme: boolean; pricing?: boolean },
+  asked: { index: number; unchanged: boolean; others: boolean } | { multiple: boolean; readme: boolean; pricing?: boolean },
   taken: readonly TakenPage[],
   /** Whether a second page was looked for, found by its address and still gave no picture. */
   second: "unverified" | "none" = "none",
 ): string {
   if ("index" in asked) {
     const number = asked.index + 1;
-    return (vi
-      ? asked.unchanged ? `Tôi đã chụp lại ảnh ${number}, nhưng ảnh mới giống hệt ảnh trước.` : `Tôi đã chụp lại ảnh ${number}. Các ảnh khác giữ nguyên.`
-      : asked.unchanged ? `I retook picture ${number}, but it is identical to the one before.` : `I retook picture ${number}. The other pictures are unchanged.`) +
-      scriptedNote(vi, taken);
+    const said = vi
+      ? asked.unchanged ? `Tôi đã chụp lại ảnh ${number}, nhưng ảnh mới giống hệt ảnh trước.` : `Tôi đã chụp lại ảnh ${number}.${asked.others ? " Các ảnh khác giữ nguyên." : ""}`
+      : asked.unchanged ? `I retook picture ${number}, but it is identical to the one before.` : `I retook picture ${number}.${asked.others ? " The other pictures are unchanged." : ""}`;
+    return said + scriptedNote(vi, taken);
   }
   const names = taken.map(({ page }) => PAGE_NAMES[vi ? "vi" : "en"][page]).join(vi ? " và " : " and ");
   let summary = vi ? `Tôi đã chụp ${names}.` : `I took ${names}.`;
@@ -233,7 +241,7 @@ export async function runWebsiteCapture(input: {
     const original = source.request;
     return original.name === request.name && original.projectId === projectId && original.repository === repository &&
       original.branch === branch && original.head === head && original.readmeDigest === readmeDigest &&
-      original.origin === origin && source.capturedGuidePath === guidePath;
+      original.origin === origin && (!guidePath || source.capturedGuidePath === guidePath);
   };
   const activeRequest = () => {
     const live = getTask(deps.db, taskId);
@@ -251,8 +259,8 @@ export async function runWebsiteCapture(input: {
   const failed = {
     kind: "screenshot" as const, verified: false,
     summary: retake
-      ? vi ? "Chưa thay ảnh nào. Hãy kiểm tra quyền và yêu cầu một cặp ảnh mới nếu bản xem trước đã hết hạn hoặc dự án đã thay đổi."
-        : "No image was replaced. Check access and request a fresh pair if the preview expired or the project changed."
+      ? vi ? "Chưa thay ảnh nào. Hãy kiểm tra quyền và yêu cầu chụp mới nếu bản xem trước đã hết hạn hoặc dự án đã thay đổi."
+        : "No image was replaced. Check access and ask for new pictures if the preview expired or the project changed."
       : vi ? "Chưa xác minh được ảnh. Hãy kiểm tra quyền và trang chủ của dự án."
       : "Could not verify a screenshot. Check access and the project homepage.",
   };
@@ -265,7 +273,8 @@ export async function runWebsiteCapture(input: {
   });
   const asked = activeRequest();
   if (!asked) return failed;
-  const selected = retake?.review.shots[retake.index].slot ?? "overview";
+  const selected = retake ? retake.review.shots[retake.index]?.slot : "overview";
+  if (selected !== "overview" && selected !== "section") return failed;
   const target = selected === "section" ? { ...expected, guidePath: guidePath! } : expected;
   const began = performance.now();
   const result = selected === "section"
@@ -275,13 +284,13 @@ export async function runWebsiteCapture(input: {
   const limit = 8 * 1024 * 1024;
   if (!result.ok && result.reason === "layout" && retake?.chartOnly && active()) {
     return { ...failed, summary: vi
-      ? "Chưa thay ảnh nào. Không xác định được một biểu đồ duy nhất hiện đầy đủ trên trang. Hãy kiểm tra cặp ảnh ban đầu."
-      : "No image was replaced. I could not verify a single fully visible chart on that page. Check the original pair." };
+      ? "Chưa thay ảnh nào. Không xác định được một biểu đồ duy nhất hiện đầy đủ trên trang. Hãy xem lại các ảnh ban đầu."
+      : "No image was replaced. I could not verify a single fully visible chart on that page. Check the original pictures." };
   }
   if (!result.ok && result.reason === "layout" && retake?.withoutSidebar && active()) {
     return { ...failed, summary: vi
-      ? "Chưa thay ảnh nào. Không xác minh được vùng chụp không có thanh bên. Hãy kiểm tra cặp ảnh ban đầu."
-      : "No image was replaced. I could not verify a crop without the sidebar. Check the original pair." };
+      ? "Chưa thay ảnh nào. Không xác minh được vùng chụp không có thanh bên. Hãy xem lại các ảnh ban đầu."
+      : "No image was replaced. I could not verify a crop without the sidebar. Check the original pictures." };
   }
   if (!result.ok && active()) {
     const said = websiteCaptureRefused(vi, result.reason, origin + (target.guidePath ?? ""), !!retake);
@@ -293,21 +302,23 @@ export async function runWebsiteCapture(input: {
   const fresh = { ref: origin + (target.guidePath ?? ""), frame: result.frame, slot: selected };
   const taken: TakenPage[] = [{ page: pageOf(selected, guidePath), ...(result.scripted && { scripted: result.scripted }) }];
   const measured = [{ digest: result.frame.digest, ms }];
-  const shots = [fresh];
+  let shots: { ref: string; frame: BrowserCaptureArtifact; slot: "overview" | "section" }[] = [fresh];
   let capturedGuidePath = source?.capturedGuidePath;
   let guideRefused: string | undefined;
-  if (retake && source && guidePath) {
-    const other = retake.review.shots[retake.index === 0 ? 1 : 0];
-    const sibling = source.frames.find(({ pointer }) => pointer.digest === other.digest);
-    if (!sibling || sibling.artifact.bytes.length + result.frame.bytes.length > limit) return failed;
-    const { inspectCaptures } = await import("@clarkcant/browser-playwright");
-    const [one, two] = await inspectCaptures([result.frame, sibling.artifact], signal);
-    if (!one?.ok || !two?.ok || one.sourceDigest !== result.frame.digest || two.sourceDigest !== other.digest || !active()) return failed;
-    shots.splice(retake.index === 0 ? 1 : 0, 0, {
-      ref: origin + (other.slot === "section" ? guidePath : ""), frame: sibling.artifact, slot: other.slot,
-    });
-    const guide = { ...expected, guidePath };
-    if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
+  // Where the dashboard picture goes among the others: where it is now, or where the person named it.
+  const order: readonly CaptureSlot[] = retake ? retake.review.shots.map(({ slot }) => slot) : "order" in asked ? asked.order : [];
+  if (retake && source) {
+    const other = retake.review.shots.find((shot) => shot.slot !== "dashboard" && shot.slot !== selected);
+    if (other && other.slot !== "dashboard") {
+      const sibling = source.frames.find(({ pointer }) => pointer.digest === other.digest);
+      if (!sibling || sibling.artifact.bytes.length + result.frame.bytes.length > limit) return failed;
+      const { inspectCaptures } = await import("@clarkcant/browser-playwright");
+      const [one, two] = await inspectCaptures([result.frame, sibling.artifact], signal);
+      if (!one?.ok || !two?.ok || one.sourceDigest !== result.frame.digest || two.sourceDigest !== other.digest || !active()) return failed;
+      shots.push({ ref: origin + (other.slot === "section" ? guidePath : ""), frame: sibling.artifact, slot: other.slot });
+    }
+    const kept = shots.some(({ slot }) => slot === "section") && guidePath ? { ...expected, guidePath } : expected;
+    if (!await stillCurrentWebsite(host(kept), request.name, taskId, signal, kept) || !active()) return failed;
   } else if (request.guidePath) {
     const { guideSignal } = input;
     for (const path of [request.guidePath, request.alternateGuidePath]) {
@@ -344,6 +355,7 @@ export async function runWebsiteCapture(input: {
     // describe the approved checkout and public origin after all browser and pixel work.
     if (!await stillCurrentWebsite(host(guide), request.name, taskId, signal, guide) || !active()) return failed;
   }
+  shots = shots.toSorted((one, two) => order.indexOf(one.slot) - order.indexOf(two.slot));
   const endedAt = deps.now();
   const expiresAt = source?.frames[0]?.pointer.expiresAt ?? instantSchema.parse(new Date(Date.parse(endedAt) + previewLifetime).toISOString());
   if (Date.parse(endedAt) >= Date.parse(expiresAt)) return failed;
@@ -352,8 +364,10 @@ export async function runWebsiteCapture(input: {
       width: frame.width, height: frame.height, expiresAt }, artifact: frame,
   }));
   const [first, second] = frames;
+  const before = retake?.review.shots[retake.index];
   const outcome = "index" in asked
-    ? { index: asked.index, unchanged: asked.review.shots[asked.index].digest === result.frame.digest }
+    ? { index: asked.index, others: asked.review.shots.length > 1,
+      unchanged: before !== undefined && before.slot !== "dashboard" && before.digest === result.frame.digest }
     : asked;
   let summary = websiteCaptureSummary(vi, outcome, taken, guidePath ? "unverified" : "none");
   if (!second && guideRefused) summary += " " + guideRefused;
@@ -361,18 +375,26 @@ export async function runWebsiteCapture(input: {
     ? " Trang hướng dẫn đầu tiên không chụp được nên tôi dùng trang thứ hai."
     : " The first guide could not be captured, so this is the second one.";
   const observed = retake ? [fresh] : shots;
-  // The private half is never opened here and never counted as done. It waits, with the ways on that the person has.
-  const protectedShot = !("index" in asked) && asked.dashboard ? protectedShotFor({ conversationId, expiresAt }) : undefined;
-  if (protectedShot) summary += " " + protectedShotText(deps.db, protectedShot, vi ? "vi" : "en");
+  // The private half is never opened here and never counted as done. It waits for the person, who adds it in the same
+  // preview. After a retake it is still the first request's, so nothing the person already did is asked for again.
+  const waiting = "index" in asked ? source?.card.protectedShot
+    : asked.dashboard ? protectedShotFor({ conversationId, expiresAt }) : undefined;
+  const place = order.filter((slot) => slot === "dashboard" || shots.some((shot) => shot.slot === slot)).indexOf("dashboard");
+  const position = place < 0 ? Math.min(waiting?.position ?? shots.length, shots.length) : place;
+  const protectedShot = waiting && { ...waiting, position };
+  if (protectedShot && !("index" in asked)) summary += " " + protectedShotText(deps.db, vi ? "vi" : "en");
+  // The person may have left the homepage out before asking for another picture of the second page.
+  const homeAlone = shots.length === 1 && shots[0]!.slot === "overview";
   const card = taskSummaryCardSchema.parse({
     type: "task-summary-card", owner: "host", taskId, cardId: runId, outcome: "succeeded", evidence: "verified",
-    goal: second ? `Website · ${request.name}` : vi ? `Trang chủ · ${request.name}` : `Homepage · ${request.name}`,
+    goal: !homeAlone ? `Website · ${request.name}` : vi ? `Trang chủ · ${request.name}` : `Homepage · ${request.name}`,
     changes: observed.map(({ ref }) => ({ target: ref, kind: "read" })), updatedAt: endedAt, summary,
     durationMs: Date.parse(endedAt) - Date.parse(startedAt),
-    ...(second ? { websiteShots: shots.map(({ slot }, index) => ({ slot, preview: frames[index]!.pointer })) }
-      : { websitePreview: first!.pointer }),
+    ...(homeAlone ? { websitePreview: first!.pointer }
+      : { websiteShots: shots.map(({ slot }, index) => ({ slot, preview: frames[index]!.pointer })) }),
     ...(protectedShot && { protectedShot }),
-    ...(second && capturedGuidePath && isPricingPath(capturedGuidePath) && { sectionPage: "pricing" as const }),
+    ...(source && { selectionOf: source.card.selectionOf ?? source.card.taskId }),
+    ...(!homeAlone && capturedGuidePath && isPricingPath(capturedGuidePath) && { sectionPage: "pricing" as const }),
     ...(("index" in asked ? source?.card.readmeProject !== undefined : asked.readme) && { readmeProject: request.name }),
   });
   recordRun(deps.db, {

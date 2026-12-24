@@ -329,11 +329,10 @@ describe("a dashboard that needs the person's own sign-in", () => {
     expect(shot).toMatchObject({
       target: "dashboard", reason: "own-sign-in", headless: process.platform === "linux", ways: ["desktop-capture", "operator-handback"],
     });
-    expect(card.summary).toContain("Ảnh dashboard đang chờ bạn");
-    expect(card.summary).toContain("Clark không hỏi mật khẩu");
-    expect(card.summary).toContain("ứng dụng Clark trên máy tính");
-    expect(card.summary).toContain("--dashboard-review");
-    if (process.platform === "linux") expect(card.summary).toContain("máy này không có màn hình");
+    expect(card.summary).toContain("bấm “Thêm ảnh dashboard” trong bản xem trước");
+    expect(card.summary).toContain("Bỏ qua bước này thì các ảnh kia vẫn dùng được");
+    // No terminal beside this node was set up to review it, so none is offered, and its flags are nobody's business here.
+    expect(card.summary).not.toMatch(/dòng lệnh|--/u);
     expect(card.changes.map(({ target }) => target)).toEqual(["https://multix.example.com", "https://multix.example.com/guides/first-steps"]);
     // The public half went on. Nothing private was opened, and only the one card stands in the conversation.
     expect(site.opened).toEqual(["https://multix.example.com/", "https://multix.example.com/guides/first-steps"]);
@@ -344,6 +343,66 @@ describe("a dashboard that needs the person's own sign-in", () => {
     await say(plain, "Take screenshots of the Multix website for the README.");
     await settle();
     expect((await cardOf(plain, tasks().at(-1)!)).protectedShot).toBeUndefined();
+  });
+
+  it("keeps the asked order, and a retake keeps the other pictures and the dashboard's place", async () => {
+    const id = await conversation();
+    await say(id, "Chụp trang hướng dẫn, dashboard và trang chủ của Multix rồi đưa vào README");
+    await settle();
+    const first = await cardOf(id, tasks().at(-1)!);
+    expect(first.websiteShots!.map(({ slot }) => slot)).toEqual(["section", "overview"]);
+    expect(first.protectedShot).toMatchObject({ target: "dashboard", position: 1 });
+    expect(first.selectionOf).toBeUndefined();
+
+    const [guide, home] = first.websiteShots!;
+    const review = (card: typeof first, shots: unknown[]) => ({
+      version: 1, taskId: card.taskId, cardId: card.cardId, conversationId: id, revision: "shown", shots,
+    });
+    const picture = ({ slot, preview }: NonNullable<typeof guide>) => ({ slot, digest: preview.digest });
+    const shown = [picture(guide!), { slot: "dashboard" }, picture(home!)];
+    const ask = (text: string, websiteReview: unknown) =>
+      browser.request("POST", `/conversations/${id}/messages`, { text, websiteReview }, composer);
+    // The person's own picture is not one Clark can take again, and a number that is not there is said to be missing.
+    expect((await ask("chụp lại ảnh 2", review(first, shown))).text).toContain("Ảnh 2 là dashboard, chỉ bạn mới chụp được");
+    expect((await ask("chụp lại ảnh số 4", review(first, shown))).text).toContain("Không có ảnh số 4: bộ này có 3 ảnh");
+    expect(tasks()).toHaveLength(1);
+
+    expect((await ask("chụp lại ảnh cuối", review(first, shown))).text).toContain("Tôi đang chụp lại ảnh 3. Các ảnh khác giữ nguyên.");
+    await settle();
+    const second = await cardOf(id, tasks().at(-1)!);
+    expect(second.taskId).not.toBe(first.taskId);
+    expect(second.websiteShots!.map(({ slot }) => slot)).toEqual(["section", "overview"]);
+    expect(second.websiteShots![0]!.preview.digest).toBe(guide!.preview.digest);
+    expect(second).toMatchObject({ selectionOf: first.taskId, readmeProject: "Multix", protectedShot: { shotId: first.protectedShot!.shotId, position: 1 } });
+
+    // One picture is a selection too, and a retake of a retake still belongs to the first request.
+    const alone = [picture(second.websiteShots![1]!)];
+    expect((await ask("chụp lại ảnh 1", review(second, alone))).text).toContain("Tôi đang chụp lại ảnh 1.");
+    await settle();
+    const third = await cardOf(id, tasks().at(-1)!);
+    expect(third.websiteShots).toBeUndefined();
+    expect(third.websitePreview).toBeDefined();
+    expect(third).toMatchObject({ selectionOf: first.taskId, changes: [{ target: "https://multix.example.com" }] });
+    expect(third.summary).toContain("Tôi đã chụp lại ảnh 1, nhưng ảnh mới giống hệt ảnh trước.");
+  });
+
+  it("takes the guide again when it is the only picture left, and still calls it the guide", async () => {
+    const id = await conversation();
+    await say(id, "Chụp trang chủ, trang giá và dashboard của Multix rồi đưa vào README");
+    await settle();
+    const first = await cardOf(id, tasks().at(-1)!);
+    expect(first.websiteShots!.map(({ slot }) => slot)).toEqual(["overview", "section"]);
+    expect(first).toMatchObject({ sectionPage: "pricing", protectedShot: { position: 2 } });
+    const pricing = first.websiteShots![1]!;
+    const websiteReview = { version: 1, taskId: first.taskId, cardId: first.cardId, conversationId: id, revision: "shown",
+      shots: [{ slot: "section", digest: pricing.preview.digest }] };
+    const answer = await browser.request("POST", `/conversations/${id}/messages`, { text: "chụp lại ảnh 1", websiteReview }, composer);
+    expect(answer.text).toContain("Tôi đang chụp lại ảnh 1.");
+    await settle();
+    const second = await cardOf(id, tasks().at(-1)!);
+    expect(second.websitePreview).toBeUndefined();
+    expect(second.websiteShots!.map(({ slot }) => slot)).toEqual(["section"]);
+    expect(second).toMatchObject({ goal: "Website · Multix", sectionPage: "pricing", protectedShot: { position: 1 } });
   });
 
   it("takes a picture of the person's screen only for the shot it was captured for", async () => {

@@ -142,7 +142,7 @@ export class PublicScripts {
     // A page whose own code never yields cannot answer either.
     const inTime = <T>(work: Promise<T>): Promise<T | undefined> => {
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const late = new Promise<undefined>((resolve) => { timer = setTimeout(resolve, Math.max(0, deadline - Date.now())); });
+      const late = new Promise<undefined>((resolve) => { timer = setTimeout(() => resolve(undefined), Math.max(0, deadline - Date.now())); });
       return Promise.race([work.catch(() => undefined), late]).finally(() => clearTimeout(timer));
     };
     const freeze = async (moving: boolean): Promise<PublicPageState | undefined> => {

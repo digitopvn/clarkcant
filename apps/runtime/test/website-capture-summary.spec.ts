@@ -37,13 +37,13 @@ it("says when a page had to run its own code, and what the picture may lack for 
   const less = { ...pricing, scripted: { partial: true, moving: true } };
   expect(websiteCaptureSummary(true, asked, [home, less])).toMatch(/Trang giá chỉ hiện .* có thể còn thiếu\. Trang luôn chuyển động/u);
   expect(websiteCaptureSummary(false, asked, [drawn, less])).toContain("The homepage and the pricing page show nothing until their own code runs");
-  expect(websiteCaptureSummary(true, { index: 1, unchanged: false }, [less])).toContain("Tôi đã chụp lại ảnh 2. Các ảnh khác giữ nguyên. Trang giá chỉ hiện");
+  expect(websiteCaptureSummary(true, { index: 1, unchanged: false, others: true }, [less])).toContain("Tôi đã chụp lại ảnh 2. Các ảnh khác giữ nguyên. Trang giá chỉ hiện");
 });
 
 it("keeps a retake to the picture it was about", () => {
-  expect(websiteCaptureSummary(true, { index: 1, unchanged: false }, [guide])).toBe("Tôi đã chụp lại ảnh 2. Các ảnh khác giữ nguyên.");
-  expect(websiteCaptureSummary(true, { index: 2, unchanged: true }, [guide])).toBe("Tôi đã chụp lại ảnh 3, nhưng ảnh mới giống hệt ảnh trước.");
-  expect(websiteCaptureSummary(false, { index: 0, unchanged: true }, [home])).toBe("I retook picture 1, but it is identical to the one before.");
+  expect(websiteCaptureSummary(true, { index: 1, unchanged: false, others: true }, [guide])).toBe("Tôi đã chụp lại ảnh 2. Các ảnh khác giữ nguyên.");
+  expect(websiteCaptureSummary(true, { index: 2, unchanged: true, others: true }, [guide])).toBe("Tôi đã chụp lại ảnh 3, nhưng ảnh mới giống hệt ảnh trước.");
+  expect(websiteCaptureSummary(false, { index: 0, unchanged: true, others: true }, [home])).toBe("I retook picture 1, but it is identical to the one before.");
 });
 
 it("says why a page gave no picture and what the person can do about it", () => {

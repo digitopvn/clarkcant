@@ -16,8 +16,10 @@ import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
 import { followsAfterScroll, reportScroll, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { runAppIntentAtOnce, typedCommandRunAtOnce } from "./app-intents.ts";
-import { ATTACHMENT_LIMITS, TURN_SCENE_VERSION, WEB_SESSION_ERRORS, type AppIntentDecision, type ComposerReference, type TurnSceneSent, type WebsiteReview, type WebsiteShotEdit, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, TURN_SCENE_VERSION, WEB_SESSION_ERRORS, type AppIntentDecision, type ComposerReference, type TurnSceneSent, type WebsiteReview, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
 import type { MessageKey } from "./i18n/messages.ts";
+import { websiteEditSaid } from "./website-preview-shots.ts";
+import type { WebsiteEditSelection } from "./website-reviews.ts";
 import type { TurnScreen } from "./workspace/turn-screen.ts";
 
 /** The node's own sentence for a refused send; the code in front of it belongs in a log, not the status line. */
@@ -87,9 +89,10 @@ export interface SendOptions {
   leaveFiles?: boolean;
   /** A surface's own message that takes the files on the composer with it, because they are what it is about. */
   withFiles?: boolean;
-  /** Only the person's typed request or the review's Retake button may refer to an open screenshot pair. */
+  /** Only the person's typed request or the review's Retake button may refer to the open pictures of a website. */
   readWebsiteReview?: () => WebsiteReview | undefined;
-  editWebsiteReview?: (edit: WebsiteShotEdit) => boolean;
+  /** The same pictures, for the edits that stay on this page. */
+  editWebsiteReview?: () => WebsiteEditSelection | undefined;
 }
 
 export interface TurnSendDeps {
@@ -277,14 +280,13 @@ export function useTurnSend({
       if (busy && standalone) return;
       // Keep a local edit out of the message stream. The composer can hold unrelated files and references.
       if (!standalone && options.editWebsiteReview) {
-        const edit = websiteShotEditIntent(trimmed);
+        const shown = conversationId ? options.editWebsiteReview() : undefined;
+        // “The second picture” is about the open preview, unless the message has pictures of its own.
+        const edit = websiteShotEditIntent(trimmed, chips.length ? undefined : shown?.count);
         if (edit) {
-          if (!conversationId || edit === "clarify" || !options.editWebsiteReview(edit)) {
-            onNotice(t("blocks.website.editUnavailable"));
-            return;
-          }
-          clearDraft();
-          onNotice(t(edit === "swap" ? "blocks.website.swapped" : edit === "undo" ? "blocks.website.restored" : "blocks.website.omitted"));
+          const outcome = edit === "clarify" || !shown ? "unavailable" : shown.apply(edit);
+          if (outcome === "applied") clearDraft();
+          onNotice(websiteEditSaid(t, edit, outcome, shown?.count));
           return;
         }
       }

@@ -6,7 +6,7 @@ import {
 import { codingAgentPostureSchema } from "./coding-agents.ts";
 import { resourceLabelSchema, resourceReferenceKindSchema } from "./resource-references.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
-import { websiteReviewSchema } from "./website-review.ts";
+import { MAX_WEBSITE_SHOTS, websiteReviewSchema } from "./website-review.ts";
 
 /** How many things a person can hand a coding agent with one request: as many as one message can carry. */
 export const CODING_AGENT_INPUTS_MAX = 8;
@@ -342,7 +342,7 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       readmeDigest: digestSchema,
       retake: z.strictObject({
         review: websiteReviewSchema,
-        index: z.union([z.literal(0), z.literal(1)]),
+        index: z.int().min(0).max(MAX_WEBSITE_SHOTS - 1),
         withoutSidebar: z.boolean(),
         chartOnly: z.literal(true).optional(),
       }).optional(),

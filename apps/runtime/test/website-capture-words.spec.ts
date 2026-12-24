@@ -29,7 +29,17 @@ describe("a request for pictures of a project's website", () => {
     ["Chụp trang chủ của Multix. Rồi thêm vào README.md", { readme: true }],
     ["Take a screenshot of the homepage of “Multix”", {}],
   ])("is understood as it was said: %s", (text, views) => {
-    expect(read(text)).toEqual({ ...home, ...views, named: true });
+    expect(read(text)).toEqual({ ...home, ...views, named: true, order: expect.any(Array) });
+  });
+
+  it.each([
+    ["Chụp trang chủ, trang giá và dashboard của Multix rồi đưa vào README", ["overview", "section", "dashboard"]],
+    ["Chụp dashboard, trang giá với trang chủ của Multix rồi gắn vào README", ["dashboard", "section", "overview"]],
+    ["Chụp trang hướng dẫn với trang chủ của Multix rồi gắn vào README giúp mình", ["section", "overview"]],
+    ["Screenshot the Multix website and dashboard.", ["overview", "section", "dashboard"]],
+    ["Take a screenshot of the Multix dashboard and homepage", ["dashboard", "overview", "section"]],
+  ])("keeps the views in the order they were named: %s", (text, order) => {
+    expect(read(text)?.order).toEqual(order);
   });
 
   it.each([

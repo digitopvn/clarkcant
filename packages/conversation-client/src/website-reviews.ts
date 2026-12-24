@@ -1,6 +1,5 @@
-import { websiteReviewSchema, type WebsiteReview, type WebsiteShotEdit } from "@clarkcant/contracts";
-import type { WebsiteShot, WebsiteSubmission } from "./website-preview-shots.ts";
-import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
+import { websiteReviewSchema, type WebsiteEditOutcome, type WebsiteReview, type WebsiteShotEdit } from "@clarkcant/contracts";
+import type { ShotHistory, WebsiteShot, WebsiteSubmission } from "./website-preview-shots.ts";
 import { readTabEdits, saveTabEdit, type WebsiteReviewTab } from "./website-review-tab.ts";
 
 export interface WebsiteReviewSelection {
@@ -8,15 +7,12 @@ export interface WebsiteReviewSelection {
   current: () => boolean;
 }
 
-export interface DashboardPair {
-  review: WebsiteReview;
-  first: WebsiteShot;
-}
-
 export interface WebsiteEditSelection {
   revision: string;
+  /** How many pictures are shown now. */
+  count: number;
   current: () => boolean;
-  apply: (edit: WebsiteShotEdit) => boolean;
+  apply: (edit: WebsiteShotEdit) => WebsiteEditOutcome;
 }
 
 /** VirtualTranscript keeps overscan and focused rows mounted. Only the visible part of the scroll area counts. */
@@ -35,103 +31,100 @@ function visible(list: HTMLElement): boolean {
 }
 
 export function websiteReviewKey(taskId: string, cardId: string, shots: readonly WebsiteShot[]): string {
-  return JSON.stringify([taskId, cardId, shots]);
+  return JSON.stringify([taskId, cardId, shots.map(({ slot, preview }) => ({ slot, preview }))]);
+}
+
+/**
+ * The pictures of pages only the person can open, by the request they were taken for. Every preview of that request,
+ * the first one and each retake, shows the same one. They are gone when the page is.
+ */
+function createDashboards() {
+  const pictures = new Map<string, WebsiteShot>();
+  const leftOut = new Set<string>();
+  const listeners = new Set<() => void>();
+  const of = (request: string): WebsiteShot | undefined => {
+    const shot = pictures.get(request);
+    return shot && Date.parse(shot.preview.expiresAt) > Date.now() ? shot : undefined;
+  };
+  function set(request: string, shot: WebsiteShot): void {
+    pictures.set(request, shot);
+    leftOut.delete(request);
+    for (const listener of listeners) listener();
+  }
+  return {
+    of,
+    any: () => pictures.size > 0,
+    /** The person's choice, in place of an earlier one. */
+    set,
+    /** One that arrived by itself, which never replaces what the person already chose. */
+    offer(request: string, shot: WebsiteShot): void {
+      if (!of(request)) set(request, shot);
+    },
+    /** Whether the person left it out, so that a retake of another picture does not bring it back. */
+    isLeftOut: (request: string) => leftOut.has(request),
+    leaveOut(request: string, out: boolean): void {
+      if (out) leftOut.add(request);
+      else leftOut.delete(request);
+    },
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+  };
 }
 
 /** One conversation's edits survive virtualization. Only visible, verified previews can supply voice targets. */
 export function createWebsiteReviews(conversationId: string | undefined, tab?: WebsiteReviewTab) {
-  const saved = new Map<string, {
-    expires: number;
-    slots: WebsiteShot["slot"][][];
-    submitted: WebsiteSubmission | undefined;
-  }>();
+  const saved = new Map<string, { expires: number; history: ShotHistory; submitted: WebsiteSubmission | undefined }>();
   if (tab && conversationId) {
-    for (const { nodeId, taskId, cardId, shots, swaps, omit } of readTabEdits(tab)) {
-      if (nodeId !== tab.nodeId || shots[0].preview.conversationId !== conversationId) continue;
-      const original = shots.map(({ slot }) => slot);
-      const reversed = original.toReversed();
-      const slots = Array.from({ length: swaps + 1 }, (_, index) => index % 2 ? reversed : original);
-      if (omit) slots.push([slots.at(-1)![omit === "omit-first" ? 1 : 0]!]);
-      saved.set(websiteReviewKey(taskId, cardId, shots), {
-        expires: Date.parse(shots[0].preview.expiresAt), slots, submitted: undefined,
-      });
+    for (const { nodeId, taskId, cardId, shots, history } of readTabEdits(tab)) {
+      if (nodeId !== tab.nodeId || shots[0]!.preview.conversationId !== conversationId) continue;
+      saved.set(websiteReviewKey(taskId, cardId, shots), { expires: Date.parse(shots[0]!.preview.expiresAt), history, submitted: undefined });
     }
   }
-  const open = new Map<HTMLElement, {
+  interface Shown {
     expires: number;
-    pair: DashboardPair | undefined;
-    edit: Pick<WebsiteEditSelection, "revision" | "apply"> | undefined;
-  }>();
+    review: WebsiteReview | undefined;
+    edit: Pick<WebsiteEditSelection, "revision" | "count" | "apply"> | undefined;
+  }
+  const open = new Map<HTMLElement, Shown>();
   let generation = 0;
   function invalidate(): void { generation += 1; }
-  let composerRevision = 0;
-  const listeners = new Set<() => void>();
-  function subscribePairs(listener: () => void) {
-    listeners.add(listener);
-    return () => { listeners.delete(listener); };
-  }
-  function notifyPairs() { for (const listener of listeners) listener(); }
-  function visibilityChanged() {
-    invalidate();
-    notifyPairs();
-  }
 
-  // The explicit button names the retained shot even when both open cards won't fit on one screen.
-  // Never infer a pair from saved edits, stale cards, or another request in the same conversation.
-  function forDashboard(taskId: string, dashboard: WebsitePreviewBinding): DashboardPair | undefined {
-    if (dashboard.conversationId !== conversationId || Date.parse(dashboard.expiresAt) <= Date.now()) return;
-    let match: DashboardPair | undefined;
-    for (const [element, { pair }] of open) {
-      if (!pair || pair.review.taskId !== taskId || !element.isConnected || element.ownerDocument.hidden) continue;
-      if (match || pair.first.preview.expiresAt !== dashboard.expiresAt ||
-        pair.review.shots.some(({ digest }) => digest === dashboard.digest)) return;
-      match = pair;
-    }
-    return match;
-  }
-
-  function save(taskId: string, cardId: string, history: readonly WebsiteShot[][], submitted?: WebsiteSubmission) {
+  /** `shots` are the card's own public pictures: they name the review, whatever is chosen among them. */
+  function save(taskId: string, cardId: string, shots: readonly WebsiteShot[], history: ShotHistory, submitted?: WebsiteSubmission) {
     const now = Date.now();
     for (const [key, entry] of saved) if (entry.expires <= now) saved.delete(key);
-    const original = history[0]!;
-    const expires = Date.parse(original[0]!.preview.expiresAt);
-    if (expires <= now || original.some(({ preview }) => preview.conversationId !== conversationId)) return;
-    const key = websiteReviewKey(taskId, cardId, original);
+    const expires = Date.parse(shots[0]!.preview.expiresAt);
+    if (expires <= now || shots.some(({ preview }) => preview.conversationId !== conversationId)) return;
+    const key = websiteReviewKey(taskId, cardId, shots);
     if (!submitted && history.length === 1) saved.delete(key);
-    else saved.set(key, { expires, slots: history.map((selection) => selection.map(({ slot }) => slot)), submitted });
-    if (tab && !submitted) saveTabEdit(tab, taskId, cardId, history);
+    else saved.set(key, { expires, history, submitted });
+    if (tab && !submitted) saveTabEdit(tab, taskId, cardId, shots, history);
   }
 
   function resume(taskId: string, cardId: string, shots: readonly WebsiteShot[]) {
     const entry = saved.get(websiteReviewKey(taskId, cardId, shots));
     if (!entry || entry.expires <= Date.now()) return;
-    // Rebuild from the new card, leaving every image read and retake revision to the mounted view.
-    return {
-      history: entry.slots.map((slots) => slots.map((slot) => shots.find((shot) => shot.slot === slot)!)),
-      submitted: entry.submitted,
-    };
+    return { history: entry.history, submitted: entry.submitted };
   }
 
+  /** `shots` are the chosen pictures as shown. `ready` when each one was read and is what its card says. */
   function register(
-    list: HTMLElement, taskId: string, cardId: string, shots: readonly WebsiteShot[], ready: boolean,
-    editor?: { original: readonly WebsiteShot[]; apply: WebsiteEditSelection["apply"] },
+    list: HTMLElement, taskId: string, cardId: string, shots: readonly WebsiteShot[], ready: boolean, apply?: WebsiteEditSelection["apply"],
   ) {
     const expires = Date.parse(shots[0]!.preview.expiresAt);
-    // An omission leaves one reader. Validate its original pair for Undo without exposing a retake.
-    const pair = shots.length === 1 && editor?.original.includes(shots[0]!) ? editor.original : shots;
-    const verified = ready && pair.length === 2 && pair.every(({ preview }) =>
-      preview.conversationId === conversationId && Date.parse(preview.expiresAt) === expires)
-      ? websiteReviewSchema.safeParse({
-        version: 1, taskId, cardId, conversationId, revision: crypto.randomUUID(),
-        shots: pair.map(({ slot, preview }) => ({ slot, digest: preview.digest })),
-      }).data : undefined;
-    const readyPair = shots.length === 2 && verified ? { review: verified, first: shots[0]! } : undefined;
-    open.set(list, {
+    const own = shots.every(({ preview }) => preview.conversationId === conversationId && Date.parse(preview.expiresAt) === expires);
+    const revision = crypto.randomUUID();
+    const shown: Shown = {
       expires,
-      pair: readyPair,
-      edit: verified && editor && { revision: verified.revision, apply: editor.apply },
-    });
-    if (readyPair) notifyPairs();
+      review: ready && own ? websiteReviewSchema.safeParse({
+        version: 1, taskId, cardId, conversationId, revision,
+        shots: shots.map(({ slot, preview }) => slot === "dashboard" ? { slot } : { slot, digest: preview.digest }),
+      }).data : undefined,
+      edit: own && apply ? { revision, count: shots.length, apply } : undefined,
+    };
+    open.set(list, shown);
     let showing = visible(list);
     if (showing) invalidate();
     // Leaving the viewport and coming back during speech must not revive the earlier selection.
@@ -143,14 +136,11 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
       }
     });
     observer?.observe(list);
-    list.ownerDocument.addEventListener("visibilitychange", visibilityChanged);
+    list.ownerDocument.addEventListener("visibilitychange", invalidate);
     return () => {
       observer?.disconnect();
-      if (open.delete(list)) {
-        if (showing) invalidate();
-        if (readyPair) notifyPairs();
-      }
-      if (!open.size) list.ownerDocument.removeEventListener("visibilitychange", visibilityChanged);
+      if (open.delete(list) && showing) invalidate();
+      if (!open.size) list.ownerDocument.removeEventListener("visibilitychange", invalidate);
     };
   }
 
@@ -161,9 +151,9 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
   }
 
   function capture(target?: HTMLElement): WebsiteReviewSelection | undefined {
-    const review = soleReview(target)?.pair?.review;
+    const review = soleReview(target)?.review;
     const captured = generation;
-    return review && { review, current: () => generation === captured && soleReview()?.pair?.review === review };
+    return review && { review, current: () => generation === captured && soleReview()?.review === review };
   }
 
   function captureEdit(): WebsiteEditSelection | undefined {
@@ -175,20 +165,18 @@ export function createWebsiteReviews(conversationId: string | undefined, tab?: W
     const current = () => !used && generation === captured && soleReview() === entry;
     return {
       revision: edit.revision,
+      count: edit.count,
       current,
       apply(change) {
         const allowed = current();
         used = true;
-        return allowed && (change === "undo" || !!entry.pair) && edit.apply(change);
+        return allowed ? edit.apply(change) : "unavailable";
       },
     };
   }
-  const inUse = () => open.size > 0 || saved.size > 0;
-  return {
-    nodeId: tab?.nodeId, inUse, save, resume, register, capture, captureEdit, forDashboard, subscribePairs,
-    composerChanged: () => { composerRevision += 1; },
-    composerRevision: () => composerRevision,
-  } as const;
+  const dashboards = createDashboards();
+  const inUse = () => open.size > 0 || saved.size > 0 || dashboards.any();
+  return { nodeId: tab?.nodeId, inUse, save, resume, register, capture, captureEdit, dashboards } as const;
 }
 
 export type WebsiteReviews = ReturnType<typeof createWebsiteReviews> & { waitingForNode?: boolean };

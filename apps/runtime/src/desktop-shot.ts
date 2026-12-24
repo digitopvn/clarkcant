@@ -95,8 +95,8 @@ export async function acceptDesktopShot(
       outcome: "succeeded", evidence: "verified", goal: "Dashboard · " + source.request.name,
       changes: [{ target: "dashboard", kind: "read" }], updatedAt: at,
       durationMs: Math.round(performance.now() - began),
-      summary: vi ? "Bạn đã chụp ảnh này từ màn hình của mình. Ảnh chỉ ở bộ nhớ tạm và chưa được che gì. Hãy kiểm tra thông tin riêng tư trước khi đính kèm."
-        : "You captured this from your own screen. It is only in memory and nothing in it is masked. Check it for private details before attaching.",
+      summary: vi ? "Bạn đã chụp ảnh này từ màn hình của mình. Ảnh đã vào bộ ảnh ở trên, chỉ ở bộ nhớ tạm và chưa được che gì. Hãy kiểm tra thông tin riêng tư trước khi đính kèm."
+        : "You captured this from your own screen. It has joined the pictures above, is only in memory and nothing in it is masked. Check it for private details before attaching.",
       websitePreview: { version: 1, conversationId, width, height, digest, expiresAt: source.frames[0]!.pointer.expiresAt },
     });
     markShotDelivered(source, "desktop-capture");

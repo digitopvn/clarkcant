@@ -1,4 +1,4 @@
-import { type AppIntentConfirmationFailure, type AppIntentLocale, type CompositionOperation, type EffectCategory, nowInstant } from "@clarkcant/contracts";
+import { type AppIntentConfirmationFailure, type AppIntentLocale, type CompositionOperation, type EffectCategory, nowInstant, type WebsiteEditOutcome, type WebsiteShotEdit } from "@clarkcant/contracts";
 import type { ConfinementGap } from "@clarkcant/execution-supervisor";
 import type { Database } from "@clarkcant/storage";
 
@@ -29,8 +29,13 @@ export type ChannelNotSentCause =
 export interface HostText {
   /** Pictures the public capture may not take. */
   captures: {
-    /** Why a private page waits, and the ways on that work on this node now. */
-    protectedShot: (input: { headless: boolean; handback: boolean; machines: readonly string[] }) => string;
+    /** Why a private page waits and how it is added. `handback`: a terminal beside this node can review it too. */
+    protectedShot: (handback: boolean) => string;
+    /** What came of swapping, leaving out or restoring a picture by voice. `count` is how many there were. */
+    shotEdits: {
+      clarify: string; unmatched: string; unconfirmed: string;
+      outcome: (edit: WebsiteShotEdit, outcome: WebsiteEditOutcome, count: number) => string;
+    };
   };
   /** The labels and sentences of a composed surface over this node's own records. */
   miniApp: {
@@ -530,10 +535,23 @@ const EN_EFFECT_CATEGORY: Record<EffectCategory, string> = {
 
 const VI: HostText = {
   captures: {
-    protectedShot: ({ headless, handback, machines }) =>
-      `Ảnh dashboard đang chờ bạn. Trang đó cần chính bạn đăng nhập${headless ? ", và máy này không có màn hình" : ""}. Clark không hỏi mật khẩu. ` +
-      `Cách 1: mở cuộc trò chuyện này trong ứng dụng Clark trên máy tính${machines.length ? ` có màn hình (chẳng hạn ${machines.join(", ")}, nếu máy đó có)` : " của bạn"} rồi chụp vùng dashboard cho đúng ảnh này. ` +
-      (handback ? "Cách 2: xác nhận ở cửa sổ dòng lệnh của máy này." : `Cách 2: khởi động ${headless ? "Clark trên một máy có màn hình" : "lại Clark"} từ cửa sổ dòng lệnh với tùy chọn --dashboard-review.`),
+    protectedShot: (handback) =>
+      `Dashboard cần chính bạn đăng nhập nên tôi không tự mở. Hãy bấm “Thêm ảnh dashboard” trong bản xem trước${handback ? " hoặc xác nhận ở cửa sổ dòng lệnh của máy này" : ""}. Bỏ qua bước này thì các ảnh kia vẫn dùng được.`,
+    shotEdits: {
+      clarify: "Bạn muốn đổi gì? Hãy nói số của ảnh, ví dụ “đổi chỗ ảnh 1 và ảnh 2” hoặc “bỏ ảnh 2”.",
+      unmatched: "Tôi chưa xác định được bộ ảnh nào đang mở. Bạn hãy dùng các nút ở bản xem trước, hoặc mở bản xem trước rồi bật lại mic.",
+      unconfirmed: "Tôi chưa xác nhận được thay đổi. Hãy xem lại bản xem trước rồi hãy thử tiếp.",
+      outcome: (edit, outcome, count) => {
+        const asked = edit === "undo" ? [] : "omit" in edit ? [edit.omit] : edit.swap;
+        switch (outcome) {
+          case "applied": return edit === "undo" ? "Đã hoàn tác." : "omit" in edit ? `Đã bỏ ảnh ${edit.omit}.` : `Đã đổi chỗ ảnh ${edit.swap[0]} và ảnh ${edit.swap[1]}.`;
+          case "missing": return `Không có ảnh số ${asked.find((one) => one > count) ?? asked[0]}. Bộ này có ${count} ảnh, tôi chưa đổi gì.`;
+          case "last": return "Đây là ảnh cuối cùng của bộ này nên tôi không bỏ. Tôi chưa đổi gì.";
+          case "nothing": return "Không có thay đổi nào để hoàn tác.";
+          case "unavailable": return "Bộ ảnh này không còn dùng được. Tôi chưa đổi gì.";
+        }
+      },
+    },
   },
   miniApp: {
     metrics: {
@@ -998,10 +1016,23 @@ const VI: HostText = {
 
 const EN: HostText = {
   captures: {
-    protectedShot: ({ headless, handback, machines }) =>
-      `The dashboard shot is waiting for you. That page needs your own sign-in${headless ? ", and this node has no screen" : ""}. Clark never asks for a password. ` +
-      `Either open this conversation in the Clark app on ${machines.length ? `a computer with a screen (such as ${machines.join(", ")}, if it has one)` : "your computer"} and capture the dashboard for this shot, ` +
-      (handback ? "or confirm in the terminal on this computer." : `or start Clark ${headless ? "on a computer with a screen" : "again"} from a terminal with --dashboard-review.`),
+    protectedShot: (handback) =>
+      `The dashboard needs your own sign-in, so I do not open it. Press “Add the dashboard picture” in the preview${handback ? ", or confirm in the terminal on this computer" : ""}. The other pictures work without it.`,
+    shotEdits: {
+      clarify: "What should I change? Say the number of the picture, for example “swap pictures 1 and 2” or “remove picture 2”.",
+      unmatched: "I couldn’t tell which pictures are open. Use the buttons in the preview, or open the preview and turn the mic on again.",
+      unconfirmed: "I couldn’t confirm the change. Check the preview before trying again.",
+      outcome: (edit, outcome, count) => {
+        const asked = edit === "undo" ? [] : "omit" in edit ? [edit.omit] : edit.swap;
+        switch (outcome) {
+          case "applied": return edit === "undo" ? "Undone." : "omit" in edit ? `Removed picture ${edit.omit}.` : `Swapped pictures ${edit.swap[0]} and ${edit.swap[1]}.`;
+          case "missing": return `There is no picture ${asked.find((one) => one > count) ?? asked[0]}. This set has ${count === 1 ? "one picture" : `${count} pictures`}, and I changed nothing.`;
+          case "last": return "This is the only picture left, so I kept it. Nothing changed.";
+          case "nothing": return "There is no change to undo.";
+          case "unavailable": return "These pictures can’t be used any more. Nothing changed.";
+        }
+      },
+    },
   },
   miniApp: {
     metrics: {

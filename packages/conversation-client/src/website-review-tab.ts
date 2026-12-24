@@ -1,31 +1,37 @@
-import {
-  nodeIdSchema, runIdSchema, sequenceSchema, taskSummaryCardSchema, websiteReviewSchema, websiteShotEditSchema,
-} from "@clarkcant/contracts";
-import { validWebsiteSelection, type WebsiteShot } from "./website-preview-shots.ts";
+import { MAX_WEBSITE_SHOTS, nodeIdSchema, runIdSchema, websiteReviewSchema, websiteShotSlotSchema } from "@clarkcant/contracts";
+
+import { websitePreviewSchema } from "./website-preview-bytes.ts";
+import { validWebsiteSelection, type ShotHistory, type WebsiteShot } from "./website-preview-shots.ts";
 
 export interface WebsiteReviewTab {
   nodeId: string;
   storage: Pick<Storage, "getItem" | "setItem" | "removeItem">;
 }
 
-const KEY = "cc.website-review-edits.v1";
+const KEY = "cc.website-review-edits.v2";
 const MAX_LENGTH = 16_384;
 const MAX_ENTRIES = 8;
-const MAX_SWAPS = 128;
+const MAX_STEPS = 32;
 
-// A public card is named by its run. Even a well-formed cached entry can only match a live card.
+const stepSchema = websiteShotSlotSchema.array().min(1).max(MAX_WEBSITE_SHOTS).refine((slots) => new Set(slots).size === slots.length);
+// A public card is named by its run. Even a well-formed cached entry can only match a live card. A dashboard picture is
+// never written here, not even that there is one: only its place among the others.
 const entrySchema = websiteReviewSchema.pick({ taskId: true }).extend({
   nodeId: nodeIdSchema,
   cardId: runIdSchema,
-  shots: taskSummaryCardSchema.shape.websiteShots.unwrap(),
-  swaps: sequenceSchema.max(MAX_SWAPS),
-  omit: websiteShotEditSchema.extract(["omit-first", "omit-second"]).optional(),
-}).refine(({ shots, swaps, omit }) => {
-  const remaining = Date.parse(shots[0].preview.expiresAt) - Date.now();
-  return (swaps > 0 || !!omit) && validWebsiteSelection(shots) &&
-    // The node sets expiry on its own clock and enforces it again on every authenticated read.
-    shots[0].preview.conversationId === shots[1].preview.conversationId && remaining > 0;
-});
+  /** The card's public pictures, in the order the first step has them. */
+  previews: websitePreviewSchema.array().min(1).max(MAX_WEBSITE_SHOTS - 1),
+  history: stepSchema.array().min(2).max(MAX_STEPS),
+}).refine(({ previews, history }) => {
+  const [whole, ...later] = history;
+  // The node sets expiry on its own clock and enforces it again on every authenticated read.
+  return whole!.filter((slot) => slot !== "dashboard").length === previews.length && Date.parse(previews[0]!.expiresAt) > Date.now() &&
+    previews.every(({ conversationId }) => conversationId === previews[0]!.conversationId) &&
+    later.every((step) => step.every((slot) => whole!.includes(slot)));
+}).transform(({ previews, history, ...entry }) => ({
+  ...entry, history,
+  shots: history[0]!.filter((slot) => slot !== "dashboard").map((slot, index): WebsiteShot => ({ slot, preview: previews[index]! })),
+})).refine(({ shots }) => validWebsiteSelection(shots));
 type Entry = ReturnType<typeof entrySchema.parse>;
 
 /** Read only. Creating a store can happen during a React render. */
@@ -41,21 +47,18 @@ export function readTabEdits({ storage }: WebsiteReviewTab): Entry[] {
   }
 }
 
-/** A two-shot history is a sequence of swaps followed by at most one omission. */
-export function saveTabEdit(tab: WebsiteReviewTab, taskId: string, cardId: string, history: readonly WebsiteShot[][]) {
-  const shots = history[0]!;
-  if (shots.length !== 2) return;
+/** The order on screen always survives. Of a long history, the oldest steps are the ones Undo loses. */
+export function saveTabEdit(tab: WebsiteReviewTab, taskId: string, cardId: string, shots: readonly WebsiteShot[], history: ShotHistory) {
   const { storage, nodeId } = tab;
+  const stored = (entry: Pick<Entry, "nodeId" | "taskId" | "cardId" | "shots" | "history">) => ({
+    nodeId: entry.nodeId, taskId: entry.taskId, cardId: entry.cardId, previews: entry.shots.map(({ preview }) => preview), history: entry.history,
+  });
   const entries = readTabEdits(tab).filter((entry) => entry.nodeId !== nodeId ||
-    entry.shots[0].preview.conversationId !== shots[0]!.preview.conversationId ||
-    entry.taskId !== taskId || entry.cardId !== cardId);
-  const last = history.at(-1)!;
-  const omit = last.length === 2 ? undefined : last[0]?.slot === history.at(-2)?.[0]?.slot ? "omit-second" : "omit-first";
-  const count = history.length - 1 - Number(!!omit);
-  // Drop only complete pairs of swaps so even a long history restores the order on screen.
-  const swaps = count <= MAX_SWAPS ? count : MAX_SWAPS - count % 2;
-  const edit = entrySchema.safeParse({ nodeId, taskId, cardId, shots, swaps, omit }).data;
-  if (edit) entries.push(edit);
+    entry.shots[0]!.preview.conversationId !== shots[0]!.preview.conversationId ||
+    entry.taskId !== taskId || entry.cardId !== cardId).map(stored);
+  const steps = history.length > MAX_STEPS ? [history[0]!, ...history.slice(1 - MAX_STEPS)] : history;
+  const edit = entrySchema.safeParse({ nodeId, taskId, cardId, previews: shots.map(({ preview }) => preview), history: steps }).data;
+  if (edit) entries.push(stored(edit));
   const raw = JSON.stringify(entries.slice(-MAX_ENTRIES));
   try {
     if (entries.length && raw.length <= MAX_LENGTH) storage.setItem(KEY, raw);

@@ -96,7 +96,7 @@ describe("capturing one waiting shot from the desktop app", () => {
     const { client, released } = shell();
     const outcome = await captureForShot(client, "task_one", shot, lost(9));
     expect(sent).toHaveLength(2);
-    expect(shotOutcomeText(en, outcome)).toBe("It is not known whether Clark took this picture. Look at the conversation before capturing it again.");
+    expect(shotOutcomeText(en, outcome)).toBe("It is not known whether the machine running Clark got this picture. Look at the conversation before capturing it again.");
     expect(released).toEqual([ref.handle]);
   });
 

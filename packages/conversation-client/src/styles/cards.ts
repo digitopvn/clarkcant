@@ -71,7 +71,7 @@ export const CARDS_CSS = `
   gap: var(--cc-space-md); padding: 0; margin: 0; list-style: none;
 }
 .cc-website-shots li { display: flex; flex-direction: column; gap: var(--cc-space-xs); min-width: 0; }
-.cc-website-shots .cc-card-actions { justify-content: space-between; }
+.cc-website-shots .cc-card-actions strong { flex: 1 0 100%; }
 .cc-website-shots .cc-card-preview img { max-height: 240px; }
 .cc-readme-preview { width: 100%; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .cc-readme-preview li + li { margin-top: var(--cc-space-md); }
