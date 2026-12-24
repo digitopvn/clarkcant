@@ -184,6 +184,36 @@ test("a press right after another screen opened its microphone asks first, befor
   await expect(phone.page.locator("[data-voice-end]"), "the phone was not cut off").toBeVisible();
 });
 
+test("a voice view whose microphone is off does not hold the talk, and turning it on again asks", async ({ browser }) => {
+  const home = await ownNode("silenced");
+  const desktop = await open(browser, home, "desktop");
+  await send(desktop.page, SHORT);
+  await expect(desktop.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  const phone = await open(browser, home, "phone");
+  await desktop.page.locator("button[data-voice-open='true']").click();
+  await expect(desktop.page.locator("[data-voice-state='listening']")).toBeVisible();
+  await expect(desktop.page.locator(".cc-shell")).toHaveAttribute("data-agent-state", "listening");
+  const said = desktop.page.waitForResponse((response) => response.request().method() === "PUT" && response.request().postData()?.includes('"voice":false') === true);
+  await desktop.page.locator("[data-voice-mute]").click();
+  await said;
+  await expect(desktop.page.locator(".cc-shell")).toHaveAttribute("data-agent-state", "idle");
+
+  // Nobody is asked about a screen that does not hear.
+  await phone.page.locator("button[data-voice-open='true']").tap();
+  await expect(phone.page.locator("[data-voice-state='listening']")).toBeVisible();
+  await expect(phone.page.locator("[data-screens-notice]")).toHaveCount(0);
+  await expect(desktop.page.locator("[data-voice-end]"), "its view is as it was left").toBeVisible();
+
+  await desktop.page.locator("[data-voice-mute]").click();
+  const asking = desktop.page.locator("[data-screens-notice='asking']");
+  await expect(asking).toBeVisible();
+  await expect(desktop.page.locator("[data-voice-mute]"), "still off until the person chose").toHaveAttribute("data-muted", "true");
+  await asking.locator("[data-screens-here]").click();
+  await expect(phone.page.locator("[data-screens-notice='moved']")).toBeVisible({ timeout: 15_000 });
+  await expect(desktop.page.locator("[data-voice-mute]")).toHaveAttribute("data-muted", "false", { timeout: 15_000 });
+  await expect(desktop.page.locator("[data-voice-state='listening']")).toBeVisible();
+});
+
 /** The same tab again, the way a browser duplicates one: what the tab keeps for itself comes along. */
 async function duplicate({ context, page }: Screen): Promise<Page> {
   const [copy] = await Promise.all([context.waitForEvent("page"), page.evaluate(() => void window.open(window.location.href))]);

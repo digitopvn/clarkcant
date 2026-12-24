@@ -127,6 +127,13 @@ export function VoiceReviewOutcome({ latest, problem, nativeCollapsed }: {
   );
 }
 
+const isLive = (state: VoiceState): boolean => state !== "idle" && state !== "ended" && state !== "failed";
+
+/** Whether the person is talking to Clark here: it hears them, or reads an answer aloud. An open view alone is neither. */
+export function hasTheTalk(state: VoiceState, muted: boolean, repliesMuted: boolean): boolean {
+  return isLive(state) && (!muted || (!repliesMuted && (state === "thinking" || state === "speaking")));
+}
+
 type VoiceFiles = Pick<VoiceAttachments, "attachmentIds" | "filenames" | "pickWhileSpeaking" | "previews">;
 
 function VoiceFilePicker({ files, noteId, listening, frozen, presses, onPick }: {
@@ -230,6 +237,10 @@ export interface VoiceOverlayProps {
   onFiles?: ((files: readonly File[], way: "drop" | "paste") => void) | undefined;
   /** Whether the microphone is on, for something outside that would start a session in this one's place. */
   onMicrophone?: ((on: boolean) => void) | undefined;
+  /** This view is open and neither hears nor speaks: it failed, ended or was silenced. */
+  onSilent?: ((silent: boolean) => void) | undefined;
+  /** Turning the microphone on again is a press like the first: another screen may have the talk by now, and is asked about. */
+  askFirst?: ((open: () => void) => void) | undefined;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
   /**
@@ -321,6 +332,8 @@ export function VoiceOverlay({
   answer,
   onFiles,
   onMicrophone,
+  onSilent,
+  askFirst = (open) => open(),
   onClose,
   onAnswered,
   onProgress,
@@ -668,15 +681,23 @@ export function VoiceOverlay({
     }
   };
 
-  const toggleMute = useCallback((): void => {
-    const next = !muted;
-    setMuted(next);
+  const setMicrophoneOff = (off: boolean): void => {
+    setMuted(off);
     setMutedWhileHidden(false);
-    sessionRef.current?.setMuted(next);
-  }, [muted]);
+    sessionRef.current?.setMuted(off);
+  };
+  const toggleMute = (): void => {
+    if (muted) askFirst(() => setMicrophoneOff(false));
+    else setMicrophoneOff(true);
+  };
 
-  const live = state === "listening" || state === "speaking" || state === "thinking" || state === "connecting" || state === "reconnecting";
+  const live = isLive(state);
   const micOn = live && !muted;
+  const silent = !hasTheTalk(state, muted, repliesMuted);
+  useEffect(() => {
+    onSilent?.(silent);
+    return () => onSilent?.(false);
+  }, [silent, onSilent]);
   useEffect(() => {
     onMicrophone?.(micOn);
     return () => onMicrophone?.(false);
@@ -946,7 +967,7 @@ export function VoiceOverlay({
               </p>
               {/* The one next step. With no key it is the key, below, and this only once there is one. */}
               {(trouble !== undefined || keySaved) && (
-                <button type="button" className="cc-action" data-emphasis="primary" data-voice-try-again="true" onClick={() => setAttempt((count) => count + 1)}>
+                <button type="button" className="cc-action" data-emphasis="primary" data-voice-try-again="true" onClick={() => askFirst(() => setAttempt((count) => count + 1))}>
                   {t(trouble === "microphone-denied" || trouble === "microphone-missing" ? "tray.tryAgain" : "tray.startAgain")}
                 </button>
               )}

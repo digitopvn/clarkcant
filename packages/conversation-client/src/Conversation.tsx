@@ -480,16 +480,19 @@ export function Conversation({
 
   /** Whether a notice could be shown outside this page, kept by the hook that shows them. */
   const canNotify = useRef(false);
+  /** The voice view is open and neither hears nor speaks, so the person is not talking here. */
+  const [voiceSilent, setVoiceSilent] = useState(false);
   const screens = useScreens({
     client,
     clientId: canvas.clientId,
     conversationId,
-    voice: voiceOpen || voiceOpening,
+    voice: voiceOpening || (voiceOpen && !voiceSilent),
     canNotify,
     onLetGo: () => setVoiceOpen(false),
     open: openVoice,
   });
   const { talk } = screens;
+  const askFirst = (open: () => void): void => void talk(open);
   closeVoice.current = () => setVoiceOpen(false);
   pickingFiles.current = selectedFiles?.pickWhileSpeaking === true ? selectedFiles.chipIds : [];
   /*
@@ -706,7 +709,7 @@ export function Conversation({
 
   const agentState = agentStateFrom({
     failed: error !== undefined,
-    listening: voiceOpen,
+    listening,
     busy,
     tooling: live.some((segment) => segment.kind === "tool"),
     responding: live.some((segment) => segment.kind === "text" || segment.kind === "reasoning"),
@@ -1233,13 +1236,15 @@ export function Conversation({
             <DesktopContextTray
               tray={contextTray}
               placement="orb"
-              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, listening, uploadTo: active?.label, start: talkAboutTray }}
+              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, listening, uploadTo: active?.label, start: () => (listening ? talkAboutTray() : askFirst(talkAboutTray)) }}
               onPickFiles={() => attachmentInput.current?.click()}
             />
           }
           trayNow={trayNow}
           onFiles={contextTray.addFiles}
           onMicrophone={onMicrophone}
+          onSilent={setVoiceSilent}
+          askFirst={askFirst}
           answer={
             answered === undefined ? undefined : (
               <OrbAnswer
