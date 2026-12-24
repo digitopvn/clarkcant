@@ -254,7 +254,7 @@ class Extraction {
           use(data.columns.find((name) => typeof data.rows[0]?.[name] === "number"));
         }
       }
-      for (const feed of graph?.feed ?? []) if (feed.sectionId === section.sectionId && feed.op === "filter-equals") use(feed.field);
+      for (const feed of graph?.feed ?? []) if (feed.sectionId === section.sectionId && (feed.op === "filter-equals" || feed.op === "filter-range")) use(feed.field);
     }
     // A part this code does not know may name a column too; asking for one too many is better than breaking it.
     use(rest);
@@ -357,7 +357,7 @@ class Extraction {
 
   /** Whether a filter compares this place of a part, which makes it a value the part cannot do without. */
   comparedIn(section: CompositionSection, place: string): boolean {
-    return (this.graph?.feed ?? []).some((feed) => feed.op === "filter-equals" && feed.sectionId === section.sectionId && feed.field === place);
+    return (this.graph?.feed ?? []).some((feed) => (feed.op === "filter-equals" || feed.op === "filter-range") && feed.sectionId === section.sectionId && feed.field === place);
   }
 }
 

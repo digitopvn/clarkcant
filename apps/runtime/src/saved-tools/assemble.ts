@@ -1,10 +1,13 @@
 import {
   type AppIntentLocale,
   type CompiledSection,
+  type CompositionDataSpec,
   type CompositionGraph,
   type CompositionSection,
   type GraphStep,
   MAX_GRAPH_MAP_ENTRIES,
+  type PartRows,
+  ROW_ID_FIELD,
   type SavedToolCell,
   type SavedToolField,
   type SavedToolFill,
@@ -12,6 +15,7 @@ import {
   type SavedToolRow,
   type SavedToolUnit,
   type SurfaceCompositionSpec,
+  chartRowsProblems,
   clipWithMarker,
   describeLayout,
   savedToolPartName,
@@ -219,6 +223,21 @@ export function partsLeftOut(recipe: SavedToolRecipe, filled: ReadonlyMap<string
   return savedToolPartsGoneWith(recipe.composition, gone);
 }
 
+/**
+ * What a part shows of the new rows: the columns they have. A tool kept before a part refused a field it had always
+ * ignored goes on ignoring it.
+ */
+function rowsNow(rows: PartRows, definitionId: string, data: CompositionDataSpec | undefined): PartRows {
+  if (data === undefined) return rows;
+  const columns = new Set(rows.tables.flatMap((key) => data.tables.find((table) => table.key === key)?.columns.map((column) => column.key) ?? []));
+  const { fields, ...others } = rows;
+  const shown = fields?.filter((field) => columns.has(field) || field !== ROW_ID_FIELD);
+  const now: PartRows = shown === undefined || shown.length === 0 ? others : { ...others, fields: shown };
+  if (chartRowsProblems(data, definitionId, now).length === 0) return now;
+  const { fields: _fields, group: _group, ...drawn } = now;
+  return drawn;
+}
+
 export function assembleTool(input: AssembleInput): Assembled {
   const { recipe, filled, registry, locale } = input;
   const problems: string[] = [];
@@ -251,7 +270,7 @@ export function assembleTool(input: AssembleInput): Assembled {
     if (section.rowsFrom !== undefined || section.slot === "sketch") {
       const leaf = compileLeaf(
         { proposal: undefined, registry, rowsBySlot: {}, initialState: state, locale, ...(tables === undefined ? {} : { tables }) },
-        { kind: "widget", widget: section.definitionRef.id, props: section.props, ...(section.rowsFrom === undefined ? {} : { rows: section.rowsFrom }) },
+        { kind: "widget", widget: section.definitionRef.id, props: section.props, ...(section.rowsFrom === undefined ? {} : { rows: rowsNow(section.rowsFrom, section.definitionRef.id, tables?.data) }) },
         true, `"${savedToolPartName(section)}"`, problems,
       );
       if (leaf !== undefined) sections.push({ ...leaf, sectionId: section.sectionId, slot: section.slot, definitionRef: section.definitionRef });

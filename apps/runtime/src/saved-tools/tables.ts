@@ -100,8 +100,10 @@ export function columnsNeeded(composition: SurfaceCompositionSpec): Map<string, 
     need(table.key, label, place?.longitude, place?.latitude, interval?.duration, interval?.start);
   }
   for (const section of composition.sections) {
-    const compared = (composition.graph?.feed ?? []).flatMap((feed) => (feed.op === "filter-equals" && feed.sectionId === section.sectionId ? [feed.field] : []));
-    for (const table of section.rowsFrom?.tables ?? []) need(table, section.rowsFrom?.label, section.rowsFrom?.value, ...compared);
+    const compared = (composition.graph?.feed ?? []).flatMap((feed) => ((feed.op === "filter-equals" || feed.op === "filter-range") && feed.sectionId === section.sectionId ? [feed.field] : []));
+    // A table can leave a column out and still be that table; a chart without one of its numbers is another chart.
+    const drawn = section.slot === "trend" ? section.rowsFrom?.fields ?? [] : [];
+    for (const table of section.rowsFrom?.tables ?? []) need(table, section.rowsFrom?.label, section.rowsFrom?.value, section.rowsFrom?.group, ...drawn, ...compared);
   }
   return needed;
 }
@@ -234,8 +236,9 @@ export function fillTables(request: {
       origin: given.example === true ? "assumed" : "file",
       ...(given.sourceName === undefined ? {} : { source: given.sourceName.slice(0, 160) }),
       ...(rowId === undefined || !given.columns.has(rowId) ? {} : { rowId }),
+      // Rows without names of their own are given them, so a column that only named the old rows has nothing to hold.
       // What a choice offers is what the tool offered, and what the new data already says.
-      columns: table.columns.map((column) => (column.type !== "choice" || column.options === undefined ? column : {
+      columns: table.columns.filter((column) => column.key !== ROW_ID_FIELD || given.columns.has(ROW_ID_FIELD)).map((column) => (column.type !== "choice" || column.options === undefined ? column : {
         ...column, options: [...new Set([...column.options, ...given.rows.flatMap((row) => (typeof row[column.key] === "string" && row[column.key] !== "" ? [String(row[column.key])] : []))])],
       })),
     };
