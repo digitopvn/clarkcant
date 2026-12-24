@@ -79,6 +79,17 @@ describe("a typed sentence that points at the screen", () => {
     }
   });
 
+  it("goes to the one thing on the canvas that a name can only mean, though it is out of sight, and gives Clark the rest", async () => {
+    services.conductor.respondWithModel = async () => ({ text: "Để tôi xem.", segments: [], provider: "scripted", model: "scripted", elapsedMs: 1 });
+    const snapshot = await canvas(["budget", "Ngân sách quý 4", 0, 0], ["guests", "Khách mời khai trương", 9000, 0], ["ideas", "Opening ideas", 0, 9000]);
+    const looking = { ...snapshot, things: snapshot.things.slice(0, 1) };
+    for (const [text, canvasQuery] of [["mở ghi chú khách mời", "ghi chú khách mời"], ["take me to the opening ideas", "the opening ideas"], ["phóng to ngân sách quý 4", "ngân sách quý 4"]] as const) {
+      expect((await type(text, looking))["done"]?.["appIntent"], text).toMatchObject({ kind: "intent", intent: { kind: "canvas.focus", canvasQuery } });
+      expect((await type(text, { ...looking, surface: "chat" }))["done"]?.["appIntent"], `${text}, in the chat`).toBeUndefined();
+    }
+    for (const text of ["mở ghi chú", "mở báo giá Việt Đức", "phóng to phần doanh thu"]) expect((await type(text, looking))["done"]?.["appIntent"], text).toBeUndefined();
+  });
+
   it("asks once when two fit, does nothing meanwhile, and takes a number for the answer", async () => {
     const snapshot = await canvas(["first", "Bảng giá", 0, 0], ["second", "Bảng ca", 0, 300], ["photos", "Ảnh quán", 600, 0]);
     const asked = await type("xóa cái bên trái", snapshot);

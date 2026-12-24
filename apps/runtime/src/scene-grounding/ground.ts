@@ -4,7 +4,9 @@ import {
   foldRecallText,
   readRegionRef,
   readTurnWords,
+  recallSaysKind,
   recallSceneItems,
+  recallSettles,
   saysStop,
   type AppIntent,
   type RecallCandidate,
@@ -83,9 +85,13 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   const here = evidence?.snapshot.surface === "canvas" && !deps.isCommand(text) ? matchOnCanvas(text) : undefined;
   if (here !== undefined) return { kind: "intent", intent: here, marks: NOTHING };
   const read = readTurnWords(text);
-  if (read === undefined || evidence === undefined || goesBack(text, read) || deps.isCommand(text)) return { kind: "none" };
-  const outcomes = resolveReferences(read.references, evidence, describe);
-  if (outcomes.some((outcome) => "unknown" in outcome)) return { kind: "none" };
+  if (evidence === undefined || (read !== undefined && goesBack(text, read)) || deps.isCommand(text)) return { kind: "none" };
+  const outcomes = read === undefined ? [] : resolveReferences(read.references, evidence, describe);
+  if (read === undefined || outcomes.some((outcome) => "unknown" in outcome)) {
+    // It points at nothing that is in view. By its name it can still be one thing on the canvas, wherever that is.
+    const named = evidence.snapshot.surface === "canvas" ? matchOnCanvas(text, (query) => answersTo(deps, query)) : undefined;
+    return named === undefined ? { kind: "none" } : { kind: "intent", intent: named, marks: NOTHING };
+  }
   const anything = outcomes.some((outcome) => "found" in outcome || ("options" in outcome && outcome.options.length > 0));
   // "Cái này là gì?" with nothing chosen is about the conversation. "Xóa cái này" is not about anything else.
   // In the conversation it is: "bỏ cái đó đi" there is as often about what was just said.
@@ -94,6 +100,12 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   const settled = outcomes.map((outcome) => ("found" in outcome ? outcome.found : undefined));
   const options = outcomes.map((outcome) => ("options" in outcome ? outcome.options : []));
   return proceed(deps, conversationId, { sentence: text, words: read, evidence, settled, at: 0, kind: "which", options: [], asked: [] }, null, options);
+}
+
+/** Whether one thing on the canvas is what these words name. Without its kind they have to be in its name: what a note says is not what it is called. */
+function answersTo({ candidates }: GroundingDeps, query: string): boolean {
+  const settles = (among: readonly RecallCandidate[]): boolean => recallSettles(query, recallSceneItems(query, among));
+  return settles(candidates) && (recallSaysKind(query) || settles(candidates.map((candidate) => ({ ...candidate, summary: null, headings: null, conversationTitle: null }))));
 }
 
 /** What is said to the numbers on the screen, or `undefined` when it is about something else. */

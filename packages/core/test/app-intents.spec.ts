@@ -411,6 +411,13 @@ describe("a command the registry does not know", () => {
     expect("unplaced" in resolution).toBe(false);
   });
 
+  it("leaves work that only opens like a command to Clark", () => {
+    for (const sentence of [
+      "đổi sang biểu đồ tròn", "phóng to ảnh này", "phóng to bản đồ", "mở cái báo cáo hôm qua giúp mình", "thu nhỏ cái bảng", "mở rộng phần chi phí", "chuyển sang ghi chú khách mời", "mo cai file ke hoach",
+      "switch to a pie chart", "go back to the table", "minimize the table",
+    ]) expect(matchAppIntent(sentence), sentence).toBeUndefined();
+  });
+
   it("refuses a tab change that names no tab rather than guessing one", () => {
     const match = matchAppIntent("đổi sang tab");
     expect(match?.kind).toBe("refused");

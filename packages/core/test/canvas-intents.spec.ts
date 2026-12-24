@@ -27,6 +27,7 @@ describe("a sentence about the canvas", () => {
   it("selects by number or by kind, with a range kept a range", () => {
     expect(matchCanvasIntent("chọn mục 2-5 trừ 3 trên canvas", nothing)).toEqual({ kind: "canvas.select", canvasQuery: "mục 2 đến 5 trừ 3" });
     expect(matchCanvasIntent("Select all the photos on the canvas", nothing)).toEqual({ kind: "canvas.select", canvasQuery: "all the photos" });
+    expect(matchCanvasIntent("Clark ơi chọn mục 2-5 trên canvas giúp mình", nothing)).toEqual({ kind: "canvas.select", canvasQuery: "mục 2 đến 5" });
   });
 
   it("opens it where the person said, and leaves the place alone when they did not", () => {
@@ -94,6 +95,28 @@ describe("a sentence about the canvas", () => {
       "canvas element trong HTML là gì", "vẽ cho tôi một canvas", "mở canvas và vẽ một con mèo", "quay lại cuộc trò chuyện hồi nãy", "chọn số 2", "select the second one",
       "ảnh hồi nãy có mấy người", "quay lại chủ đề giá vé", "nhóm các mục này theo tháng rồi gửi cho tôi", "overview", "undo",
     ]) expect(matchCanvasIntent(said, everything), said).toBeUndefined();
+  });
+});
+
+describe("going to one thing on the canvas by its name", () => {
+  const goes = (said: string, answers = true): unknown => matchOnCanvas(said, () => answers);
+
+  it("takes the ways people ask for something they can see the canvas of", () => {
+    for (const [said, canvasQuery] of [
+      ["mở bản đồ", "bản đồ"], ["mở lại cái bảng chi phí", "cái bảng chi phí"], ["cho mình coi lại bảng lương nhân viên với", "bảng lương nhân viên"], ["mở cái biểu đồ doanh thu ra", "cái biểu đồ doanh thu"],
+      ["phóng to biểu đồ doanh thu", "biểu đồ doanh thu"], ["đưa tôi tới cái bảng lương", "cái bảng lương"], ["qua bảng chi phí", "bảng chi phí"], ["tìm ghi chú khách mời", "ghi chú khách mời"], ["ghi chú có chị Hà đâu rồi", "ghi chú có chị Hà"], ["mo ban do quan 3", "ban do quan 3"],
+      ["take me to the map", "the map"], ["open the opening ideas", "the opening ideas"], ["zoom in on the opening ideas note", "the opening ideas note"], ["where's the map", "the map"], ["find the note about live music", "the note about live music"], ["can you bring up the map please", "the map"],
+    ] as const) {
+      expect(goes(said), said).toEqual({ kind: "canvas.focus", canvasQuery });
+      expect(goes(said, false), `${said}, with nothing by that name`).toBeUndefined();
+      expect(matchOnCanvas(said), `${said}, with nobody to ask`).toBeUndefined();
+    }
+  });
+
+  it("leaves something new, something to look up and the conversation itself to whoever does those", () => {
+    for (const said of ["mở một ghi chú mới", "open a note", "tìm khách sạn", "find a hotel in Hue", "Quận 3 ở đâu", "where is Hoa Phat", "quay lại cuộc trò chuyện", "go back to the chat", "sửa bảng lương", "bảng lương", "đọc ghi chú khách mời"]) {
+      expect(goes(said), said).toBeUndefined();
+    }
   });
 });
 
