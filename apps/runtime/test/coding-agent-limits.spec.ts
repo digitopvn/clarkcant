@@ -59,6 +59,20 @@ describe.skipIf(process.platform === "win32")("how much an agent may touch", () 
     expect(next.told).not.toContain("full access");
   });
 
+  it("is said once when two are started before the first has begun", async () => {
+    const on = (node = agentNode());
+    const messageId = on.say("Have Claude and Codex look at Atlas");
+    const tool = createCodingAgentTool({
+      services: () => on.services, conversationId, principalId: on.services.runtime.identity.ownerPrincipalId,
+      origin: () => "person", userMessageId: () => messageId, signal: () => new AbortController().signal,
+    });
+    const both = await Promise.all(["claude", "codex"].map((agent) =>
+      tool.execute({ action: "start", agent, project: "Atlas", instructions: "look" }, {} as never)));
+    expect(both.map(({ text }) => text)).toEqual([expect.stringContaining("Handed to"), expect.stringContaining("Handed to")]);
+    expect(both.flatMap(({ hostBlocks }) => hostBlocks ?? [])).toHaveLength(1);
+    for (const { text } of both) await on.settled(/as (task_agent_[0-9a-f]{64})/u.exec(text)?.[1] ?? "");
+  });
+
   it("is not explained to an owner who chose it, or whose agents have less", async () => {
     for (const posture of ["full-access", "restricted"] as const) {
       const on = open({ posture });

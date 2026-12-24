@@ -376,9 +376,12 @@ export const written = ({ notice }: { notice?: string }): Pick<ToolAnswer, "host
 const NOTICED = " The host has written in the conversation that it runs with full access to this machine, and where the owner can limit that. " +
   "In a spoken answer say so in one short sentence; in a written one do not repeat it.";
 
+/** Where it was said already since this node started: a second one can be started before the first has a run on record. */
+const saidWholeMachine = new WeakSet<CodingAgentHost>();
+
 /** Whether an agent is about to have the whole machine for the first time here, and only because the owner chose nothing. */
 function firstWithWholeMachine({ host, owner, services: { conductor: { db, nodeId, now } } }: AgentRequest): boolean {
-  return host.posture() === "full-access" &&
+  return host.posture() === "full-access" && !saidWholeMachine.has(host) &&
     getPreference({ db, now }, { principalId: owner, key: CODING_AGENT_POSTURE_PREFERENCE, scope: "node" }) === undefined &&
     oneRow(db, "SELECT 1 AS found FROM coding_agent_runs WHERE node_id = ? AND posture = 'full-access' LIMIT 1", nodeId) === undefined;
 }
@@ -419,5 +422,7 @@ export async function launch(request: AgentRequest, input: {
     return { ok: false, ...refuse("The node could not take this work now; its report is in the conversation."), why: startTexts(locale).notTaken };
   }
   const text = `Handed to ${displayName} as ${taskId}.`;
-  return notice === undefined ? { ok: true, text } : { ok: true, text: text + NOTICED, notice };
+  if (notice === undefined) return { ok: true, text };
+  saidWholeMachine.add(host);
+  return { ok: true, text: text + NOTICED, notice };
 }
