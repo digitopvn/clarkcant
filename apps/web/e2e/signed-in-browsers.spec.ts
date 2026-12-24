@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { type Browser, type BrowserContext, type Page, expect, test } from "@playwright/test";
 
+import { gateVoice, openOrb, rows, said } from "./orb-harness.ts";
 import { type OwnNode, startOwnNode } from "./own-node.ts";
 
 /**
@@ -367,6 +368,25 @@ test("a file dropped on the Orb stays on this computer until one press says wher
   await talk.click();
   await expect(page.locator("[data-tray-talking]")).toBeVisible({ timeout: 15_000 });
   expect(uploads()).toBe(1);
+  await page.locator("[data-voice-end]").click();
+});
+
+test("a file picked after the Orb opened goes to the node when the person says so", async ({ browser }) => {
+  const laptop = await signIn(browser, "laptop");
+  const { page } = laptop;
+  const voice = await gateVoice(page, () => ({ origin: node.origin, token: node.localToken }));
+  await page.reload();
+  await expect(page.locator("[data-composer]")).toBeVisible({ timeout: 20_000 });
+  const uploads = () => laptop.urls.filter((url) => url.endsWith("/attachments")).length;
+  await voice.script("đính kèm hết");
+  await openOrb(page);
+  await page.locator("[data-attachment-input]").setInputFiles({ name: "rieng.txt", mimeType: "text/plain", buffer: Buffer.from("nội dung chỉ ở máy này") });
+  await expect(rows(page, "attached")).toHaveCount(1);
+  expect(uploads()).toBe(0);
+  voice.speak();
+  await expect(said(page)).toContainText("rieng.txt", { timeout: 20_000 });
+  expect(uploads()).toBe(1);
+  await expect(page.locator("[data-tray-talking]")).toBeVisible({ timeout: 15_000 });
   await page.locator("[data-voice-end]").click();
 });
 
