@@ -70,6 +70,8 @@ describe("the pure-ui template", () => {
     ]);
     expect(manifest.permissions).toEqual({ networkOrigins: [], filesystem: [], microphone: false, camera: false, lifecycleScripts: [] });
     expect(readJson(join(root, "widgets", "main", "widget.json")).id).toBe("com.example.my-editor.main@1");
+    // The reference package's document editor is its own widget and is not part of the starting point.
+    expect(existsSync(join(root, "widgets", "document"))).toBe(false);
     // Nothing of the reference app's identity survives in the copy's own descriptors.
     expect(readFileSync(join(root, "clarkcant.json"), "utf8")).not.toContain("com.clarkcant.reference");
     expect(readFileSync(join(root, "widgets", "main", "widget.json"), "utf8")).not.toContain("com.clarkcant.reference");

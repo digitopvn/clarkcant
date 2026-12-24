@@ -37,6 +37,7 @@ text: the editor refuses when it is busy, when nothing usable is selected or whe
 
 The package's second facet, `com.clarkcant.reference.text-editor.document@1`, is a document written in Markdown with an
 outline, comments and versions. The library of what the person and Clark made opens it for its "Document" kind.
+`clark widget init --template pure-ui` copies the text editor only.
 
 - **Versions.** Each save is a Markdown file of its own, written through `artifacts@1`; widget state names the last
   eight, who wrote each (the person or Clark), the comments and a pending change. Every state write carries the

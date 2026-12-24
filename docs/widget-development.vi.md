@@ -4178,7 +4178,7 @@ chọn nhiều dòng, và từ chối một câu trả lời khi khoảng đã c
 giao diện sáng và tối khi bật giảm chuyển động, và kiểm tra, với tin nhắn được ghi ở cả hai chiều, rằng không có vị trí
 trên đĩa hay file handle nào đi qua bridge.
 
-**Facet tài liệu.** Cùng package này có một facet giao diện thứ hai,
+**Facet tài liệu.** Cùng package này có một facet giao diện thứ hai, không được template `pure-ui` sao chép:
 `com.clarkcant.reference.text-editor.document@1`: một tài liệu Markdown có mục lục, bình luận gắn vào đoạn và các phiên
 bản. Mỗi phiên bản là một tệp được ghi qua `artifacts@1` và trạng thái giữ tên tám phiên bản gần nhất, nên nội dung do
 node giữ và mọi lần ghi đều được kiểm tra theo revision mà nó được dựng từ đó. Widget cho phép `rewrite`, `write` và

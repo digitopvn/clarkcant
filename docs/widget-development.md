@@ -4179,7 +4179,7 @@ replace, applies the reply and undoes it, refuses a multi-line selection, and re
 runs by keyboard alone, at 390 px in both themes under reduced motion, and checks, with messages recorded in both
 directions, that no place on disk or file handle crosses the bridge.
 
-**Document facet.** The same package has a second UI facet,
+**Document facet.** The same package has a second UI facet, which the `pure-ui` template does not copy:
 `com.clarkcant.reference.text-editor.document@1`, a Markdown document with an outline, anchored comments and versions.
 Each version is a file written through `artifacts@1` and the state names the last eight, so content is kept by the node
 and every write is checked against the revision it was built from. It offers `rewrite`, `write` and `comment` through
