@@ -221,10 +221,19 @@ const SENT = "(?:(?! (?:mail|email|emails|thu|tin|loi|message|messages|text|text
 const CLOUD_VI = "(?:cloud|dam may|(?:len|ra|qua|vao|sang) (?:mang|internet))";
 const AWAY_VI = `(?:ra khoi|ra ngoai|ra may|khoi may|khoi laptop|(?:sang|len) may(?! (?:anh|hinh|chieu)\\b)|di dau|len dau|sang dau|di noi khac|cho (?:bat ky |bat cu )?ai|cho nguoi (?:khac|ngoai|la)|cho may khac)`;
 const AWAY_EN = "(?:off|outside|out of|away|anywhere|elsewhere|(?:to|with) (?:anyone|anybody|others|other people)|to (?:another|other|any other|the other|any) (?:machine|machines|computer|laptop|server|device|node))";
-const HERE_VI = `(?:tren|o|lai|trong|tai) ${COMPUTER} nay`;
+/** "Máy này", and the ways of saying it is theirs. "Trên máy tối nay" is about tonight. */
+const HERE_VI = `(?:tren|o|lai|trong|tai) ${COMPUTER} (?:nay|cua (?:toi|minh|tui)|minh|tui|toi(?! nay\\b))`;
 const HERE_EN = `(?:on|in) (?:this|my) ${COMPUTER_EN}`;
 const FILES_VI = "(?:(?:cai|may|nhung|cac|tam|buc|doan|bat ky|bat cu|tat ca|toan bo|bo) )*(?:file|tep|tap tin|video|clip|hinh|tai lieu|ma nguon|du lieu|gi)";
 const FILES_EN = "(?:(?:the|this|that|these|those|my|our|any|all|of) )*(?:files?|videos?|clips?|footage|photos?|pictures?|images?|documents?|data|source)";
+/** Carrying something off. Only what forbids it uses this: "đếm" and "đêm" read as "đem" without their marks. */
+const CARRY_VI = `(?:${SEND_VI}|dem(?! duoc\\b))`;
+/** A sentence about the files themselves, so "mở file để ở máy này" says nothing about where they may go. */
+const THE_FILES_VI = `^(?:(?:cu|con|thi|nhung|va) )*${FILES_VI}(?: (?:nay|do|kia))?(?: (?:thi|cu|chi|phai|se|van|nen))*`;
+/** "Không gửi được" says it failed, and "không gửi file đi à" asks. */
+const GONE_VI = "di(?=$| (?:dau|noi|cho|nhe|nha|thoi|het|ca|nua(?! thi)|giup|day)\\b)";
+/** "Chưa gửi file đi" reports that nothing went yet. It forbids nothing, unlike "chưa được gửi". */
+const FORBID_VI = `(?!chua (?!duoc\\b))${NO_VI}`;
 
 /** "Đừng gửi mã nguồn ra khỏi máy này", "don't send source off this laptop", "giữ mọi thứ trên máy này". */
 const KEEP = [
@@ -237,15 +246,39 @@ const KEEP = [
   // "Chỉ xử lý trên máy này", "video này để ở máy này thôi".
   new RegExp(`\\bchi (?:xu ly|chay|lam|luu|giu|de|xai|dung|render|doc|mo|o)\\b(?: \\w+){0,5} (?:${HERE_VI}|noi bo)\\b`, "u"),
   new RegExp(`\\b${HERE_VI} (?:thoi|khong thoi)\\b`, "u"),
+  // "Đừng gửi file đi", "đừng đem file qua máy khác", "đừng để ảnh ra ngoài".
+  new RegExp(`\\b${FORBID_VI}(?: \\w+){0,2} ${CARRY_VI} (?:${FILES_VI}(?: (?:nay|do|kia))? )${GONE_VI}\\b`, "u"),
+  new RegExp(`\\b${FORBID_VI}(?: \\w+){0,4} ${CARRY_VI}${SENT} (?:${AWAY_VI}|qua may(?! (?:anh|hinh|chieu)\\b))\\b`, "u"),
+  new RegExp(`\\b(?:dung|khong duoc|cam) de ${FILES_VI}(?: (?:nay|do|kia))? (?:lot )?ra ngoai\\b(?! (?:khung|le|vien|o|hop|man hinh|trang|cot|bang)\\b)`, "u"),
+  new RegExp(`\\b(?:khong duoc|dung de|cam)(?: \\w+){0,3} roi (?:khoi )?${COMPUTER} nay\\b`, "u"),
+  new RegExp(`\\b${COMPUTER} nay(?: \\w+){0,3} dung ${CARRY_VI} (?:no )?${GONE_VI}\\b`, "u"),
+  // "Giữ file tại chỗ", "xử lý tại chỗ thôi".
+  /\b(?:giu|xu ly|lam|chay|render)(?: \w+){0,4} (?:o|tai) cho(?: (?:thoi|nhe|nha|di))*$/u,
   new RegExp(`\\b${NO_EN}\\b(?: \\w+){0,4} ${SEND_EN}\\b${SENT} ${AWAY_EN}\\b`, "u"),
-  new RegExp(`\\b${NO_EN}\\b(?: \\w+){0,2} (?:send|sending|share|sharing) ${FILES_EN}\\b`, "u"),
+  new RegExp(`\\b${NO_EN}\\b(?: \\w+){0,2} (?:send|sending|share|sharing|transfer|transferring) ${FILES_EN}\\b`, "u"),
+  // "Leave the files here". "Leave it here" alone is how people stop.
+  new RegExp(`(?<!\\b(?:don t|dont|do not|never|not|can|may|did|do|does|have|has)(?: \\w+)? )\\bleave (?:${FILES_EN}(?: \\w+){0,2}? (?:${HERE_EN}|here)|(?:it|them|everything) ${HERE_EN})\\b(?! alone\\b)`, "u"),
+  new RegExp(`\\b${NO_EN}\\b(?: \\w+){0,2} (?:take|move|get) (?:${FILES_EN}|it|them) (?:off|out of|away from) (?:this|my|the) ${COMPUTER_EN}\\b(?! learning\\b)`, "u"),
+  new RegExp(`\\b${NO_EN}\\b(?: \\w+){0,2} put (?:${FILES_EN}|it|them) on (?:another|any other|some other) ${COMPUTER_EN}\\b(?! (?:screen|monitor|display))`, "u"),
+  new RegExp(`\\b(?:must not|mustn t|may not|can t|cannot|should not|shouldn t|never|not to) be (?:sent|copied|moved|taken|transferred) (?:off|out of|away from|to (?:another|any other))(?: (?:this|my|the))? ${COMPUTER_EN}\\b(?!(?: \\w+)? (?:because|since)\\b)`, "u"),
+  new RegExp(`\\b${FILES_EN} (?:does not|doesn t|do not|don t) leave (?:this|my|the) ${COMPUTER_EN}\\b`, "u"),
+  new RegExp(`(?<!\\b(?:if|can t|cannot|couldn t|unable to|did|do|does)(?: \\w+)? )\\b(?:process|handle|work on) (?:it|this|them|${FILES_EN}) locally\\b`, "u"),
   new RegExp(`(?<!\\b(?:don t|dont|do not|never|not)(?: \\w+)? )\\bkeep\\b(?: \\w+){0,8} ${HERE_EN}\\b`, "u"),
   new RegExp(`\\bkeep(?: (?:\\w+ ){1,5}(?:local|locally)(?! to\\b)| ${FILES_EN} here)\\b`, "u"),
   new RegExp(`\\b(?:stays?|remains?)(?: \\w+){0,2} (?:local|${HERE_EN})\\b|\\b${FILES_EN} (?:stays?|remains?) here\\b`, "u"),
   new RegExp(`\\bonly (?:(?:run|process|do|keep|render|store|handle)(?: \\w+){0,3} )?(?:locally|${HERE_EN})\\b|\\b(?:locally|local|${HERE_EN}) only\\b`, "u"),
-  /\b(?:must not|mustn t|may not|can t|cannot|should not|shouldn t|don t let \w+(?: \w+){0,4}|never|nothing|not) (?:\w+ )?leaves? (?:this|my) (?:machine|laptop|computer|mac|pc|device)\b/u,
+  /\b(?:must not|mustn t|may not|can t|cannot|should not|shouldn t|don t let \w+(?: \w+){0,4}|never|nothing|not) (?:\w+ )?leaves? (?:this|my|the) (?:machine|laptop|computer|mac|pc|device)\b/u,
   new RegExp(`\\b(?:don t|dont|do not|never) (?:let|want)(?: \\w+){1,6} (?:leave|leaving) (?:this|my|our|the) (?:${COMPUTER_EN}|house|home|office|building|network)\\b`, "u"),
 ];
+
+/** What may follow "máy này" in a request to leave the files there. Anything else makes it talk about them. */
+const STAYS_THERE = "(?=$| (?:thoi|nhe|nha|luon|di|a|chu|duoc khong|giup|cho (?:toi|minh)|khong|dung|va|nhe nha)\\b)(?! (?:khong|dung) (?:de|giu) )";
+/** "Để file ở máy này", "video này phải ở lại máy này". Said as a question, these ask where the files are. */
+const KEEP_STATED = [
+  new RegExp(`(?<!\\b(?:khong|dung|khoi|chang)(?: \\w+)? )\\bde (?:(?:nguyen|yen) )?${FILES_VI}(?: \\w+){0,2} ${HERE_VI}${STAYS_THERE}`, "u"),
+  new RegExp(`${THE_FILES_VI} (?:de|nam|giu|o yen|o lai|o)(?: (?:yen|lai|nguyen))? ${HERE_VI}${STAYS_THERE}`, "u"),
+];
+const ASKS_WHERE = /(?:^|\s)(?:à|hả|chưa|nhỉ|đâu rồi)\s*$/u;
 
 /** No cloud service: "đừng gửi lên đám mây", "don't upload it", "không dùng cloud". Their own machines are not one. */
 const NO_CLOUD = [
@@ -261,6 +294,11 @@ const NO_CLOUD = [
   /\b(?:lam|xu ly|chay|giu|run|work|process|keep|do)(?: \w+){0,3} offline\b|\boffline (?:thoi|only)\b|\bnoi bo thoi\b/u,
   /\bkeep(?: \w+){1,5} (?:private|confidential)\b|\bgiu(?: \w+){0,5} (?:rieng tu|bi mat|kin)\b/u,
   /\bno cloud(?: (?:for|please|services?|uploads?|storage|at all)\b|$)/u,
+  /(?<!\b(?:are|is|was|were|see|saw|have|has|had) )\bno uploads?(?: (?:for|please|at all)\b|$)/u,
+  // "Đừng tải file lên", "giữ nội bộ", "file riêng tư, đừng gửi".
+  new RegExp(`\\b(?:dung|khoi|cam|khong (?:duoc|can|nen|cho))(?: \\w+){0,2} tai (?:${FILES_VI}(?: (?:nay|do|kia))? )?len\\b(?! duoc\\b)`, "u"),
+  /\bgiu(?: \w+){0,4} noi bo\b/u,
+  /\b(?:rieng tu|bi mat)(?: \w+){0,3} dung (?:gui|dua|chia se)\b/u,
 ];
 
 /** "Sao không gửi được?", "why didn't you send it?" ask about what happened. */
@@ -288,7 +326,8 @@ export function keepsFilesHere(messages: readonly string[], machines: readonly N
   for (const sentence of messages.flatMap((message) => message.split(/[.!?;\n]+/u))) {
     const said = foldApart(sentence);
     if (ASKS_WHY.test(said)) continue;
-    if (KEEP.some((rule) => rule.test(said))) kept = "all";
+    const stated = !ASKS_WHERE.test(sentence.normalize("NFC").toLowerCase()) && KEEP_STATED.some((rule) => rule.test(said));
+    if (stated || KEEP.some((rule) => rule.test(said))) kept = "all";
     else if (NO_CLOUD.some((rule) => rule.test(said))) kept ??= "cloud";
     else if (RELEASE.some((rule) => rule.test(said)) || (SENDS.test(said) && !FORBIDS.test(said) && namesAnother(sentence))) kept = undefined;
   }

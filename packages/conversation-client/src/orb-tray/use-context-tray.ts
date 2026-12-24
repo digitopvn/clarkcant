@@ -18,12 +18,12 @@ import type { LocaleChoice } from "../i18n/locale.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 import type { AddedFile, AttachmentComposerState } from "../use-attachment-composer.ts";
 import { useDesktopContext } from "../use-desktop-context.ts";
-import { rememberTray, rowsMeant, rowsWhenSaid, trayRows, type DrawnTray, type TrayRow } from "./tray-rows.ts";
+import { isPicture, rememberTray, rowsMeant, rowsWhenSaid, severalMeant, trayRows, type DrawnTray, type TrayRow } from "./tray-rows.ts";
 
 type Translate = (key: MessageKey) => string;
 
 /** One of the tray's five commands, however it was given: a press, a key, a typed line or a sentence. */
-export type TrayCommand = Pick<AppIntent, "trayPosition" | "trayThing" | "trayNumbered"> & { kind: TrayIntentKind; key?: string };
+export type TrayCommand = Pick<AppIntent, "trayPosition" | "trayPositions" | "trayExcept" | "trayThing" | "trayNumbered"> & { kind: TrayIntentKind; key?: string };
 
 /** What the last thing the person did came to, said once in the tray. */
 export type TrayOutcome =
@@ -274,7 +274,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
       // Attaching right after the summon key can be said before what it brought is drawn. It is then about what came.
       const about = said.length === 0 && command.kind === "tray.attach" ? rows : said.flatMap(({ now: row }) => (row === undefined ? [] : [row]));
       const named = command.key !== undefined || command.trayPosition !== undefined;
-      const places = command.key === undefined ? rowsMeant(said.map(({ then }) => then), command) : [];
+      const places = command.key === undefined && command.trayPositions === undefined ? rowsMeant(said.map(({ then }) => then), command) : [];
       const found = places.map((place) => said.find(({ then }) => then === place)?.now);
       if (about.length === 0 || found.includes(undefined)) throw new Error(t("tray.refused.changed"));
       const [first, second] = found;
@@ -302,6 +302,21 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
       };
       switch (command.kind) {
         case "tray.remove": {
+          if (command.trayPositions !== undefined) {
+            const named = severalMeant(said.map(({ then }) => then), command);
+            if (named === undefined) throw new Error(fillMessage(t("tray.refused.nothingThere"), { count: rows.length }));
+            if (named === "unclear") throw new Error(t("tray.ask.whichOnes"));
+            // One that went away while the sentence was said is no longer there to be taken out, or to be all that stays.
+            const still = named.map((place) => said.find(({ then }) => then === place)?.now);
+            if (still.includes(undefined)) throw new Error(t("tray.refused.changed"));
+            const others = about.filter((row) => !still.includes(row) && (command.trayExcept !== "picture" || isPicture(row)));
+            const gone = command.trayExcept === undefined ? about.filter((row) => still.includes(row)) : others;
+            const [only] = gone;
+            if (only === undefined) throw new Error(t("tray.refused.nothingElse"));
+            // Each is held by what it is and not by its place, so none moves up into the place of one taken out before it.
+            await drop(gone.toReversed());
+            return gone.length === 1 ? say("tray.done.removed", { name: rowName(t, only) }) : say("tray.done.cleared", { count: gone.length });
+          }
           if (meant === undefined) throw new Error(fillMessage(t("tray.refused.whichOne"), { count: rows.length }));
           await drop([meant]);
           return say("tray.done.removed", { name: rowName(t, meant) });

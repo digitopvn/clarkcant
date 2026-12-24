@@ -954,7 +954,7 @@ describe("widget artifact writes on machine surfaces", () => {
     expect(listArtifactsForConversation(services.runtime.db, conversationId)).toEqual([]);
     const card = await cardOf(conversationId, approvalId);
     expect(card).toMatchObject({ owner: "host", approvalId, effectCategory: "local-write", decision: "pending" });
-    expect(card?.operationDescription).toContain("Một client qua WebSocket relay muốn tạo một tệp text/plain");
+    expect(card?.operationDescription).toContain("Một ứng dụng kết nối từ xa muốn tạo một tệp text/plain");
 
     // The client that asked cannot decide its own request.
     expect(
@@ -1040,10 +1040,10 @@ describe("widget artifact writes on machine surfaces", () => {
     const asked = await asker.request("POST", route, { mimeType: "text/plain" });
     const approvalId = approvalOf(asked.body);
     // The card names who the right goes to before the person approves it, and the receipt says it again.
-    expect((await cardOf(conversationId, approvalId))?.operationDescription).toContain("chỉ kết nối WebSocket relay đó được ghi và hoàn tất");
+    expect((await cardOf(conversationId, approvalId))?.operationDescription).toContain("chỉ kết nối đó được ghi và hoàn tất");
     expect((await decide(conversationId, approvalId)).status).toBe(200);
     const receipt = receiptOf(await blocksOf(conversationId), approvalId);
-    expect(receipt?.label).toContain("chỉ kết nối WebSocket relay đó được ghi và hoàn tất tệp này");
+    expect(receipt?.label).toContain("chỉ kết nối đó được ghi và hoàn tất tệp này");
     const artifactId = (receipt?.args as { artifactId: string }).artifactId;
 
     // Another relay connection, MCP and clarkcant api are each asked, not let through on the asker's right.
@@ -1262,7 +1262,7 @@ describe("widget artifact writes on machine surfaces", () => {
     );
     // MCP calls carry no identity of their own, so the card says the right is every MCP client's, not one client's.
     expect((await cardOf(conversationId, approvalOf(asked.body)))?.operationDescription).toContain(
-      "Approving lets any MCP client connected to this node (not just the one that asked) write and finish that one file for 15 minutes.",
+      "Approving lets any AI app connected to Clark over MCP (not just the one that asked) write and finish that one file for 15 minutes.",
     );
     expect((await decide(conversationId, approvalOf(asked.body), "denied")).status).toBe(200);
     expect(JSON.stringify(await blocksOf(conversationId))).toContain("Denied that widget file request. Nothing was written.");

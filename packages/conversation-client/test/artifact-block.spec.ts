@@ -105,7 +105,7 @@ describe("the artifact block", () => {
       block: BLOCK,
       actions: {
         ...withOpen,
-        artifactOpen: { art_1: { status: "failed", message: "Không mở được artifact này." } },
+        artifactOpen: { art_1: { status: "failed", message: "Không mở được tệp này." } },
       },
     });
 

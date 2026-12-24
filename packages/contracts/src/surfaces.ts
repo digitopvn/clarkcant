@@ -638,7 +638,8 @@ export const gitObservationBindingSchema = readmeReviewBindingSchema.extend({
 export type GitObservationBinding = z.infer<typeof gitObservationBindingSchema>;
 
 export const gitObservationResponseSchema = z.union([
-  z.strictObject({ status: z.literal("unavailable") }),
+  /** `repository`: another Git repository has appeared inside the copy, so its changes cannot be told apart. */
+  z.strictObject({ status: z.literal("unavailable"), why: z.literal("repository").optional() }),
   z.strictObject({
     status: z.enum(["current", "stale"]), headSha: gitObjectIdSchema,
     digest: digestSchema, observedAt: instantSchema,
@@ -672,12 +673,15 @@ export const changesSinceReviewSchema = z.discriminatedUnion("status", [
 ]);
 export type ChangesSinceReview = z.infer<typeof changesSinceReviewSchema>;
 
+/** Why a patch cannot be opened, or changes cannot be read, when that can be said. */
+const unreadableDiffSchema = z.enum(["repository", "staged", "too-large", "not-text"]);
+
 export const selectedPatchResponseSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("restored"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
     sinceReview: availableChanges,
   }),
-  z.strictObject({ status: z.literal("unavailable") }),
+  z.strictObject({ status: z.literal("unavailable"), why: unreadableDiffSchema.optional() }),
   z.strictObject({ status: z.literal("changed") }),
   z.strictObject({
     status: z.literal("available"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,

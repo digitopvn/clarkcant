@@ -381,6 +381,8 @@ interface Turn {
    * the person.
    */
   origin: TurnOrigin | undefined;
+  /** See `ModelTurnInput.personAsked`, on the same lifecycle as `origin`. */
+  personAsked: boolean;
   /**
    * For a turn an external channel started, the sender's standing (`ChannelTurnAuthority`), on the same lifecycle as
    * `origin`. A participant's tool calls are gated by it at call time (`withActivity`).
@@ -1365,6 +1367,8 @@ export async function createModelTurn(options: {
     signal?: () => AbortSignal | undefined;
     /** See `Turn.origin`; read the same way and for the same reason. */
     origin: () => TurnOrigin | undefined;
+    /** See `ModelTurnInput.personAsked`; read the same way. */
+    personAsked: () => boolean;
     /** The site the running turn's own message asked to see, read at call time. */
     homepage: () => HomepageLaunch | undefined;
     /** Recheck after asynchronous preflight, including requests already underway when steered. */
@@ -1590,6 +1594,7 @@ export async function createModelTurn(options: {
       userMessageId: () => turn.userMessageId,
       signal: () => turn.abort?.signal,
       origin: () => turn.origin,
+      personAsked: () => turn.personAsked,
       homepage: () => turn.homepage,
       commandsForbidden: () => turn.stopped || turn.commandLimit.forbidden ||
         turn.projectLookups.lookupOnly || turn.projectLookups.unresolved > 0,
@@ -2146,6 +2151,7 @@ export async function createModelTurn(options: {
       onEvent: undefined,
       channel: "chat",
       origin: undefined,
+      personAsked: false,
       channelAuthority: undefined,
       sessionAudience: "owner",
       providerAttempt: 0,
@@ -2834,6 +2840,7 @@ export async function createModelTurn(options: {
       turn.onEvent = input.onEvent;
       turn.channel = input.channel ?? "chat";
       turn.origin = input.origin;
+      turn.personAsked = input.personAsked === true;
       turn.workStop = workStop;
       turn.commandLimit = commandLimit;
       turn.projectLookups = projectLookups;
@@ -2878,8 +2885,8 @@ export async function createModelTurn(options: {
           if (participant) {
             throw new Error(
               language() === "vi"
-                ? "Không mở được phiên riêng cho người gửi không phải chủ node này, nên tin nhắn chưa được gửi tới model."
-                : "Could not open a separate session for a sender who is not this node's owner, so the message was not sent to a model.",
+                ? "Không tách riêng được cho người gửi không phải chủ của Clark, nên tin nhắn chưa được gửi tới model."
+                : "Could not keep a sender who is not Clark's owner apart, so the message was not sent to a model.",
             );
           }
           turn.sessionAudience = "owner";
@@ -3573,7 +3580,7 @@ export async function createModelTurn(options: {
      * The other half of the emergency stop. Aborted *and* disposed, in that order, because an abort that leaves the
      * session registered would let a later turn reach a worker the person has already stopped.
      */
-    stopBackgroundSessions: (reason) => stopBackground(reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng công việc đang chạy"),
+    stopBackgroundSessions: (reason) => stopBackground(reason === "shutdown" ? "Clark đang tắt" : "người dùng đã dừng công việc đang chạy"),
 
     dropOutdatedSessions: (): void => {
       for (const turn of [...turns.values()]) letGoIfOutdated(turn);
@@ -3676,7 +3683,7 @@ export async function createModelTurn(options: {
         await disposeSession(turn.sessionId).catch(() => undefined);
       }
       turns.clear();
-      await stopBackground("node đang tắt");
+      await stopBackground("Clark đang tắt");
       await Promise.all(drainingWorkers);
     },
   };

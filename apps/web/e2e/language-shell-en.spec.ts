@@ -79,14 +79,14 @@ test("the hero empty state, header and an attachment failure read in English onc
   // The hero empty state: rendered by a component that had no locale context at all before this
   // translation, and is the first screen a person sees.
   await expect(page.locator("h1")).toHaveText("What's on your mind?");
-  await expect(page.locator("p", { hasText: "Say what you want to do" })).toBeVisible();
+  await expect(page.locator("p", { hasText: "Tell Clark what you want done" })).toBeVisible();
   await expect(page.locator("[data-suggestion-static='true'] .cc-chip-label").first()).toHaveText("Do something");
 
   // The header: the restart control's title and aria-label, threaded through the same `useT()` path.
   await expect(page.locator("[data-home='true']")).toHaveAttribute("title", "Start over");
   await expect(page.locator("[data-home='true']")).toHaveAttribute(
     "aria-label",
-    "Start over: return to the start screen and open a new session",
+    "Start over: return to the start screen and open a new conversation",
   );
 
   // An attachment failure: `use-attachment-composer.ts` is a pure hook, not a component, so its error

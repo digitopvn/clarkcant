@@ -65,6 +65,8 @@ export const AGENT_SYMBOL_QUESTION = `${SYMBOL_QUESTION}agent_`;
 export const WORK_QUESTION = "q_work_";
 /** Which README gets the pictures. The rest of the id is the message that carries them (`readme-question.ts`). */
 export const README_QUESTION = "q_readme_";
+/** Whether work that waited for an agent starts although that agent did not get to its end. It has no time limit. */
+export const FOLLOW_UP_QUESTION = "q_after_";
 /** The stored host card carries the restriction across restarts and "Ask again". */
 export const PROJECT_LOOKUP_QUESTION = "lookup_";
 

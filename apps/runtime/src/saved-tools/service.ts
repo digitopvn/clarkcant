@@ -491,7 +491,7 @@ export function previewTool(deps: SavedToolDeps, toolId: string, request: SavedT
   const allow = request.allow ?? [];
   const settled = compatibility.status === "ready" && [...inputs.values()].every(({ preview }) => preview.ready);
   const trial = settled ? assemble(deps, recipe, filled, allow) : undefined;
-  const problems = trial === undefined || trial.ok ? [] : trial.problems;
+  const { problems, reasons } = trial === undefined || trial.ok ? { problems: [], reasons: [] } : trial;
   const units = changedUnits(recipe, filled);
   const partNames = new Map(recipe.composition.sections.map((section) => [section.sectionId, savedToolPartName(section)]));
   return done({
@@ -508,6 +508,7 @@ export function previewTool(deps: SavedToolDeps, toolId: string, request: SavedT
       return { ...word, ...(stale === undefined ? {} : { staleUnit: unitLabel(stale.now) }) };
     }),
     problems,
+    reasons,
     ready: settled && problems.length === 0,
   });
 }
@@ -647,7 +648,7 @@ export function saveVariant(deps: SavedToolDeps, toolId: string, request: SavedT
     })),
     composition: {
       ...composition,
-      ...(composition.data === undefined ? {} : { data: tablesInUnits(composition.data, composition.tableSources ?? [], left.inputs, (inputId) => filled.get(inputId)?.units).data }),
+      ...(composition.data === undefined ? {} : { data: tablesInUnits(composition.data, composition.tableSources ?? [], left.inputs, (inputId) => filled.get(inputId)?.units, localeOf(deps)).data }),
       sections: units.length === 0 ? composition.sections : composition.sections.map((section) => ({
         ...section,
         props: {

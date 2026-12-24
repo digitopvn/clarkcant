@@ -164,7 +164,7 @@ describe("a quieted kind, in words", () => {
 
   it("says plainly when it covers a whole source, and falls back to the scope itself when no label was stored", () => {
     expect(words({ ...base, sourceKind: "background", category: "result", severity: "success" })).toBe("Mọi thông báo loại “Việc nền” — mức thành công");
-    expect(words({ ...base, sourceKind: "peer", severity: "error", scope: "peer:node_b" })).toBe("Node “node_b” — mức lỗi");
+    expect(words({ ...base, sourceKind: "peer", severity: "error", scope: "peer:node_b" })).toBe("Máy “node_b” — mức lỗi");
   });
 });
 

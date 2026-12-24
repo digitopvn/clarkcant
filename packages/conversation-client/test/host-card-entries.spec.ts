@@ -23,7 +23,7 @@ describe("host cards in the widget library", () => {
     for (const query of ["terminal", "Shell", "dòng lệnh", "dong lenh", "htop"]) {
       expect(ids(visibleHostCards(HOST_CARD_ENTRIES, { family: "all", query }, vi)), query).toEqual(["terminal-session-card"]);
     }
-    expect(ids(visibleHostCards(HOST_CARD_ENTRIES, { family: "all", query: "background processes" }, en))).toEqual([
+    expect(ids(visibleHostCards(HOST_CARD_ENTRIES, { family: "all", query: "background commands" }, en))).toEqual([
       "terminal-session-card",
     ]);
   });

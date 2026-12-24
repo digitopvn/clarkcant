@@ -1,6 +1,7 @@
 import { z } from "zod";
 
 import { conversationIdSchema, instantSchema, sceneIdSchema, sceneItemIdSchema, sequenceSchema } from "./primitives.ts";
+import { AGENT_WORDS_MAX } from "./work-list.ts";
 
 /**
  * What each item on a scene is showing now, as the node that holds it describes it.
@@ -76,6 +77,8 @@ export const sceneItemContentsSchema = z.strictObject({
   live: z.boolean(),
   /** For a task or background work: how it is going. `null` for everything else. */
   activity: sceneItemActivitySchema.nullable(),
+  /** For a task a coding agent is at: the last line it wrote, as a quote of it. Absent when it wrote nothing yet. */
+  agentWords: z.strictObject({ agent: z.string().min(1).max(80), words: z.string().min(1).max(AGENT_WORDS_MAX) }).optional(),
   /** The conversation it came from, where it came from one, so a screen can go back to it. */
   conversationId: conversationIdSchema.nullable(),
   conversationTitle: z.string().min(1).max(SCENE_CONTENTS_LIMITS.nameMaxChars).nullable(),

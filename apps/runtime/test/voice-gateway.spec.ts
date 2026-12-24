@@ -2608,7 +2608,7 @@ describe("one spoken adjustment for a local photo preview", () => {
   const photoEdit = { version: 1, revision: "22c83034-51a4-4f02-82d0-292050e37436" };
   const auth = { type: "auth", token: TOKEN, photoEdit };
 
-  async function openPhoto(optIn = true) {
+  async function openPhoto(optIn: false | "photo-removal" | "photo-edits" = "photo-removal") {
     const adapter = new FakeAdapter();
     let clock = AT;
     const conversationCalls: string[] = [];
@@ -2627,10 +2627,10 @@ describe("one spoken adjustment for a local photo preview", () => {
     const ready = await client.control("ready");
     if (ready.binary) throw new Error("Expected a photo microphone");
     expect(ready.control).toEqual({
-      type: "ready", sessionId: expect.any(String), photoEditVersion: 1, photoRemovalVersion: 1, inputSampleRateHz: 16000, willRecord: false,
+      type: "ready", sessionId: expect.any(String), photoEditVersion: 1, photoRemovalVersion: 1, photoEditsVersion: 2, inputSampleRateHz: 16000, willRecord: false,
     });
     expect(voiceLiveUtterance.sendUserText).toBeUndefined();
-    if (optIn) client.send({ type: "photo-removal", ...photoEdit });
+    if (optIn) client.send({ type: optIn, ...photoEdit, version: optIn === "photo-edits" ? 2 : 1 });
     client.sendAudio([1, 2]);
     await expect.poll(() => adapter.frames.length).toBe(1);
     const emit = (text: string, fragmentIndex: number, final = false) => {
@@ -2651,9 +2651,42 @@ describe("one spoken adjustment for a local photo preview", () => {
     }]);
   });
 
-  it("revokes capture if removal opt-in arrives after audio", async () => {
+  const BRIGHTER = { kind: "adjust", field: "brightness", delta: 5 };
+  it.each([
+    ["Sáng hơn một chút, tăng tương phản rồi cắt vuông", [BRIGHTER, { kind: "adjust", field: "contrast", delta: 10 }, { kind: "crop", shape: "square" }]],
+    ["Set brightness to 20", [{ kind: "set", field: "brightness", value: 20 }]],
+    ["Độ bão hòa về 0", [{ kind: "set", field: "saturation", value: 0 }]],
+    ["Hoàn tác", [{ kind: "undo" }]],
+    ["Cắt vuông rồi gửi cho mẹ", [{ kind: "clarify" }]],
+  ])("returns everything %s asks for to a client that takes several", async (text, edits) => {
+    const { client, emit } = await openPhoto("photo-edits");
+    emit(text, 0, true);
+    await client.closed;
+    expect(client.received.slice(1)).toEqual([{ binary: false, control: { type: "photo-edit", version: 2, revision: photoEdit.revision, edits } }]);
+  });
+
+  it.each(["Sáng hơn một chút, tăng tương phản rồi cắt vuông", "Đặt độ sáng 20", "Tăng độ bão hòa"])(
+    "asks an older client to say %s again instead of doing part of it", async (text) => {
+      const { client, emit } = await openPhoto();
+      emit(text, 0, true);
+      await client.closed;
+      expect(client.received.slice(1)).toEqual([{ binary: false, control: { type: "photo-edit", ...photoEdit, edit: { kind: "clarify" } } }]);
+    },
+  );
+
+  it.each([
+    { type: "photo-edits", version: 1 }, { type: "photo-edits", version: 2, revision: "another" }, { type: "photo-edits", version: 2, extra: true },
+  ])("revokes capture on an opt-in it does not know %j", async (option) => {
     const { client, emit } = await openPhoto(false);
-    client.send({ type: "photo-removal", ...photoEdit });
+    client.send({ ...photoEdit, ...option });
+    await client.closed;
+    emit("Undo", 0, true);
+    expect(client.received).toHaveLength(1);
+  });
+
+  it.each(["photo-removal", "photo-edits"])("revokes capture if the %s opt-in arrives after audio", async (type) => {
+    const { client, emit } = await openPhoto(false);
+    client.send({ type, ...photoEdit, version: type === "photo-edits" ? 2 : 1 });
     await client.closed;
     emit("Remove the object", 0, true);
     expect(client.received).toHaveLength(1);
@@ -5117,7 +5150,7 @@ describe("a spoken command to the application", () => {
     kind: "intent",
     intent: { kind: "settings.open" },
     requiresConfirmation: false,
-    readBack: "Tôi mở Settings nhé.",
+    readBack: "Tôi mở Cài đặt nhé.",
   };
 
   const QUIT_QUESTION: AppIntentDecision = {

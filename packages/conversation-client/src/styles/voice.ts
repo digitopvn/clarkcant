@@ -37,9 +37,10 @@ export const VOICE_CSS = `
 .cc-voice-scrim[data-voice-collapsed="true"] {
   display: flex; align-items: flex-end; justify-content: center;
   background: transparent; pointer-events: none;
+  padding: 0 var(--cc-safe-right) var(--cc-safe-bottom) var(--cc-safe-left);
 }
 .cc-voice-scrim[data-voice-collapsed="true"] .cc-voice {
-  position: static; inset: auto; pointer-events: auto;
+  position: static; inset: auto; pointer-events: auto; padding: 0;
   width: min(100%, var(--cc-composer-max-width));
   /* The composer's own spacing, so the bar sits exactly where the input it replaces sits. */
   margin: 0 auto var(--cc-space-lg);
@@ -95,6 +96,7 @@ export const VOICE_CSS = `
 }
 .cc-voice {
   position: absolute; inset: 0; display: flex; flex-direction: column;
+  padding: var(--cc-safe-top) var(--cc-safe-right) var(--cc-safe-bottom) var(--cc-safe-left);
   background: var(--cc-canvas); color: var(--cc-text);
 }
 /* The dialog takes the keyboard as it opens. What it stands on after that has a ring of its own. */
@@ -224,8 +226,11 @@ export const VOICE_CSS = `
  */
 .cc-modal-scrim { position: fixed; inset: 0; background: color-mix(in oklab, var(--cc-code) 78%, transparent); z-index: 70; }
 .cc-modal {
-  position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 71;
-  width: min(var(--cc-modal-width), calc(100vw - 32px)); max-height: calc(100vh - 64px);
+  /* In the middle of what the screen leaves free, not of the screen: beside a notch those are two places. */
+  position: fixed; top: calc(50% + (var(--cc-safe-top) - var(--cc-safe-bottom)) / 2); z-index: 71;
+  left: calc(50% + (var(--cc-safe-left) - var(--cc-safe-right)) / 2); transform: translate(-50%, -50%);
+  width: min(var(--cc-modal-width), calc(100vw - 32px - var(--cc-safe-left) - var(--cc-safe-right)));
+  max-height: calc(100vh - 64px - var(--cc-safe-top) - var(--cc-safe-bottom));
   display: flex; flex-direction: column;
   /* Glass is translucent and blurred here and nowhere else: one fixed surface over its scrim, so the blur is paid once. */
   background: var(--cc-modal-fill, var(--cc-elevated));
@@ -251,18 +256,38 @@ export const VOICE_CSS = `
  */
 /*
  * One line, always. A tab name that wraps reads as two tabs, and at phone width the strip used to squeeze each
- * name into a column one word wide. When the names do not fit, the strip scrolls sideways, fades at its right
- * edge, and the panel scrolls the selected tab into view, so the selection is never off-screen.
+ * name into a column one word wide. When the names do not fit, the strip scrolls sideways, an arrow stands at each
+ * end that has more, and the panel scrolls the selected tab into view, so the selection is never off-screen.
  */
 .cc-tabs {
   /* flex: none because a scroll container in the dialog's column may otherwise shrink to nothing when the panel
      below it is long: its automatic minimum height is zero once overflow is not visible. */
   display: flex; flex: none; flex-wrap: nowrap; gap: var(--cc-space-md);
-  border-bottom: var(--cc-line, 1px solid) var(--cc-border); margin: 0 calc(var(--cc-space-lg) * -1); padding: 0 var(--cc-space-lg);
+  border-bottom: var(--cc-line, 1px solid) var(--cc-border); margin: 0 calc(var(--cc-space-lg) * -1);
   overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none;
-  scroll-padding-inline: var(--cc-space-lg);
+  /* As wide as the arrow, so a tab scrolled into view stops clear of it. */
+  scroll-padding-inline: 44px;
 }
 .cc-tabs::-webkit-scrollbar { display: none; }
+/*
+ * The arrow lies over the row. All the room it takes there is the row's own margin before its first name and after its
+ * last one, which is not padding because a browser holds what sticks inside a row's padding. The names run out under its ground, which is the row's own: a
+ * mask on the row faded that ground as well, and what was scrolled beneath the row showed through at its ends.
+ */
+.cc-row-more {
+  --cc-row-more-over: calc(var(--cc-space-lg) - 44px - var(--cc-space-md));
+  position: sticky; z-index: 1; flex: none; width: 44px; display: flex; align-items: center;
+  color: var(--cc-text); cursor: pointer; visibility: hidden;
+}
+.cc-row-more[data-more="true"] { visibility: visible; }
+.cc-row-more[data-towards="start"] {
+  left: 0; margin-inline-end: var(--cc-row-more-over); padding-inline-start: 2px;
+  background: linear-gradient(to left, transparent, var(--cc-elevated) 50%);
+}
+.cc-row-more[data-towards="end"] {
+  right: 0; margin-inline-start: var(--cc-row-more-over); padding-inline-end: 2px; justify-content: flex-end;
+  background: linear-gradient(to right, transparent, var(--cc-elevated) 50%);
+}
 .cc-tab {
   appearance: none; background: none; border: none; cursor: pointer;
   flex: none; white-space: nowrap;
@@ -281,7 +306,7 @@ export const VOICE_CSS = `
  * the tab strip itself jumped up and down under the pointer that had just pressed it. The strip stays at the top and
  * the footer at the bottom while a long tab scrolls between them, so switching tab never needs a scroll back up.
  */
-.cc-modal:has(> .cc-modal-body > .cc-tabs) { height: calc(100vh - 64px); max-height: 900px; }
+.cc-modal:has(> .cc-modal-body > .cc-tabs) { height: calc(100vh - 64px - var(--cc-safe-top) - var(--cc-safe-bottom)); max-height: 900px; }
 .cc-modal:has(> .cc-modal-body > .cc-tabs) > .cc-modal-body { flex: 1; min-height: 0; }
 .cc-modal-body > .cc-tabs {
   position: sticky; top: calc(var(--cc-space-lg) * -1); z-index: 2; background: var(--cc-elevated);

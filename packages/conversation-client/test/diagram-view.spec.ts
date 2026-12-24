@@ -86,7 +86,7 @@ describe("the diagram renderer", () => {
     // An edge's label is said with the node it leads to, so the branch a decision takes is heard, not only seen.
     expect(html).toContain('aria-label="Tests pass?, hình thoi, dẫn tới Ship (yes), đến từ Build, Lint"');
     expect(html).toContain('aria-label="Ship, hình tròn, đến từ Tests pass? (yes), nối với Notes"');
-    expect(html).toContain("Nút: 6 · Cạnh: 6");
+    expect(html).toContain("Ô: 6 · Đường nối: 6");
   });
 
   it("highlights the held selection's edges and neighbours, and ignores a selection of a node it does not hold", () => {

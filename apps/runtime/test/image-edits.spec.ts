@@ -29,6 +29,7 @@ import { type GatewayResponse, handleRequest } from "../src/gateway.ts";
 import { createBflErase } from "../src/image-edits/bfl-erase.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { type FakeImageService, paintMarked, rgbaPng, startFakeImageService } from "../src/test-support/fake-image-service.ts";
+import { jpegHead, webpHead } from "../src/test-support/photo-heads.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 
 /**
@@ -348,6 +349,122 @@ describe("one edit", () => {
     expect(refusal(await call("POST", "/image-edits", request({ region: { ...REGION, x: 0 } })))).toBe("IMAGE_EDIT_BUSY");
     await imageEditsSettled(services);
     expect(service.submissions).toHaveLength(1);
+  });
+});
+
+describe("a copy of a picture that is no plain PNG", () => {
+  beforeEach(allow);
+
+  /** Attach a file, and a request that sends a PNG copy of it. */
+  async function copyOf(bytes: Buffer, mime: "image/jpeg" | "image/webp" | "image/png", over: Partial<ImageEditRequest> = {}, image = picture(BLUE)) {
+    const stored = await call("POST", "/attachments", { conversationId, filename: `sea.${mime.slice(6)}`, mime, contentBase64: bytes.toString("base64") });
+    const { attachmentId: id } = (stored.body as { attachmentRef: { attachmentId: string } }).attachmentRef;
+    const base = request({}, image);
+    return request({ source: { ...base.source, attachmentId: id as never, digest: digestOf(bytes) as never, copy: { from: mime } }, ...over }, image);
+  }
+
+  it.each([
+    ["a camera's JPEG", "image/jpeg", jpegHead(WIDTH, HEIGHT)],
+    ["a photo that was taken on its side", "image/jpeg", jpegHead(HEIGHT, WIDTH, 6)],
+    ["a WebP from a page", "image/webp", webpHead("lossy", WIDTH, HEIGHT)],
+    ["a PNG only a browser could read", "image/png", picture([90, 90, 90, 255])],
+  ] as const)("is sent for %s, and the record says it was a copy and of what", async (_name, mime, bytes) => {
+    const edit = await copyOf(bytes, mime);
+    await sent(edit);
+    const done = await outcome(edit.requestId);
+    expect(done).toMatchObject({
+      state: "ready", inputDigest: edit.input.digest,
+      source: { digest: digestOf(bytes), copy: { from: mime }, filename: `sea.${mime.slice(6)}` },
+    });
+    // The service got the PNG that was asked for and nothing of the file it was made from.
+    expect(service.submissions).toHaveLength(1);
+    expect(digestOf(service.submissions[0]!.image)).toBe(edit.input.digest);
+    expect(getTask(services.runtime.db, effectOf(edit.requestId).taskId)?.goal).toContain(`a PNG copy of “sea.${mime.slice(6)}”`);
+    const kept = await call("GET", `/attachments/${edit.source.attachmentId}/content`);
+    expect(Buffer.from(kept.binary!.bytes).equals(bytes)).toBe(true);
+    // It survives a restart as it was recorded.
+    await restart();
+    expect((await outcome(edit.requestId)).source.copy).toEqual({ from: mime });
+  });
+
+  it("sends nothing when the copy is not of that original, not its size, not a PNG or not the one that was digested", async () => {
+    const jpeg = jpegHead(WIDTH, HEIGHT);
+    const good = await copyOf(jpeg, "image/jpeg");
+    const { copy: _none, ...plain } = good.source;
+    const notPng = jpegHead(WIDTH, HEIGHT);
+    const cases: [string, ImageEditRequest][] = [
+      ["said to be a plain PNG", { ...good, source: plain }],
+      ["said to be another kind", { ...good, source: { ...good.source, copy: { from: "image/webp" } } }],
+      ["another original", { ...good, source: { ...good.source, digest: digestOf(original) as never } }],
+      ["another size", await copyOf(jpegHead(WIDTH + 1, HEIGHT), "image/jpeg")],
+      ["turned, though the file does not say so", await copyOf(jpegHead(HEIGHT, WIDTH), "image/jpeg")],
+      ["changed on the way", { ...good, input: { ...good.input, contentBase64: picture(GREEN).toString("base64") } }],
+      ["no PNG", { ...good, input: { mimeType: "image/png", digest: digestOf(notPng) as never, contentBase64: notPng.toString("base64") } }],
+    ];
+    for (const [name, edit] of cases) {
+      const refused = await call("POST", "/image-edits", { ...edit, requestId: randomUUID() });
+      expect([name, refused.status, refusal(refused)]).toEqual([name, 409, "IMAGE_EDIT_SOURCE_MISMATCH"]);
+    }
+    expect(service.submissions).toHaveLength(0);
+  });
+
+  it("keeps every gate a PNG has: no key, no allowance, a rule, and one request is sent once", async () => {
+    const edit = await copyOf(jpegHead(WIDTH, HEIGHT), "image/jpeg");
+    await call("DELETE", "/image-edits/key");
+    expect(refusal(await call("POST", "/image-edits", edit))).toBe("IMAGE_EDIT_NO_KEY");
+    await call("PUT", "/image-edits/key", { provider: "bfl-flux-erase", value: KEY });
+    await call("PUT", `/preferences/${IMAGE_EDIT_ALLOWANCE_PREFERENCE}`, { value: null });
+    expect(refusal(await call("POST", "/image-edits", edit))).toBe("IMAGE_EDIT_NOT_ALLOWED");
+    expect((await call("POST", "/image-edits", edit, { [MACHINE_SURFACE_HEADER]: "mcp" })).status).toBe(403);
+    expect(service.submissions).toHaveLength(0);
+    await allow();
+    await sent(edit);
+    await outcome(edit.requestId);
+    expect((await call("POST", "/image-edits", edit)).status).toBe(200);
+    expect(service.submissions).toHaveLength(1);
+  });
+
+  it("sends only the marked part's surroundings of a picture the service would not take whole", async () => {
+    const { offer, ...calls } = services.imageEditProvider!;
+    services.imageEditProvider = { ...calls, offer: { ...offer, maxPixels: WIDTH * HEIGHT } };
+    const part = { x: 30, y: 12, width: WIDTH, height: HEIGHT };
+    const region = { x: 32, y: 13, width: 3, height: 2 };
+    const jpeg = jpegHead(40, 20);
+    const edit = await copyOf(jpeg, "image/jpeg", { part, region });
+    await sent(edit);
+    const done = await outcome(edit.requestId);
+    expect(done).toMatchObject({ state: "ready", part, region, output: { width: WIDTH, height: HEIGHT } });
+    // The mark is where it was, counted from the corner of what was sent.
+    const [submission] = service.submissions;
+    const result = Buffer.from((await call("GET", `/image-edits/${edit.requestId}/result`)).binary!.bytes);
+    expect(result.equals(paintMarked(submission!, GREEN))).toBe(true);
+    const whole = await copyOf(jpegHead(WIDTH, HEIGHT), "image/jpeg", { region: REGION });
+    await sent(whole);
+    await outcome(whole.requestId);
+    expect(service.submissions[1]!.mask.equals(submission!.mask)).toBe(true);
+
+    for (const [code, over] of [
+      ["IMAGE_EDIT_SOURCE_MISMATCH", { part: { ...part, x: 33 }, region: { ...region, x: 34 } }],
+      ["INVALID_SCHEMA", { part, region: { ...region, x: 29 } }],
+      ["INVALID_SCHEMA", { part, region: part }],
+      ["INVALID_SCHEMA", { part: { ...part, width: 4 }, region }],
+      ["IMAGE_EDIT_SOURCE_MISMATCH", { region: REGION }],
+    ] as const) expect(refusal(await call("POST", "/image-edits", await copyOf(jpeg, "image/jpeg", over))), JSON.stringify(over)).toBe(code);
+    expect(service.submissions).toHaveLength(2);
+  });
+
+  it("tells only a page that asks, and keeps from an older one what it could not read", async () => {
+    const plain = request();
+    await sent(plain);
+    await outcome(plain.requestId);
+    const copy = await copyOf(jpegHead(WIDTH, HEIGHT), "image/jpeg");
+    await sent(copy);
+    await outcome(copy.requestId);
+    expect((await call("GET", "/image-edits/provider")).body).not.toHaveProperty("copies");
+    expect(imageEditSetupSchema.parse((await call("GET", "/image-edits/provider?copies=1")).body).copies).toBe(true);
+    const listed = async (query: string) => imageEditListSchema.parse((await call("GET", `/image-edits?conversation=${conversationId}${query}`)).body).edits.map(({ requestId }) => requestId).sort();
+    expect(await listed("")).toEqual([plain.requestId]);
+    expect(await listed("&copies=1")).toEqual([plain.requestId, copy.requestId].sort());
   });
 });
 

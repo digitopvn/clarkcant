@@ -5,6 +5,7 @@ import type { Instant, MessageBlock, MessageRecord, RouteRejectionCode } from "@
 import { managedBranchFor } from "@clarkcant/project-work";
 import { codingAgentRunForTask, getTask, messageById } from "@clarkcant/storage";
 
+import { releaseFollowUps } from "./coding-agents/follow-up.ts";
 import { codingAgentOf } from "./coding-agents/task-scope.ts";
 import { agentTexts } from "./coding-agents/texts.ts";
 import { offerDashboardReview } from "./dashboard-review.ts";
@@ -153,6 +154,8 @@ export function taskDispatchReports(
       if (reportDelegatedOutcome({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, { taskId, outcome, message: (branch === undefined ? "" : readmeDraftAnswer(branch) + " ") + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, "en"), ...(ran === undefined ? {} : { ran }), ...notRunCode(reason), ...files })) {
         services.peerDelivery?.kick();
       }
+      // One that never ran holds nothing, so no run ends after this that would tell what waited for it.
+      setImmediate(() => { releaseFollowUps(services); });
     },
     // A park is not a settlement: it is reported to the conversation so the wait is not silent, but never
     // through `tryRecordNodeNotice`/`workerSettledNotice` above - that dedup key (`worker:<taskId>`) belongs to

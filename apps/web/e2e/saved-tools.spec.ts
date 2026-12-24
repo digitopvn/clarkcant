@@ -295,6 +295,15 @@ test("tables a person changed are kept as a tool, and opened on another client's
   const source = other.locator("[data-saved-tool-source]");
   await button(other, "add-table").click();
   await pick(source.first().locator('[data-saved-tool-button="data"]'), "bao-gia-moi.csv", SECOND_QUOTE_CSV);
+  // Every column fits, and still the tool cannot open: two rows go by one name. That is said in the person's language.
+  await pick(source.last().locator('[data-saved-tool-button="data"]'), "phi-giao-trung.csv", "Mã kho,Tên kho,Phí (VND)\nq1,Kho Một,1000\nq1,Kho Hai,2000");
+  await button(other, "match").click();
+  const reasons = other.locator("[data-saved-tool-reasons]");
+  await expect(reasons).toContainText("có hai dòng cùng tên “q1”");
+  await expect(other.locator("[data-saved-tool-data]")).not.toContainText("two rows");
+  await expect(other.locator('[data-saved-tool-readiness="open"]')).toContainText("Chưa có gì được mở");
+  await reasons.scrollIntoViewIfNeeded();
+  await other.screenshot({ path: testInfo.outputPath("cannot-open.png") });
   await pick(source.last().locator('[data-saved-tool-button="data"]'), "phi-giao.csv", SECOND_ZONES_CSV);
   await expect(source.last().locator("textarea")).toHaveValue(SECOND_ZONES_CSV);
   await button(other, "match").click();

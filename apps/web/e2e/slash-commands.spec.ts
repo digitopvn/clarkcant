@@ -269,7 +269,7 @@ test("/settings opens the one Settings dialog over the conversation, on a named 
   await expect(settings).toHaveCount(0);
   await expect(composer).toBeFocused();
   // The conversation is still the one it was, with the host's read-back added to it.
-  await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText("Tôi mở Settings nhé.");
+  await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText("Tôi mở Cài đặt nhé.");
   expect(await rows.count()).toBeGreaterThan(before);
   await expect(lastCard(page, "sessions")).toBeVisible();
 
@@ -283,7 +283,7 @@ test("/settings opens the one Settings dialog over the conversation, on a named 
 
   // A tab that does not exist opens nothing and says which ones there are.
   await send(page, "/settings hoá đơn");
-  await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText("Settings không có tab “hoá đơn”", { timeout: 20_000 });
+  await expect(page.locator('.cc-row[data-role="assistant"]').last()).toContainText("Cài đặt không có mục “hoá đơn”", { timeout: 20_000 });
   await expect(settings).toHaveCount(0);
 });
 

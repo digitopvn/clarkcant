@@ -16,6 +16,7 @@ import { ChangelogSettings } from "./ChangelogSettings.tsx";
 import { ExtensionsSettings } from "./ExtensionsSettings.tsx";
 import { MapTilesSettings } from "./MapTilesSettings.tsx";
 import { MemorySettings } from "./MemorySettings.tsx";
+import { RowMore } from "./controls/RowMore.tsx";
 import { usePreferences } from "./controls/use-preferences.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
@@ -297,6 +298,7 @@ export function SettingsPanel({
       width="640px"
     >
       <div className="cc-tabs" role="tablist" aria-label={t("settings.tabs.group")}>
+        <RowMore towards="start" />
         {TABS.map((entry) => (
           <button
             key={entry.id}
@@ -345,6 +347,7 @@ export function SettingsPanel({
             {t(entry.labelKey)}
           </button>
         ))}
+        <RowMore towards="end" />
       </div>
 
       <div

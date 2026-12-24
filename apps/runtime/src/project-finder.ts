@@ -490,7 +490,7 @@ export async function refreshProjectIndex(
 }
 
 /** Check the spelling before touching the filesystem. The same root must also own the real target. */
-function inspectProjectDirectory(roots: readonly string[], path: string) {
+export function inspectProjectDirectory(roots: readonly string[], path: string) {
   const outside = {
     ok: false, code: "OUTSIDE_APPROVED_ROOTS", message: "that directory is not inside an approved root",
   } as const;
@@ -1188,7 +1188,7 @@ export function verifiedProjectAnswer(deps: ProjectFinderDeps, answer: { locatio
 export function createFindProjectTool(deps: ProjectFinderDeps, beginLookup?: () => () => void): ToolDefinition {
   return {
     name: "find_project",
-    label: "Tìm thư mục project",
+    label: "Tìm thư mục dự án",
     description:
       "Find a project or folder by name, alias or topic within approved roots. ~/ marks a path relative to an approved root. " +
       "Use it when the user names a project without giving a path. Pass refresh: true to rescan approved roots. " +

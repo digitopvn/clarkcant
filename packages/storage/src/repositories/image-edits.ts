@@ -26,12 +26,13 @@ import { type Database, allRows, inTransaction, oneRow, transaction } from "../d
 const imageEditDocumentSchema = imageEditViewSchema.pick({
   source: true,
   region: true,
+  part: true,
   instruction: true,
   transformations: true,
   output: true,
   retryOf: true,
 });
-export type ImageEditDocument = Pick<ImageEditView, "source" | "region" | "instruction" | "transformations" | "output" | "retryOf">;
+export type ImageEditDocument = Pick<ImageEditView, "source" | "region" | "part" | "instruction" | "transformations" | "output" | "retryOf">;
 
 export interface ImageEditRecord {
   requestId: string;

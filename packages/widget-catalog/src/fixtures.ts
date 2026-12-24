@@ -804,7 +804,7 @@ export const FIXTURES: Record<string, readonly WidgetFixture[]> = {
     {
       id: "action.normal",
       label: "Nút chính",
-      props: { label: "Tóm tắt tuần này", description: "Clark đọc các task của tuần và tóm tắt", emphasis: "primary", icon: "send" },
+      props: { label: "Tóm tắt tuần này", description: "Clark đọc các việc của tuần và tóm tắt", emphasis: "primary", icon: "send" },
       mode: "read-only",
     },
     {

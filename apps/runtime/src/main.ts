@@ -9,13 +9,13 @@
  */
 import { existsSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { nowInstant } from "@clarkcant/contracts";
 import { resolveFrameAncestors } from "@clarkcant/core";
 import { confinement } from "@clarkcant/execution-supervisor";
 import { applyEnvFile } from "@clarkcant/pi-adapter";
-import { DatabaseIsNewerError } from "@clarkcant/storage";
+import { DatabaseIsNewerError, DataFolderError, type FinishedRestore } from "@clarkcant/storage";
 
 import { createNodeServer } from "./server.ts";
 import { sweepTaskWorktrees } from "./worktree-sweep.ts";
@@ -28,6 +28,8 @@ import { createRuntimeWiring, wireRuntime } from "./bootstrap/runtime-bootstrap.
 import { attachNodeWork } from "./bootstrap/work-bootstrap.ts";
 import { startLeaseSweeper } from "./lease-sweeper.ts";
 import { startUnknownEffectNoticeSweep } from "./effect-notices.ts";
+import { dataCommand, pauseBeforeExit, restoreCommand, UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
+import { tellAboutDataFolder } from "./data-folder-notices.ts";
 import { performEmergencyStop } from "./application/emergency-stop.ts";
 import { STOP_GRACE_MS } from "./process-tree.ts";
 import { killRunningCommandsNow, refuseNewCommands } from "./run-command.ts";
@@ -39,7 +41,7 @@ import { decideBind } from "./exposure.ts";
 import { signInCommand } from "./sign-in-command.ts";
 import { servesWebApp } from "./routes/web-app.ts";
 import { type Runtime, type RuntimeOptions, bootRuntime } from "./node.ts";
-import { hostText } from "./host-text.ts";
+import { type HostText, hostText } from "./host-text.ts";
 import { detectContainerEngine } from "./container-engine.ts";
 import { listenOnUnixSocket, prepareSocketPath } from "./unix-socket.ts";
 import { registerNodeTools } from "./tool-catalogue.ts";
@@ -62,6 +64,8 @@ interface CliOptions {
   socket: string | undefined;
   /** When false, `./.env` is not read, so the node sees only the environment it was started with. */
   readEnvFile: boolean;
+  /** Take an update the version before cannot follow without a backup of the data. For one start. */
+  updateWithoutBackup: boolean;
 }
 
 function parseArgs(argv: string[]): CliOptions {
@@ -80,6 +84,7 @@ function parseArgs(argv: string[]): CliOptions {
     socket: get("socket"),
     dashboardReview: get("dashboard-review"),
     readEnvFile: !argv.includes("--no-env-file"),
+    updateWithoutBackup: argv.includes(UPDATE_WITHOUT_BACKUP),
   };
 }
 
@@ -90,16 +95,45 @@ function useBuiltWebApp(): void {
   if (existsSync(join(built, "index.html"))) process.env["CC_WEB_DIST"] = built;
 }
 
+/** In both languages: which one the person reads is kept in the very data that is not open yet. */
+function sayAtStart(words: (startup: HostText["startup"]) => string): void {
+  for (const locale of ["vi", "en"] as const) process.stderr.write(`${words(hostText(locale).startup)}\n`);
+}
+
 /** Open the node's data, or stop with the reason: a stack trace says nothing to a person who went back a version. */
-function openRuntime(options: RuntimeOptions): Runtime {
+async function openRuntime(options: RuntimeOptions, onRestored: (restore: FinishedRestore) => void): Promise<Runtime> {
   try {
-    return bootRuntime(options);
+    return bootRuntime({
+      ...options,
+      onRestoreFinished: (restore) => {
+        sayAtStart((startup) => startup.restoreFinished({ dataDir: resolve(options.dataDir), before: restore.before }));
+        onRestored(restore);
+      },
+      onUpdateCopy: (copy) => {
+        sayAtStart((startup) =>
+          copy === "copying"
+            ? startup.copying(resolve(options.dataDir))
+            : startup.copied({ folder: resolve(copy.folder), back: restoreCommand(copy.name, options.dataDir) }));
+      },
+    });
   } catch (cause) {
-    if (!(cause instanceof DatabaseIsNewerError)) throw cause;
-    // In both languages: which one the person reads is kept in the very data this version cannot use.
-    for (const locale of ["vi", "en"] as const) {
-      process.stderr.write(`${hostText(locale).startup.dataIsNewer({ dataDir: options.dataDir, found: cause.found, supported: cause.supported })}\n`);
+    if (cause instanceof DataFolderError) {
+      const { problem } = cause;
+      sayAtStart((startup) =>
+        problem.why === "restore-unfinished"
+          ? startup.restoreUnfinished({ ...problem, list: dataCommand("backup list", options.dataDir) })
+          : startup.notCopied(problem));
+      const pause = pauseBeforeExit(problem);
+      if (pause > 0) {
+        sayAtStart((startup) => startup.waitingBeforeRetry(pause / 60_000));
+        // The first process of a container ignores a signal it does not listen for, and stopping it has to stay quick.
+        for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => process.exit(2));
+        await new Promise((done) => setTimeout(done, pause));
+      }
     }
+    else if (cause instanceof DatabaseIsNewerError) {
+      sayAtStart((startup) => startup.dataIsNewer({ dataDir: options.dataDir, found: cause.found, supported: cause.supported }));
+    } else throw cause;
     process.exit(2);
   }
 }
@@ -208,7 +242,11 @@ async function main(): Promise<void> {
    * database file is one connection. Opening it later would mean the turn had already decided this node has no model,
    * which is exactly how a choice made in Settings came to be stored and never used.
    */
-  const runtime = openRuntime({ dataDir: options.dataDir, label: options.label });
+  let restored: FinishedRestore | undefined;
+  const runtime = await openRuntime(
+    { dataDir: options.dataDir, label: options.label, updateWithoutBackup: options.updateWithoutBackup },
+    (restore) => { restored = restore; },
+  );
 
   /*
    * The model a person chose, the background routing, and the turn itself.
@@ -258,6 +296,7 @@ async function main(): Promise<void> {
   });
 
   services.exposure = bind.exposure;
+  tellAboutDataFolder(services, (line) => process.stderr.write(`${line}\n`), { restored });
 
   const dashboard = options.dashboardReview === undefined ? undefined
     : await configureDashboardReview(services.runtime.db, options.dashboardReview);

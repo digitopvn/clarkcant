@@ -1,5 +1,8 @@
+import type { WidgetFixture } from "@clarkcant/contracts";
 import { describe, expect, it } from "vitest";
 
+import { fixtureIn } from "../src/fixture-words.ts";
+import { FIXTURES } from "../src/fixtures.ts";
 import { CATALOG_ENTRIES, libraryEntries, type WidgetCatalogEntry } from "../src/registry.ts";
 import { validateProps } from "../src/validate-props.ts";
 
@@ -53,6 +56,30 @@ describe("catalog fixtures", () => {
       }
     }
     expect(invalid).toEqual([]);
+  });
+
+  it("has every sample in English too, still valid and still the same sample", () => {
+    // Plain letters, and the dash, ellipsis and currency sign the samples use.
+    const vietnamese = /[^\p{ASCII}\u2013\u2026\u20ab]/u;
+    const left: string[] = [];
+    const invalid: string[] = [];
+    for (const entry of libraryEntries()) {
+      for (const fixture of entry.fixtures) {
+        const english = fixtureIn(fixture, "en");
+        expect(fixtureIn(fixture, "vi")).toBe(fixture);
+        expect([english.id, english.mode, Object.keys(english.props)]).toEqual([fixture.id, fixture.mode, Object.keys(fixture.props)]);
+        const words = JSON.stringify(english).match(/"(?:[^"\\]|\\.)*"/gu) ?? [];
+        left.push(...words.filter((word) => vietnamese.test(word)).map((word) => `${fixture.id}: ${word}`));
+        const result = validateProps(entry.definition, english.props);
+        if (!result.ok) invalid.push(`${fixture.id}: ${result.problems.join(", ")}`);
+      }
+    }
+    expect({ left, invalid }).toEqual({ left: [], invalid: [] });
+  });
+
+  it("leaves the samples a package brings as their author wrote them", () => {
+    const own = { ...(FIXTURES["canvas.line@1"]?.[0] as WidgetFixture) };
+    expect(fixtureIn(own, "en")).toBe(own);
   });
 
   it("binds every dataset-backed fixture to its own dataset", () => {

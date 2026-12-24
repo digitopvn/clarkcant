@@ -16,8 +16,11 @@ import {
   machineSurfaceOf,
   type PhotoEditBinding,
   type PhotoEditResult,
+  type PhotoEditsResult,
+  PHOTO_EDITS_VERSION,
   photoEditBindingSchema,
-  photoEditIntent,
+  photoEditIntentOf,
+  photoEdits,
   type QuestionKind,
   type RecognitionContext,
   type RecognitionProvenance,
@@ -139,9 +142,11 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *   binary                                     — PCM16, 16 kHz, mono
  *
  * Node to client:
- *   `{ type: "ready", sessionId, inputSampleRateHz, photoEditVersion: 1, photoRemovalVersion: 1, willRecord: false }`
- *   A matching `{ type: "photo-removal", version: 1, revision }` before PCM opts into selection suggestions.
+ *   `{ type: "ready", sessionId, inputSampleRateHz, photoEditVersion: 1, photoRemovalVersion: 1, photoEditsVersion: 2, willRecord: false }`
+ *   A matching `{ type: "photo-removal", version: 1, revision }` before PCM opts into selection suggestions, and
+ *   `{ type: "photo-edits", version: 2, revision }` in its place into everything one sentence asked for.
  *   `{ type: "photo-edit", version: 1, revision, edit }` — one local suggestion, then close
+ *   `{ type: "photo-edit", version: 2, revision, edits }` — the same for a client that opted into several, one to four
  *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion?, progressVersion?, trayVersion? }`
  *   `{ type: "voice-progress", version, conversationId, turnId, event }` — opt-in Chat display only, never speech or actions.
  *   `{ type: "freeze-attachment-picks", version: 1, sequence, attachmentIds }`
@@ -323,6 +328,8 @@ export interface VoiceGatewayOptions {
     text?: string;
     optionIds?: string[];
     confirmed?: boolean;
+    /** What Clark asks this screen to do as it carries on. */
+    onAppIntent?: (decision: AppIntentDecision) => void;
   }) => Promise<VoiceQuestionResult>;
   /**
    * What the conversation is still waiting for, when this session is not the one that asked.
@@ -617,7 +624,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
 
     let authenticated = false;
     let preview = false;
-    let photo: { revision: string; removal?: true; ready: boolean; started: boolean; expiresAt: number; timeout: ReturnType<typeof setTimeout> } | undefined;
+    let photo: { revision: string; takes?: "removal" | "edits"; ready: boolean; started: boolean; expiresAt: number; timeout: ReturnType<typeof setTimeout> } | undefined;
     let projectMode = false;
     let projectOpening: { revision: string; pinned: VoiceProject; current: () => boolean } | undefined;
     let conversationId: ConversationId | undefined;
@@ -1767,7 +1774,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
          * speech back; without one it produced neither.
          */
         const unbound =
-          "Phiên thoại này chưa gắn với hội thoại nào, nên tui không có chỗ để trả lời. Bạn mở lại voice khi đang ở trong hội thoại giúp tui nhé.";
+          "Cuộc nói chuyện này chưa gắn với hội thoại nào, nên tui không có chỗ để trả lời. Bạn bấm nói lại khi đang ở trong hội thoại giúp tui nhé.";
         send({ type: "transcript", role: "assistant", text: unbound, final: true });
         say(unbound);
         return;
@@ -1870,7 +1877,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (onset.ambiguousStart && (pending || waitingWidget || waitingIntent)) {
         const said = locale() === "en"
           ? "I couldn't tell when that answer started, so I skipped it. Try again after the question. If this continues, restart voice."
-          : "Mình không xác định được lúc bạn bắt đầu trả lời nên đã bỏ qua câu đó. Hãy chờ hỏi xong rồi trả lời lại. Nếu vẫn gặp lỗi, hãy mở phiên thoại mới.";
+          : "Mình không xác định được lúc bạn bắt đầu trả lời nên đã bỏ qua câu đó. Hãy chờ hỏi xong rồi trả lời lại. Nếu vẫn gặp lỗi, hãy bắt đầu nói chuyện lại.";
         send({ type: "transcript", role: "assistant", text: said, final: true });
         say(said);
         return;
@@ -2063,6 +2070,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             questionId: pending.questionId,
             ...(cancel ? { cancel: true } : {}),
             ...(check ? { symbolSignal: check.signal } : {}),
+            onAppIntent: (decision) => send({ type: "app-intent", decision }),
             ...(answer.text === undefined ? {} : { text: answer.text }),
             ...(answer.optionIds === undefined ? {} : { optionIds: answer.optionIds }),
             ...(answer.confirmed === undefined ? {} : { confirmed: answer.confirmed }),
@@ -2493,9 +2501,14 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           && Date.parse(now()) < expiresAt;
       };
       const complete = (text: string) => {
-        const suggested = photoEditIntent(text);
-        const edit = suggested.kind === "select-removal" && !photo?.removal ? { kind: "clarify" } as const : suggested;
-        send({ type: "photo-edit", ...binding, edit } satisfies PhotoEditResult);
+        const edits = photoEdits(text);
+        if (photo?.takes === "edits") {
+          send({ type: "photo-edit", version: PHOTO_EDITS_VERSION, revision: binding.revision, edits } satisfies PhotoEditsResult);
+        } else {
+          const suggested = photoEditIntentOf(edits);
+          const edit = suggested.kind === "select-removal" && !photo?.takes ? { kind: "clarify" } as const : suggested;
+          send({ type: "photo-edit", ...binding, edit } satisfies PhotoEditResult);
+        }
         // Closing becomes visible synchronously, before any replay or stop-time final.
         void finish();
         ws.close(1000, "photo request finished");
@@ -2534,7 +2547,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (remaining <= 0) return fail();
       clearTimeout(photo.timeout);
       photo.timeout = setTimeout(fail, remaining);
-      photo.ready = send({ type: "ready", sessionId, inputSampleRateHz: 16000, photoEditVersion: 1, photoRemovalVersion: 1, willRecord: false });
+      photo.ready = send({ type: "ready", sessionId, inputSampleRateHz: 16000, photoEditVersion: 1, photoRemovalVersion: 1, photoEditsVersion: PHOTO_EDITS_VERSION, willRecord: false });
     }
 
     ws.on("message", (data: RawData, isBinary: boolean) => {
@@ -2556,12 +2569,13 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         return;
       }
       if (photo) {
-        // Older clients never opt in and must only receive intents their strict v1 schema recognizes.
-        if (!isBinary && photo.ready && !photo.started && !photo.removal && Date.parse(now()) < photo.expiresAt) {
+        // Older clients never opt in and must only receive what their strict v1 schema recognizes.
+        if (!isBinary && photo.ready && !photo.started && !photo.takes && Date.parse(now()) < photo.expiresAt) {
           const option = safeJson(data.toString());
-          if (option?.type === "photo-removal" && option.version === 1 &&
-            option.revision === photo.revision && Object.keys(option).length === 3) {
-            photo.removal = true;
+          const takes = option?.type === "photo-removal" && option.version === 1 ? "removal"
+            : option?.type === "photo-edits" && option.version === PHOTO_EDITS_VERSION ? "edits" : undefined;
+          if (option && takes && option.revision === photo.revision && Object.keys(option).length === 3) {
+            photo.takes = takes;
             return;
           }
         }

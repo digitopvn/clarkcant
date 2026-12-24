@@ -391,10 +391,10 @@ export async function referenceBrief(input: {
 
 const NOTICE_SOURCE: Record<Notice["sourceKind"], string> = {
   background: "việc nền",
-  worker: "việc chạy nền (worker)",
+  worker: "việc chạy nền",
   package: "gói mở rộng",
   pi: "Pi SDK",
-  peer: "node khác",
+  peer: "máy khác",
   system: "ClarkCant",
   automation: "việc tự động",
 };
@@ -411,7 +411,7 @@ function noticeBrief(noticeId: string, label: string, notice: Notice | undefined
     `loại ${notice.category}`,
     `mức ${notice.severity}`,
     `lúc ${notice.createdAt}`,
-    ...(notice.originNodeId === undefined ? [] : [`từ node ${notice.originNodeId}`]),
+    ...(notice.originNodeId === undefined ? [] : [`từ máy ${notice.originNodeId}`]),
   ];
   const about = subjectPointer(notice);
   const quoted = JSON.stringify(notice.body === undefined ? notice.title : `${notice.title} — ${notice.body}`);

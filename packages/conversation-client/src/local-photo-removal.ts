@@ -3,6 +3,8 @@ import { fitsPhoto, type Pixels } from "./local-photo-png.ts";
 
 export interface PhotoRevision extends PhotoAdjustment {
   id: string;
+  /** The part of the picture this version shows, in the original's own pixels. What is outside is kept, not shown. */
+  crop?: PhotoRegion;
   fill?: PhotoFill;
 }
 
@@ -17,6 +19,8 @@ export interface PhotoFill extends RemovalInput {
   provider: "local-edge-fill@1" | "image-service";
   /** The request an image service made this patch for. Absent when this device filled the area itself. */
   requestId?: string;
+  /** The part that service was sent, when that was not the whole picture. */
+  part?: PhotoRegion;
   inputSha256: string;
   outputSha256: string;
   patch: Pixels["data"];
@@ -118,14 +122,17 @@ export async function digestPixels(image: Pixels): Promise<string> {
   return Array.from(new Uint8Array(result), (byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/** What a filled version starts with: its levels are in the pixels already, and it shows the same part of the picture. */
+export const filledFrom = ({ crop }: PhotoRevision): Pick<PhotoRevision, "brightness" | "contrast" | "crop"> => ({ brightness: 0, contrast: 0, ...(crop && { crop }) });
+
 /** One filled version: the marked pixels, laid over exactly the version they were made from. */
 export async function fillRevision(
-  source: Pixels, id: string, input: RemovalInput, made: Pick<PhotoFill, "provider" | "requestId" | "patch">,
+  source: Pixels, id: string, input: RemovalInput, made: Pick<PhotoFill, "provider" | "requestId" | "part" | "patch">,
 ): Promise<PhotoRevision & { fill: PhotoFill }> {
   const image = photoPixels(source, input.edit);
   const inputSha256 = await digestPixels(image);
   overlay(image, input.region, made.patch);
-  return { id, brightness: 0, contrast: 0, fill: { ...input, ...made, inputSha256, outputSha256: await digestPixels(image) } };
+  return { ...filledFrom(input.edit), id, fill: { ...input, ...made, inputSha256, outputSha256: await digestPixels(image) } };
 }
 
 export async function removeMarkedObject(request: RemovalRequest): Promise<RemovalOutput> {

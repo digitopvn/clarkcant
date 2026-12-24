@@ -46,8 +46,11 @@ function shelf<Question>() {
   };
 }
 
-/** What the last sentence did on the canvas and the screen it was said at, while the next one may still take it back or say what was meant instead. */
-const dones = shelf<{ verb: TurnVerb; clientId: string }>();
+/**
+ * What the last sentence did on the canvas and the screen it was said at, while the next one may still take it back or
+ * say what was meant instead. `clientId` is missing only when the screen that carried it out did not name itself.
+ */
+const dones = shelf<{ verb: TurnVerb | "change"; clientId: string | undefined }>();
 export const keepDone = dones.ask;
 export const takeDone = dones.take;
 

@@ -30,7 +30,7 @@ export async function restoreServiceEdit(
   // This page once lost sight of a request it sent. The node answers for it again, so it is looked at again.
   if (view && lost.phase === "refused" && lost.sent) service.settle(client, "discarded");
   if (!view || service.read().phase !== "idle" || known.edits.some(({ id }) => id === view.requestId)) return same;
-  const { requestId, region, source } = view;
+  const { requestId, region, source, part } = view;
   try {
     const held = known.edits.findIndex(({ id }) => id === source.revisionId);
     const fresh = known.edits.length === 1;
@@ -39,7 +39,7 @@ export async function restoreServiceEdit(
     const revision = fresh ? rebuilt.length - 1 : Math.max(held, EARLIER_VERSION);
     const input: RemovalInput = { originalSha256: photo.sha256, revision, edit: rebuilt[held < 0 || fresh ? rebuilt.length - 1 : held]!, region };
     if (fresh && view.decision === "adopted") {
-      const result = await serviceRevision(photo, input, requestId, await client.imageEditResult(requestId), signal);
+      const result = await serviceRevision(photo, input, requestId, await client.imageEditResult(requestId), signal, part);
       return { versions: { edits: [...edits, result], current: edits.length, service }, outcome: "restored" };
     }
     signal.throwIfAborted();

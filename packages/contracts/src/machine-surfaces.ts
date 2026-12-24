@@ -36,7 +36,8 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * Letting a browser into the node or shutting one out is the person's: a machine surface that could ask for a sign-in
  * code could hand the node to anyone. Inviting another machine to pair, using its code and writing it down are the
  * person's like confirming it is, and so is starting a task that may run on another of their machines and take files
- * with it: a machine surface that wants work done there asks Clark. Seeing where a task runs stays reachable.
+ * with it: a machine surface that wants work done there asks Clark. So is the other direction, letting a paired machine run
+ * work here or taking that back. Seeing where a task runs, and what another machine may do here, stays reachable.
  *
  * Segments are split the way the gateway splits them (on `/`, empty segments dropped, no decoding), so a path this
  * lets through cannot reach one of these routes under another spelling. A route guarded here must not decode the
@@ -96,6 +97,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   // person's to decide, and a sign-in's page and codes are theirs to see. Listing which providers are signed in stays
   // reachable, as the model picker's own catalogue is.
   if (first === "providers") return !(verb === "GET" && second === "auth" && segments.length === 2);
+  // PUT and DELETE /peers/:id/allowance: what another machine may do on this one. An AI client that could write it could
+  // let a machine in, or shut out one the person counts on. Reading it stays reachable.
+  if (first === "peers" && third === "allowance") return verb !== "GET";
   if (verb !== "POST") return false;
   switch (segments.length) {
     case 1:
@@ -181,7 +185,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, pairing machines, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which code in their editor their next words mean, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, pairing machines and letting one work here, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which code in their editor their next words mean, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

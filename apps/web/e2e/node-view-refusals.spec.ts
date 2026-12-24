@@ -73,7 +73,7 @@ test("the inbox says a newer node sent more than it shows", async ({ page }) => 
   await openApp(page);
   const dialog = await openInbox(page);
   await expect(dialog.locator('[data-inbox-panel="ready"]')).toBeVisible({ timeout: 10_000 });
-  await expect(dialog.locator("[data-inbox-node-newer]")).toContainText("Node này mới hơn ứng dụng này");
+  await expect(dialog.locator("[data-inbox-node-newer]")).toContainText("Clark mới hơn ứng dụng này");
 });
 
 test("an inbox the app cannot read names the newer Clark and says nothing changed", async ({ page }) => {
@@ -84,7 +84,7 @@ test("an inbox the app cannot read names the newer Clark and says nothing change
   const failed = dialog.locator('[data-inbox-failed="true"]');
   await expect(failed).toBeVisible({ timeout: 10_000 });
   await expect(failed).toContainText("chưa có gì thay đổi");
-  await expect(failed).toContainText(`Node đang chạy Clark ${NEWER}, mới hơn ứng dụng này`);
+  await expect(failed).toContainText(`Clark đang chạy phiên bản ${NEWER}, mới hơn ứng dụng này`);
   await expect(failed).not.toContainText(/invalid|expected|zod/i);
 });
 
@@ -119,8 +119,8 @@ test("an update whose answer the app cannot read is neither done nor failed, and
   await dialog.locator(`[data-inbox-update="${noticeId}"]`).click();
   const status = dialog.locator("[data-inbox-status]");
   await expect(status).toHaveAttribute("data-inbox-status", "unknown", { timeout: 10_000 });
-  await expect(status).toContainText("Node đã trả lời, nhưng ứng dụng này không đọc được node đã làm gì.");
-  await expect(status).toContainText(`Node đang chạy Clark ${NEWER}, mới hơn ứng dụng này`);
+  await expect(status).toContainText("Clark đã trả lời, nhưng ứng dụng này không đọc được Clark đã làm gì.");
+  await expect(status).toContainText(`Clark đang chạy phiên bản ${NEWER}, mới hơn ứng dụng này`);
   await expect(status).toContainText("Hãy xem hộp thư để biết bản cập nhật đã được cài hay đang chờ bạn phê duyệt.");
 });
 
@@ -153,8 +153,8 @@ test("a reconcile whose answer the app cannot read says the node recorded it", a
   await dialog.locator(`[data-inbox-reconcile="confirmed"][data-inbox-reconcile-effect="${effectId}"]`).click();
   const status = dialog.locator("[data-inbox-status]");
   await expect(status).toHaveAttribute("data-inbox-status", "done", { timeout: 10_000 });
-  await expect(status).toContainText("Node đã ghi nhận câu trả lời của bạn, nhưng ứng dụng này không đọc được phần node trả lời thêm.");
-  await expect(status).toContainText(`Node đang chạy Clark ${NEWER}, mới hơn ứng dụng này`);
+  await expect(status).toContainText("Clark đã ghi nhận câu trả lời của bạn, nhưng ứng dụng này không đọc được phần Clark trả lời thêm.");
+  await expect(status).toContainText(`Clark đang chạy phiên bản ${NEWER}, mới hơn ứng dụng này`);
 });
 
 test("the Memory tab says a newer node sent more than it shows", async ({ page }) => {
@@ -164,7 +164,7 @@ test("the Memory tab says a newer node sent more than it shows", async ({ page }
   await openApp(page);
   await openMemory(page);
   await expect(page.locator(".cc-memory[data-memory-state='ready']")).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator("[data-memory-node-newer]")).toContainText("Node này mới hơn ứng dụng này");
+  await expect(page.locator("[data-memory-node-newer]")).toContainText("Clark mới hơn ứng dụng này");
 });
 
 test("a memory list the app cannot read names the newer Clark", async ({ page }) => {
@@ -176,5 +176,5 @@ test("a memory list the app cannot read names the newer Clark", async ({ page })
   await openMemory(page);
   const failed = page.locator("[data-memory-state='failed']");
   await expect(failed).toBeVisible({ timeout: 20_000 });
-  await expect(failed).toContainText(`Node đang chạy Clark ${NEWER}, mới hơn ứng dụng này`);
+  await expect(failed).toContainText(`Clark đang chạy phiên bản ${NEWER}, mới hơn ứng dụng này`);
 });

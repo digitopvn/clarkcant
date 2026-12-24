@@ -4,6 +4,7 @@ import { allRows, getTask, parseJson } from "@clarkcant/storage";
 
 import { expireInstallApprovals } from "./application/install-approval.ts";
 import { QUESTION_TTL_MS, expireQuestions, interactionFromBlock } from "./interactions.ts";
+import { releaseFollowUps } from "./coding-agents/follow-up.ts";
 import { releaseIsolationWaiters } from "./isolation-release.ts";
 import { appendHostReply, interactionDepsFor } from "./routes/conversations.ts";
 import { answerApprovalDecision } from "./delegation-handlers.ts";
@@ -29,7 +30,7 @@ import type { NodeServices } from "./services.ts";
  * and is reused here rather than duplicated; it is idempotent, so a sweep that runs twice on the same question
  * writes that block once.
  */
-export type ExpiryNoticeServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "peerDelivery" | "taskDispatch">;
+export type ExpiryNoticeServices = Pick<NodeServices, "runtime" | "conductor" | "search" | "peerDelivery" | "taskDispatch"> & Partial<Pick<NodeServices, "projects" | "codingAgents">>;
 
 /**
  * How far back the sweep looks for something that expired without anybody answering it.
@@ -264,6 +265,7 @@ function sweepExpiredQuestions(services: ExpiryNoticeServices, now: Instant): vo
 export function sweepExpired(services: ExpiryNoticeServices, now: Instant): void {
   // Also found here after a restart: a task the person allowed that had not started yet.
   releaseIsolationWaiters(services, now, (conversationId, text) => { appendHostReply(services, { conversationId, text, at: now }); });
+  releaseFollowUps(services);
   sweepExpiredApprovals(services, now);
   sweepExpiredQuestions(services, now);
 }

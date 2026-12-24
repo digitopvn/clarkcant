@@ -63,7 +63,7 @@ test("a desktop session reports the permission it does not own, and still lets t
    */
   await expect(notice).toContainText("Chưa được cấp quyền xem màn hình");
   await expect(notice).toContainText("hệ điều hành");
-  await expect(notice).toContainText("node không tự cấp");
+  await expect(notice).toContainText("Clark không tự cấp");
 
   // Nothing draws a preview: there is no screenshot element, because there is no screenshot.
   await expect(card.locator("img")).toHaveCount(0);

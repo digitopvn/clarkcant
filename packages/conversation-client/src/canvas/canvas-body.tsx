@@ -2,6 +2,7 @@ import { useEffect, useState, type ReactElement, type ReactNode } from "react";
 
 import type { SceneItem, SceneItemContents } from "@clarkcant/contracts";
 
+import { AgentWords } from "../agent-work.tsx";
 import { desktopDialogLabels } from "../artifact-messages.ts";
 import { saveForPerson } from "../download.ts";
 import { useT } from "../i18n/locale-context.tsx";
@@ -78,6 +79,7 @@ export function CanvasBody(props: CanvasBodyProps): ReactElement {
           {going.words}
         </span>
       )}
+      <AgentWords agent={contents?.agentWords?.agent} words={contents?.agentWords?.words} />
       {openInChat !== undefined && <CardButton label={t(target.kind === "conversation" ? "canvas.do.openConversation" : "canvas.do.openInChat")} onClick={openInChat} />}
     </Card>
   );

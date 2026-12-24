@@ -126,9 +126,10 @@ import {
 } from "../channels/channel-tool-gate.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
-  type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, PROJECT_LOOKUP_QUESTION, README_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
+  type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, FOLLOW_UP_QUESTION, PROJECT_LOOKUP_QUESTION, README_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
 } from "../interactions.ts";
 import { answerWorkQuestion, bareStopQuestion, workCancellationTurn } from "../work-cancellation.ts";
+import { answerFollowUp } from "../coding-agents/follow-up.ts";
 import { answerAgentSymbol } from "../coding-agents/start.ts";
 import { answerSymbolQuestion } from "../spoken-symbol-turn.ts";
 import { resolveLiveSections } from "../mini-app-data.ts";
@@ -748,6 +749,42 @@ export function interactionDepsFor(
 }
 
 /**
+ * Whether the turn that asked this question was the person's own: the message before it came from their page or voice,
+ * or was itself their answer to a question of such a turn. A widget's button, a program, an automation or a channel can
+ * make Clark ask something, and a "yes" to that does not make the rest of its request theirs.
+ */
+function askedByPerson(services: Pick<NodeServices, "runtime">, conversationId: string, questionId: string): boolean {
+  // SAFETY: stored messages are the node's own writes; only their role, surface, origin and block names are read.
+  const messages = latestMessages(services.runtime.db, conversationId, OPEN_ITEM_MESSAGES) as unknown as MessageRecord[];
+  const answeredIn = (message: MessageRecord): string | undefined => {
+    for (const block of message.blocks) {
+      if (block.type !== "tool-activity" || block.name !== "ask_user_question" || block.args.decision !== "answered") continue;
+      if (typeof block.args.questionId === "string") return block.args.questionId;
+    }
+    return undefined;
+  };
+  let id = questionId;
+  let at = messages.findIndex((message) => message.blocks.some((block) => block.type === "question-card" && block.questionId === id));
+  for (;;) {
+    if (at < 0) return false;
+    let from = at - 1;
+    while (from >= 0 && messages[from]?.role !== "user") from -= 1;
+    const asked = messages[from];
+    if (asked === undefined || asked.origin !== "person") return false;
+    if (asked.surface !== undefined) return true;
+    // No surface: a widget's button, or the message the host wrote out for an answer. Only the latter follows a record.
+    let before = from - 1;
+    let earlier: string | undefined;
+    while (before >= 0 && messages[before]?.role !== "user" && (earlier = answeredIn(messages[before]!)) === undefined) before -= 1;
+    if (earlier === undefined) return false;
+    id = earlier;
+    const card = messages.findIndex((message) => message.blocks.some((block) => block.type === "question-card" && block.questionId === id));
+    // Each step goes further back, so this ends.
+    at = card < from ? card : -1;
+  }
+}
+
+/**
  * Record an answer and open the turn it starts.
  *
  * One function, called by the HTTP route and by the voice session, because "voice and a click mean the same thing"
@@ -770,11 +807,14 @@ export async function answerQuestionForNode(
     at: Instant;
     /** Who answered (`TurnOrigin`), decided by the caller from the path the answer came on. Absent is the person. */
     origin?: TurnOrigin;
+    /** What Clark asks the screen to do as it carries on. Given by a caller that hands it to the screen the answer came from. */
+    onAppIntent?: (decision: AppIntentDecision) => void;
   },
 ): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
   const deps = interactionDepsFor(services, input.conversationId);
   if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
   if (input.questionId.startsWith(AGENT_SYMBOL_QUESTION)) return answerAgentSymbol(services, deps, input);
+  if (input.questionId.startsWith(FOLLOW_UP_QUESTION)) return answerFollowUp(services, deps, input);
   if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
   if (input.questionId.startsWith(README_QUESTION)) return answerReadmeQuestion(services, deps, input);
   const answered = answerQuestion(deps, input.questionId, {
@@ -824,6 +864,13 @@ export async function answerQuestionForNode(
       : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,
     origin: input.origin ?? "person",
+    // Answering carries on the turn that asked, so it is only the person's own turn when that one was.
+    ...(askedByPerson(services, input.conversationId, input.questionId) ? { answersQuestion: true as const } : {}),
+    ...(input.onAppIntent && {
+      emit: (event) => {
+        if (event.type === "host-control") input.onAppIntent?.(event.decision);
+      },
+    }),
   });
   // Only the live session needs the result. Reading the latest message could pick up a different turn.
   return { ok: true, note: answered.note, ...(lookup && input.viaVoice && input.commandLimit ? { lookup: outcome } : {}) };
@@ -1845,10 +1892,13 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
 
+    // Held back until the turn is over, like the plain message route: the page runs it when it hears the answer was taken.
+    const hostControl: AppIntentDecision[] = [];
     const answered = await answerQuestionForNode(services, {
       conversationId,
       principal,
       questionId,
+      onAppIntent: (decision) => void hostControl.push(decision),
       text: parsed.value.text,
       optionIds: parsed.value.optionIds,
       confirmed: parsed.value.confirmed,
@@ -1866,6 +1916,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       ok: true,
       note: answered.note,
       timeline: buildTimeline(services, { conversationId }),
+      ...(hostControl.length === 0 ? {} : { hostControl }),
     });
   }
 

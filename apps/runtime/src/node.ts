@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 import { type Instant, nowInstant, nodeIdSchema, principalIdSchema } from "@clarkcant/contracts";
 import type { ConductorDeps, ModelTurnInput, ModelTurnReply } from "@clarkcant/core";
-import { type Database, migrate, openDatabase } from "@clarkcant/storage";
+import { backUpBeforeUpdate, type Database, type DataFolderBackup, type FinishedRestore, finishInterruptedRestore, forgetUnfinishedUpdate, migrate, type Migration, openDatabase } from "@clarkcant/storage";
 
 import type { PiAdapter } from "@clarkcant/pi-adapter";
 
@@ -81,6 +81,14 @@ export interface RuntimeOptions {
    * connection.
    */
   runtime?: Runtime;
+  /** The database steps to take. A test names its own; a node takes the ones it was built with. */
+  migrations?: readonly Migration[];
+  /** Take steps the version before cannot follow without copying the data first. Asked for by a person, for one start. */
+  updateWithoutBackup?: boolean;
+  /** Told when the data is about to be copied before such a step, and where the copy is once there is one. */
+  onUpdateCopy?: (copy: DataFolderBackup | "copying") => void;
+  /** Told when this start finished a restore that had been cut off. */
+  onRestoreFinished?: (restore: FinishedRestore) => void;
   /**
    * Answers a turn with a model, when this node has one.
    *
@@ -207,14 +215,13 @@ export function runtimeDescription(): { node: string; platform: string; arch: st
  * file readable by all of them and gives the files beside it the mode the database has, so the mode is set before it is
  * opened. A file system without modes keeps what it has: that is no reason not to start.
  */
-function openPrivately(path: string): Database {
+function keepPrivate(path: string): void {
   try {
     closeSync(openSync(path, "a", 0o600));
     for (const file of [path, `${path}-wal`, `${path}-shm`]) if (existsSync(file)) chmodSync(file, 0o600);
   } catch {
-    // Said by the open below when the file cannot be used at all.
+    // Said when the file is opened, if it cannot be used at all.
   }
-  return openDatabase({ path });
 }
 
 /**
@@ -226,12 +233,30 @@ function openPrivately(path: string): Database {
 export function bootRuntime(options: RuntimeOptions): Runtime {
   // Conversations are in it as they were said, so another account of this computer has no business in a new one.
   mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
+  // Before a database is created: a folder a restore left half way would pass for one with no data.
+  const restore = finishInterruptedRestore(options.dataDir);
+  if (restore !== undefined) options.onRestoreFinished?.(restore);
+  const path = join(options.dataDir, "node.sqlite");
+  keepPrivate(path);
+  const copy = backUpBeforeUpdate({
+    dataDir: options.dataDir,
+    now: nowInstant,
+    migrations: options.migrations,
+    without: options.updateWithoutBackup,
+    copying: () => {
+      // A copy is of a node, so one whose identity was taken away gets its new one now. One that cannot be read stops here.
+      readOrCreateIdentity(options.dataDir, options.label);
+      options.onUpdateCopy?.("copying");
+    },
+  });
+  if (copy !== undefined) options.onUpdateCopy?.(copy);
   // The database first: data this build cannot use is refused before anything is written beside it.
-  const db = openPrivately(join(options.dataDir, "node.sqlite"));
+  const db = openDatabase({ path });
   let identity: NodeIdentity;
   try {
-    migrate(db);
+    migrate(db, options.migrations);
     identity = readOrCreateIdentity(options.dataDir, options.label);
+    forgetUnfinishedUpdate(options.dataDir, options.migrations);
   } catch (cause) {
     db.close();
     throw cause;

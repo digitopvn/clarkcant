@@ -69,11 +69,13 @@ import {
   upsertGrant,
 } from "@clarkcant/storage";
 
+import { touchesClarkData } from "./clark-data-folder.ts";
+
 import { repositoryBindingRefusal, triggerBrief } from "./automation-service.ts";
 import { hostText, type HostText } from "./host-text.ts";
 import { peerName, workOf } from "./machine-names.ts";
 import type { NodeIdentity } from "./node.ts";
-import { NO_FILES_ALLOWED, keptFiles, peerAnswerText } from "./peer-answers.ts";
+import { NO_FILES_ALLOWED, PEER_ANSWERS, keptFiles, peerAnswerText, runsUsedUp } from "./peer-answers.ts";
 import { RECEIVABLE_MIME_PREFIXES, describeResultArtifacts, prepareDelegatedArtifacts, queueArtifactOffers, returnableFileBytes } from "./delegated-artifacts.ts";
 import { readmeDraftResources } from "./delegated-inputs.ts";
 import { type TaskDispatcher, type TaskOutputFile, stopTask } from "./task-dispatch.ts";
@@ -101,7 +103,8 @@ export interface DelegationDeps {
   newId: (prefix: string) => string;
 }
 
-function confirmedPeer(db: Database, peerNodeId: string): boolean {
+/** Whether a machine is paired with this one and a person here confirmed it. */
+export function confirmedPeer(db: Database, peerNodeId: string): boolean {
   const peer = getPeer(db, peerNodeId);
   return peer !== undefined && peer.trustedAt !== null && peer.revokedAt === null;
 }
@@ -818,6 +821,8 @@ export function receiveRevoke(
 }
 
 export interface DelegateReceiveDeps extends DelegationDeps {
+  /** This node's data folder. A hand-over that would reach it is refused, whatever was allowed before. */
+  dataDir: string;
   /** The `origin` remote of a clone here, for the same repository check a local automation has. */
   readRemote: (path: string) => string | undefined;
   /** Hand an acknowledged task to this node's dispatcher. Called after the envelope is recorded. */
@@ -879,7 +884,7 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
   }
 
   const read = delegationBriefSchema.safeParse(envelope.payload["taskBrief"]);
-  if (!read.success) return refuse(deps, peer, taskId, "the hand-over is not one this node can read");
+  if (!read.success) return refuse(deps, peer, taskId, PEER_ANSWERS.unreadable);
   const brief = read.data;
   // Written by the peer: shown to this node's owner only as a quoted line, never as text of this node's own.
   const summary = quotedPeerText(brief.summary);
@@ -893,25 +898,30 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
   }
   if (grant.revokedAt !== undefined || Date.parse(at) >= Date.parse(grant.expiresAt)) {
     return grant.revokedAt !== undefined
-      ? refuse(deps, peer, taskId, "the grant this hand-over names was revoked", "GRANT_REVOKED")
-      : refuse(deps, peer, taskId, "the grant this hand-over names has expired", "GRANT_EXPIRED");
+      ? refuse(deps, peer, taskId, PEER_ANSWERS.revoked, "GRANT_REVOKED")
+      : refuse(deps, peer, taskId, PEER_ANSWERS.expired, "GRANT_EXPIRED");
   }
   const allowance = livePeerAllowance(deps.db, peer, at);
   if (allowance === undefined) {
     deps.tell(deps.say.delegation.notAllowed(from, summary), about);
     const former = getPeerAllowance(deps.db, peer);
     const code = former === undefined ? "NOT_ALLOWED" : former.revokedAt !== undefined ? "GRANT_REVOKED" : "GRANT_EXPIRED";
-    return refuse(deps, peer, taskId, "this node's owner has not allowed that peer to run tasks here", code);
+    return refuse(deps, peer, taskId, PEER_ANSWERS.notAllowed, code);
   }
 
   const effective = intersectGrants(grant, { ...allowance.grant, grantId: grant.grantId });
   // The runs either owner allowed under this grant, counted by the tasks it already made here.
   const maxRuns = effective.budget?.maxRuns;
   if (maxRuns !== undefined && countDelegatedTasks(deps.db, grant.grantId) >= maxRuns) {
-    return refuse(deps, peer, taskId, `the grant this hand-over names allows ${String(maxRuns)} run(s), and they are used up`);
+    return refuse(deps, peer, taskId, runsUsedUp(maxRuns));
   }
   const resources = localResources(brief.resources, effective);
   if (!resources.ok) return refuse(deps, peer, taskId, resources.reason, "DATA_ELSEWHERE");
+  const own = resources.resources.find(({ path }) => touchesClarkData(path, deps.dataDir));
+  if (own !== undefined) {
+    deps.tell(deps.say.delegation.holdsClarkData(own.path), about, allowance.conversationId);
+    return refuse(deps, peer, taskId, `${own.path}: no machine is let into the folder of this node's own data`, "DATA_ELSEWHERE");
+  }
   const capabilityRef = automationCapabilityFor({ kind: "task", goal: brief.goal, resources: resources.resources, allowedCategories: [] });
   // A build from before routing always sends `internal`; a class this node cannot read is taken as the most sensitive.
   const declared = dataClassSchema.safeParse(envelope.payload["dataClass"]);
@@ -1172,6 +1182,6 @@ export function receiveCancel(
   const outcome = stopTask({ db: deps.db, nodeId: deps.identity.nodeId, now: deps.now, newId: deps.newId }, deps.taskDispatch, task.taskId);
   if (!outcome.ok) return { accepted: false, reason: outcome.message };
   // A task nothing was running for stops at once, and the peer hears it here; a running one is answered when it settles.
-  if (outcome.confirmed) queueResult(deps, envelope.senderNodeId, task.taskId, { outcome: "cancelled", message: "đã dừng theo yêu cầu", ran: true });
+  if (outcome.confirmed) queueResult(deps, envelope.senderNodeId, task.taskId, { outcome: "cancelled", message: PEER_ANSWERS.stopped, ran: true });
   return { accepted: true, confirmed: outcome.confirmed };
 }

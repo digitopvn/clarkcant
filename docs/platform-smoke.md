@@ -41,6 +41,7 @@ corepack enable
 pnpm install
 
 # 2. Desktop shell smoke — expected: exit 0 and JSON with "failed": []
+#    It also opens a second window on another home, and checks that this window gets nothing of the desktop app.
 pnpm --filter @clarkcant/app-desktop run smoke
 
 # 3. A real running node, to look at the window
@@ -158,8 +159,8 @@ keyboard focus. Press Enter to open the welcome screen, then try dropping a PNG 
 Both paths should reach a usable window without requesting a microphone or an account. Reopen with a saved window
 placement and check that the normal window returns.
 
-On the welcome screen choose **Edit a photo**, drop a file or paste an image. Try up to four PNGs of at most
-8 MiB or JPEGs of at most 25 MiB. Change one image, export a copy and verify the original is unchanged. Check that **Get started**
+On the welcome screen choose **Edit a photo**, drop a file or paste an image. Try up to four PNG,
+JPEG or still WebP files of at most 25 MiB each. Change one image, export a copy and verify the original is unchanged. Check that **Get started**
 and opening and closing Settings in the same window preserve the edits. The local tray is separate from message
 attachments. Pasting into the composer still attaches a file. Verify that the tray sends no photos and that
 removing a draft, clearing the tray, reloading or closing the window discards the corresponding local edits.

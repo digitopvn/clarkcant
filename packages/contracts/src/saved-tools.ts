@@ -560,6 +560,21 @@ export interface SavedToolPreviewWord extends SavedToolWord {
   staleUnit?: string;
 }
 
+/**
+ * Why a tool cannot open with data whose columns all fit, for a surface to word in the person's language. `what` is the
+ * part, table or column it is about, by its name on the tool.
+ */
+export type SavedToolReason =
+  | { kind: "nothing-left" }
+  | { kind: "no-data" | "missing-part" | "one-scale"; what: string }
+  /** Two rows of a table go by one name, so a choice of one would be a choice of both. */
+  | { kind: "same-name"; what: string; value: string }
+  /** Two units would be worked out together. */
+  | { kind: "mixed-units"; what: string; units: [string, string] }
+  /** A formula holds a number of its own in the first unit, and the data is in the second. */
+  | { kind: "own-amount"; what: string; units: [string, string] }
+  | { kind: "cannot-show"; what?: string };
+
 export interface SavedToolPreview {
   version: number;
   compatibility: SavedToolCompatibility;
@@ -569,8 +584,10 @@ export interface SavedToolPreview {
   /** Controls the tool had that are not made again here. */
   actionsNotCarried: { label: string }[];
   words: SavedToolPreviewWord[];
-  /** Why the parts cannot show this data although every column fits, in the node's words. */
+  /** Why the parts cannot show this data although every column fits, in the node's words, for whoever builds tools. */
   problems: string[];
+  /** The same for the person. Absent from a node that only has its own words. */
+  reasons?: SavedToolReason[];
   /** Everything needed is chosen, and the tool would open. */
   ready: boolean;
 }

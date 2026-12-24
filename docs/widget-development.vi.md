@@ -769,6 +769,9 @@ bảng được đếm thành một con số. Đồ thị là dữ liệu do hos
 | `canvas.track@1` | `track.select` | `selectedId` |
 | `canvas.picks@1` | `picks.select` | `selectedId` |
 
+Một giá trị state giữ tối đa 50 mục trong danh sách. Lựa chọn dài hơn (dòng thứ 51 của bảng) không được ghi: các phần đi theo
+giữ lựa chọn trước và bề mặt nói rõ điều đó.
+
 ```json
 {
   "state": { "metric": { "type": "string", "initial": "completed" } },

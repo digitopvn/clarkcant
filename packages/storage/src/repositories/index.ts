@@ -29,6 +29,7 @@ export * from "./memory-given.ts";
 export * from "./learned-names.ts";
 export * from "./work-runs.ts";
 export * from "./coding-agent-runs.ts";
+export * from "./task-follow-ups.ts";
 export * from "./skipped-versions.ts";
 export * from "./notifications.ts";
 export * from "./widget-semantic.ts";

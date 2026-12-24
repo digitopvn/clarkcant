@@ -61,10 +61,10 @@ const BOOKS = {
 
 const liveSurface = (page: Page): Locator => page.locator("[data-pin-live]").last().locator("[data-ownership='owner'] [data-surface-composition]");
 
-async function composed(page: Page): Promise<Locator> {
+async function composed(page: Page, books: unknown = BOOKS): Promise<Locator> {
   const before = await page.locator("[data-layout-root]").count();
   const composer = page.locator("[data-composer='true']");
-  await composer.fill(`bố cục JSON ${JSON.stringify(BOOKS)}`);
+  await composer.fill(`bố cục JSON ${JSON.stringify(books)}`);
   await composer.press("Enter");
   await expect(page.locator("[data-layout-root]"), "the proposal compiled").toHaveCount(before + 1, { timeout: 30_000 });
   await page.locator("[data-open-live]").last().click();
@@ -149,4 +149,23 @@ test("a filter changed on one screen is what the control on the other screen sho
   await live.getByLabel("Tìm sách").fill("rừng");
   await expect(names(second)).toHaveCount(1, { timeout: 15_000 });
   await expect(second.getByLabel("Tìm sách")).toHaveValue("rừng");
+});
+
+test("a pick longer than other parts can follow is said, not dropped in silence", async ({ page }) => {
+  const genres = ["Tiểu thuyết", "Truyện dài", "Kỹ năng"];
+  // Every value a control offers has to be in some row, or the layout does not compile.
+  const rows = Array.from({ length: 51 }, (_, index) => ({ id: `m${String(index)}`, name: `Sách ${String(index)}`, genre: genres[index % 3], stars: 4 + (index % 2), done: index % 2 === 0, pages: 100 + index }));
+  const many = structuredClone(BOOKS) as { data: { books: { rows: unknown[] } }; layout: { children: { widget?: string; props?: Record<string, unknown> }[] } };
+  many.data.books.rows = rows;
+  const table = many.layout.children.find((part) => part.widget === "canvas.table@1")!;
+  table.props = { ...table.props, pageSize: 100 };
+  await openApp(page);
+  const live = await composed(page, many);
+  await expect(names(live)).toHaveCount(51);
+
+  await live.locator("[data-table-select-page]").check();
+  await expect(live.locator("[data-pick-overfull]")).toBeVisible();
+
+  await live.locator("[data-table-select-row='m0']").uncheck();
+  await expect(live.locator("[data-pick-overfull]")).toHaveCount(0);
 });
