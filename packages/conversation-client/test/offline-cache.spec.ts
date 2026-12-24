@@ -29,7 +29,7 @@ describe("the copy", () => {
     const task = { title: "Sửa trang chủ", state: "done", at: AT, output: "in ra màn hình", command: "deploy --key abc" };
     keepCopy(here, { savedAt: AT, waiting: 1, tasks: [task], things: [{ title: "Thực đơn", look: "note", note: "phở" }] });
     expect(readKeptCopy(here, new Date(AT))).toEqual({
-      v: 1, savedAt: AT, waiting: 1, tasks: [{ title: "Sửa trang chủ", state: "done", at: AT }], things: [{ title: "Thực đơn", look: "note", note: "phở" }],
+      v: 2, savedAt: AT, waiting: 1, tasks: [{ title: "Sửa trang chủ", state: "done", at: AT }], things: [{ title: "Thực đơn", look: "note", note: "phở" }],
     });
     expect(here.getItem(KEPT_COPY_KEY)).not.toMatch(/deploy|in ra/u);
   });
@@ -58,7 +58,14 @@ describe("the copy", () => {
     expect(here.length).toBe(0);
   });
 
-  it.each(["not json", "[]", '{"v":2,"savedAt":"2026-12-23T10:00:00.000Z"}', '{"v":1}', '{"v":1,"savedAt":"soon"}'])("is not brought down by %s", (value) => {
+  it("is let go when it was kept while a thing could be named by what it says", () => {
+    const things = [{ title: "Lương tháng 12 của An là 35 triệu", look: "app" }];
+    const here = storage({ [KEPT_COPY_KEY]: JSON.stringify({ v: 1, savedAt: AT, waiting: 0, tasks: [], things }) });
+    expect(readKeptCopy(here, new Date(AT))).toBeUndefined();
+    expect(here.length).toBe(0);
+  });
+
+  it.each(["not json", "[]", '{"v":3,"savedAt":"2026-12-23T10:00:00.000Z"}', '{"v":2}', '{"v":2,"savedAt":"soon"}'])("is not brought down by %s", (value) => {
     expect(readKeptCopy(storage({ [KEPT_COPY_KEY]: value }), new Date(AT))).toBeUndefined();
   });
 });
