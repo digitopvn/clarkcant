@@ -2251,7 +2251,7 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant instructions check [file\|folder]` | checks a project's `.clarkcant/instructions.json`, or a package's `instructions` facets, offline (see below) |
 
 Connection: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, else `identity.json` in `--data-dir` /
-`CLARKCANT_DATA_DIR` (default `~/.clarkcant`). The identity file is only read for a node on this machine
+`CLARKCANT_DATA_DIR` (default `~/.clarkcant`, then `.data` in the checkout the command runs from). The identity file is only read for a node on this machine
 (`localhost`, `127.x`, `::1`, or an address one of this machine's own network interfaces has); a remote `--url` needs
 `--token` or `CLARKCANT_TOKEN`, so the local token is never sent to another host. `clarkcant mcp` forwards each line as it arrives, so a `ping` is answered while a long call runs.
 `--json` prints raw JSON.

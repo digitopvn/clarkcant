@@ -13,6 +13,9 @@ export const WEB_ACCESS_CSS = `
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border);
   font-size: var(--cc-text-body-sm); user-select: all; overflow-wrap: anywhere;
 }
+.cc-web-access-other { width: 100%; color: var(--cc-text-muted); font-size: var(--cc-text-body-sm); }
+.cc-web-access-other summary { min-height: 44px; display: inline-flex; align-items: center; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.cc-web-access-other code { display: block; }
 .cc-web-access form { display: flex; flex-direction: column; gap: var(--cc-space-sm); width: 100%; }
 .cc-web-access form .cc-credential-field { text-align: start; }
 /* 16px keeps a phone from zooming the page in when the field takes focus. */

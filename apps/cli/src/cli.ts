@@ -44,7 +44,12 @@ export interface CliIo {
   readFile?: (path: string) => string;
   /** The addresses this machine has on its networks. A node bound to one of them is still a node on this machine. */
   ownAddresses?: () => readonly string[];
+  /** The folder of the checkout this command runs from. */
+  checkout?: string;
 }
+
+/** The data folder onboarding offers, from the checkout's own folder. */
+const ONBOARDING_DATA_DIR = ".data";
 
 export interface Connection {
   url: string;
@@ -75,8 +80,9 @@ Commands:
 Options:
   --url <url>          Node URL (CLARKCANT_URL, default ${DEFAULT_URL})
   --token <token>      Bearer token (CLARKCANT_TOKEN, else read from the data dir)
-  --data-dir <dir>     Where identity.json is (CLARKCANT_DATA_DIR, default ~/.clarkcant)
-  --json               Print raw JSON
+  --data-dir <dir>     Where identity.json is (CLARKCANT_DATA_DIR, default ~/.clarkcant,
+                       then ./${ONBOARDING_DATA_DIR} of the checkout this runs from)
+  --json              Print raw JSON
   -h, --help           Show this help
 `;
 
@@ -122,6 +128,9 @@ function parseArgs(argv: string[]): Parsed {
  * A flag wins over the environment, and the environment over the node's own identity file, so a script can point
  * one command elsewhere without touching the shell. The token is only read from the file, never written anywhere.
  *
+ * Told nothing, it looks where a node keeps its data by itself, then where onboarding puts it in the checkout this
+ * command runs from, so `pnpm clarkcant web code` is enough there.
+ *
  * The identity file holds this machine's own token, so it is only used for a node on this machine. Pointed at
  * another host, the CLI needs `--token` or `CLARKCANT_TOKEN`; it never sends the local token somewhere else.
  */
@@ -133,16 +142,25 @@ export function resolveConnection(flags: Map<string, string | true>, io: CliIo):
   const url = (flag("url") ?? io.env.CLARKCANT_URL ?? DEFAULT_URL).replace(/\/+$/, "");
   let token = flag("token") ?? io.env.CLARKCANT_TOKEN;
   if ((token === undefined || token === "") && isOnThisMachine(url, io.ownAddresses)) {
-    const dataDir = flag("data-dir") ?? io.env.CLARKCANT_DATA_DIR ?? join(homedir(), ".clarkcant");
-    try {
-      const read = io.readFile ?? ((path: string) => readFileSync(path, "utf8"));
-      const identity = JSON.parse(read(join(dataDir, "identity.json"))) as { localToken?: unknown };
-      token = typeof identity.localToken === "string" ? identity.localToken : undefined;
-    } catch {
-      token = undefined;
+    const given = flag("data-dir") ?? io.env.CLARKCANT_DATA_DIR;
+    const read = io.readFile ?? ((path: string) => readFileSync(path, "utf8"));
+    const usual = [join(homedir(), ".clarkcant"), ...(io.checkout === undefined ? [] : [join(io.checkout, ONBOARDING_DATA_DIR)])];
+    for (const dataDir of given === undefined ? usual : [given]) {
+      token = localTokenIn(dataDir, read);
+      if (token !== undefined) break;
     }
   }
   return { url, token: token === "" ? undefined : token };
+}
+
+/** The token of the node whose data is in `dataDir`, or undefined when no node has kept its data there. */
+function localTokenIn(dataDir: string, read: (path: string) => string): string | undefined {
+  try {
+    const identity = JSON.parse(read(join(dataDir, "identity.json"))) as { localToken?: unknown };
+    return typeof identity.localToken === "string" ? identity.localToken : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

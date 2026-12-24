@@ -2290,7 +2290,7 @@ lạc với node nào mà kiểm tra các tệp cục bộ theo một hợp đ�
 | `clarkcant instructions check [file\|folder]` | kiểm tra ngoại tuyến tệp `.clarkcant/instructions.json` của một dự án, hoặc các facet `instructions` của một gói (xem bên dưới) |
 
 Kết nối: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, nếu không thì đọc `identity.json` trong
-`--data-dir` / `CLARKCANT_DATA_DIR` (mặc định `~/.clarkcant`). File identity chỉ được đọc cho node trên chính máy
+`--data-dir` / `CLARKCANT_DATA_DIR` (mặc định `~/.clarkcant`, rồi `.data` trong checkout mà lệnh chạy từ đó). File identity chỉ được đọc cho node trên chính máy
 này (`localhost`, `127.x`, `::1`, hoặc một địa chỉ thuộc giao diện mạng của chính máy này); `--url` trỏ tới máy khác cần
 `--token` hoặc `CLARKCANT_TOKEN`, nên token cục bộ không bao giờ bị gửi sang host khác. `clarkcant mcp` chuyển tiếp từng dòng ngay khi nhận, nên `ping` vẫn được trả lời trong
 lúc một lệnh gọi dài đang chạy. `--json` in JSON thô.

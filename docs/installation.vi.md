@@ -136,9 +136,10 @@ công việc vẫn chạy tiếp, và một trình duyệt khác đã đăng nh�
    | HTTPS phía trước | `--public-origin https://clark.example.com`, hoặc `CC_PUBLIC_ORIGIN` | TLS kết thúc ở một proxy trên máy chủ. Proxy phải giữ nguyên header `Host`, thêm địa chỉ của trình duyệt vào `X-Forwarded-For`, nâng cấp được WebSocket và không giữ lại câu trả lời để gửi một lần. Thiếu `X-Forwarded-For` thì chỉ vài mã sai của bất kỳ ai cũng làm mọi người tạm thời không đăng nhập được. Đừng mở cổng của chính node ra mạng. [Cách cài Docker với tên miền](#vps-với-tên-miền-và-https) làm sẵn tất cả. |
    | Mạng riêng như VPN | `--host <địa chỉ của máy chủ trên mạng đó> --trusted-network` | Node không mã hoá; mạng phải làm việc đó. Trình duyệt chỉ cho dùng micro và nút sao chép qua HTTPS hoặc trên chính máy chạy Clark, nên muốn nói chuyện thì cần một trong hai cách trên. |
 
-3. Trên máy chủ, chạy `clarkcant web code` rồi mở liên kết nhận được trong trình duyệt của bạn. Nếu đường hầm dùng cổng
-   khác trên máy của bạn, hãy nêu địa chỉ sẽ mở: `clarkcant web code --origin http://127.0.0.1:9000`. Với mạng riêng, hãy
-   cho lệnh biết node nghe ở đâu: `clarkcant web code --url http://<địa chỉ của máy chủ trên mạng đó>:8765`.
+3. Trên máy chủ, chạy `pnpm clarkcant web code` trong thư mục của Clark, hoặc `docker compose exec clarkcant clarkcant web code`
+   nếu dùng Docker, rồi mở liên kết nhận được trong trình duyệt của bạn. Node in ra lệnh đầy đủ khi khởi động. Nếu đường
+   hầm dùng cổng khác trên máy của bạn, hãy nêu địa chỉ sẽ mở bằng cách thêm `--origin http://127.0.0.1:9000`. Với mạng
+   riêng, hãy cho lệnh biết node nghe ở đâu bằng cách thêm `--url http://<địa chỉ của máy chủ trên mạng đó>:8765`.
 
 Với mọi địa chỉ khác, node từ chối khởi động và nói rõ nên dùng cách nào. `--allow-public-bind` vẫn cho node khởi động,
 dành cho container có cổng chỉ publish trên loopback; khi đó trình duyệt chỉ đăng nhập được ở địa chỉ loopback.
@@ -162,8 +163,9 @@ tìm trên máy chủ. Trong tin nhắn dài hơn, Clark hiểu đó là đườ
 | `clarkcant web revoke <id>` | đăng xuất một trình duyệt |
 | `clarkcant web revoke --all` | đăng xuất mọi trình duyệt |
 
-Từ một checkout, chạy các lệnh này bằng `pnpm clarkcant`. Thêm `--data-dir` của node, và thêm `--url` nếu node không nghe
-ở `http://127.0.0.1:8765`.
+Từ một checkout, chạy các lệnh này bằng `pnpm clarkcant` trong thư mục của Clark. Với Docker, thêm
+`docker compose exec clarkcant` ở phía trước. Lệnh tự tìm được node có dữ liệu ở `~/.clarkcant` hoặc ở `.data` của chính
+checkout đó. Với node khác, thêm `--data-dir` của node, và thêm `--url` nếu node không nghe ở `http://127.0.0.1:8765`.
 
 - Trình duyệt bị đăng xuất sau 7 ngày không dùng, và sau 30 ngày trong mọi trường hợp.
 - Đăng xuất một trình duyệt sẽ đóng ngay những gì nó đang mở: câu trả lời đang viết, giọng nói và terminal. Công việc
@@ -407,7 +409,7 @@ docker compose up -d
 | `Refusing to bind ...` | Node được giao một địa chỉ mạng mà không có gì bảo vệ. Thông báo liệt kê các lựa chọn; [Máy chủ không màn hình và trình duyệt](#máy-chủ-không-màn-hình-và-trình-duyệt) giải thích từng cách. |
 | Trang báo Clark không nhận trình duyệt ở địa chỉ này | Địa chỉ trong trình duyệt không phải địa chỉ node được khởi động cùng. Mở đúng địa chỉ đã khai báo, hoặc khởi động lại node với `--public-origin` là địa chỉ bạn đang dùng. |
 | Địa chỉ trả về `NO_WEB_BUILD` | Trang chưa được build trong checkout này: chạy `pnpm run build` rồi khởi động lại node. |
-| Mã bị từ chối | Mã đã được dùng, quá 10 phút hoặc gõ sai. Lấy mã mới bằng `clarkcant web code`. |
+| Mã bị từ chối | Mã đã được dùng, quá 10 phút hoặc gõ sai. Lấy mã mới bằng `pnpm clarkcant web code`. |
 | Giọng nói báo cần HTTPS | Trình duyệt chỉ cho dùng micro trên trang HTTPS và trên chính máy chạy Clark. Dùng HTTPS hoặc đường hầm SSH. |
 | Cổng 8765 đã bị chiếm | Tìm tiến trình cũ (`lsof -i :8765`, `ss -ltnp`, `netstat -ano` trên Windows) và dừng nó, hoặc đổi cổng trong onboarding. |
 | Clark báo dự án thuộc về người dùng khác | Git chỉ mở dự án cho chủ sở hữu của nó. Hãy chạy lệnh Clark hiện ra; [Làm việc trên thư mục dự án của bạn khi chạy Docker](#làm-việc-trên-thư-mục-dự-án-của-bạn-khi-chạy-docker) giải thích thêm. |

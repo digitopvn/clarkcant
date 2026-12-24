@@ -36,6 +36,7 @@ import { attachNodeVoice } from "./bootstrap/voice-bootstrap.ts";
 import { attachTerminalGateway } from "./terminal-gateway.ts";
 import { attachApiSocket } from "./api-socket.ts";
 import { decideBind } from "./exposure.ts";
+import { signInCommand } from "./sign-in-command.ts";
 import { servesWebApp } from "./routes/web-app.ts";
 import { type Runtime, type RuntimeOptions, bootRuntime } from "./node.ts";
 import { hostText } from "./host-text.ts";
@@ -547,7 +548,7 @@ async function main(): Promise<void> {
     if (bind.note !== undefined) process.stderr.write(`${bind.note}\n`);
     process.stderr.write(
       servesWebApp()
-        ? "browser access: run `clarkcant web code` on this machine for a single-use sign-in link\n"
+        ? `browser access: for a single-use sign-in link, run in another terminal: ${signInCommand({ ...options, dataDir: services.runtime.dataDir })}\n`
         : "browser access: no web build was found, so this node has no page to open (build apps/web, or set CC_WEB_DIST)\n",
     );
   };

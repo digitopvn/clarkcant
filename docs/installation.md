@@ -139,9 +139,11 @@ and another signed-in browser carries it on.
    | HTTPS in front | `--public-origin https://clark.example.com`, or `CC_PUBLIC_ORIGIN` | TLS ends at a proxy on the server. The proxy has to pass the `Host` header through unchanged, add the browser's address to `X-Forwarded-For`, upgrade WebSockets and not buffer answers. Without `X-Forwarded-For`, a few wrong codes from anyone pause signing in for everyone. Keep the node's own port closed to the network. The [Docker setup with a domain](#vps-with-a-domain-name-and-https) does all of this. |
    | Private network such as a VPN | `--host <the server's address on it> --trusted-network` | The node does not encrypt; the network has to. Browsers allow the microphone and the clipboard button only over HTTPS or on the computer running Clark, so voice needs one of the other two. |
 
-3. On the server, run `clarkcant web code` and open the link it prints in your browser. If the tunnel uses another port
-   on your computer, name the address you will open: `clarkcant web code --origin http://127.0.0.1:9000`. On a private
-   network, tell the command where the node listens: `clarkcant web code --url http://<the server's address on it>:8765`.
+3. On the server, run `pnpm clarkcant web code` in Clark's folder, or `docker compose exec clarkcant clarkcant web code`
+   with Docker, and open the link it prints in your browser. The node prints the full command when it starts. If the
+   tunnel uses another port on your computer, name the address you will open by adding `--origin http://127.0.0.1:9000`.
+   On a private network, tell the command where the node listens by adding
+   `--url http://<the server's address on it>:8765`.
 
 The node refuses to start on any other address and says which of these to use. `--allow-public-bind` starts it all the
 same, for a container whose port is published on loopback; browsers can then sign in only at a loopback address.
@@ -165,8 +167,9 @@ instead of looking on the server. In a longer message it takes the path as one o
 | `clarkcant web revoke <id>` | sign one browser out |
 | `clarkcant web revoke --all` | sign every browser out |
 
-From a checkout, `pnpm clarkcant` runs these. Add the node's `--data-dir`, and `--url` if it does not listen on
-`http://127.0.0.1:8765`.
+From a checkout, `pnpm clarkcant` runs these, in Clark's folder. With Docker, put `docker compose exec clarkcant` in front.
+The command finds a node whose data is in `~/.clarkcant` or in the checkout's own `.data`. For any other, add the node's
+`--data-dir`, and `--url` if it does not listen on `http://127.0.0.1:8765`.
 
 - A browser is signed out after 7 days without use, and after 30 days in any case.
 - Signing a browser out closes what it has open at once: the answer being written, voice and terminals. The work itself
@@ -415,7 +418,7 @@ docker compose up -d
 | `Refusing to bind ...` | The node was given a network address and nothing that protects it. The message lists the options; [Headless server and a browser](#headless-server-and-a-browser) explains them. |
 | The page says Clark doesn't take browsers at this address | The address in the browser is not one the node was started with. Open the declared address, or restart the node with `--public-origin` set to the one you use. |
 | The address answers `NO_WEB_BUILD` | The page has not been built in this checkout: `pnpm run build`, then restart the node. |
-| A code is refused | It was used already, is older than 10 minutes or was mistyped. Get a new one with `clarkcant web code`. |
+| A code is refused | It was used already, is older than 10 minutes or was mistyped. Get a new one with `pnpm clarkcant web code`. |
 | Voice says it needs HTTPS | Browsers give the microphone only to HTTPS pages and to pages on the computer running Clark. Use HTTPS or an SSH tunnel. |
 | Port 8765 is already in use | Find the old process (`lsof -i :8765`, `ss -ltnp`, `netstat -ano` on Windows) and stop it, or change the port during onboarding. |
 | Clark says a project belongs to another user | Git opens a project only for its owner. Run the command Clark shows; [Working on your own project folders in Docker](#working-on-your-own-project-folders-in-docker) explains it. |

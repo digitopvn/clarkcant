@@ -465,8 +465,9 @@ Onboarding/setup checkpoint phải resumable. Đóng app giữa OAuth/key setup 
 
 Trang mở từ một node chỉ cần một thứ trước tiên: mã lấy từ máy đang chạy Clark.
 
-- Một màn hình, một ô nhập, một nút, trên cùng nền với hero. Màn hình nêu lệnh in ra mã (`clarkcant web code`). Liên kết
-  mà lệnh in ra tự đăng nhập, và mã rời khỏi thanh địa chỉ trước khi trang hỏi node bất cứ điều gì.
+- Một màn hình, một ô nhập, một nút, trên cùng nền với hero. Màn hình nêu lệnh in ra mã (`pnpm clarkcant
+  web code`), còn lệnh dành cho Docker nằm sau một câu hỏi. Liên kết mà lệnh in ra tự đăng nhập, và mã rời khỏi thanh địa
+  chỉ trước khi trang hỏi node bất cứ điều gì.
 - Mỗi lần từ chối nói rõ cần làm gì tiếp: mã lạ, đã dùng, hết hạn, thử quá nhiều lần (kèm thời gian chờ), địa chỉ mà node
   không nhận trình duyệt, trang hoặc node quá cũ so với bên kia. Lần thử chưa tới được node nói rõ là mã chưa được dùng.
 - Phiên đăng nhập kết thúc thì nói kết thúc thế nào và giữ lại gì. Nếu chỉ hết hạn, tin nhắn đang viết dở trở lại sau khi
