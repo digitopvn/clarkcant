@@ -442,6 +442,8 @@ export function ConversationComposerBar({
     // The message that asked may still be leaving, with this photo in it. The photo stays open when it has gone.
     if (photo.attachmentId) reopened.set(photo.attachmentId, photo);
     return new Promise((resolve) => {
+      // One that was still waiting is not left without an answer.
+      closedFirst();
       waiting.current = resolve;
       editPhoto(photo, { edits, report: resolve });
     });

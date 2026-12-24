@@ -268,6 +268,21 @@ describe("whether a person's files stay on this machine", () => {
   "do it on this computer",
   "keep the files where they are",
   "chạy trên máy tối nay",
+  "video để ở máy này đâu rồi",
+  "file nằm ở máy này à",
+  "dữ liệu nằm trên máy này đã sao lưu chưa",
+  "để file ở máy này rồi gửi sang máy GPU",
+  "đừng mang hình đi in",
+  "chưa gửi file đi",
+  "leave the file on this computer alone and render the other one",
+  "did you leave the file on this computer",
+  "you can leave the files here when done",
+  "do you process it locally",
+  "if you can't process it locally use the GPU box",
+  "don't put it on another computer screen",
+  "it can't be moved to another computer because it's locked",
+  "there are no uploads",
+  "I see no uploads",
   ])("%s says nothing of the kind", (text) => {
     expect(kept(text)).toBe(false);
   });
