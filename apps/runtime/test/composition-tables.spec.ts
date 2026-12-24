@@ -531,6 +531,30 @@ describe("a value Clark says the person gave", () => {
     expect((await originsOf(place(QUOTES(HOTELS), "msg_after"))).rows.h2).toEqual({ name: "user", price: "user", from: "user" });
   });
 
+  it("does not take the rooms they asked for as the nights, in a new view or a change", async () => {
+    const stay = (messageId: string, rooms: number, nights: number) => place({
+      data: { stays: { rows: [{ id: "s1", name: "Huế", rooms, nights }] } },
+      props: {
+        title: "Chuyến đi", layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: "stays" }] },
+        tables: [{ key: "stays", label: "Chỗ ở", origin: "user", rowId: "id", roles: { label: "name" }, columns: [
+          { key: "name", label: "Nơi ở", type: "text" }, { key: "rooms", label: "Số phòng", type: "number" }, { key: "nights", label: "Số đêm", type: "number" },
+        ] }],
+      },
+    }, messageId);
+    const originsIn = async (instanceId: string) => {
+      const { spec, data } = await live(instanceId);
+      const [table] = deriveTables(spec.data!, data!.document!.tables);
+      return [table?.rows[0]?.origins.rooms, table?.rows[0]?.origins.nights];
+    };
+    said("Đặt giúp mình 2 phòng ở Huế");
+    const instanceId = stay("msg_rooms", 2, 2);
+    expect(await originsIn(instanceId)).toEqual(["user", "assumed"]);
+    const { text } = await tool().execute({ action: "edit", edit: { kind: "set", table: "stays", row: "s1", cells: { nights: 2 }, origin: "user" } });
+    expect(text).toContain("Marked as assumed, because the person did not say it here or in a file they gave: Số đêm.");
+    said("À ở 2 đêm nhé");
+    expect(await originsIn(stay("msg_nights", 2, 2))).toEqual(["user", "user"]);
+  });
+
   it("takes a file they sent as theirs, and nothing a reply, a program or the host wrote", async () => {
     said("Khách sạn Sông Hương 1.200.000 và Bến Xuân 950.000, đến 3/4/2026", { role: "assistant" });
     said("Khách sạn Sông Hương 1.200.000 và Bến Xuân 950.000, đến 3/4/2026", { origin: "mcp" });
