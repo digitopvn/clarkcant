@@ -78,8 +78,9 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   const { conversationId, text, evidence } = input;
   // Taken before anything is read, so whatever comes next, the same answer cannot count twice.
   const question = takeTargetQuestion(conversationId, deps.now);
-  // Only the very next sentence is about what was just done.
-  const done = takeDone(conversationId, deps.now);
+  // Only the very next sentence is about what was just done, and only on the screen that did it: another one has its own steps to take back.
+  const last = takeDone(conversationId, deps.now);
+  const done = evidence === undefined || evidence.snapshot.clientId === last?.clientId ? last?.verb : undefined;
   const describe = describer(deps);
   // Numbers on the screen were put there after whatever was asked before them, so a number is one of these.
   const numbered = evidence?.snapshot.lens === undefined || deps.isCommand(text) ? undefined : byNumber(deps, conversationId, text, evidence, evidence.snapshot.lens);
@@ -336,7 +337,7 @@ function proceed(deps: GroundingDeps, conversationId: string, question: TargetQu
     // SAFETY: each was found on the node's own canvas just now, and the action is checked against the contract again.
     const canvasItemIds = [...new Set(itemIds)] as NonNullable<AppIntent["canvasItemIds"]>;
     const [only] = canvasItemIds;
-    keepDone(conversationId, read.verb, deps.now);
+    keepDone(conversationId, { verb: read.verb, clientId: evidence.snapshot.clientId }, deps.now);
     const instead = question.instead === undefined ? {} : { canvasInstead: question.instead };
     if (read.verb === "open" && canvasItemIds.length === 1 && only !== undefined) return { kind: "intent", intent: { kind: "canvas.focus", canvasItemId: only, ...instead }, marks };
     const kind = read.verb === "remove" ? "canvas.remove" : read.verb === "group" ? "canvas.group" : "canvas.select";

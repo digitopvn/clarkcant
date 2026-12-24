@@ -540,7 +540,7 @@ function requestsIn(tokens: readonly Token[]): TurnWords[] {
  * that names nothing there is never answered with what the person was looking at.
  */
 export const mayMeanScreen = (text: string): boolean =>
-  readTurnWords(text) !== undefined || readTurnRequests(text).length > 0 || readTurnCorrections(text, "remove").length > 0;
+  readTurnWords(text) !== undefined || readTurnRequests(text).length > 0 || readTurnCorrections(text, "remove").length > 0 || takesBackLast(text);
 
 /**
  * A sentence as what to do and what to do it to, without the courtesies around it. `said` is the verb as it was heard,

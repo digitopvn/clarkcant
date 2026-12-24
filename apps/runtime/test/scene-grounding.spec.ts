@@ -228,6 +228,15 @@ describe("what is said right after something was done", () => {
     expect(say(text, after("sea"))).toEqual({ kind: "none" });
   });
 
+  it("is about what was done on the screen it is said at, and not on another one in the same conversation", () => {
+    const elsewhere = (): TurnEvidence => ({ ...after("sea"), snapshot: { ...after("sea").snapshot, clientId: "page_2" } });
+    for (const text of ["à nhầm", "đừng xóa", "à không, cái bên phải", "nhầm, ảnh núi"]) {
+      now = [...TWO];
+      say("xóa ảnh biển", seen(TWO));
+      expect(say(text, elsewhere()).kind, text).not.toBe("intent");
+    }
+  });
+
   it("is about what was just done only in the very next sentence, and for two minutes", () => {
     say("xóa ảnh biển", seen(TWO));
     say("hôm nay trời thế nào", after("sea"));

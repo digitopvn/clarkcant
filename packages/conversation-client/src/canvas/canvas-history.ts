@@ -57,6 +57,8 @@ interface Kept {
   undos: CanvasStep[];
   redos: CanvasStep[];
   renewed: [string, string][];
+  /** Where in `undos` the step is that the last sentence made. */
+  asked?: number;
 }
 
 const sameBox = (item: SceneItem, box: Box): boolean =>
@@ -83,6 +85,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
   let undos: readonly CanvasStep[] = kept?.undos ?? [];
   let redos: readonly CanvasStep[] = kept?.redos ?? [];
   let sceneId = kept?.sceneId;
+  let asked = undos[kept?.asked ?? -1];
   /**
    * What was removed and put back has a new id: the scene never uses the id of a removed item again. Older steps still
    * name the old one, and have to reach the thing it is now.
@@ -114,7 +117,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
   function save(): void {
     try {
       if (undos.length === 0 && redos.length === 0) storage.removeItem(key);
-      else storage.setItem(key, JSON.stringify({ version: VERSION, sceneId: sceneId ?? "", undos: [...undos], redos: [...redos], renewed: [...renewed] } satisfies Kept));
+      else storage.setItem(key, JSON.stringify({ version: VERSION, sceneId: sceneId ?? "", undos: [...undos], redos: [...redos], renewed: [...renewed], ...(asked !== undefined && undos.includes(asked) && { asked: undos.indexOf(asked) }) } satisfies Kept));
     } catch {
       // Full or blocked: it can still be taken back for as long as the page is open.
     }
@@ -325,6 +328,12 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     },
     /** The newest step that can be taken back. */
     latest: (): CanvasStep | undefined => undos.at(-1),
+    /** The step the last sentence made: what "à nhầm, ảnh núi" takes back. Kept with the tab like the steps, so a reload in between loses nothing. */
+    asked: (): CanvasStep | undefined => asked,
+    setAsked(step: CanvasStep | undefined): void {
+      asked = step;
+      save();
+    },
     /** One step taken back by itself, whatever was done after it. */
     undoStep: (step: CanvasStep): HistoryResult => back((other) => other === step),
     undo: (): HistoryResult => back(() => true),
