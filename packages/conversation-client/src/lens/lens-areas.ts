@@ -66,8 +66,8 @@ export function areasIn(root: Element): Map<string, LensArea> {
     if (area === undefined) continue;
     const on = thingAt(element);
     // On the canvas the item is what has the number, for whatever is shown in it.
-    const item = element.closest("[data-canvas-item]");
-    for (const ref of [on?.ref, item === null ? undefined : `item:${item.getAttribute("data-canvas-item") ?? ""}`]) {
+    const item = element.closest("[data-canvas-item],[data-phone-thing]");
+    for (const ref of [on?.ref, item === null ? undefined : `item:${item.getAttribute("data-canvas-item") ?? item.getAttribute("data-phone-thing") ?? ""}`]) {
       const known = ref === undefined ? undefined : found.get(ref);
       if (ref !== undefined && (known === undefined || size(known.seen) < size(area.seen))) found.set(ref, area);
     }

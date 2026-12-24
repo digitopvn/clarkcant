@@ -5,6 +5,7 @@ import { join } from "node:path";
 
 import { expect, test, type Browser, type Page } from "@playwright/test";
 
+import { speak } from "./canvas-bench.ts";
 import { openBench } from "./journeys/release-bench.ts";
 import { rgbaPng } from "../../runtime/src/test-support/fake-image-service.ts";
 import { ORDINARY_USER, startOwnNode, type OwnNode } from "./own-node.ts";
@@ -742,4 +743,64 @@ test("the desktop's README preview shows the photo that was picked on the phone"
   });
   expect(seen, "it is the photo from the phone").toEqual({ ...PHOTO, halves: HALVES });
   await shoot(desktop, "desktop-readme");
+});
+
+type Point = { x: number; y: number };
+const middleOf = async (page: Page, selector: string): Promise<Point> => {
+  const { x, y, width, height } = (await page.locator(selector).first().boundingBox())!;
+  return { x: Math.round(x + width / 2), y: Math.round(y + height / 2) };
+};
+/** One finger that does something else than tap: it goes somewhere, or it stays where it is. */
+async function finger(page: Page, from: Point, { to = from, holdMs = 0 }: { to?: Point; holdMs?: number }): Promise<void> {
+  const input = await page.context().newCDPSession(page);
+  const touch = (type: "touchStart" | "touchMove" | "touchEnd", touchPoints: Point[]): Promise<unknown> => input.send("Input.dispatchTouchEvent", { type, touchPoints });
+  await touch("touchStart", [from]);
+  if (holdMs > 0) await page.waitForTimeout(holdMs);
+  if (to !== from) for (let step = 1; step <= 8; step += 1) await touch("touchMove", [{ x: Math.round(from.x + ((to.x - from.x) * step) / 8), y: Math.round(from.y + ((to.y - from.y) * step) / 8) }]);
+  await touch("touchEnd", []);
+  await input.detach();
+}
+const grouped = async (): Promise<string[]> =>
+  (await api<{ scene: { items: { itemId: string; groupId: string | null }[] } }>("GET", "/workspace")).scene.items.filter((item) => item.groupId !== null).map((item) => item.itemId).toSorted();
+
+test("on the phone, what a finger taps while speaking is what is meant, and a scroll and a long press mean nothing", async ({ browser }) => {
+  const home = await ownNode("phone pointing");
+  const names = ["Ngân sách", "Thực đơn", "Ảnh quán", "Nhân sự", "Khai trương", "Giấy phép", "Nhà cung cấp", "Bảng hiệu", "Lịch thợ", "Vật tư", "Quảng cáo", "Khách mời"];
+  await putNotes(api, ...names.map((name, at) => [`sitem_p${String(at)}`, name, (at % 4) * 300, Math.floor(at / 4) * 220] as const));
+  const { page } = await open(browser, home, "phone");
+  await canvasMark(page).tap();
+  await expect(page.locator("[data-phone-thing]")).toHaveCount(names.length);
+  const row = (id: string): string => `[data-phone-thing="${id}"] button`;
+  const top = async (): Promise<number> => (await page.locator("[data-phone-thing='sitem_p2']").boundingBox())!.y;
+
+  await speak({ node: home, page, api }, "gom hai cái này", 7);
+  await expect(page.locator("[data-phone-thing='sitem_p2']"), "the list is there to point at while the microphone is on").toBeInViewport();
+  const from = await middleOf(page, row("sitem_p2"));
+  const before = await top();
+  await finger(page, from, { to: { x: from.x, y: from.y - 160 } });
+  await expect.poll(async () => before - (await top()), { message: "that scrolled the list" }).toBeGreaterThan(40);
+  await finger(page, await middleOf(page, row("sitem_p4")), { holdMs: 700 });
+  await page.locator(row("sitem_p3")).first().tap();
+  await page.locator(row("sitem_p5")).first().tap();
+  await shoot(page, "phone-pointing");
+  await expect.poll(grouped, { timeout: 20_000 }).toEqual(["sitem_p3", "sitem_p5"]);
+  expect((await sceneNow(api)).items, "nothing else came of it").toHaveLength(names.length);
+});
+
+test("on the tablet, what a finger taps on the canvas while speaking is what is meant, and holding or dragging is not", async ({ browser }) => {
+  const home = await ownNode("tablet pointing");
+  await putNotes(api, ["sitem_budget", "Ngân sách", -300, -210], ["sitem_menu", "Thực đơn", 20, -210], ["sitem_photos", "Ảnh quán", -300, 30], ["sitem_staff", "Nhân sự", 20, 30]);
+  const { page } = await open(browser, home, "tablet");
+  await canvasMark(page).tap();
+  await expect(page.locator("[data-canvas-item]")).toHaveCount(4);
+  await expect(page.locator(".cc-canvas")).toHaveCSS("opacity", "1");
+  await page.locator("[data-canvas-tool='overview']").tap();
+  await speak({ node: home, page, api }, "gom hai cái này", 7);
+  await expect(page.locator(".cc-voice-scrim"), "what is spoken about stays in sight").toHaveAttribute("data-voice-collapsed", "true");
+  await finger(page, await middleOf(page, "[data-canvas-item='sitem_staff']"), { holdMs: 700 });
+  const photos = await middleOf(page, "[data-canvas-item='sitem_photos']");
+  await finger(page, photos, { to: { x: photos.x + 30, y: photos.y + 60 } });
+  for (const id of ["sitem_budget", "sitem_menu"]) await page.locator(`[data-canvas-item="${id}"]`).tap({ position: { x: 60, y: 60 } });
+  await shoot(page, "tablet-pointing");
+  await expect.poll(grouped, { timeout: 20_000 }).toEqual(["sitem_budget", "sitem_menu"]);
 });

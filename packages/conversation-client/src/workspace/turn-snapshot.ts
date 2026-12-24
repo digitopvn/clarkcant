@@ -61,8 +61,10 @@ export function snapshotOf(facts: ScreenFacts): TurnSnapshot | null {
   return parsed.success ? parsed.data : null;
 }
 
-/** Where the canvas is drawn now: its list, or the space, which also holds an item opened from the list. */
+/** Where the canvas is drawn now: its list, or the space, which also holds an item opened from the list. A phone has its own list. */
 export function canvasRoot(state: Pick<CanvasState, "space" | "store">): Element | null {
+  const phone = document.querySelector("[data-phone-work]");
+  if (phone !== null) return phone;
   const list = state.space === "list" && (state.store?.view.focusItemId ?? null) === null;
   return document.querySelector(list ? "[data-canvas-list]" : "[data-canvas-stage]");
 }

@@ -266,6 +266,10 @@ and a narrow window on a desktop stays a desktop.
   not talking to.
 - **A tablet shares its screen** between canvas and chat when it is wide enough, and puts a note beside the item it is
   about.
+- **A finger points while the person speaks,** as a mouse does on a desktop: a tap on a thing of the canvas, or on its row
+  in a phone's list, is what "this one" means. A scroll, a drag, a long press and a second finger point at nothing. The
+  voice view opens as its small bar whenever the canvas is open, also beside the chat, so what is spoken about stays in
+  sight.
 - **Away from the node, a screen shows its last copy** and how old it is, with nothing to approve or start. A note changed
   meanwhile waits in the browser and is checked against the newest version before it is sent; when both changed, both are
   kept until the person chooses.

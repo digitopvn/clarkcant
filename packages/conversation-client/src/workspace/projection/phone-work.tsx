@@ -211,7 +211,8 @@ export function PhoneWork(props: PhoneWorkProps): ReactElement {
           if (shown) controller.leaveFocus();
           else controller.focus(item.itemId);
         }}
-        data={{ "data-phone-thing": item.itemId }}
+        // The revision its words are from, so what is said about it later is not carried out on other words.
+        data={{ "data-phone-thing": item.itemId, "data-semantic-label": title, "data-item-revision": String(item.revision) }}
         title={title}
         about={[wrong ?? lookName(lookOf(item, entry), t), activityOf(entry, t)?.words]}
         badge={<LookIcon look={lookOf(item, entry)} size={18} />}

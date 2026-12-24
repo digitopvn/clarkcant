@@ -264,6 +264,9 @@ nó thành máy tính bảng, và một cửa sổ hẹp trên máy tính vẫn 
 - **Một thông báo chỉ hiện một lần, trên một màn hình,** kể cả khi màn hình đó đã đóng, và không bao giờ phát giọng nói ở
   màn hình mà người dùng không đang nói chuyện.
 - **Máy tính bảng chia màn hình** cho canvas và chat khi đủ rộng, và đặt ghi chú ngay cạnh mục mà ghi chú nói tới.
+- **Chỉ bằng ngón tay trong lúc nói,** như dùng chuột trên máy tính: chạm vào một thứ trên canvas, hoặc vào hàng của nó trong
+  danh sách trên điện thoại, thì "cái này" là thứ đó. Cuộn, kéo, nhấn giữ và ngón tay thứ hai không chỉ vào gì cả. Khi
+  canvas đang mở, kể cả bên cạnh chat, màn hình giọng nói mở ra dưới dạng thanh nhỏ, để thứ đang được nói tới vẫn ở trước mắt.
 - **Khi không gặp được node, màn hình hiện bản cuối cùng** cùng tuổi của bản đó, không có gì để duyệt hay khởi chạy. Ghi chú
   sửa trong lúc ấy chờ trong trình duyệt và được đối chiếu với bản mới nhất trước khi gửi; nếu cả hai bên cùng sửa thì giữ cả
   hai cho tới khi người dùng chọn.
