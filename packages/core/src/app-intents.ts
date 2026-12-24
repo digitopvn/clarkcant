@@ -906,8 +906,10 @@ function accountedFor(bareWords: readonly string[], target: ThemeTarget | undefi
  * unambiguous "chế độ tối" and "nền sáng" forms.
  */
 function colorSchemeOf(spokenWords: readonly string[], bareWords: readonly string[]): ColorScheme | undefined {
-  const dark = spokenWords.includes("tối") || containsAny(bareWords, ["dark", "che do toi", "nen toi"]);
-  const light = spokenWords.includes("sáng") || containsAny(bareWords, ["light", "che do sang", "nen sang"]);
+  // Typed without any marks, a sentence that ends on the word is as clear: nobody stops at "… giao dien toi" meaning "tôi".
+  const unmarked = spokenWords.join(" ") === bareWords.join(" ") ? bareWords.join(" ") : "";
+  const dark = spokenWords.includes("tối") || containsAny(bareWords, ["dark", "che do toi", "nen toi"]) || /(?:sang|giao dien) toi$/.test(unmarked);
+  const light = spokenWords.includes("sáng") || containsAny(bareWords, ["light", "che do sang", "nen sang"]) || /sang(?: giao dien)? sang$/.test(unmarked);
   const system = containsAny(bareWords, ["he thong", "system", "tu dong", "automatic"]);
   const named = [dark ? "dark" : undefined, light ? "light" : undefined, system ? "system" : undefined].filter(
     (scheme): scheme is ColorScheme => scheme !== undefined,
