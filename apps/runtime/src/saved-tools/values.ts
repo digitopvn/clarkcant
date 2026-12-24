@@ -119,12 +119,18 @@ function numberFrom(written: WrittenNumber, decimal: DecimalMark): number | unde
 
 const digitsOf = (written: string): string => written.replace(/e.*$/iu, "").replace(/\D/gu, "").replace(/^0+|0+$/gu, "");
 
-/** Whether a number, written with a dot before its fraction, still has every digit it was written with once it is one. */
+/** Behind the dot of an amount this size, a digit that cannot be held is less than a ten-millionth: `avg()` writes that many. */
+const LONG_FRACTION = /^[-+]?0*\d{1,9}\.\d+$/u;
+
+/**
+ * Whether a number, written with a dot before its fraction, still has every digit that says something once it is one. A
+ * code or a whole amount has to keep them all.
+ */
 export function keepsEveryDigit(written: string): boolean {
   const digits = digitsOf(written);
   const value = Number(written);
   if (digits === "" || !Number.isFinite(value)) return digits === "" && value === 0;
-  return digits.length <= 100 && digitsOf(value.toPrecision(digits.length)) === digits;
+  return LONG_FRACTION.test(written) || (digits.length <= 100 && digitsOf(value.toPrecision(digits.length)) === digits);
 }
 
 /** Whether a cell is a number with more digits than one can hold: an order or an account number, which stays the text it is. */
