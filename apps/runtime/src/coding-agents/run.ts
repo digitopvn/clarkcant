@@ -16,7 +16,7 @@ import { runAgentProcess, runVerdict } from "./agent-process.ts";
 import type { AskingRun, AgentRequests } from "./agent-requests.ts";
 import { cachesOfCopy } from "./copy-caches.ts";
 import type { InstalledAgent } from "./discovery.ts";
-import { inputsFolder, placeInputs, removeLeftInputs, type InputRefusal, type PlacedInputs, type ReadInput, type readInputs } from "./inputs.ts";
+import { contentRefusal, inputsFolder, placeInputs, removeLeftInputs, type InputRefusal, type PlacedInputs, type ReadInput, type readInputs } from "./inputs.ts";
 import { atLeast, type AgentSession, type AgentUsage, type CodingAgentAdapter, type SteerResult } from "./protocol.ts";
 import type { WaitingStart } from "./start.ts";
 import type { CodingAgentWork } from "./task-scope.ts";
@@ -234,8 +234,11 @@ export async function runCodingAgentTask(input: {
     // Looked up now: what was allowed when the person asked says nothing about this moment.
     const read = host.inputs(work.inputs);
     if (!read.ok) return { ...failed("input"), refusal: inputRefusalOf(read.refusal, name) };
-    const secret = read.files.find(({ text, label }) => !mayBeSent("task", [label, ...(text === undefined ? [] : [text])]));
-    if (secret !== undefined) return { ...failed("input"), refusal: inputRefusalOf({ label: secret.label, why: "SECRET" }, name) };
+    for (const file of read.files) {
+      const why = await contentRefusal(file, (text) => mayBeSent("task", [text]), signal);
+      if (signal.aborted) return failed("request-changed");
+      if (why !== undefined) return { ...failed("input"), refusal: inputRefusalOf({ label: file.label, why }, name) };
+    }
     given = { folder: inputsFolder(runId), files: read.files };
   }
   const prompt = patch === undefined ? writePrompt(task.goal, work.continues?.how, given) : reviewPrompt(task.goal, patch, host.reviewLanguage());

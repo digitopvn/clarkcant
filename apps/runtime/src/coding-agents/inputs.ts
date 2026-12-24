@@ -1,9 +1,10 @@
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { setImmediate } from "node:timers/promises";
 
 import {
-  CODING_AGENT_INPUTS_MAX, RESOURCE_REFERENCE_LIMITS, instantSchema, sameReference, useOfReference, workspaceClientIdSchema, conversationIdSchema,
+  ATTACHMENT_LIMITS, CODING_AGENT_INPUTS_MAX, RESOURCE_REFERENCE_LIMITS, instantSchema, sameReference, useOfReference, workspaceClientIdSchema, conversationIdSchema,
   type AttachmentRef, type Instant, type ResourceReference, type ResourceRefusalCode,
 } from "@clarkcant/contracts";
 import type { PointedThing } from "@clarkcant/core";
@@ -16,6 +17,7 @@ import { plainName } from "../delegated-inputs.ts";
 import type { Runtime } from "../node.ts";
 import { referenceLabel } from "../resource-readers.ts";
 import { resourceReferencesOf } from "../resource-references.ts";
+import { textEncodingOf, textPieces } from "../text-pieces.ts";
 import type { CodingAgentWork } from "./task-scope.ts";
 
 /**
@@ -32,7 +34,7 @@ import type { CodingAgentWork } from "./task-scope.ts";
 
 export type AgentInput = NonNullable<CodingAgentWork["inputs"]>[number];
 /** Why one thing could not be handed over. The first eight are the reference's own. */
-export type InputProblem = ResourceRefusalCode | "SECRET" | "NOT_PLACED";
+export type InputProblem = ResourceRefusalCode | "SECRET" | "TOO_LARGE" | "NOT_PLACED";
 export interface InputRefusal {
   label: string;
   why: InputProblem;
@@ -42,8 +44,8 @@ type NodeRuntime = Pick<Runtime, "db" | "identity" | "dataDir">;
 
 /** The kinds this node can turn into a file for an agent to read. */
 const READABLE = new Set(["attachment", "artifact"]);
-/** The most text of one file looked at for a password or a key. */
-const TEXT_BYTES = 256 * 1024;
+/** The longest text that is looked through for a password or a key: the most one attached file can hold. */
+const CHECKED_TEXT_BYTES = ATTACHMENT_LIMITS.maxBytes;
 /** The message itself is where an attachment was pointed at; it does not say which screen it was written on. */
 const FROM_MESSAGE = workspaceClientIdSchema.parse("client_message");
 
@@ -150,8 +152,6 @@ export interface ReadInput {
   /** What it is called in the agent's folder. */
   name: string;
   bytes: Uint8Array;
-  /** Its text, when it is text, for the check of what may be sent. */
-  text: string | undefined;
 }
 
 /** The bytes behind each reference, looked up at this moment and exactly the revision the person meant. */
@@ -165,12 +165,30 @@ export function readInputs(
     if ("why" in found) return { ok: false, refusal: found };
     const bytes = bytesOf(runtime, principalId, input, found.resourceId);
     if (bytes === undefined) return { ok: false, refusal: { label, why: "REFERENCE_GONE" } };
-    const head = bytes.content.subarray(0, TEXT_BYTES);
-    files.push({
-      label, name: plainName(bytes.name, index), bytes: bytes.content, text: head.includes(0) ? undefined : new TextDecoder().decode(head),
-    });
+    files.push({ label, name: plainName(bytes.name, index), bytes: bytes.content });
   }
   return { ok: true, files };
+}
+
+/**
+ * Why a file may not be handed over for what is in it, or undefined when nothing speaks against it.
+ *
+ * All of its text is read, a piece at a time with a pause between, so a long file holds nothing else up. A text longer
+ * than can be read is refused: nobody could say what is in it. A picture or another file that is not text is judged by
+ * its name alone. Ends early when `signal` does, and then says nothing about the file.
+ */
+export async function contentRefusal(
+  { label, bytes }: ReadInput, mayBeSent: (text: string) => boolean, signal: AbortSignal,
+): Promise<Extract<InputProblem, "SECRET" | "TOO_LARGE"> | undefined> {
+  if (!mayBeSent(label)) return "SECRET";
+  if (textEncodingOf(bytes) === undefined) return undefined;
+  if (bytes.byteLength > CHECKED_TEXT_BYTES) return "TOO_LARGE";
+  for (const piece of textPieces(bytes)) {
+    if (!mayBeSent(piece)) return "SECRET";
+    await setImmediate();
+    if (signal.aborted) return undefined;
+  }
+  return undefined;
 }
 
 function bytesOf(

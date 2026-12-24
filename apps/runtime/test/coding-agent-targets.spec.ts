@@ -388,6 +388,15 @@ describe.skipIf(process.platform === "win32")("what a person attached for an age
     expect(node.fake.notes("claude", "launches")).toEqual([]);
   });
 
+  it("is not given to an agent when the key is far into a long text", async () => {
+    const line = "a line of an ordinary log, with nothing in it to hide\n";
+    const file = node.attach("server.log", line.repeat(12_000) + `key = ${"sk-ant-" + "api03-" + "A1b2C3d4".repeat(10)}\n` + line);
+    const taskId = /as (task_agent_[0-9a-f]{64})/u.exec(await node.call(node.say("Have Claude work on Atlas with this", undefined, [file]), onStart(look)))?.[1] ?? "";
+    expect((await node.settled(taskId)).state).toBe("failed");
+    expect(node.said()).toMatch(/“server\.log” (?:có vẻ chứa mật khẩu hoặc khóa|looks like it holds a password or key)/u);
+    expect(node.fake.notes("claude", "launches")).toEqual([]);
+  });
+
   it("goes along when earlier work is gone on from, and a message to a running agent says it did not", async () => {
     const taskId = await node.started("Have Claude work on Atlas", onStart("[[wait here]]"));
     await until("the agent works", () => node.fake.reached("claude", "here"));
