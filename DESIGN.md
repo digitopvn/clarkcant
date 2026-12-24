@@ -956,7 +956,7 @@ once; Clark does the rest, with what is on the canvas in front of it.
 - **A pinned thing keeps its place and size.** Clark says so when it is the one that was named, and leaves it out when
   everything was meant.
 - **Only for the person who is here.** Background work, a button in a widget, another computer, a program and a coding agent
-  cannot have the canvas changed this way. What is written in things on the canvas is never a request.
+  cannot have the canvas changed this way, also not by getting a yes to a question first. What is written in things on the canvas is never a request.
 
 ---
 

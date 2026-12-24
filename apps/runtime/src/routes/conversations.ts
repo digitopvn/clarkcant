@@ -748,6 +748,42 @@ export function interactionDepsFor(
 }
 
 /**
+ * Whether the turn that asked this question was the person's own: the message before it came from their page or voice,
+ * or was itself their answer to a question of such a turn. A widget's button, a program, an automation or a channel can
+ * make Clark ask something, and a "yes" to that does not make the rest of its request theirs.
+ */
+function askedByPerson(services: Pick<NodeServices, "runtime">, conversationId: string, questionId: string): boolean {
+  // SAFETY: stored messages are the node's own writes; only their role, surface, origin and block names are read.
+  const messages = latestMessages(services.runtime.db, conversationId, OPEN_ITEM_MESSAGES) as unknown as MessageRecord[];
+  const answeredIn = (message: MessageRecord): string | undefined => {
+    for (const block of message.blocks) {
+      if (block.type !== "tool-activity" || block.name !== "ask_user_question" || block.args.decision !== "answered") continue;
+      if (typeof block.args.questionId === "string") return block.args.questionId;
+    }
+    return undefined;
+  };
+  let id = questionId;
+  let at = messages.findIndex((message) => message.blocks.some((block) => block.type === "question-card" && block.questionId === id));
+  for (;;) {
+    if (at < 0) return false;
+    let from = at - 1;
+    while (from >= 0 && messages[from]?.role !== "user") from -= 1;
+    const asked = messages[from];
+    if (asked === undefined || asked.origin !== "person") return false;
+    if (asked.surface !== undefined) return true;
+    // No surface: a widget's button, or the message the host wrote out for an answer. Only the latter follows a record.
+    let before = from - 1;
+    let earlier: string | undefined;
+    while (before >= 0 && messages[before]?.role !== "user" && (earlier = answeredIn(messages[before]!)) === undefined) before -= 1;
+    if (earlier === undefined) return false;
+    id = earlier;
+    const card = messages.findIndex((message) => message.blocks.some((block) => block.type === "question-card" && block.questionId === id));
+    // Each step goes further back, so this ends.
+    at = card < from ? card : -1;
+  }
+}
+
+/**
  * Record an answer and open the turn it starts.
  *
  * One function, called by the HTTP route and by the voice session, because "voice and a click mean the same thing"
@@ -825,8 +861,9 @@ export async function answerQuestionForNode(
       : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,
     origin: input.origin ?? "person",
+    // Answering carries on the turn that asked, so it is only the person's own turn when that one was.
+    ...(askedByPerson(services, input.conversationId, input.questionId) ? { answersQuestion: true as const } : {}),
     ...(input.onAppIntent && {
-      answersQuestion: true as const,
       emit: (event) => {
         if (event.type === "host-control") input.onAppIntent?.(event.decision);
       },

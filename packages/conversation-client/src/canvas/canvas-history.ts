@@ -180,6 +180,9 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
   function putBack(items: readonly SceneItem[], titles: Titles): boolean {
     const groups = new Map<GroupId, ItemId[]>();
     let done = false;
+    const back: SceneItem[] = [];
+    const lowest = Math.min(...items.map((item) => item.z));
+    const above = (scene()?.items ?? []).filter((item) => item.z > lowest);
     // From the back to the front, so what lay on top of another does so again.
     for (const item of [...items].sort((a, b) => a.z - b.z)) {
       const { itemId } = item;
@@ -195,10 +198,15 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
       });
       if (!sent.ok) break;
       done = true;
+      back.push(item);
       if (item.pinned) send({ type: "item.pin", itemId, pinned: true });
       if (item.groupId !== null) groups.set(item.groupId, [...(groups.get(item.groupId) ?? []), itemId]);
     }
     for (const [groupId, itemIds] of groups) groupAgain(groupId, itemIds, titles);
+    // They come back on top. What lay above one of them goes above it again.
+    if (done && above.length > 0) {
+      for (const { itemId } of [...above, ...back].sort((a, b) => a.z - b.z)) send({ type: "item.reorder", itemId, to: "front" });
+    }
     return done;
   }
 
@@ -347,7 +355,8 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     if (step === undefined) return "nothing";
     unsent = false;
     const next = act(step);
-    if (next === undefined && unsent) return "kept";
+    // Also when part of it went: the whole step stays, and doing it again skips what is already done.
+    if (unsent) return "kept";
     moved(steps.filter((other) => other !== step), next);
     return next === undefined ? "changed-since" : "done";
   }

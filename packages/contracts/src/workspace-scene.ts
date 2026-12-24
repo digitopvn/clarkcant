@@ -468,6 +468,11 @@ function addItem(
   const again = command.again === true;
   // Back already is what was asked for.
   if (again && work.items.has(command.itemId)) return;
+  const taken = work.removedItems.get(command.itemId);
+  // The id goes on meaning what it meant, so it cannot come back as something else.
+  if (again && taken !== undefined && !sameValue(taken.item.target, command.target)) {
+    throw new Refusal("ITEM_EXISTS", "an item by that id was something else");
+  }
   if (!again && (work.items.has(command.itemId) || work.removedItems.has(command.itemId))) {
     throw new Refusal("ITEM_EXISTS", "an item by that id is, or was, on this scene");
   }

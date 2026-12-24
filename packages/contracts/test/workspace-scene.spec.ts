@@ -318,6 +318,7 @@ describe("taking an item away", () => {
     expect(grouped.state.groups.get("sgrp_1")).toMatchObject({ title: "Week" });
 
     expect(apply(back.state, add("a", { title: "Other", again: true })).outcome, "it is there already").toMatchObject({ status: "applied", changed: false });
+    expect(apply(gone, add("a", { target: { kind: "widget", nodeId: "node_1", instanceId: "winst_other", conversationId: "conv_1" } as never, again: true })).outcome, "the id goes on meaning what it meant").toMatchObject({ status: "rejected", code: "ITEM_EXISTS" });
     expect(apply(EMPTY_SCENE, add("b", { again: true })).state.items.size, "a node that no longer remembers it takes it all the same").toBe(1);
   });
 

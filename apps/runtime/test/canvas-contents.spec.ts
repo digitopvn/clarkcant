@@ -475,6 +475,9 @@ describe("the agent and the canvas", () => {
     refuses(/Step 1 \(move\): .*needs a side/, { do: "move", items: ["sitem_sea"] });
     refuses(/Step 1 \(erase\)/, { do: "erase", items: ["sitem_sea"] });
     refuses(/canvasSteps/);
+    // A name for several things is not one of them.
+    refuses(/"all" is several things[\s\S]*sitem_prices/, { do: "rename", item: "all", name: "Một" });
+    refuses(/"sgrp_trip" is several things/, { do: "open", item: "sgrp_trip" });
     // Unpinned first, it can move; and "everything" is everything that can.
     expect(change({ do: "unpin", items: ["sitem_note"] }, { do: "move", items: ["sitem_note"], to: "left" }).steps).toHaveLength(2);
     expect(change({ do: "move", items: ["all"], to: "up" }).steps).toEqual([{ do: "move", items: ["sitem_sea", "sitem_hill", "sitem_prices"], to: "up" }]);

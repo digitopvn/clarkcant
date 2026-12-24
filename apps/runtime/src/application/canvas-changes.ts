@@ -75,9 +75,13 @@ export function resolveCanvasChange(deps: CanvasIntentDeps, asked: unknown): Can
       said.items = [...new Set(found.flatMap((ids) => ids ?? []))].filter((id) => !without.has(id));
       if ((said.items as string[]).length === 0) return refused(there.size === 0 ? "There is nothing on the canvas." : `${where}: that leaves nothing to do it to.`);
     }
+    // A name for several things is not one of them. Only a group is renamed as itself.
+    const renamesGroup = said.do === "rename" && [...there.values()].some(({ groupId }) => groupId === idOf(said.item));
+    const many = [said.do === "note" || renamesGroup ? undefined : said.item, said.beside].find((value) => (standsFor(value)?.length ?? 0) > 1);
+    if (many !== undefined) return refused(`${where}: ${JSON.stringify(many).slice(0, 200)} is several things, and this takes one. ${list()}`);
     if (said.do === "note") said.item = `sitem_${randomUUID().replaceAll("-", "")}`;
     // A group is renamed by its own id. Anything else is done to things.
-    else if (said.item !== undefined) said.item = said.do === "rename" && [...there.values()].some(({ groupId }) => groupId === idOf(said.item)) ? idOf(said.item) : one(said.item);
+    else if (said.item !== undefined) said.item = renamesGroup ? idOf(said.item) : one(said.item);
     if (said.beside !== undefined) said.beside = one(said.beside);
 
     const parsed = canvasChangeStepSchema.safeParse(said);

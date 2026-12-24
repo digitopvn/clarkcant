@@ -8,6 +8,7 @@ import { allRows, createConversation } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayResponse } from "../src/gateway.ts";
+import { answerSpokenQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { createQuestion } from "../src/interactions.ts";
 import { listMemories, rememberMemory } from "../src/memory.ts";
 import { interactionDepsFor } from "../src/routes/conversations.ts";
@@ -265,6 +266,7 @@ describe("a typed sentence that points at the screen", () => {
 });
 
 describe("a request for the canvas that is Clark's to carry out", () => {
+  const PERSONS = { "x-clarkcant-surface": "composer" };
   let said = "";
   /** Clark is scripted; the tool it calls and who it may do that for are the product's. */
   beforeEach(() => {
@@ -314,7 +316,9 @@ describe("a request for the canvas that is Clark's to carry out", () => {
     const scripted = services.conductor.respondWithModel;
     // Clark knows what it asked about, so the choice is enough to finish the request.
     services.conductor.respondWithModel = async (input) => (scripted as NonNullable<typeof scripted>)({ ...input, text: "xóa hết mọi thứ trên canvas" });
-    const answer = async (headers?: Record<string, string>): Promise<Record<string, unknown>> => {
+    const answer = async (headers?: Record<string, string>, asker: Record<string, string> | null = PERSONS): Promise<Record<string, unknown>> => {
+      // What the turn that asks was sent, the way it arrives.
+      if (asker !== null) await type("xóa ghi chú đi", undefined, {}, asker);
       const asked = createQuestion(interactionDepsFor(services, TALK), { question: "Bạn muốn xóa ghi chú nào?", kind: "single-choice", options: [{ id: "one", label: "Ghi chú họp" }, { id: "both", label: "Cả hai" }] });
       if (!asked.ok) throw new Error("test setup: the question was not created");
       const { status, body } = await call("POST", `/conversations/${TALK}/questions/${asked.interaction.questionId}/answer`, { optionIds: ["both"] }, headers);
@@ -322,9 +326,41 @@ describe("a request for the canvas that is Clark's to carry out", () => {
       return body as Record<string, unknown>;
     };
     expect(await answer()).toMatchObject({ hostControl: [{ kind: "intent", intent: { kind: "canvas.change", canvasSteps: [{ do: "remove", items: ["sitem_one", "sitem_two"] }] } }] });
+    // Asked while carrying on from the person's own answer: still theirs.
+    expect(await answer(undefined, null)).toHaveProperty("hostControl");
     // Nothing has run by the time Clark answers, and it does not say that it has.
     expect(said).toMatch(/chưa xác nhận được/);
     expect(await answer({ "x-clarkcant-surface": "mcp" })).not.toHaveProperty("hostControl");
+  });
+
+  it("does not take a yes to a question a program's request raised as the person asking for all of it", async () => {
+    await canvas(["one", "Ghi chú họp", 0, 0]);
+    await type("hỏi rồi xóa hết", undefined, {}, { "x-clarkcant-surface": "mcp" });
+    const asked = createQuestion(interactionDepsFor(services, TALK), { question: "Tiếp tục chứ?", kind: "confirm" });
+    if (!asked.ok) throw new Error("test setup: the question was not created");
+    const scripted = services.conductor.respondWithModel as NonNullable<typeof services.conductor.respondWithModel>;
+    services.conductor.respondWithModel = async (input) => scripted({ ...input, text: "xóa hết mọi thứ trên canvas" });
+    const { body } = await call("POST", `/conversations/${TALK}/questions/${asked.interaction.questionId}/answer`, { confirmed: true }, PERSONS);
+    expect(body).not.toHaveProperty("hostControl");
+    expect(said).toMatch(/chưa thay đổi gì/);
+  });
+
+  it("carries on with it on the screen a spoken answer came from", async () => {
+    await canvas(["one", "Ghi chú họp", 0, 0]);
+    await type("xóa ghi chú đi");
+    const asked = createQuestion(interactionDepsFor(services, TALK), { question: "Bạn chắc chứ?", kind: "confirm" });
+    if (!asked.ok) throw new Error("test setup: the question was not created");
+    const scripted = services.conductor.respondWithModel as NonNullable<typeof services.conductor.respondWithModel>;
+    services.conductor.respondWithModel = async (input) => scripted({ ...input, text: "xóa hết mọi thứ trên canvas" });
+    const sent: unknown[] = [];
+    await answerSpokenQuestion(services, {
+      conversationId: TALK as never, questionId: asked.interaction.questionId, confirmed: true, commandLimit: { forbidden: false },
+      onAppIntent: (decision) => {
+        sent.push(decision);
+        services.hostControl.settle((decision as { controlId: string }).controlId, { ran: true, say: "Xong." });
+      },
+    });
+    expect(sent).toMatchObject([{ intent: { kind: "canvas.change", canvasSteps: [{ do: "remove", items: ["sitem_one"] }] } }]);
   });
 
   it("changes nothing for a program, though it holds the same key", async () => {

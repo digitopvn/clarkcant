@@ -532,6 +532,41 @@ describe("what Clark is asked to do on the canvas", () => {
     expect(on.items()).toEqual([]);
   });
 
+  it("puts back what was removed under whatever lay above it", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba", "Bốn");
+    const order = () => [...on.items()].sort((a, b) => a.z - b.z).map((item) => item.title);
+    on.canvas.remove([on.titled("Một").itemId, on.titled("Ba").itemId]);
+    await on.synced();
+    on.canvas.undo();
+    expect(order()).toEqual(["Một", "Hai", "Ba", "Bốn"]);
+    await on.synced();
+    expect(order()).toEqual(["Một", "Hai", "Ba", "Bốn"]);
+    expect(on.canvas.getState().store?.refused).toEqual([]);
+  });
+
+  it("keeps the whole removal to take back again when only part of it could be sent back", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba", "Khác");
+    const other = on.titled("Khác").itemId;
+    const gone = ["Một", "Hai", "Ba"].map((title) => on.titled(title).itemId);
+    on.wire.online = false;
+    // Fill what may wait for the node, so that the removal fits and only one thing fits back.
+    for (let at = 0; (on.canvas.getState().store?.unsent ?? 0) < 996; at += 1) {
+      if (at % 2 === 0) on.canvas.group([other], { rename: false });
+      else on.canvas.ungroup([other]);
+    }
+    on.canvas.remove(gone);
+    on.canvas.undo();
+    expect(on.items()).toHaveLength(2);
+    on.wire.online = true;
+    on.canvas.refresh();
+    await on.synced();
+    on.canvas.undo();
+    await on.synced();
+    expect(on.items().map((item) => item.title).sort()).toEqual(["Ba", "Hai", "Khác", "Một"]);
+  }, 240_000);
+
   it("does several kinds of things in the order they were asked for, as one step, and tells all of it once", async () => {
     const on = await opened();
     await withNotes(on, "Bảng giá", "Ảnh núi", "Ảnh biển", "Nháp");

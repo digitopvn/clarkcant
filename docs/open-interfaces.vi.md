@@ -374,7 +374,8 @@ không bị dời hay đổi kích thước, trừ khi một bước trước đ
 **Ai yêu cầu được.** Không việc nào ở đây chờ xác nhận, vì hoàn tác một lần là xong. Do đó danh sách, cùng `canvas.undo`
 và `canvas.redo` của Clark (cái nào cũng có thể lấy mất đồ), chỉ được thực hiện trong lượt do con người bắt đầu ngay trên node này: gõ trong ứng dụng, nói, hoặc trả lời một câu hỏi của Clark.
 `control_app` từ chối trong lượt của việc chạy nền, của nút trong một widget, của máy đã ghép đôi, của chương trình dùng API
-hoặc MCP, và của coding agent. `POST /app-intents` không nhận `canvasSteps` từ bất kỳ ai. Nhật ký kiểm tra ghi lại loại bước
+hoặc MCP, và của coding agent. Câu trả lời chỉ được tính khi lượt đã hỏi câu đó cũng do con người bắt đầu: đồng ý với
+một câu hỏi phát sinh từ các lượt kể trên không cho chúng thêm quyền gì. `POST /app-intents` không nhận `canvasSteps` từ bất kỳ ai. Nhật ký kiểm tra ghi lại loại bước
 nào đã làm với mục nào, không ghi tên hay lời trong ghi chú.
 
 `POST /conversations/:id/questions/:questionId/answer` đưa cho ứng dụng những gì Clark yêu cầu màn hình làm khi tiếp tục

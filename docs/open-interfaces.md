@@ -368,7 +368,8 @@ comes back to Clark in words, and “undo” or “hoàn tác” within two minu
 `canvas.redo` (either of which can take things away), are therefore only carried out in a
 turn that a person started on this node, by typing in the app, by speaking or by answering a question of Clark's.
 `control_app` refuses it in a turn of background work, of a widget's button, of a paired computer, of a program that uses
-the API or MCP, and of a coding agent. `POST /app-intents` takes no `canvasSteps` from anyone. The audit keeps which kinds of
+the API or MCP, and of a coding agent. An answer counts only when the turn that asked the question was one a person
+started: a yes to a question raised by one of those turns gives them nothing more. `POST /app-intents` takes no `canvasSteps` from anyone. The audit keeps which kinds of
 step were done to which items, without names or the words of a note.
 
 `POST /conversations/:id/questions/:questionId/answer` hands the app what Clark asked of the screen while it carried on, as
