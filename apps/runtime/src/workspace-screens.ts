@@ -26,8 +26,13 @@ interface Held {
   movedTo: ScreenAnswer["movedTo"];
 }
 
+/** As many notices as anybody still asks about: a screen asks again for a little over a minute. */
+const TOLD_MAX = 512;
+
 export function createScreens(): Screens {
   const held = new Map<string, Held>();
+  /** Which screen each notice was given to. It outlives the screen: what was shown there is not shown again elsewhere. */
+  const toldBy = new Map<string, string>();
 
   const talks = (screen: Held, now: number): boolean => screen.report.voice && now - screen.seen < SCREEN_LIMITS.voiceGoneMs;
   const isAt = (screen: Held, now: number): boolean => screen.report.attended && now - screen.seen < SCREEN_LIMITS.attendedGoneMs;
@@ -69,12 +74,21 @@ export function createScreens(): Screens {
     return { v: 1, others, tells: teller(now) === clientId, movedTo: held.get(clientId)?.movedTo ?? null };
   }
 
+  function give(clientId: string, notices: readonly string[], tells: boolean): string[] {
+    const told = notices.filter((notice) => (toldBy.get(notice) ?? clientId) !== clientId);
+    if (tells) for (const notice of notices) if (!toldBy.has(notice)) toldBy.set(notice, clientId);
+    for (const notice of [...toldBy.keys()].slice(0, Math.max(0, toldBy.size - TOLD_MAX))) toldBy.delete(notice);
+    return told;
+  }
+
   return {
-    report(clientId, report, at) {
+    report(clientId, { notices = [], ...report }, at) {
       const now = Date.parse(at);
       const before = held.get(clientId);
-      // A page nobody has heard of does not open with its microphone on: this one was asleep until it was forgotten.
-      const awoke = before === undefined && report.voice ? [...held.values()].find((other) => talks(other, now)) : undefined;
+      // A microphone newly on, without the person having said "here", does not take the talk from the screen that has it: the
+      // press was made before that page had heard of the other, or the computer slept until it was forgotten.
+      const opened = report.voice && before?.report.voice !== true;
+      const there = opened && before?.taking !== true ? [...held].find(([id, other]) => id !== clientId && talks(other, now))?.[1] : undefined;
       const screen: Held = {
         report,
         seen: now,
@@ -82,13 +96,14 @@ export function createScreens(): Screens {
         // Having the microphone is what it was waiting for.
         taking: before?.taking === true && !report.voice,
         // Told until it has let go, however many answers were lost on the way.
-        movedTo: before !== undefined && (before.report.voice ? report.voice : !report.voice) ? before.movedTo : awoke === undefined ? null : { shape: awoke.report.shape, at },
+        movedTo: before !== undefined && (before.report.voice ? report.voice : !report.voice) ? before.movedTo : there === undefined ? null : { shape: there.report.shape, at },
       };
       held.set(clientId, screen);
-      // Two screens that opened the microphone at once: the later press is the one the person means.
-      if (report.voice && before?.report.voice !== true && awoke === undefined) sendAway(clientId, report.shape, at);
+      // It has the talk now: one that still waits for it, or fell silent with its microphone on, lets go.
+      if (opened && there === undefined) sendAway(clientId, report.shape, at);
       forget(now);
-      return answer(clientId, now);
+      const said = answer(clientId, now);
+      return { ...said, told: give(clientId, notices, said.tells) };
     },
     takeOver(clientId, shape, at) {
       const now = Date.parse(at);

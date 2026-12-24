@@ -5,7 +5,21 @@ import type { PhotoEditIntent } from "@clarkcant/contracts";
 import type { GatewayClient } from "./api.ts";
 import { useT } from "./i18n/locale-context.tsx";
 
-export type PhotoVoiceClient = Pick<GatewayClient, "openVoiceSession">;
+/** False when the photo has been closed since it was asked for. */
+type OpenPhotoMicrophone = () => boolean;
+
+/** The photo's microphone while it is on, for whoever has to close it because the person goes on talking on another screen. */
+export interface PhotoMicrophone {
+  stop: () => void;
+  /** Opens it again when the person comes back. */
+  again: OpenPhotoMicrophone;
+}
+
+export interface PhotoVoiceClient extends Pick<GatewayClient, "openVoiceSession"> {
+  /** Opens the microphone, unless another screen has the talk: then the person is asked first. */
+  talk: (open: OpenPhotoMicrophone) => void;
+  onMicrophone: (microphone: PhotoMicrophone | undefined) => void;
+}
 
 /** The revision lives only for this gesture. Aborting also stops an already-open photo microphone. */
 export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit: PhotoEditIntent) => string) {
@@ -19,20 +33,23 @@ export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit
     setMessage("");
   };
 
+  /** The photo that is open, and nothing once it was closed. */
+  const current = useRef<PhotoVoiceClient | undefined>(undefined);
   useLayoutEffect(() => {
+    current.current = client;
     const hide = () => {
       if (document.hidden) active.current?.abort();
     };
     document.addEventListener("visibilitychange", hide);
     return () => {
       document.removeEventListener("visibilitychange", hide);
+      current.current = undefined;
       active.current?.abort();
     };
   }, [client]);
 
-  const toggle = async () => {
-    if (active.current) return stop();
-    if (!client || document.hidden) return;
+  const open = async () => {
+    if (active.current || !client || document.hidden) return;
     const controller = new AbortController();
     active.current = controller;
     const { signal } = controller;
@@ -47,11 +64,13 @@ export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit
     signal.addEventListener("abort", () => {
       window.clearTimeout(timeout);
       active.current = undefined;
+      client.onMicrophone(undefined);
       setPhase("idle");
       setMessage("");
     }, { once: true });
     setPhase("opening");
     setMessage("");
+    client.onMicrophone({ stop: () => controller.abort(), again });
     try {
       await client.openVoiceSession({
         signal,
@@ -76,6 +95,15 @@ export function usePhotoVoice(client: PhotoVoiceClient | undefined, apply: (edit
     } catch {
       fail();
     }
+  };
+  const again: OpenPhotoMicrophone = () => {
+    if (current.current !== client) return false;
+    void open();
+    return true;
+  };
+  const toggle = () => {
+    if (active.current) stop();
+    else client?.talk(again);
   };
   return { phase, message, toggle, stop };
 }

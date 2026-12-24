@@ -221,12 +221,15 @@ công bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` khi hiện được phép dùng cho thao tác đó |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; tham chiếu không còn hết hạn |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
-| PUT | `/workspace/screens/{clientId}` | `{ v: 1, shape, attended, conversationId, voice, notifies }` → `{ v: 1, others, tells, movedTo }`. Trang đang mở thỉnh thoảng báo mình đang làm gì và nhận lại các màn hình khác của người dùng đang làm gì. |
+| PUT | `/workspace/screens/{clientId}` | `{ v: 1, shape, attended, conversationId, voice, notifies, notices? }` → `{ v: 1, others, tells, told, movedTo }`. Trang đang mở thỉnh thoảng báo mình đang làm gì và nhận lại các màn hình khác của người dùng đang làm gì. |
 | POST | `/workspace/screens/{clientId}/take-over` | `{ v: 1, shape }` → cùng câu trả lời như trên. Người dùng nói tiếp ở đây; màn hình đang giữ micro được báo qua `movedTo` và nhả micro ra. |
 | DELETE | `/workspace/screens/{clientId}` | Trang đã đóng. |
 
 **Màn hình.** `shape` là `phone`, `tablet` hoặc `desktop`. `tells` chỉ đúng trên nhiều nhất một màn hình: màn hình hiện thông
-báo vừa tới. Đây là thông tin hiện diện, chỉ giữ trong bộ nhớ và bị quên 75 giây sau khi trang ngừng báo; sau 15 giây nó không
+báo vừa tới. `notices` nêu tên những thông báo vừa tới ở đó, và `told` trả lại những cái mà màn hình khác đã hiện, kể cả khi
+màn hình đó đã đóng. Node cũ không trả `told` và không nhận `notices`. `voice` đúng khi ở đó đang có cuộc nói chuyện, kể cả
+lúc tắt micro. `PUT` không bao giờ giành cuộc nói chuyện: nếu nó bật `voice` khi màn hình khác đang giữ, câu trả lời nêu
+màn hình đó trong `movedTo`. Chỉ `take-over` mới chuyển. Đây là thông tin hiện diện, chỉ giữ trong bộ nhớ và bị quên 75 giây sau khi trang ngừng báo; sau 15 giây nó không
 còn được coi là màn hình người dùng đang ở đó, nên một trang bị tắt đột ngột chỉ làm thông báo tới muộn chứ không làm mất. Nó không bắt đầu
 lượt nào, không duyệt gì và không mang vị trí, độ phóng hay lựa chọn. Chỉ màn hình của người dùng mới dùng được:
 các [bề mặt máy](#mcp) bị từ chối với `403 PERSON_ONLY`. Nội dung gửi nằm trong
@@ -518,7 +521,7 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   mỗi khi số mục trong khay ngữ cảnh thay đổi. Máy chỉ dùng con số này để phân biệt “bỏ ảnh thứ hai” nói về khay với
   lời nói thường. Với phiên mở kèm `attachmentSelection`, thêm `attachmentIds`: chúng thay các tệp mà yêu cầu tiếp theo
   mang theo. Micro thường không bao giờ nhận thêm tệp theo cách này. Tin nhắn gõ và `POST /app-intents` mang cùng con số
-  đó trong `trayItems`.
+  đó trong `trayItems`. Lệnh có `trayNumbered: true` khi vị trí được nói bằng số vẽ trên mục, “ảnh 2”.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.

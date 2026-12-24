@@ -30,6 +30,7 @@ import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
 import { DotGrid } from "./dot-grid.tsx";
+import { returnFocusTarget } from "./Modal.tsx";
 import { ConversationHeader, SettingsButton } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
 import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
@@ -54,6 +55,7 @@ import { useConnectionStatus } from "./use-connection-status.ts";
 import { ConnectionNotice } from "./connection-notice.tsx";
 import { useActiveModel } from "./use-active-model.ts";
 import { useModelAlias } from "./use-model-alias.ts";
+import type { PhotoMicrophone, PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useDynamicSuggestions } from "./use-dynamic-suggestions.ts";
 import { useInputModalityState } from "./use-input-modality-state.ts";
 import { usePolicyModeState } from "./use-policy-mode-state.ts";
@@ -480,16 +482,44 @@ export function Conversation({
 
   /** Whether a notice could be shown outside this page, kept by the hook that shows them. */
   const canNotify = useRef(false);
+  /** The voice view is open and its session failed or ended, so the person is not talking here. */
+  const [voiceOver, setVoiceOver] = useState(false);
+  /** The microphone of the photo editor, which is a talk like any other. */
+  const [photoMicrophone, setPhotoMicrophone] = useState<PhotoMicrophone>();
+  /** The one that was closed because the person went on elsewhere: "go on here" is about that photo, while it is open. */
+  const photoLeft = useRef<PhotoMicrophone>(undefined);
   const screens = useScreens({
     client,
     clientId: canvas.clientId,
     conversationId,
-    voice: voiceOpen || voiceOpening,
+    voice: voiceOpening || (voiceOpen && !voiceOver) || photoMicrophone !== undefined,
     canNotify,
-    onLetGo: () => setVoiceOpen(false),
-    open: openVoice,
+    onLetGo: () => {
+      photoLeft.current = photoMicrophone;
+      photoMicrophone?.stop();
+      setVoiceOpen(false);
+    },
+    open: () => (photoLeft.current?.again() === true ? undefined : openVoice()),
   });
   const { talk } = screens;
+  const askFirst = (open: () => void): void => void talk(open);
+  /** Where the keyboard was when the person asked to talk. It goes back there, unless they chose to type instead. */
+  const talkedFrom = useRef<Element | null>(null);
+  const talkFromHere: typeof talk = (open) => {
+    if (!voiceOpen) talkedFrom.current = document.activeElement;
+    return talk(open);
+  };
+  const talked = useRef(false);
+  useEffect(() => {
+    if (talked.current && !voiceOpen && document.activeElement === document.body) returnFocusTarget(talkedFrom.current)?.focus({ preventScroll: true });
+    talked.current = voiceOpen;
+  }, [voiceOpen]);
+  const openVoiceNow = useRef(openVoice);
+  openVoiceNow.current = openVoice;
+  const photoVoice = useMemo<PhotoVoiceClient>(
+    () => ({ openVoiceSession: (options) => client.openVoiceSession(options), talk: (open) => void talk(() => (open() ? undefined : openVoiceNow.current())), onMicrophone: setPhotoMicrophone }),
+    [client, talk],
+  );
   closeVoice.current = () => setVoiceOpen(false);
   pickingFiles.current = selectedFiles?.pickWhileSpeaking === true ? selectedFiles.chipIds : [];
   /*
@@ -556,6 +586,12 @@ export function Conversation({
   }, [followsBottomNow, live, pendingUser, scroller, timeline, voiceReply]);
 
   const desktop = useDesktopWindow();
+  const askedAbout = screens.asking;
+  const { ask: askWindow, collapsed: windowCollapsed } = desktop;
+  useEffect(() => {
+    // The small Orb window has no room for a question, and a press that shows nothing looks like one that did nothing.
+    if (askedAbout !== undefined && windowCollapsed) askWindow({ type: "expand" });
+  }, [askWindow, askedAbout, windowCollapsed]);
   const orbSettings = useRef<HTMLButtonElement>(null);
   const [settingsVoiceHost, setSettingsVoiceHost] = useState<HTMLDivElement | null>(null);
   const switchGuard = {
@@ -590,7 +626,7 @@ export function Conversation({
     // typed command, or the main agent's `control_app` - ensures a conversation exists first exactly as
     // clicking the button does. A surface that could not open is a failed run, not a done one.
     openVoice: async () => {
-      const failed = await talk(openVoice);
+      const failed = await talkFromHere(openVoice);
       if (failed !== undefined) throw new Error(failed);
     },
     // "Dừng lại", typed or said, reaches the same call as the Stop button.
@@ -706,7 +742,7 @@ export function Conversation({
 
   const agentState = agentStateFrom({
     failed: error !== undefined,
-    listening: voiceOpen,
+    listening,
     busy,
     tooling: live.some((segment) => segment.kind === "tool"),
     responding: live.some((segment) => segment.kind === "text" || segment.kind === "reasoning"),
@@ -1031,6 +1067,7 @@ export function Conversation({
           setDragging={setDragging}
           addFiles={addFiles}
           chips={chips}
+          chipNumber={contextTray.numberOf}
           chipsKept={chipsKept}
           onMoveChip={selectedFiles === undefined ? (id, by) => dispatchChips({ type: "move", id, by }) : undefined}
           onPinChip={(id, pinned) => void pressTray({ kind: pinned ? "tray.pin" : "tray.unpin", key: id })}
@@ -1061,11 +1098,11 @@ export function Conversation({
             // on an empty draft and would otherwise leave focus on a control that does nothing.
             composerInput.current?.focus();
           }}
-          onOpenVoice={() => void talk(openVoice)}
-          onOpenVoiceWithFiles={(files) => void talk(() => openVoiceWithFiles(files))}
-          onOpenVoiceWithProject={() => void talk(openVoiceWithProject)}
+          onOpenVoice={() => void talkFromHere(openVoice)}
+          onOpenVoiceWithFiles={(files) => void talkFromHere(() => openVoiceWithFiles(files))}
+          onOpenVoiceWithProject={() => void talkFromHere(openVoiceWithProject)}
           voiceOpening={voiceOpening || voiceOpen}
-          photoVoiceClient={voiceOpening || voiceOpen ? undefined : client}
+          photoVoiceClient={voiceOpening || voiceOpen ? undefined : photoVoice}
           photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: () => void appIntents.openSettings("ai") }}
           modelAlias={modelAlias}
           modelNote={modelNote}
@@ -1082,6 +1119,7 @@ export function Conversation({
       <DesktopControls
         windowState={desktop}
         voiceOpen={voiceOpen}
+        trayItems={contextTray.count}
         orbProfile={orbProfile}
         notice={appIntents.intentNotice}
         recovery={localPhotos?.recovery}
@@ -1149,7 +1187,7 @@ export function Conversation({
       />
 
       {appIntents.deletionQuestion !== undefined && (
-        <section className="cc-intent-notice cc-delete-question" data-owner="host" data-host-card="approval" data-decision="pending" aria-label={localeState.t("intents.deletionQuestion")} aria-busy={appIntents.answeringDeletion}>
+        <section className="cc-intent-notice cc-delete-question" data-over-dialogs data-owner="host" data-host-card="approval" data-decision="pending" aria-label={localeState.t("intents.deletionQuestion")} aria-busy={appIntents.answeringDeletion}>
           <strong>{localeState.t("intents.deletionQuestion")}</strong>
           <p>{appIntents.deletionQuestion.readBack}</p>
           <button type="button" disabled={appIntents.answeringDeletion} onClick={() => appIntents.answerDeletion(false)}>
@@ -1232,13 +1270,15 @@ export function Conversation({
             <DesktopContextTray
               tray={contextTray}
               placement="orb"
-              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, listening, uploadTo: active?.label, start: talkAboutTray }}
+              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, listening, uploadTo: active?.label, start: () => (listening ? talkAboutTray() : askFirst(talkAboutTray)) }}
               onPickFiles={() => attachmentInput.current?.click()}
             />
           }
           trayNow={trayNow}
           onFiles={contextTray.addFiles}
           onMicrophone={onMicrophone}
+          onOver={setVoiceOver}
+          askFirst={askFirst}
           answer={
             answered === undefined ? undefined : (
               <OrbAnswer

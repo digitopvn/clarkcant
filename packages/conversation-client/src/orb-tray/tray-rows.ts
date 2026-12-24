@@ -1,6 +1,6 @@
-import type { DesktopContextRef, TrayPosition, TrayThing } from "@clarkcant/contracts";
+import type { AppIntent, DesktopContextRef } from "@clarkcant/contracts";
 
-import type { AttachmentChip } from "../attachments.ts";
+import { splitRefused, type AttachmentChip } from "../attachments.ts";
 
 /**
  * One thing in the context tray.
@@ -16,11 +16,11 @@ export type TrayRow =
  * What the tray holds, in the order it is drawn and counted: what is attached first, then what is only suggested.
  *
  * A thing that is being attached is listed once, as the copy on its way. One whose copy failed is still suggested, so it
- * can be tried again, and its failed copy is left to the composer, which says why.
+ * can be tried again, and its failed copy is left to the composer, which says why. A crowd of refused files is no row here.
  */
 export function trayRows(chips: readonly AttachmentChip[], items: readonly DesktopContextRef[]): TrayRow[] {
   const held = new Set(items.map((item) => item.handle as string));
-  const attached = chips.filter((chip) => !(chip.state === "failed" && chip.source?.handle !== undefined && held.has(chip.source.handle)));
+  const attached = splitRefused(chips).listed.filter((chip) => !(chip.state === "failed" && chip.source?.handle !== undefined && held.has(chip.source.handle)));
   const copied = new Set(attached.flatMap((chip) => (chip.source?.handle === undefined ? [] : [chip.source.handle])));
   return [
     ...attached.map((chip): TrayRow => ({ state: "attached", key: chip.id, chip })),
@@ -33,18 +33,20 @@ export function isPicture(row: TrayRow): boolean {
 }
 
 /**
- * The thing a person means by "ảnh thứ hai", or `undefined` when there is none there.
+ * The things the words can mean: none, the one, or two that only the person can tell apart.
  *
- * A picture is counted among the pictures alone, as people count them. With no place named, one thing is meant only when
- * there is only one it could be.
+ * The number drawn on a thing is what it is called by. "Ảnh 2" is the thing with the 2, unless that is no picture and there
+ * is a second picture too. "Ảnh thứ hai" is the second of the pictures, unless the thing with the 2 is another picture. With
+ * no place named, one thing is meant only when there is only one it could be.
  */
-export function rowMeant(
-  rows: readonly TrayRow[],
-  { trayPosition, trayThing }: { trayPosition?: TrayPosition | undefined; trayThing?: TrayThing | undefined },
-): TrayRow | undefined {
-  const counted = trayThing === "picture" ? rows.filter(isPicture) : rows;
-  if (trayPosition === undefined) return counted.length === 1 ? counted[0] : undefined;
-  return trayPosition === -1 ? counted.at(-1) : counted[trayPosition - 1];
+export function rowsMeant(rows: readonly TrayRow[], { trayPosition, trayThing, trayNumbered }: Pick<AppIntent, "trayPosition" | "trayThing" | "trayNumbered">): readonly TrayRow[] {
+  const pictures = trayThing === "picture" ? rows.filter(isPicture) : rows;
+  if (trayPosition === undefined) return pictures.length === 1 ? pictures : [];
+  const counted = trayPosition === -1 ? pictures.at(-1) : pictures[trayPosition - 1];
+  const drawn = trayThing === "picture" && trayPosition !== -1 ? rows[trayPosition - 1] : counted;
+  const picture = drawn !== undefined && (trayThing !== "picture" || isPicture(drawn));
+  const meant = trayNumbered === true ? [drawn, picture ? undefined : counted] : [picture ? drawn : undefined, counted];
+  return [...new Set(meant.filter((row) => row !== undefined))];
 }
 
 /** The applications the things came from, each once, in the order they are drawn. */

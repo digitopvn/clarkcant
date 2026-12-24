@@ -93,8 +93,22 @@ describe("the person's screens", () => {
     expect((await report(PHONE, { attended: true })).others[0]?.voice).toBe(false);
     expect((await report(PHONE, { attended: true, voice: true })).movedTo).toBeNull();
     // And back again, the same way.
+    await takeOver(DESKTOP);
     await report(DESKTOP, { attended: true, voice: true });
     expect((await report(PHONE, { voice: true })).movedTo).toMatchObject({ shape: "desktop" });
+  });
+
+  it("a microphone opened without asking does not take the talk, and is told who has it", async () => {
+    await report(PHONE, { attended: true });
+    await report(DESKTOP, { attended: true, voice: true });
+    // The phone had not heard of the computer when it was pressed.
+    expect((await report(PHONE, { attended: true, voice: true })).movedTo).toMatchObject({ shape: "desktop" });
+    expect((await report(DESKTOP, { attended: true, voice: true })).movedTo, "nobody is cut off without having been asked").toBeNull();
+    // It let go, and the person chose the phone.
+    await report(PHONE, { attended: true });
+    await takeOver(PHONE);
+    expect((await report(PHONE, { attended: true, voice: true })).movedTo).toBeNull();
+    expect((await report(DESKTOP, { voice: true })).movedTo).toMatchObject({ shape: "phone" });
   });
 
   it("of two that take over at once, the later press has it", async () => {
@@ -123,8 +137,9 @@ describe("the person's screens", () => {
     later(2_000);
     expect((await report(DESKTOP, { voice: true })).movedTo).toMatchObject({ shape: "phone" });
     expect((await report(PHONE, { attended: true, voice: true })).movedTo, "nobody is cut off in the middle of a sentence").toBeNull();
-    // It let go. Pressing its microphone is a press like any other.
+    // It let go. Pressing its microphone asks, like any other press, and the person says "here".
     await report(DESKTOP);
+    await takeOver(DESKTOP);
     await report(DESKTOP, { attended: true, voice: true });
     expect((await report(PHONE, { voice: true })).movedTo).toMatchObject({ shape: "desktop" });
   });
@@ -152,6 +167,20 @@ describe("the person's screens", () => {
     for (const clientId of [DESKTOP, PHONE, TABLET]) {
       expect((await report(clientId, clientId === TABLET ? { attended: true, notifies: false } : {})).tells, clientId).toBe(false);
     }
+  });
+
+  it("a notice that was shown on one screen is not another's to show once that one has gone", async () => {
+    await report(DESKTOP);
+    await report(PHONE, { attended: true });
+    const notices = ["new:notice:one"];
+    expect(await report(DESKTOP, { notices })).toMatchObject({ tells: false, told: [] });
+    expect(await report(PHONE, { notices })).toMatchObject({ tells: true, told: [] });
+    // Asked again after a lost answer, it is still this screen's.
+    expect(await report(PHONE, { notices })).toMatchObject({ tells: true, told: [] });
+    await call("DELETE", `/workspace/screens/${PHONE}`);
+    later(SCREEN_LIMITS.goneMs);
+    expect(await report(DESKTOP, { notices: [...notices, "near-expiry:notice:one"] }), "only the reminder is left to show").toMatchObject({ tells: true, told: notices });
+    expect((await call("PUT", `/workspace/screens/${PHONE}`, { v: 1, shape: "phone", attended: false, conversationId: null, voice: false, notifies: true, notices: [""] })).status).toBe(400);
   });
 
   it("one that is closed or stops reporting is gone, and the next one is told", async () => {

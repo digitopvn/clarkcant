@@ -10,6 +10,7 @@ import {
   nameForPastedFile,
   readyAttachmentIds,
   readyChipIds,
+  splitRefused,
   toBase64,
   voiceAttachments,
   type AttachmentChip,
@@ -223,6 +224,25 @@ describe("the chip list", () => {
     expect(attachmentReducer(state, { type: "cleared" })).toEqual([]);
     // An upload that lands after the conversation was left does not bring its chip back.
     expect(attachmentReducer([], { type: "stored", id: "chip_1", attachmentId: "att_1" })).toEqual([]);
+  });
+});
+
+describe("many files refused at once", () => {
+  const refused = (id: string, reason: string) => chip({ id, filename: `${id}.exe`, state: "failed", reason });
+
+  it("keeps a few in the list, each with its reason, and takes more out of it together", () => {
+    const few = [chip({ id: "a", state: "ready" }), refused("b", "type"), refused("c", "type"), refused("d", "size")];
+    expect(splitRefused(few)).toEqual({ listed: few, refused: [] });
+    const many = [...few, refused("e", "size")];
+    expect(splitRefused(many)).toEqual({ listed: many.slice(0, 1), refused: many.slice(1) });
+  });
+
+  it("moves a file past the ones that are not in the list", () => {
+    const state = [chip({ id: "a", state: "ready" }), ...["b", "c", "d", "e"].map((id) => refused(id, "type")), chip({ id: "f", state: "ready" })];
+    const order = (by: -1 | 1, id: string) => splitRefused(attachmentReducer(state, { type: "move", id, by })).listed.map((one) => one.id);
+    expect(order(1, "a")).toEqual(["f", "a"]);
+    expect(order(-1, "f")).toEqual(["f", "a"]);
+    expect(order(-1, "a")).toEqual(["a", "f"]);
   });
 });
 

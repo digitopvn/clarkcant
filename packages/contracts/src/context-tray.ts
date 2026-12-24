@@ -19,7 +19,10 @@ export const trayItemsSchema = z.int().min(0).max(TRAY_ITEMS_MAX);
 export const trayPositionSchema = z.union([z.literal(-1), z.int().min(1).max(TRAY_ITEMS_MAX)]);
 export type TrayPosition = z.infer<typeof trayPositionSchema>;
 
-/** What the person called it. A `picture` is counted among the pictures alone: "ảnh thứ hai" after a text is the third thing. */
+/**
+ * What the person called it. "Ảnh thứ hai" can be the thing numbered 2 or the second of the pictures, which only the page
+ * can tell apart. "Ảnh 2" (`trayNumbered`) is the number drawn on the thing.
+ */
 export const trayThingSchema = z.enum(["item", "picture"]);
 export type TrayThing = z.infer<typeof trayThingSchema>;
 

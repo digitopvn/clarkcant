@@ -8,7 +8,7 @@ import { expect, type Locator, test, type Page } from "@playwright/test";
 import { rgbaPng } from "../../runtime/src/test-support/fake-image-service.ts";
 import { closePageAfterEach } from "./close-page.ts";
 import { openDesktop } from "./desktop-harness.ts";
-import { endVoice, gateVoice, openOrb, orb, rows, tray, type Voice } from "./orb-harness.ts";
+import { gateVoice, openOrb, orb, rows, tray, type Voice } from "./orb-harness.ts";
 import { ORDINARY_USER, type OwnNode, startOwnNode } from "./own-node.ts";
 
 /**
@@ -126,8 +126,6 @@ const give = (page: Page, way: "drop" | "paste") =>
       ? new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true })
       : new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
   }, [way, files.map(({ name, bytes }) => ({ name, bytes: [...bytes] }))] as const);
-
-test.afterEach(({ page }) => endVoice(page));
 
 test("four screenshots selected on the desktop and one sentence become a README preview, with the chat closed", async ({ page }) => {
   const voice = await microphone(page);

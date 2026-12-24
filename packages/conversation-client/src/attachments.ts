@@ -72,6 +72,18 @@ export type AttachmentAction =
   | { type: "sent"; chipIds: readonly string[]; attachmentIds?: readonly string[] }
   | { type: "cleared" };
 
+/** As many refused files as are worth a row each. */
+const REFUSED_ROWS = 3;
+
+/**
+ * The files drawn one by one, and the refused ones that are said together. A few keep their row, where each says why. A
+ * crowd of them would bury the files that did come, so it is counted by reason instead and is no part of the list.
+ */
+export function splitRefused(chips: readonly AttachmentChip[]): { listed: readonly AttachmentChip[]; refused: readonly AttachmentChip[] } {
+  const refused = chips.filter((chip) => chip.state === "failed");
+  return refused.length > REFUSED_ROWS ? { listed: chips.filter((chip) => chip.state !== "failed"), refused } : { listed: chips, refused: [] };
+}
+
 /**
  * The chip list, as a reducer.
  *
@@ -87,13 +99,15 @@ export function attachmentReducer(
     case "add":
       return [...state, ...action.chips];
     case "move": {
-      const from = state.findIndex((chip) => chip.id === action.id);
-      const to = from + action.by;
-      const chip = state[from];
-      if (chip === undefined || to < 0 || to >= state.length) return state;
+      // Past its neighbour in the list the person sees, whatever stands between them that is not in it.
+      const { listed } = splitRefused(state);
+      const from = listed.findIndex((chip) => chip.id === action.id);
+      const chip = listed[from];
+      const neighbour = listed[from + action.by];
+      if (chip === undefined || neighbour === undefined) return state;
       const moved = [...state];
-      moved.splice(from, 1);
-      moved.splice(to, 0, chip);
+      moved.splice(state.indexOf(chip), 1);
+      moved.splice(state.indexOf(neighbour), 0, chip);
       return moved;
     }
     case "remove":

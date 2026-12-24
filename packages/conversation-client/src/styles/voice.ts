@@ -97,6 +97,8 @@ export const VOICE_CSS = `
   position: absolute; inset: 0; display: flex; flex-direction: column;
   background: var(--cc-canvas); color: var(--cc-text);
 }
+/* The dialog takes the keyboard as it opens. What it stands on after that has a ring of its own. */
+.cc-voice:focus { outline: none; }
 .cc-voice-head {
   display: flex; align-items: center; justify-content: space-between;
   min-height: var(--cc-topbar-height);

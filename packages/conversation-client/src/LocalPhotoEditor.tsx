@@ -439,7 +439,7 @@ function Adjustments({
         {voiceClient && (
           <>
             <button type="button" className="cc-action" data-photo-voice disabled={saving || !!area || !!viewing}
-              aria-pressed={voice.phase !== "idle"} onClick={() => void voice.toggle()}>
+              aria-pressed={voice.phase !== "idle"} onClick={voice.toggle}>
               {t(voice.phase === "idle" ? "photo.voice" : "photo.voiceStop")}
             </button>
             <p role="status" data-photo-voice-notice>

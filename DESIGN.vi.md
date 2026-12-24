@@ -256,7 +256,13 @@ nó thành máy tính bảng, và một cửa sổ hẹp trên máy tính vẫn 
   chỉ chỗ đọc được đầy đủ. Không bao giờ có nút Duyệt bên cạnh một nội dung bị rút ngắn.
 - **Chỉ một màn hình giữ cuộc nói chuyện.** Mở công việc trên màn hình khác không bật micro và không phát giọng nói. Muốn nói
   tiếp ở đó thì bấm "Nói tiếp ở đây"; màn hình cũ tắt micro, giữ nguyên mọi thứ khác và nói cuộc trò chuyện đã chuyển đi đâu.
-  Một thông báo chỉ hiện trên một màn hình, và không bao giờ phát giọng nói ở màn hình mà người dùng không đang nói chuyện.
+  Mọi lần bấm sẽ mở micro ở đây, kể cả micro trong phần sửa ảnh và nút "Thử lại", đều hỏi node trước. Khi cuộc nói chuyện
+  đang ở màn hình khác, người dùng thấy đó là màn hình nào và tự chọn. Màn hình vừa mở micro mà ở đây chưa kịp biết vẫn được
+  tính, và không màn hình nào tự giành cuộc nói chuyện. Màn hình giọng nói đang tắt micro vẫn giữ cuộc nói chuyện nhưng không
+  hiện là đang nghe; màn hình bị lỗi hoặc đã kết thúc thì không giữ. Khi câu hỏi này tới lúc đang ở cửa sổ Orb nhỏ, cửa sổ
+  mở ra để hiện câu hỏi.
+- **Một thông báo chỉ hiện một lần, trên một màn hình,** kể cả khi màn hình đó đã đóng, và không bao giờ phát giọng nói ở
+  màn hình mà người dùng không đang nói chuyện.
 - **Máy tính bảng chia màn hình** cho canvas và chat khi đủ rộng, và đặt ghi chú ngay cạnh mục mà ghi chú nói tới.
 - **Khi không gặp được node, màn hình hiện bản cuối cùng** cùng tuổi của bản đó, không có gì để duyệt hay khởi chạy. Ghi chú
   sửa trong lúc ấy chờ trong trình duyệt và được đối chiếu với bản mới nhất trước khi gửi; nếu cả hai bên cùng sửa thì giữ cả
@@ -369,6 +375,9 @@ hàm thuần trong `orb-profile.ts`; renderer chỉ nhận giá trị đã bound
 - Keyboard navigation không kích hoạt hover-only decoration.
 - Focus ring dùng token riêng, không dùng accent làm tín hiệu duy nhất.
 - Esc đóng surface gần nhất và restore focus.
+- Khi Orb che trang, Tab và Shift+Tab chỉ đi trong Orb và trong các thông báo của ứng dụng vẽ phía trên. Esc và Kết thúc
+  đóng Orb, và bàn phím trở lại đúng chỗ trước đó. "Viết thay vì nói" thì tới ô soạn tin. Thanh giọng nói nhỏ không che gì
+  nên không giữ bàn phím.
 - Cmd/Ctrl+K: focus composer / command intent.
 - Cmd/Ctrl+.: cycle model trong favorites.
 - Cmd/Ctrl+Shift+V: toggle voice.
@@ -850,6 +859,9 @@ Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt ch
 Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nói tiếp theo nhắc tới. Đó là khay phía trên ô soạn được vẽ ở chỗ thứ hai, không phải danh sách thứ hai: bỏ một thứ ở bên này thì bên kia cũng không còn.
 
 - Khay chỉ hiện khi có thứ bên trong. Khay nói có bao nhiêu mục và đến từ ứng dụng nào, không bao giờ nói đường dẫn. Thứ đưa vào từ máy nằm chờ với viền nét đứt và chữ “Chưa gửi”. Thứ sẽ đi kèm có viền liền và hình của nó. Thứ người dùng tự thả, dán hoặc chọn thì đi kèm ngay; ngoài ra không gì được đính kèm khi người dùng chưa bảo. Trong trình duyệt đăng nhập vào máy khác, tệp ở lại trong trang, và nút của khay nói rõ tệp sẽ tới máy nào.
+- Số vẽ trên một thứ chính là số để nói. “Mục 3” là thứ mang số 3. “Ảnh 2” là thứ mang số 2 khi thứ đó là ảnh, và là thứ duy nhất phù hợp khi chỉ có một. Khi câu nói hợp với hai thứ, chẳng hạn ảnh thứ hai trong các ảnh và ảnh mang số 2, không gì bị đổi: khay gọi tên cả hai và chỉ cách nói cho từng thứ.
+- Tối đa ba tệp bị từ chối thì hiện từng tệp kèm lý do. Nhiều hơn thì gộp thành một dòng có số lượng, bên dưới là từng lý do với số tệp; tên tệp mở ra khi cần. Trình đọc màn hình chỉ đọc số lượng một lần.
+- Cửa sổ Orb nhỏ khi không nói cũng hiện khay đang có bao nhiêu mục, và nút mở của nó được mô tả bằng số đó.
 - Bỏ một mục, xoá hết, ghim và đính kèm cho cùng kết quả dù bằng giọng nói, bàn phím (Delete trên một dòng, Enter trên nút) hay con trỏ. Tệp đã ghim đi kèm mọi tin nhắn cho tới khi bỏ ghim. Bỏ khỏi khay không đụng tới bản gốc.
 - Một câu nói là về khay như lúc người dùng bắt đầu nói. Nếu lúc đó thứ được nhắc tới đã không còn, không gì bị đổi và khay nói rõ điều đó; không mục nào dồn lên để bị hiểu nhầm là nó. “Giữ lại” chỉ là lệnh cho khay khi câu có nhắc tới khay.
 - Thứ đã thay đổi hoặc hết hạn bị từ chối lúc dùng, và khay bảo đưa vào lại.

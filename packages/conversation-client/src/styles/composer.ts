@@ -143,6 +143,21 @@ export const COMPOSER_CSS = `
   .cc-photo-image canvas { max-height: 30vh; }
   .cc-photo-tools input, .cc-photo .cc-action { min-height: 44px; }
 }
+/* Many refused files: one sentence, and a reason opens to the names, which scroll in their own place. */
+.cc-refused {
+  box-sizing: border-box; width: 100%; padding: var(--cc-space-xs) var(--cc-space-sm);
+  border: var(--cc-line, 1px solid) var(--cc-warning); border-radius: var(--cc-radius-card);
+  background: var(--cc-elevated); color: var(--cc-text); font-size: var(--cc-text-label); text-align: start;
+}
+.cc-refused-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cc-space-xs); }
+.cc-refused p { margin: 0; color: var(--cc-warning); }
+/* The focus ring is drawn around a reason, so there is room for it below the button and above the names. */
+.cc-refused details { margin-block-start: var(--cc-space-xs); }
+.cc-refused summary { cursor: pointer; padding-block: 2px; overflow-wrap: anywhere; }
+.cc-refused ul { max-height: 8rem; overflow-y: auto; margin: var(--cc-space-xs) 0 0; padding-inline-start: 1.5rem; color: var(--cc-text-muted); overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .cc-refused summary { min-height: 44px; align-content: center; }
+}
 .cc-reference-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--cc-space-xs); min-width: 0; }
 .cc-tray-chip[data-reference-chip] { border-color: color-mix(in oklab, var(--cc-accent) 45%, var(--cc-border)); }
 /* Why the files are still here after a command answered: quiet, under the files it is about. */

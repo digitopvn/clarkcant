@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { closePageAfterEach } from "./close-page.ts";
 import { openApp, openDesktop as openDesktopIn, png, setNodeLanguage } from "./desktop-harness.ts";
-import { endVoice, gateVoice, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
+import { gateVoice, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
 
 /**
  * The context tray on the Orb, with the chat closed.
@@ -37,8 +37,6 @@ function screenshots(): string[] {
     return path;
   });
 }
-
-test.afterEach(({ page }) => endVoice(page));
 
 test("what was selected is on the Orb with its count and source, and one press and one sentence send it", async ({ page }) => {
   const voice = await gateVoice(page);
@@ -134,6 +132,31 @@ test("taking one out, pinning and clearing come to the same tray by voice, by ke
   expect(JSON.stringify(told)).not.toContain("anh-");
 });
 
+test("the number on a thing is what it is called by, and words that fit two things are asked about", async ({ page }) => {
+  const voice = await gateVoice(page);
+  const { world } = await openDesktop(page);
+  const [first, second, third] = screenshots();
+  const note = join(folder, "ghi-chu.txt");
+  writeFileSync(note, "một dòng");
+  world.selection = { ok: true, source: { app: "Files" }, files: [note, first!, second!, third!], folders: 0, virtual: 0, text: "" };
+  await openOrb(page);
+  world.pressed?.();
+  await expect(names(page)).toHaveText(["ghi-chu.txt", "anh-1.png", "anh-2.png", "anh-3.png"]);
+  await expect(page.locator("[data-tray-number]")).toHaveText(["1", "2", "3", "4"]);
+
+  // Two pictures it could be: the one with a 2 on it, and the second of the pictures. Nothing is taken out for a guess.
+  await voice.sayOnTheOrb("bỏ ảnh thứ hai");
+  await expect(said(page)).toContainText("mục 2 “anh-1.png” hoặc mục 3 “anh-2.png”", { timeout: 20_000 });
+  await expect(said(page)).toContainText("Hãy nói “bỏ mục 2” hoặc “bỏ mục 3”");
+  await expect(rows(page)).toHaveCount(4);
+  await voice.sayOnTheOrb("bỏ mục 3");
+  await expect(names(page)).toHaveText(["ghi-chu.txt", "anh-1.png", "anh-3.png"], { timeout: 20_000 });
+  // The one with a 2 on it, though it is the first of the pictures.
+  await voice.sayOnTheOrb("bỏ ảnh 2");
+  await expect(names(page)).toHaveText(["ghi-chu.txt", "anh-3.png"], { timeout: 20_000 });
+  await expect(said(page)).toContainText("Đã bỏ “anh-1.png” khỏi khay");
+});
+
 test("a thing that changed or ran out of time is refused when it is used, and the tray says what to do", async ({ page }) => {
   const { world } = await openDesktop(page, { ttlMs: 6_000 });
   const files = screenshots();
@@ -150,6 +173,46 @@ test("a thing that changed or ran out of time is refused when it is used, and th
   world.pressed?.();
   await expect(rows(page, "suggested")).toHaveCount(1);
   await expect(tray(page)).toHaveCount(0, { timeout: 15_000 });
+});
+
+test("many files refused at once are one sentence with the reasons, and their names are there to open", async ({ page }) => {
+  await openApp(page, "vi");
+  const drop = (target: string) =>
+    page.locator(target).evaluate((element, bytes) => {
+      const transfer = new DataTransfer();
+      transfer.items.add(new File([new Uint8Array(bytes)], "anh.png", { type: "image/png" }));
+      for (let index = 1; index < 200; index += 1) transfer.items.add(new File(["MZ"], `cai-${String(index)}.exe`, { type: "application/x-msdownload" }));
+      element.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+    }, [...png(20, 20, 30)]);
+  const refused = (place: string) => page.locator(`${place} [data-refused-files]`);
+
+  await drop("[data-composer-drop]");
+  const above = refused("[data-attachment-chips]");
+  await expect(above.locator("[data-refused-count]")).toHaveText("199 tệp chưa đính kèm được.");
+  await expect(page.locator("[data-attachment-chip]")).toHaveCount(1);
+  // Seven could have gone with the message and are of the wrong type. The others are past what a message carries.
+  await expect(above.locator("summary")).toHaveText(["7 tệp: loại tệp này không được nhận", "192 tệp: một tin nhắn chỉ mang được 8 tệp"]);
+  await expect(above.getByText("cai-1.exe", { exact: true })).toBeHidden();
+  await above.locator("summary").first().press("Enter");
+  await expect(above.getByText("cai-1.exe", { exact: true })).toBeVisible();
+  expect((await above.boundingBox())!.height).toBeLessThan(400);
+  await page.screenshot({ path: join(folder, "refused-composer.png") });
+  await above.locator("[data-refused-dismiss]").press("Enter");
+  await expect(above).toHaveCount(0);
+  await expect(page.locator("[data-composer]")).toBeFocused();
+  await expect(page.locator("[data-attachment-chip]")).toHaveCount(1);
+  await page.locator("[data-attachment-remove]").click();
+
+  await openOrb(page);
+  await drop(".cc-voice");
+  const orbRefused = refused(".cc-orb-tray-wrap");
+  await expect(orbRefused.locator("[data-refused-count]")).toHaveText("199 tệp chưa đính kèm được.");
+  await expect(rows(page)).toHaveCount(1);
+  await expect(page.locator("[data-tray-heading]")).toHaveText("1 mục");
+  await orbRefused.locator("[data-refused-dismiss]").press("Enter");
+  await expect(orbRefused).toHaveCount(0);
+  await expect(page.locator("[data-tray-ways]")).toBeFocused();
+  await expect(rows(page)).toHaveCount(1);
 });
 
 test("in a browser the Orb takes a dropped, a pasted and a picked file, and says why there is no more", async ({ page }) => {

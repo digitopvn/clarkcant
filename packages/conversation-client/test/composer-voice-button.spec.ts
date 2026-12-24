@@ -115,6 +115,19 @@ describe("the composer's voice button", () => {
     expect(html).not.toContain("data-voice-picks-open");
   });
 
+  it.each(["en", "vi"] as const)("says once how many files were refused and why, and keeps their names behind it, in %s", (locale) => {
+    const refused = (id: number, reason: string) => ({ id: `no_${String(id)}`, filename: `cài-${String(id)}.exe`, mime: "", sizeBytes: 2, state: "failed", reason } as const);
+    const html = composer(locale, [ready, ...Array.from({ length: 192 }, (_, id) => refused(id, id < 190 ? "type" : "size"))]);
+    expect(html.match(/data-attachment-chip=/gu)).toHaveLength(1);
+    expect(html).toContain(CATALOGS[locale]["shell.attachment.refusedMany"].replace("{count}", "192"));
+    expect(html).toContain(`<summary>${CATALOGS[locale]["shell.attachment.refusedReason"].replace("{count}", "190").replace("{reason}", "type")}</summary>`);
+    expect(html.match(/<details/gu)).toHaveLength(2);
+    expect(html).not.toContain("<details open");
+    expect(html).toContain("cài-191.exe");
+    // The files that are here can be talked about.
+    expect(html).not.toMatch(/data-voice-attachments-open="true"[^>]*disabled/u);
+  });
+
   it.each(["en", "vi"] as const)("is a microphone icon named by its label in %s", (locale) => {
     const button = voiceButton(composer(locale));
     const label = CATALOGS[locale]["composer.voice"];

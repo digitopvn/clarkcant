@@ -15,6 +15,7 @@ import type { ResolvedOrbProfile } from "./orb-profile.ts";
 import { VoiceUnavailable } from "./voice-unavailable.tsx";
 import type { VoiceProject, VoiceSession, VoiceTranscriptUpdate, VoiceTrouble } from "./voice-session.ts";
 import type { WebsiteEditSelection, WebsiteReviewSelection } from "./website-reviews.ts";
+import { isInDialog, keepTabIn } from "./tab-loop.ts";
 import type { TurnScreen } from "./workspace/turn-screen.ts";
 
 /**
@@ -127,6 +128,12 @@ export function VoiceReviewOutcome({ latest, problem, nativeCollapsed }: {
   );
 }
 
+/**
+ * Whether there is a voice conversation here, or one on its way. A view whose session failed or ended has none. One with
+ * its microphone off still does: the node keeps one session at a time, so another screen has to take this one over.
+ */
+export const isLive = (state: VoiceState): boolean => state !== "idle" && state !== "ended" && state !== "failed";
+
 type VoiceFiles = Pick<VoiceAttachments, "attachmentIds" | "filenames" | "pickWhileSpeaking" | "previews">;
 
 function VoiceFilePicker({ files, noteId, listening, frozen, presses, onPick }: {
@@ -230,6 +237,10 @@ export interface VoiceOverlayProps {
   onFiles?: ((files: readonly File[], way: "drop" | "paste") => void) | undefined;
   /** Whether the microphone is on, for something outside that would start a session in this one's place. */
   onMicrophone?: ((on: boolean) => void) | undefined;
+  /** This view is still open and its session failed or ended, so the person is not talking to Clark here. */
+  onOver?: ((over: boolean) => void) | undefined;
+  /** Starting again is a press like the first: another screen may have the talk by now, and is asked about. */
+  askFirst?: ((open: () => void) => void) | undefined;
   /** Leaves the voice mode. The session is ended with it, never left recording behind a closed view. */
   onClose: (intent: { focusComposer: boolean }) => void;
   /**
@@ -321,6 +332,8 @@ export function VoiceOverlay({
   answer,
   onFiles,
   onMicrophone,
+  onOver,
+  askFirst = (open) => open(),
   onClose,
   onAnswered,
   onProgress,
@@ -365,6 +378,11 @@ export function VoiceOverlay({
   const nativeCollapsed = onRestoreWindow !== undefined;
   const collapsed = minimized || nativeCollapsed;
   const expandButton = useRef<HTMLButtonElement>(null);
+  const dialog = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    // It covers what had the keyboard, so the keyboard comes along. A control that asked for it as it opened keeps it.
+    if (!collapsed && dialog.current?.contains(document.activeElement) === false) dialog.current.focus({ preventScroll: true });
+  }, [collapsed]);
   useLayoutEffect(() => {
     if (nativeCollapsed) {
       reviewCovered.current = true;
@@ -643,6 +661,31 @@ export function VoiceOverlay({
       });
   };
 
+  const leave = (): void => {
+    endSession();
+    onClose({ focusComposer: nativeCollapsed });
+  };
+  const leaveNow = useRef(leave);
+  leaveNow.current = leave;
+  const covers = !collapsed && !settingsHost;
+  useEffect(() => {
+    if (!covers) return;
+    const onKeyDown = (event: KeyboardEvent): void => {
+      const here = dialog.current;
+      if (here === null || event.defaultPrevented) return;
+      // One that opened over this has the keyboard, and gives it back.
+      if ([...document.querySelectorAll('[aria-modal="true"]')].some((other) => other !== here)) return;
+      if (event.key === "Tab") keepTabIn(event, here);
+      // The keyboard's place can go away with a control. Escape still means this.
+      if (event.key === "Escape" && !isInDialog(here, document.activeElement)) {
+        event.preventDefault();
+        leaveNow.current();
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [covers]);
+
   // The owner unmounts this overlay on a conversation switch. Home can clear the visible id
   // during an ordinary spoken command. Keep its socket alive to deliver the read-back.
   // During React's development effect replay the first signal is already cancelled by the microtask.
@@ -675,8 +718,12 @@ export function VoiceOverlay({
     sessionRef.current?.setMuted(next);
   }, [muted]);
 
-  const live = state === "listening" || state === "speaking" || state === "thinking" || state === "connecting" || state === "reconnecting";
+  const live = isLive(state);
   const micOn = live && !muted;
+  useEffect(() => {
+    onOver?.(!live);
+    return () => onOver?.(false);
+  }, [live, onOver]);
   useEffect(() => {
     onMicrophone?.(micOn);
     return () => onMicrophone?.(false);
@@ -852,16 +899,18 @@ export function VoiceOverlay({
   return (
     <div className="cc-voice-scrim" role="presentation" data-voice-collapsed={collapsed ? "true" : "false"}>
       <section
+        ref={dialog}
         className="cc-voice"
         role="dialog"
-        aria-modal="true"
+        // Out of the way it is a bar, and the page above it is there to be read and used.
+        aria-modal={collapsed ? undefined : true}
+        tabIndex={-1}
         aria-label={t("voice.dialogLabel")}
         aria-describedby={selectedProject ? projectNoteId : selectedFiles ? fileNoteId : undefined}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
-            endSession();
-            onClose({ focusComposer: true });
+            leave();
           }
         }}
         onDragOver={(event) => {
@@ -946,7 +995,7 @@ export function VoiceOverlay({
               </p>
               {/* The one next step. With no key it is the key, below, and this only once there is one. */}
               {(trouble !== undefined || keySaved) && (
-                <button type="button" className="cc-action" data-emphasis="primary" data-voice-try-again="true" onClick={() => setAttempt((count) => count + 1)}>
+                <button type="button" className="cc-action" data-emphasis="primary" data-voice-try-again="true" onClick={() => askFirst(() => setAttempt((count) => count + 1))}>
                   {t(trouble === "microphone-denied" || trouble === "microphone-missing" ? "tray.tryAgain" : "tray.startAgain")}
                 </button>
               )}

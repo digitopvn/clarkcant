@@ -9,8 +9,6 @@ import { readScreenShape } from "./screen-shape.ts";
 
 /** Untouched for longer than this, a screen that is still in front has nobody at it. */
 const USED_MS = 3 * 60_000;
-/** A node that is slow to say who else is talking does not keep the person from talking. */
-const ASK_MS = 1_500;
 
 /** Opens the microphone here. Resolves to why it could not, as `openVoice` does. */
 export type OpenTalk = () => Promise<string | undefined> | undefined | void;
@@ -18,7 +16,7 @@ export type OpenTalk = () => Promise<string | undefined> | undefined | void;
 export interface Screens {
   /** Where the conversation went when it was taken over elsewhere, until it is put away. */
   movedTo: ScreenShape | undefined;
-  /** Another screen has the microphone, and the person was asked whether to go on here. */
+  /** Another screen has the voice conversation, and the person was asked whether to go on here. */
   asking: OtherScreen | undefined;
   taking: boolean;
   /** Open the microphone, unless another screen has it: then the person is asked first, and nothing is opened. */
@@ -26,8 +24,8 @@ export interface Screens {
   /** The person's answer to that question, or "go on here" on the screen the talk was taken from. */
   goOnHere: () => Promise<string | undefined>;
   stayThere: () => void;
-  /** Whether a notice that arrived is this screen's to show. */
-  tells: () => Promise<boolean>;
+  /** Those of the notices that arrived that are this screen's to show. */
+  tells: ScreenLink["tells"];
 }
 
 /** This page among the person's other screens (`workspace/handoff.ts`), for as long as it is open. */
@@ -35,7 +33,7 @@ export function useScreens(input: {
   client: GatewayClient;
   clientId: WorkspaceClientId;
   conversationId: string | undefined;
-  /** The microphone is open here, or about to be. */
+  /** The voice conversation is here, or about to be. */
   voice: boolean;
   /** Whether this page could show a notice outside itself, as last found out. */
   canNotify: RefObject<boolean>;
@@ -108,16 +106,16 @@ export function useScreens(input: {
   const { movedTo, taking } = useSyncExternalStore(link.subscribe, link.getState);
   const [asking, setAsking] = useState<{ there: OtherScreen; open: OpenTalk }>();
 
+  /** A press that is being asked about. A second one meanwhile is the same wish. */
+  const pressing = useRef(false);
   const talk = useCallback(
     async (open: OpenTalk): Promise<string | undefined> => {
-      // The only screen there is opens it in the same press, as it always did.
-      if (!link.isOnlyOne()) {
-        const slow = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ASK_MS));
-        const there = await Promise.race([link.talkingElsewhere(), slow]);
-        if (there !== undefined) {
-          setAsking({ there, open });
-          return undefined;
-        }
+      if (pressing.current) return undefined;
+      pressing.current = true;
+      const there = await link.talkingElsewhere().finally(() => (pressing.current = false));
+      if (there !== undefined) {
+        setAsking({ there, open });
+        return undefined;
       }
       link.dismissMoved();
       return (await open()) ?? undefined;
