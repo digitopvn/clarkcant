@@ -94,7 +94,7 @@ export interface StartWords {
 }
 
 export async function start(request: AgentRequest, words: StartWords): Promise<ToolAnswer> {
-  const { services, conversationId, messageId, owner, signal } = request;
+  const { services, host, conversationId, messageId, owner, signal } = request;
   const { runtime, conductor, projects } = services;
   const { agent, instructions } = words;
   const { displayName, runtimeId } = agent.adapter;
