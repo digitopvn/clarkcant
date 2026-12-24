@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { type NamedMachine, asksToStop, machineNamed, machinesGivenAsPlace, namesMachine } from "../src/mesh-words.ts";
+import { meshTexts } from "../src/mesh-texts.ts";
+import { type NamedMachine, asksToStop, keepsFilesHere, machineNamed, machinesGivenAsPlace, namesMachine } from "../src/mesh-words.ts";
 
 const machine = (label: string, here = false): NamedMachine => ({ nodeId: `node_${label.toLowerCase().replace(/\W+/gu, "")}`, label, here });
 const home = machine("Laptop", true);
@@ -93,6 +94,39 @@ describe("which machine a person's words name", () => {
     expect(machinesGivenAsPlace("chạy trên máy Atlas", machines, ["Atlas"]).map(({ label }) => label), "a computer is what was said").toEqual(["Atlas"]);
   });
 
+  it.each([
+    ["nhờ Mac Studio chạy test đi", ["Mac Studio"]],
+    ["giao cho Mac Studio chạy test", ["Mac Studio"]],
+    ["để Mac Studio làm việc này", ["Mac Studio"]],
+    ["cho gpu-tram-1 render video này", ["gpu-tram-1"]],
+    ["nho gpu-tram-1 render giup", ["gpu-tram-1"]],
+    ["let the Mac Studio run the tests", ["Mac Studio"]],
+    ["have gpu-tram-1 render it", ["gpu-tram-1"]],
+    ["ask the studio machine to run the tests", ["Mac Studio"]],
+    ["send this to the Mac Studio and run the tests", ["Mac Studio"]],
+    ["use the gpu box", ["gpu-tram-1"]],
+    ["use my GPU machine for the render", ["gpu-tram-1"]],
+    ["Mac Studio chạy test giùm tui", ["Mac Studio"]],
+    ["Mac Studio ơi, render giúp cái này", ["Mac Studio"]],
+    ["kêu gpu-tram-1 train tiếp đi", ["gpu-tram-1"]],
+    ["could the Mac Studio do this", ["Mac Studio"]],
+    ["không chạy trên máy này mà chạy trên Mac Studio", ["Mac Studio"]],
+    ["đừng để Mac Studio làm", []],
+    ["đừng nhờ gpu-tram-1 nữa", []],
+    ["don't let the Mac Studio run it", []],
+    ["don't use the gpu box", []],
+    ["Mac Studio chạy xong chưa", []],
+    ["Mac Studio đang làm gì", []],
+    ["gửi báo cáo cho Lan", []],
+    ["use the studio preset for the photo", []],
+    ["use the machine learning notes", []],
+    ["để máy chạy êm hơn thì làm sao", []],
+    ["let the computer rest", []],
+  ])("%s gives %j, as the one that does the work", (text, labels) => {
+    const machines = [home, machine("Mac Studio"), machine("gpu-tram-1"), machine("Lan's laptop")];
+    expect(machinesGivenAsPlace(text, machines, []).map(({ label }) => label)).toEqual(labels);
+  });
+
   it("finds \"my laptop\" by its name before the machine they are at", () => {
     const desk = machine("Desktop", true);
     expect(machineNamed("my laptop", [desk, machine("Laptop")])).toMatchObject({ kind: "one", machine: { label: "Laptop" } });
@@ -102,7 +136,102 @@ describe("which machine a person's words name", () => {
 });
 
 describe("whether a person's words ask for a stop", () => {
-  it.each([["Dừng việc đó rồi chạy lại", true], ["dung viec do lai", true], ["stop it and run it here", true], ["huỷ đi", true], ["Dùng máy GPU chạy lại đi", false], ["Sao lâu vậy, chạy lại đi", false], ["đúng rồi, chạy lại", false]])("%s", (text, stops) => {
+  it.each([["Dừng việc đó rồi chạy lại", true], ["dung viec do lai", true], ["stop it and run it here", true], ["huỷ đi", true], ["Dùng máy GPU chạy lại đi", false], ["Sao lâu vậy, chạy lại đi", false], ["đúng rồi, chạy lại", false], ["đừng dừng nó, cứ để chạy", false], ["không cần dừng việc đó", false], ["don't stop it", false], ["thôi khỏi render nữa", true], ["tắt việc đang chạy trên Mac Studio", true], ["never mind, call it off", true]])("%s", (text, stops) => {
     expect(asksToStop(text)).toBe(stops);
+  });
+});
+
+describe("whether a person's files stay on this machine", () => {
+  const machines = [home, machine("Mac Studio"), machine("gpu-tram-1")];
+  const kept = (...said: string[]): boolean => keepsFilesHere(said, machines, []);
+
+  it.each([
+    "đừng gửi video này lên đám mây",
+    "đừng gửi video này lên cloud",
+    "không được đưa file này ra ngoài",
+    "video này để ở máy này thôi",
+    "chỉ xử lý trên máy này thôi",
+    "chỉ dùng máy ở nhà, không dùng cloud",
+    "tuyệt đối không gửi đi đâu",
+    "video riêng tư, đừng gửi cho ai",
+    "dung gui video nay di dau",
+    "đừng để file rời khỏi máy này",
+    "file này không được rời máy",
+    "chớ chuyển ảnh sang máy khác",
+    "đừng gửi file này",
+    "giữ mấy tấm hình ở đây",
+    "khỏi upload, làm tại máy này thôi",
+    "don't send the footage to the cloud",
+    "keep this footage on my machine",
+    "this footage is private, don't upload it",
+    "never upload this anywhere",
+    "do this locally only",
+    "nothing should leave my computer",
+    "don't let this leave the house",
+    "I don't want my files to leave this laptop",
+    "the video stays here",
+    "no cloud for this one",
+    "keep it local",
+    "process it on this machine only",
+    "please don't share these photos with anyone",
+    "hợp đồng này mật, đừng cho ai xem",
+    "không muốn ảnh con tôi lên mạng",
+    "xử lý nội bộ thôi",
+    "nothing goes to the cloud",
+    "make sure the photos never get uploaded",
+    "keep my files private",
+  ])("%s keeps them", (text) => {
+    expect(kept(text)).toBe(true);
+  });
+
+  it.each([
+    "gửi video này sang Mac Studio",
+    "dùng Mac Studio, chuyển file sang máy đó",
+    "dung may gpu roi chuyen file sang may do",
+    "cho tôi gửi file này lên cloud",
+    "đừng gửi mail cho Lan",
+    "đừng gửi tin nhắn cho ai hết",
+    "sao không gửi được video này lên cloud",
+    "don't send the email yet",
+    "don't push it to main",
+    "push it to main",
+    "chạy trên máy này",
+    "không giữ file trên máy này nữa",
+    "don't keep files on this machine",
+    "chị Lan ở đây",
+    "tôi không biết gửi file này sao",
+    "chưa tải xong video trên mạng",
+    "không đăng nhập được vào mạng",
+    "đừng chuyển sang máy ảnh",
+    "đừng để chữ ra ngoài khung",
+    "it only works on my machine",
+    "keep the headline local to this page",
+    "don't let the text go outside the box",
+    "I can't leave the house today",
+    "tóm tắt file này",
+  ])("%s says nothing of the kind", (text) => {
+    expect(kept(text)).toBe(false);
+  });
+
+  it("lets the machine they name have them when only the cloud was ruled out", () => {
+    expect(kept("Render video này trên Mac Studio, đừng gửi lên cloud")).toBe(false);
+    expect(kept("Render this on the Mac Studio. Don't upload the footage to the cloud.")).toBe(false);
+    expect(kept("Render video này trên Mac Studio nhưng đừng gửi file nào ra khỏi máy này"), "every other machine was ruled out").toBe(true);
+    expect(kept("Render this on this machine, don't upload it")).toBe(true);
+  });
+
+  it.each(["vi", "en"] as const)("takes it back with the words the refusal gives them (%s)", (locale) => {
+    const refusal = meshTexts(locale).rejected("DATA_KEPT_HERE", "gpu-tram-1", false);
+    const offered = /(?:hãy nói|say): (.+)\.$/u.exec(refusal)?.[1];
+    expect(offered).toBeDefined();
+    expect(kept("đừng gửi video này đi đâu", offered!)).toBe(false);
+  });
+
+  it("goes by what they said last", () => {
+    expect(kept("đừng gửi video này đi đâu", "gửi video này sang Mac Studio đi")).toBe(false);
+    expect(kept("keep it on this machine", "ok, send it to the Mac Studio")).toBe(false);
+    expect(kept("đừng gửi video này đi đâu", "cứ gửi được rồi")).toBe(false);
+    expect(kept("gửi video này sang Mac Studio", "khoan, đừng gửi file nào ra khỏi máy này")).toBe(true);
+    expect(kept("đừng gửi video này đi đâu", "chạy test trên Mac Studio"), "work there is not leave to send the files").toBe(true);
   });
 });

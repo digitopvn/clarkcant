@@ -1,7 +1,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { type Server } from "node:http";
 import { type AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -52,6 +52,27 @@ function io(extra: Partial<CliIo> = {}): CliIo & { out: string[]; err: string[] 
 }
 
 describe("connection", () => {
+  it("finds the node onboarding set up in this checkout when no other keeps its data here", () => {
+    const nodes = new Map([[join("/srv/clark", ".data", "identity.json"), "the checkout's"]]);
+    const quiet = {
+      stdout: () => undefined,
+      stderr: () => undefined,
+      checkout: "/srv/clark",
+      readFile: (path: string) => {
+        const localToken = nodes.get(path);
+        if (localToken === undefined) throw new Error("no such file");
+        return JSON.stringify({ localToken });
+      },
+    };
+    expect(resolveConnection(new Map(), { env: {}, ...quiet }).token).toBe("the checkout's");
+    // Told which node, it takes that one's token or none.
+    expect(resolveConnection(new Map([["data-dir", "/other"]]), { env: {}, ...quiet }).token).toBeUndefined();
+    expect(resolveConnection(new Map(), { env: { CLARKCANT_DATA_DIR: "/other" }, ...quiet }).token).toBeUndefined();
+    expect(resolveConnection(new Map([["url", "https://other.example"]]), { env: {}, ...quiet }).token).toBeUndefined();
+    nodes.set(join(homedir(), ".clarkcant", "identity.json"), "the usual");
+    expect(resolveConnection(new Map(), { env: {}, ...quiet }).token).toBe("the usual");
+  });
+
   it("prefers a flag to the environment, and the environment to the identity file", () => {
     const flags = new Map<string, string | true>([["url", "http://flag:1/"]]);
     const connection = resolveConnection(flags, {

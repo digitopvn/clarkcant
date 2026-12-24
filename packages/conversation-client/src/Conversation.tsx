@@ -413,7 +413,10 @@ export function Conversation({
     onNotice: (text) => appIntents.setIntentNotice(text),
     clearDraft: () => setDraft(""),
     readDraft: () => draftNow.current,
-    onSendFailed: (originalText) => setDraft(originalText),
+    onSendFailed: (originalText) => {
+      setDraft(originalText);
+      connection.doubt();
+    },
     onCutOff: elsewhere.follow,
   });
   /**

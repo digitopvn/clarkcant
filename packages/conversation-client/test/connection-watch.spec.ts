@@ -193,6 +193,40 @@ describe("watching whether the node answers", () => {
     expect(aborted).toBe(true);
   });
 
+  it("says it lost a node it had reached, once something gave it reason to ask, and finds it again", async () => {
+    const { time, node, visibility, seen, watch, last } = start();
+    await settle();
+    node.up = true;
+    await time.advance(RETRY_DELAYS_MS[0]!);
+    expect(last()).toMatchObject({ state: "ready" });
+
+    // A doubt the node answers changes nothing the person sees.
+    const before = seen.length;
+    watch.doubt();
+    await settle();
+    expect(seen.slice(before).map((status) => status.state)).toEqual(["ready", "ready"]);
+    expect(time.pending()).toEqual([]);
+
+    node.up = false;
+    watch.doubt();
+    await settle();
+    expect(last()).toMatchObject({ state: "offline", failure: { kind: "unreachable" }, attempts: 1 });
+    node.up = true;
+    await time.advance(RETRY_DELAYS_MS[0]!);
+    expect(last()).toEqual({ state: "ready", checking: false, attempts: 0 });
+
+    // A phone that slept through it learns of it when it is picked up, and asks nothing in a pocket.
+    visibility.set(true);
+    node.up = false;
+    const asked = node.calls;
+    watch.doubt();
+    await settle();
+    expect(node.calls).toBe(asked);
+    visibility.set(false);
+    await settle();
+    expect(last()).toMatchObject({ state: "offline" });
+  });
+
   it("pauses while the page is hidden and checks as soon as it is shown again", async () => {
     const { time, node, visibility, last } = start();
     await settle();

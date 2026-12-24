@@ -13,6 +13,9 @@ export const WEB_ACCESS_CSS = `
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border);
   font-size: var(--cc-text-body-sm); user-select: all; overflow-wrap: anywhere;
 }
+.cc-web-access-other { width: 100%; color: var(--cc-text-muted); font-size: var(--cc-text-body-sm); }
+.cc-web-access-other summary { min-height: 44px; display: inline-flex; align-items: center; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.cc-web-access-other code { display: block; }
 .cc-web-access form { display: flex; flex-direction: column; gap: var(--cc-space-sm); width: 100%; }
 .cc-web-access form .cc-credential-field { text-align: start; }
 /* 16px keeps a phone from zooming the page in when the field takes focus. */
@@ -23,6 +26,7 @@ export const WEB_ACCESS_CSS = `
 .cc-browser-list { list-style: none; margin: 0; padding: 0; }
 .cc-browser-list .cc-panel-row { margin-top: var(--cc-space-sm); }
 .cc-machine-print, .cc-machine-field { display: grid; gap: var(--cc-space-xs); margin-top: var(--cc-space-sm); }
+.cc-machine-works { overflow-wrap: anywhere; }
 .cc-machine-print code, .cc-machine-code { overflow-wrap: anywhere; user-select: all; font-size: var(--cc-text-label); }
 .cc-machine-code {
   padding: var(--cc-space-xs) var(--cc-space-sm); border-radius: var(--cc-radius-badge);

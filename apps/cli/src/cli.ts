@@ -44,7 +44,12 @@ export interface CliIo {
   readFile?: (path: string) => string;
   /** The addresses this machine has on its networks. A node bound to one of them is still a node on this machine. */
   ownAddresses?: () => readonly string[];
+  /** The folder of the checkout this command runs from. */
+  checkout?: string;
 }
+
+/** The data folder onboarding offers, from the checkout's own folder. */
+const ONBOARDING_DATA_DIR = ".data";
 
 export interface Connection {
   url: string;
@@ -79,7 +84,8 @@ Commands:
 Options:
   --url <url>          Node URL (CLARKCANT_URL, default ${DEFAULT_URL})
   --token <token>      Bearer token (CLARKCANT_TOKEN, else read from the data dir)
-  --data-dir <dir>     The node's data folder (CLARKCANT_DATA_DIR, default ~/.clarkcant)
+  --data-dir <dir>     The node's data folder (CLARKCANT_DATA_DIR, default ~/.clarkcant,
+                       then ./${ONBOARDING_DATA_DIR} of the checkout this runs from)
   --json               Print raw JSON
   -h, --help           Show this help
 `;
@@ -120,9 +126,19 @@ function parseArgs(argv: string[]): Parsed {
   return { positional, flags };
 }
 
+/**
+ * The data folder a command is about: the one that was named, or the one this computer's node is found in.
+ *
+ * Told nothing, it looks where a node keeps its data by itself, then where onboarding puts it in the checkout this
+ * command runs from, so `pnpm clarkcant web code` is enough there.
+ */
 function resolveDataDir(flags: Map<string, string | true>, io: CliIo): string {
-  const given = flags.get("data-dir");
-  return (typeof given === "string" ? given : undefined) ?? io.env.CLARKCANT_DATA_DIR ?? join(homedir(), ".clarkcant");
+  const flag = flags.get("data-dir");
+  const given = typeof flag === "string" ? flag : io.env.CLARKCANT_DATA_DIR;
+  if (given !== undefined) return given;
+  const usual = join(homedir(), ".clarkcant");
+  const places = [usual, ...(io.checkout === undefined ? [] : [join(io.checkout, ONBOARDING_DATA_DIR)])];
+  return places.find((place) => localTokenIn(place, io) !== undefined) ?? usual;
 }
 
 /**
@@ -142,16 +158,20 @@ export function resolveConnection(flags: Map<string, string | true>, io: CliIo):
   const url = (flag("url") ?? io.env.CLARKCANT_URL ?? DEFAULT_URL).replace(/\/+$/, "");
   let token = flag("token") ?? io.env.CLARKCANT_TOKEN;
   if ((token === undefined || token === "") && isOnThisMachine(url, io.ownAddresses)) {
-    const dataDir = resolveDataDir(flags, io);
-    try {
-      const read = io.readFile ?? ((path: string) => readFileSync(path, "utf8"));
-      const identity = JSON.parse(read(join(dataDir, "identity.json"))) as { localToken?: unknown };
-      token = typeof identity.localToken === "string" ? identity.localToken : undefined;
-    } catch {
-      token = undefined;
-    }
+    token = localTokenIn(resolveDataDir(flags, io), io);
   }
   return { url, token: token === "" ? undefined : token };
+}
+
+/** The token of the node whose data is in `dataDir`, or undefined when no node has kept its data there. */
+function localTokenIn(dataDir: string, io: CliIo): string | undefined {
+  const read = io.readFile ?? ((path: string) => readFileSync(path, "utf8"));
+  try {
+    const identity = JSON.parse(read(join(dataDir, "identity.json"))) as { localToken?: unknown };
+    return typeof identity.localToken === "string" ? identity.localToken : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

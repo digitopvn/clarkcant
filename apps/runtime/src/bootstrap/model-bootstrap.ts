@@ -34,6 +34,7 @@ import { contextPlannerFromEnv } from "../context-planner.ts";
 import { readInbox } from "../inbox.ts";
 import { type InteractionDeps } from "../interactions.ts";
 import { decideModelRoute } from "../jev-decider.ts";
+import { knownMachines } from "../mesh-tasks.ts";
 import { readCurrentAlias, readModelPool } from "../model-registry.ts";
 import {
   allowedDataClassesForModel,
@@ -355,6 +356,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
     ownerPrincipalId: () => deps.services().runtime.identity.ownerPrincipalId,
     historyPrincipalId: () => deps.wiring.search()?.principalId,
     decider: () => deps.services().projects.decider,
+    machines: () => knownMachines(deps.services()),
     newId: (prefix) => deps.services().conductor.newId(prefix),
   });
 

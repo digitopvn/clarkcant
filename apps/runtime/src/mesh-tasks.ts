@@ -57,6 +57,7 @@ import {
   latestMessages,
   listOpenHandOvers,
   listPeers,
+  listProjects,
   oneRow,
   putTaskRoute,
   recordRun,
@@ -148,12 +149,18 @@ function labelOf(services: Pick<MeshServices, "runtime">, nodeId: string): { nod
   return { nodeId, label: known?.label ?? peerName(db, nodeId, ownerHostText(services.runtime)), here: false };
 }
 
+/** What the person's projects are called, which may be what a server of theirs goes by too. */
+export function projectNames(services: Pick<MeshServices, "runtime">): string[] {
+  const { db, identity } = services.runtime;
+  return listProjects(db, identity.nodeId, -1).flatMap(({ name, aliases }) => [name, ...aliases]);
+}
+
 /** What the person said about their files in this conversation, or asked for with this request. */
 export function filesKeptHere(services: Pick<MeshServices, "runtime">, conversationId: string, asked: boolean | undefined): boolean {
   if (asked === true) return true;
   const { db, identity } = services.runtime;
   const said = latestMessages(db, conversationId, SPOKEN_MESSAGES).map((message) => personTextOf([message], identity.nodeId));
-  return keepsFilesHere(said);
+  return keepsFilesHere(said, knownMachines(services), projectNames(services));
 }
 
 /* ------------------------------------------------------------------ *

@@ -1,11 +1,12 @@
 import {
+  type Instant,
   type PairedMachine,
   type PairingSelf,
   decodePairingCode,
   nodeIdSchema,
   readPeerFeatures,
 } from "@clarkcant/contracts";
-import type { PeerRecord } from "@clarkcant/storage";
+import { type Database, type PeerRecord, livePeerAllowance } from "@clarkcant/storage";
 
 import { type Exposure, isLoopbackName, pageAddress } from "./exposure.ts";
 import { fingerprintOf } from "./node.ts";
@@ -182,6 +183,16 @@ export function reachableEndpoint(exposure: Exposure, host: string | string[] | 
 export function pairingSelf(deps: PairingDeps, endpoint: string | undefined): PairingSelf {
   const { nodeId, label, fingerprint } = deps.identity;
   return { nodeId, label, fingerprint, ...(endpoint === undefined ? {} : { endpoint }) };
+}
+
+/** What its owner lets a machine run work in here. One that is not confirmed, or whose pairing ended, may run nothing. */
+export function worksHere(db: Database, peer: PeerRecord, at: Instant): NonNullable<PairedMachine["worksHere"]> | null {
+  const allowed = peer.trustedAt === null || peer.revokedAt !== null ? undefined : livePeerAllowance(db, peer.peerNodeId, at);
+  if (allowed === undefined) return null;
+  return {
+    places: allowed.grant.resources.map(({ resourceId, kind, access }) => ({ name: resourceId, readOnly: kind !== "repository" && access === "read" })),
+    until: allowed.grant.expiresAt,
+  };
 }
 
 /** A paired machine as the person's own app shows it. The token hash and the key stay here. */

@@ -469,8 +469,8 @@ Onboarding/setup checkpoints must be resumable. Closing the app mid-OAuth/key se
 A page opened from a node needs one thing first: a code from the computer Clark runs on.
 
 - One screen, one field, one button, on the same ground as the hero. It names the command that prints a code
-  (`clarkcant web code`). The link the command prints signs in by itself, and the code leaves the address before the page
-  asks the node for anything.
+  (`pnpm clarkcant web code`), and keeps the one for Docker behind a question. The link the command prints signs in by
+  itself, and the code leaves the address before the page asks the node for anything.
 - Each refusal says what to do next: unknown, already used, expired, too many attempts (with the wait), an address the
   node does not take browsers at, a page or a node too old for the other. An attempt that never reached the node says the
   code has not been used.

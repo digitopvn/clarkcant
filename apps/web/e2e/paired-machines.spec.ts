@@ -97,6 +97,8 @@ test("two computers are paired with a code, once the person compared them on bot
   await expect(deskThere).toHaveAttribute("data-machine-state", "waiting");
   await deskThere.locator("[data-machine-confirm]").press("Enter");
   await expect(deskThere).toHaveAttribute("data-machine-state", "trusted");
+  // Trusted is not allowed: each screen says that no work of the other runs here yet, and what to say to change it.
+  await expect(deskThere.locator('[data-machine-works="no"]')).toContainText("“Cho Desk chạy việc trong thư mục");
 
   // A phone's width fits it.
   await there.page.setViewportSize({ width: 390, height: 844 });

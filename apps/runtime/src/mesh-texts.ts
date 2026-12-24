@@ -96,6 +96,10 @@ const VI_STATE: Partial<Record<TaskState, string>> = {
   reconciling: "đang đối chiếu kết quả",
 };
 
+/** Only the other machine's owner can allow it, and only there: which machine to go to, and what to say. */
+const VI_ALLOW = (label: string): string => `Trên ${label}, hãy bảo Clark cho phép máy này chạy việc ở đó, trong những thư mục nào.`;
+const EN_ALLOW = (label: string): string => `On ${label}, tell Clark to let this machine run work there, and in which folders.`;
+
 const VI: MeshTexts = {
   chosen: (reason, label, here) => {
     switch (reason) {
@@ -117,13 +121,13 @@ const VI: MeshTexts = {
     const it = here ? "Máy này" : label;
     switch (code) {
       case "NODE_UNKNOWN":
-        return `${it} chưa được ghép với máy này.`;
+        return `${it} chưa được ghép với máy này. Mở Cài đặt, mục Thiết bị trên cả hai máy: xác nhận ở máy còn đang chờ, hoặc ghép lại.`;
       case "NOT_ALLOWED":
-        return `Chủ của ${label} chưa cho phép máy này giao việc sang đó.`;
+        return `Chủ của ${label} chưa cho phép máy này giao việc sang đó. ${VI_ALLOW(label)}`;
       case "GRANT_REVOKED":
-        return `Quyền giao việc sang ${label} đã bị thu hồi.`;
+        return `Quyền giao việc sang ${label} đã bị thu hồi. ${VI_ALLOW(label)}`;
       case "GRANT_EXPIRED":
-        return `Quyền giao việc sang ${label} đã hết hạn.`;
+        return `Quyền giao việc sang ${label} đã hết hạn. ${VI_ALLOW(label)}`;
       case "PROTOCOL_INCOMPATIBLE":
         return `ClarkCant trên ${label} khác phiên bản nên chưa nhận được việc kiểu này; cần cập nhật.`;
       case "CAPABILITY_MISSING":
@@ -137,7 +141,7 @@ const VI: MeshTexts = {
       case "DATA_CLASS":
         return `Việc này có thông tin nhạy cảm hơn mức được gửi sang ${label}.`;
       case "DATA_KEPT_HERE":
-        return `Bạn đã yêu cầu giữ dữ liệu trên máy này, nên không gửi sang ${label}.`;
+        return `Bạn đã yêu cầu giữ dữ liệu trên máy này, nên không gửi sang ${label}. Nếu bạn đổi ý, hãy nói: cứ gửi sang ${label}.`;
       case "ARTIFACT_CHANGED":
         return "Tệp cần gửi không còn đúng bản đã được duyệt.";
       case "SUMMARY_STALE":
@@ -269,13 +273,13 @@ const EN: MeshTexts = {
     const it = here ? "This machine" : label;
     switch (code) {
       case "NODE_UNKNOWN":
-        return `${it} is not paired with this machine.`;
+        return `${it} is not paired with this machine. Open Settings, Devices on both computers: confirm on the one still waiting, or pair them again.`;
       case "NOT_ALLOWED":
-        return `The owner of ${label} has not allowed this machine to hand it work.`;
+        return `The owner of ${label} has not allowed this machine to hand it work. ${EN_ALLOW(label)}`;
       case "GRANT_REVOKED":
-        return `Permission to hand work to ${label} was withdrawn.`;
+        return `Permission to hand work to ${label} was withdrawn. ${EN_ALLOW(label)}`;
       case "GRANT_EXPIRED":
-        return `Permission to hand work to ${label} has expired.`;
+        return `Permission to hand work to ${label} has expired. ${EN_ALLOW(label)}`;
       case "PROTOCOL_INCOMPATIBLE":
         return `ClarkCant on ${label} is a different version and cannot take this kind of work yet; it needs updating.`;
       case "CAPABILITY_MISSING":
@@ -289,7 +293,7 @@ const EN: MeshTexts = {
       case "DATA_CLASS":
         return `This carries information more sensitive than may be sent to ${label}.`;
       case "DATA_KEPT_HERE":
-        return `You asked to keep your data on this machine, so nothing is sent to ${label}.`;
+        return `You asked to keep your data on this machine, so nothing is sent to ${label}. If you change your mind, say: you can send it to ${label}.`;
       case "ARTIFACT_CHANGED":
         return "A file to be sent is no longer the version that was approved.";
       case "SUMMARY_STALE":

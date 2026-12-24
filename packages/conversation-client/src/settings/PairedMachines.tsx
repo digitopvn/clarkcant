@@ -234,6 +234,16 @@ export function PairedMachinesView({ reading, code, busy, outcome, onMake, onCop
                     <code data-machine-print={uncompared ? "fingerprint" : "number"}>{machine.comparison ?? machine.fingerprint}</code>
                   </div>
                 )}
+                {!waiting && machine.worksHere !== undefined && (
+                  <p className="cc-panel-note cc-machine-works" data-machine-works={machine.worksHere === null ? "no" : "yes"}>
+                    {machine.worksHere === null
+                      ? fillMessage(t("machines.worksNot"), { name })
+                      : fillMessage(t("machines.works"), {
+                          name, until: readableInstant(machine.worksHere.until, locale),
+                          places: machine.worksHere.places.map((place) => (place.readOnly ? fillMessage(t("machines.readOnly"), { place: place.name }) : place.name)).join(", "),
+                        })}
+                  </p>
+                )}
                 {plain(machine.endpoint)}
               </li>
             );

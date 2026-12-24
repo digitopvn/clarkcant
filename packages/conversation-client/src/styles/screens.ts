@@ -58,6 +58,11 @@ export const SCREENS_CSS = `
   .cc-phone-head h2 { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .cc-phone .cc-canvas-foot { grid-area: foot; }
 }
+/* While talking there, a full-size Orb pushes what was heard off the screen, and the words are what is read. */
+@media (max-height: 480px) and (pointer: coarse) {
+  .cc-voice-body { justify-content: safe center; gap: var(--cc-space-xs); padding-block: var(--cc-space-xs); }
+  .cc-voice-orb-canvas { zoom: 0.35; }
+}
 
 /* A change is read from its first line to its last, so in a narrow column nothing of it is off to the side or in a box of its own. */
 .cc-shell:is([data-screen-shape="phone"], [data-canvas-open="beside"]) :is([data-host-card="approval"] :is(.cc-code-body, .cc-code-body code), .cc-inbox-command, .cc-inbox-command code) {
