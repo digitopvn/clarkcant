@@ -1,15 +1,15 @@
 /**
  * What is drawn around the Orb: an ambient glow, and one decoration per state. None of it changes the Orb itself.
  *
- * The two fields cover the sphere rather than the canvas: the shader draws its sphere at 0.72 of the canvas's half
- * height, so the sphere is the box 14% in from each edge. Every size inside is a share of that box, so the header's
- * small Orb and the large one carry the same figure.
+ * The box given to the aura is the sphere itself: the stage draws the shader's canvas larger than that box, so that the
+ * sphere fills it and the light around it is never cut off. Every size inside is a share of the sphere, so a small Orb
+ * and a large one carry the same figure, and what is drawn behind stands clear of the glass.
  */
 export const ORB_AURA_CSS = `
 @layer panels {
 .cc-orb-aura { position: relative; display: inline-flex; flex: none; isolation: isolate; }
 .cc-orb-aura-orb { display: flex; }
-.cc-orb-aura-field { position: absolute; inset: 14%; pointer-events: none; }
+.cc-orb-aura-field { position: absolute; inset: 0; pointer-events: none; }
 .cc-orb-aura-field[data-orb-aura-layer="behind"] { z-index: -1; }
 .cc-orb-aura-field[data-orb-aura-layer="front"] { z-index: 1; }
 

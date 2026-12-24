@@ -267,6 +267,9 @@ test("talking keeps the stage in view, and the Orb shows listening, speaking and
   const aura = orb.locator("[data-orb-aura]");
   await expect.poll(() => page.evaluate(() => [...(Reflect.get(window, "orbStatesSeen") as Set<string>)]), { timeout: 15_000 }).toContain("speaking");
   await expect(aura).toHaveAttribute("data-orb-aura", "listening", { timeout: 15_000 });
+  // What says so is drawn outside the glass, which fills the Orb's box: inside it, it would be behind the Orb.
+  const width = (element: Element): number => (element as HTMLElement).offsetWidth;
+  expect(await aura.locator('[data-orb-aura-ring="0"]').evaluate(width)).toBeGreaterThan(await orb.evaluate(width));
   await page.locator("[data-voice-mute]").click();
   await expect(aura).toHaveAttribute("data-orb-aura", "muted");
   // Greyed, the Orb stays where it was.
@@ -294,6 +297,10 @@ test("a command still running in a terminal is in orbit around the Orb, and its 
   await page.keyboard.type("sleep 60");
   await page.keyboard.press("Enter");
   await expect(satellites).toHaveCount(idle + 1, { timeout: 15_000 });
+  // It circles outside the glass, where it can be seen.
+  const orb = (await page.locator(".cc-onstage-orb").boundingBox())!;
+  const dot = (await satellites.last().boundingBox())!;
+  expect(Math.hypot(dot.x + dot.width / 2 - (orb.x + orb.width / 2), dot.y + dot.height / 2 - (orb.y + orb.height / 2))).toBeGreaterThan(orb.width / 2);
   await page.keyboard.press("Control+C");
   await expect(satellites).toHaveCount(idle, { timeout: 15_000 });
 });
