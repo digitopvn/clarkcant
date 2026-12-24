@@ -1,6 +1,7 @@
 import type { z } from "zod";
 
 import {
+  CODE_SYMBOL_KIND,
   resourceHandleIdSchema,
   resourceReferenceRequestSchema,
   resourceReferenceUseSchema,
@@ -278,6 +279,12 @@ export async function handleReferenceRoutes(deps: ReferenceRouteDeps): Promise<G
     if (method !== "POST") return notAllowed("references are listed with GET and made with POST");
     const body = parseBody(request, resourceReferenceRequestSchema);
     if (!body.ok) return body.response;
+    // "Fix this function" acts on the code pointed at last, so pointing at code is part of what the person says.
+    const surface = body.value.kind === CODE_SYMBOL_KIND ? machineSurfaceOf(request.headers[SURFACE_HEADER]) : undefined;
+    if (surface !== undefined) {
+      const refusal = personOnlyRefusal(surface, method, request.path);
+      return fail(403, refusal.code, refusal.message, { surface });
+    }
     const seen = await withLinesSeen(deps.services.projects, body.value);
     if (seen === undefined) return refused({ code: "REFERENCE_GONE", message: "that commit, or that file in it, is not in this project here" });
     const issued = references.issue({ principalId, request: seen, at });

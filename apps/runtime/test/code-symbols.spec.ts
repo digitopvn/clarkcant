@@ -106,6 +106,19 @@ describe("a function pointed at from an editor", () => {
     for (const path of ["../../outside.ts", join(node.dir, "outside.ts"), "src/../../outside.ts"]) expect((await point(at(path))).status, path).toBe(400);
   });
 
+  it("is the person's to choose: a program on a machine surface cannot say which code their next words mean", async () => {
+    await pointed();
+    for (const surface of ["relay", "cli-api", "mcp"]) {
+      const body = { v: 1, clientId: "client_editor", kind: "code-symbol", resourceId: projectId(), source: { surface: "other" }, ...second };
+      expect(await node.request("POST", "/workspace/references", body, { "x-clarkcant-surface": surface })).toMatchObject({ status: 403, body: { code: "PERSON_ONLY", surface } });
+    }
+    const meant = meantByTurn(node.services, { conversationId, text: "sửa hàm này", source: "chat", evidence: undefined });
+    expect(meant.kind === "data" && JSON.parse(meant.dataAtStart())).toMatchObject({ code: [{ name: "getUserId" }] });
+    // Pointing at anything else changes nothing the person says, and stays open there.
+    const other = { v: 1, clientId: "client_editor", kind: "conversation", resourceId: conversationId, source: { surface: "other" } };
+    expect((await node.request("POST", "/workspace/references", other, { "x-clarkcant-surface": "relay" })).status).toBe(201);
+  });
+
   it("is not taken without its lines' version, nor any other thing with lines", async () => {
     expect((await point({ revision: undefined })).status).toBe(400);
     expect((await point({ revision: "commit:HEAD" })).status).toBe(400);

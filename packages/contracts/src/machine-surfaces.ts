@@ -31,6 +31,8 @@ import { COMPOSER_SURFACE_HEADER } from "./surfaces.ts";
  * Settling an edit that met another on a workspace scene is the person's too: it lets go of words somebody wrote, and
  * nothing else may decide whose. A machine surface can make edits there and read which of them are waiting; the commands
  * route refuses it any edit that would let one go.
+ * Pointing at code from an editor (a `code-symbol` on `POST /workspace/references`) is the person's too, because the next
+ * "fix this function" acts on it. The references route refuses that itself: the path is the same for every kind of thing.
  * Letting a browser into the node or shutting one out is the person's: a machine surface that could ask for a sign-in
  * code could hand the node to anyone. Inviting another machine to pair, using its code and writing it down are the
  * person's like confirming it is, and so is starting a task that may run on another of their machines and take files
@@ -176,7 +178,7 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
 export const PERSON_ONLY_REFUSAL = Object.freeze({
   code: "PERSON_ONLY",
   message:
-    "approvals, grants, trust, pairing machines, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
+    "approvals, grants, trust, pairing machines, running a task on another machine, file exports, widget browser tokens, deleting conversations, installing packages and updates, the map tile policy and its key, sending photos to an image service, which projects a package's instructions apply in, filing a product report, which decision provider answers Clark's decisions and its key, the execution policy and every other setting that widens what Clark may do, removing a copy a coding agent worked in, writing, changing or bringing back what Clark remembers, storing or removing a stored credential, which of two edits stays on a workspace scene, which code in their editor their next words mean, which of their screens they talk to, and what an unknown effect did are decided by the person on their own surface, not through a machine interface",
 });
 
 /** How each machine surface is named in a refusal, so the caller knows which one turned the request away. */

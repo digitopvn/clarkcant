@@ -366,7 +366,9 @@ have is `REFERENCE_GONE`.
 "Sửa hàm này", "have Claude fix this function" and "mấy hàm này" then mean the code pointed at last, or all of it for as
 long as each reference lasts. Clark is told the project, the file and the lines, and a coding agent the person names is
 handed those lines as one of its inputs. When the code changed in between, Clark says so and starts nothing. Lines that
-hold a key are not handed to an agent. With nothing pointed at, the sentence is read as before.
+hold a key are not handed to an agent. With nothing pointed at, the sentence is read as before. Because the person's next
+words act on it, a `code-symbol` is theirs to send: [machine surfaces](#mcp) are refused with `403 PERSON_ONLY`, while the
+other kinds stay open to them. An editor calls the route over HTTP.
 [`docs/examples/point-at-code.mjs`](examples/point-at-code.mjs) sends one from a shell or from any editor that can
 run a command: `node docs/examples/point-at-code.mjs src/account.ts 12-30 getUserId`. There is no editor extension.
 
@@ -2134,7 +2136,8 @@ the generic relays (a WebSocket `request` frame, `clarkcant api`) and MCP refuse
 decision with `403 PERSON_ONLY` for the same reason: approving a guarded action (on a card, or one a running task
 raised), choosing which of two clashing edits a scene keeps
 (`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; an AI client could otherwise drop the words a person
-wrote in favour of its own), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
+wrote in favour of its own), pointing at code in their editor (a `code-symbol` on `POST /workspace/references`; an AI client
+could otherwise choose what "fix this function" changes), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
 person's execution mode asked about, writing or undoing a setting that widens what Clark may do (listed below), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
