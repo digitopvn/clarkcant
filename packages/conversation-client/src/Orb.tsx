@@ -30,8 +30,8 @@ import { usePlatformReducedMotion } from "./typewriter.ts";
  *   - it draws less often, and at a lower resolution, when WebGL is drawn by the CPU rather than a GPU,
  *     because there an orb animated at the display's rate takes several cores of an idle machine.
  *
- * The fallback is the element's own gradient background, which is why the class stays on the
- * canvas: with WebGL the canvas paints over it, and without WebGL it is what the user sees.
+ * The fallback is a background on the element itself, set only when there is no WebGL: a still
+ * picture of the chosen profile, drawn from the same colours as the shader.
  */
 
 export interface OrbProps extends OrbOptions {
@@ -325,18 +325,15 @@ export function Orb({
   /*
    * What the machine without WebGL shows.
    *
-   * The fallback is this element's own background, so a personalized orb has to carry its colours into it:
-   * an orb that reverts to the shipped gradient on a machine without WebGL is a preference that silently
-   * did nothing there. Nothing is set when no palette was chosen, which leaves the stylesheet in charge of
-   * the default look rather than duplicating it here.
+   * The fallback is this element's own background, so it carries the style and colours of the orb it stands in for:
+   * an orb that reverts to one fixed picture on a machine without WebGL is a preference that silently did nothing
+   * there.
    *
-   * Applied only in the fallback state. A canvas with a working context is transparent so it can composite
-   * over any surface, which means a background painted on the element shows *through* the orb rather than
-   * being covered by it — a band of gradient across the middle of a sphere that already has its own. The
-   * stylesheet scopes its own fallback background the same way, for the same reason.
+   * Applied only in the fallback state. A canvas with a working context is transparent so it can composite over any
+   * surface, which means a background painted on the element shows *through* the orb rather than being covered by
+   * it.
    */
-  const fallback =
-    failed === undefined || profile === undefined ? undefined : orbFallbackBackground(profile.palette);
+  const fallback = failed === undefined ? undefined : orbFallbackBackground(effective.palette ?? {}, effective.style);
 
   return (
     <canvas

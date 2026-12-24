@@ -71,7 +71,7 @@ export interface ResolvedOrbProfile {
   /** Animation rate. Zero under reduced motion, whatever the profile or the patch asked for. */
   speed: number;
   palette: OrbPaletteOverride;
-  /** What is drawn inside the glass. `band` is the signature orb. */
+  /** What is drawn inside the glass. `ribbons` is the signature orb, `band` the classic one. */
   style: OrbStyle;
   /** True when the resolve suppressed motion, so a caller never has to re-derive it and disagree. */
   reducedMotion: boolean;
@@ -87,41 +87,42 @@ interface Preset {
 }
 
 /**
- * The six shipped profiles.
+ * The seven shipped profiles.
  *
- * Each is a name for a mood rather than a theme: `clark` is the orb exactly as it shipped; `calm`
- * is cooler, settles sooner and answers the pointer gently; `jelly` is warm and rings for longer;
- * `glass` is icy, crisp and stiff; `pearl` draws mother-of-pearl contours in soft pastels; and
- * `plasma` draws filaments reaching from a lit core. They differ in values and in which interior the
- * shader draws, never in which channels exist, and none of them can change the orb's shape: the same
- * glass shell, rim and silhouette are what make every one of them recognisably Clark.
+ * Each is a name for a mood rather than a theme: `clark` is the signature orb, deep glass with two spectral ribbons;
+ * `calm` is cooler, settles sooner and answers the pointer gently; `jelly` is warm and rings for longer;
+ * `glass` is icy, crisp and stiff; `pearl` draws mother-of-pearl contours in soft pastels;
+ * `plasma` draws filaments reaching from a lit core; and `classic` is the orb as it was first shipped, a single band
+ * across the middle. They differ in values and in which interior the shader draws, never in which channels exist, and
+ * none of them can change the orb's shape: the same silhouette and glass are what make every one of them recognisably
+ * Clark.
  *
  * Palettes leave `canvas` alone on purpose. That channel is the surface the orb sits on, which is the
  * page's to decide, not the profile's. The palettes live in the design tokens, where the theme audit
  * measures the light each adds to the page.
  */
 const PRESETS: Record<Exclude<OrbProfileName, "custom">, Preset> = {
-  clark: { optical: {}, speed: ORB_MOTION_BOUNDS.speed.default, physics: {}, palette: ORB_PRESET_PALETTES.clark, style: "band" },
+  clark: { optical: {}, speed: ORB_MOTION_BOUNDS.speed.default, physics: {}, palette: ORB_PRESET_PALETTES.clark, style: "ribbons" },
   calm: {
     optical: { glow: 0.22, chromatic: 0.3, sheen: 0.22 },
     speed: 0.8,
     physics: { stiffness: 70, damping: 14, wobbleGain: 0.45, pointerResponse: 0.6 },
     palette: ORB_PRESET_PALETTES.calm,
-    style: "band",
+    style: "ribbons",
   },
   jelly: {
     optical: { glow: 0.36, chromatic: 0.5 },
     speed: 1.4,
     physics: { stiffness: 135, damping: 5.5, wobbleGain: 1, pointerResponse: 1.35 },
     palette: ORB_PRESET_PALETTES.jelly,
-    style: "band",
+    style: "ribbons",
   },
   glass: {
     optical: { exposure: 2.8, chromatic: 0.6, sheen: 0.5, glow: 0.2 },
     speed: 1,
     physics: { stiffness: 150, damping: 9, wobbleGain: 0.3, pointerResponse: 0.85 },
     palette: ORB_PRESET_PALETTES.glass,
-    style: "band",
+    style: "ribbons",
   },
   pearl: {
     optical: { exposure: 1.6, chromatic: 0.9, sheen: 0.6, glow: 0.24 },
@@ -137,6 +138,7 @@ const PRESETS: Record<Exclude<OrbProfileName, "custom">, Preset> = {
     palette: ORB_PRESET_PALETTES.plasma,
     style: "plasma",
   },
+  classic: { optical: {}, speed: ORB_MOTION_BOUNDS.speed.default, physics: {}, palette: ORB_PRESET_PALETTES.classic, style: "band" },
 };
 
 /** The shipped orb, for a caller that has no profile: one value, so nothing has to guess. */
@@ -341,29 +343,59 @@ function profileKey(input: Omit<ResolvedOrbProfile, "key">): string {
 }
 
 /**
- * A background for the element the orb falls back to when WebGL is unavailable.
+ * A still picture of a profile, as a CSS background: what a machine without WebGL shows in place of the orb, and the
+ * swatch on each preset in Settings.
  *
- * The fallback is the canvas' own CSS background, and it exists so a machine without WebGL still shows
- * the product's face rather than an empty box. Returning nothing when no palette was chosen keeps the
- * shipped stylesheet in charge of the default look; a personalised orb keeps its colours either way,
- * which is the part a user would notice going missing.
+ * It is drawn from the profile's own colours, with the shipped ones for any channel the palette leaves alone, so a
+ * swatch cannot promise colours the renderer would not draw. The classic style is a band across a dark ball. Every other
+ * style is the signature glass with its ribbons: CSS cannot turn an ellipse, so the tilted ribbon is a short run of
+ * them, and the pearl and plasma interiors, which it cannot draw either, are recognised by their colours.
+ *
+ * The bottom layer is opaque out to the element's far corner. Every place this is used clips the element to a circle,
+ * and a picture that faded out inside it left a crescent of whatever was behind it showing.
  */
-export function orbFallbackBackground(palette: OrbPaletteOverride): string | undefined {
-  if (Object.keys(palette).length === 0) return undefined;
-  return orbPaletteGradient(palette);
+export function orbFallbackBackground(palette: OrbPaletteOverride, style: OrbStyle = "ribbons"): string {
+  const channel = (name: OrbPaletteChannel): readonly number[] => palette[name] ?? ORB_PALETTE[name];
+  const rgb = (value: readonly number[], alpha?: number): string => {
+    const parts = value.map((part) => String(Math.round(part * 255))).join(" ");
+    return alpha === undefined ? `rgb(${parts})` : `rgb(${parts} / ${String(alpha)})`;
+  };
+  const color = (name: OrbPaletteChannel, alpha?: number): string => rgb(channel(name), alpha);
+
+  if (style === "band") {
+    return [
+      `radial-gradient(ellipse 78% 11% at 50% 50%, ${color("highlight")} 0%, ${color("colorA")} 22%, ${color("colorB")} 40%, ${color("colorC")} 62%, ${color("colorD")} 82%, transparent 100%)`,
+      "radial-gradient(circle farthest-corner at 50% 46%, #2a2350 0%, #161231 45%, #0b0a1c 100%)",
+    ].join(", ");
+  }
+
+  // The same deep glass as the shader's: the shell colour squared, over near-black.
+  const tint = channel("shellEdge").map((part) => part * part);
+  const glass = (gain: readonly number[], lift: readonly number[]): string =>
+    rgb(tint.map((part, index) => Math.min(1, part * (gain[index] ?? 0) + (lift[index] ?? 0))));
+
+  return [
+    `radial-gradient(circle closest-side, transparent 92%, ${color("shellEdge", 0.5)} 97%, ${color("shellEdge", 0.5)} 100%, transparent 100%)`,
+    `radial-gradient(ellipse 5% 2% at 37% 23%, ${color("highlight", 0.9)}, transparent)`,
+    `radial-gradient(ellipse 32% 17% at 45% 25%, ${color("sheenColor", 0.26)}, transparent)`,
+    `radial-gradient(circle at 50% 51%, ${color("highlight")} 0%, ${color("colorA", 0.55)} 7%, transparent 15%)`,
+    `radial-gradient(ellipse 24% 9% at 28% 59%, ${color("colorC", 0.9)}, transparent)`,
+    `radial-gradient(ellipse 22% 10% at 63% 46%, ${color("colorB", 0.85)}, transparent)`,
+    `radial-gradient(ellipse 18% 6% at 78% 40%, ${color("colorB", 0.6)}, transparent)`,
+    `radial-gradient(ellipse 40% 4% at 50% 65%, ${color("colorD", 0.85)}, transparent)`,
+    `radial-gradient(ellipse 34% 24% at 50% 94%, ${color("colorB", 0.45)}, ${color("colorD", 0.22)} 50%, transparent)`,
+    `radial-gradient(circle closest-side at 45% 43%, transparent 82%, ${color("shellMid", 0.2)} 100%, transparent 100%)`,
+    `radial-gradient(circle farthest-corner at 46% 40%, ${glass([0.21, 0.2, 0.3], [0.012, 0.012, 0.03])} 0%, ${glass([0.07, 0.07, 0.12], [0.012, 0.014, 0.03])} 52%, rgb(3 4 9) 92%)`,
+  ].join(", ");
 }
 
 /**
- * A static picture of a palette: the orb's shell as a radial gradient, with the shipped colours for
- * any channel the palette leaves alone.
+ * A palette as one soft round gradient, for a mark too small to carry the still picture: the avatar beside a reply,
+ * where a ribbon across a dark disc reads as a squashed orb.
  *
- * Used where a still image of a profile is what is wanted, which is the fallback above and the swatch
- * on each preset in Settings. It is always the profile's own colours, so a swatch cannot promise an orb
- * the renderer would not draw.
- *
- * The last colour runs to the element's edge rather than fading out inside it. Every place this is used
- * clips the element to a circle, and a gradient centred off-axis that ended inside that circle left a
- * crescent of whatever was behind it showing at the lower right.
+ * The last colour runs to the element's edge rather than fading out inside it. The mark is clipped to a circle, and a
+ * gradient centred off-axis that ended inside that circle left a crescent of whatever was behind it showing at the
+ * lower right.
  */
 export function orbPaletteGradient(palette: OrbPaletteOverride): string {
   const css = (channel: OrbPaletteChannel, fallback: readonly number[]): string => {
