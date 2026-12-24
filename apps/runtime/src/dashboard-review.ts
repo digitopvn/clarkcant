@@ -217,6 +217,7 @@ async function runDashboardReview(
       type: "task-summary-card", owner: "host", taskId, cardId: conductor.newId("card"),
       outcome: "succeeded", evidence: "verified", goal: "Dashboard · " + name,
       changes: [{ target: "dashboard", kind: "read" }], updatedAt: conductor.now(),
+      ...(source.card.readmeProject === undefined ? {} : { readmeProject: source.card.readmeProject }),
       summary: vi ? "Chủ máy đã chia sẻ bản đã che. Ảnh chỉ ở bộ nhớ tạm. Hãy kiểm tra trước khi đính kèm."
         : "The owner shared a masked preview in memory. Check it before attaching.",
       durationMs: Math.round(performance.now() - started),

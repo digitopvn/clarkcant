@@ -200,8 +200,13 @@ function chart(regions: BrowserCaptureRegion[], main: Bounds, controls: Bounds[]
 }
 
 /** Suggest a crop for this observation only. The driver still checks the capture grant and layout revision. */
-export function contentFrame(observed: ObserveResult, purpose: "overview" | "section" | "chart", withoutSidebar = false): Rectangle | undefined {
+export function contentFrame(observed: ObserveResult, purpose: "screen" | "overview" | "section" | "chart", withoutSidebar = false): Rectangle | undefined {
   const { captureRegions, observation: { viewport } } = observed;
+  if (purpose === "screen") {
+    const height = observed.firstScreen?.screen;
+    return viewport && height && height <= viewport.height && fitsCaptureSize(viewport.width, height)
+      ? { kind: "rectangle", space: "viewport-css", x: 0, y: 0, width: viewport.width, height } : undefined;
+  }
   // At the driver's sample limit another heading, sidebar or even another main could have been omitted.
   if (!Array.isArray(captureRegions) || captureRegions.length >= 128) return;
   if (!viewport || !fitsCaptureSize(viewport.width, viewport.height) ||

@@ -1,11 +1,15 @@
-import { type AppIntentLocale, type MessageRecord, SETTINGS_TAB_LABELS } from "@clarkcant/contracts";
+import {
+  type AppIntentLocale, type MessageRecord, type NameRequest, foldRecallText, readNameRequest, saidName, SETTINGS_TAB_LABELS,
+} from "@clarkcant/contracts";
 import type { UserMessageInput } from "@clarkcant/core";
-import { type HeardName, forgottenAt, insertHeardName, latestHeardName, latestMessages, listLearnedNames, listProjects } from "@clarkcant/storage";
+import {
+  type HeardName, type LearnedNameRow, forgottenAt, getLearnedName, insertHeardName, latestHeardName, latestMessages, listLearnedNames, listProjects,
+} from "@clarkcant/storage";
 
-import { changeName, forgetName, liveProject, writeName, type LearnedNameDeps } from "./learned-names.ts";
+import { changeName, forgetName, listNames, liveProject, writeName, type LearnedNameDeps } from "./learned-names.ts";
 import { currentProjectPrompt, PROJECT_RETRY, projectPrompt, resolveProjectCorrection, soughtProjectName } from "./local-project-turn.ts";
 import { ownText } from "./memory-forgetting.ts";
-import { learnedNameDigest, memoryKey } from "./memory-words.ts";
+import { learnedNameDigest, visibleText } from "./memory-words.ts";
 import { nameKey, spokenName } from "./project-aliases.ts";
 import type { NodeServices } from "./services.ts";
 import { localProjectRequest } from "./tool-disclosure.ts";
@@ -112,47 +116,85 @@ function offerName(deps: LearnedNameDeps, conversationId: string, projectId: str
     : "Say “remember this name” to use it in every conversation on this device, or “forget this name” to drop it."}`;
 }
 
-type NameWord = "everywhere" | "here" | "forget";
+/** The host's reply that a name was offered in, or that answered what was said of one. Only after these is "nhớ đi" about a name. */
+const NAME_REPLY = "msg_learned_name";
+/** Names read out in one answer. The rest are in the settings. */
+const NAMES_SAID = 5;
 
-const NAME_WORDS: readonly (readonly [NameWord, RegExp])[] = [
-  ["here", /^(?:please )?(?:only (?:remember|use|keep) (?:this|that) name (?:here|in this (?:chat|conversation))|(?:remember|use|keep) (?:this|that) name only (?:here|in this (?:chat|conversation)))$/u],
-  ["here", /^(?:hãy )?chỉ (?:ghi nhớ|nhớ|dùng|giữ) tên (?:này|đó) (?:ở đây|trong cuộc trò chuyện này)(?: thôi)?(?: nhé| nha)?$/u],
-  ["everywhere", /^(?:please )?(?:always )?(?:remember|keep) (?:this|that) name(?: everywhere| on this device| for next time)?$/u],
-  ["everywhere", /^(?:hãy )?(?:ghi nhớ|nhớ|giữ) tên (?:này|đó)(?: luôn| mọi lúc| ở mọi cuộc trò chuyện| trên máy này)?(?: giúp (?:mình|tôi|tui))?(?: nhé| nha)?$/u],
-  ["forget", /^(?:please )?(?:forget|drop|(?:don't|do not) (?:remember|keep|use)) (?:this|that) name$/u],
-  ["forget", /^(?:hãy )?(?:quên|bỏ|đừng (?:ghi nhớ|nhớ|giữ|dùng)|không (?:ghi nhớ|nhớ|giữ)) tên (?:này|đó)(?: đi)?(?: nhé| nha)?$/u],
-];
-
-function nameWord(text: string): NameWord | undefined {
-  const words = memoryKey(text).replaceAll("’", "'");
-  return words.length > 80 ? undefined : NAME_WORDS.find(([, pattern]) => pattern.test(words))?.[0];
-}
+/** What the sentence means here: the names it is about, or a new one it spells out. */
+type NameTurn =
+  | { ask: "list" }
+  | { ask: Exclude<NameRequest["ask"], "list">; names: LearnedNameRow[] }
+  | { ask: "everywhere" | "here"; heard: string; projectId: string };
 
 /** The name "this name" can mean here: the one still being offered, or else the last one learned in this conversation. */
-function nameInConversation(deps: LearnedNameDeps, conversationId: string) {
+function nameInConversation(names: readonly LearnedNameRow[], conversationId: string): LearnedNameRow | undefined {
+  const here = names.filter((row) => row.conversationId === conversationId);
+  return here.find((row) => row.state === "offered") ?? here[0];
+}
+
+/** The names spelled like this: exactly, or else as somebody writes who leaves out the marks. */
+function namesCalled(names: readonly LearnedNameRow[], said: string): LearnedNameRow[] {
+  const exact = names.filter((row) => saidName(row.heard) === said);
+  return exact.length > 0 ? exact : names.filter((row) => foldRecallText(row.heard) === foldRecallText(said));
+}
+
+/** Whether the host's last reply here was about a corrected name. */
+function justSpokenOf(deps: LearnedNameDeps, conversationId: string, name: LearnedNameRow | undefined): boolean {
+  const [previous] = latestMessages(deps.projects.db, conversationId, 1);
+  if (name === undefined || previous?.role !== "assistant" || previous.authorNodeId !== deps.projects.nodeId) return false;
+  if (previous.messageId.startsWith(`${NAME_REPLY}_`)) return true;
+  return name.state === "offered" && projectPrompt(deps.projects, previous)?.scope === PROJECT_RETRY && ownText(previous).includes(`“${name.heard}”`);
+}
+
+function nameTurn(deps: LearnedNameDeps, conversationId: string, text: string): NameTurn | undefined {
+  const read = readNameRequest(visibleText(text));
+  if (read === undefined) return undefined;
+  const { ask } = read;
+  if (ask === "list") return { ask };
   const { projects, principalId } = deps;
-  const names = listLearnedNames(projects.db, principalId, projects.now()).filter((row) => row.conversationId === conversationId);
-  return names.find((row) => row.state === "offered") ?? names[0];
+  const names = listLearnedNames(projects.db, principalId, projects.now());
+  if (read.meant !== "called") {
+    const name = nameInConversation(names, conversationId);
+    return name === undefined || (read.meant === "just" && !justSpokenOf(deps, conversationId, name)) ? undefined : { ask, names: [name] };
+  }
+  const said = read.name ?? "";
+  const called = namesCalled(names, said).filter((row) => read.project === undefined || saidName(row.projectName) === read.project);
+  // Forgetting a spelling forgets it wherever it counts. Keeping it is about one name: the one here before any other.
+  if (ask === "forget") return called.length === 0 ? undefined : { ask, names: called };
+  const name = nameInConversation(called, conversationId) ?? called.find((row) => row.scope === "node") ?? called[0];
+  if (name !== undefined) return { ask, names: [name] };
+  if (read.project === undefined) return undefined;
+  const meant = listProjects(projects.db, projects.nodeId, -1).filter((project) => saidName(project.name) === read.project);
+  const [project] = meant;
+  const heard = lettersOf(text, said);
+  return project === undefined || meant.length > 1 || heard === undefined ? undefined : { ask, heard, projectId: project.projectId };
+}
+
+/** The spelled-out name in the letters it was given in. */
+function lettersOf(text: string, said: string): string | undefined {
+  const words = said.split(" ").map((word) => word.replace(/[^\p{L}\p{M}\p{N}]/gu, ""));
+  return new RegExp(words.join("[^\\p{L}\\p{M}\\p{N}]+"), "iu").exec(visibleText(text))?.[0];
 }
 
 /**
- * "Remember this name", "only here" and "forget this name", typed or said.
+ * What was asked about a learned name, typed or said: keep it, only here, forget it, or which ones there are.
  *
- * Nothing when the words are anything else, or when this conversation has no name they could mean: "remember this name"
- * after somebody introduced a colleague is a sentence for Clark. It never runs the earlier request again.
+ * Nothing when the words are anything else, or when there is no name they could mean: "remember this name" after somebody
+ * introduced a colleague is a sentence for Clark. It never runs the earlier request again.
  */
 export function nameOfferTurn(
   services: Pick<NodeServices, "runtime" | "projects" | "conductor">, conversationId: string, text: string,
 ): Pick<UserMessageInput, "resolveAccepted"> {
-  const word = nameWord(text);
   const deps = learnedNameDeps(services);
-  if (word === undefined || nameInConversation(deps, conversationId) === undefined) return {};
+  const turn = nameTurn(deps, conversationId, text);
+  if (turn === undefined) return {};
   const en = services.conductor.locale?.(deps.principalId) === "en";
   const { nodeId } = services.runtime.identity;
   return { resolveAccepted(message) {
     const trusted = message.conversationId === conversationId && message.origin === "person" && message.authorNodeId === nodeId &&
       (message.surface === "composer" || message.surface === "voice");
-    return { text: trusted ? answerNameWord(deps, word, conversationId, en) : nothingToKeep(en) };
+    return { messageId: deps.projects.newId(NAME_REPLY), text: trusted ? answerNameTurn(deps, turn, conversationId, message.surface === "voice" ? "voice" : "typed", en) : nothingToKeep(en) };
   } };
 }
 
@@ -160,22 +202,47 @@ function nothingToKeep(en: boolean): string {
   return en ? "Nothing changed. There is no corrected name here to keep." : "Chưa thay đổi gì. Ở đây không có tên nào vừa sửa để ghi nhớ.";
 }
 
-function answerNameWord(deps: LearnedNameDeps, word: NameWord, conversationId: string, en: boolean): string {
-  const row = nameInConversation(deps, conversationId);
-  if (row === undefined) return nothingToKeep(en);
-  const { heard, projectName } = row;
-  if (word === "forget") {
-    forgetName(deps, row.nameId);
-    return en ? `Forgotten. “${heard}” no longer means ${projectName}.` : `Đã quên. “${heard}” không còn là ${projectName}.`;
+function answerNameTurn(deps: LearnedNameDeps, turn: NameTurn, conversationId: string, origin: "typed" | "voice", en: boolean): string {
+  if (turn.ask === "list") return namesSaid(deps, en);
+  if (turn.ask === "forget") {
+    const gone = turn.names.filter((row) => forgetName(deps, row.nameId));
+    const [first] = gone;
+    if (first === undefined) return nothingToKeep(en);
+    const meant = [...new Set(gone.map((row) => row.projectName))].join(en ? " or " : " hay ");
+    return en ? `Forgotten. “${first.heard}” no longer means ${meant}.` : `Đã quên. “${first.heard}” không còn là ${meant}.`;
   }
-  const changed = changeName(deps, row.nameId, { scope: word === "everywhere" ? "node" : "conversation" });
-  if (!changed.ok) return en ? `Not saved. ${EN_REFUSAL[changed.reason]}` : `Chưa ghi nhớ. ${VI_REFUSAL[changed.reason]}`;
-  if (word === "here") return en
+  const scope = turn.ask === "everywhere" ? "node" : "conversation";
+  const changed = "names" in turn
+    ? changeName(deps, turn.names[0]!.nameId, { scope, ...(scope === "conversation" && { conversationId }) })
+    : writeName(deps, { heard: turn.heard, projectId: turn.projectId, scope, conversationId, origin });
+  if (!changed.ok) return changed.reason === "missing" ? nothingToKeep(en) : en ? `Not saved. ${EN_REFUSAL[changed.reason]}` : `Chưa ghi nhớ. ${VI_REFUSAL[changed.reason]}`;
+  const kept = getLearnedName(deps.projects.db, deps.principalId, changed.nameId, deps.projects.now());
+  if (kept === undefined) return nothingToKeep(en);
+  const { heard, projectName } = kept;
+  if (turn.ask === "here") return en
     ? `Remembered for this conversation only. “${heard}” means ${projectName} here.`
     : `Đã ghi nhớ, chỉ trong cuộc trò chuyện này. Ở đây “${heard}” là ${projectName}.`;
   return en
     ? `Remembered. “${heard}” means ${projectName} in every conversation on this device. You can change this in Settings, under ${SETTINGS_TAB_LABELS.memory.en}.`
     : `Đã ghi nhớ. Trên máy này, “${heard}” là ${projectName} ở mọi cuộc trò chuyện. Bạn có thể đổi trong Cài đặt, mục ${SETTINGS_TAB_LABELS.memory.vi}.`;
+}
+
+function namesSaid(deps: LearnedNameDeps, en: boolean): string {
+  const names = listNames(deps);
+  if (names.length === 0) return en
+    ? "I have not learned any names yet. When I mishear a project's name, tell me which one you meant and I will offer to remember it."
+    : "Mình chưa nhớ tên nào. Khi mình nghe nhầm tên dự án, bạn chỉ cần nói tên đúng, mình sẽ hỏi có ghi nhớ không.";
+  const each = names.slice(0, NAMES_SAID).map(({ heard, project, scope, state, works }) => {
+    const where = works !== "yes" ? (en ? "does not work right now" : "hiện không dùng được")
+      : state === "offered" ? (en ? "not kept yet" : "chưa ghi nhớ")
+        : scope === "node" ? (en ? "every conversation" : "mọi cuộc trò chuyện") : (en ? "one conversation only" : "chỉ một cuộc trò chuyện");
+    return en ? `“${heard}” means ${project.name} (${where})` : `“${heard}” là ${project.name} (${where})`;
+  });
+  const more = names.length - each.length;
+  const rest = more <= 0 ? "" : en ? `, and ${String(more)} more` : `, và ${String(more)} tên khác`;
+  return en
+    ? `${each.join("; ")}${rest}. You can change or remove them in Settings, under ${SETTINGS_TAB_LABELS.memory.en}, or say “forget the name” and the name.`
+    : `${each.join("; ")}${rest}. Bạn có thể sửa hoặc xóa trong Cài đặt, mục ${SETTINGS_TAB_LABELS.memory.vi}, hoặc nói “quên tên” kèm tên đó.`;
 }
 
 const EN_REFUSAL = {

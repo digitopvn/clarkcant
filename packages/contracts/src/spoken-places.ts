@@ -27,24 +27,40 @@ const TENS: Readonly<Record<string, number>> = Object.fromEntries(
   "twenty thirty forty fifty sixty seventy eighty ninety".split(" ").map((word, index) => [word, (index + 2) * 10]),
 );
 /** How the last word of a Vietnamese number changes after "mười" and "mươi": mười lăm, hai mươi mốt, hai mươi tư. */
-const AFTER_TEN: Readonly<Record<string, number>> = { ...UNITS, lam: 5, tu: 4 };
+const AFTER_TEN: Readonly<Record<string, number>> = { ...UNITS, lam: 5, nham: 5, tu: 4 };
 
 /** How the Vietnamese numbers are written, by what is left of them without their marks. */
 const WRITTEN: Readonly<Record<string, readonly string[]>> = {
-  mot: ["một", "mốt"], hai: ["hai"], ba: ["ba"], bon: ["bốn"], nam: ["năm"], sau: ["sáu"], bay: ["bảy", "bẩy"], tam: ["tám"], chin: ["chín"], muoi: ["mười", "mươi"], lam: ["lăm"],
+  mot: ["một", "mốt"], hai: ["hai"], ba: ["ba"], bon: ["bốn"], nam: ["năm"], sau: ["sáu"], bay: ["bảy", "bẩy"], tam: ["tám"], chin: ["chín"], muoi: ["mười", "mươi"], lam: ["lăm"], nham: ["nhăm"],
 };
 /** A letter no word ends in. It keeps a word that only looks like a number from being read as one. */
 const NOT_A_NUMBER = "\u02bc";
 
-/** "Hai, năm" is a list and "hai năm" is a length of time, which only the comma tells apart. */
-export const separateFives = (text: string): string => text.normalize("NFC").replace(/,\s*(?=n[ăa]m(?![\p{L}\p{N}\p{M}]))/giu, " va ");
+/** "Hai mốt" and "ba lăm" are said for "hai mươi mốt" and "ba mươi lăm": these last words follow nothing but a ten. */
+const TWICE = /(?<![\p{L}\p{N}\p{M}])(hai|ba|bốn|sáu|bảy|bẩy|tám|chín)\s+(?=\1(?![\p{L}\p{N}\p{M}]))/gu;
+const SHORT_TENS = /(?<![\p{L}\p{N}\p{M}])(hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín)\s+(?=(?:mốt|lăm|nhăm|tư)(?![\p{L}\p{N}\p{M}]))/gu;
+
+/**
+ * What is only told by a comma or left out in speech, written as words: "hai, năm" is a list and "hai năm" is a length
+ * of time, "the first, three" is two numbers and "the first three" is a count, "hai mốt" is twenty one and "hai hai" twenty two.
+ * "Đâu" asks where something is, and loses its mark to "đầu", which counts from the front.
+ */
+export const spellOutNumbers = (text: string): string =>
+  text
+    .normalize("NFC")
+    .replace(/,\s*(?=n[ăa]m(?![\p{L}\p{N}\p{M}]))/giu, " va ")
+    .replace(/(?<=(?<!\p{L})(?:first|last))\s*,/giu, " and ")
+    .replace(SHORT_TENS, "$1 mươi ")
+    .replace(TWICE, "$1 mươi ")
+    .replace(/(?<!\p{L})đâu(?!\p{L})/giu, `đâu${NOT_A_NUMBER}`);
 
 /**
  * A sentence without its marks, to look for numbers in. "Sau" is later and "bà" is a grandmother, though both fold to a
  * number: in a sentence that is written with its marks, a word is a number only when it is written as one.
  */
 export function foldForNumbers(text: string): string {
-  const words = separateFives(text).toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).flatMap((word) => (word === "" ? [] : [{ word, folded: foldRecallText(word) }]));
+  // "Send number 4 to Nam": inside a sentence, a capital makes it a name.
+  const words = spellOutNumbers(text).replace(/(?<=[\p{L}\p{N}] )Nam(?![\p{L}\p{N}\p{M}])/gu, `Nam${NOT_A_NUMBER}`).toLowerCase().split(/[^\p{L}\p{N}\p{M}]+/u).flatMap((word) => (word === "" ? [] : [{ word, folded: foldRecallText(word) }]));
   const written = words.some(({ word, folded }) => word !== folded);
   return words
     .map(({ word, folded }) => (Object.hasOwn(WRITTEN, folded) && (written || word !== folded) && WRITTEN[folded]?.includes(word) !== true ? `${folded}${NOT_A_NUMBER}` : folded))
@@ -55,8 +71,13 @@ export const withoutNumberMarks = (folded: string): string => folded.replaceAll(
 
 const NAMING = new Set("so muc cac nhung cai thu tu va cung voi the number numbers item items from and also with tren canvas".split(" "));
 const UP_TO = new Set(["den", "toi", "to", "through", "thru", "until"]);
-const EXCEPT = /(?: |^)(?:ngoai tru|tru ra|tru|khong lay|bo|except for|except|but not|excluding|without|minus)(?: |$)/;
-const EVERYTHING = /^(?:tat ca|toan bo|het|all of|all|everything|every)(?: |$)/;
+const LEADING_IN = "(?:(?:ma|nhung|thi|va|chi|and|but|just|only) )*";
+const EXCEPT = new RegExp(`(?: |^)${LEADING_IN}(?:ngoai tru|tru ra|tru|khong lay|bo|except for|except|but not|excluding|without|minus)(?: |$)`);
+/** These also mean other things ("ảnh không có người", "small but sharp"), so they leave something out only before numbers. */
+const EXCEPT_NUMBERS = new RegExp(`(?: |^)${LEADING_IN}(?:khong co|khong tinh|khong gom|khong ke|bo qua|bo ra|chua|leaving out|leave out|skipping|skip|not including|not counting|apart from|other than|but|not)(?: |$)`);
+const EVERYTHING = /^(?:tat ca|toan bo|het|moi (?:thu|cai|muc|so)|all of|all|everything|every(?: single)?(?: one| thing| item| number)?|each(?: one)?|the (?:whole )?lot)(?: |$)/;
+/** What everything is said to be, when nothing more is said of it: "tất cả mấy cái này", "all of them". */
+const THESE = new Set("may nay kia ay chung no het ca them these those of".split(" "));
 /** A list no one numbers past this. A longer range is a misheard number, not a request for thousands of things. */
 const LONGEST_RANGE = 300;
 
@@ -82,10 +103,16 @@ function lastsYears(folded: string): boolean {
   return words.length > 1 && words.at(-1) === "nam" && numberAt(words.slice(0, -1), 0)?.length === words.length - 1;
 }
 
+/** "Hai mục", "5 cái", "3 items": how many there are to be, and not which. */
+const countsThings = (folded: string): boolean => {
+  const words = folded.trim().split(" ");
+  return words.length > 1 && /^(?:cai|muc|items?|numbers)$/.test(words.at(-1) ?? "") && numberAt(words.slice(0, -1), 0)?.length === words.length - 1;
+};
+
 /** Folded words that are only numbers, in the order said, or `undefined` when anything else is among them. */
 export function readPlaces(folded: string): number[] | undefined {
   const words = folded.split(" ").filter((word, index, all) => word !== "" && (!NAMING.has(word) || (word === "tu" && all[index - 1] === "muoi")));
-  if (words.length === 0 || lastsYears(folded)) return undefined;
+  if (words.length === 0 || lastsYears(folded) || countsThings(folded)) return undefined;
   const numbers: number[] = [];
   for (let at = 0; at < words.length; ) {
     const ranged = UP_TO.has(words[at] ?? "");
@@ -112,15 +139,57 @@ export interface WordsWithExceptions {
 
 /** "tất cả ảnh trừ số 3" as what is wanted and what is not, both folded. */
 export function splitExceptions(words: string): WordsWithExceptions {
-  const folded = ` ${foldRecallText(separateFives(words))} `;
-  const split = EXCEPT.exec(folded);
+  const folded = ` ${foldRecallText(spellOutNumbers(words))} `;
+  // "Từ ba đến tám, trừ số sáu ra": the last word belongs to the one that leaves out.
+  const after = (split: RegExpExecArray): string => folded.slice(split.index + split[0].length).trim().replace(/ (?:ra|di)$/, "");
+  const numbered = EXCEPT_NUMBERS.exec(folded);
+  const split = EXCEPT.exec(folded) ?? (numbered !== null && readPlaces(countFromEnds(after(numbered), [])) !== undefined ? numbered : null);
   const asked = (split === null ? folded : folded.slice(0, split.index)).trim();
-  const wanted = asked.replace(EVERYTHING, "").trim();
-  return {
-    wanted,
-    everything: wanted !== asked || (asked === "" && split !== null),
-    unwanted: split === null ? "" : folded.slice(split.index + split[0].length).trim(),
-  };
+  const named = asked.replace(EVERYTHING, "").trim();
+  const everything = named !== asked || (asked === "" && split !== null);
+  const these = split !== null && everything && named.split(" ").every((word) => NAMING.has(word) || THESE.has(word) || (word === "do" && !/đỏ/iu.test(words.normalize("NFC"))));
+  return { wanted: these ? "" : named, everything, unwanted: split === null ? "" : after(split) };
+}
+
+const CARDINAL = "(?:\\d{1,3}|(?:(?:hai|ba|bon|nam|sau|bay|tam|chin) )?muoi(?: (?:mot|hai|ba|bon|tu|nam|lam|nham|sau|bay|tam|chin))?|mot|hai|ba|bon|nam|sau|bay|tam|chin|(?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?: (?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)";
+const THING = "(?:cai|so|muc|o|tam|ones?|numbers?|items?|things?)";
+const FROM_AN_END = {
+  /** "the first three", "the last one". */
+  counted: new RegExp(`(?<= )(first|last) (${CARDINAL})(?: ${THING})?(?= )`, "g"),
+  /** "3 cái đầu", "ba cái cuối cùng", "two last ones". "Số 5 đâu" asks where number five is, and has no word for a thing there. */
+  counting: new RegExp(`(?<= )(${CARDINAL}) (?:(?:cai|so|muc|tam) (dau tien|dau|sau cung|cuoi cung|cuoi)|(?:o )?(dau tien|sau cung|cuoi cung|last|first)(?: ${THING})?)(?= )`, "g"),
+  onward: new RegExp(`(?<= )(?:(?:tu|from|starting at|starting from|bat dau tu) )?(?:(?:so|muc|number|item) )?(${CARDINAL}) (?:tro(?! xuong| lai)(?: di| len| ve sau)?|(?:cho )?(?:den|toi) (?:het|cuoi(?: cung)?)|onwards?|and (?:up|above|onwards?|later|after)|or (?:higher|above|later)|(?:to|until|through) the end)(?= )`, "g"),
+  /** "On" is only this after "from": "put 5 on the left" goes nowhere near the end. */
+  fromOn: new RegExp(`(?<= )from (?:(?:number|item) )?(${CARDINAL}) (?:on|up)(?= )`, "g"),
+  upTo: new RegExp(`(?<= )(?:tu dau (?:cho )?(?:den|toi)|(?:from )?the (?:start|beginning) (?:to|until|through)|up (?:to|until)|everything up to) (?:(?:so|muc|number|item) )?(${CARDINAL})(?= )`, "g"),
+  downward: new RegExp(`(?<= )(?:(?:tu|from) )?(?:(?:so|muc|number|item) )?(${CARDINAL}) (?:tro xuong|tro lai|and (?:below|under|down)|or (?:lower|below))(?= )`, "g"),
+  first: new RegExp(`(?<= )(?:cai|so|muc|o|tam) dau tien(?= )`, "g"),
+  last: new RegExp(`(?<= )(?:(?:cai|so|muc|o|tam) (?:cuoi cung|sau cung|cuoi)|last(?: ${THING})?)(?= )`, "g"),
+} as const;
+
+/**
+ * "The first three", "ba cái cuối", "từ 6 trở đi" as the numbers they come to out of `available`, in folded words. A
+ * number that is not there stays in, so that it is refused like any other. With nothing available, any numbers do.
+ */
+export function countFromEnds(folded: string, available: Iterable<number>): string {
+  const there = [...available].sort((a, b) => a - b);
+  const value = (words: string): number => numberAt(words.split(" "), 0)?.value ?? 0;
+  const list = (numbers: readonly number[]): string => numbers.join(" ");
+  const first = (count: number): string => list(count > there.length ? [...there, there.length === 0 ? 1 : count, ...(there.length === 0 && count > 1 ? [2] : [])] : there.slice(0, count));
+  const last = (count: number): string => (count > there.length ? first(count) : list(there.slice(there.length - count)));
+  const beyond = (from: number, keep: (number: number) => boolean): string => list(there.length === 0 ? [from, from + 1] : [from, ...there.filter((number) => number !== from && keep(number))]);
+  // A count of none is no count, and what was said is left as it was.
+  const some = (words: string, whole: string, then: (count: number) => string): string => (value(words) > 0 ? then(value(words)) : whole);
+  return ` ${folded} `
+    .replace(FROM_AN_END.counted, (whole, end: string, count: string) => some(count, whole, end === "first" ? first : last))
+    .replace(FROM_AN_END.counting, (whole, count: string, near: string | undefined, far: string | undefined) => some(count, whole, /^(?:dau|first)/.test(near ?? far ?? "") ? first : last))
+    .replace(FROM_AN_END.onward, (whole, from: string) => some(from, whole, (start) => beyond(start, (number) => number > start)))
+    .replace(FROM_AN_END.fromOn, (whole, from: string) => some(from, whole, (start) => beyond(start, (number) => number > start)))
+    .replace(FROM_AN_END.upTo, (whole, to: string) => some(to, whole, (end) => beyond(end, (number) => number < end)))
+    .replace(FROM_AN_END.downward, (whole, to: string) => some(to, whole, (end) => beyond(end, (number) => number < end)))
+    .replace(FROM_AN_END.first, () => first(1))
+    .replace(FROM_AN_END.last, () => last(1))
+    .trim();
 }
 
 /** Whether what is left after "everything" adds nothing to it: "tất cả các mục", "all the items". */
@@ -142,8 +211,8 @@ export type PlaceChoice =
 export function choosePlaces(words: string, available: Iterable<number>): PlaceChoice {
   const { wanted, everything, unwanted } = splitExceptions(words);
   const there = new Set(available);
-  const named = wanted === "" || (everything && onlyNaming(wanted)) ? [] : readPlaces(wanted);
-  const left = unwanted === "" ? [] : readPlaces(unwanted);
+  const named = wanted === "" || (everything && onlyNaming(wanted)) ? [] : readPlaces(countFromEnds(wanted, there));
+  const left = unwanted === "" ? [] : readPlaces(countFromEnds(unwanted, there));
   if (named === undefined || left === undefined || (named.length === 0 && !everything)) return { ok: false, why: "not-numbers" };
   const unknown = [...new Set([...named, ...left].filter((place) => !there.has(place)))];
   if (unknown.length > 0) return { ok: false, why: "unknown", places: unknown };

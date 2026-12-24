@@ -30,7 +30,7 @@ import {
 import { conversationLabel } from "./composer-suggestions.ts";
 import { isOwnerSpeaking, type EvidenceDeps } from "./memory-evidence.ts";
 import { forgetNotes, ownText } from "./memory-forgetting.ts";
-import { asksNotToKeep, givesSecret, noteDigest, ownSentences, relationOf } from "./memory-words.ts";
+import { asksNotToKeep, forgetRequest, givesSecret, noteDigest, ownSentences, relationOf, saysAllOf } from "./memory-words.ts";
 
 /**
  * What the node remembers, and what it is willing to put in front of the model.
@@ -175,9 +175,12 @@ export function forgetTakenBack(deps: MemoryDeps & EvidenceDeps, message: Messag
   try {
     const asked = asksNotToKeep(ownText(message));
     if (asked === undefined || !isOwnerSpeaking(message, nodeId, principalId)) return false;
+    // "Đừng nhớ chuyện mình thích trà" says which one. It is not about whatever else was just kept.
+    const named = forgetRequest(ownText(message))?.about;
     const said = latestMessages(db, message.conversationId, 12).filter((one) => isOwnerSpeaking(one, nodeId, principalId)).map((one) => one.messageId);
     const meant = said.slice(asked === "before" ? -2 : -1);
     for (const note of listMemoryRecords(db, { principalId })) {
+      if (named !== undefined && !saysAllOf(named, note.text).all) continue;
       if (note.sourceMessageId !== undefined && note.editedAt === undefined && meant.includes(note.sourceMessageId as never)) {
         removed = deleteMemory(deps, principalId, note.memoryId) || removed;
       }

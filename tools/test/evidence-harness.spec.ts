@@ -5,8 +5,10 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { blankForm, recordOfForm, type GateForm } from "../evidence/gate-form.ts";
-import { GATES, type GateId } from "../evidence/gates.ts";
+import { SPEECH, askGate } from "../evidence/ask-gate.ts";
+import { blankForm, gateText, recordOfForm, writtenForm, type GateForm } from "../evidence/gate-form.ts";
+import { GATES, gateById, type GateId } from "../evidence/gates.ts";
+import { GATES_VI, inVietnamese } from "../evidence/gates.vi.ts";
 import { parseRecord, type EvidenceRecord } from "../evidence/record.ts";
 import { runScenarios, type RunDeps } from "../evidence/run-scenarios.ts";
 import { outcomeOf, readPlaywrightReport, readVitestReport, titlePattern, withEnding, type ReportedTest, type SpecOutcome } from "../evidence/run-specs.ts";
@@ -222,6 +224,54 @@ describe("a gate a person goes through", () => {
     expect(() => recordOf(form("paid-images", allWell("paid-images"), { service: " " }))).toThrow(/which service/u);
     expect(() => recordOf(form("windows", allWell("windows"), { device: "" }))).toThrow(/which machine/u);
     expect(() => recordOf(form("windows", { invented: "yes" }))).toThrow(/does not ask/u);
+  });
+
+  it("is asked in Vietnamese with nothing left out, and leaves the record as it is", () => {
+    for (const gate of GATES) {
+      const words = GATES_VI[gate.id];
+      expect(Object.keys(words.checks), gate.id).toEqual(gate.checks.map(({ id }) => id));
+      expect(words.ready.length, gate.id).toBe(gate.ready.length);
+      const text = gateText(inVietnamese(gate), "vi");
+      for (const { act, see } of gate.checks) {
+        expect(text, gate.id).not.toContain(act);
+        expect(text, gate.id).not.toContain(see);
+      }
+    }
+    const answered = form("windows", { explorer: "có" });
+    expect(recordOf(answered).checks[0]?.title).toContain(gateById("windows").checks[0]!.act);
+  });
+
+  it("carries its questions into the file that is answered on another machine", () => {
+    const written = JSON.parse(writtenForm(form("macos", {}), inVietnamese(gateById("macos")))) as { questions: Record<string, string>; answers: Record<string, string> };
+    expect(Object.keys(written.questions)).toEqual(Object.keys(written.answers));
+    expect(written.questions.finder).toContain("Finder");
+  });
+
+  it("keeps every answer as it is given, and goes on from there after a break", async () => {
+    const gate = inVietnamese(gateById("paid-images"));
+    let kept = blankForm("paid-images", COMMIT, "2026-01-02T03:00:00.000Z");
+    const asked: string[] = [];
+    const said: string[] = [];
+    const sitting = (replies: string[]): Promise<GateForm> => askGate({
+      gate, form: kept, speech: SPEECH.vi,
+      ask: (question) => {
+        asked.push(question);
+        const reply = replies.shift();
+        return reply === undefined ? Promise.reject(new Error("the person left")) : Promise.resolve(reply);
+      },
+      say: (text) => said.push(text),
+      keep: (answered) => { kept = answered; },
+    });
+
+    await expect(sitting(["", "một máy thử", "Dịch vụ thử", "có lẽ", "có", "không, ảnh bị mờ"])).rejects.toThrow("the person left");
+    expect(said).toEqual([SPEECH.vi.needed, SPEECH.vi.wantsYesNo]);
+    expect(kept).toMatchObject({ device: "một máy thử", service: "Dịch vụ thử", answers: { removal: "có", undo: "không, ảnh bị mờ", charges: "" } });
+
+    asked.length = 0;
+    const done = await sitting(["", "", "", "-", "có", "3", "3", ""]);
+    expect(asked[2]).toContain("“có”");
+    expect(done.answers).toEqual({ removal: "có", undo: "", "lost-answer": "có", charges: "3", requests: "3", "cost-usd": "" });
+    expect(recordOf(done).result).toBe("unfinished");
   });
 });
 

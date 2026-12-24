@@ -47,6 +47,10 @@ tính phiên bản bằng tay.
 | `docs`, `test`, `chore`, `ci`, `style` | không |
 | mọi type có scope `dist`, ví dụ `chore(dist): …` | patch: cách đánh dấu một type vốn không phát hành là có ảnh hưởng tới bản phát hành; ghi chú liệt kê nó ở mục Distribution |
 
+Không có ngoại lệ nào khi phiên bản còn là `0.x`: một commit breaking trên `dev` khiến bản beta kế tiếp là
+`1.0.0-beta.1`, và phiên bản đã phát hành thì không rút lại được. Chỉ đánh dấu một thay đổi là breaking khi đúng là muốn
+`1.0.0` ra tiếp theo.
+
 Khi một khoảng có nhiều commit phát hành, mức cao nhất thắng. Một khoảng không có commit phát hành nào thì không lên
 kế hoạch gì, và workflow vẫn thành công mà không phát hành.
 
@@ -137,7 +141,10 @@ nên cổng merge (`.github/required-checks.json`) không đổi.
   - phần tóm tắt của job;
   - artifact `release-plan` (`plan.json`, `notes.md`).
 - **quality gate** chỉ chạy khi kế hoạch có phát hành. Nó đóng dấu phiên bản và lịch sử đã lên kế hoạch vào bản
-  checkout của mình, kiểm tra [sandbox của tiến trình Chromium](../tools/ci-chromium-sandbox.sh) trên máy chạy Linux do GitHub cung cấp, rồi chạy `pnpm run verify`.
+  checkout của mình, kiểm tra [sandbox của tiến trình Chromium](../tools/ci-chromium-sandbox.sh) trên máy chạy Linux do GitHub cung cấp, rồi chạy
+  `pnpm run verify`. Các hành trình trình duyệt và phần kiểm tra trên macOS, Windows thuộc về
+  [CI](../.github/workflows/ci.yml), chạy song song trên cùng commit, và bản phát hành không chờ nó. Hãy xem lần chạy đó
+  trước khi báo cho mọi người về một bản beta.
 - **publish beta** chỉ chạy trên `dev`, chỉ sau khi cả hai job trên đã đạt, và chỉ cho một bản prerelease `-beta.N` đã
   lên kế hoạch. Xem [bản beta từ mã nguồn](#bản-beta-từ-mã-nguồn).
 

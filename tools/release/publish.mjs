@@ -191,9 +191,9 @@ export function releaseBody(record, { sourceVersion }) {
     "",
     "**Keep your data apart.** The beta moves the database it starts on forward. An older Clark may refuse a newer database, " +
       "and one from before database version 57 opens it unaware and can misread it. So the commands below give the beta a " +
-      `data folder of its own. To try it on your own data, or with Docker, make a [backup](${installation}#backing-up-and-restoring) ` +
-      "first and leave out `--data-dir`. To go back, stop the beta and start your earlier version on its own folder or on " +
-      `the restored backup ([details](${installation}#trying-a-beta)).`,
+      "data folder of its own. To try it on your own data, or with Docker, leave out `--data-dir` and run the " +
+      `[backup](${installation}#backing-up-and-restoring) command that setup prints before you start the beta. To go back, stop ` +
+      `the beta, restore that backup while the beta is still checked out, and start your earlier version ([details](${installation}#trying-a-beta)).`,
     "",
     "In an existing checkout:",
     "",

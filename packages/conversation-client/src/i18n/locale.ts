@@ -18,6 +18,12 @@ export const DEFAULT_LOCALE: LocaleChoice = "vi";
 /** Where the choice is cached locally, so the page can render correctly before the node answers. */
 export const LOCALE_STORAGE_KEY = "cc.locale";
 
+/** The language the person set on the node from another screen, kept so the next load opens in it at once. */
+export const NODE_LOCALE_STORAGE_KEY = "cc.locale.node";
+
+/** A language picked on this screen before the node could be told. */
+const UNTOLD_LOCALE_STORAGE_KEY = "cc.locale.untold";
+
 export function isLocaleChoice(value: unknown): value is LocaleChoice {
   return value === "vi" || value === "en";
 }
@@ -30,16 +36,26 @@ function safeStorage(): Storage | undefined {
   }
 }
 
-/** Read the cached choice, or the default. Never throws: an unreadable preference is not worth a broken page. */
-export function readStoredLocale(storage?: Pick<Storage, "getItem">): LocaleChoice {
-  const store = storage ?? safeStorage();
-  if (store === undefined) return DEFAULT_LOCALE;
+function readChoice(key: string, storage?: Pick<Storage, "getItem">): LocaleChoice | undefined {
   try {
-    const raw = store.getItem(LOCALE_STORAGE_KEY);
-    return isLocaleChoice(raw) ? raw : DEFAULT_LOCALE;
+    const raw = (storage ?? safeStorage())?.getItem(key);
+    return isLocaleChoice(raw) ? raw : undefined;
   } catch {
-    return DEFAULT_LOCALE;
+    return undefined;
   }
+}
+
+/** Whether a language was picked on this screen, rather than taken from the node or assumed. */
+export function hasStoredLocale(storage?: Pick<Storage, "getItem">): boolean {
+  return readChoice(LOCALE_STORAGE_KEY, storage) !== undefined;
+}
+
+/**
+ * Read the choice made here, else the one last known from the node, else the default. Never throws: an unreadable
+ * preference is not worth a broken page.
+ */
+export function readStoredLocale(storage?: Pick<Storage, "getItem">): LocaleChoice {
+  return readChoice(LOCALE_STORAGE_KEY, storage) ?? readChoice(NODE_LOCALE_STORAGE_KEY, storage) ?? DEFAULT_LOCALE;
 }
 
 /** Cache the choice. Failure is silent for the same reason `storeTheme` is silent. */
@@ -51,6 +67,34 @@ export function storeLocale(choice: LocaleChoice, storage?: Pick<Storage, "setIt
   } catch {
     // A choice that cannot be cached still applies for this session; it just will not survive reload.
   }
+}
+
+function writeChoice(key: string, choice: LocaleChoice): void {
+  try {
+    safeStorage()?.setItem(key, choice);
+  } catch {
+    // Nothing is lost that this visit needs; the next load asks the node again.
+  }
+}
+
+/** Keep the language the node answered with. It never replaces one picked on this screen. */
+export function storeNodeLocale(choice: LocaleChoice): void {
+  writeChoice(NODE_LOCALE_STORAGE_KEY, choice);
+}
+
+export function storeUntoldLocale(choice: LocaleChoice): void {
+  writeChoice(UNTOLD_LOCALE_STORAGE_KEY, choice);
+}
+
+/** Take the language the node has yet to be told, so it is told once. */
+export function takeUntoldLocale(): LocaleChoice | undefined {
+  const untold = readChoice(UNTOLD_LOCALE_STORAGE_KEY);
+  try {
+    if (untold !== undefined) safeStorage()?.removeItem(UNTOLD_LOCALE_STORAGE_KEY);
+  } catch {
+    return undefined;
+  }
+  return untold;
 }
 
 /** The `lang` attribute value for each choice, so the document always states its real language. */

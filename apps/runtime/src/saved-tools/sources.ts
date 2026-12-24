@@ -20,6 +20,11 @@ export type SourceRead = { ok: true; table: SourceTable } | { ok: false; problem
 
 const COLUMN_NAME_LIMIT = 64;
 
+/** The number a source went over, so that the person knows how much to take out. */
+export const SOURCE_LIMITS: Readonly<Partial<Record<NonNullable<SavedToolSourceView["problem"]>, number>>> = {
+  "too-many-rows": MAX_STATED_ROWS, "too-many-columns": MAX_STATED_COLUMNS, "long-cell": MAX_STATED_TEXT,
+};
+
 export function readSource(source: SavedToolSource): SourceRead {
   const text = source.text.replace(/^\uFEFF/u, "");
   if (text.trim() === "") return { ok: false, problem: "empty" };

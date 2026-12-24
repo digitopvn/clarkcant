@@ -201,7 +201,7 @@ export function SavedToolData({ api, detail, hasConversation, onOpen, onVariant 
                 <li key={source.sourceId} data-saved-tool-source-problem={source.problem}>
                   {source.problem === undefined
                     ? fillMessage(t("savedTools.data.rows"), { name: source.name, count: source.rowCount })
-                    : fillMessage(t(`savedTools.data.problem.${source.problem}`), { name: source.name })}
+                    : fillMessage(t(`savedTools.data.problem.${source.problem}`), { name: source.name, limit: source.limit ?? "" })}
                 </li>
               ))}
             </ul>

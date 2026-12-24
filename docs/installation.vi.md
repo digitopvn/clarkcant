@@ -136,9 +136,10 @@ công việc vẫn chạy tiếp, và một trình duyệt khác đã đăng nh�
    | HTTPS phía trước | `--public-origin https://clark.example.com`, hoặc `CC_PUBLIC_ORIGIN` | TLS kết thúc ở một proxy trên máy chủ. Proxy phải giữ nguyên header `Host`, thêm địa chỉ của trình duyệt vào `X-Forwarded-For`, nâng cấp được WebSocket và không giữ lại câu trả lời để gửi một lần. Thiếu `X-Forwarded-For` thì chỉ vài mã sai của bất kỳ ai cũng làm mọi người tạm thời không đăng nhập được. Đừng mở cổng của chính node ra mạng. [Cách cài Docker với tên miền](#vps-với-tên-miền-và-https) làm sẵn tất cả. |
    | Mạng riêng như VPN | `--host <địa chỉ của máy chủ trên mạng đó> --trusted-network` | Node không mã hoá; mạng phải làm việc đó. Trình duyệt chỉ cho dùng micro và nút sao chép qua HTTPS hoặc trên chính máy chạy Clark, nên muốn nói chuyện thì cần một trong hai cách trên. |
 
-3. Trên máy chủ, chạy `clarkcant web code` rồi mở liên kết nhận được trong trình duyệt của bạn. Nếu đường hầm dùng cổng
-   khác trên máy của bạn, hãy nêu địa chỉ sẽ mở: `clarkcant web code --origin http://127.0.0.1:9000`. Với mạng riêng, hãy
-   cho lệnh biết node nghe ở đâu: `clarkcant web code --url http://<địa chỉ của máy chủ trên mạng đó>:8765`.
+3. Trên máy chủ, chạy `pnpm clarkcant web code` trong thư mục của Clark, hoặc `docker compose exec clarkcant clarkcant web code`
+   nếu dùng Docker, rồi mở liên kết nhận được trong trình duyệt của bạn. Node in ra lệnh đầy đủ khi khởi động. Nếu đường
+   hầm dùng cổng khác trên máy của bạn, hãy nêu địa chỉ sẽ mở bằng cách thêm `--origin http://127.0.0.1:9000`. Với mạng
+   riêng, hãy cho lệnh biết node nghe ở đâu bằng cách thêm `--url http://<địa chỉ của máy chủ trên mạng đó>:8765`.
 
 Với mọi địa chỉ khác, node từ chối khởi động và nói rõ nên dùng cách nào. `--allow-public-bind` vẫn cho node khởi động,
 dành cho container có cổng chỉ publish trên loopback; khi đó trình duyệt chỉ đăng nhập được ở địa chỉ loopback.
@@ -162,8 +163,9 @@ tìm trên máy chủ. Trong tin nhắn dài hơn, Clark hiểu đó là đườ
 | `clarkcant web revoke <id>` | đăng xuất một trình duyệt |
 | `clarkcant web revoke --all` | đăng xuất mọi trình duyệt |
 
-Từ một checkout, chạy các lệnh này bằng `pnpm clarkcant`. Thêm `--data-dir` của node, và thêm `--url` nếu node không nghe
-ở `http://127.0.0.1:8765`.
+Từ một checkout, chạy các lệnh này bằng `pnpm clarkcant` trong thư mục của Clark. Với Docker, thêm
+`docker compose exec clarkcant` ở phía trước. Lệnh tự tìm được node có dữ liệu ở `~/.clarkcant` hoặc ở `.data` của chính
+checkout đó. Với node khác, thêm `--data-dir` của node, và thêm `--url` nếu node không nghe ở `http://127.0.0.1:8765`.
 
 - Trình duyệt bị đăng xuất sau 7 ngày không dùng, và sau 30 ngày trong mọi trường hợp.
 - Đăng xuất một trình duyệt sẽ đóng ngay những gì nó đang mở: câu trả lời đang viết, giọng nói và terminal. Công việc
@@ -199,7 +201,7 @@ phép máy kia.
   nhau trừ khi có VPN bọc bên ngoài. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
   tả những gì diễn ra bên dưới.
 - Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Hãy nhờ Clark trên máy đó cho máy kia
-  làm việc trong một thư mục.
+  làm việc trong một thư mục. Cài đặt, mục Thiết bị trên mỗi máy hiện máy kia được chạy việc ở đâu, tới khi nào.
 - Để thôi tin một máy, chọn Ngừng ghép ở cùng chỗ đó.
 
 Việc ghép đôi đã được kiểm thử giữa hai node trên cùng một máy. Hai máy tính riêng biệt thì chưa;
@@ -319,15 +321,23 @@ chỉ công khai của mình (`CC_PUBLIC_ORIGIN`), nơi duy nhất trình duyệ
 
 ```sh
 git pull
-node tools/setup.mjs            # giữ nguyên .env, cài lại phụ thuộc hoặc dựng lại image
-docker compose up -d --build    # với Docker
+node tools/setup.mjs                        # giữ .env, cài lại dependency hoặc build lại image
+pnpm clarkcant backup --data-dir ./.data    # trước khi bản mới khởi động
 ```
+
+Sau đó khởi động lại node, hoặc chạy `docker compose up -d` với Docker. Setup in sẵn lệnh
+[sao lưu](#sao-lưu-và-khôi-phục) cho thư mục của bạn, hoặc cho Docker. Lệnh này chạy được khi bản cũ còn đang chạy, và chép
+được cả dữ liệu của một bản chưa có lệnh đó.
 
 Nếu git từ chối vì `packages/widget-cli/src/cli.ts` có thay đổi mà bạn không hề sửa, hãy chạy
 `chmod a-x packages/widget-cli/src/cli.ts` rồi thử lại. Khi cài bản 0.3.0-beta.3 trở về trước trên Linux hoặc macOS, tệp này
 bị đánh dấu là chạy được, và git coi đó là một thay đổi. Lệnh trên không đụng tới nội dung tệp.
 
-[Sao lưu](#sao-lưu-và-khôi-phục) trước, rồi khởi động lại node. Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
+Trên Linux và macOS, thư mục dữ liệu mới đóng với các tài khoản khác trên máy, và database cùng tệp danh tính của thư mục cũ
+cũng vậy. Phần còn lại của thư mục cũ giữ nguyên quyền truy cập đã có. Nếu máy có người khác dùng chung, hãy đóng thư mục đó
+một lần: `chmod 700 .data`.
+
+Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
 trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và database ghi lại
 phiên bản Clark cũ nhất vẫn được mở nó. Nếu bản cập nhật chỉ thêm những thứ bản cũ không bao giờ đọc, muốn quay lại chỉ
 cần khởi động bản cũ. Nếu nó thay đổi nhiều hơn, bản cũ nói rõ điều đó, không thay đổi gì và dừng lại, và muốn quay lại thì
@@ -351,48 +361,80 @@ chú đã commit kèm bản checkout cho đến khi chạy `git fetch --unshallo
 Lần khởi động đầu tiên của bản beta sẽ nâng cấp database được giao cho nó. Bản Clark cũ hơn có thể từ chối mở database mới
 hơn, còn bản từ trước database phiên bản 57 vẫn mở mà không biết và có thể đọc sai. Vì vậy hãy cho bản beta một thư mục dữ
 liệu riêng: `node tools/setup.mjs --data-dir ../clarkcant-beta-data` đặt thư mục đó, và lệnh khởi động nó in ra mang
-cùng `--data-dir`. Đó là một node mới, chưa có gì. Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, hãy
-[sao lưu](#sao-lưu-và-khôi-phục) trước.
+cùng `--data-dir`. Đó là một node mới, chưa có gì.
 
-Để quay lại, dừng bản beta, checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ
-(`./.data` nếu bạn không chọn thư mục khác), hoặc khôi phục bản sao lưu. Những gì bạn làm trong bản beta vẫn ở lại bản beta.
+Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, hãy bỏ `--data-dir` và chạy lệnh
+[sao lưu](#sao-lưu-và-khôi-phục) mà setup in ra trước khi khởi động bản beta.
+
+Để quay lại:
+
+1. Dừng bản beta.
+2. Nếu nó đã chạy trên dữ liệu của bạn, khôi phục bản sao lưu ngay lúc này, khi checkout vẫn là bản beta: bản 0.2.1 không
+   có lệnh đó.
+3. Checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ (`./.data` nếu bạn không
+   chọn thư mục khác). Nếu git từ chối, xem [Cập nhật](#cập-nhật).
+4. Khởi động nó. Những gì bạn làm trong bản beta vẫn ở lại bản beta, hoặc nằm trong `backups/before-restore-<thời điểm>`.
 
 ## Sao lưu và khôi phục
 
 Một node chính là thư mục dữ liệu của nó: `identity.json` (đây là node nào, và token của chủ máy), `node.sqlite` (cuộc trò
-chuyện, công việc, cài đặt, các khoá bạn đưa cho Clark trong ứng dụng), `blobs` (tệp bạn đã gửi) và `sessions`. Khoá của
-nhà cung cấp nhập khi onboarding nằm trong `.env` ở checkout. Bản sao lưu chứa tất cả ở dạng đọc được, nên hãy mã hoá và
-giữ riêng cho mình. Các thư mục dự án mà Clark làm việc không nằm trong đó.
+chuyện, công việc, cài đặt, các khoá bạn đưa cho Clark trong ứng dụng), `blobs` (tệp bạn đã gửi) và `sessions`. Bản sao lưu
+chứa những thứ này ở dạng đọc được, nên hãy giữ riêng cho mình. Các thư mục dự án mà Clark làm việc không nằm trong đó.
 
-Dừng node trước. Database được chép trong lúc node đang ghi có thể mở được bình thường mà nội dung vẫn sai.
+Clark vẫn chạy được trong lúc sao lưu:
 
 ```sh
-# Từ checkout, khi node đã dừng; .data là --data-dir của node
-(umask 077 && tar -czf ../clarkcant-backup.tgz .data .env)
+# Từ checkout; .data là --data-dir của node
+pnpm clarkcant backup --data-dir ./.data
+
+# Với Docker
+docker compose exec clarkcant clarkcant backup
+```
+
+Hoặc bấm **Sao lưu ngay** ở Cài đặt → Trải nghiệm → Sao lưu. Cả hai cách đều ghi một thư mục mang tên thời điểm tạo vào
+`backups` trong thư mục dữ liệu, rồi nói cách quay lại. Các lệnh còn lại:
+
+| Lệnh | Để làm gì |
+|---|---|
+| `clarkcant backup --to <thư mục>` | tạo bản sao bên trong một thư mục ở nơi khác, như trên ổ đĩa khác |
+| `clarkcant backup list` | liệt kê các bản sao trong thư mục dữ liệu |
+| `clarkcant backup check <tên hoặc thư mục>` | cho biết bản sao có đầy đủ không, và không thay đổi gì |
+| `clarkcant backup restore <tên hoặc thư mục>` | khôi phục một bản sao |
+
+- **Các bản sao nằm cùng ổ đĩa với dữ liệu**, còn với Docker thì cùng volume. Hãy giữ thêm một bản ở nơi khác: bằng `--to`,
+  hoặc lấy ra khỏi Docker bằng `docker compose cp clarkcant:/data/backups ../clarkcant-backups`.
+- **Không có trong bản sao:** các bản sao trước đó, các phiên đăng nhập, hồ sơ của trình duyệt mà Clark điều khiển, và
+  `.env` ở checkout, nơi giữ khoá của nhà cung cấp nhập khi onboarding. Hãy tự chép `.env`.
+- **Lệnh tìm dữ liệu ở đâu:** ở `~/.clarkcant` và ở `.data` của checkout, trừ khi `--data-dir` chỉ ra thư mục khác. Khi cả hai
+  đều có dữ liệu, lệnh hỏi bạn muốn thư mục nào. Thư mục mà lệnh không có quyền đọc thì không có trong bản sao, và được nêu
+  tên.
+- Đừng tự chép thư mục dữ liệu trong lúc Clark đang chạy. Database được chép trong lúc node đang ghi có thể mở được bình
+  thường mà nội dung vẫn sai.
+
+Để quay lại, tắt Clark, khôi phục, rồi khởi động đúng phiên bản Clark đó hoặc bản mới hơn:
+
+```sh
+# Từ checkout, khi node đã dừng
+pnpm clarkcant backup restore 2026-12-24T13-30-05Z --data-dir ./.data
 
 # Với Docker
 docker compose stop clarkcant
-(umask 077 && docker compose run --rm -T --entrypoint tar clarkcant -czf - -C /data . > ../clarkcant-data.tgz)
-docker compose start clarkcant
-```
-
-Với Docker, hãy giữ thêm một bản của `.env`. Trên Windows, chạy lệnh `tar` mà không cần `umask`.
-
-Để khôi phục, giải nén vào một thư mục dữ liệu trống rồi khởi động đúng phiên bản Clark đó hoặc bản mới hơn. Bản mới hơn
-sẽ nâng cấp bản sao ngay khi khởi động; bản cũ hơn không đọc được thì báo rõ, dừng lại và giữ nguyên bản sao:
-
-```sh
-# Từ checkout
-tar -xzf ../clarkcant-backup.tgz
-
-# Với Docker, vào một volume mới
-docker compose run --rm -T --entrypoint tar clarkcant -xzf - -C /data < ../clarkcant-data.tgz
+docker compose run --rm --entrypoint clarkcant clarkcant backup restore 2026-12-24T13-30-05Z
 docker compose up -d
 ```
 
-- **Mọi trình duyệt phải đăng nhập lại** sau khi bản sao của thư mục dữ liệu được giải nén, vì bản sao vẫn nhớ các phiên
-  đăng nhập có lúc nó được tạo, kể cả những trình duyệt bạn đã đăng xuất sau đó. Quay lại bản chụp của cả ổ đĩa hay máy
-  ảo thì node không nhận ra được, nên sau đó hãy chạy `clarkcant web revoke --all`.
+Lệnh này kiểm tra bản sao trước. Nó không thay đổi gì khi bản sao bị hỏng, khi bản sao do một bản Clark mới hơn tạo ra,
+hoặc khi Clark vẫn đang chạy. Những gì có trước đó được giữ trong `backups/before-restore-<thời điểm>`; xoá đi khi bạn
+không cần nữa. Để chuyển sang máy khác hoặc volume mới, đặt bản sao ở nơi lệnh đọc được rồi ghi thư mục của nó thay cho tên,
+kèm `--data-dir` là thư mục Clark dùng khi khởi động. Hãy chạy lệnh bằng chính tài khoản chạy Clark: chỉ tài khoản đó mở
+được những gì được khôi phục.
+
+Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừng cũng dùng được: giải nén nó vào một thư mục trống.
+
+- **Những gì bạn đã gỡ sau lúc sao lưu sẽ có lại**, như máy đã bỏ ghép nối hoặc khoá đã xoá. Hãy gỡ lại lần nữa.
+- **Mọi trình duyệt phải đăng nhập lại** sau khi quay lại, vì bản sao có từ trước khi một số trình duyệt đăng nhập hoặc
+  đăng xuất. Quay lại bản chụp của cả ổ đĩa hay máy ảo thì node không nhận ra được, nên sau đó hãy chạy
+  `clarkcant web revoke --all`.
 - **Đừng bao giờ chạy bản gốc và bản sao cùng lúc.** Với trình duyệt của bạn và với các máy đã ghép đôi, chúng là cùng một
   node.
 
@@ -407,7 +449,7 @@ docker compose up -d
 | `Refusing to bind ...` | Node được giao một địa chỉ mạng mà không có gì bảo vệ. Thông báo liệt kê các lựa chọn; [Máy chủ không màn hình và trình duyệt](#máy-chủ-không-màn-hình-và-trình-duyệt) giải thích từng cách. |
 | Trang báo Clark không nhận trình duyệt ở địa chỉ này | Địa chỉ trong trình duyệt không phải địa chỉ node được khởi động cùng. Mở đúng địa chỉ đã khai báo, hoặc khởi động lại node với `--public-origin` là địa chỉ bạn đang dùng. |
 | Địa chỉ trả về `NO_WEB_BUILD` | Trang chưa được build trong checkout này: chạy `pnpm run build` rồi khởi động lại node. |
-| Mã bị từ chối | Mã đã được dùng, quá 10 phút hoặc gõ sai. Lấy mã mới bằng `clarkcant web code`. |
+| Mã bị từ chối | Mã đã được dùng, quá 10 phút hoặc gõ sai. Lấy mã mới bằng `pnpm clarkcant web code`. |
 | Giọng nói báo cần HTTPS | Trình duyệt chỉ cho dùng micro trên trang HTTPS và trên chính máy chạy Clark. Dùng HTTPS hoặc đường hầm SSH. |
 | Cổng 8765 đã bị chiếm | Tìm tiến trình cũ (`lsof -i :8765`, `ss -ltnp`, `netstat -ano` trên Windows) và dừng nó, hoặc đổi cổng trong onboarding. |
 | Clark báo dự án thuộc về người dùng khác | Git chỉ mở dự án cho chủ sở hữu của nó. Hãy chạy lệnh Clark hiện ra; [Làm việc trên thư mục dự án của bạn khi chạy Docker](#làm-việc-trên-thư-mục-dự-án-của-bạn-khi-chạy-docker) giải thích thêm. |

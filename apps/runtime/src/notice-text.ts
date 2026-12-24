@@ -177,7 +177,7 @@ const VI: NoticeText = {
     reasons: {
       PEER_NOT_ALLOWED: {
         why: () => "chủ của thiết bị đó chưa cho phép làm việc với Clark này",
-        next: "Nếu muốn thiết bị đó nhận thông báo từ máy này, chủ của nó cần cho phép làm việc với Clark này (ví dụ bằng allow_peer_tasks), rồi gửi lại.",
+        next: "Nếu muốn thiết bị đó nhận thông báo từ máy này, hãy bảo Clark trên thiết bị đó cho phép máy này chạy việc ở đó, trong những thư mục nào (công cụ allow_peer_tasks), rồi gửi lại.",
       },
       RATE_LIMITED: {
         why: (perMinute) => `máy này đã gửi tới đó quá ${String(perMinute)} thông báo trong một phút`,
@@ -371,7 +371,7 @@ const EN: NoticeText = {
     reasons: {
       PEER_NOT_ALLOWED: {
         why: () => "that device's owner has not allowed working with this Clark",
-        next: "If you want that device to take notices from this machine, its owner has to allow working with this Clark (for example with allow_peer_tasks), then send again.",
+        next: "If you want that device to take notices from this machine, tell Clark on that device to let this machine run work there, and in which folders (the allow_peer_tasks tool), then send again.",
       },
       RATE_LIMITED: {
         why: (perMinute) => `this machine sent it more than ${String(perMinute)} notices in one minute`,

@@ -4380,6 +4380,20 @@ describe("a spoken sentence the agent answers", () => {
     expect(adapter.spoken).toEqual([REPLY]);
   });
 
+  it.each([["vi", "Có lỗi trên máy chạy Clark"], ["en", "Something went wrong on the computer Clark runs on"]] as const)(
+    "says in the person's language (%s) that a sentence failed, and keeps the error's own words off the screen", async (language, said) => {
+      const adapter = new FakeAdapter();
+      const client = await opened({
+        speechLocale: () => language,
+        answer: async () => { throw new Error("SQLITE_IOERR: /home/somebody/private/node.sqlite"); },
+      }, adapter);
+      say(adapter, "câu hỏi đầu");
+      const failure = await client.control("error");
+      const message = failure.binary === false ? String(failure.control["message"]) : "";
+      expect(message).toContain(said);
+      expect(message).not.toMatch(/SQLITE|\/home/u);
+    });
+
   it.each(["Do not run commands.", "Không chạy lệnh."])(
     "limits active and queued answers as soon as the user finishes saying %s", async (restriction) => {
       const adapter = new FakeAdapter();

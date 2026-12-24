@@ -1,8 +1,8 @@
 import { runtimeIdSchema } from "@clarkcant/contracts";
 
 import {
-  record, text, versionIn,
-  type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings,
+  count, record, text, versionIn,
+  type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings, type AgentUsage,
   type CodingAgentAdapter, type SteerResult,
 } from "./protocol.ts";
 
@@ -13,13 +13,15 @@ import {
  *   - https://learn.chatgpt.com/docs/app-server (the handshake, threads, turns, `turn/steer`, `turn/interrupt`, approvals,
  *     errors)
  *   - https://learn.chatgpt.com/docs/developer-commands?surface=cli (`codex --version`)
+ *   - the JSON schemas published with release 0.180.0 (`codex-rs/app-server-protocol/schema/json`), read on 2026-12-24:
+ *     every message sent here, and the fields of `thread/tokenUsage/updated` and `item/tool/requestUserInput`
  *
  * `codex exec --json` streams events but takes no guidance and hands no question to a host, which is why the app server
  * is used. Restricted: commands run in the workspace-write sandbox, which writes in the working copy and in the run's own
  * temporary folder and has no network, with `on-request` approvals, so whatever would go past that is put to the person.
  * They are named as the reviewer because Codex otherwise lets a model answer in their place. The sandbox does not limit
- * what is read, and it does not hold the MCP servers and apps the person set up in Codex. The page does not describe the
- * fields of its token updates, so usage is not recorded and that trait stays unknown.
+ * what is read, and it does not hold the MCP servers and apps the person set up in Codex. What a thread used is
+ * recorded when its server counts it; from which version on it does is not documented, so that trait stays unknown.
  */
 
 /**
@@ -49,6 +51,10 @@ const ANSWER_MS = 60_000;
 
 /** The longest command or list of files put to the person. A longer one is refused: a yes covers what they could read. */
 const MAX_ASKED_CHARS = 4_000;
+
+/** The answer to a question in words. It says that the host gives it, so nothing passes for the person's own choice. */
+const NOBODY_ANSWERS =
+  "Nobody can answer while you work. Decide by what was asked and what the project already does, and say in your final message what you decided and why.";
 
 const CLIENT = { name: "clarkcant", title: "ClarkCant", version: "1" } as const;
 
@@ -165,6 +171,8 @@ class CodexSession implements AgentSession {
   /** The files each proposed change is about, by item. The question about a change carries only the item's id. */
   readonly #changes = new Map<string, string>();
   #settled: AgentOutcome | undefined;
+  /** What this thread has used so far, as its server last counted it. */
+  #usage: AgentUsage | undefined;
   #closed = false;
   /** Set once a stop was asked for, and called when the turn it ends is over. */
   #interrupted: (() => void) | undefined;
@@ -222,6 +230,14 @@ class CodexSession implements AgentSession {
         if (said === undefined) return;
         this.#lastMessage = said;
         this.#observer.said(said);
+        return;
+      }
+      case "thread/tokenUsage/updated": {
+        // The totals are the thread's. In one that was gone back to they hold the earlier runs too, which are not this one's.
+        if (this.#launch.resume !== undefined) return;
+        const total = record(record(params.tokenUsage).total);
+        const [tokens, inputTokens, outputTokens] = [count(total.totalTokens), count(total.inputTokens), count(total.outputTokens)];
+        if (tokens !== undefined && tokens > 0 && inputTokens !== undefined && outputTokens !== undefined) this.#usage = { tokens, inputTokens, outputTokens };
         return;
       }
       case "turn/completed":
@@ -372,6 +388,17 @@ class CodexSession implements AgentSession {
         this.#observer.refused();
         reply({ action: "decline", content: null });
         return;
+      case "item/tool/requestUserInput": {
+        const questions = (Array.isArray(params.questions) ? params.questions : []).map(record);
+        if (mine) {
+          for (const { question } of questions) {
+            const asked = text(question, 500);
+            if (asked !== undefined) this.#observer.wondered(asked);
+          }
+        }
+        reply({ answers: Object.fromEntries(questions.flatMap(({ id: about }) => typeof about === "string" ? [[about, { answers: [NOBODY_ANSWERS] }]] : [])) });
+        return;
+      }
       default:
         if (!this.#closed) this.#channel.send({ id, error: { code: -32601, message: "not supported by this client" } });
     }
@@ -379,7 +406,7 @@ class CodexSession implements AgentSession {
 
   #end(outcome: AgentOutcome): void {
     if (this.#closed || this.#settled !== undefined) return;
-    this.#settled = outcome;
+    this.#settled = this.#usage === undefined ? outcome : { ...outcome, usage: this.#usage };
     this.#interrupted?.();
     this.#channel.finish();
   }

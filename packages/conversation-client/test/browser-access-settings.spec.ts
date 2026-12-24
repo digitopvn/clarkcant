@@ -125,6 +125,21 @@ describe("what is where", () => {
     expect(camera).toContain(CATALOGS.en["webAccess.instead.camera"]);
   });
 
+  it.each(["en", "vi"] as const)("says how to take a photo where the message box has a camera button, whatever this page itself may open, in %s", (locale) => {
+    const words = CATALOGS[locale];
+    const camera = (state: BrowserCapabilityState): string => {
+      const html = draw(createElement(Places, { here: { ...everything("available"), camera: state }, there: { kind: "loading" }, cameraButton: true }), locale);
+      return html.slice(html.indexOf('data-browser-capability="camera"'), html.indexOf('data-browser-capability="clipboard"'));
+    };
+    // The system's camera takes the photo, so neither a blocked permission nor a page without HTTPS stands in the way.
+    for (const state of ["available", "ask", "denied", "insecure"] as const) {
+      expect(camera(state), state).toContain(words["webAccess.capability.cameraButton"]);
+      expect(camera(state), state).toContain(words["webAccess.state.available"]);
+      expect(camera(state), state).not.toContain(words["webAccess.state.notUsed"]);
+    }
+    expect(camera("unsupported")).toContain(words["webAccess.instead.camera"]);
+  });
+
   it("still shows this browser's side when the node is older or newer than the page, and says which", () => {
     const older = draw(createElement(Places, { here: everything("available"), there: { kind: "older" } }));
     expect(older).toContain(inMarkup(CATALOGS.en["webAccess.places.nodeOlder"]));

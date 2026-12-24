@@ -225,6 +225,8 @@ rules hold for anything added to it:
 
 - One scene is the only state. A view of it keeps its camera, zoom and selection for its own screen and nothing else.
 - Everything a drag does has a key, a place in the list view and a sentence. The list is the same canvas, not a lesser one.
+- What a person changed can be taken back and done again (Ctrl or Cmd+Z, with Shift to do it again), also after a reload.
+  It takes back this screen's own changes only, and never writes over what somebody else changed since.
 - A reply, a finished job or another screen's edit may say so in one line. It never moves the view, takes the keyboard or
   opens anything.
 - At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in
@@ -428,6 +430,8 @@ The new onboarding should have at most two moments.
 - One sentence: "Say or type what you want to do."
 - CTA Get started.
 - Small secondary text: "Clark executes what you ask by default. You can change this in Settings."
+- The other language, by its own name (English / Tiếng Việt), here and on every screen shown before Settings can be
+  opened. The choice applies at once and is told to the node as soon as there is one to tell.
 
 **B. First useful action**
 - show the Orb with visible ways to speak, type or choose an action. Typing and direct controls need neither chat nor microphone access.
@@ -474,8 +478,8 @@ Onboarding/setup checkpoints must be resumable. Closing the app mid-OAuth/key se
 A page opened from a node needs one thing first: a code from the computer Clark runs on.
 
 - One screen, one field, one button, on the same ground as the hero. It names the command that prints a code
-  (`clarkcant web code`). The link the command prints signs in by itself, and the code leaves the address before the page
-  asks the node for anything.
+  (`pnpm clarkcant web code`), and keeps the one for Docker behind a question. The link the command prints signs in by
+  itself, and the code leaves the address before the page asks the node for anything.
 - Each refusal says what to do next: unknown, already used, expired, too many attempts (with the wait), an address the
   node does not take browsers at, a page or a node too old for the other. An attempt that never reached the node says the
   code has not been used.
@@ -927,6 +931,9 @@ When it is not clear which one is meant, Clark asks one question about the part 
 - a number stays with its thing while that moves and goes when it changes or leaves the view. Numbers already up never close the gap;
 - one small bar says how many are chosen and holds Undo, Use these and Close. It takes the place of the canvas's own bar, and a number near it moves down where its thing has room;
 - the numbers are one list for a screen reader, read in order. Arrows, a typed number, Space, Shift for a stretch, Undo and Escape all work. Numbers that went because the page changed are announced once, politely, when the page has come to rest. On touch the number of a whole thing is 44 px; a row's stays at 24 px, since rows stand closer together than a finger is wide;
+- numbers are said as people say them: in words or figures, as a stretch, from an end ("the last two"), with some left out
+  ("all but four", "trừ số sáu") or put right half-way ("số 3, à không, số 5"). What was left out or taken back is never
+  acted on. Where a sentence can be two things ("hai bảy" is 27, or 2 and 7), Clark asks;
 - choosing only chooses. What is done next is asked for in words or by a control, and is decided like any other action;
 - what is inside a picture, a framed app or a drawing has no number, and Clark says so. Once one such thing is chosen,
   "chia ô" or "Divide into squares" puts nine numbered squares over the part of it that is in view. A chosen square is
@@ -1473,7 +1480,8 @@ Use segmented controls, toggles and swatches:
   generated from Clark Default) and follows the system's light or dark; the conversation window is the same page as the
   web client, so a theme looks the same in normal, expanded, compact and Orb modes.
 - Language: Tiếng Việt / English — segmented control, applies immediately (no save button), sets `<html lang>`, and
-  persists across reload and devices through the preference registry (`experience.language`). Default is Vietnamese;
+  persists across reload and devices through the preference registry (`experience.language`). A screen where nobody has
+  picked a language opens in the one chosen on another; one picked on the screen itself stands. Default is Vietnamese;
   there is no "follow system" option, because no cross-platform signal for "UI language" is reliable enough not to
   silently switch a Vietnamese speaker's product language away from Vietnamese. Only default chrome (composer,
   timeline chrome, settings, error copy, voice controls, marketplace headings) is translated; agent output is never

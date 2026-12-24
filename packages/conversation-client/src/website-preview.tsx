@@ -1,4 +1,4 @@
-import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactElement } from "react";
 
 import { taskIdSchema, taskSummaryCardSchema, type SurfacePhase, type WebsiteShotEdit } from "@clarkcant/contracts";
 import { GatewayError } from "./api.ts";
@@ -9,7 +9,7 @@ import { LiveNote } from "./surface-status.tsx";
 import { useObjectUrls } from "./use-object-urls.ts";
 import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import {
-  attachWebsiteShots, editWebsiteShots, validWebsiteSelection, websiteAttachmentState, websiteShotReceipt,
+  attachWebsiteShots, editWebsiteShots, PRICING_FILENAME, validWebsiteSelection, websiteAttachmentState, websiteShotReceipt,
   type WebsitePreviewActions, type WebsiteShot, type WebsiteSubmission,
 } from "./website-preview-shots.ts";
 import { websiteReviewKey, type DashboardPair } from "./website-reviews.ts";
@@ -51,6 +51,8 @@ export function WebsitePreview({ block, actions, t, locale }: PreviewProps & {
       taskId={card.taskId}
       cardId={card.cardId}
       shots={shots}
+      readme={card.readmeProject}
+      pricing={card.sectionPage === "pricing"}
       actions={actions}
       t={t}
       locale={locale}
@@ -103,8 +105,12 @@ const PAIR_COPY: Partial<Record<State, MessageKey>> = {
 const idle = () => false;
 const noSubscription = () => () => {};
 
-function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard }: PreviewProps & {
+function ScreenshotReview({ taskId, cardId, shots, readme, pricing, actions, t, locale, dashboard }: PreviewProps & {
   dashboard: boolean;
+  /** The project whose README these pictures were asked for. */
+  readme: string | undefined;
+  /** The second page shows prices, and is called so. */
+  pricing: boolean;
   taskId: string;
   cardId: string;
   shots: WebsiteShot[];
@@ -135,10 +141,12 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
   const toggle = useRef<HTMLButtonElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
   const secondButton = useRef<HTMLButtonElement>(null);
+  const readmeButton = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (stage === "attaching" && receipt && receipt !== "attaching") {
       if (document.activeElement === secondButton.current ||
+        document.activeElement === readmeButton.current ||
         (receipt !== "declined" && document.activeElement === attachButton.current)) toggle.current?.focus();
       setPendingPair(undefined);
       setStage(receipt === "declined" ? "declined" : "closed");
@@ -158,6 +166,16 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
   }, [expires]);
 
   const inDraft = receipt === "draft" || receipt === "partial";
+  // The README step takes every picture on the message, so it is offered only while those are the reviewed ones alone.
+  const [placing, setPlacing] = useState(false);
+  const attached = submitted?.files.length ?? 0;
+  const onlyThese = receipt === "draft" && actions.chips.length === attached;
+  useEffect(() => {
+    if (!placing || receipt === "attaching" || stage === "attaching") return;
+    setPlacing(false);
+    if (readme === undefined || !onlyThese || actions.replying) return;
+    actions.sendWithFiles?.(fillMessage(t(attached === 1 ? "blocks.website.readmeOne" : "blocks.website.readmeMany"), { project: readme }));
+  }, [placing, receipt, stage]);
   const reviewState = websiteReviewState(selected, reads, receipt);
   const closedState = receipt && receipt !== "declined" ? receipt : "closed";
   const state: State = stage === "open" ? reviewState : stage === "closed" ? closedState : stage;
@@ -165,7 +183,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
   const busy = state === "attaching" || receipt === "attaching";
   const canAttach = open && reviewState === "ready" && !busy;
   const offeredPair = pendingPair ?? (canAttach && !actions.chips.length && !actions.replying ? source : undefined);
-  const name = (slot: WebsiteShot["slot"]) => t(slot === "single" ? "blocks.website.alt" : `blocks.website.${slot}`);
+  const name = (slot: WebsiteShot["slot"]) => t(slot === "section" && pricing ? "blocks.website.pricing" : slot === "single" ? "blocks.website.alt" : `blocks.website.${slot}`);
   const label = (shot: WebsiteShot, index: number) => `${index + 1}. ${name(shot.slot)}`;
   const attachedIndex = submitted?.files.findIndex((file) => websiteAttachmentState(actions.chips, file) === "draft") ?? -1;
   const list = useRef<HTMLOListElement>(null);
@@ -228,7 +246,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
         (tracked) => {
           submission = tracked;
           reviews?.save(taskId, cardId, history, tracked);
-        }, retain);
+        }, retain, pricing ? PRICING_FILENAME : undefined);
       if (controller.signal.aborted) return;
       if (files) setReview({ history, submitted: submission });
       else {
@@ -238,7 +256,7 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
     } catch (cause) {
       if (controller.signal.aborted) return;
       setPendingPair(undefined);
-      if (document.activeElement === attachButton.current || document.activeElement === secondButton.current) toggle.current?.focus();
+      if ([attachButton, secondButton, readmeButton].some((button) => document.activeElement === button.current)) toggle.current?.focus();
       if (pair && rejected) {
         record(rejected, failure(cause));
         setStage("open");
@@ -306,6 +324,16 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
         <LiveNote phase={PHASE[state]} data-website-status={state}>
           {message && <span id={explanation}>{message}</span>}
         </LiveNote>
+        {readme !== undefined && actions.sendWithFiles && onlyThese && !placing && (
+          <button type="button" className="cc-action" data-website-readme="" aria-disabled={actions.replying} onClick={() => {
+            if (actions.replying) return;
+            // This button is gone at once, and the one beside it stays.
+            toggle.current?.focus();
+            setPlacing(true);
+          }}>
+            {fillMessage(t("blocks.website.readme"), { project: readme })}
+          </button>
+        )}
       </div>
       {open && pair && (
         <>
@@ -346,7 +374,8 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
         </>
       )}
       {open && !pair && <div ref={single}>{image(selected[0]!, t("blocks.website.alt"))}</div>}
-      {open && !inDraft && (
+      {/* Stays until focus has moved off a button in it: a removed button drops the keyboard at the top of the page. */}
+      {open && (!inDraft || stage === "attaching") && (
         <div className="cc-card-actions">
           {pair && both && (
             <button type="button" className="cc-action" data-website-swap="" aria-disabled={busy} onClick={() => edit("swap")}>
@@ -373,6 +402,18 @@ function ScreenshotReview({ taskId, cardId, shots, actions, t, locale, dashboard
               onClick={() => void attach()}
             >
               {t(both ? "blocks.website.pairAttach" : "blocks.website.attach")}
+            </button>
+          )}
+          {readme !== undefined && actions.sendWithFiles && ((placing && busy) || (canAttach && !actions.replying && actions.chips.length === 0)) && (
+            <button
+              ref={readmeButton} type="button" className="cc-action" data-website-readme="" aria-describedby={explanation} aria-disabled={busy}
+              onClick={() => {
+                if (busy) return;
+                setPlacing(true);
+                void attach();
+              }}
+            >
+              {fillMessage(t("blocks.website.readme"), { project: readme })}
             </button>
           )}
           {offeredPair && (

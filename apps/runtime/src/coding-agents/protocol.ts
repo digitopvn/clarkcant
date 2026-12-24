@@ -41,7 +41,8 @@ export interface AgentUsage {
 /** How the agent said its work ended, in its own structured terms. Absent until it said so. */
 export type AgentOutcome =
   | { kind: "finished"; text: string; usage?: AgentUsage }
-  | { kind: "failed"; reason: "error" | "signed-out" | "no-session"; detail?: string; usage?: AgentUsage };
+  /** `as-root`: the agent does not work without questions for the user that owns the machine, and did not start. */
+  | { kind: "failed"; reason: "error" | "signed-out" | "no-session" | "as-root"; detail?: string; usage?: AgentUsage };
 
 /** What the host hears while a run is going. */
 export interface AgentObserver {
@@ -53,6 +54,8 @@ export interface AgentObserver {
   ask(question: AgentQuestion): Promise<boolean>;
   /** The agent was refused something it wanted, by its own restricted mode or by the host. */
   refused(): void;
+  /** The agent asked the person something in words, and was told that nobody can answer while it works. */
+  wondered(question: string): void;
 }
 
 export interface AgentChannel {

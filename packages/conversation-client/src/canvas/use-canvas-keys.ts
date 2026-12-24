@@ -70,6 +70,9 @@ export function useCanvasKeys(root: RefObject<HTMLElement | null>, controller: C
         case "undo":
           controller.undo();
           return;
+        case "redo":
+          controller.redo();
+          return;
         case "search":
           controller.setSheet("search");
           return;

@@ -1,5 +1,6 @@
 import type { ReferenceBlock, TurnOrigin } from "@clarkcant/contracts";
 
+import { eitherWay } from "./coding-agents/corrections.ts";
 import { nodeWork, type WorkView } from "./work-supervisor.ts";
 
 export function cancellableWork(conversationId: string) {
@@ -20,6 +21,43 @@ function callsAgent(agent: string | undefined, said: string): boolean {
   return name !== undefined && (name === words || name.startsWith(`${words} `));
 }
 
+const STOPS = eitherWay(["stop", "cancel", "abort", "terminate", "kill", "halt", "dừng", "ngừng", "ngưng", "hủy", "huỷ", "tắt"]);
+/** What a person says around a stop without adding anything to it. Any other word can change what is meant. */
+const AROUND_A_STOP = eitherWay([
+  "the", "that", "this", "s", "one", "run", "job", "task", "session", "work", "agent", "now", "please", "right", "away", "for", "me", "just", "hey", "ok", "okay",
+  "can", "could", "would", "will", "you", "tell", "ask", "to", "it", "clark", "ơi", "ê", "này", "kia", "đó", "ấy", "con", "cái", "thằng", "em", "anh", "bạn", "việc",
+  "lượt", "chạy", "đang", "phiên", "của", "lại", "luôn", "ngay", "đi", "nhé", "nhá", "nha", "nào", "thôi", "giúp", "giùm", "hộ", "với", "cho", "tôi", "tui", "mình",
+  "hãy", "làm", "ơn", "vui", "lòng", "bảo", "kêu", "nói", "được", "ạ",
+]);
+
+/** Words that tell an agent something. Without a stop among them, they are about its work and not an answer. */
+const TELLS = eitherWay(["tell", "ask", "to", "can", "could", "would", "will", "cho", "hãy", "bảo", "kêu", "nói"]);
+/** Said right after its name, this lets an agent go on: “dừng lại cho Codex chạy” stops the other one. */
+const GOES_ON = "\\s+(?:(?:to|can|could|will|would)\\s+(?:run|work)|(?:(?:hãy|hay|được|duoc)\\s+)?(?:chạy|chay|làm(?!\\s+ơn)|lam(?!\\s+on)))(?![\\p{L}\\p{N}])";
+
+/**
+ * The one agent at work that a person's words are about, when they are a stop, in whatever order (“bảo Codex dừng lại”,
+ * “dung codex lai”, “tell Codex to stop”), or only its name, which is how someone answers when asked which one.
+ */
+function agentMeant(jobs: readonly WorkView[], text: string, needsStop = false): string | undefined {
+  // “Dừng Codex được không?” asks for it; every other “không” says not to.
+  const said = text.normalize("NFKC").toLowerCase().trim().replace(/ (?:được|duoc|đc|dc) (?:không|khong|ko|hông|hong)\s*[?.!]*$/u, "");
+  const agents = [...new Set(jobs.flatMap(({ agent }) => agent ?? []))].filter((agent) => {
+    const name = agent.toLowerCase();
+    return new RegExp(`(?<![\\p{L}\\p{N}])(?:${name}|${name.split(" ")[0] ?? name})(?![\\p{L}\\p{N}])`, "u").test(said);
+  });
+  const [agent, another] = agents;
+  if (agent === undefined || another !== undefined) return undefined;
+  const name = agent.toLowerCase();
+  if (new RegExp(`(?:${name}|${name.split(" ")[0] ?? name})${GOES_ON}`, "u").test(said)) return undefined;
+  const its = new Set(name.split(" "));
+  const rest = (said.match(/[\p{L}\p{M}\p{N}]+/gu) ?? []).filter((word) => !its.has(word));
+  // Without its marks “dung” is as often “dùng” or “đừng”, and only “lai” tells.
+  const stops = rest.filter((word) => STOPS.has(word) && (word !== "dung" || rest.includes("lai")));
+  if (rest.some((word) => !stops.includes(word) && !AROUND_A_STOP.has(word))) return undefined;
+  return stops.length === 1 || (stops.length === 0 && !needsStop && !rest.some((word) => TELLS.has(word))) ? agent : undefined;
+}
+
 /** What a stop was asked for, without the words of courtesy after it. */
 export const stopSubject = (text: string): string | undefined => STOP_REQUEST.exec(text.trim().normalize().replace(/[.!?]+$/u, "").trim())?.[1]
   ?.replace(/(?:,? (?:please|lại|giúp tôi|giúp mình|đi|nhé))+$/iu, "").trim();
@@ -33,7 +71,7 @@ export function spokenWorkName(text: string): string | undefined {
   const title = /^(?:name|tên)(?:[:,]\s*|\s+)(\S.*)$/iu.exec(words)?.[1];
   if (title !== undefined) return title;
   const said = (stopSubject(words) ?? words).replace(/[.!?]+$/u, "").replace(/^(?:the|con|cái|việc của|của)\s+/iu, "").replace(/(?:’s|'s)?\s+(?:one|run|job)$/iu, "");
-  return nodeWork().list().some(({ agent }) => callsAgent(agent, said)) ? said : undefined;
+  return nodeWork().list().some(({ agent }) => callsAgent(agent, said)) ? said : agentMeant(nodeWork().list(), words);
 }
 
 /** The one job in this conversation that such an answer means, or none when it could be more than one. */
@@ -47,8 +85,12 @@ export function workNamed(conversationId: string, spoken: string): WorkView | un
 
 /** The runs a stop names by their agent: “stop Claude”, when Claude Code has more than one here. */
 export function agentRunsToStop(conversationId: string, text: string): WorkView[] {
+  const jobs = cancellableWork(conversationId);
   const subject = stopSubject(text);
-  return subject === undefined ? [] : cancellableWork(conversationId).filter(({ agent }) => callsAgent(agent, subject));
+  const named = subject === undefined ? [] : jobs.filter(({ agent }) => callsAgent(agent, subject));
+  if (named.length > 0) return named;
+  const meant = agentMeant(jobs, text, true);
+  return jobs.filter(({ agent }) => agent !== undefined && agent === meant);
 }
 
 /** Capture only the live identities at speech onset, before recognition and the answer queue. */
@@ -70,9 +112,10 @@ export function workStopTarget(
   if (input.origin !== "person") return;
   const words = input.text.trim().normalize().replace(/[.!?]+$/u, "").trim();
   const request = STOP_REQUEST.exec(words);
-  if (!request) return;
-  const subject = request[1]!.replace(/,? (?:please|giúp tôi|giúp mình|đi|nhé)$/iu, "").trim();
   const jobs = cancellableWork(input.conversationId);
+  const meant = input.attached ? undefined : agentMeant(jobs, input.text);
+  if (!request && meant === undefined) return;
+  const subject = (request?.[1] ?? "").replace(/,? (?:please|giúp tôi|giúp mình|đi|nhé)$/iu, "").trim();
   const blocks = input.attached && input.userMessageId ? references?.(input.conversationId, input.userMessageId) : undefined;
   const ref = blocks?.length === 1 ? blocks[0]?.reference : undefined;
   const name = subject.replace(/^(?:the )?(?:job|task|command|process|one about|công việc|việc|tác vụ|lệnh)\s+/iu, "");
@@ -81,6 +124,7 @@ export function workStopTarget(
       return ref?.kind === "background-work" && job.workId === ref.workId && job.title === ref.label &&
         subject === "@" + ref.label.normalize();
     }
+    if (meant !== undefined) return job.agent === meant;
     if (name.startsWith("@") || /^(?:this|that|it|job|task|one|việc|đó|nó|này)$/iu.test(name)) return false;
     const title = job.title.normalize();
     // “Stop Codex” names the run that agent has. Two runs of one agent match twice, and the person is asked which.

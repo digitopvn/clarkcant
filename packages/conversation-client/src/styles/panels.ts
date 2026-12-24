@@ -1106,7 +1106,7 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
 .cc-tabpanel .cc-fields { font-size: var(--cc-text-body-sm); line-height: var(--cc-leading-body-sm); }
 
 /* In this layer rather than beside .cc-setup-card, because the voice layer's .cc-chip padding comes later and wins. */
-.cc-setup-card > .cc-chip { padding: var(--cc-space-xs) var(--cc-space-lg); }
+.cc-setup-card > .cc-chip { padding: var(--cc-space-xs) var(--cc-space-lg); justify-content: center; }
 
 /*
  * A free-text setting takes the width the row gives it and looks like the other prose fields, rather than the
@@ -1203,7 +1203,16 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   .cc-icon-btn { width: 44px; height: 44px; }
   /* button.cc-chip, because an attachment chip is an <li> whose control is its remove button, not the chip. */
   .cc-segmented > .cc-badge, .cc-tab, button.cc-chip { min-height: 44px; }
+  .cc-segmented > .cc-badge { min-width: 44px; }
   .cc-chip-remove { min-width: 44px; min-height: 44px; }
+  .cc-tabpanel :is(.cc-chip-row, .cc-panel-row) > .cc-chip { min-height: 44px; }
+  /* The way home and the inbox, where a decision waits, are pressed as often as the round buttons beside them. */
+  .cc-brand, .cc-inbox-mark { min-height: 44px; }
+  .cc-header-end > .cc-inbox-mark[data-inbox-mark="empty"] { flex: none; min-width: 44px; }
+  /* A line that opens to more is pressed too, in a card as much as in a panel. */
+  summary { min-height: 44px; align-content: center; }
+  .cc-widget-library-search, .cc-widget-library-facet, .cc-connection-notice button { min-height: 44px; }
+  .cc-reference-option { min-height: 44px; align-items: center; }
 }
 }
 `;

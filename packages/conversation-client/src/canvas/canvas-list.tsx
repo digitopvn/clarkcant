@@ -67,7 +67,7 @@ export function CanvasList({ items, boxes, contents, state, controller, named, o
           aria-label={`${t("canvas.item.choose")}: ${title}`}
           onChange={() => controller.select(toggleSelected(selection, itemId))}
         />
-        <span className="cc-canvas-row-number" aria-hidden="true">
+        <span className="cc-canvas-row-number" data-canvas-chrome="number" aria-hidden="true">
           {place.get(itemId)}
         </span>
         <span className="cc-canvas-look">

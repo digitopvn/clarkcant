@@ -21,7 +21,7 @@ export interface SendWithFilesDeps {
  *
  * They are uploaded first, and the message goes once every one of them is stored. A file that is refused, that could
  * not be reached or that the person cancels on the way stops the message as well: what they meant to send is no longer
- * what would go, and the text is still in the composer for them to decide. So does editing the text meanwhile.
+ * what would go, and the text is still in the composer for them to decide. So does editing the text meanwhile, unless the message is a surface's own.
  */
 export function useSendWithFiles({ chips, uploadHeld, send, busy, readDraft, onPickFirst }: SendWithFilesDeps) {
   const waiting = useRef<{ text: string; options: SendOptions; draft: string; ids: readonly string[] } | undefined>(undefined);
@@ -33,7 +33,7 @@ export function useSendWithFiles({ chips, uploadHeld, send, busy, readDraft, onP
     if (files.some((chip) => chip.state === "checking")) return;
     waiting.current = undefined;
     const stored = files.length === message.ids.length && files.every((chip) => chip.state === "ready");
-    if (stored && readDraft() === message.draft) void send(message.text, message.options);
+    if (stored && (message.options.withFiles === true || readDraft() === message.draft)) void send(message.text, message.options);
   });
   useEffect(() => {
     settle();
@@ -41,7 +41,7 @@ export function useSendWithFiles({ chips, uploadHeld, send, busy, readDraft, onP
 
   return useCallback(
     async (text: string, options: SendOptions = {}): Promise<void> => {
-      if (busy || options.references !== undefined || text.trim() === "") return send(text, options);
+      if (busy || (options.references !== undefined && options.withFiles !== true) || text.trim() === "") return send(text, options);
       // A command carries no files, so none is uploaded for one. `/background` is the exception: it starts work on them.
       const command = parseSlashCommand(text.trim())?.command;
       const waitingHere = chips.some((chip) => chip.state === "local" || chip.state === "again");

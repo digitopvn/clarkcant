@@ -220,3 +220,5 @@ export {
 export { useLocale, type LocaleState } from "./i18n/use-locale.ts";
 export { LocaleProvider, useT, useLocaleState } from "./i18n/locale-context.tsx";
 export { LOCALE_CHOICES, type LocaleChoice } from "./i18n/locale.ts";
+export { useNodeLanguage } from "./i18n/use-node-language.ts";
+export { LanguageSwitch } from "./LanguageSwitch.tsx";

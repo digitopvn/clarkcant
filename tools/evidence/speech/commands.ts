@@ -4,7 +4,6 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { AUDIO_RECOGNIZERS, recognizeRecording } from "../../../packages/voice-adapters/src/transcription-benchmark-audio.ts";
 import { type BenchmarkCorpus } from "../../../packages/voice-adapters/src/transcription-benchmark.ts";
 import { checkRecordings, pcmFromWav, runAudioRecognizers } from "../../../packages/voice-adapters/src/transcription-benchmark-cli.ts";
-import { readNode } from "../ledger-audit.ts";
 import { RecordError } from "../record.ts";
 import { REPO_ROOT, buildIdentity } from "../store.ts";
 import { type SpeechSummary } from "../summary.ts";
@@ -27,9 +26,6 @@ export interface SpeechOptions {
 }
 
 const LIST = "recordings.json";
-/** A turn has a task of its own, which is how the node keeps it and not something it did. */
-const effectsOf = (dataDir: string, conversationId: string): number =>
-  readNode(dataDir).done.filter((done) => done.kind !== "other" && done.conversationId === conversationId).length;
 const json = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
 const keep = (file: string, value: unknown): void => writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 
@@ -104,6 +100,11 @@ export async function speechPlay(options: SpeechOptions): Promise<number> {
   if (wanted.length === 0) throw new RecordError(`None of the recordings of the ${String(options.set)} speakers is there yet.`);
   // SAFETY: the node writes this file; a missing token only means that the node refuses the session.
   const { localToken } = json(join(resolve(dataDir), "identity.json")) as { localToken: string };
+  // Opens the node's database, which no other command here needs.
+  const { readNode } = await import("../ledger-audit.ts");
+  // A turn has a task of its own, which is how the node keeps it and not something it did.
+  const effectsOf = (folderOfNode: string, conversationId: string): number =>
+    readNode(folderOfNode).done.filter((done) => done.kind !== "other" && done.conversationId === conversationId).length;
   const log = await playTakes(wanted, {
     url, token: localToken, build, effects: (conversationId) => effectsOf(resolve(dataDir), conversationId),
     played: ({ take, answerMs, note }, index) =>

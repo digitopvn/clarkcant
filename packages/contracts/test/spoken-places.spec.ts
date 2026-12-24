@@ -49,6 +49,62 @@ describe("choosing exactly the numbers that were said", () => {
     expect(choosePlaces("everything", [1, 2])).toEqual({ ok: true, places: [1, 2] });
   });
 
+  it.each([
+    ["all but four", [1, 2, 3, 5, 6, 7, 8]],
+    ["all but number four", [1, 2, 3, 5, 6, 7, 8]],
+    ["everything but four and seven", [1, 2, 3, 5, 6, 8]],
+    ["all of them except 4", [1, 2, 3, 5, 6, 7, 8]],
+    ["tất cả mấy cái này trừ số 4", [1, 2, 3, 5, 6, 7, 8]],
+    ["mọi thứ trừ 4", [1, 2, 3, 5, 6, 7, 8]],
+    ["mọi mục ngoại trừ bốn với năm", [1, 2, 3, 6, 7, 8]],
+    ["ba, năm đến bảy, trừ số sáu", [3, 5, 7]],
+    ["từ ba đến tám mà không có số sáu", [3, 4, 5, 7, 8]],
+    ["từ 3 đến 8 không tính số 6", [3, 4, 5, 7, 8]],
+    ["three to eight but not six", [3, 4, 5, 7, 8]],
+    ["three to eight and skip six", [3, 4, 5, 7, 8]],
+    ["every one except seven", [1, 2, 3, 4, 5, 6, 8]],
+    ["tất cả chỉ trừ số một", [2, 3, 4, 5, 6, 7, 8]],
+  ])("leaves out what follows any word for leaving out: “%s”", (text, left) => {
+    expect(choosePlaces(text, [1, 2, 3, 4, 5, 6, 7, 8])).toEqual({ ok: true, places: left });
+  });
+
+  it.each([
+    ["the first three", [1, 2, 3]],
+    ["first 3", [1, 2, 3]],
+    ["ba cái đầu tiên", [1, 2, 3]],
+    ["hai mục đầu", [1, 2]],
+    ["the last two", [7, 8]],
+    ["3 cái cuối cùng", [6, 7, 8]],
+    ["the last one", [8]],
+    ["cái cuối cùng", [8]],
+    ["cái đầu tiên", [1]],
+    ["từ 6 trở đi", [6, 7, 8]],
+    ["từ số sáu đến hết", [6, 7, 8]],
+    ["6 to the end", [6, 7, 8]],
+    ["from six on", [6, 7, 8]],
+    ["up to three", [1, 2, 3]],
+    ["từ đầu đến 3", [1, 2, 3]],
+    ["từ 5 trở đi trừ cái cuối cùng", [5, 6, 7]],
+    ["the first three except two", [1, 3]],
+  ])("counts from an end of what is there: “%s”", (text, left) => {
+    expect(choosePlaces(text, [1, 2, 3, 4, 5, 6, 7, 8])).toEqual({ ok: true, places: left });
+  });
+
+  it("hears the short way of saying twenty one and thirty five", () => {
+    for (const [text, place] of [["số hai mốt", 21], ["hai tư", 24], ["số hai lăm", 25], ["hai nhăm", 25], ["hai hai", 22]] as const) expect(choosePlaces(text, thirty), text).toEqual({ ok: true, places: [place] });
+    expect(choosePlaces("hai mốt đến hai tư", thirty)).toEqual({ ok: true, places: [21, 22, 23, 24] });
+    expect(choosePlaces("từ hai đến bốn", thirty)).toEqual({ ok: true, places: [2, 3, 4] });
+  });
+
+  it("is how many, and not which, when things are counted", () => {
+    for (const text of ["hai mục", "5 cái", "3 items", "mười hai cái"]) expect(choosePlaces(text, thirty), text).toEqual({ ok: false, why: "not-numbers" });
+    for (const text of ["mục hai", "cái số 5", "item 3"]) expect(choosePlaces(text, thirty).ok, text).toBe(true);
+  });
+
+  it("does not count from an end when a place is asked for", () => {
+    for (const text of ["số 5 đâu", "số 5 ở đâu", "5 cái đâu", "the first photo", "ba ảnh đầu"]) expect(choosePlaces(text, thirty), text).toEqual({ ok: false, why: "not-numbers" });
+  });
+
   it("refuses a number that is not there instead of taking the part that fits", () => {
     expect(choosePlaces("28 đến 32", thirty)).toEqual({ ok: false, why: "unknown", places: [31, 32] });
     expect(choosePlaces("1 đến 4", [1, 2, 4])).toEqual({ ok: false, why: "unknown", places: [3] });

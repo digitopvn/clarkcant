@@ -870,7 +870,15 @@ dành riêng:
 | `canvas.picks@1` | Nhiều nhất 60 ứng viên để chọn, loại, xếp thứ tự và cắt khung. Phát `picks.select`. |
 | `canvas.sketch@1` | Một nét vẽ, một ví dụ và một ghi chú của người dùng, đều không bắt buộc. |
 
-Feed còn lọc được các dòng bằng `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`.
+Feed còn lọc được các dòng bằng `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`. Trên các dòng này,
+`filter-equals` còn nhận khoá kiểu `string-list` và giữ những dòng có một trong các giá trị đó, nên chip, ô chọn nhiều hay
+các dòng được chọn ở một phần lọc được phần khác. Khoá bằng `""` hoặc danh sách rỗng thì không lọc gì, và ô điều khiển bị
+xoá trống đưa khoá của nó về đúng như vậy. Lựa chọn, con số hay giá trị ban đầu không bao giờ giữ lại dòng nào, chẳng hạn
+mục “Tất cả” mà không dòng nào có, bị từ chối ngay khi viết mini-app, kèm bước để sửa. Mini-app và công cụ có từ trước lần
+kiểm tra này vẫn mở được.
+
+Biểu đồ cột, đường hay vòng vẽ `value` và gọi tên mỗi dòng bằng `label`. Có `group` thì biểu đồ vẽ một phần cho mỗi giá trị
+của trường đó, cộng `value` lại, hoặc đếm số dòng khi không có `value`. Biểu đồ cột vẽ nhiều số cạnh nhau bằng `fields`.
 
 Phép tính là dữ liệu: một giá trị, `{ "field" }`, `{ "input": "<khoá state>" }`, `{ "op", "args" }` trên một danh sách
 phép toán đóng, `lookup` tới một dòng của bảng khác, hoặc `total` trên nhiều dòng. Host từ chối phép tính sâu hơn 8 tầng

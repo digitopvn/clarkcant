@@ -5,7 +5,7 @@ import { dirname } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual, promisify } from "node:util";
 
-import type { BrowserCaptureArtifact, BrowserCaptureInspection, BrowserDriver } from "@clarkcant/browser-playwright";
+import type { BrowserCaptureArtifact, BrowserCaptureInspection, BrowserDriver, FirstScreen } from "@clarkcant/browser-playwright";
 import { digestSchema, observationIdSchema, type AutomationAction, type Digest } from "@clarkcant/contracts";
 import { inspectReadmeSource, inspectionGit } from "@clarkcant/project-work";
 import { listProjects } from "@clarkcant/storage";
@@ -25,8 +25,10 @@ export type Website = {
   guidePath?: string;
 };
 type WebsitePlan = Readonly<Website & { alternateGuidePath?: string }>;
-type Refusal = "project" | "metadata" | "permission" | "unavailable" | "layout" | "stopped";
-type Capture = { ok: false; reason: Refusal } | {
+/** What the site showed in place of the page that was asked for. */
+export type PageTrouble = NonNullable<FirstScreen["trouble"]>;
+export type CaptureRefusal = "project" | "metadata" | "permission" | "unavailable" | "layout" | "stopped" | PageTrouble;
+type Capture = { ok: false; reason: CaptureRefusal } | {
   ok: true;
   site: Website;
   frame: BrowserCaptureArtifact;
@@ -92,6 +94,20 @@ const restrictedTopics = new Set([
   "revoke", "submit", "subscribe", "unsubscribe", "update",
 ]);
 
+/** A page that shows prices, by the names such a page commonly has. It is public by its nature, so no link has to vouch for it. */
+export function isPricingPath(path: string): boolean {
+  return /^\/(?:(?:en|vi)\/)?(?:pricing|plans|gia|bang-gia)\/?$/u.test(path);
+}
+
+/** Where the README says the prices are, or the usual place. */
+async function pricingPage(markdown: string, origin: string) {
+  const { readmeLinks } = await import("@clarkcant/browser-playwright");
+  for (const link of readmeLinks(markdown)) {
+    if (link.slice(0, origin.length).toLowerCase() === origin && isPricingPath(link.slice(origin.length))) return link.slice(origin.length);
+  }
+  return "/pricing";
+}
+
 // Compare the literal destination before URL normalization can discard a port or traversal.
 // Only a short topic slug in a guide directory is eligible, never an arbitrary route.
 async function documentedGuides(markdown: string, origin: string) {
@@ -123,7 +139,7 @@ function target(projects: ProjectFinderDeps, name: string) {
 type WebsiteLookupHost = Pick<WebsiteCaptureHost, "projects" | "lookupPublicWebsite">;
 
 /** Capture and approval use the same local checks, including a fresh snapshot after the network request. */
-async function discover(host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, guide: boolean | string) {
+async function discover(host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, guide: boolean | "pricing" | (string & {})) {
   signal.throwIfAborted();
   const project = target(host.projects, name);
   if (!project) return { ok: false, reason: "project" } as const;
@@ -147,10 +163,12 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
   const origin = publicHomepage(await host.lookupPublicWebsite(repository, signal) ?? "");
   signal.throwIfAborted();
   if (!origin) return { ok: false, reason: "metadata" } as const;
-  const paths = guide ? await documentedGuides(source.text, origin) : [];
+  const exact = typeof guide === "string" && guide !== "pricing" ? guide : undefined;
+  const paths = guide === "pricing" || (exact !== undefined && isPricingPath(exact)) ? [await pricingPage(source.text, origin)]
+    : guide ? await documentedGuides(source.text, origin) : [];
   // A grant names one exact page per attempt. A retake may address the second documented page.
-  if (typeof guide === "string" && !paths.includes(guide)) return { ok: false, reason: "metadata" } as const;
-  const guidePath = typeof guide === "string" ? guide : paths[0];
+  if (exact !== undefined && !paths.includes(exact)) return { ok: false, reason: "metadata" } as const;
+  const guidePath = exact ?? paths[0];
   const current = async () => {
     const live = await snapshot();
     return live?.repositoryId === source.repositoryId && live.head === source.head &&
@@ -168,7 +186,7 @@ async function discover(host: WebsiteLookupHost, name: string, taskId: string, s
 
 /** Resolve the exact subject of a grant without contacting the homepage or exposing the local path. */
 export async function resolveProjectHomepage(
-  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, includeGuide = false,
+  host: WebsiteLookupHost, name: string, taskId: string, signal: AbortSignal, includeGuide: boolean | "pricing" = false,
 ): Promise<WebsitePlan | undefined> {
   try {
     const result = await discover(host, name, taskId, signal, includeGuide);
@@ -258,12 +276,22 @@ async function captureProjectDocument(
     const opened = await browser.act(action("navigate", { url: page }), { approvalGranted: false });
     stop.throwIfAborted();
     if (opened.status !== "applied") return { ok: false, reason: "unavailable" };
+    // The first screen as a visitor sees it makes the better picture. A guide keeps to its own first section, and
+    // the last try takes whichever of the two is smaller and so has less on it that could be missing.
+    const screenFirst = document.purpose === "overview" || isPricingPath(document.guidePath);
+    const wanted = host.chartOnly ? ["chart" as const] : host.withoutSidebar ? [document.purpose]
+      : screenFirst ? ["screen" as const, document.purpose] : [document.purpose, "screen" as const];
+    let trouble: PageTrouble | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       await delay(200 * (attempt + 1), undefined, { signal: stop });
       if (!allowed()) return { ok: false, reason: "permission" };
       const view = await browser.observe();
       if (view.url !== page || view.observation.containsSensitiveInput) break;
-      const frame = contentFrame(view, host.chartOnly ? "chart" : document.purpose, host.withoutSidebar);
+      // An error page that answers with status 200 is not the page. Look again in case it was only on its way.
+      trouble = view.firstScreen?.trouble;
+      if (trouble || (view.firstScreen?.loading && attempt < 2)) continue;
+      const order = attempt === 2 ? wanted.toSorted((a, b) => Number(a === "screen") - Number(b === "screen")) : wanted;
+      const frame = order.map((purpose) => contentFrame(view, purpose, host.withoutSidebar)).find((found) => found);
       if (!frame) continue;
       if (!allowed()) return { ok: false, reason: "permission" };
       const capture = await browser.captureArtifact(action("screenshot", frame, view.observation.observationId),
@@ -283,7 +311,7 @@ async function captureProjectDocument(
       if (!allowed()) return { ok: false, reason: "permission" };
       return { ok: true, site, frame: capture.artifact, inspected };
     }
-    return { ok: false, reason: "layout" };
+    return { ok: false, reason: trouble ?? "layout" };
   } catch {
     return { ok: false, reason: signal.aborted ? "stopped" : "unavailable" };
   } finally {

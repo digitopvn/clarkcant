@@ -866,7 +866,15 @@ exist for them:
 | `canvas.picks@1` | Up to 60 candidates to choose, leave out, put in order and crop. Emits `picks.select`. |
 | `canvas.sketch@1` | An optional drawing, example and note from the person. |
 
-A feed can also narrow rows with `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`.
+A feed can also narrow rows with `{ "op": "filter-range", "field", "key", "side": "from" | "to" }`. On such rows
+`filter-equals` also takes a `string-list` key and keeps the rows that hold any of its values, so chips, a multiselect or
+the rows selected in one part narrow another. A key at `""` or an empty list filters nothing, and an emptied control sets
+its key to that. A choice, number or start value that could never keep a row, such as an “All” option that no row holds, is
+refused when the surface is written, with the step that repairs it. Surfaces and tools made before that check still open.
+
+A bar, line or donut chart draws `value` and names each row by `label`. With `group` it draws one mark for each value of
+that field, adding `value` up, or counting the rows when there is no `value`. A bar chart draws several numbers side by
+side with `fields`.
 
 A calculation is data: a value, `{ "field" }`, `{ "input": "<state key>" }`, `{ "op", "args" }` over a closed list of
 operations, a `lookup` of one row in another table, or a `total` over rows. The host refuses one that is deeper than 8

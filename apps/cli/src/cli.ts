@@ -27,9 +27,9 @@ import { webCommand } from "./web-command.ts";
  * The `clarkcant` command.
  *
  * A client of a node's open gateway: every command is a request to a route any other app could make with the same
- * token, so what the terminal can do is exactly what HTTP, MCP and the WebSocket can do. It never opens the node's
- * database or starts a node of its own. The one exception, `instructions check`, talks to no node at all: it checks
- * local files against an open contract.
+ * token, so what the terminal can do is exactly what HTTP, MCP and the WebSocket can do. It never starts a node of its
+ * own. Two commands talk to no node at all: `instructions check` checks local files against an open contract, and
+ * `backup` copies a node's data folder and puts a copy back, which has to work when the node cannot start.
  *
  * Kept free of `process` so a test can drive it: the entry point hands in the environment, the streams and `fetch`.
  */
@@ -44,7 +44,14 @@ export interface CliIo {
   readFile?: (path: string) => string;
   /** The addresses this machine has on its networks. A node bound to one of them is still a node on this machine. */
   ownAddresses?: () => readonly string[];
+  /** The folder of the checkout this command runs from. */
+  checkout?: string;
+  /** Whether this runs in the node's container, where the person who reads the answer is not. */
+  inDocker?: boolean;
 }
+
+/** The data folder onboarding offers, from the checkout's own folder. */
+const ONBOARDING_DATA_DIR = ".data";
 
 export interface Connection {
   url: string;
@@ -69,13 +76,18 @@ Commands:
   api <METHOD> <path> [jsonBody]       Call any REST route except a person's decision
   mcp                                  Serve MCP over stdio, bridged to the node's /mcp
   discover                             Print the node's discovery document
+  backup [--to <folder>]               Copy this node's data; it may be running
+  backup list                          The copies kept with the data
+  backup check <name|folder>           Whether a copy is complete
+  backup restore <name|folder>         Put a copy back, with the node stopped; what was there is kept
   instructions check [file|folder]     Check a project's ${PROJECT_INSTRUCTIONS_PATH}, or a package's
                                        instructions facets (its clarkcant.json), offline
 
 Options:
   --url <url>          Node URL (CLARKCANT_URL, default ${DEFAULT_URL})
   --token <token>      Bearer token (CLARKCANT_TOKEN, else read from the data dir)
-  --data-dir <dir>     Where identity.json is (CLARKCANT_DATA_DIR, default ~/.clarkcant)
+  --data-dir <dir>     The node's data folder (CLARKCANT_DATA_DIR, default ~/.clarkcant,
+                       then ./${ONBOARDING_DATA_DIR} of the checkout this runs from)
   --json               Print raw JSON
   -h, --help           Show this help
 `;
@@ -88,7 +100,7 @@ interface Parsed {
 function parseArgs(argv: string[]): Parsed {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
-  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation", "label", "origin"]);
+  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation", "label", "origin", "to"]);
   const switches = new Set(["json", "h", "help", "all"]);
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] ?? "";
@@ -103,7 +115,8 @@ function parseArgs(argv: string[]): Parsed {
     }
     if (takesValue.has(name)) {
       const value = argv[index + 1];
-      if (value === undefined) throw new CliError(`${arg} needs a value`);
+      // An unset variable in a script must not turn the folder that was meant into the one that is taken by itself.
+      if (value === undefined || (value === "" && (name === "data-dir" || name === "to"))) throw new CliError(`${arg} needs a value`);
       flags.set(name, value);
       index += 1;
     } else if (switches.has(name)) {
@@ -114,6 +127,28 @@ function parseArgs(argv: string[]): Parsed {
     }
   }
   return { positional, flags };
+}
+
+/** The data folder a person named, if any. */
+function namedDataDir(flags: Map<string, string | true>, io: CliIo): string | undefined {
+  const flag = flags.get("data-dir");
+  const given = typeof flag === "string" ? flag : io.env.CLARKCANT_DATA_DIR;
+  return given === "" ? undefined : given;
+}
+
+/** Where a node keeps its data by itself, then where onboarding puts it in the checkout this command runs from. */
+function usualDataDirs(io: CliIo): [string, ...string[]] {
+  return [join(homedir(), ".clarkcant"), ...(io.checkout === undefined ? [] : [join(io.checkout, ONBOARDING_DATA_DIR)])];
+}
+
+/**
+ * The data folder whose token a request uses: the one that was named, or the first a node is found in, so
+ * `pnpm clarkcant web code` is enough in a checkout. A wrong guess is refused by the node. `backup` has no node to refuse
+ * it, so it decides for itself (`backup-command.ts`).
+ */
+function resolveDataDir(flags: Map<string, string | true>, io: CliIo): string {
+  const places = usualDataDirs(io);
+  return namedDataDir(flags, io) ?? places.find((place) => localTokenIn(place, io) !== undefined) ?? places[0];
 }
 
 /**
@@ -133,16 +168,20 @@ export function resolveConnection(flags: Map<string, string | true>, io: CliIo):
   const url = (flag("url") ?? io.env.CLARKCANT_URL ?? DEFAULT_URL).replace(/\/+$/, "");
   let token = flag("token") ?? io.env.CLARKCANT_TOKEN;
   if ((token === undefined || token === "") && isOnThisMachine(url, io.ownAddresses)) {
-    const dataDir = flag("data-dir") ?? io.env.CLARKCANT_DATA_DIR ?? join(homedir(), ".clarkcant");
-    try {
-      const read = io.readFile ?? ((path: string) => readFileSync(path, "utf8"));
-      const identity = JSON.parse(read(join(dataDir, "identity.json"))) as { localToken?: unknown };
-      token = typeof identity.localToken === "string" ? identity.localToken : undefined;
-    } catch {
-      token = undefined;
-    }
+    token = localTokenIn(resolveDataDir(flags, io), io);
   }
   return { url, token: token === "" ? undefined : token };
+}
+
+/** The token of the node whose data is in `dataDir`, or undefined when no node has kept its data there. */
+function localTokenIn(dataDir: string, io: CliIo): string | undefined {
+  const read = io.readFile ?? ((path: string) => readFileSync(path, "utf8"));
+  try {
+    const identity = JSON.parse(read(join(dataDir, "identity.json"))) as { localToken?: unknown };
+    return typeof identity.localToken === "string" ? identity.localToken : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**
@@ -182,8 +221,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   // Offline: no connection is resolved, so not even the identity file is read.
   if (command === "instructions") return checkInstructions(rest, io, flags.has("json"));
 
-  const connection = resolveConnection(flags, io);
   const asJson = flags.has("json");
+  if (command === "backup") return await backup(rest, flags, io, asJson);
+
+  const connection = resolveConnection(flags, io);
   const doFetch = io.fetch ?? fetch;
 
   const call = async (
@@ -350,6 +391,47 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       return 1;
     }
     throw cause;
+  }
+}
+
+async function backup(rest: string[], flags: Map<string, string | true>, io: CliIo, asJson: boolean): Promise<number> {
+  // Node announces its own SQLite as an experiment the moment it is loaded, which reads like a warning about the backup.
+  const { emitWarning } = process;
+  process.emitWarning = ((warning: string | Error, ...rest: never[]): void => {
+    if (!String(warning).startsWith("SQLite is an experimental feature")) emitWarning.call(process, warning, ...rest);
+  }) as typeof process.emitWarning;
+  // Loaded for this command alone: no other one needs a database.
+  const { backupCommand } = await import("./backup-command.ts");
+  const to = flags.get("to");
+  // `pnpm clarkcant` says so in the environment, and a checkout has no `clarkcant` of its own to run.
+  const name = io.env.npm_lifecycle_event === "clarkcant" ? "pnpm clarkcant" : "clarkcant";
+  const typed = (words: string, folder: string): string => {
+    if (io.inDocker !== true) return `${name} ${words}${folder}`;
+    // A folder inside the container goes with it, so what is wanted elsewhere is copied out.
+    if (words.startsWith("backup --to ")) return words.replace("backup --to", "docker compose cp clarkcant:/data/backups");
+    // Clark is stopped when a copy is put back, and running when a browser signs in.
+    return `docker compose ${words.startsWith("backup") ? "run --rm --entrypoint clarkcant" : "exec clarkcant"} clarkcant ${words}${folder}`;
+  };
+  try {
+    return backupCommand({
+      rest,
+      dataDir: namedDataDir(flags, io),
+      places: usualDataDirs(io),
+      command: (words, dataDir) => typed(words, dataDir === undefined ? "" : ` --data-dir ${/\s/.test(dataDir) ? `"${dataDir}"` : dataDir}`),
+      nameDataDir: flags.has("data-dir"),
+      to: typeof to === "string" ? to : undefined,
+      environment: io.env,
+      now: () => new Date().toISOString(),
+      print: (value, text) => io.stdout(`${asJson ? JSON.stringify(value, null, 2) : text()}\n`),
+      warn: (text) => io.stderr(`${text}\n`),
+      refuse: (message) => {
+        throw new CliError(message);
+      },
+    });
+  } catch (cause) {
+    if (!(cause instanceof CliError)) throw cause;
+    io.stderr(`clarkcant: ${cause.message}\n`);
+    return 1;
   }
 }
 

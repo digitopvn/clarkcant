@@ -4,12 +4,14 @@ import {
   ATTACHMENT_LIMITS,
   BUILTIN_CLARK_THEME_REF,
   CANVAS_PLACES,
+  CANVAS_VIEWS,
   ORB_PROFILE_NAMES,
   SETTINGS_TABS,
   SETTINGS_TAB_LABELS,
   appIntentSchema,
   attachmentIdSchema,
   canvasPlaceSchema,
+  canvasViewSchema,
   colorSchemeSchema,
   describeAppIntent,
   memoryKindSchema,
@@ -275,7 +277,7 @@ export function createNodeTools(input: {
    *
    * Absent means neither tool is registered; the node's supervisor is the list both read.
    */
-  work?: { conversationId?: string };
+  work?: Pick<Parameters<typeof createWorkTools>[0], "conversationId" | "ask">;
   /**
    * The widgets the person changed in this conversation, when the turn belongs to one.
    *
@@ -473,6 +475,10 @@ const CONTROL_APP_KINDS = [
   "canvas.group",
   "canvas.undo-layout",
   "canvas.back",
+  "canvas.ungroup",
+  "canvas.undo",
+  "canvas.redo",
+  "canvas.view",
   "tools.open",
   "artifacts.open",
   "tools.save",
@@ -539,6 +545,7 @@ const CONTROL_APP_MISSING_PARAMETER: Partial<Record<string, string>> = {
   "shell.select": `shell.select cần shell là một trong: ${SHELL_NAMES.join(", ")}.`,
   "appearance.set-theme": "appearance.set-theme cần theme: tên, id hoặc themeRef của một chủ đề đã cài.",
   "canvas.select": "canvas.select cần canvasQuery: các mục cần chọn, như \"tất cả ảnh\" hoặc \"2 đến 5 trừ 3\".",
+  "canvas.view": `canvas.view cần canvasView là một trong: ${CANVAS_VIEWS.join(", ")}.`,
   "appearance.set-color-scheme": `appearance.set-color-scheme cần colorScheme là một trong: ${COLOR_SCHEMES.join(", ")}.`,
 };
 
@@ -594,8 +601,10 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "or change the appearance: switch to an installed theme by its name, set light/dark/system, reset to Clark " +
       "Default, or open the list of themes (each saved the same way the Settings controls save it), " +
       "or show the person's canvas: open it, put the result they are looking at on it, go to one thing on it named in " +
-      "their own words, select things on it, show all of it, tidy it, group what is selected, undo the last layout, or go back to what they " +
-      "had open before, " +
+      "their own words, select things on it, show all of it, tidy it, group or ungroup what is selected, take back their last change on it or do it again " +
+      "(canvas.undo, canvas.redo), undo only the last layout, zoom or look to one side (canvas.view), or go back to what they " +
+      "had open before (only the person takes something off it: they press it, or say what to do and its name, like \"xóa ảnh biển\"; " +
+      "tell them that, and never say it is done), " +
       "or open the tools the person saved (tools.open), or open the form that saves the newest mini-app in this " +
       "conversation as a tool (tools.save: the person reviews it and saves; you cannot save, change or export one), " +
       "or open the library of documents, spreadsheets, files and saved tools the person and you made (artifacts.open). " +
@@ -669,6 +678,11 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           enum: [...CANVAS_PLACES],
           description:
             "Only for kind \"canvas.open\", and only when the person says where: \"beside\" the chat, or \"instead\" of it in the whole window.",
+        },
+        canvasView: {
+          type: "string",
+          enum: [...CANVAS_VIEWS],
+          description: "Required for kind \"canvas.view\": \"in\" or \"out\" to zoom, or the side to look further to. Nothing on the canvas moves.",
         },
         savedTool: {
           type: "string",
@@ -753,6 +767,7 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
       ? { canvasQuery: params.canvasQuery.trim().slice(0, 200) }
       : {}),
     ...(kind === "canvas.open" && canvasPlaceSchema.safeParse(params.canvasPlace).success ? { canvasPlace: params.canvasPlace } : {}),
+    ...(kind === "canvas.view" && canvasViewSchema.safeParse(params.canvasView).success ? { canvasView: params.canvasView } : {}),
   });
   if (!parsed.success) {
     return {
@@ -1653,7 +1668,8 @@ export function createRememberTool(input: {
       "remember by yourself in Settings. Write it in the " +
       "user's own words and language: a note that is not something they said is refused. Secrets " +
       "are removed before it is stored. Everything stored is listed in the app's Memory tab, where the " +
-      "user can read it and delete it.",
+      "user can read it and delete it. You cannot forget a note yourself. The user can, by saying or typing " +
+      "“quên chuyện …” or “forget that …” with what it is about.",
     parameters: {
       type: "object",
       additionalProperties: false,

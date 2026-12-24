@@ -10,6 +10,9 @@ const CARDS: ReadonlySet<unknown> = new Set([
   "task-progress-card", "task-summary-card", "code-diff-card",
 ]);
 
+/** A turn that could not be answered, with the button that puts it right. Past once anything newer is written. */
+const isStuck = (block: TimelineMessage["blocks"][number]): boolean => block["type"] === "system-card" && block["status"] === "blocked";
+
 /**
  * The message whose cards the Orb shows while the chat is closed: the newest one written since the Orb was opened, or the
  * question the conversation was already waiting on.
@@ -21,6 +24,9 @@ export function orbAnswer(messages: readonly TimelineMessage[], openedAfter: str
   const since = openedAfter === undefined ? 0 : messages.findIndex((message) => message.messageId === openedAfter) + 1;
   const fresh = messages.slice(since).findLast((message) => message.role !== "user" && message.blocks.some((block) => CARDS.has(block["type"])));
   const last = messages.at(-1);
+  if (last !== undefined && last.messageId !== openedAfter && last.role !== "user" && last.blocks.some(isStuck)) {
+    return { ...last, blocks: last.blocks.filter((block) => isStuck(block) || CARDS.has(block["type"])) };
+  }
   const waiting = last?.blocks.some((block) => block["type"] === "question-card" && !answered.includes(String(block["questionId"])));
   const found = fresh ?? (waiting === true && last?.role !== "user" ? last : undefined);
   if (found === undefined || found.blocks[0]?.["type"] === "task-summary-card") return found;

@@ -47,6 +47,8 @@ export function createWorkTools(input: {
   /** The conversation this turn belongs to, which the listing looks at first. */
   conversationId?: string;
   supervisor?: () => WorkSupervisor;
+  /** Puts the question which job is meant on the screen, with the jobs to choose from. Undefined while it is there already. */
+  ask?: () => { text: string; question?: Record<string, unknown> } | undefined;
 }): ToolDefinition[] {
   const supervisor = input.supervisor ?? nodeWork;
   return [
@@ -98,12 +100,19 @@ export function createWorkTools(input: {
         properties: { workId: { type: "string", description: "An exact id from list_work. Omit to ask which job." } },
       },
       promptSnippet: "stop_work — request a stop for one identified job",
-      execute: async (params: Record<string, unknown>): Promise<{ text: string }> => {
+      execute: async (params: Record<string, unknown>): Promise<{ text: string; hostCard?: Record<string, unknown> }> => {
         const workId = typeof params.workId === "string" ? params.workId.trim() : "";
         const work = supervisor();
         if (workId === "") {
           const candidates = work.list(input.conversationId === undefined ? {} : { conversationId: input.conversationId })
             .filter((view) => view.kind !== "terminal");
+          const asked = candidates.length > 0 ? input.ask?.() : undefined;
+          if (asked?.question !== undefined) {
+            return {
+              text: `No stop was requested: the person's words name no one job. The question is on their screen with this reply, so say no more than this: “${asked.text}”`,
+              hostCard: asked.question,
+            };
+          }
           if (candidates.length > 0) {
             return { text: ["Ask which job to cancel. No stop was requested.", ...candidates.map(describe)].join("\n") };
           }

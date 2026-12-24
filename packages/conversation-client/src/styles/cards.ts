@@ -493,6 +493,10 @@ textarea.cc-field-input { resize: vertical; line-height: var(--cc-leading-body-m
 /* A closed form's answer is what was said, so it reads as text rather than as a chip that looks pressable. */
 /* A group inside a card body that keeps the body's rhythm between its own parts. */
 .cc-card-stack { display: flex; flex-direction: column; gap: var(--cc-space-sm); min-width: 0; }
+.cc-agent-changes { list-style: none; margin: 0; padding: 0; max-block-size: 320px; overflow: auto; overscroll-behavior: contain; }
+.cc-agent-changes:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
+.cc-agent-changes code { overflow-wrap: anywhere; }
+.cc-agent-changes small { display: block; }
 .cc-form-answer { font-size: var(--cc-text-body-md); color: var(--cc-text); overflow-wrap: anywhere; white-space: pre-wrap; }
 .cc-form-foot [data-form-result="refused"], .cc-form-foot [data-form-result="invalid"] { color: var(--cc-danger); }
 .cc-search-row { display: flex; gap: var(--cc-space-sm); align-items: center; }
@@ -508,6 +512,9 @@ textarea.cc-field-input { resize: vertical; line-height: var(--cc-leading-body-m
 .cc-list-item[data-selected="true"] { background: color-mix(in oklab, var(--cc-accent) 10%, transparent); }
 .cc-list-main { flex: 1 1 180px; display: flex; align-items: center; gap: var(--cc-space-sm); min-width: 0; min-height: 44px; }
 label.cc-list-main { cursor: pointer; }
+/* Two badges beside a sentence: on a narrow row they go under it rather than leave it a column one word wide. */
+[data-decision-current] > .cc-list-main { flex-wrap: wrap; padding: var(--cc-space-xs) 0; }
+[data-decision-current] .cc-list-text { flex: 1 1 18rem; }
 .cc-list-main input { width: 18px; height: 18px; margin: 0; flex: none; accent-color: var(--cc-accent); cursor: pointer; }
 .cc-list-main input:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
 .cc-list-text { display: flex; flex-direction: column; min-width: 0; }

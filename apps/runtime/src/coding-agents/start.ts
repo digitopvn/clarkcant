@@ -73,6 +73,7 @@ const WAITING_MAX = 100;
 
 const ASKING = "The person is asked which exact name they mean, on a card with the files. Nothing has started. Their answer starts it: end the turn now, do not call this again and do not choose for them.";
 export const HANDED_OVER = "End the turn now. The host posts what comes of it here. Do not poll it or say it is done.";
+const WAITS = " It has not started: this machine is already doing as much as it does at once. It starts by itself when something ends. Tell the person it is waiting its turn.";
 const MAX_GOAL = 4_000;
 
 export const refuse = (why: string): { text: string } => ({ text: `Nothing was started or changed. ${why}` });
@@ -421,7 +422,8 @@ export async function launch(request: AgentRequest, input: {
       !taskDispatch?.dispatch({ taskId, capabilityRef: CONTROLLED_CODE_TASK.ref, executionNodeId: nodeId })) {
     return { ok: false, ...refuse("The node could not take this work now; its report is in the conversation."), why: startTexts(locale).notTaken };
   }
-  const text = `Handed to ${displayName} as ${taskId}.`;
+  const waits = taskDispatch.work().some(({ workId, state }) => workId === taskId && state === "queued");
+  const text = `Handed to ${displayName} as ${taskId}.${waits ? WAITS : ""}`;
   if (notice === undefined) return { ok: true, text };
   saidWholeMachine.add(host);
   return { ok: true, text: text + NOTICED, notice };

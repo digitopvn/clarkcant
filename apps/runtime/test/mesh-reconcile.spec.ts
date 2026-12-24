@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it } from "vitest";
 
-import type { Instant } from "@clarkcant/contracts";
-import { allRows, getTask, getTaskRoute, oneRow } from "@clarkcant/storage";
+import type { Instant, PeerEnvelope } from "@clarkcant/contracts";
+import { sendEnvelope } from "@clarkcant/node-link";
+import { allRows, getTask, getTaskRoute, nextOutboundSequence, oneRow, pendingOutbox } from "@clarkcant/storage";
 
 import { placeTask, resumeHandOvers } from "../src/mesh-tasks.ts";
 import { type LiveNode, identityOf, pair } from "./live-nodes.ts";
@@ -59,6 +60,32 @@ describe("a hand-over whose acknowledgement was lost", { timeout: 60_000 }, () =
     expect(tasksOn(gpu)).toMatchObject([{ taskId, state: "succeeded" }]);
     expect(gpu.runs()).toBe(1);
     expect(handOvers(home)).toBe(1);
+  });
+
+  it("changes nothing when it comes again as a new message while the work runs", async () => {
+    const home = await nodes.start("Máy bàn");
+    const gpu = await nodes.start("Máy GPU", { hang: true });
+    await pair(home, gpu, { advertise: true });
+    await allow(gpu, await conversation(gpu, "Máy bàn"), home);
+    const onHome = await conversation(home, "Việc xa");
+    const taskId = await started(home, work(gpu, onHome));
+    await waitUntil(() => gpu.runs() === 1, "the work to start there");
+    const { db } = home.services.runtime;
+    const delivered = (): boolean => [home, gpu].every((node) => pendingOutbox(node.services.runtime.db).length === 0);
+    await waitUntil(delivered, "its start to be told");
+    const before = said(home, onHome);
+
+    const sent = allRows<{ document: string }>(db, "SELECT document FROM outbox").map((row) => JSON.parse(row.document) as PeerEnvelope).find((one) => one.kind === "delegate");
+    if (sent === undefined) throw new Error("nothing was handed over");
+    sendEnvelope({ db, now }, { ...sent, messageId: "msg_again" as PeerEnvelope["messageId"], sourceSequence: nextOutboundSequence(db, identityOf(gpu).nodeId), sentAt: now() });
+    home.services.peerDelivery?.kick();
+    await waitUntil(delivered, "the second to be answered");
+
+    // Answered as the task it already is: no second run, and no word that it did not run while it does.
+    expect(gpu.runs()).toBe(1);
+    expect(tasksOn(gpu)).toMatchObject([{ taskId, state: "running" }]);
+    expect(getTask(db, taskId)?.state).toBe("running");
+    expect(said(home, onHome)).toEqual(before);
   });
 
   it("is settled by asking for the original id after this machine had given up on an answer", async () => {

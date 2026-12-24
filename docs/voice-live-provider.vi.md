@@ -92,6 +92,10 @@ chạy lại. Câu trả lời gợi ý bước tiếp theo. Nói hoặc gõ “
 nhớ tên này ở đây” để giữ riêng cho cuộc trò chuyện này, hoặc “quên tên này” để bỏ. Gợi ý không được trả lời sẽ tự hết
 sau một ngày.
 
+Bạn cứ nói hoặc gõ theo cách của mình. Ngay sau gợi ý, chỉ cần “ừ, nhớ đi”, “chỉ ở đây thôi” hoặc “quên đi”. Về sau, ở bất kỳ
+cuộc trò chuyện nào, hãy nói kèm tên: “quên tên Clark Can”, “chỉ dùng tên Clark Can ở đây”. “Nhớ Clark Can là clarkcant” dạy
+một tên mà không cần tìm dự án trước, còn “bạn nhớ những tên nào?” sẽ liệt kê các tên đó.
+
 **Cài đặt → Bộ nhớ** liệt kê các tên này, kèm cuộc trò chuyện nơi mỗi tên được nghe và phạm vi áp dụng. Bạn có thể nghe
 đọc tên khi máy có giọng cho ngôn ngữ của bạn, sửa cách viết hoặc phạm vi, dùng lại bản trước, hoặc quên tên đó. Tên có thể
 chỉ hai dự án thì không đổi gì: Clark sẽ hỏi. Tên của một thư mục đã chuyển chỗ, bị thay hoặc không còn được phép sẽ không

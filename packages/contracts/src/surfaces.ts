@@ -644,6 +644,8 @@ export const gitObservationResponseSchema = z.union([
     digest: digestSchema, observedAt: instantSchema,
     /** Opt-in hint only. Opening the observed patch checks access and both Git identifiers again. */
     canPreviewPatch: z.literal(true).optional(),
+    /** Opt-in hint only: these are a coding agent's changes, which the person can put into the project folder. */
+    canBringIn: z.literal(true).optional(),
   }),
 ]);
 export type GitObservationResponse = z.infer<typeof gitObservationResponseSchema>;
@@ -751,6 +753,10 @@ export const taskSummaryCardSchema = z.strictObject({
   websitePreview: websitePreviewBinding.optional(),
   websiteShots: z.union([z.tuple([overviewShot, sectionShot]), z.tuple([sectionShot, overviewShot])]).optional(),
   protectedShot: protectedShotSchema.optional(),
+  /** The project whose README the person asked these pictures for. The preview offers that step; nothing is placed by itself. */
+  readmeProject: z.string().min(1).max(100).optional(),
+  /** What the second page is, when it is not a guide. */
+  sectionPage: z.literal("pricing").optional(),
   owner: z.literal("host"),
   cardId: z.string().min(1).max(128),
   taskId: z.string().min(1).max(128),

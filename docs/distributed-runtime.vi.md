@@ -53,6 +53,8 @@ App bundle chứa runtime và UI. Socket local private + authenticated handshake
 
 Công việc chạy tiếp khi trình duyệt rời đi. Một trình duyệt khác đã đăng nhập đọc được cùng cuộc trò chuyện, biết câu trả lời còn đang được viết hay không, và không gửi lặp lại gì. `GET /environment` cho biết node có gì; những gì trình duyệt có thì do chính trình duyệt tự biết và không gửi đi. Đã kiểm tra bằng Chromium thật với một tiến trình node thật trên một máy Linux ([signed-in-browsers.spec.ts](../apps/web/e2e/signed-in-browsers.spec.ts)). Chưa kiểm thử image OCI đã build, chứng chỉ trên một tên miền công khai và trình duyệt trên một máy tính thứ hai.
 
+Ứng dụng máy tính hiển thị node trên chính máy đó và chưa đăng nhập được vào home ở máy khác. Từ máy tính để bàn, hãy mở home đó trong trình duyệt, hoặc ghép đôi hai máy.
+
 Chỉ thiết bị truy cập đã được cấp quyền mới được thu âm hay chụp màn hình. Không mặc định thiết bị cho phép truy cập tệp hoặc màn hình. Nếu không thể thu âm, chụp màn hình, dùng nhà cung cấp hoặc thiết bị, hãy giải thích giới hạn và giữ cách nhập văn bản, điều khiển hỗ trợ tiếp cận và bản nháp. Máy chủ không có môi trường đồ họa không thể cung cấp thao tác trực tiếp trên màn hình của máy đó.
 
 Native alternative: signed/checksummed release bundle, unprivileged service account, systemd unit với hardening được test. Config/secrets không nhét vào world-readable flags hoặc shell history. Không bắt user cài Node/Pi globals; launcher sử dụng runtime bundled.

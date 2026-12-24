@@ -88,6 +88,7 @@ The stable surface is the one `/openapi.json` describes:
 |---|---|---|
 | GET | `/node` | – — the node's identity, its configured `model`, and `clarkVersion`: the Clark version it runs, or `"unknown"` when the build cannot read its own record (see [Reading a node's answers](#reading-a-nodes-answers)), and `commandIsolation`: `{ available: true, mechanism }` when this machine can keep a command inside its project, or `{ available: false, gap }` with `gap` one of `platform`, `not-installed`, `refused`, `turned-off` |
 | GET | `/changelog?since=` | – — what this version of Clark changed, from the release notes embedded with the build (offline, read-only); `since` keeps the releases after a version such as `1.4`; a build run from source adds `notesCover`, the commit and date its notes reach; `400` for a value that is not a version, `503 CHANGELOG_UNAVAILABLE` when the build carries no readable notes ([releases](releases.md)) |
+| GET / POST | `/backups` | – — the copies kept with this node's data, newest first, each with the command that puts it back; `POST` makes one while the node runs and answers `201` with it, `409 BACKUP_RUNNING` while another is being made. Putting one back is `clarkcant backup restore` alone, with the node stopped ([backing up](installation.md#backing-up-and-restoring)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — person-owned deletion; policy may ask or refuse |
 | POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview?, turnScene? }` — waits for the answer |
@@ -323,11 +324,20 @@ the agent's `control_app`:
 | `canvas.select` | Chooses what `canvasQuery` says: names, places in reading order, a range, an exception ("2 to 5 except 3") |
 | `canvas.back` | Goes to the item before this one |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back. `canvasItemIds` can say which items to group or choose, in place of the selection or the words. |
+| `canvas.undo`, `canvas.redo` | Takes back the last change this screen made to the canvas, and does it again. What can be taken back is kept for the tab, so it is still there after a reload. A thing that was changed since is left as it is, and that is said. |
+| `canvas.ungroup` | Takes the group that is chosen apart |
+| `canvas.view` | Looks closer (`canvasView` `in`), from further away (`out`), or `left`, `right`, `up` or `down` along it, on this screen only |
 | `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. Only a person can ask for it. |
+| `canvas.undo` | Takes the last change to the canvas back. Only a person can ask for it. |
 | `lens.open`, `lens.close` | Puts a number on everything in view that has one to take, and puts the numbers away. They work in the conversation too, without the canvas. |
 | `lens.choose` | Makes `lensNumbers` the whole choice for the numbers `lensId` names. |
 | `lens.divide` | Puts nine numbered squares over one thing that has no parts of its own: the one that is chosen, or the one number in `lensNumbers` of `lensId`. Both are given or neither. |
 | `lens.undo` | Takes the last choice back |
+
+With the canvas in front, a sentence need not name it: "phóng to", "undo that", "gom lại" and "tidy up" are then about the
+canvas. So is going to one thing by its name ("mở bảng lương", "take me to the map"), or taking it off ("xóa bảng lương"),
+when one thing answers every word of it, wherever on the canvas that is; and choosing or grouping all of a kind ("chọn tất
+cả ảnh", "group the notes"). In the conversation the same words are an ordinary turn, unless they say "canvas".
 
 **Words that do not settle it.** The node looks for what a person says in names, summaries, table titles and column names.
 When exactly one item answers all of them, it opens, and no model is asked. When several answer as well as each other, or
@@ -396,6 +406,17 @@ up to two minutes while a question about that sentence waits for its answer, and
 `asking` the reply is one question about the one thing that is missing, and an answer such as "số 2" or "ảnh số 2" carries on with the
 sentence. Only a reply that does nothing but say which one is an answer: "đừng xóa ảnh núi" and "gửi ảnh núi cho Nam" are new
 sentences, and the question is dropped. With `gone` the thing is no longer there or was changed, and nothing else is used in its place.
+
+**Without pointing.** A whole request for the canvas can also say its thing by name ("xóa ảnh biển"), by order or size ("open
+the third one", "xóa ảnh to nhất"), by a corner, by what stands next to it ("the photo next to this one") or as "nó" and "the
+other one". Every word of the name has to fit the thing, so a sentence that is about something else goes to Clark. So do a
+question ("bạn xóa ảnh biển à?") and "bỏ" with only a name, unless it says "khỏi canvas". "Xóa ghi chú về khách mời" is the
+note on the canvas in front, and a note Clark remembers only when none there is called that. Only a person can take things off the canvas or undo, so Clark is told to say how instead of trying.
+
+**Changing one's mind.** In "xóa cái bên trái, à nhầm, cái bên phải" only the last one is meant. "Thôi khỏi" and "never mind" at the
+end leave everything as it was. For two minutes after a sentence changed the canvas, "hoàn tác" or "undo" in the same
+conversation, on the same screen, takes that back, and "à không, cái bên phải" takes it back and does it to the right one: the intent then carries
+`canvasInstead: true`. At any other time "hoàn tác trên canvas" and "undo on the canvas" do it.
 
 A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data
 about those things. A remark that asks for nothing to be done, such as "cái này khó thật", tells Clark what is selected
@@ -566,11 +587,12 @@ The origin stays with the work it started:
   set to 1. Only the host derives this origin. It binds the instruction, original selection and option ids,
   case-sensitive symbol and relative path, target commit, local project identity and original checkout branch
   and commit. The selection permits at most one task. Clients cannot supply a path or submit this origin to start work.
-- On the welcome screen, **Edit a PNG**, a drop or a paste opens a private draft. Up to four images and
+- On the welcome screen, **Edit a photo**, a drop or a paste opens a private draft, a PNG or a JPEG. Up to four images and
   their edits stay in this window through setup. This tray never attaches images or opens the microphone.
   Export copies before removing drafts, reloading or closing the window.
-- A picture picked on this device has an edit button in the composer: a PNG or a JPEG, on the node or still waiting in the
-  browser. With one PNG on the node and no other references,
+- A picture picked on this device has an edit button in the composer: a PNG, a JPEG or a still WebP, on the node or still
+  waiting in the browser. A picture of another kind, such as HEIC, AVIF, TIFF or an animated WebP, is refused with the
+  kinds to save it as. With one such photo on the node and no other references,
   type “Edit this photo” to open the same preview. A typed “Brighten this photo and remove the trash can”
   opens it too and is carried out there, exactly as the same words spoken to **Adjust by voice**; it is not
   sent as a message. A command has to name the photo or image. Without that, as in “Increase contrast” beside a
@@ -583,9 +605,9 @@ The origin stays with the work it started:
   the edited copy, attach it separately, or mark a part and press **Attach only this area**: it becomes a PNG of its own
   (a JPEG where the PNG would be over 25 MiB, as for the exported copy of a large photo) beside the original, and its chip says what it was cut from. The original still goes with the message until it is
   removed. A plain PNG is static, noninterlaced and 8-bit, with sRGB or no color profile and without EXIF or an embedded ICC
-  profile, up to 8 MiB, 8,192 pixels per side and 16,777,216 pixels total; its own pixels are edited. A JPEG and a PNG with a
-  color profile or EXIF are read as the browser shows them, scaled down to those pixel limits, and are not offered to an
-  image service.
+  profile, up to 8 MiB, 8,192 pixels per side and 16,777,216 pixels total; its own pixels are edited. A JPEG, a WebP and a PNG
+  with a color profile or EXIF are read as the browser shows them, scaled down to those pixel limits, and are not offered to an
+  image service. The panel says so; export a PNG copy and attach it to use one.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
 - **Remove an object** uses an on-device fill for both private drafts and attached PNGs. Draw a tight rectangle or enter its
@@ -616,7 +638,9 @@ The origin stays with the work it started:
   may charge again. The [routes](#photo-edits-through-an-image-service) are the same for every service.
 - **Adjust by voice** is available only for attached photos. It listens for one instruction on the visible revision. Try
   “Brighten this photo”, “Reduce contrast by 20”, “Show original”, “Show edits”, “Undo” or “Redo”.
-  The default step is 10. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
+  Ordinary wording works in both languages, and Vietnamese may be typed without marks: “make this picture a bit lighter”,
+  “ảnh hơi tối, làm sáng lên chút”. The default step is 10, “a little” is 5 and “a lot” is 20. A question about the
+  photo, or a request about the background or another part of a page, is not a photo command. Sliders stay within −100 to 100. “Brighten this photo and remove the trash can”
   returns `{ kind: "select-removal", brighten: true }`. This brightens the current edit and opens selection.
   “Remove the object” opens selection alone. Neither starts processing or adopts a result. Other mixed or
   unsupported instructions ask for clarification. Stopping the mic leaves the preview and background work in place.
@@ -762,6 +786,18 @@ The origin stays with the work it started:
   at the base or a clean commit changing only that file. For a coding agent's run the patch covers every file it
   changed, new ones included. Compare again on `changed`. Missing access,
   incomplete reads or unsupported changes return `unavailable`. Neither failure returns any patch text.
+- For a successful run of an installed coding agent, `diff-status?includeChanges=1` can return `canBringIn: true`. Omitting
+  the query keeps the original response. Three person-only routes then take the [same Git observation](../packages/contracts/src/coding-agent-changes.ts)
+  as `binding`; requests marked `cli-api`, `mcp` or `relay` get `403 PERSON_ONLY`, and extra fields return `400`.
+  - `POST /tasks/{taskId}/changes` with `{version: 1, binding}` writes nothing. `available` lists every changed file with
+    how it fits the project folder now (`ready`, `merged`, `same`, `conflict` or `unsupported`), the project, the branch
+    that is checked out, `headSha`, `digest`, and how many files were put in before (`brought`).
+  - `POST /tasks/{taskId}/changes/bring` with `{version: 1, binding, headSha, digest, files?}` puts exactly that revision into
+    the project's working folder, or only the named `files`, uncommitted. `conflict` names the files in the way and means that
+    nothing was written, as does every other answer but `done`. Ask for the list again on `changed`.
+  - `POST /tasks/{taskId}/changes/take-out` with `{version: 1, binding}` takes out what was put in from that copy. `left` names
+    the files the person has changed since, which stay as they are.
+  A lost answer does not say whether it was written: read `changes` again.
 - Add `?includeReview=1` to the preview request. An available patch can then include `canReview: true`
   if the host offers review. Previewing never contacts the model. Only on an explicit request to send, call
   `POST /tasks/{taskId}/review-selected-patch` with the original `binding`, `version: 1` and the displayed
@@ -1069,6 +1105,10 @@ corrected name is a spelling the owner put right and the one approved project it
   beside a request to translate, sum up or answer it. While learning is not on, the owner also has to ask for it. "Do not
   remember this" holds for that message, and right after a message it holds for the one before: a note just kept from it
   is removed.
+- **Forgotten by saying what it is about.** "Forget that I like tea", "delete the note about tea" and "quên chuyện mình thích
+  trà đi", said or typed, remove the one note that says all of it, and the reply shows which. When several could be meant,
+  nothing goes and they are named. A single loose word ("forget the deadline") is asked about first. This is the host's own
+  answer to the person: no model is asked, and Clark cannot remove a note.
 - **A password or key is never kept.** `remember` cuts it out before anything is stored. Learning, Settings and an import
   leave out the whole sentence, and do the same for an e-mail address, a phone number or a private folder. One said in
   plain words ("my PIN is ...") is refused by `remember` and learning; Settings and an import recognise only its shape.
@@ -1292,6 +1332,8 @@ change something (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm
   `{ self, peer }` with the peer still unconfirmed, `400` `CODE_UNREADABLE` or `ENDPOINT_NEEDED`, `409` `OWN_INVITE`,
   `FINGERPRINT_MISMATCH`, `COMPARISON_MISSING`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` or `INVITE_ALREADY_CLAIMED`, `502`
   `UNREACHABLE` or `REFUSED`. Each peer has `comparison`, the number both screens show, or `null` when the other node's build shows none.
+  In `GET /peers` it also has `worksHere`, `{ places: [{ name, readOnly }], until }`: where this node's owner lets it run
+  work, or `null` when nowhere.
   `POST /peers/{nodeId}/confirm` takes the `comparison` the person saw (that `null` included) and the `fingerprint`; a
   value that is no longer the current one is `409` `COMPARISON_MISMATCH` or `FINGERPRINT_MISMATCH`. Leaving out
   `comparison` where the peer has a number is `400` `COMPARISON_NEEDED`. Between nodes, `POST /peers/claim` with `compares: true` is answered with a `salt` ([how the number is made](distributed-runtime.md#4-bootstrap-and-pairing)).
@@ -2238,8 +2280,8 @@ stdio, for clients that launch a process (the bridge reads the token from `~/.cl
 
 ## CLI
 
-`apps/cli` (`@clarkcant/cli`) is a client of the gateway. The only exception is `instructions check`, which contacts
-no node and checks local files against an open contract. The CLI is not published to npm yet; run it from a checkout
+`apps/cli` (`@clarkcant/cli`) is a client of the gateway. Two commands contact no node: `instructions check` checks local
+files against an open contract, and `backup` works on the data directory of a node on this machine. The CLI is not published to npm yet; run it from a checkout
 with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 
 | Command | |
@@ -2254,10 +2296,11 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant web code [--label <name>] [--origin <url>]` | a link and a code that sign one browser in, once, within 10 minutes |
 | `clarkcant web sessions` | the browsers signed in |
 | `clarkcant web revoke <id>` / `--all` | sign one browser out, or every one |
+| `clarkcant backup [--to <folder>]` / `list` / `check <name>` / `restore <name>` | copies a node's data directory, also while it runs; lists, checks and puts back copies ([backing up](installation.md#backing-up-and-restoring)) |
 | `clarkcant instructions check [file\|folder]` | checks a project's `.clarkcant/instructions.json`, or a package's `instructions` facets, offline (see below) |
 
 Connection: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, else `identity.json` in `--data-dir` /
-`CLARKCANT_DATA_DIR` (default `~/.clarkcant`). The identity file is only read for a node on this machine
+`CLARKCANT_DATA_DIR` (default `~/.clarkcant`, then `.data` in the checkout the command runs from). The identity file is only read for a node on this machine
 (`localhost`, `127.x`, `::1`, or an address one of this machine's own network interfaces has); a remote `--url` needs
 `--token` or `CLARKCANT_TOKEN`, so the local token is never sent to another host. `clarkcant mcp` forwards each line as it arrives, so a `ping` is answered while a long call runs.
 `--json` prints raw JSON.
@@ -2354,6 +2397,6 @@ package.
 
 ## Changing a surface
 
-Follow the rules in [AGENTS.md](../AGENTS.md#open-interfaces): a new capability goes through a gateway route first,
+Follow the rules in [AGENTS.md](../AGENTS.md#trust-and-architecture-invariants): a new capability goes through a gateway route first,
 the other surfaces reach it through that route, `open-interfaces.ts` and this document change in the same PR, and a
 docs change for the website is filed as an `ai-handle` issue on `digitopvn/clarkcant-web`.

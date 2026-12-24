@@ -51,7 +51,7 @@ export function ChangelogSettings({ client }: { client: GatewayClient }): ReactE
           {t("settings.changelog.loading")}
         </p>
       ) : (
-        <ChangelogList view={view} t={t} />
+        <ChangelogList view={view} t={t} folded />
       )}
     </section>
   );

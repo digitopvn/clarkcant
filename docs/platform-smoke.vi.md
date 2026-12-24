@@ -11,7 +11,7 @@ các trường hợp cô lập lệnh, công cụ làm widget và các hành tr�
 desktop shell không nằm trong những gì nó chạy, nên nó không thay thế được phần bên dưới.
 
 [Platform evidence](../.github/workflows/platform-evidence.yml) là một workflow khác, chỉ chạy khi có người bấm, và không
-merge nào phải chờ nó. Nó chạy các trường hợp cô lập lệnh, các spec nối với hệ điều hành của desktop và smoke của desktop
+merge nào phải chờ nó. GitHub chỉ cho bấm khi tệp đó đã có trên `main`; trước lúc đó hãy dùng `pnpm evidence platform`. Nó chạy các trường hợp cô lập lệnh, các spec nối với hệ điều hành của desktop và smoke của desktop
 shell trên máy macOS và Windows được cung cấp sẵn, rồi tải lên một bản ghi cho mỗi hệ, gồm tên các phép kiểm tra và kết
 quả của từng phép. `pnpm evidence platform` làm cùng việc đó trên máy trước mặt bạn. Phần smoke đọc vùng chọn và chụp cửa
 sổ của ứng dụng khác chỉ có cho X11, nên bản ghi viết phần đó là chưa chạy trên cả hai hệ.
@@ -159,8 +159,8 @@ Dùng hồ sơ mới chưa lưu vị trí cửa sổ. Kiểm tra ứng dụng kh
 Cả hai cách đều phải mở được cửa sổ mà không yêu cầu quyền micro hay tài khoản. Mở lại khi đã lưu vị trí
 cửa sổ và kiểm tra ứng dụng trở về cửa sổ bình thường.
 
-Trên màn hình chào, chọn **Chỉnh ảnh PNG**, thả tệp hoặc dán ảnh. Thử tối đa bốn ảnh PNG được hỗ trợ,
-mỗi ảnh không quá 8 MiB. Chỉnh một ảnh, xuất bản sao và kiểm tra ảnh gốc vẫn nguyên vẹn. Kiểm tra các thay đổi
+Trên màn hình chào, chọn **Chỉnh một tấm ảnh**, thả tệp hoặc dán ảnh. Thử tối đa bốn ảnh: PNG không quá
+8 MiB hoặc JPEG không quá 25 MiB. Chỉnh một ảnh, xuất bản sao và kiểm tra ảnh gốc vẫn nguyên vẹn. Kiểm tra các thay đổi
 vẫn còn sau khi chọn **Bắt đầu** rồi mở và đóng Cài đặt trong cùng cửa sổ. Khay ảnh trên máy tách biệt với
 tệp đính kèm tin nhắn. Dán vào ô soạn tin vẫn đính kèm tệp. Kiểm tra khay không gửi ảnh đi và các chỉnh sửa
 tương ứng sẽ mất khi bỏ một ảnh, bỏ tất cả ảnh khỏi khay, tải lại trang hoặc đóng cửa sổ. Hãy xuất bản sao trước.

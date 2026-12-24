@@ -113,6 +113,8 @@ describe("the composer's voice button", () => {
     const html = composer("en", [ready, { ...ready, id: "chip_2", state }]);
     expect(html).toMatch(/data-voice-attachments-open="true"[^>]*disabled/u);
     expect(html).not.toContain("data-voice-picks-open");
+    // A file that failed waits for the person, so they are told; one still being checked settles by itself.
+    expect(html.includes(CATALOGS.en["composer.attachments.voiceWaits"])).toBe(state === "failed");
   });
 
   it.each(["en", "vi"] as const)("says once how many files were refused and why, and keeps their names behind it, in %s", (locale) => {

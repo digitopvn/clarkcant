@@ -438,6 +438,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
       // A sibling may change or clear a linked selection. Keep unrelated local state such as a map's camera.
       ...("selectedId" in fed ? { selectedId: fed.selectedId } : {}),
       ...("selectedIndex" in fed ? { selectedIndex: fed.selectedIndex, linkedPicture: true } : {}),
+      // A control shows what the surface holds, which another screen may have changed since this one was used.
+      ...("value" in fed ? { value: fed.value } : {}),
+      ...(section.slot === "search" && "query" in fed ? { query: fed.query } : {}),
     };
 
     return (
@@ -506,7 +509,8 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
               if (readOnly) {
                 for (const [event, spec] of Object.entries(GRAPH_EVENTS[section.definitionRef.id] ?? {})) {
                   if (spec.echo !== undefined && spec.echo in patch && graphRuleFor(graph, section.sectionId, event) !== undefined) {
-                    applyLocally(section, event, { [spec.echo]: patch[spec.echo] });
+                    // An emptied control has no value, which an event says as an empty one.
+                    applyLocally(section, event, { [spec.echo]: patch[spec.echo] ?? "" });
                   }
                 }
               }

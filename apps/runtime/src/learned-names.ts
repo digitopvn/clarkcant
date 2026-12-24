@@ -224,7 +224,11 @@ function place(deps: LearnedNameDeps, next: LearnedNameRow, previous?: LearnedNa
 }
 
 /** The owner's answer to an offer, or a later change of the spelling or of where it counts. All three mean "keep this". */
-export function changeName(deps: LearnedNameDeps, nameId: string, change: { heard?: string | undefined; scope?: string | undefined }): LearnedNameOutcome {
+export function changeName(
+  deps: LearnedNameDeps, nameId: string,
+  /** `conversationId` where a name is limited to the conversation somebody is in now, not the one it was learned in. */
+  change: { heard?: string | undefined; scope?: string | undefined; conversationId?: string | undefined },
+): LearnedNameOutcome {
   const { projects, principalId } = deps;
   const row = getLearnedName(projects.db, principalId, nameId, projects.now());
   if (row === undefined) return { ok: false, reason: "missing" };
@@ -233,6 +237,7 @@ export function changeName(deps: LearnedNameDeps, nameId: string, change: { hear
     ...kept,
     state: "kept",
     scope: change.scope ?? row.scope,
+    conversationId: change.conversationId ?? row.conversationId,
     heard: change.heard ?? row.heard,
     ...(change.heard === undefined ? {} : { editedAt: projects.now() }),
   }, row);

@@ -121,6 +121,7 @@ export function resolveCanvasFocus(deps: CanvasIntentDeps, intent: AppIntent, lo
       ...(canvasQuery === undefined ? {} : { canvasQuery }),
       ...(itemId === undefined ? {} : { canvasItemId: itemId as NonNullable<AppIntent["canvasItemId"]> }),
       ...(title === undefined ? {} : { canvasTitle: title }),
+      ...(intent.canvasInstead === undefined ? {} : { canvasInstead: intent.canvasInstead }),
     };
     return { ok: true, intent: named, readBack: describeAppIntent(named, locale) };
   };
@@ -179,6 +180,6 @@ export function resolveCanvasItems(deps: CanvasIntentDeps, intent: AppIntent, lo
   }
   const only = asked.length === 1 ? canvasCandidates(deps).find((entry) => entry.itemId === asked[0]) : undefined;
   const title = intent.kind === "canvas.group" ? undefined : (only?.title ?? only?.name ?? undefined);
-  const named: AppIntent = { kind: intent.kind, canvasItemIds: asked, ...(title === undefined ? {} : { canvasTitle: title }) };
+  const named: AppIntent = { kind: intent.kind, canvasItemIds: asked, ...(title === undefined ? {} : { canvasTitle: title }), ...(intent.canvasInstead === undefined ? {} : { canvasInstead: intent.canvasInstead }) };
   return { ok: true, intent: named, readBack: describeAppIntent(named, locale) };
 }

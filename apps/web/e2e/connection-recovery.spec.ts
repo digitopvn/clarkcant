@@ -66,6 +66,33 @@ test("a page opened while the node is unreachable says why, and recovers on its 
   await expect(notice).toHaveCount(0);
 });
 
+test("a page that loses the node while it is open stops saying it is ready, keeps the words, and says when it is back", async ({ page }) => {
+  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
+  const status = page.locator(".cc-status");
+  const notice = page.locator("[data-connection-notice]");
+  await expect(status).toHaveAttribute("data-connection", "ready", { timeout: 15_000 });
+
+  // The device's network goes, as in a lift: nothing was sent, and the page already says so.
+  await page.context().setOffline(true);
+  await expect(status).toHaveAttribute("data-connection", "offline", { timeout: 5_000 });
+  await expect(notice).toHaveAttribute("data-connection-notice", "unreachable");
+  await page.context().setOffline(false);
+  await expect(status).toHaveAttribute("data-connection", "ready", { timeout: 5_000 });
+  await expect(notice).toHaveCount(0);
+
+  // The node goes while the device is online: the message that did not arrive is what tells.
+  const refuse = (route: Parameters<Parameters<Page["route"]>[1]>[0]): Promise<void> => route.abort("connectionrefused");
+  await page.route(`${GATEWAY}/**`, refuse);
+  const composer = page.locator("[data-composer]");
+  await composer.fill("Dòng gửi lúc mất kết nối");
+  await composer.press("Enter");
+  await expect(status).toHaveAttribute("data-connection", "offline", { timeout: 5_000 });
+  await expect(composer).toHaveValue("Dòng gửi lúc mất kết nối");
+  await page.unroute(`${GATEWAY}/**`, refuse);
+  await expect(status).toHaveAttribute("data-connection", "ready", { timeout: 15_000 });
+  await expect(composer).toHaveValue("Dòng gửi lúc mất kết nối");
+});
+
 test("Try now checks at once instead of waiting out the backoff, and keeps keyboard focus off the body", async ({ page }) => {
   const node = await openWithNodeDown(page);
   const status = page.locator(".cc-status");

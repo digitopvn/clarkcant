@@ -81,6 +81,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/automations",
     "/autonomy",
     "/background-sessions",
+    "/backups",
     "/browser-token-fixture",
     "/calendar",
     "/capabilities",

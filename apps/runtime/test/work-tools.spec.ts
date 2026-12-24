@@ -40,6 +40,20 @@ function supervisorWithWork(): { supervisor: WorkSupervisor; workId: string; sto
 }
 
 describe("the agent's view of running work", () => {
+  it("puts the question on the screen when a stop names no job, and only while there is something to stop", async () => {
+    const { supervisor } = supervisorWithWork();
+    const card = { type: "question-card", questionId: "q_work_one" };
+    const asked: string[] = [];
+    const stopIn = (conversationId: string) => createWorkTools({
+      conversationId, supervisor: () => supervisor, ask: () => { asked.push(conversationId); return { text: "Which job? 1, the report.", question: card }; },
+    })[1]!.execute({}, {} as never);
+    const answer = await stopIn("conv-a");
+    expect(answer.hostCard).toEqual(card);
+    expect(answer.text).toMatch(/No stop was requested[^]*Which job\? 1, the report\./u);
+    expect((await stopIn("conv-none")).hostCard).toBeUndefined();
+    expect(asked).toEqual(["conv-a"]);
+  });
+
   it("lists this conversation's work by default, and the whole node on request", async () => {
     const { supervisor, workId } = supervisorWithWork();
     const { list } = tools(supervisor, "conv-a");

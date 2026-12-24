@@ -265,6 +265,7 @@ export async function dispatchCodingAgent(seam: AgentDispatchSeam, job: QueuedRu
       work.review === undefined ? (end.changed ? text.changed : text.unchanged)(name, posture)
         : text.reviewed(name, codingAgentRun(db, work.review.runId)?.runtimeName ?? name),
       ...(end.refusedSome ? [text.refusedSome] : []),
+      ...(end.wondered === undefined ? [] : [text.wondered(end.wondered)]),
       ...(end.settingsReplaced === undefined ? [] : [text.settingsReplaced(name, end.settingsReplaced)]),
       ...(end.said === undefined ? [] : [text.said(end.said)]),
     ].join(" ");

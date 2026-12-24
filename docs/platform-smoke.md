@@ -12,7 +12,7 @@ command isolation cases, the widget tooling and the reference theme browser jour
 desktop shell's smoke is not part of what it runs, so it does not replace what is below.
 
 [Platform evidence](../.github/workflows/platform-evidence.yml) is a second workflow, started by hand and required by no
-merge. It runs the command isolation cases, the desktop adapter specs and the desktop shell's smoke on hosted macOS and
+merge. GitHub offers it only once the file is on `main`; until then, use `pnpm evidence platform`. It runs the command isolation cases, the desktop adapter specs and the desktop shell's smoke on hosted macOS and
 Windows machines, and uploads one record per system with the titles of the checks and how each ended. `pnpm evidence
 platform` does the same on the machine in front of you. The part of the smoke that reads a selection and takes a picture
 of another app's window exists only for X11, so the record lists it as not run on both systems.
@@ -158,8 +158,8 @@ keyboard focus. Press Enter to open the welcome screen, then try dropping a PNG 
 Both paths should reach a usable window without requesting a microphone or an account. Reopen with a saved window
 placement and check that the normal window returns.
 
-On the welcome screen choose **Edit a PNG**, drop a file or paste an image. Try up to four supported PNGs, each
-at most 8 MiB. Change one image, export a copy and verify the original is unchanged. Check that **Get started**
+On the welcome screen choose **Edit a photo**, drop a file or paste an image. Try up to four PNGs of at most
+8 MiB or JPEGs of at most 25 MiB. Change one image, export a copy and verify the original is unchanged. Check that **Get started**
 and opening and closing Settings in the same window preserve the edits. The local tray is separate from message
 attachments. Pasting into the composer still attaches a file. Verify that the tray sends no photos and that
 removing a draft, clearing the tray, reloading or closing the window discards the corresponding local edits.

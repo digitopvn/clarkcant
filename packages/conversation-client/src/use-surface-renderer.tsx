@@ -247,6 +247,30 @@ export function useSurfaceRenderer({
    * an export writes or the values a person submits.
    */
   const localViews = useRef(new Map<string, Record<string, unknown>>());
+  /**
+   * Pins a widget. One that is pinned already, from before a reload or on another screen, is not a mistake: the person
+   * is taken to it, and a small pin becomes the open view they asked for.
+   */
+  const pinOrGoTo = (conversation: string, instanceId: string, displayMode: "compact" | "expanded"): void => {
+    const pin = async (): Promise<void> => {
+      try {
+        applyTimeline((await client.pin(conversation, instanceId, displayMode)).timeline);
+      } catch (cause) {
+        if (!(cause instanceof GatewayError) || cause.code !== "ALREADY_PINNED") throw cause;
+        const now = await client.timeline(conversation);
+        applyTimeline(now);
+        const held = now.pins.find((entry) => entry.instanceId === instanceId);
+        if (held === undefined) return;
+        if (displayMode === "expanded" && held.displayMode !== "expanded") {
+          await client.unpin(conversation, held.pinId);
+          applyTimeline((await client.pin(conversation, instanceId, displayMode)).timeline);
+          return;
+        }
+        requestAnimationFrame(() => document.querySelector<HTMLElement>(`[data-pin-live="${held.pinId}"] [data-close-live], [data-unpin="${held.pinId}"]`)?.focus());
+      }
+    };
+    void pin().catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+  };
   /*
    * Open and Save As for a file card that points at an artifact. Both go through the person's own routes, which check
    * that the artifact is this principal's on every call; a card whose artifact is gone or someone else's says so.
@@ -590,10 +614,7 @@ export function useSurfaceRenderer({
                   liveTrigger.current = event.currentTarget;
                   // "Open the current view" is an expanded pin: the pinned surface is where the
                   // live instance is mounted, and it is the one that claims ownership of it.
-                  void client
-                    .pin(conversationId, instance.instanceId, "expanded")
-                    .then((result) => applyTimeline(result.timeline))
-                    .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+                  pinOrGoTo(conversationId, instance.instanceId, "expanded");
                 }}
               >
                 {t("widgets.surface.openCurrent")}
@@ -845,13 +866,7 @@ export function useSurfaceRenderer({
                  * such a widget can be seen at all: "pin it again" would put it on the shelf with
                  * nothing on it.
                  */
-                const request =
-                  Renderer === undefined
-                    ? client.pin(conversationId, instance.instanceId, "expanded")
-                    : client.pin(conversationId, instance.instanceId);
-                void request
-                  .then((result) => applyTimeline(result.timeline))
-                  .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+                pinOrGoTo(conversationId, instance.instanceId, Renderer === undefined ? "expanded" : "compact");
               }}
             >
               {Renderer === undefined ? t("widgets.surface.openCurrent") : t("widgets.surface.pin")}

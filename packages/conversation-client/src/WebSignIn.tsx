@@ -6,11 +6,16 @@ import { DotGrid } from "./dot-grid.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
+import { LanguageSwitch } from "./LanguageSwitch.tsx";
 import type { SignInRefusal, WebAccessPhase } from "./web-access.ts";
 import { KeptCopyView } from "./workspace/projection/kept-copy.tsx";
 
-/** The command that makes a code, spelled once: the sign-in screen and Settings both show it. */
-export const SIGN_IN_COMMAND = "clarkcant web code";
+/**
+ * The command that makes a code, spelled once: the sign-in screen and Settings both show it. Clark is installed as a
+ * folder, where pnpm runs its command, or as a container that has the command inside; a page cannot tell which.
+ */
+export const SIGN_IN_COMMAND = "pnpm clarkcant web code";
+export const SIGN_IN_COMMAND_IN_DOCKER = "docker compose exec clarkcant clarkcant web code";
 
 const ENDED: Partial<Record<WebSessionEnd, MessageKey>> = {
   expired: "webAccess.ended.expired",
@@ -53,6 +58,7 @@ export function WebSignIn({ phase, onSignIn, onRetry, onReload }: WebSignInProps
   return (
     <WebAccessShell kind={phase.kind}>
       <WebAccessMessage phase={phase} onSignIn={onSignIn} onRetry={onRetry} onReload={onReload} />
+      <LanguageSwitch />
     </WebAccessShell>
   );
 }
@@ -178,6 +184,10 @@ function SignInForm({
       )}
       <p id="cc-sign-in-how">{t("webAccess.signIn.body")}</p>
       <code className="cc-web-access-command">{SIGN_IN_COMMAND}</code>
+      <details className="cc-web-access-other">
+        <summary>{t("webAccess.signIn.docker")}</summary>
+        <code className="cc-web-access-command">{SIGN_IN_COMMAND_IN_DOCKER}</code>
+      </details>
       <form
         onSubmit={(event) => {
           event.preventDefault();

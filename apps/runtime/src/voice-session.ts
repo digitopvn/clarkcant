@@ -656,6 +656,22 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       performsWidgets ? { onWidgetPerform: (request) => send({ type: "widget-perform", request }) } : {};
     /** The person's language for what this session says itself about a decision or a failure. */
     const locale = (): SpeechLocale => options.speechLocale?.() ?? "vi";
+    /** What the person reads when something broke here. The error's own words name files and storage, so they are not shown. */
+    const FAILED = {
+      vi: {
+        turn: "Có lỗi trên máy chạy Clark. Bạn xem lại cuộc trò chuyện trước khi nói lại câu này.",
+        reading: "Clark chưa đọc được câu trả lời thành tiếng. Bạn vẫn đọc được trên màn hình.",
+      },
+      en: {
+        turn: "Something went wrong on the computer Clark runs on. Check the conversation before you say it again.",
+        reading: "Clark could not read the answer aloud. You can still read it on the screen.",
+      },
+    } as const;
+    const answerFailed = (what: "turn" | "reading", cause?: unknown): void => {
+      // Only what kind of error it was: its message can repeat what the person said.
+      if (cause !== undefined) process.stderr.write(`voice: a spoken turn failed (${cause instanceof Error ? cause.name : "unknown"})\n`);
+      send({ type: "error", code: "VOICE_ANSWER_FAILED", message: FAILED[locale()][what] });
+    };
     const selectionError = (): string => locale() === "en"
       ? "The files could not be attached. Your selection is still in the composer. Check the files and try again."
       : "Không thể đính kèm tệp. Các tệp đã chọn vẫn ở ô soạn tin. Hãy kiểm tra tệp rồi thử lại.";
@@ -804,7 +820,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       } catch {
         void reader?.stop();
         speech = undefined;
-        send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
+        answerFailed("reading");
       }
     };
     const settleSpeech = (playNext: boolean): void => {
@@ -1415,9 +1431,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (playbackOnly) previousImages = undefined;
       else ask(text, at, onset, retryId, { text: heard, revision });
     };
-    const dispatchFailed = (): void => {
+    const dispatchFailed = (cause: unknown): void => {
       // The action might already have started. Never re-dispatch on a routing error.
-      send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice request could not be completed." });
+      answerFailed("turn", cause);
     };
     const queueCue = (text: string, at: Instant, onset: Onset): boolean => {
       if (!conversationId || projectMode) return false;
@@ -2398,11 +2414,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         }
         // A failed answer must not end the session. The microphone still works and the next sentence
         // deserves its own attempt, so this is reported and the queue moves on.
-        send({
-          type: "error",
-          code: "VOICE_ANSWER_FAILED",
-          message: cause instanceof Error ? cause.message : "the agent could not answer",
-        });
+        answerFailed("turn", cause);
       });
     };
 
@@ -2904,7 +2916,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             const original = deferred?.turn === requestTurn && (localTurn === sentence || !!requestedAttention) &&
               dispatchedEpoch === inputEpoch && !muted;
             settleSpeech(outcome === "completed" || original);
-            if (outcome === "failed") send({ type: "error", code: "VOICE_ANSWER_FAILED", message: "The voice reply could not be played." });
+            if (outcome === "failed") answerFailed("reading");
           },
         });
       } else {

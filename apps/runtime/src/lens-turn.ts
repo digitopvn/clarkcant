@@ -1,4 +1,6 @@
-import { callsOff, choosePlaces, foldForNumbers, foldRecallText, readPlaces, readRegionRef, sayNumbers, splitExceptions, splitTurnVerb, withoutNumberMarks, type AppIntent, type TurnLens, type TurnVerb } from "@clarkcant/contracts";
+import { callsOff, choosePlaces, countFromEnds, foldForNumbers, foldRecallText, readPlaces, readRegionRef, sayNumbers, splitExceptions, splitTurnVerb, withoutNumberMarks, type AppIntent, type TurnLens, type TurnVerb } from "@clarkcant/contracts";
+
+import { comparedPair, putRight, twoDigits } from "./put-right.ts";
 
 /**
  * What is said while there are numbers on the screen.
@@ -17,16 +19,20 @@ export type LensTurn =
 
 /** "3-8" is a range though its dash is not a word, and "the third one" has no number one in it. */
 const ranged = (text: string): string =>
-  text.replace(/(\d)\s*[-–—]\s*(?=\d)/g, "$1 to ").replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth) ones?\b/gi, "$1");
+  comparedPair(text).replace(/(\d)\s*[-–—]\s*(?=\d)/g, "$1 to ").replace(/\b(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth) ones?\b/gi, "$1");
 
 const UNDO = /^(?:hoan tac|hoan tac lua chon|quay lai lua chon truoc|tra lai nhu cu|undo|undo that|undo it|undo the selection|undo the choice|back to the previous choice)$/;
 const NOTHING = /^(?:bo chon|bo chon het|bo chon tat ca|bo het|khong chon gi|chon lai tu dau|clear|clear it|clear the selection|clear the choice|deselect|deselect all|deselect everything|unselect all|unselect everything|select nothing|choose nothing|start over)$/;
-const TAKE = /^(?:lay ra|lay|giu lai|giu|danh dau|to sang|take|keep|highlight|mark|use|dung|just|chi) /;
-const ADD = /^(?:lay them|chon them|them ca|them|va ca|va|ca|add|also|plus|and) (.+)$/;
+const TAKE = /^(?:(?:lay ra|lay|giu lai|giu|danh dau|to sang|chon|(?:toi |minh )?(?:muon|can)|cho (?:toi|minh)|la|lai|take|keep|highlight|mark|use|dung|just|only|chi|grab|get|give me|i want|i need|i d like|i ll take|con(?= so )) )+/;
+const ADD = /^(?:lay them|chon them|them ca|them|va ca|va|ca|cho them|cho|add|also|plus|and) (.+)$/;
 const ADDED = /(?: (?:nua|vao|too|as well))+$/;
 /** Said of the choice whatever else the word can mean. */
-const DROP = /^(?:bo chon|bo bot|bo|bot|tru ra|tru di|tru|khong lay|loai|drop|except|except for|without|minus|not|deselect|unselect|exclude|leave out) (.+)$/;
-const DROPPED = /(?: (?:ra|di|khoi lua chon|from the choice|from the selection|out))+$/;
+const DROP = /^(?:bo chon|bo bot|bo qua|bo|bot|tru ra|tru di|tru|khong lay|khong can|khong chon|dung lay|dung chon|loai|drop|except|except for|without|minus|not|deselect|unselect|exclude|leave out|take out|skip|don t (?:take|choose|select)|take(?= .+ out$)) (.+)$/;
+const DROPPED = /(?: (?:ra|di|nua|khoi lua chon|from the choice|from the selection|out|any ?more))+$/;
+/** "Trừ số 4 ra, còn lại lấy hết": what is said of the others is what leaving one out already means. */
+const THE_OTHERS = /(?: (?:thi|va))? (?:con lai|the rest|the others)(?: (?:thi|la))?(?: (?:lay|giu|chon))?(?: (?:het|tat ca))?$/;
+/** "Thay số 4 bằng số 5", "swap 4 for 5": one number taken for another in what is chosen. */
+const SWAPPED = /^(?:thay|doi|chuyen|replace|change|swap|switch) (.+) (?:bang|thanh|sang|qua|with|for|to|by) (.+)$/;
 /** Also words for taking something off the canvas. They are about the choice only while more than these is chosen. */
 const EITHER = new Set(["go", "go bo", "remove", "take away"]);
 
@@ -52,6 +58,7 @@ const UNDER_A_DOCUMENT = new RegExp(`(?:^| )(?:trong|theo|o|in|from|under) ${DOC
 /** "Thêm" is more and "chung" is common, so these are read as they are written. "Chúng tôi" is us. */
 const THEM = /(?:^| )(?:chúng(?! (?:tôi|ta|mình|tớ|em|con|cháu)(?: |$))|cả hai|them|both)(?: |$)/;
 const THEM_UNMARKED = /(?:^| )(?:chung(?! (?:toi|ta|minh|to|em|con|chau|cu)(?: |$))|ca hai|them|both)(?: |$)/;
+const ONLY_THEM = /^(?:chung|chung no|them|both|ca hai)$/;
 /** Whether what was chosen is spoken of: "so sánh chúng", "compare them", "gửi cả hai cho Nam". */
 function speaksOfThem(text: string): boolean {
   const words = text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}\p{M}]+/gu, " ").trim();
@@ -75,12 +82,42 @@ const onSquares = (lens: TurnLens): boolean => lens.entries.every((entry) => rea
 const DIVIDE = /^(?:chia (?:thanh )?o|chia luoi|ke o|ke luoi|put a grid (?:on|over)|(?:divide|split)(?= .+ into (?:squares|a grid)$)) (.+?)(?: (?:ra|ra di|into squares|into a grid))?$|^chia (.+?) (?:thanh|ra) (?:cac |nhieu |9 |chin )?o$/;
 
 /** Whether a sentence could be about numbers at all, for when it is not known yet whether there are any. */
-export const mayNameNumbers = (text: string): boolean => foldRecallText(numberSquares(text)).split(" ").some((word) => readPlaces(word) !== undefined) || UNDO.test(foldRecallText(text));
+export function mayNameNumbers(text: string): boolean {
+  const folded = foldForNumbers(numberSquares(text));
+  if (folded.split(" ").some((word) => readPlaces(word) !== undefined) || UNDO.test(foldRecallText(text)) || countFromEnds(folded, []) !== folded) return true;
+  // "Gom lại" and "delete them" are about what was chosen by number, when something was.
+  const { verb, rest } = splitTurnVerb(text);
+  return verb !== null && (rest === "" || ONLY_THEM.test(rest));
+}
+
+/** Said straight before a number, these mean anything but that one. */
+const LEFT_OUT = /(?: |^)(?:ngoai tru|tru ra|tru|khong tinh|khong ke|khong lay|except|except for|excluding|without|minus|but|but not|apart from|other than)$/;
+/** Whether a number starts at a word, with or without a word for number before it. */
+const namesNumber = (words: readonly string[], at: number): boolean => readPlaces(words[at] ?? "") !== undefined || (MARK.has(words[at] ?? "") && readPlaces(words[at + 1] ?? "") !== undefined);
+const COUNTED_FROM_AN_END = /(?:^| )(?:first|last|dau|dau tien|cuoi|cuoi cung)(?: \S+)?$/;
+/** What may follow such a count when it is of the numbers. "The first two chapters" are chapters. */
+const GOES_ON = /^(?:ve|cho|theo|voi|bang|thanh|gium|giup|nhe|di|va|roi|about|in|into|for|to|with|and|by|then|please)$/;
+
+/** "All but number 4" from `at` on, up to the last word that still says which. */
+function allButWithin(words: readonly string[], at: number): string | undefined {
+  for (let end = Math.min(words.length, at + 30); end > at; end -= 1) {
+    const said = words.slice(at, end).join(" ");
+    const { everything, wanted, unwanted } = splitExceptions(said);
+    if (!everything || wanted !== "" || unwanted === "" || withoutNumberMarks(said).startsWith("tru ")) continue;
+    const read = choosePlaces(said, []);
+    if (!read.ok && read.why !== "not-numbers") return said;
+  }
+  return undefined;
+}
 
 /** Words that only name numbers, starting at one of them, and nothing for "2 ảnh" or "số 3 tháng". */
 function numbersWithin(folded: string): string | undefined {
   const words = folded.split(" ");
   for (let at = 0; at < words.length; at += 1) {
+    const allBut = allButWithin(words, at);
+    if (allBut !== undefined) return allBut;
+    // "Gửi bảng giá trừ số 4": what it is left out of has no numbers, and the one number said is the one that is not meant.
+    if (at > 0 && namesNumber(words, at) && LEFT_OUT.test(withoutNumberMarks(words.slice(0, at).join(" ")))) return undefined;
     const marked = MARK.has(words[at] ?? "") && !NOT_A_MARK.has(words[at - 1] ?? "");
     const told = !marked && TALK.some((verb) => at >= verb.length && verb.every((word, offset) => words[at - verb.length + offset] === word));
     if ((!marked && !told) || UNDER_A_DOCUMENT.test(withoutNumberMarks(words.slice(Math.max(0, at - 8), at).join(" ")))) continue;
@@ -89,7 +126,9 @@ function numbersWithin(folded: string): string | undefined {
       const read = choosePlaces(said, []);
       if (read.ok || read.why === "not-numbers") continue;
       const several = read.why === "repeated" || read.places.length > 1;
-      if (AFTER.test(withoutNumberMarks(words[end] ?? "")) || (told && end < words.length && !several) || IN_A_DOCUMENT.test(withoutNumberMarks(words.slice(end, end + 6).join(" ")))) break;
+      const next = withoutNumberMarks(words[end] ?? "");
+      if (next !== "" && COUNTED_FROM_AN_END.test(withoutNumberMarks(said)) && !GOES_ON.test(next)) break;
+      if (AFTER.test(next) || (told && end < words.length && !several) || IN_A_DOCUMENT.test(withoutNumberMarks(words.slice(end, end + 6).join(" ")))) break;
       return said;
     }
   }
@@ -111,12 +150,20 @@ function allChosen(words: string, chosen: readonly number[]): number[] | undefin
 
 export function readLensTurn(sentence: string, lens: TurnLens, locale: "vi" | "en"): LensTurn | undefined {
   if (sentence.length > 600) return undefined;
+  if (callsOff(sentence)) return { kind: "intent", intent: { kind: "lens.close" } };
+  const said = putRight(sentence);
+  const turn = readPutRight(said, lens, locale);
+  const chooses = turn?.kind === "things" || (turn?.kind === "intent" && turn.intent.kind === "lens.choose");
+  const digits = chooses ? twoDigits(said) : undefined;
+  return digits !== undefined && lens.entries.some((entry) => entry.number === digits.one) ? { kind: "say", say: refusals(lens, locale).either(digits.one, digits.two) } : turn;
+}
+
+function readPutRight(sentence: string, lens: TurnLens, locale: "vi" | "en"): LensTurn | undefined {
   const squares = onSquares(lens);
   const text = squares ? numberSquares(sentence) : sentence;
   const { verb, said, rest } = splitTurnVerb(ranged(text));
   const whole = `${said} ${rest}`.trim();
   if (UNDO.test(whole)) return lens.undoable ? { kind: "intent", intent: { kind: "lens.undo" } } : undefined;
-  if (callsOff(text)) return { kind: "intent", intent: { kind: "lens.close" } };
   const choose = (numbers: Iterable<number>): LensTurn => ({ kind: "intent", intent: { kind: "lens.choose", lensId: lens.lensId, lensNumbers: [...new Set(numbers)].sort((a, b) => a - b) } });
   if (NOTHING.test(whole)) return choose([]);
 
@@ -148,19 +195,33 @@ export function readLensTurn(sentence: string, lens: TurnLens, locale: "vi" | "e
   if (divides !== undefined) return divides;
   const without = (numbers: readonly number[]): LensTurn => choose((lens.chosen.length > 0 ? lens.chosen : [...standing]).filter((number) => !numbers.includes(number)));
 
-  const dropped = DROP.exec(whole)?.[1]?.replace(DROPPED, "");
-  const drops = dropped === undefined ? undefined : about(dropped, without);
+  const swap = lens.chosen.length > 0 && verb === null ? SWAPPED.exec(whole) : null;
+  const old = swap === null ? undefined : read(swap[1] ?? "");
+  const fresh = swap === null ? undefined : read(swap[2] ?? "");
+  if (old !== undefined && fresh !== undefined && "numbers" in old && old.numbers.every((number) => lens.chosen.includes(number))) {
+    return "say" in fresh ? { kind: "say", say: fresh.say } : choose([...lens.chosen.filter((number) => !old.numbers.includes(number)), ...fresh.numbers]);
+  }
+
+  const dropped = DROP.exec(whole.replace(THE_OTHERS, ""))?.[1]?.replace(DROPPED, "");
+  // "Bỏ cái cuối cùng": the last of what is chosen, once something is.
+  const drops = dropped === undefined ? undefined : about(lens.chosen.length > 0 ? countFromEnds(dropped, lens.chosen) : dropped, without);
   if (drops !== undefined) return drops;
   if (verb === null || verb === "select") {
     const added = ADD.exec(rest)?.[1]?.replace(ADDED, "");
     const adds = added === undefined ? undefined : about(added, (numbers) => choose([...lens.chosen, ...numbers]));
     if (adds !== undefined) return adds;
-    const chosen = about(rest.replace(TAKE, "").replace(ADDED, ""), choose);
+    const chosen = about(rest.replace(TAKE, "").replace(ADDED, ""), (numbers) => choose(ADDED.test(rest) ? [...lens.chosen, ...numbers] : numbers));
     if (chosen !== undefined) return chosen;
   } else {
+    // "Gom lại", "delete them": what is chosen is what it is done to. "Bỏ đi" could be about the choice itself, so it needs a name.
+    const only = rest.replace(DROPPED, "");
+    const bare = only === "" && (verb === "group" || verb === "remove") && !EITHER.has(said) && said !== "bo";
+    if (lens.chosen.length > 0 && (bare || (ONLY_THEM.test(only) && speaksOfThem(text)))) {
+      return about(lens.chosen.join(" "), (numbers) => ({ kind: "things", verb, numbers }));
+    }
     const all = allChosen(rest.replace(DROPPED, ""), lens.chosen);
     if (all !== undefined && !/ (?:canvas|man hinh|screen)(?: |$)/.test(foldRecallText(text))) return about(all.join(" "), (numbers) => ({ kind: "things", verb, numbers }));
-    const things = about(rest.replace(DROPPED, ""), (numbers) =>
+    const things = about(only, (numbers) =>
       EITHER.has(said) && numbers.length < lens.chosen.length && numbers.every((number) => lens.chosen.includes(number)) ? without(numbers) : { kind: "things", verb, numbers },
     );
     if (things !== undefined) return things;
@@ -176,7 +237,7 @@ export function readLensTurn(sentence: string, lens: TurnLens, locale: "vi" | "e
 export const numbersGone = (lens: TurnLens, numbers: number[], locale: "vi" | "en"): string =>
   refusals({ ...lens, entries: lens.entries.map((entry) => (numbers.includes(entry.number) ? { ...entry, stands: false } : entry)) }, locale).gone(numbers);
 
-function refusals(lens: TurnLens, locale: "vi" | "en"): { unknown: (numbers: number[]) => string; repeated: (numbers: number[]) => string; gone: (numbers: number[]) => string; none: string; one: string } {
+function refusals(lens: TurnLens, locale: "vi" | "en"): { unknown: (numbers: number[]) => string; repeated: (numbers: number[]) => string; gone: (numbers: number[]) => string; either: (one: number, two: [number, number]) => string; none: string; one: string } {
   const there = sayNumbers(lens.entries.filter((entry) => entry.stands).map((entry) => entry.number), locale);
   if (locale === "en") {
     const available = there === "" ? "None of the numbers stands any more. Say “number everything” for new ones." : `The numbers there are: ${there}.`;
@@ -184,6 +245,7 @@ function refusals(lens: TurnLens, locale: "vi" | "en"): { unknown: (numbers: num
       unknown: (numbers) => `There is no number ${sayNumbers(numbers, "en")}, so I have not chosen anything. ${available}`,
       repeated: (numbers) => `You said ${sayNumbers(numbers, "en")} twice, so I have not chosen anything. ${available}`,
       gone: (numbers) => `Number ${sayNumbers(numbers, "en")} no longer points at what it did, so I have not done anything. ${there === "" ? available : `${available} Say “number everything again” for new ones.`}`,
+      either: (one, [first, second]) => `Do you mean number ${one}, or numbers ${first} and ${second}? I have not chosen anything.`,
       one: `I can divide one thing at a time, so I have not divided anything. ${available}`,
       none: `That leaves no number to choose. ${available}`,
     };
@@ -193,6 +255,7 @@ function refusals(lens: TurnLens, locale: "vi" | "en"): { unknown: (numbers: num
     unknown: (numbers) => `Không có số ${sayNumbers(numbers, "vi")} nên tôi chưa chọn gì. ${available}`,
     repeated: (numbers) => `Bạn nói số ${sayNumbers(numbers, "vi")} hai lần nên tôi chưa chọn gì. ${available}`,
     gone: (numbers) => `Số ${sayNumbers(numbers, "vi")} không còn chỉ đúng mục lúc đầu nữa nên tôi chưa làm gì. ${there === "" ? available : `${available} Bạn nói “đánh số lại” nếu muốn số mới nhé.`}`,
+    either: (one, [first, second]) => `Bạn muốn nói số ${one}, hay số ${first} và số ${second}? Tôi chưa chọn gì.`,
     one: `Mỗi lần tôi chỉ chia ô được một mục nên tôi chưa chia gì. ${available}`,
     none: `Như vậy thì không còn số nào để chọn. ${available}`,
   };

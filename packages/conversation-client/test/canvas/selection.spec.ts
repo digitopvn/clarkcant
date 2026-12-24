@@ -50,6 +50,19 @@ describe("choosing in words", () => {
     expect(say("everything except 1")).toEqual(["b", "c", "d", "e", "f"]);
   });
 
+  it("counts from an end, and leaves out by any word for it", () => {
+    expect(say("the first three")).toEqual(["a", "b", "c"]);
+    expect(say("hai cái cuối")).toEqual(["e", "f"]);
+    expect(say("all but four")).toEqual(["a", "b", "c", "e", "f"]);
+    expect(say("từ 4 trở đi")).toEqual(["d", "e", "f"]);
+  });
+
+  it("chooses nothing when one of the numbers is not there, instead of the part that is", () => {
+    expect(say("4 đến 9")).toBeUndefined();
+    expect(say("số 2 và số 12")).toBeUndefined();
+    expect(say("tất cả trừ 9")).toBeUndefined();
+  });
+
   it("chooses nothing rather than everything when an exception names nothing there", () => {
     expect(say("tất cả trừ con khủng long")).toBeUndefined();
     expect(say("9 đến 12")).toBeUndefined();
@@ -80,6 +93,9 @@ describe("keys", () => {
     expect(canvasKey(press("ArrowDown", { shiftKey: true }), "item", "list")).toEqual({ do: "swap", by: 1 });
     expect(canvasKey(press(" ", { shiftKey: true }), "item", "map")).toEqual({ do: "range" });
     expect(canvasKey(press("Delete"), "stage", "map")).toBeUndefined();
+    expect(canvasKey(press("z", { ctrlKey: true }), "item", "map")).toEqual({ do: "undo" });
+    for (const again of [press("Z", { ctrlKey: true, shiftKey: true }), press("z", { metaKey: true, shiftKey: true }), press("y", { ctrlKey: true })]) expect(canvasKey(again, "stage", "list")).toEqual({ do: "redo" });
+    expect(canvasKey(press("y", { metaKey: true }), "stage", "map")).toBeUndefined();
   });
 
   it("leaves the browser its own", () => {

@@ -17,6 +17,7 @@ import { SETTINGS_TAB_LABELS } from "@clarkcant/contracts";
 import type { LocaleChoice } from "./locale.ts";
 import { MESSAGES_THEMES_EN, MESSAGES_THEMES_VI } from "./messages-themes.ts";
 import { MESSAGES_CANVAS_EN, MESSAGES_CANVAS_VI } from "./messages-canvas.ts";
+import { MESSAGES_BACKUP_EN, MESSAGES_BACKUP_VI } from "./messages-backup.ts";
 import { MESSAGES_CHANGELOG_EN, MESSAGES_CHANGELOG_VI } from "./messages-changelog.ts";
 import { MESSAGES_COMPOSITION_EN, MESSAGES_COMPOSITION_VI } from "./messages-composition.ts";
 import { MESSAGES_CREDENTIALS_EN, MESSAGES_CREDENTIALS_VI } from "./messages-credentials.ts";
@@ -46,6 +47,7 @@ import { MESSAGES_WEB_ACCESS_EN, MESSAGES_WEB_ACCESS_VI } from "./messages-web-a
 export const MESSAGES_VI = {
   ...MESSAGES_THEMES_VI,
   ...MESSAGES_CANVAS_VI,
+  ...MESSAGES_BACKUP_VI,
   ...MESSAGES_CHANGELOG_VI,
   ...MESSAGES_COMPOSITION_VI,
   ...MESSAGES_CREDENTIALS_VI,
@@ -112,6 +114,7 @@ export type MessageKey = keyof typeof MESSAGES_VI;
 export const MESSAGES_EN = {
   ...MESSAGES_THEMES_EN,
   ...MESSAGES_CANVAS_EN,
+  ...MESSAGES_BACKUP_EN,
   ...MESSAGES_CHANGELOG_EN,
   ...MESSAGES_COMPOSITION_EN,
   ...MESSAGES_CREDENTIALS_EN,

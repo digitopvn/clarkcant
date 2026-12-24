@@ -92,6 +92,11 @@ request is not run again. The reply offers the next step. Say or type “remembe
 conversation on this device, “only remember this name here” to keep it to this one, or “forget this name” to drop it. An
 offer you do not answer goes away after a day.
 
+These work in your own words, said or typed. Right after the offer “yes, remember it”, “only here” and “forget it” are
+enough. At any later time, and in any conversation, give the name: “forget the name Clark Can”, “only use the name Clark
+Can here”. “Remember that Clark Can means clarkcant” teaches one without a search, and “what names do you remember?” lists
+them.
+
 **Settings → Memory** lists these names with the conversation each was heard in and where it counts. You can hear one
 read aloud when this computer has a voice for your language, change its spelling or scope, go back to an earlier one, or
 forget it. A name that could mean two projects changes nothing: Clark asks. A name whose folder moved, was replaced or is

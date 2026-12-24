@@ -68,6 +68,11 @@ describe.skipIf(process.platform === "win32")("work handed to a coding agent", (
     expect(launch?.args[launch.args.indexOf("--tools") + 1]?.split(",").sort()).toEqual(["Edit", "Glob", "Grep", "NotebookEdit", "Read", "Write"]);
   });
 
+  it("names the agent beside what its run used, never Clark's own worker", async () => {
+    await node.settled(await claude("[[write a.txt|one]]"));
+    expect(node.cards().map(({ summary }) => summary).join("\n")).toContain("Lần chạy Claude Code này dùng 150 token");
+  });
+
   it("has Claude Code wait for the work it hands out itself, so none of it is cut off when its turn ends", async () => {
     await node.settled(await claude("[[write a.txt|one]]"));
     const [launch] = node.fake.notes("claude", "launches") as { names: string[] }[];
@@ -102,6 +107,23 @@ describe.skipIf(process.platform === "win32")("work handed to a coding agent", (
     const taskId = await claude("look around");
     expect((await node.settled(taskId)).state).toBe("succeeded");
     expect(node.said()).toMatch(/changed no files|không sửa tệp nào/u);
+  });
+
+  for (const [where, branch, commit] of [
+    ["on a branch it made", "git checkout -qb feature/answer", "git -c user.name=a -c user.email=a@example.invalid commit -qam done"],
+    ["on the one it was given, renamed", "git branch -m feature/answer", "git -c user.name=a -c user.email=a@example.invalid commit -qam done"],
+    ["on no branch", "git checkout -q --detach", "true"],
+  ] as const) it(`reads back what an agent left ${where}`, async () => {
+    const taskId = await node.started("Nhờ Claude sửa Atlas", {
+      action: "start", agent: "Claude", project: "Atlas", instructions: `sửa [[run ${branch}]][[write account.ts|changed]][[run ${commit}]]`,
+    });
+    expect(await node.settled(taskId)).toMatchObject({ state: "succeeded" });
+    expect(node.said()).toContain("Thay đổi nằm trong một bản sao riêng");
+    const copy = node.worktree(taskId) ?? "";
+    expect(readFileSync(join(copy, "account.ts"), "utf8")).toBe("changed\n");
+    // Going on in it needs the branch as much as reading it does.
+    const more = await node.started("Claude làm tiếp đi", { action: "continue", agent: "Claude", instructions: "thêm [[write more.ts|x]]" });
+    expect(await node.settled(more)).toMatchObject({ state: "succeeded" });
   });
 
   it("reports an agent's structured error as a failure, with its words quoted", async () => {
@@ -178,6 +200,18 @@ describe.skipIf(process.platform === "win32")("two agents at once", () => {
     expect((await node.settled(second)).state).toBe("succeeded");
     expect(readFileSync(join(node.worktree(second) ?? "", "b.txt"), "utf8")).toBe("after\n");
     expect(existsSync(join(node.worktree(first) ?? "", "b.txt"))).toBe(false);
+  });
+
+  it("lets a third wait its turn and says so, instead of calling it started", async () => {
+    const ids = [await claude("one [[wait one]]"), await claude("two [[wait two]]")];
+    await until("both work", () => node.fake.reached("claude", "one") && node.fake.reached("claude", "two"));
+    const said = await node.ask("Nhờ Codex làm thêm phần ba trong Atlas", { action: "start", agent: "Codex", project: "Atlas", instructions: "three" });
+    expect(said).toContain("has not started");
+    const third = /as (task_agent_[0-9a-f]{64})/u.exec(said)?.[1] ?? "";
+    expect(await node.ask("Mấy agent sao rồi?", { action: "list" })).toContain(`- ${third} · Codex · waiting its turn, not started · three`);
+    for (const name of ["one", "two"]) node.fake.release("claude", name);
+    for (const taskId of [...ids, third]) expect(await node.settled(taskId)).toMatchObject({ state: "succeeded" });
+    expect(await node.ask("Mấy agent sao rồi?", { action: "list" })).toContain(`- ${third} · Codex · succeeded · three`);
   });
 
   it("says a stop was asked for until the process has gone, and only then that it stopped", async () => {
@@ -340,6 +374,50 @@ describe.skipIf(process.platform === "win32")("one agent reviewing another's cha
       version: 1, binding, headSha: card?.patchReview?.headSha, digest: card?.patchReview?.digest,
     });
     expect(selectedPatchResponseSchema.parse(opened.body).status).toBe("changed");
+
+    // What changed since that review can be read, and it is only that.
+    const since = await node.request("POST", `/tasks/${author}/selected-patch?includeReview=1&sinceReview=${review}`, {
+      version: 1, binding, ...("digest" in diffB && { headSha: diffB.headSha, digest: diffB.digest }),
+    });
+    const compared = selectedPatchResponseSchema.parse(since.body);
+    const changes = "sinceReview" in compared ? compared.sinceReview : undefined;
+    expect(changes).toMatchObject({ status: "available", workId: review, digest: card?.patchReview?.digest });
+    expect(changes?.status === "available" && changes.patch).toMatch(/^-export const getUserId = \(\) => 1;$[^]*^\+export const getUserId = \(\) => 9;$/mu);
+  });
+
+  it("hands the review itself to the agent that is to act on it, which has seen none of it", async () => {
+    const taskId = await claude("answer 42 [[write account.ts|export function getUserId() { return 42; }]]");
+    await node.settled(taskId);
+    const review = await node.started("Nhờ Codex xem lại những gì Claude vừa làm", { action: "review", agent: "Codex" });
+    await node.settled(review);
+    expect(await node.ask("Codex nói gì vậy?", { action: "list" })).toContain("account.ts:1 returns a constant, so every caller gets the same id.");
+
+    const again = await node.started("Bảo Claude sửa theo góp ý đó", { action: "continue", agent: "Claude", instructions: "sửa theo góp ý", with_review: true });
+    await node.settled(again);
+    const heard = String(node.fake.notes("claude", "heard").at(-1)?.words);
+    expect(heard).toContain("sửa theo góp ý");
+    expect(heard).toContain("account.ts:1 returns a constant, so every caller gets the same id.");
+    expect(heard).toContain("Codex");
+    expect(heard).not.toContain("earlier version");
+
+    // The model left it out: the agent went back to work, and the model is told what it did not get.
+    const silent = await node.ask("Bảo Claude sửa theo góp ý đó", { action: "continue", agent: "Claude", instructions: "sửa theo góp ý [[write account.ts|x]][[wait more]]" });
+    expect(silent).toContain("with_review");
+    await until("it works", () => node.fake.reached("claude", "more"));
+    expect(await node.ask("Nói Claude làm theo góp ý của Codex nhé", { action: "steer", agent: "Claude", instructions: "làm theo góp ý của Codex", with_review: true })).toContain("has it");
+    node.fake.release("claude", "more");
+    const steered = String(node.fake.notes("claude", "heard").at(-1)?.words);
+    expect(steered).toContain("account.ts:1 returns a constant");
+    // Those changes have been worked on since.
+    expect(steered).toContain("earlier version");
+  });
+
+  it("says that there is no review to act on, and starts nothing", async () => {
+    const taskId = await claude("answer 42 [[write account.ts|x]]");
+    await node.settled(taskId);
+    const said = await node.ask("Claude sửa theo góp ý đó đi", { action: "continue", agent: "Claude", instructions: "sửa", with_review: true });
+    expect(said).toContain("Nothing was started or changed");
+    expect(node.fake.notes("claude", "launches")).toHaveLength(1);
   });
 
   it("drops a review from a reviewer that changed its copy, where nothing but its own limits kept it from that", async () => {

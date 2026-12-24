@@ -25,6 +25,7 @@ import { handlePairingJoinRoutes } from "./routes/peer-join.ts";
 import { handlePeerMeshRoutes } from "./routes/peer-mesh.ts";
 import { handlePairingRoutes, handlePeerUplinkRoutes } from "./routes/peers.ts";
 import { handlePublicRoutes } from "./routes/public.ts";
+import { handleBackupRoutes } from "./routes/backups.ts";
 import { handleNodeRoutes } from "./routes/node.ts";
 import { handleVoiceRoutes } from "./routes/voice.ts";
 import { handleFrameGrantFixtureRoutes } from "./routes/frame-grant-fixture.ts";
@@ -336,6 +337,9 @@ export async function handleRequest(deps: GatewayDeps, request: GatewayRequest):
    */
   const nodeResponse = await handleNodeRoutes({ services, request, segments, at });
   if (nodeResponse !== undefined) return nodeResponse;
+
+  const backupResponse = await handleBackupRoutes({ services, request });
+  if (backupResponse !== undefined) return backupResponse;
 
   const voiceResponse = handleVoiceRoutes({ services, request, segments, env: process.env });
   if (voiceResponse !== undefined) return voiceResponse;
