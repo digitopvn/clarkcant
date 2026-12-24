@@ -16,6 +16,8 @@ export interface SearchSelectProps {
   name: string;
   options: readonly SearchSelectOption[];
   value: string;
+  /** What the closed field shows, when the value itself is not a thing to read. */
+  valueLabel?: string;
   placeholder?: string;
   /** Keep keyboard focus but do not accept another choice until the write settles. */
   pending?: boolean;
@@ -66,6 +68,7 @@ export function SearchSelect({
   name,
   options,
   value,
+  valueLabel,
   placeholder,
   pending,
   onChange,
@@ -76,7 +79,7 @@ export function SearchSelect({
   const [query, setQuery] = useState("");
   const [active, setActive] = useState(0);
   const matched = useMemo(() => matchingOptions(options, query), [options, query]);
-  const shown = open ? query : value;
+  const shown = open ? query : (valueLabel ?? value);
 
   const choose = (option: SearchSelectOption): void => {
     onChange(option.value);

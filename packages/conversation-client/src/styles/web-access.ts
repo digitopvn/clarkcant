@@ -38,6 +38,16 @@ export const WEB_ACCESS_CSS = `
   padding: var(--cc-space-xs) var(--cc-space-sm); border-radius: var(--cc-radius-badge);
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border);
 }
+.cc-machine-allow {
+  display: grid; justify-items: start; gap: var(--cc-space-sm); margin-top: var(--cc-space-sm); padding: var(--cc-space-md);
+  border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-field, 10px);
+}
+.cc-machine-allow:focus { outline: none; }
+.cc-machine-allow p, .cc-machine-allow .cc-panel-row { margin: 0; }
+.cc-machine-allow .cc-segmented-wrap { width: 100%; align-items: flex-start; }
+.cc-machine-allow label { display: grid; gap: var(--cc-space-xs); width: 100%; }
+.cc-machine-allow .cc-search-list li { flex-wrap: wrap; }
+.cc-machine-allow .cc-search-list li em { overflow-wrap: anywhere; min-width: 0; }
 .cc-machine-field .cc-field-input { width: 100%; min-width: 0; }
 .cc-place + .cc-place { margin-top: var(--cc-space-lg); }
 .cc-place h4 { margin: 0 0 var(--cc-space-xs); font-size: var(--cc-text-body-sm); font-weight: 600; }

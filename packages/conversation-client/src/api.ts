@@ -158,6 +158,11 @@ import {
   nodeEnvironmentSchema,
   pairingInviteAnswerSchema,
   pairingJoinAnswerSchema,
+  type PeerAllowanceAnswer,
+  type PeerAllowanceChoices,
+  type PeerAllowanceRequest,
+  peerAllowanceAnswerSchema,
+  peerAllowanceChoicesSchema,
   pairingListSchema,
   webSessionListSchema,
   widgetDevFolderForgetResultSchema,
@@ -2903,6 +2908,21 @@ export class GatewayClient {
   /** Trust the computer whose fingerprint the person just compared, and no other that may have taken its place. */
   async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint" | "comparison">): Promise<void> {
     await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint, comparison: machine.comparison });
+  }
+
+  /** The projects another computer could be let into here. */
+  async projectsForMachine(machine: Pick<PairedMachine, "nodeId">): Promise<PeerAllowanceChoices["projects"]> {
+    return peerAllowanceChoicesSchema.parse(await this.#call("GET", `/peers/${encodeURIComponent(machine.nodeId)}/allowance`)).projects;
+  }
+
+  /** Let another computer run work here, in all the folders named and no others, or, right after that was taken back, as it was. */
+  async allowMachine(machine: Pick<PairedMachine, "nodeId">, what: PeerAllowanceRequest): Promise<PeerAllowanceAnswer> {
+    return peerAllowanceAnswerSchema.parse(await this.#call("PUT", `/peers/${encodeURIComponent(machine.nodeId)}/allowance`, what));
+  }
+
+  /** Take that back. What had not started here never will; what runs goes on. */
+  async withdrawMachine(machine: Pick<PairedMachine, "nodeId">): Promise<PeerAllowanceAnswer> {
+    return peerAllowanceAnswerSchema.parse(await this.#call("DELETE", `/peers/${encodeURIComponent(machine.nodeId)}/allowance`));
   }
 
   async endPairing(machine: Pick<PairedMachine, "nodeId">): Promise<void> {

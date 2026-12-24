@@ -16,12 +16,18 @@ const EVIDENCE = join(process.cwd(), "plans", "reports", "evidence");
 
 let desk: OwnNode;
 let studio: OwnNode;
+/** Where the projects on the studio are. */
+let studioWork: string;
 const contexts: BrowserContext[] = [];
 
 test.beforeAll(async () => {
   mkdirSync(EVIDENCE, { recursive: true });
   desk = await startOwnNode("Desk");
   studio = await startOwnNode("Studio");
+  // Two projects beside the one a scripted computer has. Clark looks for projects each time it starts.
+  studioWork = join(studio.dataDir, "workspace");
+  for (const project of ["harbour-photos", "harbour-ledger"]) mkdirSync(join(studioWork, project, ".git"), { recursive: true });
+  await studio.restart();
 });
 test.afterEach(async () => {
   for (const context of contexts.splice(0)) await context.close();
@@ -100,8 +106,64 @@ test("two computers are paired with a code, once the person compared them on bot
   // Trusted is not allowed: each screen says that no work of the other runs here yet, and what to say to change it.
   await expect(deskThere.locator('[data-machine-works="no"]')).toContainText("“Cho Desk chạy việc trong thư mục");
 
-  // A phone's width fits it.
+  // Or press it: a project of that computer, to look at, and then one to change as well.
+  const works = deskThere.locator("[data-machine-works]");
+  const photos = join(studioWork, "harbour-photos");
+  const ledger = join(studioWork, "harbour-ledger");
+  await expect.poll(async () => {
+    const list = await fetch(`${studio.origin}/composer/suggestions?trigger=@&q=harbour-photos`, { headers: { authorization: `Bearer ${studio.localToken}` } });
+    return await list.text();
+  }, { timeout: 40_000 }).toContain('"label":"harbour-photos"');
+  const open = deskThere.getByRole("button", { name: "Cho Desk chạy việc trên máy này" });
+  await open.click();
+  const form = deskThere.locator("[data-machine-allow-form]");
+  const place = form.locator("[data-search-input]");
+  const choose = async (project: string): Promise<void> => {
+    await place.fill(project);
+    await form.locator("[data-search-option]").filter({ hasText: project }).click();
+  };
+  // Leaving it changes nothing and gives the button back, with Settings still open: one Escape for the list, one more.
+  await place.click();
+  await expect(form.locator("[data-search-option]")).toHaveCount(3);
+  await place.press("Escape");
+  await expect(form.locator("[data-search-option]")).toHaveCount(0);
+  await place.press("Escape");
+  await expect(form).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await open.press("Enter");
+  await expect(form.locator("[data-machine-allow-submit]")).toHaveAttribute("aria-disabled", "true");
+  await choose("harbour-photos");
+  await expect(place).toHaveValue("harbour-photos");
+  await expect(form.locator("[data-machine-place]")).toHaveText(photos);
+  await expect(form.locator('[data-segment="read"]')).toHaveAttribute("aria-pressed", "true");
+  await there.page.screenshot({ path: join(EVIDENCE, "paired-machines-allow.png"), animations: "disabled" });
+  await form.locator("[data-machine-allow-submit]").click();
+  await expect(works).toHaveAttribute("data-machine-works", "yes");
+  await expect(works).toContainText(`${photos} (chỉ đọc)`);
+  await expect(outcome(there.section)).toHaveText("Desk đã được chạy việc ở đây.");
+  await deskThere.locator("[data-machine-allow]").click();
+  await choose("harbour-ledger");
+  await form.locator('[data-segment="write"]').click();
+  await form.locator("[data-machine-allow-submit]").click();
+  await expect(works).toContainText(`${photos} (chỉ đọc), ${ledger}, tới`);
+
+  // Taken back at once, and one press brings back exactly what it was.
+  await deskThere.locator("[data-machine-withdraw]").click();
+  await expect(works).toHaveAttribute("data-machine-works", "no");
+  await expect(outcome(there.section)).toHaveText("Đã thôi cho Desk chạy việc ở đây.");
+  await deskThere.locator("[data-machine-again]").click();
+  await expect(works).toContainText(`${photos} (chỉ đọc), ${ledger}, tới`);
+  await expect(deskThere.locator("[data-machine-again]")).toHaveCount(0);
+
+  // A phone's width fits it, the form included.
   await there.page.setViewportSize({ width: 390, height: 844 });
+  await deskThere.locator("[data-machine-allow]").click();
+  await choose("harbour-photos");
+  for (const scheme of ["light", "dark"] as const) {
+    await there.page.emulateMedia({ colorScheme: scheme });
+    await form.scrollIntoViewIfNeeded();
+    await there.page.screenshot({ path: join(EVIDENCE, `paired-machines-allow-phone-${scheme}.png`), animations: "disabled" });
+  }
   expect(await there.section.evaluate((node) => node.scrollWidth <= node.clientWidth)).toBe(true);
   await there.section.screenshot({ path: join(EVIDENCE, "paired-machines-narrow.png"), animations: "disabled" });
 

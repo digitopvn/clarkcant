@@ -142,7 +142,7 @@ function stopUnstarted(deps: PeerWorkDeps, peerNodeId: string, keep: (task: Task
  * ------------------------------------------------------------------ */
 
 /** Projects a person can choose from, the ones used last first. */
-const PROJECTS_OFFERED = 100;
+const PROJECTS_OFFERED = 500;
 
 /** The projects this node knows and still works in, as places to choose. */
 export function offeredPlaces(db: Database, nodeId: string, roots: readonly string[]): { name: string; path: string }[] {
