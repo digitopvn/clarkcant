@@ -6,7 +6,7 @@ import type { GalleryImage } from "./readme-gallery.ts";
 import { insertPictures, pictureLines, type ReadmeShot } from "./readme-layout.ts";
 import type { PlacedPicture } from "./readme-pictures.ts";
 import { planReadmeImages } from "./readme-placement.ts";
-import { describePictures, readmeLanguage } from "./readme-words.ts";
+import { describePictures, readmeLanguage, takenPage } from "./readme-words.ts";
 
 /** One README of a draft as it is before the change, with the pictures of this request it shows already. */
 export interface DraftReadme {
@@ -82,11 +82,11 @@ export function planReadmeDraft(
     const added = wanted(readme);
     const language = readmeLanguage(readme.before, readme.file);
     const alts = describePictures(added.map(({ filename }) => filename), language);
-    const shots = added.map(({ digest, bytes }, index) => {
+    const shots = added.map(({ filename, digest, bytes }, index) => {
       const picture = placed.get(digest);
       if (!picture) throw new Error("A picture has no place.");
       const link = posix.relative(posix.dirname(readme.file), picture.path);
-      const shot: ReadmeShot = { link, alt: alts[index]!, ...sizeOf(bytes) };
+      const shot: ReadmeShot = { link, alt: alts[index]!, taken: takenPage(filename), ...sizeOf(bytes) };
       if (!picture.kept && !images.some((image) => image.digest === digest)) images.push({ path: picture.path, alt: shot.alt, digest, bytes });
       return { path: picture.path, digest, bytes, ...shot };
     });
