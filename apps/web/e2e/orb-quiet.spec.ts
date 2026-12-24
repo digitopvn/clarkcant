@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { closePageAfterEach } from "./close-page.ts";
 import { openApp, openDesktop, png, setNodeLanguage } from "./desktop-harness.ts";
-import { asked, endVoice, gateVoice, hearing, hide, openOrb, orb, rows, sounding, tray, watchSound } from "./orb-harness.ts";
+import { asked, gateVoice, hearing, hide, openOrb, orb, rows, sounding, tray, watchSound } from "./orb-harness.ts";
 import { startOwnNode } from "./own-node.ts";
 
 /**
@@ -21,8 +21,6 @@ closePageAfterEach();
 
 const speaker = (page: Page) => page.locator("[data-voice-reply-sound]");
 const microphone = (page: Page) => page.locator("[data-voice-mute]");
-
-test.afterEach(({ page }) => endVoice(page));
 
 test("switching Clark's voice off stops it at once, keeps the captions and the choices, and leaves the microphone alone", async ({ page }) => {
   await watchSound(page);

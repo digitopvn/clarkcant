@@ -70,13 +70,6 @@ export async function openOrb(page: Page): Promise<void> {
 
 export const orb = (page: Page) => page.locator(".cc-voice-scrim");
 
-/** Close the microphone as a person does. A page closed under a test still counts as the screen that listens, and the next one is asked first. */
-export async function endVoice(page: Page): Promise<void> {
-  const end = page.locator("[data-voice-end]");
-  if ((await end.count()) === 0) return;
-  await end.click();
-  await expect(end).toHaveCount(0);
-}
 export const tray = (page: Page) => page.locator("[data-orb-tray]");
 export const rows = (page: Page, state?: "attached" | "suggested") => page.locator(state === undefined ? "[data-tray-row]" : `[data-tray-row="${state}"]`);
 export const names = (page: Page) => rows(page).locator(".cc-desk-name > bdi");

@@ -6,7 +6,7 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { closePageAfterEach } from "./close-page.ts";
 import { openApp, openDesktop as openDesktopIn, png, setNodeLanguage } from "./desktop-harness.ts";
-import { endVoice, gateVoice, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
+import { gateVoice, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
 
 /**
  * The context tray on the Orb, with the chat closed.
@@ -37,8 +37,6 @@ function screenshots(): string[] {
     return path;
   });
 }
-
-test.afterEach(({ page }) => endVoice(page));
 
 test("what was selected is on the Orb with its count and source, and one press and one sentence send it", async ({ page }) => {
   const voice = await gateVoice(page);
@@ -215,7 +213,6 @@ test("many files refused at once are one sentence with the reasons, and their na
   await expect(orbRefused).toHaveCount(0);
   await expect(page.locator("[data-tray-ways]")).toBeFocused();
   await expect(rows(page)).toHaveCount(1);
-  await endVoice(page);
 });
 
 test("in a browser the Orb takes a dropped, a pasted and a picked file, and says why there is no more", async ({ page }) => {
