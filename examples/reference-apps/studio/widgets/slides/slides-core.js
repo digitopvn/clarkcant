@@ -12,6 +12,12 @@ const words = (value, max) =>
     ? value.replace(/[\u061C\u200E\u200F\u202A-\u202E\u2066-\u2069]/gu, "").replace(/[^\P{Cc}\n]/gu, " ").slice(0, max)
     : "";
 
+/**
+ * @typedef {{ id: string, layout: string, title: string, body: string, notes: string }} Slide
+ * @typedef {{ v: number, next: number, theme: string, slides: Slide[] }} Deck
+ */
+
+/** @returns {Deck} */
 export function normalizeDeck(raw) {
   if (!isObject(raw) || raw.v !== 1 || !Array.isArray(raw.slides)) throw new Error("NOT_A_DECK");
   const used = new Set();
@@ -35,6 +41,7 @@ export function normalizeDeck(raw) {
   return { v: 1, next, theme: raw.theme === "light" ? "light" : "dark", slides };
 }
 
+/** @type {() => Deck} */
 export const emptyDeck = () => ({ v: 1, next: 1, theme: "dark", slides: [] });
 export const parseDeck = (text) => normalizeDeck(JSON.parse(text));
 export const serializeDeck = (deck) => JSON.stringify(deck);

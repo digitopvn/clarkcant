@@ -4,7 +4,7 @@
 import { DASHBOARD_PART_IDS, currentDataSpec, currentPart, deriveTables, graphValues, type TableColumn } from "@clarkcant/contracts";
 
 import { openedDocument } from "../composition/composition-view.ts";
-import type { CompositeSurfaceSection, CompositeSurfaceView } from "../mini-app-surface.tsx";
+import type { CompositeSurfaceView } from "../mini-app-surface.tsx";
 
 const DASHBOARD_PARTS: ReadonlySet<string> = new Set(DASHBOARD_PART_IDS);
 const isDashboardPart = (section: { definitionRef: { id: string } }): boolean => DASHBOARD_PARTS.has(section.definitionRef.id);

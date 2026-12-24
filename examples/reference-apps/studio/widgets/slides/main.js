@@ -140,7 +140,7 @@ whenReady(root, (api) => {
       button(t().present, startPresenting, { "data-deck-present": true, disabled: slide === undefined }),
       button(t().exportPdf, () => void exportPdf(), { "data-deck-export-pdf": true, disabled: none }),
       button(t().exportPng, () => void exportAs("png", "image/png", () => canvasBytes(slideCanvas(slide, deck.theme, index + 1), "image/png")), { "data-deck-export-png": true, disabled: none }),
-      button(t().exportMd, () => void exportAs("md", "text/markdown", () => new TextEncoder().encode(deckMarkdown(deck))), { "data-deck-export-md": true, disabled: none }),
+      button(t().exportMd, () => void exportAs("md", "text/markdown", () => new window.TextEncoder().encode(deckMarkdown(deck))), { "data-deck-export-md": true, disabled: none }),
     );
   }
 

@@ -197,6 +197,7 @@ export function removeItem(doc, itemId) {
   });
 }
 
+/** @type {(doc: any, frame: any) => { id: string, variant?: string }[]} */
 export const variantsOf = (doc, frame) => (frame.group === undefined ? [frame] : framesOf(doc).filter((other) => other.group === frame.group));
 
 /**

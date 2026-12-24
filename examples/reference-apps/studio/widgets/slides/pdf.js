@@ -4,7 +4,7 @@
  */
 
 export function pdfOfJpegs(pages, width = 960, height = 540) {
-  const encoder = new TextEncoder();
+  const encoder = new globalThis.TextEncoder();
   const chunks = [];
   const offsets = [];
   let length = 0;

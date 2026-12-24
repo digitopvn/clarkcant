@@ -88,7 +88,7 @@ export function createDocumentStore({ api, parse, serialize, nameOf, onElsewhere
   const head = () => state.versions[state.versions.length - 1];
 
   const readHead = async (entry) =>
-    entry === undefined ? undefined : parse(new TextDecoder("utf-8", { fatal: true }).decode(await readBytes(api, entry.ref)));
+    entry === undefined ? undefined : parse(new window.TextDecoder("utf-8", { fatal: true }).decode(await readBytes(api, entry.ref)));
 
   async function load() {
     readState();
@@ -128,7 +128,7 @@ export function createDocumentStore({ api, parse, serialize, nameOf, onElsewhere
       serial(async () => {
         let ref;
         try {
-          const bytes = new TextEncoder().encode(serialize(next));
+          const bytes = new window.TextEncoder().encode(serialize(next));
           if (bytes.byteLength > STORE_LIMITS.bytes) return { ok: false, tooLarge: true, reason: "FILE_TOO_LARGE" };
           ref = await writeFile(api, bytes, "application/json", fileName(nameOf(), "json"));
         } catch (error) {

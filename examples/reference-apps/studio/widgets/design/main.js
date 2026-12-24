@@ -655,7 +655,7 @@ whenReady(root, (api) => {
 
   /** Arrow presses are collected and saved once the keys rest, so a held key does not write a version per step. */
   function flushNudge() {
-    clearTimeout(nudgeTimer);
+    window.clearTimeout(nudgeTimer);
     const moved = nudge;
     nudge = undefined;
     if (moved !== undefined) change(moved.id, { x: moved.x, y: moved.y });
@@ -693,7 +693,7 @@ whenReady(root, (api) => {
       nudge.y += arrows[1] * by;
       const outline = world.querySelector("[data-selection]");
       if (outline !== null) outline.style.translate = `${(nudge.x - item.x) * scale()}px ${(nudge.y - item.y) * scale()}px`;
-      clearTimeout(nudgeTimer);
+      window.clearTimeout(nudgeTimer);
       nudgeTimer = setTimeout(flushNudge, 400);
     } else if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
@@ -788,7 +788,7 @@ whenReady(root, (api) => {
     if (!loading) render();
   }).observe(viewport);
   api.props.subscribe(() => render());
-  api.lifecycle.onDispose(() => clearTimeout(nudgeTimer));
+  api.lifecycle.onDispose(() => window.clearTimeout(nudgeTimer));
   store.watch();
 
   render();
