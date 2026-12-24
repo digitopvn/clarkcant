@@ -294,6 +294,26 @@ test.describe("on a phone", () => {
     await expect(page.locator("[data-stage-stop]")).toHaveAccessibleName("Dừng việc đang chạy");
     await expect(page.locator("[data-stage-chat-toggle]")).toHaveAccessibleName("Chat");
   });
+
+  test("the inbox count and the composer's hint are not cut short", async ({ page, request }) => {
+    await chooseLayout(request, "stage");
+    await openApp(page);
+    await say(page, "hỏi tôi");
+    const mark = page.locator('[data-inbox-mark="waiting"]');
+    await expect(mark).toBeVisible({ timeout: 20_000 });
+    // The mark shows its bell and dot and keeps the count for assistive tech, rather than showing half the words.
+    await expect(mark).toHaveAccessibleName(/việc chờ bạn/);
+    expect((await mark.locator("span:not(.cc-dot)").boundingBox())!.width).toBeLessThanOrEqual(1);
+    const overflow = () =>
+      page.locator("[data-composer]").evaluate((area: HTMLTextAreaElement) => {
+        const style = getComputedStyle(area);
+        const context = document.createElement("canvas").getContext("2d")!;
+        context.font = `${style.fontWeight} ${style.fontSize} ${style.fontFamily}`;
+        return context.measureText(area.placeholder).width - (area.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight));
+      });
+    await expect(page.locator("[data-composer]")).toHaveAttribute("placeholder", "Nhắn gì cũng được…");
+    await expect.poll(overflow).toBeLessThanOrEqual(0);
+  });
 });
 
 for (const [where, size] of [["a card beside the Orb", { width: 1440, height: 900 }], ["a row of the transcript", { width: 1000, height: 800 }]] as const) {
