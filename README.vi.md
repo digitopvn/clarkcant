@@ -84,7 +84,7 @@ Những điều sau được kiểm chứng bằng test trong repository này, k
   xác minh — và kết quả đến hội thoại như một host reply thông thường, cùng cơ chế mà một
   background request đã dùng. `POST /stop` kill mọi worker còn đang chạy.
   (`apps/runtime/src/task-dispatch.ts`, `apps/runtime/src/worker-process.ts`)
-- **Backup có thể kiểm chứng.** `clarkcant backup`, hoặc nút **Sao lưu ngay** trong Cài đặt, chép cả
+- **Backup có thể kiểm chứng.** `clarkcant backup`, hoặc nút **Sao lưu ngay** trong Cài đặt, chép
   thư mục dữ liệu trong lúc Clark đang chạy, kiểm tra một bản sao và khôi phục nó
   ([`docs/installation.vi.md`](docs/installation.vi.md#sao-lưu-và-khôi-phục)). SQLite `VACUUM INTO`,
   kiểm tra tính toàn vẹn và foreign key, so sánh số dòng. Bản khôi phục được xét khi node mở nó: bản cũ hơn được nâng cấp lên, còn bản

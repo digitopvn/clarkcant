@@ -49,6 +49,10 @@ describe("asking for a place in the app in one's own words", () => {
     "bring up the voice memo",
     "cài đặt thông báo cho dự án demo",
     "chat với tôi về màn hình chính của iPhone",
+    "vẽ màn hình chính",
+    "Vẽ trang cài đặt giúp mình",
+    "vẽ cuộc trò chuyện",
+    "vẽ phần giọng nói",
   ])("leaves %j to Clark, because a word in it is about something else", (text) => {
     expect(intentOf(text)).toBeUndefined();
   });
@@ -69,7 +73,7 @@ describe("taking something out of the tray in one's own words", () => {
   });
 
   it("leaves words about anything else to Clark", () => {
-    for (const text of ["lấy ảnh thứ hai ra làm ảnh bìa", "get rid of the noise", "don't use the word last", "đừng dùng màu đỏ"]) {
+    for (const text of ["lấy ảnh thứ hai ra làm ảnh bìa", "get rid of the noise", "don't use the word last", "đừng dùng màu đỏ", "Đúng, dùng ảnh 2", "đúng, dùng tất cả"]) {
       expect(intentOf(text, 4), text).toBeUndefined();
     }
   });

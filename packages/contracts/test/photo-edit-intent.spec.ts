@@ -85,14 +85,14 @@ describe("one photo edit for a client that takes a single one", () => {
   it.each([
     "Remove the person on the left", "Erase the wires", "Get rid of the trash can", "Can you remove the man in the red shirt?", "Delete that sign from the picture", "Clean up the stains", "Remove all the people",
     "Xóa người này", "Xoá người đứng bên trái đi", "Bỏ cái biển quảng cáo", "Tẩy vết ố trên ảnh", "xoa day dien trong anh nay", "Xóa giúp mình cái xe máy phía sau",
-    "Xóa anh áo đỏ", "Xóa quả bóng", "Xóa vũng nước", "Xóa khói trong ảnh",
+    "Xóa anh áo đỏ", "Xóa quả bóng", "Xóa vũng nước", "Xóa khói trong ảnh", "Loại bỏ cái cây này", "Cắt bỏ người bên trái", "Xóa vết gỉ", "tay vet o tren anh nay",
   ])("asks where the thing is, whatever it is called: %s", (text) => {
     expect(photoEditIntent(text)).toEqual({ kind: "select-removal", brighten: false });
   });
 
   it.each([
     "Remove the photo", "Delete this picture", "Remove everything", "Remove all", "Remove the background", "Remove the selection", "Don't remove the car", "Remove the car and send it",
-    "Xoá ảnh này", "Xóa toàn bộ", "Xóa tất cả", "Xóa phông nền", "Xóa vùng khoanh", "Đừng xóa người này", "Bỏ qua", "Xóa người này rồi gửi đi", "Tôi", "Cho tôi", "Tôi đi", "Bố ơi", "Sáng", "Sáng mai", "Tối nay",
+    "Xoá ảnh này", "Xóa toàn bộ", "Xóa tất cả", "Xóa phông nền", "Xóa vùng khoanh", "Đừng xóa người này", "Bỏ qua", "Xóa người này rồi gửi đi", "Tôi", "Cho tôi", "Tôi đi", "Bố ơi", "Sáng", "Sáng mai", "Tối nay", "Bỏ đi", "Cắt phần bên trái", "Loại này đẹp",
     "Giảm độ sáng xuống 20", "Increase brightness to 20",
   ])("does nothing to the picture for %j", (text) => {
     expect(photoEditIntent(text)).toEqual({ kind: "clarify" });
@@ -251,6 +251,8 @@ describe("a command typed beside an attached picture", () => {
     "Brighten the image on the landing page", "Remove the trash can icon from this image component", "Làm sáng ảnh này trong CSS",
     "Xoá thùng rác trong ảnh này khỏi giao diện", "Thêm nút làm sáng ảnh", "Viết hàm xoá vật thể trong ảnh",
     "Undo", "Làm lại", "Xem ảnh gốc", "Show the original image",
+    // Questions about a photo that begin with a word a removal also begins with.
+    "Loài chim trong ảnh này", "Loại cây gì trong ảnh này", "loai xe gi trong hinh nay", "Tay ai trong ảnh này", "Cat breed in this photo",
     "Remove the alt text from this image", "Remove the border from the image", "Xóa chú thích trong ảnh này", "Xóa nút trong hình này", "Remove this image", "Xóa ảnh này",
     "lam sang anh oi", "cho anh toi hon", "Can you remove the person from this photo?",
   ])("leaves everything else for Clark: %s", (text) => {

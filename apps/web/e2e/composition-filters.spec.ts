@@ -109,6 +109,23 @@ test("a control that is emptied shows every row again, here and after a reload",
   await page.screenshot({ path: testInfo.outputPath("filters-390.png"), fullPage: false });
 });
 
+test("a control emptied in the message a surface was made in shows every row again", async ({ page }) => {
+  await openApp(page);
+  const before = await page.locator("[data-layout-root]").count();
+  const composer = page.locator("[data-composer='true']");
+  await composer.fill(`bố cục JSON ${JSON.stringify(BOOKS)}`);
+  await composer.press("Enter");
+  await expect(page.locator("[data-layout-root]")).toHaveCount(before + 1, { timeout: 30_000 });
+  const written = page.locator("[data-surface-composition]").last();
+  const genre = written.getByLabel("Thể loại", { exact: true });
+  await expect(names(written)).toHaveCount(4);
+  await genre.selectOption("Tiểu thuyết");
+  await expect(names(written)).toHaveCount(2);
+  await genre.selectOption({ index: 0 });
+  await expect(genre).toHaveValue("");
+  await expect(names(written)).toHaveCount(4);
+});
+
 test("a filter changed on one screen is what the control on the other screen shows", async ({ page, context }) => {
   await openApp(page);
   const live = await composed(page);

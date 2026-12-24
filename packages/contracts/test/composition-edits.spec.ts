@@ -548,6 +548,23 @@ describe("a chart of rows put into groups", () => {
     expect(partText(part({ value: "amount", group: "kind" }), derived, undefined, {}, "en", 500)).toContain("Food — Amount 650 ₫");
   });
 
+  it("says which number a group was added up without, when a row has only some of them", () => {
+    const some = deriveTables(SPENT, start(SPENT, { spent: [
+      { id: "r1", what: "Rice", kind: "Food", amount: 200, tip: 5 }, { id: "r2", what: "Dinner", kind: "Food", amount: 450, tip: null }, { id: "r3", what: "Bus", kind: "Travel", amount: 90, tip: 0 },
+    ] }).tables);
+    const chart = projectPart(part({ fields: ["amount", "tip"], group: "kind" }), some, undefined, {}, "en");
+    expect(chart.rows?.[0]).toEqual({ label: "Food", Amount: 650, Tip: 5 });
+    expect(chart.leftOut).toEqual({ count: 1, names: ["Dinner (Tip)"] });
+    expect(partText(part({ fields: ["amount", "tip"], group: "kind" }), some, undefined, {}, "en", 500)).toContain("without 1 empty value: Dinner (Tip)");
+  });
+
+  it("goes on drawing the number of a chart kept before words among its fields were refused", () => {
+    for (const rows of [{ fields: ["what", "tip"], value: "amount" }, { fields: ["what", "amount"] }, { fields: ["what"] }]) {
+      expect(refused(rows)).toBe("");
+      expect(draw(rows)).toMatchObject({ props: { series: ["Amount"] } });
+    }
+  });
+
   it("counts the rows of each group when no value is named, in the order of the days", () => {
     expect(refused({ group: "day" }, "canvas.line@1")).toBe("");
     expect(draw({ group: "day" }, "canvas.line@1").rows).toEqual([{ label: "Dec 1, 2026", Rows: 2 }, { label: "Dec 2, 2026", Rows: 1 }]);

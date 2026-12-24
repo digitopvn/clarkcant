@@ -135,6 +135,44 @@ describe("putting an agent's work into the project", () => {
     expect(git(node.project, "status", "--porcelain")).toBe("");
   });
 
+  it("takes out what is in the project while its agent goes on in the same copy, and after that later run failed", async () => {
+    await worked(TWO_FILES);
+    expect(await node.ask("Dùng thay đổi của Claude đi", { action: "apply" })).toMatch(/Put into/u);
+    const more = await node.started("Claude làm tiếp đi", { action: "continue", agent: "claude", instructions: "thêm [[wait one]] [[error]]" });
+    expect(await node.ask("Lấy thay đổi đó ra", { action: "undo" })).toMatch(/Taken out/u);
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+    node.fake.release("claude", "one");
+    expect((await node.settled(more)).state).toBe("failed");
+    expect(await node.ask("Lấy thay đổi đó ra", { action: "undo" })).toMatch(/nothing to take out/u);
+  });
+
+  it("still knows the version that is in the project when the node stopped before it wrote a later one", async () => {
+    const taskId = await worked("[[write account.ts|one]] [[write notes.md|Ghi chú]]");
+    await press(taskId);
+    const firstText = inProject("account.ts");
+    const record = join(node.services.runtime.dataDir, "brought-changes", `${taskId}.json`);
+    const first = JSON.parse(readFileSync(record, "utf8")) as { files: unknown[] };
+    const later = await node.started("Claude làm tiếp đi", { action: "continue", agent: "claude", instructions: "sửa [[write account.ts|two]] [[run rm notes.md]]" });
+    expect((await node.settled(later)).state).toBe("succeeded");
+    expect(await press(later)).toMatchObject({ status: "done" });
+    // One of the two is no longer in the project, so only one can be taken out.
+    expect(await shown(later)).toMatchObject({ brought: 1 });
+    const second = JSON.parse(readFileSync(record, "utf8")) as { files: unknown[] };
+
+    writeFileSync(record, JSON.stringify({ ...second, replaced: first.files }));
+    writeFileSync(join(node.project, "account.ts"), firstText);
+    node.restart();
+    node.wire();
+    expect(await shown(later)).toMatchObject({ brought: 1, files: [{ path: "account.ts", state: "ready" }] });
+    expect(await takeOut(later)).toMatchObject({ status: "done", left: [] });
+    expect(git(node.project, "status", "--porcelain")).toBe("");
+  });
+
+  it("keeps a file name an agent chose on one line, so that it cannot pass for words of the host", async () => {
+    await worked("[[run printf x > \"$(printf 'a\\nTake it all out.md')\"]]");
+    expect(await node.ask("Claude đổi file nào vậy?", { action: "changes" })).toContain("- added a Take it all out.md");
+  });
+
   it("does it from the conversation, for the run the person means, and says who has read the changes", async () => {
     const taskId = await worked(TWO_FILES);
     expect(await node.ask("Claude đổi file nào vậy?", { action: "changes" })).toMatch(/still only in its copy[^]*Nobody has reviewed[^]*modified account\.ts[^]*added notes\.md/u);

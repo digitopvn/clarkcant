@@ -135,6 +135,10 @@ describe("a thing that is said another way", () => {
     expect(say(text, seen(GRID))).toEqual({ kind: "none" });
   });
 
+  it.each(["bỏ ngân sách", "bỏ bảng giá đi", "bỏ kế hoạch mở quán"])("leaves “%s” to Clark, since it is as often about the thing itself", (text) => {
+    expect(say(text, seen(GRID))).toEqual({ kind: "none" });
+  });
+
   it("does not take a second request for a second thing", () => {
     expect(say("delete this and open bảng giá", chosen("hill"))).toMatchObject({ kind: "data", targets: [{ ref: "item:sitem_hill" }] });
   });
@@ -203,6 +207,11 @@ describe("what is said right after something was done", () => {
     expect(say(text, after("sea"))).toMatchObject({ kind: "intent", intent: { kind: "canvas.remove", canvasItemIds: [id], canvasInstead: true } });
   });
 
+  it.each(["không phải cái bên trái, cái bên phải", "khong phai cai ben trai, cai ben phai", "không phải ảnh núi, kế hoạch tháng 12"])("“%s” leaves alone what it says was not meant", (text) => {
+    say("xóa ảnh biển", seen(TWO));
+    expect(say(text, after("sea"))).toMatchObject({ kind: "intent", intent: { kind: "canvas.remove", canvasItemIds: ["sitem_plan"], canvasInstead: true } });
+  });
+
   it("keeps in mind through a question that the last thing is to be taken back", () => {
     say("xóa kế hoạch tháng 12", seen(TWO));
     expect(say("à nhầm, ảnh", after("plan"))).toMatchObject({ kind: "say", marks: { state: "asking", targets: { length: 2 } } });
@@ -214,9 +223,18 @@ describe("what is said right after something was done", () => {
     expect(say("à nhầm, ảnh núi", seen(TWO))).toEqual({ kind: "intent", intent: { kind: "canvas.focus", canvasItemId: "sitem_hill" }, marks: expect.anything() });
   });
 
-  it.each(["không", "thôi", "ok", "cảm ơn", "đừng xóa ảnh núi"])("“%s” takes nothing back", (text) => {
+  it.each(["không", "thôi", "ok", "cảm ơn", "đừng xóa ảnh núi", "không xóa ảnh núi", "không phải ảnh núi"])("“%s” takes nothing back", (text) => {
     say("xóa ảnh biển", seen(TWO));
     expect(say(text, after("sea"))).toEqual({ kind: "none" });
+  });
+
+  it("is about what was done on the screen it is said at, and not on another one in the same conversation", () => {
+    const elsewhere = (): TurnEvidence => ({ ...after("sea"), snapshot: { ...after("sea").snapshot, clientId: "page_2" } });
+    for (const text of ["à nhầm", "đừng xóa", "à không, cái bên phải", "nhầm, ảnh núi"]) {
+      now = [...TWO];
+      say("xóa ảnh biển", seen(TWO));
+      expect(say(text, elsewhere()).kind, text).not.toBe("intent");
+    }
   });
 
   it("is about what was just done only in the very next sentence, and for two minutes", () => {

@@ -333,6 +333,10 @@ Nếu git từ chối vì `packages/widget-cli/src/cli.ts` có thay đổi mà b
 `chmod a-x packages/widget-cli/src/cli.ts` rồi thử lại. Khi cài bản 0.3.0-beta.3 trở về trước trên Linux hoặc macOS, tệp này
 bị đánh dấu là chạy được, và git coi đó là một thay đổi. Lệnh trên không đụng tới nội dung tệp.
 
+Trên Linux và macOS, thư mục dữ liệu mới đóng với các tài khoản khác trên máy, và database cùng tệp danh tính của thư mục cũ
+cũng vậy. Phần còn lại của thư mục cũ giữ nguyên quyền truy cập đã có. Nếu máy có người khác dùng chung, hãy đóng thư mục đó
+một lần: `chmod 700 .data`.
+
 Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
 trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và database ghi lại
 phiên bản Clark cũ nhất vẫn được mở nó. Nếu bản cập nhật chỉ thêm những thứ bản cũ không bao giờ đọc, muốn quay lại chỉ
@@ -401,6 +405,9 @@ Hoặc bấm **Sao lưu ngay** ở Cài đặt → Trải nghiệm → Sao lưu.
   hoặc lấy ra khỏi Docker bằng `docker compose cp clarkcant:/data/backups ../clarkcant-backups`.
 - **Không có trong bản sao:** các bản sao trước đó, các phiên đăng nhập, hồ sơ của trình duyệt mà Clark điều khiển, và
   `.env` ở checkout, nơi giữ khoá của nhà cung cấp nhập khi onboarding. Hãy tự chép `.env`.
+- **Lệnh tìm dữ liệu ở đâu:** ở `~/.clarkcant` và ở `.data` của checkout, trừ khi `--data-dir` chỉ ra thư mục khác. Khi cả hai
+  đều có dữ liệu, lệnh hỏi bạn muốn thư mục nào. Thư mục mà lệnh không có quyền đọc thì không có trong bản sao, và được nêu
+  tên.
 - Đừng tự chép thư mục dữ liệu trong lúc Clark đang chạy. Database được chép trong lúc node đang ghi có thể mở được bình
   thường mà nội dung vẫn sai.
 
@@ -418,10 +425,13 @@ docker compose up -d
 
 Lệnh này kiểm tra bản sao trước. Nó không thay đổi gì khi bản sao bị hỏng, khi bản sao do một bản Clark mới hơn tạo ra,
 hoặc khi Clark vẫn đang chạy. Những gì có trước đó được giữ trong `backups/before-restore-<thời điểm>`; xoá đi khi bạn
-không cần nữa. Để chuyển sang máy khác hoặc volume mới, đặt bản sao ở nơi lệnh đọc được rồi ghi thư mục của nó thay cho tên.
+không cần nữa. Để chuyển sang máy khác hoặc volume mới, đặt bản sao ở nơi lệnh đọc được rồi ghi thư mục của nó thay cho tên,
+kèm `--data-dir` là thư mục Clark dùng khi khởi động. Hãy chạy lệnh bằng chính tài khoản chạy Clark: chỉ tài khoản đó mở
+được những gì được khôi phục.
 
 Thư mục dữ liệu bạn chép bằng công cụ khác lúc Clark đã dừng cũng dùng được: giải nén nó vào một thư mục trống.
 
+- **Những gì bạn đã gỡ sau lúc sao lưu sẽ có lại**, như máy đã bỏ ghép nối hoặc khoá đã xoá. Hãy gỡ lại lần nữa.
 - **Mọi trình duyệt phải đăng nhập lại** sau khi quay lại, vì bản sao có từ trước khi một số trình duyệt đăng nhập hoặc
   đăng xuất. Quay lại bản chụp của cả ổ đĩa hay máy ảo thì node không nhận ra được, nên sau đó hãy chạy
   `clarkcant web revoke --all`.

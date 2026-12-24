@@ -30,7 +30,7 @@ import {
 } from "../workspace/index.ts";
 import { COMPOSED } from "../saved-tools/newest-composed.ts";
 import { LAYOUT_GAP, freePlace, tidyLayout } from "./auto-layout.ts";
-import { createCanvasHistory, titlesOf, type CanvasStep, type HistoryResult } from "./canvas-history.ts";
+import { createCanvasHistory, titlesOf, type HistoryResult } from "./canvas-history.ts";
 import type { CanvasIntent } from "./canvas-intent.ts";
 import { readVisits, withVisit, writeVisits } from "./canvas-recents.ts";
 import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
@@ -119,8 +119,6 @@ export function createCanvasController(deps: CanvasControllerDeps) {
   const listeners = new Set<() => void>();
 
   let store: SceneStore | undefined;
-  /** The step the last typed action made, until the next one: what "à nhầm, ảnh núi" takes back. */
-  let lastAsked: CanvasStep | undefined;
   let looked = false;
   let describing = false;
   let describeAgain = false;
@@ -832,8 +830,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const nothing = (key: MessageKey): never => {
       throw new Error(t(key));
     };
-    const spoken = lastAsked;
-    lastAsked = undefined;
+    const spoken = history.asked();
+    history.setAsked(undefined);
     // The person meant something else than what they had just asked for, so that goes back before this is done.
     if (intent.canvasInstead === true && spoken !== undefined) history.undoStep(spoken);
     const before = history.latest();
@@ -841,7 +839,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       return done(intent, result, nothing);
     } finally {
       const latest = history.latest();
-      if (latest !== before && intent.kind !== "canvas.undo") lastAsked = latest;
+      if (latest !== before && intent.kind !== "canvas.undo") history.setAsked(latest);
     }
   }
 

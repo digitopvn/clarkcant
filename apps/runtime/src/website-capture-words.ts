@@ -32,7 +32,7 @@ const ACTIONS = words("take capture grab get snap shoot chup lay");
 const PLACING = words("add put insert include place embed dua chen gan nhet bo dat");
 /** Never a project's name: these say where, whether or when, so what they stand beside is another request. */
 const NOT_A_NAME = words(`
-  to into onto in inside for with without not no never dont or if when after before button file folder
+  to into onto in inside for with without not no never dont or if when after before button file folder this that
   vao vo len trong cho de voi khong dung hoac hay neu khi truoc nut tep thu muc
 `);
 const SEVERAL = words("few some several couple bunch two three four vai may nhung cac hai ba bon");
@@ -75,6 +75,7 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   // The README, with what is done there: “to the README”, “rồi nhét vô README”, “Multix's README needs …”.
   const other = name === undefined ? "(?:[\\p{L}\\p{N}_-]+ )?" : "";
   const file = "(?:the |its |their |our |my |file |tep |trong |project |du an |@ )*(?:project |du an )?" + other + "read ?me(?:\\.md)?(?: file)?(?: (?:of|for|cua)(?: the| project| du an)* @(?: project)?| @| cua (?:no|minh))?";
+  const before = said;
   let readme = false;
   const place = (pattern: string) => {
     said = said.replaceAll(new RegExp(pattern, "gu"), (whole: string) => {
@@ -86,6 +87,11 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
   place(`,? (?:va )?de (?:lam|minh hoa|cap nhat) ${file}(?= |,)`);
   place(`^ (?:(?:please|clark|hey|giup minh|giup toi|giup) )*(?:update|illustrate|cap nhat|minh hoa) ${file} (?:with|using|bang|voi)(?= )`);
   place(`^ ${file} (?:needs|need|can|dang can)(?= )`);
+  // “Bỏ … trong README” takes a picture out. Page 3 and the page somebody has in front of them are no website.
+  if (/^ (?:(?:please|clark|giup minh|giup toi|giup) )*bo (?!.* (?:vao|vo) )/u.test(before)) return;
+  if (/\b(?:trang|page)(?: so| number)? \d|\btrang nay\b/u.test(said)) return;
+  // A picture somebody needs, or gets from the site, may be another picture. A screenshot, or a picture “of” the site, is not.
+  const taken = /\b(?:screen ?)?shots?\b|\bman hinh\b/u.test(said);
   // At the start it is what to do, and elsewhere the thing to make.
   said = said.replace(/^ ((?:(?:please|clark|hey|hi|ok|can|could|would|will|you),? )*)screen ?shot (?!of )/u, " $1capture ");
   for (const [phrase, word] of PHRASES) said = said.replaceAll(phrase, word);
@@ -113,7 +119,8 @@ export function readCaptureWords(text: string, name: string | undefined): Captur
     }
   } else if (unknown.length > 0) return;
   const has = (list: Iterable<string>) => [...list].some((word) => seen.has(word));
-  const wants = has(ACTIONS) || seen.has("need") || seen.has("needs") || seen.has("want") || seen.has("like") || seen.has("can") || seen.has("muon") ||
+  if (!readme && !taken && !has(["take", "capture", "snap", "shoot", "chup"]) && !/_pictures? +(?:(?:of|cua) |_)/u.test(said)) return;
+  const wants = has(ACTIONS) || ["need", "needs", "want", "can", "muon"].some((word) => seen.has(word)) || /\bwould like\b/u.test(said) ||
     readme || (has(["_picture", "_pictures"]) && seen.has("them"));
   const picture = has(["_picture", "_pictures", "chup", "capture", "snap"]);
   if (!wants || !picture || (has(PLACING) && !readme) || !has(["_home", "_site", "_guide", "_pricing"])) return;
