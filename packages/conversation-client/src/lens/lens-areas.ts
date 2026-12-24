@@ -62,8 +62,10 @@ function areaOf(element: Element, root: Element, clips: Map<Element, Edges>): Le
 }
 
 const size = ({ width, height }: Rect): number => width * height;
+/** Larger to somebody who looks. Two of a gallery differ by parts of a pixel, now one way and now the other. */
+const isLarger = (area: LensArea, than: LensArea): boolean => size(area.seen) > size(than.seen) * 1.02;
 
-/** Each thing under `root` that shows such an area, by its ref, with the largest one it shows. */
+/** Each thing under `root` that shows such an area, by its ref, with the largest one it shows, or the first of several alike. */
 export function areasIn(root: Element): Map<string, LensArea> {
   const clips = new Map<Element, Edges>();
   const found = new Map<string, LensArea>();
@@ -75,7 +77,7 @@ export function areasIn(root: Element): Map<string, LensArea> {
     const item = element.closest("[data-canvas-item],[data-phone-thing]");
     for (const ref of [on?.ref, item === null ? undefined : `item:${item.getAttribute("data-canvas-item") ?? item.getAttribute("data-phone-thing") ?? ""}`]) {
       const known = ref === undefined ? undefined : found.get(ref);
-      if (ref !== undefined && (known === undefined || size(known.seen) < size(area.seen))) found.set(ref, area);
+      if (ref !== undefined && (known === undefined || isLarger(area, known))) found.set(ref, area);
     }
   }
   return found;

@@ -292,6 +292,9 @@ test("the squares on one of several pictures never come to be on another that is
   const images = card(page, "front").locator("img[data-image-ref]");
   await expect(images).toHaveCount(3, { timeout: 20_000 });
   await expect.poll(() => images.first().evaluate((shown: HTMLImageElement) => shown.naturalWidth)).toBe(960);
+  // Two that look alike are rarely drawn alike to the last part of a pixel. That does not make the second one the larger.
+  await page.addStyleTag({ content: ".cc-gallery li:nth-child(2) { margin-right: -0.4px; }" });
+  await expect.poll(() => images.nth(1).evaluate((second: HTMLImageElement) => second.naturalWidth === 960 && second.getBoundingClientRect().width - document.querySelector("img[data-image-ref]")!.getBoundingClientRect().width > 0.1)).toBe(true);
   await send(page, "đánh số lên");
   await expect(numbers(page)).toHaveCount(1);
   await send(page, "chia ô số 1");
