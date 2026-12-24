@@ -4428,3 +4428,31 @@ browser journey [media-render.spec.ts](../apps/web/e2e/media-render.spec.ts). Th
 chunks with progress and a preview, keeps that preview through a refused press, stops one mid-way after a refused stop,
 follows one across a reload, shows the refused profile's reason, and runs keyboard-only at 390 px in dark with reduced
 motion, with 44 px controls and a negative gain. It needs a container engine that runs Linux containers.
+
+### 24.5 Studio
+
+[`examples/reference-apps/studio`](../examples/reference-apps/studio) is one package with two isolated UI facets, a
+design canvas and a slide deck. It declares no service, no permissions and no capability. Read it for an editor whose
+document is larger than widget state allows.
+
+- **Versions as files.** [`widgets/shared/store.js`](../examples/reference-apps/studio/widgets/shared/store.js) writes
+  each save as a finalized JSON file through `artifacts@1` ([§10.1](#101-files-by-reference-artifacts1)) and keeps only
+  the references in state, the newest eight for undo and as many undone ones for redo. Every state write names the
+  revision it was made from, so two views of one document never overwrite each other: the view that lost reads the
+  newer version and says so.
+- **Untrusted content.** `normalizeDoc` and `normalizeDeck` are the only way anything comes in, from a file, from props
+  or from Clark. They bound every list and string and drop what they do not know. Text is only ever drawn as text.
+- **Clark's part.** Clark acts through offered actions ([§10.3](#103-actions-clark-performs-actionsperform1)):
+  frames, variants, layers and comments on the canvas; slides and the theme in the deck. A variant may announce how many
+  layers it will have, and the progress shown is the count that has arrived.
+- **Export.** The canvas draws a frame or a page to PNG. The deck draws each slide on a canvas and writes a PDF whose
+  pages are those pictures ([`pdf.js`](../examples/reference-apps/studio/widgets/slides/pdf.js)), so it needs no
+  library; its text is therefore not selectable. It also exports one slide as PNG and the deck as Markdown. Every file
+  goes through the host's Save As.
+- **Not offered.** SVG export is not offered, because `artifacts@1` does not accept that type.
+
+Tests: [design-core.spec.ts](../examples/reference-apps/studio/test/design-core.spec.ts) and
+[slides-core.spec.ts](../examples/reference-apps/studio/test/slides-core.spec.ts) for the rules,
+[package.spec.ts](../examples/reference-apps/studio/test/package.spec.ts) for conformance, and the browser journeys in
+[artifact-studio.spec.ts](../apps/web/e2e/artifact-studio.spec.ts): draw with the scripted model, edit from the keyboard,
+present, export, reload and find it again in the library.
