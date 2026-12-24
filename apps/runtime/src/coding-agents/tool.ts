@@ -258,6 +258,10 @@ async function goOn(call: Call, how: "resume" | "checkpoint"): Promise<{ text: s
   const agent = asked ?? call.host.agents.find(({ adapter }) => adapter.runtimeId === run.runtimeId);
   const path = task.resources?.[0]?.path;
   if (agent === undefined || path === undefined) return refuse("That run can no longer be continued here.");
+  // What one agent left goes to another one only when the person says so.
+  if (agent.adapter.runtimeId !== run.runtimeId && !call.named.includes(agent)) {
+    return refuse(`That was ${run.runtimeName}'s work, and the person's message does not name ${agent.adapter.displayName}. Ask which one should go on.`);
+  }
   const text = agentTexts(ownerLocale(services.runtime));
   const goal = how === "resume" && instructions !== "" ? instructions
     : [text.carryOn(task.goal), instructions].filter(Boolean).join("\n").slice(0, 4_000);

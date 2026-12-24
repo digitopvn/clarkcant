@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import { agentsNamedIn, CODING_AGENTS } from "../src/coding-agents/discovery.ts";
-import { branchCalled, branchNamedIn, saysBranch } from "../src/coding-agents/named-branch.ts";
+import { branchCalled, branchNamedIn, rulesOutBranch, saysBranch } from "../src/coding-agents/named-branch.ts";
+import { nameSaidIn, spelledForThem } from "../src/coding-agents/named-symbol.ts";
 
 const HEADS = ["main", "dev", "feature/login-form", "release-1.2", "test", "login"];
 
@@ -25,16 +26,22 @@ describe("the branch a person's words name", () => {
     ["trên nhánh release 1.2", "release-1.2"],
     ["fix the test on dev", "dev"],
     ["on DEV", "dev"],
+    ["trên main, ý tôi là dev", "dev"],
+    ["sửa trên main, ủa không, nhánh dev", "dev"],
+    ["on dev, no, not dev, main", "main"],
+    ["trên dev, không, không phải dev, main", "main"],
+    ["trên dev thay vì main", "dev"],
   ])("“%s” is %s", (said, branch) => {
     expect(branchNamedIn(said, HEADS)).toEqual({ kind: "one", branch });
   });
 
-  it.each(["fix the login test", "fix login on main page", "merge dev into main", "chi nhánh Hà Nội", "review the branch protection rules"])(
+  it.each(["fix the login test", "fix login on main page", "merge dev into main", "chi nhánh Hà Nội", "review the branch protection rules",
+    "không làm trên main", "đừng sửa thẳng trên main", "thay vì main"])(
     "“%s” names none", (said) => {
       expect(branchNamedIn(said, HEADS)).toEqual({ kind: "none" });
     });
 
-  it.each(["trên main hoặc dev", "on main or dev", "trên main, à dev", "trên dev à không phải main"])(
+  it.each(["trên main hoặc dev", "on main or dev", "trên main, à dev", "trên dev à không phải main", "trên main... dev", "trên main à không làm trên dev"])(
     "“%s” could be either, so neither is taken", (said) => {
       expect(branchNamedIn(said, HEADS)).toMatchObject({ kind: "several" });
     });
@@ -49,6 +56,38 @@ describe("the branch a person's words name", () => {
     expect(saysBranch("work on dev, not main", "main", HEADS)).toBe("not-that-one");
     expect(saysBranch("sửa trên dev, không phải main", "main", HEADS)).toBe("not-that-one");
     expect(saysBranch("fix it", "dev", HEADS)).toBe("no");
+    expect(saysBranch("dev thay vì main", "main", HEADS)).toBe("not-that-one");
+    expect(saysBranch("không làm trên main", "main", HEADS)).toBe("not-that-one");
+  });
+
+  it.each([
+    ["không làm trên main", true], ["not on main", true], ["đừng làm trên main", true], ["dev instead of main", true], ["không phải main mà là dev", true],
+    ["fix it, but don't push to main", false], ["đừng gộp vào main", false], ["don't break main", false], ["fix the main page", false], ["on main", false],
+  ])("“%s” rules main out as a place to work: %s", (said, out) => {
+    expect(rulesOutBranch(said, "main", HEADS)).toBe(out);
+  });
+});
+
+describe("the name in the code a person's words say", () => {
+  it.each([
+    ["Giao Claude sửa get user ID trên dev", "getuserid", { as: "get user ID", takenBack: false }],
+    ["sửa get user ID, à không, sign out", "getuserid", { as: "get user ID", takenBack: true }],
+    ["fix get user ID, no wait, sign out", "getuserid", { as: "get user ID", takenBack: true }],
+    ["sửa get user ID, à không, sign out", "signout", { as: "sign out", takenBack: false }],
+    ["sửa get user ID, à không, trên dev", "getuserid", { as: "get user ID", takenBack: false }],
+    ["sửa get user ID, không đổi gì khác", "getuserid", { as: "get user ID", takenBack: false }],
+    ["fix get user ID, I mean getUserID", "getuserid", { as: "getUserID", takenBack: false }],
+    ["fix user id", "user_id", { as: "user id", takenBack: false }],
+    ["fix sign out", "getuserid", undefined],
+  ])("“%s” for %s", (said, folded, found) => {
+    expect(nameSaidIn(said, folded)).toEqual(found);
+  });
+
+  it("is not spelled for them by the call", () => {
+    expect(spelledForThem("Fix getUserId in Atlas", "sửa get user ID")).toBe("getUserId");
+    expect(spelledForThem("Fix getUserId", "fix getUserId")).toBeUndefined();
+    expect(spelledForThem("Fix src/getUserId.ts and signOut", "fix it")).toBeUndefined();
+    expect(spelledForThem("Write it in TypeScript", "viết bằng typescript")).toBeUndefined();
   });
 });
 
@@ -63,6 +102,13 @@ describe("the agent a person's words name", () => {
     ["Have Codex review Claude's changes", ["claude", "codex"]],
     ["Giao Claude à không phải Codex sửa Atlas", ["claude", "codex"]],
     ["ask claudette", []],
+    ["Giao Claude sửa Atlas trên dev, à không, giao Codex", ["codex"]],
+    ["Have Claude fix it. No wait, have Codex do it", ["codex"]],
+    ["Đừng giao Claude, giao Codex", ["codex"]],
+    ["Use Codex instead of Claude", ["codex"]],
+    ["Have Claude fix it on main, no wait, dev, and have Codex review it", ["claude", "codex"]],
+    ["Sao không giao Claude sửa Atlas", ["claude"]],
+    ["Đừng quên nhờ Claude viết bài kiểm thử", ["claude"]],
   ])("“%s”", (said, named) => {
     expect(agentsNamedIn(agents, said).map(({ adapter }) => adapter.spokenNames.at(-1)).sort()).toEqual(named);
   });

@@ -326,10 +326,20 @@ export function resumeInputs(deps: InputIntakeDeps): number {
   return waiting.length;
 }
 
+/** A disk counts the bytes of a name and Vietnamese letters take three, so both are held. What kind of file it is stays. */
+function shortName(name: string): string {
+  const fits = (one: string): boolean => one.length <= 100 && Buffer.byteLength(one) <= 200;
+  if (fits(name)) return name;
+  const extension = extname(name).length <= 10 ? extname(name) : "";
+  const stem = [...name.slice(0, name.length - extension.length)];
+  while (!fits(stem.join("") + extension)) stem.pop();
+  return stem.join("") + extension;
+}
+
 /** A file's own name on this disk: the last part of the name it came with, kept plain. */
 export function plainName(name: string, index: number): string {
-  const cleaned = basename(name.replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^[.\s]+/u, "").slice(0, 100);
-  return `${String(index + 1)}-${cleaned === "" ? `file${extname(name).slice(0, 10)}` : cleaned}`;
+  const cleaned = basename(name.replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^[.\s]+/u, "");
+  return `${String(index + 1)}-${cleaned === "" ? `file${extname(name).slice(0, 10)}` : shortName(cleaned)}`;
 }
 
 /**

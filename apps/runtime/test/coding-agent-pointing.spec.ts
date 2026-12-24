@@ -1,3 +1,6 @@
+import { mkdirSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+
 import { TURN_SCENE_VERSION, workspaceViewSchema, type SceneTarget, type TurnSnapshot } from "@clarkcant/contracts";
 import { allRows, upsertArtifact } from "@clarkcant/storage";
 import { afterEach, beforeEach, describe, expect } from "vitest";
@@ -7,7 +10,7 @@ import { writeBlob } from "../src/blobs.ts";
 import { answerSpokenSentence } from "../src/bootstrap/voice-bootstrap.ts";
 import { createCodingAgentTool } from "../src/coding-agents/tool.ts";
 import { meantByTurn } from "../src/scene-grounding/index.ts";
-import { agentNode, conversationId, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
+import { agentNode, conversationId, git, until, type AgentNode } from "./fixtures/coding-agents/node.ts";
 import { png } from "./fixtures/selected-images.ts";
 
 /**
@@ -126,6 +129,19 @@ describe.skipIf(process.platform === "win32")("what the person pointed at on the
     expect(node.fake.notes("claude", "ran").map(({ said }) => said)).toEqual(["1-Thực đơn.txt"]);
     expect(answers[0]).toContain("could not be handed over: Ý tưởng.");
     expect(answers[0]).toContain("attached or pointed at: Thực đơn.");
+  });
+
+  it("is named as left behind also when the agent waits for the person to choose a name in the code", async () => {
+    mkdirSync(join(node.project, "src"));
+    writeFileSync(join(node.project, "src/other.ts"), "export const getUserID = 2;\n");
+    git(node.project, "add", "src/other.ts");
+    git(node.project, "commit", "-m", "second spelling");
+    const answers = modelCalls({ symbol: "get user ID" });
+    await tell("typed", "Giao Claude sửa get user ID theo mấy cái này", ["idea", "menu"]);
+    await until("the call was made", () => answers.length > 0);
+    expect(answers[0]).toContain("Nothing has started");
+    expect(answers[0]).toContain("could not be handed over: Ý tưởng.");
+    expect(tasks()).toEqual([]);
   });
 
   it("belongs to the one message it was said with, and to nothing the person did not choose", async () => {
