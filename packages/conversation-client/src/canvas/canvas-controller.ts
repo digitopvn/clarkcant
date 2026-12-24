@@ -1,7 +1,10 @@
 import {
   DEFAULT_SCENE_VIEW,
   WORKSPACE_LIMITS,
+  changesCanvas,
+  readingRuns,
   recallSceneItems,
+  type CanvasChangeStep,
   type CanvasPlace,
   type CanvasView,
   type SceneConflict,
@@ -39,8 +42,8 @@ import { boundsOf, clampZoom, fitCamera, intersects, rectOf, revealCamera, zoomA
 import { groupBoxes } from "./group-boxes.ts";
 import { firstWords, groupTitle, itemTitle, recallCandidates } from "./item-names.ts";
 import { chooseLive } from "./live-budget.ts";
-import { readingRuns } from "./reading-runs.ts";
 import { inOrder, selectFromWords } from "./selection.ts";
+import { movedBy } from "./spoken-moves.ts";
 
 const KEY = {
   open: "clarkcant.canvas.open",
@@ -215,7 +218,9 @@ export function createCanvasController(deps: CanvasControllerDeps) {
   };
 
   function say(key: MessageKey, values: Readonly<Record<string, string | number>> = {}, undoable = false, failed = false): string {
-    const text = fill(t(key), values);
+    return tell(fill(t(key), values), undoable, failed);
+  }
+  function tell(text: string, undoable = false, failed = false): string {
     set({ said: { text, count: (state.said?.count ?? 0) + 1, undoable, failed } });
     return text;
   }
@@ -383,11 +388,6 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     scene,
     edit: (change) => edit(change),
     select: (selection) => store?.setView({ selection: [...selection] }),
-    renewed: () => {
-      // They were in front of the person before they were removed, and "back" still leads to them.
-      trail = trail.map(history.nowId);
-      set({ visits: state.visits.map((visit) => ({ ...visit, itemId: history.nowId(visit.itemId) })) });
-    },
     changed: (can) => {
       if (state.undoable !== can.undoable || state.redoable !== can.redoable) set(can);
     },
@@ -412,10 +412,12 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     return done;
   }
 
+  /** What the last edit that could not be sent was answered with, for a request that has to know whether all of it went. */
+  let unsent: string | undefined;
   /** Send an edit. A refusal here is one the person can act on, so it is said; the node's own come back in the review. */
   function edit(change: SceneEdit, options?: { baseRevision?: number }): SceneDispatch {
     const sent = store?.dispatch(change, options) ?? { ok: false as const, code: "NOT_READY" as const, message: "" };
-    if (!sent.ok) say(sent.code === "QUEUE_FULL" ? "canvas.said.queueFull" : sent.code === "NOT_READY" ? "canvas.said.notReady" : "canvas.said.refused");
+    if (!sent.ok) unsent = say(sent.code === "QUEUE_FULL" ? "canvas.said.queueFull" : sent.code === "NOT_READY" ? "canvas.said.notReady" : "canvas.said.refused");
     return sent;
   }
 
@@ -519,14 +521,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   /* ---------------------------------- items ---------------------------------- */
 
-  function add(target: SceneTarget, size: SceneSize, extra: { title?: string; note?: string } = {}, near: ScenePoint = camera()): SceneItemId | undefined {
+  function add(target: SceneTarget, size: SceneSize, extra: { title?: string; note?: string } = {}, near: ScenePoint = camera(), itemId: SceneItemId = newSceneItemId()): SceneItemId | undefined {
     const current = scene();
     if (current === null) return undefined;
     if (current.items.length >= WORKSPACE_LIMITS.itemsPerScene) {
       say("canvas.said.full", { count: WORKSPACE_LIMITS.itemsPerScene });
       return undefined;
     }
-    const itemId = newSceneItemId();
     const as = sizeAt(size);
     const spot = placeAt(freePlace(as, near, current.items));
     if (!edit({ type: "item.add", itemId, target, position: spot, size: as, ...extra }).ok) return undefined;
@@ -574,6 +575,9 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     if (item !== undefined) askFocus(item.itemId);
   }
 
+  /** Where a note about an item goes: right of it, level with its top. */
+  const besideIt = (item: SceneItem): ScenePoint => ({ x: item.position.x + item.size.width + LAYOUT_GAP + NOTE_SIZE.width / 2, y: item.position.y + NOTE_SIZE.height / 2 });
+
   /** A note to write in now: in front of the person, or right beside the item it is about and named after it. */
   function addNote(about?: string): void {
     const item = itemOf(about);
@@ -584,7 +588,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
             { kind: "note" },
             NOTE_SIZE,
             { title: fill(t("canvas.note.about"), { title: firstWords(named(item)) }) },
-            { x: item.position.x + item.size.width + LAYOUT_GAP + NOTE_SIZE.width / 2, y: item.position.y + NOTE_SIZE.height / 2 },
+            besideIt(item),
           );
     if (itemId === undefined) return;
     // A list has no place to write in, so there the note opens on its own.
@@ -629,8 +633,16 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       return draft === undefined ? item : { ...item, note: draft.text.trim() === "" ? null : draft.text };
     });
     const title = named(first);
-    for (const item of items) if (!edit({ type: "item.remove", itemId: item.itemId }).ok) return false;
+    const kept = items.findIndex((item) => !edit({ type: "item.remove", itemId: item.itemId }).ok);
+    if (kept !== -1) {
+      // Those that did go can be taken back like any others.
+      dropNotes(items.slice(0, kept).map((item) => item.itemId));
+      if (kept > 0) history.record({ kind: "removed", items: written.slice(0, kept), titles });
+      return false;
+    }
     dropNotes([...gone]);
+    // Brought back, it is on the canvas again. It does not open by itself.
+    if (gone.has(store?.getState().view.focusItemId ?? "")) store?.setView({ focusItemId: null });
     history.record({ kind: "removed", items: written, titles });
     const last = Math.max(...items.map((item) => before.indexOf(item.itemId)));
     const next = before.slice(last + 1).find((id) => !gone.has(id)) ?? before.slice(0, last).reverse().find((id) => !gone.has(id));
@@ -640,13 +652,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     return true;
   }
 
-  function group(itemIds: readonly string[], { rename = true }: { rename?: boolean } = {}): boolean {
+  function group(itemIds: readonly string[], { rename = true, title }: { rename?: boolean; title?: string | undefined } = {}): boolean {
     const items = chosenItems(itemIds);
     if (items.length === 0) return false;
     const groupId = newSceneGroupId();
     const members = items.map((item) => ({ itemId: item.itemId, groupId: item.groupId }));
-    const titles = titlesOf(scene());
-    if (!edit({ type: "item.group", groupId, itemIds: items.map((item) => item.itemId) }).ok) return false;
+    const titles = { ...titlesOf(scene()), ...(title === undefined ? {} : { [groupId]: title }) };
+    if (!edit({ type: "item.group", groupId, itemIds: items.map((item) => item.itemId), ...(title === undefined ? {} : { title }) }).ok) return false;
     history.record({ kind: "grouped", groupId, members, titles });
     say("canvas.said.grouped", { count: items.length }, true);
     if (rename) set({ renaming: { kind: "group", id: groupId } });
@@ -665,36 +677,41 @@ export function createCanvasController(deps: CanvasControllerDeps) {
   }
 
   /** `typed` is `undefined` when the name stays. `byKey`: the keyboard goes back to what was named. */
-  function rename(kind: "item" | "group", id: string, typed: string | undefined, byKey = false): void {
+  function rename(kind: "item" | "group", id: string, typed: string | undefined, byKey = false): boolean {
     set({ renaming: undefined });
     if (byKey) askFocus(id, kind);
-    if (typed === undefined) return;
+    if (typed === undefined) return false;
     const title = typed.trim().slice(0, 200) || null;
     const item = kind === "item" ? itemOf(id) : undefined;
     const held = kind === "group" ? scene()?.groups.find((entry) => entry.groupId === id) : undefined;
     const before = item?.title ?? held?.title ?? null;
-    if ((item === undefined && held === undefined) || before === title) return;
+    if ((item === undefined && held === undefined) || before === title) return false;
     const change: SceneEdit | undefined =
       item !== undefined ? { type: "item.rename", itemId: item.itemId, title } : held !== undefined ? { type: "group.rename", groupId: held.groupId, title } : undefined;
-    if (change === undefined || !edit(change).ok) return;
+    if (change === undefined || !edit(change).ok) return false;
     history.record({ kind: "renamed", of: kind, id, from: before, to: title });
     say("canvas.said.renamed", {}, true);
+    return true;
   }
 
-  function pin(itemIds: readonly string[], pinned: boolean): void {
+  function pin(itemIds: readonly string[], pinned: boolean): boolean {
     const items = chosenItems(itemIds).filter((item) => item.pinned !== pinned);
     const [first] = items;
-    if (first === undefined) return;
+    if (first === undefined) return false;
     const sent = items.filter((item) => edit({ type: "item.pin", itemId: item.itemId, pinned }).ok);
-    if (sent.length === 0) return;
+    if (sent.length === 0) return false;
     history.record({ kind: "pinned", itemIds: sent.map((item) => item.itemId), pinned });
     say(pinned ? "canvas.said.pinned" : "canvas.said.unpinned", { title: named(first) }, true);
+    return true;
   }
 
-  function raise(itemId: string, to: "front" | "back"): void {
+  function raise(itemId: string, to: "front" | "back"): boolean {
     const item = itemOf(itemId);
-    if (item === undefined || (scene()?.items.at(to === "front" ? -1 : 0))?.itemId === itemId) return;
-    edit({ type: "item.reorder", itemId: item.itemId, to });
+    if (item === undefined) return false;
+    const past = history.past(item.itemId, to);
+    if (past.length === 0 || !edit({ type: "item.reorder", itemId: item.itemId, to }).ok) return false;
+    history.record({ kind: "reordered", itemId: item.itemId, to, past });
+    return true;
   }
 
   /* ---------------------------------- choosing ---------------------------------- */
@@ -900,6 +917,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         return state.said?.text;
       case "canvas.view":
         return changeView(intent.canvasView ?? "in");
+      case "canvas.change":
+        return change(intent.canvasSteps ?? [], nothing);
       case "canvas.back": {
         const item = back();
         if (item !== undefined) return say("canvas.said.focused", { title: named(item) });
@@ -909,6 +928,148 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         return say("canvas.said.backToAll");
       }
     }
+  }
+
+  /* ---------------------------------- several things asked for at once ---------------------------------- */
+
+  /** What one step did, in words, or nothing when everything was that way already. */
+  function carryOut(step: CanvasChangeStep): string | undefined {
+    const did = (key: MessageKey, values: Readonly<Record<string, string | number>> = {}): string => fill(t(key), values);
+    /** The one thing by its name, or how many there are. Named before anything is done to it. */
+    const things = "items" in step ? chosenItems(step.items) : [];
+    const title = things[0] === undefined ? "" : firstWords(named(things[0]));
+    const told = (what: "select" | "remove" | "move" | "larger" | "smaller" | "pin" | "unpin" | "front" | "back", changed: boolean, where = ""): string | undefined =>
+      changed ? did(`canvas.change.${what}.${things.length === 1 ? "one" : "many"}`, { title, count: things.length, where }) : undefined;
+    const others = (itemIds: readonly string[]) => shown().filter((item) => !itemIds.includes(item.itemId)).map(rectOf);
+    /** Where things stand is only seen with nothing open over them. */
+    const onCanvas = (): void => {
+      if (state.store?.view.focusItemId != null) store?.setView({ focusItemId: null });
+    };
+    switch (step.do) {
+      case "open": {
+        const item = itemOf(step.item);
+        return item !== undefined && focus(item.itemId) ? did("canvas.change.open", { title: firstWords(named(item)) }) : undefined;
+      }
+      case "view":
+        if (step.view === "all") overview();
+        else changeView(step.view);
+        return did(`canvas.change.view.${step.view}`);
+      case "select":
+        onCanvas();
+        select(step.items, { bulk: true });
+        return told("select", true);
+      case "remove":
+        return told("remove", remove(step.items));
+      case "move": {
+        onCanvas();
+        const other = itemOf(step.beside);
+        const by = movedBy(things.map(rectOf), others(step.items), { ...step, beside: other === undefined ? undefined : rectOf(other) });
+        const moved = place(things.map((item) => ({ item, position: { x: item.position.x + by.x, y: item.position.y + by.y } })), "canvas.said.movedMany");
+        if (moved) reveal(things[0]?.itemId ?? "");
+        return told("move", moved, other === undefined ? did(`canvas.change.to.${step.to ?? "right"}`) : did("canvas.change.to.beside", { other: firstWords(named(other)) }));
+      }
+      case "size": {
+        onCanvas();
+        // Away from their shared corner, so that things made larger together do not end up over each other.
+        const corner = boundsOf(things.map(rectOf)) ?? { x: 0, y: 0 };
+        const along = (from: number, at: number): number => from + (at - from) * step.times;
+        const sized = place(things.map((item) => ({
+          item,
+          position: { x: along(corner.x, item.position.x), y: along(corner.y, item.position.y) },
+          size: { width: item.size.width * step.times, height: item.size.height * step.times },
+        })), "canvas.said.movedMany");
+        // One that grew over its neighbours is on top of them, as it is when a hand does it.
+        if (sized && step.times > 1) for (const item of things) raise(item.itemId, "front");
+        if (sized) reveal(things[0]?.itemId ?? "");
+        return told(step.times > 1 ? "larger" : "smaller", sized);
+      }
+      case "front":
+      case "back": {
+        onCanvas();
+        // The one that ends up outermost goes last, so they stay over one another as they were.
+        const wanted = shown().filter((item) => step.items.includes(item.itemId));
+        const ordered = step.do === "front" ? wanted : [...wanted].reverse();
+        // Already there as a block: moving them one by one would only shuffle the steps to take back.
+        const block = step.do === "front" ? shown().slice(-wanted.length) : shown().slice(0, wanted.length);
+        const moved = !block.every((item) => step.items.includes(item.itemId)) && ordered.map((item) => raise(item.itemId, step.do as "front" | "back")).some(Boolean);
+        return told(step.do, moved);
+      }
+      case "pin":
+      case "unpin":
+        return told(step.do, pin(step.items, step.do === "pin"));
+      case "rename": {
+        const group = scene()?.groups.find((entry) => entry.groupId === step.item);
+        const item = itemOf(step.item);
+        const before = group !== undefined ? groupTitle(group, t) : item === undefined ? "" : firstWords(named(item));
+        return rename(group === undefined ? "item" : "group", step.item, step.name) ? did("canvas.change.rename", { before, title: firstWords(step.name) }) : undefined;
+      }
+      case "note": {
+        onCanvas();
+        const about = itemOf(step.beside);
+        const extra = { note: step.text, ...(step.name === undefined ? {} : { title: step.name }) };
+        return add({ kind: "note" }, NOTE_SIZE, extra, about === undefined ? camera() : besideIt(about), step.item) === undefined ? undefined : did("canvas.change.note");
+      }
+      case "group": {
+        onCanvas();
+        const grouped = group(step.items, { rename: false, title: step.name });
+        return grouped ? did(step.name === undefined ? "canvas.change.group" : "canvas.change.group.named", { count: things.length, title: firstWords(step.name ?? "") }) : undefined;
+      }
+      case "ungroup": {
+        const count = things.filter((item) => item.groupId !== null).length;
+        return ungroup(step.items) ? did("canvas.change.ungroup", { count }) : undefined;
+      }
+      case "arrange":
+        onCanvas();
+        return arrange() ? did("canvas.change.arrange") : undefined;
+    }
+  }
+
+  /**
+   * Everything one request asked for, in order: checked whole before any of it is done, one step to take back, and one
+   * sentence about all of it. When a part cannot be sent after all, what was done before it goes back.
+   */
+  function change(steps: readonly CanvasChangeStep[], nothing: (key: MessageKey) => never): string {
+    const there = new Set((scene()?.items ?? []).map((item) => item.itemId as string));
+    const groups = new Set((scene()?.groups ?? []).map((entry) => entry.groupId as string));
+    for (const step of steps) {
+      const ids = [...("items" in step ? step.items : []), ...("item" in step && step.do !== "note" ? [step.item] : []), ...("beside" in step && step.beside !== undefined ? [step.beside] : [])];
+      // The node has just checked them. One this screen does not hold yet is not quietly left out.
+      if (ids.some((id) => !there.has(id) && !groups.has(id))) return nothing("canvas.problem.notFound");
+      if (step.do === "note") there.add(step.item);
+    }
+    if (there.size > WORKSPACE_LIMITS.itemsPerScene) throw new Error(say("canvas.said.full", { count: WORKSPACE_LIMITS.itemsPerScene }));
+    unsent = undefined;
+    const did: string[] = [];
+    let unseen: string | undefined;
+    const step = history.asOne(() => {
+      for (const next of steps) {
+        try {
+          const told = carryOut(next);
+          if (told !== undefined) did.push(told);
+        } catch (cause) {
+          // There is nothing more to see that way. It changes nothing, so the rest is still what was asked for.
+          unseen = cause instanceof Error ? cause.message : undefined;
+        }
+        if (unsent !== undefined) return;
+      }
+    });
+    if (unsent !== undefined) {
+      const why = unsent;
+      if (step !== undefined) history.undoStep(step);
+      throw new Error(why);
+    }
+    if (did.length === 0) {
+      if (unseen !== undefined) throw new Error(unseen);
+      return say("canvas.change.same");
+    }
+    const listed = did.length === 1 ? (did[0] ?? "") : `${did.slice(0, -1).join(", ")}${t("canvas.change.and")}${did.at(-1) ?? ""}`;
+    const done = fill(t("canvas.change.done"), { did: listed.length > 1_200 ? fill(t("canvas.change.several"), { count: did.length }) : listed });
+    const undoable = step !== undefined && steps.some(changesCanvas);
+    const back = undoable ? t(steps.every((next) => next.do === "remove" || !changesCanvas(next)) ? "canvas.change.undoRemoval" : "canvas.change.undo") : undefined;
+    // The sentence goes back to Clark, whose reply says it. Here there is only the way back, so nothing is said twice.
+    if (step === undefined) set({ said: undefined });
+    else say("canvas.change.ok", {}, true);
+    return [done, unseen, back].filter((part) => part !== undefined).join(" ");
   }
 
   /** Something in the conversation, put on the canvas and shown there: what the button beside it does. */
@@ -1033,6 +1194,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     swap,
     neighbour,
     raise,
+    /** Everything `act` does to the canvas is one step to take back. */
+    asOne: (act: () => void): void => void history.asOne(act),
     arrange,
     undo,
     redo,

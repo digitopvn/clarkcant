@@ -69,6 +69,8 @@ import {
   upsertGrant,
 } from "@clarkcant/storage";
 
+import { touchesClarkData } from "./clark-data-folder.ts";
+
 import { repositoryBindingRefusal, triggerBrief } from "./automation-service.ts";
 import { hostText, type HostText } from "./host-text.ts";
 import { peerName, workOf } from "./machine-names.ts";
@@ -101,7 +103,8 @@ export interface DelegationDeps {
   newId: (prefix: string) => string;
 }
 
-function confirmedPeer(db: Database, peerNodeId: string): boolean {
+/** Whether a machine is paired with this one and a person here confirmed it. */
+export function confirmedPeer(db: Database, peerNodeId: string): boolean {
   const peer = getPeer(db, peerNodeId);
   return peer !== undefined && peer.trustedAt !== null && peer.revokedAt === null;
 }
@@ -818,6 +821,8 @@ export function receiveRevoke(
 }
 
 export interface DelegateReceiveDeps extends DelegationDeps {
+  /** This node's data folder. A hand-over that would reach it is refused, whatever was allowed before. */
+  dataDir: string;
   /** The `origin` remote of a clone here, for the same repository check a local automation has. */
   readRemote: (path: string) => string | undefined;
   /** Hand an acknowledged task to this node's dispatcher. Called after the envelope is recorded. */
@@ -912,6 +917,11 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
   }
   const resources = localResources(brief.resources, effective);
   if (!resources.ok) return refuse(deps, peer, taskId, resources.reason, "DATA_ELSEWHERE");
+  const own = resources.resources.find(({ path }) => touchesClarkData(path, deps.dataDir));
+  if (own !== undefined) {
+    deps.tell(deps.say.delegation.holdsClarkData(own.path), about, allowance.conversationId);
+    return refuse(deps, peer, taskId, `${own.path}: no machine is let into the folder of this node's own data`, "DATA_ELSEWHERE");
+  }
   const capabilityRef = automationCapabilityFor({ kind: "task", goal: brief.goal, resources: resources.resources, allowedCategories: [] });
   // A build from before routing always sends `internal`; a class this node cannot read is taken as the most sensitive.
   const declared = dataClassSchema.safeParse(envelope.payload["dataClass"]);

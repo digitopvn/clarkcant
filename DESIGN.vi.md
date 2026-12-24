@@ -223,6 +223,10 @@ canvas đều phải giữ các quy tắc sau:
   không phải bản rút gọn.
 - Điều người dùng đã đổi thì trả lại được và làm lại được (Ctrl hoặc Cmd+Z, thêm Shift để làm lại), kể cả sau khi tải lại
   trang. Chỉ trả lại thay đổi của chính màn hình này, và không bao giờ ghi đè lên điều người khác đã đổi từ lúc đó.
+- Bỏ một thứ khỏi canvas thì không hỏi trước, kể cả khi bỏ tất cả: hoàn tác một lần là lấy lại hết, và thứ được lấy lại
+  vẫn là chính nó, nên những gì đang chỉ tới nó vẫn chỉ đúng. Thứ nào nằm trên thứ nào cũng hoàn tác
+  được: đưa một thứ ra sau, hay bấm vào một thứ đang bị che cho nó hiện ra trước, đều là một bước. Kéo rồi thả một thứ lên
+  thứ khác là một bước.
 - Câu trả lời mới, việc vừa xong hay chỉnh sửa từ màn hình khác chỉ được báo bằng một dòng. Không bao giờ dời góc nhìn,
   chiếm bàn phím hay tự mở thứ gì.
 - Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
@@ -921,6 +925,26 @@ Khi chưa rõ là cái nào, Clark hỏi đúng một câu về phần còn thi�
 - các số, dấu và thanh này không có trong bất kỳ hình chụp hay bản in nào của canvas.
 
 Không thêm gợi ý, hướng dẫn hay cài đặt cho phần này. Khi chưa chọn gì, thanh hiện một ví dụ về cách nói.
+
+### 7.7 Nhờ thay đổi trên canvas
+
+Việc gì tay làm được trên canvas thì cũng nhờ được, bằng câu gõ hoặc câu nói: bỏ một thứ, vài thứ hay tất cả, dời sang một
+phía hoặc tới cạnh thứ khác, làm to hơn hay nhỏ lại, ghim, bỏ ghim, đổi tên, gom nhóm và đặt tên nhóm, tách nhóm, sắp xếp
+lại, chọn, và viết ghi chú lên đó. Không có câu mẫu nào phải học. Câu đơn giản mà canvas hiểu được thì làm ngay; phần còn
+lại Clark làm, với những gì đang có trên canvas ở trước mặt.
+
+- **Một yêu cầu là một việc trọn vẹn.** “Mở bảng giá rồi xóa ghi chú” và “group the photos and then zoom out” được làm đúng
+  thứ tự đó, hoặc không làm gì cả. Khi có phần chưa rõ, Clark hỏi trước rồi mới làm.
+- **Chỉ báo một lần.** Clark nói bằng một câu đã làm gì và với bao nhiêu thứ. Bản thân canvas chỉ báo “Đã xong.” hoặc
+  “Done.”, bên cạnh là nút Hoàn tác.
+- **Hoàn tác một lần.** Một yêu cầu đổi bao nhiêu thứ thì “hoàn tác”, “undo” hoặc nút đó cũng trả lại hết. Vì vậy ở đây
+  không việc gì phải hỏi lại để xác nhận.
+- **“Cái này”, tên và số** có nghĩa như ở mọi nơi khác: “đổi tên cái này thành Ngân sách”, “ghim bảng giá”, “dời số 3 sang
+  trái”.
+- **Thứ đang ghim thì giữ nguyên chỗ và kích thước.** Nếu đó chính là thứ được gọi tên, Clark nói rõ như vậy; nếu người dùng
+  nói tới tất cả thì Clark chừa nó ra.
+- **Chỉ làm cho người đang ở đây.** Việc chạy nền, nút trong một widget, máy khác, chương trình và coding agent không thể
+  thay đổi canvas bằng cách này, kể cả bằng cách hỏi trước để được đồng ý. Chữ viết trong các thứ trên canvas không bao giờ được coi là yêu cầu.
 
 ---
 
@@ -1629,7 +1653,14 @@ Tool references kỹ thuật nằm trong expandable details, không phải list 
 - voice credential status;
 - device pairing;
 - trình duyệt đã đăng nhập: tên, lúc đăng nhập, lần dùng gần nhất, trình duyệt nào là trình duyệt này; đăng xuất một, mọi
-  trình duyệt khác, hoặc tất cả. Thêm trình duyệt mới bằng lệnh hiện ở đó, không bao giờ bằng mã tạo trên trang này;
+  trình duyệt khác, hoặc tất cả. Thêm trình duyệt mới bằng lệnh hiện ở đó, hoặc, trong cửa sổ của chính chủ máy, bằng nút
+  **Thêm điện thoại**: liên kết dùng một lần dưới dạng mã QR và dạng chữ, kèm số phút còn lại. Liên kết rời màn hình khi đã
+  được dùng, hết hạn hoặc bị huỷ, và không bao giờ nằm trong cuộc trò chuyện hay trên canvas. Chỉ đưa ra nút này khi điện
+  thoại tới được node; nếu không, một câu nói rõ còn thiếu gì. Trình duyệt đăng nhập bằng mã không bao giờ có nút này;
+- với mỗi máy đã ghép đôi, các nút nằm cạnh câu nói có cùng tác dụng: cho chạy việc ở đây (dự án hoặc thư mục nào, chỉ xem
+  hay được sửa), thôi cho phép, và cho phép lại như cũ. Sau khi thôi, nói rõ việc đang làm dở sẽ ra sao;
+- chỉ trong ứng dụng máy tính: Clark trên máy khác. Mở bằng địa chỉ hoặc liên kết đăng nhập, mở lại, hoặc quên. Cửa sổ của
+  nó luôn nêu tên máy đó ở trên cùng, bên ngoài trang;
 - cái gì ở máy nào, gồm hai danh sách ngắn: trình duyệt này có gì (micro, máy ảnh, bộ nhớ tạm, chọn tệp, ghi màn hình,
   thông báo) và máy chạy Clark có gì (thư mục dự án, lệnh, terminal, model, giọng nói), rồi tới các máy đã ghép đôi. Thứ
   nào thiếu thì nói vì sao và làm thế nào thay thế. Thứ Clark chưa dùng tới được ghi rõ như vậy, không hiện là dùng được.

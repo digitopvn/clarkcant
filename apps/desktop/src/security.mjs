@@ -90,6 +90,13 @@ export const IPC_CHANNELS = Object.freeze([
   "desktop:contextCaptureRegion",
   "desktop:contextPickRegion",
   "desktop:contextStop",
+  /*
+   * Clark on another computer, in a window of its own (`other-homes.mjs`). The page names an address and nothing else:
+   * what may be opened, and with what, is decided in the main process, and the window it opens has no bridge to answer on.
+   */
+  "desktop:otherHomes",
+  "desktop:openOtherHome",
+  "desktop:forgetOtherHome",
   "detached:perform.report",
   "detached:bootstrap",
   "detached:composition.read",
@@ -359,8 +366,12 @@ export function createWindowOptions(preloadPath) {
   if (typeof preloadPath !== "string" || preloadPath.length === 0) {
     throw new Error("createWindowOptions needs an absolute preload path");
   }
+  return { preload: preloadPath, ...isolatedPreferences() };
+}
+
+/** The same posture without a preload, for a document that is given nothing of this computer at all. */
+export function isolatedPreferences() {
   return {
-    preload: preloadPath,
     nodeIntegration: false,
     nodeIntegrationInWorker: false,
     nodeIntegrationInSubFrames: false,

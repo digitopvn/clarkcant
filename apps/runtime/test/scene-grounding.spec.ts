@@ -4,7 +4,7 @@ import type { RecallCandidate, SceneSnapshot, TurnSnapshot, TurnThing } from "@c
 
 import { groundSentence, targetsForClark, type Grounded, type GroundingDeps } from "../src/scene-grounding/ground.ts";
 import { asksForNothing } from "../src/scene-grounding/remarks.ts";
-import { dropTargetQuestion, takeDone, targetAsked } from "../src/scene-grounding/questions.ts";
+import { dropTargetQuestion, keepDone, takeDone, targetAsked } from "../src/scene-grounding/questions.ts";
 import type { TurnEvidence } from "../src/scene-grounding/resolve.ts";
 
 /** Which thing a sentence means is fixed by what was on the screen when it began, and checked against what is there now. */
@@ -247,6 +247,13 @@ describe("what is said right after something was done", () => {
       expect(say("à nhầm", { ...second, snapshot: { ...second.snapshot, clientId: "page_2", surface } }), surface).toMatchObject({ kind: "say", say: expect.stringContaining("màn hình kia") });
       expect(say("à nhầm", after("sea")), surface).toMatchObject({ kind: "intent", intent: { kind: "canvas.undo" } });
     }
+  });
+
+  it("tells a second screen the same about what Clark itself changed on the other one", () => {
+    keepDone(TALK, { verb: "change", clientId: "page_1" }, clock);
+    const second = seen(TWO);
+    expect(say("à nhầm", { ...second, snapshot: { ...second.snapshot, clientId: "page_2" } })).toMatchObject({ kind: "say", say: expect.stringContaining("màn hình kia") });
+    expect(say("à nhầm", seen(TWO))).toMatchObject({ kind: "intent", intent: { kind: "canvas.undo" } });
   });
 
   it("asks for the last removal, and not for the last change, when what was removed is wanted back", () => {

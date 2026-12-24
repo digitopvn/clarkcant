@@ -3,8 +3,8 @@ import { aboutPictures } from "./capture-about.ts";
 import { foldRecallText, readRecallQuery } from "./scene-recall.ts";
 import { foldForNumbers, onlyNaming, readPlaces, spellOutNumbers } from "./spoken-places.ts";
 import {
-  ALL_OF, ARTICLES, ASKED_LAST, BEFORE, BEFORE_FIRST, BESIDE, BRINGING_BACK, CLASSIFIERS, CORRECTED, CORRECTED_BY, ENDS_FIRST, ENDS_LAST, ENGLISH_PLACE, HESITATIONS, IT, JOINS, JUST_DONE, LARGEST, LARGEST_FIRST, LEFT_ASIDE, MANY,
-  NTH_AFTER, NTH_FIRST, OF_IT, OTHER_VERBS, PLACED_FIRST, PLACES, POINTING, POINTING_FIRST, POLITE_AFTER, POLITE_BEFORE, RATHER, REFUSING, REMAINING, SMALLEST, SMALLEST_FIRST, SPOKEN_TO, TIMES, UNDOING, VERBS, VERBS_AROUND, WITHDRAWN,
+  ALL_OF, ARTICLES, ASKED_LAST, BEFORE, BEFORE_FIRST, BESIDE, BRINGING_BACK, CLASSIFIERS, CORRECTED, CORRECTED_BY, ENDS_FIRST, ENDS_LAST, ENGLISH_PLACE, HANDLING, HESITATIONS, IN_HAND, IT, JOINS, JUST_DONE, LARGEST, LARGEST_FIRST, LEFT_ASIDE, MAKING, MANY,
+  NTH_AFTER, NTH_FIRST, OF_IT, OTHER_VERBS, PLACED_FIRST, PLACES, POINTING, POINTING_FIRST, POLITE_AFTER, POLITE_BEFORE, RATHER, REFUSING, REMAINING, SIZES, SMALLEST, SMALLEST_FIRST, SPOKEN_TO, TIMES, UNDOING, VERBS, VERBS_AROUND, WITHDRAWN,
 } from "./turn-phrases.ts";
 import { phrases, same, taken, tokensOf, type Token } from "./word-tokens.ts";
 
@@ -71,6 +71,8 @@ function countAt(tokens: readonly Token[], at: number): number | null | undefine
   if (token === undefined) return undefined;
   if (MANY.some((word) => same(token, word))) return null;
   if (same(token, "both")) return 2;
+  // "Đổi tên cái này": a name, though without its mark it is written like the English number.
+  if (token.folded === "ten" && (token.word !== "ten" || ["doi", "dat", "lai"].includes(tokens[at - 1]?.folded ?? ""))) return undefined;
   const number = isClassifier(token) ? undefined : readPlaces(token.folded);
   return number?.length === 1 && (number[0] ?? 0) <= 20 ? number[0] : undefined;
 }
@@ -508,7 +510,17 @@ export function readTurnCorrections(text: string, verb: TurnVerb): TurnWords[] {
 export function readTurnWords(text: string): TurnWords | undefined {
   if (text.length > 600) return undefined;
   const said = readOrder(tokensOf(text), false);
-  return said?.verb != null ? said : (verbFirst(text).map((tokens) => readOrder(tokens, false)).find((read) => read?.verb != null) ?? said);
+  return said?.verb != null ? said : (verbFirst(text).map((tokens) => readOrder(tokens, false)).find((read) => read?.verb != null) ?? said ?? inHand(tokensOf(text)));
+}
+
+/** "Dời nó sang trái", "rename this to Budget", "làm chúng to hơn": Clark's to do, and about the things in hand. */
+function inHand(tokens: readonly Token[]): TurnWords | undefined {
+  const start = pastLead(tokens);
+  const handled = taken(tokens, start, HANDLING);
+  const at = start + (handled || taken(tokens, start, MAKING));
+  const [held] = IN_HAND.map(({ count, among }) => ({ count, length: taken(tokens, at, among) })).sort((a, b) => b.length - a.length);
+  if (at === start || held === undefined || held.length === 0 || (handled === 0 && taken(tokens, at + held.length, SIZES) === 0)) return undefined;
+  return { references: [{ by: "this", place: null, count: held.count, named: "", part: null }], verb: null };
 }
 
 /**

@@ -428,6 +428,11 @@ export interface TaskDispatcher {
   runningEdits?(conversationId: string): readonly RunningEdit[];
   /** Coding agents working for this conversation now, each reachable only through its own run. */
   runningAgents?(conversationId: string): readonly RunningAgent[];
+  /**
+   * The last line an agent at work on this task wrote, for a screen to quote beside its name. It is that agent's text:
+   * kept out of `work()`, so that nothing a model reads or a voice says takes it for the node's own.
+   */
+  agentWords?(taskId: string): { agent: string; words: string } | undefined;
   /** The owner's answer to something a running agent asked. Undefined when the approval is not such a question. */
   decideAgentRequest?(input: Parameters<AgentRequests["decide"]>[0]): AgentRequestDecision | undefined;
   runningCount(): number;
@@ -2083,6 +2088,11 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
     runningAgents(conversationId) {
       return [...liveChildren.values()].flatMap(({ agent }) =>
         !closing && agent?.conversationId === conversationId && !stopping.has(agent.taskId) ? [agent] : []);
+    },
+    agentWords(taskId) {
+      const agent = stopping.has(taskId) ? undefined : [...liveChildren.values()].find((child) => child.agent?.taskId === taskId)?.agent;
+      const words = agent?.lastWords();
+      return agent === undefined || words === undefined ? undefined : { agent: agent.name, words };
     },
     decideAgentRequest: (input) => agentRequests.decide(input),
     work() {

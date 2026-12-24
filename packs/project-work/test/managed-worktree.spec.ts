@@ -845,9 +845,9 @@ describe("the patch for one observed file edit", () => {
     const result = await checkSelectedFileDiff(run, target, now);
     expect(result.status).toBe("available");
     if (result.status === "available") expect(Buffer.byteLength(result.patch)).toBe(limit);
-    for (const bytes of ["x" + exact, Buffer.from([0, 1, 2]), Buffer.from([0xff, 10])]) {
+    for (const [bytes, why] of [["x" + exact, "too-large"], [Buffer.from([0, 1, 2]), "not-text"], [Buffer.from([0xff, 10]), "not-text"]] as const) {
       writeFileSync(file, bytes);
-      expect(await checkSelectedFileDiff(run, target, now)).toEqual({ status: "unavailable" });
+      expect(await checkSelectedFileDiff(run, target, now)).toEqual({ status: "unavailable", unreadable: { why } });
     }
   });
 });

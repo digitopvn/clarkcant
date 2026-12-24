@@ -2443,6 +2443,33 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 58,
+    name: "task_follow_ups",
+    // An older build never reads this table: work that waits simply does not start there. What it deletes takes these
+    // rows along by itself, so nobody's words stay behind.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- Work that starts once another piece of work has succeeded, under the id its task will have. The task itself is
+        -- made only then, because what the first one made is part of it.
+        CREATE TABLE task_follow_ups (
+          task_id          TEXT PRIMARY KEY,
+          after_task_id    TEXT NOT NULL CHECK (after_task_id <> task_id),
+          node_id          TEXT NOT NULL,
+          conversation_id  TEXT NOT NULL REFERENCES conversations(conversation_id) ON DELETE CASCADE,
+          state            TEXT NOT NULL CHECK (state IN ('waiting', 'held', 'started', 'dropped')),
+          -- Why the first one did not let it start, as a code. Only for one that is held.
+          reason           TEXT,
+          request          TEXT NOT NULL,
+          created_at       TEXT NOT NULL,
+          updated_at       TEXT NOT NULL
+        );
+        CREATE INDEX idx_task_follow_ups_after ON task_follow_ups(after_task_id);
+        CREATE INDEX idx_task_follow_ups_conversation ON task_follow_ups(conversation_id);
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

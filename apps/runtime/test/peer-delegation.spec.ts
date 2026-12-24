@@ -36,6 +36,7 @@ import {
   revokeGrant,
 } from "@clarkcant/storage";
 
+import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { createAutomationTools } from "../src/automation-tools.ts";
 import { startAutomationService } from "../src/automation-service.ts";
 import { blobPathForDigest, readBlob } from "../src/blobs.ts";
@@ -71,6 +72,7 @@ afterEach(async () => {
   watched.splice(0);
   for (const child of workers.splice(0)) if (child.exitCode === null && child.signalCode === null) child.kill();
   await nodes.stopAll();
+  for (const directory of work.splice(0)) await removeTestDirectory(directory);
 });
 
 /** The worker processes the stoppable runner started, so a test can see they ended and none outlives it. */
@@ -121,7 +123,9 @@ async function startClark(
 ): Promise<Clark> {
   let root = "";
   const node = await nodes.start(label, (services) => {
-    root = join(services.runtime.dataDir, "work");
+    // Beside the data folder, not in it: no other machine is let into that one.
+    root = `${services.runtime.dataDir}-work`;
+    work.push(root);
     mkdirSync(root, { recursive: true });
     services.automation = startAutomationService(services, { intervalMs: 3_600_000 });
     services.peerDelivery = startPeerDelivery(
@@ -187,6 +191,7 @@ function tools(node: Clark, conversationId: string) {
     now: () => new Date().toISOString() as Instant,
     newId: node.services.conductor.newId,
     ownedRoots: () => [node.root],
+    dataDir: node.services.runtime.dataDir,
     kick: () => node.services.automation?.kick(),
     kickDelivery: () => node.services.peerDelivery?.kick(),
     fingerprint: identityOf(node).fingerprint,
@@ -230,6 +235,8 @@ function tasksOn(node: LiveNode): TaskRecord[] {
 
 /** The nodes of the running test, for what a timeout says. */
 const watched: LiveNode[] = [];
+/** The folders work runs in, to remove with the nodes. */
+const work: string[] = [];
 
 function state(node: LiveNode): string {
   const { db } = node.services.runtime;

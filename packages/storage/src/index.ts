@@ -13,3 +13,5 @@ export * from "./secrets.ts";
 export * from "./audit.ts";
 export * from "./backup.ts";
 export * from "./data-folder-backup.ts";
+export * from "./update-backup.ts";
+export * from "./data-folder-access.ts";
