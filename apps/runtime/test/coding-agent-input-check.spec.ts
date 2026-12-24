@@ -47,6 +47,16 @@ describe("a text that is to be handed to a coding agent", () => {
     expect(await check(Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`password = "${KEY}"`, "utf16le")]))).toBe("SECRET");
   });
 
+  it("is a text also with empty bytes in it: a log that was cut short, or two-byte text without its mark", async () => {
+    const line = `Khóa nằm ở đây, trong tệp cấu hình này: ${KEY}\n`;
+    expect(await check(Buffer.concat([Buffer.alloc(4_096), Buffer.from(line)]))).toBe("SECRET");
+    expect(await check(Buffer.concat([Buffer.from(filler(1_000)), Buffer.alloc(1), Buffer.from(line)]))).toBe("SECRET");
+    expect(await check(Buffer.from(line, "utf16le"))).toBe("SECRET");
+    expect(await check(Buffer.from(line, "utf16le").swap16())).toBe("SECRET");
+    // A character cut in two where the first look ends does not make it something else.
+    expect(await check(Buffer.concat([Buffer.alloc(1), Buffer.from("ở".repeat(TEXT_PIECE.bytes)), Buffer.from(line)]))).toBe("SECRET");
+  });
+
   it("lets other work go on between the pieces, and stops when the run is stopped", async () => {
     const long = Buffer.from(filler(8 * TEXT_PIECE.bytes));
     let turns = 0;

@@ -274,6 +274,30 @@ test("the photo's microphone asks first, holds the talk while it is on, and lets
   await expect(phone.page.locator("[data-voice-end]")).toBeVisible({ timeout: 15_000 });
 });
 
+test("a photo closed right after its microphone was pressed opens no conversation instead", async ({ browser }) => {
+  const home = await ownNode("photo closed");
+  const desktop = await open(browser, home, "desktop");
+  await send(desktop.page, SHORT);
+  await expect(desktop.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  await desktop.page.locator("[data-attachment-input]").setInputFiles({ name: "quan-ca-phe.png", mimeType: "image/png", buffer: photo() });
+  await desktop.page.locator("[data-transfer-upload]").click();
+  await desktop.page.locator("[data-attachment-chip][data-attachment-state='ready'] [data-photo-edit]").click();
+  const microphone = desktop.page.locator("[data-photo-voice]");
+  await expect(microphone).toBeEnabled();
+  // The node takes a moment to say whether another screen has the talk, as it does over a slow line.
+  await desktop.page.route("**/workspace/screens/*", async (route) => {
+    await new Promise((resolve) => setTimeout(resolve, 1_000));
+    await route.continue().catch(() => undefined);
+  });
+  await microphone.click();
+  await desktop.page.keyboard.press("Escape");
+  await expect(desktop.page.locator("[data-photo-editor]")).toHaveCount(0);
+  await desktop.page.waitForTimeout(2_500);
+  expect(desktop.calls(), "nobody asked for a conversation").toBe(0);
+  expect((await desktop.heard()).microphones).toBe(0);
+  await expect(desktop.page.locator("[data-voice-end]")).toHaveCount(0);
+});
+
 /** The same tab again, the way a browser duplicates one: what the tab keeps for itself comes along. */
 async function duplicate({ context, page }: Screen): Promise<Page> {
   const [copy] = await Promise.all([context.waitForEvent("page"), page.evaluate(() => void window.open(window.location.href))]);

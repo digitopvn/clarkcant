@@ -13,14 +13,21 @@ const LONGEST_NAME = 8;
  * Codex” corrects who, not which name; and in “get user ID nhầm kiểu” the word only says what is wrong with it.
  */
 const NOT_THE_NAME = ["on", "onto", "in", "trên", "trong", "ở", "nhánh", "branch", "the", "giao", "nhờ", "bảo", "have", "ask", "let",
+  "it", "that", "this", "we", "you", "they", "nhé", "nha",
   ...CODING_AGENTS.flatMap(({ spokenNames }) => spokenNames)].join("|");
-const TAKEN_BACK = new RegExp(`^[\\s,;:.!?…-]*(?!nhầm\\s+(?!rồi))${CORRECTION}[\\s,.…]+(?!(?:${NOT_THE_NAME})(?![\\p{L}\\p{N}_]))\\S`, "iu");
+const TAKEN_BACK = new RegExp(`^[\\s,;:.!?…-]*(?!nhầm\\s+(?!rồi)|(?:đổi|chuyển)\\s+sang)${CORRECTION}[\\s,.…]+(?!(?:${NOT_THE_NAME})(?![\\p{L}\\p{N}_]))\\S`, "iu");
+/** “Sửa getUserId ở Atlas, à không, getUserName”: further on, only another name that is written as one tells that this one is meant. */
+const REPLACED_LATER = new RegExp(`^[^.!?;\\n]{0,60}${CORRECTION}[\\s,.…]+(?:(?:sửa|sua|fix|hàm|ham)\\s+)?(?<name>(?:[a-z][a-z0-9]*[A-Z]|[A-Za-z]+_[A-Za-z])[\\w$]*)`, "u");
+/** Not this one: “not getUserId”, “đừng đụng getUserId”. In “getUserName instead of getUserId” the work is about both. */
+const RULED_OUT = new RegExp("(?:^|[\\s,;:.!?…(])(?:(?<!why )not|(?<!(?:à|a|ủa) )(?:không phải|khong phai)(?: (?:là|la))?|" +
+  "(?:đừng|dung) (?:đụng|chạm|sửa|đổi|dung|cham|sua|doi)(?: (?:vào|tới|đến|vao|toi|den))?|(?:don['’]?t|do not|never) (?:touch|edit|change|fix))(?: (?:the|hàm|ham|function))?\\s*$", "iu");
+const NOTHING_OF_IT = /^\s*(?:$|[,;:.!?…\n]|(?:nữa|mà|nhé|nha|nua|ma|nhe|but|instead|now|any ?more)(?![\p{L}\p{N}_]))/iu;
 
 /** Compared without case, and without the marks nobody pronounces: “user id” is `user_id` and `userId`. */
 export const foldedName = (name: string): string => name.toLowerCase().replace(/[\s`'"“”]+|\(\)$/gu, "");
 const compact = (name: string): string => name.toLowerCase().replaceAll("_", "");
 
-/** Where these words say the name: the last time they do, as it was said, and whether it was taken back right after. */
+/** Where these words say the name: the last time they do, as it was said, and whether it was taken back after or ruled out. */
 export function nameSaidIn(said: string, folded: string): { as: string; takenBack: boolean } | undefined {
   const text = said.normalize();
   const words = [...text.matchAll(WORD)].map((found) => ({ from: found.index, to: found.index + found[0].length, text: compact(found[0]) }));
@@ -34,7 +41,12 @@ export function nameSaidIn(said: string, folded: string): { as: string; takenBac
       if (joined.length >= wanted.length) break;
     }
   });
-  return last && { as: text.slice(last.from, last.to), takenBack: TAKEN_BACK.test(text.slice(last.to)) };
+  if (last === undefined) return undefined;
+  const after = text.slice(last.to);
+  const later = REPLACED_LATER.exec(after)?.groups?.["name"];
+  const takenBack = TAKEN_BACK.test(after) || (later !== undefined && compact(later) !== wanted) ||
+    (RULED_OUT.test(text.slice(0, last.from)) && NOTHING_OF_IT.test(after));
+  return { as: text.slice(last.from, last.to), takenBack };
 }
 
 /**

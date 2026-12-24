@@ -222,7 +222,7 @@ The app's [canvas](#the-canvas) shows the workspace's default scene. These route
 
 **Screens.** `shape` is `phone`, `tablet` or `desktop`. `tells` is true on at most one screen: the one that shows a notice
 arriving now. `notices` names the ones that just arrived there, and `told` answers with those another screen has shown
-already, also when that screen has gone since. An older node leaves `told` out, and takes no `notices`. `voice` is true
+in the last half hour, also when that screen has gone since. An older node leaves `told` out, and takes no `notices`. `voice` is true
 while a voice conversation is there, also with its microphone off. A `PUT` never takes the talk: when one turns `voice` on
 while another screen has it, the answer names that screen in `movedTo`. Only `take-over` moves it. This is presence, held in memory and forgotten 75 seconds after a page stops reporting; after 15 seconds it
 no longer counts as the screen the person is at, so a page that was killed delays a notice and never loses it. It starts no turn,

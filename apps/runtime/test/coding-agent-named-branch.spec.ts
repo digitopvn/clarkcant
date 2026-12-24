@@ -27,6 +27,11 @@ describe("the branch a person's words name", () => {
     ["fix the test on dev", "dev"],
     ["on DEV", "dev"],
     ["trên main, ý tôi là dev", "dev"],
+    ["trên main, ý em là dev", "dev"],
+    ["trên main, mình nói nhầm, dev", "dev"],
+    ["on main, make it dev", "dev"],
+    ["tren main, y minh la dev", "dev"],
+    ["dung nhanh main", "main"],
     ["sửa trên main, ủa không, nhánh dev", "dev"],
     ["on dev, no, not dev, main", "main"],
     ["trên dev, không, không phải dev, main", "main"],
@@ -50,7 +55,7 @@ describe("the branch a person's words name", () => {
       expect(branchNamedIn(said, HEADS)).toEqual({ kind: "none" });
     });
 
-  it.each(["trên main hoặc dev", "on main or dev", "trên main, à dev", "trên dev à không phải main", "trên main... dev", "trên main à không làm trên dev"])(
+  it.each(["trên main hoặc dev", "on main or dev", "trên main, à dev", "trên dev à không phải main", "trên main... dev", "trên main à không làm trên dev", "on main, hang on a second, dev"])(
     "“%s” could be either, so neither is taken", (said) => {
       expect(branchNamedIn(said, HEADS)).toMatchObject({ kind: "several" });
     });
@@ -74,6 +79,7 @@ describe("the branch a person's words name", () => {
     ["fix it, but don't push to main", false], ["đừng gộp vào main", false], ["don't break main", false], ["fix the main page", false], ["on main", false],
     ["Claude sửa lỗi build không chạy trên nhánh main", false], ["it does not build on main, fix it", false], ["tests don't pass on main, fix them", false],
     ["nhưng không chạy trên main", true], ["we are not working on main", true],
+    ["dung lam tren main", true], ["khong lam tren main", true], ["khong phai main ma la dev", true], ["dung nhanh main", false],
   ])("“%s” rules main out as a place to work: %s", (said, out) => {
     expect(rulesOutBranch(said, "main", HEADS)).toBe(out);
   });
@@ -96,6 +102,16 @@ describe("the name in the code a person's words say", () => {
     ["Claude sửa get user ID, à không, giao Codex", "getuserid", { as: "get user ID", takenBack: false }],
     ["have Claude fix getUserId, no wait, have Codex do it", "getuserid", { as: "getUserId", takenBack: false }],
     ["Claude sửa get user ID, à không, Codex", "getuserid", { as: "get user ID", takenBack: false }],
+    ["fix getUserId, actually getUserName", "getuserid", { as: "getUserId", takenBack: true }],
+    ["fix getUserId, or rather getUserName", "getuserid", { as: "getUserId", takenBack: true }],
+    ["sửa getUserId, thôi, getUserName", "getuserid", { as: "getUserId", takenBack: true }],
+    ["sửa getUserId ở Atlas, à không, getUserName", "getuserid", { as: "getUserId", takenBack: true }],
+    ["fix getUserName, not getUserId", "getuserid", { as: "getUserId", takenBack: true }],
+    ["không phải getUserId mà là getUserName", "getuserid", { as: "getUserId", takenBack: true }],
+    ["đừng đụng getUserId, sửa getUserName", "getuserid", { as: "getUserId", takenBack: true }],
+    ["use getUserName instead of getUserId", "getuserid", { as: "getUserId", takenBack: false }],
+    ["fix login, but don't change getUserId's signature", "getuserid", { as: "getUserId", takenBack: false }],
+    ["sửa getUserId, đổi sang async", "getuserid", { as: "getUserId", takenBack: false }],
   ])("“%s” for %s", (said, folded, found) => {
     expect(nameSaidIn(said, folded)).toEqual(found);
   });
@@ -122,6 +138,12 @@ describe("the agent a person's words name", () => {
     ["Giao Claude sửa Atlas trên dev, à không, giao Codex", ["codex"]],
     ["Have Claude fix it. No wait, have Codex do it", ["codex"]],
     ["Đừng giao Claude, giao Codex", ["codex"]],
+    ["dung giao claude, giao codex", ["codex"]],
+    ["dung claude sua atlas", ["claude"]],
+    ["Giao Claude sửa Atlas, thôi để Codex làm", ["codex"]],
+    ["Giao Claude, khoan, Codex", ["codex"]],
+    ["Have Claude fix it. Actually, use Codex", ["codex"]],
+    ["Have Claude fix it, wait for Codex to finish", ["claude", "codex"]],
     ["Use Codex instead of Claude", ["codex"]],
     ["Have Claude fix it on main, no wait, dev, and have Codex review it", ["claude", "codex"]],
     ["Sao không giao Claude sửa Atlas", ["claude"]],

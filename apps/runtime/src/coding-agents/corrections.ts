@@ -3,35 +3,53 @@
  * coding agent can be started on: which agent, which project, which branch and which name in the code.
  */
 
-/** What takes back what was just said, and the small words that come with it. */
-export const TAKES_BACK: ReadonlySet<string> = new Set([
-  "không", "no", "mean", "meant", "sorry", "actually", "rather", "wait", "oops", "nhầm", "lộn", "ý",
-]);
-const AROUND = new Set(["à", "a", "i", "it", "that", "make", "use", "to", "phải", "mà", "là", "tôi", "mình", "xin", "lỗi", "ừ", "ừm", "ủa", "um", "uh", "well", "oh"]);
+/** The same Vietnamese words as they are typed without their marks, which many people do. */
+const unmarked = (words: string): string => words.normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
+const eitherWay = (words: readonly string[]): Set<string> => new Set([...words, ...words.map(unmarked)]);
+const typedEitherWay = (pattern: string): string => `(?:${pattern}|${unmarked(pattern)})`;
 
-/**
- * The words that take something back wherever they are said. A “không” with a comma after it does so only where a pause
- * comes before it too: in “Atlas có lỗi không, Borealis thì sao” it ends a question.
- */
-export const CORRECTION = "(?:(?:à|ủa)\\s+không|(?<=(?:^|[,;:.!?…—–\\n])\\s*)không\\s*[,.…]|no(?:\\s*[,.…]|\\s+(?:wait|sorry))|i\\s+mean|scratch\\s+that|" +
-  "(?:à\\s+)?nhầm(?:\\s+rồi)?|ý\\s+(?:tôi|mình|em|anh)\\s+là)";
+/** What takes back what was just said, and the small words that come with it. */
+export const TAKES_BACK: ReadonlySet<string> = eitherWay([
+  "không", "no", "nope", "mean", "meant", "sorry", "actually", "rather", "wait", "oops", "nhầm", "lộn", "khoan", "ý",
+]);
+const AROUND = eitherWay(["à", "i", "it", "that", "the", "make", "use", "to", "or", "phải", "mà", "là", "đã", "tôi", "mình", "xin", "lỗi", "ừ", "ừm", "ủa", "ấy", "um", "uh", "well", "oh"]);
 
 const PAUSE = "[,;:.!?…—–\\n]";
+/**
+ * The words that take something back wherever they are said. A “không” with a comma after it does so only where a pause
+ * comes before it too: in “Atlas có lỗi không, Borealis thì sao” it ends a question. “Thôi” needs that pause as well,
+ * since it is “only” in “sửa Atlas thôi”, and so does “nhầm”, which tells what is broken in “Atlas hiện nhầm Borealis”.
+ */
+export const CORRECTION = typedEitherWay(`(?:(?:à|ủa|ấy|ơ)\\s+không|(?<=(?:^|${PAUSE})\\s*)không\\s*[,.…]|` +
+  "no(?:\\s*[,.…]|\\s+(?:wait|sorry|no)(?![\\p{L}\\p{N}]))|i\\s+meant?(?![\\p{L}\\p{N}])|scratch\\s+that|or\\s+rather|never\\s*mind|" +
+  `(?<=${PAUSE}\\s*)(?:nope|actually|sorry|oops|correction|my\\s+(?:bad|mistake)|(?:hold|hang)\\s+on|wrong\\s+(?:one|project|repo|agent)|wait(?!\\s+(?:for|until|till)\\s)|` +
+  "khoan(?:\\s+đã)?|xin\\s+lỗi|(?:đổi|chuyển)\\s+(?:lại|sang|qua)|(?:sửa\\s+lại|đúng\\s+hơn)\\s+là)(?![\\p{L}\\p{N}])|" +
+  `(?:(?<=${PAUSE}\\s*)|à\\s+(?:mà\\s+)?)thôi(?![\\p{L}\\p{N}])|` +
+  `(?:(?<=(?:^|${PAUSE})\\s*)|(?:à|ủa|ấy)\\s+)(?:(?:tôi|tớ|mình|em|anh|chị)\\s+)?(?:nói\\s+)?nhầm(?:\\s+rồi)?(?![\\p{L}\\p{N}])|ý\\s+(?:tôi|tớ|mình|em|anh|chị)\\s+là)`);
+
 const EDGE = "(?:^|[\\s,;:.!?…—–-])";
-const PLACE = "(?: (?:vào|tới|đến|ở|bên|trong|trên|in|on|the|project|dự án|repo|repository|kho))*";
+const PLACE = typedEitherWay("(?: (?:vào|tới|đến|ở|bên|trong|trên|in|on|the|project|dự án|repo|repository|kho))*");
 
 /** Ends in a correction, with no more after it than leads to a name: “…, à không, giao Codex”, “no wait, fix it in Borealis”. */
-const CORRECTED = new RegExp(`${EDGE}${CORRECTION}[\\s,.…—–-]*(?:wait[\\s,.…]*)?` +
-  "(?:(?:thôi|hãy|để|giao|nhờ|bảo|cho|gọi|dùng|sửa|làm|xem|ở|bên|trong|trên|qua|sang|của|là|dự án|project|repo|repository|kho|" +
-  "have|ask|let|get|use|give it to|hand it to|fix|do|work|it|in|on|for|to|the) ){0,4}$", "u");
+const CORRECTED = new RegExp(`${EDGE}${CORRECTION}[\\s,.…—–-]*(?:(?:wait|no|make (?:it|that))[\\s,.…]*)?(?:${typedEitherWay(
+  "thôi|hãy|để|giao|nhờ|bảo|cho|gọi|dùng|sửa|làm|xem|chuyển|ở|bên|trong|trên|qua|sang|của|là|dự án|project|repo|repository|kho|" +
+  "have|ask|let|get|use|give it to|hand it to|fix|do|work|it|in|on|for|to|the")} ){0,4}$`, "u");
 /** Says the whole request again after a correction that came right behind the name: “à không, sửa login ở Borealis”. */
-const SAID_AGAIN = new RegExp(`^[\\s,;:.…—–-]*${CORRECTION}(?<again>[^.!?;\\n]*)\\s(?:ở|bên|trong|của|in|on|for|project|dự án|repo|repository)\\s$`, "u");
+const SAID_AGAIN = new RegExp(`^[\\s,;:.…—–-]*${CORRECTION}(?<again>[^.!?;\\n]*)\\s${typedEitherWay("ở|bên|trong|của|in|on|for|project|dự án|repo|repository")}\\s$`, "u");
 /** With one of these the second name joins the first, or is not where the work goes. */
-const JOINS = /(?<![\p{L}\p{N}])(?:thêm|cả|cũng|và|với|rồi|lẫn|cùng|also|too|and|both|plus|then|đừng|chớ|không|not|don['’]?t|never|or|hay|hoặc)(?![\p{L}\p{N}])/u;
-const JOINED_AFTER = /^\s*(?:nữa|too|also|as well)(?![\p{L}\p{N}])/u;
+const JOINS = new RegExp(`(?<![\\p{L}\\p{N}])${typedEitherWay(
+  "thêm|cả|cũng|và|với|rồi|lẫn|cùng|also|too|and|both|plus|then|đừng|chớ|không|not|don['’]?t|never|or|hay|hoặc")}(?![\\p{L}\\p{N}])`, "u");
+const JOINED_AFTER = /^\s*(?:nữa|nua|too|also|as well)(?![\p{L}\p{N}])/u;
 /** “No” at the start of a message answers Clark as often as it corrects the message before. */
-const ANSWERS = /\n\s*(?:không|no)[\s,.…]*(?:\p{L}+ ){0,2}$/u;
-const NOTHING_ELSE_SAID = /^\s*(?:(?:nhé|nha|cơ|mà|đi|ạ|please)\s*)?[.!…]*\s*(?:\n|$)/u;
+const ANSWERS = /\n\s*(?:không|khong|no)[\s,.…]*(?:\p{L}+ ){0,2}$/u;
+const NOTHING_ELSE_SAID = /^\s*(?:(?:nhé|nha|cơ|mà|đi|ạ|nhe|co|ma|di|a|please)\s*)?[.!…]*\s*(?:\n|$)/u;
+
+/** Says of the person's own words that they were the wrong ones: “ý em là”, “mình nói nhầm”, “make it”. */
+const MEANT = new RegExp(`^(?:make (?:it|that)|${typedEitherWay(
+  "(?:(?:à|ủa|ấy|không|xin lỗi) )*(?:ý (?:tôi|tớ|mình|em|anh|chị)(?: nói)? là|(?:(?:tôi|tớ|mình|em|anh|chị) )?(?:nói )?nhầm(?: rồi)?)")})$`, "u");
+const SLIP = new RegExp(`(?:^| )(?:mean|meant|sorry|actually|rather|oops|nope|mistake|my bad|(?:hold|hang) on|never ?mind|scratch that|${typedEitherWay("nhầm|lộn|khoan")})(?: |$)`, "u");
+/** Whether somewhere in these words the person says that they misspoke. What was wrong is not always clear from them. */
+export const saysSlip = (words: readonly string[]): boolean => SLIP.test(words.join(" "));
 
 /** Not this one, or no work there. What is said to be broken (“the buttons don't work in Atlas”) is not ruled out. */
 const RULED_OUT = [
@@ -39,10 +57,12 @@ const RULED_OUT = [
   `(?:^|${PAUSE}\\s*|(?:it['’]s|it is|that['’]s|but|and) )not${PLACE} $`,
   `${EDGE}(?:(?<!(?:à|a|ừ|ủa) )không phải(?: là)?|instead of|rather than|thay vì|thay cho)(?: (?:sửa|làm))?${PLACE} $`,
   `${EDGE}(?:đừng|chớ|(?<!(?:à|a|ừ|ủa|sao) )không)(?: (?:nên|cần|muốn|được))? (?:sửa|làm|đụng|chạm|động|dùng)(?: (?:gì|việc))?${PLACE} $`,
-  `(?:^|${PAUSE}\\s*|(?:but|and|please) )(?:don['’]?t|do not|never|stop) (?:touch|us|edit|chang|fix|start|work)(?:e|ing)?(?: (?:anything|it))?${PLACE} $`,
-].map((words) => new RegExp(words, "u"));
+  `(?:^|${PAUSE}\\s*|(?:but|and|please) )(?:don['’]?t|do not|never|stop) (?:(?:touch|us|edit|chang|fix|start|work)(?:e|ing)?(?: (?:anything|it))?|mak(?:e|ing) (?:any )?changes)${PLACE} $`,
+  `${EDGE}(?:except|(?:anything|everything|all) but|trừ|ngoại trừ)(?: for)?${PLACE} $`,
+  `(?:^|${PAUSE}\\s*|(?:but|and|please|nhưng|mà|thì) )(?:skip|forget|ignore|leave|bỏ(?: qua)?|khỏi(?: (?:sửa|làm|đụng))?|khoan (?:sửa|làm|đụng))${PLACE} $`,
+].map((words) => new RegExp(typedEitherWay(words), "u"));
 /** The name itself was ruled out, and not only something of it: “đừng đụng Atlas nữa”, but not “don't touch Atlas's tests”. */
-const NOTHING_OF_IT = /^\s*(?:$|[,;:.!?…—–\n]|(?:nữa|mà|nhé|nha|now|any ?more|at all|but|instead)(?![\p{L}\p{N}]))/u;
+const NOTHING_OF_IT = /^\s*(?:$|[,;:.!?…—–\n]|(?:nữa|mà|nhé|nha|đi|ra|nua|ma|nhe|di|alone|now|for now|any ?more|at all|but|instead)(?![\p{L}\p{N}]))/u;
 
 /**
  * What the words between two names do to them: take the first back, rule the second out, or leave open which.
@@ -51,9 +71,9 @@ const NOTHING_OF_IT = /^\s*(?:$|[,;:.!?…—–\n]|(?:nữa|mà|nhé|nha|now|an
  * it nobody can tell which of the two it is.
  */
 export function correctionIn(between: readonly string[], paused: boolean): "takes-back" | "rules-out" | "either" | undefined {
-  if (!paused && /(?:^| )không phải(?: là)?$/u.test(between.join(" "))) {
-    return between[0] === "không" || between[0] === "chứ" ? "rules-out" : "either";
-  }
+  const said = between.join(" ");
+  if (!paused && /(?:^| )(?:không phải(?: là)?|khong phai(?: la)?)$/u.test(said)) return /^(?:không|khong|chứ|chu) /u.test(said) ? "rules-out" : "either";
+  if (MEANT.test(said)) return "takes-back";
   return between.some((word) => TAKES_BACK.has(word)) && between.every((word) => TAKES_BACK.has(word) || AROUND.has(word))
     ? "takes-back" : undefined;
 }
@@ -119,7 +139,7 @@ export function whatStands<T>(said: string, mentions: readonly Said<T>[], alsoRu
 
 const REPLACED = new RegExp(`^[\\s,;:.…—–-]*(?:${CORRECTION}|(?:oh )?(?:sorry|actually|oops)(?=[\\s,]))[\\s,.…—–-]*` +
   "(?:(?:(?:sửa|làm|xem|để|hãy|fix|work|do|it) )*(?:ở|bên|trong|qua|sang|của|là|in|for) (?:the )?)?" +
-  "(?:(?:dự án|project|repo|repository) (?<marked>[\\p{L}\\p{N}][^\\s,;:.!?…]*(?: [^\\s,;:.!?…]+){0,2})|(?<bare>[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_-]*))" +
+  "(?:(?:dự án|project|repo|repository) (?<marked>[\\p{L}\\p{N}][^\\s,;:.!?…]*(?: [^\\s,;:.!?…]+){0,2})|(?!(?:nhé|nha|đi|vậy|nhe|di|vay|please|thanks|that|this|it|now|asap)(?![\\p{L}\\p{N}]))(?<bare>[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_-]*))" +
   "(?: (?:nhé|nha|cơ|đi|ạ|please|instead))?\\s*(?:[,;:.!?…]|$)", "u");
 
 /**

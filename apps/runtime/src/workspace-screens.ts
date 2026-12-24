@@ -28,11 +28,16 @@ interface Held {
 
 /** As many notices as anybody still asks about: a screen asks again for a little over a minute. */
 const TOLD_MAX = 512;
+/**
+ * How long a notice counts as shown. Every screen has asked about it within a few minutes, and one the person puts aside
+ * comes back under the same name, an hour later at the soonest: then it is news again, wherever it was shown before.
+ */
+const TOLD_MS = 30 * 60_000;
 
 export function createScreens(): Screens {
   const held = new Map<string, Held>();
   /** Which screen each notice was given to. It outlives the screen: what was shown there is not shown again elsewhere. */
-  const toldBy = new Map<string, string>();
+  const toldBy = new Map<string, { clientId: string; at: number }>();
 
   const talks = (screen: Held, now: number): boolean => screen.report.voice && now - screen.seen < SCREEN_LIMITS.voiceGoneMs;
   const isAt = (screen: Held, now: number): boolean => screen.report.attended && now - screen.seen < SCREEN_LIMITS.attendedGoneMs;
@@ -74,9 +79,10 @@ export function createScreens(): Screens {
     return { v: 1, others, tells: teller(now) === clientId, movedTo: held.get(clientId)?.movedTo ?? null };
   }
 
-  function give(clientId: string, notices: readonly string[], tells: boolean): string[] {
-    const told = notices.filter((notice) => (toldBy.get(notice) ?? clientId) !== clientId);
-    if (tells) for (const notice of notices) if (!toldBy.has(notice)) toldBy.set(notice, clientId);
+  function give(clientId: string, notices: readonly string[], tells: boolean, now: number): string[] {
+    for (const [notice, { at }] of toldBy) if (now - at >= TOLD_MS) toldBy.delete(notice);
+    const told = notices.filter((notice) => (toldBy.get(notice)?.clientId ?? clientId) !== clientId);
+    if (tells) for (const notice of notices) if (!toldBy.has(notice)) toldBy.set(notice, { clientId, at: now });
     for (const notice of [...toldBy.keys()].slice(0, Math.max(0, toldBy.size - TOLD_MAX))) toldBy.delete(notice);
     return told;
   }
@@ -103,7 +109,7 @@ export function createScreens(): Screens {
       if (opened && there === undefined) sendAway(clientId, report.shape, at);
       forget(now);
       const said = answer(clientId, now);
-      return { ...said, told: give(clientId, notices, said.tells) };
+      return { ...said, told: give(clientId, notices, said.tells, now) };
     },
     takeOver(clientId, shape, at) {
       const now = Date.parse(at);

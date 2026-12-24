@@ -12,7 +12,21 @@ export function textEncodingOf(bytes: Uint8Array): "utf-8" | "utf-16le" | "utf-1
   // Written by some Windows programs. Its every other byte is zero, and it is text all the same.
   if (bytes[0] === 0xff && bytes[1] === 0xfe) return "utf-16le";
   if (bytes[0] === 0xfe && bytes[1] === 0xff) return "utf-16be";
-  return bytes.subarray(0, TEXT_PIECE.bytes).includes(0) ? undefined : "utf-8";
+  const head = bytes.subarray(0, TEXT_PIECE.bytes);
+  if (!head.includes(0)) return "utf-8";
+  // Without that mark, its zeros still stand in one of every two places and hardly ever in the other.
+  const zeros = [0, 0] as [number, number];
+  for (const [at, byte] of head.entries()) if (byte === 0) zeros[at % 2 === 0 ? 0 : 1] += 1;
+  const [even, odd] = zeros.map((count) => count / (head.length / 2)) as [number, number];
+  if (odd > 0.4 && even < 0.02) return "utf-16le";
+  if (even > 0.4 && odd < 0.02) return "utf-16be";
+  // A log that was cut short while it was written has a gap of zeros in it and is text around that. A picture is not.
+  try {
+    new TextDecoder("utf-8", { fatal: true }).decode(head, { stream: true });
+    return "utf-8";
+  } catch {
+    return undefined;
+  }
 }
 
 /**

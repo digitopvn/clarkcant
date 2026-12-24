@@ -133,7 +133,7 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
     if (here === undefined && nameSaidIn(theirWords, name.folded) === undefined) {
       return refuse(`The person did not say the name “${words.symbol}”. Pass the one they said, as they said it, or leave symbol out.`);
     }
-    if (here?.takenBack === true) return refuse(`The person took “${words.symbol}” back. Use the name they said after it.`);
+    if (here?.takenBack === true) return refuse(`The person took “${words.symbol}” back or ruled it out. Use the other name they said, or leave symbol out.`);
   }
   let goal = instructions;
   if (name?.folded !== undefined && mayReadSymbols(services, messageId)) {
