@@ -102,6 +102,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/image-edits",
     "/images",
     "/inbox",
+    "/library",
     "/map-tiles",
     "/memory",
     "/mesh",

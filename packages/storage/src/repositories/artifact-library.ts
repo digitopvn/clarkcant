@@ -1,0 +1,112 @@
+import { type Database, allRows } from "../db.ts";
+
+/* ------------------------------------------------------------------ *
+ * What the library lists
+ *
+ * Reads over tables other repositories own, scoped to one principal and bounded. Nothing here writes, and nothing
+ * returns where bytes are kept.
+ * ------------------------------------------------------------------ */
+
+export interface LibraryFileRow {
+  id: string;
+  name: string;
+  mimeType: string;
+  sizeBytes: number;
+  createdAt: string;
+  conversationId: string | undefined;
+}
+
+interface FileColumns {
+  id: string;
+  name: string;
+  mime_type: string;
+  size_bytes: number;
+  created_at: string;
+  conversation_id: string | null;
+}
+
+const fileRow = (row: FileColumns): LibraryFileRow => ({
+  id: row.id,
+  name: row.name,
+  mimeType: row.mime_type,
+  sizeBytes: Number(row.size_bytes),
+  createdAt: row.created_at,
+  conversationId: row.conversation_id ?? undefined,
+});
+
+/** The files widgets finished making, newest first. A working file is not finished, and a picked file was not made here. */
+export function listFinalizedArtifacts(db: Database, ownerPrincipalId: string, limit: number): LibraryFileRow[] {
+  return allRows<FileColumns>(
+    db,
+    `SELECT artifact_id AS id, display_name AS name, mime_type, size_bytes, created_at, conversation_id
+       FROM artifacts
+      WHERE owner_principal_id = ? AND kind = 'finalized' AND state = 'sealed'
+      ORDER BY created_at DESC, rowid DESC LIMIT ?`,
+    ownerPrincipalId,
+    limit,
+  ).map(fileRow);
+}
+
+/**
+ * The files a message of their conversation carries, newest first.
+ *
+ * A file still waiting in the composer is a draft and is left out, and so is the attached copy of a finalized artifact,
+ * which `listFinalizedArtifacts` already answers with.
+ */
+export function listSentAttachments(db: Database, principalId: string, limit: number): LibraryFileRow[] {
+  return allRows<FileColumns>(
+    db,
+    `SELECT a.attachment_id AS id, a.filename AS name, a.mime AS mime_type, a.size_bytes, a.created_at, a.conversation_id
+       FROM attachments a
+      WHERE a.principal_id = ?
+        AND EXISTS (SELECT 1 FROM messages m
+                     WHERE m.conversation_id = a.conversation_id AND instr(m.document, a.attachment_id) > 0)
+        AND NOT EXISTS (SELECT 1 FROM artifacts f
+                         WHERE f.artifact_id = a.source_artifact_id AND f.kind = 'finalized' AND f.state = 'sealed')
+      ORDER BY a.created_at DESC, a.rowid DESC LIMIT ?`,
+    principalId,
+    limit,
+  ).map(fileRow);
+}
+
+export interface LibraryWidgetRow {
+  instanceId: string;
+  definitionId: string;
+  updatedAt: string;
+  /** The conversation that holds it: where its newest message is, else where it is pinned. */
+  conversationId: string;
+  /** The instance's stored document, for its props. */
+  document: string;
+}
+
+/** The placed widgets of these definitions that a conversation still holds, most recently changed first. */
+export function listHeldWidgetInstances(
+  db: Database,
+  ownerPrincipalId: string,
+  definitionIds: readonly string[],
+  limit: number,
+): LibraryWidgetRow[] {
+  if (definitionIds.length === 0) return [];
+  return allRows<{ instance_id: string; definition_id: string; updated_at: string; conversation_id: string; document: string }>(
+    db,
+    `SELECT w.instance_id, w.definition_id, w.updated_at, w.document, held.conversation_id
+       FROM widget_instances w
+       JOIN (SELECT instance_id, conversation_id, MAX(at) AS at FROM (
+               SELECT s.instance_id AS instance_id, m.conversation_id AS conversation_id, m.rowid AS at
+                 FROM widget_snapshots s JOIN messages m ON m.message_id = s.message_id
+               UNION ALL
+               SELECT instance_id, conversation_id, 0 AS at FROM pins)
+              GROUP BY instance_id) held ON held.instance_id = w.instance_id
+      WHERE w.owner_principal_id = ? AND w.definition_id IN (${definitionIds.map(() => "?").join(", ")})
+      ORDER BY w.updated_at DESC, w.instance_id LIMIT ?`,
+    ownerPrincipalId,
+    ...definitionIds,
+    limit,
+  ).map((row) => ({
+    instanceId: row.instance_id,
+    definitionId: row.definition_id,
+    updatedAt: row.updated_at,
+    conversationId: row.conversation_id,
+    document: row.document,
+  }));
+}
