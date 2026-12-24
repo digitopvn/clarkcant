@@ -49,6 +49,7 @@ export function readAnswer(check: GateCheck, given: string): CheckResult {
 /** Numbers that have to agree for the gate to hold, such as one charge for each request. */
 const EQUAL: Partial<Record<GateId, readonly [string, string, string]>> = {
   "paid-images": ["charges", "requests", "The number of charges is not the number of removals asked for."],
+  "live-agents": ["runs", "requests", "The number of runs is not the number asked for."],
 };
 /** Counts that have to be zero, or one, whatever else was seen. */
 const EXACT: Partial<Record<GateId, readonly (readonly [string, number, string])[]>> = {

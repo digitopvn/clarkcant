@@ -27,6 +27,15 @@ export function latest(records: readonly EvidenceRecord[], commit: string): Evid
   return newestFirst.find(({ build }) => build.commit === commit) ?? newestFirst[0];
 }
 
+/**
+ * What a record counts for on this build. One made on another build, or with changes nobody committed, is shown with
+ * what it saw, and does not say that this build holds.
+ */
+function standing(record: EvidenceRecord | undefined, commit: string): EvidenceRecord["result"] | undefined {
+  const ofThisBuild = record?.build.commit === commit && !record.build.dirty;
+  return record?.result === "held" && !ofThisBuild ? "unfinished" : record?.result;
+}
+
 function about(record: EvidenceRecord, commit: string): string {
   const same = record.build.commit === commit;
   return [
@@ -55,7 +64,7 @@ export function rowsOf(scenarios: readonly Scenario[], records: readonly Evidenc
         ...gates.map(({ gate, record }) => `${gate.title}: ${record === undefined ? "not run" : about(record, commit)}`),
         ...(mapped || gates.length > 0 ? [] : own === undefined ? [`no test yet, belongs to #${String(scenario.issues[0])}`] : []),
       ];
-      const results = [...(mapped ? [own?.result] : []), ...gates.map(({ record }) => record?.result)];
+      const results = [...(mapped ? [own] : []), ...gates.map(({ record }) => record)].map((record) => standing(record, commit));
       const state = results.includes("broke") ? "broke"
         : results.length === 0 || results.every((result) => result === undefined || result === "not-run") ? "open"
         : results.every((result) => result === "held") ? "held" : "unfinished";
@@ -108,7 +117,7 @@ ${GATES.map((gate) => {
       .filter(({ outcome, value }) => outcome !== "held" || value !== undefined)
       .map(({ title, outcome, value }) => `${outcome === "broke" ? "Did not hold" : outcome === "not-run" ? "Not done" : "Noted"}: ${title}${value === undefined ? "" : ` (${value})`}`);
     return `<tr><th scope="row">${html(gate.title)}<br><span class="owner">${gate.issues.map((issue) => `#${String(issue)}`).join(" ")}</span></th><td class="${
-      record?.result === undefined || record.result === "not-run" ? "open" : record.result}">${html(record === undefined ? "not run" : about(record, commit))}</td><td>${
+      record === undefined || record.result === "not-run" ? "open" : String(standing(record, commit))}">${html(record === undefined ? "not run" : about(record, commit))}</td><td>${
       html(checks.length === 0 ? (record === undefined ? "" : "every check held") : checks.join("\n"))}</td><td><code>pnpm evidence gate ${gate.id}</code></td><td>${
       heldBackBy(gate.id).map(({ id }) => id).join(" ")}</td></tr>`;
   }).join("\n")}
