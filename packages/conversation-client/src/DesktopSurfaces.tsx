@@ -499,9 +499,19 @@ export function PinnedLiveSurface({
       refreshMs: CLAIM_REFRESH_MS,
     });
     leaseRefresh.current = refresh;
+    /*
+     * A page that is reloaded or closed runs no cleanup, and its lease would keep the same person out of their own view
+     * until it lapsed. One brought back by the browser as it was takes the lease up again.
+     */
+    const leave = (): void => void client.releaseLiveOwner(conversationId, instanceId, ownerToken.current, { keepalive: true }).catch(() => undefined);
+    const returned = (event: PageTransitionEvent): void => { if (event.persisted) void claim(); };
+    window.addEventListener("pagehide", leave);
+    window.addEventListener("pageshow", returned);
 
     return () => {
       cancelled = true;
+      window.removeEventListener("pagehide", leave);
+      window.removeEventListener("pageshow", returned);
       refresh.stop();
       if (leaseRefresh.current === refresh) leaseRefresh.current = undefined;
       // Best effort: the lease is what makes a failed release recoverable.
