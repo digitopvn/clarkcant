@@ -219,6 +219,19 @@ describe("arranging and taking it back", () => {
     expect(titles()).toContain("Ba");
   });
 
+  it("still takes back what a sentence did when the page was loaded again before the correction", async () => {
+    const before = await opened();
+    await withNotes(before, "Một", "Hai", "Ba");
+    await before.canvas.run({ kind: "canvas.remove", canvasItemIds: [before.titled("Một").itemId] });
+    await before.synced();
+    before.canvas.dispose();
+
+    const { canvas, titled, items, synced } = await opened("desktop", before);
+    await canvas.run({ kind: "canvas.remove", canvasItemIds: [titled("Hai").itemId], canvasInstead: true });
+    await synced();
+    expect(items().map((item) => item.title).sort()).toEqual(["Ba", "Một"]);
+  });
+
   it("does again what was taken back, until something new is done", async () => {
     const on = await opened();
     await withNotes(on, "Một", "Hai", "Ba");
@@ -440,16 +453,50 @@ describe("arranging and taking it back", () => {
     expect(tablet.titled("Khách mời").position).toEqual({ x: position.x, y: position.y + 300 });
   });
 
-  it("brings a thing to the front without a step of its own, so undo still takes back what the person did", async () => {
-    const { canvas, titled, items, synced, ...on } = await opened();
-    await withNotes({ canvas, titled, items, synced, ...on }, "Một", "Hai");
-    const before = titled("Một").position;
-    canvas.move([titled("Một").itemId], 300, 0);
-    canvas.raise(titled("Một").itemId, "front");
-    expect(items().at(-1)?.title).toBe("Một");
-    expect(canvas.undo()).toBe(true);
-    expect(titled("Một").position).toEqual(before);
-    expect(items().at(-1)?.title, "it stays in front, where nothing of it is hidden").toBe("Một");
+  it("takes back bringing a thing to the front or sending it behind, and leaves the others as they were", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    const order = () => on.items().map((item) => item.title);
+    const before = order();
+    on.canvas.raise(on.titled("Một").itemId, "front");
+    expect(order()).toEqual(["Hai", "Ba", "Một"]);
+    expect(on.canvas.undo()).toBe(true);
+    expect(order()).toEqual(before);
+    expect(on.canvas.redo()).toBe(true);
+    expect(order()).toEqual(["Hai", "Ba", "Một"]);
+    on.canvas.raise(on.titled("Một").itemId, "back");
+    expect(order()).toEqual(before);
+    expect(on.canvas.undo()).toBe(true);
+    expect(order()).toEqual(["Hai", "Ba", "Một"]);
+  });
+
+  it("brings several to the front or sends them behind for Clark as one step, keeping their order among themselves", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    const order = () => on.items().map((item) => item.title);
+    const ids = (...titles: string[]) => titles.map((title) => on.titled(title).itemId);
+    await on.canvas.run({ kind: "canvas.change", canvasSteps: [{ do: "front", items: ids("Một", "Hai") }] });
+    expect(order()).toEqual(["Ba", "Một", "Hai"]);
+    await on.canvas.run({ kind: "canvas.change", canvasSteps: [{ do: "back", items: ids("Một", "Hai") }] });
+    expect(order()).toEqual(["Một", "Hai", "Ba"]);
+    expect(on.canvas.undo()).toBe(true);
+    expect(order()).toEqual(["Ba", "Một", "Hai"]);
+    expect(on.canvas.undo()).toBe(true);
+    expect(order()).toEqual(["Một", "Hai", "Ba"]);
+  });
+
+  it("takes back a move and the lift that came with it as one step", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai");
+    const before = on.titled("Một").position;
+    on.canvas.asOne(() => {
+      on.canvas.move([on.titled("Một").itemId], 300, 0);
+      on.canvas.raise(on.titled("Một").itemId, "front");
+    });
+    expect(on.items().map((item) => item.title)).toEqual(["Hai", "Một"]);
+    expect(on.canvas.undo()).toBe(true);
+    expect(on.titled("Một").position).toEqual(before);
+    expect(on.items().map((item) => item.title)).toEqual(["Một", "Hai"]);
   });
 
   it("moves nothing that is pinned and says why", async () => {

@@ -109,6 +109,25 @@ describe.skipIf(process.platform === "win32")("a stop while two agents work", ()
     await node.settled(first);
   });
 
+  it("stops nothing, and goes on asking, when the answer lets the named agent work", async () => {
+    const first = await start("claude", "one");
+    const second = await start("codex", "two");
+    await until("both agents work", () => node.fake.reached("claude", "one") && node.fake.reached("codex", "two"));
+    await say("spoken", "Dừng lại");
+    const questionId = pending()[0]?.questionId ?? "";
+    for (const words of [
+      "Cho Codex chạy đi", "Cứ cho Codex làm việc", "Dừng lại cho Codex chạy", "dung lai cho codex chay", "Codex chạy lại đi", "Bảo Codex làm đi",
+      "Codex can run", "Tell Codex to work", "Ask Codex",
+    ]) expect(await choose("spoken", questionId, { text: words }), words).toBe(false);
+    expect(pending()).toHaveLength(1);
+    expect([node.task(first)?.state, node.task(second)?.state]).toEqual(["running", "running"]);
+    expect(await choose("spoken", questionId, { text: "Con Codex đang chạy ấy" })).toBe(true);
+    expect((await node.settled(second)).state).toBe("cancelled");
+    expect(node.task(first)?.state).toBe("running");
+    node.fake.release("claude", "one");
+    await node.settled(first);
+  });
+
   for (const words of ["Dừng lại", "Dừng Claude lại"]) it(`tells two runs of one agent on the same words apart by when they began, on “${words}”`, async () => {
     const first = await start("claude", "one");
     await until("the first works", () => node.fake.reached("claude", "one"));

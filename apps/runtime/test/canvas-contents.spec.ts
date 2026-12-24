@@ -487,6 +487,15 @@ describe("the agent and the canvas", () => {
       expect(delivered).toEqual([]);
       expect(result).toMatchObject({ status: "refused", say: "Tôi chỉ đổi những gì trên canvas khi chính bạn nói với tôi ở đây, nên tôi chưa thay đổi gì cả." });
     }
+    // Taking a step back or doing it again can take things away too, so it is the person's to ask for.
+    for (const kind of ["canvas.undo", "canvas.redo"]) {
+      for (const personAsked of [undefined, () => false]) {
+        const refusal = control({ kind }, personAsked);
+        expect(refusal.delivered).toEqual([]);
+        expect(refusal.result).toMatchObject({ status: "refused" });
+      }
+      expect(control({ kind }, () => true).result.status).toBe("delivered");
+    }
     // Looking is not changing.
     expect(control({ kind: "canvas.look" }).result.status).toBe("read");
     change({ do: "remove", items: ["sitem_sea"] }, { do: "note", text: "Bí mật" });

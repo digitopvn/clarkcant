@@ -56,7 +56,7 @@ import { type Database, appendEvent } from "@clarkcant/storage";
 import { canvasCommandIntent, matchCanvasIntent } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
-import { matchPlaceIntent } from "./place-intents.ts";
+import { matchPlaceIntent, saysAnotherPlaceWord } from "./place-intents.ts";
 
 /**
  * Verbs a command to the application can open with, written **with** their tone marks.
@@ -548,6 +548,9 @@ export function isAppCommandShaped(text: string): boolean {
   const spokenWords = spoken.split(" ");
   if (spokenWords.length > APP_COMMAND_MAX_WORDS) return false;
 
+  // "Vẽ màn hình chính" asks for a drawing, and only its bare spelling is the command to go back there.
+  if (saysAnotherPlaceWord(text)) return false;
+
   const bare = normaliseIntentText(text);
   // 0. It is, in its entirety, one of the phrases that only count as a command when said on their own.
   if (wholeSentenceMatch(bare) !== undefined) return true;
@@ -1014,7 +1017,7 @@ export function matchAppIntent(
   if (lens !== undefined) return { kind: "intent", intent: lens };
   const savedTool = matchSavedTool(text, options?.savedToolTargets ?? (() => []), options?.locale ?? "vi");
   if (savedTool !== undefined) return savedTool;
-  const place = matchPlaceIntent(normaliseIntentText(text), settingsTabNamed);
+  const place = matchPlaceIntent(text, normaliseIntentText(text), settingsTabNamed);
   if (place !== undefined) return { kind: "intent", intent: place };
   if (!isAppCommandShaped(text)) return undefined;
   const normalised = normaliseIntentText(text);

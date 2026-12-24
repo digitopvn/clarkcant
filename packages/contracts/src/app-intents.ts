@@ -1082,6 +1082,8 @@ export type AppIntentConfirmRequest = z.infer<typeof appIntentConfirmRequestSche
 export const hostControlReportSchema = z.strictObject({
   ran: z.boolean(),
   say: z.string().max(2000),
+  /** The screen that ran it, so that only its next "hoàn tác" or "à nhầm" is read as being about this. */
+  clientId: z.string().min(1).max(128).optional(),
 });
 export type HostControlReport = z.infer<typeof hostControlReportSchema>;
 

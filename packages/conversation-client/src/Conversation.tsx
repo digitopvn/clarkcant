@@ -634,6 +634,7 @@ export function Conversation({
     t: localeState.t,
     client,
     canvas: canvas.intents,
+    clientId: canvas.clientId,
     lens: turnScreen.lens,
     tray: commandTray,
     conversationId,

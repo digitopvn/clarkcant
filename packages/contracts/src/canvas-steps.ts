@@ -36,6 +36,9 @@ export const canvasChangeStepSchema = z.discriminatedUnion("do", [
     .refine((step) => step.to !== undefined || step.beside !== undefined, { error: "move needs a side in to, or a thing in beside", path: ["to"] })
     .refine((step) => step.far === undefined || step.beside === undefined, { error: "far and beside are two different places", path: ["far"] }),
   z.strictObject({ do: z.literal("size"), items, times: z.number().min(CANVAS_TIMES.least).max(CANVAS_TIMES.most) }),
+  /** On top of whatever lies over them, or under whatever they lie over. They keep their order among each other. */
+  z.strictObject({ do: z.literal("front"), items }),
+  z.strictObject({ do: z.literal("back"), items }),
   z.strictObject({ do: z.literal("pin"), items }),
   z.strictObject({ do: z.literal("unpin"), items }),
   /** One thing, or a group by its own id. */

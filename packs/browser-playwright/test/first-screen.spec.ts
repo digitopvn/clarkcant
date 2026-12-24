@@ -30,7 +30,9 @@ const pages: Record<string, string> = {
   "/faded-in-by-script": page("Acme", `<main><h1 class="in">Ship faster</h1><p class="in">One place.</p></main><script>1</script>`, ".in{opacity:0}"),
   "/styles-elsewhere": `<!doctype html><title>Acme</title><link rel="stylesheet" href="http://127.0.0.1:9/site.css"><main><h1>Ship faster</h1><p>One place.</p></main>`,
   "/font-elsewhere": page("Acme", `<link rel="stylesheet" href="https://fonts.example/inter.css"><main><h1>Ship faster</h1><p>One place.</p></main>`),
+  "/not-found-with-footer": page("Page not found | Acme", `${nav}<main><h1>Page not found</h1><p>Sorry.</p></main><footer>${"<p>Products, prices, guides, partners, careers, press, terms and privacy.</p>".repeat(12)}</footer>`),
   "/article-about-errors": page("How to fix 404 errors", `<main><h1>Page not found: how to fix it</h1>${"<p>What a missing page means for the person who runs the site, and what they can do about it.</p>".repeat(8)}</main>`),
+  "/guide-to-an-error": page("429 Too Many Requests | Acme Docs", `<main><h1>429 and how to wait</h1>${"<p>What the limit is, how to read it, and how long to wait before the next request.</p>".repeat(9)}</main>`),
   "/names-with-numbers": page("503 Studio", `<main><h1>Maintenance planning for factories</h1><p>Plan the work of every machine.</p></main>`),
 };
 const server = createServer((request, response) => {
@@ -99,7 +101,7 @@ it("ends above a picture that the page did not get", async () => {
   expect(captured).toBe(`${view.observation.viewport?.width}x${height}`);
 });
 
-for (const [path, trouble] of [["/not-found", "error"], ["/khong-thay", "error"], ["/failed", "error"], ["/challenge", "challenge"], ["/closed", "maintenance"],
+for (const [path, trouble] of [["/not-found", "error"], ["/not-found-with-footer", "error"], ["/khong-thay", "error"], ["/failed", "error"], ["/challenge", "challenge"], ["/closed", "maintenance"],
   ["/drawn-by-script", "scripts"], ["/faded-in-by-script", "scripts"], ["/styles-elsewhere", "unstyled"]] as const) {
   it(`knows that ${path}, answered with status 200, is not the page that was asked for`, async () => {
     expect((await look(path)).view.firstScreen?.trouble).toBe(trouble);
@@ -107,7 +109,7 @@ for (const [path, trouble] of [["/not-found", "error"], ["/khong-thay", "error"]
 }
 
 it("leaves a real page alone when its words or its fonts only look like trouble", async () => {
-  for (const path of ["/article-about-errors", "/names-with-numbers", "/font-elsewhere"]) {
+  for (const path of ["/article-about-errors", "/guide-to-an-error", "/names-with-numbers", "/font-elsewhere"]) {
     const { view, height } = await look(path);
     expect(view.firstScreen?.trouble, path).toBeUndefined();
     expect(height, path).toBeGreaterThan(0);

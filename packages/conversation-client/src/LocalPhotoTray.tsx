@@ -10,7 +10,7 @@ import { openPicture } from "./local-photo.ts";
 const MAX_DRAFTS = 4;
 
 /** What the editor opens, and how large each may be. A camera's photo is a JPEG, which the editor makes smaller itself. */
-const MAX_BYTES: Partial<Record<string, number>> = { "image/png": MAX_INPUT_BYTES, "image/jpeg": MAX_FILE_BYTES };
+const MAX_BYTES: Partial<Record<string, number>> = { "image/png": MAX_INPUT_BYTES, "image/jpeg": MAX_FILE_BYTES, "image/webp": MAX_FILE_BYTES };
 
 interface Drafts {
   items: LocalPhotoDraft[];

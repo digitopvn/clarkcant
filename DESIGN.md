@@ -223,8 +223,8 @@ rules hold for anything added to it:
 - What a person changed can be taken back and done again (Ctrl or Cmd+Z, with Shift to do it again), also after a reload.
   It takes back this screen's own changes only, and never writes over what somebody else changed since.
 - Taking things off asks nothing first, also when it is everything: one step brings all of it back, and what comes back is
-  the same thing, so whatever pointed at it still does. Which thing lies on top is not a step: a press on one that is partly
-  covered brings it forward, so a step for that would make the next undo look as if it did nothing.
+  the same thing, so whatever pointed at it still does. Which thing lies on top can be taken back too: sending one behind,
+  and a press that brings a covered one forward, are each a step. A drag that drops a thing over another is one step.
 - A reply, a finished job or another screen's edit may say so in one line. It never moves the view, takes the keyboard or
   opens anything.
 - At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in

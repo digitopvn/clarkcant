@@ -1,4 +1,4 @@
-import { CANVAS_ASKED, CANVAS_POLITE, canvasCommandIn, canvasViewOf, canvasWordsAsWritten, foldRecallText, type AppIntent, type AppIntentKind, type CanvasPlace, type CanvasRecall } from "@clarkcant/contracts";
+import { asksWhether, CANVAS_ASKED, CANVAS_POLITE, canvasCommandIn, canvasViewOf, canvasWordsAsWritten, foldRecallText, type AppIntent, type AppIntentKind, type CanvasPlace, type CanvasRecall } from "@clarkcant/contracts";
 
 /**
  * What a sentence or a `/canvas` command asks of the canvas.
@@ -47,7 +47,7 @@ const FROM_BEFORE = /(?: |^)(?:hoi nay|luc nay|ban nay|khi nay|vua nay|vua roi|v
 const SELECT = /^(?:chon|select|pick) (.+) (?:tren canvas|trong canvas|on the canvas|on canvas|in the canvas)$/;
 
 export function matchCanvasIntent(text: string, recalls: CanvasRecall | undefined): AppIntent | undefined {
-  if (text.length > 200) return undefined;
+  if (text.length > 200 || asksWhether(text)) return undefined;
   const folded = foldRecallText(text);
   const sentence = folded.replace(CANVAS_POLITE, "");
   const whole = Object.hasOwn(WHOLE, sentence) ? WHOLE[sentence] : undefined;

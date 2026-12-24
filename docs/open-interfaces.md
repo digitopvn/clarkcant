@@ -355,7 +355,7 @@ gives Clark two kinds for it:
   person sees beside it, name, kind, a short description, its group, its rough place in words and in canvas coordinates,
   its size and whether it is pinned. At most 120 items are listed with their places.
 - `canvas.change` takes `canvasSteps`, 1 to 20 steps in the order they are to be done. The steps are `open`, `view`,
-  `select`, `remove`, `move`, `size`, `pin`, `unpin`, `rename`, `note`, `group`, `ungroup` and `arrange`; their shapes are in
+  `select`, `remove`, `move`, `size`, `front`, `back`, `pin`, `unpin`, `rename`, `note`, `group`, `ungroup` and `arrange`; their shapes are in
   [`canvas-steps.ts`](../packages/contracts/src/canvas-steps.ts). A step names things by id, by the id of a group, by the
   reference of something the person pointed at, or as `all`, with `except` for what stays.
 
@@ -364,7 +364,8 @@ one step cannot be done, nothing is done, and Clark is told which step and what 
 not moved or resized unless a step before it unpins it; `all` leaves pinned things where they are. What the screen did
 comes back to Clark in words, and “undo” or “hoàn tác” within two minutes takes back all of it.
 
-**Who can ask.** Nothing here waits for a yes, because it is one step to undo. The list is therefore only carried out in a
+**Who can ask.** Nothing here waits for a yes, because it is one step to undo. The list, and Clark's `canvas.undo` and
+`canvas.redo` (either of which can take things away), are therefore only carried out in a
 turn that a person started on this node, by typing in the app, by speaking or by answering a question of Clark's.
 `control_app` refuses it in a turn of background work, of a widget's button, of a paired computer, of a program that uses
 the API or MCP, and of a coding agent. `POST /app-intents` takes no `canvasSteps` from anyone. The audit keeps which kinds of
@@ -436,13 +437,15 @@ sentences, and the question is dropped. With `gone` the thing is no longer there
 
 **Without pointing.** A whole request for the canvas can also say its thing by name ("xóa ảnh biển"), by order or size ("open
 the third one", "xóa ảnh to nhất"), by a corner, by what stands next to it ("the photo next to this one") or as "nó" and "the
-other one". Every word of the name has to fit the thing, so a sentence that is about something else goes to Clark. So does
-one that asks for something the canvas has no sentence for ("đổi tên cái này thành Ngân sách", "make this bigger") or for
-two things at once: Clark then gets what the words point at, and [carries it out](#a-whole-request-for-the-canvas).
+other one". Every word of the name has to fit the thing, so a sentence that is about something else goes to Clark. So do a
+question ("bạn xóa ảnh biển à?") and "bỏ" with only a name, unless it says "khỏi canvas". "Xóa ghi chú về khách mời" is the
+note on the canvas in front, and a note Clark remembers only when none there is called that. So does a sentence that asks
+for something the canvas has no sentence for ("đổi tên cái này thành Ngân sách", "make this bigger") or for two things at
+once: Clark then gets what the words point at, and [carries it out](#a-whole-request-for-the-canvas).
 
 **Changing one's mind.** In "xóa cái bên trái, à nhầm, cái bên phải" only the last one is meant. "Thôi khỏi" and "never mind" at the
 end leave everything as it was. For two minutes after a sentence changed the canvas, "hoàn tác" or "undo" in the same
-conversation takes that back, and "à không, cái bên phải" takes it back and does it to the right one: the intent then carries
+conversation, on the same screen, takes that back, and "à không, cái bên phải" takes it back and does it to the right one: the intent then carries
 `canvasInstead: true`. At any other time "hoàn tác trên canvas" and "undo on the canvas" do it.
 
 A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data

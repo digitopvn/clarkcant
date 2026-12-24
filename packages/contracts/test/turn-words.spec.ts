@@ -155,6 +155,15 @@ describe("a request that calls a thing by its name", () => {
     expect(names("delete the budget table please")).toEqual([["remove", "budget table"]]);
   });
 
+  it.each(["bạn xóa ảnh biển à?", "em xóa bảng lương à", "xóa cái này à?", "bạn xóa cái bên trái à", "gộp hai cái này à?"])("does not take a question whether it was done for a request: %s", (said) => {
+    expect(readTurnRequests(said)).toEqual([]);
+    expect(readTurnWords(said)?.verb ?? null).toBeNull();
+  });
+
+  it("still hears the courtesy that the same word is without its mark", () => {
+    for (const said of ["xoa anh bien a", "xóa ảnh biển ạ"]) expect(readTurnRequests(said)[0], said).toMatchObject({ verb: "remove" });
+  });
+
   it("offers a name with “và” in it as one name first, and then as two", () => {
     expect(names("gom kế hoạch và ngân sách")).toEqual([["group", "kế hoạch và ngân sách"], ["group", "kế hoạch", "ngân sách"]]);
     expect(names("gom ảnh biển với cái này")).toEqual([["group", "ảnh biển", ref("this")]]);

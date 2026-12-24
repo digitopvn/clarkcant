@@ -362,7 +362,7 @@ loại để làm việc đó:
   bên cạnh nó, tên, loại, mô tả ngắn, nhóm, vị trí ước chừng bằng lời và bằng toạ độ canvas, kích thước và có đang ghim hay
   không. Nhiều nhất 120 mục được liệt kê kèm vị trí.
 - `canvas.change` nhận `canvasSteps`, từ 1 tới 20 bước theo đúng thứ tự cần làm. Các bước là `open`, `view`, `select`,
-  `remove`, `move`, `size`, `pin`, `unpin`, `rename`, `note`, `group`, `ungroup` và `arrange`; cấu trúc của chúng nằm trong
+  `remove`, `move`, `size`, `front`, `back`, `pin`, `unpin`, `rename`, `note`, `group`, `ungroup` và `arrange`; cấu trúc của chúng nằm trong
   [`canvas-steps.ts`](../packages/contracts/src/canvas-steps.ts). Một bước gọi các mục bằng mã, bằng mã của nhóm, bằng tham
   chiếu của thứ người dùng vừa chỉ vào, hoặc bằng `all`, kèm `except` cho những gì giữ lại.
 
@@ -371,8 +371,8 @@ bước không làm được thì không làm gì cả, và Clark được cho b
 không bị dời hay đổi kích thước, trừ khi một bước trước đó bỏ ghim nó; `all` để yên những thứ đang ghim. Những gì màn hình
 đã làm được gửi lại cho Clark bằng lời, và “hoàn tác” hoặc “undo” trong hai phút sau đó trả lại tất cả.
 
-**Ai yêu cầu được.** Không việc nào ở đây chờ xác nhận, vì hoàn tác một lần là xong. Do đó danh sách chỉ được thực hiện
-trong lượt do con người bắt đầu ngay trên node này: gõ trong ứng dụng, nói, hoặc trả lời một câu hỏi của Clark.
+**Ai yêu cầu được.** Không việc nào ở đây chờ xác nhận, vì hoàn tác một lần là xong. Do đó danh sách, cùng `canvas.undo`
+và `canvas.redo` của Clark (cái nào cũng có thể lấy mất đồ), chỉ được thực hiện trong lượt do con người bắt đầu ngay trên node này: gõ trong ứng dụng, nói, hoặc trả lời một câu hỏi của Clark.
 `control_app` từ chối trong lượt của việc chạy nền, của nút trong một widget, của máy đã ghép đôi, của chương trình dùng API
 hoặc MCP, và của coding agent. `POST /app-intents` không nhận `canvasSteps` từ bất kỳ ai. Nhật ký kiểm tra ghi lại loại bước
 nào đã làm với mục nào, không ghi tên hay lời trong ghi chú.
@@ -444,13 +444,15 @@ thứ đó không còn hoặc đã đổi, và không có gì khác được dù
 
 **Khi không chỉ vào đâu.** Một yêu cầu trọn câu cho canvas cũng có thể gọi thứ cần làm bằng tên ("xóa ảnh biển"), bằng thứ tự
 hoặc kích thước ("mở cái thứ ba", "xóa ảnh to nhất"), bằng một góc, bằng thứ nằm cạnh nó ("ảnh bên cạnh cái này"), hoặc bằng
-"nó" và "cái còn lại". Mọi từ trong tên phải khớp với thứ đó, nên câu nói về chuyện khác vẫn tới Clark. Câu nhờ điều canvas
-không có sẵn câu để hiểu ("đổi tên cái này thành Ngân sách", "make this bigger") hoặc nhờ hai việc cùng lúc cũng tới Clark:
-khi đó Clark nhận được những gì lời nói chỉ vào, rồi [thực hiện](#một-yêu-cầu-trọn-vẹn-cho-canvas).
+"nó" và "cái còn lại". Mọi từ trong tên phải khớp với thứ đó, nên câu nói về chuyện khác vẫn tới Clark. Câu hỏi ("bạn xóa
+ảnh biển à?") và chữ "bỏ" chỉ đi với một cái tên cũng vậy, trừ khi có nói "khỏi canvas". "Xóa ghi chú về khách mời" là ghi
+chú trên canvas trước mặt, và chỉ khi ở đó không có cái nào tên như vậy mới là điều Clark ghi nhớ. Câu nhờ điều canvas không
+có sẵn câu để hiểu ("đổi tên cái này thành Ngân sách", "make this bigger") hoặc nhờ hai việc cùng lúc cũng tới Clark: khi đó
+Clark nhận được những gì lời nói chỉ vào, rồi [thực hiện](#một-yêu-cầu-trọn-vẹn-cho-canvas).
 
 **Khi đổi ý.** Trong câu "xóa cái bên trái, à nhầm, cái bên phải", chỉ cái sau cùng là cái cần xóa. "Thôi khỏi" hoặc "never
 mind" ở cuối câu giữ nguyên mọi thứ. Trong hai phút sau khi một câu làm canvas thay đổi, "hoàn tác" hoặc "undo" trong cùng
-cuộc trò chuyện sẽ trả lại như trước, còn "à không, cái bên phải" thì trả lại rồi làm với đúng cái đó: intent khi ấy có thêm
+cuộc trò chuyện, trên cùng màn hình, sẽ trả lại như trước, còn "à không, cái bên phải" thì trả lại rồi làm với đúng cái đó: intent khi ấy có thêm
 `canvasInstead: true`. Vào lúc khác, hãy nói "hoàn tác trên canvas" hoặc "undo on the canvas".
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về

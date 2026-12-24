@@ -33,7 +33,7 @@ import {
 } from "../workspace/index.ts";
 import { COMPOSED } from "../saved-tools/newest-composed.ts";
 import { LAYOUT_GAP, freePlace, tidyLayout } from "./auto-layout.ts";
-import { createCanvasHistory, titlesOf, type CanvasStep, type HistoryResult } from "./canvas-history.ts";
+import { createCanvasHistory, titlesOf, type HistoryResult } from "./canvas-history.ts";
 import type { CanvasIntent } from "./canvas-intent.ts";
 import { readVisits, withVisit, writeVisits } from "./canvas-recents.ts";
 import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
@@ -122,8 +122,6 @@ export function createCanvasController(deps: CanvasControllerDeps) {
   const listeners = new Set<() => void>();
 
   let store: SceneStore | undefined;
-  /** The step the last typed action made, until the next one: what "à nhầm, ảnh núi" takes back. */
-  let lastAsked: CanvasStep | undefined;
   let looked = false;
   let describing = false;
   let describeAgain = false;
@@ -706,10 +704,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     return true;
   }
 
-  function raise(itemId: string, to: "front" | "back"): void {
+  function raise(itemId: string, to: "front" | "back"): boolean {
     const item = itemOf(itemId);
-    if (item === undefined || (scene()?.items.at(to === "front" ? -1 : 0))?.itemId === itemId) return;
-    edit({ type: "item.reorder", itemId: item.itemId, to });
+    if (item === undefined) return false;
+    const past = history.past(item.itemId, to);
+    if (past.length === 0 || !edit({ type: "item.reorder", itemId: item.itemId, to }).ok) return false;
+    history.record({ kind: "reordered", itemId: item.itemId, to, past });
+    return true;
   }
 
   /* ---------------------------------- choosing ---------------------------------- */
@@ -846,8 +847,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const nothing = (key: MessageKey): never => {
       throw new Error(t(key));
     };
-    const spoken = lastAsked;
-    lastAsked = undefined;
+    const spoken = history.asked();
+    history.setAsked(undefined);
     // The person meant something else than what they had just asked for, so that goes back before this is done.
     if (intent.canvasInstead === true && spoken !== undefined) history.undoStep(spoken);
     const before = history.latest();
@@ -855,7 +856,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       return done(intent, result, nothing);
     } finally {
       const latest = history.latest();
-      if (latest !== before && intent.kind !== "canvas.undo") lastAsked = latest;
+      if (latest !== before && intent.kind !== "canvas.undo") history.setAsked(latest);
     }
   }
 
@@ -936,7 +937,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     /** The one thing by its name, or how many there are. Named before anything is done to it. */
     const things = "items" in step ? chosenItems(step.items) : [];
     const title = things[0] === undefined ? "" : firstWords(named(things[0]));
-    const told = (what: "select" | "remove" | "move" | "larger" | "smaller" | "pin" | "unpin", changed: boolean, where = ""): string | undefined =>
+    const told = (what: "select" | "remove" | "move" | "larger" | "smaller" | "pin" | "unpin" | "front" | "back", changed: boolean, where = ""): string | undefined =>
       changed ? did(`canvas.change.${what}.${things.length === 1 ? "one" : "many"}`, { title, count: things.length, where }) : undefined;
     const others = (itemIds: readonly string[]) => shown().filter((item) => !itemIds.includes(item.itemId)).map(rectOf);
     /** Where things stand is only seen with nothing open over them. */
@@ -980,6 +981,17 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         if (sized && step.times > 1) for (const item of things) raise(item.itemId, "front");
         if (sized) reveal(things[0]?.itemId ?? "");
         return told(step.times > 1 ? "larger" : "smaller", sized);
+      }
+      case "front":
+      case "back": {
+        onCanvas();
+        // The one that ends up outermost goes last, so they stay over one another as they were.
+        const wanted = shown().filter((item) => step.items.includes(item.itemId));
+        const ordered = step.do === "front" ? wanted : [...wanted].reverse();
+        // Already there as a block: moving them one by one would only shuffle the steps to take back.
+        const block = step.do === "front" ? shown().slice(-wanted.length) : shown().slice(0, wanted.length);
+        const moved = !block.every((item) => step.items.includes(item.itemId)) && ordered.map((item) => raise(item.itemId, step.do as "front" | "back")).some(Boolean);
+        return told(step.do, moved);
       }
       case "pin":
       case "unpin":
@@ -1181,6 +1193,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     swap,
     neighbour,
     raise,
+    /** Everything `act` does to the canvas is one step to take back. */
+    asOne: (act: () => void): void => void history.asOne(act),
     arrange,
     undo,
     redo,

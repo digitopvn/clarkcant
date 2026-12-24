@@ -3391,7 +3391,7 @@ export class GatewayClient {
    * for every agent-issued decision, run or not. A node that stopped waiting answers 404, which is not this page's
    * problem to surface: the model was already told the action was unconfirmed.
    */
-  async reportHostControl(controlId: string, report: { ran: boolean; say: string }): Promise<void> {
+  async reportHostControl(controlId: string, report: { ran: boolean; say: string; clientId?: string | undefined }): Promise<void> {
     await this.#fetch(`${this.#baseUrl}/app-intents/host-control/${encodeURIComponent(controlId)}`, {
       method: "POST",
       headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },

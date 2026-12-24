@@ -138,6 +138,7 @@ import { WorkAbort, nodeWork } from "../work-supervisor.ts";
 import { folderRetryId, isProjectToken, projectCorrection, verifiedLookupId } from "../local-project-turn.ts";
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { rememberedTurn } from "../memory-forget-turn.ts";
+import { forgetRequest } from "../memory-words.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
 import { readmeImagesTurn } from "../readme-images-turn.ts";
 import { meantByTurn, type MeantTurn, type TargetMarks } from "../scene-grounding/index.ts";
@@ -1296,17 +1297,21 @@ async function readSentMessage(
   const alias = projectAliasTurn(services, principal.principalId, conversationId, text, input.references, input.origin === "person" && !attachedFiles);
   if (alias) return { kind: "message", attachmentRefs: attachments.refs, resolve: alias.alias,
     ...(alias.checkCorrection && { checkCorrection: alias.checkCorrection }) };
-  const named = input.origin === "person" && !attachedFiles ? rememberedTurn(services, conversationId, text).resolveAccepted : undefined;
+  const scene = turnSceneSentSchema.safeParse(input.turnScene).data;
+  // The same reading a spoken sentence gets. Nothing is pressed while typing, so what was chosen and open says it.
+  const readOnScreen = (): MeantTurn => input.origin === "person" ? meantByTurn(services, {
+    conversationId, text, source: "chat", captures: scene?.captures, candidates: scene?.candidates, evidence: scene && { snapshot: scene.snapshot, pressed: [], lost: false },
+  }) : { kind: "none" };
+  // "Xóa ghi chú về khách mời" is the note on the canvas in front, as it is when it is spoken, and only without one there what Clark remembers.
+  const seen = scene?.snapshot.surface === "canvas" && forgetRequest(text) !== undefined ? readOnScreen() : undefined;
+  const settled = seen?.kind === "intent" || seen?.kind === "say";
+  const named = input.origin === "person" && !attachedFiles && !settled ? rememberedTurn(services, conversationId, text).resolveAccepted : undefined;
   if (named) return { kind: "message", attachmentRefs: attachments.refs, resolve: named };
   const addition = editAdditionTurn(services, principal.principalId, conversationId, text);
   if (addition) return { kind: "message", attachmentRefs: attachments.refs, resolve: addition };
   const symbolEdit = symbolEditAttempt(services.conductor, conversationId, text);
   if (symbolEdit) return { kind: "message", attachmentRefs: attachments.refs, symbolEdit };
-  const scene = turnSceneSentSchema.safeParse(input.turnScene).data;
-  // The same reading a spoken sentence gets. Nothing is pressed while typing, so what was chosen and open says it.
-  const meant = input.origin === "person" ? meantByTurn(services, {
-    conversationId, text, source: "chat", captures: scene?.captures, candidates: scene?.candidates, evidence: scene && { snapshot: scene.snapshot, pressed: [], lost: false },
-  }) : { kind: "none" as const };
+  const meant = seen ?? readOnScreen();
   if (meant.kind === "say" || meant.kind === "intent") {
     const said = meant.kind === "say" ? meant.say : meant.decision.readBack;
     const shown: MessageBlock[] = meant.kind === "say" ? (meant.shown ?? []) : [];

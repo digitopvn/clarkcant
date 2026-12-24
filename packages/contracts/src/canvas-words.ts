@@ -1,6 +1,6 @@
 import type { AppIntent, AppIntentKind, CanvasView } from "./app-intents.ts";
 import { foldRecallText, recallSaysKind } from "./scene-recall.ts";
-import { splitTurnVerb, type TurnVerb } from "./turn-words.ts";
+import { asksWhether, splitTurnVerb, type TurnVerb } from "./turn-words.ts";
 
 /**
  * What a sentence asks of the canvas itself: to look closer, to take something back, to go to one thing on it.
@@ -102,7 +102,7 @@ export function canvasCommandIn(sentence: string, here: boolean): AppIntent | un
  * going to the one thing its words can only mean.
  */
 export function matchOnCanvas(text: string, recalls?: CanvasRecall): AppIntent | undefined {
-  if (text.length > 200) return undefined;
+  if (text.length > 200 || asksWhether(text)) return undefined;
   const folded = foldRecallText(text);
   // Tried as it was said first: "đi" is politeness after "hoàn tác", and in "kéo sang phải đi" as well, but never the command itself.
   const sentence = folded.replace(CANVAS_ASKED, "").replace(CANVAS_POLITE, "");
@@ -125,7 +125,7 @@ const ANYTHING = /^(?:thu|muc|cai|things?|items?|everything|one)?$/;
  * ảnh", "group the notes". "Bỏ" is left out: said of a thing by its name it is as often about the thing itself.
  */
 export function nameOnCanvas(text: string): CanvasNaming | undefined {
-  if (text.length > 200) return undefined;
+  if (text.length > 200 || asksWhether(text)) return undefined;
   const { verb, said, rest: after } = splitTurnVerb(text);
   if (verb === null || verb === "open" || said === "bo" || after === "") return undefined;
   const rest = after.replace(CANVAS_POLITE, "").replace(/ (?:tren|trong|khoi|on|off|from|in)(?: the)? canvas$/, "").replace(/(?: (?:lai|vao|thanh|mot|nhom|voi|nhau|into|one|a|group|together))+$/, "");

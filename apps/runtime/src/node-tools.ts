@@ -530,8 +530,8 @@ export interface ControlAppDeps {
   channel: () => "voice" | "chat";
   /**
    * Whether a person asked for the running turn here, in their own words or by answering Clark's question, read at call
-   * time like `channel`. `canvas.change` needs it: absent or false, nothing on the canvas is changed, which is what
-   * background work, a widget's button, a program and a coding agent get.
+   * time like `channel`. `canvas.change`, `canvas.undo` and `canvas.redo` need it: absent or false, nothing on the canvas
+   * is changed, which is what background work, a widget's button, a program and a coding agent get.
    */
   personAsked?: () => boolean;
   /**
@@ -622,6 +622,7 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "(canvas.undo, canvas.redo), undo only the last layout, zoom or look to one side (canvas.view), or go back to what they " +
       "had open before, " +
       "or change what is on the canvas as they ask (canvas.change): remove, move, resize, pin, unpin, rename, write a note, " +
+      "bring to the front or send behind, " +
       "group, ungroup, tidy, select. First see what is there with canvas.look, unless the ids are already in front of you. Put everything one request " +
       "asks for in one canvas.change, in order, also when it opens something or changes the view: it is done whole or not at all, and it is one step to undo, " +
       "so it needs no confirmation. When it is not clear which thing is meant, change nothing and ask which in your reply. Afterwards say once, " +
@@ -704,7 +705,7 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           maxItems: CANVAS_STEPS_MAX,
           description:
             "Required for kind \"canvas.change\": what to do, in order. Name things by the ids canvas.look lists, or by the ref of a thing under pointedAt. By do: " +
-            "remove, select, pin, unpin, ungroup {items}; group {items, name?}; rename {item, name}; note {text, name?, beside?}; " +
+            "remove, select, pin, unpin, ungroup {items}; front, back {items: on top of or under what overlaps them}; group {items, name?}; rename {item, name}; note {text, name?, beside?}; " +
             "move {items, to: one place further that way} or {items, to, far: true: past everything else} or {items, beside, to?: next to that thing}; " +
             "size {items, times: 1.5 is half as large again, 0.7 smaller}; arrange (tidies all of it); " +
             "open {item}; view {view: all, in, out, left, right, up, down}.",
@@ -762,7 +763,7 @@ export async function controlApp(deps: ControlAppDeps, params: Record<string, un
   if (report === "deferred") return { status: "unconfirmed", reason: "deferred", say: DEFERRED_SAY };
   if (report === "timeout") return { status: "unconfirmed", reason: "timeout", say: TIMEOUT_SAY };
   // "Hoàn tác" as the very next thing said takes this back, wherever the person is by then.
-  if (report.ran && delivered.changes === true && deps.conversationId !== undefined) keepDone(deps.conversationId, "change", Date.now());
+  if (report.ran && delivered.changes === true && deps.conversationId !== undefined) keepDone(deps.conversationId, { verb: "change", clientId: report.clientId }, Date.now());
   if (report.ran) return { status: "done", say: `Màn hình đã thực hiện xong: ${report.say || delivered.say}` };
   return { status: "failed", say: `Màn hình không thực hiện được lệnh: ${report.say}` };
 }
@@ -795,6 +796,12 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
   }
 
   const canvas = { db: deps.db, nodeId: deps.nodeId, principalId: deps.principalId, now: deps.now };
+  // A step taken back or done again can take things off the canvas as well as put them there, and which it will be is
+  // known only to the screen's own history. So both are the person's to ask for, like a change.
+  if ((kind === "canvas.undo" || kind === "canvas.redo") && deps.personAsked?.() !== true) {
+    const locale = preferredAppIntentLocale({ db: deps.db, now: deps.now }, deps.principalId);
+    return { status: "refused", reason: "unsupported", say: CANVAS_NOT_THEIRS_SAY[locale] };
+  }
   let steps: AppIntent["canvasSteps"];
   if (kind === "canvas.look" || kind === "canvas.change") {
     const locale = preferredAppIntentLocale({ db: deps.db, now: deps.now }, deps.principalId);

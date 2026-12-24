@@ -34,6 +34,8 @@ export type CanvasStep =
   | { kind: "pinned"; itemIds: readonly ItemId[]; pinned: boolean }
   | { kind: "wrote"; itemId: ItemId; from: string | null; to: string | null }
   | { kind: "selected"; from: readonly ItemId[]; to: readonly ItemId[] }
+  /** Brought in front of, or sent behind, the things in `past`. */
+  | { kind: "reordered"; itemId: ItemId; to: "front" | "back"; past: readonly ItemId[] }
   /** What one request did, in the order it was done. */
   | { kind: "several"; steps: readonly CanvasStep[] };
 
@@ -56,6 +58,8 @@ interface Kept {
   sceneId: string;
   undos: CanvasStep[];
   redos: CanvasStep[];
+  /** Where in `undos` the step is that the last sentence made. */
+  asked?: number;
 }
 
 const sameBox = (item: SceneItem, box: Box): boolean =>
@@ -82,6 +86,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
   let undos: readonly CanvasStep[] = kept?.undos ?? [];
   let redos: readonly CanvasStep[] = kept?.redos ?? [];
   let sceneId = kept?.sceneId;
+  let asked = undos[kept?.asked ?? -1];
   /** Set when a change could not be sent at all, which says nothing about whether it still could be. */
   let unsent = false;
   /** Where steps go while they are all part of one request. */
@@ -98,7 +103,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
   function save(): void {
     try {
       if (undos.length === 0 && redos.length === 0) storage.removeItem(key);
-      else storage.setItem(key, JSON.stringify({ version: VERSION, sceneId: sceneId ?? "", undos: [...undos], redos: [...redos] } satisfies Kept));
+      else storage.setItem(key, JSON.stringify({ version: VERSION, sceneId: sceneId ?? "", undos: [...undos], redos: [...redos], ...(asked !== undefined && undos.includes(asked) && { asked: undos.indexOf(asked) }) } satisfies Kept));
     } catch {
       // Full or blocked: it can still be taken back for as long as the page is open.
     }
@@ -115,6 +120,41 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     if (current === undefined) return false;
     if (sceneId !== undefined && sceneId !== "" && sceneId !== current) keep({ undos: [], redos: [] });
     sceneId = current;
+    return true;
+  }
+
+  /* ---------------------------------- on top or below ---------------------------------- */
+
+  /** What the item would jump over on its way there, so what is in front of it or behind it now. */
+  function past(itemId: ItemId, to: "front" | "back"): ItemId[] {
+    const items = scene()?.items ?? [];
+    const at = items.findIndex((item) => item.itemId === itemId);
+    if (at === -1) return [];
+    return (to === "front" ? items.slice(at + 1) : items.slice(0, at)).map((item) => item.itemId);
+  }
+
+  /**
+   * One place at a time back to the other side of what it jumped over, so that everything else, including what has been
+   * put there since, stays in its order. One of them that has gone over to the other side again since is somebody's newer
+   * choice, and nothing is moved.
+   */
+  function restack({ itemId, to, past: jumped }: Extract<CanvasStep, { kind: "reordered" }>): boolean {
+    const now = (): { at: number; others: number[] } => {
+      const items = scene()?.items ?? [];
+      return {
+        at: items.findIndex((item) => item.itemId === itemId),
+        others: jumped.map((other) => items.findIndex((item) => item.itemId === other)).filter((index) => index !== -1),
+      };
+    };
+    const { at, others } = now();
+    const still = (index: number): boolean => (to === "front" ? index < at : index > at);
+    const item = itemOf(itemId);
+    if (item === undefined || others.length === 0 || !others.every(still)) return false;
+    for (let left = scene()?.items.length ?? 0; left > 0; left -= 1) {
+      const { at: here, others: theirs } = now();
+      if (to === "front" ? here < Math.min(...theirs) : here > Math.max(...theirs)) return true;
+      if (!send({ type: "item.reorder", itemId: item.itemId, to: to === "front" ? "backward" : "forward" }).ok) return false;
+    }
     return true;
   }
 
@@ -219,6 +259,8 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
       case "selected":
         deps.select(step.from);
         return step;
+      case "reordered":
+        return restack(step) ? step : undefined;
       case "several":
         return several([...step.steps].reverse(), takeBack, (steps) => steps.reverse());
     }
@@ -262,6 +304,11 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
       case "selected":
         deps.select(step.to);
         return step;
+      case "reordered": {
+        const item = itemOf(step.itemId);
+        const jumped = item === undefined ? [] : past(item.itemId, step.to);
+        return item !== undefined && jumped.length > 0 && send({ type: "item.reorder", itemId: item.itemId, to: step.to }).ok ? { ...step, past: jumped } : undefined;
+      }
       case "several":
         return several(step.steps, doAgain);
     }
@@ -308,6 +355,7 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     go(() => undos, fits, takeBack, (rest, step) => keep({ undos: rest, ...(step === undefined ? {} : { redos: [...redos, step] }) }));
 
   return {
+    past,
     can: () => ({ undoable: undos.length > 0, redoable: redos.length > 0 }),
     /** Something new was done, after which what had been taken back is not done again. */
     record(step: CanvasStep): void {
@@ -319,6 +367,11 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     },
     /** Everything `act` does is one step, the one this returns: it was asked for at once and is taken back at once. */
     asOne(act: () => void): CanvasStep | undefined {
+      // Already part of one request: its steps join that one.
+      if (together !== undefined) {
+        act();
+        return undefined;
+      }
       here();
       const steps: CanvasStep[] = (together = []);
       try {
@@ -334,6 +387,12 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     },
     /** The newest step that can be taken back. */
     latest: (): CanvasStep | undefined => undos.at(-1),
+    /** The step the last sentence made: what "à nhầm, ảnh núi" takes back. Kept with the tab like the steps, so a reload in between loses nothing. */
+    asked: (): CanvasStep | undefined => asked,
+    setAsked(step: CanvasStep | undefined): void {
+      asked = step;
+      save();
+    },
     /** One step taken back by itself, whatever was done after it. */
     undoStep: (step: CanvasStep): HistoryResult => back((other) => other === step),
     undo: (): HistoryResult => back(() => true),
