@@ -30,6 +30,7 @@ export const facetKindSchema = z.enum([
   "driver",
   "voice",
   "instructions",
+  "artifact-kinds",
 ]);
 export type FacetKind = z.infer<typeof facetKindSchema>;
 
@@ -147,11 +148,12 @@ export type ToolsFacet = z.infer<typeof toolsFacetSchema>;
 /**
  * A data-only facet: text or configuration a host reads, never runs.
  *
- * Skills and prompts reach the agent as resources, a theme reaches the renderer as tokens, and setup is a declarative
- * flow description. None of them has an executable payload, which is what `declarative` means.
+ * Skills and prompts reach the agent as resources, a theme reaches the renderer as tokens, setup is a declarative flow
+ * description, and an artifact kind says how the library names, recognises and opens one sort of item
+ * (`artifact-library.ts`). None of them has an executable payload, which is what `declarative` means.
  */
 export const declarativeFacetSchema = z.strictObject({
-  kind: z.enum(["skills", "prompts", "themes", "setup"]),
+  kind: z.enum(["skills", "prompts", "themes", "setup", "artifact-kinds"]),
   id: facetIdSchema,
   entry: packagePathSchema,
   isolation: z.literal("declarative"),
