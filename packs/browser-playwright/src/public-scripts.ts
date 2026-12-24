@@ -7,7 +7,9 @@ import { readLayout } from "./capture.ts";
  *
  * The code runs in a browser nobody is signed in to. It may read from its own address and nothing else: whatever it
  * tries beyond that is refused by the page's own policy (`PAGE_POLICY`) or at the request gate, and counted here so the
- * person can be told that something may be missing. It gets a bounded number of requests, bytes and seconds. Once the
+ * person can be told that something may be missing. What the browser reads ahead for the page (link prefetch,
+ * speculation rules) is outside the gate and its counts; the resolver rules still keep it to the page's own site.
+ * It gets a bounded number of requests, bytes and seconds. Once the
  * page has come to rest its code is switched off, so the picture is taken of a page that can no longer change.
  */
 export const PUBLIC_SCRIPT_LIMITS = { requests: 200, bytes: 32 * 1024 * 1024, settleMs: 12_000 } as const;

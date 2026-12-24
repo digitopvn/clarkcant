@@ -106,6 +106,25 @@ describe("changing which pictures are chosen", () => {
     expect(includeWebsiteShot(waiting, "dashboard")).toBe(waiting);
   });
 
+  it("leaves out, moves and brings back a picture by the page it shows", () => {
+    const without = edited(three, { omit: "dashboard" });
+    expect(without.at(-1)).toEqual(["overview", "section"]);
+    expect(edited(without, { restore: "dashboard" }).at(-1)).toEqual(three[0]);
+    // The only one left out needs no name, whatever number it had.
+    expect(edited(without, { restore: 1 }).at(-1)).toEqual(three[0]);
+    expect(edited(three, { swap: ["dashboard", "home"] }).at(-1)).toEqual(["dashboard", "section", "overview"]);
+    expect(editWebsiteShots(without, { restore: "home" }).outcome).toBe("present");
+    expect(editWebsiteShots(three, { restore: 2 }).outcome).toBe("nothing");
+    // With two left out, the number is the one in the whole set; a picture still shown is not guessed at.
+    const one = edited(three, { omit: 1 }, { omit: 1 });
+    expect(edited(one, { restore: 2 }).at(-1)).toEqual(["section", "dashboard"]);
+    expect(editWebsiteShots(one, { restore: 3 }).outcome).toBe("missing");
+    // The second public page is the guide or the prices, never both.
+    expect(editWebsiteShots(three, { omit: "pricing" }).outcome).toBe("missing");
+    expect(editWebsiteShots(three, { omit: "pricing" }, () => true, true).outcome).toBe("applied");
+    expect(editWebsiteShots(three, { omit: "guide" }, () => true, true).outcome).toBe("missing");
+  });
+
   it.each<[WebsiteShotEdit, WebsiteEditOutcome, number | undefined, string]>([
     [{ swap: [1, 3] }, "applied", 3, "Đã đổi chỗ ảnh 1 và ảnh 3."],
     [{ omit: 2 }, "applied", 3, "Đã bỏ ảnh 2. Bạn có thể hoàn tác."],
@@ -114,6 +133,12 @@ describe("changing which pictures are chosen", () => {
     [{ omit: 2 }, "missing", 1, "Không có ảnh số 2. Bộ này chỉ có 1 ảnh, tôi chưa đổi gì."],
     [{ omit: 1 }, "last", 1, "Đây là ảnh cuối cùng của bộ này nên tôi không bỏ. Tôi chưa đổi gì."],
     ["undo", "nothing", 2, "Không có thay đổi nào để hoàn tác."],
+    [{ omit: "dashboard" }, "applied", 3, "Đã bỏ ảnh dashboard. Bạn có thể hoàn tác."],
+    [{ omit: "pricing" }, "missing", 2, "Bộ này không có ảnh trang giá. Tôi chưa đổi gì."],
+    [{ swap: ["home", "dashboard"] }, "applied", 3, "Đã đổi chỗ hai ảnh."],
+    [{ restore: 2 }, "applied", 3, "Đã lấy lại ảnh."],
+    [{ restore: 2 }, "nothing", 3, "Chưa bỏ ảnh nào khỏi bộ này."],
+    [{ restore: "home" }, "present", 3, "Ảnh đó vẫn đang ở trong bộ. Tôi chưa đổi gì."],
     [{ omit: 1 }, "unavailable", undefined, "Tôi chưa đổi gì. Hãy mở một bản xem trước ảnh rồi thử lại."],
   ])("says what came of it: %j, %s", (change, outcome, count, said) => {
     expect(websiteEditSaid((key) => CATALOGS.vi[key], change, outcome, count)).toBe(said);

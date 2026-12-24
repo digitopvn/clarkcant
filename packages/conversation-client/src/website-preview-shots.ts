@@ -1,4 +1,4 @@
-import { ATTACHMENT_LIMITS, type DesktopShotRequest, type WebsiteEditOutcome, type WebsiteShotEdit } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, type DesktopShotRequest, type WebsiteEditOutcome, type WebsiteShotEdit, type WebsiteShotRef } from "@clarkcant/contracts";
 import { GatewayError, type GatewayClient } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
@@ -76,11 +76,12 @@ export function validWebsiteSelection(shots: readonly WebsiteShot[]): boolean {
 
 /**
  * Only the order and the selection change, never a picture. The numbers are the ones on screen, so a picture that is
- * still waited for has none; it keeps its place among the others all the same.
+ * still waited for has none; it keeps its place among the others all the same. The second public page answers to
+ * “guide” or to “pricing”, whichever it is.
  */
 export function editWebsiteShots(
-  history: ShotHistory, edit: WebsiteShotEdit, shown: (slot: ShotSlot) => boolean = () => true,
-): { outcome: WebsiteEditOutcome; history: ShotHistory } {
+  history: ShotHistory, edit: WebsiteShotEdit, shown: (slot: ShotSlot) => boolean = () => true, pricing = false,
+): { outcome: WebsiteEditOutcome; history: ShotHistory; focus?: ShotSlot } {
   const all = history.at(-1)!;
   const selected = all.filter(shown);
   const unchanged = (outcome: WebsiteEditOutcome) => ({ outcome, history });
@@ -91,12 +92,29 @@ export function editWebsiteShots(
     }
     return unchanged("nothing");
   }
-  const [one, two] = ("omit" in edit ? [edit.omit] : edit.swap).map((position) => selected[position - 1]);
+  const slotOf = (name: Extract<WebsiteShotRef, string>): ShotSlot | undefined =>
+    name === "home" ? "overview" : name === "dashboard" ? "dashboard" : (name === "pricing") === pricing ? "section" : undefined;
+  if ("restore" in edit) {
+    const whole = history[0]!.filter(shown);
+    const out = whole.filter((slot) => !all.includes(slot));
+    // A picture that was left out has no number on screen. The only one left out needs none.
+    const slot = typeof edit.restore === "string" ? slotOf(edit.restore) : out.length === 1 ? out[0] : whole[edit.restore - 1];
+    if (typeof edit.restore === "number" && !out.length) return unchanged("nothing");
+    if (slot && selected.includes(slot)) return unchanged(typeof edit.restore === "string" ? "present" : "missing");
+    if (!slot || !out.includes(slot)) return unchanged("missing");
+    return { outcome: "applied", history: includeWebsiteShot(history, slot), focus: slot };
+  }
+  const at = (ref: WebsiteShotRef) => typeof ref === "number" ? selected[ref - 1] : selected.find((slot) => slot === slotOf(ref));
+  const [one, two] = ("omit" in edit ? [edit.omit] : edit.swap).map(at);
   if (!one || (!two && "swap" in edit)) return unchanged("missing");
   if (!two) {
-    return selected.length === 1 ? unchanged("last") : { outcome: "applied", history: [...history, all.filter((slot) => slot !== one)] };
+    return selected.length === 1 ? unchanged("last")
+      : { outcome: "applied", history: [...history, all.filter((slot) => slot !== one)] };
   }
-  return { outcome: "applied", history: [...history, all.map((slot) => slot === one ? two : slot === two ? one : slot)] };
+  if (one === two) return unchanged("missing");
+  // The keyboard stays on the picture that moved earlier.
+  const focus = selected.indexOf(one) > selected.indexOf(two) ? two : one;
+  return { outcome: "applied", history: [...history, all.map((slot) => slot === one ? two : slot === two ? one : slot)], focus };
 }
 
 /** What came of a change the person typed, in one sentence. */
@@ -106,21 +124,41 @@ export function websiteEditSaid(
   if (edit === "clarify") return t("blocks.website.editUnclear");
   if (outcome === "unavailable") return t("blocks.website.editUnavailable");
   if (outcome === "last") return t("blocks.website.editLast");
-  if (outcome === "nothing") return t("blocks.website.editNothing");
-  const positions = edit === "undo" ? [] : "omit" in edit ? [edit.omit] : edit.swap;
-  if (outcome === "missing") {
-    return fillMessage(t(count === 1 ? "blocks.website.editMissingOne" : "blocks.website.editMissing"),
-      { index: positions.find((one) => one > count) ?? positions[0] ?? 0, count });
-  }
+  if (outcome === "present") return t("blocks.website.editPresent");
+  if (outcome === "nothing") return t(edit !== "undo" && "restore" in edit ? "blocks.website.editNoneOut" : "blocks.website.editNothing");
   if (edit === "undo") return t("blocks.website.restored");
-  return "omit" in edit ? fillMessage(t("blocks.website.omitted"), { index: edit.omit })
-    : fillMessage(t("blocks.website.swapped"), { first: edit.swap[0], second: edit.swap[1] });
+  const refs = "omit" in edit ? [edit.omit] : "restore" in edit ? [edit.restore] : edit.swap;
+  const name = (ref: WebsiteShotRef) => typeof ref === "number" ? String(ref) : t(PAGE_KEYS[ref]).toLocaleLowerCase();
+  if (outcome === "missing") {
+    if ("restore" in edit) return t("blocks.website.editRestoreUnclear");
+    const page = refs.find((ref) => typeof ref === "string");
+    if (page !== undefined) return fillMessage(t("blocks.website.editMissingPage"), { name: name(page) });
+    const numbers = refs.filter((ref) => typeof ref === "number");
+    return fillMessage(t(count === 1 ? "blocks.website.editMissingOne" : "blocks.website.editMissing"),
+      { index: numbers.find((one) => one > count) ?? numbers[0] ?? 0, count });
+  }
+  if ("restore" in edit) return t("blocks.website.broughtBack");
+  if ("omit" in edit) {
+    return typeof edit.omit === "number" ? fillMessage(t("blocks.website.omitted"), { index: edit.omit })
+      : fillMessage(t("blocks.website.omittedPage"), { name: name(edit.omit) });
+  }
+  return edit.swap.every((ref) => typeof ref === "number")
+    ? fillMessage(t("blocks.website.swapped"), { first: edit.swap[0] as number, second: edit.swap[1] as number })
+    : t("blocks.website.reordered");
 }
+
+const PAGE_KEYS = {
+  home: "blocks.website.overview", guide: "blocks.website.section", pricing: "blocks.website.pricing", dashboard: "blocks.website.dashboard",
+} as const satisfies Record<string, MessageKey>;
 
 /** Bring back a picture the person left out and now adds again, where it was asked for. */
 export function includeWebsiteShot(history: ShotHistory, slot: ShotSlot): ShotHistory {
   const all = history.at(-1)!;
-  return all.includes(slot) ? history : [...history, all.toSpliced(Math.max(0, history[0]!.indexOf(slot)), 0, slot)];
+  if (all.includes(slot)) return history;
+  // Before the first one that was asked for after it, so two that come back keep their order.
+  const rank = history[0]!.indexOf(slot);
+  const next = all.findIndex((other) => history[0]!.indexOf(other) > rank);
+  return [...history, all.toSpliced(next < 0 ? all.length : next, 0, slot)];
 }
 
 /** Recheck every selected binding before the composer stores any bytes. Never upload the displayed URL. */

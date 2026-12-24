@@ -151,7 +151,6 @@ function ScreenshotReview({ taskId, cardId, request, own, missing, readme, prici
       if (document.activeElement === readmeButton.current ||
         (receipt !== "declined" && document.activeElement === attachButton.current)) toggle.current?.focus();
       setStage(receipt === "declined" ? "declined" : "closed");
-      setStage(receipt === "declined" ? "declined" : "closed");
     }
   }, [stage, receipt]);
   useLayoutEffect(() => { current.current = actions; }, [actions]);
@@ -223,10 +222,9 @@ function ScreenshotReview({ taskId, cardId, request, own, missing, readme, prici
 
   function edit(asked: WebsiteShotEdit): WebsiteEditOutcome {
     if (busy || inDraft || attaching.current || expires <= Date.now()) return "unavailable";
-    const { outcome, history: next } = editWebsiteShots(history, asked, (slot) => shots.has(slot));
+    const { outcome, history: next, focus } = editWebsiteShots(history, asked, (slot) => shots.has(slot), pricing);
     if (outcome !== "applied") return outcome;
-    const slot = asked === "undo" || "omit" in asked ? undefined : selected[Math.max(...asked.swap) - 1]!.slot;
-    landing.current = slot ?? "undo";
+    landing.current = focus ?? "undo";
     change(next);
     return outcome;
   }

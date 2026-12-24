@@ -542,12 +542,23 @@ const VI: HostText = {
       unmatched: "Tôi chưa xác định được bộ ảnh nào đang mở. Bạn hãy dùng các nút ở bản xem trước, hoặc mở bản xem trước rồi bật lại mic.",
       unconfirmed: "Tôi chưa xác nhận được thay đổi. Hãy xem lại bản xem trước rồi hãy thử tiếp.",
       outcome: (edit, outcome, count) => {
-        const asked = edit === "undo" ? [] : "omit" in edit ? [edit.omit] : edit.swap;
+        const asked = edit === "undo" ? [] : "omit" in edit ? [edit.omit] : "restore" in edit ? [edit.restore] : edit.swap;
+        const names = { home: "trang chủ", guide: "trang hướng dẫn", pricing: "trang giá", dashboard: "dashboard" };
+        const named = (ref: (typeof asked)[number]) => typeof ref === "number" ? String(ref) : names[ref];
         switch (outcome) {
-          case "applied": return edit === "undo" ? "Đã hoàn tác." : "omit" in edit ? `Đã bỏ ảnh ${edit.omit}.` : `Đã đổi chỗ ảnh ${edit.swap[0]} và ảnh ${edit.swap[1]}.`;
-          case "missing": return `Không có ảnh số ${asked.find((one) => one > count) ?? asked[0]}. Bộ này có ${count} ảnh, tôi chưa đổi gì.`;
+          case "applied":
+            if (edit === "undo") return "Đã hoàn tác.";
+            if ("restore" in edit) return "Đã lấy lại ảnh.";
+            return "omit" in edit ? `Đã bỏ ảnh ${named(edit.omit)}.` : `Đã đổi chỗ ảnh ${named(edit.swap[0])} và ảnh ${named(edit.swap[1])}.`;
+          case "missing": {
+            if (edit !== "undo" && "restore" in edit) return "Tôi không rõ bạn muốn lấy lại ảnh nào. Hãy nói tên trang, ví dụ “lấy lại ảnh trang chủ”.";
+            const page = asked.find((ref) => typeof ref === "string");
+            if (page) return `Bộ này không có ảnh ${named(page)}. Tôi chưa đổi gì.`;
+            return `Không có ảnh số ${asked.find((ref) => typeof ref === "number" && ref > count) ?? asked[0]}. Bộ này có ${count} ảnh, tôi chưa đổi gì.`;
+          }
           case "last": return "Đây là ảnh cuối cùng của bộ này nên tôi không bỏ. Tôi chưa đổi gì.";
-          case "nothing": return "Không có thay đổi nào để hoàn tác.";
+          case "present": return "Ảnh đó vẫn đang ở trong bộ. Tôi chưa đổi gì.";
+          case "nothing": return edit !== "undo" && "restore" in edit ? "Chưa bỏ ảnh nào khỏi bộ này." : "Không có thay đổi nào để hoàn tác.";
           case "unavailable": return "Bộ ảnh này không còn dùng được. Tôi chưa đổi gì.";
         }
       },
@@ -1023,12 +1034,25 @@ const EN: HostText = {
       unmatched: "I couldn’t tell which pictures are open. Use the buttons in the preview, or open the preview and turn the mic on again.",
       unconfirmed: "I couldn’t confirm the change. Check the preview before trying again.",
       outcome: (edit, outcome, count) => {
-        const asked = edit === "undo" ? [] : "omit" in edit ? [edit.omit] : edit.swap;
+        const asked = edit === "undo" ? [] : "omit" in edit ? [edit.omit] : "restore" in edit ? [edit.restore] : edit.swap;
+        const names = { home: "homepage", guide: "guide", pricing: "pricing page", dashboard: "dashboard" };
+        const named = (ref: (typeof asked)[number]) => typeof ref === "number" ? `picture ${ref}` : `the ${names[ref]} picture`;
         switch (outcome) {
-          case "applied": return edit === "undo" ? "Undone." : "omit" in edit ? `Removed picture ${edit.omit}.` : `Swapped pictures ${edit.swap[0]} and ${edit.swap[1]}.`;
-          case "missing": return `There is no picture ${asked.find((one) => one > count) ?? asked[0]}. This set has ${count === 1 ? "one picture" : `${count} pictures`}, and I changed nothing.`;
+          case "applied":
+            if (edit === "undo") return "Undone.";
+            if ("restore" in edit) return "Brought the picture back.";
+            if ("omit" in edit) return `Removed ${named(edit.omit)}.`;
+            return edit.swap.every((ref) => typeof ref === "number") ? `Swapped pictures ${edit.swap[0]} and ${edit.swap[1]}.`
+              : `Swapped ${named(edit.swap[0])} and ${named(edit.swap[1])}.`;
+          case "missing": {
+            if (edit !== "undo" && "restore" in edit) return "I am not sure which picture to bring back. Say the page, for example “bring back the homepage picture”.";
+            const page = asked.find((ref) => typeof ref === "string");
+            if (page) return `This set has no ${names[page]} picture, and I changed nothing.`;
+            return `There is no picture ${asked.find((ref) => typeof ref === "number" && ref > count) ?? asked[0]}. This set has ${count === 1 ? "one picture" : `${count} pictures`}, and I changed nothing.`;
+          }
           case "last": return "This is the only picture left, so I kept it. Nothing changed.";
-          case "nothing": return "There is no change to undo.";
+          case "present": return "That picture is still in the set. Nothing changed.";
+          case "nothing": return edit !== "undo" && "restore" in edit ? "No picture has been left out of this set." : "There is no change to undo.";
           case "unavailable": return "These pictures can’t be used any more. Nothing changed.";
         }
       },

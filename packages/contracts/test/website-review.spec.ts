@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { intentOriginSchema } from "../src/tasks.ts";
-import { websiteEditBindingSchema, websiteEditRequestSchema, websiteShotEditIntent, websiteRetakeIntent, websiteReviewIntent, websiteReviewSchema } from "../src/website-review.ts";
+import { websiteEditBindingSchema, websiteEditRequestSchema, websiteShotEditIntent, websiteShotEditSchema, websiteRetakeIntent, websiteReviewIntent, websiteReviewSchema } from "../src/website-review.ts";
 
 describe("editing the local screenshot selection", () => {
   it.each([
@@ -48,6 +48,26 @@ describe("editing the local screenshot selection", () => {
   ])("reads %s about the three pictures that are open, and about nothing when none is", (text, edit) => {
     expect(websiteShotEditIntent(text, 3)).toEqual(edit);
     expect(websiteShotEditIntent(text)).toBeUndefined();
+  });
+
+  it.each([
+    ["Bỏ ảnh dashboard", { omit: "dashboard" }],
+    ["bỏ ảnh trang chủ đi", { omit: "home" }],
+    ["bo anh trang gia", { omit: "pricing" }],
+    ["xóa ảnh của trang hướng dẫn", { omit: "guide" }],
+    ["remove the homepage picture", { omit: "home" }],
+    ["leave out the screenshot of the pricing page", { omit: "pricing" }],
+    ["đổi chỗ ảnh dashboard và ảnh trang chủ", { swap: ["dashboard", "home"] }],
+    ["swap the dashboard picture with picture 1", { swap: ["dashboard", 1] }],
+    ["Lấy lại ảnh 2", { restore: 2 }],
+    ["lay lai anh dashboard", { restore: "dashboard" }],
+    ["bring back the homepage picture", { restore: "home" }],
+    ["put picture 3 back", { restore: 3 }],
+  ])("reads %s by the page or number named", (text, edit) => {
+    expect(websiteShotEditIntent(text, 3)).toEqual(edit);
+    // Without an open preview only words that say "screenshot" are about one.
+    if (!/screen ?shot/u.test(text)) expect(websiteShotEditIntent(text)).toBeUndefined();
+    expect(websiteShotEditSchema.safeParse(edit).success).toBe(true);
   });
 
   it("asks which pictures are meant when three are shown and two are named without saying which", () => {
