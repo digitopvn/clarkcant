@@ -24,6 +24,7 @@ import {
   type PackageArtifactKind,
 } from "@clarkcant/core";
 import {
+  findCompositionByInstance,
   listFinalizedArtifacts,
   listHeldWidgetInstances,
   listSavedToolNames,
@@ -31,6 +32,8 @@ import {
   listSentAttachments,
   type LibraryFileRow,
 } from "@clarkcant/storage";
+
+import { CONTAINER_DEFINITION_IDS } from "@clarkcant/widget-catalog";
 
 import { locateIsolatedFrame } from "../routes/conversations.ts";
 import type { NodeServices } from "../services.ts";
@@ -174,11 +177,22 @@ function readItems(
     file(row, { source: "attachment", attachmentId: row.id, mimeType: row.mimeType, conversationId: row.conversationId });
   }
 
-  const widgets = listHeldWidgetInstances(db, owner, definitionIds, limit + 1);
-  if (widgets.length > limit) truncated = true;
-  for (const widget of widgets.slice(0, limit)) {
+  // Composed surfaces are read on their own, and only when a kind asks, so they never crowd out placed widgets.
+  const composedDefinitions = kinds.some((kind) => kind.recognise.some((rule) => rule.type === "composed"))
+    ? CONTAINER_DEFINITION_IDS
+    : [];
+  const placed = listHeldWidgetInstances(db, owner, definitionIds, limit + 1);
+  const composed = listHeldWidgetInstances(db, owner, composedDefinitions, limit + 1);
+  if (placed.length > limit || composed.length > limit) truncated = true;
+  for (const widget of [...placed.slice(0, limit), ...composed.slice(0, limit)]) {
+    const candidate: ArtifactCandidate = composedDefinitions.includes(widget.definitionId)
+      ? {
+          source: "composed",
+          parts: findCompositionByInstance(db, widget.instanceId, owner)?.sections.map((section) => section.definitionRef.id) ?? [],
+        }
+      : { source: "widget", definitionId: widget.definitionId };
     add(
-      { source: "widget", definitionId: widget.definitionId },
+      candidate,
       {
         itemId: `widget:${widget.instanceId}`,
         title: titleOf(widget.document) ?? widget.definitionId,

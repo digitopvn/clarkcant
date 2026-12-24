@@ -41,11 +41,25 @@ export const artifactKindIdSchema = z
 
 const definitionIdSchema = z.string().min(1).max(160);
 
-/** How an item is recognised: a file by its content type, a placed widget by its definition, or a saved tool. */
+/** The chart and figure parts that make a composed surface a dashboard. */
+export const DASHBOARD_PART_IDS: readonly string[] = [
+  "canvas.metrics@1",
+  "canvas.bar@1",
+  "canvas.line@1",
+  "canvas.area@1",
+  "canvas.scatter@1",
+  "canvas.donut@1",
+];
+
+/**
+ * How an item is recognised: a file by its content type, a placed widget by its definition, a saved tool, or a composed
+ * surface by the parts it holds. `saved-tool` and `composed` name the host's own things, so only the host's kinds use them.
+ */
 export const artifactRecogniseRuleSchema = z.discriminatedUnion("type", [
   z.strictObject({ type: z.literal("file"), mimeTypes: z.array(artifactAcceptSchema).min(1).max(16) }),
   z.strictObject({ type: z.literal("widget"), definitionIds: z.array(definitionIdSchema).min(1).max(16) }),
   z.strictObject({ type: z.literal("saved-tool") }),
+  z.strictObject({ type: z.literal("composed"), parts: z.array(definitionIdSchema).min(1).max(16) }),
 ]);
 export type ArtifactRecogniseRule = z.infer<typeof artifactRecogniseRuleSchema>;
 
@@ -85,7 +99,8 @@ export type ArtifactKindDeclaration = z.infer<typeof artifactKindDeclarationSche
 export type ArtifactCandidate =
   | { source: "saved-tool" }
   | { source: "file"; mimeType: string }
-  | { source: "widget"; definitionId: string };
+  | { source: "widget"; definitionId: string }
+  | { source: "composed"; parts: readonly string[] };
 
 function ruleMatches(rule: ArtifactRecogniseRule, candidate: ArtifactCandidate): boolean {
   switch (rule.type) {
@@ -93,6 +108,8 @@ function ruleMatches(rule: ArtifactRecogniseRule, candidate: ArtifactCandidate):
       return candidate.source === "saved-tool";
     case "widget":
       return candidate.source === "widget" && rule.definitionIds.includes(candidate.definitionId);
+    case "composed":
+      return candidate.source === "composed" && candidate.parts.some((part) => rule.parts.includes(part));
     case "file":
       return candidate.source === "file" && artifactAcceptMatches(rule.mimeTypes, candidate.mimeType);
   }

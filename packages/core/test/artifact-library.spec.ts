@@ -118,7 +118,7 @@ describe("artifactKindRegistry", () => {
   it("puts a package's kind after the host's own and before the one that takes what is left", () => {
     const { kinds, problems } = artifactKindRegistry([{ packageId: PACKAGE_ID, declaration: added }]);
 
-    expect(kinds.map((kind) => kind.id)).toEqual(["document", "spreadsheet", "mini-app", "image", "ledger", "file"]);
+    expect(kinds.map((kind) => kind.id)).toEqual(["document", "design-canvas", "spreadsheet", "slides", "dashboard", "mini-app", "image", "ledger", "file"]);
     expect(problems).toEqual([]);
   });
 

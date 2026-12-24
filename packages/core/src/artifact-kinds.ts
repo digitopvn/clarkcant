@@ -1,6 +1,7 @@
 import { ARTIFACT_KIND_SCHEMA_VERSION, type ArtifactKindDeclaration } from "@clarkcant/contracts";
 
 import { OFFICE_ARTIFACT_KINDS } from "./artifact-kinds-office.ts";
+import { DASHBOARD_KIND, DESIGN_CANVAS_KIND, SLIDES_KIND } from "./artifact-kinds-studio.ts";
 
 /**
  * The kinds the host registers itself, for what it already keeps: files widgets made or people attached, saved tools,
@@ -11,8 +12,13 @@ import { OFFICE_ARTIFACT_KINDS } from "./artifact-kinds-office.ts";
 const v = ARTIFACT_KIND_SCHEMA_VERSION;
 const source = { type: "source" } as const;
 
+// The order is the order of the create tiles: documents, canvas, sheets, slides, dashboards, mini apps.
 const SPECIFIC_KINDS: readonly ArtifactKindDeclaration[] = [
-  ...OFFICE_ARTIFACT_KINDS,
+  ...OFFICE_ARTIFACT_KINDS.slice(0, 1),
+  DESIGN_CANVAS_KIND,
+  ...OFFICE_ARTIFACT_KINDS.slice(1),
+  SLIDES_KIND,
+  DASHBOARD_KIND,
   {
     schemaVersion: v,
     id: "mini-app",

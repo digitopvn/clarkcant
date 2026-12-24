@@ -96,6 +96,7 @@ function outsideThePackage(
   if (declaration.id !== facetId) return `id "${declaration.id}" does not match the manifest facet id "${facetId}"`;
   for (const rule of declaration.recognise) {
     if (rule.type === "saved-tool") return "saved tools are the person's own and belong to the host's kinds";
+    if (rule.type === "composed") return "composed surfaces are drawn by the host and belong to the host's kinds";
     if (rule.type === "widget") {
       const other = rule.definitionIds.find((id) => !ownWidgets.has(id));
       if (other !== undefined) return `it recognises "${other}", which this package does not ship`;
