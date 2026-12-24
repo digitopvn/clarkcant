@@ -36,6 +36,7 @@ import {
   type AppIntentKind,
   type AppIntentLocale,
   type AppIntentSource,
+  type CanvasRecall,
   type ColorScheme,
   type ConfirmationToken,
   type ConversationId,
@@ -50,7 +51,7 @@ import {
 } from "@clarkcant/contracts";
 import { type Database, appendEvent } from "@clarkcant/storage";
 
-import { canvasCommandIntent, matchCanvasIntent, type CanvasRecall } from "./canvas-intents.ts";
+import { canvasCommandIntent, matchCanvasIntent } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
 import { matchPlaceIntent } from "./place-intents.ts";
@@ -557,8 +558,13 @@ export function isAppCommandShaped(text: string): boolean {
   // the verb alone refuses "mở tài liệu giúp tôi", and the noun alone would catch every question that mentions
   // Settings. The verb is read with its tone marks because without them it is a different word.
   const first = spokenWords[0] ?? "";
-  return CONTROL_VERBS.includes(first) && APP_NOUNS.some((noun) => containsPhrase(bare.split(" "), noun));
+  return CONTROL_VERBS.includes(first) && namesTheApp(bare);
 }
+
+const namesTheApp = (bare: string): boolean => {
+  const words = bare.replace(/[.!?,;:]+/g, " ").split(" ");
+  return APP_NOUNS.some((noun) => containsPhrase(words, noun));
+};
 
 /**
  * What a sentence asks of the application. `unplaced` marks the refusal of a sentence shaped like a command that names
@@ -1046,7 +1052,11 @@ export function matchAppIntent(
     .filter((entry) => entry.wholeSentence !== true)
     .sort((a, b) => b.phrase.length - a.phrase.length)
     .find((entry) => normalised.includes(entry.phrase));
-  if (matched === undefined) return { kind: "refused", say: appIntentNotUnderstood(locale), unplaced: true };
+  if (matched === undefined) {
+    // It opened the way a command does and names nothing of the app's own: "đổi sang biểu đồ tròn" is work, and Clark's.
+    if (!namesTheApp(normalised)) return undefined;
+    return { kind: "refused", say: appIntentNotUnderstood(locale), unplaced: true };
+  }
   return { kind: "intent", intent: { kind: matched.kind } };
 }
 

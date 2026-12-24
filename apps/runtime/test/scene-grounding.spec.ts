@@ -222,11 +222,12 @@ describe("what is said right after something was done", () => {
   it("is about what was just done only in the very next sentence, and for two minutes", () => {
     say("xóa ảnh biển", seen(TWO));
     say("hôm nay trời thế nào", after("sea"));
-    expect(say("hoàn tác", seen(now))).toEqual({ kind: "none" });
+    expect(say("à nhầm", seen(now))).toEqual({ kind: "none" });
     now = [...TWO];
     say("xóa ảnh biển", seen(TWO));
     clock += 121_000;
-    expect(say("hoàn tác", after("sea"))).toEqual({ kind: "none" });
+    expect(say("à nhầm", after("sea"))).toEqual({ kind: "none" });
+    expect(did(say("hoàn tác", after("sea"))), "said outright it is the canvas's own undo, however late").toEqual(["canvas.undo", [undefined]]);
   });
 });
 

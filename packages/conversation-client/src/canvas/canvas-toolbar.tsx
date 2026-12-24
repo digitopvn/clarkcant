@@ -106,6 +106,7 @@ export function CanvasToolbar({ state, controller, conversationId, onMenu, onNum
       )}
       <Tool name="number" sign="number" label={t("canvas.tools.number")} disabled={empty} onClick={onNumber} />
       <Tool name="undo" sign="undo" label={t("canvas.tools.undo")} shortcut="Control+Z" disabled={!state.undoable} onClick={() => controller.undo()} />
+      {state.redoable && <Tool name="redo" sign="redo" label={t("canvas.tools.redo")} shortcut="Control+Shift+Z" onClick={() => controller.redo()} />}
     </ToolRow>
   );
 }

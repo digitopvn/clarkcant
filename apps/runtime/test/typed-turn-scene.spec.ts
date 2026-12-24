@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { TURN_SCENE_VERSION, workspaceViewSchema, type TurnSceneSent, type TurnSnapshot } from "@clarkcant/contracts";
+import { TURN_SCENE_VERSION, WORKSPACE_LIMITS, workspaceViewSchema, type TurnSceneSent, type TurnSnapshot } from "@clarkcant/contracts";
 import { allRows, createConversation } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -34,12 +34,13 @@ const call = (method: string, path: string, body?: unknown, headers: Record<stri
 
 async function canvas(...places: readonly (readonly [id: string, title: string, x: number, y: number])[]): Promise<TurnSnapshot> {
   const { scene } = workspaceViewSchema.parse((await call("GET", "/workspace")).body);
-  await call("POST", `/workspace/scenes/${scene.sceneId}/commands`, {
-    v: 1, clientId: "client_page", after: scene.cursor,
-    commands: places.map(([id, title, x, y], index) => ({
-      v: 1, commandId: `cmd_typed${String(index)}`, base: scene.cursor, type: "item.add", itemId: `sitem_${id}`, target: { kind: "note" }, title, note: title, position: { x, y }, size: { width: 240, height: 160 },
-    })),
-  });
+  const commands = places.map(([id, title, x, y], index) => ({
+    v: 1, commandId: `cmd_typed${String(index)}`, base: scene.cursor, type: "item.add", itemId: `sitem_${id}`, target: { kind: "note" }, title, note: title, position: { x, y }, size: { width: 240, height: 160 },
+  }));
+  for (let from = 0; from < commands.length; from += WORKSPACE_LIMITS.commandsPerRequest) {
+    const sent = await call("POST", `/workspace/scenes/${scene.sceneId}/commands`, { v: 1, clientId: "client_page", after: scene.cursor, commands: commands.slice(from, from + WORKSPACE_LIMITS.commandsPerRequest) });
+    expect(sent.status).toBe(200);
+  }
   return {
     v: TURN_SCENE_VERSION, clientId: "client_page", surface: "canvas", sceneId: scene.sceneId, sceneRevision: scene.revision, settled: true,
     things: places.map(([id, title, x, y]) => ({ ref: `item:sitem_${id}`, kind: "item", label: title, itemId: `sitem_${id}`, revision: 1, rect: { x, y, width: 240, height: 160 } })) as TurnSnapshot["things"],
@@ -65,6 +66,42 @@ describe("a typed sentence that points at the screen", () => {
     const events = await type("xóa cái bên trái", snapshot);
     expect(events["turn-targets"]).toEqual({ state: "found", targets: [{ ref: "item:sitem_budget", label: "Ngân sách", why: "place" }] });
     expect(events["done"]?.["appIntent"]).toMatchObject({ kind: "intent", intent: { kind: "canvas.remove", canvasItemIds: ["sitem_budget"] } });
+  });
+
+  it("needs no name for the canvas while it is in front of the person, and does nothing to it from the chat", async () => {
+    services.conductor.respondWithModel = async () => ({ text: "Ý bạn là sao?", segments: [], provider: "scripted", model: "scripted", elapsedMs: 1 });
+    const snapshot = await canvas(["budget", "Ngân sách", 0, 0]);
+    for (const [text, intent] of [
+      ["hoàn tác", { kind: "canvas.undo" }], ["undo that please", { kind: "canvas.undo" }], ["thu nhỏ lại", { kind: "canvas.view", canvasView: "out" }],
+      ["cuộn sang phải", { kind: "canvas.view", canvasView: "right" }], ["sắp xếp lại các mục", { kind: "canvas.arrange" }], ["tách nhóm", { kind: "canvas.ungroup" }],
+    ] as const) {
+      expect((await type(text, snapshot))["done"]?.["appIntent"], text).toMatchObject({ kind: "intent", intent });
+      expect((await type(text, { ...snapshot, surface: "chat" }))["done"]?.["appIntent"], `${text}, in the chat`).not.toMatchObject({ kind: "intent" });
+    }
+  });
+
+  it("goes to the one thing on the canvas that a name can only mean, though it is out of sight, and gives Clark the rest", async () => {
+    services.conductor.respondWithModel = async () => ({ text: "Để tôi xem.", segments: [], provider: "scripted", model: "scripted", elapsedMs: 1 });
+    const snapshot = await canvas(["budget", "Ngân sách quý 4", 0, 0], ["guests", "Khách mời khai trương", 9000, 0], ["ideas", "Opening ideas", 0, 9000]);
+    const looking = { ...snapshot, things: snapshot.things.slice(0, 1) };
+    for (const [text, it] of [["mở ghi chú khách mời", { canvasItemId: "sitem_guests" }], ["take me to the opening ideas", { canvasQuery: "the opening ideas" }], ["phóng to ngân sách quý 4", { canvasItemId: "sitem_budget" }]] as const) {
+      expect((await type(text, looking))["done"]?.["appIntent"], text).toMatchObject({ kind: "intent", intent: { kind: "canvas.focus", ...it } });
+      expect((await type(text, { ...looking, surface: "chat" }))["done"]?.["appIntent"], `${text}, in the chat`).toBeUndefined();
+    }
+    for (const text of ["mở ghi chú", "mở báo giá Việt Đức", "phóng to phần doanh thu"]) expect((await type(text, looking))["done"]?.["appIntent"], text).toBeUndefined();
+  });
+
+  it("removes, chooses and groups what is called by its name or its kind, and nothing when no single thing has that name", async () => {
+    services.conductor.respondWithModel = async () => ({ text: "Để tôi xem.", segments: [], provider: "scripted", model: "scripted", elapsedMs: 1 });
+    const many = Array.from({ length: 70 }, (_, at) => [`n${String(at)}`, `Ghi chú ${String(at + 1)}`, at * 300, 0] as const);
+    const snapshot = await canvas(["pay", "Bảng lương", 0, 900], ["cost", "Bảng chi phí", 9000, 900], ...many);
+    const looking = { ...snapshot, things: snapshot.things.slice(0, 1) };
+    const did = async (text: string, over: Partial<TurnSnapshot> = {}): Promise<unknown> => (await type(text, { ...looking, ...over }))["done"]?.["appIntent"];
+    expect(await did("xóa bảng chi phí")).toMatchObject({ intent: { kind: "canvas.remove", canvasItemIds: ["sitem_cost"] } });
+    expect(await did("chọn tất cả")).toMatchObject({ intent: { kind: "canvas.select" } });
+    expect(((await did("select all the notes")) as { intent: { canvasItemIds: string[] } }).intent.canvasItemIds).toHaveLength(72);
+    for (const text of ["xóa bảng", "xóa bảng lương rồi gửi cho chị Hà", "xóa hết", "xóa bảng doanh thu"]) expect(await did(text), text).toBeUndefined();
+    expect(await did("xóa bảng chi phí", { surface: "chat" }), "in the chat").toBeUndefined();
   });
 
   it("asks once when two fit, does nothing meanwhile, and takes a number for the answer", async () => {

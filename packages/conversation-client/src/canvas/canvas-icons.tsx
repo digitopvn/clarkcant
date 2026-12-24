@@ -48,6 +48,7 @@ const SIGNS = {
   search: "M10.5 4a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13zM15.3 15.3L20 20",
   tidy: "M4 5h7v6H4zM15 5h5v6h-5zM4 15h5v5H4zM13 15h7v5h-7z",
   undo: "M9 6L4.5 10.5 9 15M4.5 10.5H14a5 5 0 0 1 0 10h-3",
+  redo: "M15 6l4.5 4.5L15 15M19.5 10.5H10a5 5 0 0 0 0 10h3",
   warn: "M12 4L2.8 20h18.4zM12 10.5v4M12 17.3h.01",
 } as const;
 export type CanvasSign = keyof typeof SIGNS;

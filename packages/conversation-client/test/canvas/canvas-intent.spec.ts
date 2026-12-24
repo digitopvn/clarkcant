@@ -22,7 +22,7 @@ describe("the canvas's actions on a screen", () => {
     };
     for (const kind of KINDS) expect(await runAppIntent(decision(kind), host({ canvas }))).toMatchObject({ ran: true });
     expect(asked.map((intent) => intent.kind)).toEqual(KINDS);
-    expect(KINDS).toHaveLength(11);
+    expect(KINDS).toHaveLength(14);
     expect(asked.find((intent) => intent.kind === "canvas.select")?.canvasQuery).toBe("2 đến 5");
   });
 

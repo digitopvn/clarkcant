@@ -288,6 +288,7 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.canvasItemId === undefined ? {} : { canvasItemId: request.canvasItemId }),
     ...(request.canvasItemIds === undefined ? {} : { canvasItemIds: request.canvasItemIds }),
     ...(request.canvasPlace === undefined ? {} : { canvasPlace: request.canvasPlace }),
+    ...(request.canvasView === undefined ? {} : { canvasView: request.canvasView }),
     ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
     ...(request.savedToolSource === undefined ? {} : { savedToolSource: request.savedToolSource }),
     ...(request.trayPosition === undefined ? {} : { trayPosition: request.trayPosition }),
@@ -376,9 +377,6 @@ export function decideAppIntent(
     // or a press is answered where it stands: neither is a sentence.
     if (!found.ok) return text !== undefined && found.unsettled === true ? { kind: "none" } : { kind: "refused", say: found.say };
     themed = { ...themed, intent: found.intent, readBack: found.readBack };
-  }
-  if (themed.kind === "intent" && themed.intent.kind === "canvas.undo" && (input.request.source === "agent" || input.request.source === "voice-agent")) {
-    return { kind: "refused", say: locale === "en" ? "Only you can undo a change you made on your canvas." : "Chỉ bạn mới hoàn tác được thay đổi của mình trên canvas." };
   }
   if (themed.kind === "intent" && themed.intent.canvasItemIds !== undefined) {
     if (input.request.source === "agent" || input.request.source === "voice-agent") {

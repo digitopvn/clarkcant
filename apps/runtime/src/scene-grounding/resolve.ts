@@ -52,7 +52,7 @@ const wordsIn = (text: string | null): string[] => foldRecallText(text ?? "").sp
  * Whether this is how somebody would call it: its kind with some of its name, its name from the start, or most of it.
  * "Xóa tháng 12" is more likely about a month in it than about "Doanh thu tháng 12".
  */
-function callsIt(named: string, { title, name }: RecallCandidate): boolean {
+export function callsIt(named: string, { title, name }: RecallCandidate): boolean {
   const { terms } = readRecallQuery(named);
   const answered = new Set(terms.flatMap((term) => term.words));
   const own = [title, name].map(wordsIn);

@@ -2,12 +2,18 @@ import {
   callsOff,
   choosePlaces,
   foldRecallText,
+  matchOnCanvas,
+  nameOnCanvas,
+  onlyRecalledItem,
   readRecallQuery,
   readRegionRef,
   readTurnCorrections,
   readTurnRequests,
   readTurnWords,
+  TURN_SCENE_LIMITS,
+  recallSaysKind,
   recallSceneItems,
+  recallSettles,
   saysStop,
   takesBackLast,
   type AppIntent,
@@ -24,7 +30,7 @@ import { numbersGone, readLensTurn } from "../lens-turn.ts";
 import { interpretDecision } from "../spoken-decision.ts";
 import { readAnswer } from "./answers.ts";
 import { askTarget, keepDone, takeDone, takeTargetQuestion, type TargetQuestion } from "./questions.ts";
-import { OPTIONS_MAX, resolveReferences, type Describe, type ReferenceOutcome, type TurnEvidence, type TurnTarget } from "./resolve.ts";
+import { callsIt, OPTIONS_MAX, resolveReferences, type Describe, type ReferenceOutcome, type TurnEvidence, type TurnTarget } from "./resolve.ts";
 
 /**
  * A sentence that points at something, and the thing it points at.
@@ -63,7 +69,8 @@ export type Grounded =
 const NOTHING: TargetMarks = { state: "none", targets: [] };
 const marked = (state: TargetMarks["state"], targets: readonly TurnTarget[]): TargetMarks => ({
   state,
-  targets: targets.map(({ ref, label, why }) => ({ ref, label, why })),
+  // All of a crowded canvas can be meant. Marking the first of them says so well enough.
+  targets: targets.slice(0, TURN_SCENE_LIMITS.targets).map(({ ref, label, why }) => ({ ref, label, why })),
 });
 
 export function groundSentence(deps: GroundingDeps, input: { conversationId: string; text: string; evidence: TurnEvidence | undefined }): Grounded {
@@ -86,6 +93,10 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   }
   if ((done === "remove" || done === "group") && takesBackLast(text)) return { kind: "intent", intent: { kind: "canvas.undo" }, marks: NOTHING };
   if (evidence === undefined || deps.isCommand(text)) return { kind: "none" };
+  const onCanvas = evidence.snapshot.surface === "canvas";
+  // With the canvas in front of them, "hoàn tác" and "phóng to" are about it though nobody says so. The app's own commands keep their meaning.
+  const here = onCanvas ? matchOnCanvas(text) : undefined;
+  if (here !== undefined) return { kind: "intent", intent: here, marks: NOTHING };
   if (done !== undefined) {
     const instead = settledBy(deps, readTurnCorrections(text, done), evidence, describe);
     if (instead !== undefined) return begin(deps, conversationId, text, instead, evidence, done === "remove" || done === "group");
@@ -93,12 +104,17 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   const pointed = readTurnWords(text);
   const asked = pointed?.verb != null ? undefined : settledBy(deps, readTurnRequests(text), evidence, describe);
   const read = asked?.words ?? pointed;
-  if (read === undefined || goesBack(text, read)) return { kind: "none" };
+  if (read !== undefined && goesBack(text, read)) return { kind: "none" };
   // "Xóa cái bên trái, à mà thôi": there is nothing to do, and nothing to ask.
-  if (read.withdrawn === true && read.verb !== null && evidence.snapshot.surface === "canvas") return { kind: "say", say: words(deps).leftAlone, marks: NOTHING };
-  const outcomes = asked?.outcomes ?? resolveReferences(read.references, evidence, describe);
-  if (read.refused === true && outcomes.some((outcome) => !("found" in outcome))) return { kind: "none" };
-  if (outcomes.some((outcome) => "unknown" in outcome)) return { kind: "none" };
+  if (read?.withdrawn === true && read.verb !== null && onCanvas) return { kind: "say", say: words(deps).leftAlone, marks: NOTHING };
+  const outcomes = asked?.outcomes ?? (read === undefined ? [] : resolveReferences(read.references, evidence, describe));
+  if (read?.refused === true && outcomes.some((outcome) => !("found" in outcome))) return { kind: "none" };
+  if (read === undefined || outcomes.some((outcome) => "unknown" in outcome)) {
+    // It points at nothing that is in view. By its name it can still be one thing on the canvas, wherever that is.
+    if (!onCanvas) return { kind: "none" };
+    const going = matchOnCanvas(text, (query) => calledOne(deps, query) !== undefined);
+    return going === undefined ? (byName(deps, conversationId, text, evidence) ?? { kind: "none" }) : { kind: "intent", intent: going, marks: NOTHING };
+  }
   const anything = outcomes.some((outcome) => "found" in outcome || ("options" in outcome && outcome.options.length > 0));
   // "Cái này là gì?" with nothing chosen is about the conversation. "Xóa cái này" is not about anything else.
   // In the conversation it is: "bỏ cái đó đi" there is as often about what was just said.
@@ -140,6 +156,33 @@ function settledBy(deps: GroundingDeps, readings: readonly TurnWords[], evidence
 }
 
 const onlyAKind = (named: string): boolean => readRecallQuery(named).terms.every((term) => term.looks.length > 0);
+
+/** The one thing on the canvas that these words call by its name. Without its kind they have to be in its name: what a note says is not what it is called. */
+function calledOne({ candidates }: GroundingDeps, query: string): RecallCandidate | undefined {
+  const settles = (among: readonly RecallCandidate[]): boolean => recallSettles(query, recallSceneItems(query, among));
+  if (onlyAKind(query) || !settles(candidates)) return undefined;
+  if (!recallSaysKind(query) && !settles(candidates.map((candidate) => ({ ...candidate, summary: null, headings: [], conversationTitle: null })))) return undefined;
+  const id = onlyRecalledItem(query, recallSceneItems(query, candidates));
+  return candidates.find((candidate) => candidate.itemId === id && callsIt(query, candidate));
+}
+
+/** What is done to things on the canvas that are called by their name or their kind, or `undefined` when nothing there is called that. */
+function byName(deps: GroundingDeps, conversationId: string, text: string, evidence: TurnEvidence): Grounded | undefined {
+  const naming = nameOnCanvas(text);
+  if (naming === undefined) return undefined;
+  const { verb, query, all } = naming;
+  const only = all ? undefined : calledOne(deps, query);
+  const meant = new Set(
+    query === "" ? deps.candidates.map(({ itemId }) => itemId) : all ? recallSceneItems(query, deps.candidates).filter(({ coverage }) => coverage === 1).map(({ itemId }) => itemId) : only === undefined ? [] : [only.itemId],
+  );
+  // One thing makes no group.
+  if (meant.size < (verb === "group" ? 2 : 1)) return undefined;
+  const targets = deps.candidates.filter(({ itemId }) => meant.has(itemId)).map(({ itemId, title, name }): TurnTarget => ({
+    ref: `item:${itemId}`, label: (title ?? name ?? "").replace(/\s+/g, " ").trim().slice(0, 60), itemId: itemId as NonNullable<TurnTarget["itemId"]>, why: "named",
+  }));
+  const words: TurnWords = { verb, references: [{ by: "this", place: null, count: targets.length, named: "", part: null }] };
+  return proceed(deps, conversationId, { sentence: text, words, evidence, settled: [targets], at: 0, kind: "which", options: [], asked: [] }, null);
+}
 
 /** What is said to the numbers on the screen, or `undefined` when it is about something else. */
 function byNumber(deps: GroundingDeps, conversationId: string, text: string, evidence: TurnEvidence, lens: TurnLens): Grounded | undefined {

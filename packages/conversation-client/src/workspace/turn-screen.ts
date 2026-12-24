@@ -1,4 +1,4 @@
-import { mayMeanScreen, readCaptureWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
+import { mayAskCanvas, mayMeanScreen, readCaptureWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
 
 import type { Press } from "./turn-presses.ts";
 import { createScreenMemory } from "./turn-snapshot.ts";
@@ -28,7 +28,7 @@ export interface TurnScreen {
   remember: (onPress: (press: Press) => void) => () => void;
   /** The screen at a moment (`performance.now()`), or `null` for a page that does not know. */
   at: (time: number | null) => TurnSnapshot | null;
-  /** For a typed message: the screen it is sent from, and only when its words point at something. */
+  /** For a typed message: the screen it is sent from, and only when its words point at something or ask something of the canvas in front. */
   forMessage: (text: string) => { snapshot: TurnSnapshot; captures: number | null | undefined; about?: string | undefined } | undefined;
   /** Stores the newest pictures of the folder the person allowed as files of this conversation: those `about` something, when it was said. */
   captures: (conversationId: string, count: number | null, about?: string) => Promise<TurnCaptures>;
@@ -38,6 +38,8 @@ export interface TurnScreen {
 export interface TurnScreenDeps {
   clientId: string;
   read: () => TurnSnapshot | null;
+  /** Ends a movement of the view that is still being drawn. On the way, something else is the one on the left. */
+  settle?: () => void;
   /** Whether numbers are up. Then a sentence can be about them without a word that points. */
   numbered?: () => boolean;
   /** Calls back whenever the canvas has changed. */
@@ -48,7 +50,7 @@ export interface TurnScreenDeps {
   now?: () => number;
 }
 
-export function createTurnScreen({ clientId, read, numbered = () => false, onChange, watchPresses, captures, show, now = () => performance.now() }: TurnScreenDeps): TurnScreen {
+export function createTurnScreen({ clientId, read, settle, numbered = () => false, onChange, watchPresses, captures, show, now = () => performance.now() }: TurnScreenDeps): TurnScreen {
   const memory = createScreenMemory();
   const look = (since?: number): void => {
     const snapshot = read();
@@ -80,9 +82,12 @@ export function createTurnScreen({ clientId, read, numbered = () => false, onCha
     at: memory.at,
     forMessage(text) {
       const pictures = readCaptureWords(text);
-      if (pictures === undefined && !numbered() && !mayMeanScreen(text)) return undefined;
+      const points = pictures !== undefined || numbered() || mayMeanScreen(text);
+      // Whether something there has the name that is said is for the node to find out.
+      if (!points && !mayAskCanvas(text)) return undefined;
+      settle?.();
       const snapshot = read();
-      return snapshot === null ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
+      return snapshot === null || (!points && snapshot.surface !== "canvas") ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
     },
     captures,
     show,

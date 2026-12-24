@@ -135,7 +135,8 @@ export const POLITE_AFTER = [
   ...every(["giúp", "giùm", "dùm", "hộ", "cho"], ["tôi", "mình", "tui", "tớ", "em", "anh", "chị", "cô", "chú", "bác"]),
   ...every(["đi", "nhé", "nha", "với"], ["em", "anh", "chị", "bạn", "clark"]),
   ...phrases("giúp, giùm, dùm, hộ, clark, clark ơi, em, em ơi, bạn, bạn ơi"),
-  ...HESITATIONS,
+  // Last in a sentence it is no hesitation: "nine as well".
+  ...HESITATIONS.filter(([word]) => word !== "well"),
 ].sort((a, b) => b.length - a.length);
 /** At the end these ask whether it can be done, so what stands before them is no request. */
 export const ASKED_LAST = phrases("được không, được chứ");

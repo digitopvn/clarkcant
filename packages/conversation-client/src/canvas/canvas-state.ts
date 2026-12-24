@@ -50,6 +50,8 @@ export interface CanvasState {
   said: { text: string; count: number; undoable: boolean; /** Something asked for did not happen; it stays until the next thing is said. */ failed: boolean } | undefined;
   /** Whether there is something of this screen's to undo. */
   undoable: boolean;
+  /** Whether something that was taken back can be done again. */
+  redoable: boolean;
   /** How many items the canvas held when this screen last saw it, known before it is opened. */
   known: number;
 }

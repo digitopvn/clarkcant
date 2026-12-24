@@ -1,6 +1,7 @@
 import {
   TURN_SCENE_LIMITS,
   TURN_SCENE_VERSION,
+  mayAskCanvas,
   mayMeanScreen,
   readCaptureWords,
   readTurnRequests,
@@ -292,7 +293,7 @@ export async function settleSpokenTurn(scene: VoiceTurnScene, spoken: SpokenTurn
   const { moment } = spoken;
   const { text, conversationId } = about;
   const numbered = moment.snapshot === undefined ? mayNameNumbers(text) : moment.snapshot?.lens !== undefined;
-  if (numbered || mayMeanScreen(text) || targetAsked(conversationId, Date.now())) spoken.evidence = await scene.settle(moment, text);
+  if (numbered || mayMeanScreen(text) || mayAskCanvas(text) || targetAsked(conversationId, Date.now())) spoken.evidence = await scene.settle(moment, text);
   else scene.release(moment);
   const pictures = about.files ? readCaptureWords(text) : undefined;
   if (pictures === undefined) return undefined;

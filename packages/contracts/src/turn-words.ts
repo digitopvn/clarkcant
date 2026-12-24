@@ -1,7 +1,7 @@
 import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { aboutPictures } from "./capture-about.ts";
 import { foldRecallText, readRecallQuery } from "./scene-recall.ts";
-import { foldForNumbers, onlyNaming, readPlaces, separateFives } from "./spoken-places.ts";
+import { foldForNumbers, onlyNaming, readPlaces, spellOutNumbers } from "./spoken-places.ts";
 import {
   ALL_OF, ARTICLES, ASKED_LAST, BEFORE, BEFORE_FIRST, BESIDE, BRINGING_BACK, CLASSIFIERS, CORRECTED, CORRECTED_BY, ENDS_FIRST, ENDS_LAST, ENGLISH_PLACE, HESITATIONS, IT, JOINS, JUST_DONE, LARGEST, LARGEST_FIRST, LEFT_ASIDE, MANY,
   NTH_AFTER, NTH_FIRST, OF_IT, OTHER_VERBS, PLACED_FIRST, PLACES, POINTING, POINTING_FIRST, POLITE_AFTER, POLITE_BEFORE, RATHER, REFUSING, REMAINING, SMALLEST, SMALLEST_FIRST, SPOKEN_TO, TIMES, UNDOING, VERBS, VERBS_AROUND, WITHDRAWN,
@@ -540,7 +540,7 @@ export const mayMeanScreen = (text: string): boolean =>
  */
 export function splitTurnVerb(sentence: string): { verb: TurnVerb | null; said: string; rest: string } {
   // First, so that the words read below and the numbers read in them stay one for one.
-  const text = separateFives(sentence);
+  const text = spellOutNumbers(sentence);
   const tokens = tokensOf(text);
   const start = pastLead(tokens);
   const leading = verbAt(tokens, start);

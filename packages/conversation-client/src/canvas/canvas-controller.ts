@@ -3,6 +3,7 @@ import {
   WORKSPACE_LIMITS,
   recallSceneItems,
   type CanvasPlace,
+  type CanvasView,
   type SceneConflict,
   type SceneConflictChoice,
   type SceneEdit,
@@ -29,11 +30,12 @@ import {
 } from "../workspace/index.ts";
 import { COMPOSED } from "../saved-tools/newest-composed.ts";
 import { LAYOUT_GAP, freePlace, tidyLayout } from "./auto-layout.ts";
+import { createCanvasHistory, titlesOf, type CanvasStep, type HistoryResult } from "./canvas-history.ts";
 import type { CanvasIntent } from "./canvas-intent.ts";
 import { readVisits, withVisit, writeVisits } from "./canvas-recents.ts";
 import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
 import { isBeside, readNotes, shownItems, writeNotes, type CanvasSheet, type CanvasSpace, type CanvasState } from "./canvas-state.ts";
-import { boundsOf, clampZoom, fitCamera, rectOf, revealCamera, zoomAbout, type Camera } from "./geometry.ts";
+import { boundsOf, clampZoom, fitCamera, intersects, rectOf, revealCamera, zoomAbout, type Camera } from "./geometry.ts";
 import { groupBoxes } from "./group-boxes.ts";
 import { firstWords, groupTitle, itemTitle, recallCandidates } from "./item-names.ts";
 import { chooseLive } from "./live-budget.ts";
@@ -44,6 +46,7 @@ const KEY = {
   open: "clarkcant.canvas.open",
   space: "clarkcant.canvas.space",
   notes: "clarkcant.canvas.notes",
+  history: "clarkcant.canvas.history",
   drafts: "clarkcant.canvas.drafts",
   visits: "clarkcant.canvas.visits",
   known: "clarkcant.canvas.known",
@@ -63,7 +66,9 @@ const SIZES: Readonly<Record<CanvasThing["kind"], SceneSize>> = {
   "background-work": CARD_SIZE,
   conversation: CARD_SIZE,
 };
-const UNDO_MAX = 50;
+/** How much nearer one "zoom in" goes, and how much of the view one "further left" passes: enough to be seen, with something of before still there. */
+const SPOKEN_ZOOM = 1.5;
+const SPOKEN_STEP = 0.6;
 /** Room kept free above a fitted view, where the toolbar floats. */
 const FIT_MARGIN = 40;
 /** The tools over the top edge and the zoom over the bottom one (`.cc-canvas-bar`, `.cc-canvas-foot`), with their distance to it. */
@@ -72,7 +77,7 @@ const COVERED = { top: 60, bottom: 52 } as const;
 export interface CanvasControllerDeps {
   api: WorkspaceApi;
   clientId: WorkspaceClientId;
-  /** This tab's storage: whether the canvas is open, and words still being written. */
+  /** This tab's storage: whether the canvas is open, words still being written, and what can be taken back. */
   tab: TextStorage;
   /** This device's storage: changes not yet sent, what was in front of the person lately, and where the canvas opens. */
   device: TextStorage;
@@ -86,8 +91,6 @@ export interface CanvasControllerDeps {
   sideBySide?: boolean;
   now?: () => Date;
 }
-
-type Undo = { kind: "layout" | "edit" | "selection"; run: () => boolean };
 
 const fill = (sentence: string, values: Readonly<Record<string, string | number>>): string =>
   sentence.replace(/\{(\w+)\}/g, (whole, name: string) => (name in values ? String(values[name]) : whole));
@@ -106,8 +109,8 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>): boolean => a.s
  * What the canvas does, whichever way it was asked: a drag, a key, a button in the list, a typed line or a spoken one.
  *
  * It holds what one screen knows (where it looks, what it chose, what it can undo) beside the scene the node keeps, and
- * it draws nothing. Every change to the scene is one edit, sent when a gesture ends, and every one of them can be taken
- * back here for as long as nobody else has changed the same thing since.
+ * it draws nothing. Every change to the scene is one edit, sent when a gesture ends, and what it did is kept in the
+ * history: it can be taken back and done again for as long as nobody else has changed the same thing since.
  */
 export function createCanvasController(deps: CanvasControllerDeps) {
   const { api, tab, device } = deps;
@@ -116,9 +119,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
   const listeners = new Set<() => void>();
 
   let store: SceneStore | undefined;
-  let undos: Undo[] = [];
   /** The step the last typed action made, until the next one: what "à nhầm, ảnh núi" takes back. */
-  let lastAsked: Undo | undefined;
+  let lastAsked: CanvasStep | undefined;
   let looked = false;
   let describing = false;
   let describeAgain = false;
@@ -148,6 +150,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     attention: undefined,
     said: undefined,
     undoable: false,
+    redoable: false,
     known: Number.isSafeInteger(kept) && kept > 0 ? kept : 0,
   };
   /** The items the person went to, oldest first. Starts as what this screen remembers, so going back works after a reload. */
@@ -376,45 +379,36 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   /* ---------------------------------- undo ---------------------------------- */
 
-  /**
-   * What was removed and put back has a new id. Older steps still name the old one, and undoing them has to reach the
-   * thing it is now.
-   */
-  const renewed = new Map<string, string>();
-  function nowId<T extends string>(id: T): T {
-    let now: string = id;
-    for (let next = renewed.get(now); next !== undefined; next = renewed.get(now)) now = next;
-    return now as T;
-  }
+  const history = createCanvasHistory({
+    storage: tab,
+    key: KEY.history,
+    scene,
+    edit: (change) => edit(change),
+    select: (selection) => store?.setView({ selection: [...selection] }),
+    renewed: () => {
+      // They were in front of the person before they were removed, and "back" still leads to them.
+      trail = trail.map(history.nowId);
+      set({ visits: state.visits.map((visit) => ({ ...visit, itemId: history.nowId(visit.itemId) })) });
+    },
+    changed: (can) => {
+      if (state.undoable !== can.undoable || state.redoable !== can.redoable) set(can);
+    },
+  });
+  state = { ...state, ...history.can() };
 
-  function canUndo(entry: Undo): void {
-    undos = [...undos, entry].slice(-UNDO_MAX);
-    if (!state.undoable) set({ undoable: true });
+  /** What happened, in words. A change that could not be sent has said so already, and is still there to be taken back. */
+  function told(result: HistoryResult, said: { done: MessageKey; nothing: MessageKey; changed: MessageKey }): boolean {
+    if (result === "kept") {
+      if (scene() === null) say("canvas.said.notReady");
+    } else say(result === "changed-since" ? said.changed : result === "nothing" ? said.nothing : said.done);
+    return result === "done";
   }
-
-  function takeBack(which: (entry: Undo) => boolean): Undo | undefined {
-    const at = undos.findLastIndex(which);
-    const entry = undos[at];
-    if (entry === undefined) return undefined;
-    undos = undos.filter((other) => other !== entry);
-    set({ undoable: undos.length > 0 });
-    return entry;
-  }
-
-  function undo(): boolean {
-    const entry = takeBack(() => true);
-    if (entry === undefined) {
-      say("canvas.said.nothingToUndo");
-      return false;
-    }
-    const done = entry.run();
-    say(done ? "canvas.said.undone" : "canvas.said.changedSince");
-    return done;
-  }
+  const undo = (): boolean => told(history.undo(), { done: "canvas.said.undone", nothing: "canvas.said.nothingToUndo", changed: "canvas.said.changedSince" });
+  const redo = (): boolean => told(history.redo(), { done: "canvas.said.redone", nothing: "canvas.said.nothingToRedo", changed: "canvas.said.redoChanged" });
 
   function undoLayout(): boolean {
-    const entry = takeBack((other) => other.kind === "layout");
-    const done = entry === undefined ? store?.undoLayout().ok === true : entry.run();
+    const result = history.undoLayout();
+    const done = result === "nothing" ? store?.undoLayout().ok === true : result === "done";
     if (done) say("canvas.said.layoutUndone");
     return done;
   }
@@ -441,43 +435,21 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     });
     const [only] = changes;
     if (only === undefined) return false;
-    if (changes.length === 1 && (only.position === undefined || only.size === undefined)) {
-      const { item, position, size } = only;
-      const forth: SceneEdit = position !== undefined ? { type: "item.move", itemId: item.itemId, position } : { type: "item.resize", itemId: item.itemId, size: size ?? item.size };
-      if (!edit(forth).ok) return false;
-      canUndo({
-        kind: "layout",
-        run: () => {
-          const itemId = nowId(item.itemId);
-          const current = itemOf(itemId);
-          // Moved by somebody since: putting it back would undo their work, not this one's.
-          if (current === undefined || (position !== undefined && !samePoint(current.position, position)) || (size !== undefined && !sameSize(current.size, size))) return false;
-          return edit(position !== undefined ? { type: "item.move", itemId, position: item.position } : { type: "item.resize", itemId, size: item.size }).ok;
-        },
-      });
-    } else {
-      const sent = edit({
-        type: "layout.apply",
-        placements: changes.map(({ item, position, size }) => ({
-          itemId: item.itemId,
-          ...(position === undefined ? {} : { position }),
-          ...(size === undefined ? {} : { size }),
-        })),
-      });
-      if (!sent.ok) return false;
-      canUndo({
-        kind: "layout",
-        run: () => {
-          const same = changes.every(({ item }) => nowId(item.itemId) === item.itemId);
-          if (same && scene()?.lastLayout?.commandId === sent.commandId) return edit({ type: "layout.undo", layoutCommandId: scene()!.lastLayout!.commandId }).ok;
-          const back = changes.flatMap(({ item, position }) => {
-            const current = itemOf(nowId(item.itemId));
-            return position !== undefined && current !== undefined && samePoint(current.position, position) ? [{ itemId: current.itemId, position: item.position }] : [];
-          });
-          return back.length > 0 && edit({ type: "layout.apply", placements: back }).ok;
-        },
-      });
-    }
+    const steps = changes.map(({ item, position, size }) => ({
+      itemId: item.itemId,
+      from: { ...(position === undefined ? {} : { position: item.position }), ...(size === undefined ? {} : { size: item.size }) },
+      to: { ...(position === undefined ? {} : { position }), ...(size === undefined ? {} : { size }) },
+    }));
+    const { itemId } = only.item;
+    const sent = edit(
+      changes.length > 1 || (only.position !== undefined && only.size !== undefined)
+        ? { type: "layout.apply", placements: steps.map((entry) => ({ itemId: entry.itemId, ...entry.to })) }
+        : only.position !== undefined
+          ? { type: "item.move", itemId, position: only.position }
+          : { type: "item.resize", itemId, size: only.size ?? only.item.size },
+    );
+    if (!sent.ok) return false;
+    history.record({ kind: "arranged", placements: steps, commandId: sent.commandId });
     say(said, { count: changes.length, title: named(only.item) }, true);
     return true;
   }
@@ -559,7 +531,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const as = sizeAt(size);
     const spot = placeAt(freePlace(as, near, current.items));
     if (!edit({ type: "item.add", itemId, target, position: spot, size: as, ...extra }).ok) return undefined;
-    canUndo({ kind: "edit", run: () => itemOf(nowId(itemId)) !== undefined && edit({ type: "item.remove", itemId: nowId(itemId) }).ok });
+    history.record({ kind: "added", itemId });
     visit(itemId);
     reveal(itemId);
     return itemId;
@@ -645,49 +617,11 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     if (state.inChat.has(instanceId)) set({ inChat: new Set([...state.inChat].filter((other) => other !== instanceId)) });
   }
 
-  /** Put things back as they were, under new ids: the scene never uses the id of a removed item again. */
-  function restore(removed: readonly SceneItem[], titles: ReadonlyMap<string, string | null>): boolean {
-    const groups = new Map<string, SceneItemId[]>();
-    let done = false;
-    for (const item of removed) {
-      const itemId = newSceneItemId();
-      const sent = edit({
-        type: "item.add",
-        itemId,
-        target: item.target,
-        position: item.position,
-        size: item.size,
-        ...(item.title === null ? {} : { title: item.title }),
-        ...(item.note === null ? {} : { note: item.note }),
-      });
-      if (!sent.ok) return done;
-      done = true;
-      renewed.set(item.itemId, itemId);
-      if (item.pinned) edit({ type: "item.pin", itemId, pinned: true });
-      if (item.groupId !== null) groups.set(item.groupId, [...(groups.get(item.groupId) ?? []), itemId]);
-    }
-    for (const [groupId, itemIds] of groups) groupAgain(groupId, itemIds, titles);
-    // They were in front of the person before they were removed, and "back" still leads to them.
-    trail = trail.map(nowId);
-    set({ visits: state.visits.map((visit) => ({ ...visit, itemId: nowId(visit.itemId) })) });
-    return done;
-  }
-
-  /** In the group they were in; one that has gone since is made again under its name. */
-  function groupAgain(groupId: string, itemIds: SceneItemId[], titles: ReadonlyMap<string, string | null>): boolean {
-    const still = scene()?.groups.find((entry) => entry.groupId === nowId(groupId))?.groupId;
-    const title = titles.get(groupId);
-    const next = still ?? newSceneGroupId();
-    const done = edit({ type: "item.group", groupId: next, itemIds, ...(still !== undefined || title == null ? {} : { title }) }).ok;
-    if (done && still === undefined) renewed.set(nowId(groupId), next);
-    return done;
-  }
-
   function remove(itemIds: readonly string[]): boolean {
     const items = chosenItems(itemIds);
     const [first] = items;
     if (first === undefined) return false;
-    const titles = new Map((scene()?.groups ?? []).map((group) => [group.groupId as string, group.title]));
+    const titles = titlesOf(scene());
     const before = order();
     const gone = new Set(items.map((item) => item.itemId as string));
     // Words still being written go with the note, and come back with it.
@@ -698,8 +632,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const title = named(first);
     for (const item of items) if (!edit({ type: "item.remove", itemId: item.itemId }).ok) return false;
     dropNotes([...gone]);
-    // One a newer edit from another screen kept is still there, and putting it back would make a second.
-    canUndo({ kind: "edit", run: () => restore(written.filter((item) => itemOf(item.itemId) === undefined), titles) });
+    history.record({ kind: "removed", items: written, titles });
     const last = Math.max(...items.map((item) => before.indexOf(item.itemId)));
     const next = before.slice(last + 1).find((id) => !gone.has(id)) ?? before.slice(0, last).reverse().find((id) => !gone.has(id));
     if (next === undefined) set({ cursor: undefined });
@@ -712,39 +645,22 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const items = chosenItems(itemIds);
     if (items.length === 0) return false;
     const groupId = newSceneGroupId();
-    const before = items.map((item) => ({ itemId: item.itemId, groupId: item.groupId }));
-    const titles = new Map((scene()?.groups ?? []).map((entry) => [entry.groupId as string, entry.title]));
+    const members = items.map((item) => ({ itemId: item.itemId, groupId: item.groupId }));
+    const titles = titlesOf(scene());
     if (!edit({ type: "item.group", groupId, itemIds: items.map((item) => item.itemId) }).ok) return false;
-    canUndo({
-      kind: "edit",
-      run: () => {
-        const members = before.map((entry) => ({ ...entry, itemId: nowId(entry.itemId) })).filter((entry) => itemOf(entry.itemId)?.groupId === nowId(groupId));
-        return members.length > 0 && regroup(members, titles);
-      },
-    });
+    history.record({ kind: "grouped", groupId, members, titles });
     say("canvas.said.grouped", { count: items.length }, true);
     if (rename) set({ renaming: { kind: "group", id: groupId } });
     return true;
   }
 
-  /** Each item back in the group it was in, or in none. */
-  function regroup(members: readonly { itemId: SceneItemId; groupId: SceneItem["groupId"] }[], titles: ReadonlyMap<string, string | null>): boolean {
-    const alone = members.filter((entry) => entry.groupId === null).map((entry) => entry.itemId);
-    let done = alone.length > 0 && edit({ type: "item.ungroup", itemIds: alone }).ok;
-    for (const groupId of new Set(members.flatMap((entry) => entry.groupId ?? []))) {
-      const itemIds = members.filter((entry) => entry.groupId === groupId).map((entry) => entry.itemId);
-      done = groupAgain(groupId, itemIds, titles) || done;
-    }
-    return done;
-  }
-
   function ungroup(itemIds: readonly string[]): boolean {
     const items = chosenItems(itemIds).filter((item) => item.groupId !== null);
     if (items.length === 0) return false;
-    const before = items.map((item) => ({ itemId: item.itemId, groupId: item.groupId }));
-    const titles = new Map((scene()?.groups ?? []).map((entry) => [entry.groupId as string, entry.title]));
+    const members = items.map((item) => ({ itemId: item.itemId, groupId: item.groupId }));
+    const titles = titlesOf(scene());
     if (!edit({ type: "item.ungroup", itemIds: items.map((item) => item.itemId) }).ok) return false;
-    canUndo({ kind: "edit", run: () => regroup(before.map((entry) => ({ ...entry, itemId: nowId(entry.itemId) })).filter((entry) => itemOf(entry.itemId)?.groupId === null), titles) });
+    history.record({ kind: "ungrouped", members, titles });
     say("canvas.said.ungrouped", { count: items.length }, true);
     return true;
   }
@@ -759,18 +675,10 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const held = kind === "group" ? scene()?.groups.find((entry) => entry.groupId === id) : undefined;
     const before = item?.title ?? held?.title ?? null;
     if ((item === undefined && held === undefined) || before === title) return;
-    const change = (to: string | null): SceneEdit | undefined =>
-      item !== undefined ? { type: "item.rename", itemId: nowId(item.itemId), title: to } : held !== undefined ? { type: "group.rename", groupId: nowId(held.groupId), title: to } : undefined;
-    const forth = change(title);
-    if (forth === undefined || !edit(forth).ok) return;
-    canUndo({
-      kind: "edit",
-      run: () => {
-        const current = kind === "item" ? itemOf(nowId(id))?.title : scene()?.groups.find((entry) => entry.groupId === nowId(id))?.title;
-        const undone = change(before);
-        return current === title && undone !== undefined && edit(undone).ok;
-      },
-    });
+    const change: SceneEdit | undefined =
+      item !== undefined ? { type: "item.rename", itemId: item.itemId, title } : held !== undefined ? { type: "group.rename", groupId: held.groupId, title } : undefined;
+    if (change === undefined || !edit(change).ok) return;
+    history.record({ kind: "renamed", of: kind, id, from: before, to: title });
     say("canvas.said.renamed", {}, true);
   }
 
@@ -778,8 +686,9 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const items = chosenItems(itemIds).filter((item) => item.pinned !== pinned);
     const [first] = items;
     if (first === undefined) return;
-    for (const item of items) edit({ type: "item.pin", itemId: item.itemId, pinned });
-    canUndo({ kind: "edit", run: () => items.map((item) => itemOf(nowId(item.itemId))?.pinned === pinned && edit({ type: "item.pin", itemId: nowId(item.itemId), pinned: !pinned }).ok).some(Boolean) });
+    const sent = items.filter((item) => edit({ type: "item.pin", itemId: item.itemId, pinned }).ok);
+    if (sent.length === 0) return;
+    history.record({ kind: "pinned", itemIds: sent.map((item) => item.itemId), pinned });
     say(pinned ? "canvas.said.pinned" : "canvas.said.unpinned", { title: named(first) }, true);
   }
 
@@ -797,7 +706,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const next = inOrder(order(), itemIds) as SceneItemId[];
     if (before.length === next.length && before.every((id) => next.includes(id))) return;
     store?.setView({ selection: next });
-    if (bulk) canUndo({ kind: "selection", run: () => (store?.setView({ selection: before.map(nowId) }), true) });
+    if (bulk) history.record({ kind: "selected", from: before, to: next });
     if (next.length > 1 || bulk) say("canvas.said.selected", { count: next.length }, bulk && next.length > 0);
   }
 
@@ -873,7 +782,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const before = item.note;
     if (note !== before) {
       if (!edit({ type: "note.edit", itemId: item.itemId, note }, { baseRevision: draft.baseRevision }).ok) return;
-      canUndo({ kind: "edit", run: () => itemOf(nowId(itemId))?.note === note && edit({ type: "note.edit", itemId: nowId(item.itemId), note: before }).ok });
+      history.record({ kind: "wrote", itemId: item.itemId, from: before, to: note });
     }
     dropNotes([itemId]);
   }
@@ -926,13 +835,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     const spoken = lastAsked;
     lastAsked = undefined;
     // The person meant something else than what they had just asked for, so that goes back before this is done.
-    if (intent.canvasInstead === true && spoken !== undefined) takeBack((entry) => entry === spoken)?.run();
-    const held = new Set(undos);
+    if (intent.canvasInstead === true && spoken !== undefined) history.undoStep(spoken);
+    const before = history.latest();
     try {
       return done(intent, result, nothing);
     } finally {
-      const latest = undos.at(-1);
-      if (latest !== undefined && !held.has(latest)) lastAsked = latest;
+      const latest = history.latest();
+      if (latest !== before && intent.kind !== "canvas.undo") lastAsked = latest;
     }
   }
 
@@ -979,15 +888,26 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         if (selection.length === 0 || !group(selection, { rename: false })) return nothing("canvas.problem.nothingChosen");
         return state.said?.text;
       }
-      case "canvas.undo":
-        if (!undo()) throw new Error(state.said?.text ?? t("canvas.said.nothingToUndo"));
-        return state.said?.text;
       case "canvas.undo-layout":
         if (!undoLayout()) return nothing("canvas.problem.noLayout");
         return state.said?.text;
+      case "canvas.ungroup": {
+        if (!ungroup(state.store?.view.selection ?? [])) return nothing("canvas.problem.nothingGrouped");
+        return state.said?.text;
+      }
+      case "canvas.undo":
+      case "canvas.redo":
+        if (!(intent.kind === "canvas.undo" ? undo() : redo())) throw new Error(state.said?.text ?? t("canvas.said.nothingToUndo"));
+        return state.said?.text;
+      case "canvas.view":
+        return changeView(intent.canvasView ?? "in");
       case "canvas.back": {
         const item = back();
-        return item === undefined ? nothing("canvas.problem.noEarlier") : say("canvas.said.focused", { title: named(item) });
+        if (item !== undefined) return say("canvas.said.focused", { title: named(item) });
+        // The first thing that was opened was opened from the canvas, so that is what comes before it.
+        if (state.store?.view.focusItemId == null) return nothing("canvas.problem.noEarlier");
+        leaveFocus();
+        return say("canvas.said.backToAll");
       }
     }
   }
@@ -1004,6 +924,27 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     }
     const item = addResult(result);
     if (item !== undefined) askFocus(item.itemId);
+  }
+
+  /** Nearer, further away or along to one side, and why not when there is nothing more to see that way. */
+  function changeView(view: CanvasView): string {
+    if (state.store?.view.focusItemId != null) store?.setView({ focusItemId: null });
+    set({ space: "map" });
+    const from = camera();
+    const { area } = state;
+    if (view === "in" || view === "out") {
+      const next = zoomAbout(from, from.zoom * (view === "in" ? SPOKEN_ZOOM : 1 / SPOKEN_ZOOM), { x: area.width / 2, y: area.height / 2 }, area);
+      if (next.zoom === from.zoom) throw new Error(t(view === "in" ? "canvas.problem.nearest" : "canvas.problem.furthest"));
+      look(next);
+      return say("canvas.zoom.now", { percent: Math.round(next.zoom * 100) });
+    }
+    const [across, along] = [area.width / from.zoom, area.height / from.zoom];
+    const by = { left: [-1, 0], right: [1, 0], up: [0, -1], down: [0, 1] }[view];
+    const next = { ...from, x: from.x + (by[0] ?? 0) * across * SPOKEN_STEP, y: from.y + (by[1] ?? 0) * along * SPOKEN_STEP };
+    const seen = { x: next.x - across / 2, y: next.y - along / 2, width: across, height: along };
+    if (!shown().some((item) => intersects(rectOf(item), seen))) throw new Error(t("canvas.problem.nothingThere"));
+    look(next);
+    return say("canvas.said.looked");
   }
 
   function overview(): void {
@@ -1095,6 +1036,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     raise,
     arrange,
     undo,
+    redo,
     undoLayout,
     addResult,
     addLatest,

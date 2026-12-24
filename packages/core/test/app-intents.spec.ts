@@ -153,7 +153,7 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
   {
     kind: "canvas.undo",
     vietnamese: ["hoàn tác trên canvas"],
-    english: "undo on the canvas",
+    english: "undo the last change on the canvas",
   },
   {
     kind: "canvas.undo-layout",
@@ -164,6 +164,21 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     kind: "canvas.back",
     vietnamese: ["quay lại mục trước trên canvas"],
     english: "go back to the previous item",
+  },
+  {
+    kind: "canvas.ungroup",
+    vietnamese: ["bỏ nhóm trên canvas"],
+    english: "ungroup these on the canvas",
+  },
+  {
+    kind: "canvas.redo",
+    vietnamese: ["làm lại trên canvas"],
+    english: "redo that on the canvas",
+  },
+  {
+    kind: "canvas.view",
+    vietnamese: ["phóng to canvas", "kéo canvas sang trái"],
+    english: "zoom in on the canvas",
   },
   {
     kind: "lens.open",
@@ -394,6 +409,13 @@ describe("a command the registry does not know", () => {
     expect("intent" in resolution).toBe(false);
     // The mark stays on the match: a resolution carries only the sentence.
     expect("unplaced" in resolution).toBe(false);
+  });
+
+  it("leaves work that only opens like a command to Clark", () => {
+    for (const sentence of [
+      "đổi sang biểu đồ tròn", "phóng to ảnh này", "phóng to bản đồ", "mở cái báo cáo hôm qua giúp mình", "thu nhỏ cái bảng", "mở rộng phần chi phí", "chuyển sang ghi chú khách mời", "mo cai file ke hoach",
+      "switch to a pie chart", "go back to the table", "minimize the table",
+    ]) expect(matchAppIntent(sentence), sentence).toBeUndefined();
   });
 
   it("refuses a tab change that names no tab rather than guessing one", () => {
