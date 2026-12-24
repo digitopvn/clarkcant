@@ -54,3 +54,27 @@ test("a typed sentence points at the same things, asks once when two fit, and a 
   await expect(page.locator("[data-canvas-item='sitem_photos'][data-presented]")).toBeVisible();
   await expect(page.locator("[data-turn-target='item:sitem_photos']")).toHaveAttribute("data-why", "selected");
 });
+
+test("the canvas in front needs no name: typed and spoken words zoom it, take back, and go to a thing by what it is called", async ({ bench }) => {
+  const { page } = bench;
+  await openCanvas(bench, note("budget", "Ngân sách", -400), note("menu", "Thực đơn", 0), note("guests", "Khách mời khai trương", 6000));
+  const world = page.locator(".cc-canvas-world");
+  const zoom = async (): Promise<number> => Number(/scale\(([\d.]+)\)/.exec((await world.getAttribute("style")) ?? "")?.[1]);
+  const before = await zoom();
+  await send(page, "phóng to lên");
+  await expect.poll(zoom).toBeGreaterThan(before);
+  await send(page, "zoom out");
+  await expect.poll(zoom).toBeCloseTo(before, 3);
+  await send(page, "xóa cái bên trái");
+  await expect.poll(() => items(bench)).toHaveLength(2);
+  await send(page, "hoàn tác giúp mình");
+  await expect.poll(() => items(bench), { timeout: 20_000 }).toHaveLength(3);
+  // Out of sight on the right, and the only one these words can mean.
+  await send(page, "mở ghi chú khách mời");
+  await expect(page.locator("[data-canvas-item='sitem_guests'][data-presented]")).toBeVisible();
+  await send(page, "quay lại");
+  await expect(page.locator("[data-canvas-item='sitem_guests'][data-presented]")).toHaveCount(0);
+  await speak(bench, "đưa mình tới thực đơn", 1);
+  await expect(page.locator("[data-canvas-item='sitem_menu'][data-presented]")).toBeVisible({ timeout: 20_000 });
+  expect(await items(bench), "looking changes nothing").toHaveLength(3);
+});

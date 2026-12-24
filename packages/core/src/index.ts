@@ -54,7 +54,6 @@ export * from "./routing.ts";
 export * from "./conductor.ts";
 export * from "./conductor-text.ts";
 export * from "./app-intents.ts";
-export { matchOnCanvas } from "./canvas-intents.ts";
 export * from "./automation.ts";
 export * from "./channel-attention.ts";
 export * from "./channel-authority.ts";

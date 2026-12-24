@@ -50,7 +50,7 @@ import {
 } from "@clarkcant/contracts";
 import { type Database, appendEvent } from "@clarkcant/storage";
 
-import { canvasCommandIntent, matchCanvasIntent, type CanvasRecall } from "./canvas-intents.ts";
+import { canvasCommandIntent, matchCanvasIntent } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
 

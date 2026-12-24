@@ -529,6 +529,20 @@ describe("finding the way back", () => {
     expect(again.canvas.getState().store?.view).toMatchObject(left);
   });
 
+  it("goes back from the first thing that was opened to the canvas it was opened from", async () => {
+    await withNotes(await opened(), "Một", "Hai");
+    // On a screen that has not had any of them open yet.
+    const on = await opened("tablet");
+    const [one, two] = ["Một", "Hai"].map((title) => on.titled(title).itemId);
+    on.canvas.focus(one!);
+    on.canvas.focus(two!);
+    await on.canvas.run({ kind: "canvas.back" });
+    expect(on.canvas.getState().store?.view.focusItemId).toBe(one);
+    await on.canvas.run({ kind: "canvas.back" });
+    expect(on.canvas.getState().store?.view.focusItemId).toBeNull();
+    expect(on.canvas.getState().said?.text).toBe(vi_["canvas.said.backToAll"]);
+  });
+
   it("chooses by number and by name, with an exception, and undoes the choice", async () => {
     const on = await opened();
     await withNotes(on, "Một", "Hai", "Ba", "Bốn", "Năm");

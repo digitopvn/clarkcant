@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
-import { canvasCommandIntent, matchCanvasIntent, matchOnCanvas } from "../src/canvas-intents.ts";
+import { matchOnCanvas } from "@clarkcant/contracts";
+
+import { canvasCommandIntent, matchCanvasIntent } from "../src/canvas-intents.ts";
 import { matchLensIntent } from "../src/lens-intents.ts";
 
 /** What a sentence asks of the canvas, and what it leaves for Clark. */
@@ -65,6 +67,7 @@ describe("a sentence about the canvas", () => {
       ["canvas.undo", ["hoàn tác", "hoàn tác đi", "Clark ơi hoàn tác giúp mình", "hoàn tác thao tác vừa rồi", "undo", "undo that please", "can you undo the last change", "put it back", "lấy lại mục vừa xóa"]],
       ["canvas.redo", ["redo", "redo that", "làm lại thay đổi vừa hoàn tác"]],
       ["canvas.arrange", ["sắp xếp lại", "sắp xếp lại các mục", "dọn gọn lại", "xếp lại mọi thứ gọn gàng", "tidy up", "tidy this up", "arrange everything", "clean things up"]],
+      ["canvas.back", ["quay lại", "quay lại đi", "go back please", "back"]],
       ["canvas.group", ["gom lại", "nhóm lại thành một nhóm", "group these"]],
       ["canvas.ungroup", ["bỏ nhóm", "tách nhóm này", "ungroup", "ungroup them"]],
       ["canvas.overview", ["xem toàn bộ", "xem hết", "toàn cảnh", "show everything", "zoom to fit", "zoom all the way out"]],

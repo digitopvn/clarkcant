@@ -1,6 +1,7 @@
 import {
   TURN_SCENE_LIMITS,
   TURN_SCENE_VERSION,
+  matchOnCanvas,
   readCaptureWords,
   readTurnWords,
   turnSceneFromPageSchema,
@@ -11,7 +12,6 @@ import {
   type TurnSnapshot,
   type TurnTargets,
 } from "@clarkcant/contracts";
-import { matchOnCanvas } from "@clarkcant/core";
 import type { VoiceActivity } from "@clarkcant/voice-adapters";
 
 import { mayNameNumbers } from "../lens-turn.ts";

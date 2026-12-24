@@ -143,6 +143,14 @@ describe("one account of the screen for speech and typing", () => {
     expect(page.forMessage("so sánh hai ảnh trang giá vừa chụp")).toMatchObject({ captures: 2, about: "trang giá" });
     expect(page.forMessage("hôm nay thời tiết thế nào?")).toBeUndefined();
   });
+
+  it("goes with what is asked of the canvas in front, though nothing is pointed at, and not from the conversation", () => {
+    const page = createTurnScreen(deps());
+    const asked = ["hoàn tác", "phóng to", "scroll right", "mở bảng lương", "take me to the map"];
+    for (const text of asked) expect(page.forMessage(text), text).toEqual({ snapshot: shown, captures: undefined });
+    shown = { ...shown, surface: "chat" };
+    for (const text of asked) expect(page.forMessage(text), `${text}, in the conversation`).toBeUndefined();
+  });
 });
 
 describe("pictures that were just taken", () => {

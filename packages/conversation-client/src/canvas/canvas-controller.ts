@@ -887,7 +887,11 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         return changeView(intent.canvasView ?? "in");
       case "canvas.back": {
         const item = back();
-        return item === undefined ? nothing("canvas.problem.noEarlier") : say("canvas.said.focused", { title: named(item) });
+        if (item !== undefined) return say("canvas.said.focused", { title: named(item) });
+        // The first thing that was opened was opened from the canvas, so that is what comes before it.
+        if (state.store?.view.focusItemId == null) return nothing("canvas.problem.noEarlier");
+        leaveFocus();
+        return say("canvas.said.backToAll");
       }
     }
   }

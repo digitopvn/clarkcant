@@ -2,6 +2,7 @@ import {
   callsOff,
   choosePlaces,
   foldRecallText,
+  matchOnCanvas,
   readRegionRef,
   readTurnWords,
   recallSaysKind,
@@ -17,7 +18,6 @@ import {
   type TurnVerb,
   type TurnWords,
 } from "@clarkcant/contracts";
-import { matchOnCanvas } from "@clarkcant/core";
 
 import { numbersGone, readLensTurn } from "../lens-turn.ts";
 import { interpretDecision } from "../spoken-decision.ts";

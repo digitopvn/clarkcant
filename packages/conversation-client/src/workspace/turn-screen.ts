@@ -1,4 +1,4 @@
-import { readCaptureWords, readTurnWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
+import { matchOnCanvas, readCaptureWords, readTurnWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
 
 import type { Press } from "./turn-presses.ts";
 import { createScreenMemory } from "./turn-snapshot.ts";
@@ -28,7 +28,7 @@ export interface TurnScreen {
   remember: (onPress: (press: Press) => void) => () => void;
   /** The screen at a moment (`performance.now()`), or `null` for a page that does not know. */
   at: (time: number | null) => TurnSnapshot | null;
-  /** For a typed message: the screen it is sent from, and only when its words point at something. */
+  /** For a typed message: the screen it is sent from, and only when its words point at something or ask something of the canvas in front. */
   forMessage: (text: string) => { snapshot: TurnSnapshot; captures: number | null | undefined; about?: string | undefined } | undefined;
   /** Stores the newest pictures of the folder the person allowed as files of this conversation: those `about` something, when it was said. */
   captures: (conversationId: string, count: number | null, about?: string) => Promise<TurnCaptures>;
@@ -80,9 +80,11 @@ export function createTurnScreen({ clientId, read, numbered = () => false, onCha
     at: memory.at,
     forMessage(text) {
       const pictures = readCaptureWords(text);
-      if (pictures === undefined && !numbered() && readTurnWords(text) === undefined) return undefined;
+      const points = pictures !== undefined || numbered() || readTurnWords(text) !== undefined;
+      // Whether something there has the name that is said is for the node to find out.
+      if (!points && matchOnCanvas(text, () => true) === undefined) return undefined;
       const snapshot = read();
-      return snapshot === null ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
+      return snapshot === null || (!points && snapshot.surface !== "canvas") ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
     },
     captures,
     show,
