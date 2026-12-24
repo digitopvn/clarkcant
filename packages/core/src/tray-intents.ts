@@ -13,6 +13,7 @@ export type TrayMatch = { kind: "intent"; intent: AppIntent } | { kind: "refused
 
 const words = (list: string): ReadonlySet<string> => new Set(list.split("|"));
 
+const POLITE_BEFORE = /^(?:(?:clark oi|clark|nay clark|hey clark|please|giup toi|hay|lam on|can you|could you) )+/;
 const POLITE = /(?: (?:giup toi|cho toi|di|nhe|nha|please|for me))+$/;
 /** "… khỏi khay", "… from the tray": the tray is named. */
 const NAMED = / (?:(?:ra )?khoi khay|trong khay|o khay|cua khay|vao khay|out of the tray|from the tray|off the tray|in the tray|to the tray|in my tray|from my tray)$/;
@@ -23,13 +24,18 @@ const ALL = words(
     "all|all of them|all of these|them|them all|these|everything|it all|all the pictures|all pictures|these pictures|these images|these files|these screenshots|these photos|those",
 );
 
+const ENGLISH = /^(?:unpin|pin|attach|take out|remove|drop|delete|leave out) /;
+
 /** The openings, longest first where one begins another: "bỏ ghim ảnh 2" unpins, it does not take a thing called "ghim" out. */
 const VERBS: readonly (readonly [TrayIntent, RegExp])[] = [
   ["tray.unpin", /^(?:bo ghim|go ghim|thoi ghim|unpin) (.+)$/],
-  ["tray.pin", /^(?:ghim|giu lai|pin|keep) (.+)$/],
+  ["tray.pin", /^(?:ghim|pin) (.+)$/],
   ["tray.attach", /^(?:dinh kem|gui kem|attach) (.+)$/],
   ["tray.remove", /^(?:bo ra|bo|xoa|go|loai|lay ra|take out|remove|drop|delete|leave out) (.+)$/],
 ];
+
+/** "Keep the first one" answers a question of Clark's more often than it is about the tray, so it is only when the tray is named. */
+const KEEP = /^(?:giu lai|giu|keep) (?=.)/;
 
 /** Whole sentences that name the tray itself, so they never depend on what is in it. */
 const CLEAR_TRAY = words(
@@ -56,6 +62,27 @@ const PLACE_FIRST = new RegExp(`^(?:the )?(\\S+)(?: (?:(${PICTURE})|${ITEM}))?$`
 
 const own = <Value>(table: Readonly<Record<string, Value>>, key: string): Value | undefined => (Object.hasOwn(table, key) ? table[key] : undefined);
 
+/**
+ * How the words that fold onto a command's are written with their marks: "bỏ anh Hai", "bỏ ảnh sau" and "bỏ hình nấm" are
+ * about a person, the next picture and a mushroom, and none of them about a place in the tray.
+ */
+const WRITTEN: Readonly<Record<string, readonly string[]>> = {
+  anh: ["ảnh"], hinh: ["hình"], tam: ["tấm", "tám"], buc: ["bức"], muc: ["mục"], cai: ["cái"], tep: ["tệp"], thu: ["thứ"], so: ["số"],
+  dau: ["đầu"], tien: ["tiên"], cuoi: ["cuối"], nhat: ["nhất"], nhi: ["nhì"], ba: ["ba"], tu: ["tư"], bon: ["bốn"], nam: ["năm"], sau: ["sáu"],
+  bay: ["bảy"], chin: ["chín"], muoi: ["mười"], mot: ["một"], bo: ["bỏ", "bộ"], go: ["gỡ"], loai: ["loại"], het: ["hết"],
+};
+
+/** Whether a sentence written with its marks has one of these words with other marks, which makes it another word. */
+function saysAnotherWord(text: string): boolean {
+  const written = text.normalize("NFC").toLowerCase().split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+  const folded = written.map(foldRecallText);
+  if (written.every((word, index) => word === folded[index])) return false;
+  return written.some((word, index) => {
+    const right = own(WRITTEN, folded[index] ?? "");
+    return right !== undefined && !right.includes(word) && !(word === "sau" && folded[index + 1] === "cung");
+  });
+}
+
 function numberOf(said: string): number | undefined {
   const digits = said.replace(/^thu (?=\d)/, "").replace(/^(\d+)(?:st|nd|rd|th)$/, "$1");
   if (!/^\d{1,2}$/.test(digits)) return own(ORDINALS, said) ?? own(NUMBERS, said);
@@ -64,10 +91,12 @@ function numberOf(said: string): number | undefined {
 }
 
 /** Which thing the words mean, and whether it was called a picture. */
-function placeIn(said: string): { trayPosition: number; trayThing: TrayThing } | undefined {
+function placeIn(said: string, english: boolean): { trayPosition: number; trayThing: TrayThing } | undefined {
   const [, picture, place = ""] = NAME_FIRST.exec(said) ?? [];
   const named = numberOf(place);
   if (named !== undefined) return { trayPosition: named, trayThing: picture === undefined ? "item" : "picture" };
+  // English puts the place first. "Bỏ đầu" and "go first" name no thing at all.
+  if (!english) return undefined;
   const [, ordinal = "", thing] = PLACE_FIRST.exec(said) ?? [];
   // A bare number is not a place: "bỏ hai" says nothing about the second thing. "The second" and "2nd" do.
   if (own(ORDINALS, ordinal) === undefined && !/^\d+(?:st|nd|rd|th)$/.test(ordinal)) return undefined;
@@ -76,9 +105,9 @@ function placeIn(said: string): { trayPosition: number; trayThing: TrayThing } |
 }
 
 /** What the words after a verb are about: everything, one place, or neither, which makes the sentence no command. */
-function about(kind: TrayIntent, said: string): AppIntent | undefined {
+function about(kind: TrayIntent, said: string, english: boolean): AppIntent | undefined {
   if (ALL.has(said)) return kind === "tray.remove" ? { kind: "tray.clear" } : { kind };
-  const place = placeIn(said);
+  const place = placeIn(said, english);
   return place === undefined ? undefined : { kind, ...place };
 }
 
@@ -101,7 +130,8 @@ function answer(intent: AppIntent, items: number | undefined, locale: AppIntentL
 /** `items` is how many things the page's tray holds. A page that did not say is answered only when the tray is named. */
 export function matchTrayIntent(text: string, items: number | undefined, locale: AppIntentLocale): TrayMatch | undefined {
   if (text.length > 120) return undefined;
-  const sentence = foldRecallText(text).replace(POLITE, "");
+  if (saysAnotherWord(text)) return undefined;
+  const sentence = foldRecallText(text).replace(POLITE_BEFORE, "").replace(POLITE, "");
   if (CLEAR_TRAY.has(sentence)) return answer({ kind: "tray.clear" }, items, locale);
   const named = NAMED.test(sentence);
   if (!named && (items ?? 0) === 0) return undefined;
@@ -109,12 +139,13 @@ export function matchTrayIntent(text: string, items: number | undefined, locale:
   const said = sentence
     .replace(NAMED, (tail) => (tail === " out of the tray" ? " out" : ""))
     .replace(TO_MESSAGE, "")
-    .replace(/^take (?!out )(.+) out$/, "take out $1");
+    .replace(/^take (?!out )(.+) out$/, "take out $1")
+    .replace(KEEP, named ? "pin " : "$&");
   if (CLEAR.has(said)) return answer({ kind: "tray.clear" }, items, locale);
   for (const [kind, shape] of VERBS) {
     const rest = shape.exec(said)?.[1];
     if (rest === undefined) continue;
-    const intent = about(kind, rest);
+    const intent = about(kind, rest, ENGLISH.test(said));
     return intent === undefined ? undefined : answer(intent, items, locale);
   }
   return undefined;
