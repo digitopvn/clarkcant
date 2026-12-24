@@ -244,6 +244,26 @@ function Adjustments({
   };
   // Only this client owns the pixels. The node can suggest one change, never save or send.
   const voice = usePhotoVoice(voiceClient, (intent) => perform(intent));
+  const spoken = useRef<HTMLParagraphElement | null>(null);
+  /**
+   * Closes the microphone as a press begins. Its line keeps its height until the press is over: a line more or less there
+   * moves everything below it, and the button pressed would no longer be under the pointer when it is let go.
+   */
+  const press = () => {
+    const line = spoken.current;
+    if (line) {
+      line.style.height = `${line.getBoundingClientRect().height}px`;
+      const over = new AbortController();
+      const letGo = () => {
+        over.abort();
+        // After the click that this press ends in.
+        window.setTimeout(() => { line.style.height = ""; });
+      };
+      window.addEventListener("pointerup", letGo, { signal: over.signal });
+      window.addEventListener("pointercancel", letGo, { signal: over.signal });
+    }
+    voice.stop();
+  };
   const commanded = useRef(false);
   useEffect(() => {
     if (!command || commanded.current) return;
@@ -485,14 +505,14 @@ function Adjustments({
               aria-pressed={voice.phase !== "idle"} onClick={voice.toggle}>
               {t(voice.phase === "idle" ? "photo.voice" : "photo.voiceStop")}
             </button>
-            <p role="status" data-photo-voice-notice>
+            <p ref={spoken} role="status" data-photo-voice-notice>
               {voice.phase === "opening" ? t("photo.voiceOpening") : voice.phase === "listening" ?
                 t("photo.voiceListening") : voice.message || t("photo.voiceHint")}
             </p>
           </>
         )}
         <fieldset className="cc-photo-tools" disabled={saving || !!viewing} onInputCapture={voice.stop}
-          onPointerDownCapture={voice.stop} onClickCapture={voice.stop}>
+          onPointerDownCapture={press} onClickCapture={voice.stop}>
           {(["brightness", "contrast"] as const).map((field) => (
             <label key={field}>
               <span className="cc-photo-meta">{t(`photo.${field}`)}<output>{edit[field]}</output></span>
@@ -500,6 +520,9 @@ function Adjustments({
                 type="range" min={-100} max={100} value={edit[field]} aria-label={t(`photo.${field}`)}
                 {...(field === "brightness" ? { "data-photo-brightness": true } : { "data-photo-contrast": true })}
                 onPointerDown={() => { slide.current = history; }}
+                // A key held down is one change like a drag, not one version for every step it passes.
+                onKeyDown={(event) => { if (!event.repeat) slide.current = history; }}
+                onKeyUp={() => { slide.current = undefined; }}
                 onLostPointerCapture={() => { slide.current = undefined; }}
                 onPointerUp={() => { slide.current = undefined; }}
                 onBlur={() => { slide.current = undefined; }}

@@ -109,3 +109,16 @@ test("a very small picture and one with clear parts keep their pixels through an
   // Nothing appears where the picture was clear.
   expect((await colorAt(page, 0.9, 0.5))[3]).toBe(0);
 });
+
+test("a slider held down with a key is one change to take back", async ({ page }) => {
+  await open(page);
+  await attach(page, "bien.png", "image/png", await halves(page, "image/png"));
+  await type(page, "Tăng độ sáng của ảnh này thêm 20");
+  const brightness = page.locator("[data-photo-editor] [data-photo-brightness]");
+  await brightness.focus();
+  for (let step = 0; step < 6; step += 1) await page.keyboard.down("ArrowRight");
+  await page.keyboard.up("ArrowRight");
+  await expect(brightness).toHaveValue("26");
+  await page.locator("[data-photo-undo]").click();
+  await expect(brightness).toHaveValue("20");
+});
