@@ -107,6 +107,7 @@ export function meshNodes(): {
           conductor: services.conductor,
           projectRoots: () => [root],
           ownedRoots: () => [root],
+          worktreesDir: () => join(dataDir, "worktrees"),
           ownerPrincipalId: () => identity.ownerPrincipalId,
           ...taskDispatchReports(services),
           taskInputs: (input) => placeInputs({ db, dataDir }, input),

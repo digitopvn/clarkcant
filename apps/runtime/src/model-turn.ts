@@ -70,6 +70,7 @@ import {
 import { attachmentBrief } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
 import { homepageLaunch, homepageNote, homepageProposal, OPEN_HOMEPAGE, type HomepageLaunch } from "./homepage-launch.ts";
+import type { GivenNote, MemorySessions } from "./memory-sessions.ts";
 import { workStopTarget } from "./work-stop-target.ts";
 import { type VoiceAddition, voiceAddition } from "./voice-steering.ts";
 import { PROJECT_LOOKUP_QUESTION } from "./interactions.ts";
@@ -290,6 +291,12 @@ export interface ModelTurn {
   stopBackgroundSessions: (reason?: "stop" | "shutdown") => Promise<number>;
 
   /**
+   * Lets go of every idle conversation's session that holds a note removed or reworded since (`memorySessions`). One that
+   * is answering goes when its reply is done.
+   */
+  dropOutdatedSessions: () => void;
+
+  /**
    * The providers and models this node can run, read from the SDK's own catalogue.
    *
    * Read on demand rather than held as a snapshot, for the same reason the view catalog is: the list belongs to the
@@ -457,6 +464,8 @@ interface Turn {
   homepage?: HomepageLaunch | undefined;
   projectTimer: ModelTurnInput["projectTimer"];
   widgetTarget: ModelTurnInput["widgetTarget"];
+  /** What this turn's sentence points at, and gone with the turn. */
+  pointedAt?: ModelTurnInput["pointedAt"];
   workStop?: ReturnType<typeof workStopTarget>;
   /** Shared across retries of one message, never across messages on the same session. */
   commandLimit: { forbidden: boolean };
@@ -1325,7 +1334,7 @@ export async function createModelTurn(options: {
    */
   sessionDir?: string;
   /** Called once a transcript exists on disk, so the runtime can index it. */
-  onSessionFile?: (input: { sessionId: string; sessionFile: string }) => void;
+  onSessionFile?: (input: { sessionId: string; sessionFile: string; conversationId?: string }) => void;
   /**
    * Further tools the turn may call, read at the moment a turn starts.
    *
@@ -1347,6 +1356,8 @@ export async function createModelTurn(options: {
     /** See `Turn.channel`; read the same way and for the same reason. */
     channel: () => "voice" | "chat";
     widgetTarget: () => ModelTurnInput["widgetTarget"];
+    /** What this turn's sentence points at, as references this node issued. */
+    pointedAt?: NonNullable<ModelTurnInput["pointedAt"]>;
     /** The message this turn's answer is being written as, read at call time: a widget placed now is captured against it. */
     messageId?: () => string | undefined;
     /** The inbound message, distinct from the reply. A queued request owns its own selection. */
@@ -1362,14 +1373,27 @@ export async function createModelTurn(options: {
     beginProjectLookup: (projects?: ProjectFinderDeps) => () => void;
     /** What the model answering this turn may be sent (#433), read at call time: a read tool withholds the rest. */
     allowed?: () => readonly DataClass[];
+    /** The session behind this turn holds these notes from now on (`memorySessions`). */
+    notesGiven?: (notes: readonly GivenNote[]) => void;
   }) => readonly ToolDefinition[];
   /**
    * What was remembered, for the turn about to run.
    *
    * A function rather than a string because it must be read per turn: a record somebody deleted has to stop
    * being sent on the very next turn, and a value captured once would keep sending it until a restart.
+   *
+   * `given` is told which notes the text holds, before it is returned.
    */
-  memoryBrief?: (conversationId: string, query: string, allowed: readonly DataClass[]) => string | Promise<string>;
+  memoryBrief?: (
+    conversationId: string, query: string, allowed: readonly DataClass[], given?: (notes: readonly GivenNote[]) => void,
+  ) => string | Promise<string>;
+  /**
+   * Which notes each session was given (`memory-sessions.ts`).
+   *
+   * A session keeps what it was told, so not sending a removed note again is not enough. One that holds a note removed
+   * since is let go when no turn runs on it, and the conversation's next turn gets a fresh one with the recap.
+   */
+  memorySessions?: Pick<MemorySessions, "given" | "outdated" | "ended">;
   /**
    * What the host retrieved for a background request (#433): remembered notes and earlier messages that match it.
    *
@@ -1561,6 +1585,7 @@ export async function createModelTurn(options: {
       onEvent: () => turn.onEvent,
       channel: () => turn.channel,
       widgetTarget: () => turn.widgetTarget,
+      pointedAt: () => turn.pointedAt?.() ?? [],
       messageId: () => turn.messageId,
       userMessageId: () => turn.userMessageId,
       signal: () => turn.abort?.signal,
@@ -1576,6 +1601,7 @@ export async function createModelTurn(options: {
         return () => { lookups.unresolved--; };
       },
       allowed: () => turn.allowed,
+      notesGiven: (notes) => options.memorySessions?.given(turn.sessionId, notes),
     }) ?? [];
   /*
    * The note about the screen for this turn, and the session's record of what it has now been told.
@@ -1680,9 +1706,11 @@ export async function createModelTurn(options: {
    * Let a session go, with the personal instructions pinned for it: every path that ends a session — a failed or stopped
    * turn, a handoff, idle eviction, a background run and shutdown — goes through here, so no pin outlives its session.
    */
-  const disposeSession = (sessionId: string): Promise<void> => {
+  const disposeSession = async (sessionId: string): Promise<void> => {
     personalPin.forget(sessionId);
-    return adapter.dispose(sessionId);
+    await adapter.dispose(sessionId);
+    // A run that shutdown cut off may still write its last line. What has to go then goes at the next start.
+    if (!shuttingDown) options.memorySessions?.ended(sessionId);
   };
   const availability = await adapter.availability();
   const turns = new Map<string, Turn>();
@@ -1703,19 +1731,30 @@ export async function createModelTurn(options: {
    */
   const evictIdleTurns = (nowMs: number): void => {
     const idle = [...turns.values()]
-      // Nor one Pi is moving to another model: its session is let go only once Pi is done with it.
-      .filter((turn) => !turn.inFlight && turn.switching === undefined)
+      .filter(isIdle)
       .sort((left, right) => left.lastUsedAtMs - right.lastUsedAtMs);
     let excess = idle.length - MAX_IDLE_TURNS;
     for (const turn of idle) {
       if (nowMs - turn.lastUsedAtMs < TURN_IDLE_MS && excess <= 0) break;
       excess -= 1;
-      turns.delete(turn.conversationId);
-      generationModels.delete(turn.conversationId);
-      generationThinking.delete(turn.conversationId);
-      turn.unsubscribe();
-      void disposeSession(turn.sessionId).catch(() => undefined);
+      letGo(turn);
     }
+  };
+  /** Nothing runs on it, nor is Pi moving it to another model: its session is let go only once Pi is done with it. */
+  const isIdle = (turn: Turn): boolean => !turn.inFlight && turn.switching === undefined;
+  /** Take an idle turn away. The conversation's next message starts a session of its own, told what the conversation holds. */
+  const letGo = (turn: Turn): void => {
+    turns.delete(turn.conversationId);
+    generationModels.delete(turn.conversationId);
+    generationThinking.delete(turn.conversationId);
+    turn.unsubscribe();
+    void disposeSession(turn.sessionId).catch(() => undefined);
+  };
+  /** The same for an idle turn whose session holds a note that was removed or reworded since. */
+  const letGoIfOutdated = (turn: Turn): boolean => {
+    if (!isIdle(turn) || turns.get(turn.conversationId) !== turn || options.memorySessions?.outdated(turn.sessionId) !== true) return false;
+    letGo(turn);
+    return true;
   };
   /**
    * Which model each conversation's current generation runs.
@@ -2059,7 +2098,9 @@ export async function createModelTurn(options: {
     for (let moving = turns.get(conversationId)?.switching; moving !== undefined; moving = turns.get(conversationId)?.switching) {
       await moving;
     }
-    const existing = turns.get(conversationId);
+    const held = turns.get(conversationId);
+    // It holds a note that went while Pi was moving it, so nothing more is asked of it.
+    const existing = held !== undefined && letGoIfOutdated(held) ? undefined : held;
     const preferred = chosenModel();
     const preferredModel = preferred === undefined ? undefined : `${preferred.provider}/${preferred.id}`;
 
@@ -2224,6 +2265,7 @@ export async function createModelTurn(options: {
           // The brief is per conversation rather than per message, so the model keeps the thread
           // it is already in instead of meeting the user again on every turn.
           goal: "Answer the user in this conversation.",
+          conversationId,
           projectRoots: [],
           allowedCapabilityRefs: [],
           // Resolved here rather than when the turn was built: this is the moment a model can actually be chosen for a
@@ -2642,6 +2684,7 @@ export async function createModelTurn(options: {
           turn.inFlight = false;
           turn.streaming = false;
           turn.widgetTarget = undefined;
+          turn.pointedAt = undefined;
           turn.voiceAdditions = undefined;
           resolve();
         };
@@ -2796,6 +2839,7 @@ export async function createModelTurn(options: {
       turn.projectLookups = projectLookups;
       turn.projectTimer = input.projectTimer;
       turn.widgetTarget = input.widgetTarget;
+      turn.pointedAt = input.pointedAt;
       turn.homepage = undefined;
       turn.channelAuthority = input.channelAuthority;
       turn.providerAttempt = providerAttempt;
@@ -2893,7 +2937,8 @@ export async function createModelTurn(options: {
           // What is remembered is the owner's, and never part of a participant's turn.
           participant
             ? Promise.resolve("")
-            : Promise.resolve(options.memoryBrief?.(input.conversationId, input.text, allowed))
+            : Promise.resolve(options.memoryBrief?.(input.conversationId, input.text, allowed,
+                (notes) => options.memorySessions?.given(turn.sessionId, notes)))
                 .catch(() => "")
                 .then((part) => part ?? ""),
           options.references === undefined || participant
@@ -3252,6 +3297,8 @@ export async function createModelTurn(options: {
       turn.preparing = undefined;
       turn.settleStop = undefined;
       turn.onEvent = undefined;
+      // A note removed while this reply was written: the session that holds it goes before another message can use it.
+      letGoIfOutdated(turn);
     }
   };
 
@@ -3458,6 +3505,7 @@ export async function createModelTurn(options: {
       const { runsOn, allowed, reader, retrieved, personal } = prepared;
       const handle = await adapter.createWorkerSession({
         goal: input.text.slice(0, 2000),
+        conversationId: input.conversationId,
         // No folders and no capabilities: starting a worker is not a way to acquire either, and the request that
         // needs them goes through the same approval path as any other. The one tool it may get reads what the host
         // retrieved from this conversation for this request, and nothing else.
@@ -3500,6 +3548,7 @@ export async function createModelTurn(options: {
       try {
         // Created before the signal could be observed, so an abort that landed during creation is honoured here.
         signal?.throwIfAborted();
+        if (reader !== undefined) options.memorySessions?.given(handle.sessionId, reader.notes());
         const data = [input.data ?? "", retrieved].map((part) => part.trim()).filter((part) => part !== "").join("\n\n");
         await adapter.prompt(handle.sessionId, promptForTurn({ text: input.text, ...(data === "" ? {} : { data }) }));
         // A prompt that settles quietly after an abort is still a stopped run, not a result to report.
@@ -3525,6 +3574,10 @@ export async function createModelTurn(options: {
      * session registered would let a later turn reach a worker the person has already stopped.
      */
     stopBackgroundSessions: (reason) => stopBackground(reason === "shutdown" ? "node đang tắt" : "người dùng đã dừng công việc đang chạy"),
+
+    dropOutdatedSessions: (): void => {
+      for (const turn of [...turns.values()]) letGoIfOutdated(turn);
+    },
 
     async answer(input: ModelTurnInput): Promise<ModelTurnReply> {
       // The conversation's stop scope is held while this message is anywhere in its turn, waiting included, and let go

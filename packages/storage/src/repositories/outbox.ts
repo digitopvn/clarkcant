@@ -142,6 +142,11 @@ export function deadLetterOutbox(db: Database, messageId: string, at: Instant, e
   );
 }
 
+/** Look at everything still waiting for a peer on the next pass, whenever its next try was due. */
+export function makeOutboxDue(db: Database, peerNodeId: string): void {
+  db.prepare("UPDATE outbox SET next_attempt_at = NULL WHERE peer_node_id = ? AND acknowledged_at IS NULL AND dead_lettered_at IS NULL").run(peerNodeId);
+}
+
 export function pendingOutbox(db: Database, peerNodeId?: string, now?: Instant): unknown[] {
   // Dead-lettered rows are excluded unconditionally: that state means this node has stopped retrying
   // automatically, regardless of what "now" happens to be. The `next_attempt_at` filter only applies
@@ -365,6 +370,41 @@ export function storedOutboundResult(db: Database, peerNodeId: string, taskId: s
     taskId,
   );
   return row?.payload === null || row === undefined ? undefined : parseJson<unknown>(row.payload, "outbox.document");
+}
+
+/**
+ * The hand-over of one task that still waits here and is known never to have reached its peer: nothing about it was taken,
+ * and no attempt is without a definite answer. `undefined` when there is none, or when the peer may have the task.
+ */
+export function handOverNeverSent(db: Database, peerNodeId: string, taskId: string): { messageId: string; sourceSequence: number } | undefined {
+  const rows = allRows<{ message_id: string; sequence: number; arrived: number; waits: number }>(
+    db,
+    `SELECT message_id, json_extract(document, '$.sourceSequence') AS sequence,
+            acknowledged_at IS NOT NULL OR message_id IN (SELECT message_id FROM outbox_unanswered) AS arrived,
+            acknowledged_at IS NULL AND dead_lettered_at IS NULL AS waits
+       FROM outbox WHERE peer_node_id = ? AND correlation_id = ? AND json_extract(document, '$.kind') = 'delegate'`,
+    peerNodeId,
+    taskId,
+  );
+  const waiting = rows.find((row) => row.waits === 1);
+  return waiting === undefined || rows.some((row) => row.arrived === 1)
+    ? undefined
+    : { messageId: waiting.message_id, sourceSequence: waiting.sequence };
+}
+
+/**
+ * Put another message in the place of one that never reached its peer. It takes over the place in the order, since a
+ * message missing there would hold up everything behind it, and nothing of the first is kept. It has an id of its own, so
+ * a delivery pass that read the first before this finds it gone.
+ */
+export function replaceOutbox(
+  db: Database,
+  messageId: string,
+  next: { messageId: string; correlationId: string; document: unknown },
+): void {
+  db.prepare("UPDATE outbox SET message_id = ?, correlation_id = ?, document = ? WHERE message_id = ?").run(
+    next.messageId, next.correlationId, toJson(next.document), messageId,
+  );
 }
 
 /** Whether a hand-over got to its peer: still on its way, taken, or given up on without an acknowledgement. */

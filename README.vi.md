@@ -85,7 +85,8 @@ Những điều sau được kiểm chứng bằng test trong repository này, k
   background request đã dùng. `POST /stop` kill mọi worker còn đang chạy.
   (`apps/runtime/src/task-dispatch.ts`, `apps/runtime/src/worker-process.ts`)
 - **Backup có thể kiểm chứng.** SQLite `VACUUM INTO`, kiểm tra tính toàn vẹn và foreign key,
-  so sánh số dòng, và từ chối khôi phục một backup được tạo bởi schema mới hơn.
+  so sánh số dòng. Bản khôi phục được xét khi node mở nó: bản cũ hơn được nâng cấp lên, còn bản
+  mà một phiên bản Clark mới hơn đã thay đổi thì bị từ chối và được giữ nguyên.
 - **Giao diện mở.** Ứng dụng bên thứ ba và các công cụ AI đến cùng một gateway, dưới cùng một
   token, qua REST (OpenAPI 3.1 tại `/openapi.json`), SSE streaming, MCP (`POST /mcp`, và stdio
   qua `clarkcant mcp`), một JSON WebSocket (`/ws`) và CLI `clarkcant`. MCP cố ý không có tool

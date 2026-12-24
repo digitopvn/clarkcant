@@ -15,7 +15,7 @@ import {
 } from "@clarkcant/storage";
 
 import { type DecideDeps, decideContextFocus, rankGapIsClear } from "./jev-decider.ts";
-import { briefFromRows } from "./memory.ts";
+import { briefFromRows, rowsThatFit } from "./memory.ts";
 
 /**
  * The context planner: which of the things a turn could be told it is actually told, and how much of each.
@@ -209,6 +209,8 @@ export async function rerankTop<T extends { id: string; text: string; score: num
  * `records` are the eligible rows newest first, already scoped by principal and conversation. Without a match the
  * result is the previous brief byte for byte, because the previous brief is newest-first and nothing here has better
  * evidence than that.
+ *
+ * `given` is the records the text holds, whole or shortened: what the session that is sent it has been told.
  */
 export async function planMemoryBrief(input: {
   records: readonly MemoryRecordInput[];
@@ -217,7 +219,7 @@ export async function planMemoryBrief(input: {
   decider?: DecideDeps;
   /** The data classes the model reading this brief may receive; a record of any other class is withheld. */
   allowed?: readonly DataClass[];
-}): Promise<{ text: string; plan: ContextPlan }> {
+}): Promise<{ text: string; plan: ContextPlan; given: MemoryRecordInput[] }> {
   const terms = contextTerms(input.query);
   // Classified before anything is ranked, offered to the selector or laid out: a withheld record is never a candidate.
   const labelled = input.records.map((record) => ({ record, ...labelsOf(record.text) }));
@@ -234,21 +236,24 @@ export async function planMemoryBrief(input: {
   });
   const matched = blocks.filter((block) => block.relevant).sort((left, right) => right.score - left.score);
   if (matched.length === 0) {
-    const text = briefFromRows(
-      records.slice(0, MEMORY_BRIEF_MAX_ROWS).map((entry) => entry.record),
-      total,
-    );
-    return { text: withNote(text), plan: { entries: [], omitted: 0, withheld, focused: false, reranked: false } };
+    const newest = records.map((entry) => entry.record);
+    const text = briefFromRows(newest, total);
+    return {
+      text: withNote(text), given: rowsThatFit(newest),
+      plan: { entries: [], omitted: 0, withheld, focused: false, reranked: false },
+    };
   }
 
   const rest = blocks.filter((block) => !block.relevant);
   const layout = (first: readonly (typeof blocks)[number][]): {
     lines: string[];
+    given: MemoryRecordInput[];
     entries: { block: ContextBlock; visibility: ContextVisibility }[];
     omitted: number;
     allMatchedWhole: boolean;
   } => {
     const lines: string[] = [];
+    const given: MemoryRecordInput[] = [];
     const entries: { block: ContextBlock; visibility: ContextVisibility }[] = [];
     let used = 0;
     let omitted = 0;
@@ -277,9 +282,10 @@ export async function planMemoryBrief(input: {
       }
       const line = visibility === "full" ? full : short;
       lines.push(line);
+      given.push(block.record);
       used += line.length + 1;
     }
-    return { lines, entries, omitted, allMatchedWhole };
+    return { lines, given, entries, omitted, allMatchedWhole };
   };
   // The selector is only worth asking when the budget leaves a match out or shortens it: when every match is sent whole
   // anyway, its answer could only reorder lines the turn reads all of.
@@ -292,7 +298,7 @@ export async function planMemoryBrief(input: {
       reranked = true;
     }
   }
-  const { lines, entries, omitted } = planned;
+  const { lines, given, entries, omitted } = planned;
   const remaining = total() - lines.length;
   const text = [
     "[Điều đã ghi nhớ cho người dùng này]",
@@ -300,16 +306,16 @@ export async function planMemoryBrief(input: {
     ...(remaining > 0 ? [`[còn ${remaining} điều đã ghi nhớ khác]`] : []),
     ...(withheld > 0 ? [withheldLine(withheld, "memory")] : []),
   ].join("\n");
-  return { text, plan: { entries, omitted, withheld, focused: true, reranked } };
+  return { text, given, plan: { entries, omitted, withheld, focused: true, reranked } };
 }
 
 /** The node's memory brief, read fresh for this turn and focused on its text. */
 export async function focusedMemoryBrief(
   deps: { db: Database; decider?: DecideDeps },
   input: { principalId: string; conversationId: string; query: string; allowed?: readonly DataClass[] },
-): Promise<{ text: string; plan: ContextPlan }> {
+): ReturnType<typeof planMemoryBrief> {
   const records = memoryRecordsForBrief(deps.db, input.principalId, input.conversationId, CONTEXT_LIMITS.memoryCandidates);
-  if (records.length === 0) return { text: "", plan: { entries: [], omitted: 0, withheld: 0, focused: false, reranked: false } };
+  if (records.length === 0) return { text: "", given: [], plan: { entries: [], omitted: 0, withheld: 0, focused: false, reranked: false } };
   return await planMemoryBrief({
     records,
     total: () => countMemoryRecordsForBrief(deps.db, input.principalId, input.conversationId),

@@ -400,13 +400,14 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         deps.runtime.identity.ownerPrincipalId,
       ),
     sessionDir: join(deps.dataDir, "sessions"),
-    onSessionFile: ({ sessionId, sessionFile }) => {
+    onSessionFile: ({ sessionId, sessionFile, conversationId }) => {
       const index = deps.wiring.sessionIndex();
       const principalId = deps.wiring.sessionPrincipalId();
       if (index === undefined || principalId === undefined) return;
       const registered = registerSessionFile(index, {
         sessionId,
         principalId,
+        ...(conversationId === undefined ? {} : { conversationId }),
         path: sessionFile,
       });
       if (!registered.ok) {
@@ -414,6 +415,12 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
       }
     },
     views: () => deps.viewCatalog(),
+    // Which notes each session was given, so one that holds a removed note ends (`memory-sessions.ts`).
+    memorySessions: {
+      given: (sessionId, notes) => deps.services().memorySessions.given(sessionId, notes),
+      outdated: (sessionId) => deps.services().memorySessions.outdated(sessionId),
+      ended: (sessionId) => deps.services().memorySessions.ended(sessionId),
+    },
     // The recap, its focus, the memory brief, background retrieval and tool disclosure (#433); see `contextWiring`.
     ...context,
     // The files the current message carries, read back from the row that message was stored as. The
@@ -579,6 +586,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           newId: deps.services().conductor.newId,
           nodeId: deps.services().runtime.identity.nodeId,
           userMessageId: () => turn.userMessageId?.(),
+          given: turn.notesGiven,
         },
         // "Anything waiting for me?" is answered from the same read the inbox panel makes, at the moment it is asked.
         inbox: () => readInbox(deps.services(), instantSchema.parse(new Date().toISOString())),
@@ -630,6 +638,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           codingAgents: {
             services: deps.services, conversationId: turn.conversationId, principalId: search.principalId,
             origin: turn.origin, userMessageId: turn.userMessageId, signal: turn.signal,
+            ...(turn.pointedAt && { pointedAt: turn.pointedAt }),
           },
         } : {}),
         // "Run it on the GPU machine", "which machine is doing this?": the same path as a request from the screen.

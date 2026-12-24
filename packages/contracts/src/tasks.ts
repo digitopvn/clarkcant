@@ -1,9 +1,15 @@
 import { z } from "zod";
 
-import { digestSchema, effectCategorySchema, instantSchema, runIdSchema, runtimeIdSchema, taskIdSchema } from "./primitives.ts";
+import {
+  digestSchema, effectCategorySchema, instantSchema, nodeIdSchema, resourceHandleIdSchema, runIdSchema, runtimeIdSchema, taskIdSchema,
+} from "./primitives.ts";
 import { codingAgentPostureSchema } from "./coding-agents.ts";
+import { resourceLabelSchema, resourceReferenceKindSchema } from "./resource-references.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
 import { websiteReviewSchema } from "./website-review.ts";
+
+/** How many things a person can hand a coding agent with one request: as many as one message can carry. */
+export const CODING_AGENT_INPUTS_MAX = 8;
 
 /**
  * Task and run lifecycle.
@@ -410,7 +416,19 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
         headSha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
         digest: digestSchema,
       }).optional(),
-    }).refine((agent) => !agent.continues || !agent.review, "a review is a run of its own").optional(),
+      /**
+       * What the person attached or pointed at for this work, as references the node holding them issued. Each is
+       * looked up again right before the agent starts. None says where anything is, and none is permission by itself.
+       */
+      inputs: z.array(z.strictObject({
+        handle: resourceHandleIdSchema,
+        nodeId: nodeIdSchema,
+        revision: z.string().min(1).max(200),
+        kind: resourceReferenceKindSchema,
+        label: resourceLabelSchema,
+      })).min(1).max(CODING_AGENT_INPUTS_MAX).optional(),
+    }).refine((agent) => !agent.continues || !agent.review, "a review is a run of its own")
+      .refine((agent) => !agent.inputs || !agent.review, "a review reads one set of changes and nothing else").optional(),
     /** A local README draft. Ordered attachment references remain on the person's message. */
     readmeImages: z.strictObject({
       version: z.literal(1),
@@ -421,6 +439,10 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
       selection: z.string().regex(/^[a-f0-9]{64}$/),
       count: z.number().int().min(1).max(8),
+      /** Selected images the README at `head` already shows. They stay as they are and the draft adds only the others. */
+      present: z.array(digestSchema).min(1).max(7).optional(),
+      /** The path of one of those in the README at `head`. The others join the section it stands in. */
+      beside: z.string().min(1).max(1024).optional(),
     }).optional(),
     /**
      * Who asked for the turn that started this task (`TurnOrigin`): the person, or a program on one of the node's

@@ -35,6 +35,12 @@ describe("placing selected PNGs in a README", () => {
     expect(planReadmeImages(intro + rest, [first, second]).images.map((image) => image.path)).toEqual([b, a]);
   });
 
+  it("starts a section of its own when the one an image stands in shares its name with another", () => {
+    const readme = "# Tool\n\n## Usage\n\n![Old](images/old.png)\n\n## Usage\n\nMore.\n";
+    expect(planReadmeImages(readme.replace("## Usage\n\nMore", "## Notes\n\nMore"), [first], "images/old.png").heading).toBe("Usage");
+    expect(planReadmeImages(readme, [first], "images/old.png").heading).toBe("Screenshots");
+  });
+
   it("ignores examples and unsafe or unrelated targets when finding a local convention", () => {
     const intro = "# Tool\n\n````md\n## Demo\n```\n![Old](gallery/old.png)\n````\n\n";
     const links = [

@@ -16,6 +16,7 @@ import {
 } from "@clarkcant/storage";
 
 import { type NodeIdentity, fingerprintOf } from "./node.ts";
+import { COMPARING_INVITE, newPairingSalt, pairingComparison } from "./pairing-comparison.ts";
 
 /**
  * Pairing two nodes, and the peer channel that follows it.
@@ -88,7 +89,7 @@ export function selfOfferFor(deps: PairingDeps, endpoint: string, peerNodeId: st
 export function createInvite(deps: PairingDeps, input: { endpoint: string }): PairInvite {
   const createdAt = deps.now();
   const invite: PairInvite = {
-    inviteId: deps.newId("invite"),
+    inviteId: deps.newId(COMPARING_INVITE),
     issuerNodeId: deps.identity.nodeId,
     endpoint: input.endpoint,
     // The fingerprint, not the endpoint: a person comparing two machines must be comparing keys, or
@@ -102,7 +103,8 @@ export function createInvite(deps: PairingDeps, input: { endpoint: string }): Pa
 }
 
 export type ClaimOutcome =
-  | { ok: true; peer: PeerRecord; issuerTokenHash: string }
+  /** `salt` goes back to a claimant that shows a number to compare; see `pairing-comparison.ts`. */
+  | { ok: true; peer: PeerRecord; issuerTokenHash: string; salt?: string }
   | {
       ok: false;
       code: "INVITE_UNKNOWN" | "INVITE_EXPIRED" | "INVITE_ALREADY_CLAIMED" | "FINGERPRINT_MISMATCH";
@@ -121,7 +123,7 @@ export type ClaimOutcome =
  */
 export function claimInviteFrom(
   deps: PairingDeps,
-  input: { inviteId: string; offer: PeerOffer },
+  input: { inviteId: string; offer: PeerOffer; compares?: boolean },
 ): ClaimOutcome {
   const stored = getPairInvite(deps.db, input.inviteId);
   if (stored === undefined) {
@@ -157,6 +159,11 @@ export function claimInviteFrom(
     };
   }
 
+  // What this node stores so it can authenticate the peer's envelopes later: the hash of the token
+  // the peer derived for us. Sent back as a hash, so no credential is on the wire either way.
+  const issuerTokenHash = peerTokenHash(outboundPeerToken(deps.identity.localToken, input.offer.nodeId));
+  // Made now, after what the claimant sent has arrived, which is what the number's strength rests on.
+  const salt = input.compares === true ? newPairingSalt() : undefined;
   const peer: PeerRecord = {
     peerNodeId: input.offer.nodeId,
     endpoint: input.offer.endpoint,
@@ -166,6 +173,12 @@ export function claimInviteFrom(
     pairedAt: deps.now(),
     trustedAt: null,
     revokedAt: null,
+    ...(salt === undefined ? {} : {
+      comparison: pairingComparison({
+        inviteId: stored.inviteId, salt, joiner: input.offer,
+        issuer: { nodeId: deps.identity.nodeId, publicKey: deps.identity.publicKey, endpoint: stored.endpoint, tokenHash: issuerTokenHash },
+      }),
+    }),
   };
   upsertPeer(deps.db, peer);
   recordPeerAdvertisement(deps.db, peer.peerNodeId, { features: input.offer.features, label: input.offer.label });
@@ -173,9 +186,8 @@ export function claimInviteFrom(
   return {
     ok: true,
     peer,
-    // What this node stores so it can authenticate the peer's envelopes later: the hash of the token
-    // the peer derived for us. Sent back as a hash, so no credential is on the wire either way.
-    issuerTokenHash: peerTokenHash(outboundPeerToken(deps.identity.localToken, input.offer.nodeId)),
+    issuerTokenHash,
+    ...(salt === undefined ? {} : { salt }),
   };
 }
 
@@ -187,7 +199,7 @@ export function claimInviteFrom(
  */
 export function recordAcceptedClaim(
   deps: PairingDeps,
-  input: { offer: Omit<PeerOffer, "tokenHash">; tokenHash: string },
+  input: { offer: Omit<PeerOffer, "tokenHash">; tokenHash: string; comparison?: string },
 ): PeerRecord {
   const peer: PeerRecord = {
     peerNodeId: input.offer.nodeId,
@@ -198,6 +210,7 @@ export function recordAcceptedClaim(
     pairedAt: deps.now(),
     trustedAt: null,
     revokedAt: null,
+    ...(input.comparison === undefined ? {} : { comparison: input.comparison }),
   };
   upsertPeer(deps.db, peer);
   recordPeerAdvertisement(deps.db, peer.peerNodeId, { features: input.offer.features, label: input.offer.label });

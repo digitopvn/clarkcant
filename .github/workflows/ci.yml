@@ -146,7 +146,7 @@ jobs:
         run: pnpm exec playwright install --with-deps chromium
 
       # Ubuntu restricts user namespaces for executables outside its packaged browser paths.
-      # Grant only the downloaded headless shell this ability, on this disposable runner.
+      # Grant only the two downloaded browsers this ability, on this disposable runner.
       - name: Check the Chromium process sandbox for image verification
         if: >-
           runner.os == 'Linux' && (steps.scope.outcome != 'success' ||
@@ -292,6 +292,11 @@ jobs:
       - name: Install the browser the suite launches
         if: steps.scope.outcome != 'success' || steps.scope.outputs.full != 'false'
         run: pnpm exec playwright install --with-deps chromium
+
+      # The README journeys need a node that checks a picture in a sandboxed browser, as the unit tests do above.
+      - name: Check the Chromium process sandbox for image verification
+        if: steps.scope.outcome != 'success' || steps.scope.outputs.full != 'false'
+        run: bash tools/ci-chromium-sandbox.sh
 
       - name: Configure the Docker Hub mirror on Linux
         if: >-
@@ -723,8 +728,12 @@ jobs:
       # sandbox is disabled here and the reason
       # is written down; the alternative is chowning a binary inside
       # node_modules to root, which no test should need.
+      #
+      # The same smoke runs at 100, 125, 150 and 200%, some seconds each: a
+      # window's size and place, and the edges of a picture of the screen, are
+      # rounded differently at each.
       - name: Desktop smoke
         if: steps.scope.outcome != 'success' || steps.scope.outputs.full != 'false'
         run: >-
           xvfb-run -a env ELECTRON_DISABLE_SANDBOX=1 pnpm --filter
-          @clarkcant/app-desktop run smoke
+          @clarkcant/app-desktop run smoke:scales

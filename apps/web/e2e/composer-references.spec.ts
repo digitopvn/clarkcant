@@ -4,6 +4,9 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page, type Request } from "@playwright/test";
+import { closePageAfterEach } from "./close-page.ts";
+
+closePageAfterEach();
 
 /**
  * Naming a skill with `/` and a project or file with `@`, in a real browser.
@@ -354,7 +357,8 @@ async function checkProjectBranch(page: Page, request: APIRequestContext, words:
     await expect(page.locator("[data-voice-project]")).toHaveText("@demo-app");
     await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
     const card = page.locator('[data-host-card="question"]');
-    await expect(card).toContainText("demo-app trên nhánh dev", { timeout: 20_000 });
+    // The Orb covers the chat while it is open, so it shows the question too. Closing it leaves the one in the chat.
+    await expect(page.locator(".cc-voice-scrim").locator(card)).toContainText("demo-app trên nhánh dev", { timeout: 20_000 });
     await page.locator("[data-voice-end]").click();
     await expect(composer(page)).toBeFocused();
     expect(userFinals).toEqual([words]);

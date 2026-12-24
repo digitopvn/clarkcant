@@ -213,6 +213,52 @@ test("a mini-app goes from chat to the canvas, on its own, beside the chat and b
   await expect(inside.locator("[data-widget-count]")).toHaveText("2");
 });
 
+test("a mini-app the chat could not take over goes on on the canvas, which says so until the next try", async ({ bench }) => {
+  const { page } = bench;
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await installFrames(bench);
+  await openApp(bench);
+  await send(page, "widget cách ly");
+  await page.locator("[data-put-on-canvas^='widget:']").last().click();
+  const frame = page.locator("[data-canvas-item] [data-widget-frame]");
+  const inside = page.frameLocator("[data-widget-frame] iframe");
+  await expect(frame).toHaveAttribute("data-frame-status", "ready", { timeout: 20_000 });
+  await inside.locator("[data-widget-increment]").click();
+  await expect(inside.locator("[data-widget-count]")).toHaveText("1");
+  const toChat = async (): Promise<void> => {
+    await page.locator("[data-canvas-more]").first().click();
+    await page.locator("[data-menu-entry='chat']").click();
+  };
+
+  const pins = /\/conversations\/[^/]+\/pins$/u;
+  let failed = 0;
+  await page.route(pins, async (route) => {
+    failed += 1;
+    await (failed === 1 ? route.abort("connectionfailed") : route.fulfill({ status: 503, contentType: "application/json", body: '{"code":"BUSY","message":"busy"}' }));
+  });
+  const said = page.locator("[data-canvas-said]");
+  for (const place of ["instead", "beside"]) {
+    if (place === "beside") await page.keyboard.press("Control+Shift+Backslash");
+    await expect(canvas(page)).toHaveAttribute("data-place", place);
+    await toChat();
+    await expect(said).toContainText("Chưa chuyển được");
+    await expect(said).toHaveAttribute("data-tone", "warning");
+    await expect(canvas(page), "the canvas stays").toHaveAttribute("data-place", place);
+    await expect(frame).toHaveAttribute("data-frame-status", "ready");
+    await expect(inside.locator("[data-widget-count]"), "and the widget goes on").toHaveText("1");
+  }
+  await page.waitForTimeout(6_000);
+  await expect(said, "it is not gone before it is read").toContainText("Chưa chuyển được");
+  await shoot(page, "not-moved");
+  expect(failed).toBe(2);
+
+  await page.unroute(pins);
+  await toChat();
+  await expect(page.locator("[data-pin-live] [data-widget-frame]")).toBeVisible();
+  await expect(inside.locator("[data-widget-count]")).toHaveText("1");
+  await expect(said).toHaveCount(0);
+});
+
 test("opens however it is asked, and closing it cancels nothing and loses nothing", async ({ bench }) => {
   const { page, api, node } = bench;
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -668,8 +714,8 @@ async function capture(page: Page): Promise<Buffer> {
   return picture;
 }
 
-test.describe("on a phone", () => {
-  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true });
+test.describe("on a tablet held upright", () => {
+  test.use({ viewport: { width: 820, height: 1180 }, hasTouch: true });
 
   test("a finger opens, moves and chooses, and beside is not offered where it does not fit", async ({ bench }) => {
     const { page } = bench;
@@ -679,7 +725,7 @@ test.describe("on a phone", () => {
     await expect(page.locator("[data-canvas-item]")).toHaveCount(3);
     await expect(page.locator("[data-canvas-tool='beside']")).toHaveCount(0);
     await page.waitForTimeout(500);
-    await shoot(page, "phone");
+    await shoot(page, "tablet");
     const cdp = await page.context().newCDPSession(page);
     const touch = (type: "touchStart" | "touchMove" | "touchEnd", points: { x: number; y: number }[]) => cdp.send("Input.dispatchTouchEvent", { type, touchPoints: points });
 
@@ -703,7 +749,7 @@ test.describe("on a phone", () => {
     await page.locator("[data-canvas-tool='list']").tap();
     await page.locator("[data-canvas-row='sitem_t1'] input[type='checkbox']").tap();
     await expect(page.locator("[data-canvas-tool='group']")).toBeVisible();
-    await shoot(page, "phone-list");
+    await shoot(page, "tablet-list");
     for (const tool of await page.locator("[data-canvas-tool]:visible").all()) expect((await tool.boundingBox())!.height).toBeGreaterThanOrEqual(40);
     expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   });

@@ -2,14 +2,16 @@
 
 > [English](releases.md) · Tiếng Việt
 
-Cách ClarkCant đánh phiên bản, lập kế hoạch và mô tả một bản phát hành. Trang này nói về hợp đồng phát hành (#508,
-bước 0), workflow lập kế hoạch và cổng chất lượng, và khả năng changelog. **Hiện chưa có gì được phát hành.** Đóng
-gói, ký số, phát hành và bộ tự cập nhật là các bước sau, liệt kê ở mục [Chưa xây dựng](#chưa-xây-dựng).
+Cách ClarkCant đánh phiên bản, lập kế hoạch, phát hành và mô tả một bản phát hành. Trang này nói về hợp đồng phát hành
+(#508, bước 0), workflow phát hành, bản beta từ mã nguồn và khả năng changelog. **Chỉ `dev` phát hành, và chỉ phát hành
+[bản beta từ mã nguồn](#bản-beta-từ-mã-nguồn): một tag cùng ghi chú, không có ứng dụng đóng gói sẵn.** Bản stable, đóng gói, ký
+số và bộ tự cập nhật là các bước sau, liệt kê ở mục [Chưa xây dựng](#chưa-xây-dựng).
 
 Khi trang này tóm tắt, nguồn do máy sở hữu mới là chuẩn:
 
 - quy tắc: [`tools/release/release-config.mjs`](../tools/release/release-config.mjs)
 - lập kế hoạch: [`tools/release/plan.mjs`](../tools/release/plan.mjs)
+- phát hành beta: [`tools/release/publish.mjs`](../tools/release/publish.mjs)
 - đóng dấu phiên bản: [`tools/release/clark-version.mjs`](../tools/release/clark-version.mjs)
 - workflow: [`.github/workflows/release.yml`](../.github/workflows/release.yml)
 - hợp đồng dữ liệu ghi chú phát hành: [`packages/contracts/src/release-notes.ts`](../packages/contracts/src/release-notes.ts)
@@ -55,7 +57,8 @@ kế hoạch gì, và workflow vẫn thành công mà không phát hành.
 | `main` | stable | `1.4.0` | `v1.4.0` |
 | `dev` | beta | `1.5.0-beta.1`, `1.5.0-beta.2`, … | `v1.5.0-beta.1` |
 
-Bản beta không bao giờ tới kênh stable. Merge `dev` vào `main` sẽ phát hành phiên bản stable.
+Bản beta không bao giờ tới kênh stable. Merge `dev` vào `main` sẽ lên kế hoạch cho phiên bản stable. Hiện kế hoạch đó
+chỉ được kiểm tra chứ không phát hành: chỉ dòng `dev` tạo ra bản phát hành.
 
 ## Dữ liệu ghi chú phát hành
 
@@ -73,8 +76,9 @@ Tóm tắt artifact để trống cho tới khi có các bước build có ký s
 hành. Bản ghi có giới hạn: tối đa 100 mục mỗi bản phát hành, 40.000 ký tự ghi chú, và 20 bản phát hành mỗi bản build.
 
 Mỗi bản build nhúng lịch sử mà nó thuộc về (`releaseHistorySchema`): phiên bản và kênh của chính nó, rồi các bản phát
-hành, mới nhất trước. Lịch sử kết thúc ở **baseline**: `0.2.1`, lịch sử mã nguồn trước bản phát hành đầu tiên. Baseline
-được ghi rõ là lịch sử, không bao giờ là một bản đã phát hành. Bản ghi đã commit được sinh từ lịch sử git thật bằng
+hành, mới nhất trước. Lịch sử kết thúc ở **baseline**: `0.2.1`, lịch sử mã nguồn trước bản phát hành đầu tiên. Lịch sử
+dài hơn giới hạn chỉ giữ 20 bản ghi mới nhất và không còn tới baseline. Baseline được ghi rõ là lịch sử, không bao giờ là
+một bản đã phát hành. Bản ghi đã commit được sinh từ lịch sử git thật bằng
 `node tools/release/history.mjs --seed <commit>`.
 
 ## Changelog trong Clark
@@ -134,8 +138,12 @@ nên cổng merge (`.github/required-checks.json`) không đổi.
   - artifact `release-plan` (`plan.json`, `notes.md`).
 - **quality gate** chỉ chạy khi kế hoạch có phát hành. Nó đóng dấu phiên bản và lịch sử đã lên kế hoạch vào bản
   checkout của mình, kiểm tra [sandbox của tiến trình Chromium](../tools/ci-chromium-sandbox.sh) trên máy chạy Linux do GitHub cung cấp, rồi chạy `pnpm run verify`.
+- **publish beta** chỉ chạy trên `dev`, chỉ sau khi cả hai job trên đã đạt, và chỉ cho một bản prerelease `-beta.N` đã
+  lên kế hoạch. Xem [bản beta từ mã nguồn](#bản-beta-từ-mã-nguồn).
 
-Không job nào có quyền ghi, environment hay secret, và không job nào tạo tag hay bản phát hành.
+`publish beta` là job duy nhất có quyền ghi, đối với nội dung của repository. Nó chỉ trao token cho bước phát hành, và
+không bản checkout nào giữ token. Không job nào có environment hay secret. Lần chạy trên `main` không tạo tag và không
+tạo bản phát hành.
 
 Công cụ phát hành là một dự án pnpm tách biệt trong `tools/release/`, với lockfile riêng được pin chính xác. Để chạy
 ở máy local:
@@ -146,6 +154,43 @@ corepack pnpm --dir tools/release test
 node tools/release/plan.mjs --out release-plan   # cần tag baseline
 ```
 
+## Bản beta từ mã nguồn
+
+Một bản beta từ mã nguồn gồm một tag có chú thích `v<version>-beta.N` và một bản prerelease trên GitHub mang ghi chú được
+sinh ra. Nó không có ứng dụng đóng gói sẵn, checksum hay feed cập nhật, và phần mô tả nói rõ điều đó. Nó không bao
+giờ được đánh dấu là bản phát hành mới nhất.
+
+`publish.mjs` gắn tag lên đúng commit đã được lên kế hoạch và kiểm tra, rồi tạo bản prerelease. Trước khi làm, nó đối
+chiếu `plan.json` với hợp đồng và đọc lại các tag cùng `dev` từ GitHub:
+
+- **Tag đã nằm trên commit này:** nó tạo bản prerelease nếu còn thiếu, còn không thì không thay đổi gì. Vì vậy khi một lần
+  chạy dừng giữa chừng, hãy chạy lại các job bị lỗi của lần đó. Nếu GitHub không cho job tạo tag, maintainer có thể push
+  đúng tag có chú thích đó lên đúng commit đó rồi chạy lại.
+- **Phiên bản đã thuộc về commit khác, hoặc một bản đã phát hành đã chứa commit này hay mới hơn:** job báo lỗi và nói rõ
+  là bản nào. Một lần chạy lại muộn không thể dời tag hay phát hành commit cũ đè lên commit mới. Commit mới nhất của `dev`
+  nhận phiên bản riêng từ lần chạy của chính nó.
+- **`dev` đã tiến tiếp trong lúc cổng chất lượng chạy:** commit đã kiểm tra vẫn được phát hành và lần chạy nói `dev` đang ở
+  đâu. Các lần chạy trên `dev` chờ nhau, và GitHub chỉ giữ lần chờ mới nhất, nên vài lần push liền nhau có thể chung một
+  bản beta.
+
+Tag là bản ghi duy nhất mà kế hoạch kế tiếp đọc, nên `-beta.2` nối tiếp `-beta.1`. Không bao giờ xoá hay dời tag của một
+bản beta đã phát hành: kế hoạch kế tiếp sẽ dùng lại phiên bản đó.
+
+**Chạy một bản beta** từ bản checkout git (mọi tuỳ chọn: [cài đặt](installation.vi.md)):
+
+```sh
+git clone --filter=blob:none --branch v0.3.0-beta.1 https://github.com/digitopvn/clarkcant
+cd clarkcant
+node tools/setup.mjs
+```
+
+Với bản checkout có sẵn, trước hết hãy cho bản beta [một thư mục dữ liệu riêng hoặc sao
+lưu](installation.vi.md#dùng-thử-bản-beta): bản Clark cũ hơn có thể từ chối hoặc đọc sai database mà bản beta đã nâng
+cấp. Sau đó chạy `git fetch --tags origin`, `git checkout <tag>` và `node tools/setup.mjs`. Thay tag bằng một tag trong
+[trang phát hành](https://github.com/digitopvn/clarkcant/releases). `git pull` dừng lại trong bản checkout của một tag,
+nên ba lệnh trên với tag mới hơn cũng là cách cập nhật. Bản checkout giữ phiên bản của cây mã nguồn và kênh
+`source`; changelog của nó liệt kê bản beta ([changelog trong Clark](#changelog-trong-clark)).
+
 ## Trước bản phát hành đầu tiên
 
 Maintainer làm những việc này một lần, sau khi hợp đồng phát hành được merge:
@@ -154,14 +199,15 @@ Maintainer làm những việc này một lần, sau khi hợp đồng phát hà
    `git tag -a v0.2.1 806c39686b2b531a4671f519e7d8072041b2a494 -m "baseline: history before the first release"`,
    rồi `git push origin v0.2.1`. Thiếu tag này, job plan báo lỗi kèm hướng dẫn đó thay vì lên kế hoạch `1.0.0`.
 2. Tạo `dev` từ `main` và gắn ruleset giống `main`: chỉ qua pull request, cấm force push, cấm xoá.
-3. Cấu hình các environment ký số khi đã có thông tin xác thực ([ký phát hành](release-signing.vi.md)).
+3. Cấu hình các environment ký số khi đã có thông tin xác thực ([ký phát hành](release-signing.vi.md)). Bản beta từ mã
+   nguồn không cần thông tin nào.
 
 ## Chưa xây dựng
 
 | Bước | Nội dung | Bị chặn bởi |
 |---|---|---|
 | 1 | Spike đóng gói: Windows MSIX hay Squirrel, bundle macOS, Linux/Omarchy | Quyết định: [ADR-004](research/adr-004-desktop-packaging.vi.md) (đề xuất), #193 cho Omarchy |
-| 2 | Ma trận build, ký số, xác minh và phát hành; checksum; GitHub Release; feed của kênh | Bước 1; thông tin xác thực để ký ([ký phát hành](release-signing.vi.md)) |
+| 2 | Ma trận build, ký số, xác minh và phát hành; checksum; trình cài đặt trên bản phát hành GitHub; bản stable từ `main`; feed của kênh | Bước 1; thông tin xác thực để ký ([ký phát hành](release-signing.vi.md)) |
 | 3 | UpdateService và staging | Bước 1 |
 | 4 | Supervisor, bộ lập kế hoạch kích hoạt, khởi chạy sạch lần sau | Bước 3 |
 | 5 | Migration, kiểm tra sức khoẻ, rollback | Bước 4 |

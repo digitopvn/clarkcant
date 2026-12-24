@@ -1,6 +1,6 @@
 import {
-  CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_CODING_AGENT_POSTURE, codingAgentPostureSchema, taskSummaryCardSchema,
-  type CodingAgentPosture, type CodingAgentsResponse, type SelectedPatchRequest,
+  CODING_AGENT_POSTURE_PREFERENCE, codingAgentPostureOf, taskSummaryCardSchema,
+  type CodingAgentPosture, type CodingAgentsResponse, type Instant, type SelectedPatchRequest,
 } from "@clarkcant/contracts";
 import { getPreference } from "@clarkcant/core";
 import { codingAgentRun } from "@clarkcant/storage";
@@ -12,6 +12,7 @@ import { retainReviewedPatch } from "../reviewed-patches.ts";
 import { appendHostReply } from "../routes/conversations.ts";
 import type { NodeServices } from "../services.ts";
 import { CODING_AGENTS, InstalledAgent } from "./discovery.ts";
+import { readInputs } from "./inputs.ts";
 import type { CodingAgentAdapter } from "./protocol.ts";
 import { REVIEW_PATCH_BYTES, type AgentReviews, type CodingAgentHost } from "./run.ts";
 import { agentTexts } from "./texts.ts";
@@ -22,14 +23,15 @@ type Services = Pick<NodeServices, "runtime" | "conductor" | "search" | "project
 
 /**
  * How much an agent may touch, as the owner set it. A stored value counts only when the owner's own settings write put
- * it there: one written on anybody else's behalf reads as the default, so no other path can raise it.
+ * it there. One written on anybody else's behalf may have replaced a narrower choice, so it reads as the least there is.
  */
-export function codingAgentPosture({ runtime, conductor }: Pick<NodeServices, "runtime" | "conductor">): CodingAgentPosture {
-  const stored = getPreference({ db: runtime.db, now: conductor.now }, {
+export function codingAgentPosture({ runtime, now }: {
+  runtime: { db: NodeServices["runtime"]["db"]; identity: Pick<NodeServices["runtime"]["identity"], "ownerPrincipalId"> }; now: () => Instant;
+}): CodingAgentPosture {
+  const stored = getPreference({ db: runtime.db, now }, {
     principalId: runtime.identity.ownerPrincipalId, key: CODING_AGENT_POSTURE_PREFERENCE, scope: "node",
   });
-  const posture = stored?.source === "user" ? codingAgentPostureSchema.safeParse(stored.value).data : undefined;
-  return posture ?? DEFAULT_CODING_AGENT_POSTURE;
+  return stored === undefined || stored.source === "user" ? codingAgentPostureOf(stored?.value) : "restricted";
 }
 
 export function createCodingAgentHost(
@@ -41,10 +43,12 @@ export function createCodingAgentHost(
     agents: adapters.map((adapter) => new InstalledAgent({
       adapter, nodeId: runtime.identity.nodeId, cwd: runtime.dataDir, source, now: conductor.now, hidden: (folder) => scopes.hiddenFrom([folder]),
     })),
-    posture: () => codingAgentPosture(services),
+    posture: () => codingAgentPosture({ runtime, now: conductor.now }),
     reviews: agentReviews(services),
     reviewLanguage: () => agentTexts(ownerLocale(runtime)).reviewLanguage,
     source,
+    inputs: (wanted) => readInputs(runtime, runtime.identity.ownerPrincipalId, wanted, conductor.now()),
+    waiting: new Map(),
   };
 }
 

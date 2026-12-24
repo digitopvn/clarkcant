@@ -226,6 +226,107 @@ describe("a tool made from tables a person changed", () => {
     expect([column(spec, "items", "price")?.unit, column(spec, "items", "cost")?.unit, spec.data?.tables[0]?.totals?.[0]?.unit, column(spec, "zones", "fee")?.unit]).toEqual(["EUR", "EUR", "EUR", "EUR"]);
   });
 
+  it("keeps a column of dates one of dates, reads another file's own way of writing them and asks where a day could be two", async () => {
+    const instanceId = first.compose({
+      title: "Đặt phòng", data: { stays: { rows: [{ room: "Sen", from: "2/10/2026", to: "5/10/2026" }] } },
+      tables: [{ key: "stays", label: "Đặt phòng", origin: "user", rank: { by: { field: "from" }, order: "asc", label: "Sớm nhất trước" }, columns: [
+        { key: "room", label: "Phòng", type: "text" }, { key: "from", label: "Nhận phòng", type: "date" }, { key: "to", label: "Trả phòng", type: "date" },
+        { key: "nights", label: "Số đêm", type: "number", calculate: { op: "days-between", args: [{ field: "from" }, { field: "to" }] } },
+      ] }],
+      layout: { kind: "widget", widget: "canvas.table@1", rows: "stays" },
+    });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Đặt phòng" });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const file = await exported(first, saved.body.toolId);
+    expect(column(file.tool.composition, "stays", "from")?.type).toBe("date");
+    expect(JSON.stringify(file)).not.toContain("2026-10");
+    const from = (text: string) => ({ sources: [{ sourceId: "file", name: "phong.csv", text }], bindings: [{ inputId: "data-1", sourceId: "file" }] });
+    const unsure = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, from("Phòng,Nhận phòng,Trả phòng\nMai,3/4/2026,4/4/2026"));
+    expect(unsure.body.ready, JSON.stringify(unsure.body)).toBe(false);
+    const opened = await open(first, saved.body.toolId, from("Phòng,Nhận phòng,Trả phòng\nMai,28/11/2026,30/11/2026\nCúc,3/4/2026,10/4/2026"));
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const [stays] = (await first.live(opened.body.instanceId)).tables;
+    expect(stays?.rows.map((row) => [row.cells.from, row.cells.nights])).toEqual([["2026-11-28", 2], ["2026-04-03", 7]]);
+    expect(stays?.ranked.map((row) => row.cells.room)).toEqual(["Cúc", "Mai"]);
+  });
+
+  it("shows a column whose name in code says a client, and renames it in every table, formula, order and part that reads it", async () => {
+    const instanceId = first.compose({
+      title: "Báo giá", data: { jobs: { rows: [{ job: "Sơn", gia_an_phu: 100, days: 2 }, { job: "Điện", gia_an_phu: 300, days: 1 }] }, stages: { rows: [{ stage: "Thô", of_job: "j1" }] } },
+      tables: [
+        { key: "jobs", label: "Công việc", origin: "user", columns: [
+          { key: "job", label: "Việc", type: "text" }, { key: "gia_an_phu", label: "Đơn giá", type: "number", unit: "VND", editable: true }, { key: "days", label: "Days", type: "number" },
+          { key: "cost", label: "Cost", type: "number", unit: "VND", calculate: { op: "multiply", args: [{ field: "gia_an_phu" }, { field: "days" }] } },
+        ], totals: [{ label: "Tổng đơn giá", total: "sum", of: "gia_an_phu" }], rank: { by: { field: "gia_an_phu" }, order: "desc", label: "Đắt nhất trước" } },
+        { key: "stages", label: "Giai đoạn", origin: "user", columns: [
+          { key: "stage", label: "Giai đoạn", type: "text" },
+          { key: "most", label: "Most", type: "number", unit: "VND", calculate: { total: "max", of: "gia_an_phu", from: "jobs" } },
+        ] },
+      ],
+      transforms: [{ name: "Tăng giá", table: "jobs", set: [{ field: "gia_an_phu", to: { op: "multiply", args: [{ field: "gia_an_phu" }, 2] } }] }],
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.table@1", rows: "jobs" }, { kind: "widget", widget: "canvas.table@1", rows: "stages" },
+        { kind: "widget", widget: "canvas.bar@1", rows: { tables: ["jobs"], label: "job", value: "gia_an_phu" }, props: { title: "Đơn giá" } },
+      ] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+    const named = draft.body.words.filter((word) => word.path.endsWith("/key"));
+    expect(named.map((word) => word.text)).toEqual(["gia_an_phu"]);
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Báo giá", words: [{ path: named[0]?.path, text: "Giá" }] });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const file = await exported(first, saved.body.toolId);
+    expect(JSON.stringify(file)).not.toContain("an_phu");
+    expect(column(file.tool.composition, "jobs", "gia")?.label).toBe("Đơn giá");
+    const opened = await open(first, saved.body.toolId, {
+      sources: [{ sourceId: "a", name: "viec.csv", text: "Việc,Đơn giá (VND),Days\nLát nền,50,1\nMái,70,2" }, { sourceId: "b", name: "giai-doan.csv", text: "Giai đoạn\nThô" }],
+      bindings: [{ inputId: "data-1", sourceId: "a" }, { inputId: "data-2", sourceId: "b" }],
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const [jobs, stages] = (await first.live(opened.body.instanceId)).tables;
+    expect([jobs?.ranked.map((row) => row.cells.cost), jobs?.totals[0]?.value, stages?.rows[0]?.cells.most]).toEqual([[140, 50], 120, 70]);
+  });
+
+  it("shows a column's name that holds a telephone number or hides a name in its label, and gives tables and state plain names", async () => {
+    const instanceId = first.compose({
+      title: "Báo giá", data: { jobs: { rows: [{ job: "Sơn", gia_0912345678: 100, phi_an_phu: 5 }, { job: "Điện", gia_0912345678: 300, phi_an_phu: 6 }] }, stages: { rows: [{ job: "Thô" }] } },
+      state: { anPhuPick: { type: "string", initial: "" }, anPhuExtra: { type: "number", initial: 0 } },
+      tables: [
+        { key: "viec_an_phu", data: "jobs", label: "Công việc", origin: "user", columns: [
+          { key: "job", label: "Việc", type: "text" }, { key: "gia_0912345678", label: "Đơn giá", type: "number", unit: "VND" }, { key: "phi_an_phu", label: "Phụ phí ăn uống", type: "number", unit: "VND" },
+          { key: "cost", label: "Thành tiền", type: "number", unit: "VND", calculate: { op: "add", args: [{ field: "gia_0912345678" }, { field: "phi_an_phu" }] } },
+          { key: "total", label: "Cộng thêm", type: "number", unit: "VND", calculate: { op: "add", args: [{ field: "cost" }, { input: "anPhuExtra" }] } },
+        ], totals: [{ label: "Tổng", total: "sum", of: "cost" }] },
+        { key: "stages", label: "Giai đoạn", origin: "user", columns: [
+          { key: "job", label: "Việc", type: "text" },
+          { key: "max", label: "Cao nhất", type: "number", unit: "VND", calculate: { total: "max", of: "cost", from: "viec_an_phu" } },
+        ] },
+      ],
+      transforms: [{ name: "Tăng phí", table: "viec_an_phu", set: [{ field: "phi_an_phu", to: { op: "multiply", args: [{ field: "phi_an_phu" }, 2] } }] }],
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.table@1", rows: "viec_an_phu", feed: [{ op: "filter-equals", field: "job", key: "anPhuPick" }] }, { kind: "widget", widget: "canvas.table@1", rows: "stages" },
+      ] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+    const named = draft.body.words.filter((word) => word.path.endsWith("/key"));
+    expect(named.map((word) => word.text)).toEqual(["gia_0912345678", "phi_an_phu"]);
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Báo giá", words: named.map(({ path }, index) => ({ path, text: ["Giá", "Phí"][index] })) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const file = await exported(first, saved.body.toolId);
+    expect(JSON.stringify(file)).not.toMatch(/an_?phu|0912345678/iu);
+    expect(Object.keys(file.tool.composition.graph?.state ?? {})).toEqual(["state1", "state2"]);
+    expect(column(file.tool.composition, "table-1", "total")?.calculate).toEqual({ op: "add", args: [{ field: "cost" }, { input: "state2" }] });
+    const csv = "Việc,Giá (VND),Phí (VND)\nLát nền,50,1\nMái,70,2";
+    const opened = await open(first, saved.body.toolId, {
+      sources: [{ sourceId: "a", name: "viec.csv", text: csv }, { sourceId: "b", name: "giai-doan.csv", text: "Việc\nThô" }],
+      bindings: file.tool.inputs.map(({ inputId, fields }) => ({ inputId, sourceId: fields.length > 1 ? "a" : "b" })),
+    });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const [jobs, stages] = (await first.live(opened.body.instanceId)).tables;
+    expect([jobs?.rows.map((row) => row.cells.cost), jobs?.totals[0]?.value, stages?.rows[0]?.cells.max]).toEqual([[51, 72], 123, 72]);
+  });
+
   it("does not add an amount written into a formula to money in another currency", async () => {
     const instanceId = first.compose({
       title: "Vé xe", data: { trips: { rows: [{ seat: "A", fare: 100 }] } },

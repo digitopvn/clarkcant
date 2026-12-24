@@ -3,6 +3,8 @@ import type { ConfinementGap } from "@clarkcant/execution-supervisor";
 import type { Database } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
+import { KEPT_BECAUSE, type KeptBecause, type PeerAnswer } from "./peer-answers.ts";
+import type { ReadmeDraftFailure } from "./readme-draft-failure.ts";
 
 /** What kept a channel reply from being sent, so the sentence names the cause and the fix that matches it. */
 export type ChannelNotSentCause =
@@ -25,6 +27,11 @@ export type ChannelNotSentCause =
  * person reads.
  */
 export interface HostText {
+  /** Pictures the public capture may not take. */
+  captures: {
+    /** Why a private page waits, and the ways on that work on this node now. */
+    protectedShot: (input: { headless: boolean; handback: boolean; machines: readonly string[] }) => string;
+  };
   /** The labels and sentences of a composed surface over this node's own records. */
   miniApp: {
     metrics: Record<"completed" | "pending" | "failed" | "created", { label: string; hint: string }>;
@@ -81,6 +88,12 @@ export interface HostText {
     draftUndone: string;
     undoDraftGoal: (name: string, count: number) => string;
     draftSummary: (count: number) => string;
+    draftKept: (count: number) => string;
+    /** Why no draft was made, and what to do next. */
+    draftFailed: Record<ReadmeDraftFailure, { why: string; next: string }>;
+    /** What to do next when the reason has words of its own. */
+    draftAgain: string;
+    draftNotMade: (why: string, next: string) => string;
     refusedTilePolicy: string;
     refusedPackageInstructions: string;
     refusedCapability: string;
@@ -101,12 +114,18 @@ export interface HostText {
     approvalNotRerun: string;
     settled: (outcome: "succeeded" | "failed" | "cancelled" | "uncertain", about: string, message: string) => string;
     waitingApproval: (about: string, message: string) => string;
-    worktreeKept: (taskId: string, places: readonly { path: string; branch: string }[]) => string;
-    retainedCheckout: (taskId: string, path: string, branch: string) => string;
+    /** `work` is the task's own words, quoted. Another task has what it needs, so it waits; and later, that it started. */
+    waitingTurn: (work: string) => string;
+    turnCame: (work: string) => string;
+    worktreeKept: (work: string, places: readonly { path: string; branch: string }[]) => string;
+    retainedCheckout: (work: string, path: string, branch: string) => string;
+    /** A README another machine, or a task of a worker here, put pictures in: what it is, and what it does not have. */
+    readmeDraftOnly: (branch: string) => string;
     worktreeKeptNoticeTitle: string;
-    worktreeKeptNoticeBody: (taskId: string) => string;
-    capabilityReady: (capabilityRef: string, taskId: string, executionNodeId: string) => string;
-    effectRecorded: (taskId: string, quoted: string, landed: boolean, remaining: number, runGoing: boolean) => string;
+    worktreeKeptNoticeBody: (work: string) => string;
+    /** `work` is the task's own words, quoted. */
+    capabilityReady: (work: string) => string;
+    effectRecorded: (work: string, quoted: string, landed: boolean, remaining: number, runGoing: boolean) => string;
     commandInterrupted: (title: string, reaped: boolean) => string;
     taskInterrupted: (goal: string) => string;
   };
@@ -121,7 +140,7 @@ export interface HostText {
     /** `error` is the exception's own text, quoted as a diagnostic rather than worded into the sentence. */
     notStarted: (summary: string | undefined, because: string, error: string) => string;
     remind: (summary: string, message: string) => string;
-    parked: (summary: string, because: string, reason: string, taskId: string) => string;
+    parked: (summary: string, because: string, reason: string) => string;
     parkedTitle: string;
     /** Why a run waits: nothing here can run the capability it needs yet. */
     waitingForCapability: (capabilityRef: string) => string;
@@ -132,7 +151,8 @@ export interface HostText {
     notGitHubRemote: string;
     /** Why a run for another node is refused: no live grant lets that node run it. */
     noLiveGrant: (executor: string) => string;
-    started: (summary: string, because: string, taskId: string, executionNodeId: string) => string;
+    /** `peer` names the machine its work runs on, when that is not this one. */
+    started: (summary: string, because: string, peer?: string) => string;
     deadSignalTitle: string;
     deadSignal: (topic: string, error: string) => string;
   };
@@ -170,11 +190,18 @@ export interface HostText {
     capabilityReadyThere: (work: string, peer: string) => string;
     ranThere: (peer: string, message: string) => string;
     notRunThere: (peer: string, message: string) => string;
+    /** The reasons a peer gives in a fixed sentence (`PEER_ANSWERS`), said after which machine it was. */
+    peerAnswers: Record<PeerAnswer, string>;
+    /** Which files a run there wrote and did not send back, each with why, and that its owner lets none be sent. */
+    keptThere: (files: string) => string;
+    keptBecause: KeptBecause;
+    filesStayThere: string;
     refusedByPeer: (peer: string) => string;
     neverSent: (peer: string) => string;
     undeliveredHandOver: (peer: string) => string;
     undeliveredStop: (peer: string) => string;
     resultLost: (peer: string) => string;
+    pairingEnded: (peer: string) => string;
     handOverNoticeTitle: string;
     notAllowed: (peer: string, summary: string) => string;
     outsideAllowance: (peer: string, summary: string, path: string) => string;
@@ -501,6 +528,12 @@ const EN_EFFECT_CATEGORY: Record<EffectCategory, string> = {
 };
 
 const VI: HostText = {
+  captures: {
+    protectedShot: ({ headless, handback, machines }) =>
+      `Ảnh dashboard đang chờ bạn. Trang đó cần chính bạn đăng nhập${headless ? ", và máy này không có màn hình" : ""}. Clark không hỏi mật khẩu. ` +
+      `Cách 1: mở cuộc trò chuyện này trong ứng dụng Clark trên máy tính${machines.length ? ` có màn hình (chẳng hạn ${machines.join(", ")}, nếu máy đó có)` : " của bạn"} rồi chụp vùng dashboard cho đúng ảnh này. ` +
+      (handback ? "Cách 2: xác nhận ở cửa sổ dòng lệnh của máy này." : `Cách 2: khởi động ${headless ? "Clark trên một máy có màn hình" : "lại Clark"} từ cửa sổ dòng lệnh với tùy chọn --dashboard-review.`),
+  },
   miniApp: {
     metrics: {
       completed: { label: "Hoàn thành", hint: "state = succeeded, tính theo updated_at trong kỳ" },
@@ -585,6 +618,31 @@ const VI: HostText = {
     draftUndone: "Đã khôi phục README.md và xóa các ảnh vừa thêm trong bản sao riêng. Thư mục gốc vẫn giữ nguyên.",
     undoDraftGoal: (name, count) => `Khôi phục README.md và xóa ${count} ảnh vừa thêm trong bản sao riêng của ${name}.`,
     draftSummary: (count) => `Đã thêm ${count} ảnh và kiểm tra cách hiển thị ở chiều rộng 390 và 1280 px. Thư mục gốc vẫn giữ nguyên.`,
+    draftKept: (count) => `${count} ảnh đã chọn có sẵn trong README nên không thêm lại.`,
+    draftFailed: {
+      changed: {
+        why: "Ảnh hoặc dự án đã thay đổi sau khi bạn yêu cầu, hoặc Clark không còn đọc được.",
+        next: "Hãy đính kèm lại ảnh rồi yêu cầu lại.",
+      },
+      pictures: {
+        why: "Clark không dùng được các ảnh này.",
+        next: "Hãy chọn từ một đến tám ảnh PNG khác nhau, có nội dung, tổng cộng không quá 8 MiB rồi yêu cầu lại.",
+      },
+      browser: {
+        why: "Clark không mở được Chromium trên máy này để kiểm tra ảnh.",
+        next: "Hãy kiểm tra phần cài đặt Chromium, đính kèm lại ảnh rồi yêu cầu lại.",
+      },
+      layout: {
+        why: "Clark không kiểm tra được cách ảnh hiển thị trong README này, có thể vì mã HTML trong đó.",
+        next: "Hãy làm gọn phần đó và commit rồi yêu cầu lại, hoặc tự thêm ảnh.",
+      },
+      unconfirmed: {
+        why: "Clark chưa xác nhận được thay đổi trong bản nháp.",
+        next: "Hãy xem bản sao riêng trước khi yêu cầu lại.",
+      },
+    },
+    draftAgain: "Khi muốn thử lại, hãy đính kèm lại ảnh rồi yêu cầu lại.",
+    draftNotMade: (why, next) => `${why} README.md gốc vẫn giữ nguyên. ${next}`,
     refusedTilePolicy: "Đã từ chối đổi chính sách ô bản đồ. Không có gì thay đổi.",
     refusedPackageInstructions: "Đã từ chối: hướng dẫn của gói không thay đổi.",
     refusedCapability: "Đã từ chối gọi capability đó. Không có gì được chạy.",
@@ -610,23 +668,27 @@ const VI: HostText = {
       return `${label} (${about}): ${message}`;
     },
     waitingApproval: (about, message) => `Đang chờ bạn duyệt (${about}): ${message}`,
-    worktreeKept: (taskId, places) =>
-      `Task ${taskId} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
-    retainedCheckout: (taskId, path, branch) =>
-      `Task ${taskId} để lại bản sao ở ${path} (nhánh ${branch}). Hãy kiểm tra nội dung trước khi dùng.`,
+    waitingTurn: (work) => `Việc ${work} đang chờ đến lượt vì một việc khác đang dùng thứ nó cần. Nó sẽ tự chạy khi việc kia xong; bạn vẫn có thể dừng nó.`,
+    turnCame: (work) => `Đã đến lượt việc ${work}; nó đang chạy.`,
+    worktreeKept: (work, places) =>
+      `Việc ${work} để lại thay đổi chưa commit, nên chúng được giữ nguyên ở ${places.map((place) => `${place.path} (nhánh ${place.branch})`).join(", ")}.`,
+    readmeDraftOnly: (branch) =>
+      `Đây là bản nháp, chưa áp dụng: README.md gốc vẫn giữ nguyên, phần sửa nằm trong một bản sao riêng ở nhánh ${branch}. ` +
+      "Bản này chưa được xem trước ở chiều rộng 390 và 1280 px và không có Hoàn tác một lần.",
+    retainedCheckout: (work, path, branch) =>
+      `Việc ${work} để lại bản sao ở ${path} (nhánh ${branch}). Hãy kiểm tra nội dung trước khi dùng.`,
     worktreeKeptNoticeTitle: "Worktree còn thay đổi chưa commit",
-    worktreeKeptNoticeBody: (taskId) =>
-      `Task ${taskId} đã kết thúc nhưng để lại thay đổi chưa commit. Clark giữ nguyên, không xoá gì; vị trí có trong cuộc trò chuyện.`,
-    capabilityReady: (capabilityRef, taskId, executionNodeId) =>
-      `${capabilityRef} đã dùng được, nên task ${taskId} đang chờ nó giờ chạy tiếp trên ${executionNodeId}.`,
-    effectRecorded: (taskId, quoted, landed, remaining, runGoing) => {
+    worktreeKeptNoticeBody: (work) =>
+      `Việc ${work} đã kết thúc nhưng để lại thay đổi chưa commit. Clark giữ nguyên, không xoá gì; vị trí có trong cuộc trò chuyện.`,
+    capabilityReady: (work) => `Thứ mà việc ${work} đang chờ đã sẵn sàng, nên việc giờ chạy tiếp.`,
+    effectRecorded: (work, quoted, landed, remaining, runGoing) => {
       const next =
         remaining > 0
           ? `Còn ${String(remaining)} thao tác khác của việc này chưa rõ kết quả.`
           : runGoing
             ? "Việc vẫn đang chạy; sẽ báo kết quả khi nó xong."
             : "Việc vẫn giữ ở trạng thái hiện tại.";
-      return `Đã ghi nhận (task ${taskId}): ${quoted} ${landed ? "đã có hiệu lực" : "chưa có hiệu lực"}. ${next}`;
+      return `Đã ghi nhận (việc ${work}): ${quoted} ${landed ? "đã có hiệu lực" : "chưa có hiệu lực"}. ${next}`;
     },
     commandInterrupted: (title, reaped) =>
       `Lệnh “${title}” đang chạy thì node khởi động lại${reaped ? "; tiến trình còn sót của nó đã được dừng" : ""}. Kết quả của lệnh chưa được kiểm chứng — hãy kiểm tra trạng thái trước khi chạy lại, vì lệnh có thể đã làm một phần việc.`,
@@ -645,8 +707,8 @@ const VI: HostText = {
         ? `Lần chạy cho ${because} không bắt đầu được. Lỗi gặp phải: “${error}”. Lần này sẽ không chạy lại.`
         : `“${summary}” không bắt đầu được cho ${because}. Lỗi gặp phải: “${error}”. Lần này sẽ không chạy lại; bản thân việc tự động vẫn được giữ nguyên.`,
     remind: (summary, message) => `Nhắc bạn — ${summary}: ${message}`,
-    parked: (summary, because, reason, taskId) =>
-      `Việc tự động "${summary}" đã khớp ${because}, nhưng đang chờ: ${reason}. Task ${taskId} sẽ tiếp tục khi có thứ chạy được nó.`,
+    parked: (summary, because, reason) =>
+      `Việc tự động "${summary}" đã khớp ${because}, nhưng đang chờ: ${reason}. Nó sẽ tiếp tục khi có thứ chạy được nó.`,
     parkedTitle: "Việc tự động đang chờ",
     waitingForCapability: (capabilityRef) => `đang chờ capability ${capabilityRef}`,
     scheduledWait: {
@@ -661,8 +723,8 @@ const VI: HostText = {
     wrongClone: (path, where, expected) => `${path} là bản clone của ${where}, không phải ${expected}`,
     notGitHubRemote: "một remote không phải repository GitHub",
     noLiveGrant: (executor) => `không còn quyền nào đang hiệu lực cho phép ${executor} chạy việc này; hãy nhờ Clark thiết lập lại`,
-    started: (summary, because, taskId, executionNodeId) =>
-      `Việc tự động "${summary}" bắt đầu vì ${because}: task ${taskId} đang chạy trên ${executionNodeId}.`,
+    started: (summary, because, peer) =>
+      `Việc tự động "${summary}" bắt đầu vì ${because} và đang chạy trên ${peer ?? "máy này"}.`,
     deadSignalTitle: "Một tín hiệu không xử lý được",
     deadSignal: (topic, error) => `${topic}: ${error}. Đã thử lại nhiều lần; tín hiệu được giữ lại nhưng không chạy gì.`,
   },
@@ -690,11 +752,27 @@ const VI: HostText = {
     capabilityReadyThere: (work, peer) => `${peer} đã sẵn sàng; việc ${work} bắt đầu chạy ở đó.`,
     ranThere: (peer, message) => `trên ${peer}: ${message}`,
     notRunThere: (peer, message) => `${peer} không chạy việc này: ${message}`,
+    peerAnswers: {
+      declined: "chủ máy đã từ chối, nên không có gì được chạy",
+      undecided: "chủ máy chưa quyết định kịp, nên không có gì được chạy",
+      restarted: "ClarkCant trên máy đó đã khởi động lại giữa chừng, nên kết quả chưa rõ; việc không tự chạy lại",
+    },
+    keptThere: (files) => `Không gửi về: ${files}`,
+    keptBecause: {
+      tooMany: (most) => `quá ${most} tệp`,
+      type: (type) => `loại ${type} không được gửi về`,
+      tooLarge: (bytes) => `lớn hơn ${bytes} byte`,
+      unreadable: () => "không còn đọc được",
+      changed: () => "đã đổi sau khi việc ghi nó",
+      overTotal: (bytes) => `vượt ${bytes} byte cho cả việc`,
+    },
+    filesStayThere: "Tệp việc này ghi vẫn ở lại máy đó: chủ máy đó chưa cho phép gửi tệp về.",
     refusedByPeer: (peer) => `${peer} từ chối nhận việc này nên nó không chạy ở đó`,
     neverSent: (peer) => `không gửi được việc này tới ${peer} vì không liên lạc được; việc chưa từng rời máy này nên nó không chạy ở đó`,
     undeliveredHandOver: (peer) => `không gửi được việc này tới ${peer} sau nhiều lần thử; không rõ nó đã chạy ở đó hay chưa`,
     undeliveredStop: (peer) => `không gửi được yêu cầu dừng tới ${peer} sau nhiều lần thử; không rõ việc ở đó đã dừng hay chưa`,
     resultLost: (peer) => `kết quả của việc này từ ${peer} bị mất trên đường gửi về sau nhiều lần thử; không rõ việc ở đó đã xong hay chưa`,
+    pairingEnded: (peer) => `${peer} không còn ghép với máy này nên sẽ không báo gì thêm về việc này; không rõ việc ở đó đã xong hay chưa`,
     handOverNoticeTitle: "Việc một máy khác giao",
     notAllowed: (peer, summary) =>
       `${peer} muốn chạy việc ${summary} trên máy này, nhưng bạn chưa cho phép máy đó chạy việc ở đây nên việc không chạy. ` +
@@ -918,6 +996,12 @@ const VI: HostText = {
 };
 
 const EN: HostText = {
+  captures: {
+    protectedShot: ({ headless, handback, machines }) =>
+      `The dashboard shot is waiting for you. That page needs your own sign-in${headless ? ", and this node has no screen" : ""}. Clark never asks for a password. ` +
+      `Either open this conversation in the Clark app on ${machines.length ? `a computer with a screen (such as ${machines.join(", ")}, if it has one)` : "your computer"} and capture the dashboard for this shot, ` +
+      (handback ? "or confirm in the terminal on this computer." : `or start Clark ${headless ? "on a computer with a screen" : "again"} from a terminal with --dashboard-review.`),
+  },
   miniApp: {
     metrics: {
       completed: { label: "Completed", hint: "state = succeeded, counted by updated_at in the period" },
@@ -1011,6 +1095,31 @@ const EN: HostText = {
     draftUndone: "Restored README.md and removed the added images in the separate checkout. Your original checkout is unchanged.",
     undoDraftGoal: (name, count) => `Restore README.md and remove ${count === 1 ? "the added image" : "the " + count + " added images"} in the separate checkout for ${name}.`,
     draftSummary: (count) => `Added ${count === 1 ? "one image" : count + " images"} and checked the layout at 390 and 1280 px. Your original checkout is unchanged.`,
+    draftKept: (count) => `${count === 1 ? "One selected image was" : count + " selected images were"} already in the README and not added again.`,
+    draftFailed: {
+      changed: {
+        why: "The pictures or the project changed after you asked, or Clark can no longer read them.",
+        next: "Attach the pictures again and ask once more.",
+      },
+      pictures: {
+        why: "Clark could not use these pictures.",
+        next: "Choose one to eight different PNG pictures with something on them, 8 MiB in all, and ask again.",
+      },
+      browser: {
+        why: "Clark could not open Chromium on this machine to check the pictures.",
+        next: "Check the Chromium installation, attach the pictures again and ask once more.",
+      },
+      layout: {
+        why: "Clark could not check how the pictures look in this README, possibly because of the HTML in it.",
+        next: "Simplify that part, commit it and ask again, or add the pictures yourself.",
+      },
+      unconfirmed: {
+        why: "Clark could not confirm the change to the draft.",
+        next: "Look at the separate copy before you ask again.",
+      },
+    },
+    draftAgain: "To try again, attach the pictures and ask once more.",
+    draftNotMade: (why, next) => `${why} Your original README.md is unchanged. ${next}`,
     refusedTilePolicy: "Refused the map tile policy change. Nothing changed.",
     refusedPackageInstructions: "Refused: the package's instructions were not changed.",
     refusedCapability: "Refused to call that capability. Nothing ran.",
@@ -1036,23 +1145,27 @@ const EN: HostText = {
       return `${label} (${about}): ${message}`;
     },
     waitingApproval: (about, message) => `Waiting for your approval (${about}): ${message}`,
-    worktreeKept: (taskId, places) =>
-      `Task ${taskId} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
-    retainedCheckout: (taskId, path, branch) =>
-      `Clark kept the checkout for task ${taskId} at ${path} (branch ${branch}). Check its contents before using it.`,
+    waitingTurn: (work) => `${work} is waiting its turn because another task is using what it needs. It starts by itself when that one ends; you can still stop it.`,
+    turnCame: (work) => `It is the turn of ${work}; it is running now.`,
+    worktreeKept: (work, places) =>
+      `${work} left uncommitted changes, so they were kept at ${places.map((place) => `${place.path} (branch ${place.branch})`).join(", ")}.`,
+    readmeDraftOnly: (branch) =>
+      `This is a draft and is not applied: the original README.md is unchanged, and the edit is in a separate checkout on branch ${branch}. ` +
+      "It was not previewed at 390 and 1280 px and has no one-time Undo.",
+    retainedCheckout: (work, path, branch) =>
+      `Clark kept the checkout of ${work} at ${path} (branch ${branch}). Check its contents before using it.`,
     worktreeKeptNoticeTitle: "A worktree still has uncommitted changes",
-    worktreeKeptNoticeBody: (taskId) =>
-      `Task ${taskId} ended but left uncommitted changes. Clark kept them and deleted nothing; where they are is in the conversation.`,
-    capabilityReady: (capabilityRef, taskId, executionNodeId) =>
-      `${capabilityRef} is available now, so task ${taskId}, which was waiting for it, now runs on ${executionNodeId}.`,
-    effectRecorded: (taskId, quoted, landed, remaining, runGoing) => {
+    worktreeKeptNoticeBody: (work) =>
+      `${work} ended but left uncommitted changes. Clark kept them and deleted nothing; where they are is in the conversation.`,
+    capabilityReady: (work) => `What ${work} was waiting for is ready, so it goes on now.`,
+    effectRecorded: (work, quoted, landed, remaining, runGoing) => {
       const next =
         remaining > 0
           ? `${String(remaining)} other ${remaining === 1 ? "action" : "actions"} of this work still ${remaining === 1 ? "has" : "have"} an unknown outcome.`
           : runGoing
             ? "The work is still running; its result will be reported when it finishes."
             : "The work stays as it is.";
-      return `Noted (task ${taskId}): ${quoted} ${landed ? "took effect" : "did not take effect"}. ${next}`;
+      return `Noted (${work}): ${quoted} ${landed ? "took effect" : "did not take effect"}. ${next}`;
     },
     commandInterrupted: (title, reaped) =>
       `The node restarted while the command “${title}” was running${reaped ? "; its leftover process was stopped" : ""}. Its result is not verified — check the state before running it again, because it may have done part of the work.`,
@@ -1071,8 +1184,8 @@ const EN: HostText = {
         ? `The run for ${because} could not start. The error was: “${error}”. It will not be retried.`
         : `“${summary}” could not start for ${because}. The error was: “${error}”. This run will not be retried; the automation itself is kept as it is.`,
     remind: (summary, message) => `Reminder — ${summary}: ${message}`,
-    parked: (summary, because, reason, taskId) =>
-      `The automation "${summary}" matched ${because}, but is waiting: ${reason}. Task ${taskId} carries on once something can run it.`,
+    parked: (summary, because, reason) =>
+      `The automation "${summary}" matched ${because}, but is waiting: ${reason}. It carries on once something can run it.`,
     parkedTitle: "An automation is waiting",
     waitingForCapability: (capabilityRef) => `waiting for capability ${capabilityRef}`,
     scheduledWait: {
@@ -1087,8 +1200,8 @@ const EN: HostText = {
     wrongClone: (path, where, expected) => `${path} is a clone of ${where}, not ${expected}`,
     notGitHubRemote: "a remote that is not a GitHub repository",
     noLiveGrant: (executor) => `no live grant lets ${executor} run it any more; ask Clark to set it up again`,
-    started: (summary, because, taskId, executionNodeId) =>
-      `The automation "${summary}" started because of ${because}: task ${taskId} is running on ${executionNodeId}.`,
+    started: (summary, because, peer) =>
+      `The automation "${summary}" started because of ${because} and is running on ${peer ?? "this machine"}.`,
     deadSignalTitle: "A signal could not be handled",
     deadSignal: (topic, error) => `${topic}: ${error}. Tried several times; the signal is kept, but nothing ran.`,
   },
@@ -1116,11 +1229,20 @@ const EN: HostText = {
     capabilityReadyThere: (work, peer) => `${peer} is ready now; ${work} has started running there.`,
     ranThere: (peer, message) => `on ${peer}: ${message}`,
     notRunThere: (peer, message) => `${peer} did not run this: ${message}`,
+    peerAnswers: {
+      declined: "its owner declined it, so nothing was run",
+      undecided: "its owner did not decide in time, so nothing was run",
+      restarted: "ClarkCant there restarted before it ended, so its result is not known; it does not run again by itself",
+    },
+    keptThere: (files) => `Not sent back: ${files}`,
+    keptBecause: KEPT_BECAUSE,
+    filesStayThere: "The files it wrote stay on that machine: its owner has not let any be sent back.",
     refusedByPeer: (peer) => `${peer} refused to take this, so it did not run there`,
     neverSent: (peer) => `this could not be sent to ${peer} because it could not be reached; it never left this machine, so it did not run there`,
     undeliveredHandOver: (peer) => `this could not be sent to ${peer} after several tries; whether it ran there is unknown`,
     undeliveredStop: (peer) => `the request to stop could not be sent to ${peer} after several tries; whether the work there stopped is unknown`,
     resultLost: (peer) => `the result of this from ${peer} was lost on its way back after several tries; whether the work there finished is unknown`,
+    pairingEnded: (peer) => `${peer} is no longer paired with this machine, so it will report nothing more about this; whether the work there finished is unknown`,
     handOverNoticeTitle: "Work another machine handed over",
     notAllowed: (peer, summary) =>
       `${peer} wants to run ${summary} on this machine, but you have not allowed that machine to run work here, so it did not run. ` +

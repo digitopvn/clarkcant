@@ -109,6 +109,25 @@ describe("files sent along with work on another machine", { timeout: 60_000 }, (
     expect(tasksOn(gpu)).toEqual([]);
   });
 
+  it("reads all of a long text for a password or key before it is sent, and says what it found", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    // Built here, so that no key-shaped text stands in the repository.
+    const key = "sk-ant-" + "api03-" + "A1b2C3d4".repeat(10);
+    const plain = "an ordinary line of the log\n".repeat(30_000);
+    expect(plain.length).toBeGreaterThan(3 * 256 * 1024);
+    const long = await attach(home, onHome, "run.log", "text/plain", Buffer.from(plain));
+    const keyed = await attach(home, onHome, "deploy.log", "text/plain", Buffer.from(`${plain}${key}\n`));
+    const ask = (file: { id: string; digest: string }) => home.ask("POST", "/mesh/tasks", { conversationId: onHome, goal: "Use it.", node: "máy GPU", resources: [{ kind: "folder", path: gpu.root, access: "write" }], inputs: [{ artifactId: file.id, digest: file.digest }] });
+
+    const refused = await ask(keyed);
+    expect(refused).toMatchObject({ status: 409, body: { code: "DATA_CLASS" } });
+    expect(JSON.stringify(refused.body)).toContain("có vẻ chứa mật khẩu hoặc khóa nên chưa được gửi sang máy khác");
+    expect(JSON.stringify(refused.body)).not.toContain(key);
+    expect(tasksOn(gpu)).toEqual([]);
+    expect((await ask(long)).status).toBe(201);
+  });
+
   it("does not run there when what arrived is not, byte for byte, what was approved", async () => {
     const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
     await allow(gpu, onGpu, home);

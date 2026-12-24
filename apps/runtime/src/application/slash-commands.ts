@@ -15,7 +15,7 @@ import {
 import { readThinkingLevel, writeRegisteredPreference } from "@clarkcant/core";
 import { appendAuditEvent, getConversation, listConversations } from "@clarkcant/storage";
 
-import { preferredAppIntentLocale } from "../app-intents.ts";
+import { type PageNow, preferredAppIntentLocale } from "../app-intents.ts";
 import { conversationLabel } from "../composer-suggestions.ts";
 import { startBackgroundWork, typedAppIntent } from "../routes/conversations.ts";
 import { type NodeServices } from "../services.ts";
@@ -58,6 +58,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   model: { vi: "Chọn model trả lời từ tin nhắn sau", en: "Choose the model that answers from your next message" },
   canvas: { vi: "Mở canvas, hoặc đi tới một mục: /canvas ảnh hồi nãy", en: "Open the canvas, or go to something on it: /canvas budget table" },
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
+  tray: { vi: "Đổi những gì sẽ đi cùng tin nhắn: /tray remove 2, /tray clear", en: "Change what goes with your message: /tray remove 2, /tray clear" },
 };
 
 /** What the composer's picker says beside a command, in the person's language. */
@@ -76,7 +77,7 @@ export function slashCommandBlocks(answer: SlashCommandAnswer): MessageBlock[] {
 export async function answerSlashCommand(
   services: SlashServices,
   principal: Principal,
-  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant },
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant } & PageNow,
 ): Promise<SlashCommandAnswer> {
   const deps = { db: services.runtime.db, now: input.at };
   const principalId = services.runtime.identity.ownerPrincipalId;
@@ -202,6 +203,7 @@ export async function answerSlashCommand(
     case "settings":
     case "canvas":
     case "tools":
+    case "tray":
       return appIntentAnswer(services, input, locale);
     case "model":
       return modelAnswer(services, argument, say, card);
@@ -209,8 +211,8 @@ export async function answerSlashCommand(
 }
 
 /**
- * `/settings`, `/settings <tab>`, `/canvas`, `/tools`, `/tools <name>`, `/tools save` and `/new`: the commands that are app
- * intents.
+ * `/settings`, `/settings <tab>`, `/canvas`, `/tools`, `/tools <name>`, `/tools save`, `/tray <action>` and `/new`: the
+ * commands that are app intents.
  *
  * `/settings` opens the Settings the header's gear opens, `/settings <tab>` opens it on that tab, and `/new` leaves
  * for a fresh conversation. The answer is the host's own decision, made by the same `decideAppIntent` that "open
@@ -221,11 +223,11 @@ export async function answerSlashCommand(
  */
 function appIntentAnswer(
   services: SlashServices,
-  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant },
+  input: { conversationId: string; typed: TypedSlashCommand; at: () => Instant } & PageNow,
   locale: Locale,
 ): SlashCommandAnswer {
   const typed = `/${input.typed.command} ${input.typed.argument}`.trim();
-  const decision = typedAppIntent(services, input.conversationId, typed, input.at);
+  const decision = typedAppIntent(services, input.conversationId, typed, input.at, input);
   switch (decision.kind) {
     case "refused":
       return { text: decision.say };

@@ -83,6 +83,7 @@ import { createInspectUiTool } from "../inspect-ui-tool.ts";
 import { createRequestSecretTool, type RequestSecretDeps } from "../request-secret.ts";
 import { commandDigest } from "../run-command.ts";
 import { captureBrowserFrame, previewPageUrl } from "./browser-frame.ts";
+import { codingAgentFixtureReply } from "./fixture-coding-agents.ts";
 import { type NodeServices } from "../services.ts";
 import { readStatedData } from "../stated-data.ts";
 import { createTaskBrowserBroker, taskProfileDir } from "../task-browser.ts";
@@ -143,6 +144,8 @@ export interface FixtureModelDeps {
     | "skills"
     | "search"
     | "peerDelivery"
+    | "taskDispatch"
+    | "codingAgents"
   >;
   dataDir: string;
   wiring: FixtureModelWiring;
@@ -402,6 +405,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
     note?: string;
     data?: string;
     dataAtStart?: () => string | undefined;
+    pointedAt?: ModelTurnInput["pointedAt"];
     widgetTarget?: ModelTurnInput["widgetTarget"];
     origin?: TurnOrigin;
     /** The turn's interface language; the host-written parts of a scripted reply follow it. Vietnamese when absent. */
@@ -658,6 +662,13 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       if (asked.ok) sweepExpired(deps.services(), instantSchema.parse(new Date().toISOString()));
       return { text: reply, block: { type: "text", format: "plain", content: reply, streaming: false } };
     }
+
+    const handedOver = await codingAgentFixtureReply(deps.services, {
+      conversationId: input.conversationId, principalId: input.principal.principalId, text: input.text,
+      userMessageId: input.userMessageId ?? input.messageId, origin: input.origin,
+      ...(input.pointedAt && { pointedAt: input.pointedAt }),
+    });
+    if (handedOver !== undefined) return handedOver;
 
     if (/^(?:kiểm tra giao diện|inspect the ui)$/iu.test(input.text.trim())) {
       const inspectUi = createInspectUiTool({ deps: () => deps.services().conductor, conversationId: input.conversationId });
@@ -2087,7 +2098,9 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       const approvals = deps.wiring.approvals();
       if (approvals === undefined) return undefined;
       const cwd = fixtureProject(deps.dataDir);
-      const command = `node -e "process.stdout.write('fixture ran')"`;
+      // One of them too long for the inbox to carry whole, as a real script pasted into one line is.
+      const files = /lệnh thử dài/iu.test(input.text) ? Array.from({ length: 130 }, (_, index) => ` bao-cao/thang-${String(index + 1)}.csv`).join("") : "";
+      const command = `node -e "process.stdout.write('fixture ran')"${files}`;
       // As a real card does on a machine that cannot keep a command inside its project.
       const terms = confinement().available ? undefined : ({ unisolated: true } as const);
       const approval = requestApproval(approvals, {

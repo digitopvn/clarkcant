@@ -30,6 +30,7 @@ playwright-report/
 # product; committing them meant every run added noise to the history and put a session log in a
 # public repository. Neither holds a credential, but neither belongs here either.
 .pi/
+.pi-lens-probe-home/
 .vitest/
 .vitest-report/
 

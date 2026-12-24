@@ -3,20 +3,23 @@ import { useLayoutEffect, useRef, useState, type ReactElement, type ReactNode, t
 import { referenceToken } from "@clarkcant/contracts";
 
 import type { GatewayClient, Timeline } from "./api.ts";
-import { formatFileSize, heldFiles, voiceAttachments, type AttachmentChip, type VoiceAttachments } from "./attachments.ts";
+import { formatFileSize, heldFiles, splitRefused, voiceAttachments, type AttachmentChip, type ChipSource, type VoiceAttachments } from "./attachments.ts";
 import { ComposerMirror, useComposerMirror } from "./composer-mirror.tsx";
 import { COMPOSER_LISTBOX_ID, ComposerSuggestions, composerOptionId } from "./composer-suggestions.tsx";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
-import { LocalPhotoEditor, canEditPhoto, type PhotoCommand, type PhotoHistory, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
+import { LocalPhotoEditor, canEditPhoto, canOpenPhoto, type PhotoCommand, type PhotoHistories, type PhotoServiceAccess } from "./LocalPhotoEditor.tsx";
 import { PhotoEditRecovery } from "./PhotoEditRecovery.tsx";
+import { RefusedFiles } from "./refused-files.tsx";
 import { latestTurnMetrics, statuslineParts } from "./statusline.ts";
 import { onItsWay, photoCommandTarget, typedPhotoCommand } from "./typed-photo-edit.ts";
 import type { ActiveModel } from "./use-active-model.ts";
+import type { AddedFile } from "./use-attachment-composer.ts";
 import type { ComposerReferencesState } from "./use-composer-references.ts";
 import { modelSwitchShortcut } from "./use-model-alias.ts";
 import type { PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useObjectUrls } from "./use-object-urls.ts";
+import { useScreenShape } from "./workspace/projection/screen-shape.ts";
 
 export interface UploadDestination {
   label: string;
@@ -32,16 +35,20 @@ export interface ConversationComposerBarProps {
   dragging: boolean;
   setDragging: (dragging: boolean) => void;
   /** `replacing` is the chip whose file a reopened page asked for again. */
-  addFiles: (files: readonly File[], confirmLast?: undefined, replacing?: string) => Promise<void>;
+  addFiles: (files: readonly File[], confirmLast?: undefined, replacing?: string, source?: ChipSource) => Promise<readonly AddedFile[] | undefined>;
   /**
    * Where files that are still only in this browser would go: the name of the computer Clark runs on. Absent when a
    * picked file goes to the node at once, because this page has no other computer to tell apart.
    */
   destination?: UploadDestination | undefined;
   chips: readonly AttachmentChip[];
+  /** The number drawn on a file, the same one its row in the context tray has. Without it, its place in the list. */
+  chipNumber?: ((id: string) => number | undefined) | undefined;
   /** The files are still here because a command answered the last message, and commands carry no files. */
   chipsKept?: boolean;
   onMoveChip?: ((id: string, by: -1 | 1) => void) | undefined;
+  /** Keep a file for the messages after this one too, or stop keeping it. */
+  onPinChip?: ((id: string, pinned: boolean) => void) | undefined;
   onRemoveChip: (id: string) => void;
   /** The `/` and `@` picker, and the references chosen with it. */
   references?: ComposerReferencesState;
@@ -80,8 +87,40 @@ function LineIcon({ name, children }: { name: string; children: ReactNode }): Re
   );
 }
 
+/**
+ * Straight to the camera of a phone or a tablet, which the system opens and asks about itself: this page gets the one
+ * photo that was taken and never the camera. On a desktop it would open the same dialog as the button beside it.
+ */
+function CameraButton({ onTaken }: { onTaken: (photos: readonly File[]) => void }): ReactElement {
+  const t = useT();
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        data-attachment-camera-input="true"
+        onChange={(event) => {
+          const taken = [...(event.target.files ?? [])];
+          event.target.value = "";
+          onTaken(taken);
+        }}
+      />
+      <button type="button" className="cc-icon-btn" aria-label={t("composer.camera")} title={t("composer.camera")} data-attachment-camera="true" onClick={() => input.current?.click()}>
+        <LineIcon name="camera">
+          <path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+          <circle cx="12" cy="13" r="3.5" />
+        </LineIcon>
+      </button>
+    </>
+  );
+}
+
 /** A still first frame even for animated PNG, WebP or GIF. Only the preview is resized, to twice its display size. */
-async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
+export async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
   const frame = await createImageBitmap(file);
   const canvas = document.createElement("canvas");
   try {
@@ -101,8 +140,8 @@ async function thumbnailUrl(file: Blob, signal: AbortSignal): Promise<string> {
 }
 
 function AttachmentList({
-  chips, onMoveChip, onRemoveChip, composerInput, preview, onEdit, onPickAgain,
-}: Pick<ConversationComposerBarProps, "chips" | "onMoveChip" | "onRemoveChip" | "composerInput"> & {
+  chips, chipNumber, onMoveChip, onPinChip, onRemoveChip, composerInput, preview, onEdit, onPickAgain,
+}: Pick<ConversationComposerBarProps, "chips" | "chipNumber" | "onMoveChip" | "onPinChip" | "onRemoveChip" | "composerInput"> & {
   preview: (id: string) => string | undefined;
   onEdit: (chip: AttachmentChip) => void;
   onPickAgain: (chip: AttachmentChip) => void;
@@ -125,9 +164,10 @@ function AttachmentList({
         {chips.map((chip, index) => {
           const url = chip.localImage === undefined ? undefined : preview(chip.id);
           const position = fillMessage(t("composer.attachments.position"), { index: index + 1, count: chips.length });
+          const number = chipNumber === undefined ? (chips.length > 1 ? index + 1 : undefined) : chipNumber(chip.id);
           return (
             <li key={chip.id} className="cc-tray-chip" data-attachment-chip={chip.filename} data-attachment-state={chip.state}>
-              {chips.length > 1 && <span className="cc-chip-index" aria-hidden="true">{index + 1}</span>}
+              {number !== undefined && <span className="cc-chip-index" aria-hidden="true">{number}</span>}
               {url !== undefined && (
                 <img className="cc-chip-preview" src={url} alt="" draggable={false} onError={(event) => { event.currentTarget.hidden = true; }} />
               )}
@@ -136,6 +176,9 @@ function AttachmentList({
                 <span className="cc-chip-size">{formatFileSize(chip.sizeBytes)}</span>
                 {chip.state === "checking" && <span className="cc-chip-size">{t("composer.attachments.uploading")}</span>}
                 {chip.state === "local" && <span className="cc-chip-size">{t("webAccess.files.local")}</span>}
+                {chip.source?.app !== undefined && <span className="cc-chip-size" data-attachment-source>{fillMessage(t("desk.from"), { app: chip.source.app })}</span>}
+                {chip.source?.of !== undefined && <span className="cc-chip-size" data-attachment-cut-from>{fillMessage(t("composer.attachments.cutFrom"), { name: chip.source.of })}</span>}
+                {chip.pinned === true && <span className="cc-chip-size" data-attachment-pinned>{t("tray.pinnedState")}</span>}
               </span>
               {chip.state === "again" && (
                 <button
@@ -148,7 +191,7 @@ function AttachmentList({
                   {t("webAccess.files.pickAgainShort")}
                 </button>
               )}
-              {canEditPhoto(chip) && (
+              {canOpenPhoto(chip) && (
                 <button
                   type="button"
                   data-photo-edit={chip.id}
@@ -188,6 +231,20 @@ function AttachmentList({
                   </button>
                 );
               })}
+              {onPinChip !== undefined && (chip.state === "ready" || chip.state === "checking") && (
+                <button
+                  type="button"
+                  className="cc-chip-move"
+                  data-attachment-pin={chip.pinned === true ? "on" : "off"}
+                  aria-label={fillMessage(t("desk.itemAction"), { action: t(chip.pinned === true ? "tray.unpin" : "tray.pin"), name: chip.filename })}
+                  title={t(chip.pinned === true ? "tray.unpin" : "tray.pin")}
+                  onClick={() => onPinChip(chip.id, chip.pinned !== true)}
+                >
+                  <LineIcon name="pin">
+                    <path d="M12 16v6M8 3h8l-1 7 3 3v3H6v-3l3-3z" fill={chip.pinned === true ? "currentColor" : "none"} />
+                  </LineIcon>
+                </button>
+              )}
               <button
                 type="button"
                 className="cc-chip-remove"
@@ -270,8 +327,10 @@ export function ConversationComposerBar({
   addFiles,
   destination,
   chips,
+  chipNumber,
   chipsKept = false,
   onMoveChip,
+  onPinChip,
   onRemoveChip,
   references,
   draft,
@@ -293,6 +352,7 @@ export function ConversationComposerBar({
   messages,
 }: ConversationComposerBarProps): ReactElement {
   const t = useT();
+  const touched = useScreenShape() !== "desktop";
   const [editing, setEditing] = useState<AttachmentChip>();
   const [command, setCommand] = useState<PhotoCommand>();
   // A photo opened again from the node's own record of an edit. It is in no message, and stays one object so its
@@ -300,9 +360,9 @@ export function ConversationComposerBar({
   const [reopened] = useState(() => new Map<string, AttachmentChip>());
   const [editorCloses, setEditorCloses] = useState(0);
   // The chip object survives reordering. Sending, removal or replacement retires its local revisions.
-  const [histories] = useState(() => new WeakMap<AttachmentChip, PhotoHistory>());
+  const [histories] = useState((): PhotoHistories => new WeakMap());
   const stillHere = editing && (chips.includes(editing) || (photoService && reopened.get(editing.attachmentId ?? "") === editing));
-  const selected = editing && stillHere && canEditPhoto(editing) ? editing : undefined;
+  const selected = editing && stillHere && canOpenPhoto(editing) ? editing : undefined;
   const closeEditor = () => {
     setEditing(undefined);
     setCommand(undefined);
@@ -350,8 +410,9 @@ export function ConversationComposerBar({
   const held = destination === undefined ? 0 : heldFiles(chips).ids.length;
   const sendLabel =
     held === 0 ? t("composer.send") : fillMessage(t("webAccess.files.sendWithUpload"), { count: held, node: destination?.label ?? "" });
-  const files = voiceAttachments(chips);
-  const fileCount = files?.attachmentIds.length ?? chips.length;
+  const { listed, refused } = splitRefused(chips);
+  const files = voiceAttachments(listed);
+  const fileCount = files?.attachmentIds.length ?? listed.length;
   // The voice picker borrows the same still previews. Stored widget files have no local bytes to preview.
   const images = new Map<string, Blob>();
   for (const chip of chips) if (chip.localImage !== undefined) images.set(chip.id, chip.localImage);
@@ -362,7 +423,8 @@ export function ConversationComposerBar({
     <>
     {selected && (
       <LocalPhotoEditor key={selected.id} chip={selected} histories={histories} voiceClient={photoVoiceClient}
-        service={photoService} command={command} onClose={closeEditor} />
+        service={photoService} command={command} onClose={closeEditor}
+        onCrop={async (picture) => (await addFiles([picture], undefined, undefined, { way: "crop", of: selected.filename }))?.[0]} />
     )}
     <div
       className="cc-composer-wrap"
@@ -378,7 +440,7 @@ export function ConversationComposerBar({
       onDrop={(event) => {
         event.preventDefault();
         setDragging(false);
-        void addFiles([...event.dataTransfer.files]);
+        void addFiles([...event.dataTransfer.files], undefined, undefined, { way: "drop" });
       }}
       onKeyDown={(event) => {
         // Escape stops a reply from anywhere in the composer, the button included. Only while one is being written,
@@ -393,7 +455,7 @@ export function ConversationComposerBar({
         // Text paste stays the browser's business; only a file is intercepted.
         if (pasted.length === 0) return;
         event.preventDefault();
-        void addFiles(pasted);
+        void addFiles(pasted, undefined, undefined, { way: "paste" });
       }}
     >
       {references === undefined || references.live.length === 0 ? null : (
@@ -451,14 +513,21 @@ export function ConversationComposerBar({
           {choosePhoto && <p className="cc-tray-note" role="status" data-photo-choose>
             {t(!chips.some(canEditPhoto) && chips.some(onItsWay) ? "photo.uploadFirst" : "photo.choose")}
           </p>}
-          <AttachmentList chips={chips} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
+          <RefusedFiles
+            files={refused}
+            onDismiss={() => {
+              for (const chip of refused) onRemoveChip(chip.id);
+              composerInput.current?.focus();
+            }}
+          />
+          {listed.length > 0 && <AttachmentList chips={listed} chipNumber={chipNumber} onEdit={(chip) => editPhoto(chip)} onMoveChip={busy ? undefined : onMoveChip} onPinChip={onPinChip} onRemoveChip={onRemoveChip} composerInput={composerInput} preview={preview}
             onPickAgain={(chip) => {
               pickingFor.current = chip.id;
               attachmentInput.current?.click();
             }}
-          />
+          />}
           {destination !== undefined && <HeldFiles chips={chips} destination={destination} />}
-          {onOpenVoiceWithFiles !== undefined && (
+          {onOpenVoiceWithFiles !== undefined && listed.length > 0 && (
             <button
               type="button"
               className="cc-action"
@@ -522,7 +591,7 @@ export function ConversationComposerBar({
               // Cleared so choosing the same file twice in a row still fires a change event, which is what
               // a person does after removing a chip by mistake.
               event.target.value = "";
-              void addFiles(chosen, undefined, pickingFor.current);
+              void addFiles(chosen, undefined, pickingFor.current, { way: "picker" });
               pickingFor.current = undefined;
             }}
           />
@@ -541,6 +610,7 @@ export function ConversationComposerBar({
               <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </LineIcon>
           </button>
+          {touched && <CameraButton onTaken={(photos) => void addFiles(photos, undefined, undefined, { way: "camera" })} />}
           <div className="cc-composer-field">
             <ComposerMirror draft={draft} mirror={mirror} />
             <textarea

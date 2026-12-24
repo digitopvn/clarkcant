@@ -190,16 +190,20 @@ This records which parts of §4 are already in the repo and which are still desi
 - `?cc-compact=1` is a **test-only path** so the browser suite can reach the minimal voice bar; it is not a feature. The real path into that state is the minimized window.
 - **Widget Library and Widget Lab**: the built-in widget catalog can now be browsed from Settings → Extensions (library) and Settings → Developer (Lab). The preview calls the same `resolveRenderer` the conversation uses, so it is the running renderer rather than a screenshot, and a definition without a renderer shows a reason instead of staying silent. The surface sits **beside** the conversation: opening it does not unmount the composer. Installed packages are listed as **provenance** on a separate list (version, source tier, digest, trust lane) rather than as cards in the catalog, because no route exposes a package's widget definitions. Details in [widget-development.md](./widget-development.md) §23.
 - **Saved tools** (#791). A person keeps a composed mini-app as a tool with **Save as a tool** under it, and finds it again
-  with a sentence, `/tools` or the **Saved tools** filter of the Widget Library. The tool holds the layout, the state
+  with a sentence, `/tools` or the **Saved tools** filter of the Widget Library. "Save this as a tool" is about the
+  mini-app that is open or selected, and about the newest one when none is. The tool holds the layout, the state
   graph, the pinned parts and typed inputs. It never holds the rows, the results, a grant or a credential; up to five
   sample rows stay on this node when the person ticks them, and never enter a file or a variant.
   - Opening it on other data shows which column fills which place, with example values, before anything opens. A column in
     another currency or unit, two columns that fit equally well, an ambiguous date or decimal mark and blank required cells
-    are questions; none has a default answer. The opened view is new, and nothing the first one did is repeated.
+    are questions; none has a default answer. A number with more digits than one can hold, such as an account number, stays
+    the text it is, and a place that needs a number says so. An average with a long row of decimals is still a number. The opened view is new, and nothing the first one did is repeated.
   - Tables a person can change are kept with their columns, units, formulas, totals, order and saved transformations as the
     person left them, and each asks for data of its own. Opened on other rows they can be changed and undone again. When a
     currency is kept as it is in the new data, the formulas follow; ones that would mix two currencies wait for a rate.
-    Pictures and crops in a table are left behind.
+    Pictures and crops in a table are left behind. A column of dates stays one.
+  - The person sees every word that travels before the tool is saved, a column's name in code included when it says more
+    than its label, and can change it. Tables and state behind controls, whose names in code nobody sees, get plain ones.
   - Versions are immutable: an edit, a restore and an undo each add one. A variant remembers the column names, units and
     words of a fit, without its data, and leaves the first tool as it was.
   - A tool whose part was removed, turned off, withdrawn or changed says which part, names the ones that still work, and
@@ -224,7 +228,7 @@ This records which parts of §4 are already in the repo and which are still desi
 - The family coverage table in §4 is still the release-gate target: the repo currently has tests for the families the composed surface needs (`metrics`, `filter`, `trend`, `calendar`, `media`, `cta`, `tables`, `layout`), not for the whole list.
 
 - **File content reaches the agent**: text files go into the turn's prompt (`attachmentBrief` inserts the content, `read_attachment` re-reads it by id), **PDFs have their text extracted** with `apps/runtime/src/pdf-text.ts` (no added dependency), and two journeys prove the answer **uses** that content — one for a text file, one for a PDF ([attachments](../apps/web/e2e/attachments.spec.ts)). **An image is delivered as an image**: `read_attachment` returns `{ type: "image", data, mimeType }` and `toSdkTool` passes that block unchanged to the SDK, so the model receives the image itself rather than a sentence describing it. Two tests hold this: one at the adapter seam (`packages/pi-adapter/test/pi-adapter.spec.ts`, "hands the image to the SDK as an image block, not as a sentence about one") and one at the tool (`apps/runtime/test/read-attachment-tool.spec.ts`, "hands a picture over as a picture rather than describing it").
-- **Conversation retention**: say “delete this conversation” (or its Vietnamese equivalent), or use the person-owned `POST /conversations/{id}/delete`. Execution policy decides whether to execute, ask or refuse. Deletion releases attachments and widget files in the same database transaction as the conversation's rows; restrictive foreign keys stay enabled. Files are removed after commit, shared bytes survive, and locked files stay queued for cleanup. Unfinished work refuses deletion. There is no Undo copy; saved memory, independent resources, session logs and audit history remain. See [open interfaces](open-interfaces.md#conversation-deletion).
+- **Conversation retention**: say “delete this conversation” (or its Vietnamese equivalent), or use the person-owned `POST /conversations/{id}/delete`. Execution policy decides whether to execute, ask or refuse. Deletion releases attachments, widget files and the model's session files in the same database transaction as the conversation's rows; restrictive foreign keys stay enabled. Files are removed after commit, shared bytes survive, and locked files stay queued for cleanup. Unfinished work refuses deletion. There is no Undo copy; saved memory, independent resources and audit history remain. See [open interfaces](open-interfaces.md#conversation-deletion).
 
 Both of these gates run in CI: the `e2e` job runs the browser suite, and the `desktop smoke (xvfb)` job runs
 `electron . --smoke-test` under `xvfb-run` (added in PR #44). The window evidence therefore no longer depends on a

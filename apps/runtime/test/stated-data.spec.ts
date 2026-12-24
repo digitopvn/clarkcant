@@ -44,6 +44,7 @@ describe("reading stated rows", () => {
     ["no rows", { s: { rows: [] } }, "non-empty list"],
     ["a row that is not an object", { s: { rows: [1] } }, "rows[0] must be an object"],
     ["an object cell", { s: { rows: [{ a: { b: 1 } }] } }, "rows[0].a must be text"],
+    ["a whole number that was rounded when it was read", { s: { rows: [{ a: 12345678901234567000 }] } }, "more digits than a number keeps exactly"],
     ["an infinite number", { s: { rows: [{ a: Number.POSITIVE_INFINITY }] } }, "finite"],
     ["a column no row has", { s: { columns: ["z"], rows: [{ a: 1 }] } }, "which no row has"],
     // Parsed as a tool's JSON arguments are, so the name is an own field rather than the literal's prototype.

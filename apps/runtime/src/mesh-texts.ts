@@ -1,5 +1,7 @@
 import type { AppIntentLocale, RouteCost, RouteReasonCode, RouteRejectionCode, TaskEffectCounts, TaskState } from "@clarkcant/contracts";
 
+import { heldBackText } from "./text-pieces.ts";
+
 /**
  * What the node says about where a task runs, in the owner's language.
  *
@@ -25,6 +27,9 @@ export interface MeshTexts {
   fileUnknown: (name: string) => string;
   fileChanged: (name: string) => string;
   fileClass: (name: string) => string;
+  /** What looks like a password or key is in it, or it is too long for anyone to say. */
+  fileSecret: (name: string) => string;
+  fileUnchecked: (name: string) => string;
   fileTooLarge: (name: string) => string;
   fileType: (name: string) => string;
   /** A file another machine sent here for its own work. */
@@ -170,6 +175,8 @@ const VI: MeshTexts = {
   fileUnknown: (name) => `Cuộc trò chuyện này không có tệp ${name}.`,
   fileChanged: (name) => `Tệp ${name} không còn đúng bản bạn chọn, nên chưa gửi.`,
   fileClass: (name) => `Tệp ${name} nhạy cảm hơn mức được gửi sang máy khác.`,
+  fileSecret: (name) => `Tệp ${heldBackText.vi.secret(name)} nên chưa được gửi sang máy khác. Hãy bỏ phần đó, hoặc yêu cầu lại mà không kèm tệp này.`,
+  fileUnchecked: (name) => `Tệp ${heldBackText.vi.tooLarge(name)} nên chưa được gửi sang máy khác.`,
   fileTooLarge: (name) => `Tệp ${name} quá lớn để gửi kèm một việc.`,
   fileType: (name) => `Tệp ${name} thuộc loại không gửi được sang máy khác.`,
   fileOnward: (name) => `Tệp ${name} do một máy khác gửi tới cho việc của nó, nên không được gửi tiếp sang máy thứ ba.`,
@@ -320,6 +327,8 @@ const EN: MeshTexts = {
   fileUnknown: (name) => `This conversation has no file ${name}.`,
   fileChanged: (name) => `The file ${name} is no longer the version you chose, so it was not sent.`,
   fileClass: (name) => `The file ${name} is more sensitive than may be sent to another machine.`,
+  fileSecret: (name) => `The file ${heldBackText.en.secret(name)}, so it was not sent to another machine. Remove that part, or ask again without this file.`,
+  fileUnchecked: (name) => `The file ${heldBackText.en.tooLarge(name)}, so it was not sent to another machine.`,
   fileTooLarge: (name) => `The file ${name} is too large to send with a task.`,
   fileType: (name) => `The file ${name} is of a kind that cannot be sent to another machine.`,
   fileOnward: (name) => `Another machine sent the file ${name} here for its own work, so it is not sent on to a third one.`,

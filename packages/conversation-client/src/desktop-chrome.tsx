@@ -1,4 +1,4 @@
-import { type ReactElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 
 import {
   desktopBridge,
@@ -13,6 +13,7 @@ import {
   subscribeWindowState,
   type WindowMode,
 } from "./desktop-compact.ts";
+import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
 import { Orb } from "./Orb.tsx";
 import type { ResolvedOrbProfile } from "./orb-profile.ts";
@@ -132,16 +133,19 @@ export function DesktopChrome({ recovery }: { recovery?: RecoveryNotice | undefi
   return <DesktopControls windowState={windowState} shrinkRef={shrink} recovery={recovery} />;
 }
 
-export function DesktopControls({ windowState, orbProfile, voiceOpen, shrinkRef, settingsButton, notice, recovery }: {
+export function DesktopControls({ windowState, orbProfile, voiceOpen, trayItems = 0, shrinkRef, settingsButton, notice, recovery }: {
   shrinkRef?: React.Ref<HTMLButtonElement>;
   windowState: ReturnType<typeof useDesktopWindow>;
   orbProfile?: ResolvedOrbProfile | undefined;
   voiceOpen?: boolean;
+  /** How many things the context tray holds, which nothing else in the small window shows. */
+  trayItems?: number;
   settingsButton?: ReactElement;
   notice?: string | undefined;
   recovery?: RecoveryNotice | undefined;
 }): ReactElement | null {
   const t = useT();
+  const countId = useId();
   const { desktop, controls, closable, mode, pinned, pinnable, fullScreen, collapsed, problem, ask, minimize, toggleFullScreen, close } = windowState;
   useEffect(() => {
     if (!collapsed) recovery?.dismiss();
@@ -155,12 +159,18 @@ export function DesktopControls({ windowState, orbProfile, voiceOpen, shrinkRef,
         {!voiceOpen && (
           <button
             type="button" autoFocus data-desktop-expand="true"
-            aria-label={t("shell.desktop.expandAria")} title={t("shell.desktop.expandTitle")}
+            aria-label={t("shell.desktop.expandAria")} title={t("shell.desktop.expandTitle")} aria-describedby={countId}
             onClick={() => ask({ type: "expand" })}
           >
             <Orb size={mode === "orb" ? 124 : 46} className="cc-orb" label=""
               {...(orbProfile === undefined ? {} : { profile: orbProfile })} />
           </button>
+        )}
+        {/* The bar of a running session says the same in its own line. Kept in place, so a change is read out. */}
+        {!voiceOpen && (
+          <span id={countId} className="cc-desktop-tray-count" role="status" data-desktop-tray-count={trayItems}>
+            {trayItems > 0 && <><span className="cc-sr-only">{t("tray.title")}: </span>{fillMessage(t(trayItems === 1 ? "tray.countOne" : "tray.count"), { count: trayItems })}</>}
+          </span>
         )}
         {!voiceOpen && mode === "orb" && settingsButton}
         {alert && <span role="alert" data-recovery={recovery ? true : undefined}>{alert}</span>}

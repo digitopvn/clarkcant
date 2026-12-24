@@ -4,11 +4,12 @@ import type { SceneItemContents, SceneItemLook } from "./scene-contents.ts";
  * Finding something on a canvas from how a person speaks of it: "quay lại ảnh hồi nãy", "the budget table", "lịch họp".
  *
  * The node reads a typed or spoken sentence with this and the screen searches with it, so both find the same thing. It
- * is a deterministic match over names and the first line of each item's content; no model is asked, and nothing here
- * decides more than which item to look at.
+ * is a deterministic match over names, the first line of each item's content and what its tables are called; no model is
+ * asked, and nothing here decides more than which item to look at. Where the words do not settle it, `recallSettles` says
+ * so, and the sentence is Clark's to answer.
  */
 
-export interface RecallCandidate extends Pick<SceneItemContents, "look" | "name" | "summary" | "conversationTitle"> {
+export interface RecallCandidate extends Pick<SceneItemContents, "look" | "name" | "summary" | "headings" | "conversationTitle"> {
   itemId: string;
   /** What the person called it, which goes before its own name. */
   title: string | null;
@@ -133,11 +134,13 @@ const FIELDS: readonly { read: (item: RecallCandidate) => string | null; whole: 
   { read: (item) => item.name, whole: 6, start: 4 },
   { read: (item) => item.groupTitle, whole: 3, start: 2 },
   { read: (item) => item.summary, whole: 3, start: 2 },
+  { read: (item) => item.headings?.join(" ") ?? null, whole: 3, start: 2 },
   { read: (item) => item.conversationTitle, whole: 1, start: 1 },
 ];
 
-function scoreOf(term: Term, fields: readonly (readonly string[])[], look: SceneItemLook): number {
-  let best = term.looks.includes(look) ? 6 : 0;
+/** How well an item's own words answer one term. */
+function saidScore(term: Term, fields: readonly (readonly string[])[]): number {
+  let best = 0;
   fields.forEach((words, index) => {
     const { whole, start } = FIELDS[index] ?? { whole: 0, start: 0 };
     const at = words.findIndex((_, from) => term.words.every((word, offset) => words[from + offset] === word));
@@ -160,7 +163,10 @@ export function recallSceneItems(query: string | RecallQuery, items: readonly Re
   const found = items.flatMap((item) => {
     if (recent && item.itemId === current) return [];
     const fields = FIELDS.map((field) => foldRecallText(field.read(item) ?? "").split(" "));
-    const scores = terms.map((term) => scoreOf(term, fields, item.look));
+    const said = terms.map((term) => saidScore(term, fields));
+    // A thing with tables in it answers "the table", after one that is a table itself.
+    const holds = (item.headings?.length ?? 0) > 0;
+    const scores = terms.map((term, index) => Math.max(said[index] ?? 0, term.looks.includes(item.look) ? 6 : holds && term.looks.includes("table") ? 1 : 0));
     const coverage = terms.length === 0 ? 1 : scores.filter((score) => score > 0).length / terms.length;
     if (coverage < 0.5) return [];
     return [{ itemId: item.itemId, coverage, score: scores.reduce((sum, score) => sum + score, 0), usedAt: Date.parse(item.usedAt) || 0 }];
@@ -181,4 +187,18 @@ export function onlyRecalledItem(query: string, matches: readonly RecallMatch[])
   if (second !== undefined && first.coverage === second.coverage && readRecallQuery(query).recent) return undefined;
   if (second === undefined || first.coverage > second.coverage || (first.coverage === second.coverage && first.score > second.score)) return first.itemId;
   return undefined;
+}
+
+/**
+ * Whether the words alone are enough to act on, so nobody has to be asked.
+ *
+ * They are when one item answers all of them and none other does as well, and when several do but the person said it was
+ * from before, which their screen settles. They are not when nothing answers, when two things answer equally well, or
+ * when a word is left over: "the payroll table" is not the budget because both are tables, and "the quote from Việt Đức"
+ * is not the one from Hoà Phát because both are quotes.
+ */
+export function recallSettles(query: string, matches: readonly RecallMatch[]): boolean {
+  const [best] = matches;
+  if (best === undefined || best.coverage < 1) return false;
+  return readRecallQuery(query).recent || onlyRecalledItem(query, matches) !== undefined;
 }

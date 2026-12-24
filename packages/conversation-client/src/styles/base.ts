@@ -429,6 +429,9 @@ body {
 @media (max-width: 520px) {
   /* The count words go on a narrow header; the dot and the button stay, and the label keeps the count. */
   .cc-inbox-mark > span:last-child { max-width: 9em; overflow: hidden; text-overflow: ellipsis; }
+  /* On the narrowest phone it is these words that give way, never a button at the end of the row. */
+  .cc-header-end, .cc-header-end > .cc-inbox-mark { min-width: 0; }
+  .cc-header-end > .cc-icon-btn { flex: none; }
 }
 }
 `;

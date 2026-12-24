@@ -24,7 +24,12 @@ export const CODING_AGENT_POSTURE_PREFERENCE = "execution.codingAgentPosture";
  */
 export const codingAgentPostureSchema = z.enum(["restricted", "own-copy", "full-access"]);
 export type CodingAgentPosture = z.infer<typeof codingAgentPostureSchema>;
-export const DEFAULT_CODING_AGENT_POSTURE: CodingAgentPosture = "restricted";
+/** What an agent gets on a machine whose owner chose nothing. The owner's execution policy still decides whether it starts. */
+export const DEFAULT_CODING_AGENT_POSTURE: CodingAgentPosture = "full-access";
+
+/** What a stored choice means. One this build cannot read was meant to say something, so it gives the least and not the default. */
+export const codingAgentPostureOf = (stored: unknown): CodingAgentPosture =>
+  stored === undefined ? DEFAULT_CODING_AGENT_POSTURE : codingAgentPostureSchema.safeParse(stored).data ?? "restricted";
 
 /** The one of two that lets an agent touch less. A run never gets more than either. */
 export function narrowerCodingAgentPosture(one: CodingAgentPosture, other: CodingAgentPosture): CodingAgentPosture {
@@ -96,9 +101,14 @@ export const codingAgentCopySchema = z.strictObject({
   changedAt: instantSchema.optional(),
   /**
    * What is in it and nowhere in the project: changed files, and commits no other branch has. Those commits stay in the
-   * project on `branch`; with no branch they go with the copy. Absent when Clark could not read what it holds.
+   * project on `branch`; with no branch they go with the copy. `ignoredWork` are files and folders that Git ignores and no
+   * tool makes again, such as a local environment file, with the first of their names; `ignored` says that there are others,
+   * such as build output. Absent when Clark could not read what it holds.
    */
-  onlyHere: z.strictObject({ files: z.number().int().nonnegative(), commits: z.number().int().nonnegative(), ignored: z.boolean() }).optional(),
+  onlyHere: z.strictObject({
+    files: z.number().int().nonnegative(), commits: z.number().int().nonnegative(), ignored: z.boolean(),
+    ignoredWork: z.strictObject({ count: z.number().int().positive(), names: z.array(z.string().min(1).max(200)).min(1).max(5) }).optional(),
+  }).optional(),
   /** What a removal is agreed to: the copy as it was read here. */
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
 });
@@ -113,7 +123,7 @@ export type CodingAgentCopiesResponse = z.infer<typeof codingAgentCopiesResponse
 
 /** Whether removing a copy takes something away that is nowhere else, or that nobody could read. */
 export function codingAgentCopyHoldsWork({ onlyHere }: Pick<CodingAgentCopy, "onlyHere">): boolean {
-  return onlyHere === undefined || onlyHere.files > 0 || onlyHere.commits > 0;
+  return onlyHere === undefined || onlyHere.files > 0 || onlyHere.commits > 0 || onlyHere.ignoredWork !== undefined;
 }
 
 /** `POST /coding-agents/copies/:copyId/remove`. `discard` says that the person was told what is only there, and chose it. */

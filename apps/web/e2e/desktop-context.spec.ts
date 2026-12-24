@@ -1,43 +1,12 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { crc32, deflateSync } from "node:zlib";
 
 import { expect, test, type Page } from "@playwright/test";
 
-import { createDesktopContext } from "../../desktop/src/desktop-context.mjs";
+import { openApp, openDesktop as openDesktopIn, png, setNodeLanguage } from "./desktop-harness.ts";
 
-/**
- * Bringing things in from the rest of the desktop, as the person meets it.
- *
- * The service behind the page here is the real one from the desktop's main process: its grants, handles, expiry and
- * capture checks. Only the operating system is played — which text is selected, which windows there are, what the person
- * answers in a system dialog. That the system itself does what is played here is the Electron smoke's to prove.
- */
-
-const NODE_PORT = process.env.CC_E2E_NODE_PORT;
-if (!NODE_PORT) throw new Error("CC_E2E_NODE_PORT is not set; run this suite through playwright.config.ts");
-const GATEWAY = `http://127.0.0.1:${NODE_PORT}`;
-
-function chunk(name: string, data: Buffer): Buffer {
-  const result = Buffer.alloc(data.length + 12);
-  result.writeUInt32BE(data.length);
-  result.write(name, 4);
-  data.copy(result, 8);
-  result.writeUInt32BE(crc32(result.subarray(4, -4)), result.length - 4);
-  return result;
-}
-
-/** A real grey picture of the size asked for. */
-function png(width: number, height: number): Buffer {
-  const header = Buffer.alloc(13);
-  header.writeUInt32BE(width);
-  header.writeUInt32BE(height, 4);
-  header[8] = 8;
-  const rows = Buffer.alloc((width + 1) * height, 120);
-  for (let y = 0; y < height; y += 1) rows[y * (width + 1)] = 0;
-  return Buffer.concat([Buffer.from("89504e470d0a1a0a", "hex"), chunk("IHDR", header), chunk("IDAT", deflateSync(rows)), chunk("IEND", Buffer.alloc(0))]);
-}
+/** Bringing things in from the rest of the desktop, as the person meets it. What is real and what is played: `desktop-harness.ts`. */
 
 let folder: string;
 test.beforeEach(() => {
@@ -48,119 +17,7 @@ test.afterEach(async ({ page }) => {
   await setNodeLanguage(page, "vi");
 });
 
-const EDITOR = {
-  id: "77", app: "Editor", title: "notes.txt", bounds: { x: 10, y: 10, width: 320, height: 200 }, frame: { x: 10, y: 10, width: 320, height: 200 },
-  minimized: false, own: false, sensitive: false,
-};
-
-/** A desktop whose system is played by `world`, with the real service between it and the page. */
-async function openDesktop(page: Page, options: { grants?: string[]; ttlMs?: number; kind?: string; locale?: "en" | "vi" } = {}) {
-  const world = {
-    agree: true as boolean | (() => Promise<boolean>),
-    asked: [] as string[],
-    looked: 0,
-    selection: { ok: true, source: { app: "Files" }, files: [] as string[], folders: 0, virtual: 0, text: "" } as Record<string, unknown>,
-    chosen: [] as string[],
-    /** The system's own "take this picture?" dialog. */
-    confirm: (_signal: AbortSignal): Promise<boolean> => Promise.resolve(true),
-    pressed: undefined as (() => void) | undefined,
-  };
-  const context = createDesktopContext({
-    clientId: "desktop-e2e",
-    kind: options.kind ?? "windows",
-    settings: {
-      load: () => ({ version: 1, grants: Object.fromEntries((options.grants ?? []).map((grant) => [grant, true])) }),
-      save: () => undefined,
-    },
-    // SAFETY: the four questions the service asks a system, answered from `world`.
-    createSystem: () => ({
-      inventory: async () => ({ ok: true, plane: "px", windows: [EDITOR], monitors: [{ x: 0, y: 0, width: 800, height: 600 }] }),
-      selection: async () => {
-        world.looked += 1;
-        return world.selection;
-      },
-      probe: async () => undefined,
-      known: () => ({ inventory: "ok" }),
-    }) as never,
-    permissions: () => ({}),
-    screen: {
-      displays: () => [{ id: 1, bounds: { x: 0, y: 0, width: 800, height: 600 }, scaleFactor: 1, rotation: 0 }],
-      picture: async () => {
-        const picture = (width: number, height: number): never =>
-          ({ width, height, crop: (area: { width: number; height: number }) => picture(area.width, area.height), png: () => png(width, height) }) as never;
-        return picture(800, 600);
-      },
-      conceal: () => () => undefined,
-      confirm: (_details: unknown, signal: AbortSignal) => world.confirm(signal),
-      pick: async () => ({ refused: "OVERLAY_UNAVAILABLE" }) as never,
-      settleMs: 1,
-    },
-    askGrant: async (grant) => {
-      world.asked.push(grant);
-      return typeof world.agree === "function" ? world.agree() : world.agree;
-    },
-    openFiles: async () => world.chosen,
-    openFolder: async () => folder,
-    saveAs: async () => join(folder, "saved.txt"),
-    writeFile: async (path, bytes) => writeFileSync(path, bytes),
-    shortcut: { register: (_accelerator, pressed) => ((world.pressed = pressed), true), unregister: () => (world.pressed = undefined) },
-    summonShell: () => undefined,
-    publish: (channel, payload) =>
-      void page.evaluate(([name, value]) => (window as unknown as { __publish?: (name: unknown, value: unknown) => void }).__publish?.(name, value), [channel, payload] as const).catch(() => undefined),
-    ...(options.ttlMs === undefined ? {} : { ttlMs: options.ttlMs }),
-  });
-
-  await page.exposeFunction("__desk", async (method: string, ...args: unknown[]) => {
-    const service = context as unknown as Record<string, (...args: unknown[]) => unknown>;
-    switch (method) {
-      // The two calls the preload shapes on the way: one object for a grant, and paths the page never sees for files.
-      case "setGrant":
-        return context.setGrant({ grant: args[0], on: args[1] } as never);
-      case "adoptFiles":
-        return context.adoptFiles((args[0] as string[]).map((name) => join(folder, name)));
-      default:
-        return service[method]!(...args);
-    }
-  });
-  await page.addInitScript((locale) => {
-    localStorage.setItem("cc.locale", locale);
-    const scope = window as unknown as Record<string, unknown> & { __desk: (...args: unknown[]) => Promise<unknown> };
-    const heard: Record<string, Set<(payload: unknown) => void>> = { "desktop:contextChanged": new Set(), "desktop:contextCollected": new Set() };
-    scope.__publish = (name: string, payload: unknown) => heard[name]?.forEach((callback) => callback(payload));
-    const listen = (name: string) => (callback: (payload: unknown) => void) => {
-      heard[name]!.add(callback);
-      return () => heard[name]!.delete(callback);
-    };
-    const methods = [
-      "status", "setGrant", "setShortcut", "setExcludedApps", "chooseScreenshotFolder", "forgetScreenshotFolder", "items", "collectSelection", "pickFiles",
-      "recentScreenshots", "preview", "attach", "save", "release", "targets", "captureRegion", "pickRegion", "stop",
-    ];
-    const desktopContext: Record<string, unknown> = {
-      ...Object.fromEntries(methods.map((method) => [method, (...args: unknown[]) => scope.__desk(method, ...args)])),
-      adoptFiles: (files: File[]) => scope.__desk("adoptFiles", files.map((file) => file.name)),
-      onChanged: listen("desktop:contextChanged"),
-      onCollected: listen("desktop:contextCollected"),
-    };
-    scope.clarkcant = { setCompactMode: async () => ({ ok: false, refused: "not in this test" }), desktopContext };
-  }, options.locale ?? "en");
-  await openApp(page, options.locale);
-  return { world, context };
-}
-
-const token = (): string => (JSON.parse(readFileSync(join(process.cwd(), ".data", "e2e", "identity.json"), "utf8")) as { localToken: string }).localToken;
-
-/** Settings follows the language saved on the node over the page's own, and every spec shares that node. */
-async function setNodeLanguage(page: Page, value: "en" | "vi"): Promise<void> {
-  const answer = await page.request.put(`${GATEWAY}/preferences/experience.language`, { headers: { authorization: `Bearer ${token()}` }, data: { value } });
-  expect(answer.ok()).toBe(true);
-}
-
-async function openApp(page: Page, locale: "en" | "vi" = "en"): Promise<void> {
-  await setNodeLanguage(page, locale);
-  await page.route("**/suggestions", (route) => route.fulfill({ status: 200, contentType: "application/json", body: JSON.stringify({ items: [] }) }));
-  await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);
-  await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
-}
+const openDesktop = (page: Page, options?: Parameters<typeof openDesktopIn>[2]) => openDesktopIn(page, folder, options);
 
 async function openControl(page: Page): Promise<void> {
   await page.locator('[data-settings="true"]').click();
@@ -215,6 +72,15 @@ test("each permission is turned on by itself, by the system's dialog, and a no l
   await toggle("read").press("Space");
   await expect(toggle("read")).not.toBeChecked();
   expect(world.asked).toEqual(["read", "read"]);
+  // Letting Clark look at an app again is asked by the system's dialog, and a no keeps the app on the list.
+  world.agree = false;
+  await page.locator('[data-desk-excluded="Bank"] button').press("Enter");
+  await expect(page.locator('[data-desk-settings] [data-desk-refused="DECLINED"]')).toBeVisible();
+  await expect(page.locator('[data-desk-excluded="Bank"]')).toBeVisible();
+  world.agree = true;
+  await page.locator('[data-desk-excluded="Bank"] button').press("Enter");
+  await expect(page.locator('[data-desk-excluded="Bank"]')).toHaveCount(0);
+  expect(world.asked).toEqual(["read", "read", "uncover Bank", "uncover Bank"]);
   expect(world.looked).toBe(0);
 });
 
@@ -248,10 +114,11 @@ test("the summon key brings in the selection, and it reaches the message only wh
   await expect(chips(page)).toHaveAttribute("data-attachment-state", "ready");
   await expect(page.locator("[data-composer]")).toHaveValue("What does this mean?");
 
-  await page.locator("[data-desk-remove]").press("Enter");
+  // It is with the message now and listed once, there. The desktop keeps no second copy of it.
   await expect(item(page)).toHaveCount(0);
   await expect(page.locator("[data-desk-toggle]")).toBeFocused();
   await expect(chips(page)).toHaveCount(1);
+  await expect(chips(page)).toContainText("from Editor");
 });
 
 test("a file that changed after it was brought in is not attached, and the person is told what to do", async ({ page }) => {
@@ -269,6 +136,44 @@ test("a file that changed after it was brought in is not attached, and the perso
   await expect(refusal(page)).toContainText("Tệp đã thay đổi");
   await expect(chips(page)).toHaveCount(0);
   await expect(item(page)).toHaveCount(0);
+});
+
+test("a file whose upload fails is not said to be with the message, and the reason its chip gives is said", async ({ page }) => {
+  const { world } = await openDesktop(page, { grants: ["read", "storage", "export"] });
+  const path = join(folder, "report.txt");
+  writeFileSync(path, "hello");
+  world.chosen = [path];
+  await page.locator("[data-desk-toggle]").press("Enter");
+  await page.locator("[data-desk-files]").press("Enter");
+  await expect(item(page)).toContainText("report.txt");
+  let refusing = true;
+  await page.route("**/attachments", (route) =>
+    refusing && route.request().method() === "POST"
+      ? route.fulfill({ status: 507, contentType: "application/json", body: JSON.stringify({ code: "STORAGE_FULL", message: "The disk is full." }) })
+      : route.continue());
+  await page.locator("[data-desk-attach]").press("Enter");
+  await expect(page.locator("[data-desk-not-attached]")).toHaveText("“report.txt” is not with your message. The disk is full.");
+  await expect(page.locator("[data-desk-not-attached]")).toHaveAttribute("role", "alert");
+  await expect(page.locator("[data-desk-status]")).toBeEmpty();
+  await expect(chips(page)).toHaveAttribute("data-attachment-state", "failed");
+  // Still in the tray, so it can be tried again.
+  refusing = false;
+  await page.locator("[data-desk-attach]").press("Enter");
+  await expect(page.locator("[data-desk-status]")).toHaveText("“report.txt” is now with the message you are writing.");
+  await expect(page.locator("[data-desk-not-attached]")).toHaveCount(0);
+});
+
+test("a picture pasted on the tray that is only in the clipboard is sent to the message box in plain words", async ({ page }) => {
+  await openDesktop(page, { grants: ["read"] });
+  await tray(page).evaluate((element) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array([137, 80, 78, 71])], "image.png", { type: "image/png" }));
+    element.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+  });
+  await expect(refusal(page)).toHaveAttribute("data-desk-refused", "NO_FILE_BEHIND");
+  await expect(refusal(page)).toContainText("Paste it into the message box instead");
+  await expect(item(page)).toHaveCount(0);
+  await expect(chips(page)).toHaveCount(0);
 });
 
 test("files dropped on the tray wait there instead of being uploaded", async ({ page }) => {

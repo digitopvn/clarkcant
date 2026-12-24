@@ -34,6 +34,13 @@ export interface VoiceSessionState {
   websiteEdit: WebsiteEditSelection | undefined;
   openVoiceWithFiles: (files: VoiceAttachments) => void;
   /**
+   * The same from an Orb that is already open: the running session ends and one that carries these files takes its
+   * place. The person asked for it, by a press or by saying "attach these"; nothing else does, and a closed Orb stays so.
+   */
+  talkAboutFiles: (files: VoiceAttachments) => void;
+  /** Changes when one session takes the place of another, so the surface that owns the microphone starts over. */
+  voiceSessionKey: number;
+  /**
    * The browser-only voice bar preview. Desktop presentation never starts capture.
    */
   compactSurface: boolean;
@@ -96,6 +103,8 @@ export function useVoiceSession({
     project?: VoiceProject & { reference: ProjectReference };
     websiteReview?: WebsiteReviewSelection;
     websiteEdit?: WebsiteEditSelection;
+    /** Counts the sessions that took another's place while the voice screen stayed open. */
+    turn?: number;
   }>();
   // Home clears the visible conversation while ordinary voice finishes its read-back.
   // A selection ends immediately on leaving its conversation or losing the original chip.
@@ -122,6 +131,9 @@ export function useVoiceSession({
   const openVoiceWithFiles = (files: VoiceAttachments): void => {
     // A ready chip was already stored in this conversation, including one made for the first upload.
     if (conversationId !== undefined && !voiceOpen) setVoice({ client, conversationId, files });
+  };
+  const talkAboutFiles = (files: VoiceAttachments): void => {
+    if (conversationId !== undefined) setVoice((current) => current && { client, conversationId, files, turn: (current.turn ?? 0) + 1 });
   };
   useLayoutEffect(() => {
     // Retire the revision in the same commit that hides the overlay, before the next socket event.
@@ -217,6 +229,6 @@ export function useVoiceSession({
       if (project && !voiceOpen && !creating) void openVoice(project);
     },
     websiteReview: voice?.websiteReview, websiteEdit: voice?.websiteEdit,
-    openVoiceWithFiles, compactSurface, openVoice, scheduleVoiceRefresh,
+    openVoiceWithFiles, talkAboutFiles, voiceSessionKey: voice?.turn ?? 0, compactSurface, openVoice, scheduleVoiceRefresh,
   };
 }

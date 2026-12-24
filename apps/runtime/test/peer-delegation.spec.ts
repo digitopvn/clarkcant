@@ -28,6 +28,7 @@ import {
   insertTaskArtifact,
   listTaskArtifacts,
   nextOutboundSequence,
+  markOutboxAttempt,
   oneRow,
   parseJson,
   pendingOutbox,
@@ -46,6 +47,7 @@ import { answerUncertain, artifactIntakeDeps, settleUndeliveredTasks } from "../
 import { sweepExpired } from "../src/expiry-notices.ts";
 import { hostText } from "../src/host-text.ts";
 import { peerName, workOf } from "../src/machine-names.ts";
+import { PEER_ANSWERS, peerAnswerText } from "../src/peer-answers.ts";
 import { startPeerDelivery } from "../src/peer-signals.ts";
 import { createTaskDispatcher } from "../src/task-dispatch.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
@@ -445,23 +447,28 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     await signal(a, "note-1");
     await waitUntil(() => tasksOn(b)[0]?.state === "running", "the first task to be running on B");
 
-    // The second hand-over is held on A until A's owner has asked to stop it, so the stop is pending when B answers.
+    // The second hand-over is held on A until A's owner has asked to stop it, so the stop is pending when B answers. A try
+    // at it went unanswered, so A cannot take it back: B may have it.
     const delivery = a.services.peerDelivery;
     if (delivery === undefined) throw new Error("A has no delivery pass");
     a.services.peerDelivery = { ...delivery, kick: () => undefined };
     await signal(a, "note-2");
     await waitUntil(() => tasksOn(a).length === 2 && pendingOutbox(a.services.runtime.db).length > 0, "the second hand-over to wait on A");
     const second = String(tasksOn(a)[1]?.taskId);
+    for (const owed of pendingOutbox(a.services.runtime.db) as { messageId: string; kind: string }[]) {
+      if (owed.kind === "delegate") markOutboxAttempt(a.services.runtime.db, owed.messageId, new Date().toISOString() as Instant);
+    }
     const stopped = await call(a, `/tasks/${second}/cancel`, { token: a.token });
     expect(stopped.body).toMatchObject({ confirmed: false });
     a.services.peerDelivery = delivery;
     delivery.kick();
 
-    // B turns it down as busy before any worker exists, and says it did not run: the stop is confirmed, not unknown.
+    // It waits its turn on B when the stop arrives, before any worker exists for it: the stop is confirmed, not unknown.
     await waitUntil(() => getTask(a.services.runtime.db, second)?.state === "cancelled", "A's second task to be stopped");
     const told = said(a, onA).find((text) => text.startsWith(`Đã hủy (${workOn(a, second)})`));
     expect(told).toContain(`${nameOn(a, b)} không chạy việc này`);
-    expect(told).toContain("is busy on this node");
+    expect(told).toContain("stopped before a worker was started for it");
+    expect(tasksOn(b).map((task) => task.state)).toEqual(["running", "cancelled"]);
     expect(said(a, onA).some((text) => text.startsWith(`Chưa rõ kết quả (${workOn(a, second)})`))).toBe(false);
   });
 
@@ -699,6 +706,34 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     expect(getGrant(b.services.runtime.db, grantId)).toMatchObject({ senderNodeId: identityOf(a).nodeId });
   });
 
+  it("says that the other owner declined, or did not answer in time, in this owner's language, also when an earlier version says it", async () => {
+    const say = { en: hostText("en"), vi: hostText("vi") };
+    for (const [sent, earlier, en, vi] of [
+      [PEER_ANSWERS.declined, "chủ máy đã từ chối việc cần duyệt, nên không có gì được chạy", "its owner declined it", "chủ máy đã từ chối"],
+      [PEER_ANSWERS.undecided, "yêu cầu duyệt đã hết hạn mà chủ máy chưa quyết định, nên không có gì được chạy", "its owner did not decide in time", "chủ máy chưa quyết định kịp"],
+      [PEER_ANSWERS.restarted, "Node chạy việc này đã khởi động lại giữa chừng, nên kết quả chưa rõ; nó sẽ không tự chạy lại.", "ClarkCant there restarted", "ClarkCant trên máy đó đã khởi động lại"],
+    ] as const) {
+      for (const message of [sent, earlier]) {
+        expect(peerAnswerText(message, say.en)).toContain(en);
+        expect(peerAnswerText(message, say.vi)).toContain(vi);
+      }
+    }
+    // Anything else is the other machine's own words.
+    expect(peerAnswerText("the disk there is full", say.en)).toBe("the disk there is full");
+
+    // Handed over from a machine whose owner reads English to one whose owner reads Vietnamese, and declined there.
+    const { a, b, onA, onB } = await desks();
+    setPreference(a.services.conductor, { principalId: identityOf(a).ownerPrincipalId, key: "experience.language", scope: "global", value: "en", source: "user" });
+    await tools(b, onB)("allow_peer_tasks", { peer: identityOf(a).nodeId, folders: [{ path: b.root, access: "write" }], allowedEffects: ["read"] });
+    await handToLaptop(a, b, onA, [{ path: b.root, access: "write" }], ["read", "local-write"]);
+    await signal(a, "note-1");
+    await waitUntil(() => tasksOn(b)[0]?.state === "waiting_approval", "the task on B to wait for its owner");
+    const taskId = String(tasksOn(a)[0]?.taskId);
+    await decide(b, taskId, "denied");
+    await waitUntil(() => getTask(a.services.runtime.db, taskId)?.state === "failed", "A's task to end on the refusal");
+    expect(said(a, onA).at(-1)).toBe(`Did not finish (${workOn(a, taskId)}): ${nameOn(a, b)} did not run this: its owner declined it, so nothing was run`);
+  });
+
   it("tells the sender while its task waits for the other node's owner, and settles it on their decision", async () => {
     const { a, b, onA, onB } = await desks();
     await tools(b, onB)("allow_peer_tasks", {
@@ -807,7 +842,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     sweepExpired(b.services, new Date().toISOString() as Instant);
 
     await waitUntil(() => getTask(a.services.runtime.db, taskId)?.state === "failed", "A's task to end on the expiry");
-    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("yêu cầu duyệt đã hết hạn");
+    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("chủ máy chưa quyết định kịp");
     // Swept again, nothing more is sent.
     sweepExpired(b.services, new Date().toISOString() as Instant);
     const results = allRows<{ document: string }>(b.services.runtime.db, "SELECT document FROM outbox").filter(
@@ -935,7 +970,7 @@ describe("a task one Clark hands to another", { timeout: 60_000 }, () => {
     })();
     await waitUntil(() => getTask(a.services.runtime.db, taskId)?.state === "failed", "the run to be stopped by the limit");
     expect(tasksOn(b)[0]?.budget).toEqual({ maxWallClockMs: 500, maxDelegationDepth: 0 });
-    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("wall-clock budget of 500 ms");
+    expect(said(a, onA).find((text) => text.startsWith(`Không xong (${workOn(a, taskId)})`))).toContain("the time budget of 500 ms ran out");
     expect(workers[0]?.exitCode !== null || workers[0]?.signalCode !== null).toBe(true);
 
     await signal(a, "note-2");
@@ -1367,7 +1402,7 @@ describe("the files a task handed to another Clark brings back", { timeout: 60_0
     await waitUntil(() => pendingOutbox(b.services.runtime.db).length === 0, "B's answer to be delivered");
 
     expect(said(a, onA).find((text) => text.startsWith(`Xong (${workOn(a, taskId)})`))).toContain(
-      "Tệp việc này ghi vẫn ở lại máy này: chủ máy này chưa cho phép gửi tệp về.",
+      "Tệp việc này ghi vẫn ở lại máy đó: chủ máy đó chưa cho phép gửi tệp về.",
     );
     expect(sentBy(b).filter((envelope) => envelope.kind === "artifact.offer")).toEqual([]);
     expect(listTaskArtifacts(b.services.runtime.db, taskId, "offered")).toEqual([]);

@@ -2,6 +2,9 @@ import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { closePageAfterEach } from "./close-page.ts";
+
+closePageAfterEach();
 
 /**
  * `control_app` answers with what the screen did, not with what it asked for.

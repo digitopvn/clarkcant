@@ -19,6 +19,8 @@ import { agentTexts } from "./texts.ts";
 
 /** Marks an approval that belongs to a live process rather than to a task parked for one. */
 export const AGENT_REQUEST_DIGEST = "sha256:agent-request:";
+/** One about writing files: it names them, and nobody here knows yet what would be written. */
+export const AGENT_FILES_DIGEST = `${AGENT_REQUEST_DIGEST}files:`;
 const TTL_MS = 10 * 60_000;
 /** One run may have this many questions open. An agent that asks more at once is not asking a person any more. */
 const MAX_OPEN = 4;
@@ -127,7 +129,7 @@ export function createAgentRequests(deps: {
       if ([...waiting.values()].filter((entry) => entry.run.runId === run.runId).length >= MAX_OPEN) return false;
       const category = categoryOf(question);
       // Nothing about one question can be answered by a decision made about another, even one worded the same.
-      const operationDigest = `${AGENT_REQUEST_DIGEST}${run.runId}:${createHash("sha256").update(JSON.stringify([randomUUID(), question])).digest("hex")}`;
+      const operationDigest = `${question.kind === "files" ? AGENT_FILES_DIGEST : AGENT_REQUEST_DIGEST}${run.runId}:${createHash("sha256").update(JSON.stringify([randomUUID(), question])).digest("hex")}`;
       const policy = decideExecution({
         policy: readExecutionPolicy(coordination, principalId),
         action: { kind: "effect", category, operationDigest },

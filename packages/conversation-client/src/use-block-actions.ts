@@ -646,12 +646,14 @@ export function useBlockActions({
         .answerQuestion(conversationId, input.questionId, input)
         .then((result) => applyTimeline(result.timeline))
         .catch((cause: unknown) => {
-          // The answer never reached the node, so the card may be tried again rather than staying disabled.
+          // The answer was not taken, so the card may be tried again rather than staying disabled.
           setQuestionPendingId(undefined);
           setError(questionRefusalText(cause, t));
+          // Unless the question was answered on another screen. This one has not read that yet, and still offers its choices.
+          if (cause instanceof GatewayError && cause.code === "QUESTION_CLOSED") refreshTimeline?.();
         });
     },
-    [applyTimeline, client, conversationId, setError, t],
+    [applyTimeline, client, conversationId, refreshTimeline, setError, t],
   );
 
   /**
@@ -1034,6 +1036,10 @@ export function useBlockActions({
           async read(taskId, binding, signal) {
             if (binding.conversationId !== conversationId) throw new GatewayError(403, "PREVIEW_UNAVAILABLE", "Screenshot unavailable");
             return client.websitePreview(taskId, binding, signal);
+          },
+          async takeShot(taskId, request) {
+            await client.takeDesktopShot(taskId, request);
+            refreshTimeline?.();
           },
         },
       } : {}),

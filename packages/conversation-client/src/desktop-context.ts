@@ -39,7 +39,8 @@ interface DesktopContextBridge {
   items?: () => Promise<unknown>;
   collectSelection?: () => Promise<unknown>;
   pickFiles?: () => Promise<unknown>;
-  recentScreenshots?: (count: number) => Promise<unknown>;
+  /** A count, or a count and an age. A shell from before the age was understood refuses the second, as it should. */
+  recentScreenshots?: (asked: number | { count: number; withinMs: number }) => Promise<unknown>;
   adoptFiles?: (files: readonly File[]) => Promise<unknown>;
   preview?: (handle: string) => Promise<unknown>;
   attach?: (handle: string) => Promise<unknown>;
@@ -47,7 +48,7 @@ interface DesktopContextBridge {
   release?: (handle: string) => Promise<unknown>;
   targets?: () => Promise<unknown>;
   captureRegion?: (request: RegionCaptureRequest) => Promise<unknown>;
-  pickRegion?: () => Promise<unknown>;
+  pickRegion?: (shotId?: string) => Promise<unknown>;
   stop?: () => Promise<unknown>;
   onCollected?: (callback: (payload: unknown) => void) => unknown;
   onChanged?: (callback: (payload: unknown) => void) => unknown;
@@ -190,7 +191,7 @@ export function desktopContextClient(scope: unknown = globalThis) {
     items: () => ask(() => bridge.items?.(), readCollection),
     collectSelection: () => ask(() => bridge.collectSelection?.(), readCollection),
     pickFiles: () => ask(() => bridge.pickFiles?.(), readCollection),
-    recentScreenshots: (count: number) => ask(() => bridge.recentScreenshots?.(count), readCollection),
+    recentScreenshots: (count: number, withinMs?: number) => ask(() => bridge.recentScreenshots?.(withinMs === undefined ? count : { count, withinMs }), readCollection),
     adoptFiles: (files: readonly File[]) => ask(() => bridge.adoptFiles?.(files), readCollection),
     preview: (handle: string) => ask(() => bridge.preview?.(handle), readPreview),
     attach: (handle: string) => ask(() => bridge.attach?.(handle), readFile),
@@ -198,7 +199,7 @@ export function desktopContextClient(scope: unknown = globalThis) {
     release: (handle: string) => ask(() => bridge.release?.(handle), readNothing),
     targets: () => ask(() => bridge.targets?.(), readTargets),
     captureRegion: (request: RegionCaptureRequest) => ask(() => bridge.captureRegion?.(request), readCollection),
-    pickRegion: () => ask(() => bridge.pickRegion?.(), readCollection),
+    pickRegion: (shotId?: string) => ask(() => bridge.pickRegion?.(shotId), readCollection),
     stop: () => ask(() => bridge.stop?.(), readNothing),
     /** What the summon key brought in, or why nothing came. */
     onCollected: (heard: (answer: ContextAnswer<{ collection: DesktopCollection }>) => void) =>

@@ -5427,14 +5427,14 @@ function BoardWidgetView({ props, state, onAction }: RendererProps): ReactElemen
               : typeof state?.actionMessage === "string" ? <p role="status" data-board-status={String(state.actionTone ?? "")}>{state.actionMessage}</p> : null}
         <div role="list" aria-label={title} style={{ display: "grid", gridAutoColumns: "minmax(220px, 1fr)", gridAutoFlow: "column", gap: "var(--cc-space-sm)", minWidth: 0, paddingBlock: "var(--cc-space-xs)" }}>
           {board.columns.map((column) => (
-            <section key={column.id} data-board-column={column.id} aria-label={`${column.title}, ${String(order(column.id).length)} ${t("widgets.board.cards")}`} style={{ minWidth: 0, border: "1px solid var(--cc-border-subtle)", borderRadius: "var(--cc-radius-md)", padding: "var(--cc-space-sm)", background: "var(--cc-surface-raised)" }}>
-              <h3 style={{ margin: "0 0 var(--cc-space-sm)", fontSize: "var(--cc-font-size-sm)" }}>{column.title}<span aria-hidden="true"> · {String(order(column.id).length)}{column.limit === undefined ? "" : ` / ${String(column.limit)}`}</span></h3>
+            <section key={column.id} data-board-column={column.id} aria-label={`${column.title}, ${String(order(column.id).length)} ${t("widgets.board.cards")}`} style={{ minWidth: 0, border: "1px solid var(--cc-border)", borderRadius: "var(--cc-radius-card)", padding: "var(--cc-space-sm)", background: "var(--cc-card)" }}>
+              <h3 style={{ margin: "0 0 var(--cc-space-sm)", fontSize: "var(--cc-text-body-sm)" }}>{column.title}<span aria-hidden="true"> · {String(order(column.id).length)}{column.limit === undefined ? "" : ` / ${String(column.limit)}`}</span></h3>
               <div style={{ display: "grid", gap: "var(--cc-space-xs)" }}>
                 {order(column.id).map((cardId, index) => {
                   const card = board.cards.find((entry) => entry.id === cardId);
                   if (card === undefined) return null;
                   const selected = boardState.selectedCardId === card.id;
-                  return <article key={card.id} data-board-position={index} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: "var(--cc-space-xs)", border: "1px solid var(--cc-border-subtle)", borderRadius: "var(--cc-radius-sm)", padding: "var(--cc-space-xs)", background: "var(--cc-surface)", outline: selected ? "2px solid var(--cc-focus)" : undefined }}>
+                  return <article key={card.id} data-board-position={index} style={{ display: "grid", gridTemplateColumns: "minmax(0, 1fr) auto", gap: "var(--cc-space-xs)", border: "1px solid var(--cc-border)", borderRadius: "var(--cc-radius-button)", padding: "var(--cc-space-xs)", background: "var(--cc-elevated)", outline: selected ? "2px solid var(--cc-focus)" : undefined }}>
                     <div ref={(element) => { if (element === null) cardNodes.current.delete(card.id); else cardNodes.current.set(card.id, element); }} role="group" data-board-card={card.id} tabIndex={selected || boardState.selectedCardId === undefined && firstCardId === card.id ? 0 : -1} aria-label={`${card.title}, ${column.title}`} onFocus={() => setBoardState({ ...boardState, selectedCardId: card.id })}
                       onKeyDown={(event) => {
                         // Escape always puts a picked-up card back, even while the node holds a move that is not settled yet.
@@ -5456,7 +5456,7 @@ function BoardWidgetView({ props, state, onAction }: RendererProps): ReactElemen
                       <strong>{card.title}</strong>
                       {card.description !== undefined && <p style={{ margin: "var(--cc-space-xs) 0 0" }}>{card.description}</p>}
                       {card.assignee !== undefined && <p style={{ margin: "var(--cc-space-xs) 0 0" }}>{t("widgets.board.assignee")}: {card.assignee}</p>}
-                      {card.labels.length > 0 && <ul aria-label={t("widgets.board.labels")} style={{ display: "flex", flexWrap: "wrap", gap: "var(--cc-space-xs)", listStyle: "none", padding: 0, margin: "var(--cc-space-xs) 0 0" }}>{card.labels.map((label, labelIndex) => <li key={`${label.text}-${String(labelIndex)}`} data-tone={label.tone ?? "neutral"} style={{ border: "1px solid var(--cc-border-subtle)", borderRadius: "999px", paddingInline: "var(--cc-space-xs)" }}>{label.text}<span className="cc-sr-only"> — {t(`widgets.board.tone.${label.tone ?? "neutral"}` as MessageKey)}</span></li>)}</ul>}
+                      {card.labels.length > 0 && <ul aria-label={t("widgets.board.labels")} style={{ display: "flex", flexWrap: "wrap", gap: "var(--cc-space-xs)", listStyle: "none", padding: 0, margin: "var(--cc-space-xs) 0 0" }}>{card.labels.map((label, labelIndex) => <li key={`${label.text}-${String(labelIndex)}`} data-tone={label.tone ?? "neutral"} style={{ border: "1px solid var(--cc-border)", borderRadius: "999px", paddingInline: "var(--cc-space-xs)" }}>{label.text}<span className="cc-sr-only"> — {t(`widgets.board.tone.${label.tone ?? "neutral"}` as MessageKey)}</span></li>)}</ul>}
                     </div>
                     <button type="button" className="cc-icon-btn" aria-label={`${t("widgets.board.dragHandle")}: ${card.title}`} data-board-drag-handle={card.id} style={{ minWidth: 44, minHeight: 44, touchAction: "none", cursor: "grab" }} disabled={pending !== undefined}
                       onPointerDown={(event) => {

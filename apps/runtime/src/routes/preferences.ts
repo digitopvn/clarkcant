@@ -1,6 +1,6 @@
 import {
-  CODING_AGENT_POSTURE_PREFERENCE, MAP_TILE_POLICY_PREFERENCE, MEMORY_LEARNING_PREFERENCE, accentPreferenceSchema, isPersonOnlyRoute, machineSurfaceOf, parseThemeRef,
-  personOnlyRefusal, turnOriginSchema, type Instant,
+  CODING_AGENT_POSTURE_PREFERENCE, MAP_TILE_POLICY_PREFERENCE, accentPreferenceSchema, isPersonOnlyRoute, machineSurfaceOf, parseThemeRef,
+  personOnlyRefusal, turnOriginSchema, type Instant, type RegisteredPreference,
 } from "@clarkcant/contracts";
 import { CLARK_THEME, customizedTheme, themeDrawProblem } from "@clarkcant/design-tokens";
 import {
@@ -19,6 +19,7 @@ import { recentEvents } from "@clarkcant/storage";
 import { writeMapTilePolicy } from "../application/map-tile-policy.ts";
 import { readAppearanceCustomization, readThemeRegistry, resolveAppearance, resolveThemeRef, themeRegistryDeps, type ThemeServices } from "../application/themes.ts";
 import { projectPolicyPreference, undoPolicyPreference, writePolicyPreference } from "../autonomy-settings.ts";
+import { codingAgentPosture } from "../coding-agents/host.ts";
 import { commandIsolation } from "../execution-scope.ts";
 import { nodeWork } from "../work-supervisor.ts";
 import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, readJson } from "./http.ts";
@@ -62,11 +63,9 @@ export function handlePreferenceRoutes(deps: PreferenceRouteDeps): GatewayRespon
   const { request, segments, at } = deps;
   const { runtime } = deps.services;
 
-  // How much a coding agent may touch, and whether Clark keeps what the person says, are theirs to set or undo
-  // (`isPersonOnlyRoute`). The relays and MCP refuse
-  // it before it gets here; a request a machine surface marked is refused here too, so no surface has to remember.
-  const surface = segments[0] === "preferences" && (segments[1] === CODING_AGENT_POSTURE_PREFERENCE || segments[1] === MEMORY_LEARNING_PREFERENCE)
-    ? machineSurfaceOf(request.headers[SURFACE_HEADER]) : undefined;
+  // A setting that widens what Clark may do is the person's to set or undo (`isPersonOnlyRoute`). The relays and MCP
+  // refuse it before it gets here; a request a machine surface marked is refused here too, so no surface has to remember.
+  const surface = segments[0] === "preferences" ? machineSurfaceOf(request.headers[SURFACE_HEADER]) : undefined;
   if (surface !== undefined && isPersonOnlyRoute(request.method, request.path)) {
     const refusal = personOnlyRefusal(surface, request.method, request.path);
     return fail(403, refusal.code, refusal.message, { surface: refusal.surface });
@@ -75,6 +74,16 @@ export function handlePreferenceRoutes(deps: PreferenceRouteDeps): GatewayRespon
   // `at` answers a plain string; a preference write is stamped with a branded instant, and the
   // gateway's own clock is the one every other write on this path already uses.
   const preferenceDeps = { db: runtime.db, now: () => at() as Instant };
+  /*
+   * How much a coding agent may touch is answered as the next run will take it. What something other than the owner's
+   * settings stored, or a build that knew another choice, counts as the least there is, and the registry would show
+   * the stored value or the default instead: full access, over a run that does not get it.
+   */
+  const asTaken = (preference: RegisteredPreference): RegisteredPreference => {
+    if (preference.key !== CODING_AGENT_POSTURE_PREFERENCE) return preference;
+    const value = codingAgentPosture({ runtime, now: preferenceDeps.now });
+    return value === preference.value ? preference : { ...preference, value, isDefault: false };
+  };
 
   /*
    * The registered preferences, their current values, and when each change takes effect.
@@ -107,7 +116,7 @@ export function handlePreferenceRoutes(deps: PreferenceRouteDeps): GatewayRespon
       preferences: stored.map((preference) =>
         preference.key === EXECUTION_POLICY_PREFERENCE_KEY
           ? policy
-          : projectPolicyPreference(policy, preference),
+          : projectPolicyPreference(policy, asTaken(preference)),
       ),
     });
   }
@@ -240,7 +249,7 @@ export function handlePreferenceRoutes(deps: PreferenceRouteDeps): GatewayRespon
     }
     // A raised limit applies to what is already waiting, not only to the next request.
     if (requested === "execution.backgroundLimit") nodeWork().refill();
-    return json(200, { preference: outcome.preference });
+    return json(200, { preference: asTaken(outcome.preference) });
   }
 
   if (
@@ -265,7 +274,7 @@ export function handlePreferenceRoutes(deps: PreferenceRouteDeps): GatewayRespon
     if (!outcome.ok) return fail(404, outcome.code, outcome.message);
     // `undone: false` travels as a success, because a key nobody has written has nothing to undo:
     // reporting a change that did not happen would be worse than reporting that there was none.
-    return json(200, outcome);
+    return json(200, { ...outcome, preference: asTaken(outcome.preference) });
   }
 
   return undefined;

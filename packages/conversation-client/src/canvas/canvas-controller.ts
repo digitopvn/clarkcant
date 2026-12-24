@@ -27,14 +27,15 @@ import {
   type VisibleScene,
   type WorkspaceApi,
 } from "../workspace/index.ts";
-import { freePlace, tidyLayout } from "./auto-layout.ts";
+import { COMPOSED } from "../saved-tools/newest-composed.ts";
+import { LAYOUT_GAP, freePlace, tidyLayout } from "./auto-layout.ts";
 import type { CanvasIntent } from "./canvas-intent.ts";
 import { readVisits, withVisit, writeVisits } from "./canvas-recents.ts";
 import { thingKey, type CanvasResult, type CanvasThing } from "./canvas-results.ts";
 import { isBeside, readNotes, shownItems, writeNotes, type CanvasSheet, type CanvasSpace, type CanvasState } from "./canvas-state.ts";
 import { boundsOf, clampZoom, fitCamera, rectOf, revealCamera, zoomAbout, type Camera } from "./geometry.ts";
 import { groupBoxes } from "./group-boxes.ts";
-import { groupTitle, itemTitle, recallCandidates } from "./item-names.ts";
+import { firstWords, groupTitle, itemTitle, recallCandidates } from "./item-names.ts";
 import { chooseLive } from "./live-budget.ts";
 import { readingRuns } from "./reading-runs.ts";
 import { inOrder, selectFromWords } from "./selection.ts";
@@ -81,6 +82,8 @@ export interface CanvasControllerDeps {
   latestResult: () => CanvasResult | undefined;
   /** The item whose widget the keyboard is in now. */
   held?: () => string | undefined;
+  /** Whether chat and canvas share this screen until the person says otherwise, where there is room for both. */
+  sideBySide?: boolean;
   now?: () => Date;
 }
 
@@ -124,7 +127,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     // What the node last said, so a canvas that is off is not offered for a moment on every load.
     offered: read(device, KEY.off) !== "true",
     open: false,
-    place: read(device, KEY.place) === "beside" ? "beside" : "instead",
+    place: (read(device, KEY.place) ?? (deps.sideBySide === true ? "beside" : "instead")) === "beside" ? "beside" : "instead",
     roomy: false,
     inChat: new Set(),
     space: read(tab, KEY.space) === "list" ? "list" : "map",
@@ -208,9 +211,9 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     return (scene()?.items ?? []).filter((item) => wanted.has(item.itemId));
   };
 
-  function say(key: MessageKey, values: Readonly<Record<string, string | number>> = {}, undoable = false): string {
+  function say(key: MessageKey, values: Readonly<Record<string, string | number>> = {}, undoable = false, failed = false): string {
     const text = fill(t(key), values);
-    set({ said: { text, count: (state.said?.count ?? 0) + 1, undoable } });
+    set({ said: { text, count: (state.said?.count ?? 0) + 1, undoable, failed } });
     return text;
   }
 
@@ -543,7 +546,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
 
   /* ---------------------------------- items ---------------------------------- */
 
-  function add(target: SceneTarget, size: SceneSize, extra: { title?: string; note?: string } = {}): SceneItemId | undefined {
+  function add(target: SceneTarget, size: SceneSize, extra: { title?: string; note?: string } = {}, near: ScenePoint = camera()): SceneItemId | undefined {
     const current = scene();
     if (current === null) return undefined;
     if (current.items.length >= WORKSPACE_LIMITS.itemsPerScene) {
@@ -552,7 +555,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     }
     const itemId = newSceneItemId();
     const as = sizeAt(size);
-    const spot = placeAt(freePlace(as, camera(), current.items));
+    const spot = placeAt(freePlace(as, near, current.items));
     if (!edit({ type: "item.add", itemId, target, position: spot, size: as, ...extra }).ok) return undefined;
     canUndo({ kind: "edit", run: () => itemOf(nowId(itemId)) !== undefined && edit({ type: "item.remove", itemId: nowId(itemId) }).ok });
     visit(itemId);
@@ -598,8 +601,18 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     if (item !== undefined) askFocus(item.itemId);
   }
 
-  function addNote(): void {
-    const itemId = add({ kind: "note" }, NOTE_SIZE);
+  /** A note to write in now: in front of the person, or right beside the item it is about and named after it. */
+  function addNote(about?: string): void {
+    const item = itemOf(about);
+    const itemId =
+      item === undefined
+        ? add({ kind: "note" }, NOTE_SIZE)
+        : add(
+            { kind: "note" },
+            NOTE_SIZE,
+            { title: fill(t("canvas.note.about"), { title: firstWords(named(item)) }) },
+            { x: item.position.x + item.size.width + LAYOUT_GAP + NOTE_SIZE.width / 2, y: item.position.y + NOTE_SIZE.height / 2 },
+          );
     if (itemId === undefined) return;
     // A list has no place to write in, so there the note opens on its own.
     if (state.space === "list") focus(itemId);
@@ -623,7 +636,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     if (!isBeside(state) || state.inChat.has(instanceId)) return;
     const shownAlone = itemOf(state.store?.view.focusItemId)?.target;
     if (shownAlone?.kind === "widget" && shownAlone.instanceId === instanceId) store?.setView({ focusItemId: null });
-    set({ inChat: new Set(state.inChat).add(instanceId) });
+    set({ inChat: new Set(state.inChat).add(instanceId), ...(state.said?.failed === true ? { said: undefined } : {}) });
   }
 
   function bringBack(instanceId: string): void {
@@ -922,9 +935,16 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         focus(item.itemId);
         return say("canvas.said.focused", { title: named(item) });
       }
+      case "canvas.remove": {
+        // Ids the node has just checked. One this screen does not hold yet is not quietly left out.
+        const asked = intent.canvasItemIds ?? [];
+        if (asked.length === 0 || asked.some((itemId) => itemOf(itemId) === undefined)) return nothing("canvas.problem.notFound");
+        if (!remove(asked)) return nothing("canvas.problem.notFound");
+        return state.said?.text;
+      }
       case "canvas.select": {
-        const chosen = selectFromWords(intent.canvasQuery ?? "", order(), candidates());
-        if (chosen === undefined) return nothing("canvas.problem.notFound");
+        const chosen = intent.canvasItemIds !== undefined ? intent.canvasItemIds.filter((itemId) => itemOf(itemId) !== undefined) : selectFromWords(intent.canvasQuery ?? "", order(), candidates());
+        if (chosen === undefined || chosen.length === 0) return nothing("canvas.problem.notFound");
         if (state.store?.view.focusItemId != null) store?.setView({ focusItemId: null });
         select(chosen, { bulk: true });
         if (state.space === "map") look(cameraOnAll(shown().map((item) => item.itemId)));
@@ -939,7 +959,7 @@ export function createCanvasController(deps: CanvasControllerDeps) {
         arrange();
         return state.said?.text;
       case "canvas.group": {
-        const selection = state.store?.view.selection ?? [];
+        const selection = intent.canvasItemIds ?? state.store?.view.selection ?? [];
         if (selection.length === 0 || !group(selection, { rename: false })) return nothing("canvas.problem.nothingChosen");
         return state.said?.text;
       }
@@ -992,6 +1012,8 @@ export function createCanvasController(deps: CanvasControllerDeps) {
       if (state.roomy !== roomy) set({ roomy });
     },
     showInChat,
+    /** The chat did not take this over, so it goes on here and the canvas says so. */
+    notMoved: (item: SceneItem): void => void say("canvas.problem.notMoved", { title: named(item) }, false, true),
     bringBack,
     beside: (): boolean => isBeside(state),
     /** To a widget of the chat's that is on the canvas already. */
@@ -1097,6 +1119,13 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     presents(conversationId: string | undefined): string | undefined {
       const target = state.open ? itemOf(state.store?.view.focusItemId)?.target : undefined;
       return target?.kind === "widget" && target.conversationId === conversationId ? target.instanceId : undefined;
+    },
+    /** The mini-app shown on its own, or the only thing chosen when that is one: what the person means by "this". */
+    miniApp(): string | undefined {
+      const { focusItemId = null, selection = [] } = state.store?.view ?? {};
+      const item = itemOf(focusItemId ?? (selection.length === 1 ? selection[0] : undefined));
+      const composed = item !== undefined && state.contents.get(item.itemId)?.definitionId === COMPOSED;
+      return state.open && composed && item.target.kind === "widget" ? item.target.instanceId : undefined;
     },
     dispose(): void {
       closed = true;

@@ -8,6 +8,9 @@ import { expect, test, type APIRequestContext, type FrameLocator, type Page } fr
 import { DEFAULT_EXECUTION_POLICY_CONFIG } from "@clarkcant/contracts";
 
 import { startFakeConnector } from "../../../examples/reference-apps/connected-app/dev/fake-connector.mjs";
+import { closePageAfterEach } from "./close-page.ts";
+
+closePageAfterEach();
 
 /**
  * The reference connected app, end to end: a package whose widget and service work on an account the node connects.

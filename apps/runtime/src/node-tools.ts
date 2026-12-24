@@ -15,6 +15,7 @@ import {
   memoryKindSchema,
   memoryScopeSchema,
   orbProfileSchema,
+  sceneItemIdSchema,
   settingsTabSchema,
   type AppIntentDecision,
   type AppIntentLocale,
@@ -39,7 +40,7 @@ import {
   type ExecutionAuditDeps,
   type ExecutionQuestion,
 } from "@clarkcant/core";
-import type { Database } from "@clarkcant/storage";
+import type { Database, GivenNote } from "@clarkcant/storage";
 
 import { attachmentRefFromRecord, readAttachmentBytes } from "./attachments.ts";
 import { fitHead } from "./card-text.ts";
@@ -100,7 +101,7 @@ import { type CodingAgentToolDeps, createCodingAgentTool } from "./coding-agents
 import { type MeshToolDeps, createMeshTools } from "./mesh-tools.ts";
 import { createWorkTools } from "./work-tools.ts";
 import type { HostControlAcks } from "./host-control-acks.ts";
-import { canvasOffRefusal, canvasOffered, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
+import { canvasDirectory, canvasItemGone, canvasOffRefusal, canvasOffered, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
 import { checkThemeChoice } from "./application/appearance-intents.ts";
 import { savedToolTargetsOf } from "./application/saved-tool-intents.ts";
 import { createSearchFilesTool } from "./search-files-tool.ts";
@@ -199,6 +200,7 @@ export function createNodeTools(input: {
     /** Which node this is and the owner's message this turn answers: a note must rest on their words, not on Clark's. */
     nodeId: string;
     userMessageId: () => string | undefined;
+    given?: ((notes: readonly GivenNote[]) => void) | undefined;
   };
   /**
    * Where a question's id comes from.
@@ -552,6 +554,11 @@ export function controlAppRefusalSay(kind: string, issues: readonly string[]): s
 const NO_ACTIVE_HOST_SURFACE_SAY =
   "Không có màn hình nào đang mở phiên trò chuyện này để tôi thực hiện lệnh, nên tôi chưa làm gì cả.";
 
+/** What to do with the list of what is on the canvas, said after it. */
+const CANVAS_CHOICE_SAY =
+  "If the person can only mean one of these, call control_app again with kind canvas.focus and its canvasItemId. " +
+  "If two or more could be meant, name them and ask which one. If none fits, say so.";
+
 const DEFERRED_SAY =
   "Lệnh đã được gửi kèm câu trả lời này; màn hình sẽ thực hiện khi nhận được, nên tôi chưa xác nhận được là nó đã chạy.";
 
@@ -635,8 +642,13 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           type: "string",
           description:
             "For kind \"canvas.focus\", what to go to in the person's own words, such as \"ảnh hồi nãy\" or " +
-            "\"budget table\"; refused when nothing on the canvas matches. Required for \"canvas.select\": what to select, " +
+            "\"budget table\". When the words do not settle which one, nothing moves and the answer lists what is on the canvas. Required for \"canvas.select\": what to select, " +
             "such as \"tất cả ảnh\" or the numbers shown beside the items, \"2 đến 5 trừ 3\".",
+        },
+        canvasItemId: {
+          type: "string",
+          description:
+            "Only for kind \"canvas.focus\": the canvasItemId of an item the canvas list named, to go to exactly that one.",
         },
         canvasPlace: {
           type: "string",
@@ -721,6 +733,7 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     ...(kind === "appearance.set-theme" && typeof params.theme === "string" && params.theme.trim() !== ""
       ? { themeRef: BUILTIN_CLARK_THEME_REF }
       : {}),
+    ...(kind === "canvas.focus" && sceneItemIdSchema.safeParse(params.canvasItemId).success ? { canvasItemId: params.canvasItemId } : {}),
     ...((kind === "canvas.focus" || kind === "canvas.select") && typeof params.canvasQuery === "string" && params.canvasQuery.trim() !== ""
       ? { canvasQuery: params.canvasQuery.trim().slice(0, 200) }
       : {}),
@@ -753,8 +766,13 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     return { status: "refused", reason: "unsupported", say: canvasOffRefusal(locale) };
   }
   if (intent.kind === "canvas.focus") {
-    const found = resolveCanvasFocus(canvas, intent, locale);
-    if (!found.ok) return { status: "refused", reason: "unsupported", say: found.say };
+    // An id that is not one is an item that is not there, never "wherever the screen is now".
+    const invented = intent.canvasItemId === undefined && typeof params.canvasItemId === "string" && params.canvasItemId.trim() !== "";
+    const found = invented ? { ok: false as const, say: canvasItemGone(locale), unsettled: true } : resolveCanvasFocus(canvas, intent, locale);
+    if (!found.ok) {
+      const list = found.unsettled === true ? canvasDirectory(canvas, intent.canvasQuery) : undefined;
+      return { status: "refused", reason: "unsupported", say: list === undefined ? found.say : `${found.say}\n${list}\n${CANVAS_CHOICE_SAY}` };
+    }
     ({ intent, readBack } = found);
   }
   if (intent.kind === "tools.open" && typeof params.savedTool === "string" && params.savedTool.trim() !== "") {
@@ -1607,6 +1625,8 @@ export function createRememberTool(input: {
   newId: (prefix: string) => string;
   nodeId: string;
   userMessageId: () => string | undefined;
+  /** The session that called holds these notes' words from now on. */
+  given?: ((notes: readonly GivenNote[]) => void) | undefined;
 }): ToolDefinition {
   const deps: MemoryDeps = { db: input.db, now: input.now, newId: input.newId };
   return {
@@ -1663,6 +1683,7 @@ export function createRememberTool(input: {
         saidAt: said.saidAt,
       });
       if ("refused" in outcome) return { text: `Could not remember it: ${outcome.refused}` };
+      input.given?.([outcome]);
       return { text: `Remembered (${outcome.kind}): ${outcome.text}` };
     },
   };

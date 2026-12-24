@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { GatewayClient } from "../src/api.ts";
 import { LocaleProvider } from "../src/i18n/locale-context.tsx";
 import { CATALOGS } from "../src/i18n/messages.ts";
-import { VoiceOverlay, VoiceReviewOutcome, WAVEFORM_BARS, foldTranscriptUpdate, waveformBars } from "../src/VoiceOverlay.tsx";
+import { VoiceOverlay, VoiceReviewOutcome, WAVEFORM_BARS, foldTranscriptUpdate, isLive, waveformBars } from "../src/VoiceOverlay.tsx";
 import { rmsLevel, type VoiceTranscriptUpdate } from "../src/voice-session.ts";
 
 it.each(["en", "vi"] as const)("shows the selected project and describes one read-only lookup in %s", (locale) => {
@@ -27,6 +27,11 @@ it.each(["en", "vi"] as const)("shows the selected project and describes one rea
   expect(markup).not.toContain(selection.projectId);
   expect(markup).not.toContain(selection.revision);
   expect(markup).not.toContain("data-voice-attachments");
+});
+
+it("has a voice conversation while its session is there, not because its view is open", () => {
+  for (const state of ["connecting", "listening", "thinking", "speaking", "reconnecting"] as const) expect(isLive(state), state).toBe(true);
+  for (const state of ["idle", "ended", "failed"] as const) expect(isLive(state), state).toBe(false);
 });
 
 it("does not offer to change reply sound before the audio session can apply it", () => {

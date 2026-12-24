@@ -18,7 +18,7 @@ import { getTask, latestMessages, messageById } from "@clarkcant/storage";
 import { personTextOf } from "./browser-task-tool.ts";
 import { heldRevision } from "./delegated-inputs.ts";
 import { ownerHostText } from "./host-text.ts";
-import { aboutTask } from "./machine-names.ts";
+import { workOf } from "./machine-names.ts";
 import { placementOf, placementsIn, reconcileTask } from "./mesh-reconcile.ts";
 import { type MeshClient, type MeshServices, knownMachines, ownerMeshTexts, placeTask } from "./mesh-tasks.ts";
 import { asksToStop, machineNamed, machinesGivenAsPlace, namesMachine } from "./mesh-words.ts";
@@ -63,6 +63,7 @@ export function createMeshTools(deps: MeshToolDeps): ToolDefinition[] {
         "or the ability it needs may be on another one. The node picks the machine and says why; a task this machine can do stays " +
         "here unless the person named another. Pass `machine` only as the person said it. Folders and repositories are absolute " +
         "paths on the machine that has them; ask the person when you do not know them. Files are sent only after the person agrees. " +
+        "Pictures for a README are put in a draft in a copy of its own there, not previewed and without Undo; say so. " +
         "Pass keepHere when they said their files must not leave this machine. If it is refused, tell them the reason as given; " +
         "do not try another machine they did not name.",
       promptSnippet: "run_on_machine — run a task on a paired machine the person names, or on the one that has the data",
@@ -166,6 +167,8 @@ async function run(deps: MeshToolDeps, params: Record<string, unknown>): Promise
   }
   const files = readFiles(services, conversationId, params);
   if (!files.ok) return refuse(files.why);
+  // Work for a README stops at a draft, and it is known by its goal.
+  if (files.inputs.length > 0 && /readme/iu.test(asked) && !/readme/iu.test(goal)) return refuse("The person asked about their README. Say README.md in the goal.");
 
   const request = meshTaskRequestSchema.safeParse({
     conversationId,
@@ -256,7 +259,7 @@ function stopThere(deps: MeshToolDeps, shown: readonly TaskPlacement[]): { text:
   const outcome = stopTaskForPerson(services, now, one.taskId);
   if (!outcome.ok) return { text: `Nothing was stopped: how it ended is not known. ${one.sentence}` };
   const { tasks } = ownerHostText(services.runtime);
-  const about = aboutTask(services.runtime, one.taskId);
+  const about = workOf(services.runtime.db, one.taskId);
   return { text: outcome.confirmed ? tasks.stopped(about) : tasks.stopRequested(about) };
 }
 

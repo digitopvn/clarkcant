@@ -21,6 +21,8 @@ import { PackageReachChange } from "../package-reach-change.tsx";
 import { UnreadListingFieldsNote } from "../unread-listing-fields.tsx";
 import { useLocaleState, useT } from "../i18n/locale-context.tsx";
 import { nodeViewRefusalText } from "../node-view-refusal.ts";
+import { useScreenShape } from "../workspace/projection/screen-shape.ts";
+import { NotShownHere, heldBack, notShown } from "../workspace/projection/shown-in-full.tsx";
 import {
   UNAVAILABLE_KEYS,
   canOpenOtherConversation,
@@ -65,6 +67,8 @@ export interface InboxPanelProps {
    * a control that looks usable before its action exists is the thing the design forbids.
    */
   onOpenConversation?: (conversationId: string) => void;
+  /** The person asked for a conversation, this one or another: whatever lies over it on this screen makes way. */
+  onShowConversation?: () => void;
   /** Something in the inbox changed, so the header mark should read again now rather than at its next tick. */
   onChanged: () => void;
   /**
@@ -149,6 +153,7 @@ export function InboxPanel({
   conversationId,
   onTimeline,
   onOpenConversation,
+  onShowConversation,
   onChanged,
   switchGuard,
   onAskClark,
@@ -160,6 +165,9 @@ export function InboxPanel({
   onTargetShown,
 }: InboxPanelProps): ReactElement | null {
   const t = useT();
+  const shape = useScreenShape();
+  /** This screen does not show all of what a yes would cover, so it does not offer one. */
+  const held = (item: WaitingItem): boolean => heldBack(shape, notShown(item));
   const categoryLabels = effectCategoryLabels(t);
   const { locale } = useLocaleState();
   const [load, setLoad] = useState<Load>({ state: "loading" });
@@ -817,6 +825,7 @@ export function InboxPanel({
           data-inbox-open-conversation={targetId}
           disabled={blocked}
           onClick={() => {
+            onShowConversation?.();
             if (isCurrent) onClose();
             else onOpenConversation?.(targetId);
           }}
@@ -1236,23 +1245,28 @@ export function InboxPanel({
                                 {t("inbox.command.note")}
                                 {left === undefined ? "" : ` · ${left}`}
                               </p>
-                              <StandingAnswerNote digest={item.operationDigest} />
+                              <NotShownHere missing={notShown(item)} />
+                              {!held(item) && <StandingAnswerNote digest={item.operationDigest} />}
                               <div className="cc-card-actions">
-                                <button
-                                  type="button"
-                                  className="cc-action"
-                                  data-emphasis="primary"
-                                  data-inbox-approve={item.approvalId}
-                                  disabled={busy !== undefined}
-                                  onClick={() => decideCommand(item, "granted")}
-                                >
-                                  {running ? t("inbox.command.running") : t("inbox.command.approve")}
-                                </button>
-                                <StandingAnswerButton
-                                  digest={item.operationDigest}
-                                  disabled={busy !== undefined}
-                                  onAnswer={(standing) => decideCommand(item, "granted", standing)}
-                                />
+                                {!held(item) && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="cc-action"
+                                      data-emphasis="primary"
+                                      data-inbox-approve={item.approvalId}
+                                      disabled={busy !== undefined}
+                                      onClick={() => decideCommand(item, "granted")}
+                                    >
+                                      {running ? t("inbox.command.running") : t("inbox.command.approve")}
+                                    </button>
+                                    <StandingAnswerButton
+                                      digest={item.operationDigest}
+                                      disabled={busy !== undefined}
+                                      onAnswer={(standing) => decideCommand(item, "granted", standing)}
+                                    />
+                                  </>
+                                )}
                                 <button
                                   type="button"
                                   className="cc-action"
@@ -1340,17 +1354,20 @@ export function InboxPanel({
                                   {t("inbox.capability.version").replace("{version}", item.version)}
                                 </p>
                               </details>
+                              <NotShownHere missing={notShown(item)} />
                               <div className="cc-card-actions">
-                                <button
-                                  type="button"
-                                  className="cc-action"
-                                  data-emphasis="primary"
-                                  data-inbox-install-approve={item.approvalId}
-                                  disabled={busy !== undefined}
-                                  onClick={() => decideInstall(item, "granted")}
-                                >
-                                  {running ? t("inbox.install.installing") : t("inbox.install.approve")}
-                                </button>
+                                {!held(item) && (
+                                  <button
+                                    type="button"
+                                    className="cc-action"
+                                    data-emphasis="primary"
+                                    data-inbox-install-approve={item.approvalId}
+                                    disabled={busy !== undefined}
+                                    onClick={() => decideInstall(item, "granted")}
+                                  >
+                                    {running ? t("inbox.install.installing") : t("inbox.install.approve")}
+                                  </button>
+                                )}
                                 <button
                                   type="button"
                                   className="cc-action"
@@ -1385,23 +1402,28 @@ export function InboxPanel({
                                 {t("inbox.task.note")}
                                 {left === undefined ? "" : ` · ${left}`}
                               </p>
-                              <StandingAnswerNote digest={item.operationDigest} />
+                              <NotShownHere missing={notShown(item)} />
+                              {!held(item) && <StandingAnswerNote digest={item.operationDigest} />}
                               <div className="cc-card-actions">
-                                <button
-                                  type="button"
-                                  className="cc-action"
-                                  data-emphasis="primary"
-                                  data-inbox-approve={item.approvalId}
-                                  disabled={busy !== undefined}
-                                  onClick={() => decideTask(item, "granted")}
-                                >
-                                  {running ? t("inbox.task.running") : t("inbox.task.approve")}
-                                </button>
-                                <StandingAnswerButton
-                                  digest={item.operationDigest}
-                                  disabled={busy !== undefined}
-                                  onAnswer={(standing) => decideTask(item, "granted", standing)}
-                                />
+                                {!held(item) && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      className="cc-action"
+                                      data-emphasis="primary"
+                                      data-inbox-approve={item.approvalId}
+                                      disabled={busy !== undefined}
+                                      onClick={() => decideTask(item, "granted")}
+                                    >
+                                      {running ? t("inbox.task.running") : t("inbox.task.approve")}
+                                    </button>
+                                    <StandingAnswerButton
+                                      digest={item.operationDigest}
+                                      disabled={busy !== undefined}
+                                      onAnswer={(standing) => decideTask(item, "granted", standing)}
+                                    />
+                                  </>
+                                )}
                                 <button
                                   type="button"
                                   className="cc-action"

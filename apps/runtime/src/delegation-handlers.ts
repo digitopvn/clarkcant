@@ -19,6 +19,7 @@ import {
   settleUndelivered,
   startHandedOver,
 } from "./delegation.ts";
+import { PEER_ANSWERS } from "./peer-answers.ts";
 import type { DeadLetter } from "./peer-transport.ts";
 import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { arrivalRefusal, meshReadinessDepsOf } from "./mesh-readiness.ts";
@@ -265,11 +266,12 @@ export function settleUndeliveredTasks(services: NodeServices, now: () => Instan
 }
 
 /**
- * Settle the task a result was for, when the peer that ran it gave up delivering the result and skipped it.
+ * Settle the task a result was for, when the peer that ran it gave up delivering the result and skipped it, or is no
+ * longer paired with this node and so will not send one.
  *
  * Without it the task waits for an answer that never comes.
  */
-export function settleLostResults(services: NodeServices, now: () => Instant): (lost: { peerNodeId: string; taskId: string }) => boolean {
+export function settleLostResults(services: NodeServices, now: () => Instant): (lost: { peerNodeId: string; taskId: string; unpaired?: true }) => boolean {
   return (lost) => {
     const { runtime, conductor } = services;
     const settled = settleLostResult(
@@ -296,15 +298,13 @@ export function answerApprovalDecision(
     const deps: DelegationDeps = { db: runtime.db, identity: runtime.identity, now, newId: conductor.newId };
     const told =
       decision === "granted"
-        ? reportDelegatedStatus(deps, { taskId, state: "running", message: "chủ của node này đã duyệt" })
+        ? reportDelegatedStatus(deps, { taskId, state: "running", message: "the owner here allowed it" })
         : reportDelegatedOutcome(deps, {
             taskId,
             outcome: "failed",
             ran: false,
             message:
-              decision === "denied"
-                ? "chủ máy đã từ chối việc cần duyệt, nên không có gì được chạy"
-                : "yêu cầu duyệt đã hết hạn mà chủ máy chưa quyết định, nên không có gì được chạy",
+              decision === "denied" ? PEER_ANSWERS.declined : PEER_ANSWERS.undecided,
           });
     if (told) services.peerDelivery?.kick();
   };

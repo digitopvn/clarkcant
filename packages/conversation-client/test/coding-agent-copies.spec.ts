@@ -66,7 +66,7 @@ describe("the copies agents worked in, in Settings", () => {
   it("names everything that would be lost, and what stays, before a copy holding work is removed", () => {
     const held = copy({ onlyHere: { files: 1, commits: 2, ignored: true } });
     const html = draw(listed(held), { asking: held });
-    for (const words of ["Remove this copy of atlas?", "1 changed file that is nowhere else will be lost.", "Files Git ignores", "stays in the project, on the branch clarkcant/task-one", "can’t be undone", "Keep it", "Remove the copy"]) expect(html).toContain(words);
+    for (const words of ["Remove this copy of atlas?", "1 changed file that is nowhere else will be lost.", "Files a tool makes again", "stays in the project, on the branch clarkcant/task-one", "can’t be undone", "Keep it", "Remove the copy"]) expect(html).toContain(words);
     // Its commits are kept on their branch, so they are not said to be lost.
     expect(html).not.toContain("commits that no branch has");
     expect(html.indexOf("Keep it")).toBeLessThan(html.indexOf(">Remove the copy<"));
@@ -75,6 +75,17 @@ describe("the copies agents worked in, in Settings", () => {
     expect(draw(listed(offBranch), { asking: offBranch })).toContain("2 commits that no branch has will be lost.");
     const unread = without("onlyHere");
     expect(draw(listed(unread), { asking: unread })).toContain("It may hold work that is nowhere else");
+  });
+
+  it("asks about a copy with nothing but files Git ignores, and names them", () => {
+    const held = copy({ onlyHere: { files: 0, commits: 0, ignored: true, ignoredWork: { count: 7, names: ["settings.local.json", "notes/"] } } });
+    const html = draw(listed(held), { asking: held });
+    expect(html).toContain('data-agent-copy-holds="work"');
+    expect(html).not.toContain("Nothing the project doesn’t have");
+    expect(html).toContain("7 files or folders that Git ignores, so no commit has them, will be lost, among them: settings.local.json, notes/.");
+    expect(html).toContain("Files a tool makes again, such as build output, go with it.");
+    const one = copy({ onlyHere: { files: 0, commits: 0, ignored: false, ignoredWork: { count: 1, names: ["notes/"] } } });
+    expect(draw(listed(one), { asking: one }, "vi")).toContain("1 tệp hoặc thư mục Git bỏ qua, nên không commit nào có, sẽ mất: notes/.");
   });
 
   it("drops the question once the copy is no longer the one it was asked about", () => {

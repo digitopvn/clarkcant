@@ -70,5 +70,6 @@ export function interruptedAgentText(db: CoordinationDeps["db"], locale: AppInte
   // A review left nothing to go on from; asking for it again is all there is to say.
   if (task === undefined || codingAgentOf(task)?.review !== undefined) return undefined;
   const run = codingAgentRunForTask(db, taskId);
-  return run && agentTexts(locale).interrupted(goal, run.runtimeName, run.nativeSessionId !== undefined);
+  const text = agentTexts(locale);
+  return run && text.interrupted(goal, run.runtimeName, run.nativeSessionId !== undefined) + text.reached(run.posture);
 }

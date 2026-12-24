@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ClipboardEvent as ReactClipboardEvent, type DragEvent, type ReactElement } from "react";
 
-import { nameForPastedFile, type AttachmentChip } from "./attachments.ts";
+import { nameForPastedFile } from "./attachments.ts";
 import { requestWindowMode } from "./desktop-compact.ts";
 import { useT } from "./i18n/locale-context.tsx";
-import { LocalPhotoEditor, type LocalPhotoDraft, type PhotoHistory } from "./LocalPhotoEditor.tsx";
-import { decodePhotoPng, MAX_INPUT_BYTES } from "./local-photo-png.ts";
+import { LocalPhotoEditor, type LocalPhotoDraft, type PhotoHistories } from "./LocalPhotoEditor.tsx";
+import { MAX_INPUT_BYTES } from "./local-photo-png.ts";
+import { openPicture } from "./local-photo.ts";
 
 const MAX_DRAFTS = 4;
 
@@ -20,7 +21,7 @@ interface Drafts {
 export function useLocalPhotos() {
   const t = useT();
   const [drafts, setDrafts] = useState<Drafts>({ items: [] });
-  const [histories] = useState(() => new WeakMap<AttachmentChip | LocalPhotoDraft, PhotoHistory>());
+  const [histories] = useState((): PhotoHistories => new WeakMap());
   const add = useCallback(async (files: readonly File[], open = true) => {
     if (!files.length) return;
     let valid = files.length <= MAX_DRAFTS &&
@@ -29,7 +30,7 @@ export function useLocalPhotos() {
       // The editor normally validates the PNG. If it cannot open, check before promising recovery.
       const { signal } = new AbortController();
       try {
-        for (const file of files) await decodePhotoPng(await file.arrayBuffer(), signal);
+        for (const file of files) await openPicture(file, signal);
       } catch {
         valid = false;
       }

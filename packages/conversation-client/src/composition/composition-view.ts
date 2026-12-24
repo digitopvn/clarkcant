@@ -19,6 +19,7 @@ import {
   projectPart,
   readCompositionDocument,
   startCompositionDocument,
+  writeDay,
 } from "@clarkcant/contracts";
 
 import type { CompositionResponse } from "../api.ts";
@@ -193,9 +194,9 @@ const STEP_KEYS: Readonly<Record<CompositionEdit["kind"], MessageKey>> = {
 };
 
 /** One step in the person's words: what was changed, by the names they know it by. */
-export function describeSummary(t: Say, summary: EditSummary, spec: CompositionDataSpec): string {
+export function describeSummary(t: Say, summary: EditSummary, spec: CompositionDataSpec, locale?: PartLocale): string {
   const table = spec.tables.find((entry) => entry.key === summary.table);
   const fields = (summary.fields ?? []).map((field) => table?.columns.find((column) => column.key === field)?.label ?? field).join(", ");
   const key = summary.kind === "rank" && summary.name === undefined ? "composition.step.unrank" : STEP_KEYS[summary.kind];
-  return fillMessage(t(key), { name: summary.name ?? table?.label ?? "", table: table?.label ?? "", fields, rows: summary.rows ?? 0 });
+  return fillMessage(t(key), { name: summary.name === undefined ? table?.label ?? "" : locale === undefined ? summary.name : writeDay(summary.name, locale), table: table?.label ?? "", fields, rows: summary.rows ?? 0 });
 }

@@ -3,6 +3,7 @@ import {
   type InboxResponse,
   type InboxSummary,
   type Instant,
+  type LeftOut,
   type MessageRecord,
   type Notice,
   type WaitingItem,
@@ -25,7 +26,8 @@ import { listPendingCapabilityApprovals } from "./application/package-install.ts
 import { QUESTION_TTL_MS, pendingForConversation } from "./interactions.ts";
 import { noticeActionsFor } from "./notice-actions.ts";
 import { noticeReachChange, noticeUnreadFields } from "./package-reach-change.ts";
-import { AGENT_REQUEST_DIGEST } from "./coding-agents/agent-requests.ts";
+import { CUT_MARK } from "./card-text.ts";
+import { AGENT_FILES_DIGEST, AGENT_REQUEST_DIGEST } from "./coding-agents/agent-requests.ts";
 import { askedOnce } from "./isolation-question.ts";
 import { interactionDepsFor } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
@@ -140,12 +142,14 @@ function pendingCommandApprovals(services: InboxServices, now: Instant): Waiting
       if (row === undefined || seen.has(row.approval_id)) continue;
       seen.add(row.approval_id);
       const command = commandOf(block.payload);
+      const cut = command === undefined || command.length > COMMAND_MAX;
       items.push({
         kind: "command-approval",
         approvalId: row.approval_id,
         conversationId: message.conversation_id,
         description: row.operation_description,
-        ...(command === undefined ? {} : { command }),
+        ...(command === undefined ? {} : { command: command.slice(0, COMMAND_MAX) }),
+        ...(cut ? { leftOut: "command" as const } : {}),
         operationDigest: row.operation_digest,
         requestedAt: row.requested_at as Instant,
         expiresAt: row.expires_at as Instant,
@@ -155,12 +159,15 @@ function pendingCommandApprovals(services: InboxServices, now: Instant): Waiting
   return items;
 }
 
+/** The most of a command line the inbox carries. The card in the conversation has all of it. */
+const COMMAND_MAX = 2_000;
+
 /** The command line a card will run, read from its payload, so the decision is made on the words themselves. */
 function commandOf(payload: unknown): string | undefined {
   if (typeof payload !== "string") return undefined;
   try {
     const parsed = JSON.parse(payload) as { command?: unknown };
-    return typeof parsed.command === "string" && parsed.command !== "" ? parsed.command.slice(0, 2000) : undefined;
+    return typeof parsed.command === "string" && parsed.command !== "" ? parsed.command : undefined;
   } catch {
     return undefined;
   }
@@ -201,12 +208,14 @@ function pendingTaskApprovals(services: InboxServices, now: Instant): WaitingIte
   );
   const items: WaitingItem[] = [];
   for (const row of rows) {
+    const leftOut = leftOutOf(row);
     items.push({
       kind: "task-approval",
       approvalId: row.approval_id,
       taskId: row.task_id,
       conversationId: row.conversation_id,
       description: row.operation_description,
+      ...(leftOut === undefined ? {} : { leftOut }),
       operationDigest: row.operation_digest,
       effectCategory: row.effect_category as EffectCategory,
       requestedAt: row.requested_at as Instant,
@@ -214,6 +223,12 @@ function pendingTaskApprovals(services: InboxServices, now: Instant): WaitingIte
     });
   }
   return items;
+}
+
+/** What the question of a task leaves out: the writes an agent only names, or the end of a sentence that was cut to fit. */
+function leftOutOf(row: Pick<TaskApprovalRow, "operation_digest" | "operation_description">): LeftOut | undefined {
+  if (row.operation_digest.startsWith(AGENT_FILES_DIGEST)) return "changes";
+  return row.operation_description.includes(CUT_MARK) ? "description" : undefined;
 }
 
 /** Questions the agent is waiting on, in conversations that asked one recently enough for it to still be open. */

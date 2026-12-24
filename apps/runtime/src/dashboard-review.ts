@@ -6,11 +6,13 @@ import { taskSummaryCardSchema, type WebsiteReview } from "@clarkcant/contracts"
 import type { Database } from "@clarkcant/storage";
 import { z } from "zod";
 
+import { markShotDelivered, setOperatorHandback, shotDeliveredBy } from "./capture-sources.ts";
 import { tryRecordNodeNotice } from "./notices.ts";
 import { verifyProject } from "./project-finder.ts";
 import { lookupPublicWebsite, stillCurrentWebsite } from "./project-website.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
+import { recordShotTaken } from "./shot-measurements.ts";
 import { dashboardSource, websiteReviewSource } from "./website-capture-task.ts";
 
 const settings = z.strictObject({
@@ -61,13 +63,17 @@ export async function configureDashboardReview(db: Database, path: string) {
   const config = await readDashboardConfig(path);
   if (!config || reviews.has(db)) return;
   reviews.set(db, { config, attempts: new WeakMap(), released: new WeakMap() });
+  setOperatorHandback(db, true);
   const { drainDashboardReview, stopDashboardReviewNow } = await import("@clarkcant/browser-playwright");
   return { drainDashboardReview, stopDashboardReviewNow };
 }
 
 export function stopDashboardReview(db: Database, shutdown: boolean) {
   const state = reviews.get(db);
-  if (shutdown) reviews.delete(db);
+  if (shutdown) {
+    reviews.delete(db);
+    setOperatorHandback(db, false);
+  }
   if (!state?.active || state.active.signal.aborted) return 0;
   state.active.abort();
   return 1;
@@ -97,13 +103,14 @@ export function dashboardPreviewBytes(services: NodeServices, taskId: string, bi
 
 export function reportDashboardReview(
   services: ReviewServices, taskId: string, conversationId: string, language: "en" | "vi",
-  card?: z.infer<typeof taskSummaryCardSchema>, attempt: ReviewState = "initial",
+  card?: z.infer<typeof taskSummaryCardSchema>, attempt: ReviewState | "taken" = "initial",
 ) {
   const at = services.conductor.now();
   const vi = language === "vi";
   let text = vi ? "Chưa chia sẻ ảnh dashboard. Hãy kiểm tra dự án và quyền trên máy này trước khi yêu cầu ảnh mới."
     : "No dashboard image was shared. Check the project and local access before requesting new screenshots.";
-  if (attempt === "retry") {
+  if (attempt === "taken") text = takenText(vi);
+  else if (attempt === "retry") {
     text = vi ? "Chưa chia sẻ ảnh dashboard. Cặp ảnh này đã hết lượt thử lại."
       : "No dashboard image was shared. This pair has no more retries.";
   } else if (attempt === "retryable") {
@@ -115,8 +122,13 @@ export function reportDashboardReview(
   tryRecordNodeNotice(services, {
     sourceKind: "worker", category: "result", severity: "info", conversationId, at,
     title: vi ? "Đã kết thúc duyệt ảnh dashboard" : "Dashboard review ended",
-    dedupKey: "dashboard-review:" + taskId + (attempt === "retry" ? ":retry" : ""),
+    dedupKey: "dashboard-review:" + taskId + (attempt === "retry" || attempt === "taken" ? ":" + attempt : ""),
   });
+}
+
+function takenText(vi: boolean) {
+  return vi ? "Không có ảnh nào được chia sẻ từ cửa sổ dòng lệnh, vì lần chụp này đã có ảnh bạn chụp từ màn hình. Muốn đổi ảnh, hãy yêu cầu chụp lại từ đầu."
+    : "No picture was shared from the terminal, because this shot already has the one you captured from your screen. To replace it, ask for the screenshots again.";
 }
 
 function dashboardPrompt(vi: boolean) {
@@ -135,6 +147,7 @@ export function prepareDashboardRetry(
   const source = websiteReviewSource(conductor, projects, runtime.identity.ownerPrincipalId, review);
   if (!source || state.attempts.get(source) !== "retryable" ||
     sourceFor(services, state.config, taskId, conversationId) !== source) return;
+  if (shotDeliveredBy(source)) return { text: takenText(language === "vi") };
   return {
     text: dashboardPrompt(language === "vi"),
     afterReply() {
@@ -153,7 +166,7 @@ export async function offerDashboardReview(
   const state = reviews.get(runtime.db);
   if (!state) return;
   const source = sourceFor(services, state.config, taskId, conversationId);
-  if (!source || state.attempts.has(source)) return;
+  if (!source || state.attempts.has(source) || shotDeliveredBy(source)) return;
   if (state.active) {
     state.attempts.set(source, source.card.websiteShots ? "retryable" : "initial");
     appendHostReply(services, {
@@ -181,7 +194,8 @@ async function runDashboardReview(
   state.active = control;
   const { signal } = control;
   const { projectId, repository, repositoryId, branch, head, readmeDigest, origin, name } = source.request;
-  const same = () => !signal.aborted && sourceFor(services, state.config, taskId, conversationId) === source;
+  // A picture that came from the person's screen in the meantime ends this review at its next step.
+  const same = () => !signal.aborted && !shotDeliveredBy(source) && sourceFor(services, state.config, taskId, conversationId) === source;
   const current = async () => same() && await stillCurrentWebsite({ projects, lookupPublicWebsite }, name, taskId, signal,
     { projectId, repository, repositoryId, branch, head, readmeDigest, origin }) && same();
   const started = performance.now();
@@ -209,7 +223,9 @@ async function runDashboardReview(
       websitePreview: { version: 1, conversationId, width, height, digest, expiresAt: source.frames[0]!.pointer.expiresAt },
     });
     state.released.set(source, { pointer: card.websitePreview!, bytes });
+    recordShotTaken(conductor, { conversationId, taskId }, { digest, ms: card.durationMs ?? 0 });
     reportDashboardReview(services, taskId, conversationId, language, card, attempt);
+    markShotDelivered(source, "operator-handback");
     shared = true;
   } finally {
     delete state.active;
@@ -217,7 +233,7 @@ async function runDashboardReview(
       state.released.delete(source);
       const result = attempt === "initial" && source.card.websiteShots ? "retryable" : attempt;
       state.attempts.set(source, result);
-      reportDashboardReview(services, taskId, conversationId, language, undefined, result);
+      reportDashboardReview(services, taskId, conversationId, language, undefined, shotDeliveredBy(source) ? "taken" : result);
     }
   }
 }

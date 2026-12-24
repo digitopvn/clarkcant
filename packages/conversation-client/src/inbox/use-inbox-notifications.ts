@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type RefObject } from "react";
 
 import { inboxTargetSchema, parseInboxNotificationsPreference, type InboxNotificationsPreference } from "@clarkcant/contracts";
 
@@ -7,7 +7,7 @@ import { desktopBridge, hasDesktopChrome } from "../desktop-compact.ts";
 import type { WindowModeAttribute } from "../input-modality.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 import { classifyDesktopNotifyResult, recordDesktopNotifyStatus } from "./desktop-notify-status.ts";
-import { decideInboxNotifications, type InboxNotifyCandidate } from "./inbox-notify-decide.ts";
+import { decideInboxNotifications, notificationName, stillToTell, type InboxNotifyCandidate } from "./inbox-notify-decide.ts";
 import { waitingKey } from "./inbox-model.ts";
 
 /**
@@ -52,6 +52,19 @@ function webNotificationApi(scope: unknown = globalThis): typeof Notification | 
 }
 
 /**
+ * Whether a notice could be shown outside this page now, by the channel this platform has.
+ *
+ * A browser on a phone or a tablet shows one only through a service worker, which this page does not have: it offers
+ * the same constructor and refuses it when it is used. Such a screen says no, so that the one notice goes to a screen
+ * that can show it.
+ */
+function channelOpen(preference: InboxNotificationsPreference): boolean {
+  if (hasDesktopChrome()) return preference.os && desktopBridge()?.notify !== undefined;
+  if (/Android|iPhone|iPad|iPod/u.test(navigator.userAgent)) return false;
+  return preference.web && webNotificationApi()?.permission === "granted";
+}
+
+/**
  * `renotify` has been in every shipping browser's Notification API for years, but this repo's `lib.dom.d.ts`
  * does not declare it on `NotificationOptions`. Extending locally keeps the real DOM type for everything else
  * instead of widening to `Record<string, unknown>` or sprinkling `as` casts at each use site.
@@ -82,6 +95,8 @@ export interface UseInboxNotificationsInput {
    * conversation that is open reads itself again rather than waiting for a reload.
    */
   onNoticesArrived?: (conversationIds: readonly string[]) => void;
+  /** The person's other screens: which of the notices that arrived are this one's to show, and whether it could. */
+  screens?: { tells: (notices: readonly string[]) => Promise<readonly string[]>; canNotify: RefObject<boolean> };
 }
 
 /**
@@ -98,12 +113,15 @@ export function useInboxNotifications({
   windowMode,
   onOpenInbox,
   onNoticesArrived,
+  screens,
 }: UseInboxNotificationsInput): void {
   const stateRef = useRef<NotifyState>({ initialized: false, knownIds: new Set(), remindedNearExpiryIds: new Set() });
   const onOpenInboxRef = useRef(onOpenInbox);
   onOpenInboxRef.current = onOpenInbox;
   const onNoticesArrivedRef = useRef(onNoticesArrived);
   onNoticesArrivedRef.current = onNoticesArrived;
+  const screensRef = useRef(screens);
+  screensRef.current = screens;
   const windowModeRef = useRef(windowMode);
   windowModeRef.current = windowMode;
   const tRef = useRef(t);
@@ -179,6 +197,8 @@ export function useInboxNotifications({
         .then((result) => {
           if (cancelled || result === undefined) return;
           const { preference, inboxAnswer } = result;
+          const among = screensRef.current;
+          if (among !== undefined) among.canNotify.current = channelOpen(preference);
           const state = stateRef.current;
 
           if (!state.initialized) {
@@ -209,7 +229,17 @@ export function useInboxNotifications({
           });
           state.knownIds = decided.seenIds;
           state.remindedNearExpiryIds = decided.remindedNearExpiryIds;
-          for (const candidate of decided.candidates) deliver(candidate, preference);
+          if (decided.candidates.length > 0) {
+            // Every open screen found the same thing just now; the node says which one of them tells the person.
+            const arrived = decided.candidates.map(notificationName);
+            void (among?.tells(arrived) ?? Promise.resolve(arrived)).then(async (named) => {
+              const mine = decided.candidates.filter((candidate) => named.includes(notificationName(candidate)));
+              if (mine.length === 0 || cancelled) return;
+              // Waiting for another screen can take over a minute, and the person may have dealt with it there.
+              const inbox = among === undefined ? inboxAnswer : await client.inbox().catch(() => inboxAnswer);
+              if (!cancelled) for (const candidate of stillToTell(mine, inbox)) deliver(candidate, preference);
+            });
+          }
           if (arrivedIn.size > 0) onNoticesArrivedRef.current?.([...arrivedIn]);
         })
         .catch(() => {

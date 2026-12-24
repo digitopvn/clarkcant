@@ -34,6 +34,7 @@ import { toScene, type Camera, type Rect } from "./geometry.ts";
 import { groupBoxes, type GroupBox } from "./group-boxes.ts";
 import { activityOf, groupTitle, lookName, lookOf, stateSentence } from "./item-names.ts";
 import { LIVE_ZOOM } from "./live-budget.ts";
+import { useAboveComposer } from "./use-above-composer.ts";
 import { useCanvasKeys } from "./use-canvas-keys.ts";
 
 export interface CanvasViewProps {
@@ -51,6 +52,10 @@ export interface CanvasViewProps {
   /** Another conversation can be opened, by a host that has more than one. */
   onOpenConversation?: ((conversationId: string) => void) | undefined;
   onClose: () => void;
+  /** Puts numbers on what is shown, to choose by. */
+  onNumber: () => void;
+  /** What stands in the canvas's place on a screen too small for it: the same things as a list of work. */
+  phone?: ReactElement | undefined;
 }
 
 /** On screen, the least width a name can be read in. */
@@ -86,10 +91,10 @@ export function CanvasView(props: CanvasViewProps): ReactElement | null {
     const back = from instanceof HTMLElement && from !== document.body && from.isConnected && from.checkVisibility() ? from : undefined;
     (back ?? composerWrap.current?.querySelector<HTMLElement>("textarea"))?.focus({ preventScroll: true });
   }, [composerWrap, open]);
-  return open ? <OpenCanvas {...props} /> : null;
+  return open ? (props.phone ?? <OpenCanvas {...props} />) : null;
 }
 
-function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, replying, beside, onOpenConversation, onClose }: CanvasViewProps): ReactElement {
+function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, replying, beside, onOpenConversation, onClose, onNumber }: CanvasViewProps): ReactElement {
   const t = useT();
   const state = useSyncExternalStore(controller.subscribe, controller.getState);
   const root = useRef<HTMLElement>(null);
@@ -124,27 +129,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
 
   /* ---------------------------------- where it is drawn ---------------------------------- */
 
-  /* Over the chat it ends where the composer and the trays above it begin, however tall the message being written is. */
-  useLayoutEffect(() => {
-    const frame = root.current;
-    const body = frame?.parentElement;
-    if (frame == null || body == null) return;
-    if (beside) {
-      frame.style.bottom = "";
-      return;
-    }
-    const measure = (): void => {
-      const below = [...body.children].filter((element) => element.matches(".cc-composer-wrap, .cc-desk, .cc-local-photos"));
-      const tops = below.map((element) => element.getBoundingClientRect()).filter((box) => box.height > 0).map((box) => box.top);
-      const bottom = body.getBoundingClientRect().bottom;
-      frame.style.bottom = `${String(Math.max(0, bottom - Math.min(bottom, ...tops)))}px`;
-    };
-    measure();
-    const watching = new ResizeObserver(measure);
-    for (const element of body.children) if (element !== frame) watching.observe(element);
-    watching.observe(body);
-    return () => watching.disconnect();
-  }, [beside]);
+  useAboveComposer(root, beside);
 
   useLayoutEffect(() => {
     const element = stage.current;
@@ -287,9 +272,14 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
         // The conversation's open view of it is there before the canvas goes, so the widget moves across instead of ending.
         void client
           .pin(target.conversationId, target.instanceId, "expanded")
-          .then((result) => flushSync(() => applyTimeline(result.timeline)))
-          .catch(() => undefined)
-          .finally(leave);
+          .then(
+            (result) => {
+              flushSync(() => applyTimeline(result.timeline));
+              leave();
+            },
+            // Left now, the canvas would end the widget with nothing in chat to go on with it.
+            () => controller.notMoved(item),
+          );
         return;
       }
       leave();
@@ -317,7 +307,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
       lookName(lookOf(item, entry), t),
       activityOf(entry, t)?.words,
       group === undefined ? undefined : t("canvas.group.label").replace("{title}", groupTitle(group, t)),
-      entry === undefined ? undefined : stateSentence(entry.state, t),
+      entry === undefined ? undefined : stateSentence(entry, t),
       item.pinned ? t("canvas.item.pinned") : undefined,
       view.selection.includes(item.itemId) ? t("canvas.item.chosen") : undefined,
     ]
@@ -342,7 +332,7 @@ function OpenCanvas({ controller, clientId, home, composerWrap, voiceOpen, reply
         data-canvas-status={store?.status ?? "loading"}
         data-live-count={state.live.size}
       >
-        {focused === undefined && <CanvasToolbar state={state} controller={controller} conversationId={conversationId} onMenu={setMenu} onClose={onClose} />}
+        {focused === undefined && <CanvasToolbar state={state} controller={controller} conversationId={conversationId} onMenu={setMenu} onNumber={onNumber} onClose={onClose} />}
         <CanvasHomeProvider value={home}>
           <div
             ref={stage}

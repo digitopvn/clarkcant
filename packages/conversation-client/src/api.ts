@@ -7,6 +7,7 @@
  */
 
 import type {
+  DesktopShotRequest,
   AppearanceResponse,
   AutonomySettings,
   ChangelogView,
@@ -52,6 +53,7 @@ import type {
 } from "@clarkcant/contracts";
 
 import {
+  desktopShotRequestSchema,
   codingAgentCopiesResponseSchema,
   codingAgentsResponseSchema,
   COMPOSER_SURFACE_HEADER,
@@ -91,12 +93,15 @@ import {
   memoryListSchema,
   noticeOperationResponseSchema,
   suggestionsResponseSchema,
+  workEntrySchema,
   type AppIntentDecision,
   type AppIntentKind,
   type AppIntentResolution,
   type ComposerReference,
   type ComposerSuggestionsResponse,
   type ComposerTrigger,
+  type TurnSceneSent,
+  type TurnTargets,
   type ConfirmationDecision,
   type EffectReconcileResponse,
   type InboxResponse,
@@ -116,6 +121,7 @@ import {
   type WidgetDevSessionCreate,
   type UnreadListingFields,
   type WidgetDevSessionView,
+  type WorkEntry,
   type Notice,
   compareReleaseVersions,
   memoryRecordSchema,
@@ -133,6 +139,7 @@ import {
   semverSchema,
   suggestionSchema,
   taskIdSchema,
+  turnTargetsSchema,
   unreadFieldsAcross,
   WEB_SESSION_ERRORS,
   environmentVersionFit,
@@ -154,6 +161,7 @@ import { verifiedPreviewPng, websitePreviewSchema, type WebsitePreviewBinding } 
 import { playVoicePreview } from "./voice-preview.ts";
 import { createMemoryApi, type MemoryApi } from "./memory/memory-api.ts";
 import { createSavedToolsApi, type SavedToolsApi } from "./saved-tools/saved-tools-api.ts";
+import { createScreensApi, type ScreensApi } from "./workspace/handoff.ts";
 import { createWorkspaceApi, type WorkspaceApi } from "./workspace/workspace-api.ts";
 
 import {
@@ -1078,6 +1086,12 @@ export interface MessageOptions {
   websiteReview?: WebsiteReview;
   /** What the person picked after `/` or `@`, whose tokens are still in the text. */
   references?: readonly ComposerReference[];
+  /** What was on the screen it was sent from, when its words point at something there. */
+  turnScene?: TurnSceneSent;
+  /** The mini-app the person has open or selected, so "save this as a tool" is about that one. */
+  openMiniApp?: string | undefined;
+  /** How many things the page's context tray holds. Never what they are. */
+  trayItems?: number | undefined;
 }
 
 /**
@@ -1099,6 +1113,10 @@ function messageBody(conversationId: string, text: string, options: MessageOptio
     ...(options.references === undefined || options.references.length === 0
       ? {}
       : { references: { version: 1, items: [...options.references] } }),
+    ...(options.turnScene && { turnScene: options.turnScene }),
+    ...(options.openMiniApp === undefined ? {} : { openMiniApp: options.openMiniApp }),
+    // Left out when there is nothing in it, which reads the same and is a message an older node accepts.
+    ...(options.trayItems === undefined || options.trayItems === 0 ? {} : { trayItems: options.trayItems }),
   };
 }
 
@@ -1143,6 +1161,11 @@ export class GatewayClient {
    * a call given up on here is safe to make again.
    */
   readonly workspace: WorkspaceApi = createWorkspaceApi((method, path, body, init) =>
+    this.#call(method, path, body, { ...init, signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
+  );
+
+  /** Where the person's other screens are, and how a conversation in progress moves to this one (`workspace/handoff.ts`). */
+  readonly screens: ScreensApi = createScreensApi((method, path, body, init) =>
     this.#call(method, path, body, { ...init, signal: AbortSignal.timeout(FIRST_RESPONSE_TIMEOUT_MS) }),
   );
 
@@ -1256,7 +1279,7 @@ export class GatewayClient {
     } & Pick<
       StartVoiceSessionOptions,
       "mediaDevices" | "createAudioContext" | "createSocket" | "onSampleRateFallback" | "attachmentIds" | "pickWhileSpeaking"
-      | "project" | "websiteReview" | "websiteEdit" | "photoEdit" | "onPhotoEdit" | "signal" | "repliesMuted"
+      | "project" | "turnScreen" | "websiteReview" | "websiteEdit" | "photoEdit" | "onPhotoEdit" | "signal" | "repliesMuted"
     >,
   ): Promise<VoiceSession> {
     return startVoiceSession({ ...options, nodeBaseUrl: this.#baseUrl, token: this.#token });
@@ -1531,7 +1554,13 @@ export class GatewayClient {
   async streamMessage(
     conversationId: string,
     text: string,
-    listeners: { onEvent: (event: ReplyStreamEvent) => void; onDone: (result: SendMessageResult) => void; signal?: AbortSignal },
+    listeners: {
+      onEvent: (event: ReplyStreamEvent) => void;
+      onDone: (result: SendMessageResult) => void;
+      /** What the message was taken to point at, for the screen to show. */
+      onTargets?: (marks: Pick<TurnTargets, "state" | "targets">) => void;
+      signal?: AbortSignal;
+    },
     options: MessageOptions = {},
   ): Promise<void> {
     const response = await this.#fetch(`${this.#baseUrl}/conversations/${conversationId}/messages/stream`, {
@@ -1621,6 +1650,9 @@ export class GatewayClient {
           else if (read.kind === "unreadable") {
             listeners.onEvent({ type: "widget-perform-unreadable", performId: read.performId, report: read.report });
           }
+        } else if (frame.event === "turn-targets") {
+          const marks = turnTargetsSchema.pick({ state: true, targets: true }).safeParse(payload);
+          if (marks.success) listeners.onTargets?.(marks.data);
         } else if (frame.event === "done") {
           finished = true;
           listeners.onDone({
@@ -2820,8 +2852,8 @@ export class GatewayClient {
   }
 
   /** Trust the computer whose fingerprint the person just compared, and no other that may have taken its place. */
-  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint">): Promise<void> {
-    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint });
+  async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint" | "comparison">): Promise<void> {
+    await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint, comparison: machine.comparison });
   }
 
   async endPairing(machine: Pick<PairedMachine, "nodeId">): Promise<void> {
@@ -2872,6 +2904,11 @@ export class GatewayClient {
     deadline.throwIfAborted();
     if (Date.parse(recorded.expiresAt) <= Date.now()) throw new GatewayError(410, "PREVIEW_EXPIRED", "Screenshot expired");
     return png;
+  }
+
+  /** Hand over a picture of the person's own screen for the one shot it was captured for. The node answers with its card. */
+  async takeDesktopShot(taskId: string, request: DesktopShotRequest): Promise<void> {
+    await this.#call("POST", `/tasks/${encodeURIComponent(taskIdSchema.parse(taskId))}/desktop-shot`, desktopShotRequestSchema.parse(request));
   }
 
   /*
@@ -3221,6 +3258,8 @@ export class GatewayClient {
     inboxTarget?: string;
     /** Only with `tools.save`: the mini-app the press was made under. */
     savedToolSource?: string;
+    /** Only with `text`: how many things the page's context tray holds. */
+    trayItems?: number | undefined;
   }): Promise<AppIntentResolution> {
     const body = {
       ...(input.kind === undefined ? {} : { kind: input.kind }),
@@ -3230,6 +3269,7 @@ export class GatewayClient {
       ...(input.inboxTarget === undefined ? {} : { inboxTarget: input.inboxTarget }),
       ...(input.savedToolSource === undefined ? {} : { savedToolSource: input.savedToolSource }),
       ...(input.text === undefined ? {} : { text: input.text }),
+      ...(input.trayItems === undefined || input.trayItems === 0 ? {} : { trayItems: input.trayItems }),
       ...(input.conversationId === undefined ? {} : { conversationId: input.conversationId }),
       source: input.source,
     };
@@ -3526,6 +3566,15 @@ export class GatewayClient {
   /** The same, from the inbox's list of quieted kinds, for a kind with no notice left to act from. */
   removeNoticeSuppression(suppressionId: string): Promise<{ removed: true }> {
     return this.#call("DELETE", `/inbox/suppressions/${encodeURIComponent(suppressionId)}`);
+  }
+
+  /** Everything the node is working on, and what ended a short while ago. An entry this app cannot read is left out. */
+  async work(): Promise<WorkEntry[]> {
+    const body = await this.#call<{ work?: unknown }>("GET", "/work?includeFinished=1");
+    return (Array.isArray(body?.work) ? body.work : []).flatMap((entry) => {
+      const read = readNodeView(workEntrySchema, entry);
+      return read.success ? [read.data] : [];
+    });
   }
 
   /** Only a unique entry in the originating conversation can confirm the outcome of a background request. */

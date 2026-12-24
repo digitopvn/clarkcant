@@ -8,6 +8,7 @@ import type { Instant, Principal } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, setPreference, type TaskSettleReason } from "@clarkcant/core";
 import { allRows } from "@clarkcant/storage";
 
+import { workOf } from "../src/machine-names.ts";
 import { noticeText } from "../src/notice-text.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, type TaskDispatcherDeps } from "../src/task-dispatch.ts";
@@ -45,6 +46,10 @@ const DISPATCH_REFUSALS: Array<[DispatchRefusal, string]> = [
   [
     { code: "capability-busy", capabilityRef: "project.file.read@1", detail: "lease store unavailable" },
     "capability project.file.read@1 is busy on this node (lease store unavailable); the task was not run and can be retried",
+  ],
+  [
+    { code: "capability-busy", capabilityRef: "project.file.read@1", waitedMs: 3_600_000 },
+    "capability project.file.read@1 is busy on this node (other runs had it for the 60 minutes this task waited); the task was not run and can be retried",
   ],
   [
     { code: "browser-not-asked" },
@@ -94,7 +99,12 @@ const DISPATCH_REFUSALS: Array<[DispatchRefusal, string]> = [
     `refused: this node keeps no place for task worktrees, so a repository cannot be worked on; ${NEVER}`,
   ],
   [{ code: "draft-links-unverified" }, "Git links could not be verified in the new checkout. No README edit was made."],
+  [{ code: "readme-draft-not-made" }, "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed."],
   [{ code: "worktree-failed", detail: "fatal: not a git repository" }, `refused: fatal: not a git repository; ${NEVER}`],
+  [
+    { code: "project-owner", path: "/projects/atlas", owner: 1000, user: 1001 },
+    `refused: Git does not open /projects/atlas here, because it belongs to another user (1000) than the one this node runs as (1001); ${NEVER}`,
+  ],
   [{ code: "no-browser" }, `refused: this node gives no task a browser; ${NEVER}`],
   [
     { code: "browser-policy-unknown" },
@@ -111,6 +121,7 @@ const DISPATCH_REFUSALS: Array<[DispatchRefusal, string]> = [
   ],
   [{ code: "worker-failed", detail: "spawn ENOENT" }, "the worker could not run: spawn ENOENT"],
   [{ code: "shutting-down" }, "this node is shutting down; the task was not run and can be retried once the node is back"],
+  [{ code: "restarted-while-waiting" }, "this node restarted while the task was still waiting; the task was not run and can be retried"],
   [
     { code: "queue-full", running: 4, waiting: 16 },
     "this node already has 4 task workers running and 16 waiting, which is its limit; the task was not run and can be retried once one finishes",
@@ -160,6 +171,30 @@ describe("the host's sentence for a settled task", () => {
     }
   });
 
+  it("says how long a task waited its turn without naming the capability or the node", () => {
+    const reason: DispatchRefusal = { code: "capability-busy", capabilityRef: "project.file.read@1", waitedMs: 3_600_000 };
+    expect(taskSettledText({ message: "", reason }, "en")).toBe(
+      "other tasks were using what this one needs for the 60 minutes it waited; it was not run, and you can ask for it again",
+    );
+    expect(taskSettledText({ message: "", reason }, "vi")).toBe(
+      "các việc khác đã dùng thứ việc này cần suốt 60 phút nó chờ; việc chưa được chạy và bạn có thể yêu cầu lại",
+    );
+    for (const locale of ["en", "vi"] as const) {
+      for (const [refusal] of DISPATCH_REFUSALS.filter(([one]) => one.code === "capability-busy")) {
+        expect(taskSettledText({ message: "", reason: refusal }, locale)).not.toMatch(/project\.file\.read|\bnode\b/u);
+      }
+    }
+  });
+
+  it("names no node, no capability and no id for any of the dispatcher's or the gate's reasons, in either language", () => {
+    for (const reason of [...DISPATCH_REFUSALS.map(([refusal]) => refusal), ...SETTLE_REASONS]) {
+      for (const locale of ["en", "vi"] as const) {
+        const text = taskSettledText({ message: "unused", reason }, locale);
+        expect(text, `${reason.code} in ${locale}`).not.toMatch(/\bnode\b|capability|\b(?:task|effect|eff|run|node)_\w|project\.[a-z]|@\d/iu);
+      }
+    }
+  });
+
   it("quotes text the node did not write, in either language, instead of blending it in", () => {
     const quotedDetails: Array<[DispatchRefusal, string]> = [
       [{ code: "worker-failed", detail: "spawn ENOENT" }, "“spawn ENOENT”"],
@@ -190,10 +225,10 @@ describe("the host's sentence for a settled task", () => {
 
   it("words an effect's state rather than naming it", () => {
     expect(taskSettledText({ message: "", reason: { code: "effect-unsettled", effectId: "eff_1", state: "unknown" } }, "en")).toBe(
-      "action eff_1 has an unknown outcome; the outcome is undetermined and must be reconciled",
+      "one of its actions has an unknown outcome; the outcome is undetermined and must be reconciled",
     );
     expect(taskSettledText({ message: "", reason: { code: "effect-unsettled", effectId: "eff_1", state: "submitted" } })).toBe(
-      "thao tác eff_1 đã được gửi đi nhưng chưa được xác nhận; kết quả chưa xác định và cần được đối chiếu",
+      "một thao tác của việc này đã được gửi đi nhưng chưa được xác nhận; kết quả chưa xác định và cần được đối chiếu",
     );
   });
 
@@ -301,7 +336,7 @@ function told(taskId: string, conversationId: string): { line: string; title: st
     "SELECT title, body FROM notifications WHERE dedup_key = ?",
     `worker:${taskId}`,
   );
-  const line = lines.find((text) => text.includes(`(task ${taskId}):`));
+  const line = lines.find((text) => text.includes(`(${workOf(services.runtime.db, taskId)}):`));
   if (line === undefined || notice === undefined) throw new Error("the owner was not told");
   return { line, ...notice };
 }
@@ -318,7 +353,7 @@ describe("a settled task, as its owner is told it", () => {
     const { line, title, body } = told(taskId, conversationId);
     expect(title).toBe(noticeText("en").workerOutcome.failed);
     expect(body).toBe("the run produced no evidence, so it is reported as failed rather than as success");
-    expect(line).toBe(`Did not finish (task ${taskId}): ${body}`);
+    expect(line).toBe(`Did not finish (${workOf(services.runtime.db, taskId)}): ${body}`);
     expect(`${title}\n${body}\n${line}`).not.toMatch(VIETNAMESE_LETTER);
   });
 
@@ -333,7 +368,7 @@ describe("a settled task, as its owner is told it", () => {
     const { line, title, body } = told(taskId, conversationId);
     expect(title).toBe(noticeText("vi").workerOutcome.failed);
     expect(body).toBe("lần chạy không tạo ra bằng chứng nào, nên được báo là không xong chứ không phải thành công");
-    expect(line).toBe(`Không xong (task ${taskId}): ${body}`);
+    expect(line).toBe(`Không xong (${workOf(services.runtime.db, taskId)}): ${body}`);
   });
 
   it("words a refusal by the dispatcher in the owner's language, in the same language as its title", async () => {
@@ -351,11 +386,11 @@ describe("a settled task, as its owner is told it", () => {
       const { title, body } = told(taskId, conversationId);
       if (english) {
         expect(title).toBe(noticeText("en").workerOutcome.failed);
-        expect(body).toBe(settled.message);
+        expect(body).toBe("ClarkCant on this machine is shutting down; the task was not run and can be retried once it is back");
         expect(`${title}\n${body}`).not.toMatch(VIETNAMESE_LETTER);
       } else {
         expect(title).toBe(noticeText("vi").workerOutcome.failed);
-        expect(body).toBe("node này đang tắt; việc chưa được chạy và có thể thử lại khi node chạy lại");
+        expect(body).toBe("ClarkCant trên máy này đang tắt; việc chưa được chạy và có thể thử lại khi nó chạy lại");
       }
     }
   });

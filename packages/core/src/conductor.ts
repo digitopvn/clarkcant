@@ -12,6 +12,7 @@ import {
   type MessageSurface,
   type Principal,
   type ReferenceBlock,
+  type ResourceReference,
   type TaskRecord,
   type TurnOrigin,
   type WidgetDefinition,
@@ -172,6 +173,8 @@ export interface ConductorDeps extends TaskServiceDeps, WidgetDeps, RegistryDeps
     data?: string;
     /** See `UserMessageInput.dataAtStart`, carried through unchanged: a fixture reads it when it starts answering. */
     dataAtStart?: () => string | undefined;
+    /** See `UserMessageInput.pointedAt`, carried through unchanged: a fixture's real tool is given the same things. */
+    pointedAt?: () => readonly PointedThing[];
     widgetTarget?: ModelTurnInput["widgetTarget"];
     /** The turn's interface language (`ConductorDeps.locale`), for the words a composed surface shows the person. */
     locale: AppIntentLocale;
@@ -254,6 +257,9 @@ export function rejectedHostCardDiagnostic(
   };
 }
 
+/** One thing the person pointed at: a reference this node issued for it, or only its name when it has none to give. */
+export type PointedThing = ResourceReference | { label: string };
+
 /** What a model turn is asked to answer. */
 export interface ModelTurnInput {
   /** See UserMessageInput.projectLookupOnly. */
@@ -299,6 +305,8 @@ export interface ModelTurnInput {
   data?: string;
   /** See `UserMessageInput.dataAtStart`, which this carries through unchanged. */
   dataAtStart?: () => string | undefined;
+  /** See `UserMessageInput.pointedAt`, which this carries through unchanged. */
+  pointedAt?: () => readonly PointedThing[];
   /**
    * Everything the turn does while it runs: text, reasoning, and tool calls.
    *
@@ -501,6 +509,8 @@ export interface UserMessageInput {
    * (`undefined`). Placed and made inert exactly like `data`; a message carrying it is never steered into a running turn.
    */
   dataAtStart?: () => string | undefined;
+  /** What the sentence points at, for a tool of this turn that hands things over. Read when it is asked for. */
+  pointedAt?: () => readonly PointedThing[];
   widgetTarget?: ModelTurnInput["widgetTarget"];
   /**
    * Which surface this message came in on: the composer, or a spoken sentence the deterministic
@@ -870,6 +880,7 @@ export async function handleUserMessage(
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
+      ...(input.pointedAt && { pointedAt: input.pointedAt }),
       ...(input.widgetTarget && { widgetTarget: input.widgetTarget }),
       locale,
     });
@@ -1099,6 +1110,7 @@ async function runModelTurn(
       ...(input.note === undefined ? {} : { note: input.note }),
       ...(input.data === undefined ? {} : { data: input.data }),
       ...(input.dataAtStart === undefined ? {} : { dataAtStart: input.dataAtStart }),
+      ...(input.pointedAt && { pointedAt: input.pointedAt }),
       ...(input.widgetTarget && { widgetTarget: input.widgetTarget }),
       ...(input.channel === undefined ? {} : { channel: input.channel }),
       ...(input.origin === undefined ? {} : { origin: input.origin }),

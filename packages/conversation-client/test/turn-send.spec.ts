@@ -59,7 +59,7 @@ type StreamHandlers = { onEvent: (event: ReplyStreamEvent) => void; onDone: (res
 function harness(
   chips: readonly Chip[],
   appIntent: (request: { text: string }) => Promise<unknown> = async () => ({ kind: "none" }),
-  options: { firstMessage?: boolean; goHome?: boolean; live?: boolean; stream?: (handlers: StreamHandlers) => Promise<void> } = {},
+  options: { firstMessage?: boolean; goHome?: boolean; live?: boolean; stream?: (handlers: StreamHandlers) => Promise<void>; turnScreen?: Deps["turnScreen"] } = {},
 ) {
   /**
    * What the page shows. A first message has no conversation yet: the page learns its id only once the node made it.
@@ -109,6 +109,7 @@ function harness(
     hooks.effect = 0;
     return useTurnSend({
       client: client as never,
+      ...(options.turnScreen && { turnScreen: options.turnScreen }),
       conversationId: screen.conversationId,
       setConversationId: (id) => {
         if (options.live === true) screen.conversationId = id;
@@ -156,6 +157,49 @@ function harness(
 const READY: Chip = { id: "chip_1", filename: "a.png", mime: "image/png", sizeBytes: 10, state: "ready", attachmentId: "att_1" };
 /** A file attached for the next message while a command was being read. */
 const FILE: Chip = { id: "chip_2", filename: "bao-cao.pdf", mime: "application/pdf", sizeBytes: 20, state: "ready", attachmentId: "att_2" };
+
+describe("a message about pictures that were just taken", () => {
+  const screenAsked = (): { counts: (number | null)[]; turnScreen: NonNullable<Deps["turnScreen"]> } => {
+    const counts: (number | null)[] = [];
+    const captures = async (_id: string, count: number | null) => (counts.push(count), { attachmentIds: [], refused: "unsupported" as const });
+    return { counts, turnScreen: { clientId: "page_1", remember: () => () => undefined, at: () => null, forMessage: () => ({ snapshot: { v: 1 } as never, captures: 1 }), captures, show: () => undefined } };
+  };
+
+  it("looks for them when it brings none, and says why there are none", async () => {
+    const { counts, turnScreen } = screenAsked();
+    const { render, streams, messages } = harness([], undefined, { turnScreen });
+    const sending = render().send("mô tả ảnh vừa chụp");
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    streams[0]?.();
+    await sending;
+    expect(counts).toEqual([1]);
+    expect(messages[0]).toMatchObject({ attachmentIds: [], turnScene: { captures: "unsupported" } });
+  });
+
+  it("carries none of the pictures that are only to be asked about, and names them beside the screen", async () => {
+    const { turnScreen } = screenAsked();
+    const captures = vi.fn(async () => ({ attachmentIds: ["att_a", "att_b"], refused: "unsure" as const }));
+    const forMessage = () => ({ snapshot: { v: 1 } as never, captures: null, about: "trang giá" });
+    const { render, streams, messages } = harness([], undefined, { turnScreen: { ...turnScreen, captures, forMessage } });
+    const sending = render().send("so sánh mấy ảnh trang giá vừa chụp");
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    streams[0]?.();
+    await sending;
+    expect(captures).toHaveBeenCalledWith(expect.any(String), null, "trang giá");
+    expect(messages[0]).toMatchObject({ attachmentIds: [], turnScene: { captures: "unsure", candidates: ["att_a", "att_b"] } });
+  });
+
+  it("is about the picture on it when there is one, so the folder is not looked in and nothing refuses it", async () => {
+    const { counts, turnScreen } = screenAsked();
+    const { render, streams, messages } = harness([READY], undefined, { turnScreen });
+    const sending = render().send("đây là ảnh vừa chụp, mô tả giúp tôi");
+    await vi.waitFor(() => expect(streams).toHaveLength(1));
+    streams[0]?.();
+    await sending;
+    expect(counts).toEqual([]);
+    expect(messages[0]).toMatchObject({ attachmentIds: ["att_1"], turnScene: { captures: null } });
+  });
+});
 
 describe("sending a website review request", () => {
   const review = websiteReviewSchema.parse({

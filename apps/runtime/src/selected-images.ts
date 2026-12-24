@@ -6,12 +6,13 @@ import { messageById, type Database } from "@clarkcant/storage";
 import { attachmentBytesMatch, readAttachmentBytes, resolveAttachmentRefs } from "./attachments.ts";
 import { detectImageFormat } from "./blobs.ts";
 import { personTextOf } from "./browser-task-tool.ts";
+import { README_DRAFT_FAILURES } from "./readme-draft-failure.ts";
 
 type Selection =
   | { ok: true; images: Array<{ ref: AttachmentRef; bytes: Uint8Array }>; text: string }
   | { ok: false; reason: string };
 
-const unavailable = { ok: false, reason: "The selected files are unavailable or changed. Please attach them again." } as const;
+const unavailable = { ok: false, reason: README_DRAFT_FAILURES.gone } as const;
 const stopped = { ok: false, reason: "Image inspection was stopped." } as const;
 
 /** Read only the host turn's own selection. The original bytes stay local and grant no permission to write. */
@@ -42,7 +43,7 @@ export async function readSelectedImages(input: {
       !refs.length || refs.length > ATTACHMENT_LIMITS.maxPerMessage ||
       refs.some((ref) => ref.kind !== "image" || ref.mime !== "image/png" || looksLikePathOrUrl(ref.filename)) ||
       refs.reduce((total, ref) => total + ref.sizeBytes, 0) > 8 * 1024 * 1024
-    ) return { ok: false, reason: "Choose one to eight static PNG images totaling at most 8 MiB." };
+    ) return { ok: false, reason: README_DRAFT_FAILURES.limits };
 
     const ids = refs.map((ref) => ref.attachmentId);
     const current = () => {
@@ -72,10 +73,10 @@ export async function readSelectedImages(input: {
     const checks = await inspectCaptures(frames);
     if (signal.aborted) return stopped;
     if (checks.some((check) => !check.ok && check.reason === "unavailable")) {
-      return { ok: false, reason: "The local image decoder is unavailable. Check the Chromium installation." };
+      return { ok: false, reason: README_DRAFT_FAILURES.decoder };
     }
     if (checks.length !== refs.length || checks.some((check, i) => !check.ok || check.sourceDigest !== refs[i]?.sha256)) {
-      return { ok: false, reason: "Choose distinct, nonblank static PNG images that decode successfully." };
+      return { ok: false, reason: README_DRAFT_FAILURES.pictures };
     }
     // A file or its owner can change while the decoder is running. Never return a partial selection.
     const unchanged = current() && await attachmentBytesMatch(dataDir, refs, signal);

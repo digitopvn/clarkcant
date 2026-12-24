@@ -10,6 +10,7 @@ import { wakeAvailability } from "../wake-word.ts";
 import type { GatewayClient } from "../api.ts";
 import { InlineStatus, SettingsRow } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
+import { onDesktopAway } from "../desktop-away.ts";
 import { useT } from "../i18n/locale-context.tsx";
 import type { MessageKey } from "../i18n/messages.ts";
 
@@ -126,7 +127,9 @@ function VoicePicker({ client, prefs }: { client: GatewayClient; prefs: Preferen
 
   useEffect(() => {
     setState("idle");
+    const unwatch = onDesktopAway(stopPreview);
     return () => {
+      unwatch();
       preview.current?.abort();
       preview.current = undefined;
     };

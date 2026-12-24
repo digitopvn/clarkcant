@@ -43,8 +43,10 @@ interface Frame {
  */
 function harness(attachmentSelectionVersion?: number, {
   autoEnd = true, playbackVersion, progressVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
-  sampleRate = 16000, autoEchoPicks = true, photoEditVersion, photoRemovalVersion, willRecord = false,
+  sampleRate = 16000, autoEchoPicks = true, photoEditVersion, photoRemovalVersion, willRecord = false, turnSceneVersion, trayVersion,
 }: {
+  trayVersion?: number;
+  turnSceneVersion?: number;
   autoEnd?: boolean;
   playbackVersion?: number;
   progressVersion?: number;
@@ -129,7 +131,7 @@ function harness(attachmentSelectionVersion?: number, {
         queueMicrotask(() => {
           emit("message", { data: JSON.stringify({
             type: "ready", willRecord, attachmentSelectionVersion, attachmentPickVersion, playbackVersion, progressVersion,
-            websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion, photoRemovalVersion,
+            websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion, photoRemovalVersion, turnSceneVersion, trayVersion,
           }) });
         });
       }
@@ -196,7 +198,7 @@ function harness(attachmentSelectionVersion?: number, {
 async function open(
   h: ReturnType<typeof harness>,
   options: Pick<StartVoiceSessionOptions,
-    "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "project" | "websiteReview" | "websiteEdit"
+    "conversationId" | "attachmentIds" | "pickWhileSpeaking" | "project" | "turnScreen" | "websiteReview" | "websiteEdit"
     | "photoEdit" | "onPhotoEdit" | "signal" | "mediaDevices" | "createAudioContext" | "repliesMuted"> = {},
   events: Partial<VoiceSessionEvents> = {},
 ): Promise<VoiceSession> {
@@ -240,6 +242,36 @@ describe.each(["conversation", "photo"])("%s voice startup", (mode) => {
     expect((h.socket as WebSocket).readyState).toBe(3);
     expect(h.contextClosed()).toBe(stage !== "create");
     expect(h.audioSent).toEqual([]);
+  });
+});
+
+describe("a session opened before anybody touched the page", () => {
+  it("asks for audio again once the microphone is open, instead of waiting for a request the browser left unanswered", async () => {
+    const h = harness();
+    const order: string[] = [];
+    const waiting: (() => void)[] = [];
+    let microphone = false;
+    // What Chromium does: the early request stays open, and one made with the microphone open settles both.
+    const context = Object.assign(h.context as AudioContext, {
+      state: "suspended",
+      resume: () => new Promise<void>((resolve) => {
+        order.push(microphone ? "asked with the microphone open" : "asked early");
+        waiting.push(resolve);
+        if (!microphone) return;
+        Object.assign(context, { state: "running" });
+        for (const settle of waiting) settle();
+      }),
+    });
+    const states: string[] = [];
+    const session = await open(h, {
+      createAudioContext: () => context,
+      mediaDevices: { getUserMedia: () => {
+        microphone = true;
+        return Promise.resolve({ getTracks: () => h.tracks } as unknown as MediaStream);
+      } },
+    }, { onState: (state) => states.push(state) });
+    expect(order).toEqual(["asked early", "asked with the microphone open"]);
+    expect([session.state, states.at(-1)]).toEqual(["listening", "listening"]);
   });
 });
 
@@ -805,6 +837,50 @@ describe("files for one spoken request", () => {
   });
 });
 
+describe("the context tray during a conversation", () => {
+  const files = { conversationId: "conv_files", attachmentIds: ["att_a", "att_b"] };
+  const used = (attachmentIds: string[]) => JSON.stringify({ type: "attachments-used", attachmentIds });
+
+  it("tells a session opened with files what is attached now, and takes the receipt for that and no other", async () => {
+    const h = harness(1, { trayVersion: 1 });
+    let receipts = 0;
+    const session = await open(h, files, { onAttachmentsUsed: () => receipts++ });
+    expect(session.tray?.({ items: 1, attachmentIds: ["att_b"] })).toBe(true);
+    expect(h.sent.at(-1)).toEqual({ type: "tray", version: 1, items: 1, attachmentIds: ["att_b"] });
+    h.deliver(used(["att_a"]));
+    expect(receipts).toBe(0);
+    h.deliver(used(["att_b"]));
+    expect(receipts).toBe(1);
+    await session.end();
+  });
+
+  it("tells an ordinary microphone only how many there are, never which", async () => {
+    const h = harness(undefined, { trayVersion: 1 });
+    const session = await open(h, { conversationId: "conv_files" });
+    session.tray?.({ items: 2, attachmentIds: files.attachmentIds });
+    expect(h.sent.at(-1)).toEqual({ type: "tray", version: 1, items: 2 });
+    await session.end();
+  });
+
+  it("sends nothing to a node that does not know the tray", async () => {
+    const h = harness(1);
+    const session = await open(h, files);
+    const before = h.sent.length;
+    expect(session.tray?.({ items: 1, attachmentIds: ["att_b"] })).toBe(false);
+    expect(h.sent).toHaveLength(before);
+    await session.end();
+  });
+});
+
+describe("why a session is not listening", () => {
+  it.each([["NotAllowedError", "microphone-denied"], ["NotFoundError", "microphone-missing"]])("names a microphone refused with %s", async (name, trouble) => {
+    const h = harness();
+    const said: string[] = [];
+    await open(h, { mediaDevices: { getUserMedia: () => Promise.reject(new DOMException("no", name)) } }, { onTrouble: (why) => said.push(why) }).catch(() => undefined);
+    expect(said).toEqual([trouble]);
+  });
+});
+
 describe("choosing files while speaking", () => {
   const files = { conversationId: "conv_files", attachmentIds: ["att_a", "att_b", "att_c"], pickWhileSpeaking: true };
   const freeze = (sequence: number, attachmentIds: string[]) =>
@@ -1340,5 +1416,114 @@ describe("mute and end on the transport", () => {
 
     expect(h.tracks[0]?.stopped).toBe(1);
     expect(h.contextClosed()).toBe(true);
+  });
+});
+
+describe("what is on the screen while somebody speaks", () => {
+  type Heard = Parameters<NonNullable<StartVoiceSessionOptions["turnScreen"]>["remember"]>[0];
+  const screenOf = () => {
+    const state: { press?: Heard | undefined; shown: unknown[]; asked: (number | null)[] } = { shown: [], asked: [] };
+    const screen: NonNullable<StartVoiceSessionOptions["turnScreen"]> = {
+      clientId: "client_here",
+      remember: (heard) => {
+        state.press = heard;
+        return () => { state.press = undefined; };
+      },
+      at: (time) => {
+        state.asked.push(time);
+        return null;
+      },
+      forMessage: () => undefined,
+      captures: async () => ({ attachmentIds: [], refused: "off" }),
+      show: (marks) => void state.shown.push(marks),
+    };
+    return { state, screen };
+  };
+  const chunk = new Float32Array(1_600).fill(0.1);
+
+  it("is offered, remembered only for a node that asks for it, and never without a conversation", async () => {
+    const { state, screen } = screenOf();
+    const h = harness(undefined, { turnSceneVersion: 1 });
+    await open(h, { conversationId: "conv_here", turnScreen: screen });
+    expect(h.sent[0]).toMatchObject({ type: "auth", turnScene: { version: 1, clientId: "client_here" } });
+    expect(state.press).toBeDefined();
+    const older = screenOf();
+    await open(harness(), { conversationId: "conv_here", turnScreen: older.screen });
+    expect(older.state.press).toBeUndefined();
+    const nowhere = harness(undefined, { turnSceneVersion: 1 });
+    await open(nowhere, { turnScreen: screenOf().screen });
+    expect(nowhere.sent[0]).not.toHaveProperty("turnScene");
+  });
+
+  it("places a press by the audio on both sides of it, and tells its marker from a file's", async () => {
+    const { state, screen } = screenOf();
+    const h = harness(1, { turnSceneVersion: 1, attachmentPickVersion: 1, autoEchoPicks: false });
+    const session = await open(h, { conversationId: "conv_here", turnScreen: screen, attachmentIds: ["att_one", "att_two"], pickWhileSpeaking: true });
+    h.capture(chunk);
+    state.press?.({ ref: "item:sitem_a", label: "A", at: performance.now() + 1 });
+    session.pickAttachment?.("att_one");
+    h.capture(chunk);
+    h.echoPick();
+    h.echoPick();
+    expect(h.sent.slice(1)).toEqual([
+      { type: "turn-press", version: 1, clientId: "client_here", sequence: 1, since: 1_600, through: 3_200, ref: "item:sitem_a", label: "A" },
+      { type: "attachment-pick", version: 1, sequence: 1, since: 1_600, through: 3_200, attachmentId: "att_one", selected: true },
+    ]);
+  });
+
+  it("forgets presses and the screen when the microphone is muted, and starts afresh when it is on again", async () => {
+    const { state, screen } = screenOf();
+    const h = harness(undefined, { turnSceneVersion: 1, autoEchoPicks: false });
+    const session = await open(h, { conversationId: "conv_here", turnScreen: screen });
+    state.press?.({ ref: "item:sitem_a", label: "A", at: performance.now() });
+    session.setMuted(true);
+    expect(state.press).toBeUndefined();
+    h.deliver(JSON.stringify({ type: "turn-scene-ask", version: 1, turn: 1, sample: null }));
+    expect(state.asked).toEqual([]);
+    expect(h.sent.at(-1)).toEqual({ type: "turn-scene", version: 1, turn: 1, snapshot: null });
+    session.setMuted(false);
+    h.echoPick();
+    state.press?.({ ref: "item:sitem_b", label: "B", at: performance.now() });
+    h.echoPick();
+    expect(h.sent.filter((frame) => frame.type === "turn-press")).toEqual([expect.objectContaining({ sequence: 1, ref: "item:sitem_b" })]);
+    await session.end();
+    expect(state.press).toBeUndefined();
+  });
+
+  it("dates a spoken command to where its own sentence began, through a pause and past an earlier noise", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      const h = harness(undefined, { turnSceneVersion: 1 });
+      const onAppIntent = vi.fn();
+      await open(h, { conversationId: "conv_here", turnScreen: screenOf().screen }, { onAppIntent });
+      for (const at of [1_000, 9_000, 17_000]) {
+        clock.mockReturnValue(at);
+        h.capture(chunk);
+      }
+      const began = (turn: number, sample: number) => h.deliver(JSON.stringify({ type: "turn-scene-ask", version: 1, turn, sample }));
+      const heard = (text: string, final: boolean) => h.deliver(JSON.stringify({ type: "transcript", role: "user", text, final }));
+      began(1, 1_600);
+      began(2, 3_200);
+      heard("bỏ ảnh", false);
+      began(3, 4_800);
+      heard("bỏ ảnh thứ hai", true);
+      const decision = { kind: "intent", intent: { kind: "tray.remove", trayPosition: 2, trayThing: "picture" }, requiresConfirmation: false, readBack: "Bỏ ảnh thứ hai." };
+      h.deliver(JSON.stringify({ type: "app-intent", decision }));
+      expect(onAppIntent.mock.calls).toEqual([[decision, 9_000]]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
+  it("shows what the node understood, and starts nothing by itself", async () => {
+    const { state, screen } = screenOf();
+    const h = harness(undefined, { turnSceneVersion: 1 });
+    const onAppIntent = vi.fn();
+    await open(h, { conversationId: "conv_here", turnScreen: screen }, { onAppIntent });
+    const marks = { state: "found", targets: [{ ref: "item:sitem_a", label: "A", why: "pressed" }] };
+    h.deliver(JSON.stringify({ type: "turn-targets", version: 1, turn: 1, ...marks }));
+    h.deliver(JSON.stringify({ type: "turn-targets", version: 1, turn: 1, state: "found", targets: [{ ref: "javascript:alert(1)", label: "A", why: "pressed" }] }));
+    expect(state.shown).toEqual([marks]);
+    expect(onAppIntent).not.toHaveBeenCalled();
   });
 });

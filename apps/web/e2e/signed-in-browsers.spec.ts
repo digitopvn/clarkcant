@@ -4,6 +4,7 @@ import { DatabaseSync } from "node:sqlite";
 
 import { type Browser, type BrowserContext, type Page, expect, test } from "@playwright/test";
 
+import { gateVoice, openOrb, rows, said } from "./orb-harness.ts";
 import { type OwnNode, startOwnNode } from "./own-node.ts";
 
 /**
@@ -339,10 +340,54 @@ test("a file on this computer is looked at here, sent only when asked to, and ca
   // Sending says that it uploads first, and does both.
   await expect(page.locator("[data-send]")).toHaveAccessibleName(new RegExp(LABEL, "u"));
   await page.locator("[data-send]").click();
-  await expect(page.locator('[data-role="assistant"]').last()).toContainText(SHORT_REPLY, { timeout: 20_000 });
+  // The model answers with what it read, so the file itself arrived and not only its name.
+  await expect(page.locator('[data-role="assistant"]').last()).toContainText("nội dung chỉ ở máy này", { timeout: 20_000 });
   await expect(page.locator('[data-role="user"]').last()).toContainText("rieng.txt");
   expect(uploads()).toBe(2);
   expect(storedFiles().rows).toBe(before.rows + 1);
+});
+
+test("a file dropped on the Orb stays on this computer until one press says where it goes and talks about it", async ({ browser }) => {
+  const laptop = await signIn(browser, "laptop");
+  const { page } = laptop;
+  const uploads = () => laptop.urls.filter((url) => url.endsWith("/attachments")).length;
+  await page.locator('button[data-voice-open="true"]').click();
+  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  await page.locator(".cc-voice").evaluate((element) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["nội dung chỉ ở máy này"], "rieng.txt", { type: "text/plain" }));
+    // No page can send this one, and it does not keep the other from being talked about.
+    transfer.items.add(new File(["MZ"], "la.exe", { type: "application/x-msdownload" }));
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator("[data-tray-row]")).toHaveCount(2);
+  await expect(page.locator("[data-tray-row]").filter({ hasText: "la.exe" })).toContainText(/loại tệp này không được nhận|this type of file is not accepted/u);
+  expect(uploads()).toBe(0);
+  const talk = page.locator("[data-tray-talk]");
+  await expect(talk).toContainText(LABEL);
+  await talk.click();
+  await expect(page.locator("[data-tray-talking]")).toBeVisible({ timeout: 15_000 });
+  expect(uploads()).toBe(1);
+  await page.locator("[data-voice-end]").click();
+});
+
+test("a file picked after the Orb opened goes to the node when the person says so", async ({ browser }) => {
+  const laptop = await signIn(browser, "laptop");
+  const { page } = laptop;
+  const voice = await gateVoice(page, () => ({ origin: node.origin, token: node.localToken }));
+  await page.reload();
+  await expect(page.locator("[data-composer]")).toBeVisible({ timeout: 20_000 });
+  const uploads = () => laptop.urls.filter((url) => url.endsWith("/attachments")).length;
+  await voice.script("đính kèm hết");
+  await openOrb(page);
+  await page.locator("[data-attachment-input]").setInputFiles({ name: "rieng.txt", mimeType: "text/plain", buffer: Buffer.from("nội dung chỉ ở máy này") });
+  await expect(rows(page, "attached")).toHaveCount(1);
+  expect(uploads()).toBe(0);
+  voice.speak();
+  await expect(said(page)).toContainText("rieng.txt", { timeout: 20_000 });
+  expect(uploads()).toBe(1);
+  await expect(page.locator("[data-tray-talking]")).toBeVisible({ timeout: 15_000 });
+  await page.locator("[data-voice-end]").click();
 });
 
 test("a path typed in the browser is not looked for on the node", async ({ browser }) => {

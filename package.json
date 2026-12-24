@@ -32,6 +32,8 @@
     "start:desktop": "pnpm --filter @clarkcant/app-desktop run start",
     "dev:desktop": "node tools/dev-desktop.mjs",
     "test:e2e": "playwright test",
+    "test:release-783": "node tools/evidence/cli.ts previous-client && vitest run tools/test/evidence-ledger-audit.spec.ts --maxWorkers=1 && node tools/evidence/cli.ts release",
+    "evidence": "node tools/evidence/cli.ts",
     "test:live": "CC_LIVE_PROVIDER_TEST=1 playwright test voice-live-provider",
     "verify:full": "pnpm run verify && pnpm run test:widget-dev-host && pnpm run test:widget-browser && pnpm run test:reference-theme-browser && pnpm run test:e2e"
   },

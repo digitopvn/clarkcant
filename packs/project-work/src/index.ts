@@ -155,11 +155,14 @@ export {
   type RemoveOutcome,
 } from "./managed-worktree.ts";
 export { discardKeptWorktree, readKeptWorktree, type KeptWorktree } from "./kept-worktree.ts";
+export { foreignOwner, type ForeignOwner } from "./project-owner.ts";
+export { managedGitBytes } from "./managed-git.ts";
 export { captureProjectRevision, verifyPinnedCommit, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
 export * from "./worktree-diff.ts";
 export { compareReviewedPatches } from "./reviewed-changes.ts";
 export * from "./readme-gallery.ts";
 export { planReadmeImages } from "./readme-placement.ts";
+export { readmeImagesPresent } from "./readme-present.ts";
 export { discoverSymbolLocations, inspectSymbolLocations, snapshotSymbolBranches } from "./symbol-locations.ts";
 export * from "./worktree.ts";
 

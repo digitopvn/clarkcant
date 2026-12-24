@@ -8,10 +8,11 @@ import {
   type ServerResponse,
 } from "node:http";
 
-import { WORKSPACE_LIMITS } from "@clarkcant/contracts";
+import { DESKTOP_SHOT_MAX_BYTES, WORKSPACE_LIMITS } from "@clarkcant/contracts";
 
 import { handleRequest, type GatewayRequest, type GatewayResponse } from "./gateway.ts";
 import { UNKNOWN_CALLER_BODY_LIMIT, badRequestTarget, bodyTooLarge, refuseUnknownCaller, requestTarget } from "./request-bounds.ts";
+import { answerUpgrades } from "./socket-upgrades.ts";
 import type { NodeServices } from "./services.ts";
 
 /**
@@ -66,6 +67,10 @@ const WORKSPACE_PATH = /^\/+workspace(\/|$)/;
 export const SAVED_TOOL_BODY_LIMIT = 4 * 1024 * 1024;
 const SAVED_TOOLS_PATH = /^\/+saved-tools(\/|$)/;
 
+/** One captured rectangle in base64, with the reference that describes it. */
+export const DESKTOP_SHOT_BODY_LIMIT = Math.ceil((DESKTOP_SHOT_MAX_BYTES * 4) / 3) + 16 * 1024;
+const DESKTOP_SHOT_PATH = /^\/+tasks\/+[^/]+\/+desktop-shot\/*$/;
+
 /**
  * The paths with a body ceiling, and each ceiling. Everything else is read as it always was for a caller the node knows;
  * one it does not know is held to `UNKNOWN_CALLER_BODY_LIMIT` on every path.
@@ -80,6 +85,7 @@ export function bodyLimitForPath(path: string): number | undefined {
   if (path.startsWith("/signals/webhook/")) return SIGNED_WEBHOOK_BODY_LIMIT;
   if (WORKSPACE_PATH.test(path)) return WORKSPACE_LIMITS.requestBytes;
   if (SAVED_TOOLS_PATH.test(path)) return SAVED_TOOL_BODY_LIMIT;
+  if (DESKTOP_SHOT_PATH.test(path)) return DESKTOP_SHOT_BODY_LIMIT;
   return undefined;
 }
 
@@ -141,10 +147,7 @@ export function createNodeServer(options: NodeServerOptions): Server {
     handleOne({ ...options, bodyLimitFor: options.bodyLimitFor ?? bodyLimitForPath }, request, response, warn);
   });
   server.keepAliveTimeout = NODE_KEEP_ALIVE_TIMEOUT_MS;
-  // The sockets each take the path they own and leave the rest alone; one that names no path at all is nobody's.
-  server.on("upgrade", (request, socket) => {
-    if (requestTarget(request.url) === undefined) socket.end("HTTP/1.1 400 Bad Request\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
-  });
+  answerUpgrades(server);
   return server;
 }
 

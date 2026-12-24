@@ -93,6 +93,29 @@ export function listSessionFiles(
   return rows.map(mapSessionFile);
 }
 
+/** Files of sessions whose conversation is no longer here. Their rows stay until the files are gone. */
+export function sessionFilesOfDeletedConversations(db: Database): SessionFileRecord[] {
+  return allRows<Record<string, unknown>>(
+    db,
+    `SELECT * FROM session_files WHERE conversation_id IS NOT NULL
+      AND conversation_id NOT IN (SELECT conversation_id FROM conversations)`,
+  ).map(mapSessionFile);
+}
+
+/** Files that name neither a conversation nor a task, of sessions started since then. */
+export function sessionFilesOfNobody(db: Database, since: string): SessionFileRecord[] {
+  return allRows<Record<string, unknown>>(
+    db,
+    "SELECT * FROM session_files WHERE conversation_id IS NULL AND task_id IS NULL AND created_at >= ?",
+    since,
+  ).map(mapSessionFile);
+}
+
+/** Name the conversation of a file that named none. One that already names a conversation keeps it. */
+export function nameSessionConversation(db: Database, sessionId: string, conversationId: string): void {
+  db.prepare("UPDATE session_files SET conversation_id = ? WHERE session_id = ? AND conversation_id IS NULL").run(conversationId, sessionId);
+}
+
 /**
  * Advance the ingest cursor.
  *

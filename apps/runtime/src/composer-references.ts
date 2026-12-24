@@ -177,7 +177,7 @@ const PROJECT_KIND: Record<string, string> = { code: "mã nguồn", docs: "tài 
  * A project a reference may point into. A lease held by another writer does not refuse it: naming a directory is not
  * writing to it, and whatever writes there later is checked when it does.
  */
-function checkProject(
+export function checkProject(
   deps: ProjectFinderDeps,
   projectId: string,
 ): { ok: true; path: string; kind: string } | { ok: false; sentence: string } {

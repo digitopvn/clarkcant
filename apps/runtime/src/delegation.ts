@@ -73,7 +73,9 @@ import { repositoryBindingRefusal, triggerBrief } from "./automation-service.ts"
 import { hostText, type HostText } from "./host-text.ts";
 import { peerName, workOf } from "./machine-names.ts";
 import type { NodeIdentity } from "./node.ts";
+import { NO_FILES_ALLOWED, keptFiles, peerAnswerText } from "./peer-answers.ts";
 import { RECEIVABLE_MIME_PREFIXES, describeResultArtifacts, prepareDelegatedArtifacts, queueArtifactOffers, returnableFileBytes } from "./delegated-artifacts.ts";
+import { readmeDraftResources } from "./delegated-inputs.ts";
 import { type TaskDispatcher, type TaskOutputFile, stopTask } from "./task-dispatch.ts";
 
 /**
@@ -399,7 +401,8 @@ export function receiveResult(
   const files = describeResultArtifacts(deps.db, task.taskId, result.artifacts ?? [], deps.say.files);
   const refusal = result.ran || result.code === undefined ? undefined : deps.refusal?.(peer, result.code);
   const name = peerName(deps.db, peer, deps.say);
-  const words = result.ran ? deps.say.delegation.ranThere(name, result.message) : (refusal ?? deps.say.delegation.notRunThere(name, result.message));
+  const answer = peerAnswerText(result.message, deps.say);
+  const words = result.ran ? deps.say.delegation.ranThere(name, answer) : (refusal ?? deps.say.delegation.notRunThere(name, answer));
   const said = files.text === "" ? words : `${words} ${files.text}`;
   const shown = files.blocks.length === 0 ? {} : { blocks: files.blocks };
   const coordination = { db: deps.db, nodeId: deps.nodeId, now: deps.now, newId: deps.conductor.newId };
@@ -520,11 +523,11 @@ export function settleUndelivered(
 }
 
 /**
- * A result the peer gave up delivering, and skipped: the task that waits on it is settled here, since the answer never
- * comes. How it ended there is not known here, so it is called uncertain. Only a task this node handed that very peer,
+ * A result the peer gave up delivering, and skipped, or will not send because the two are no longer paired: the task that
+ * waits on it is settled here, since the answer never comes. How it ended there is not known here, so it is called uncertain. Only a task this node handed that very peer,
  * still open; anything else is left alone. Answers whether a task was settled.
  */
-export function settleLostResult(deps: ResultReceiveDeps, lost: { peerNodeId: string; taskId: string }): boolean {
+export function settleLostResult(deps: ResultReceiveDeps, lost: { peerNodeId: string; taskId: string; unpaired?: true }): boolean {
   const task = getTask(deps.db, lost.taskId);
   if (task === undefined || task.homeNodeId !== deps.nodeId || task.executionNodeId !== lost.peerNodeId || isTerminal(task.state)) {
     return false;
@@ -535,7 +538,7 @@ export function settleLostResult(deps: ResultReceiveDeps, lost: { peerNodeId: st
     taskId: task.taskId,
     conversationId: task.conversationId,
     outcome: "uncertain",
-    message: deps.say.delegation.resultLost(peerName(deps.db, lost.peerNodeId, deps.say)),
+    message: deps.say.delegation[lost.unpaired === true ? "pairingEnded" : "resultLost"](peerName(deps.db, lost.peerNodeId, deps.say)),
   });
   return true;
 }
@@ -613,8 +616,8 @@ export function reportDelegatedOutcome(
       ? prepareDelegatedArtifacts(input.files.dataDir, input.files.outputs, returnable.bytes)
       : undefined;
   // The peer asked for files and this node's owner has not let any go back: said, so no one waits for them there.
-  const kept = returnable?.asked === true && returnable.bytes === 0 ? " Tệp việc này ghi vẫn ở lại máy này: chủ máy này chưa cho phép gửi tệp về." : "";
-  const left = offering === undefined || offering.left.length === 0 ? kept : ` Không gửi về: ${offering.left.join("; ")}.`;
+  const kept = returnable?.asked === true && returnable.bytes === 0 ? NO_FILES_ALLOWED : "";
+  const left = offering === undefined || offering.left.length === 0 ? kept : keptFiles(offering.left);
   const message = (input.message.slice(0, 1000 - left.length) || input.outcome) + left;
   const answer = (): void => {
     const artifacts =
@@ -985,7 +988,7 @@ export function receiveDelegate(deps: DelegateReceiveDeps, envelope: PeerEnvelop
     goal: (told === undefined ? brief.goal : `${brief.goal}\n\n${told}`).slice(0, 4000),
     principal,
     origin: { kind: "delegated", principalId: grant.ownerPrincipalId, peerNodeId: peer, delegationId: grant.grantId, allowedCategories },
-    resources: resources.resources,
+    resources: readmeDraftResources(brief.goal, routing?.inputs ?? [], resources.resources),
     // The time and tokens either owner gave one run; the worker is stopped when either runs out, as for any task here.
     ...(effective.budget?.maxWallClockMs === undefined && effective.budget?.maxTokens === undefined
       ? {}

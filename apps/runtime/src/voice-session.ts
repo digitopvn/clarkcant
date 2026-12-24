@@ -23,6 +23,8 @@ import {
   type RecognitionProvenance,
   type RecognizedUtterance,
   type SemanticView,
+  TURN_SCENE_VERSION,
+  type TurnCaptureRefusal,
   type VoiceCapabilities,
   type VoiceProgress,
   type VoiceState,
@@ -32,6 +34,7 @@ import {
   VOICE_ATTACHMENT_SELECTION_VERSION,
   VOICE_PLAYBACK_VERSION,
   VOICE_PROGRESS_VERSION,
+  VOICE_TRAY_VERSION,
   voicePreviewSchema,
   voiceAttachmentSelectionSchema,
   VOICE_PROJECT_SELECTION_VERSION,
@@ -41,6 +44,7 @@ import {
   websiteReviewSchema,
   websiteShotEditIntent,
   nowInstant,
+  openMiniAppSchema,
 } from "@clarkcant/contracts";
 import { type ModelTurnInput, matchAppIntent, recordVoiceTranscript } from "@clarkcant/core";
 import { getConversation, latestMessages } from "@clarkcant/storage";
@@ -64,8 +68,10 @@ import { createReplyReader } from "./live-reply-reader.ts";
 import { readVoicePreview, selectedVoice } from "./voice-preview.ts";
 import { type SpeechLocale, spokenApprovalDecided, spokenApprovalQuestion } from "./application/action-speech.ts";
 import { attachmentBytesMatch, resolveAttachmentRefs } from "./attachments.ts";
+import type { PageNow } from "./app-intents.ts";
 import { identifyCaller } from "./authorization.ts";
 import { madeOnThisComputer } from "./exposure.ts";
+import { interpretDecision } from "./spoken-decision.ts";
 import { closeWithSession } from "./socket-sessions.ts";
 import {
   describeVoiceWidgetAction,
@@ -77,7 +83,11 @@ import type { NodeServices } from "./services.ts";
 import { forbidsCommands } from "./turn-command-limit.ts";
 import { LiveShadow } from "./voice-live-shadow.ts";
 import { hasPendingApproval } from "./inbox.ts";
+import { SpokenTray } from "./spoken-tray.ts";
 import { VoiceAttachmentPicks } from "./voice-attachment-picks.ts";
+import type { MeantTurn } from "./scene-grounding/index.ts";
+import type { TurnEvidence } from "./scene-grounding/resolve.ts";
+import { settleSpokenTurn, VoiceTurnScene, type SpokenTurn } from "./scene-grounding/voice-turns.ts";
 import { correctionTarget, mayRepeatImages, type PreviousImages, type SpokenFiles } from "./voice-image-correction.ts";
 import { prepareVoiceProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import { currentProjectPrompt, projectCorrection } from "./local-project-turn.ts";
@@ -87,12 +97,13 @@ import { VoiceWebsiteRequest, websiteCorrection, websiteDestination } from "./vo
 import { indexMessages } from "./session-search.ts";
 import { missingVoiceAdditionTarget } from "./voice-steering.ts";
 import { captureEdits, editAddition, editAdditionReply } from "./edit-addition.ts";
-import { PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
+import { AGENT_SYMBOL_QUESTION, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
-import { requestTarget } from "./request-bounds.ts";
+import { UNKNOWN_CALLER_BODY_LIMIT } from "./request-bounds.ts";
+import { offerSocket } from "./socket-upgrades.ts";
 import { stopTurnOnNode } from "./application/stop-turn.ts";
 import { symbolEditAttempt } from "./symbol-edit-scope.ts";
-import { ambiguousBranchEdit, isSymbolEdit, spokenSymbolAnswer, symbolSpeech } from "./spoken-symbol-turn.ts";
+import { ambiguousBranchEdit, isSymbolEdit, spokenSymbolAnswer, spokenWorkNumber, symbolSpeech } from "./spoken-symbol-turn.ts";
 import { voiceWidgetTarget } from "./widget-semantic.ts";
 
 /**
@@ -115,8 +126,10 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *   `{ type: "auth", token, conversationId?, widgetPerform?, attachmentSelection?, attachmentPickVersion?, websiteReview?, websiteEdit?, playbackVersion?, progressVersion? }` — must be the first frame, see below; `widgetPerform`
  *                                              names the `widget-perform` version the page runs, and only then is one sent
  *   `{ type: "focus", instanceId }`            — which widget the person is looking at, if any
+ *   `{ type: "mini-app", instanceId }`         — which mini-app they have open or selected, if any: "save this as a tool"
  *   `{ type: "attachment-pick", version: 1, sequence, through, attachmentId, selected }`
  *   `{ type: "attachment-picks-frozen", version: 1, sequence, attachmentIds }`
+ *   `{ type: "tray", version: 1, items, attachmentIds? }` — what the page's context tray holds now (`spoken-tray.ts`)
  *   `{ type: "website-review-current", requestId, current }` — only the original review can still be current
  *   `{ type: "website-edit-current", requestId, current }`
  *   `{ type: "website-edit-result", requestId, applied }` — result of that same request on this page
@@ -128,7 +141,7 @@ import { voiceWidgetTarget } from "./widget-semantic.ts";
  *   `{ type: "ready", sessionId, inputSampleRateHz, photoEditVersion: 1, photoRemovalVersion: 1, willRecord: false }`
  *   A matching `{ type: "photo-removal", version: 1, revision }` before PCM opts into selection suggestions.
  *   `{ type: "photo-edit", version: 1, revision, edit }` — one local suggestion, then close
- *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion?, progressVersion? }`
+ *   `{ type: "ready", sessionId, inputSampleRateHz, outputSampleRateHz, willRecord, attachmentSelectionVersion?, attachmentPickVersion?, websiteReviewVersion?, websiteEditVersion?, playbackVersion?, progressVersion?, trayVersion? }`
  *   `{ type: "voice-progress", version, conversationId, turnId, event }` — opt-in Chat display only, never speech or actions.
  *   `{ type: "freeze-attachment-picks", version: 1, sequence, attachmentIds }`
  *   `{ type: "freeze-website-review", requestId }`
@@ -274,6 +287,8 @@ export interface VoiceGatewayOptions {
      */
     widgetContext?: () => string | undefined;
     widgetTarget?: ModelTurnInput["widgetTarget"];
+    /** What the sentence points at, read again when the turn starts, and the host's word on how to use it. */
+    pointed?: { note: string; data: () => string; things: NonNullable<ModelTurnInput["pointedAt"]> };
   }) => Promise<VoiceAnswerResult | undefined>;
   /** The sentence with a project name the owner corrected earlier put right, or nothing when there is none in it. */
   correctName?: (input: { conversationId: ConversationId; text: string }) => string | undefined;
@@ -334,7 +349,7 @@ export interface VoiceGatewayOptions {
    * module owns the conversation. `none` means the sentence was not a command and belongs to the agent, which
    * is what keeps "how do I look at the settings of this host" out of the app-control path.
    */
-  resolveAppIntent?: (input: { text: string; conversationId: ConversationId }) => AppIntentResolution;
+  resolveAppIntent?: (input: { text: string; conversationId: ConversationId } & PageNow) => AppIntentResolution;
   /**
    * Turn a pending confirmation into permission, or refuse it.
    *
@@ -371,6 +386,11 @@ export interface VoiceGatewayOptions {
    * card. Without one, the turn answers the sentence as any other.
    */
   focusedWidgetContext?: (input: { conversationId: ConversationId; instanceId: string }) => string | undefined;
+  /**
+   * What a finished sentence points at, out of what was on the screen when it began: a question or a canvas action of the
+   * host's, or the things themselves for the agent. The typed message goes through the same reading.
+   */
+  meantBySentence?: (input: { conversationId: ConversationId; text: string; evidence: TurnEvidence | undefined; captures: TurnCaptureRefusal | null | undefined; candidates: readonly string[] | undefined }) => MeantTurn;
   /** Injected by tests so the transport can be exercised without a provider. */
   createAdapter?: () => VoiceProviderAdapter;
   /** A separate adapter that accepts only reply text and identifies its speech frames. */
@@ -388,6 +408,8 @@ export interface VoiceGatewayOptions {
    * cannot open, or fails during the session, the live transcription takes over rather than the session going deaf.
    */
   createRecognizer?: () => SpeechRecognitionAdapter;
+  /** How long an opened socket has to authenticate before it is closed. */
+  authTimeoutMs?: number;
   /** How long the recognizer may take to open before the session opens on the live transcription instead. */
   recognizerStartTimeoutMs?: number;
   /**
@@ -485,118 +507,11 @@ export interface VoiceAnswerResult {
   recordedMessages: number;
 }
 
-/**
- * Whether a spoken answer meant yes or no.
- *
- * A keyword match rather than a model call, and deliberately so: this decides whether a command runs on the
- * machine, and a decision that a provider could paraphrase is a decision nobody can predict. Only recognised
- * words decide anything - anything else is not guessed at, and the session asks again, which is the honest
- * response to a mumble about something that is going to run.
- *
- * Both accented and unaccented spellings are listed because speech transcription is inconsistent about marks.
- *
- * An allow-list, never a search: the sentence is normalised (NFC, lower case) and split on anything that is not a
- * letter or a digit, and it decides only when every word belongs to a grant phrase, a refusal phrase or a filler such as
- * "please" or "nhé". A sentence with any other word - "not ok", "is it ok", "chưa được", "ừ, để tui nghĩ đã" - decides
- * nothing, because the word that was not understood may be the one that reverses it. So does a question, and so does a
- * sentence that says both yes and no ("yes, don't", "không sao, làm đi"). Searching for a yes inside a sentence read
- * "từ từ đã" as a yes because "từ" contains "ừ", and whole-word search still read "not ok" as one.
- */
-export function interpretDecision(text: string): "granted" | "denied" | undefined {
-  const normalised = text.normalize("NFC").toLowerCase();
-  if (/[?？‽]/u.test(normalised)) return undefined;
-  const words = normalised.split(/[^\p{L}\p{M}\p{N}]+/u).filter((word) => word !== "");
-  let granted = false;
-  let denied = false;
-  for (let at = 0; at < words.length; ) {
-    const match = DECISION_PHRASES.find(({ words: wanted }) => wanted.every((word, offset) => words[at + offset] === word));
-    if (match === undefined) return undefined;
-    if (match.kind === "granted") granted = true;
-    if (match.kind === "denied") denied = true;
-    at += match.words.length;
-  }
-  if (granted === denied) return undefined;
-  return granted ? "granted" : "denied";
-}
-
-const GRANTED_PHRASES = [
-  "đồng ý",
-  "dong y",
-  "cho phép",
-  "cho phep",
-  "duyệt",
-  "duyet",
-  "được",
-  "duoc",
-  "ừ",
-  "vâng",
-  "vang",
-  "dạ",
-  "có",
-  "co",
-  "chạy đi",
-  "chay di",
-  "làm đi",
-  "lam di",
-  "tiến hành",
-  "tien hanh",
-  "ok",
-  "okay",
-  "yes",
-  "yeah",
-  "yep",
-  "sure",
-  "go ahead",
-  "do it",
-  "approve",
-  "approved",
-];
-const DENIED_PHRASES = [
-  "không được",
-  "khong duoc",
-  "không đồng ý",
-  "khong dong y",
-  "không cho phép",
-  "dạ không",
-  "vâng không",
-  "khong cho phep",
-  "không",
-  "khong",
-  "đừng làm",
-  "đừng chạy",
-  "đừng",
-  "thôi",
-  "thoi",
-  "từ chối",
-  "tu choi",
-  "hủy",
-  "huy",
-  "khỏi",
-  "khoi",
-  "khoan",
-  "no",
-  "nope",
-  "cancel",
-  "stop",
-  "don t do it",
-  "don t",
-  "dont",
-  "refuse",
-  "deny",
-];
-/** No "à": a sentence ending in it ("được à", "ok à") asks, it does not answer. */
-const FILLER_PHRASES = ["please", "thanks", "thank you", "now", "nhé", "nhe", "nha", "đi", "di", "luôn", "luon", "rồi", "roi", "ạ", "ơi"];
-/** Longest phrase first, so "không được" is read as one refusal rather than a refusal and a grant. */
-const DECISION_PHRASES = [
-  ...GRANTED_PHRASES.map((phrase) => ({ phrase, kind: "granted" as const })),
-  ...DENIED_PHRASES.map((phrase) => ({ phrase, kind: "denied" as const })),
-  ...FILLER_PHRASES.map((phrase) => ({ phrase, kind: "filler" as const })),
-]
-  .map(({ phrase, kind }) => ({ words: phrase.normalize("NFC").split(" "), kind }))
-  .sort((left, right) => right.words.length - left.words.length);
 /** Close codes. 1008 is a policy refusal; 1013 is "try again when something changes". */
 const CLOSE_POLICY = 1008;
 const CLOSE_TRY_LATER = 1013;
+/** How long an opened socket has to authenticate before it is closed, like the node's other sockets. */
+const AUTH_TIMEOUT_MS = 10_000;
 /** The longest a dedicated recognizer may delay a session's `ready` before the session opens without it. */
 const DEFAULT_RECOGNIZER_START_TIMEOUT_MS = 4000;
 const PHOTO_CAPTURE_MS = 30_000;
@@ -683,14 +598,12 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
   const createAdapter = options.createAdapter ?? (() => new GeminiLiveAdapter(
     voiceAdapterDefaults(options, options.answer ? "microphone" : "reader"),
   ));
-  const wss = new WebSocketServer({ noServer: true });
+  // Audio arrives in chunks of a few kilobytes, so the bound for a caller nobody knows yet is ample afterwards too.
+  const wss = new WebSocketServer({ noServer: true, maxPayload: UNKNOWN_CALLER_BODY_LIMIT });
   let active: { sessionId: string; holder: string } | undefined;
   let sessionCounter = 0;
 
-  options.server.on("upgrade", (request, socket, head) => {
-    // Paths this gateway does not own are left alone rather than swallowed, so adding another
-    // socket later does not mean editing this branch.
-    if (requestTarget(request.url)?.pathname !== path) return;
+  offerSocket(options.server, path, (request, socket, head) => {
     wss.handleUpgrade(request, socket, head, (ws) => {
       void serve(ws, request);
     });
@@ -710,6 +623,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     // This socket alone owns the selection. No persistent grant or implicit microphone attachment.
     let selection: SpokenFiles | undefined;
     let picks: VoiceAttachmentPicks | undefined;
+    const tray = new SpokenTray();
+    /** What the page showed as each sentence began. Absent for a page that cannot say. */
+    let turnScene: VoiceTurnScene | undefined;
     let pickContextCurrent: (() => boolean) | undefined;
     let review: {
       binding: WebsiteReview | undefined;
@@ -816,6 +732,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     let receiptIndex = 0;
     type Onset = {
       heard?: true;
+      spoken?: SpokenTurn;
       /** Another speech start interrupted this receipt before Live settled the original words. */
       interruptedSite?: { offset: number; epoch: number; next?: Onset };
       navigation?: Navigation;
@@ -1015,7 +932,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const interrupted = interruptedAt !== undefined && performance.now() - interruptedAt < 2_000;
       const reply = wasPlaying || interrupted ? replyNumber : null;
       const attentionEcho = reply === null ? undefined : audibleAttention;
-      return { ...(pendingOpen && { navigation: pendingOpen }), ...(answerTarget === undefined ? {} : { answerTarget }), epoch: inputEpoch, reply, attentionEcho, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
+      const spoken = turnScene && { moment: turnScene.claim() };
+      return { ...(spoken && { spoken }), ...(pendingOpen && { navigation: pendingOpen }), ...(answerTarget === undefined ? {} : { answerTarget }), epoch: inputEpoch, reply, attentionEcho, ...prompts, ambiguousStart, ambiguousFocus, jobs, project };
     };
     const prepareReply = (onset: Onset, words: string) => {
       if (options.prepareReply && (onset.reply === null || onset.navigation?.request.held) &&
@@ -1085,6 +1003,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
      */
     let focusedInstanceId: string | undefined;
     let focusReported = false;
+    let openMiniApp: string | undefined;
     /** A widget action that is waiting for a spoken yes, when the widget says it needs one. */
     let waitingWidget: WidgetPress | undefined;
     /**
@@ -1112,6 +1031,9 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     };
 
     let forgetSession = (): void => undefined;
+    // A socket holds memory from the moment it opens. One that never says who it is does not keep it.
+    const authTimer = setTimeout(() => ws.close(4401, "unauthenticated"), options.authTimeoutMs ?? AUTH_TIMEOUT_MS);
+    authTimer.unref();
     const deny = (code: string, message: string, extra: Record<string, unknown> = {}, closeCode = CLOSE_POLICY): void => {
       send({ type: "denied", code, message, ...extra });
       ws.close(closeCode, code);
@@ -1249,6 +1171,19 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         if (!refs || !selection || !pickContextCurrent?.()) return discardPicks();
         selection = { ...selection, refs };
       }).catch(() => discardPicks());
+    };
+
+    // Only for a finished sentence, before it is handled and behind whatever was said before it.
+    const settleScene = ({ spoken }: Onset, text: string): void => {
+      const scene = turnScene;
+      if (!scene || !spoken || !conversationId || pickContextCurrent) return;
+      const askedIn = conversationId;
+      scene.close(spoken.moment);
+      recognitionQueue = recognitionQueue.then(() => settleSpokenTurn(scene, spoken, { text, conversationId: askedIn, files: !selection })).then((ids) => {
+        const taken = ids && currentSession() && !selection ? selectedRefs(askedIn, ids) : undefined;
+        if (taken?.ok) selection = { refs: taken.refs, expiresAt: Date.parse(now()) + 120_000 };
+        else if (ids) spoken.captures = "failed";
+      });
     };
 
     /** Who heard a transcript that came from the live session itself. */
@@ -1550,6 +1485,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const retryId = pathId ?? projectRetryId(heard, onset.project);
       freezePicks();
       if (!playbackOnly && queueWorkChoice(heard, at, onset, retryId)) return;
+      if (!playbackOnly) settleScene(onset, heard);
       recognitionQueue = recognitionQueue.then(() => {
         dispatchSentence(playbackOnly ? heard : canonicalWithoutRetry(heard, id, at, liveSource()), at, playbackOnly, onset, retryId, heard);
       }).catch(dispatchFailed);
@@ -1625,6 +1561,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       // A revision can drop the path separator and still contain the private folder name.
       const retryId = interim?.pathRetryId && !bareStop(utterance.text) ? interim.pathRetryId : projectRetryId(utterance.text, onset.project);
       if (!playbackOnly && queueWorkChoice(utterance.text.trim(), utterance.at, onset, retryId)) return;
+      if (!playbackOnly) settleScene(onset, utterance.text);
       recognitionQueue = recognitionQueue
         .then(async () => {
           let text = utterance.text.trim();
@@ -2059,7 +1996,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const numbered = symbolChoice || workChoice;
         const cancel = numbered && /^(?:cancel|skip|bỏ qua|hủy|huỷ)(?: câu hỏi)?[.!?]?$/iu.test(text.trim().normalize());
         const byName = workChoice && spokenWorkName(text) !== undefined;
-        const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : byName ? { text } : numbered ? spokenSymbolAnswer(pending.options, text) : answerFromUtterance(
+        const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : byName ? { text } : numbered ? (workChoice ? spokenWorkNumber : spokenSymbolAnswer)(pending.options, text) : answerFromUtterance(
           { questionType: pending.questionType, options: pending.options, allowOther: pending.allowOther },
           text,
         );
@@ -2127,7 +2064,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               : `Không ghi được câu trả lời: ${recorded.message}`;
           send({ type: "transcript", role: "assistant", text: said, final: true });
           const number = pending.options.findIndex((option) => option.id === answer.optionIds?.[0]) + 1;
-          say(symbolChoice && recorded.ok && !cancel
+          // Choosing a name for an agent starts it, and what it started is what is said.
+          say(symbolChoice && recorded.ok && !cancel && !pending.questionId.startsWith(AGENT_SYMBOL_QUESTION)
             ? locale() === "en" ? `Selected number ${number}. No work started.` : `Đã chọn số ${number}. Chưa chạy tác vụ.`
             : said);
         }).finally(() => {
@@ -2151,9 +2089,25 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const symbolCollisions = vocabulary && !pickContextCurrent && !reviewIntent && isSymbolEdit(text)
         ? spokenSymbolCollisions(text, vocabulary) : [];
       const symbolEdit = projectMode ? undefined : symbolEditAttempt(options.services.conductor, askIn, text);
-      const resolveIntent = symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
+      // What the sentence points at, by what was on the screen when it began. A canvas action goes on like a spoken
+      // command, and anything else reaches the agent with exactly those things beside it.
+      const spoken = onset.spoken;
+      const meant = !spoken || symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length
+        ? undefined : options.meantBySentence?.({ conversationId: askIn, text, evidence: spoken.evidence, captures: spoken.captures, candidates: spoken.candidates });
+      if (spoken && meant) turnScene?.show(spoken.moment.turn, meant.kind === "none" ? { state: "none", targets: [] } : meant.marks);
+      if (meant?.kind === "say" || meant?.kind === "intent") {
+        if (meant.kind === "intent") send({ type: "app-intent", decision: meant.decision });
+        const said = meant.kind === "intent" ? meant.decision.readBack : meant.say;
+        send({ type: "transcript", role: "assistant", text: said, final: true });
+        say(said);
+        return;
+      }
+      // Pictures that were asked about and have now been chosen go with this sentence like files that were picked for it.
+      if (meant?.kind === "data" && meant.pictures) selection = { refs: meant.pictures, expiresAt: Date.parse(now()) + 120_000 };
+      const pointed = meant?.kind === "data" ? { note: meant.note, data: meant.dataAtStart, things: meant.pointedAt } : undefined;
+      const resolveIntent = pointed || symbolEdit || projectMode || pickContextCurrent || reviewIntent || symbolCollisions.length ? undefined : options.resolveAppIntent;
       if (resolveIntent !== undefined) {
-        const resolved = resolveIntent({ text, conversationId: askIn });
+        const resolved = resolveIntent({ text, conversationId: askIn, openMiniApp, trayItems: tray.items });
         if (resolved.kind !== "none") {
           if (resolved.kind === "needs-confirmation") waitingIntent = resolved.confirmationToken;
           // The decision is sent as its own frame so the page can act on the one member that is executable, and the
@@ -2231,7 +2185,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       const reserved = reviewIntent ? undefined : selection ?? correction;
       const checkPicks = pickContextCurrent;
       pickContextCurrent = undefined;
-      if (!reviewIntent) selection = undefined;
+      if (!reviewIntent) {
+        tray.take(selection?.refs.map((ref) => ref.attachmentId) ?? []);
+        selection = undefined;
+      }
       let accepted = false;
       let originalId: string | undefined;
       const rejectSelection = (): void => {
@@ -2349,6 +2306,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
                 accepted = true;
                 if (correction) return;
                 originalId = messageId;
+                tray.used(attachmentIds);
                 send({ type: "attachments-used", attachmentIds });
               },
             }),
@@ -2380,6 +2338,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             // the node learns at once that nobody can ask a frame rather than waiting on a report that cannot come.
             ...frameSink(),
             ...(widgetContext === undefined ? {} : { widgetContext }),
+            ...(pointed && { pointed }),
             ...(widgetTarget && { widgetTarget }),
           };
           // Keep the original single await. A chained cleanup promise would let
@@ -2458,6 +2417,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (projectMode) checkingSymbol?.controller.abort();
       forgetReview();
       picks?.cancel();
+      turnScene?.drop();
       selectionLifetime.abort();
       const readingStopped = reader?.stop();
       const disconnecting = adapter?.disconnect().catch(() => undefined);
@@ -2607,6 +2567,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       if (isBinary) {
         const frame = new Uint8Array(data as Buffer);
         if (picks && (muted || !picks.audio(frame.byteLength))) return discardPicks();
+        turnScene?.audio(frame.byteLength);
         // Keep the microphone live for barge-in and recognition failover. The reader never gets this frame.
         adapter?.sendAudio(frame);
         if (recognizer !== undefined) {
@@ -2621,6 +2582,15 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         reviewReply.settle(control);
         return;
       }
+      if (control?.["type"] === "tray") {
+        const ids = tray.read(control);
+        if (ids === undefined || conversationId === undefined || pickContextCurrent) return;
+        const changed = selectedRefs(conversationId, ids);
+        if (!changed.ok) return deny("VOICE_ATTACHMENTS_UNAVAILABLE", selectionError());
+        selection = ids.length === 0 ? undefined : { refs: changed.refs, expiresAt: Date.parse(now()) + 120_000 };
+        return;
+      }
+      if (turnScene?.frame(control)) return;
       if (control?.["type"] === "attachment-pick") {
         if (muted || !picks?.pick(control)) discardPicks();
         return;
@@ -2646,6 +2616,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         muted = control["muted"] === true;
         if (muted && navigation?.request.held) navigation.request.cancel();
         if (muted) {
+          turnScene?.drop();
           void reader?.discardPreparation();
           forgetReview();
           heldForEcho = undefined;
@@ -2673,6 +2644,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         focusedInstanceId = next;
         return;
       }
+      if (control?.["type"] === "mini-app") {
+        openMiniApp = openMiniAppSchema.safeParse(control["instanceId"]).data;
+        return;
+      }
     });
 
     async function authenticate(data: RawData): Promise<void> {
@@ -2690,6 +2665,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         deny("UNAUTHENTICATED", "a valid bearer token is required to open a voice session");
         return;
       }
+      clearTimeout(authTimer);
       // A signed-in browser's microphone stops with its session, wherever the session was ended from.
       forgetSession = closeWithSession(options.services.webAccess, who.caller, ws);
 
@@ -2757,6 +2733,8 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
       reportsRevisions = reportsProgress && message["progressRevisions"] === true;
       reportsPlayback = message["playbackVersion"] === VOICE_PLAYBACK_VERSION;
 
+      if (conversationId && options.meantBySentence) turnScene = VoiceTurnScene.open(message["turnScene"], send);
+
       if (message["attachmentSelection"] !== undefined) {
         const parsed = voiceAttachmentSelectionSchema.safeParse(message["attachmentSelection"]);
         const selected = parsed.success && conversationId !== undefined && options.answer !== undefined
@@ -2766,6 +2744,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           return;
         }
         selection = { refs: selected.refs, expiresAt: Date.parse(now()) + 120_000 };
+        tray.follow();
       }
 
       if (message["attachmentPickVersion"] !== undefined) {
@@ -3108,6 +3087,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
               } else acknowledge(onset, sentence);
             }
           }
+          turnScene?.activity(event);
           if (picks && !picks.activity(event)) discardPicks();
         });
       };
@@ -3121,8 +3101,10 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         ...(reportsProgress && { progressVersion: VOICE_PROGRESS_VERSION }),
         sessionId,
         ...(options.answer === undefined ? {} : { attachmentSelectionVersion: VOICE_ATTACHMENT_SELECTION_VERSION }),
+        trayVersion: VOICE_TRAY_VERSION,
         ...(projectMode ? { projectSelectionVersion: VOICE_PROJECT_SELECTION_VERSION } : {}),
         ...(picks ? { attachmentPickVersion: VOICE_ATTACHMENT_PICK_VERSION } : {}),
+        ...(turnScene ? { turnSceneVersion: TURN_SCENE_VERSION } : {}),
         ...(reviewOffered ? { websiteReviewVersion: 1 } : {}),
         ...(editOffered ? { websiteEditVersion: 1 } : {}),
         inputSampleRateHz: 16000,
@@ -3159,6 +3141,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
     });
 
     ws.on("close", () => {
+      clearTimeout(authTimer);
       forgetSession();
       clearInterval(heartbeat);
       void finish();

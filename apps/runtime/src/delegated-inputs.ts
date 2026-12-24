@@ -8,6 +8,8 @@ import {
   type Instant,
   type MeshInput,
   type RouteRejectionCode,
+  type TaskRecord,
+  type TaskResource,
   DELEGATED_ARTIFACT_MAX_BYTES,
   DELEGATED_ARTIFACTS_MAX_TOTAL_BYTES,
   dataClassOfText,
@@ -42,6 +44,7 @@ import type { MeshTexts } from "./mesh-texts.ts";
 import type { NodeIdentity } from "./node.ts";
 import { outboundPeerToken } from "./peers.ts";
 import type { PlacedInputs } from "./task-dispatch.ts";
+import { lookThroughText } from "./text-pieces.ts";
 
 /**
  * The files sent along with a task handed to a paired node.
@@ -56,11 +59,31 @@ import type { PlacedInputs } from "./task-dispatch.ts";
  * the answer says why. What was taken in stays marked with the node it came from.
  */
 
+/** Pictures sent along for a README. The work is read by its own words, whoever wrote them down. */
+const forReadme = (goal: string, files: readonly { mimeType: string }[]): boolean =>
+  /readme/iu.test(goal) && files.some(({ mimeType }) => mimeType.startsWith("image/"));
+
+/**
+ * What a task that brings pictures for a README works on: a checkout of its own, never the person's folder.
+ *
+ * A README drafted by this node itself is previewed at two widths and can be taken back once. Neither exists for one a
+ * worker writes in a handed-over task, so that work stops at a draft nothing has applied. It takes less than a folder it
+ * may change allows, so no one is asked for more; a folder Git does not keep has no such checkout, and the task says so.
+ */
+export function readmeDraftResources(goal: string, files: readonly { mimeType: string }[], resources: readonly TaskResource[]): TaskResource[] {
+  if (!forReadme(goal, files)) return [...resources];
+  return resources.map((resource) => (resource.kind === "folder" && resource.access === "write" ? { kind: "repository", path: resource.path } : resource));
+}
+
+/** Whether what this task made is such a draft. */
+export function madeReadmeDraft(db: Database, task: TaskRecord): boolean {
+  const route = getTaskRoute(db, task.taskId);
+  const files = (route?.role === "executor" ? route.document.routing.inputs : route?.document.inputs) ?? [];
+  return forReadme(task.goal, files) && task.resources?.some(({ kind }) => kind === "repository") === true;
+}
+
 /** How long the sending node serves a task's files: long enough for a node that sleeps for a night to fetch them. */
 export const INPUTS_LIFETIME_MS = 24 * 60 * 60_000;
-
-/** The most text of a file looked at to tell how sensitive it is. */
-const CLASSIFIED_TEXT_BYTES = 256 * 1024;
 
 /* ------------------------------------------------------------------ *
  * The node the person is at
@@ -111,13 +134,14 @@ export type ApprovedInputs =
 
 /**
  * The files a person chose to send, each checked to still be exactly the revision they chose and no more sensitive than
- * may leave this machine. Nothing is sent, and nothing is written.
+ * may leave this machine. Nothing is sent, and nothing is written. All of a file's text is read, with pauses, so what the
+ * caller knew about the task before this has to be asked again after it.
  */
-export function approvedInputs(
+export async function approvedInputs(
   deps: { db: Database; dataDir: string; ownerPrincipalId: string; say: MeshTexts },
   conversationId: string,
   wanted: readonly MeshInput[],
-): ApprovedInputs {
+): Promise<ApprovedInputs> {
   const inputs: DelegatedInput[] = [];
   let total = 0;
   for (const one of wanted) {
@@ -140,7 +164,10 @@ export function approvedInputs(
     if (blob?.ok !== true || sha256(blob.bytes) !== file.digest || blob.bytes.byteLength !== file.sizeBytes) {
       return { ok: false, code: "ARTIFACT_CHANGED", message: deps.say.fileChanged(name) };
     }
-    const classification = maxDataClass([file.classification, classOfBytes(blob.bytes)]);
+    const content = await classOfContent(name, blob.bytes);
+    if (content === undefined) return { ok: false, code: "DATA_CLASS", message: deps.say.fileUnchecked(name) };
+    if (content === "secret") return { ok: false, code: "DATA_CLASS", message: deps.say.fileSecret(name) };
+    const classification = maxDataClass([file.classification, content]);
     // What a paired node may be given at most, whatever its owner allows: a grant never names more.
     if (dataClassRank(classification) > dataClassRank("internal")) return { ok: false, code: "DATA_CLASS", message: deps.say.fileClass(name) };
     inputs.push({
@@ -158,10 +185,17 @@ export function approvedInputs(
 
 const sha256 = (bytes: Uint8Array): string => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
-/** How sensitive a file's own text is. A picture or another binary file says nothing by its bytes. */
-function classOfBytes(bytes: Uint8Array): DataClass {
-  const head = bytes.subarray(0, CLASSIFIED_TEXT_BYTES);
-  return head.includes(0) ? "public" : dataClassOfText(new TextDecoder().decode(head));
+/**
+ * How sensitive a file is by its own text, all of it, or undefined when it is longer than can be read. A picture or
+ * another binary file says nothing by its bytes. A name goes along with the file, so a key in it counts as well.
+ */
+async function classOfContent(name: string, bytes: Uint8Array): Promise<DataClass | undefined> {
+  let found: DataClass = dataClassOfText(name) === "secret" ? "secret" : "public";
+  const looked = await lookThroughText(bytes, (piece) => {
+    found = maxDataClass([found, dataClassOfText(piece)]);
+    return found !== "secret";
+  });
+  return looked === "too-large" ? undefined : found;
 }
 
 export type ServeDecision = { ok: true } | { ok: false; status: 403 | 404 | 410; code: string; message: string };
@@ -301,10 +335,20 @@ export function resumeInputs(deps: InputIntakeDeps): number {
   return waiting.length;
 }
 
+/** A disk counts the bytes of a name and Vietnamese letters take three, so both are held. What kind of file it is stays. */
+function shortName(name: string): string {
+  const fits = (one: string): boolean => one.length <= 100 && Buffer.byteLength(one) <= 200;
+  if (fits(name)) return name;
+  const extension = extname(name).length <= 10 ? extname(name) : "";
+  const stem = [...name.slice(0, name.length - extension.length)];
+  while (!fits(stem.join("") + extension)) stem.pop();
+  return stem.join("") + extension;
+}
+
 /** A file's own name on this disk: the last part of the name it came with, kept plain. */
-function plainName(name: string, index: number): string {
-  const cleaned = basename(name.replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^[.\s]+/u, "").slice(0, 100);
-  return `${String(index + 1)}-${cleaned === "" ? `file${extname(name).slice(0, 10)}` : cleaned}`;
+export function plainName(name: string, index: number): string {
+  const cleaned = basename(name.replaceAll("\\", "/")).replace(/[^\p{L}\p{N}._ -]+/gu, "_").replace(/^[.\s]+/u, "");
+  return `${String(index + 1)}-${cleaned === "" ? `file${extname(name).slice(0, 10)}` : shortName(cleaned)}`;
 }
 
 /**

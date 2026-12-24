@@ -10,6 +10,12 @@ Tài liệu này tồn tại vì ba thứ trong dự án **không kiểm đượ
 các trường hợp cô lập lệnh, công cụ làm widget và các hành trình trình duyệt của theme mẫu. Không ai ngồi trước máy đó để trả lời hộp thoại, và smoke của
 desktop shell không nằm trong những gì nó chạy, nên nó không thay thế được phần bên dưới.
 
+[Platform evidence](../.github/workflows/platform-evidence.yml) là một workflow khác, chỉ chạy khi có người bấm, và không
+merge nào phải chờ nó. Nó chạy các trường hợp cô lập lệnh, các spec nối với hệ điều hành của desktop và smoke của desktop
+shell trên máy macOS và Windows được cung cấp sẵn, rồi tải lên một bản ghi cho mỗi hệ, gồm tên các phép kiểm tra và kết
+quả của từng phép. `pnpm evidence platform` làm cùng việc đó trên máy trước mặt bạn. Phần smoke đọc vùng chọn và chụp cửa
+sổ của ứng dụng khác chỉ có cho X11, nên bản ghi viết phần đó là chưa chạy trên cả hai hệ.
+
 ## Ba thứ không kiểm được ở nơi khác
 
 1. **TCC (quyền riêng tư của macOS).** Quyền ghi màn hình và micro do hệ điều hành sở hữu, và hộp thoại xin quyền
@@ -186,8 +192,9 @@ So sánh kích thước và vị trí thực tế sau nhiều lần mở lại. 
 Mỗi loại phiên Linux hiện được gì:
 
 - **X11 và XWayland** (một phiên Wayland chạy với `--ozone-platform=x11`): cùng hình học Electron như macOS và
-  Windows. Ứng dụng đặt kích thước, vị trí cửa sổ và giữ nó luôn ở trên. CI chạy smoke desktop dưới Xvfb, nên đây là
-  đường Linux duy nhất có kiểm thử tự động. Dưới XWayland, compositor vẫn có thể ghi đè vị trí hoặc thứ tự xếp chồng;
+  Windows. Ứng dụng đặt kích thước, vị trí cửa sổ và giữ nó luôn ở trên. CI chạy smoke desktop dưới Xvfb ở
+  mức thu phóng 100, 125, 150 và 200% (`pnpm --filter @clarkcant/app-desktop run smoke:scales`), nên đây là đường Linux
+  duy nhất có kiểm thử tự động. Dưới XWayland, compositor vẫn có thể ghi đè vị trí hoặc thứ tự xếp chồng;
   điều đó chưa được đo.
 - **Wayland gốc**, mặc định của Electron từ bản 38 khi phiên là Wayland: compositor quyết định cửa sổ nằm ở đâu, và
   không có giao thức chuẩn nào cho ứng dụng giữ cửa sổ của mình trên các cửa sổ khác. Shell vẫn gửi đầy đủ vị trí và
@@ -248,7 +255,8 @@ nào được bật kèm quyền khác. Sau đó kiểm tra trên từng hệ th
 6. Mở một trình quản lý mật khẩu đè lên vùng chụp. Mong đợi: một lời từ chối.
 7. Trên macOS, thu lại quyền Screen Recording khi Clark đang chạy. Mong đợi: lời từ chối nêu đúng quyền đó, và **Máy này
    làm được gì** hiển thị điều đó.
-8. Khóa màn hình khi khay đang có đồ. Mong đợi: sau đó khay trống.
+8. Khóa màn hình khi khay đang có đồ, Orb đang nghe và Clark đang đọc câu trả lời. Mở khóa sau một lúc. Mong đợi: tiếng
+   ngừng ngay khi khóa, sau đó khay trống, micro và giọng nói vẫn tắt cho đến khi bật micro. Lặp lại với chế độ ngủ.
 
 Ghi lại trong PR hoặc trong mục này: hệ thống và phiên bản, các màn hình kèm tỉ lệ và vị trí, phím gọi mất bao lâu, và kết
 quả từng bước. Sai khác là phát hiện cho một thay đổi riêng.

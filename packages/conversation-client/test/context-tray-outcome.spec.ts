@@ -1,0 +1,104 @@
+import { beforeEach, describe, expect, it, vi } from "vitest";
+
+import type { DesktopContextRef } from "@clarkcant/contracts";
+
+/**
+ * What the tray says when commands overlap.
+ *
+ * Attaching reads a file from the desktop and uploads it, which takes a while, and the person goes on meanwhile. The hook
+ * runs against a small stand-in for React's hooks, and the test decides when the desktop answers.
+ */
+
+const hooks = { slots: [] as { current: unknown }[], next: 0 };
+const slot = (initial: unknown) => (hooks.slots[hooks.next++] ??= { current: typeof initial === "function" ? (initial as () => unknown)() : initial });
+
+vi.mock("react", () => ({
+  useState: (initial: unknown) => {
+    const held = slot(initial);
+    return [held.current, (next: unknown) => (held.current = typeof next === "function" ? (next as (was: unknown) => unknown)(held.current) : next)];
+  },
+  useCallback: (fn: unknown) => fn,
+  useMemo: (make: () => unknown) => make(),
+  useEffect: () => undefined,
+  useLayoutEffect: (run: () => void) => run(),
+  useRef: slot,
+}));
+
+const item = (name: string): DesktopContextRef =>
+  ({
+    version: 1, clientId: "desktop", handle: `dc_${name.charCodeAt(0).toString(16).padStart(32, "0")}`, kind: "file", label: name, source: { app: "Files" },
+    observedAt: new Date().toISOString(), ttlMs: 300_000, mimeType: "text/plain", sizeBytes: 1,
+  }) as unknown as DesktopContextRef;
+
+const desktop = {
+  held: [] as DesktopContextRef[],
+  /** The files being read, each waiting for the test to answer. */
+  reading: new Map<string, (answer: unknown) => void>(),
+};
+const client = {
+  items: async () => ({ ok: true, collection: { items: desktop.held } }),
+  attach: (handle: string) => new Promise((answer) => desktop.reading.set(handle, answer)),
+  release: async (handle: string) => ((desktop.held = desktop.held.filter((one) => one.handle !== handle)), { ok: true }),
+};
+vi.mock("../src/use-desktop-context.ts", () => ({ useDesktopContext: () => ({ client, status: undefined, accept: () => undefined }) }));
+
+const { useContextTray } = await import("../src/orb-tray/use-context-tray.ts");
+
+const [slow, other] = [item("bao-cao.txt"), item("ghi-chu.txt")];
+const render = () => {
+  hooks.next = 0;
+  return useContextTray({
+    chips: [],
+    dispatchChips: () => undefined,
+    addFiles: async (files) => files.map(() => ({ state: "added" as const })) as never,
+    uploadHeld: async () => [],
+    removeChip: () => undefined,
+    conversationId: "conv_here",
+    locale: "en",
+    t: (key) => key,
+  });
+};
+const settled = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+describe("what the tray says while an earlier file is still on its way", () => {
+  beforeEach(async () => {
+    Object.assign(hooks, { slots: [], next: 0 });
+    desktop.held = [slow, other];
+    desktop.reading.clear();
+    // The tray asks the desktop what it holds, as it does when it opens.
+    await render().ask(async () => ({ ok: true }), () => undefined);
+  });
+
+  const attachThenRemove = async () => {
+    const attached = render().press({ kind: "tray.attach", key: slow.handle });
+    await settled();
+    expect(await render().press({ kind: "tray.remove", key: other.handle })).toBe(true);
+    expect(render().outcome).toEqual({ kind: "done", say: "tray.done.removed" });
+    return attached;
+  };
+
+  it("keeps the word about what was just removed when the earlier file arrives", async () => {
+    const attached = attachThenRemove();
+    await settled();
+    desktop.reading.get(slow.handle)?.({ ok: true, file: new File(["x"], "bao-cao.txt") });
+    await expect(attached).resolves.toBe(true);
+    expect(render().outcome).toEqual({ kind: "done", say: "tray.done.removed" });
+  });
+
+  it("still says that the earlier file could not be attached, which nothing else would", async () => {
+    const attached = attachThenRemove();
+    await settled();
+    desktop.reading.get(slow.handle)?.({ ok: false, refused: "SOURCE_CHANGED" });
+    await expect(attached).resolves.toBe(false);
+    expect(render().outcome).toMatchObject({ kind: "refused", refusal: { refused: "SOURCE_CHANGED" } });
+  });
+
+  it("does not answer for a file that was taken out while it was being read", async () => {
+    const attached = render().press({ kind: "tray.attach", key: slow.handle });
+    await settled();
+    await render().press({ kind: "tray.remove", key: slow.handle });
+    desktop.reading.get(slow.handle)?.({ ok: true, file: new File(["x"], "bao-cao.txt") });
+    await expect(attached).resolves.toBe(false);
+    expect(render().outcome).toEqual({ kind: "done", say: "tray.done.removed" });
+  });
+});

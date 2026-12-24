@@ -18,18 +18,20 @@ import { selectOrbProfileShown } from "./use-orb-profile.ts";
 import { Markdown } from "./markdown.tsx";
 import { Orb } from "./Orb.tsx";
 import { DesktopContextTray } from "./DesktopContextTray.tsx";
+import { onDesktopAway } from "./desktop-away.ts";
 import { LocalPhotoTray, type LocalPhotos } from "./LocalPhotoTray.tsx";
 import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
 import { SettingsPanel } from "./settings/SettingsPanel.tsx";
 import { WidgetLibrarySurface } from "./widget-library/WidgetLibrarySurface.tsx";
 import { applyLibraryAction } from "./widget-library/widget-library-state.ts";
-import { newestComposed } from "./saved-tools/newest-composed.ts";
+import { COMPOSED, newestComposed } from "./saved-tools/newest-composed.ts";
 import { useOpenSavedTool } from "./saved-tools/use-open-saved-tool.ts";
 import { attachedPrompt, explainPrompt } from "./selection.ts";
 import { SelectionToolbar } from "./selection-toolbar.tsx";
 import { DesktopControls, useDesktopWindow } from "./desktop-chrome.tsx";
 import { DotGrid } from "./dot-grid.tsx";
+import { returnFocusTarget } from "./Modal.tsx";
 import { ConversationHeader, SettingsButton } from "./ConversationHeader.tsx";
 import { InboxPanel } from "./inbox/inbox-panel.tsx";
 import { canOpenOtherConversation, reconcileAlreadyRecorded, sanitizeReason } from "./inbox/inbox-model.ts";
@@ -54,6 +56,7 @@ import { useConnectionStatus } from "./use-connection-status.ts";
 import { ConnectionNotice } from "./connection-notice.tsx";
 import { useActiveModel } from "./use-active-model.ts";
 import { useModelAlias } from "./use-model-alias.ts";
+import type { PhotoMicrophone, PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useDynamicSuggestions } from "./use-dynamic-suggestions.ts";
 import { useInputModalityState } from "./use-input-modality-state.ts";
 import { usePolicyModeState } from "./use-policy-mode-state.ts";
@@ -63,6 +66,7 @@ import { useAttachmentComposer } from "./use-attachment-composer.ts";
 import { useComposerReferences } from "./use-composer-references.ts";
 import { useVoiceSession } from "./use-voice-session.ts";
 import { useAppIntentSurfaces } from "./use-app-intent-surfaces.ts";
+import { useTurnScreen } from "./use-turn-screen.ts";
 import { useTurnSend } from "./use-turn-send.ts";
 import { useSendWithFiles } from "./use-send-with-files.ts";
 import { useRememberedDraft, useSavedDraft } from "./use-saved-draft.ts";
@@ -74,9 +78,20 @@ import { useSurfaceRenderer } from "./use-surface-renderer.tsx";
 import { CanvasMark, CanvasPutProvider, OrbCanvasButton } from "./canvas/canvas-entry.tsx";
 import { CanvasView } from "./canvas/canvas-view.tsx";
 import type { CanvasHome } from "./canvas/canvas-widget.tsx";
+import type { CanvasIntent } from "./canvas/canvas-intent.ts";
 import { ChatSurface } from "./canvas/chat-surface.tsx";
 import { LiveSurfacesProvider } from "./canvas/live-surfaces.tsx";
 import { useCanvas } from "./canvas/use-canvas.ts";
+import { readyAttachmentIds, voiceAttachments } from "./attachments.ts";
+import { fillMessage } from "./i18n/fill-message.ts";
+import { LensOverlay } from "./lens/lens-overlay.tsx";
+import { OrbAnswer, orbAnswer } from "./orb-tray/orb-answer.tsx";
+import { useContextTray, type TrayCommand } from "./orb-tray/use-context-tray.ts";
+import { PhoneWork } from "./workspace/projection/phone-work.tsx";
+import { useScreenShape } from "./workspace/projection/screen-shape.ts";
+import { ScreensNotice } from "./workspace/projection/screens-notice.tsx";
+import { useScreens } from "./workspace/projection/use-screens.ts";
+import { TurnMarksView } from "./workspace/turn-marks.tsx";
 
 /**
  * Conversation surface.
@@ -186,6 +201,8 @@ export function Conversation({
   const waitingForNode = active === undefined;
 
   const canvas = useCanvas(client, initialConversationId, localeState.t);
+  const screenShape = useScreenShape();
+  const turnScreen = useTurnScreen(client, canvas, localeState);
   const canvasReach = useMemo(() => ({ shownElsewhere: canvas.running }), [canvas.running]);
   const {
     conversationId,
@@ -230,10 +247,17 @@ export function Conversation({
   const blocks = timeline?.messages ?? NO_MESSAGES;
   canvas.chat.current = { conversationId, messages: blocks };
   const pins = timeline?.pins ?? [];
+  const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
+  // What is open on its own comes before what is only chosen on the canvas beside it, but not when the canvas covers it.
+  const chatCovered = canvas.open && canvas.place === "instead";
+  const expandedMiniApp = !chatCovered && canvas.presented === undefined && focusedInstanceId !== undefined && instanceById.get(focusedInstanceId)?.definitionId === COMPOSED ? focusedInstanceId : undefined;
+  const miniAppNow = useRef<string | undefined>(undefined);
+  miniAppNow.current = expandedMiniApp ?? canvas.miniApp;
+  const openMiniApp = useCallback(() => miniAppNow.current, []);
 
   const { heroPhase, shell, heroOrb, composerWrap, orbPlacement, beginHeroExit, resetHero } = useHeroOrbLayout(
     blocks.length,
-    canvas.open && canvas.place === "instead",
+    chatCovered,
   );
 
   /**
@@ -301,6 +325,22 @@ export function Conversation({
     t: localeState.t,
   });
 
+  /**
+   * The context tray: these chips, and what the desktop brought in and nobody attached yet. Taking a file out here also
+   * takes it out of what the open microphone is about, which only a session that is choosing files cannot follow.
+   */
+  const pickingFiles = useRef<readonly string[]>([]);
+  const takeChip = useCallback((id: string): void => {
+    if (pickingFiles.current.includes(id)) closeVoice.current();
+    removeChip(id);
+  }, [removeChip]);
+  const closeVoice = useRef<() => void>(() => undefined);
+  const contextTray = useContextTray({ chips, dispatchChips, addFiles, uploadHeld, removeChip: takeChip, conversationId, locale: localeState.locale, t: localeState.t });
+  const trayCount = useRef(0);
+  trayCount.current = contextTray.count;
+  /** When the command being carried out was sent or began to be said: it is about the tray as it was then. */
+  const trayAskedAt = useRef<number | undefined>(undefined);
+
   useSavedDraft({ enabled: client.isWebSession, client, conversationId, text: draft, chips, remembered: remembered.chips, dispatchChips });
 
   /** The chips as last drawn, for a send whose late answer has to know which were attached since (`readChips`). */
@@ -344,6 +384,7 @@ export function Conversation({
     followsBottomNow,
   } = useTurnSend({
     client,
+    turnScreen: turnScreen.screen,
     conversationId,
     setConversationId,
     onConversationReady,
@@ -356,6 +397,11 @@ export function Conversation({
     readChips: () => chipsNow.current,
     carryChips: carryOver,
     chosenReferences: references.chosen,
+    openMiniApp,
+    trayItems: () => {
+      trayAskedAt.current = performance.now();
+      return trayCount.current;
+    },
     onReferencesSent: references.clear,
     beginHeroExit,
     resetHero,
@@ -415,6 +461,8 @@ export function Conversation({
     websiteReview,
     websiteEdit,
     openVoiceWithFiles,
+    talkAboutFiles,
+    voiceSessionKey,
     compactSurface,
     openVoice,
     scheduleVoiceRefresh,
@@ -433,6 +481,113 @@ export function Conversation({
     t: localeState.t,
   });
 
+  /** Whether a notice could be shown outside this page, kept by the hook that shows them. */
+  const canNotify = useRef(false);
+  /** The voice view is open and its session failed or ended, so the person is not talking here. */
+  const [voiceOver, setVoiceOver] = useState(false);
+  /** The microphone of the photo editor, which is a talk like any other. */
+  const [photoMicrophone, setPhotoMicrophone] = useState<PhotoMicrophone>();
+  /** The one that was closed because the person went on elsewhere: "go on here" is about that photo, while it is open. */
+  const photoLeft = useRef<PhotoMicrophone>(undefined);
+  const screens = useScreens({
+    client,
+    clientId: canvas.clientId,
+    conversationId,
+    voice: voiceOpening || (voiceOpen && !voiceOver) || photoMicrophone !== undefined,
+    canNotify,
+    onLetGo: () => {
+      photoLeft.current = photoMicrophone;
+      photoMicrophone?.stop();
+      setVoiceOpen(false);
+    },
+    open: () => (photoLeft.current?.again() === true ? undefined : openVoice()),
+  });
+  const { talk } = screens;
+  const askFirst = (open: () => void): void => void talk(open);
+  /** Where the keyboard was when the person asked to talk. It goes back there, unless they chose to type instead. */
+  const talkedFrom = useRef<Element | null>(null);
+  const talkFromHere: typeof talk = (open) => {
+    if (!voiceOpen) talkedFrom.current = document.activeElement;
+    return talk(open);
+  };
+  const talked = useRef(false);
+  useEffect(() => {
+    if (talked.current && !voiceOpen && document.activeElement === document.body) returnFocusTarget(talkedFrom.current)?.focus({ preventScroll: true });
+    talked.current = voiceOpen;
+  }, [voiceOpen]);
+  const openVoiceNow = useRef(openVoice);
+  openVoiceNow.current = openVoice;
+  const photoVoice = useMemo<PhotoVoiceClient>(
+    () => ({
+      openVoiceSession: (options) => client.openVoiceSession(options),
+      talk: (open) => {
+        // Closing the photo while the node is still being asked takes the press back. Only "go on here", pressed on the
+        // question after that, is a wish to talk without the photo.
+        let pressed = true;
+        void talk(() => (open() || pressed ? undefined : openVoiceNow.current())).finally(() => void (pressed = false));
+      },
+      onMicrophone: setPhotoMicrophone,
+    }),
+    [client, talk],
+  );
+  closeVoice.current = () => setVoiceOpen(false);
+  pickingFiles.current = selectedFiles?.pickWhileSpeaking === true ? selectedFiles.chipIds : [];
+  /*
+   * Asking out loud about what is in the tray. The ordinary microphone never carries a file, so this opens a session that
+   * does, once everything asked for is with the message. It takes the place of an ordinary one that is already open.
+   *
+   * Attaching can take a while. Closing the Orb, letting the microphone go, hiding the window or locking the computer meanwhile takes the
+   * request back: the things stay in the tray, and nothing listens until the person asks again.
+   */
+  const [talkAsked, setTalkAsked] = useState(false);
+  const talkTurn = useRef(0);
+  const dropTalk = useCallback((): void => {
+    talkTurn.current += 1;
+    setTalkAsked(false);
+  }, []);
+  useEffect(() => {
+    if (!voiceOpen) dropTalk();
+  }, [dropTalk, voiceOpen]);
+  useEffect(() => onDesktopAway(dropTalk), [dropTalk]);
+  useEffect(() => {
+    if (!talkAsked || (voiceOpen && chips.some((chip) => chip.state === "checking"))) return;
+    setTalkAsked(false);
+    // The Orb was closed, the window hidden or the talk went to another screen meanwhile: nothing opens by itself.
+    if (document.hidden || !voiceOpen) return;
+    const files = voiceAttachments(chips.filter((chip) => chip.state === "ready"));
+    if (files !== undefined) talkAboutFiles(files);
+  });
+  const { press: pressTray, run: runTray } = contextTray;
+  const waitingCount = contextTray.rows.filter((row) => row.state === "suggested" || row.chip.state === "local").length;
+  const talkAboutTray = (): void => {
+    if (waitingCount === 0) {
+      setTalkAsked(true);
+      return;
+    }
+    const turn = talkTurn.current;
+    // One press, and its words say both: attach these and listen. What could not be attached is said in the tray instead.
+    void pressTray({ kind: "tray.attach" }).then((attached) => {
+      if (attached && turn === talkTurn.current) setTalkAsked(true);
+    });
+  };
+  const microphoneOn = useRef(false);
+  const [listening, setListening] = useState(false);
+  const onMicrophone = useCallback((on: boolean) => {
+    if (microphoneOn.current && !on) dropTalk();
+    microphoneOn.current = on;
+    setListening(on);
+  }, [dropTalk]);
+  const voiceFollowsTray = selectedFiles !== undefined && selectedFiles.pickWhileSpeaking !== true;
+  const followsTray = useRef(voiceFollowsTray);
+  followsTray.current = voiceFollowsTray;
+  /** The same commands typed or said. "Attach these", said to an open microphone, is about what is said next. */
+  const commandTray = useCallback(async (command: TrayCommand): Promise<string> => {
+    const turn = talkTurn.current;
+    const said = await runTray(command, trayAskedAt.current);
+    if (command.kind === "tray.attach" && microphoneOn.current && !followsTray.current && turn === talkTurn.current) setTalkAsked(true);
+    return said;
+  }, [runTray]);
+
   const voiceReply = visibleVoiceReply(spoken, blocks);
   // Both streams follow the same reader's choice. A spoken reply never owns the typed send's busy state.
   useEffect(() => {
@@ -442,6 +597,12 @@ export function Conversation({
   }, [followsBottomNow, live, pendingUser, scroller, timeline, voiceReply]);
 
   const desktop = useDesktopWindow();
+  const askedAbout = screens.asking;
+  const { ask: askWindow, collapsed: windowCollapsed } = desktop;
+  useEffect(() => {
+    // The small Orb window has no room for a question, and a press that shows nothing looks like one that did nothing.
+    if (askedAbout !== undefined && windowCollapsed) askWindow({ type: "expand" });
+  }, [askWindow, askedAbout, windowCollapsed]);
   const orbSettings = useRef<HTMLButtonElement>(null);
   const [settingsVoiceHost, setSettingsVoiceHost] = useState<HTMLDivElement | null>(null);
   const switchGuard = {
@@ -464,6 +625,8 @@ export function Conversation({
     t: localeState.t,
     client,
     canvas: canvas.intents,
+    lens: turnScreen.lens,
+    tray: commandTray,
     conversationId,
     replying: busy,
     restartSession,
@@ -474,7 +637,7 @@ export function Conversation({
     // typed command, or the main agent's `control_app` - ensures a conversation exists first exactly as
     // clicking the button does. A surface that could not open is a failed run, not a done one.
     openVoice: async () => {
-      const failed = await openVoice();
+      const failed = await talkFromHere(openVoice);
       if (failed !== undefined) throw new Error(failed);
     },
     // "Dừng lại", typed or said, reaches the same call as the Stop button.
@@ -532,6 +695,7 @@ export function Conversation({
         t: localeState.t,
         applyColorScheme: applyThemeChoice,
       }),
+    openMiniApp,
     latestComposed: () => newestComposed(timeline),
   });
   const { clickIntent, setWidgetLibrary } = appIntents;
@@ -589,7 +753,7 @@ export function Conversation({
 
   const agentState = agentStateFrom({
     failed: error !== undefined,
-    listening: voiceOpen,
+    listening,
     busy,
     tooling: live.some((segment) => segment.kind === "tool"),
     responding: live.some((segment) => segment.kind === "text" || segment.kind === "reasoning"),
@@ -641,8 +805,32 @@ export function Conversation({
     [canvas.controller, renderSurface],
   );
 
-  const focusedInstanceId = pins.find((pin) => pin.displayMode === "expanded")?.instanceId;
+  // The button does what "đánh số lên" does.
+  const numberScreen = useCallback(() => {
+    try {
+      turnScreen.lens.run({ kind: "lens.open" });
+    } catch (cause) {
+      appIntents.setIntentNotice(cause instanceof Error ? cause.message : String(cause));
+    }
+  }, [appIntents.setIntentNotice, turnScreen.lens]);
+  const keepNumbered = useCallback(
+    (itemIds: string[]) => {
+      turnScreen.lens.close();
+      void canvas.controller.run({ kind: "canvas.select", canvasItemIds: itemIds as NonNullable<CanvasIntent["canvasItemIds"]> }).catch((cause: unknown) => appIntents.setIntentNotice(cause instanceof Error ? cause.message : String(cause)));
+    },
+    [appIntents.setIntentNotice, canvas.controller, turnScreen.lens],
+  );
+
+  // What Clark answered while the chat is closed, or still waits to be told, is on the Orb with the buttons it has here.
+  const orbOpenedAfter = useRef<string | undefined>(undefined);
+  if (!voiceOpen) orbOpenedAfter.current = blocks.at(-1)?.messageId;
+  const answered = voiceOpen ? orbAnswer(blocks, orbOpenedAfter.current, blockActions.answeredQuestions ?? []) : undefined;
+  const readyChips = chips.filter((chip) => chip.state === "ready");
+  const trayFiles = voiceAttachments(readyChips);
+  const trayNow = { items: contextTray.count, attachmentIds: trayFiles?.attachmentIds ?? [], filenames: trayFiles?.filenames ?? [] };
+
   const shownInstanceId = canvas.presented ?? focusedInstanceId;
+  turnScreen.shown.current = { scroller, shownInstanceId, attachmentIds: readyAttachmentIds(chips) };
   const attachArtifact = useCallback(
     ({ attachmentId, filename, mime, sizeBytes }: AttachmentRef) => addStored({ attachmentId, filename, mime, sizeBytes }),
     [addStored],
@@ -689,6 +877,7 @@ export function Conversation({
     client,
     t: localeState.t,
     windowMode,
+    screens: { tells: screens.tells, canNotify },
     // A notification leads to what it was about: the inbox opens on that notice or waiting item.
     onOpenInbox: (target) => appIntents.clickIntent("inbox.open", target === undefined ? undefined : { inboxTarget: target }),
     onNoticesArrived: (conversationIds) => {
@@ -714,6 +903,30 @@ export function Conversation({
     [noticeUndo, undoNoticeDismissal],
   );
 
+  const canvasView = {
+    controller: canvas.controller,
+    clientId: canvas.clientId,
+    home: canvasHome,
+    composerWrap,
+    voiceOpen,
+    replying: busy || awaited,
+    beside: canvas.place === "beside",
+    onOpenConversation,
+    onClose: canvas.controller.close,
+    onNumber: numberScreen,
+  };
+  // The canvas's place on a phone: the same work and things as a list, with the cards of this conversation in it.
+  const phoneWork =
+    screenShape === "phone" ? (
+      <PhoneWork
+        {...canvasView}
+        blockActions={blockActions}
+        onOpenWaiting={(target) => appIntents.clickIntent("inbox.open", { inboxTarget: target })}
+        mayLeave={canOpenOtherConversation(switchGuard)}
+        keepsCopy={client.isWebSession}
+      />
+    ) : undefined;
+
   return (
     <LocaleProvider value={localeState}>
     <AgentAvatarProvider profile={orbProfile}>
@@ -733,6 +946,7 @@ export function Conversation({
       data-window-mode={windowMode}
       data-policy-mode={policyMode}
       data-canvas-open={canvas.open ? canvas.place : undefined}
+      data-screen-shape={screenShape}
       {...(!voiceOpen && (heroPhase === "shown" || desktop.collapsed) ? localPhotos?.zone : {})}
       ref={shell}
       style={{ "--cc-orb-dock": "720px" } as CSSProperties}
@@ -842,22 +1056,20 @@ export function Conversation({
           covered={canvas.open && canvas.place === "instead"}
           canvas={pinnedBeside}
         />
-        <CanvasView
-          controller={canvas.controller}
-          clientId={canvas.clientId}
-          home={canvasHome}
-          composerWrap={composerWrap}
-          voiceOpen={voiceOpen}
-          replying={busy || awaited}
-          beside={canvas.place === "beside"}
-          onOpenConversation={onOpenConversation}
-          onClose={canvas.controller.close}
+        <CanvasView {...canvasView} phone={phoneWork} />
+        <LensOverlay lens={turnScreen.lens} onUse={canvas.open && screenShape !== "phone" ? keepNumbered : undefined} />
+
+        <TurnMarksView
+          store={turnScreen.marks}
+          root={turnScreen.root}
+          // The same as saying it. What is being written, and its files, stay where they are.
+          onChoose={(number) => void sendNow(fillMessage(localeState.t("turn.answer"), { number }), { references: [], leaveFiles: true })}
         />
 
         {localPhotos && !voiceOpen && (localPhotos.drafts.items.length > 0 || localPhotos.drafts.invalid) && (
           <LocalPhotoTray photos={localPhotos} />
         )}
-        <DesktopContextTray addFiles={addFiles} />
+        {!voiceOpen && <DesktopContextTray tray={contextTray} placement="composer" />}
         <ConversationComposerBar
           composerWrap={composerWrap}
           composerInput={composerInput}
@@ -866,12 +1078,12 @@ export function Conversation({
           setDragging={setDragging}
           addFiles={addFiles}
           chips={chips}
+          chipNumber={contextTray.numberOf}
           chipsKept={chipsKept}
           onMoveChip={selectedFiles === undefined ? (id, by) => dispatchChips({ type: "move", id, by }) : undefined}
-          onRemoveChip={(id) => {
-            if (selectedFiles?.chipIds.includes(id)) setVoiceOpen(false);
-            removeChip(id);
-          }}
+          onPinChip={(id, pinned) => void pressTray({ kind: pinned ? "tray.pin" : "tray.unpin", key: id })}
+          // A failed copy of something still in the tray is not a thing of its own there, so it is only taken off the message.
+          onRemoveChip={(id) => (contextTray.rows.some((row) => row.key === id) ? void pressTray({ kind: "tray.remove", key: id }) : takeChip(id))}
           {...(client.isWebSession
             ? {
                 destination: {
@@ -897,11 +1109,11 @@ export function Conversation({
             // on an empty draft and would otherwise leave focus on a control that does nothing.
             composerInput.current?.focus();
           }}
-          onOpenVoice={() => void openVoice()}
-          onOpenVoiceWithFiles={openVoiceWithFiles}
-          onOpenVoiceWithProject={openVoiceWithProject}
+          onOpenVoice={() => void talkFromHere(openVoice)}
+          onOpenVoiceWithFiles={(files) => void talkFromHere(() => openVoiceWithFiles(files))}
+          onOpenVoiceWithProject={() => void talkFromHere(openVoiceWithProject)}
           voiceOpening={voiceOpening || voiceOpen}
-          photoVoiceClient={voiceOpening || voiceOpen ? undefined : client}
+          photoVoiceClient={voiceOpening || voiceOpen ? undefined : photoVoice}
           photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: () => void appIntents.openSettings("ai") }}
           modelAlias={modelAlias}
           modelNote={modelNote}
@@ -918,6 +1130,7 @@ export function Conversation({
       <DesktopControls
         windowState={desktop}
         voiceOpen={voiceOpen}
+        trayItems={contextTray.count}
         orbProfile={orbProfile}
         notice={appIntents.intentNotice}
         recovery={localPhotos?.recovery}
@@ -977,8 +1190,15 @@ export function Conversation({
         </p>
       )}
 
+      <ScreensNotice
+        screens={screens}
+        conversationId={conversationId}
+        onOpenConversation={canOpenOtherConversation(switchGuard) ? onOpenConversation : undefined}
+        onFailed={(reason) => appIntents.setIntentNotice(reason)}
+      />
+
       {appIntents.deletionQuestion !== undefined && (
-        <section className="cc-intent-notice cc-delete-question" data-owner="host" data-host-card="approval" data-decision="pending" aria-label={localeState.t("intents.deletionQuestion")} aria-busy={appIntents.answeringDeletion}>
+        <section className="cc-intent-notice cc-delete-question" data-over-dialogs data-owner="host" data-host-card="approval" data-decision="pending" aria-label={localeState.t("intents.deletionQuestion")} aria-busy={appIntents.answeringDeletion}>
           <strong>{localeState.t("intents.deletionQuestion")}</strong>
           <p>{appIntents.deletionQuestion.readBack}</p>
           <button type="button" disabled={appIntents.answeringDeletion} onClick={() => appIntents.answerDeletion(false)}>
@@ -1015,6 +1235,7 @@ export function Conversation({
         conversationId={conversationId}
         onTimeline={applyTimeline}
         {...(onOpenConversation === undefined ? {} : { onOpenConversation })}
+        {...(screenShape === "phone" ? { onShowConversation: canvas.controller.close } : {})}
         onChanged={() => setInboxTick((tick) => tick + 1)}
         switchGuard={switchGuard}
         onAskClark={noticeActions.askClark}
@@ -1054,12 +1275,41 @@ export function Conversation({
 
       {voiceOpen && (
         <VoiceOverlay
+          key={voiceSessionKey}
           client={client}
+          tray={
+            <DesktopContextTray
+              tray={contextTray}
+              placement="orb"
+              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, listening, uploadTo: active?.label, start: () => (listening ? talkAboutTray() : askFirst(talkAboutTray)) }}
+              onPickFiles={() => attachmentInput.current?.click()}
+            />
+          }
+          trayNow={trayNow}
+          onFiles={contextTray.addFiles}
+          onMicrophone={onMicrophone}
+          onOver={setVoiceOver}
+          askFirst={askFirst}
+          answer={
+            answered === undefined ? undefined : (
+              <OrbAnswer
+                key={answered.messageId}
+                store={surfaceViews}
+                message={answered}
+                index={0}
+                renderSurface={renderChatSurface}
+                blockActions={blockActions}
+                client={client}
+                settled={false}
+              />
+            )
+          }
           settingsHost={appIntents.uiCheckOpen && !desktop.collapsed ? settingsVoiceHost : null}
           startCollapsed={compactSurface}
-          aside={canvas.open && canvas.place === "instead"}
+          aside={canvas.open}
           onRestoreWindow={desktop.collapsed ? () => desktop.ask({ type: "expand" }) : undefined}
           {...(conversationId === undefined ? {} : { conversationId })}
+          turnScreen={turnScreen.screen}
           onAnswered={refreshTimeline}
           onProgress={scheduleVoiceRefresh}
           onLiveReply={setVoiceReply}
@@ -1069,12 +1319,17 @@ export function Conversation({
           {...(selectedFiles === undefined ? {} : {
             selectedFiles,
             onAttachmentsUsed: (attachmentIds: readonly string[]) =>
-              dispatchChips({ type: "sent", chipIds: selectedFiles.chipIds, attachmentIds }),
+              // Whatever was added to the tray since went along too, and is as gone from it as the first ones.
+              dispatchChips({ type: "sent", chipIds: voiceFollowsTray ? chipsNow.current.map(({ id }) => id) : selectedFiles.chipIds, attachmentIds }),
           })}
-          onAppIntent={appIntents.runIntent}
+          onAppIntent={(decision, saidAt) => {
+            trayAskedAt.current = saidAt;
+            appIntents.runIntent(decision);
+          }}
           onWidgetActionResult={appIntents.bumpLiveRefresh}
           // What the person has in front of them is what a spoken action is about.
           {...(shownInstanceId === undefined ? {} : { focusedInstanceId: shownInstanceId })}
+          openMiniApp={miniAppNow.current}
           {...(orbProfile === undefined ? {} : { orbProfile })}
           onClose={({ focusComposer }) => {
             setVoiceOpen(false);

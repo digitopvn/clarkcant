@@ -5,6 +5,9 @@ import { join } from "node:path";
 import { expect, test } from "@playwright/test";
 import { compileAppearance } from "@clarkcant/design-tokens";
 import type { DetachedBridge, ImageView } from "@clarkcant/conversation-client";
+import { closePageAfterEach } from "./close-page.ts";
+
+closePageAfterEach();
 
 /**
  * The detached widget window, as a page.

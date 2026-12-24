@@ -86,6 +86,9 @@ export const COMPOSER_CSS = `
 }
 @media (pointer: coarse) {
   .cc-attachment-list button { width: 44px; height: 44px; }
+  /* Four buttons a finger wide leave no room for words beside a picture, so they get a line of their own. */
+  .cc-attachment-list:not(:has(> :only-child)) .cc-chip-preview + .cc-chip-info { flex-basis: calc(100% - 100px); }
+  .cc-chip-info + button { margin-left: auto; }
 }
 @media (max-width: 560px) {
   .cc-chip-move .cc-icon { transform: rotate(90deg); }
@@ -142,6 +145,21 @@ export const COMPOSER_CSS = `
   .cc-photo { grid-template-columns: minmax(0, 1fr); gap: var(--cc-space-md); }
   .cc-photo-image canvas { max-height: 30vh; }
   .cc-photo-tools input, .cc-photo .cc-action { min-height: 44px; }
+}
+/* Many refused files: one sentence, and a reason opens to the names, which scroll in their own place. */
+.cc-refused {
+  box-sizing: border-box; width: 100%; padding: var(--cc-space-xs) var(--cc-space-sm);
+  border: var(--cc-line, 1px solid) var(--cc-warning); border-radius: var(--cc-radius-card);
+  background: var(--cc-elevated); color: var(--cc-text); font-size: var(--cc-text-label); text-align: start;
+}
+.cc-refused-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cc-space-xs); }
+.cc-refused p { margin: 0; color: var(--cc-warning); }
+/* The focus ring is drawn around a reason, so there is room for it below the button and above the names. */
+.cc-refused details { margin-block-start: var(--cc-space-xs); }
+.cc-refused summary { cursor: pointer; padding-block: 2px; overflow-wrap: anywhere; }
+.cc-refused ul { max-height: 8rem; overflow-y: auto; margin: var(--cc-space-xs) 0 0; padding-inline-start: 1.5rem; color: var(--cc-text-muted); overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .cc-refused summary { min-height: 44px; align-content: center; }
 }
 .cc-reference-row { display: flex; align-items: center; flex-wrap: wrap; gap: var(--cc-space-xs); min-width: 0; }
 .cc-tray-chip[data-reference-chip] { border-color: color-mix(in oklab, var(--cc-accent) 45%, var(--cc-border)); }
@@ -384,6 +402,10 @@ div.cc-attachment { flex-wrap: wrap; }
   color: var(--cc-text); cursor: pointer; font: inherit;
 }
 .cc-icon-btn:disabled { opacity: 0.45; cursor: default; }
+/* On a phone the words being written need its room. The file button beside it can take a photo too. */
+@media (max-width: 599px) {
+  .cc-composer:has(textarea:not(:placeholder-shown)) [data-attachment-camera] { display: none; }
+}
 /* Line icons are drawn at the theme's stroke; the attribute on each icon is the same value, for a page without this sheet. */
 .cc-icon { stroke-width: var(--cc-icon-stroke, 1.8); }
 .cc-hint {

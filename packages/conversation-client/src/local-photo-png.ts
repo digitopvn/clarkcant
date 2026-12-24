@@ -3,17 +3,36 @@ import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
 // Canvas stores premultiplied colors. Read and write PNG scanlines directly so even
 // alpha 0 and 1 retain the original RGB bytes outside the selection.
 export type Pixels = Pick<ImageData, "width" | "height" | "data">;
+/** Of an edited copy: what a message can carry. */
+export const MAX_FILE_BYTES = ATTACHMENT_LIMITS.maxBytes;
 export const MAX_INPUT_BYTES = 8 * 1024 * 1024;
+export const MAX_EDGE = 8192;
+export const MAX_PIXELS = 16 * 1024 * 1024;
 const signature = Uint8Array.of(137, 80, 78, 71, 13, 10, 26, 10);
 const srgbChromaticities = [31270, 32900, 64000, 33000, 30000, 60000, 15000, 6000];
 
 export function fitsPhoto(width: number, height: number): boolean {
   return Number.isInteger(width) && Number.isInteger(height) && width > 0 && height > 0 &&
-    width <= 8192 && height <= 8192 && width * height <= 16 * 1024 * 1024;
+    width <= MAX_EDGE && height <= MAX_EDGE && width * height <= MAX_PIXELS;
 }
 
+const UNREADABLE = "Expected a complete, bounded 8-bit still PNG";
 function invalid(): never {
-  throw new Error("Expected a complete, bounded 8-bit still PNG");
+  throw new Error(UNREADABLE);
+}
+
+/** A complete still PNG with a color profile or a camera's notes. Only a browser turns it into the colors it shows. */
+export class ManagedPngError extends Error {
+  constructor() {
+    super(UNREADABLE);
+  }
+}
+
+/** What is shown is fine, and as a PNG it would be larger than a file may be. */
+export class PngTooLargeError extends Error {
+  constructor() {
+    super("PNG exceeds export limit");
+  }
 }
 
 const crcTable = Uint32Array.from({ length: 256 }, (_, value) => {
@@ -45,6 +64,7 @@ function parsePng(buffer: ArrayBuffer) {
   // Coalesce into one bounded buffer even if the source splits IDAT into tiny chunks.
   const compressed = new Uint8Array(bytes.length);
   let length: number | undefined;
+  let managed = false;
   let previous = "";
   for (let start = 8; start + 12 <= bytes.length;) {
     const size = view.getUint32(start);
@@ -83,9 +103,13 @@ function parsePng(buffer: ArrayBuffer) {
         break;
       case "IEND":
         if (!length || size !== 0 || end + 4 !== bytes.length) invalid();
+        if (managed) throw new ManagedPngError();
         return { width, height, color, channels, palette, transparency, compressed: compressed.subarray(0, length) };
+      case "iCCP": case "eXIf":
+        managed = true;
+        break;
       default:
-        // Drop passive metadata. Refuse animation, orientation and unsupported color information.
+        // Drop passive metadata. Refuse animation and unsupported color information.
         if (!["pHYs", "tEXt", "zTXt", "iTXt", "tIME", "bKGD", "hIST", "sPLT"].includes(kind)) invalid();
     }
     previous = kind;
@@ -212,7 +236,7 @@ export async function encodePhotoPng({ width, height, data }: Pixels): Promise<B
   await input.pipeThrough(new CompressionStream("deflate")).pipeTo(new WritableStream<Uint8Array>({
     write(chunk) {
       total += chunk.length + 12;
-      if (total > ATTACHMENT_LIMITS.maxBytes) throw new Error("PNG exceeds export limit");
+      if (total > MAX_FILE_BYTES) throw new PngTooLargeError();
       parts.push(pngChunk("IDAT", chunk));
     },
   }));

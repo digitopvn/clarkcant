@@ -97,6 +97,17 @@ describe("the composer's attach, stop and send buttons", () => {
     expect(busy).not.toContain('data-send="true"');
   });
 
+  it("offers the camera only on a screen that is touched: on a desktop it would open the same dialog as the file button", () => {
+    expect(composer("vi")).toContain('data-attachment-open="true"');
+    expect(composer("vi")).not.toContain("data-attachment-camera");
+  });
+
+  it("says on a cut-out picture which file it was cut from", () => {
+    const chip = { id: "chip_2", filename: "quan-crop.png", mime: "image/png", sizeBytes: 10, state: "local" as const, source: { way: "crop" as const, of: "quan.png" } };
+    expect(composer("vi", { chips: [chip] })).toContain("cắt từ quan.png");
+    expect(composer("en", { chips: [chip] })).toContain("cut from quan.png");
+  });
+
   it("no longer draws the old glyphs anywhere in the composer", () => {
     for (const html of [composer("en"), composer("en", { busy: true })]) {
       const text = html.replace(/<[^>]+>/gu, "");

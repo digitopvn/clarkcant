@@ -1,5 +1,5 @@
 import { type ChildProcess, execFile, spawn } from "node:child_process";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chownSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -22,12 +22,28 @@ export interface OwnNode {
   cli: (...args: string[]) => Promise<unknown>;
   /** The owner's own token, to look for where it must not be. */
   localToken: string;
+  /** Type a line in the node's terminal. Only for a node started with a seat. */
+  type: (line: string) => void;
   /** Let this much time pass on the node's clock. */
   advance: (ms: number) => Promise<void>;
   /** Kill the process and start it again on the same data and the same address. */
   restart: () => Promise<void>;
   stop: () => Promise<void>;
 }
+
+/** Somebody sits at the node's own machine: it runs in a terminal they can type in, and opens windows on their screen. */
+export interface Seat {
+  /** The X display the windows open on. */
+  display: string;
+  /** More of the node's own arguments. */
+  args: readonly string[];
+}
+
+/**
+ * Chromium keeps no sandbox for root, so a node that has to decode a picture cannot run as root. Where the suite does, as
+ * in a container, such a node and the Git project it works on belong to the system's ordinary user instead.
+ */
+export const ORDINARY_USER = process.getuid?.() === 0 ? { uid: 65_534, gid: 65_534 } : undefined;
 
 const ROOT = join(import.meta.dirname, "..", "..", "..");
 const CLOCK = pathToFileURL(join(import.meta.dirname, "fixtures", "moved-clock.mjs")).href;
@@ -58,11 +74,15 @@ function serverEnvironment(extra: Record<string, string>): NodeJS.ProcessEnv {
   return env;
 }
 
+const quoted = (word: string): string => `'${word.replaceAll("'", String.raw`'\''`)}'`;
+
 /** `fixtures` are gates of the node's own environment a journey turns on, such as a stand-in service. */
-export async function startOwnNode(label: string, fixtures: Record<string, string> = {}): Promise<OwnNode> {
+export async function startOwnNode(label: string, fixtures: Record<string, string> = {}, user?: typeof ORDINARY_USER, seat?: Seat): Promise<OwnNode> {
   const directory = mkdtempSync(join(tmpdir(), "clarkcant-own-node-"));
+  if (user) chownSync(directory, user.uid, user.gid);
   const dataDir = join(directory, "data");
   const clock = join(directory, "clock");
+  const pid = join(directory, "pid");
   writeFileSync(clock, "0");
   const port = await freePort();
   const origin = `http://127.0.0.1:${String(port)}`;
@@ -70,7 +90,11 @@ export async function startOwnNode(label: string, fixtures: Record<string, strin
   let child: ChildProcess;
   let exited: Promise<void>;
   const kill = async (): Promise<void> => {
-    if (child.exitCode === null) child.kill("SIGKILL");
+    if (child.exitCode === null) {
+      // In a terminal the child is the terminal, which ends with the node in it.
+      if (seat) process.kill(Number(readFileSync(pid, "utf8")), "SIGKILL");
+      else child.kill("SIGKILL");
+    }
     await exited;
   };
   const stop = async (): Promise<void> => {
@@ -79,13 +103,18 @@ export async function startOwnNode(label: string, fixtures: Record<string, strin
   };
   const start = async (): Promise<void> => {
     const seen = output.length;
-    child = spawn(
-      process.execPath,
-      ["--import", CLOCK, "apps/runtime/src/main.ts", "--no-env-file", "--data-dir", dataDir, "--port", String(port), "--label", label],
-      { cwd: ROOT, env: serverEnvironment({ ...fixtures, CC_TEST_CLOCK_FILE: clock }), stdio: ["ignore", "pipe", "pipe"] },
-    );
-    child.stdout?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
-    child.stderr?.on("data", (chunk: Buffer) => (output += chunk.toString("utf8")));
+    const args = ["--import", CLOCK, "apps/runtime/src/main.ts", "--no-env-file", "--data-dir", dataDir, "--port", String(port), "--label", label, ...(seat?.args ?? [])];
+    const started = serverEnvironment({ ...fixtures, CC_TEST_CLOCK_FILE: clock, ...(user && { HOME: directory }) });
+    if (seat) Object.assign(started, { DISPLAY: seat.display, SHELL: "/bin/sh" });
+    child = seat
+      ? spawn(
+          "script",
+          ["-qfec", `stty cols 200 rows 50; echo $$ > ${quoted(pid)}; exec ${[process.execPath, ...args].map(quoted).join(" ")}`, "/dev/null"],
+          { cwd: ROOT, env: started, stdio: ["pipe", "pipe", "pipe"], ...user },
+        )
+      : spawn(process.execPath, args, { cwd: ROOT, env: started, stdio: ["ignore", "pipe", "pipe"], ...user });
+    // Decoded as one stream: a letter of a prompt can come in two pieces.
+    for (const stream of [child.stdout, child.stderr]) stream?.setEncoding("utf8").on("data", (text: string) => (output += text));
     exited = new Promise<void>((resolve) => child.on("close", () => resolve()));
 
     const deadline = Date.now() + 30_000;
@@ -120,5 +149,6 @@ export async function startOwnNode(label: string, fixtures: Record<string, strin
     await kill();
     await start();
   };
-  return { origin, dataDir, output: () => output, cli, localToken, advance, restart, stop };
+  const type = (line: string): void => { child.stdin?.write(`${line}\r`); };
+  return { origin, dataDir, output: () => output, cli, localToken, type, advance, restart, stop };
 }

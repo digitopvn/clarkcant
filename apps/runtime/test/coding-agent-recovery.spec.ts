@@ -46,6 +46,42 @@ async function interrupted(instructions: string) {
   return { taskId, pid };
 }
 
+describe.skipIf(process.platform === "win32")("a restart while a task only waits for a place", () => {
+  it("says the task was not run instead of calling its outcome unknown, and leaves the one that worked unknown", async () => {
+    await node.close();
+    node = agentNode({ dispatcher: { maxConcurrent: 1 } });
+    const { taskId: working } = await interrupted("[[wait on]]");
+    const waiting = await start("[[write a.txt|one]]");
+    expect(node.dispatcher.work().map(({ workId, state }) => [workId, state])).toEqual([[working, "running"], [waiting, "queued"]]);
+    node.restart();
+    node.wire();
+    const before = node.said().length;
+    expect(recoverNodeTasks(node.services, node.journal.nodeBootId)).toMatchObject({ uncertainTasks: 1 });
+
+    expect([node.task(working)?.state, node.task(waiting)?.state]).toEqual(["uncertain", "failed"]);
+    const said = node.said().slice(before);
+    expect(said).toContain("khởi động lại khi việc còn đang chờ; việc chưa được chạy và bạn có thể yêu cầu lại");
+    expect(said.match(/chưa rõ kết quả/gu)).toHaveLength(1);
+    expect(said).toMatch(/toàn quyền trên máy này/u);
+    // Asked for again, it is new work with nothing in its way.
+    const again = await start("[[write a.txt|one]]");
+    expect((await node.settled(again)).state).toBe("succeeded");
+  });
+
+  it("calls it unknown once it had left the queue, whatever was written down last", async () => {
+    await node.close();
+    node = agentNode({ dispatcher: { maxConcurrent: 1 } });
+    const { taskId: working } = await interrupted("[[wait on]]");
+    // What is left when the note that it had started could not be written: it held its working copy, so it may have worked.
+    node.journal.taskQueued({ workId: working, conversationId: "conv_agents", title: "Atlas" });
+    node.db.prepare("UPDATE work_runs SET started_at = '2000-01-01T00:00:00.000Z' WHERE work_id = ?").run(working);
+    node.restart();
+    node.wire();
+    recoverNodeTasks(node.services, node.journal.nodeBootId);
+    expect(node.task(working)?.state).toBe("uncertain");
+  });
+});
+
 describe.skipIf(process.platform !== "linux")("a restart while an agent works", () => {
   it("settles the run as unknown, ends the process it left, starts nothing, and offers both ways on", async () => {
     const { taskId, pid } = await interrupted("[[write a.txt|one]] [[wait on]]");

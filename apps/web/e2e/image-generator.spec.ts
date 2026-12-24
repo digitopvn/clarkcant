@@ -8,7 +8,10 @@ import { expect, test, type APIRequestContext, type FrameLocator, type Page } fr
 
 import { renderImage } from "../../../examples/reference-apps/image-generator/service/png.mjs";
 import { type FakeProvider, startFakeProvider } from "../../../examples/reference-apps/image-generator/test/fake-provider.ts";
+import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
+closePageAfterEach();
 
 /**
  * Reference app C, the image generator: a prompt, a job the widget follows, and an image that comes back as an artifact.
@@ -145,7 +148,7 @@ async function saveDraft(page: Page, widget: FrameLocator, prompt: string): Prom
 
 /** Said once: the fixture would say it again every second, and a slow machine would start a second job before the session ends. */
 async function startSpokenRequest(page: Page, words = "tạo ảnh"): Promise<void> {
-  const scripted = await page.request.post(`${GATEWAY}/voice-fixture/words`, { headers: auth(), data: { words, once: true } });
+  const scripted = await page.request.post(`${GATEWAY}/voice-fixture/words`, { headers: auth(), data: { words, seconds: 1 } });
   expect(scripted.status()).toBe(200);
   await page.locator('[data-voice-open="true"]').click();
 }

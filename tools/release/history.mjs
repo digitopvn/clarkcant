@@ -25,17 +25,13 @@ import { CommitParser } from "conventional-commits-parser";
 
 import { RELEASE_NOTES_PATH, SOURCE_RELEASE_NOTES_PATH, readClarkVersion } from "./clark-version.mjs";
 import { BASELINE_VERSION, BOUNDS, CANONICAL_REPOSITORY, isPrerelease, releaseHistory, releaseRecord } from "./notes-data.mjs";
-import { COMMIT_ANALYZER_OPTIONS, NOTES_GENERATOR_OPTIONS, TAG_FORMAT } from "./release-config.mjs";
+import { COMMIT_ANALYZER_OPTIONS, NOTES_GENERATOR_OPTIONS, tagOf } from "./release-config.mjs";
 
 export const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const SILENT = { log: () => {}, warn: () => {}, error: () => {}, success: () => {} };
 const FIELD = "\x1f";
 const RECORD = "\x1e";
-
-export function tagOf(version) {
-  return TAG_FORMAT.replace("${version}", version);
-}
 
 function git(repoRoot, args) {
   return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });

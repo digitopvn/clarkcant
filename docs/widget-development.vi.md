@@ -876,6 +876,14 @@ phép toán đóng, `lookup` tới một dòng của bảng khác, hoặc `total
 hay lớn hơn 64 nút, gọi tên một trường không có, đi vòng tròn, hoặc tốn công hơn mức trang tính lại kịp trong lúc người
 dùng đang kéo.
 
+- **Không trộn đơn vị.** Cộng, trừ, so sánh hay chọn giữa hai giá trị có hai đơn vị khác nhau đã biết thì bị từ chối ngay
+  khi viết công thức, bằng lời nêu tên cả hai. Nhân và chia vẫn được, nên một tỉ giá đổi được đơn vị; một đơn vị đứng cạnh
+  một số trơn cũng vẫn được. Bề mặt hay công cụ làm trước khi có kiểm tra này vẫn mở được.
+- **Cột `date` giữ một ngày.** Ngày viết theo cách của ngôn ngữ người dùng ("3 tháng 4, 2026", "April 3, 2026",
+  "3/4/2026") được đọc một lần và giữ dưới dạng `YYYY-MM-DD`. Nó xếp theo ngày và hiện theo ngôn ngữ của họ. Ngày có thể
+  hiểu thành hai ngày thì được hỏi lại, không bao giờ đoán. `days-between` đếm số ngày từ ngày này tới ngày kia, ngoài ra
+  không tính gì khác từ ngày.
+
 - **Một loại chỉnh sửa duy nhất.** Kéo, phím mũi tên, giá trị gõ vào, nút điều khiển và một câu nói đều thành cùng một
   chỉnh sửa có kiểu, gửi qua các view binding của chính bề mặt (`data.edit`, `data.propose`, `data.apply`,
   `data.discard`, `data.undo`, `data.redo`). Clark sửa một bề mặt đang hiện bằng tool `edit_view`, tool này bấm đúng các
@@ -887,9 +895,20 @@ dùng đang kéo.
   `REVISION_MISMATCH`. Trang hiện các dòng mới nhất, nói bên cạnh điều người dùng vừa sửa, và chỉ sửa lại khi họ yêu cầu.
 - **Thay đổi trên nhiều dòng có thể chờ.** Một đề xuất liệt kê từng dòng và tổng trước và sau, chưa dời gì, rồi được áp
   dụng hoặc bỏ đi.
-- **Nói rõ giá trị từ đâu ra.** Mỗi giá trị là do người dùng cho, từ tệp, được tính, hoặc do Clark giả định. Phần được vẽ
+- **Nói rõ giá trị từ đâu ra.** Mỗi giá trị là do người dùng cho, từ tệp, do Clark nói là từ tệp (`stated`), được tính,
+  hoặc do Clark giả định. Phần được vẽ
   từ giá trị giả định nói điều đó bằng lời, kể cả khi giá trị ấy đi qua phép tính. Dòng chưa có toạ độ được liệt kê là
   chưa có chỗ và không có ghim trên bản đồ, còn giá trị `required` bị thiếu được hỏi ngay trên bề mặt.
+  "Do người dùng cho" được kiểm tra trên node: Clark chỉ được nói vậy về giá trị có trong chính tin nhắn của người dùng
+  trong cuộc trò chuyện, trong tệp văn bản, CSV hay PDF họ gửi ở đó, hoặc do họ gõ vào một bề mặt. Số viết theo kiểu của
+  ngôn ngữ nào cũng được tính ("1.200.000", "1,200,000", "1,2 triệu"). Một tên được tính khi nó được nói ra như một tên,
+  không phải khi các từ của nó nằm rải rác; ngày nói không kèm năm được tính cho năm gần đó. Giá trị khác vẫn được giữ và được đánh dấu là giả
+  định, theo từng giá trị, và `edit_view` nói rõ những giá trị nào. Điều một câu trả lời hay một chương trình viết ra không
+  phải bằng chứng, và ảnh hay bản ghi âm thì không đọc được để làm bằng chứng.
+  "Từ tệp" được tìm trong nội dung của chính tệp đó: tệp mà `source` nêu tên, hoặc các tệp người dùng đã gửi ở đó. Giá trị
+  không có trong tệp là giá trị giả định. Khi ở đây không có nội dung để tìm, như với bảng tính, ảnh hay tệp chưa được
+  gửi, node đánh dấu các giá trị là `stated` và bề mặt nói rằng đó là điều Clark nói. Đề xuất tự ghi `stated` thì không có
+  tác dụng gì khác: nó được kiểm tra như `file`.
   Người dùng có thể xác nhận một giá trị giả định mà không phải nhập lại. Tổng được cộng khi còn giá trị trống thì nêu tên
   giá trị đó, và tổng ghi đơn vị khác với các giá trị nó cộng thì bị từ chối.
 - **Không phần nào cấp quyền gì.** `canvas.action@1`, `canvas.form@1` và các thẻ riêng của host bị từ chối bên trong bề
@@ -1199,7 +1218,8 @@ benchmark được yêu cầu), `show_view` nhận chúng trong `data`, dưới 
   bao giờ là dữ liệu trực tiếp, cũng không phải dữ liệu mẫu. Mọi `datasetRef` trong props dùng cái tên đó, ở bất kỳ độ
   sâu nào, được trỏ tới dataset này trước khi view được dựng.
 - Tối đa 8 tên, mỗi tên 500 hàng và 32 trường. Một giá trị là chữ (tối đa 500 ký tự), số hữu hạn, true/false hoặc null;
-  số viết dưới dạng chữ (`"12%"`) vẫn là chữ. `columns` có thể liệt kê các trường theo thứ tự hiển thị; trường không hàng
+  số viết dưới dạng chữ (`"12%"`) vẫn là chữ. Số nguyên có nhiều chữ số hơn mức một số giữ được chính xác, chẳng hạn số
+  tài khoản, phải được đưa vào dưới dạng chữ. `columns` có thể liệt kê các trường theo thứ tự hiển thị; trường không hàng
   nào có sẽ bị từ chối, trường tên `__proto__` cũng vậy. Thứ gì không vừa đều bị từ chối toàn bộ, kèm lý do, và không
   view nào được dựng.
 - Khi dùng `props.layout`, đặt các hàng trong `data` ở cấp ngoài cùng của cùng lần gọi. Mỗi bảng, biểu đồ cột,
@@ -2183,7 +2203,7 @@ Node giữ những gì:
   [xoá hội thoại](open-interfaces.vi.md#xoá-hội-thoại), artifact, grant và tệp đính kèm được giải phóng trong cùng một
   transaction. Sau commit, chỉ byte không còn tệp đính kèm, artifact, ảnh, bằng chứng task hay tin nhắn nào dùng chung
   mới bị xoá. Tệp không xoá được nằm trong hàng đợi bền vững, được dọn lại lúc khởi động và mỗi 10 phút; kết quả báo số
-  tệp đang chờ. Không giữ bản sao để Hoàn tác nên hạn mức được trả ngay. Bộ nhớ đã lưu, tài nguyên độc lập, nhật ký phiên
+  tệp đang chờ. Không giữ bản sao để Hoàn tác nên hạn mức được trả ngay. Bộ nhớ đã lưu, tài nguyên độc lập
   và lịch sử kiểm toán vẫn còn; đây không phải thao tác xoá mọi dữ liệu. Công việc chưa kết thúc hoặc chưa rõ kết quả
   phải được xử lý trước.
 

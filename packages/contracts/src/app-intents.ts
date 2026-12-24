@@ -25,6 +25,8 @@
 
 import { z } from "zod";
 
+import { TRAY_INTENT_KINDS, trayItemsSchema, trayPositionSchema, trayThingSchema, type TrayPosition, type TrayThing } from "./context-tray.ts";
+import { lensIdSchema, lensNumbersSchema, sayNumbers } from "./context-lens.ts";
 import { capabilityRefSchema } from "./grants.ts";
 import { NOTICE_DISMISS_UNDO_WINDOW_MS, type NoticeOperationId, inboxTargetSchema, noticeOperationIdSchema } from "./inbox.ts";
 import { ORB_PROFILE_LABELS, orbProfileSchema } from "./preferences.ts";
@@ -81,24 +83,44 @@ export const APP_INTENT_KINDS = [
   "canvas.overview",
   "canvas.arrange",
   "canvas.group",
+  "canvas.remove",
   "canvas.undo-layout",
   "canvas.back",
+  "lens.open",
+  "lens.choose",
+  "lens.divide",
+  "lens.undo",
+  "lens.close",
   "tools.open",
   "tools.save",
+  ...TRAY_INTENT_KINDS,
 ] as const;
 
 export const appIntentKindSchema = z.enum(APP_INTENT_KINDS);
 export type AppIntentKind = z.infer<typeof appIntentKindSchema>;
 
 /**
- * The kinds only the person may ask for: deleting a conversation or resolving an unobserved effect.
+ * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, taking something off
+ * their canvas, choosing by the numbers on their screen, since what is chosen is what "these" means next, or changing
+ * what is in their context tray, since attaching is what lets a model see a thing.
  *
  * "It took effect" decides what a task may report about itself, so it is the person's the way an approval is. The node
  * refuses these from the agent's own sources (`agent`, `voice-agent`), `control_app` does not offer them, the page's
  * executor refuses one that carries an agent's `controlId`, and the route it finally calls is person-only
  * (`isPersonOnlyRoute`). Four checks rather than one, because each surface is reachable on its own.
  */
-export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = ["effect.confirmed", "effect.failed", "conversation.delete"];
+export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = [
+  "effect.confirmed",
+  "effect.failed",
+  "conversation.delete",
+  "canvas.remove",
+  "lens.open",
+  "lens.choose",
+  "lens.divide",
+  "lens.undo",
+  "lens.close",
+  ...TRAY_INTENT_KINDS,
+];
 
 export function isPersonOnlyAppIntent(kind: AppIntentKind): boolean {
   return PERSON_ONLY_APP_INTENT_KINDS.includes(kind);
@@ -153,6 +175,21 @@ export type CanvasPlace = z.infer<typeof canvasPlaceSchema>;
 
 /** What a person said about the item they want to go back to: matched against what is on the canvas, never run. */
 export const canvasQuerySchema = z.string().trim().min(1).max(200);
+
+/** Items on the canvas, by their own ids: what an action is done to, once it is known which. */
+export const canvasItemIdsSchema = z.array(sceneItemIdSchema).min(1).max(200);
+
+/** Which of its fields each canvas action may carry: one item, some items, or the words for them. */
+function canvasTargetFits(intent: { kind: AppIntentKind; canvasQuery?: string | undefined; canvasItemId?: string | undefined; canvasItemIds?: readonly string[] | undefined; canvasTitle?: string | undefined }): boolean {
+  const { kind, canvasQuery, canvasItemId, canvasItemIds, canvasTitle } = intent;
+  if (kind === "canvas.focus") return canvasItemIds === undefined;
+  if (canvasItemId !== undefined) return false;
+  if (kind === "canvas.select") return (canvasQuery === undefined) !== (canvasItemIds === undefined) && (canvasTitle === undefined || canvasItemIds !== undefined);
+  if (canvasQuery !== undefined) return false;
+  if (kind === "canvas.remove") return canvasItemIds !== undefined;
+  if (kind === "canvas.group") return canvasTitle === undefined;
+  return canvasItemIds === undefined && canvasTitle === undefined;
+}
 
 /** A saved tool, as `tools.open` names one: its id, and the name a read-back says. */
 export const savedToolIdSchema = z.string().min(1).max(160);
@@ -231,7 +268,7 @@ export const appIntentSchema = z
     /**
      * The words the person used for what is on the canvas.
      *
-     * With `canvas.focus`, one item ("ảnh hồi nãy"). The node checks that something on the canvas answers them. When only
+     * With `canvas.focus`, one item ("ảnh hồi nãy"). The node checks that they settle what is meant. When only
      * one thing can be meant it says which in `canvasItemId`, with its name for the read-back; otherwise the screen
      * picks, because it alone knows what the person had open before. Without either, the item already selected is meant.
      *
@@ -241,8 +278,21 @@ export const appIntentSchema = z
     canvasQuery: canvasQuerySchema.optional(),
     canvasItemId: sceneItemIdSchema.optional(),
     canvasTitle: z.string().trim().min(1).max(200).optional(),
+    /**
+     * The items themselves, when they are already known: what was pressed, or what "cái bên trái" was when the sentence
+     * began. `canvas.remove` always carries them, so nothing is ever taken off the canvas by a description alone;
+     * `canvas.select` carries them in place of words, and `canvas.group` in place of what is selected.
+     */
+    canvasItemIds: canvasItemIdsSchema.optional(),
     /** Carried only by `canvas.open`. Left out, the canvas opens where this device had it last. */
     canvasPlace: canvasPlaceSchema.optional(),
+    /**
+     * Carried only by `lens.choose`: the whole choice as it is after this, and the set of numbers it was said of. The
+     * page takes it only while that set is up and every one of these still stands. `lens.divide` may carry both, with one
+     * number, to put a grid over that thing; without them it is the one thing that is chosen.
+     */
+    lensId: lensIdSchema.optional(),
+    lensNumbers: lensNumbersSchema.optional(),
     /**
      * Carried only by `tools.open`, and only optionally: the saved tool to open the list on. The node checks it is one the
      * person has, and fills in the name beside it, so a read-back never names a tool that is not there. Opening one shows
@@ -255,8 +305,28 @@ export const appIntentSchema = z
      * read-back asks which one. Filled in by the node from the tools the person has.
      */
     savedToolChoice: savedToolChoiceSchema.optional(),
-    /** Carried only by `tools.save`: the mini-app a press was made under. Without it, the newest one is meant. */
+    /** Carried only by `tools.save`: the mini-app meant, pressed under or open when it was said. Without it, the newest one. */
     savedToolSource: z.string().min(1).max(128).optional(),
+    /**
+     * Carried only by a `tray.` kind: which thing in the tray, by its place there. Required to take one out; left out,
+     * attaching and pinning are about everything they can be about.
+     */
+    trayPosition: trayPositionSchema.optional(),
+    trayThing: trayThingSchema.optional(),
+    /** The place was said as the number drawn on the thing: "ảnh 2", not "ảnh thứ hai". */
+    trayNumbered: z.literal(true).optional(),
+  })
+  .refine((intent) => (intent.kind.startsWith("tray.") && intent.kind !== "tray.clear") || intent.trayPosition === undefined, {
+    message: "only a tray command about one thing may say which one",
+    path: ["trayPosition"],
+  })
+  .refine((intent) => intent.kind !== "tray.remove" || intent.trayPosition !== undefined, {
+    message: "tray.remove must say which thing to take out",
+    path: ["trayPosition"],
+  })
+  .refine((intent) => intent.trayPosition !== undefined || (intent.trayThing === undefined && intent.trayNumbered === undefined), {
+    message: "what a thing in the tray is called goes with its place",
+    path: ["trayThing"],
   })
   .refine((intent) => intent.kind === "tools.open" || (intent.savedToolId === undefined && intent.savedToolName === undefined && intent.savedToolChoice === undefined), {
     message: "only tools.open may name a saved tool",
@@ -274,12 +344,18 @@ export const appIntentSchema = z
     message: "only canvas.open may say where the canvas opens",
     path: ["canvasPlace"],
   })
-  .refine(
-    (intent) =>
-      intent.kind === "canvas.focus" ||
-      (intent.canvasItemId === undefined && intent.canvasTitle === undefined && (intent.canvasQuery !== undefined) === (intent.kind === "canvas.select")),
-    { message: "canvas.focus may name something on the canvas, canvas.select has to, and nothing else can", path: ["canvasQuery"] },
-  )
+  .refine((intent) => {
+    const [set, numbers] = [intent.lensId !== undefined, intent.lensNumbers !== undefined];
+    if (intent.kind === "lens.choose") return set && numbers;
+    return intent.kind === "lens.divide" ? set === numbers && (intent.lensNumbers?.length ?? 1) === 1 : !set && !numbers;
+  }, {
+    message: "lens.choose says which numbers of which set, lens.divide may say one, and nothing else can",
+    path: ["lensNumbers"],
+  })
+  .refine((intent) => canvasTargetFits(intent), {
+    message: "canvas.focus may name one item, canvas.select items or words for them, canvas.remove items, canvas.group items, and nothing else can",
+    path: ["canvasQuery"],
+  })
   .refine((intent) => intent.kind === "conversation.delete" || (intent.conversationId === undefined && intent.deletionPermit === undefined), {
     message: "only conversation.delete may carry a conversation or deletion permit",
     path: ["conversationId"],
@@ -610,17 +686,29 @@ function describeAppIntentVi(intent: AppIntent): string {
     case "canvas.focus":
       return intent.canvasTitle === undefined ? "Tôi đưa bạn tới mục đó trên canvas nhé." : `Tôi đưa bạn tới “${intent.canvasTitle}” trên canvas nhé.`;
     case "canvas.select":
-      return `Tôi chọn ${intent.canvasQuery ?? "các mục đó"} trên canvas nhé.`;
+      return `Tôi chọn ${intent.canvasTitle === undefined ? (intent.canvasQuery ?? someItems(intent, "vi")) : `“${intent.canvasTitle}”`} trên canvas nhé.`;
+    case "canvas.remove":
+      return `Tôi bỏ ${intent.canvasTitle === undefined ? someItems(intent, "vi") : `“${intent.canvasTitle}”`} khỏi canvas nhé. Bạn hoàn tác được.`;
     case "canvas.overview":
       return "Tôi thu canvas lại để bạn thấy toàn bộ nhé.";
     case "canvas.arrange":
       return "Tôi sắp xếp lại canvas nhé. Mục đã ghim giữ nguyên chỗ, và bạn hoàn tác được.";
     case "canvas.group":
-      return "Tôi gom các mục đang chọn thành một nhóm nhé.";
+      return intent.canvasItemIds === undefined ? "Tôi gom các mục đang chọn thành một nhóm nhé." : `Tôi gom ${someItems(intent, "vi")} thành một nhóm nhé.`;
     case "canvas.undo-layout":
       return "Tôi hoàn tác lần sắp xếp canvas gần nhất nhé.";
     case "canvas.back":
       return "Tôi quay lại mục bạn vừa xem trên canvas nhé.";
+    case "lens.open":
+      return "Tôi đánh số những gì đang thấy trên màn hình nhé.";
+    case "lens.choose":
+      return intent.lensNumbers === undefined || intent.lensNumbers.length === 0 ? "Tôi bỏ chọn hết nhé." : `Tôi chọn số ${sayNumbers(intent.lensNumbers, "vi")} nhé.`;
+    case "lens.divide":
+      return intent.lensNumbers === undefined ? "Tôi chia ô để bạn chọn từng phần nhé." : `Tôi chia ô số ${sayNumbers(intent.lensNumbers, "vi")} để bạn chọn từng phần nhé.`;
+    case "lens.undo":
+      return "Tôi quay lại lựa chọn ngay trước đó nhé.";
+    case "lens.close":
+      return "Tôi cất các số đi nhé.";
     case "tools.open": {
       if (intent.savedToolChoice !== undefined) {
         const { asked, tools } = intent.savedToolChoice;
@@ -630,6 +718,18 @@ function describeAppIntentVi(intent: AppIntent): string {
     }
     case "tools.save":
       return `Tôi mở phần lưu widget ${intent.savedToolSource === undefined ? "mới nhất ở đây" : "này"} thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.`;
+    case "tray.attach":
+      return intent.trayPosition === undefined ? "Tôi đính kèm những gì đang có trong khay nhé." : `Tôi đính kèm ${trayPlace(intent, "vi")} nhé.`;
+    case "tray.remove":
+      return `Tôi bỏ ${trayPlace(intent, "vi")} khỏi khay nhé. Tệp gốc vẫn nguyên.`;
+    case "tray.clear":
+      return "Tôi dọn trống khay nhé. Các tệp gốc vẫn nguyên.";
+    case "tray.pin":
+      return intent.trayPosition === undefined
+        ? "Tôi ghim những gì đã đính kèm để chúng đi cùng cả các tin nhắn sau nhé."
+        : `Tôi ghim ${trayPlace(intent, "vi")} để đi cùng cả các tin nhắn sau nhé.`;
+    case "tray.unpin":
+      return intent.trayPosition === undefined ? "Tôi bỏ ghim mọi thứ trong khay nhé." : `Tôi bỏ ghim ${trayPlace(intent, "vi")} nhé.`;
     default: {
       // Every kind above returns, so this is unreachable today. It exists so that adding a tenth kind
       // without a sentence is a loud failure in a test rather than `undefined` read aloud by a voice.
@@ -637,6 +737,20 @@ function describeAppIntentVi(intent: AppIntent): string {
       throw new Error(`no read-back sentence for app intent ${String(unreachable)}`);
     }
   }
+}
+
+/** "Ảnh 2", "ảnh thứ 2", "the last item": a place in the tray, as a number where it was said as one. */
+function trayPlace(
+  { trayPosition = 1, trayThing = "item", trayNumbered }: { trayPosition?: TrayPosition | undefined; trayThing?: TrayThing | undefined; trayNumbered?: true | undefined },
+  locale: AppIntentLocale,
+): string {
+  const thing = locale === "en" ? trayThing : trayThing === "picture" ? "ảnh" : "mục";
+  if (trayPosition === -1) return locale === "en" ? `the last ${thing}` : `${thing} cuối`;
+  const place = String(trayPosition);
+  if (trayThing === "item" || trayNumbered === true) return `${thing} ${place}`;
+  if (locale === "vi") return `${thing} thứ ${place}`;
+  const tail = trayPosition % 100 >= 11 && trayPosition % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][trayPosition % 10] ?? "th");
+  return `the ${place}${tail} ${thing}`;
 }
 
 /** The English translation of `describeAppIntentVi`, kind for kind, same structure. */
@@ -713,17 +827,29 @@ function describeAppIntentEn(intent: AppIntent): string {
     case "canvas.focus":
       return intent.canvasTitle === undefined ? "Going to that item on the canvas." : `Going to “${intent.canvasTitle}” on the canvas.`;
     case "canvas.select":
-      return `Selecting ${intent.canvasQuery ?? "those items"} on the canvas.`;
+      return `Selecting ${intent.canvasTitle === undefined ? (intent.canvasQuery ?? someItems(intent, "en")) : `“${intent.canvasTitle}”`} on the canvas.`;
+    case "canvas.remove":
+      return `Taking ${intent.canvasTitle === undefined ? someItems(intent, "en") : `“${intent.canvasTitle}”`} off the canvas. You can undo this.`;
     case "canvas.overview":
       return "Zooming the canvas out so you can see everything.";
     case "canvas.arrange":
       return "Tidying the canvas. Pinned items stay where they are, and you can undo this.";
     case "canvas.group":
-      return "Putting the selected items in one group.";
+      return intent.canvasItemIds === undefined ? "Putting the selected items in one group." : `Putting ${someItems(intent, "en")} in one group.`;
     case "canvas.undo-layout":
       return "Undoing the last canvas layout.";
     case "canvas.back":
       return "Going back to the item you had open before on the canvas.";
+    case "lens.open":
+      return "Numbering what is on the screen.";
+    case "lens.choose":
+      return intent.lensNumbers === undefined || intent.lensNumbers.length === 0 ? "Clearing the choice." : `Choosing ${intent.lensNumbers.length === 1 ? "number" : "numbers"} ${sayNumbers(intent.lensNumbers, "en")}.`;
+    case "lens.divide":
+      return intent.lensNumbers === undefined ? "Putting a grid over it, so you can choose a part." : `Putting a grid over number ${sayNumbers(intent.lensNumbers, "en")}, so you can choose a part.`;
+    case "lens.undo":
+      return "Going back to the choice before this one.";
+    case "lens.close":
+      return "Putting the numbers away.";
     case "tools.open": {
       if (intent.savedToolChoice !== undefined) {
         const { asked, tools } = intent.savedToolChoice;
@@ -733,11 +859,30 @@ function describeAppIntentEn(intent: AppIntent): string {
     }
     case "tools.save":
       return `Opening the form that saves ${intent.savedToolSource === undefined ? "the newest widget here" : "this widget"} as a tool. Nothing is saved until you press Save.`;
+    case "tray.attach":
+      return intent.trayPosition === undefined ? "Attaching what is in the tray." : `Attaching ${trayPlace(intent, "en")}.`;
+    case "tray.remove":
+      return `Taking ${trayPlace(intent, "en")} out of the tray. The original file is untouched.`;
+    case "tray.clear":
+      return "Emptying the tray. The original files are untouched.";
+    case "tray.pin":
+      return intent.trayPosition === undefined
+        ? "Pinning what is attached, so it goes with your next messages too."
+        : `Pinning ${trayPlace(intent, "en")}, so it goes with your next messages too.`;
+    case "tray.unpin":
+      return intent.trayPosition === undefined ? "Unpinning everything in the tray." : `Unpinning ${trayPlace(intent, "en")}.`;
     default: {
       const unreachable: never = intent.kind;
       throw new Error(`no read-back sentence for app intent ${String(unreachable)}`);
     }
   }
+}
+
+/** "2 mục đó", "those 2 items": how many a canvas action is about when it is not one with a name. */
+function someItems(intent: AppIntent, locale: AppIntentLocale): string {
+  const count = intent.canvasItemIds?.length ?? 0;
+  if (locale === "vi") return count > 1 ? `${String(count)} mục đó` : count === 1 ? "mục đó" : "các mục đó";
+  return count > 1 ? `those ${String(count)} items` : count === 1 ? "that item" : "those items";
 }
 
 /**
@@ -811,6 +956,9 @@ export type AppIntentResolution = z.infer<typeof appIntentResolutionSchema>;
 export const appIntentConfirmationFailureSchema = z.enum(APP_INTENT_CONFIRMATION_FAILURES);
 export type AppIntentConfirmationFailure = z.infer<typeof appIntentConfirmationFailureSchema>;
 
+/** The instance of a mini-app on the asking screen. The node looks it up among the person's own before it means anything. */
+export const openMiniAppSchema = z.string().min(1).max(128);
+
 /** The request body for `POST /app-intents`. Either free text to match, or an intent a click already knows. */
 export const appIntentRequestSchema = z
   .strictObject({
@@ -836,12 +984,20 @@ export const appIntentRequestSchema = z
     /** Carried so a click can name what a `canvas.focus` goes to, by its id or in words. */
     canvasQuery: canvasQuerySchema.optional(),
     canvasItemId: sceneItemIdSchema.optional(),
+    /** Carried so a click can name what a `canvas.remove`, `canvas.select` or `canvas.group` is done to. */
+    canvasItemIds: canvasItemIdsSchema.optional(),
     /** Carried so a click can say where a `canvas.open` opens. */
     canvasPlace: canvasPlaceSchema.optional(),
     /** Carried so a click can name the saved tool a `tools.open` shows. The node checks it and fills in its name. */
     savedToolId: savedToolIdSchema.optional(),
     /** Carried so the press under a mini-app can name it for `tools.save`. */
     savedToolSource: z.string().min(1).max(128).optional(),
+    /** Carried with a sentence: how many things the page's tray holds, so short words about it are read as about it. */
+    trayItems: trayItemsSchema.optional(),
+    /** Carried so a press in the tray can say which thing it is about. */
+    trayPosition: trayPositionSchema.optional(),
+    /** The mini-app the person has open or selected, which is what "save this as a tool" is about. Nothing else reads it. */
+    openMiniApp: openMiniAppSchema.optional(),
     conversationId: z.string().min(1).max(128).optional(),
     source: appIntentSourceSchema,
   })
@@ -893,6 +1049,8 @@ export const appIntentEventDocumentSchema = z.strictObject({
   colorScheme: colorSchemeSchema.optional(),
   /** Recorded so the audit can answer which item a `canvas.focus` went to. The words used for it are not kept. */
   canvasItemId: sceneItemIdSchema.optional(),
+  /** Recorded so the audit can answer which items were taken off, chosen or grouped by name or by a press. */
+  canvasItemIds: canvasItemIdsSchema.optional(),
   /** Recorded so the audit can answer which saved tool a `tools.open` showed, or which ones it asked about. */
   savedToolId: savedToolIdSchema.optional(),
   savedToolChoiceIds: z.array(savedToolIdSchema).max(50).optional(),

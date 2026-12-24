@@ -191,7 +191,7 @@ export interface RealPiAdapterOptions {
    * The runtime uses it to index the file. It is a callback rather than something this adapter
    * writes itself because the adapter has no database and should not grow one.
    */
-  onSessionFile?: (input: { sessionId: string; sessionFile: string; taskId?: string }) => void;
+  onSessionFile?: (input: { sessionId: string; sessionFile: string; taskId?: string; conversationId?: string }) => void;
   /**
    * Which model the worker runs on.
    *
@@ -877,7 +877,11 @@ export class RealPiAdapter implements PiAdapter {
     });
 
     if (session.sessionFile !== undefined) {
-      this.#options.onSessionFile?.({ sessionId, sessionFile: session.sessionFile });
+      this.#options.onSessionFile?.({
+        sessionId,
+        sessionFile: session.sessionFile,
+        ...(brief.conversationId === undefined ? {} : { conversationId: brief.conversationId }),
+      });
     }
 
     return {

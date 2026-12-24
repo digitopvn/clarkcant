@@ -16,6 +16,8 @@ export interface SavedFile {
   mime: string;
   sizeBytes: number;
   attachmentId?: string;
+  /** Kept for every message, as the person asked. */
+  pinned?: true;
 }
 
 export interface SavedDraft {
@@ -38,10 +40,16 @@ function tabStorage(): DraftStorage | undefined {
 
 function readFile(value: unknown): SavedFile[] {
   if (typeof value !== "object" || value === null) return [];
-  const { filename, mime, sizeBytes, attachmentId } = value as Record<string, unknown>;
+  const { filename, mime, sizeBytes, attachmentId, pinned } = value as Record<string, unknown>;
   if (typeof filename !== "string" || filename === "" || typeof mime !== "string") return [];
   if (typeof sizeBytes !== "number" || !Number.isFinite(sizeBytes) || sizeBytes < 0) return [];
-  return [{ filename, mime, sizeBytes, ...(typeof attachmentId === "string" && attachmentId !== "" ? { attachmentId } : {}) }];
+  return [{
+    filename,
+    mime,
+    sizeBytes,
+    ...(typeof attachmentId === "string" && attachmentId !== "" ? { attachmentId } : {}),
+    ...(pinned === true ? { pinned } : {}),
+  }];
 }
 
 /** What was being written in this conversation, or undefined when it was another one, nothing, or not readable. */
@@ -64,20 +72,18 @@ export function saveDraft(
 ): void {
   const files = input.chips
     .filter((chip) => chip.state !== "failed")
-    .map(({ filename, mime, sizeBytes, attachmentId }) => ({ filename, mime, sizeBytes, ...(attachmentId === undefined ? {} : { attachmentId }) }));
+    .map(({ filename, mime, sizeBytes, attachmentId, pinned }) => ({
+      filename,
+      mime,
+      sizeBytes,
+      ...(attachmentId === undefined ? {} : { attachmentId }),
+      ...(pinned === true ? { pinned } : {}),
+    }));
   try {
     if (input.text === "" && files.length === 0) storage?.removeItem(KEY);
     else storage?.setItem(KEY, JSON.stringify({ conversationId: input.conversationId ?? null, text: input.text, files } satisfies SavedDraft));
   } catch {
     // Storage that is full or denied costs the copy, never the message being written.
-  }
-}
-
-export function forgetSavedDraft(storage = tabStorage()): void {
-  try {
-    storage?.removeItem(KEY);
-  } catch {
-    // Denied storage never held one.
   }
 }
 

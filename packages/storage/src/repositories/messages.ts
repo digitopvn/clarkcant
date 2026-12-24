@@ -40,6 +40,18 @@ export function messagesSince(db: Database, conversationId: string, afterSequenc
   return rows.map((row) => parseJson<MessageRecord>(row.document, "messages.document"));
 }
 
+/** What was said to Clark since then, in every conversation, newest first. A message that is only a file says nothing. */
+export function wordsSaidSince(db: Database, since: string): { conversationId: string; at: string; text: string }[] {
+  return allRows<{ conversation_id: string; created_at: string; text: string }>(
+    db,
+    `SELECT conversation_id, created_at, json_extract(document, '$.blocks[0].content') AS text FROM messages
+      WHERE role = 'user' AND created_at >= ? AND json_extract(document, '$.blocks[0].type') = 'text'
+        AND trim(json_extract(document, '$.blocks[0].content')) != ''
+      ORDER BY created_at DESC, sequence DESC`,
+    since,
+  ).map((row) => ({ conversationId: row.conversation_id, at: row.created_at, text: row.text }));
+}
+
 /** One page of a conversation's messages, oldest first, with the range of sequences it is the whole truth about. */
 export interface MessagePage {
   messages: MessageRecord[];

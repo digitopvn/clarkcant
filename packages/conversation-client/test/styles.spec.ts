@@ -1,3 +1,6 @@
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+
 import { describe, expect, it } from "vitest";
 
 import {
@@ -105,6 +108,18 @@ describe("every variable the stylesheet reads exists", () => {
     const missing = [...new Set(unguarded)].filter((name) => !defined.has(name) && !RUNTIME.has(name));
     expect(missing).toEqual([]);
   });
+
+  it("reads none in a component's own style either", () => {
+    const defined = new Set(
+      [...`${themeStylesheet()}\n${APP_CSS}`.matchAll(/(--cc-[a-z0-9-]+)\s*:/g)].map((match) => match[1]),
+    );
+    const source = join(import.meta.dirname, "../src");
+    const missing = readdirSync(source, { recursive: true, encoding: "utf8" })
+      .filter((name) => name.endsWith(".tsx"))
+      .flatMap((name) => [...readFileSync(join(source, name), "utf8").matchAll(/var\((--cc-[a-z0-9-]+)\)/g)].map((match) => match[1] ?? ""))
+      .filter((name) => !defined.has(name) && !RUNTIME.has(name));
+    expect([...new Set(missing)]).toEqual([]);
+  });
 });
 
 /** Every `var(name, fallback)` the sheet writes, with the fallback read to its matching parenthesis. */
@@ -131,6 +146,51 @@ function rules(css: string): { selector: string; body: string }[] {
     body: match[2] ?? "",
   }));
 }
+
+/** The layers in the order they win, each with its rules, in the order they are written. */
+function layers(css: string): { layer: string; rules: { selector: string; body: string }[] }[] {
+  const order = (/@layer ([\w, -]+);/.exec(css)?.[1] ?? "").split(",").map((name) => name.trim());
+  const bodies = new Map<string, string>(order.map((name) => [name, ""]));
+  for (const match of css.matchAll(/@layer ([\w-]+) \{/g)) {
+    let end = (match.index ?? 0) + match[0].length;
+    const start = end;
+    for (let depth = 1; end < css.length && depth > 0; end += 1) {
+      if (css[end] === "{") depth += 1;
+      if (css[end] === "}") depth -= 1;
+    }
+    const name = match[1] ?? "";
+    bodies.set(name, `${bodies.get(name) ?? ""}${css.slice(start, end - 1)}`);
+  }
+  return [...bodies].map(([layer, body]) => ({ layer, rules: rules(body) }));
+}
+
+describe("an action that takes something away", () => {
+  it("is drawn in the danger colour, by a rule no plainer one comes after", () => {
+    /*
+     * A later layer wins whatever its specificity, so a card's own colour for its danger button, written in the cards
+     * layer, lost to the plain `.cc-action` in the voice layer. What decides is the last layer that colours the button.
+     */
+    const colours = layers(APP_CSS).map(({ layer, rules: found }) => ({
+      layer,
+      last: found.filter(({ selector, body }) =>
+        /(?:^|;)\s*color:/.test(body) && selector.split(",").some((part) => /^\.cc-action(?:\[data-tone="danger"\].*)?$/.test(part.trim()))).at(-1),
+    }));
+    const deciding = colours.filter(({ last }) => last !== undefined).at(-1);
+    expect(deciding?.last?.selector).toContain('.cc-action[data-tone="danger"]');
+    expect(deciding?.last?.body).toContain("color: var(--cc-danger)");
+  });
+
+  it("has no colour of its own anywhere else, where it could lose or differ", () => {
+    const own = rules(APP_CSS).filter(({ selector, body }) => /\S\s+\.cc-action\[data-tone="danger"\]/.test(selector) && /(?:^|;)\s*color:/.test(body));
+    expect(own).toEqual([]);
+  });
+
+  it("stays as quiet as any other button while it cannot be pressed", () => {
+    for (const { selector } of rules(APP_CSS).filter((rule) => rule.selector.includes('.cc-action[data-tone="danger"]'))) {
+      expect(selector).toContain(':not(:disabled, [aria-disabled="true"])');
+    }
+  });
+});
 
 describe("the look a theme's identity reaches", () => {
   it("reads each identity variable with Clark Default's own value, so Clark draws exactly as it did", () => {

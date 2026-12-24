@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { onlyRecalledItem, recallSceneItems, type RecallCandidate } from "../src/index.ts";
+import { onlyRecalledItem, recallSceneItems, recallSettles, type RecallCandidate } from "../src/index.ts";
 
 /** Finding something on a canvas from how a person speaks of it. */
 
@@ -69,5 +69,40 @@ describe("finding something on a canvas", () => {
     expect(only("ảnh hồi nãy")).toBeUndefined();
     expect(only("ảnh")).toBeUndefined();
     expect(only("không có gì như vậy")).toBeUndefined();
+  });
+
+  it("finds a mini-app by what its tables and their columns are called", () => {
+    const apps = [
+      item("quotes", { look: "app", name: "Chọn nhà cung cấp", headings: ["Báo giá", "Đơn giá", "Phí vận chuyển"] }),
+      item("trip", { look: "app", name: "Đi Huế", headings: ["Lịch trình", "Giờ đi"] }),
+    ];
+    const found = (query: string) => recallSceneItems(query, apps).map((match) => match.itemId);
+    expect(found("bảng báo giá")).toEqual(["quotes"]);
+    expect(found("phí vận chuyển")).toEqual(["quotes"]);
+    expect(found("giờ đi")).toEqual(["trip"]);
+  });
+
+  it("says when the words settle it, and when somebody has to choose", () => {
+    const settled = (query: string, items = scene) => recallSettles(query, recallSceneItems(query, items));
+    expect(settled("bảng ngân sách")).toBe(true);
+    // The screen knows which photo was open before.
+    expect(settled("ảnh hồi nãy")).toBe(true);
+    // Two photos, and nothing said about which.
+    expect(settled("ảnh")).toBe(false);
+    expect(settled("hoá đơn tiền điện")).toBe(false);
+    // The only table there is the budget: that it is a table does not make it the payroll.
+    expect(settled("bảng lương")).toBe(false);
+    expect(settled("bảng")).toBe(true);
+  });
+
+  it("is not settled by the one thing that answers only part of what was said", () => {
+    const quote = [item("hoa-phat", { look: "table", name: "Báo giá Hoà Phát" }), item("app", { look: "app", name: "Chọn nhà cung cấp", headings: ["Đơn giá", "Phí vận chuyển"] })];
+    const settled = (query: string) => recallSettles(query, recallSceneItems(query, quote));
+    expect(settled("báo giá Hoà Phát")).toBe(true);
+    expect(settled("báo giá Việt Đức")).toBe(false);
+    expect(settled("báo giá Việt Đức hồi nãy")).toBe(false);
+    expect(settled("the Hoà Phát contract")).toBe(false);
+    // The table is inside the mini-app, and its column says which.
+    expect(settled("bảng phí vận chuyển")).toBe(true);
   });
 });

@@ -32,6 +32,7 @@ import {
 } from "@clarkcant/contracts";
 
 import { MAX_STATED_ROWS } from "../stated-data.ts";
+import { withPlainNames } from "./column-names.ts";
 import { pruneComposition } from "./prune.ts";
 import { columnsNeeded, keptTables, tablesWith } from "./tables.ts";
 import { type ContentPlace, type SavedToolText, savedToolText } from "./text.ts";
@@ -188,7 +189,7 @@ class Extraction {
         }
         const read = fieldOf(field.field, field.label, rows.map((row) => row[field.field] ?? null), field.required || needed.get(table)?.has(field.field) === true);
         const unit = field.unit === undefined ? read.unit : unitNamed(field.unit);
-        const type = field.type === "number" || field.type === "boolean" ? field.type : read.type === "date" || read.type === "datetime" ? read.type : "text";
+        const type = field.type === "number" || field.type === "boolean" || field.type === "date" ? field.type : read.type === "date" || read.type === "datetime" ? read.type : "text";
         const { unit: _unit, ...rest } = read;
         return [{
           ...rest, type, cell: field.type === "number" || field.type === "boolean" ? field.type : "text",
@@ -645,6 +646,7 @@ export function extractTool(source: ToolSource, options: { locale: AppIntentLoca
   }, work.gone);
   const nothingLeft = (): ExtractResult => ({ ok: false, code: "nothing-left", where: work.leftOut.map((item) => item.what) });
   if (layout === undefined) return nothingLeft();
+  layout = withPlainNames(layout);
 
   const build = (spec: SurfaceCompositionSpec): SavedToolRecipe => {
     const present = new Set(spec.sections.map((section) => section.sectionId));

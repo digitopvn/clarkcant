@@ -76,7 +76,7 @@ export const STATED_DATA_SCHEMA: Record<string, unknown> = {
     `Rows you gathered, under a name of your choosing ({"<name>":{"rows":[{...}],"columns"?:[...]}}). Each name is kept ` +
     `as a dataset. Put its name in props.datasetRef on a standalone chart, table or calendar, or on table, bar, line or donut leaves of props.layout, or make it a table the person can change with props.tables. Up to ` +
     `${String(MAX_STATED_DATASETS)} names, ${String(MAX_STATED_ROWS)} rows and ${String(MAX_STATED_COLUMNS)} fields each; ` +
-    `a value is text, a number, true/false or null. Numbers must be JSON numbers, never text like "12%".`,
+    `a value is text, a number, true/false or null. Numbers must be JSON numbers, never text like "12%"; one of more than 15 digits, such as an account number, is text.`,
   maxProperties: MAX_STATED_DATASETS,
   additionalProperties: {
     type: "object",
@@ -110,6 +110,10 @@ export function readStatedData(raw: unknown): StatedDataOutcome {
     }
     const read = readOne(name, value);
     if (typeof read === "string") return { ok: false, problem: read };
+    for (const [index, row] of read.rows.entries()) {
+      const field = Object.keys(row).find((key) => isRounded(row[key]));
+      if (field !== undefined) return { ok: false, problem: `data.${name}.rows[${String(index)}].${field} has more digits than a number keeps exactly; give that field as text, copied as it is written` };
+    }
     datasets.push(read);
   }
   return { ok: true, datasets };
@@ -156,6 +160,10 @@ function readOne(name: string, value: unknown): StatedDataset | string {
   }
   return { name, columns, rows: kept };
 }
+
+/** A whole number this long was rounded when the call was read. One written with zeros, such as 6e23, was not. */
+const isRounded = (cell: StatedCell | undefined): boolean =>
+  typeof cell === "number" && Number.isInteger(cell) && !Number.isSafeInteger(cell) && String(Math.abs(cell)).replace(/e.*$|0+$|\./gu, "").length > 15;
 
 function cellProblem(cell: unknown): string | undefined {
   if (cell === null || typeof cell === "boolean") return undefined;

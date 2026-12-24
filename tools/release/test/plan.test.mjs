@@ -126,6 +126,26 @@ test("dev plans a beta prerelease on the beta channel", async () => {
   assert.deepEqual(planned.history.build, { version: "0.3.0-beta.1", channel: "beta" });
 });
 
+test("after more betas than a record holds, the plan still counts on and embeds the newest twenty", async () => {
+  const root = repository();
+  baseline(root);
+  git(root, "checkout", "--quiet", "-b", "dev");
+  for (let number = 1; number <= 21; number += 1) {
+    commit(root, `feat(web): change ${number}`);
+    git(root, "tag", "-a", `v0.3.0-beta.${number}`, "-m", `beta ${number}`);
+  }
+  commit(root, "fix(runtime): keep the queued message");
+
+  const planned = await plan({ repoRoot: root, out: out(root) });
+
+  assert.equal(planned.version, "0.3.0-beta.22");
+  assert.equal(planned.previousVersion, "0.3.0-beta.21");
+  assert.deepEqual(
+    planned.history.releases.map(({ version }) => version),
+    Array.from({ length: 20 }, (_, index) => `0.3.0-beta.${22 - index}`),
+  );
+});
+
 test("nothing releasing since the last release is a successful no-op", async () => {
   const root = repository();
   baseline(root);

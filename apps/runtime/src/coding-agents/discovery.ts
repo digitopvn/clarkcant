@@ -12,6 +12,7 @@ import {
 import { probeTools } from "./agent-process.ts";
 import { claudeCode } from "./claude-code.ts";
 import { codex } from "./codex.ts";
+import { whatStands } from "./corrections.ts";
 import { holdAgent, type HoldAnswer } from "./hold.ts";
 import type { AgentProbe, CodingAgentAdapter } from "./protocol.ts";
 
@@ -113,7 +114,7 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   }
 
   /** Prepare to run it held to one folder. `strict` is for a run in which nobody is asked about its commands. */
-  hold(input: { folder: string; mode: "write" | "review"; tempDir: string; strict: boolean }): HoldAnswer {
+  hold(input: { folder: string; mode: "write" | "review"; tempDir: string; caches: string; strict: boolean }): HoldAnswer {
     if (this.#executable === undefined) return { ok: false, why: "not-held" };
     return holdAgent({ ...input, adapter: this.adapter, executable: this.#executable, source: this.#source(), hidden: this.#hidden(input.folder) });
   }
@@ -186,7 +187,7 @@ export class InstalledAgent implements AgentRuntimeAdapter {
   async #checkHolds(source: NodeJS.ProcessEnv): Promise<AgentHolds> {
     const scratch = await mkdtemp(join(tmpdir(), "clarkcant-agent-check-"));
     try {
-      const at = { folder: join(scratch, "copy"), tempDir: join(scratch, "temp"), mode: "write" } as const;
+      const at = { folder: join(scratch, "copy"), tempDir: join(scratch, "temp"), caches: join(scratch, "caches"), mode: "write" } as const;
       for (const folder of [at.folder, at.tempDir]) mkdirSync(folder);
       const answer = this.hold({ ...at, strict: false });
       if (!answer.ok || this.#executable === undefined) return NO_HOLD;
@@ -216,9 +217,26 @@ export function agentNamed<T extends { adapter: CodingAgentAdapter }>(agents: re
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-/** The agents a person's words name, as whole words: “Claude’s changes” names one, “claudette” does not. */
+/** Right before an agent's name, this says not to use it: “đừng giao Claude”, “không cần Claude”, “instead of Claude”. “Why not Claude” does not. */
+const RULED_OUT = new RegExp("(?:^|[\\s,;:.!?…])(?:" +
+  "(?:(?<!why )(?:not|don['’]?t|do not)|never|đừng|chớ|(?<!(?:à|a|ủa) )không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: [^\\s,;:.!?…]+){0,2}(?: to)?" +
+  "|(?<!(?:sao|à|a) )(?:(?:không|khỏi|chẳng) cần|(?:khong|khoi|chang) can|no need (?:for|to))" +
+  "(?: (?:dùng|giao|nhờ|gọi|hỏi|đến|tới|cho|dung|nho|goi|hoi|den|toi|use|ask|have|call|involve|get))*" +
+  "|(?<!(?:sao|à|a) )(?:không|khỏi) (?:dùng|giao|nhờ|gọi|cho)" +
+  // Typed without its marks, “dung” is as often “dùng”, and only the word after it tells.
+  "|dung (?:giao|nho|goi|cho|de)(?: cho)?|(?<!(?:sao|a) )(?:khong (?:dung|giao|nho|goi|cho|phai(?: la)?)|khoi (?:dung|giao|nho|goi|cho))) $", "u");
+
+/**
+ * The agents a person's words name, as whole words: “Claude’s changes” names one, “claudette” does not. One they took
+ * back (“Claude, à không, Codex”) or ruled out (“Codex, not Claude”) is not named.
+ */
 export function agentsNamedIn<T extends { adapter: CodingAgentAdapter }>(agents: readonly T[], words: string): T[] {
   const said = words.normalize("NFKC").toLowerCase().replace(/[\s_-]+/gu, " ");
-  return agents.filter(({ adapter }) => adapter.spokenNames.some((name) =>
-    new RegExp(`(?<![\\p{L}\\p{N}])${name}(?![\\p{L}\\p{N}])`, "u").test(said)));
+  const mentions = agents.flatMap((agent) => {
+    const names = [...agent.adapter.spokenNames].sort((one, other) => other.length - one.length).join("|");
+    return [...said.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(?:${names})(?![\\p{L}\\p{N}])`, "gu"))]
+      .map((found) => ({ name: agent, from: found.index, to: found.index + found[0].length }));
+  }).sort((one, other) => one.from - other.from);
+  const { named, unclear } = whatStands(said, mentions, RULED_OUT);
+  return agents.filter((agent) => named.has(agent) || unclear.has(agent));
 }

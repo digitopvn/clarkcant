@@ -33,6 +33,9 @@ Tests: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
 - Without a valid credential a request may carry at most 256 KiB. Past that it gets its route's `401`, or
   `413 PAYLOAD_TOO_LARGE` where no sign-in would help. Uploads keep their own, larger limits once the caller is known, and
   signed webhooks theirs. A request line that names no path, such as `GET //`, gets `400 BAD_REQUEST_TARGET`.
+- The node offers sockets at `/ws`, `/voice` and `/terminal` only. A WebSocket request for any other path gets
+  `404 NO_SOCKET_HERE` and the connection is closed. Each socket closes with `4401` when nobody signs in within 10 s, and a
+  frame sent to `/voice` or `/ws` may carry at most 256 KiB (`/terminal`: 64 KiB); a larger one closes it with `1009`.
 
 ### How a browser signs in
 
@@ -87,8 +90,8 @@ The stable surface is the one `/openapi.json` describes:
 | GET | `/changelog?since=` | – — what this version of Clark changed, from the release notes embedded with the build (offline, read-only); `since` keeps the releases after a version such as `1.4`; a build run from source adds `notesCover`, the commit and date its notes reach; `400` for a value that is not a version, `503 CHANGELOG_UNAVAILABLE` when the build carries no readable notes ([releases](releases.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — person-owned deletion; policy may ask or refuse |
-| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview? }` — waits for the answer |
-| POST | `/conversations/{id}/messages/stream` | same, answered as SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `error`, `done` |
+| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview?, turnScene? }` — waits for the answer |
+| POST | `/conversations/{id}/messages/stream` | same, answered as SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `turn-targets`, `error`, `done` |
 | POST | `/conversations/{id}/stop` | `{ source? }` — stops the reply being written; keeps what was written, labelled as stopped; answers `{ stopped }` |
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, each with `&limit=` | – one page of the conversation; see [Reading a long conversation](#reading-a-long-conversation) |
 | POST | `/conversations/{id}/questions/{questionId}/answer` | `{ text?, optionIds?, confirmed? }` |
@@ -209,10 +212,22 @@ The app's [canvas](#the-canvas) shows the workspace's default scene. These route
 | POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. Only the person may call it: [machine surfaces](#mcp) are refused with `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT takes `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. One screen's own view: it changes no revision, and no other screen receives it. The node keeps the 32 used most recently for each scene. |
 | GET | `/workspace/references` | – → `{ references }`, the ones the person kept |
-| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
+| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, symbol?, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` when it may be used for that now |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; it no longer expires |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
+| PUT | `/workspace/screens/{clientId}` | `{ v: 1, shape, attended, conversationId, voice, notifies, notices? }` → `{ v: 1, others, tells, told, movedTo }`. An open page says now and then what it is doing and hears what the person's others are. |
+| POST | `/workspace/screens/{clientId}/take-over` | `{ v: 1, shape }` → the same answer. The person goes on talking here; the screen that had the microphone is told in `movedTo` and lets go of it. |
+| DELETE | `/workspace/screens/{clientId}` | The page was closed. |
+
+**Screens.** `shape` is `phone`, `tablet` or `desktop`. `tells` is true on at most one screen: the one that shows a notice
+arriving now. `notices` names the ones that just arrived there, and `told` answers with those another screen has shown
+in the last half hour, also when that screen has gone since. An older node leaves `told` out, and takes no `notices`. `voice` is true
+while a voice conversation is there, also with its microphone off. A `PUT` never takes the talk: when one turns `voice` on
+while another screen has it, the answer names that screen in `movedTo`. Only `take-over` moves it. This is presence, held in memory and forgotten 75 seconds after a page stops reporting; after 15 seconds it
+no longer counts as the screen the person is at, so a page that was killed delays a notice and never loses it. It starts no turn,
+approves nothing and carries no camera, zoom or selection. Only the person's screens use it: [machine surfaces](#mcp) are
+refused with `403 PERSON_ONLY`. The bodies are in `packages/contracts/src/workspace-screens.ts`.
 
 **Revision and cursor.** `revision` counts the changes made to a scene and is there to show and to compare. It does not
 say which changes: a node restored from an older backup counts on from there, and gives out the same numbers again for
@@ -245,10 +260,11 @@ waiting draft, even one it sent itself, all of it is refused with `403 PERSON_ON
 
 **What an item shows.** `contents` describes each item from the node's own records and grants, starts and stores nothing.
 `look` is its kind for an icon and for words such as "the photo". `name` and `summary` are its own text, `null` when it
-has none. `state` is `ready`, `missing`, `disabled` (its package is not running), `incompatible` (this node cannot draw
+has none. `headings`, for something with tables, are what the tables and their columns are called. `state` is `ready`, `missing`, `disabled` (its package is not running), `incompatible` (this node cannot draw
 it) or `elsewhere` (another computer holds it). `live` says whether it has content only one view at a time may own.
 For a task or background work, `activity` says how it is going; `unsure` is an outside effect nobody has confirmed and is
-neither done nor failed. `conversationId` and `conversationTitle` say where it came from, and `changedAt` when it changed.
+neither done nor failed. `computer` names the other computer it runs on or was handed to, and is absent for this one.
+`conversationId` and `conversationTitle` say where it came from, and `changedAt` when it changed.
 
 **Catching up.** The node keeps each scene's newest 5,000 commands, for at most 30 days. `410 CURSOR_EXPIRED` means the
 changes since that cursor are not in the node's history: they are no longer kept, or the node went back to an older backup
@@ -267,7 +283,7 @@ long, how sensitive it is and the most that may be done with it. Its `handle` is
 resource's own id. It lasts 10 minutes unless asked otherwise, at most 24 hours, and is gone with a restart; only one the
 person keeps is written down. A reference is not permission: the node looks up the resource, its version and what is
 allowed each time one is used. The kinds it reads are `conversation`, `task`, `background-work`, `widget-instance`,
-`artifact` and `attachment`. Pointing at something that is not there is `404 RESOURCE_NOT_FOUND`. Using a reference is
+`artifact`, `attachment` and `code-symbol`. Pointing at something that is not there is `404 RESOURCE_NOT_FOUND`. Using a reference is
 refused with one of these:
 
 | Code | Status | Meaning |
@@ -292,8 +308,8 @@ browser share their waiting edits, and an edit two of them send is done once and
 ### The canvas
 
 The canvas puts results, widgets, files, tasks, conversations and notes where a person arranges them. It is a view of the
-default scene over the conversation, or beside it in a window at least 1080 px wide. Closing it cancels nothing and keeps
-what was being written. A widget is drawn in one place at a time: chat and canvas share one mounted copy of a widget with
+default scene over the conversation, or beside it in a window at least 1080 px wide (960 px on a touch screen). Closing it
+cancels nothing and keeps what was being written. A widget is drawn in one place at a time: chat and canvas share one mounted copy of a widget with
 live content, so moving it neither reloads it nor takes a second lease.
 
 Every way of asking ends in the same app intents, through `POST /app-intents`, a typed or spoken sentence, `/canvas` and
@@ -303,10 +319,24 @@ the agent's `control_app`:
 |---|---|
 | `canvas.open` | Opens it. `canvasPlace` is `beside` or `instead`; without one it opens where the person last had it. |
 | `canvas.add` | Puts the conversation's newest result on it |
-| `canvas.focus` | Shows one item on its own: `canvasItemId`, or what `canvasQuery` describes ("the photo from before") |
+| `canvas.focus` | Shows one item on its own: `canvasItemId`, or what `canvasQuery` describes ("the photo from before"). When the words do not settle one, see below. |
 | `canvas.select` | Chooses what `canvasQuery` says: names, places in reading order, a range, an exception ("2 to 5 except 3") |
 | `canvas.back` | Goes to the item before this one |
-| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back |
+| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Shows all of it, tidies it, groups the selection, takes the last arrangement back. `canvasItemIds` can say which items to group or choose, in place of the selection or the words. |
+| `canvas.remove` | Takes the items in `canvasItemIds` off the canvas. What they show stays where it lives. Only a person can ask for it. |
+| `lens.open`, `lens.close` | Puts a number on everything in view that has one to take, and puts the numbers away. They work in the conversation too, without the canvas. |
+| `lens.choose` | Makes `lensNumbers` the whole choice for the numbers `lensId` names. |
+| `lens.divide` | Puts nine numbered squares over one thing that has no parts of its own: the one that is chosen, or the one number in `lensNumbers` of `lensId`. Both are given or neither. |
+| `lens.undo` | Takes the last choice back |
+
+**Words that do not settle it.** The node looks for what a person says in names, summaries, table titles and column names.
+When exactly one item answers all of them, it opens, and no model is asked. When several answer as well as each other, or
+a word is left over ("the quote from Việt Đức" beside a quote from Hoà Phát), a sentence goes on as the ordinary turn it would have been. There Clark can call `control_app`, which
+answers unsettled words with a bounded list (at most 30 items: id, name, kind and a short description, as data), and
+either opens one by `canvasItemId` or asks which was meant. The list holds only what the canvas itself shows. A press or
+`/canvas` command says which ones could be meant, or which came closest, and opens none.
+
+**A widget the chat could not take over** stays on the canvas, which stays open and says so until the next try.
 
 `experience.canvas` (on by default; Settings › Experience) turns it off. Everything on it is kept, chat does everything
 as before, `/canvas` is not suggested, and a sentence that names the canvas is answered with how to turn it on.
@@ -316,11 +346,78 @@ an export needs, so none of them reads the canvas's markup:
 
 | Module | Use |
 |---|---|
-| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` lists what is on screen as things: a `ref` that survives zoom, reflow and a redrawn row, a label, a kind and a rectangle in `viewport`, `canvas` or `scene` coordinates. `boundsOf` finds one again. It works on the canvas and on the conversation's scroller. A widget marks its own parts with `data-semantic-node="kind:id"`. |
+| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` lists what is on screen as things: a `ref` that survives zoom, reflow and a redrawn row, a label, a kind and a rectangle in `viewport`, `canvas` or `scene` coordinates. `boundsOf` finds one again. It works on the canvas and on the conversation with the widgets opened in it; an opened widget is the thing, not the copy of it in its message. A widget marks its own parts with `data-semantic-node="kind:id"`. |
 | `canvas/selection.ts` | Ranges, lassos and choices in words, over ids alone |
 | `canvas/reading-runs.ts` | The one reading order that the list, the spoken numbers, ranges and the keyboard share |
 | `canvas/canvas-capture.ts` | `withoutChrome(canvas, take)` runs `take` while outlines, handles, numbers and toolbars are hidden |
 | `canvas/canvas-results.ts` | `thingKey` and `CanvasResult`: what can be put on the canvas, under one identity |
+| `workspace/turn-snapshot.ts` | What this page shows, as a `TurnSnapshot`, and the short memory of it kept while the microphone is on |
+| `lens/lens-numbering.ts` | What gets a number and in which order |
+
+**Code from an editor.** With the kind `code-symbol`, `resourceId` is the project's id and `symbol` is
+`{ path, name, lines: [first, last] }`: a file inside that project, what the code is called there, and at most 2,000
+lines counted from 1. `revision` is required, because a line number means nothing without the version it was counted in:
+`sha256:` with the digest of exactly those lines as UTF-8, joined by a line feed and without one at the end, or `commit:`
+with a whole commit id. The node reads the file itself, each time. The project has to be in a folder the person allows,
+and the file inside the project once links are followed. A change elsewhere in the file leaves the reference as it was.
+When its own lines changed or moved it is `REFERENCE_STALE`, also when it is being made; a commit this repository does not
+have is `REFERENCE_GONE`.
+
+"Sửa hàm này", "have Claude fix this function" and "mấy hàm này" then mean the code pointed at last, or all of it for as
+long as each reference lasts. Clark is told the project, the file and the lines, and a coding agent the person names is
+handed those lines as one of its inputs. When the code changed in between, Clark says so and starts nothing. Lines that
+hold a key are not handed to an agent. With nothing pointed at, the sentence is read as before. Because the person's next
+words act on it, a `code-symbol` is theirs to send: [machine surfaces](#mcp) are refused with `403 PERSON_ONLY`, while the
+other kinds stay open to them. An editor calls the route over HTTP.
+[`docs/examples/point-at-code.mjs`](examples/point-at-code.mjs) sends one from a shell or from any editor that can
+run a command: `node docs/examples/point-at-code.mjs src/account.ts 12-30 getUserId`. There is no editor extension.
+
+### What a sentence points at
+
+"Xóa cái bên trái", "compare this with the one before" and "mấy ảnh vừa chụp" are about the screen as it was when the
+sentence began. The page that was looked at says what was on it, and the node works out what was meant. The shapes are in
+[`turn-snapshot.ts`](../packages/contracts/src/turn-snapshot.ts).
+
+A snapshot names the page, the scene and its revision, and each visible thing by its stored id, name, revision and
+rectangle, with the selection, what was open, what was seen before and what is pinned to the message. It holds no
+picture, no pointer path and nothing from the clipboard. It is kept in memory for one sentence, or for
+up to two minutes while a question about that sentence waits for its answer, and is never stored.
+
+| Way | How it travels |
+|---|---|
+| Typed | `turnScene: { version: 1, snapshot, captures }` in the message body, taken as the message is sent. A body that does not read is treated as if the page had said nothing. |
+| Spoken | `turnScene: { version: 1, clientId }` in the `/voice` auth frame, and `turnSceneVersion: 1` in `ready`. The node sends `turn-scene-ask` with the audio sample at which speech began, and the page answers `turn-scene` with what it showed then. |
+| Pressed while speaking | `turn-press` when the button or finger comes up where it went down, with the audio samples before and after it. At the end of the sentence `turn-presses-ask` is answered by `turn-presses-sent`. Where the pointer passes or rests is never sent, and a press from another page is not joined to the sentence. A drag, a scroll, a finger held down, a second finger and a touch that stops a list still gliding are no press. A phone's list counts as the canvas. |
+| Pictures just taken | `turn-captures-ask` is answered by `turn-captures` with the ids of files stored for the conversation. Only the screenshots folder that the person allowed in the desktop app is read. Without that permission the answer is `off`, and nothing is looked at. "Mấy ảnh vừa chụp" reads the last 15 minutes, and a number ("hai ảnh vừa chụp") reaches back at most a day. A sentence that says not to use them ("đừng gửi ảnh vừa chụp") asks for none. "Đừng xóa ảnh vừa chụp, thêm vào README" does use them, and brings them. When they cannot be brought, Clark still gets the sentence, with the reason beside it. |
+| Pictures of something | "Mấy ảnh trang giá vừa chụp" and "the pricing page shots I just took" carry `about` in `turn-captures-ask`. The page compares those words with the file name of each of the 12 newest pictures and with the title of the window it was taken of, when the capture kept one. It brings the ones that say so and no others. When that leaves it open, or matches nothing, `refused` is `unsure`: at most 8 pictures are stored for the conversation, a typed message names them in `turnScene.candidates` and carries none of them, and Clark asks which with each picture shown under a number. "Số 2", "hai cái đầu" or "tất cả" carries on with the sentence. No picture is looked at to decide, so one whose name says nothing has to be chosen by the person. |
+
+`turn-targets`, a frame on `/voice` and an event of the message stream, says what was taken to be meant and why:
+`named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` or `answered`, strongest first. With
+`asking` the reply is one question about the one thing that is missing, and an answer such as "số 2" or "ảnh số 2" carries on with the
+sentence. Only a reply that does nothing but say which one is an answer: "đừng xóa ảnh núi" and "gửi ảnh núi cho Nam" are new
+sentences, and the question is dropped. With `gone` the thing is no longer there or was changed, and nothing else is used in its place.
+
+A change to the canvas that comes of it is an ordinary app intent, and anything that is asked of Clark reaches it as data
+about those things. A remark that asks for nothing to be done, such as "cái này khó thật", tells Clark what is selected
+without limiting the answer to it. Words still being recognised do nothing, and a sentence or a snapshot received again is not used again.
+
+**Numbers.** Only a person can put numbers up, choose, go back or put them away; `control_app` cannot. While they are
+up, the snapshot carries `lens`: which number is on which thing, whether it still stands, and what is chosen. "Lấy từ 3
+tới 8 trừ số 6", "2 and 7", "thêm số 9" and "bỏ số 4" change the choice and nothing else. "Xóa số 2" is an action on
+that thing and goes through the same checks as "xóa cái này"; "xóa hết các số" puts the numbers away and leaves the things. "Xóa hết" is about the chosen ones
+while some are chosen, and about everything otherwise. "Mục 3 của hợp đồng" is about the contract and "hai năm" is a length of time, so neither chooses a number. A number that is not there, said twice, or whose thing
+changed or left the view is refused with the numbers there are, and no part of the sentence is carried out. A number is
+never given to another thing; numbering again makes a new set. At most 99 things get a number. What is inside a picture, a
+framed app or a drawing has none, and the page says so. No picture is taken and no model is asked.
+
+**A place in one of them.** `lens.divide` numbers the squares of such a thing in a set of their own, with the same
+expiry, Undo and refusals. A square is an entry of kind `region` whose `ref` is the thing's own ref and a rectangle:
+`item:…/region:640,0,320,240@1280x720` is 320 by 240 whole pixels at 640,0 of something 1280 by 720. For a picture that is
+its own size, scaled to at most 8,192 pixels a side; for anything else the size it is laid out at. The entry carries the
+thing's revision, and a square of a thing that changed is refused like any other number. Where a
+thing shows several pictures, the label names the one the squares are on, and they go when another takes its place. "Ô 5" and "square 5" are read as
+numbers only while squares are up. Clark gets the thing with `onlyPart`, that rectangle and the size it is measured in.
+[`context-lens.ts`](../packages/contracts/src/context-lens.ts) owns the notation.
 
 ### Reading a long conversation
 
@@ -447,6 +544,12 @@ The origin stays with the work it started:
   A provider switching to listening can precede the last audible sample. Only a matching count clears the queue
   on the node. This report cannot answer a pending question or stop a task. For older pages the node estimates
   playback from the duration of the audio it sent.
+- When `ready` carries `trayVersion: 1`, send [`{ type: "tray", version: 1, items }`](../packages/contracts/src/context-tray.ts)
+  whenever the number of things in the context tray changes. The node uses the count only to tell “remove the second
+  picture” about the tray from ordinary words. An intent carries `trayNumbered: true` when the place was said as the
+  number drawn on the thing, “picture 2”. On a session opened with `attachmentSelection`, add `attachmentIds`:
+  they replace the files the next request takes. An ordinary microphone never gains a file this way. A typed message
+  and `POST /app-intents` carry the same count as `trayItems`.
 - To check a code name in one selected project, include [`projectSelection`](../packages/contracts/src/composer-references.ts)
   in the local `/voice` auth frame with `version: 1`, the same `conversationId`, `projectId`, the exact indexed
   `label` and a fresh UUID `revision` for this selection. Omit attachment and website offers. Require
@@ -466,19 +569,23 @@ The origin stays with the work it started:
 - On the welcome screen, **Edit a PNG**, a drop or a paste opens a private draft. Up to four images and
   their edits stay in this window through setup. This tray never attaches images or opens the microphone.
   Export copies before removing drafts, reloading or closing the window.
-- A ready, locally picked PNG in the composer has an edit button. With one file and no other references,
+- A picture picked on this device has an edit button in the composer: a PNG or a JPEG, on the node or still waiting in the
+  browser. With one PNG on the node and no other references,
   type “Edit this photo” to open the same preview. A typed “Brighten this photo and remove the trash can”
   opens it too and is carried out there, exactly as the same words spoken to **Adjust by voice**; it is not
   sent as a message. A command has to name the photo or image. Without that, as in “Increase contrast” beside a
   screenshot, or with a file that is not a picture attached, the words are a message to Clark. With more than one
   photo, choose one explicitly. In a signed-in browser a picked file waits there until you press Upload. A command typed
   before that stays in the box and says so.
-  The original has already been uploaded. Brightness, contrast and the rectangle measured in original
+  Brightness, contrast and the rectangle measured in original
   pixels stay in this client. Undo and redo apply to that attachment while it stays in this draft. Export
   a separate PNG before sending, removing the file or reloading. Sending still uses the original. To send
-  the edited copy, attach it separately. Use a static, noninterlaced 8-bit PNG
-  with sRGB or no color profile, without EXIF or an embedded ICC profile.
-  Limits are 8 MiB, 8,192 pixels per side and 16,777,216 pixels total.
+  the edited copy, attach it separately, or mark a part and press **Attach only this area**: it becomes a PNG of its own
+  (a JPEG where the PNG would be over 25 MiB, as for the exported copy of a large photo) beside the original, and its chip says what it was cut from. The original still goes with the message until it is
+  removed. A plain PNG is static, noninterlaced and 8-bit, with sRGB or no color profile and without EXIF or an embedded ICC
+  profile, up to 8 MiB, 8,192 pixels per side and 16,777,216 pixels total; its own pixels are edited. A JPEG and a PNG with a
+  color profile or EXIF are read as the browser shows them, scaled down to those pixel limits, and are not offered to an
+  image service.
   Desktop export requires a new filename and a filesystem that supports hard links. An older desktop
   bridge or a destination without that support refuses the save. Browser downloads follow browser settings.
 - **Remove an object** uses an on-device fill for both private drafts and attached PNGs. Draw a tight rectangle or enter its
@@ -574,6 +681,9 @@ The origin stays with the work it started:
   and in voice. Clark checks read permission and verifies the selection, Git checkout and destination again
   before queuing the isolated draft. The task still requires local write permission. No chat model is needed
   for this route. Voice still requires a recognizer. Wait for the task report to confirm the edit.
+  A draft that failed or was stopped is reported with a `task-summary-card` too: `outcome` is `failed` or `cancelled`,
+  `evidence` is `not-verified`, there is no `readmeReview`, and `summary` says why, that the original is unchanged and
+  what to do next. When the host cannot tell whether the edit landed, `outcome` is `not-verified`.
   A write approval cannot restore revoked read access. If the target is unclear, say the project name before
   “README” or use “the README for Atlas”, substituting the exact project name.
 - For a [public website capture](browser-computer-use.md#check-a-public-project-homepage), the host’s
@@ -586,6 +696,18 @@ The origin stays with the work it started:
   `digest`, `width`, `height`, `expiresAt`). Each response is `image/png` with `Cache-Control: no-store`,
   `403` for a machine surface or `410` for an expired, mismatched or unavailable preview.
   Before uploading attachments, fetch and verify each selected PNG again in the person’s chosen order.
+- When the request also named a dashboard, the card carries [`protectedShot`](../packages/contracts/src/surfaces.ts):
+  `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` and `expiresAt`. It says that this shot waits for
+  the person. It is not a captured image. A desktop client captures a region with that `shotId`, so the reference
+  carries it, and sends `POST /tasks/{taskId}/desktop-shot` with `version: 1`, `conversationId`, `shotId`, the unchanged
+  region reference as `ref`, the milliseconds that reference still has on the desktop's own clock as `remainingMs`, and
+  the PNG as `contentBase64` (at most 8 MiB). The node counts that time down from when the picture first came and never
+  compares the two computers' time of day. The
+  [host](../apps/runtime/src/desktop-shot.ts) answers `200` with a separate preview `card`. Sending the same picture
+  again returns the same card. Refusals: `400 INVALID_SCHEMA`, `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` for a
+  machine surface, `409` `SHOT_MISMATCH`, `CAPTURE_CHANGED`, `SHOT_TAKEN` or `SHOT_BUSY`, `410` `SHOT_NOT_WAITING` or
+  `CAPTURE_EXPIRED`, and `422 CAPTURE_REFUSED` for a blank or repeated picture.
+  `SHOT_TAKEN` also means that the terminal review shared a picture for this shot first.
 - For a numbered retake, send the person’s request and [`websiteReview`](../packages/contracts/src/website-review.ts)
   on `/messages` or `/messages/stream`. Omit attachments and references. Only one preview may be visible,
   with both images ready. Include `version: 1`, `taskId`, `cardId`, `conversationId` and a fresh `revision`
@@ -766,10 +888,10 @@ The origin stays with the work it started:
 - A widget action is refused with `TURN_IN_PROGRESS` while the conversation's turn is running or being set up; press
   it again when the answer is done. A widget action for the background lane does not wait on the turn.
 
-`machineTurns` is part of the execution policy, and the policy routes (`PUT /preferences/execution.policy`,
-`execution.machineTurns`, their `/undo`, and `POST /autonomy`) are open to any token holder, including the relay and
-`clarkcant api`. So a program holding the node token can change this setting. Undoing `execution.machineTurns` puts
-back only that choice; it answers `undone: false` when the last policy write did not change it.
+`machineTurns` is part of the execution policy, which only the person writes: every `/preferences/execution.*` route,
+its `/undo` and `POST /autonomy` answer `403 PERSON_ONLY` on MCP, the relay and `clarkcant api`
+([which settings are the person's](#mcp)). Undoing `execution.machineTurns` puts back only that choice; it answers
+`undone: false` when the last policy write did not change it.
 
 `unisolatedCommands` is part of the same policy, with a preference of its own, `execution.unisolatedCommands`, and the
 same access and undo. It is what the owner says about a command on a machine that cannot keep it inside its project
@@ -835,7 +957,11 @@ keys stay enabled; conversation-owned rows, attachments, all widget artifacts (i
 files), grants and cleanup jobs commit together. Physical files are removed only after commit; shared bytes stay.
 Locked files remain queued for startup/periodic cleanup, and `pendingFiles` says how many are still waiting.
 
-There is no Undo copy: deletion releases retained files and quota. Saved memory, independent resources, session logs
+The model's own session files for the conversation go the same way, with their rows and what was indexed from them. A
+file from before the node noted whose it was is recognised by the messages it answers; one that matches no conversation,
+or two, stays.
+
+There is no Undo copy: deletion releases retained files and quota. Saved memory, independent resources
 and append-only audit/replication history remain. The client starts a fresh conversation only after success. A lost
 network reply means the result is unknown, so reload before retrying. MCP, the WebSocket relay and `clarkcant api`
 refuse the delete route and confirmation with `403 PERSON_ONLY`; agent app intents cannot delete either.
@@ -899,7 +1025,15 @@ may read of the node (tasks, calendar, pictures) is off for every opening until 
 The app intents are `tools.open` and `tools.save`. A sentence ("open my saved tool …"), `/tools`, `/tools <name>`,
 `/tools save`, a press and `control_app` reach the same decision. A name that fits one tool opens its page; one that fits
 several answers with `savedToolChoice` and a question, and opens none. `tools.save` opens the form for the mini-app named
-in `savedToolSource`, or the newest one, and saves nothing by itself.
+in `savedToolSource`, or the newest one, and saves nothing by itself. "This" is the mini-app the person has open or
+selected: a client says which with `openMiniApp`, the instance id, on `POST /app-intents` and on a typed message, and with
+`{ type: "mini-app", instanceId }` on the voice socket (no `instanceId` when none is open). The node checks that it is one
+of the person's own mini-apps. When it is no longer there, the answer says so and no other one is taken instead.
+
+`words` lists every word that travels with a tool. It includes a column whose name in code says more than its label, such
+as `gia_an_phu` under "Đơn giá", because a client's name can sit there unseen; ordinary names such as `price` are not
+listed. Changing one renames the column everywhere the tool reads it: tables, formulas, totals, orders, saved changes,
+charts and sample rows.
 
 ### What Clark remembers
 
@@ -937,12 +1071,22 @@ corrected name is a spelling the owner put right and the one approved project it
   that were not read yet, from before it was turned on as well, and the notes they touch, to the node's background model. The model has no tools and can only point at a sentence.
   The node checks each choice against the notes as they are at that moment, and a note the owner asked for, wrote or
   changed is never replaced.
+- **Paused means "not this".** What the owner says while learning is `paused` is skipped for good: no later reading takes
+  it up, and Clark does not keep it by itself after learning is on again. Asking to remember it still works. What was said
+  before the pause and not read yet is read once learning is on again. `off` skips nothing: turning learning on reads
+  what was said before.
 - **A reading that fails, is stopped, or meets a change the owner made meanwhile changes nothing.** While nothing can
   be read, `now` says why: too little is new, the day's tokens are used, the computer is on battery, or work is running.
 - **Removed means removed.** Only a mark without the words stays, so a later reading, an import or an earlier set of
   notes does not bring it back. The owner writing it again does. The conversation keeps the message it came from until
-  that is deleted. A backup made earlier still holds the note, and so does the model's own record of turns it answered
-  while the note was there; a later turn is not given it again.
+  that is deleted, and a backup made earlier still holds the note.
+- **The model lets go of it too.** A model session keeps what it was given, in memory and in a file under `sessions/`, so
+  the node records which notes each session was given, by id and never by their words. A session that was given a note
+  ends when the owner removes that note or everything about its project, changes its words or takes that change back, or
+  goes back to a set of notes without it: at once when it is idle, and when its reply is done when it is answering. Its
+  file is deleted, with what was indexed from it for searching, and the conversation goes on in a fresh session built
+  from its messages, as after a change of model. What was said in those messages is still there. A session that was never
+  given the note goes on as it is. Session files from before database version 57 have no such record and are not found.
 - **A note never grants anything.** A file that carries a permission is refused, a sentence about what Clark may do
   without asking is left out, and nothing here reads or changes a permission.
 
@@ -1140,8 +1284,11 @@ change something (`POST /peers/invites`, `/peers/join`, `/peers/{nodeId}/confirm
 - `GET /peers` answers `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
   answers `{ invite, code }`, and `POST /peers/join` `{ code, endpoint? }` uses that code on the other node: `201`
   `{ self, peer }` with the peer still unconfirmed, `400` `CODE_UNREADABLE` or `ENDPOINT_NEEDED`, `409` `OWN_INVITE`,
-  `FINGERPRINT_MISMATCH`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` or `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` or
-  `REFUSED`. `POST /peers/{nodeId}/confirm` takes the `fingerprint` that was compared.
+  `FINGERPRINT_MISMATCH`, `COMPARISON_MISSING`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` or `INVITE_ALREADY_CLAIMED`, `502`
+  `UNREACHABLE` or `REFUSED`. Each peer has `comparison`, the number both screens show, or `null` when the other node's build shows none.
+  `POST /peers/{nodeId}/confirm` takes the `comparison` the person saw (that `null` included) and the `fingerprint`; a
+  value that is no longer the current one is `409` `COMPARISON_MISMATCH` or `FINGERPRINT_MISMATCH`. Leaving out
+  `comparison` where the peer has a number is `400` `COMPARISON_NEEDED`. Between nodes, `POST /peers/claim` with `compares: true` is answered with a `salt` ([how the number is made](distributed-runtime.md#4-bootstrap-and-pairing)).
 - `POST /mesh/tasks` starts a task on the node that suits it (`meshTaskRequestSchema`: `conversationId`, `goal`,
   `resources`, and optionally `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201`
   when it was handed over or runs here, `202` with an `approvalId` when it waits for the person to agree to the terms,
@@ -1263,7 +1410,8 @@ the person asks in the conversation. The run is a task, so it is stopped with `P
 `GET /coding-agents/copies` lists the working copies those agents left on the node's machine, last changed first:
 `{ copies, omitted }`, at most 200. Each has `copyId`, `project`, `path`, `inUse`, `bytes` (at least that many when
 `bytesExact` is false) and a `digest`, and, where known, `goal`, `agent`, `branch`, `changedAt` and `onlyHere`
-(`{ files, commits, ignored }`, what the project does not have). Without `onlyHere` nobody could read what it holds, which
+(`{ files, commits, ignored, ignoredWork }`, what the project does not have). `ignoredWork { count, names }` are files Git
+ignores that no tool makes again, with the first five names; `ignored` says that there are others, such as build output. Without `onlyHere` nobody could read what it holds, which
 counts as holding work. `POST /coding-agents/copies/{copyId}/open` shows it in the file manager of that machine, or answers
 `409 OPEN_UNAVAILABLE`. `POST /coding-agents/copies/{copyId}/remove { digest, discard }` removes it with what is in it and
 keeps its branch. It refuses with `404 COPY_NOT_FOUND`, or `409` and `COPY_IN_USE`, `COPY_CHANGED` (it is no longer the copy
@@ -1303,7 +1451,8 @@ is sent to, and `profile` as the two profile names with each bounded limit that 
 when the package is installed at another version and the two cannot be compared
 (`packages/contracts/src/reach-change.ts`). It also carries `unreadFields` (`{ count, names }`) when the listing of the
 named version has fields this node does not read and dropped, so the change it shows does not pass for everything the
-listing says. The web client parses `GET /inbox` item by item, so one item that does not
+listing says. A waiting command or task approval carries `leftOut` (`command`, `description` or `changes`) when the item does
+not hold everything the decision covers; a phone then offers no approval. The web client parses `GET /inbox` item by item, so one item that does not
 match the contract is left out and counted rather than failing the whole inbox. An action
 listed with `unavailable` (`conversation-gone`, `work-gone`, `package-gone`, `already-current`) says why it cannot be
 taken now. The shapes are `packages/contracts/src/inbox.ts`; the behaviour is described in
@@ -1925,6 +2074,7 @@ ways (`readNodeView` and `readNodeViewList` in `packages/contracts/src/node-view
 | A widget's job snapshot and job list | tolerant | `status`, `progress` and `resultRefs`. A list refuses as a whole when one job does not read. Not said. |
 | A widget artifact's `attachmentRef` | tolerant | Every field. Not said: the file is attached either way. |
 | A widget dev session view | tolerant | `activation`, `latest`, `running`, `lastBuild` and `placed` (see [Reading a session view](#widget-dev-sessions)). |
+| `GET /work`: each entry | tolerant | `kind` and `state`: an entry with a value the app does not know is left out of the list. Not said. |
 | The workspace, a scene and its changes, a kept reference | tolerant | Each target, conflict and `lastLayout`, and every `reference`. An item that does not read is left out and its id reported in `unreadableItemIds`, so the surface can say so; a conflict or reference that does not read is left out. |
 | `POST /conversations/{id}/delete` | strict | It may carry a decision the person confirms. |
 | `POST /app-intents/confirm` | strict | It is the decision. |
@@ -1987,10 +2137,10 @@ the generic relays (a WebSocket `request` frame, `clarkcant api`) and MCP refuse
 decision with `403 PERSON_ONLY` for the same reason: approving a guarded action (on a card, or one a running task
 raised), choosing which of two clashing edits a scene keeps
 (`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; an AI client could otherwise drop the words a person
-wrote in favour of its own), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
+wrote in favour of its own), pointing at code in their editor (a `code-symbol` on `POST /workspace/references`; an AI client
+could otherwise choose what "fix this function" changes), deciding a package capability, installing a package (`POST /packages/install`, or a widget dev session's
 `POST /widget-dev/sessions`, `/rebuild` and `/place`) or deciding an install the
-person's execution mode asked about, choosing how much a coding agent may touch
-(`PUT /preferences/execution.codingAgentPosture` and its `/undo`), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
+person's execution mode asked about, writing or undoing a setting that widens what Clark may do (listed below), opening or removing a copy one worked in (every write under `/coding-agents`), confirming an app intent, reporting what the page did with an action the agent asked for, reporting what a widget's frame did with an action Clark asked it to perform (`POST /app-intents/widget-perform/{performId}`), trusting a paired peer,
 issuing a grant, asking for a browser token for a frame
 (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; only the host chrome that mounted the frame asks, and a
 machine client would be asking for a credential to keep), publishing a product report (`POST /feedback/reports/{reportId}/publish`; filing to GitHub on the person's behalf is
@@ -2013,6 +2163,14 @@ available, and so does `act_on_notice`: it never offers the person's answer abou
 notice's update (`403 PERSON_ONLY` for both, the update route refused as above). `read_inbox` marks every notice's
 title and body as data reported by other work, never instructions, and keeps each on one line. The discovery document
 lists this under `personDecisions`.
+
+**Settings only the person writes.** `PUT /preferences/{key}` and its `/undo` are refused on the same surfaces for every
+`execution.*` key (the policy, its mode and rules, the standing answers, how much runs at once and what a coding agent may
+touch), and for `ai.decisionProvider`, `ai.personalInstructions`, `images.editProvider`, `instructions.packages`,
+`maps.tilePolicy`, `memory.learning`, `signals.github.selfLogins` and `voice.wake`. `POST /autonomy` writes the same policy
+and is refused too. Reading them, and writing how things look or which signed-in model answers, stays open. The list is
+`isPersonOnlyPreference`. Like every refusal here it holds back the surfaces the node knows; a program that calls HTTP
+directly with the node token and does not say what it is cannot be told from the person's own app.
 
 A refusal says which surface refused and why. Its body is `{ "code": "PERSON_ONLY", "surface", "message" }`, where
 `surface` is `relay`, `mcp` or `cli-api` and `message` names that surface and the refused method and path (for

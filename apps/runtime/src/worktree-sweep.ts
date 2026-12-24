@@ -2,8 +2,10 @@ import { isTerminal, type Instant } from "@clarkcant/contracts";
 import { findManagedWorktrees, pinnedCheckoutLocation, removeEmptyTaskFolder, removeManagedWorktree, type FoundWorktree } from "@clarkcant/project-work";
 import { effectsForTask, getTask, messageById } from "@clarkcant/storage";
 
+import { sweepCopyCaches } from "./coding-agents/copy-caches.ts";
 import { codingAgentOf, isCodingAgentTask, validCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { ownerHostText } from "./host-text.ts";
+import { quotedWork } from "./machine-names.ts";
 import { draftLocationMessageId, readmeUndoId } from "./readme-review.ts";
 import { recordNodeNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
@@ -27,7 +29,7 @@ export interface WorktreeSweep {
 }
 
 export async function sweepTaskWorktrees(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects" | "codingAgents">,
   input: { worktreesDir: string; now?: () => Instant },
 ): Promise<WorktreeSweep> {
   const now = input.now ?? ((): Instant => new Date().toISOString() as Instant);
@@ -93,6 +95,7 @@ export async function sweepTaskWorktrees(
     entry.worktrees.push(worktree);
     keptByTask.set(task.taskId, entry);
   }
+  await sweepCopyCaches(input.worktreesDir);
   const say = ownerHostText(services.runtime).tasks;
   for (const { task, worktrees } of keptByTask.values()) {
     // Once per task, however many boots find it: the inbox notice is the record that it was said, so a restart that
@@ -104,7 +107,7 @@ export async function sweepTaskWorktrees(
         category: "alert",
         severity: "warning",
         title: say.worktreeKeptNoticeTitle,
-        body: say.worktreeKeptNoticeBody(task.taskId),
+        body: say.worktreeKeptNoticeBody(quotedWork(task.goal)),
         conversationId: task.conversationId,
         subject: { kind: "task", taskId: task.taskId, conversationId: task.conversationId },
         dedupKey: `worktree-kept:${task.taskId}`,
@@ -117,7 +120,7 @@ export async function sweepTaskWorktrees(
     try {
       appendHostReply(services, {
         conversationId: task.conversationId,
-        text: say.worktreeKept(task.taskId, worktrees),
+        text: say.worktreeKept(quotedWork(task.goal), worktrees),
         at: now(),
       });
     } catch (cause) {

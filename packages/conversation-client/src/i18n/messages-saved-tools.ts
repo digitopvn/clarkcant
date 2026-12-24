@@ -28,6 +28,7 @@ export const MESSAGES_SAVED_TOOLS_VI = {
 
   "savedTools.intent.unavailable": "Bản dựng này không mở được công cụ đã lưu, nên tôi chưa làm gì cả.",
   "savedTools.intent.nothingToSave": "Cuộc trò chuyện này chưa có widget tổng hợp nào để lưu, nên tôi chưa mở gì cả.",
+  "savedTools.intent.savingOpen": "Tôi mở phần lưu widget bạn đang mở hoặc đang chọn thành công cụ. Chưa có gì được lưu cho đến khi bạn bấm Lưu.",
 
   // Saving
   "savedTools.save.title": "Lưu thành công cụ",
@@ -231,6 +232,7 @@ export const MESSAGES_SAVED_TOOLS_VI = {
   "savedTools.issue.missing": "Cần một cột cho chỗ này.",
   "savedTools.issue.several": "Các cột này hợp như nhau: {found}. Hãy chọn một, hoặc chọn không dùng cột nào.",
   "savedTools.issue.type": "{count}/{total} giá trị không phải {expected}, ví dụ “{example}”. Hãy chọn cột khác hoặc sửa dữ liệu; Clark không tự đổi.",
+  "savedTools.issue.digits": "{count}/{total} số có nhiều chữ số hơn mức giữ được chính xác, ví dụ “{example}”. Clark để nguyên dạng chữ và không làm tròn. Hãy chọn cột khác hoặc sửa dữ liệu.",
   "savedTools.issue.unit-conflict": "Công cụ dùng {expected}, cột này là {found}. Số không được tự đổi.",
   "savedTools.issue.unit-mixed": "Cột này lẫn nhiều đơn vị ({found}). Hãy tách ra hoặc chọn cột khác.",
   "savedTools.issue.unit-unknown": "Cột này không ghi đơn vị. Công cụ dùng {expected}; hãy cho biết số ở đây tính bằng gì.",
@@ -346,6 +348,7 @@ export const MESSAGES_SAVED_TOOLS_EN = {
 
   "savedTools.intent.unavailable": "This build cannot open saved tools, so I have not done anything.",
   "savedTools.intent.nothingToSave": "This conversation has no composed widget to save yet, so I have not opened anything.",
+  "savedTools.intent.savingOpen": "Opening the form that saves the widget you have open or selected as a tool. Nothing is saved until you press Save.",
 
   "savedTools.save.title": "Save as a tool",
   "savedTools.save.intro": "The tool keeps the layout and the columns it needs. Rows, state and permissions stay in this conversation.",
@@ -541,6 +544,7 @@ export const MESSAGES_SAVED_TOOLS_EN = {
   "savedTools.issue.missing": "This needs a column.",
   "savedTools.issue.several": "These columns fit equally well: {found}. Choose one, or choose to use none.",
   "savedTools.issue.type": "{count} of {total} values are not a {expected}, for example “{example}”. Choose another column or change the data; Clark does not convert it.",
+  "savedTools.issue.digits": "{count} of {total} numbers have more digits than can be kept exactly, for example “{example}”. Clark leaves them as text and does not round them. Choose another column or change the data.",
   "savedTools.issue.unit-conflict": "The tool uses {expected} and this column is in {found}. The numbers are not converted for you.",
   "savedTools.issue.unit-mixed": "This column mixes units ({found}). Split it or choose another column.",
   "savedTools.issue.unit-unknown": "This column does not say its unit. The tool uses {expected}; say what these numbers are in.",

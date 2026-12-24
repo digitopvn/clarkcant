@@ -161,6 +161,21 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     english: "go back to the previous item",
   },
   {
+    kind: "lens.open",
+    vietnamese: ["đánh số lên", "đánh số lại giúp tôi", "hiện số lên"],
+    english: "number everything",
+  },
+  {
+    kind: "lens.divide",
+    vietnamese: ["chia ô", "chia nó thành ô", "chia lưới"],
+    english: "divide it into squares",
+  },
+  {
+    kind: "lens.close",
+    vietnamese: ["tắt số đi", "bỏ đánh số"],
+    english: "hide the numbers",
+  },
+  {
     kind: "app.quit",
     vietnamese: ["thoát ứng dụng", "thoát app", "đóng ứng dụng"],
     english: "quit the app",
@@ -242,6 +257,32 @@ const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[];
     vietnamese: ["lưu cái này thành công cụ", "lưu widget này thành công cụ"],
     english: "save this as a tool",
   },
+  // These name the tray, so they are commands on any page. Shorter ones depend on what is in it (`tray-intents.spec.ts`).
+  {
+    kind: "tray.attach",
+    vietnamese: ["đính kèm hết trong khay", "đính kèm ảnh đầu tiên trong khay"],
+    english: "attach everything in the tray",
+  },
+  {
+    kind: "tray.remove",
+    vietnamese: ["bỏ ảnh thứ hai khỏi khay", "Xoá mục 3 ra khỏi khay nhé."],
+    english: "take the second picture out of the tray",
+  },
+  {
+    kind: "tray.clear",
+    vietnamese: ["dọn khay", "xoá hết khỏi khay", "Làm trống khay giúp tôi"],
+    english: "clear the tray",
+  },
+  {
+    kind: "tray.pin",
+    vietnamese: ["ghim ảnh cuối trong khay", "ghim tất cả trong khay"],
+    english: "pin the first item in the tray",
+  },
+  {
+    kind: "tray.unpin",
+    vietnamese: ["bỏ ghim ảnh thứ hai trong khay", "bỏ ghim hết trong khay"],
+    english: "unpin everything in the tray",
+  },
 ];
 
 describe("every documented way of asking maps to one intent", () => {
@@ -268,9 +309,11 @@ describe("every documented way of asking maps to one intent", () => {
     // sentence this table alone resolves. `orb.select` is the same shape: it needs the style's name,
     // which the Settings control and `control_app` carry, and a phrase table naming every style in two
     // languages would be a second copy of the preset list to keep in step. `appearance.set-theme` needs the installed
-    // themes, which the node injects; it is covered below with a target table.
+    // themes, which the node injects; it is covered below with a target table. `canvas.remove` needs the items it is
+    // about, which only the screen can say; the node reads those sentences against what was shown. Choosing by number and
+    // going back to the choice before are read beside the numbers that are up, in the same place.
     const coverableKinds = APP_INTENT_KINDS.filter(
-      (kind) => kind !== "model.select" && kind !== "orb.select" && kind !== "appearance.set-theme",
+      (kind) => kind !== "model.select" && kind !== "orb.select" && kind !== "appearance.set-theme" && kind !== "canvas.remove" && kind !== "lens.choose" && kind !== "lens.undo",
     );
     expect(DOCUMENTED.map((entry) => entry.kind).sort()).toEqual([...coverableKinds].sort());
   });

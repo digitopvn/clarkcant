@@ -77,9 +77,9 @@ import {
 import { noticeActionsFor } from "./notice-actions.ts";
 
 import { checkThemeChoice, themeTargets } from "./application/appearance-intents.ts";
-import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus } from "./application/canvas-intents.ts";
+import { canvasOffRefusal, canvasOffered, canvasRecall, isCanvasIntent, resolveCanvasFocus, resolveCanvasItems } from "./application/canvas-intents.ts";
 import { decideConversationDeletion, deletionRefusal, describeConversationDeletion } from "./application/conversation-delete.ts";
-import { checkedSavedTool, savedToolTargetsOf } from "./application/saved-tool-intents.ts";
+import { checkedMiniApp, checkedSavedTool, savedToolTargetsOf } from "./application/saved-tool-intents.ts";
 import type { ThemeRegistry } from "./application/themes.ts";
 
 export interface AppIntentDeps {
@@ -242,6 +242,12 @@ export function consumeConfirmation(
   return { ok: true, intent: parsed.data, source: value.source ?? "click" };
 }
 
+/** What the page said with a sentence: what is open there, and how much its context tray holds. Each settles short words about itself. */
+export interface PageNow {
+  openMiniApp?: string | undefined;
+  trayItems?: number | undefined;
+}
+
 export interface DecideInput {
   principalId: string;
   /** Where the request came from, and its text when it is a sentence. Its `kind` fields are not read here. */
@@ -280,9 +286,11 @@ export function requestedIntent(request: AppIntentRequest): RequestedIntent {
     ...(request.colorScheme === undefined ? {} : { colorScheme: request.colorScheme }),
     ...(request.canvasQuery === undefined ? {} : { canvasQuery: request.canvasQuery }),
     ...(request.canvasItemId === undefined ? {} : { canvasItemId: request.canvasItemId }),
+    ...(request.canvasItemIds === undefined ? {} : { canvasItemIds: request.canvasItemIds }),
     ...(request.canvasPlace === undefined ? {} : { canvasPlace: request.canvasPlace }),
     ...(request.savedToolId === undefined ? {} : { savedToolId: request.savedToolId }),
     ...(request.savedToolSource === undefined ? {} : { savedToolSource: request.savedToolSource }),
+    ...(request.trayPosition === undefined ? {} : { trayPosition: request.trayPosition }),
   });
   if (!parsed.success) {
     return { ok: false, message: parsed.error.issues.map((issue) => issue.message).join("; ") };
@@ -323,7 +331,7 @@ export function decideAppIntent(
   // written: one reading, one decision, one audit record. Any other command is a message, not an app intent.
   const slash = input.intent === undefined && input.request.text !== undefined ? parseSlashCommand(input.request.text) : undefined;
   const savedToolTargets = () => savedToolTargetsOf(deps.db, input.principalId);
-  const slashIntent = slash === undefined ? undefined : slashCommandAppIntent(slash, locale, { savedToolTargets });
+  const slashIntent = slash === undefined ? undefined : slashCommandAppIntent(slash, locale, { savedToolTargets, trayItems: input.request.trayItems });
   if (slash !== undefined && slashIntent === undefined) return { kind: "none" };
   if (slashIntent?.kind === "refused") return { kind: "refused", say: slashIntent.say };
   const named = slashIntent?.intent ?? input.intent;
@@ -342,6 +350,7 @@ export function decideAppIntent(
     // Turned off, nothing on it is anyone's answer: "quay lại ảnh hồi nãy" is then said to Clark, like any sentence.
     ...(canvasOn ? { canvasRecall: canvasRecall(canvas) } : {}),
     savedToolTargets,
+    trayItems: input.request.trayItems,
     locale,
   });
 
@@ -354,16 +363,33 @@ export function decideAppIntent(
     return text !== undefined && !/canvas/i.test(text) ? { kind: "none" } : { kind: "refused", say: canvasOffRefusal(locale) };
   }
 
+  if (resolution.intent.kind.startsWith("tray.") && (input.request.source === "agent" || input.request.source === "voice-agent")) {
+    // What is in the tray is what a model gets to see, so only the person changes it.
+    return { kind: "refused", say: locale === "vi" ? "Chỉ người dùng đổi được những gì trong khay." : "Only the person can change what is in the tray." };
+  }
+
   let themed = checkedTheme(resolution, themes, locale);
   if (themed.kind === "refused") return themed;
   if (themed.kind === "intent" && themed.intent.kind === "canvas.focus") {
     const found = resolveCanvasFocus(canvas, themed.intent, locale);
+    // Words that do not say which thing they mean are a sentence for Clark, who can see what is there and ask. A command
+    // or a press is answered where it stands: neither is a sentence.
+    if (!found.ok) return text !== undefined && found.unsettled === true ? { kind: "none" } : { kind: "refused", say: found.say };
+    themed = { ...themed, intent: found.intent, readBack: found.readBack };
+  }
+  if (themed.kind === "intent" && themed.intent.canvasItemIds !== undefined) {
+    if (input.request.source === "agent" || input.request.source === "voice-agent") {
+      return { kind: "refused", say: locale === "en" ? "Only you can point at things on your canvas, so I have not changed anything." : "Chỉ bạn mới chỉ vào các mục trên canvas của mình, nên tôi chưa thay đổi gì cả." };
+    }
+    const found = resolveCanvasItems(canvas, themed.intent, locale);
     if (!found.ok) return { kind: "refused", say: found.say };
     themed = { ...themed, intent: found.intent, readBack: found.readBack };
   }
   const tooled = checkedSavedTool(deps.db, input.principalId, themed, locale);
   if (tooled.kind === "refused") return tooled;
-  const effectAnswer = answerAboutEffect(deps, input, tooled, locale);
+  const sourced = checkedMiniApp(deps.db, input.principalId, tooled, input.request.openMiniApp, locale);
+  if (sourced.kind === "refused") return sourced;
+  const effectAnswer = answerAboutEffect(deps, input, sourced, locale);
   if (effectAnswer.kind === "refused") return effectAnswer;
   const answered = resolveNoticeTarget(deps, input, effectAnswer, locale);
   if (answered.kind === "refused") return answered;

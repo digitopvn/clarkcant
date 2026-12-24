@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
+import { chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, symlinkSync, writeFileSync } from "node:fs";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +14,7 @@ import {
   allRows, appendMessage, createConversation, effectsForTask, getProject, getTask, listAuditEvents, messagesSince, nextMessageSequence, oneRow,
   README_RECOVERY_PREFIX, upsertProject,
 } from "@clarkcant/storage";
-import { afterEach, beforeEach, expect } from "vitest";
+import { afterEach, beforeEach, describe, expect } from "vitest";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { performEmergencyStop } from "../src/application/emergency-stop.ts";
@@ -24,14 +24,16 @@ import { recoverNodeTasks } from "../src/bootstrap/work-bootstrap.ts";
 import { handleRequest } from "../src/gateway.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { indexDirectoryPath, type ProjectFinderDeps } from "../src/project-finder.ts";
+import { projectOwnerText } from "../src/project-owner-text.ts";
 import { createReadmeImagesTool, ownsReadmeProject, readmeTaskId } from "../src/readme-images-tool.ts";
 import { readmeImagesTurn } from "../src/readme-images-turn.ts";
+import { README_DRAFT_FAILURES } from "../src/readme-draft-failure.ts";
 import { undoReadmeDraft } from "../src/readme-review.ts";
 import { createNodeServer } from "../src/server.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
 import { createTaskDispatcher, decideTaskApprovalForNode, readTaskDiff, type TaskDispatcher } from "../src/task-dispatch.ts";
 import { sweepTaskWorktrees } from "../src/worktree-sweep.ts";
-import { ownerHostText } from "../src/host-text.ts";
+import { hostText, ownerHostText } from "../src/host-text.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { png, storeSelectionFile } from "./fixtures/selected-images.ts";
 
@@ -193,6 +195,22 @@ for (const surface of ["composer", "stream", "voice"]) {
     expect(git(atlas.path, "status", "--porcelain")).toBe("");
   });
 }
+
+/** Only root can give a folder to another user. */
+describe.skipIf(process.geteuid?.() !== 0)("a project that belongs to another user of the machine", () => {
+  it("is explained with the command that puts it right, to the person and to the model, and no draft starts", async () => {
+    const text = "Thêm mấy ảnh này vào README của Atlas.";
+    const { files, db, tasks, principalId, tool, atlas } = setup("execute", text);
+    chownSync(atlas.path, 54_321, 54_321);
+    const said = projectOwnerText({ path: atlas.path, owner: 54_321, user: 0 }, "vi");
+    const [accepted] = messagesSince(db, conversationId, 0);
+    expect(await readmeImagesTurn(services, principalId, text, files.map(({ ref }) => ref)).resolveAccepted!(accepted!)).toEqual({ text: said });
+    const answer = await tool.execute({ project: "Atlas" });
+    expect(answer.text).toContain("belongs to another user of this machine");
+    expect(answer.hostBlocks).toMatchObject([{ content: said }]);
+    expect(tasks()).toEqual([]);
+  });
+});
 
 it("keeps the corrected selection on the same policy and deduplicates host and tool delivery", async () => {
   const text = "Thêm mấy ảnh vừa rồi vào README của Atlas.";
@@ -1013,6 +1031,50 @@ it("respects a local-write denial before creating a worktree", async () => {
   expect(effectsForTask(db, task.taskId)).toEqual([]);
   expect(git(atlas.path, "branch", "--list", managedBranchFor(task.taskId))).toBe("");
   expect(git(atlas.path, "status", "--porcelain")).toBe("");
+});
+
+/** The result cards the host wrote about a task, in order. */
+const cardsOf = (taskId: string) => messagesSince(services.runtime.db, conversationId, 0)
+  .flatMap(({ role, blocks }) => role === "assistant" ? blocks : [])
+  .flatMap((block) => block.type === "task-summary-card" && block.taskId === taskId ? [block] : []);
+
+it("reports a draft that failed as a result, with why and the next step, like one that worked", async () => {
+  const { run } = setup("deny");
+  const task = await run();
+  expect(task.state).toBe("failed");
+  const [card, ...more] = cardsOf(task.taskId);
+  expect(more).toEqual([]);
+  expect(card).toMatchObject({ outcome: "failed", evidence: "not-verified", goal: "Bản nháp README.md · Atlas", changes: [] });
+  expect(card).not.toHaveProperty("readmeReview");
+  expect(card?.summary).toMatch(/^Đã từ chối: .+\. README\.md gốc vẫn giữ nguyên\. .*yêu cầu lại\.$/u);
+});
+
+it("names each reason a draft was not made in the owner's language, never in the record's English", async () => {
+  const { run, db, principalId } = setup("deny");
+  const { taskId } = await run();
+  const said = (summary: string, outcome: "failed" | "uncertain" = "failed") => {
+    taskDispatchReports(services).onSettled({
+      taskId, conversationId, outcome, message: summary, ran: true,
+      reason: { code: "not-accepted", gate: { kind: "nothing-verified" }, runSummary: summary },
+    });
+    return cardsOf(taskId).at(-1)!;
+  };
+  for (const locale of ["vi", "en"] as const) {
+    setPreference(services.conductor, { principalId, key: "experience.language", scope: "global", value: locale, source: "user" });
+    const copy = hostText(locale).tasks;
+    const told = Object.values(README_DRAFT_FAILURES).map((recorded) => {
+      const { summary } = said(recorded);
+      expect(summary).not.toContain(recorded);
+      expect(summary).toMatch(locale === "vi" ? /README\.md gốc vẫn giữ nguyên\. Hãy .+\.$/u : /Your original README\.md is unchanged\. [A-Z].+\.$/u);
+      return summary;
+    });
+    expect(new Set(told)).toEqual(new Set(Object.values(copy.draftFailed).map(({ why, next }) => copy.draftNotMade(why, next))));
+    // Whether the edit landed is open, so the card neither calls it failed nor offers to try again first.
+    const open = said("whatever the run said", "uncertain");
+    expect(open.outcome).toBe("not-verified");
+    expect(open.summary).toContain(copy.draftFailed.unconfirmed.next);
+  }
+  expect(getTask(db, taskId)?.state).toBe("failed");
 });
 
 for (const change of ["attachment", "branch", "task branch", "checkout identity"]) {

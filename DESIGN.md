@@ -225,6 +225,8 @@ rules hold for anything added to it:
 - At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in
   words and stays where it was put.
 - Two edits that met are both kept, in the words that were written, until the person chooses.
+- A move that fails leaves everything where it was and says what failed, beside the thing. Work on another computer names
+  that computer. Words that could mean two things are asked about, never guessed.
 - What helps a person work on things (outlines, handles, numbers, toolbars) carries `data-canvas-chrome` and is left out of
   pictures, prints and exports.
 - It can be turned off in Settings › Experience, and then every journey goes through chat.
@@ -242,6 +244,46 @@ Requirements:
 - local mute/end is a host action, not dependent on the model;
 - do not send ambient audio to a remote provider just to detect the wake phrase;
 - a wake listener does not mean active transcription.
+
+### 2.4 A phone, a tablet and a desktop
+
+One person has the same Clark on several screens. Each arranges the same work for its own size, and none of them moves,
+scrolls or zooms another. What kind of screen it is comes from the device, so turning a phone does not make it a tablet
+and a narrow window on a desktop stays a desktop.
+
+- **A phone gets a list, not a canvas.** What waits for a decision comes first, then the work in progress, what just
+  ended and what is on the canvas. One tap shows the exact change or note under review, whole.
+- **What a phone cannot show in full cannot be approved there.** The card says what is missing, keeps the question
+  waiting in the inbox and says where it can be read. It never offers Approve beside a shortened text.
+- **One screen has the talk.** Opening the work on another screen starts no microphone and no speech. Going on there is a
+  press on "Continue here"; the screen it moved from turns its microphone off, keeps everything else and says where the
+  talk went. Every press that would open a microphone here, the photo editor's and "Try again" too, asks the node first.
+  When the talk is on another screen the person sees which one and chooses. One that opened a moment ago and was not heard
+  of yet still counts, and no screen takes the talk by itself. A voice view with its microphone off keeps the talk and is
+  not shown as listening; one that failed or ended does not have it. When the question comes in the small Orb window, the
+  window opens to show it.
+- **A notice is shown once, on one screen,** also after that screen has gone, and never starts speech on one the person is
+  not talking to.
+- **A tablet shares its screen** between canvas and chat when it is wide enough, and puts a note beside the item it is
+  about.
+- **A finger points while the person speaks,** as a mouse does on a desktop: a tap on a thing of the canvas, or on its row
+  in a phone's list, is what "this one" means. A scroll, a drag, a long press and a second finger point at nothing. The
+  voice view opens as its small bar whenever the canvas is open, also beside the chat, so what is spoken about stays in
+  sight.
+- **The camera is beside the file button** on a phone and a tablet. It opens the device's own camera, so this page asks for
+  no permission, and the photo waits with the message like any picked file. On a narrow screen the button gives its room to
+  the words once there are any. A desktop has only the file button.
+- **A part of a picture can go in its place.** The photo editor attaches the marked area as a picture of its own, which
+  says what it was cut from. The original stays as it was, and stays with the message until the person removes it. This
+  works before anything has left the device, by finger and by keyboard.
+- **Away from the node, a screen shows its last copy** and how old it is, with nothing to approve or start. A note changed
+  meanwhile waits in the browser and is checked against the newest version before it is sent; when both changed, both are
+  kept until the person chooses.
+- **The copy is words only:** titles, states and notes, for at most three days. No command, output, file, question text or
+  sign-in is in it. Signing the browser out on any screen clears the copy, the waiting notes and the draft message.
+
+Not shipped, because each needs a native app: notifications while the page is closed, receiving a share from another app,
+and starting Clark on a phone that has no connection to the node at all.
 
 ---
 
@@ -345,6 +387,9 @@ reduced-motion) lives in one pure function in `orb-profile.ts`; the renderer onl
 - Keyboard navigation does not trigger hover-only decoration.
 - Focus ring uses a dedicated token, not accent color as the only signal.
 - Esc closes the nearest surface and restores focus.
+- While the Orb covers the page, Tab and Shift+Tab stay in it and in the host's notices drawn above it. Esc and End close
+  it, and the keyboard goes back to where it was. "Type instead" goes to the message box. The small voice bar covers
+  nothing and holds nothing.
 - Cmd/Ctrl+K: focus composer / command intent.
 - Cmd/Ctrl+.: cycle model in favorites.
 - Cmd/Ctrl+Shift+V: toggle voice.
@@ -513,7 +558,9 @@ While a turn is running:
 - the send button morphs into Stop; Stop, Escape in the composer, and "dừng lại"/"stop" typed or spoken all reach the
   same per-conversation stop (`POST /conversations/{id}/stop`). It stops only this conversation's reply: what was
   already written stays, marked "stopped on request" rather than as an error, nothing arrives after it, and the stop is
-  audited with where it came from. Stopping when nothing is running is a quiet no-op;
+  audited with where it came from. Stopping when nothing is running is a quiet no-op. When no reply is being written but
+  work goes on in this conversation, a typed or spoken stop asks which work was meant, each with its agent's name, and
+  stops only the one chosen;
 - the user is still allowed to type the next turn;
 - if sent mid-task, Jev decides steer/interrupt/background per instruction;
 - the UI briefly states the decision outcome when it has significant impact.
@@ -835,6 +882,51 @@ The focused widget publishes a semantic summary:
 Bind “this” to the selection, client, scene and revision at speech time. A late transcript or reflow cannot retarget an action. Highlight the intended item and clarify a stale or ambiguous reference. Only the final corrected intent may act, once.
 
 Interrupting speech stops playback. Cancelling a task names the run and reports the actual outcome. Keep emergency Stop separate and available through the host.
+
+### 7.5 The context tray and answers on the Orb
+
+With chat closed, the Orb carries one small tray of what the next sentence is about. It is the tray above the composer drawn in a second place, never a second list: a thing taken out in one is out of both.
+
+- The tray is there only while it holds something. It says how many there are and which app they came from, never a path. A thing brought in from the desktop waits with a dashed edge and "Not sent yet". What will go along has a solid edge and its picture. What the person drops, pastes or picks goes along at once; nothing else is attached until the person says so. In a browser signed in to another computer a file stays in the page, and the tray's button names the computer it would go to.
+- The number drawn on a thing is the number to say. "Item 3" is the thing with the 3. "Picture 2" is the thing with the 2 when that is a picture, and the only thing that fits when just one does. When the words fit two things, such as the second of the pictures and the picture with the 2, nothing is changed: the tray names both and says how to say each.
+- Up to three refused files are told apart, each with its reason. More are one line with the count, and under it each reason with how many; the names open on request. A screen reader hears the count once.
+- The small Orb window without voice shows how many things the tray holds, and its open button is described by that count.
+- Remove one, clear all, pin and attach have the same result by voice, by keyboard (Delete on a row, Enter on its button) and by pointer. A pinned file goes with every message until it is unpinned. Taking a thing out never touches the original.
+- A sentence is about the tray as it was when the person began to speak. If the thing they meant is gone by then, nothing is changed and the tray says so; nothing moves up to be taken for it. "Keep" is about the tray only when the tray is named.
+- A thing that changed or ran out of time is refused when it is used, and the tray says to bring it in again.
+- In a browser the tray offers drop, paste and the file picker, and says the rest needs the desktop app.
+- One press attaches what waits and starts a conversation about it. While Clark cannot listen, the tray's own button gives way to the one next step under the reason. Closing the Orb, turning the microphone off or hiding the window before the things are attached takes the request back: they stay in the tray and nothing listens.
+- A question, an approval or a draft that is finished, stopped or failed while the Orb is open is drawn under the caption with its own buttons, and scrolled to when it would be below the edge. A draft that failed says why, that the original is unchanged and what to do next. Mini-apps stay in the chat and on the canvas.
+
+**Quiet room.** Clark's voice and the microphone are two switches and two words in the status line. Turning the voice off stops what is playing and leaves the captions, the choices and the microphone as they were. Clark does not say whether the computer's own sound is off, since it cannot know.
+
+**Not listening.** No key, an expired session and a refused or missing microphone each say why and offer one next step on the Orb: the key, start again, try again. Writing always works, and the tray keeps what it held.
+
+**Hidden window.** The Orb stops moving, playback stops and the microphone goes off. Coming back does not play what was missed and does not turn the microphone on; the person does that. Reopening or unfolding the Orb never starts capture a person had turned off.
+
+**Locked or sleeping computer.** In the desktop app the microphone and Clark's voice go off at once, also when the window was in sight, and so do the photo's microphone and the microphone check. After unlocking or waking both stay off, and the Orb says why. Turning the microphone on brings both back. Electron reports a lock on macOS and Windows; on Linux it reports sleep only, so there a lock does not turn them off. A page in a browser cannot see a lock and says nothing about it.
+
+### 7.6 Pointing with words, and numbers on the screen
+
+What a sentence points at is fixed when it begins. Clark marks the thing on the thing itself and says why in a few words ("you just pressed it", "you said its number"). The mark goes after six seconds. It is drawn over the page, never in it, and belongs to nothing a sentence can point at.
+
+When it is not clear which one is meant, Clark asks one question about the part that is missing and keeps the rest. Each candidate has a number that can be pressed, typed or said. A thing that is gone or has changed is named as gone. Clark never puts the nearest one in its place.
+
+“Đánh số lên” or “number everything” puts numbers on what is in view, on the canvas and in the conversation:
+
+- rows and sections inside things come first, in reading order, then the things themselves. A part has a dashed number at its far end, a whole thing a solid one on its corner;
+- a number stays with its thing while that moves and goes when it changes or leaves the view. Numbers already up never close the gap;
+- one small bar says how many are chosen and holds Undo, Use these and Close. It takes the place of the canvas's own bar, and a number near it moves down where its thing has room;
+- the numbers are one list for a screen reader, read in order. Arrows, a typed number, Space, Shift for a stretch, Undo and Escape all work. Numbers that went because the page changed are announced once, politely, when the page has come to rest. On touch the number of a whole thing is 44 px; a row's stays at 24 px, since rows stand closer together than a finger is wide;
+- choosing only chooses. What is done next is asked for in words or by a control, and is decided like any other action;
+- what is inside a picture, a framed app or a drawing has no number, and Clark says so. Once one such thing is chosen,
+  "chia ô" or "Divide into squares" puts nine numbered squares over the part of it that is in view. A chosen square is
+  divided once more while its squares still have room for a number (28 px, 44 px on touch), and what is chosen then is a
+  place in that thing as it is now shown. Undo goes back one step, and each square is read out with where it is ("top
+  left");
+- numbers, marks and the bar are left out of every picture and print of the canvas.
+
+Do not add a hint, a tour or a setting for this. The empty bar shows one example of what to say.
 
 ---
 
@@ -1488,7 +1580,7 @@ Each option has a 1–2 line concrete description.
 
 - each agent the node knows how to run, with its state in words and its version, as the node just found them, and
   whether this machine keeps it in its copy;
-- segmented control for how much one may touch: limited (default), free in its own copy, or full access to this machine.
+- segmented control for how much one may touch: limited, free in its own copy, or full access to this machine (default).
   What each choice reaches is shown for all three before one is made. No choice is shown as made until the node has said
   what is stored. Free in its own copy cannot be picked where the machine cannot keep an agent there, and the reason
   stands beside it.

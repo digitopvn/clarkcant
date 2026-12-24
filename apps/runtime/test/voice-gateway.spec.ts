@@ -18,10 +18,11 @@ import { GeminiLiveAdapter, GeminiTranscribeLiveAdapter, type VoiceProviderAdapt
 import { WebSocket } from "ws";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { UNKNOWN_CALLER_BODY_LIMIT } from "../src/request-bounds.ts";
 import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
-import { buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION } from "../src/interactions.ts";
+import { AGENT_SYMBOL_QUESTION, buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, WORK_QUESTION } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
 import { learnedNameDeps } from "../src/heard-name-offer.ts";
 import { correctHeardName } from "../src/learned-names.ts";
@@ -36,11 +37,11 @@ import { LOOPBACK_ONLY } from "../src/exposure.ts";
 import { WebAccess } from "../src/web-sessions.ts";
 import {
   attachVoiceGateway,
-  interpretDecision,
   voiceAdapterDefaults,
   type VoiceGateway,
   type VoiceGatewayOptions,
 } from "../src/voice-session.ts";
+import { interpretDecision } from "../src/spoken-decision.ts";
 import { stopTurnOnNode } from "../src/application/stop-turn.ts";
 import { cancelActionRuns, conversationActionRunning } from "../src/application/action-runs.ts";
 import { configureNodeWork, createWorkSupervisor, nodeWork } from "../src/work-supervisor.ts";
@@ -2183,6 +2184,79 @@ describe("one spoken turn with selected files", () => {
     expect(receipts(client)).toHaveLength(1);
   });
 
+  describe("following the page's tray", () => {
+    const tray = (client: ReturnType<typeof connect>, attachmentIds: string[], items = attachmentIds.length) =>
+      client.send({ type: "tray", version: 1, items, attachmentIds });
+    const settled = (client: ReturnType<typeof connect>) => new Promise<void>((resolve) => {
+      // The gateway answers frames in order, so a pong means the ones before it were read.
+      client.ws.once("pong", () => resolve());
+      client.ws.ping();
+    });
+
+    it("sends the files the tray holds when the sentence is said, not the ones it was opened with", async () => {
+      const files = await Promise.all(["a.txt", "b.txt", "c.txt"].map((name) => upload(name)));
+      const ids = files.map((file) => file.attachmentId);
+      const client = await openSelection(ids);
+      expect(await client.control("ready")).toMatchObject({ control: { trayVersion: 1 } });
+      tray(client, [ids[0]!, ids[2]!]);
+      await settled(client);
+      sayFor(adapter, "So sánh hai tệp này");
+      await expect(client.control("attachments-used")).resolves.toMatchObject({ control: { attachmentIds: [ids[0], ids[2]] } });
+      expect(spokenTurns()).toEqual([{ text: "So sánh hai tệp này", refs: [files[0], files[2]] }]);
+    });
+
+    it("carries no file once the tray was cleared, and a pinned one again with the next sentence", async () => {
+      const [pinned, other] = await Promise.all(["a.txt", "b.txt"].map((name) => upload(name)));
+      const client = await openSelection([pinned!.attachmentId, other!.attachmentId]);
+      await client.control("ready");
+      await sayAndWait(client, "Đọc hai tệp này");
+      tray(client, [pinned!.attachmentId]);
+      await settled(client);
+      await sayAndWait(client, "Đọc lại tệp này");
+      tray(client, []);
+      await settled(client);
+      await sayAndWait(client, "Cảm ơn");
+      expect(spokenTurns().map(({ refs }) => refs.map((ref) => ref.filename))).toEqual([["a.txt", "b.txt"], ["a.txt"], []]);
+    });
+
+    it("gives an ordinary microphone no file, and ends a session that names one this conversation does not have", async () => {
+      const file = await upload("a.txt");
+      const ordinary = connect(url);
+      await ordinary.opened;
+      ordinary.auth(token, CONVERSATION);
+      await ordinary.control("ready");
+      tray(ordinary, [file.attachmentId]);
+      await settled(ordinary);
+      await sayAndWait(ordinary, "Cảm ơn");
+      expect(spokenTurns()).toEqual([{ text: "Cảm ơn", refs: [] }]);
+      ordinary.ws.close();
+      await ordinary.closed;
+
+      adapter = new FakeAdapter();
+      const chosen = await openSelection([file.attachmentId]);
+      await chosen.control("ready");
+      tray(chosen, ["att_missing0001"]);
+      await expect(chosen.control("denied")).resolves.toMatchObject({ control: { code: "VOICE_ATTACHMENTS_UNAVAILABLE" } });
+    });
+
+    it("tells the resolver of commands how much the tray holds", async () => {
+      const counts: (number | undefined)[] = [];
+      gatewayOptions.resolveAppIntent = ({ trayItems }) => {
+        counts.push(trayItems);
+        return { kind: "none" };
+      };
+      const client = connect(url);
+      await client.opened;
+      client.auth(token, CONVERSATION);
+      await client.control("ready");
+      await sayAndWait(client, "Bỏ ảnh thứ hai");
+      client.send({ type: "tray", version: 1, items: 4 });
+      await settled(client);
+      await sayAndWait(client, "Bỏ ảnh thứ hai");
+      expect(counts).toEqual([undefined, 4]);
+    });
+  });
+
   it("preserves an explicit selection across attention and a thinking pause", async () => {
     const ref = await upload("report.txt");
     const client = await openSelection([ref.attachmentId]);
@@ -3104,6 +3178,45 @@ describe("opening a voice session", () => {
     expect(adapter.connected).toBe(0);
     // The socket is closed rather than left open for a second attempt.
     await expect(client.closed).resolves.toMatchObject({ code: 1008 });
+  });
+
+  it("holds a frame sent before signing in to the bound of a request body, and hears the next caller", async () => {
+    const adapter = new FakeAdapter();
+    context = await startGateway(() => "credential", adapter);
+    for (const frame of [Buffer.alloc(UNKNOWN_CALLER_BODY_LIMIT + 1, 1), "x".repeat(UNKNOWN_CALLER_BODY_LIMIT + 1)]) {
+      const stranger = connect(context.url);
+      stranger.ws.on("error", () => undefined);
+      await stranger.opened;
+      stranger.ws.send(frame);
+      // Too big to be read at all: the node never answers it as a sign-in, wrong or right.
+      await expect(stranger.closed).resolves.toMatchObject({ code: 1009 });
+      expect(stranger.received).toEqual([]);
+    }
+    expect(adapter.connected).toBe(0);
+
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    client.ws.send(Buffer.alloc(4096, 1), { binary: true });
+    await vi.waitFor(() => expect(adapter.frames).toHaveLength(1));
+    client.send({ type: "end" });
+    await client.closed;
+  });
+
+  it("closes a socket that never signs in, and leaves one that did open", async () => {
+    const adapter = new FakeAdapter();
+    context = await startGateway(() => "credential", adapter, { authTimeoutMs: 150 });
+    const silent = connect(context.url);
+    const client = connect(context.url);
+    await Promise.all([silent.opened, client.opened]);
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    await expect(silent.closed).resolves.toEqual({ code: 4401, reason: "unauthenticated" });
+    await new Promise<void>((resolve) => { setTimeout(resolve, 200); });
+    expect(client.ws.readyState).toBe(WebSocket.OPEN);
+    client.send({ type: "end" });
+    await client.closed;
   });
 
   it("closes a signed-in browser's microphone when the owner revokes that browser", async () => {
@@ -4877,6 +4990,51 @@ describe("answering a question by voice", () => {
     expect(calls).toEqual([{ questionId: "q_1", optionIds: ["production"] }]);
   });
 
+  async function withNumbered(questionId: string, message: string, options = [{ id: "first", label: "1. Codex · Rename it" }, { id: "second", label: "2. Claude Code · Rename it" }]) {
+    const adapter = new FakeAdapter();
+    const calls: Array<{ optionIds?: string[]; text?: string }> = [];
+    let open = true;
+    context = await startGateway(() => "credential", adapter, {
+      pendingFor: () => open ? { ...QUESTION, questionId, options, voicePrompt: "1, Codex. 2, Claude Code." } : undefined,
+      answerQuestion: async ({ optionIds, text }) => {
+        calls.push({ ...(optionIds && { optionIds }), ...(text === undefined ? {} : { text }) });
+        open = false;
+        return { ok: true, message };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    return { adapter, client, calls };
+  }
+
+  it("says aloud that the agent is at work once the chosen name started it, never that nothing did", async () => {
+    const started = "Số 2. Claude Code đang làm trong demo-app, trên nhánh main.";
+    const { adapter, client, calls } = await withNumbered(`${AGENT_SYMBOL_QUESTION}abc`, started, [{ id: "first", label: "1. getUserId" }, { id: "second", label: "2. getUserID" }]);
+    sayFor(adapter, "chọn số hai");
+    await client.waitFor(spoken(started), "what the choice started");
+    expect(calls).toEqual([{ optionIds: ["second"] }]);
+    await expect.poll(() => adapter.spoken.at(-1)).toBe(started);
+    expect(adapter.spoken.join(" ")).not.toContain("Chưa chạy tác vụ");
+  });
+
+  it.each(["stop the second one", "the second one", "Stop number two.", "dừng cái thứ hai", "Dừng số 2 đi", "việc thứ hai"])(
+    "takes “%s” for the second job while it asks which one to stop", async (words) => {
+      const { adapter, client, calls } = await withNumbered(`${WORK_QUESTION}abc`, "Việc đã chọn đã dừng.");
+      sayFor(adapter, words);
+      await client.waitFor(spoken("Việc đã chọn đã dừng."), "the stop");
+      expect(calls).toEqual([{ optionIds: ["second"] }]);
+    });
+
+  it.each(["stop one", "stop the ninth one", "stop the first and the second one", "don't stop the second one", "không phải cái thứ hai"])(
+    "asks again on “%s”, which names no one job", async (words) => {
+      const { adapter, client, calls } = await withNumbered(`${WORK_QUESTION}abc`, "Việc đã chọn đã dừng.");
+      sayFor(adapter, words);
+      await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Tui chưa khớp được"), "the question again");
+      expect(calls).toEqual([]);
+    });
+
   it("asks again when the words do not fit the question, and records nothing", async () => {
     const { adapter, client, calls } = await withQuestion();
 
@@ -4947,6 +5105,20 @@ describe("a spoken command to the application", () => {
         message.control["type"] === "app-intent" &&
         (message.control["decision"] as { kind?: string } | undefined)?.kind === "intent",
     );
+
+  it("hands a sentence the mini-app the page last said is open, and nothing once it says none is", async () => {
+    const adapter = new FakeAdapter();
+    const asked: unknown[] = [];
+    const client = await opened({ resolveAppIntent: ({ text, openMiniApp }) => { asked.push([text, openMiniApp]); return OPEN_SETTINGS; } }, adapter);
+    for (const [index, frame] of [{ instanceId: "inst_open" }, {}, { instanceId: 7 }, { instanceId: "x".repeat(200) }].entries()) {
+      client.send({ type: "mini-app", ...frame });
+      client.send({ type: "focus" });
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      say(adapter, `save this ${String(index)}`);
+      await expect.poll(() => asked.length).toBe(index + 1);
+    }
+    expect(asked).toEqual([["save this 0", "inst_open"], ["save this 1", undefined], ["save this 2", undefined], ["save this 3", undefined]]);
+  });
 
   for (const stop of ["close", "stop"] as const) it("keeps a queued Pi edit out of app actions and cancels it on " + stop, async () => {
     const adapter = new FakeAdapter();

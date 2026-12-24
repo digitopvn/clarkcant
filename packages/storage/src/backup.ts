@@ -15,6 +15,9 @@ import { MIGRATIONS, currentSchemaVersion } from "./migrate.ts";
  *
  * The correct primitive is SQLite's own `VACUUM INTO`, which takes a read
  * transaction and writes a complete, consistent database file.
+ *
+ * Whether this build may open a copy is not asked here. The copy says so itself, wherever it came from, and `migrate`
+ * reads that when the node opens its data: it brings an older one forward and refuses one a newer build changed.
  */
 
 export interface BackupManifest {
@@ -192,23 +195,4 @@ export function verifyBackup(destination: string): BackupVerification {
   } finally {
     db.close();
   }
-}
-
-/**
- * Version drift between a backup and the binary restoring it.
- *
- * A restore must either migrate forward or be refused. Silently opening an older
- * schema leaves queries failing at random later, which is exactly the "silent
- * corruption" the acceptance test T69 rules out.
- */
-export function checkRestoreCompatibility(
-  manifest: BackupManifest,
-  binarySchemaVersion: number,
-): { ok: true; action: "none" | "migrate-forward" } | { ok: false; reason: string } {
-  if (manifest.schemaVersion === binarySchemaVersion) return { ok: true, action: "none" };
-  if (manifest.schemaVersion < binarySchemaVersion) return { ok: true, action: "migrate-forward" };
-  return {
-    ok: false,
-    reason: `backup was taken at schema version ${manifest.schemaVersion}, which is newer than this binary supports (${binarySchemaVersion}). Restoring would require a downgrade path that does not exist; upgrade the binary instead.`,
-  };
 }

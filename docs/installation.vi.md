@@ -26,7 +26,7 @@ Electron, và chỉ nhận kết nối từ chính máy đang chạy nó cho t�
 |---|---|---|---|
 | Node.js 22.19+ (khuyên dùng 24) | bắt buộc | cần để chạy onboarding | Runtime chạy TypeScript trực tiếp |
 | pnpm 12 qua Corepack | bắt buộc | không | Installer tự chạy `corepack enable` |
-| git | cần khi clone | cần khi clone | |
+| git | bắt buộc | cần khi clone; có sẵn trong image | Clark làm việc với dự án trong worktree và cho xem thay đổi dưới dạng diff |
 | Docker + Compose plugin 2.24+ | không | bắt buộc | |
 | bubblewrap (Linux) | nên có | có sẵn trong image | Giữ các lệnh của Clark trong dự án của chúng. Trong Docker cần thêm [một overlay](#giữ-lệnh-trong-dự-án-khi-chạy-docker) |
 
@@ -192,8 +192,11 @@ phép máy kia.
 - Mỗi node phải tới được địa chỉ của node kia. Hãy đặt cả hai vào cùng một mạng riêng và khởi động mỗi node với
   `--host <địa chỉ của máy đó trên mạng> --trusted-network`. Địa chỉ `https://` cũng được chấp nhận, nhưng việc ghép đôi
   qua địa chỉ như vậy chưa được thử với chứng chỉ thật.
-- Để ghép đôi, mở Cài đặt, mục Thiết bị trên cả hai máy. Tạo mã ghép ở một máy rồi dán vào máy kia. So dấu nhận dạng mà
-  hai màn hình đang hiện, rồi xác nhận ở cả hai. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
+- Để ghép đôi, mở Cài đặt, mục Thiết bị trên cả hai máy. Tạo mã ghép ở một máy rồi dán vào máy kia. So con số mà
+  hai màn hình đang hiện, rồi xác nhận ở cả hai. Khi Cài đặt nói máy kia chạy phiên bản cũ không hiện con số nào, hãy cập
+  nhật Clark trên máy đó rồi ghép lại: không có con số thì không ai biết được những gì hai máy gửi nhau có bị sửa ở giữa
+  hay không. Cài đặt cũng đánh dấu một địa chỉ `http://` thường, nơi người khác trong mạng đọc được những gì hai máy gửi
+  nhau trừ khi có VPN bọc bên ngoài. [Runtime phân tán](distributed-runtime.vi.md#4-bootstrap-và-pairing) mô
   tả những gì diễn ra bên dưới.
 - Máy đã ghép vẫn chưa làm gì cho máy kia cho tới khi chính chủ của nó cho phép. Hãy nhờ Clark trên máy đó cho máy kia
   làm việc trong một thư mục.
@@ -243,6 +246,32 @@ docker compose logs -f clarkcant
 - `.env` được đọc lúc chạy qua `env_file`, không bao giờ nằm trong image (`.dockerignore` loại nó).
 - Dữ liệu (danh tính, database, blob, transcript) nằm trong volume `clarkcant-data`. Mất volume là
   mất danh tính node; [sao lưu](#sao-lưu-và-khôi-phục) nó trước khi xoá hay di chuyển.
+
+### Làm việc trên thư mục dự án của bạn khi chạy Docker
+
+Trong Docker, Clark chỉ thấy những thư mục bạn mount vào. Hãy khai báo chúng trong tệp `docker-compose.override.yml` đặt
+cạnh `docker-compose.yml`; `docker compose up -d` tự đọc tệp này, còn lệnh nào nêu tệp bằng `-f` thì phải nêu thêm cả nó:
+
+```yaml
+services:
+  clarkcant:
+    volumes:
+      - /home/ban/projects:/projects
+```
+
+Dự án phải thuộc về người dùng mà container đang chạy: `node`, người dùng số 1000. Đây cũng là số của người dùng đầu tiên
+trên nhiều máy Linux (`id -u` in ra số của bạn), khi đó không cần làm gì thêm. Git chỉ mở dự án cho chủ sở hữu của nó, và từ
+chối các dự án khác với lỗi `detected dubious ownership`. Khi đó Clark không bắt đầu việc gì, cho biết thư mục thuộc về ai và
+hiện lệnh để chuyển thư mục:
+
+```sh
+docker compose exec -u root clarkcant chown -R 1000 /projects/atlas
+```
+
+Lệnh này đổi chủ sở hữu cả trên máy của bạn, nên người dùng có số khác có thể phải dùng `sudo` để sửa các tệp đó. Nếu muốn
+thư mục vẫn là của bạn, hãy mount cho Clark một bản clone riêng. Clark không tự đổi chủ sở hữu, cũng không tự đổi thiết lập
+an toàn của Git. Thêm thư mục vào `safe.directory` của Git không có tác dụng: Clark đọc dự án mà không dùng thiết lập Git
+của máy.
 
 ### Giữ lệnh trong dự án khi chạy Docker
 
@@ -295,12 +324,16 @@ docker compose up -d --build    # với Docker
 ```
 
 [Sao lưu](#sao-lưu-và-khôi-phục) trước, rồi khởi động lại node. Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
-trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và bản cũ không khởi động trên
-database mới hơn nó: nó nói rõ điều đó, không thay đổi gì và dừng lại. Muốn quay lại bản cũ thì khôi phục bản sao lưu đã
-tạo trước khi cập nhật.
+trước sẽ đề nghị tải lại nếu nó quá cũ so với node. Bản cập nhật nâng cấp database, và database ghi lại
+phiên bản Clark cũ nhất vẫn được mở nó. Nếu bản cập nhật chỉ thêm những thứ bản cũ không bao giờ đọc, muốn quay lại chỉ
+cần khởi động bản cũ. Nếu nó thay đổi nhiều hơn, bản cũ nói rõ điều đó, không thay đổi gì và dừng lại, và muốn quay lại thì
+khôi phục bản sao lưu đã tạo trước khi cập nhật. Điều này đúng từ database phiên bản 57, phiên bản đầu tiên có ghi điều
+đó: bản Clark từ trước đó không biết đến phần ghi này, nên chỉ quay lại một bản như vậy bằng bản sao lưu.
 
-Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật và chưa có bản phát hành nào. Cách đánh phiên
-bản, kênh stable và beta, và các bản phát hành có ký số đang được lên kế hoạch được mô tả ở [phát hành](releases.vi.md).
+Đây là cách cập nhật duy nhất hiện nay. Clark chưa có bộ tự cập nhật, chưa có ứng dụng đóng gói sẵn và chưa có bản
+stable. `dev` phát hành bản beta dưới dạng mã nguồn: checkout tag của bản đó để chạy, và checkout tag kế tiếp thay cho
+`git pull` để cập nhật ([bản beta từ mã nguồn](releases.vi.md#bản-beta-từ-mã-nguồn)). Cách đánh phiên bản, các kênh, và các bản phát hành có ký số đang được lên
+kế hoạch được mô tả ở [phát hành](releases.vi.md).
 Để xem phiên bản đang cài thay đổi gì, hãy hỏi Clark “có gì mới?”, gõ `/changelog`, hoặc mở Cài đặt → Trải nghiệm →
 Phiên bản & có gì mới. Onboarding dựng lại ghi chú của mọi bản phát hành đã công bố mà các tag của bản checkout này với
 tới được, nên chạy nó sau `git pull` sẽ mang về ghi chú của các bản phát hành mà lần pull đã tải (khởi động lại node để
@@ -308,6 +341,17 @@ tới được, nên chạy nó sau `git pull` sẽ mang về ghi chú của cá
 hành mới nhất không được liệt kê. Bản clone nông (`git clone --depth`) không có lịch sử phát hành, nên nó hiển thị ghi
 chú đã commit kèm bản checkout cho đến khi chạy `git fetch --unshallow --tags`; trình cài đặt clone với
 `--filter=blob:none` để tránh điều đó. Chi tiết: [phát hành](releases.vi.md#changelog-trong-clark).
+
+### Dùng thử bản beta
+
+Lần khởi động đầu tiên của bản beta sẽ nâng cấp database được giao cho nó. Bản Clark cũ hơn có thể từ chối mở database mới
+hơn, còn bản từ trước database phiên bản 57 vẫn mở mà không biết và có thể đọc sai. Vì vậy hãy cho bản beta một thư mục dữ
+liệu riêng: `node tools/setup.mjs --data-dir ../clarkcant-beta-data` đặt thư mục đó, và lệnh khởi động nó in ra mang
+cùng `--data-dir`. Đó là một node mới, chưa có gì. Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, hãy
+[sao lưu](#sao-lưu-và-khôi-phục) trước.
+
+Để quay lại, dừng bản beta, checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ
+(`./.data` nếu bạn không chọn thư mục khác), hoặc khôi phục bản sao lưu. Những gì bạn làm trong bản beta vẫn ở lại bản beta.
 
 ## Sao lưu và khôi phục
 
@@ -330,7 +374,8 @@ docker compose start clarkcant
 
 Với Docker, hãy giữ thêm một bản của `.env`. Trên Windows, chạy lệnh `tar` mà không cần `umask`.
 
-Để khôi phục, giải nén vào một thư mục dữ liệu trống rồi khởi động đúng phiên bản Clark đó hoặc bản mới hơn:
+Để khôi phục, giải nén vào một thư mục dữ liệu trống rồi khởi động đúng phiên bản Clark đó hoặc bản mới hơn. Bản mới hơn
+sẽ nâng cấp bản sao ngay khi khởi động; bản cũ hơn không đọc được thì báo rõ, dừng lại và giữ nguyên bản sao:
 
 ```sh
 # Từ checkout
@@ -361,5 +406,6 @@ docker compose up -d
 | Mã bị từ chối | Mã đã được dùng, quá 10 phút hoặc gõ sai. Lấy mã mới bằng `clarkcant web code`. |
 | Giọng nói báo cần HTTPS | Trình duyệt chỉ cho dùng micro trên trang HTTPS và trên chính máy chạy Clark. Dùng HTTPS hoặc đường hầm SSH. |
 | Cổng 8765 đã bị chiếm | Tìm tiến trình cũ (`lsof -i :8765`, `ss -ltnp`, `netstat -ano` trên Windows) và dừng nó, hoặc đổi cổng trong onboarding. |
+| Clark báo dự án thuộc về người dùng khác | Git chỉ mở dự án cho chủ sở hữu của nó. Hãy chạy lệnh Clark hiện ra; [Làm việc trên thư mục dự án của bạn khi chạy Docker](#làm-việc-trên-thư-mục-dự-án-của-bạn-khi-chạy-docker) giải thích thêm. |
 | Caddy không cấp được chứng chỉ | DNS chưa trỏ đúng hoặc cổng 80/443 bị chặn; xem `docker compose logs caddy`. |
 | Windows chặn chạy script | `powershell -ExecutionPolicy Bypass -File tools\install.ps1`. |

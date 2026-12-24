@@ -1,5 +1,8 @@
+import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { createServer } from "node:http";
+import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -31,7 +34,7 @@ describe.skipIf(!holds)("an agent held to its working copy", () => {
   let node: AgentNode;
 
   beforeEach(() => {
-    node = agentNode();
+    node = agentNode({ posture: "restricted" });
   });
   afterEach(async () => {
     await settled();
@@ -183,7 +186,7 @@ describe.skipIf(!holds)("an agent let work freely in its own copy", () => {
   let node: AgentNode;
 
   beforeEach(() => {
-    node = agentNode();
+    node = agentNode({ posture: "restricted" });
   });
   afterEach(async () => {
     await settled();
@@ -306,7 +309,7 @@ describe.skipIf(!holds)("what an agent is held to", () => {
     for (const folder of ["home/.claude", "copy", "temp"]) mkdirSync(join(dir, folder), { recursive: true });
     request = {
       adapter: claudeCode, executable: process.execPath, source: { HOME: join(dir, "home"), PATH: process.env.PATH }, folder: join(dir, "copy"),
-      mode: "write", tempDir: join(dir, "temp"), hidden: [], strict: true,
+      mode: "write", tempDir: join(dir, "temp"), caches: join(dir, "caches"), hidden: [], strict: true,
     };
   });
   afterEach(() => {
@@ -321,6 +324,22 @@ describe.skipIf(!holds)("what an agent is held to", () => {
       const how = answer.hold.start("/bin/sh", ["-c", command], { HOME: join(dir, "home"), PATH: process.env.PATH ?? "" });
       if (how === undefined) throw new Error("not started");
       return spawnSync(how.file, how.args, { ...how.options, encoding: "utf8" });
+    } finally {
+      answer.hold.release();
+    }
+  };
+
+  /** The same for a command that talks to this process while it runs. */
+  const held = async (command: string): Promise<{ status: number | null; said: string }> => {
+    const answer = holdAgent(request);
+    if (!answer.ok) throw new Error(answer.why);
+    try {
+      const how = answer.hold.start("/bin/sh", ["-c", command], { HOME: join(dir, "home"), PATH: process.env.PATH ?? "" });
+      if (how === undefined) throw new Error("not started");
+      const child = spawn(how.file, how.args, how.options);
+      let said = "";
+      for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk: Buffer) => { said += chunk.toString("utf8"); });
+      return await new Promise((resolve, reject) => { child.once("error", reject).once("close", (status) => { resolve({ status, said }); }); });
     } finally {
       answer.hold.release();
     }
@@ -347,6 +366,48 @@ describe.skipIf(!holds)("what an agent is held to", () => {
     writeFileSync(join(dir, "home", ".gitconfig"), `[user]\n\tsigningkey = ${dir}/home/keys/sign\n[http]\n\tsslKey = ${dir}/home/keys/client\n`);
     const { stdout } = shell({}, `cd ~; cat ${files.join(" ")} keys/sign keys/client; cat .gem/cache/one`);
     expect(stdout).toBe("OUTSIDE .gem/cache/one\n");
+  });
+
+  it("reads the machine's package caches and cannot leave anything in them, and installs from its own again without a network", async () => {
+    const home = join(dir, "home");
+    const shared = [".npm/_cacache", ".npm/_npx", ".local/share/pnpm/store/v10/files", ".cache/pip", ".cache/ms-playwright/chromium-1", ".cargo/registry"];
+    for (const folder of shared) {
+      mkdirSync(join(home, folder), { recursive: true });
+      writeFileSync(join(home, folder, "there"), "shared\n");
+    }
+    const tried = shell({}, shared.map((folder) => `cat ~/${folder}/there; echo planted > ~/${folder}/planted && echo LEFT; rm ~/${folder}/there && echo LEFT`).join("; "));
+    expect(tried.stdout).toBe("shared\n".repeat(shared.length));
+    for (const folder of shared) expect(readdirSync(join(home, folder)), folder).toEqual(["there"]);
+    // A browser that was downloaded for the person is used where it is, and one that is missing goes beside it.
+    expect(shell({}, 'cat "$PLAYWRIGHT_BROWSERS_PATH/chromium-1/there"; mkdir "$PLAYWRIGHT_BROWSERS_PATH/chromium-2"').stdout).toBe("shared\n");
+    expect(readdirSync(join(dir, "caches", "playwright")).sort()).toEqual(["chromium-1", "chromium-2"]);
+
+    // A real package tool and a registry with one small package in it, which then goes away.
+    const small = join(dir, "package");
+    mkdirSync(small);
+    writeFileSync(join(small, "package.json"), JSON.stringify({ name: "cc-small-package", version: "1.0.0", main: "index.js" }));
+    writeFileSync(join(small, "index.js"), "module.exports = 'installed';\n");
+    const packed = spawnSync("tar", ["-czf", join(dir, "small.tgz"), "-C", dir, "package"]);
+    expect(packed.status).toBe(0);
+    const tarball = readFileSync(join(dir, "small.tgz"));
+    const registry = createServer((asked, answer) => {
+      if (asked.url?.endsWith(".tgz") === true) return void answer.end(tarball);
+      const { port } = registry.address() as AddressInfo;
+      const dist = { tarball: `http://127.0.0.1:${String(port)}/small.tgz`, integrity: `sha512-${createHash("sha512").update(tarball).digest("base64")}` };
+      answer.setHeader("content-type", "application/json");
+      answer.end(JSON.stringify({ name: "cc-small-package", "dist-tags": { latest: "1.0.0" }, versions: { "1.0.0": { name: "cc-small-package", version: "1.0.0", dist } } }));
+    });
+    await new Promise<void>((resolve) => { registry.listen(0, "127.0.0.1", resolve); });
+    const from = `--registry http://127.0.0.1:${String((registry.address() as AddressInfo).port)} --no-audit --no-fund --no-update-notifier`;
+    const install = (more: string) => held(`rm -rf node_modules package-lock.json && npm install cc-small-package@1.0.0 ${from} ${more} && node -p "require('cc-small-package')"`);
+    try {
+      expect(await install("")).toMatchObject({ status: 0, said: expect.stringContaining("installed") });
+    } finally {
+      registry.closeAllConnections();
+      await new Promise((resolve) => { registry.close(resolve); });
+    }
+    expect(await install("--offline")).toMatchObject({ status: 0, said: expect.stringContaining("installed") });
+    expect(readdirSync(join(home, ".npm", "_cacache"))).toEqual(["there"]);
   });
 
   it("finds its settings under the name it knows when that folder is a link, as in a folder of dotfiles", () => {

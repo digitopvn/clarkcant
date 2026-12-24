@@ -36,6 +36,9 @@ Test: `apps/runtime/test/open-interfaces.spec.ts`, `apps/cli/test/cli.spec.ts`.
   route, hoặc `413 PAYLOAD_TOO_LARGE` ở nơi việc đăng nhập không giúp gì. Tải tệp lên vẫn có giới hạn riêng, lớn hơn, khi
   node đã biết người gọi, và webhook có chữ ký có giới hạn của nó. Dòng request không nêu đường dẫn nào, như `GET //`, nhận
   `400 BAD_REQUEST_TARGET`.
+- Node chỉ mở socket ở `/ws`, `/voice` và `/terminal`. Yêu cầu WebSocket tới đường dẫn khác nhận `404 NO_SOCKET_HERE` và kết
+  nối bị đóng. Mỗi socket đóng với `4401` nếu không ai đăng nhập trong 10 giây, và một frame gửi tới `/voice` hoặc `/ws` mang
+  được tối đa 256 KiB (`/terminal`: 64 KiB); frame lớn hơn làm socket đóng với `1009`.
 
 ### Trình duyệt đăng nhập thế nào
 
@@ -88,8 +91,8 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 | GET | `/changelog?since=` | – — phiên bản Clark này thay đổi gì, đọc từ ghi chú phát hành đi kèm bản build (không cần mạng, chỉ đọc); `since` chỉ giữ các phiên bản sau một phiên bản như `1.4`; bản chạy từ mã nguồn có thêm `notesCover`, commit và ngày mà ghi chú dừng lại; `400` khi giá trị không phải phiên bản, `503 CHANGELOG_UNAVAILABLE` khi bản build không có ghi chú đọc được ([phát hành](releases.vi.md)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — xoá trên bề mặt của người dùng; policy có thể hỏi hoặc từ chối |
-| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview? }` — chờ câu trả lời |
-| POST | `/conversations/{id}/messages/stream` | như trên, trả về dạng SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `error`, `done` |
+| POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview?, turnScene? }` — chờ câu trả lời |
+| POST | `/conversations/{id}/messages/stream` | như trên, trả về dạng SSE: `delta`, `reasoning`, `tool-start`, `tool-end`, `host-control`, `widget-perform`, `turn-targets`, `error`, `done` |
 | POST | `/conversations/{id}/stop` | `{ source? }` — dừng câu trả lời đang viết; giữ phần đã viết, gắn nhãn đã dừng; trả về `{ stopped }` |
 | GET | `/conversations/{id}/timeline?after=N` · `?before=N` · `?window=latest`, mỗi kiểu kèm `&limit=` | – một trang của hội thoại; xem [Đọc một hội thoại dài](#đọc-một-hội-thoại-dài) |
 | POST | `/conversations/{id}/questions/{questionId}/answer` | `{ text?, optionIds?, confirmed? }` |
@@ -214,10 +217,23 @@ công bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các
 | POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` là `{ use: "current" }`, `{ use: "draft", commandId }` hoặc, với tiêu đề hay ghi chú, `{ use: "text", text }`. Chỉ người dùng được gọi route này: các [bề mặt máy](#mcp) bị từ chối với `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT nhận `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. Đây là góc nhìn riêng của một màn hình: nó không làm đổi revision nào, và không màn hình nào khác nhận được. Node giữ 32 góc nhìn dùng gần đây nhất cho mỗi cảnh. |
 | GET | `/workspace/references` | – → `{ references }`, những tham chiếu người dùng đã giữ lại |
-| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
+| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, symbol?, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` khi hiện được phép dùng cho thao tác đó |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; tham chiếu không còn hết hạn |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
+| PUT | `/workspace/screens/{clientId}` | `{ v: 1, shape, attended, conversationId, voice, notifies, notices? }` → `{ v: 1, others, tells, told, movedTo }`. Trang đang mở thỉnh thoảng báo mình đang làm gì và nhận lại các màn hình khác của người dùng đang làm gì. |
+| POST | `/workspace/screens/{clientId}/take-over` | `{ v: 1, shape }` → cùng câu trả lời như trên. Người dùng nói tiếp ở đây; màn hình đang giữ micro được báo qua `movedTo` và nhả micro ra. |
+| DELETE | `/workspace/screens/{clientId}` | Trang đã đóng. |
+
+**Màn hình.** `shape` là `phone`, `tablet` hoặc `desktop`. `tells` chỉ đúng trên nhiều nhất một màn hình: màn hình hiện thông
+báo vừa tới. `notices` nêu tên những thông báo vừa tới ở đó, và `told` trả lại những cái mà màn hình khác đã hiện trong
+nửa giờ qua, kể cả khi màn hình đó đã đóng. Node cũ không trả `told` và không nhận `notices`. `voice` đúng khi ở đó đang có cuộc nói chuyện, kể cả
+lúc tắt micro. `PUT` không bao giờ giành cuộc nói chuyện: nếu nó bật `voice` khi màn hình khác đang giữ, câu trả lời nêu
+màn hình đó trong `movedTo`. Chỉ `take-over` mới chuyển. Đây là thông tin hiện diện, chỉ giữ trong bộ nhớ và bị quên 75 giây sau khi trang ngừng báo; sau 15 giây nó không
+còn được coi là màn hình người dùng đang ở đó, nên một trang bị tắt đột ngột chỉ làm thông báo tới muộn chứ không làm mất. Nó không bắt đầu
+lượt nào, không duyệt gì và không mang vị trí, độ phóng hay lựa chọn. Chỉ màn hình của người dùng mới dùng được:
+các [bề mặt máy](#mcp) bị từ chối với `403 PERSON_ONLY`. Nội dung gửi nằm trong
+`packages/contracts/src/workspace-screens.ts`.
 
 **Revision và cursor.** `revision` đếm số thay đổi đã thực hiện trên một cảnh, dùng để hiển thị và so sánh. Nó không cho
 biết đó là những thay đổi nào: một node được khôi phục từ bản sao lưu cũ hơn sẽ đếm tiếp từ đó và cấp lại đúng những số ấy
@@ -251,10 +267,10 @@ nào được áp dụng.
 
 **Một mục đang hiển thị gì.** `contents` mô tả từng mục từ bản ghi của chính node, không cấp quyền, không khởi chạy và không
 lưu gì. `look` là loại của mục, dùng cho biểu tượng và cho những từ như "tấm ảnh". `name` và `summary` là chữ của chính nó,
-`null` khi không có. `state` là `ready`, `missing`, `disabled` (gói của nó đang không chạy), `incompatible` (node này chưa vẽ
+`null` khi không có. `headings`, với thứ có bảng, là tên các bảng và các cột. `state` là `ready`, `missing`, `disabled` (gói của nó đang không chạy), `incompatible` (node này chưa vẽ
 được) hoặc `elsewhere` (máy khác đang giữ). `live` cho biết nó có nội dung mà mỗi lúc chỉ một nơi được sở hữu. Với tác vụ và
 việc chạy nền, `activity` cho biết việc đang tới đâu; `unsure` là tác động ra bên ngoài chưa ai xác nhận, không phải đã xong
-cũng không phải thất bại. `conversationId` và `conversationTitle` cho biết nó tới từ đâu, `changedAt` là lúc nó thay đổi.
+cũng không phải thất bại. `computer` nêu tên máy khác đang chạy hoặc được giao việc đó, và không có mặt khi là máy này. `conversationId` và `conversationTitle` cho biết nó tới từ đâu, `changedAt` là lúc nó thay đổi.
 
 **Bắt kịp thay đổi.** Node giữ 5.000 lệnh mới nhất của mỗi cảnh, tối đa 30 ngày. `410 CURSOR_EXPIRED` nghĩa là các thay đổi
 từ cursor đó không có trong lịch sử của node: chúng không còn được giữ, hoặc node đã quay về một bản sao lưu cũ hơn sau khi
@@ -272,8 +288,8 @@ node đó; node chưa ghép đôi là `TARGET_NODE_UNKNOWN`.
 bao lâu, nhạy cảm đến đâu và tối đa được làm gì với nó. `handle` là chuỗi ngẫu nhiên thay cho mã riêng của tài nguyên. Tham
 chiếu có hiệu lực 10 phút nếu không yêu cầu khác, tối đa 24 giờ, và mất khi node khởi động lại; chỉ tham chiếu được người
 dùng giữ lại mới được ghi xuống. Tham chiếu không phải là quyền: mỗi lần dùng, node tra lại tài nguyên, phiên bản và những
-gì đang được phép. Các loại node đọc được là `conversation`, `task`, `background-work`, `widget-instance`, `artifact` và
-`attachment`. Chỉ vào thứ không tồn tại nhận `404 RESOURCE_NOT_FOUND`. Khi dùng một tham chiếu, node từ chối bằng một trong
+gì đang được phép. Các loại node đọc được là `conversation`, `task`, `background-work`, `widget-instance`, `artifact`,
+`attachment` và `code-symbol`. Chỉ vào thứ không tồn tại nhận `404 RESOURCE_NOT_FOUND`. Khi dùng một tham chiếu, node từ chối bằng một trong
 các mã sau:
 
 | Mã | Trạng thái | Ý nghĩa |
@@ -299,7 +315,7 @@ là xong ở cả hai.
 ### Canvas
 
 Canvas đặt kết quả, widget, tệp, tác vụ, hội thoại và ghi chú vào nơi người dùng tự sắp xếp. Đó là một cách xem cảnh mặc
-định, nằm trên cuộc trò chuyện, hoặc nằm cạnh chat khi cửa sổ rộng từ 1080 px. Đóng canvas không huỷ việc gì và giữ
+định, nằm trên cuộc trò chuyện, hoặc nằm cạnh chat khi cửa sổ rộng từ 1080 px (960 px trên màn hình cảm ứng). Đóng canvas không huỷ việc gì và giữ
 nguyên những gì đang viết dở. Mỗi lúc một widget chỉ được vẽ ở một nơi: chat và canvas dùng chung một bản đang chạy của
 widget có nội dung sống, nên chuyển qua lại không tải lại widget và không chiếm thêm quyền sở hữu thứ hai.
 
@@ -310,10 +326,24 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 |---|---|
 | `canvas.open` | Mở canvas. `canvasPlace` là `beside` (cạnh chat) hoặc `instead` (thay chỗ chat); bỏ trống thì mở ở chỗ người dùng để lần trước. |
 | `canvas.add` | Đặt kết quả mới nhất của hội thoại lên canvas |
-| `canvas.focus` | Mở riêng một mục: theo `canvasItemId`, hoặc theo mô tả trong `canvasQuery` ("ảnh hồi nãy") |
+| `canvas.focus` | Mở riêng một mục: theo `canvasItemId`, hoặc theo mô tả trong `canvasQuery` ("ảnh hồi nãy"). Khi lời nói chưa đủ rõ, xem bên dưới. |
 | `canvas.select` | Chọn những gì `canvasQuery` nói: tên, số thứ tự đọc, một khoảng, một ngoại lệ ("2 đến 5 trừ 3") |
 | `canvas.back` | Quay lại mục đã xem trước đó |
-| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước |
+| `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước. `canvasItemIds` có thể nói rõ các mục cần nhóm hoặc chọn, thay cho lựa chọn hiện tại hay lời nói. |
+| `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. Chỉ con người mới yêu cầu được. |
+| `lens.open`, `lens.close` | Đánh số mọi thứ đang thấy có thể mang số, và cất các số đi. Dùng được cả trong hội thoại, không cần canvas. |
+| `lens.choose` | Lấy `lensNumbers` làm toàn bộ lựa chọn cho nhóm số mà `lensId` chỉ tới. |
+| `lens.divide` | Đặt chín ô có số lên một thứ không có phần nào bên trong để đánh số: thứ đang được chọn, hoặc đúng một số trong `lensNumbers` của `lensId`. Hai trường này có cả hai hoặc không có trường nào. |
+| `lens.undo` | Trả lại lựa chọn trước |
+
+**Khi lời nói chưa đủ rõ.** Node tìm điều người dùng nói trong tên, phần tóm tắt, tên bảng và tên cột. Khi đúng một mục khớp
+hết các từ đó thì mục đó được mở, không hỏi model nào. Khi nhiều mục khớp ngang nhau, hoặc còn từ không khớp ("báo giá Việt
+Đức" khi canvas chỉ có báo giá Hoà Phát), câu nói đi tiếp thành lượt bình thường như vốn có. Ở lượt đó Clark gọi được `control_app`; với lời chưa rõ, công cụ này trả về một danh sách có
+giới hạn (nhiều nhất 30 mục: id, tên, loại và mô tả ngắn, dưới dạng dữ liệu), rồi Clark mở một mục bằng `canvasItemId` hoặc
+hỏi lại ý người dùng là mục nào. Danh sách chỉ gồm những gì chính canvas đang hiện. Một lần bấm hay lệnh `/canvas` thì nêu
+những mục có thể là mục được nói tới, hoặc mục gần nhất, và không mở mục nào.
+
+**Widget mà chat chưa nhận được** vẫn ở trên canvas; canvas vẫn mở và nói rõ điều đó cho tới lần thử tiếp theo.
 
 `experience.canvas` (mặc định bật; Settings › Trải nghiệm) tắt canvas. Mọi thứ trên đó được giữ nguyên, chat vẫn làm được
 mọi việc như trước, `/canvas` không còn được gợi ý, và câu có nhắc tới canvas được trả lời bằng cách bật lại.
@@ -323,11 +353,80 @@ mọi việc như trước, `/canvas` không còn được gợi ý, và câu c�
 
 | Module | Dùng để |
 |---|---|
-| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` liệt kê những gì đang hiện trên màn hình thành từng thứ: `ref` không đổi khi thu phóng, sắp lại hay vẽ lại một hàng, kèm nhãn, loại và khung theo toạ độ `viewport`, `canvas` hoặc `scene`. `boundsOf` tìm lại một thứ. Dùng được cho cả canvas và vùng cuộn của hội thoại. Widget tự đánh dấu các phần của mình bằng `data-semantic-node="loại:mã"`. |
+| `canvas/semantic-bounds.ts` | `visibleBounds(root, options)` liệt kê những gì đang hiện trên màn hình thành từng thứ: `ref` không đổi khi thu phóng, sắp lại hay vẽ lại một hàng, kèm nhãn, loại và khung theo toạ độ `viewport`, `canvas` hoặc `scene`. `boundsOf` tìm lại một thứ. Dùng được cho cả canvas và hội thoại cùng các widget đang mở trong đó; widget đang mở mới là đối tượng, không phải bản nằm trong tin nhắn. Widget tự đánh dấu các phần của mình bằng `data-semantic-node="loại:mã"`. |
 | `canvas/selection.ts` | Chọn theo khoảng, theo vùng khoanh và theo lời, chỉ dựa trên mã |
 | `canvas/reading-runs.ts` | Một thứ tự đọc duy nhất cho danh sách, số để nói, khoảng chọn và bàn phím |
 | `canvas/canvas-capture.ts` | `withoutChrome(canvas, take)` chạy `take` trong lúc viền chọn, tay nắm, số và thanh công cụ được ẩn |
 | `canvas/canvas-results.ts` | `thingKey` và `CanvasResult`: những gì đặt được lên canvas, mỗi thứ một định danh |
+| `workspace/turn-snapshot.ts` | Những gì trang này đang hiện, dưới dạng `TurnSnapshot`, và bộ nhớ ngắn về nó trong lúc micro đang mở |
+| `lens/lens-numbering.ts` | Những gì được đánh số và theo thứ tự nào |
+
+**Mã nguồn từ trình soạn mã.** Với loại `code-symbol`, `resourceId` là mã của dự án và `symbol` là
+`{ path, name, lines: [đầu, cuối] }`: một tệp nằm trong dự án đó, tên của đoạn mã trong tệp, và nhiều nhất 2.000 dòng đếm
+từ 1. `revision` là bắt buộc, vì số dòng không có nghĩa gì khi không biết đếm trên phiên bản nào: `sha256:` kèm giá trị
+băm của đúng những dòng ấy ở dạng UTF-8, nối bằng ký tự xuống dòng và không có ký tự đó ở cuối, hoặc `commit:` kèm mã
+commit đầy đủ. Node tự đọc tệp, lần nào cũng đọc lại. Dự án phải nằm trong thư mục mà người dùng cho phép, và tệp phải nằm
+trong dự án sau khi đã đi theo các liên kết. Thay đổi ở chỗ khác trong tệp không ảnh hưởng đến tham chiếu. Khi chính những
+dòng đó đổi hoặc dời chỗ thì kết quả là `REFERENCE_STALE`, kể cả ngay lúc tạo; commit không có trong kho mã này thì là
+`REFERENCE_GONE`.
+
+Sau đó "sửa hàm này", "have Claude fix this function" và "mấy hàm này" nói về đoạn mã vừa được chỉ vào gần nhất, hoặc tất
+cả những đoạn mà tham chiếu còn hiệu lực. Clark được cho biết dự án, tệp và các dòng, còn coding agent mà người dùng gọi
+tên nhận đúng những dòng ấy làm một phần đầu vào. Nếu mã đã đổi trong lúc đó, Clark nói rõ và không bắt đầu gì. Những dòng
+có chứa khóa bí mật thì không được đưa cho agent. Khi chưa chỉ vào đâu, câu nói được hiểu như trước.
+Vì câu nói tiếp theo của người dùng tác động lên đoạn mã đó, chỉ họ được gửi `code-symbol`: các [bề mặt máy](#mcp) bị từ
+chối với `403 PERSON_ONLY`, còn các loại khác vẫn mở cho chúng. Trình soạn mã gọi route này qua HTTP.
+[`docs/examples/point-at-code.mjs`](examples/point-at-code.mjs) gửi một tham chiếu như vậy từ shell hoặc từ bất kỳ
+trình soạn mã nào chạy được lệnh: `node docs/examples/point-at-code.mjs src/account.ts 12-30 getUserId`. Chưa có phần mở
+rộng nào cho trình soạn mã.
+
+### Câu nói đang chỉ vào cái gì
+
+"Xóa cái bên trái", "compare this with the one before" và "mấy ảnh vừa chụp" nói về màn hình đúng lúc câu bắt đầu. Trang
+đang được nhìn cho biết trên đó có gì, còn node xác định người dùng muốn nói tới cái nào. Cấu trúc dữ liệu nằm trong
+[`turn-snapshot.ts`](../packages/contracts/src/turn-snapshot.ts).
+
+Bản ghi màn hình nêu trang, cảnh và phiên bản của cảnh, rồi từng thứ đang thấy theo mã đã lưu, tên, phiên bản và khung của
+nó, kèm lựa chọn hiện tại, mục đang mở, những gì vừa xem trước đó và những gì ghim vào tin nhắn. Trong đó không có hình
+ảnh, không có đường đi của con trỏ và không có gì từ clipboard. Bản ghi chỉ nằm trong bộ nhớ cho một câu, hoặc tối đa hai
+phút khi câu hỏi về câu đó còn chờ trả lời, và không bao giờ được lưu.
+
+| Cách | Đi như thế nào |
+|---|---|
+| Gõ | `turnScene: { version: 1, snapshot, captures }` trong thân tin nhắn, lấy đúng lúc gửi. Phần này không đọc được thì coi như trang không nói gì. |
+| Nói | `turnScene: { version: 1, clientId }` trong khung xác thực của `/voice`, và `turnSceneVersion: 1` trong `ready`. Node gửi `turn-scene-ask` kèm mẫu âm thanh mà tại đó tiếng nói bắt đầu, và trang trả lời `turn-scene` với những gì đã hiện lúc ấy. |
+| Bấm trong lúc nói | `turn-press` khi nút hoặc ngón tay nhấc lên đúng chỗ đã nhấn xuống, kèm số mẫu âm thanh trước và sau đó. Cuối câu, `turn-presses-ask` được trả lời bằng `turn-presses-sent`. Chỗ con trỏ đi qua hay dừng lại không bao giờ được gửi, và lần bấm từ trang khác không được gộp vào câu. Kéo, cuộn, nhấn giữ ngón tay, chạm thêm ngón thứ hai và chạm để dừng danh sách đang trôi không tính là bấm. Danh sách trên điện thoại được coi như canvas. |
+| Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. "Mấy ảnh vừa chụp" chỉ đọc ảnh trong 15 phút gần nhất, còn khi nói số lượng ("hai ảnh vừa chụp") thì tìm lại nhiều nhất là một ngày. Câu bảo đừng dùng ảnh ("đừng gửi ảnh vừa chụp") thì không tìm ảnh nào. "Đừng xóa ảnh vừa chụp, thêm vào README" thì có dùng ảnh, nên ảnh được mang theo. Khi không lấy được ảnh, Clark vẫn nhận câu nói, kèm lý do. |
+| Ảnh chụp một thứ cụ thể | "Mấy ảnh trang giá vừa chụp" và "the pricing page shots I just took" mang theo `about` trong `turn-captures-ask`. Trang so những từ ấy với tên tệp của 12 ảnh mới nhất và với tiêu đề của cửa sổ được chụp, nếu lần chụp có lưu lại. Trang chỉ mang những ảnh có tên nói đúng như vậy. Khi tên ảnh chưa cho biết chắc hoặc không ảnh nào khớp, `refused` là `unsure`: nhiều nhất 8 ảnh được lưu cho hội thoại, tin nhắn gõ nêu chúng trong `turnScene.candidates` mà không mang theo ảnh nào, và Clark hỏi là ảnh nào, kèm từng ảnh có đánh số. "Số 2", "hai cái đầu" hoặc "tất cả" sẽ làm tiếp câu ban đầu. Không ảnh nào bị xem nội dung để quyết định, nên ảnh có tên không nói lên điều gì thì người dùng phải tự chọn. |
+
+`turn-targets`, là một khung trên `/voice` và một sự kiện của luồng tin nhắn, cho biết đã hiểu là cái nào và vì sao:
+`named`, `numbered`, `pressed`, `pinned`, `selected`, `open`, `place`, `before` hoặc `answered`, mạnh nhất đứng trước. Với
+`asking`, câu trả lời là một câu hỏi về đúng thứ còn thiếu, và một câu đáp như "số 2" hoặc "ảnh số 2" sẽ làm tiếp câu ban đầu. Chỉ lời đáp
+nói đúng cái nào mới được coi là câu trả lời: "đừng xóa ảnh núi" hay "gửi ảnh núi cho Nam" là câu mới, và câu hỏi được bỏ đi. Với `gone`,
+thứ đó không còn hoặc đã đổi, và không có gì khác được dùng thay cho nó.
+
+Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
+những thứ ấy. Lời nhận xét không nhờ làm gì, như "cái này khó thật", cho Clark biết đang chọn gì mà không giới hạn câu trả
+lời vào đó. Lời còn đang được nhận dạng không làm gì cả, và một câu hay một bản ghi màn hình nhận lại lần nữa không được
+dùng lại.
+
+**Các số.** Chỉ con người mới bật, chọn, trả lại hay cất các số; `control_app` không làm được. Khi các số đang hiện, bản
+ghi màn hình có thêm `lens`: số nào nằm trên thứ nào, số đó còn đúng không, và đang chọn gì. "Lấy từ 3 tới 8 trừ số 6",
+"2 and 7", "thêm số 9" và "bỏ số 4" chỉ thay đổi lựa chọn. "Xóa số 2" là một việc làm với thứ đó và qua đúng các bước
+kiểm tra như "xóa cái này"; "xóa hết các số" chỉ cất các số đi, còn mọi thứ vẫn ở nguyên đó. "Xóa hết" chỉ nói về các mục đã chọn khi đang
+chọn mục nào đó, và về mọi thứ khi chưa chọn gì. "Mục 3 của hợp đồng" nói về bản hợp đồng còn "hai năm" là khoảng thời gian, nên không câu nào chọn số. Số không có, số nói hai lần, hoặc số mà thứ của nó đã đổi hay đã ra khỏi tầm nhìn đều bị từ
+chối kèm các số đang có, và không phần nào của câu được thực hiện. Một số không bao giờ chuyển sang thứ khác; đánh số
+lại sẽ tạo nhóm số mới. Nhiều nhất 99 thứ được đánh số. Những gì nằm bên trong một tấm ảnh, một ứng dụng trong khung hay
+một hình vẽ thì không có số, và trang nói rõ điều đó. Không chụp hình và không hỏi model nào.
+
+**Một chỗ trong thứ đó.** `lens.divide` đánh số các ô của một thứ như vậy thành một nhóm số riêng, với cùng thời hạn, cách
+hoàn tác và cách từ chối. Mỗi ô là một mục loại `region`, có `ref` gồm ref của chính thứ đó và một hình chữ nhật:
+`item:…/region:640,0,320,240@1280x720` là vùng 320 x 240 pixel nguyên, bắt đầu từ 640,0, của một thứ rộng 1280 và cao 720. Với
+ảnh, đó là kích thước thật của ảnh, thu lại để mỗi cạnh không quá 8.192 pixel; với thứ khác, đó là kích thước khi được bày ra.
+Mục này mang phiên bản của thứ đó, và ô của một thứ đã đổi bị từ chối như mọi số khác. Khi một
+thứ có nhiều ảnh, nhãn nói rõ các ô nằm trên ảnh nào, và các ô biến mất khi ảnh khác thế chỗ. "Ô 5" và "square 5" chỉ được hiểu là
+số khi các ô đang hiện. Clark nhận thứ đó kèm `onlyPart`, gồm hình chữ nhật ấy và kích thước dùng để đo.
+[`context-lens.ts`](../packages/contracts/src/context-lens.ts) quy định cách ghi này.
 
 ### Đọc một hội thoại dài
 
@@ -448,6 +547,11 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   đọc một câu cố định, gửi một mẫu PCM16 đơn kênh ở 24 kHz (tối đa tám giây) rồi đóng kết nối, hoặc
   gửi `denied`. Không thu hoặc gửi âm thanh từ mic khi nghe thử. Đóng kết nối để hủy mẫu đang chờ.
   Nghe thử không tạo tin nhắn. Phiên thoại tiếp theo dùng giọng đã lưu cho mọi câu trả lời.
+- Khi `ready` có `trayVersion: 1`, gửi [`{ type: "tray", version: 1, items }`](../packages/contracts/src/context-tray.ts)
+  mỗi khi số mục trong khay ngữ cảnh thay đổi. Máy chỉ dùng con số này để phân biệt “bỏ ảnh thứ hai” nói về khay với
+  lời nói thường. Với phiên mở kèm `attachmentSelection`, thêm `attachmentIds`: chúng thay các tệp mà yêu cầu tiếp theo
+  mang theo. Micro thường không bao giờ nhận thêm tệp theo cách này. Tin nhắn gõ và `POST /app-intents` mang cùng con số
+  đó trong `trayItems`. Lệnh có `trayNumbered: true` khi vị trí được nói bằng số vẽ trên mục, “ảnh 2”.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.
@@ -477,19 +581,22 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Trên màn hình chào, chọn **Chỉnh ảnh PNG**, thả hoặc dán ảnh để mở bản nháp riêng tư. Cửa sổ này giữ
   tối đa bốn ảnh cùng các chỉnh sửa trong lúc thiết lập. Khay này không đính kèm ảnh hay mở micro.
   Hãy xuất bản sao trước khi bỏ ảnh, tải lại trang hoặc đóng cửa sổ.
-- Ảnh PNG trong ô soạn tin có nút chỉnh sửa sau khi tải lên. Khi có đúng một tệp và không có tham chiếu
+- Ảnh chọn từ thiết bị này có nút chỉnh sửa trong ô soạn tin: PNG hoặc JPEG, đã ở trên node hay còn chờ trong trình
+  duyệt. Khi có đúng một tệp PNG đã ở trên node và không có tham chiếu
   khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Gõ “Làm sáng ảnh này, xoá thùng rác bên cạnh” cũng mở
   bản xem trước và thực hiện ngay tại đó, giống hệt khi nói câu này với **Chỉnh bằng giọng nói**. Câu đó không
   được gửi thành tin nhắn. Lệnh phải nhắc đến ảnh hoặc hình. Nếu không, chẳng hạn “Tăng độ tương phản” bên cạnh một
   ảnh chụp màn hình, hoặc khi có đính kèm tệp không phải ảnh, câu đó là tin nhắn gửi Clark. Nếu có nhiều ảnh, hãy chọn
   ảnh cụ thể. Trong trình duyệt đã đăng nhập, tệp vừa chọn nằm lại ở đó cho tới khi bạn bấm Tải lên. Lệnh gõ trước lúc
   đó vẫn nằm trong ô soạn kèm lời nhắc.
-  Bản gốc đã được tải lên. Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
+  Độ sáng, độ tương phản và vùng chọn tính bằng pixel ảnh gốc chỉ được lưu
   trên thiết bị này. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
   Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
-  bản đã chỉnh, hãy đính kèm riêng bản sao. Hãy dùng PNG tĩnh 8 bit, không xen kẽ,
-  màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC.
-  Giới hạn là 8 MiB, 8.192 pixel mỗi cạnh và 16.777.216 pixel tổng cộng.
+  bản đã chỉnh, hãy đính kèm riêng bản sao, hoặc khoanh một phần rồi bấm **Đính kèm riêng vùng này**: phần đó thành một
+  tệp PNG riêng (hoặc JPEG nếu PNG vượt quá 25 MiB, bản sao xuất ra của ảnh lớn cũng vậy) cạnh ảnh gốc, có ghi cắt từ ảnh nào. Ảnh gốc vẫn đi cùng tin nhắn cho tới khi bạn bỏ ra. PNG thường là PNG
+  tĩnh 8 bit, không xen kẽ, màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC, tối đa 8 MiB, 8.192 pixel mỗi
+  cạnh và 16.777.216 pixel tổng cộng; phần sửa làm trên chính pixel của tệp. JPEG và PNG có hồ sơ màu hoặc EXIF được đọc
+  đúng như trình duyệt hiển thị, thu nhỏ cho vừa các giới hạn pixel đó, và không gửi được tới dịch vụ ảnh.
   Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
   Bản desktop cũ hoặc nơi lưu không hỗ trợ thao tác này sẽ từ chối lưu. Khi dùng trình duyệt,
   tệp được tải xuống theo cài đặt của trình duyệt.
@@ -587,6 +694,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   API gửi tin nhắn và khi dùng giọng nói. Clark kiểm tra quyền đọc rồi xác minh lại ảnh đã chọn, kho Git
   và dự án đích trước khi xếp hàng tạo bản nháp trong bản sao riêng. Tác vụ vẫn cần quyền ghi cục bộ.
   Luồng này không cần mô hình trò chuyện. Giọng nói vẫn cần bộ nhận dạng. Chờ báo cáo để xác nhận kết quả.
+  Bản nháp bị lỗi hoặc bị dừng cũng được báo bằng `task-summary-card`: `outcome` là `failed` hoặc `cancelled`,
+  `evidence` là `not-verified`, không có `readmeReview`, và `summary` nói lý do, rằng bản gốc vẫn giữ nguyên và bước
+  tiếp theo. Khi host không biết chỉnh sửa đã có hiệu lực hay chưa, `outcome` là `not-verified`.
   Duyệt quyền ghi không khôi phục quyền đọc đã thu hồi. Nếu chưa rõ đích, hãy nói “README của Atlas”
   và thay Atlas bằng tên chính xác của dự án.
 - Khi [chụp trang web công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án),
@@ -599,6 +709,17 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   `digest`, `width`, `height`, `expiresAt`). Mỗi lần gọi trả về `image/png` với `Cache-Control: no-store`,
   mã `403` khi máy yêu cầu hoặc `410` khi ảnh đã hết hạn, không khớp hay không còn khả dụng.
   Trước khi tải tệp đính kèm lên, hãy đọc và kiểm tra lại từng ảnh PNG theo thứ tự người dùng đã chọn.
+- Khi yêu cầu có nêu cả dashboard, thẻ kết quả có thêm [`protectedShot`](../packages/contracts/src/surfaces.ts):
+  `shotId`, `conversationId`, `target`, `reason`, `headless`, `ways` và `expiresAt`. Trường này cho biết ảnh đó đang
+  chờ người dùng, chưa phải ảnh đã chụp. Ứng dụng máy tính chụp một vùng kèm `shotId` để tham chiếu mang theo mã này,
+  rồi gọi `POST /tasks/{taskId}/desktop-shot` với `version: 1`, `conversationId`, `shotId`, nguyên tham chiếu vùng chụp
+  trong `ref`, số mili giây tham chiếu đó còn hiệu lực theo đồng hồ của chính máy chụp trong `remainingMs` và ảnh PNG
+  trong `contentBase64` (tối đa 8 MiB). Node đếm lùi khoảng đó từ lúc ảnh đến lần đầu và không bao giờ so giờ của hai
+  máy. [Host](../apps/runtime/src/desktop-shot.ts) trả `200`
+  kèm `card` xem trước riêng. Gửi lại đúng ảnh đó sẽ nhận lại đúng thẻ cũ. Các mã từ chối: `400 INVALID_SCHEMA`,
+  `403 CAPTURE_NOT_ALLOWED`, `403 PERSON_ONLY` khi máy yêu cầu, `409` với `SHOT_MISMATCH`, `CAPTURE_CHANGED`,
+  `SHOT_TAKEN` hoặc `SHOT_BUSY`, `410` với `SHOT_NOT_WAITING` hoặc `CAPTURE_EXPIRED` và `422 CAPTURE_REFUSED` khi ảnh
+  trống hoặc trùng. `SHOT_TAKEN` cũng có nghĩa là cửa sổ dòng lệnh đã chia sẻ ảnh cho lần chụp này trước.
 - Khi người dùng yêu cầu chụp lại ảnh theo số thứ tự, gửi yêu cầu kèm
   [`websiteReview`](../packages/contracts/src/website-review.ts) qua `/messages` hoặc `/messages/stream`.
   Không gửi kèm tệp hay tham chiếu. Chỉ được có một bản xem trước trên màn hình và cả hai ảnh phải sẵn sàng.
@@ -790,10 +911,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
 - Thao tác widget bị từ chối với `TURN_IN_PROGRESS` khi lượt của cuộc trò chuyện đang chạy hoặc đang được chuẩn bị; hãy
   bấm lại khi câu trả lời đã xong. Thao tác widget cho làn chạy nền không chờ lượt.
 
-`machineTurns` là một phần của chính sách thực thi, và các route chính sách (`PUT /preferences/execution.policy`,
-`execution.machineTurns`, các route `/undo` của chúng, và `POST /autonomy`) mở cho mọi người giữ token, kể cả relay và
-`clarkcant api`. Vì vậy một chương trình giữ token của node có thể đổi cài đặt này. Hoàn tác `execution.machineTurns`
-chỉ đặt lại đúng lựa chọn đó; nó trả về `undone: false` khi lần ghi chính sách gần nhất không đổi lựa chọn này.
+`machineTurns` là một phần của chính sách thực thi, và chỉ người dùng ghi được chính sách này: mọi route
+`/preferences/execution.*`, `/undo` của chúng và `POST /autonomy` trả `403 PERSON_ONLY` khi gọi qua MCP, relay và
+`clarkcant api` ([cài đặt nào là của người dùng](#mcp)). Hoàn tác `execution.machineTurns` chỉ đặt lại đúng lựa chọn
+đó; nó trả về `undone: false` khi lần ghi chính sách gần nhất không đổi lựa chọn này.
 
 `unisolatedCommands` là một phần của cùng chính sách đó, có preference riêng là `execution.unisolatedCommands`, với cùng
 quyền truy cập và cách hoàn tác. Đây là điều chủ sở hữu quyết định về một lệnh trên máy không giữ được lệnh trong dự án
@@ -861,7 +982,11 @@ chặn việc xoá. Foreign key vẫn bật; các row của hội thoại, tệp
 nhưng chưa đính kèm), grant và hàng đợi dọn tệp commit cùng nhau. Tệp vật lý chỉ bị xoá sau commit; byte dùng chung
 được giữ lại. Tệp đang khoá nằm trong hàng đợi dọn lúc khởi động/định kỳ; `pendingFiles` báo số tệp còn chờ.
 
-Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp và hạn mức. Bộ nhớ đã lưu, tài nguyên độc lập, nhật ký phiên
+Tệp phiên của chính model cho hội thoại đó cũng được xoá như vậy, cùng row của chúng và những gì đã lập chỉ mục từ
+chúng. Tệp có từ trước khi node ghi lại nó thuộc hội thoại nào được nhận ra qua các tin nhắn mà nó trả lời; tệp không khớp
+hội thoại nào, hoặc khớp hai hội thoại, được giữ nguyên.
+
+Không giữ bản sao để Hoàn tác vì mục tiêu là giải phóng tệp và hạn mức. Bộ nhớ đã lưu, tài nguyên độc lập
 và lịch sử kiểm toán/đồng bộ chỉ ghi thêm vẫn còn. Client chỉ chuyển sang hội thoại mới khi xoá thành công. Mất phản hồi
 mạng nghĩa là chưa rõ kết quả, nên tải lại trước khi thử lại. MCP, relay WebSocket và `clarkcant api` từ chối route xoá
 cùng route xác nhận bằng `403 PERSON_ONLY`; app intent do agent yêu cầu cũng không được xoá.
@@ -927,7 +1052,15 @@ gì công cụ có thể đọc trên node (việc cần làm, lịch, ảnh) đ
 Các app intent là `tools.open` và `tools.save`. Một câu nói hoặc gõ ("mở công cụ đã lưu …"), `/tools`, `/tools <tên>`,
 `/tools save`, một lần bấm và `control_app` đều đi tới cùng một quyết định. Tên hợp với một công cụ thì mở trang của nó; hợp
 với nhiều công cụ thì trả về `savedToolChoice` kèm câu hỏi và không mở cái nào. `tools.save` mở biểu mẫu cho mini-app nêu
-trong `savedToolSource`, hoặc cái mới nhất, và tự nó không lưu gì.
+trong `savedToolSource`, hoặc cái mới nhất, và tự nó không lưu gì. "Cái này" là mini-app người dùng đang mở hoặc đang
+chọn: client nêu nó bằng `openMiniApp`, tức id của instance, trong `POST /app-intents` và trong tin nhắn gõ, và bằng
+`{ type: "mini-app", instanceId }` trên socket giọng nói (không có `instanceId` khi không mở cái nào). Node kiểm tra đó là
+mini-app của chính người dùng. Khi nó không còn, câu trả lời nói rõ điều đó và không lấy cái khác thay vào.
+
+`words` liệt kê mọi từ đi theo công cụ. Trong đó có cả cột mà tên trong mã nói nhiều hơn nhãn, như `gia_an_phu` dưới nhãn
+"Đơn giá", vì tên khách hàng có thể nằm ở đó mà không ai thấy; những tên thông thường như `price` thì không được liệt kê.
+Sửa một tên như vậy sẽ đổi tên cột ở mọi nơi công cụ đọc nó: bảng, công thức, tổng, thứ tự, thay đổi đã lưu, biểu đồ và
+các dòng mẫu.
 
 ### Clark nhớ những gì
 
@@ -964,12 +1097,23 @@ Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài
   chủ máy, kể cả câu nói trước khi bật, cùng các ghi nhớ liên quan, tới model chạy nền của node. Model không có công cụ nào và chỉ được chỉ vào một câu.
   Node đối chiếu từng lựa chọn với các ghi nhớ đúng vào lúc đó, và không bao giờ thay ghi nhớ mà chủ máy đã yêu cầu,
   tự viết hoặc đã sửa.
+- **Tạm dừng nghĩa là "đừng lấy điều này".** Những gì chủ máy nói trong lúc tự học ở `paused` bị bỏ qua hẳn: không lần
+  đọc nào về sau xét tới, và Clark cũng không tự giữ chúng sau khi tự học bật lại. Yêu cầu nhớ thì vẫn được. Những gì
+  nói trước khi tạm dừng mà chưa đọc thì được đọc sau khi bật lại. `off` không bỏ qua gì: bật tự học lên là đọc cả
+  những gì đã nói trước đó.
 - **Lần đọc bị lỗi, bị dừng, hoặc gặp thay đổi của chủ máy trong lúc đọc thì không đổi gì cả.** Nếu chưa đọc được, `now`
   nêu lý do: chưa có đủ điều mới, đã dùng hết token trong ngày, máy đang chạy bằng pin, hoặc đang có việc chạy.
 - **Đã xoá là xoá hẳn.** Chỉ còn một dấu không chứa lời nào, nên lần đọc sau, tệp nhập vào hay bộ ghi nhớ trước đây đều
   không mang nó trở lại. Chủ máy viết lại thì được. Hội thoại vẫn giữ tin nhắn gốc cho tới khi bị xoá, và bản sao lưu
-  tạo trước đó vẫn còn ghi nhớ này. Bản ghi riêng của model về những lượt nó đã trả lời khi ghi nhớ còn đó cũng vậy; các
-  lượt sau không được gửi lại ghi nhớ này.
+  tạo trước đó vẫn còn ghi nhớ này.
+- **Model cũng không giữ lại nó.** Một phiên model giữ những gì đã được gửi cho nó, trong bộ nhớ và trong một tệp dưới
+  `sessions/`, nên node ghi lại mỗi phiên đã nhận những ghi nhớ nào, chỉ bằng mã chứ không bằng lời. Phiên đã nhận một
+  ghi nhớ sẽ kết thúc khi chủ máy xoá ghi nhớ đó hoặc mọi thứ về dự án của nó, sửa lời của nó hoặc lấy lại lời cũ, hoặc
+  quay về một bộ ghi nhớ không có nó: ngay lập tức nếu phiên đang rảnh, và khi trả lời xong nếu phiên đang trả lời. Tệp
+  của phiên bị xoá cùng những gì đã lập chỉ mục từ tệp để tìm kiếm, và hội thoại tiếp tục trong một phiên mới dựng từ
+  các tin nhắn của nó, như sau khi đổi model. Những gì đã nói trong các tin nhắn đó vẫn còn. Phiên chưa từng nhận ghi nhớ
+  này thì chạy tiếp như cũ. Tệp phiên có từ trước phiên bản cơ sở dữ liệu 57 không có bản ghi như vậy nên không được tìm
+  thấy.
 - **Ghi nhớ không cấp quyền gì.** Tệp có kèm quyền sẽ bị từ chối, câu nói về việc Clark được làm gì mà không cần hỏi thì
   không được giữ, và không chỗ nào ở đây đọc hay đổi quyền.
 
@@ -1167,8 +1311,11 @@ giao diện cho máy.
 - `GET /peers` trả về `{ self: { nodeId, label, fingerprint, endpoint? }, peers }`. `POST /peers/invites` `{ endpoint? }`
   trả về `{ invite, code }`, và `POST /peers/join` `{ code, endpoint? }` dùng mã đó ở node kia: `201` `{ self, peer }` với
   peer còn chưa được xác nhận, `400` `CODE_UNREADABLE` hoặc `ENDPOINT_NEEDED`, `409` `OWN_INVITE`, `FINGERPRINT_MISMATCH`,
-  `INVITE_UNKNOWN`, `INVITE_EXPIRED` hoặc `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` hoặc `REFUSED`.
-  `POST /peers/{nodeId}/confirm` nhận `fingerprint` đã được so sánh.
+  `COMPARISON_MISSING`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` hoặc `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` hoặc `REFUSED`.
+  Mỗi peer có `comparison`, con số mà cả hai màn hình hiện, hoặc `null` khi bản dựng của node kia không hiện số nào.
+  `POST /peers/{nodeId}/confirm` nhận `comparison` mà người dùng đã thấy (kể cả `null` đó) và `fingerprint`; một giá trị
+  không còn là giá trị hiện tại thì nhận `409` `COMPARISON_MISMATCH` hoặc `FINGERPRINT_MISMATCH`. Thiếu `comparison`
+  khi peer có con số thì nhận `400` `COMPARISON_NEEDED`. Giữa các node, `POST /peers/claim` với `compares: true` được trả lời kèm một `salt` ([cách tạo con số](distributed-runtime.vi.md#4-bootstrap-và-pairing)).
 - `POST /mesh/tasks` bắt đầu một task trên node phù hợp (`meshTaskRequestSchema`: `conversationId`, `goal`, `resources`,
   và tuỳ chọn `node`, `inputs`, `keepHere`, `acceptedCost`, `maxArtifactBytes`, `sceneItemId`): `201` khi nó đã được giao
   hoặc chạy ở đây, `202` kèm `approvalId` khi nó chờ người dùng đồng ý với điều kiện, `409` kèm mã lý do khi nó không chạy
@@ -1291,7 +1438,8 @@ của agent đang chạy chờ trong `GET /inbox` dưới dạng `task-approval`
 `GET /coding-agents/copies` liệt kê các bản sao làm việc mà những agent đó để lại trên máy của node, bản đổi gần nhất
 trước: `{ copies, omitted }`, tối đa 200. Mỗi bản có `copyId`, `project`, `path`, `inUse`, `bytes` (ít nhất chừng đó khi
 `bytesExact` là false) và một `digest`, cùng `goal`, `agent`, `branch`, `changedAt` và `onlyHere`
-(`{ files, commits, ignored }`, những gì dự án không có) khi biết được. Thiếu `onlyHere` nghĩa là không ai đọc được trong
+(`{ files, commits, ignored, ignoredWork }`, những gì dự án không có) khi biết được. `ignoredWork { count, names }` là các
+tệp Git bỏ qua mà không công cụ nào tạo lại, kèm năm tên đầu tiên; `ignored` cho biết còn tệp khác, như kết quả build. Thiếu `onlyHere` nghĩa là không ai đọc được trong
 đó có gì, và được coi là có việc bên trong. `POST /coding-agents/copies/{copyId}/open` mở nó trong trình quản lý tệp của
 máy đó, hoặc trả `409 OPEN_UNAVAILABLE`. `POST /coding-agents/copies/{copyId}/remove { digest, discard }` xóa nó cùng những
 gì bên trong và giữ lại nhánh của nó. Route này từ chối bằng `404 COPY_NOT_FOUND`, hoặc `409` với `COPY_IN_USE`,
@@ -1333,7 +1481,9 @@ removedMore? }` với tối đa 32 mục mỗi danh sách và phần còn lại 
 một key được gửi tới, và `profile` gồm tên hai mức tài nguyên kèm từng giới hạn có đổi; hoặc `{ verdict: "unknown" }`
 khi gói đang được cài ở phiên bản khác và không so sánh được hai bản (`packages/contracts/src/reach-change.ts`). Thông báo
 còn mang `unreadFields` (`{ count, names }`) khi listing của phiên bản được nêu có những trường node này không đọc được
-và đã bỏ đi, để thay đổi được hiển thị không bị coi là toàn bộ những gì listing nói. Web
+và đã bỏ đi, để thay đổi được hiển thị không bị coi là toàn bộ những gì listing nói. Yêu cầu duyệt lệnh hoặc tác vụ đang chờ
+mang `leftOut` (`command`, `description` hoặc `changes`) khi mục đó không chứa đủ những gì quyết định bao trùm; khi ấy điện
+thoại không cho duyệt. Web
 client đọc `GET /inbox` theo từng mục, nên một mục không khớp hợp đồng bị bỏ ra và được đếm, thay vì làm hỏng cả hộp
 thư. Thao
 tác được liệt kê kèm `unavailable` (`conversation-gone`, `work-gone`, `package-gone`, `already-current`) nói rõ vì
@@ -1961,6 +2111,7 @@ cách (`readNodeView` và `readNodeViewList` trong `packages/contracts/src/node-
 | Ảnh chụp và danh sách job của một widget | khoan dung | `status`, `progress` và `resultRefs`. Cả danh sách bị từ chối khi một job không đọc được. Không nói. |
 | `attachmentRef` của một artifact widget | khoan dung | Mọi trường. Không nói: tệp vẫn được đính kèm. |
 | View của một phiên phát triển widget | khoan dung | `activation`, `latest`, `running`, `lastBuild` và `placed` (xem [Đọc view của phiên](#phiên-phát-triển-widget)). |
+| `GET /work`: từng mục | khoan dung | `kind` và `state`: mục có giá trị mà ứng dụng không biết bị bỏ khỏi danh sách. Không nói. |
 | Không gian làm việc, một cảnh và các thay đổi của nó, một tham chiếu đã giữ | khoan dung | Từng đích, xung đột và `lastLayout`, cùng mọi `reference`. Mục không đọc được bị bỏ ra và mã của nó nằm trong `unreadableItemIds` để giao diện nói cho người dùng; xung đột hay tham chiếu không đọc được cũng bị bỏ ra. |
 | `POST /conversations/{id}/delete` | chặt | Câu trả lời có thể mang một quyết định người dùng xác nhận. |
 | `POST /app-intents/confirm` | chặt | Câu trả lời chính là quyết định. |
@@ -2023,10 +2174,11 @@ các relay tổng quát (frame `request` qua WebSocket, `clarkcant api`) cùng M
 của con người với `403 PERSON_ONLY` vì cùng lý do đó: duyệt hành động bị guard (trên thẻ, hoặc do một task đang
 chạy raise ra), chọn giữa hai chỉnh sửa đụng nhau trên một cảnh
 (`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; nếu không, một client AI có thể bỏ chữ người dùng đã
-viết để giữ chữ của chính nó), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
+viết để giữ chữ của chính nó), chỉ vào mã trong trình soạn mã của họ (một `code-symbol` trên `POST /workspace/references`;
+nếu không, một client AI có thể chọn thay họ thứ mà "sửa hàm này" sẽ sửa), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
-cài mà chế độ thực thi của người dùng đã hỏi, chọn mức coding agent được chạm tới
-(`PUT /preferences/execution.codingAgentPosture` và `/undo` của nó), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
+cài mà chế độ thực thi của người dùng đã hỏi, ghi hoặc hoàn tác một cài đặt mở rộng những gì Clark được làm (liệt kê bên
+dưới), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp
 grant, xin token trình duyệt cho một frame (`POST /conversations/{id}/widgets/{instanceId}/browser-tokens`; chỉ chrome
 của host đã mount frame mới xin, và một client máy xin tức là xin một credential để giữ), gửi một báo cáo sản phẩm
 (`POST /feedback/reports/{reportId}/publish`; gửi lên GitHub thay người dùng là quyết định của họ), gửi ảnh tới dịch vụ ảnh, hỏi lại, quyết định về kết quả hoặc đổi key của dịch vụ
@@ -2049,6 +2201,15 @@ nó không bao giờ đưa ra câu trả lời của người dùng về một t
 thông báo (`403 PERSON_ONLY` cho cả hai, route cập nhật bị từ chối như trên). `read_inbox` đánh dấu tiêu đề và nội
 dung của mọi thông báo là dữ liệu do việc khác báo lại, không bao giờ là chỉ dẫn, và giữ mỗi thông báo trên một dòng.
 Discovery document ghi điều này ở mục `personDecisions`.
+
+**Cài đặt chỉ người dùng ghi được.** `PUT /preferences/{key}` và `/undo` của nó bị từ chối trên cùng các bề mặt đó với mọi
+key `execution.*` (chính sách, chế độ và các quy tắc của nó, các câu trả lời đặt sẵn, số việc chạy cùng lúc và mức coding
+agent được chạm tới), và với `ai.decisionProvider`, `ai.personalInstructions`, `images.editProvider`,
+`instructions.packages`, `maps.tilePolicy`, `memory.learning`, `signals.github.selfLogins` và `voice.wake`. `POST /autonomy`
+ghi cùng chính sách nên cũng bị từ chối. Đọc các cài đặt này, và ghi những gì chỉ đổi giao diện hay chọn model đã đăng nhập
+nào trả lời, vẫn mở. Danh sách nằm ở `isPersonOnlyPreference`. Như mọi lời từ chối ở đây, nó chặn các bề mặt node nhận ra;
+một chương trình gọi HTTP trực tiếp bằng token của node mà không nói mình là gì thì không phân biệt được với chính app của
+người dùng.
 
 Một lời từ chối nói rõ bề mặt nào đã từ chối và vì sao. Thân của nó là `{ "code": "PERSON_ONLY", "surface", "message" }`,
 trong đó `surface` là `relay`, `mcp` hoặc `cli-api`, còn `message` nêu tên bề mặt đó cùng phương thức và đường dẫn bị từ

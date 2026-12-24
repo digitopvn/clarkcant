@@ -5,7 +5,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 
-import { type ChangelogCard, type Instant, changelogCardSchema, instantSchema } from "@clarkcant/contracts";
+import { type ChangelogCard, type Instant, RELEASE_NOTES_BOUNDS, changelogCardSchema, instantSchema } from "@clarkcant/contracts";
 import { messagesSince } from "@clarkcant/storage";
 
 import {
@@ -84,8 +84,9 @@ describe("the embedded release notes", () => {
     if (!read.ok) return;
     const root = JSON.parse(readFileSync(new URL("../../../package.json", import.meta.url), "utf8")) as { version: string };
     expect(read.history.build.version).toBe(root.version);
-    // Real history, not a sample: the baseline names the commit it was built from.
-    expect(read.history.releases.at(-1)?.kind).toBe("baseline");
+    // Real history, not a sample: the oldest record names the commit it was built from. It is the baseline unless the
+    // record is full, which a stamped release build's is after enough releases.
+    if (read.history.releases.length < RELEASE_NOTES_BOUNDS.releases) expect(read.history.releases.at(-1)?.kind).toBe("baseline");
     expect(read.history.releases.at(-1)?.commitRange.to).toMatch(/^[0-9a-f]{40}$/);
     expect(RELEASE_NOTES_FILE.pathname.endsWith("/apps/runtime/release-notes.json")).toBe(true);
   });

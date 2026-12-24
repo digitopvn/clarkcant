@@ -87,7 +87,7 @@ describe("a task parked on a capability goes ahead when the capability becomes u
     expect(started).toEqual([{ taskId, capabilityRef: CODE_CHANGE, executionNodeId: nodeId }]);
     expect(getTask(services.runtime.db, taskId)?.state).toBe("running");
     // The person is told once, in the task's conversation.
-    expect(said(`task ${taskId} đang chờ nó giờ chạy tiếp`)).toHaveLength(1);
+    expect(said("đang chờ đã sẵn sàng, nên việc giờ chạy tiếp")).toHaveLength(1);
 
     // Asked again, it finds nothing waiting.
     expect(resumeTasksWaitingOnCapability(services, { now: () => AT })).toEqual([]);
@@ -98,7 +98,7 @@ describe("a task parked on a capability goes ahead when the capability becomes u
     services = boot();
     expect(resumeTasksWaitingOnCapability(services, { now: () => AT })).toEqual([]);
     expect(started).toEqual([]);
-    expect(said(`task ${taskId} đang chờ nó giờ chạy tiếp`)).toHaveLength(1);
+    expect(said("đang chờ đã sẵn sàng, nên việc giờ chạy tiếp")).toHaveLength(1);
   });
 
   it("leaves an automation's parked task to the automation service", () => {

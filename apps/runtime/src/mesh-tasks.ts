@@ -65,7 +65,8 @@ import {
 } from "@clarkcant/storage";
 
 import { personTextOf } from "./browser-task-tool.ts";
-import { INPUTS_LIFETIME_MS, approvedInputs } from "./delegated-inputs.ts";
+import { fitHead } from "./card-text.ts";
+import { INPUTS_LIFETIME_MS, approvedInputs, readmeDraftResources } from "./delegated-inputs.ts";
 import { type DelegationDeps, queueBrief, taskGrant, writeGrant } from "./delegation.ts";
 import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { machineName, machineNameAt, peerName, quotedWork } from "./machine-names.ts";
@@ -169,6 +170,8 @@ interface TaskShape {
   sendsFiles: boolean;
   keepHere: boolean;
   namedNodeId?: string;
+  /** Whether the node was settled on earlier, so the task goes there and waits its turn if that node is busy now. */
+  settledOn?: true;
 }
 
 interface Placement {
@@ -284,7 +287,7 @@ async function decide(services: MeshServices, now: () => Instant, shape: TaskSha
   const answers = await Promise.all(
     asked.map(async ({ nodeId }) => {
       const answer = await askPeerReadiness(clientOf(services, client), nodeId, question);
-      return { nodeId, answer, candidate: candidateFrom(shape, nodeId, answer, now()) };
+      return { nodeId, answer, candidate: { ...candidateFrom(shape, nodeId, answer, now()), ...(shape.settledOn === true && { atCapacity: false }) } };
     }),
   );
   const at = now();
@@ -311,10 +314,10 @@ async function decide(services: MeshServices, now: () => Instant, shape: TaskSha
 type Refused = Extract<PlaceOutcome, { kind: "refused" }>;
 
 /** The request, read against this node: the node named, the files checked, and how sensitive it all is. */
-function readRequest(
+async function readRequest(
   services: MeshServices,
   request: MeshTaskRequest,
-): { ok: true; shape: TaskShape; inputs: HomeRouteDocument["inputs"]; keepHere: boolean } | { ok: false; refused: Refused } {
+): Promise<{ ok: true; shape: TaskShape; inputs: HomeRouteDocument["inputs"]; keepHere: boolean } | { ok: false; refused: Refused }> {
   const { db, dataDir, identity } = services.runtime;
   const say = meshTexts(ownerLocale(services.runtime));
   const refuse = (code: Refused["code"], text: string): { ok: false; refused: Refused } => ({ ok: false, refused: { kind: "refused", code, text } });
@@ -334,7 +337,7 @@ function readRequest(
     if (match.kind === "several") return refuse("NODE_AMBIGUOUS", say.ambiguousName(request.node, match.machines.map((machine) => machine.label)));
     namedNodeId = match.machine.nodeId;
   }
-  const files = approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, request.conversationId, request.inputs ?? []);
+  const files = await approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, request.conversationId, request.inputs ?? []);
   if (!files.ok) return refuse(files.code, files.message);
 
   // A folder of this machine is named the way its owner allowed it; one elsewhere is that machine's to read.
@@ -433,7 +436,7 @@ function auditRefusal(services: MeshServices, at: Instant, refused: Refused): Re
 
 /** Where a task would run, and why, without starting it. */
 export async function previewPlacement(services: MeshServices, now: () => Instant, request: MeshTaskRequest, client: MeshClient = {}): Promise<{ ok: true; decision: RouteDecision } | { ok: false; refused: Refused }> {
-  const read = readRequest(services, request);
+  const read = await readRequest(services, request);
   if (!read.ok) return read;
   const earlier = earlierRun(services, { ...read.shape, conversationId: request.conversationId });
   if (earlier !== undefined) return { ok: false, refused: refusedEarlier(services, earlier) };
@@ -456,7 +459,7 @@ export async function placeTask(
 ): Promise<PlaceOutcome> {
   const { request } = input;
   const { db, identity } = services.runtime;
-  const read = readRequest(services, request);
+  const read = await readRequest(services, request);
   if (!read.ok) return auditRefusal(services, now(), read.refused);
   const { shape } = read;
   const about = { ...shape, conversationId: request.conversationId, ...(input.stoppedBefore === undefined ? {} : { stoppedBefore: input.stoppedBefore }) };
@@ -504,7 +507,8 @@ export async function placeTask(
     goal: shape.goal,
     principal: { principalId: identity.ownerPrincipalId as never, kind: "user", nodeId: nodeIdSchema.parse(identity.nodeId) },
     origin: { kind: "interactive", principalId: identity.ownerPrincipalId, turnOrigin: "person" },
-    resources: shape.resources,
+    // The other node makes the same of its own copy of the task, by its own reading.
+    resources: placed.outcome.nodeId === identity.nodeId ? readmeDraftResources(shape.goal, read.inputs, shape.resources) : shape.resources,
   });
   return placed.outcome.nodeId === identity.nodeId
     ? startHere(services, now, taskId, shape.capabilityRef, placed.decision)
@@ -576,10 +580,13 @@ async function goOn(services: MeshServices, now: () => Instant, taskId: string, 
     keepHere: request.keepHere || filesKeptHere(services, getTask(db, taskId)?.conversationId ?? "", undefined),
     // The node was chosen, and an answer is about that node: any other would be a new decision.
     namedNodeId: route.nodeId,
+    settledOn: true,
   };
   const placed = decided ?? (await decide(services, now, shape, client));
+  const wanted: MeshInput[] = route.document.inputs.map(({ artifactId, digest, placeIn }) => ({ artifactId, digest, ...(placeIn === undefined ? {} : { placeIn }) }));
+  const files = await approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, getTask(db, taskId)?.conversationId ?? "", wanted);
   const state = getTask(db, taskId)?.state;
-  // Stopped, or gone on by another call, while the node was answering.
+  // Stopped, or gone on by another call, while the node was answering or the files were read.
   if (state !== "resolving" && state !== "dispatched") return { kind: "refused", code: "NOT_STARTED", text: say.noLongerWaiting, taskId };
   // The same work asked for twice waits on two questions. Once it left on the answer to one, the other starts nothing.
   const earlier = decided === undefined ? earlierRun(services, { goal: request.goal, resources: request.resources }) : undefined;
@@ -588,8 +595,6 @@ async function goOn(services: MeshServices, now: () => Instant, taskId: string, 
   if (!placed.outcome.ok) return failBeforeLeaving(services, now, route, placed.outcome.code, decision.reason, decision);
   if (placed.readiness === undefined) return failBeforeLeaving(services, now, route, "UNREACHABLE", say.rejected("UNREACHABLE", labelOf(services, route.nodeId).label, false), decision);
 
-  const wanted: MeshInput[] = route.document.inputs.map(({ artifactId, digest, placeIn }) => ({ artifactId, digest, ...(placeIn === undefined ? {} : { placeIn }) }));
-  const files = approvedInputs({ db, dataDir, ownerPrincipalId: identity.ownerPrincipalId, say }, getTask(db, taskId)?.conversationId ?? "", wanted);
   if (!files.ok) return failBeforeLeaving(services, now, route, files.code, files.message, decision);
 
   const { cost } = placed.readiness;
@@ -632,7 +637,7 @@ function askTerms(services: MeshServices, now: () => Instant, route: HomeTaskRou
     approvalId = requestApproval(deps, {
       taskId: route.taskId,
       operationDigest: `${MESH_TERMS_PREFIX}${route.taskId}:${termsDigest}`,
-      operationDescription: say.terms({ label, goal: route.document.request.goal.slice(0, 400), cost: terms.cost, costRises: terms.costRises, files }),
+      operationDescription: say.terms({ label, goal: fitHead(route.document.request.goal, 400), cost: terms.cost, costRises: terms.costRises, files }),
       effectCategory: terms.costRises ? "financial" : "external-write",
       targetNodeId: route.nodeId,
       ttlMs: TERMS_TTL_MS,

@@ -834,6 +834,12 @@ button:focus-visible, textarea:focus-visible, input:focus-visible, [tabindex]:fo
   }
   .cc-desktop-collapsed [data-desktop-canvas] { right: auto; left: 4px; }
   .cc-desktop-collapsed :is([data-desktop-settings], [data-desktop-canvas]):hover { color: var(--cc-accent); }
+  .cc-desktop-tray-count {
+    position: absolute; top: 2px; right: 2px; max-width: calc(100% - 4px); padding: 0 6px; border-radius: var(--cc-radius-pill);
+    background: var(--cc-elevated); color: var(--cc-text); border: 1px solid var(--cc-border);
+    font-size: 11px; line-height: 16px; white-space: nowrap; pointer-events: none;
+  }
+  .cc-desktop-tray-count:empty { padding: 0; border: 0; }
   .cc-settings-voice { width: 100%; }
   .cc-settings-voice [data-voice-state] {
     display: flex; align-items: center; justify-content: space-between; gap: var(--cc-space-sm); flex-wrap: wrap;

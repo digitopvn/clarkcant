@@ -228,3 +228,15 @@ export function decideInboxNotifications(input: DecideInboxNotificationsInput): 
 
   return { candidates, seenIds, remindedNearExpiryIds };
 }
+
+/** One notification as every screen names it. The reminder about a thing is not the news of it. */
+export const notificationName = ({ reason, id }: Pick<InboxNotifyCandidate, "reason" | "id">): string => `${reason}:${id}`;
+
+/** Those of `candidates` that still wait for the person: not answered, read or put away on another screen meanwhile. */
+export function stillToTell(candidates: readonly InboxNotifyCandidate[], inbox: { notices: readonly Notice[]; waiting: readonly WaitingItem[] }): InboxNotifyCandidate[] {
+  const open = new Set([
+    ...inbox.waiting.map(waitingKey),
+    ...inbox.notices.filter(({ readAt }) => readAt === undefined).map(({ noticeId }) => `notice:${noticeId}`),
+  ]);
+  return candidates.filter(({ id }) => open.has(id));
+}

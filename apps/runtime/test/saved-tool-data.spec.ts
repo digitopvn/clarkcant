@@ -31,6 +31,12 @@ describe("reading pasted data", () => {
     expect(table('[{"Tên":"A","n":1},{"Tên":"B","ok":true}]')).toEqual({ columns: ["Tên", "n", "ok"], rows: [{ Tên: "A", n: 1 }, { Tên: "B", ok: true }] });
   });
 
+  it("keeps a JSON number with more digits than can be held exactly as the text it was written in", () => {
+    expect(table('[{"id":12345678901234567890,"n":9007199254740993},{"id":-0.10,"n":1e400}]').rows).toEqual([
+      { id: "12345678901234567890", n: "9007199254740993" }, { id: -0.1, n: "1e400" },
+    ]);
+  });
+
   it("reads a Markdown table, with or without the bars at its ends and with a bar inside a cell", () => {
     const expected = { columns: ["Tên", "Chi phí"], rows: [{ Tên: "Phòng | 2 đêm", "Chi phí": "1.250" }, { Tên: "Taxi", "Chi phí": null }] };
     expect(table("| Tên | Chi phí |\n| :--- | ---: |\n| Phòng \\| 2 đêm | 1.250 |\n| Taxi |  |\n")).toEqual(expected);
@@ -82,6 +88,19 @@ describe("what a column of values means", () => {
     expect(profileColumn("n", ["1.250", "3.400"]).unclear).toBe("decimal");
     expect(readNumber("−1 250,5 €", "comma")).toBe(-1250.5);
     expect(readNumber("1,25,0", "dot")).toBeUndefined();
+  });
+
+  it.each(["12345678901234567890", "9007199254740993", "1.234.567.890.123.456.789,5", "1234567890123.45678"])(
+    "does not round %s, which has more digits than can be held exactly", (written) => {
+      expect(readNumber(written, written.includes(",") ? "comma" : "dot")).toBeUndefined();
+      expect(profileColumn("Mã đơn", [written, written]).type).toBe("text");
+    });
+
+  it.each([
+    ["9007199254740991", 9_007_199_254_740_991], ["120000000000000000000000", 1.2e23], ["0.30000000000000004", 0.30000000000000004],
+    ["0.10000000000000001", 0.1], ["000012.500000000000000000", 12.5],
+  ])("still reads %s, which is held exactly", (written, value) => {
+    expect(readNumber(written, "dot")).toBe(value);
   });
 
   it("settles day and month from the whole column, and says when nothing in it does", () => {
@@ -198,6 +217,23 @@ describe("fitting data to a tool", () => {
     const both = [field("name", "Tên"), amount];
     expect(issuesOf(bind(both, gaps))).toEqual(["blank"]);
     expect(bind(both, gaps, {}, { skipBlank: true }).filled?.rows).toEqual([{ name: "A", n: 1 }, { name: "C", n: 3 }]);
+  });
+
+  it("reads an average as databases write it, with more decimals than anybody measures", () => {
+    const averages = "avg\n2.6666666666666667\n12.3333333333333333\n0.33333333333333333333";
+    const read = bind([field("n", "avg", { type: "number", cell: "number" })], averages);
+    expect(read.preview.fields[0]?.issues).toEqual([]);
+    expect(read.filled?.rows).toEqual([{ n: 8 / 3 }, { n: 37 / 3 }, { n: 1 / 3 }]);
+    expect(table('[{"avg":2.6666666666666667}]').rows).toEqual([{ avg: 8 / 3 }]);
+  });
+
+  it("says that a number has too many digits instead of rounding it, and keeps it whole as text", () => {
+    const amount = field("n", "Số", { type: "number", cell: "number" });
+    const digits = (count: number, total: number) => [{ code: "digits", choice: false, detail: { count, total, expected: "number", example: "12345678901234567890" } }];
+    expect(bind([amount], "Số\n12345678901234567890").preview.fields[0]?.issues).toEqual(digits(1, 1));
+    expect(bind([amount], "Số\n1\n2\n12345678901234567890").preview.fields[0]?.issues).toEqual(digits(1, 3));
+    expect(bind([amount], '[{"Số":1},{"Số":12345678901234567890}]').preview.fields[0]?.issues).toEqual(digits(1, 2));
+    expect(bind([field("code", "Mã")], "Mã\n12345678901234567890").filled?.rows).toEqual([{ code: "12345678901234567890" }]);
   });
 
   it("reads a position the one way it exists on Earth, and refuses one that exists neither way", () => {

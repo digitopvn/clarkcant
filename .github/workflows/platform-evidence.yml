@@ -1,0 +1,51 @@
+name: Platform evidence
+
+# What a hosted Mac and a hosted Windows machine can check without a person: that a command stays in its folder, the
+# desktop adapters, and the desktop app's own check. Started by hand, on the commit somebody wants to know about, and
+# never required for a merge. It uploads one record per system. A record holds the titles of the checks and how each
+# ended, without anything a check printed, so no folder, account or machine name is in it.
+#
+# It does not replace the owner's look at a real Windows PC and a real Mac: nobody answers a dialog here.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  platform:
+    name: platform evidence (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+
+      - name: Enable corepack
+        run: corepack enable
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: pnpm
+
+      - name: Install
+        run: pnpm install --frozen-lockfile
+
+      - name: Check this system
+        run: node tools/evidence/cli.ts platform --out platform-evidence
+
+      # Also after a check that did not hold: that is what the record is for.
+      - name: Upload the record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: platform-evidence-${{ matrix.os }}
+          path: platform-evidence/records/*.json
+          if-no-files-found: error

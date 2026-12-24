@@ -18,7 +18,7 @@ const { it, settled } = trackedTests(60_000);
 let node: AgentNode;
 
 beforeEach(() => {
-  node = agentNode();
+  node = agentNode({ posture: "restricted" });
 });
 afterEach(async () => {
   await settled();

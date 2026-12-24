@@ -1,8 +1,10 @@
-import { ATTACHMENT_LIMITS, type WebsiteShotEdit } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, type DesktopShotRequest, type WebsiteShotEdit } from "@clarkcant/contracts";
 import { GatewayError, type GatewayClient } from "./api.ts";
 import type { AttachmentComposerState } from "./use-attachment-composer.ts";
 import type { WebsitePreviewBinding } from "./website-preview-bytes.ts";
 import type { DashboardPair, WebsiteReviews } from "./website-reviews.ts";
+
+export type TakeShot = (taskId: string, request: DesktopShotRequest) => Promise<void>;
 
 export interface WebsitePreviewActions {
   conversationId: string;
@@ -12,6 +14,8 @@ export interface WebsitePreviewActions {
   reviews?: WebsiteReviews;
   retake?: (text: string, list: HTMLElement) => void;
   replying?: boolean;
+  /** Hand over the picture of a page only the person can open. */
+  takeShot?: TakeShot;
 }
 
 const FILENAMES = {
@@ -135,13 +139,16 @@ export async function attachWebsiteShots(
   return files;
 }
 
-/** A resolved upload may have been refused or removed. Only the chip for this exact File can confirm it. */
+/**
+ * A resolved upload may have been refused or removed. Only the chip for this exact File can confirm it. One that waits
+ * in the browser until the person agrees to the upload is in the draft already: attaching it again would add it twice.
+ */
 export function websiteAttachmentState(
   chips: WebsitePreviewActions["chips"], file: File | WeakSet<Blob>,
 ): "attaching" | "draft" | "declined" {
   const chip = chips.find(({ localImage }) => localImage && (file instanceof WeakSet ? file.has(localImage) : localImage === file));
   if (chip?.state === "checking") return "attaching";
-  return chip?.state === "ready" && chip.attachmentId ? "draft" : "declined";
+  return chip?.state === "local" || (chip?.state === "ready" && chip.attachmentId) ? "draft" : "declined";
 }
 
 export function websiteShotReceipt(chips: WebsitePreviewActions["chips"], files: readonly (File | WeakSet<Blob>)[]) {

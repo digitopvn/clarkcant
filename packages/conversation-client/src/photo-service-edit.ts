@@ -5,7 +5,7 @@ import { decodePhotoPng, encodePhotoPng, type Pixels } from "./local-photo-png.t
 import {
   digestPixels, fillMarkedArea, fillRevision, validRemoval, type PhotoFill, type PhotoRevision, type RemovalInput,
 } from "./local-photo-removal.ts";
-import { photoPixels, type LocalPhoto, type PhotoRegion } from "./local-photo.ts";
+import { cropPixels, photoPixels, type LocalPhoto } from "./local-photo.ts";
 
 /**
  * Between the photo editor's versions and an image service's requests.
@@ -106,15 +106,6 @@ async function resultPixels(png: Blob, signal: AbortSignal): Promise<Pixels> {
   }
 }
 
-function crop(image: Pixels, { x, y, width, height }: PhotoRegion): Pixels["data"] {
-  const patch = new Uint8ClampedArray(width * height * 4);
-  for (let row = 0; row < height; row++) {
-    const from = ((y + row) * image.width + x) * 4;
-    patch.set(image.data.subarray(from, from + width * 4), row * width * 4);
-  }
-  return patch;
-}
-
 /**
  * The version a service's picture makes: its pixels inside the marked area, and the input's own everywhere else.
  *
@@ -128,7 +119,7 @@ export async function serviceRevision(
   if (!validRemoval(source, input.region)) throw new RangeError("Invalid removal area");
   const image = await resultPixels(png, signal);
   if (image.width !== source.width || image.height !== source.height) throw new Error("The result is not the size of the photo");
-  const revision = await fillRevision(source, requestId, input, { provider: "image-service", requestId, patch: crop(image, input.region) });
+  const revision = await fillRevision(source, requestId, input, { provider: "image-service", requestId, patch: cropPixels(image, input.region) });
   return revision as ServiceRevision;
 }
 

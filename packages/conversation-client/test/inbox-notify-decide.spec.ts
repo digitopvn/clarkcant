@@ -3,7 +3,8 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_INBOX_NOTIFICATIONS_PREFERENCE, type Instant, type InboxNotificationsPreference, type Notice, type WaitingItem } from "@clarkcant/contracts";
 
 import { MESSAGES_VI, type MessageKey } from "../src/i18n/messages.ts";
-import { decideInboxNotifications, groupForNotice, isWithinQuietHours, minutesOfDay } from "../src/inbox/inbox-notify-decide.ts";
+import { waitingKey } from "../src/inbox/inbox-model.ts";
+import { decideInboxNotifications, groupForNotice, isWithinQuietHours, minutesOfDay, stillToTell } from "../src/inbox/inbox-notify-decide.ts";
 
 /**
  * The pure heart of #171: which notices and waiting items earn a notification this poll.
@@ -259,5 +260,19 @@ describe("decideInboxNotifications", () => {
     const result = decideInboxNotifications(baseInput({ waiting: [item] }));
     expect(result.candidates[0]?.body).not.toContain("sk-abcdefghijklmnop");
     expect(result.candidates[0]?.body).toContain("[redacted]");
+  });
+});
+
+describe("a notice that waited for another screen", () => {
+  it("is not told once the person has answered it, read it or put it away there", () => {
+    const candidates = ["notice:unread", "notice:read", "notice:gone", "approval:open", "approval:answered"].map((id) => ({
+      id, group: "waitingApprovals" as const, title: id, body: undefined, reason: "new" as const,
+    }));
+    const open = commandApproval("open");
+    const told = stillToTell(candidates.map((candidate) => (candidate.id === "approval:open" ? { ...candidate, id: waitingKey(open) } : candidate)), {
+      notices: [notice("unread"), notice("read", { readAt: NOW })],
+      waiting: [open],
+    });
+    expect(told.map(({ id }) => id)).toEqual(["notice:unread", waitingKey(open)]);
   });
 });

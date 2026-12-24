@@ -221,6 +221,9 @@ export const regionProvenanceSchema = z.strictObject({
 });
 export type RegionProvenance = z.infer<typeof regionProvenanceSchema>;
 
+/** One shot that waits for the person, named by the node that asked for it. Random, and good for that shot only. */
+export const protectedShotIdSchema = z.string().regex(/^shot_[a-f0-9]{32}$/);
+
 /** A reference to something on the desktop. The field names are the ones the shared resource reference uses, so the two join. */
 export const desktopContextRefSchema = z
   .strictObject({
@@ -242,19 +245,39 @@ export const desktopContextRefSchema = z
     /** What the grants allow right now. Checked again on every use. */
     allowedOperations: z.array(desktopOperationSchema).max(3),
     region: regionProvenanceSchema.optional(),
+    /** The waiting shot this rectangle was captured for. Set when it is captured and never afterwards. */
+    shotId: protectedShotIdSchema.optional(),
   })
   .refine((ref) => (ref.kind === "region") === (ref.region !== undefined), {
     error: "a captured region, and only that, says where its pixels came from",
+  })
+  .refine((ref) => ref.shotId === undefined || ref.kind === "region", {
+    error: "only a captured region is taken for a shot",
   });
 export type DesktopContextRef = z.infer<typeof desktopContextRefSchema>;
 
-/** The moment a reference stops working. The host decides; a client uses this to stop offering it. */
+/** The moment a reference stops working, on the clock of the desktop it is on and on no other. */
 export function desktopRefExpiresAt(ref: { observedAt: string; ttlMs: number }): number {
   return Date.parse(ref.observedAt) + ref.ttlMs;
 }
 
+/** The largest picture a waiting shot accepts, as for every other capture. */
+export const DESKTOP_SHOT_MAX_BYTES = 8 * 1024 * 1024;
+
+/** `POST /tasks/:id/desktop-shot`: a rectangle of the person's own screen, for the one shot it was captured for. */
+export const desktopShotRequestSchema = z.strictObject({
+  version: z.literal(DESKTOP_CONTEXT_VERSION),
+  conversationId: z.string().min(1).max(128),
+  shotId: protectedShotIdSchema,
+  ref: desktopContextRefSchema,
+  /** How long the reference still had when this was sent. The desktop's clock counts it, so the node never reads that clock. */
+  remainingMs: z.int().nonnegative(),
+  contentBase64: z.string().min(1).max(Math.ceil((DESKTOP_SHOT_MAX_BYTES * 4) / 3) + 4),
+});
+export type DesktopShotRequest = z.infer<typeof desktopShotRequestSchema>;
+
 /** Why something selected was left out. */
-export const desktopSkipReasonSchema = z.enum(["folder", "not-a-file", "sensitive", "too-many", "too-large"]);
+export const desktopSkipReasonSchema = z.enum(["folder", "not-a-file", "sensitive", "too-many", "too-large", "no-answer"]);
 export type DesktopSkipReason = z.infer<typeof desktopSkipReasonSchema>;
 
 export const desktopCollectionSchema = z.strictObject({
@@ -277,6 +300,8 @@ export const DESKTOP_REFUSALS = [
   "HANDLE_UNKNOWN",
   "HANDLE_EXPIRED",
   "SOURCE_CHANGED",
+  "SOURCE_SILENT",
+  "NO_FILE_BEHIND",
   "TOO_LARGE",
   "READ_FAILED",
   "WRITE_FAILED",
@@ -320,3 +345,7 @@ export const desktopContextStatusSchema = z.strictObject({
   capturing: z.boolean(),
 });
 export type DesktopContextStatus = z.infer<typeof desktopContextStatusSchema>;
+
+/** Pushed by the main process when the screen locks or the computer sleeps, and when that is over. */
+export const desktopAwaySchema = z.strictObject({ version: z.literal(DESKTOP_CONTEXT_VERSION), away: z.boolean() });
+export type DesktopAway = z.infer<typeof desktopAwaySchema>;

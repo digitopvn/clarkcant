@@ -5,6 +5,7 @@ import type { CanvasController } from "./canvas-controller.ts";
 import { SignIcon, type CanvasSign } from "./canvas-icons.tsx";
 import type { CanvasMenuEntry, CanvasMenuRequest } from "./canvas-menu.tsx";
 import { isBeside, type CanvasState } from "./canvas-state.ts";
+import { useScreenShape } from "../workspace/projection/screen-shape.ts";
 
 /** A row of controls that is one stop for Tab, with the arrow keys going along it. */
 export function ToolRow({ label, className, children }: { label: string; className?: string; children: ReactNode }): ReactElement {
@@ -64,11 +65,13 @@ export function Tool({ sign, label, text, shortcut, pressed, disabled, menu, nam
 }
 
 /** What the whole canvas can do, over its top edge. Every one of these also has a key, a typed line or a spoken one. */
-export function CanvasToolbar({ state, controller, conversationId, onMenu, onClose }: {
+export function CanvasToolbar({ state, controller, conversationId, onMenu, onNumber, onClose }: {
   state: CanvasState;
   controller: CanvasController;
   conversationId: string | undefined;
   onMenu: (request: CanvasMenuRequest) => void;
+  /** Puts numbers on what is shown, the way "number everything" does. */
+  onNumber: () => void;
   onClose: () => void;
 }): ReactElement {
   const t = useT();
@@ -101,6 +104,7 @@ export function CanvasToolbar({ state, controller, conversationId, onMenu, onClo
       {state.space === "map" && (
         <Tool name="lasso" sign="lasso" label={t("canvas.tools.lasso")} pressed={state.tool === "select"} disabled={empty} onClick={() => controller.setTool(state.tool === "select" ? "move" : "select")} />
       )}
+      <Tool name="number" sign="number" label={t("canvas.tools.number")} disabled={empty} onClick={onNumber} />
       <Tool name="undo" sign="undo" label={t("canvas.tools.undo")} shortcut="Control+Z" disabled={!state.undoable} onClick={() => controller.undo()} />
     </ToolRow>
   );
@@ -125,11 +129,15 @@ export function CanvasSelection({ state, controller }: { state: CanvasState; con
   const t = useT();
   const selection = state.store?.view.selection ?? [];
   const items = (state.store?.scene?.items ?? []).filter((item) => selection.includes(item.itemId));
-  if (items.length < (state.space === "list" ? 1 : 2)) return null;
+  // With a mouse one item has its own menu a pixel away. A finger gets the same things in a row it can hit.
+  const touched = useScreenShape() !== "desktop";
+  if (items.length < (state.space === "list" || touched ? 1 : 2)) return null;
+  const [only] = items.length === 1 ? items : [];
   const pinned = items.every((item) => item.pinned);
   return (
     <ToolRow label={t("canvas.choice.label")} className="cc-canvas-choice">
       <span className="cc-canvas-percent">{t("canvas.choice.count").replace("{count}", String(items.length))}</span>
+      {only !== undefined && <Tool name="note" sign="note" label={t("canvas.do.noteBeside")} text={t("canvas.do.noteBesideShort")} onClick={() => controller.addNote(only.itemId)} />}
       <Tool name="group" sign="group" label={t("canvas.do.group")} text={t("canvas.do.groupShort")} shortcut="G" onClick={() => controller.group(selection)} />
       {items.some((item) => item.groupId !== null) && <Tool name="ungroup" sign="unfolded" label={t("canvas.do.ungroup")} onClick={() => controller.ungroup(selection)} />}
       <Tool name="pin" sign="pin" label={t(pinned ? "canvas.do.unpin" : "canvas.do.pin")} pressed={pinned} onClick={() => controller.pin(selection, !pinned)} />

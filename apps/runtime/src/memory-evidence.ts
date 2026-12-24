@@ -1,6 +1,6 @@
 import { dataClassOfText, type MessageRecord } from "@clarkcant/contracts";
 import {
-  type Database, type ProjectRecord, forgottenAt, latestMessages, listProjects, messageById, userMessagesAfter, userMessagesFollowing,
+  type Database, type ProjectRecord, forgottenAt, latestMessages, listProjects, messageById, saidWhilePaused, userMessagesAfter, userMessagesFollowing,
 } from "@clarkcant/storage";
 
 import { forgottenProjectNamed, ownText } from "./memory-forgetting.ts";
@@ -35,7 +35,8 @@ export interface OwnerSentences {
 /** How much one check reads: enough for a day of talking, bounded so one check has a bounded cost. */
 export const SENTENCES_PER_PASS = 80;
 export const CHARS_PER_PASS = 8_000;
-const MESSAGES_PER_PASS = 400;
+/** How many messages are taken out of the database at a time. One check goes on past those that give it nothing. */
+const MESSAGES_AT_ONCE = 400;
 
 export interface EvidenceDeps {
   db: Database;
@@ -82,6 +83,7 @@ export type OwnersWords =
  * Clark writes the note, so it could come from a page it read, a tool's answer or something it said itself. It counts
  * only when the turn is the owner's, they asked for it or let Clark remember by itself (`unasked`), and one of their own
  * messages says it. Asking opens nothing else: a request to remember can stand beside a page that wants to be remembered.
+ * What they said while remembering was paused counts only when they ask for it.
  */
 export function ownersWordsFor(
   deps: EvidenceDeps, turn: { conversationId: string; messageId: string | undefined; unasked: boolean }, note: string,
@@ -92,9 +94,10 @@ export function ownersWordsFor(
   const asked = asksToRemember(ownText(asking));
   if (asked === false) return { ok: false, reason: "not-wanted" };
   if (asked !== true && (!turn.unasked || readsAsPermission(note))) return { ok: false, reason: "not-asked" };
+  const paused = asked ? () => false : saidWhilePaused(db, principalId);
   const said = latestMessages(db, turn.conversationId, RECENT_MESSAGES).filter((message) => message.messageId !== asking.messageId).concat(asking).reverse()
     .find((message) => {
-      if (!isOwnerSpeaking(message, nodeId, principalId)) return false;
+      if (!isOwnerSpeaking(message, nodeId, principalId) || paused(message.createdAt)) return false;
       const sentences = ownSentences(ownText(message));
       return saysSo(asked ? sentences : sentences.filter((sentence) => !isQuestion(sentence)), note) && !takenOut(deps, message);
     });
@@ -105,10 +108,14 @@ export function readOwnerSentences(deps: EvidenceDeps, after: { at: string; mess
   const { db, nodeId, principalId } = deps;
   const projects = listProjects(db, nodeId, -1).filter((project) => project.name.trim().length >= 3);
   const sentences: OwnerSentence[] = [];
+  // Skipped for good: the reading goes on past what was said while it was paused, and never comes back to it.
+  const paused = saidWhilePaused(db, principalId);
   let characters = 0;
   let through: OwnerSentences["through"];
-  for (const message of userMessagesAfter(db, after, MESSAGES_PER_PASS)) {
-    const found = isOwnersOwnMessage(message, nodeId, principalId) && !ownText(message).trimStart().startsWith("/") && !takenOut(deps, message)
+  // Stopping after a number of messages, whatever they held, would leave everything behind a long pause unread for good: a
+  // node does not check by itself until it sees enough to check.
+  for (const message of messagesAfter(db, after)) {
+    const found = isOwnersOwnMessage(message, nodeId, principalId) && !paused(message.createdAt) && !ownText(message).trimStart().startsWith("/") && !takenOut(deps, message)
       ? sentencesOf(deps, message, projects) : [];
     const length = found.reduce((total, sentence) => total + sentence.text.length, 0);
     // A message is read whole or left for the next check: half of one could be the half that is then taken back.
@@ -118,6 +125,16 @@ export function readOwnerSentences(deps: EvidenceDeps, after: { at: string; mess
     through = { at: message.createdAt, messageId: message.messageId };
   }
   return { sentences, ...(through === undefined ? {} : { through }) };
+}
+
+function* messagesAfter(db: Database, after: { at: string; messageId: string }): Generator<MessageRecord> {
+  for (let from = after; ;) {
+    const messages = userMessagesAfter(db, from, MESSAGES_AT_ONCE);
+    yield* messages;
+    const last = messages.at(-1);
+    if (last === undefined || messages.length < MESSAGES_AT_ONCE) return;
+    from = { at: last.createdAt, messageId: last.messageId };
+  }
 }
 
 function sentencesOf(deps: EvidenceDeps, message: MessageRecord, projects: readonly ProjectRecord[]): Omit<OwnerSentence, "ref">[] {

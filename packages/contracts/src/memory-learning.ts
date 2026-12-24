@@ -7,7 +7,8 @@ import { instantSchema } from "./primitives.ts";
  * Keeping what the owner says without being asked each time, and the spellings they corrected.
  *
  * Off until the owner turns it on, because a check sends their own sentences to the model and costs tokens. Paused keeps
- * the choices and stops the checks. Neither is a fault, and a surface says so plainly.
+ * the choices and stops the checks, and what is said meanwhile is never read, not after it is turned on again either.
+ * Neither is a fault, and a surface says so plainly.
  */
 export const MEMORY_LEARNING_PREFERENCE = "memory.learning";
 

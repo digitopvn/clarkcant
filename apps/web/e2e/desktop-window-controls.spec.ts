@@ -3,7 +3,10 @@ import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
+import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
+closePageAfterEach();
 
 /**
  * Minimize and full screen in the desktop window's own chrome.
@@ -218,6 +221,68 @@ test("the silent Orb restores the same draft and uploaded file without asking fo
   expect(await page.evaluate(() => sessionStorage.getItem("cc_conversation"))).toBe(conversation);
   expect(voiceSockets).toBe(0);
   expect(await windowCalls(page)).toEqual([["setWindowMode", "orb"], ["setCompactMode", { type: "expand" }]]);
+});
+
+// The Orb's own window, and the voice bar's once nothing is spoken, which is also the only small one of an older shell.
+for (const [shape, width, height] of [["current", 148, 148], ["older", 68, 56]] as const) {
+  test(`the silent Orb says how many things its tray holds in a window of ${String(width)} by ${String(height)}`, async ({ page }) => {
+    await installBridge(page, shape);
+    await openApp(page);
+    const files = ["mot.txt", "hai.txt"].map((name) => ({ name, mimeType: "text/plain", buffer: Buffer.from(name) }));
+    await page.locator("[data-attachment-input]").setInputFiles(files);
+    await expect(page.locator('[data-attachment-chip][data-attachment-state="ready"]')).toHaveCount(2);
+    await page.locator("[data-desktop-compact]").press("Enter");
+    await page.setViewportSize({ width, height });
+    const count = page.locator("[data-desktop-tray-count]");
+    const orb = page.locator("[data-desktop-expand]");
+    await expect(count).toBeInViewport({ ratio: 1 });
+    await expect(count).toHaveText("Khay ngữ cảnh: 2 mục");
+    await expect(orb).toHaveAccessibleDescription("Khay ngữ cảnh: 2 mục");
+    await page.screenshot({ path: test.info().outputPath("silent-orb.png") });
+    const covered = await page.locator(".cc-desktop-collapsed button:not([data-desktop-expand])").evaluateAll((buttons, seen) =>
+      buttons.filter((button) => {
+        const box = button.getBoundingClientRect();
+        return box.left < seen!.x + seen!.width && box.right > seen!.x && box.top < seen!.y + seen!.height && box.bottom > seen!.y;
+      }).length, await count.boundingBox());
+    expect(covered, "it covers no other button").toBe(0);
+    // In the smaller one it lies on the Orb, and a press on it is a press on the Orb.
+    const at = (await count.boundingBox())!;
+    await (shape === "older" ? page.mouse.click(at.x + 8, at.y + at.height - 2) : orb.press("Enter"));
+    await expect(orb).toHaveCount(0);
+    await page.setViewportSize({ width: 1100, height: 760 });
+    await page.locator("[data-attachment-remove]").first().click();
+    await page.locator("[data-attachment-remove]").first().click();
+    await page.locator("[data-desktop-compact]").press("Enter");
+    await expect(orb).toBeVisible();
+    await expect(count).toHaveText("");
+  });
+}
+
+test("a question about another screen opens the small voice window, which has no room for it", async ({ page }) => {
+  await installBridge(page, "current");
+  await page.addInitScript(() => {
+    navigator.mediaDevices.getUserMedia = () => Promise.reject(new DOMException("denied", "NotAllowedError"));
+  });
+  let phoneTalks = false;
+  await page.route("**/workspace/screens/*", async (route) => {
+    if (route.request().method() !== "PUT") return route.continue();
+    const response = await route.fetch();
+    const answer = await response.json() as { others: unknown[] };
+    const phone = { shape: "phone", attended: true, conversationId: null, voice: true, seenAt: new Date().toISOString() };
+    await route.fulfill({ response, json: { ...answer, others: phoneTalks ? [phone] : [] } });
+  });
+  await openApp(page);
+  await page.locator("button[data-voice-open]").click();
+  const again = page.locator("[data-voice-try-again]");
+  await expect(again).toBeVisible();
+  await page.locator("[data-desktop-compact]").press("Enter");
+  await page.setViewportSize({ width: 148, height: 148 });
+  phoneTalks = true;
+  await again.press("Enter");
+  await expect.poll(() => windowCalls(page)).toContainEqual(["setCompactMode", { type: "expand" }]);
+  await page.setViewportSize({ width: 1100, height: 760 });
+  await expect(page.locator("[data-screens-notice='asking']")).toBeVisible();
+  await expect(again, "nothing started").toBeVisible();
 });
 
 test("the silent Orb opens Settings by keyboard and returns focus without starting capture", async ({ page }) => {

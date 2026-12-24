@@ -1,7 +1,7 @@
 import { learnedNameSchema, memoryRevisionSchema, redactSecrets, type LearnedName, type MemoryLeftOutReason, type MemoryRevision } from "@clarkcant/contracts";
 import {
   type LearnedNameRow, type MemoryRevisionCause, type ProjectRecord,
-  clearForgotten, countEarlierRevisions, deleteLearnedName, getConversation, getLearnedName, getProject, insertLearnedName, learnedNamesFor, listLearnedNames,
+  clearForgotten, countEarlierRevisions, deleteLearnedName, getConversation, getLearnedName, getProject, insertLearnedName, learnedNamesOf, listLearnedNames,
   listMemoryRevisions, listProjects, markForgotten, transaction,
 } from "@clarkcant/storage";
 
@@ -66,8 +66,7 @@ export function nameWorks(projects: ProjectFinderDeps, row: LearnedNameRow): Lea
 /** The spellings of this conversation only that stand for a project right now. */
 function conversationNames(deps: LearnedNameDeps, conversationId: string): LearnedNameRow[] {
   const { projects, principalId } = deps;
-  return learnedNamesFor(projects.db, principalId, conversationId, projects.now())
-    .filter((row) => row.scope === "conversation" && nameWorks(projects, row) === "yes");
+  return learnedNamesOf(projects.db, principalId, conversationId, projects.now()).filter((row) => nameWorks(projects, row) === "yes");
 }
 
 /** The index without these spellings. Whoever else is still listed under one was looked at already and is not there. */
@@ -102,7 +101,7 @@ export function projectsNamedHere(deps: LearnedNameDeps, conversationId: string)
  */
 export function correctHeardName(deps: LearnedNameDeps, conversationId: string, text: string): string | undefined {
   const { db, nodeId } = deps.projects;
-  const names = learnedNamesFor(db, deps.principalId, conversationId, deps.projects.now()).filter((row) => row.scope === "conversation");
+  const names = learnedNamesOf(db, deps.principalId, conversationId, deps.projects.now());
   if (names.length === 0) return undefined;
   const said = text.normalize();
   const lower = said.toLowerCase();

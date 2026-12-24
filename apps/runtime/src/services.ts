@@ -24,7 +24,7 @@ import {
   type UnreadableSnapshot,
 } from "@clarkcant/storage";
 import { readCredential } from "@clarkcant/storage";
-import { DECISION_CREDENTIAL_NAMES, type DecisionProviderSelection } from "@clarkcant/contracts";
+import { CODE_SYMBOL_KIND, DECISION_CREDENTIAL_NAMES, type DecisionProviderSelection } from "@clarkcant/contracts";
 import type { ModelCatalogue } from "@clarkcant/pi-adapter";
 import type { ProviderAuthPort } from "./application/provider-sign-in.ts";
 import { FAMILY_BY_DEFINITION, WIDGETS as CATALOG_WIDGETS } from "@clarkcant/data-canvas";
@@ -68,7 +68,9 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 
 import { type ComposeDeps } from "./compose-mini-app.ts";
 import { createCompositionHost } from "./composition-host.ts";
+import { codeSymbolReader } from "./code-symbols.ts";
 import { type ProjectFinderDeps } from "./project-finder.ts";
+import { resourceReferencesOf } from "./resource-references.ts";
 import { resolveCorrectionAndOffer } from "./heard-name-offer.ts";
 import { resolveLocalProject } from "./local-project-turn.ts";
 import type { MemoryLearning } from "./memory-learning.ts";
@@ -84,6 +86,7 @@ import {
 import type { RuntimeCandidate } from "./runtime-candidates.ts";
 import type { SessionSearchDeps } from "./session-search.ts";
 import type { BackgroundRunInput, VoiceSteerTarget } from "./model-turn.ts";
+import { createMemorySessions, type MemorySessions } from "./memory-sessions.ts";
 import { createTerminalRegistry, type TerminalRegistry } from "./terminal-sessions.ts";
 import { createHostControlAcks, type HostControlAcks } from "./host-control-acks.ts";
 import { createWidgetPerformAcks, type WidgetPerformAcks } from "./widget-perform-acks.ts";
@@ -219,7 +222,7 @@ export interface NodeServices {
    * fixture is otherwise a fixed sentence, and a browser journey that cannot say a command cannot test the command
    * path - which is what left phase 5's evidence unwritten.
    */
-  voiceFixture?: { setWords(words: string, once?: boolean): void };
+  voiceFixture?: { setWords(words: string, seconds?: number): void };
 
   /**
    * A shorter lifetime for the frame grants this node mints, when it is running the frame-grant fixture.
@@ -294,6 +297,8 @@ export interface NodeServices {
    * survive the swap.
    */
   sessions: SessionStoreDeps;
+  /** Which notes each model session was given, and the end of the ones that hold a removed note. */
+  memorySessions: MemorySessions;
   /** The lexical retrieval layer, scoped to this node's owner principal. */
   search: SessionSearchDeps;
   /**
@@ -594,14 +599,18 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
   // when they are written, so the words the host puts in a conversation are in the language the person reads.
   const localeOf = (principalId: string): AppIntentLocale => preferredAppIntentLocale({ db: runtime.db, now: base.now }, principalId);
 
+  const memorySessions = createMemorySessions({ db: runtime.db, dataDir: runtime.dataDir });
+
   const conductor: ConductorDeps = {
     ...base,
     sampleRecipes: QUICK_PLAY_RECIPES,
     locale: localeOf,
     resolveProjectCorrection: (input, locale) =>
       resolveCorrectionAndOffer({ projects, principalId: runtime.identity.ownerPrincipalId }, input, locale),
-    onUserMessage: (message) =>
-      forgetTakenBack({ db: runtime.db, nodeId, principalId: runtime.identity.ownerPrincipalId, now: base.now, newId }, message),
+    onUserMessage: (message) => {
+      // Before the message is answered, so the answer does not come from a session that still holds the note.
+      if (forgetTakenBack({ db: runtime.db, nodeId, principalId: runtime.identity.ownerPrincipalId, now: base.now, newId }, message)) memorySessions.refresh();
+    },
     resolveLocalProject: (input, message, locale) =>
       resolveLocalProject(projects, runtime.identity.ownerPrincipalId, input, message, locale),
     ...(options.respondWithModel === undefined ? {} : { respondWithModel: options.respondWithModel }),
@@ -779,6 +788,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
       budget: () => searchDecisionBudget(jevRuntime.config, { timeoutMs: decisionTimeoutMsFromEnv(process.env) }),
     },
   };
+  resourceReferencesOf(runtime).register(CODE_SYMBOL_KIND, codeSymbolReader(projects));
 
   const projectSessions = options.projectSessions ?? createProjectSessionStarter({
     sessionDir: sessionsDirectory(runtime.dataDir),
@@ -790,10 +800,11 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     // What the session's model may be sent, read from the pool when the session starts.
     allowedDataClasses: (model) =>
       allowedDataClassesForModel(readModelPool(runtime.db, runtime.identity.ownerPrincipalId), model),
-    onSessionFile: ({ sessionId, sessionFile }) => {
+    onSessionFile: ({ sessionId, sessionFile, conversationId }) => {
       registerSessionFile(sessions, {
         sessionId,
         principalId: runtime.identity.ownerPrincipalId,
+        ...(conversationId === undefined ? {} : { conversationId }),
         path: sessionFile,
       });
     },
@@ -834,6 +845,7 @@ export function bootNodeServices(options: RuntimeOptions): NodeServices {
     missingFamilies: missingCompositionFamilies(catalog),
     compose,
     sessions,
+    memorySessions,
     search,
     vectors,
     projects,

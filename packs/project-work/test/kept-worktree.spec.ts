@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect } from "vitest";
 
@@ -45,7 +45,20 @@ describe("what a kept copy holds", () => {
     expect(await readKeptWorktree(copy)).toMatchObject({ repoPath: project, branch, files: 0, commits: 0, ignored: false });
     mkdirSync(join(copy, "build"));
     writeFileSync(join(copy, "build", "out.js"), "x");
-    expect(await readKeptWorktree(copy)).toMatchObject({ files: 0, commits: 0, ignored: true });
+    expect(await readKeptWorktree(copy)).toMatchObject({ files: 0, commits: 0, ignored: true, ignoredWork: [] });
+  });
+
+  it("names what Git ignores that no tool makes again, and is another reading once that changes", async () => {
+    writeFileSync(join(project, ".git", "info", "exclude"), "build/\nnode_modules/\n*.local.json\nnotes/\n*.log\n*.pyc\n");
+    const only = ["app/settings.local.json", "notes/plan.txt", "server.log"];
+    for (const name of [...only, "node_modules/one/a.local.json", "app/build/out.js", "app/__pycache__/a.pyc", "npm-debug.log"]) {
+      mkdirSync(dirname(join(copy, name)), { recursive: true });
+      writeFileSync(join(copy, name), "x");
+    }
+    const first = await readKeptWorktree(copy);
+    expect(first).toMatchObject({ files: 0, ignored: true, ignoredWork: ["app/settings.local.json", "notes/", "server.log"] });
+    writeFileSync(join(copy, "app/settings.local.json"), "written after it was looked at");
+    expect((await readKeptWorktree(copy))?.digest).not.toBe(first?.digest);
   });
 
   it("counts each changed, new and deleted file until the project itself has it so", async () => {

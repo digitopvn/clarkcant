@@ -26,7 +26,7 @@ connections from the machine it runs on and nowhere else until you say otherwise
 |---|---|---|---|
 | Node.js 22.19+ (24 recommended) | required | needed to run onboarding | The runtime runs TypeScript directly |
 | pnpm 12 via Corepack | required | no | The installer runs `corepack enable` itself |
-| git | needed to clone | needed to clone | |
+| git | required | needed to clone; in the image | Clark works on a project in worktrees and shows its changes as diffs |
 | Docker + Compose plugin 2.24+ | no | required | |
 | bubblewrap (Linux) | recommended | in the image | Keeps Clark's commands inside their project. In Docker it also needs [an overlay](#keeping-commands-inside-their-project-in-docker) |
 
@@ -196,7 +196,10 @@ owner allowed for the other.
   `--host <its address on it> --trusted-network`. An `https://` address is accepted as well, but pairing over one has not
   been tried against a real certificate.
 - To pair, open Settings, Devices on both computers. Make a pairing code on one and paste it on the other. Compare the
-  fingerprints the two screens show, then confirm on both. [Distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing)
+  number the two screens show, then confirm on both. When Settings says the other computer runs an older version that
+  shows no number, update Clark there and pair again: without the number nobody can tell whether what the two sent was
+  changed on the way. Settings also marks a plain `http://` address, where others on the network can read what the two
+  computers send unless a VPN carries it. [Distributed runtime](distributed-runtime.md#4-bootstrap-and-pairing)
   describes what happens underneath.
 - A paired computer may still do nothing for the other until its own owner says so. Ask Clark there to let the other
   computer work in a folder.
@@ -248,6 +251,32 @@ docker compose logs -f clarkcant
   excludes it).
 - Data (identity, database, blobs, transcripts) lives in the `clarkcant-data` volume. Losing the
   volume means losing the node's identity; [back it up](#backing-up-and-restoring) before deleting or moving it.
+
+### Working on your own project folders in Docker
+
+In Docker, Clark sees only the folders you mount. Name them in a `docker-compose.override.yml` next to
+`docker-compose.yml`; `docker compose up -d` reads it by itself, and a command that names files with `-f` needs it named too:
+
+```yaml
+services:
+  clarkcant:
+    volumes:
+      - /home/you/projects:/projects
+```
+
+A project has to belong to the user the container runs as: `node`, user number 1000. That is also the number of the first
+user on many Linux computers (`id -u` prints yours), and then there is nothing to do. Git opens a project only for its
+owner, and refuses any other with `detected dubious ownership`. Clark then starts nothing, says whose folder it is and
+shows the command that hands it over:
+
+```sh
+docker compose exec -u root clarkcant chown -R 1000 /projects/atlas
+```
+
+This changes the owner on your computer too, so a user with another number may need `sudo` to edit those files there. To
+keep a folder yours, mount a separate clone for Clark instead. Clark changes neither the owner nor Git's safety setting for
+you. Listing the folder under Git's `safe.directory` does not help: Clark reads projects without the computer's own Git
+settings.
 
 ### Keeping commands inside their project in Docker
 
@@ -302,12 +331,17 @@ docker compose up -d --build    # with Docker
 ```
 
 [Back up](#backing-up-and-restoring) first, then restart the node. Browsers stay signed in. A page left open from
-before asks to be reloaded if it is too old for the node. An update moves the database forward, and an older version
-does not start on a newer database: it says so, changes nothing and stops. Going back means restoring the backup made
-before the update.
+before asks to be reloaded if it is too old for the node. An update moves the database forward, and the
+database writes down the oldest version of Clark that may still open it. Where an update only added something the older
+version never reads, going back is starting the older version. Where it changed more, the older version says so, changes
+nothing and stops, and going back means restoring the backup made before the update. This holds from database version 57
+on, the first that writes it down: a version of Clark from before that does not know the record, so go back to one only
+with the backup.
 
-This is the only update path today. Clark has no self-updater and no published releases yet. Versioning, the stable
-and beta channels and the planned signed releases are described in [releases](releases.md). To see what the
+This is the only update path today. Clark has no self-updater, no packaged app and no stable release yet. `dev` publishes
+betas as source: check out their tag to run one, and the next tag instead of `git pull` to update it
+([source betas](releases.md#source-betas)). Versioning, the channels and
+the planned signed releases are described in [releases](releases.md). To see what the
 installed version changed, ask Clark "what's new?", type `/changelog`, or open Settings → Experience → Version & what's
 new. Onboarding rebuilds the notes of every published release this checkout's tags reach, so running it after
 `git pull` brings the notes of the releases the pull fetched (restart the node to read them); Docker onboarding does
@@ -315,6 +349,17 @@ not refresh them. Clark names the commit the notes reach; changes after the newe
 clone (`git clone --depth`) holds no release history, so it shows the notes committed with the checkout until
 `git fetch --unshallow --tags`; the installer clones with `--filter=blob:none` to avoid that. Details:
 [releases](releases.md#the-changelog-in-clark).
+
+### Trying a beta
+
+The first start of a beta moves the database it is given forward. An older Clark may refuse a newer database, and one from
+before database version 57 opens it unaware and can misread it. So give the beta a data folder of its own:
+`node tools/setup.mjs --data-dir ../clarkcant-beta-data` sets it, and the start command it prints carries the same
+`--data-dir`. That is a new, empty node. To try the beta on your own data, or with Docker,
+[back up](#backing-up-and-restoring) first.
+
+To go back, stop the beta, check out the version you had, and run `node tools/setup.mjs --data-dir` with your earlier
+folder (`./.data` unless you chose another), or restore the backup. What you did in the beta stays in the beta.
 
 ## Backing up and restoring
 
@@ -337,7 +382,8 @@ docker compose start clarkcant
 
 With Docker, keep a copy of `.env` as well. On Windows, run the `tar` command without `umask`.
 
-To restore, unpack into an empty data directory and start the same version of Clark or a newer one:
+To restore, unpack into an empty data directory and start the same version of Clark or a newer one. A newer one brings
+the copy up to date as it starts; an older one that cannot read it says so, stops, and leaves the copy as it is:
 
 ```sh
 # From the checkout
@@ -368,5 +414,6 @@ docker compose up -d
 | A code is refused | It was used already, is older than 10 minutes or was mistyped. Get a new one with `clarkcant web code`. |
 | Voice says it needs HTTPS | Browsers give the microphone only to HTTPS pages and to pages on the computer running Clark. Use HTTPS or an SSH tunnel. |
 | Port 8765 is already in use | Find the old process (`lsof -i :8765`, `ss -ltnp`, `netstat -ano` on Windows) and stop it, or change the port during onboarding. |
+| Clark says a project belongs to another user | Git opens a project only for its owner. Run the command Clark shows; [Working on your own project folders in Docker](#working-on-your-own-project-folders-in-docker) explains it. |
 | Caddy cannot obtain a certificate | DNS does not point to the right place yet, or ports 80/443 are blocked; see `docker compose logs caddy`. |
 | Windows blocks running scripts | `powershell -ExecutionPolicy Bypass -File tools\install.ps1`. |

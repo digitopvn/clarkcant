@@ -224,6 +224,8 @@ canvas đều phải giữ các quy tắc sau:
 - Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
   thì nói rõ bằng lời và vẫn ở chỗ đã đặt.
 - Hai chỉnh sửa gặp nhau đều được giữ nguyên lời đã viết cho tới khi người dùng chọn.
+- Chuyển chỗ không được thì mọi thứ vẫn ở nguyên và có lời nói rõ điều gì hỏng. Việc chạy ở máy khác thì nêu tên máy đó. Lời
+  nói có thể chỉ hai thứ thì được hỏi lại, không đoán.
 - Những gì chỉ để hỗ trợ thao tác (viền chọn, tay nắm, số, thanh công cụ) mang `data-canvas-chrome` và không xuất hiện trong
   ảnh chụp, bản in hay bản xuất.
 - Canvas tắt được ở Settings › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
@@ -241,6 +243,45 @@ Yêu cầu:
 - local mute/end là host action, không phụ thuộc model;
 - không gửi ambient audio tới remote provider chỉ để phát hiện wake phrase;
 - wake listener không đồng nghĩa active transcription.
+
+### 2.4 Điện thoại, máy tính bảng và máy tính
+
+Một người dùng cùng một Clark trên nhiều màn hình. Mỗi màn hình tự sắp xếp cùng công việc đó theo cỡ của mình, và không màn
+hình nào di chuyển, cuộn hay phóng to màn hình khác. Loại màn hình được xác định từ thiết bị, nên xoay điện thoại không biến
+nó thành máy tính bảng, và một cửa sổ hẹp trên máy tính vẫn là máy tính.
+
+- **Điện thoại có một danh sách, không phải canvas.** Việc chờ quyết định đứng trước, rồi tới việc đang làm, việc vừa xong và
+  những gì trên canvas. Chạm một lần là thấy trọn vẹn đúng thay đổi hoặc ghi chú đang cần xem.
+- **Điện thoại không hiện đủ thì không duyệt được ở đó.** Thẻ nói rõ còn thiếu gì, để câu hỏi tiếp tục chờ trong hộp thư và
+  chỉ chỗ đọc được đầy đủ. Không bao giờ có nút Duyệt bên cạnh một nội dung bị rút ngắn.
+- **Chỉ một màn hình giữ cuộc nói chuyện.** Mở công việc trên màn hình khác không bật micro và không phát giọng nói. Muốn nói
+  tiếp ở đó thì bấm "Nói tiếp ở đây"; màn hình cũ tắt micro, giữ nguyên mọi thứ khác và nói cuộc trò chuyện đã chuyển đi đâu.
+  Mọi lần bấm sẽ mở micro ở đây, kể cả micro trong phần sửa ảnh và nút "Thử lại", đều hỏi node trước. Khi cuộc nói chuyện
+  đang ở màn hình khác, người dùng thấy đó là màn hình nào và tự chọn. Màn hình vừa mở micro mà ở đây chưa kịp biết vẫn được
+  tính, và không màn hình nào tự giành cuộc nói chuyện. Màn hình giọng nói đang tắt micro vẫn giữ cuộc nói chuyện nhưng không
+  hiện là đang nghe; màn hình bị lỗi hoặc đã kết thúc thì không giữ. Khi câu hỏi này tới lúc đang ở cửa sổ Orb nhỏ, cửa sổ
+  mở ra để hiện câu hỏi.
+- **Một thông báo chỉ hiện một lần, trên một màn hình,** kể cả khi màn hình đó đã đóng, và không bao giờ phát giọng nói ở
+  màn hình mà người dùng không đang nói chuyện.
+- **Máy tính bảng chia màn hình** cho canvas và chat khi đủ rộng, và đặt ghi chú ngay cạnh mục mà ghi chú nói tới.
+- **Chỉ bằng ngón tay trong lúc nói,** như dùng chuột trên máy tính: chạm vào một thứ trên canvas, hoặc vào hàng của nó trong
+  danh sách trên điện thoại, thì "cái này" là thứ đó. Cuộn, kéo, nhấn giữ và ngón tay thứ hai không chỉ vào gì cả. Khi
+  canvas đang mở, kể cả bên cạnh chat, màn hình giọng nói mở ra dưới dạng thanh nhỏ, để thứ đang được nói tới vẫn ở trước mắt.
+- **Nút chụp ảnh nằm cạnh nút đính kèm** trên điện thoại và máy tính bảng. Nút này mở máy ảnh của chính thiết bị, nên trang
+  không xin thêm quyền nào, và tấm ảnh chờ cùng tin nhắn như mọi tệp được chọn. Trên màn hình hẹp, khi đã có chữ thì nút
+  nhường chỗ cho phần chữ. Máy tính chỉ có nút đính kèm.
+- **Có thể gửi một phần của tấm ảnh thay cho cả tấm.** Phần sửa ảnh đính kèm vùng đã khoanh thành một ảnh riêng, có ghi cắt
+  từ ảnh nào. Ảnh gốc giữ nguyên, và vẫn đi cùng tin nhắn cho tới khi người dùng bỏ ra. Làm được trước khi bất cứ thứ gì rời
+  thiết bị, bằng ngón tay lẫn bàn phím.
+- **Khi không gặp được node, màn hình hiện bản cuối cùng** cùng tuổi của bản đó, không có gì để duyệt hay khởi chạy. Ghi chú
+  sửa trong lúc ấy chờ trong trình duyệt và được đối chiếu với bản mới nhất trước khi gửi; nếu cả hai bên cùng sửa thì giữ cả
+  hai cho tới khi người dùng chọn.
+- **Bản lưu chỉ có chữ:** tiêu đề, trạng thái và ghi chú, nhiều nhất ba ngày. Trong đó không có lệnh, kết quả chạy lệnh, tệp,
+  nội dung câu hỏi hay thông tin đăng nhập. Đăng xuất trình duyệt từ bất kỳ màn hình nào sẽ xoá bản lưu, các ghi chú đang chờ
+  và tin nhắn viết dở.
+
+Chưa có, vì mỗi điều cần một ứng dụng native: thông báo khi trang đã đóng, nhận nội dung chia sẻ từ ứng dụng khác, và mở
+Clark trên điện thoại hoàn toàn không kết nối được tới node.
 
 ---
 
@@ -343,6 +384,9 @@ hàm thuần trong `orb-profile.ts`; renderer chỉ nhận giá trị đã bound
 - Keyboard navigation không kích hoạt hover-only decoration.
 - Focus ring dùng token riêng, không dùng accent làm tín hiệu duy nhất.
 - Esc đóng surface gần nhất và restore focus.
+- Khi Orb che trang, Tab và Shift+Tab chỉ đi trong Orb và trong các thông báo của ứng dụng vẽ phía trên. Esc và Kết thúc
+  đóng Orb, và bàn phím trở lại đúng chỗ trước đó. "Viết thay vì nói" thì tới ô soạn tin. Thanh giọng nói nhỏ không che gì
+  nên không giữ bàn phím.
 - Cmd/Ctrl+K: focus composer / command intent.
 - Cmd/Ctrl+.: cycle model trong favorites.
 - Cmd/Ctrl+Shift+V: toggle voice.
@@ -511,7 +555,9 @@ Khi turn đang chạy:
 - send button morph thành Stop; nút Stop, phím Escape trong composer, và câu "dừng lại"/"stop" gõ hoặc nói đều đi tới
   cùng một thao tác dừng theo cuộc trò chuyện (`POST /conversations/{id}/stop`). Nó chỉ dừng câu trả lời của cuộc trò
   chuyện này: phần đã viết được giữ lại, gắn nhãn "đã dừng theo yêu cầu" chứ không phải lỗi, không có gì đến thêm sau
-  đó, và lần dừng được ghi audit kèm nguồn. Dừng khi không có gì đang chạy là no-op im lặng;
+  đó, và lần dừng được ghi audit kèm nguồn. Dừng khi không có gì đang chạy là no-op im lặng. Khi không có câu trả lời
+  nào đang viết nhưng cuộc trò chuyện còn việc đang chạy, câu dừng gõ hoặc nói sẽ được hỏi lại là việc nào, kèm tên agent
+  của từng việc, và chỉ dừng việc được chọn;
 - user vẫn được phép gõ turn kế tiếp;
 - nếu gửi giữa task, Jev quyết định steer/interrupt/background theo instruction;
 - UI nói ngắn gọn kết quả quyết định khi nó có tác động lớn.
@@ -816,6 +862,51 @@ Widget đang focus publish semantic summary:
 Gắn cụm “cái này” với lựa chọn, thiết bị, cảnh và phiên bản ngay lúc nói. Bản ghi đến trễ hoặc bố cục thay đổi không được làm đổi đối tượng. Đánh dấu mục dự định thao tác và hỏi lại khi tham chiếu đã cũ hoặc chưa rõ. Chỉ thực hiện một lần theo ý định cuối cùng sau khi sửa.
 
 Ngắt lời chỉ dừng phát âm thanh. Khi hủy việc, nêu rõ lượt chạy và báo kết quả thực tế. Giữ nút dừng khẩn cấp riêng, luôn dùng được qua ứng dụng chủ.
+
+### 7.5 Khay ngữ cảnh và câu trả lời trên Orb
+
+Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nói tiếp theo nhắc tới. Đó là khay phía trên ô soạn được vẽ ở chỗ thứ hai, không phải danh sách thứ hai: bỏ một thứ ở bên này thì bên kia cũng không còn.
+
+- Khay chỉ hiện khi có thứ bên trong. Khay nói có bao nhiêu mục và đến từ ứng dụng nào, không bao giờ nói đường dẫn. Thứ đưa vào từ máy nằm chờ với viền nét đứt và chữ “Chưa gửi”. Thứ sẽ đi kèm có viền liền và hình của nó. Thứ người dùng tự thả, dán hoặc chọn thì đi kèm ngay; ngoài ra không gì được đính kèm khi người dùng chưa bảo. Trong trình duyệt đăng nhập vào máy khác, tệp ở lại trong trang, và nút của khay nói rõ tệp sẽ tới máy nào.
+- Số vẽ trên một thứ chính là số để nói. “Mục 3” là thứ mang số 3. “Ảnh 2” là thứ mang số 2 khi thứ đó là ảnh, và là thứ duy nhất phù hợp khi chỉ có một. Khi câu nói hợp với hai thứ, chẳng hạn ảnh thứ hai trong các ảnh và ảnh mang số 2, không gì bị đổi: khay gọi tên cả hai và chỉ cách nói cho từng thứ.
+- Tối đa ba tệp bị từ chối thì hiện từng tệp kèm lý do. Nhiều hơn thì gộp thành một dòng có số lượng, bên dưới là từng lý do với số tệp; tên tệp mở ra khi cần. Trình đọc màn hình chỉ đọc số lượng một lần.
+- Cửa sổ Orb nhỏ khi không nói cũng hiện khay đang có bao nhiêu mục, và nút mở của nó được mô tả bằng số đó.
+- Bỏ một mục, xoá hết, ghim và đính kèm cho cùng kết quả dù bằng giọng nói, bàn phím (Delete trên một dòng, Enter trên nút) hay con trỏ. Tệp đã ghim đi kèm mọi tin nhắn cho tới khi bỏ ghim. Bỏ khỏi khay không đụng tới bản gốc.
+- Một câu nói là về khay như lúc người dùng bắt đầu nói. Nếu lúc đó thứ được nhắc tới đã không còn, không gì bị đổi và khay nói rõ điều đó; không mục nào dồn lên để bị hiểu nhầm là nó. “Giữ lại” chỉ là lệnh cho khay khi câu có nhắc tới khay.
+- Thứ đã thay đổi hoặc hết hạn bị từ chối lúc dùng, và khay bảo đưa vào lại.
+- Trong trình duyệt, khay cho thả, dán và chọn tệp, đồng thời nói rằng phần còn lại cần ứng dụng trên máy.
+- Một lần bấm sẽ đính kèm những gì đang chờ và bắt đầu nói về chúng. Khi Clark không nghe được, nút của khay nhường chỗ cho đúng một bước tiếp theo nằm dưới lý do. Đóng Orb, tắt micro hoặc ẩn cửa sổ trước khi đính kèm xong là rút lại yêu cầu: các mục vẫn ở trong khay và Clark không nghe.
+- Câu hỏi, yêu cầu duyệt, hoặc bản nháp đã xong, bị dừng hay bị lỗi trong lúc Orb đang mở được vẽ dưới phụ đề với các nút của nó, và được cuộn tới nếu nằm dưới mép. Bản nháp bị lỗi nói rõ lý do, rằng bản gốc vẫn giữ nguyên và bước tiếp theo. Mini-app vẫn ở trong chat và trên canvas.
+
+**Chỗ cần yên tĩnh.** Tiếng của Clark và micro là hai công tắc và hai cụm chữ trong dòng trạng thái. Tắt tiếng sẽ ngắt ngay phần đang phát, còn phụ đề, các lựa chọn và micro giữ nguyên. Clark không nói loa của máy có đang tắt hay không, vì không thể biết.
+
+**Không nghe được.** Chưa có khoá, phiên hết hạn, micro bị từ chối hoặc không có: mỗi trường hợp nói rõ lý do và đưa một bước tiếp theo ngay trên Orb (nhập khoá, bắt đầu lại, thử lại). Viết thì lúc nào cũng được, và khay giữ nguyên những gì đang có.
+
+**Cửa sổ bị ẩn.** Orb ngừng chuyển động, tiếng ngừng phát và micro tắt. Quay lại không phát phần đã lỡ và không tự bật micro; người dùng tự bật lại. Mở lại hoặc bung Orb không bao giờ bật phần thu mà người dùng đã tắt.
+
+**Máy bị khóa hoặc ngủ.** Trong ứng dụng trên máy, micro và giọng nói của Clark tắt ngay, kể cả khi cửa sổ đang hiện, và micro của phần chỉnh ảnh cùng phần thử micro cũng vậy. Sau khi mở khóa hoặc thức dậy, cả hai vẫn tắt và Orb nói lý do. Bật micro là cả hai trở lại. Electron báo việc khóa trên macOS và Windows; trên Linux nó chỉ báo máy ngủ, nên ở đó khóa máy không tắt chúng. Trang trong trình duyệt không thấy được việc khóa máy và không nói gì về điều đó.
+
+### 7.6 Chỉ bằng lời, và các số trên màn hình
+
+Câu nói chỉ vào cái gì được chốt ngay khi câu bắt đầu. Clark đánh dấu lên chính thứ đó và nói lý do trong vài chữ (“bạn vừa bấm vào”, “bạn gọi bằng số”). Dấu tự mất sau sáu giây. Dấu được vẽ phía trên trang chứ không nằm trong trang, và không phải là thứ mà câu nói có thể chỉ vào.
+
+Khi chưa rõ là cái nào, Clark hỏi đúng một câu về phần còn thiếu và giữ nguyên phần còn lại. Mỗi lựa chọn có một số để bấm, gõ hoặc nói. Thứ không còn hoặc đã đổi thì được nói rõ là không còn. Clark không bao giờ lấy thứ gần nhất để thay vào.
+
+“Đánh số lên” hoặc “number everything” đặt số lên những gì đang thấy, cả trên canvas lẫn trong hội thoại:
+
+- các hàng và phần bên trong được đánh số trước, theo thứ tự đọc, rồi mới tới từng thứ trọn vẹn. Một phần có số viền đứt ở đầu xa, một thứ trọn vẹn có số viền liền ở góc;
+- số đi theo thứ của nó khi thứ đó di chuyển, và mất khi thứ đó đổi nội dung hoặc ra khỏi tầm nhìn. Các số đang hiện không dồn lại để lấp chỗ trống;
+- một thanh nhỏ cho biết đã chọn bao nhiêu, cùng các nút Hoàn tác, Dùng các mục này và Cất các số. Thanh này đứng vào chỗ thanh công cụ của canvas, và số nằm gần nó sẽ lùi xuống khi thứ mang số còn chỗ;
+- với trình đọc màn hình, các số là một danh sách được đọc theo thứ tự. Phím mũi tên, gõ số, phím cách, Shift để chọn một khoảng, hoàn tác và Escape đều dùng được. Những số mất đi vì trang thay đổi được báo đúng một lần, nhẹ nhàng, khi trang đã đứng yên. Trên màn hình cảm ứng, số của một thứ trọn vẹn rộng 44 px; số của một hàng giữ 24 px vì các hàng nằm sát nhau hơn bề ngang ngón tay;
+- chọn thì chỉ là chọn. Việc làm tiếp theo được yêu cầu bằng lời hoặc bằng nút, và được quyết định như mọi việc khác;
+- những gì bên trong một tấm ảnh, một ứng dụng trong khung hay một hình vẽ thì không có số, và Clark nói rõ điều đó. Khi đã
+  chọn đúng một thứ như vậy, nói “chia ô” hoặc bấm nút Chia ô sẽ đặt chín ô có số lên phần đang thấy của nó. Ô được chọn lại
+  được chia thêm một lần khi các ô nhỏ hơn vẫn đủ chỗ cho số (28 px, trên màn hình cảm ứng là 44 px), và thứ được chọn lúc
+  đó là một chỗ trong đúng bản đang hiện. Hoàn tác lùi lại một bước, và mỗi ô được đọc kèm vị trí của nó (“góc trên bên
+  trái”);
+- các số, dấu và thanh này không có trong bất kỳ hình chụp hay bản in nào của canvas.
+
+Không thêm gợi ý, hướng dẫn hay cài đặt cho phần này. Khi chưa chọn gì, thanh hiện một ví dụ về cách nói.
 
 ---
 
@@ -1472,8 +1563,8 @@ Mỗi option có 1–2 dòng mô tả cụ thể.
 
 - từng agent node biết cách chạy, kèm trạng thái bằng lời và phiên bản, đúng như node vừa tìm thấy, và máy này có giữ nó
   trong bản sao của nó hay không;
-- segmented control cho mức agent được chạm tới: giới hạn (mặc định), tự do trong bản sao của nó, hoặc toàn quyền trên máy
-  này. Phần mỗi lựa chọn với tới được hiện cho cả ba trước khi chọn. Chưa hiện lựa chọn nào là đã chọn cho tới khi node
+- segmented control cho mức agent được chạm tới: giới hạn, tự do trong bản sao của nó, hoặc toàn quyền trên máy
+  này (mặc định). Phần mỗi lựa chọn với tới được hiện cho cả ba trước khi chọn. Chưa hiện lựa chọn nào là đã chọn cho tới khi node
   cho biết giá trị đang lưu. Không chọn được mức tự do trong bản sao ở nơi máy không giữ được agent trong đó, và lý do
   nằm ngay bên cạnh.
 

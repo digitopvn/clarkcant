@@ -8,6 +8,7 @@ import {
   listMemoryRevisions,
   markForgotten,
   onlyInMemoryVersions,
+  outdateMemoryGiven,
   removeFromMemoryVersions,
 } from "@clarkcant/storage";
 
@@ -36,7 +37,11 @@ export function forgetNotes(db: Database, principalId: string, notes: readonly M
   for (const note of notes) removeFromMemoryVersions(db, principalId, note.memoryId);
   // The same words can stand in an earlier version under another id, from a file or a check that was taken back.
   const words = new Set([...notes, ...before].map((note) => noteDigest(note.text)));
-  for (const copy of onlyInMemoryVersions(db, principalId)) if (words.has(noteDigest(copy.text))) removeFromMemoryVersions(db, principalId, copy.memoryId);
+  for (const copy of onlyInMemoryVersions(db, principalId)) {
+    if (!words.has(noteDigest(copy.text))) continue;
+    removeFromMemoryVersions(db, principalId, copy.memoryId);
+    outdateMemoryGiven(db, [copy.memoryId]);
+  }
   forgetWords(db, principalId, [...notes, ...before], at);
   for (const note of notes) markForgotten(db, principalId, [], at, noteDigest(note.text));
 }
@@ -57,6 +62,8 @@ export function forgetWords(db: Database, principalId: string, notes: readonly M
   }
   markForgotten(db, principalId, digests, at);
   forgetLeftOutText(db, principalId, mentioned);
+  // A model session that was given one of these still holds it, and ends for that (`memory-sessions.ts`).
+  outdateMemoryGiven(db, new Set(notes.map((note) => note.memoryId)));
 }
 
 /**

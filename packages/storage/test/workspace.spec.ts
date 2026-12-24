@@ -24,7 +24,6 @@ import {
   allRows,
   appendMessage,
   applySceneCommands,
-  checkRestoreCompatibility,
   closeDatabase,
   createBackup,
   createConversation,
@@ -547,7 +546,7 @@ describe("a database from before workspaces", () => {
     expect([before.pins, before.grants]).toMatchObject([[{ pinId: "pin_1" }], [{ grantId: "grant_1" }]]);
     const schema = schemaOf(old);
     const backup = join(dir, "before-upgrade");
-    const manifest = createBackup({ db: old, destination: backup, now: () => AT });
+    createBackup({ db: old, destination: backup, now: () => AT });
 
     // Upgrade, and use what is new.
     expect(migrate(old, MIGRATIONS.filter((migration) => migration.version <= VERSION)).applied).toEqual([VERSION]);
@@ -577,15 +576,53 @@ describe("a database from before workspaces", () => {
 
     // The backup taken before the upgrade restores for the previous build as it was, and upgrades again for this one.
     expect(verifyBackup(backup)).toMatchObject({ ok: true, schemaVersion: VERSION - 1 });
-    expect(checkRestoreCompatibility(manifest, VERSION - 1)).toEqual({ ok: true, action: "none" });
-    expect(checkRestoreCompatibility(manifest, VERSION)).toEqual({ ok: true, action: "migrate-forward" });
     const restored = join(dir, "restored.sqlite");
     copyFileSync(join(backup, "backup.sqlite"), restored);
     const back = openDatabase({ path: restored });
     expect(migrate(back, PREVIOUS).applied).toEqual([]);
     expect(currentSchemaVersion(back)).toBe(VERSION - 1);
     expect(contents(back)).toEqual(before);
+    expect(migrate(back).applied[0]).toBe(VERSION);
+    expect(contents(back)).toEqual(before);
     closeDatabase(back);
+  });
+
+  it("rolls back across the steps that only added tables to a build that has never heard of scenes, and forward again", () => {
+    const path = join(dir, "old.sqlite");
+    let old = openDatabase({ path });
+    migrate(old, PREVIOUS);
+    seed(old);
+    const before = contents(old);
+    // Everything up to the first step an older build cannot live with.
+    const raised = MIGRATIONS.find((migration) => migration.version > VERSION && !migration.reversible)?.version ?? Infinity;
+    const onlyAdded = MIGRATIONS.filter((migration) => migration.version < raised);
+    expect(migrate(old, onlyAdded).applied.length).toBeGreaterThan(1);
+    ensureDefaultWorkspace(old, { homeNodeId: NODE, ownerPrincipalId: OWNER, workspaceId: "ws_1", sceneId: "scene_1", at: AT });
+    const place = (commandId: string, name: string, base: SceneCursor) => applySceneCommands(old, {
+      sceneId: "scene_1", ownerPrincipalId: OWNER, nodeId: NODE, clientId: desktop, at: AT,
+      commands: [sceneCommandSchema.parse({ v: 1, commandId, base, ...add(name, { target: { kind: "conversation", nodeId: NODE, conversationId: "conv_old" } }) })],
+    });
+    expect(place("cmd_1", "chat", SCENE_ORIGIN)).toMatchObject({ ok: true, outcomes: [{ status: "applied" }] });
+    closeDatabase(old);
+
+    // The previous build opens it: it applies nothing, reads everything and still writes.
+    old = openDatabase({ path });
+    expect(migrate(old, PREVIOUS)).toEqual({ from: raised - 1, to: raised - 1, applied: [] });
+    expect(contents(old)).toEqual(before);
+    createConversation(old, { conversationId: "conv_after", homeNodeId: NODE, at: AT });
+    // A build that knew scenes and not their histories changed one while it was in use.
+    old.prepare("UPDATE workspace_scenes SET revision = revision + 1 WHERE scene_id = 'scene_1'").run();
+    expect(allRows(old, "PRAGMA foreign_key_check")).toEqual([]);
+    closeDatabase(old);
+
+    // And back again: the scene is where it was left and takes the next change, beside what the older build wrote.
+    old = openDatabase({ path });
+    expect(migrate(old, onlyAdded).applied).toEqual([]);
+    expect(getConversation(old, "conv_after")).toBeDefined();
+    const returned = readSceneSnapshot(old, { sceneId: "scene_1", ownerPrincipalId: OWNER });
+    expect(returned?.items).toMatchObject([{ target: { conversationId: "conv_old" } }]);
+    expect(place("cmd_2", "again", returned!.cursor)).toMatchObject({ ok: true, outcomes: [{ status: "applied" }] });
+    closeDatabase(old);
   });
 
   it("gains nothing until somebody opens the workspace", () => {

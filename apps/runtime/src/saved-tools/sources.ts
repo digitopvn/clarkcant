@@ -1,6 +1,7 @@
 import type { SavedToolCell, SavedToolSource, SavedToolSourceView } from "@clarkcant/contracts";
 
 import { MAX_STATED_COLUMNS, MAX_STATED_ROWS, MAX_STATED_TEXT } from "../stated-data.ts";
+import { keepsEveryDigit } from "./values.ts";
 
 /**
  * Text a person pasted, or a file they picked, read as a table.
@@ -42,10 +43,14 @@ function finish(columns: string[], rows: Record<string, SavedToolCell>[]): Sourc
   return { ok: true, table: { columns, rows } };
 }
 
+/** A number as the text it was written in when reading it as one would round it. */
+const wholeNumbers = (_key: string, value: unknown, context?: { source?: string }): unknown =>
+  typeof value === "number" && context?.source !== undefined && !keepsEveryDigit(context.source) ? context.source : value;
+
 function readJsonRows(text: string): SourceRead {
   let value: unknown;
   try {
-    value = JSON.parse(text);
+    value = JSON.parse(text, wholeNumbers);
   } catch {
     return { ok: false, problem: "not-a-table" };
   }
@@ -139,6 +144,9 @@ function markdownCells(line: string): string[] {
 }
 
 const isMarkdownRule = (line: string): boolean => line.includes("|") && markdownCells(line).every((cell) => /^:?-+:?$/u.test(cell));
+
+/** The cells of delimited text, one to a line, so a mark between two of them is never read as part of either. */
+export const delimitedCells = (text: string): string => splitRecords(text, delimiterOf(text), Number.POSITIVE_INFINITY).map((record) => record.join("\n")).join("\n");
 
 function readDelimited(text: string): SourceRead {
   return tableOf(splitRecords(text, delimiterOf(text), MAX_STATED_ROWS + 2));

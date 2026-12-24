@@ -3,6 +3,7 @@ import { type PolicyRefusal, type SuccessGateReason, type TaskSettleReason, quot
 
 import { codingAgentProblemText } from "./coding-agents/texts.ts";
 import { hostText } from "./host-text.ts";
+import { projectOwnerText } from "./project-owner-text.ts";
 import { durationWords } from "./run-command.ts";
 import type { DispatchRefusal } from "./task-settled-text.ts";
 
@@ -19,6 +20,13 @@ function quoted(text: string): string {
   return `“${text}”`;
 }
 
+/** How long a task waited its turn: minutes once there are some, since nobody counts an hour in seconds. */
+export function waitWords(ms: number, locale: AppIntentLocale): string {
+  if (ms < 60_000) return durationWords(ms, locale);
+  const minutes = Math.round(ms / 60_000);
+  return locale === "en" ? `${String(minutes)} ${minutes === 1 ? "minute" : "minutes"}` : `${String(minutes)} phút`;
+}
+
 const SETTINGS = { en: "Settings → AI & Routing", vi: "Cài đặt → AI & Định tuyến" } as const;
 
 /** A dispatcher's refusal, in the owner's language. */
@@ -32,7 +40,7 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "stopped-before-start":
       return "stopped before a worker was started for it";
     case "capability-busy":
-      return `capability ${reason.capabilityRef} is busy on this node (${reason.heldUntil === undefined ? (reason.detail === undefined ? "in use" : quoted(reason.detail)) : `held by another run until ${reason.heldUntil}`}); the task was not run and can be retried`;
+      return `${reason.waitedMs === undefined ? "another task is using what this one needs" : `other tasks were using what this one needs for the ${waitWords(reason.waitedMs, "en")} it waited`}${reason.detail === undefined ? "" : ` (${quoted(reason.detail)})`}; it was not run, and you can ask for it again`;
     case "browser-not-asked":
       return `refused: a browser task acts only for a person who asked for it in the conversation, and this one was not started that way; ${never}`;
     case "browser-no-sites":
@@ -45,22 +53,22 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
         `and this task named none, so ${never}`
       );
     case "root-not-owned":
-      return `refused: ${reason.path} is not a root this node owns, so ${never}`;
+      return `refused: ${reason.path} is not a folder this machine lets Clark work in, so ${never}`;
     case "data-class": {
       const what = reason.unread
         ? reason.checked === "model"
           ? `what ${reason.model} may receive could not be read`
-          : "what the models this node could start its worker on may receive could not be read"
+          : "what the models this machine could start its worker on may receive could not be read"
         : reason.checked === "model"
           ? `${reason.model} may not receive ${reason.dataClass} data`
-          : `${reason.model} may not receive ${reason.dataClass} data, nor may any model this node could start its worker on`;
+          : `${reason.model} may not receive ${reason.dataClass} data, nor may any model this machine could start its worker on`;
       const next = reason.unread
         ? `run the task again; if this keeps happening, check the model's profile in ${SETTINGS.en}`
         : `choose a model that may receive ${reason.dataClass} data (such as one that runs on this machine), or allow ${reason.dataClass} for that model in ${SETTINGS.en}, and run the task again`;
       return `refused: the task carries ${reason.dataClass} data, and ${what}; nothing was sent to a model and ${never}; ${next}`;
     }
     case "no-model":
-      return `refused: this node has no model configured to do the work; ${never} and nothing was done`;
+      return `refused: this machine has no model set up to do the work; ${never} and nothing was done`;
     case "model-not-chosen":
       return `refused: the model for it could not be chosen (${quoted(reason.detail)}); ${never} and nothing was done`;
     case "model-no-tools":
@@ -68,17 +76,21 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "policy-denied":
       return `refused: ${policyRefusalText(reason.refusal, "en")}`;
     case "no-worktree-place":
-      return `refused: this node keeps no place for task worktrees, so a repository cannot be worked on; ${never}`;
+      return `refused: this machine keeps no place for a task's own copy of a repository, so a repository cannot be worked on; ${never}`;
     case "draft-links-unverified":
       return "I could not verify Git links in the new checkout. The README is unchanged. Use git worktree list to inspect it before restarting. A restart may remove a clean checkout.";
+    case "readme-draft-not-made":
+      return "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed.";
     case "worktree-failed":
       return `refused: the task's worktree could not be prepared (${quoted(reason.detail)}); ${never}`;
+    case "project-owner":
+      return projectOwnerText(reason, "en");
     case "inputs-not-placed":
       return `refused: the files sent with this task could not be used (${quoted(reason.detail)}); ${never}`;
     case "no-browser":
-      return `refused: this node gives no task a browser; ${never}`;
+      return `refused: this machine gives no task a browser; ${never}`;
     case "browser-policy-unknown":
-      return `refused: the execution policy was never asked about this task, because this node does not know the browser capability; ${never}`;
+      return `refused: the execution policy was never asked about this task, because this machine has no browser for tasks set up; ${never}`;
     case "wall-clock":
       return `the time budget of ${durationWords(reason.maxMs, "en")} ran out before the worker finished; nothing it did was verified; raise the task's budget or run it again`;
     case "stopped-during-run":
@@ -90,9 +102,11 @@ function dispatchRefusalEn(reason: DispatchRefusal): string {
     case "coding-agent":
       return codingAgentProblemText(reason, "en");
     case "shutting-down":
-      return "this node is shutting down; the task was not run and can be retried once the node is back";
+      return "ClarkCant on this machine is shutting down; the task was not run and can be retried once it is back";
+    case "restarted-while-waiting":
+      return "ClarkCant on this machine restarted while the task was still waiting; it was not run, and you can ask for it again";
     case "queue-full":
-      return `this node already has ${String(reason.running)} task workers running and ${String(reason.waiting)} waiting, which is its limit; the task was not run and can be retried once one finishes`;
+      return `this machine already has ${String(reason.running)} task workers running and ${String(reason.waiting)} waiting, which is its limit; the task was not run and can be retried once one finishes`;
   }
 }
 
@@ -102,7 +116,7 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "stopped-before-start":
       return "đã dừng trước khi có worker nào được khởi động cho việc này";
     case "capability-busy":
-      return `capability ${reason.capabilityRef} đang bận trên node này (${reason.heldUntil === undefined ? (reason.detail === undefined ? "đang được dùng" : quoted(reason.detail)) : `một lần chạy khác giữ nó tới ${reason.heldUntil}`}); việc chưa được chạy và có thể thử lại`;
+      return `${reason.waitedMs === undefined ? "một việc khác đang dùng thứ việc này cần" : `các việc khác đã dùng thứ việc này cần suốt ${waitWords(reason.waitedMs, "vi")} nó chờ`}${reason.detail === undefined ? "" : ` (${quoted(reason.detail)})`}; việc chưa được chạy và bạn có thể yêu cầu lại`;
     case "browser-not-asked":
       return `đã từ chối: việc dùng trình duyệt chỉ chạy cho người đã yêu cầu nó trong cuộc trò chuyện, mà việc này không được bắt đầu như vậy; ${never}`;
     case "browser-no-sites":
@@ -112,22 +126,22 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "unscoped-background":
       return `đã từ chối: việc không ai yêu cầu trong cuộc trò chuyện này phải nêu thư mục hoặc repository nó được động vào, mà việc này không nêu cái nào, nên ${never}`;
     case "root-not-owned":
-      return `đã từ chối: ${reason.path} không phải thư mục gốc mà node này quản lý, nên ${never}`;
+      return `đã từ chối: ${reason.path} không phải thư mục mà máy này cho Clark làm việc, nên ${never}`;
     case "data-class": {
       const what = reason.unread
         ? reason.checked === "model"
           ? `không đọc được thông tin model ${reason.model} được phép nhận loại dữ liệu nào`
-          : "không đọc được thông tin các model mà node này có thể dùng cho worker được phép nhận loại dữ liệu nào"
+          : "không đọc được thông tin các model mà máy này có thể dùng cho worker được phép nhận loại dữ liệu nào"
         : reason.checked === "model"
           ? `${reason.model} không được nhận dữ liệu ${reason.dataClass}`
-          : `${reason.model} không được nhận dữ liệu ${reason.dataClass}, và không model nào node này có thể dùng cho worker được nhận`;
+          : `${reason.model} không được nhận dữ liệu ${reason.dataClass}, và không model nào máy này có thể dùng cho worker được nhận`;
       const next = reason.unread
         ? `hãy chạy lại việc; nếu vẫn lặp lại, kiểm tra hồ sơ của model trong ${SETTINGS.vi}`
         : `hãy chọn một model được nhận dữ liệu ${reason.dataClass} (chẳng hạn một model chạy trên máy này), hoặc cho phép ${reason.dataClass} với model đó trong ${SETTINGS.vi}, rồi chạy lại việc`;
       return `đã từ chối: việc này mang dữ liệu ${reason.dataClass}, và ${what}; không có gì được gửi tới model và ${never}; ${next}`;
     }
     case "no-model":
-      return `đã từ chối: node này chưa cấu hình model nào để làm việc này; ${never} và chưa có gì được làm`;
+      return `đã từ chối: máy này chưa cài đặt model nào để làm việc này; ${never} và chưa có gì được làm`;
     case "model-not-chosen":
       return `đã từ chối: không chọn được model cho việc này (${quoted(reason.detail)}); ${never} và chưa có gì được làm`;
     case "model-no-tools":
@@ -135,17 +149,21 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "policy-denied":
       return `đã từ chối: ${policyRefusalText(reason.refusal, "vi")}`;
     case "no-worktree-place":
-      return `đã từ chối: node này không có chỗ cho worktree của việc, nên không thể làm việc trên một repository; ${never}`;
+      return `đã từ chối: máy này không có chỗ để giữ bản sao repository riêng cho việc, nên không thể làm việc trên một repository; ${never}`;
     case "draft-links-unverified":
       return "Chưa xác minh được liên kết Git trong thư mục làm việc mới. README vẫn nguyên vẹn. Hãy dùng git worktree list để kiểm tra trước khi khởi động lại vì Clark có thể dọn thư mục chưa có thay đổi.";
+    case "readme-draft-not-made":
+      return "đã từ chối: ảnh chỉ được thêm vào README trong một bản sao riêng, và Git không tạo được bản sao từ thư mục đó. Dự án chưa có gì thay đổi.";
     case "worktree-failed":
       return `đã từ chối: không chuẩn bị được worktree cho việc này (${quoted(reason.detail)}); ${never}`;
+    case "project-owner":
+      return projectOwnerText(reason, "vi");
     case "inputs-not-placed":
       return `đã từ chối: không dùng được các tệp gửi kèm việc này (${quoted(reason.detail)}); ${never}`;
     case "no-browser":
-      return `đã từ chối: node này không cấp trình duyệt cho việc nào; ${never}`;
+      return `đã từ chối: máy này không cấp trình duyệt cho việc nào; ${never}`;
     case "browser-policy-unknown":
-      return `đã từ chối: chính sách thực thi chưa được hỏi về việc này, vì node này không biết capability trình duyệt; ${never}`;
+      return `đã từ chối: chính sách thực thi chưa được hỏi về việc này, vì máy này chưa cài đặt trình duyệt cho việc; ${never}`;
     case "wall-clock":
       return `đã hết thời gian cho phép (${durationWords(reason.maxMs, "vi")}) trước khi worker xong; chưa có gì nó làm được xác minh; hãy tăng giới hạn của việc hoặc chạy lại`;
     case "stopped-during-run":
@@ -157,9 +175,11 @@ function dispatchRefusalVi(reason: DispatchRefusal): string {
     case "coding-agent":
       return codingAgentProblemText(reason, "vi");
     case "shutting-down":
-      return "node này đang tắt; việc chưa được chạy và có thể thử lại khi node chạy lại";
+      return "ClarkCant trên máy này đang tắt; việc chưa được chạy và có thể thử lại khi nó chạy lại";
+    case "restarted-while-waiting":
+      return "ClarkCant trên máy này khởi động lại khi việc còn đang chờ; việc chưa được chạy và bạn có thể yêu cầu lại";
     case "queue-full":
-      return `node này đã có ${String(reason.running)} worker đang chạy và ${String(reason.waiting)} việc đang chờ, là mức tối đa; việc chưa được chạy và có thể thử lại khi có một việc xong`;
+      return `máy này đã có ${String(reason.running)} worker đang chạy và ${String(reason.waiting)} việc đang chờ, là mức tối đa; việc chưa được chạy và có thể thử lại khi có một việc xong`;
   }
 }
 
@@ -169,8 +189,8 @@ function policyRefusalText(refusal: PolicyRefusal, locale: AppIntentLocale): str
   switch (refusal.code) {
     case "prohibited":
       return en
-        ? "this node refuses every effect, so no category is exempt"
-        : "node này chặn mọi thao tác có tác động, nên không loại nào được miễn";
+        ? "this machine refuses every effect, so no category is exempt"
+        : "máy này chặn mọi thao tác có tác động, nên không loại nào được miễn";
     case "rule": {
       const action = hostText(locale).approvals.effectCategory[refusal.category];
       return en
@@ -185,28 +205,28 @@ function policyRefusalText(refusal: PolicyRefusal, locale: AppIntentLocale): str
 }
 
 /** Where an effect stands, in words rather than its state name. */
-function effectStanding(effectId: string, state: string, locale: AppIntentLocale): string {
+function effectStanding(state: string, locale: AppIntentLocale): string {
   if (locale === "en") {
     switch (state) {
       case "prepared":
-        return `action ${effectId} is still being prepared`;
+        return "one of its actions is still being prepared";
       case "submitted":
-        return `action ${effectId} was sent but is not confirmed yet`;
+        return "one of its actions was sent but is not confirmed yet";
       case "unknown":
-        return `action ${effectId} has an unknown outcome`;
+        return "one of its actions has an unknown outcome";
       default:
-        return `action ${effectId} is still in the state ${quoted(state)}`;
+        return `one of its actions is still in the state ${quoted(state)}`;
     }
   }
   switch (state) {
     case "prepared":
-      return `thao tác ${effectId} vẫn đang được chuẩn bị`;
+      return "một thao tác của việc này vẫn đang được chuẩn bị";
     case "submitted":
-      return `thao tác ${effectId} đã được gửi đi nhưng chưa được xác nhận`;
+      return "một thao tác của việc này đã được gửi đi nhưng chưa được xác nhận";
     case "unknown":
-      return `thao tác ${effectId} vẫn chưa rõ kết quả`;
+      return "một thao tác của việc này vẫn chưa rõ kết quả";
     default:
-      return `thao tác ${effectId} vẫn ở trạng thái ${quoted(state)}`;
+      return `một thao tác của việc này vẫn ở trạng thái ${quoted(state)}`;
   }
 }
 
@@ -221,7 +241,7 @@ function gateText(gate: SuccessGateReason, locale: AppIntentLocale): string {
       case "contradicted":
         return `evidence contradicts the expected outcome: ${quoted(gate.summary)}`;
       case "effect-unsettled":
-        return `${effectStanding(gate.effectId, gate.state, "en")}; it has to be reconciled before success is reported`;
+        return `${effectStanding(gate.state, "en")}; it has to be reconciled before success is reported`;
     }
   }
   switch (gate.kind) {
@@ -232,7 +252,7 @@ function gateText(gate: SuccessGateReason, locale: AppIntentLocale): string {
     case "contradicted":
       return `bằng chứng trái với kết quả mong đợi: ${quoted(gate.summary)}`;
     case "effect-unsettled":
-      return `${effectStanding(gate.effectId, gate.state, "vi")}; cần đối chiếu nó trước khi báo thành công`;
+      return `${effectStanding(gate.state, "vi")}; cần đối chiếu nó trước khi báo thành công`;
   }
 }
 
@@ -260,8 +280,8 @@ export function settleReasonOwnerText(reason: TaskSettleReason, locale: AppInten
     }
     case "effect-unsettled":
       return en
-        ? `${effectStanding(reason.effectId, reason.state, "en")}; the outcome is undetermined and must be reconciled`
-        : `${effectStanding(reason.effectId, reason.state, "vi")}; kết quả chưa xác định và cần được đối chiếu`;
+        ? `${effectStanding(reason.state, "en")}; the outcome is undetermined and must be reconciled`
+        : `${effectStanding(reason.state, "vi")}; kết quả chưa xác định và cần được đối chiếu`;
     case "not-accepted": {
       const gate = gateText(reason.gate, locale);
       if (reason.runSummary === undefined) return gate;

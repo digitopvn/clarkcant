@@ -1,3 +1,5 @@
+import { posix } from "node:path";
+
 import { digestSchema, looksLikePathOrUrl, readmeGalleryLines, type Digest } from "@clarkcant/contracts";
 
 import { composeGalleryMarkdown } from "./gallery-markdown.ts";
@@ -7,10 +9,16 @@ import type { GalleryImage } from "./readme-gallery.ts";
 const localImage = /^!\[[^\][\\]*\]\((?:\.\/)?((?:(?:assets|docs(?:-[\w-]+)?|gallery|images|img|media|public|screenshots|static)\/){0,4})[\w-][\w.-]*\.(?:png|webp|jpe?g|gif|svg)\)$/i;
 const galleryTitle = /^(?:demo|gallery|screenshots?|ảnh chụp(?: màn hình)?|thư viện ảnh)$/iu;
 
-function placement(before: string) {
+/**
+ * Where new images go: the README's own gallery, else the section that holds `beside`, else a section of their own. A
+ * section is found again by its name, so one that shares it with another is not such a place.
+ */
+function placement(before: string, beside?: string) {
   const folders = new Set<string>();
   const galleries: { heading: string; folders: Set<string> }[] = [];
-  let section: Set<string> | undefined;
+  let section: { heading: string; folders: Set<string> } | undefined;
+  let holding: typeof section;
+  const named: string[] = [];
   const { lines, kinds } = readmeGalleryLines(before);
   for (const [index, raw] of lines.entries()) {
     if (kinds[index] !== "markdown") continue;
@@ -19,21 +27,24 @@ function placement(before: string) {
     if (title) {
       section = undefined;
       const heading = (title[2] ?? "").trim().replace(/[ \t]+/g, " ").replace(/ #+$/, "").normalize();
-      if (title[1] === "##" && galleryTitle.test(heading)) {
-        section = new Set<string>();
-        galleries.push({ heading, folders: section });
+      if (title[1] === "##" && heading) {
+        section = { heading, folders: new Set<string>() };
+        named.push(heading.toLowerCase());
+        if (galleryTitle.test(heading)) galleries.push(section);
       }
       continue;
     }
     if (/^(?: {4}|\t)/.test(line) || line.includes("`") || line.includes("<!--")) continue;
+    if (beside && line.split(/[^\w./-]+/).some((token) => posix.normalize(token) === beside)) holding ??= section;
     for (const cell of line.split("|")) {
       const folder = localImage.exec(cell.trim())?.[1];
       if (folder === undefined) continue;
       folders.add(folder);
-      section?.add(folder);
+      section?.folders.add(folder);
     }
   }
-  const gallery = galleries.length === 1 ? galleries[0] : galleries.find(({ heading }) => /^screenshots$/i.test(heading));
+  if (named.filter((heading) => heading === holding?.heading.toLowerCase()).length > 1) holding = undefined;
+  const gallery = (galleries.length === 1 ? galleries[0] : galleries.find(({ heading }) => /^screenshots$/i.test(heading))) ?? holding;
   const choices = gallery?.folders.size ? gallery.folders : folders;
   return { heading: gallery?.heading ?? "Screenshots", folder: choices.size === 1 ? [...choices][0] : "" };
 }
@@ -42,9 +53,11 @@ function placement(before: string) {
 export function planReadmeImages(
   before: string,
   sources: readonly { filename: string; digest: Digest; bytes: Uint8Array }[],
+  /** An image of the same request the README already shows. The new ones join its section, whatever that is called. */
+  beside?: string,
 ): { heading: string; images: GalleryImage[]; after: string } {
   if (new Set(sources.map((source) => source.digest)).size !== sources.length) throw new Error("Choose distinct images.");
-  const { heading, folder } = placement(before);
+  const { heading, folder } = placement(before, beside);
   const images = sources.map(({ filename, digest, bytes }, index) => {
     const name = looksLikePathOrUrl(filename) ? "" : filename.replace(/\.png$/i, "").normalize();
     const label = name.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)?.join(" ") ?? "";

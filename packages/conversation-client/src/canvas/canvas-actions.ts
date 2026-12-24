@@ -19,6 +19,7 @@ export function itemEntries(item: SceneItem, space: "map" | "list", { controller
   return [
     { id: "open", label: t("canvas.do.open"), run: () => controller.focus(itemId) },
     ...(chat === undefined ? [] : [{ id: "chat", label: t(item.target.kind === "conversation" ? "canvas.do.openConversation" : "canvas.do.openInChat"), run: chat }]),
+    { id: "note", label: t("canvas.do.noteBeside"), run: () => controller.addNote(itemId) },
     { id: "rename", label: t("canvas.do.rename"), run: () => controller.startRenaming({ kind: "item", id: itemId }) },
     ...(space === "list" && controller.neighbour(itemId, -1) !== undefined ? [{ id: "earlier", label: t("canvas.do.earlier"), run: () => void controller.swap(itemId, -1) }] : []),
     ...(space === "list" && controller.neighbour(itemId, 1) !== undefined ? [{ id: "later", label: t("canvas.do.later"), run: () => void controller.swap(itemId, 1) }] : []),

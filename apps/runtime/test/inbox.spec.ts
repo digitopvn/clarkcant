@@ -36,6 +36,7 @@ import {
   transaction,
 } from "@clarkcant/storage";
 
+import { AGENT_FILES_DIGEST } from "../src/coding-agents/agent-requests.ts";
 import { handleRequest, type GatewayDeps, type GatewayRequest, type GatewayResponse } from "../src/gateway.ts";
 import { QUESTION_TTL_MS, answerQuestion, createQuestion } from "../src/interactions.ts";
 import { hasPendingApproval, readInbox } from "../src/inbox.ts";
@@ -179,7 +180,7 @@ function chatter(conversationId: string, count: number) {
  * `waiting_approval` (the state `pendingTaskApprovals` requires before it offers one), and an approval bound to
  * it directly by `taskId` rather than through a card, which task approvals never have.
  */
-function raiseTaskApproval(conversationId: string) {
+function raiseTaskApproval(conversationId: string, asked: { digest?: (taskId: string) => string; description?: string } = {}) {
   const principal: Principal = { principalId: "user_inbox_test", kind: "user", nodeId: services.runtime.identity.nodeId as never };
   const taskDeps = { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => now as Instant, newId: services.conductor.newId };
   const task = createTask(taskDeps, { conversationId: conversationId as never, goal: "chạy lệnh git status", principal });
@@ -192,8 +193,8 @@ function raiseTaskApproval(conversationId: string) {
     { db: services.runtime.db, nodeId: services.runtime.identity.nodeId, now: () => now as never, newId: services.conductor.newId },
     {
       taskId: task.taskId,
-      operationDigest: `sha256:task-effect:${task.taskId}:demo.write@1`,
-      operationDescription: `Chạy lệnh trong ${dir}`,
+      operationDigest: asked.digest?.(task.taskId) ?? `sha256:task-effect:${task.taskId}:demo.write@1`,
+      operationDescription: asked.description ?? `Chạy lệnh trong ${dir}`,
       effectCategory: "local-write",
       ttlMs: 900_000,
     },
@@ -266,6 +267,19 @@ describe("what is waiting for the person", () => {
 
     const summary = inboxSummarySchema.parse((await request("GET", "/inbox/summary")).body);
     expect(summary).toEqual({ waiting: 1, unread: 0 });
+  });
+
+  it("says what of a question it does not carry, and nothing when it carries all of it", async () => {
+    const conversationId = await createConversation();
+    proposeCommand(conversationId, "git status");
+    proposeCommand(conversationId, `cat ${"x".repeat(2_000)}`);
+    raiseTaskApproval(conversationId);
+    raiseTaskApproval(conversationId, { description: "Ghi vào a.ts, b.ts và nhiều tệp khác…" });
+    // An agent that asks to write names the files; what goes into them is not in the question.
+    raiseTaskApproval(conversationId, { digest: (taskId) => `${AGENT_FILES_DIGEST}${taskId}` });
+    const { waiting } = await readInboxOverHttp();
+    const leftOut = waiting.map((item) => (item.kind === "command-approval" || item.kind === "task-approval" ? `${item.kind} ${item.leftOut ?? "whole"}` : item.kind));
+    expect(leftOut.toSorted()).toEqual(["command-approval command", "command-approval whole", "task-approval changes", "task-approval description", "task-approval whole"]);
   });
 
   it("finds the card although its turn stamped the message before the approval was requested", async () => {

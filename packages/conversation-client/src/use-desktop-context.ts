@@ -3,7 +3,7 @@ import { useCallback, useEffect, useState } from "react";
 import type { DesktopContextStatus } from "@clarkcant/contracts";
 
 import { desktopContextClient, type ContextRefusal, type DesktopContextClient } from "./desktop-context.ts";
-import { useLocale } from "./i18n/locale-context.tsx";
+import type { LocaleChoice } from "./i18n/locale.ts";
 
 export interface DesktopContextHandle {
   /** Missing in a browser and in an older shell. */
@@ -20,10 +20,10 @@ export interface DesktopContextHandle {
  * The desktop's status, kept as the shell reports it.
  *
  * Asked once, and again when the language changes: the status call is also what tells the main process which language its
- * dialogs are in. After that the shell says when something changed, so nothing here runs on a timer.
+ * dialogs are in. After that the shell says when something changed, so nothing here runs on a timer. The language is
+ * passed in because the conversation asks for this above the provider its children read theirs from.
  */
-export function useDesktopContext(): DesktopContextHandle {
-  const locale = useLocale();
+export function useDesktopContext(locale: LocaleChoice): DesktopContextHandle {
   const [client] = useState(() => desktopContextClient());
   const [status, setStatus] = useState<DesktopContextStatus | undefined>(undefined);
   const [problem, setProblem] = useState<ContextRefusal | undefined>(undefined);

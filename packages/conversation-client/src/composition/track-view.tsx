@@ -259,7 +259,7 @@ export function TrackView({ props, state, onAction, onStateChange }: RendererPro
         </div>
         {lanes.some(editable) && count > 0 && <p id={helpId} className="cc-field-help">{t(lanes.some((lane) => editable(lane) && lane.arrange === "packed") ? "composition.track.helpPacked" : "composition.track.help")} <span className="cc-keys-help">{t("composition.track.helpKeys")}</span></p>}
         {held !== undefined && host !== undefined && chosen !== undefined && (
-          <section className="cc-row-panel" data-track-selected={held.row.id} aria-label={rowLabel(held.table.spec, held.row)}>
+          <section className="cc-row-panel" data-track-selected={held.row.id} aria-label={rowLabel(held.table.spec, held.row, undefined, host.locale)}>
             <StaleNotes host={host} table={held.table} row={held.row} />
             <RowFields host={host} table={held.table} row={held.row} />
             {editable(chosen.lane) && (
@@ -276,7 +276,7 @@ export function TrackView({ props, state, onAction, onStateChange }: RendererPro
                   );
                 })}
                 <button type="button" className="cc-action" data-track-remove={held.row.id} onClick={(event) => { if (host.edit({ kind: "remove", table: held.table.key, row: held.row.id })) focusUndo(event.currentTarget); }}>
-                  {fillMessage(t("composition.row.remove"), { name: rowLabel(held.table.spec, held.row) })}
+                  {fillMessage(t("composition.row.remove"), { name: rowLabel(held.table.spec, held.row, undefined, host.locale) })}
                 </button>
               </div>
             )}

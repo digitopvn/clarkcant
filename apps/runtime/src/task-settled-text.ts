@@ -1,8 +1,9 @@
 import type { AppIntentLocale, DataClass } from "@clarkcant/contracts";
 import type { PolicyRefusal, TaskSettleReason } from "@clarkcant/core";
+import type { ForeignOwner } from "@clarkcant/project-work";
 
 import { type CodingAgentRefusal, codingAgentProblemMessage } from "./coding-agents/texts.ts";
-import { dispatchRefusalOwnerText, settleReasonOwnerText } from "./task-settled-owner-text.ts";
+import { dispatchRefusalOwnerText, settleReasonOwnerText, waitWords } from "./task-settled-owner-text.ts";
 import { dataClassTaskRefusal } from "./send-boundary.ts";
 
 /**
@@ -15,7 +16,8 @@ import { dataClassTaskRefusal } from "./send-boundary.ts";
  */
 export type DispatchRefusal =
   | { code: "stopped-before-start" }
-  | { code: "capability-busy"; capabilityRef: string; heldUntil?: string; detail?: string }
+  /** `waitedMs` is how long the task waited for its turn before it gave up. */
+  | { code: "capability-busy"; capabilityRef: string; heldUntil?: string; waitedMs?: number; detail?: string }
   | { code: "browser-not-asked" }
   | { code: "browser-no-sites" }
   | { code: "browser-sites-mismatch" }
@@ -30,6 +32,10 @@ export type DispatchRefusal =
   | { code: "draft-links-unverified" }
   | { code: "no-worktree-place" }
   | { code: "worktree-failed"; detail: string }
+  /** Git opens a project only for the user who owns it, and that is not the one this node runs as. */
+  | ({ code: "project-owner" } & ForeignOwner)
+  /** Pictures for a README go into a draft, and there is no checkout to draft in. */
+  | { code: "readme-draft-not-made" }
   /** The files that came with a task another node handed over could not be put where its worker finds them. */
   | { code: "inputs-not-placed"; detail: string }
   | { code: "no-browser" }
@@ -41,6 +47,8 @@ export type DispatchRefusal =
   /** A coding agent installed on this node: why it was not started, or did not finish. */
   | CodingAgentRefusal
   | { code: "shutting-down" }
+  /** The node went away while the task still waited for a place, so nothing of it ran. */
+  | { code: "restarted-while-waiting" }
   | { code: "queue-full"; running: number; waiting: number };
 
 /** Every reason a settled task's host-written message stands for: the conductor's, or this node's dispatcher's. */
@@ -56,7 +64,7 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
     case "stopped-before-start":
       return "stopped before a worker was started for it";
     case "capability-busy":
-      return `capability ${reason.capabilityRef} is busy on this node (${reason.heldUntil === undefined ? (reason.detail ?? "busy") : `held by another run until ${reason.heldUntil}`}); the task was not run and can be retried`;
+      return `capability ${reason.capabilityRef} is busy on this node (${reason.waitedMs !== undefined ? `other runs had it for the ${waitWords(reason.waitedMs, "en")} this task waited` : reason.heldUntil === undefined ? (reason.detail ?? "busy") : `held by another run until ${reason.heldUntil}`}); the task was not run and can be retried`;
     case "browser-not-asked":
       return `refused: a browser task acts only for a person who asked for it in the conversation, and this one was not started that way; ${never}`;
     case "browser-no-sites":
@@ -84,8 +92,12 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return `refused: this node keeps no place for task worktrees, so a repository cannot be worked on; ${never}`;
     case "draft-links-unverified":
       return "Git links could not be verified in the new checkout. No README edit was made.";
+    case "readme-draft-not-made":
+      return "refused: a README gets pictures only in a separate checkout, and Git could not make one of that folder. Nothing in the project was changed.";
     case "worktree-failed":
       return `refused: ${reason.detail}; ${never}`;
+    case "project-owner":
+      return `refused: Git does not open ${reason.path} here, because it belongs to another user (${String(reason.owner)}) than the one this node runs as (${String(reason.user)}); ${never}`;
     case "inputs-not-placed":
       return `refused: the files sent with the task could not be used (${reason.detail}); ${never}`;
     case "no-browser":
@@ -104,6 +116,8 @@ export function dispatchRefusalMessage(reason: DispatchRefusal): string {
       return codingAgentProblemMessage(reason);
     case "shutting-down":
       return "this node is shutting down; the task was not run and can be retried once the node is back";
+    case "restarted-while-waiting":
+      return "this node restarted while the task was still waiting; the task was not run and can be retried";
     case "queue-full":
       return `this node already has ${String(reason.running)} task workers running and ${String(reason.waiting)} waiting, which is its limit; the task was not run and can be retried once one finishes`;
   }

@@ -17,7 +17,8 @@
   },
   "scripts": {
     "start": "electron .",
-    "smoke": "electron . --smoke-test"
+    "smoke": "electron . --smoke-test",
+    "smoke:scales": "node test/smoke-at-scales.mjs"
   },
   "dependencies": {
     "@clarkcant/conversation-client": "workspace:*",

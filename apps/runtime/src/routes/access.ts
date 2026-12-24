@@ -53,6 +53,7 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/peers/readiness",
     "/peers/tasks",
     "/peers/scene-items",
+    "/peers/ended",
     // A signature over the delivery.
     "/signals/github",
     "/signals/webhook",
@@ -130,6 +131,8 @@ export const ROUTE_ACCESS: readonly RouteRule[] = [
     "/widget-dev",
     "/work",
     "/workspace",
+    // Which of the person's screens are open, and which has the microphone. A signed-in browser is one of them.
+    "/workspace/screens",
   ),
 ];
 

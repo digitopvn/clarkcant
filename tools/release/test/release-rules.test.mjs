@@ -98,7 +98,8 @@ test("a revert inside the same range cancels the reverted commit", async () => {
 });
 
 test("main is stable, dev is the beta prerelease channel, tags are v<version>", () => {
-  assert.deepEqual(BRANCHES, [{ name: "main" }, { name: "dev", channel: "beta", prerelease: "beta" }]);
+  // No semantic-release channel on dev: it would need a git note beside every beta tag (release-config.mjs says why).
+  assert.deepEqual(BRANCHES, [{ name: "main" }, { name: "dev", channel: false, prerelease: "beta" }]);
   assert.equal(TAG_FORMAT, "v${version}");
 });
 

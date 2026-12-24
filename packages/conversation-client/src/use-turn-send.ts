@@ -16,8 +16,9 @@ import { applyLiveEvent, type LiveSegment } from "./live-reply.ts";
 import { followsAfterScroll, reportScroll, stillFollowsBottom, type ScrollReport } from "./follow-bottom.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { runAppIntentAtOnce, typedCommandRunAtOnce } from "./app-intents.ts";
-import { WEB_SESSION_ERRORS, type AppIntentDecision, type ComposerReference, type WebsiteReview, type WebsiteShotEdit, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
+import { ATTACHMENT_LIMITS, TURN_SCENE_VERSION, WEB_SESSION_ERRORS, type AppIntentDecision, type ComposerReference, type TurnSceneSent, type WebsiteReview, type WebsiteShotEdit, parseSlashCommand, websiteReviewIntent, websiteShotEditIntent } from "@clarkcant/contracts";
 import type { MessageKey } from "./i18n/messages.ts";
+import type { TurnScreen } from "./workspace/turn-screen.ts";
 
 /** The node's own sentence for a refused send; the code in front of it belongs in a log, not the status line. */
 function sendFailure(cause: unknown, t: (key: MessageKey) => string): string {
@@ -91,6 +92,8 @@ export interface SendOptions {
 
 export interface TurnSendDeps {
   client: GatewayClient;
+  /** What this page shows, for a message whose words point at something on it. */
+  turnScreen?: TurnScreen;
   conversationId: string | undefined;
   setConversationId: (id: string | undefined) => void;
   onConversationReady: ((conversationId: string) => void) | undefined;
@@ -109,6 +112,10 @@ export interface TurnSendDeps {
    * sent from a suggestion chip or a card never picks up a reference that belongs to the draft.
    */
   chosenReferences: readonly ChosenReference[];
+  /** The mini-app open or selected when the message is sent, which "save this as a tool" is about. */
+  openMiniApp?: () => string | undefined;
+  /** How many things the context tray holds, so "bỏ ảnh thứ hai" is read as about the tray only while it holds some. */
+  trayItems?: () => number;
   /** A send the node accepted used them up; a refused one keeps them, with the draft, for the next try. */
   onReferencesSent: () => void;
   beginHeroExit: () => void;
@@ -151,6 +158,7 @@ export interface TurnSendDeps {
  */
 export function useTurnSend({
   client,
+  turnScreen,
   conversationId,
   setConversationId,
   onConversationReady,
@@ -163,6 +171,8 @@ export function useTurnSend({
   readChips,
   carryChips,
   chosenReferences,
+  openMiniApp,
+  trayItems,
   onReferencesSent,
   beginHeroExit,
   resetHero,
@@ -302,7 +312,7 @@ export function useTurnSend({
         if (atOnce !== undefined) {
           const left = conversationId;
           void runAppIntentAtOnce(atOnce, {
-            ask: () => client.sendAppIntent({ text: trimmed, source: "chat", conversationId }),
+            ask: () => client.sendAppIntent({ text: trimmed, source: "chat", conversationId, trayItems: trayItems?.() }),
             run: runIntent,
             onRecorded: (decision) => onNotice(decision.readBack),
             onUnrecorded: () => onNotice(t("intents.newConversationKeptReplying")),
@@ -317,7 +327,7 @@ export function useTurnSend({
         }
         const sameTurn = watchNewStart();
         const decision = await client
-          .sendAppIntent({ text: trimmed, source: "chat", conversationId })
+          .sendAppIntent({ text: trimmed, source: "chat", conversationId, trayItems: trayItems?.() })
           .catch(() => undefined);
         // The decision belongs to the turn that requested it, including its draft and notices.
         if (!sameTurn()) return;
@@ -364,6 +374,8 @@ export function useTurnSend({
       // Capture before clearing the draft or following the new message moves the review off screen.
       const websiteReview = options.readWebsiteReview && conversationId && (standalone || !chips.length)
         && typeof websiteReviewIntent(trimmed) === "object" ? options.readWebsiteReview() : undefined;
+      // The same moment, for the same reason: "cái bên trái" is about the screen the message is sent from.
+      const pointing = standalone ? undefined : turnScreen?.forMessage(trimmed);
       setBusy(true);
       setError(undefined);
       startMark.current += 1;
@@ -397,10 +409,16 @@ export function useTurnSend({
           setConversationId(target);
           onConversationReady?.(target);
         }
+        // "Đây là ảnh vừa chụp" with a picture on the message is about that one, so none is looked for.
+        const taken = pointing?.captures === undefined || attachmentIds.length > 0 ? undefined : await turnScreen?.captures(target, pointing.captures, pointing.about);
+        if (sessionGeneration.current !== generation) return;
         await client.streamMessage(
           target,
           trimmed,
           {
+            onTargets: (marks) => {
+              if (sessionGeneration.current === generation) turnScreen?.show(marks);
+            },
             onEvent: (event) => {
               // An action Clark asked a widget on this page to perform: handed to its mounted frame, and what the frame
               // answered is reported back, because the node is waiting to tell Clark. Not a transcript segment either.
@@ -436,8 +454,11 @@ export function useTurnSend({
             },
           },
           {
-            ...(options.demo === undefined ? {} : { demo: options.demo }), attachmentIds, references: [...references],
-            ...(websiteReview?.conversationId === target ? { websiteReview } : {}),
+            ...(options.demo === undefined ? {} : { demo: options.demo }), references: [...references],
+            // Pictures that may be the ones meant are only asked about: the message does not carry them.
+            attachmentIds: [...attachmentIds, ...(taken?.refused === null ? taken.attachmentIds : [])].slice(0, ATTACHMENT_LIMITS.maxPerMessage),
+            ...(pointing && { turnScene: { version: TURN_SCENE_VERSION, snapshot: pointing.snapshot, captures: taken?.refused ?? null, ...(taken?.refused === "unsure" && { candidates: taken.attachmentIds as NonNullable<TurnSceneSent["candidates"]> }) } }),
+            ...(websiteReview?.conversationId === target ? { websiteReview } : {}), openMiniApp: openMiniApp?.(), trayItems: trayItems?.(),
           },
         );
         // Cleared only after the send succeeded: a failed send leaves the chips stored on the node,
@@ -504,6 +525,8 @@ export function useTurnSend({
       onNotice,
       onReferencesSent,
       onSendFailed,
+      openMiniApp,
+      trayItems,
       readChips,
       readDraft,
       resetHero,
@@ -512,6 +535,7 @@ export function useTurnSend({
       runIntent,
       t,
       timeline,
+      turnScreen,
       watchNewStart,
     ],
   );

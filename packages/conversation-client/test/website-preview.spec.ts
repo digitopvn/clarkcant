@@ -828,6 +828,16 @@ describe("reviewing a homepage and guide", () => {
     expect(websiteShotReceipt([], files)).toBe("declined");
   });
 
+  it("counts a pair that waits in the browser for the person to agree to the upload as attached", () => {
+    const files = [new File([png], "website-homepage.png"), new File([guidePng], "website-guide.png")];
+    const waiting: AttachmentChip[] = files.map((file, index) => ({
+      id: `chip_${index}`, filename: file.name, mime: "image/png", sizeBytes: file.size, localImage: file, state: "local",
+    }));
+    expect(websiteShotReceipt(waiting, files)).toBe("draft");
+    expect(websiteShotReceipt(attachmentReducer(waiting, { type: "remove", id: "chip_0" }), files)).toBe("partial");
+    expect(websiteShotReceipt([], files)).toBe("declined");
+  });
+
   it("ignores bytes arriving after a review was closed during a recheck", async () => {
     const { requests, draw } = page();
     const actions = draw(pair).actions!;

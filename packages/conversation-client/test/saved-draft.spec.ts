@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import type { AttachmentChip } from "../src/attachments.ts";
-import { forgetSavedDraft, readSavedDraft, rememberedChips, saveDraft } from "../src/saved-draft.ts";
+import { readSavedDraft, rememberedChips, saveDraft } from "../src/saved-draft.ts";
 
 /** The message being written, through a reload or a sign-in. */
 
@@ -43,6 +43,12 @@ describe("a message kept while it is written", () => {
     ]);
   });
 
+  it("keeps a pin, so a file kept for every message is still kept after the page reloads", () => {
+    const { storage } = tab();
+    saveDraft({ conversationId: "conv_1", text: "", chips: [{ ...STORED, pinned: true }, { ...LOCAL, pinned: false }] }, storage);
+    expect(rememberedChips(readSavedDraft("conv_1", storage)).map(({ pinned }) => pinned)).toEqual([true, undefined]);
+  });
+
   it("keeps none of a file's contents, and nothing that looks like where it was", () => {
     const { storage, kept } = tab();
     saveDraft({ conversationId: "conv_1", text: "x", chips: [LOCAL] }, storage);
@@ -59,13 +65,10 @@ describe("a message kept while it is written", () => {
     expect(readSavedDraft(undefined, storage)?.text).toBe("chưa có cuộc trò chuyện");
   });
 
-  it("goes when the composer is empty and when the browser's access is taken away", () => {
+  it("goes when the composer is empty", () => {
     const { storage, kept } = tab();
     saveDraft({ conversationId: "conv_1", text: "x", chips: [] }, storage);
     saveDraft({ conversationId: "conv_1", text: "", chips: [{ ...LOCAL, state: "failed", reason: "too large" }] }, storage);
-    expect(kept.size).toBe(0);
-    saveDraft({ conversationId: "conv_1", text: "x", chips: [] }, storage);
-    forgetSavedDraft(storage);
     expect(kept.size).toBe(0);
   });
 

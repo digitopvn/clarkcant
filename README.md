@@ -81,7 +81,8 @@ These are exercised by tests in this repository, not described in prose:
   uses. `POST /stop` kills every worker still running. (`apps/runtime/src/task-dispatch.ts`,
   `apps/runtime/src/worker-process.ts`)
 - **Verifiable backups.** SQLite `VACUUM INTO`, integrity and foreign-key checks, row-count
-  comparison, and a refusal to restore a backup taken by a newer schema.
+  comparison. A restored copy is judged when the node opens it: an older one is brought up to
+  date, and one a newer version of Clark changed is refused and left as it was.
 - **Open interfaces.** Third-party apps and AI tools reach the same gateway, under the same
   token, over REST (OpenAPI 3.1 at `/openapi.json`), SSE streaming, MCP (`POST /mcp`, and
   stdio through `clarkcant mcp`), a JSON WebSocket (`/ws`) and the `clarkcant` CLI. There is

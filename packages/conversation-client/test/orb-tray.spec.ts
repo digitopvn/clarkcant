@@ -1,0 +1,144 @@
+import type { DesktopContextRef } from "@clarkcant/contracts";
+import { describe, expect, it } from "vitest";
+
+import type { TimelineMessage } from "../src/api.ts";
+import { attachmentReducer, type AttachmentChip } from "../src/attachments.ts";
+import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
+import { MESSAGES_ORB_TRAY_EN, MESSAGES_ORB_TRAY_VI } from "../src/i18n/messages-orb-tray.ts";
+import { orbAnswer } from "../src/orb-tray/orb-answer.tsx";
+import { rememberTray, rowsMeant, rowsWhenSaid, sourceApps, trayRows, type DrawnTray } from "../src/orb-tray/tray-rows.ts";
+
+const chip = (id: string, over: Partial<AttachmentChip> = {}): AttachmentChip => ({ id, filename: `${id}.png`, mime: "image/png", sizeBytes: 10, state: "ready", attachmentId: `att_${id}`, ...over });
+const ref = (handle: string, over: object = {}): DesktopContextRef =>
+  ({ handle, kind: "file", label: `${handle}.png`, mimeType: "image/png", source: { app: "Files" }, sizeBytes: 10, ...over }) as unknown as DesktopContextRef;
+
+describe("what the tray holds", () => {
+  it("counts what is attached before what is only suggested, and a thing being attached once", () => {
+    const rows = trayRows([chip("a", { source: { way: "desktop", app: "Files", handle: "h1" }, state: "checking" }), chip("b")], [ref("h1"), ref("h2")]);
+    expect(rows.map(({ state, key }) => [state, key])).toEqual([["attached", "a"], ["attached", "b"], ["suggested", "h2"]]);
+  });
+
+  it("keeps a thing whose copy failed as a suggestion to try again, and does not list the failed copy beside it", () => {
+    const failed = chip("a", { source: { way: "desktop", handle: "h1" }, state: "failed", reason: "full" });
+    expect(trayRows([failed], [ref("h1")]).map(({ key }) => key)).toEqual(["h1"]);
+    expect(trayRows([failed], []).map(({ key }) => key)).toEqual(["a"]);
+  });
+
+  it("takes the number on a thing for the thing, and never guesses when the words can mean two", () => {
+    const rows = trayRows([chip("text", { mime: "text/plain" }), chip("a"), chip("b")], [ref("h1")]);
+    const meant = (command: Parameters<typeof rowsMeant>[1], among = rows) => rowsMeant(among, command).map(({ key }) => key);
+    expect(meant({ trayPosition: 2, trayThing: "item" })).toEqual(["a"]);
+    expect(meant({ trayPosition: -1 })).toEqual(["h1"]);
+    expect(meant({ trayPosition: 9 })).toEqual([]);
+    expect(meant({})).toEqual([]);
+    expect(meant({}, rows.slice(0, 1))).toEqual(["text"]);
+    // "Picture 2" is the one with a 2 on it.
+    expect(meant({ trayPosition: 2, trayThing: "picture", trayNumbered: true })).toEqual(["a"]);
+    // "The second picture" is that one or the second of the pictures.
+    expect(meant({ trayPosition: 2, trayThing: "picture" })).toEqual(["a", "b"]);
+    // "Picture 1" has a 1 on a text beside it: the text, or the first of the pictures.
+    expect(meant({ trayPosition: 1, trayThing: "picture", trayNumbered: true })).toEqual(["text", "a"]);
+    // "The first picture" is no text.
+    expect(meant({ trayPosition: 1, trayThing: "picture" })).toEqual(["a"]);
+    expect(meant({ trayPosition: -1, trayThing: "picture" })).toEqual(["h1"]);
+    // One thing it can be is not a guess, and pictures alone are counted as they are numbered.
+    expect(meant({ trayPosition: 2, trayThing: "picture", trayNumbered: true }, trayRows([chip("a"), chip("pdf", { mime: "application/pdf" })], []))).toEqual(["pdf"]);
+    expect(meant({ trayPosition: 2, trayThing: "picture" }, trayRows([chip("a"), chip("b")], []))).toEqual(["b"]);
+    expect(meant({ trayPosition: 2, trayThing: "picture" }, trayRows([chip("a"), chip("pdf", { mime: "application/pdf" })], []))).toEqual([]);
+  });
+
+  it("does not count or number files that were refused in a crowd", () => {
+    const refused = Array.from({ length: 200 }, (_, index) => chip(`no${String(index)}`, { state: "failed", reason: "type" }));
+    expect(trayRows([...refused, chip("a")], [ref("h1")]).map(({ key }) => key)).toEqual(["a", "h1"]);
+  });
+
+  it("names each application once", () => {
+    expect(sourceApps(trayRows([chip("a", { source: { way: "desktop", app: "Files" } }), chip("b")], [ref("h1"), ref("h2", { source: { app: "Editor" } })]))).toEqual(["Files", "Editor"]);
+  });
+});
+
+describe("the tray a sentence is about", () => {
+  const at = (drawn: readonly DrawnTray[], now: DrawnTray["rows"], when: number | undefined) =>
+    rowsWhenSaid(drawn, now, when).map(({ then, now: row }) => [then.key, row?.key]);
+
+  it("is the one that was drawn when it began, with nothing moved up into a gone thing's place", () => {
+    const before = trayRows([], [ref("h1"), ref("h2"), ref("h3")]);
+    const after = trayRows([], [ref("h2"), ref("h3"), ref("h4")]);
+    const drawn = rememberTray(rememberTray([], { at: 1_000, rows: before }), { at: 3_000, rows: after });
+    expect(at(drawn, after, 2_000)).toEqual([["h1", undefined], ["h2", "h2"], ["h3", "h3"]]);
+    expect(at(drawn, after, 3_500)).toEqual([["h2", "h2"], ["h3", "h3"], ["h4", "h4"]]);
+    expect(at(drawn, after, undefined)).toEqual([["h2", "h2"], ["h3", "h3"], ["h4", "h4"]]);
+  });
+
+  it("knows a thing that has been attached since as the same thing", () => {
+    const before = trayRows([], [ref("h1"), ref("h2")]);
+    const after = trayRows([chip("b", { source: { way: "desktop", handle: "h2" } })], [ref("h1")]);
+    const drawn = rememberTray(rememberTray([], { at: 0, rows: before }), { at: 10, rows: after });
+    expect(at(drawn, after, 5)).toEqual([["h1", "h1"], ["h2", "b"]]);
+  });
+
+  it("is remembered only for as long as a sentence takes", () => {
+    const one = trayRows([], [ref("h1")]);
+    let drawn = rememberTray([], { at: 0, rows: [] });
+    drawn = rememberTray(drawn, { at: 1_000, rows: one });
+    expect(rememberTray(drawn, { at: 2_000, rows: one })).toEqual(drawn);
+    drawn = rememberTray(drawn, { at: 60_000, rows: [] });
+    expect(drawn.map(({ at: when }) => when)).toEqual([1_000, 60_000]);
+  });
+});
+
+describe("a pinned file", () => {
+  it("stays for the next message when the one that carried it is sent, and goes once it is unpinned", () => {
+    const pinned = attachmentReducer([chip("a"), chip("b")], { type: "pin", ids: ["a"], pinned: true });
+    const sent = attachmentReducer(pinned, { type: "sent", chipIds: ["a", "b"] });
+    expect(sent.map(({ id }) => id)).toEqual(["a"]);
+    const unpinned = attachmentReducer(sent, { type: "pin", ids: ["a"], pinned: false });
+    expect(attachmentReducer(unpinned, { type: "sent", chipIds: ["a"] })).toEqual([]);
+  });
+});
+
+describe("a tray command", () => {
+  const decision = (intent: object) => ({ kind: "intent", readBack: "Đang bỏ", intent }) as never;
+
+  it("reaches the one tray with the place it named, and says what the tray answered", async () => {
+    const asked: unknown[] = [];
+    const host = { tray: async (command: unknown) => (asked.push(command), "Đã bỏ") } as unknown as AppIntentHost;
+    expect(await runAppIntent(decision({ kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }), host)).toEqual({ ran: true, say: "Đã bỏ" });
+    expect(asked).toEqual([{ kind: "tray.remove", trayPosition: 2, trayThing: "picture", trayNumbered: true }]);
+  });
+
+  it("is refused in words where there is no tray, and when an agent asks", async () => {
+    expect((await runAppIntent(decision({ kind: "tray.clear" }), {} as AppIntentHost)).ran).toBe(false);
+    const host = { tray: () => "never" } as unknown as AppIntentHost;
+    const answer = await runAppIntent({ ...(decision({ kind: "tray.attach" }) as object), controlId: "ctl_1" } as never, host);
+    expect(answer.ran).toBe(false);
+  });
+});
+
+describe("what the Orb shows of an answer", () => {
+  const message = (messageId: string, role: TimelineMessage["role"], ...blocks: Record<string, unknown>[]): TimelineMessage => ({ messageId, role, blocks, createdAt: "" });
+  const question = (questionId: string) => ({ type: "question-card", questionId });
+
+  it("is the newest card since it was opened, without the words already in the caption", () => {
+    const messages = [message("m1", "assistant", question("q1")), message("m2", "user", { type: "text" }), message("m3", "assistant", { type: "text" }, question("q2"))];
+    expect(orbAnswer(messages, "m1", [])).toMatchObject({ messageId: "m3", blocks: [question("q2")] });
+  });
+
+  it("is an older question only while the conversation still waits on it", () => {
+    const messages = [message("m1", "assistant", question("q1"))];
+    expect(orbAnswer(messages, "m1", [])?.messageId).toBe("m1");
+    expect(orbAnswer(messages, "m1", ["q1"])).toBeUndefined();
+    expect(orbAnswer([...messages, message("m2", "user", { type: "text" })], "m2", [])).toBeUndefined();
+  });
+
+  it("leaves a mini-app to the chat and the canvas", () => {
+    expect(orbAnswer([message("m1", "assistant", { type: "surface" })], undefined, [])).toBeUndefined();
+  });
+});
+
+it("has the same words to fill in, in both languages", () => {
+  const slots = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((found) => found[1]).sort();
+  for (const key of Object.keys(MESSAGES_ORB_TRAY_VI) as (keyof typeof MESSAGES_ORB_TRAY_VI)[]) {
+    expect(slots(MESSAGES_ORB_TRAY_EN[key]), key).toEqual(slots(MESSAGES_ORB_TRAY_VI[key]));
+  }
+});

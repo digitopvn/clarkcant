@@ -3,8 +3,9 @@
 > English (default) · [Tiếng Việt](release-signing.vi.md)
 
 What a maintainer prepares so ClarkCant releases can be signed on Windows, macOS and Linux. **No signing stage exists in
-CI yet.** `.github/workflows/release.yml` only plans and verifies ([releases](releases.md)). This guide records what the
-signing stages will need, so credentials can be enrolled and tested before those stages land.
+CI yet.** `.github/workflows/release.yml` plans, verifies and, on `dev`, publishes a beta as source only, with nothing to
+sign ([releases](releases.md)). This guide records what the signing stages will need, so credentials can be enrolled and
+tested before those stages land.
 
 Every value below is a placeholder written as `<LIKE_THIS>`. Never paste a real credential into an issue, a pull
 request, a commit, a log or a chat. Store credentials only as GitHub environment secrets.

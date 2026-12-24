@@ -13,7 +13,6 @@ export const DESKTOP_CONTEXT_CSS = `
 }
 .cc-desk-bar, .cc-desk-actions, .cc-desk-targets { display: flex; flex-wrap: wrap; align-items: center; gap: var(--cc-space-sm); }
 .cc-desk-bar > [role="status"] { color: var(--cc-text-muted); font-size: var(--cc-text-label); }
-.cc-desk .cc-action[data-tone="danger"] { border-color: var(--cc-danger); color: var(--cc-danger); }
 .cc-desk .cc-panel-note { margin: 0; }
 /* Not done is not broken: the warning colour, as for a file the composer could not take. */
 .cc-desk-refusal { margin: var(--cc-space-xs) 0 0; color: var(--cc-warning); font-size: var(--cc-text-label); }
@@ -45,5 +44,56 @@ pre.cc-desk-preview { padding: var(--cc-space-sm); overflow: auto; white-space: 
 .cc-desk-capabilities .cc-panel-note { display: block; margin: 0; }
 .cc-desk-excluded > li { display: flex; align-items: center; justify-content: space-between; gap: var(--cc-space-sm); padding: var(--cc-space-xxs) 0; }
 @media (pointer: coarse) { .cc-desk-latest input { min-height: 44px; } }
+
+/*
+ * The same tray under the Orb. What goes with the message has a solid edge and what was only brought in a dashed one; the
+ * words in the row say the same, so neither colour nor outline is the only thing that does.
+ */
+.cc-orb-tray-wrap { display: flex; flex-direction: column; align-items: center; gap: var(--cc-space-sm); width: min(100%, 40rem); }
+.cc-voice-body:has(.cc-orb-tray-wrap) { justify-content: safe center; }
+.cc-desk.cc-orb-tray {
+  width: 100%; padding: var(--cc-space-md); text-align: start;
+  background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-card);
+}
+.cc-orb-tray-heading { flex: 1 1 auto; margin: 0; font-size: var(--cc-text-body-sm); font-weight: 600; }
+.cc-orb-tray .cc-desk-items { display: flex; flex-direction: column; gap: var(--cc-space-xs); margin-top: var(--cc-space-sm); max-height: max(120px, 30vh); overflow: auto; overscroll-behavior: contain; }
+.cc-orb-tray .cc-desk-items > li {
+  padding: var(--cc-space-xs) var(--cc-space-sm); border: 1px solid var(--cc-border-strong, var(--cc-border)); border-radius: var(--cc-radius-button);
+  background: var(--cc-window);
+}
+.cc-orb-tray .cc-desk-items > li[data-tray-row="suggested"] { border: 1px dashed color-mix(in srgb, var(--cc-text-muted) 60%, transparent); background: transparent; }
+.cc-orb-tray li[data-tray-row="attached"] .cc-tray-state { color: var(--cc-text); }
+.cc-orb-tray li[data-tray-pinned] .cc-tray-state { font-weight: 600; }
+.cc-orb-tray .cc-desk-actions { margin-top: var(--cc-space-sm); }
+.cc-orb-tray > .cc-panel-note { margin-top: var(--cc-space-sm); }
+/* The next step stays in sight when the list and the Orb are taller than the window. */
+.cc-orb-tray-talk { position: sticky; bottom: var(--cc-space-sm); width: 100%; margin-top: var(--cc-space-sm); justify-content: center; box-shadow: 0 0 0 var(--cc-space-sm) var(--cc-elevated); }
+.cc-orb-tray-ways { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--cc-space-sm); font-size: var(--cc-text-label); color: var(--cc-text-muted); }
+.cc-orb-tray-add {
+  min-height: 32px; padding: 0 var(--cc-space-sm); font: inherit; color: var(--cc-text-muted);
+  background: none; border: 0; border-radius: var(--cc-radius-button); text-decoration: underline; text-underline-offset: 3px; cursor: pointer;
+}
+.cc-orb-tray-add:hover { color: var(--cc-text); }
+.cc-orb-tray-add:focus-visible { outline: 2px solid var(--cc-focus); outline-offset: 2px; }
+.cc-orb-tray-wrap > .cc-desk-panel { width: 100%; box-sizing: border-box; margin-top: 0; text-align: start; font-size: var(--cc-text-body-sm); }
+.cc-orb-tray-wrap > .cc-desk-panel .cc-panel-note { margin: 0; }
+/* The Orb gives way to what it is about, and stays the one thing it is. */
+.cc-voice-body:has([data-orb-tray]) .cc-voice-orb { zoom: .58; }
+.cc-voice-body:has(.cc-voice-answer) .cc-voice-orb { zoom: .42; }
+/* A short window gives its height to the rows, and the next step rests on its edge instead of over a row. */
+@media (max-height: 640px) {
+  .cc-voice-body:has([data-orb-tray]) { padding-block: var(--cc-space-sm) 0; gap: var(--cc-space-sm); }
+  .cc-voice-body:has([data-orb-tray]) .cc-voice-orb { zoom: .42; }
+}
+.cc-voice-trouble { display: flex; flex-direction: column; align-items: center; gap: var(--cc-space-sm); }
+/* One next step at a time: while it cannot listen, that is the one the reason offers. */
+.cc-voice-body:has(.cc-voice-trouble) .cc-orb-tray-talk { display: none; }
+.cc-voice-answer { width: min(100%, 40rem); text-align: start; }
+.cc-voice-speaker::before, .cc-voice-tray-count::before { content: "·"; margin-inline-end: var(--cc-space-xs); }
+@media (pointer: coarse) { .cc-orb-tray-add { min-height: 44px; } }
+@media (max-width: 540px) {
+  .cc-desk.cc-orb-tray { padding: var(--cc-space-sm); }
+  .cc-orb-tray .cc-desk-name { flex-basis: 60%; }
+}
 }
 `;
