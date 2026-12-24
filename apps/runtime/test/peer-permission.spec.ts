@@ -80,6 +80,19 @@ describe("letting another machine run work here", () => {
     expect(noticeText("en").peerTurnedDown.reasons.PEER_NOT_ALLOWED.next).toContain("tell Clark on that device to let this machine run work there");
   });
 
+  it("waits for both screens to confirm, and a machine that only this one confirmed is said to need the other", async () => {
+    const home = await nodes.start("Máy bàn");
+    const studio = await nodes.start("Mac Studio");
+    await pair(home, studio, { advertise: true });
+    studio.services.runtime.db.prepare("UPDATE peers SET trusted_at = NULL").run();
+    const task = { conversationId: await conversation(home, "Việc xa"), goal: "Tóm tắt log", node: "Mac Studio", resources: [{ kind: "folder", path: studio.root, access: "write" }] };
+
+    const refused = await home.ask("POST", "/mesh/tasks", task);
+    expect(refused).toMatchObject({ status: 409, body: { code: "NODE_UNKNOWN" } });
+    expect(refused.body["message"]).toContain("Mở Cài đặt, mục Thiết bị trên cả hai máy: xác nhận ở máy còn đang chờ, hoặc ghép lại.");
+    expect(meshTexts("en").rejected("NODE_UNKNOWN", "Mac Studio", false)).toContain("Open Settings, Devices on both computers: confirm on the one still waiting, or pair them again.");
+  }, 60_000);
+
   it("is on the screen of the machine that gave it, until it is withdrawn or the pairing ends", async () => {
     const home = await nodes.start("Máy bàn");
     const studio = await nodes.start("Mac Studio");

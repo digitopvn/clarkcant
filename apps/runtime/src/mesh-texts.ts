@@ -121,7 +121,7 @@ const VI: MeshTexts = {
     const it = here ? "Máy này" : label;
     switch (code) {
       case "NODE_UNKNOWN":
-        return `${it} chưa được ghép với máy này.`;
+        return `${it} chưa được ghép với máy này. Mở Cài đặt, mục Thiết bị trên cả hai máy: xác nhận ở máy còn đang chờ, hoặc ghép lại.`;
       case "NOT_ALLOWED":
         return `Chủ của ${label} chưa cho phép máy này giao việc sang đó. ${VI_ALLOW(label)}`;
       case "GRANT_REVOKED":
@@ -273,7 +273,7 @@ const EN: MeshTexts = {
     const it = here ? "This machine" : label;
     switch (code) {
       case "NODE_UNKNOWN":
-        return `${it} is not paired with this machine.`;
+        return `${it} is not paired with this machine. Open Settings, Devices on both computers: confirm on the one still waiting, or pair them again.`;
       case "NOT_ALLOWED":
         return `The owner of ${label} has not allowed this machine to hand it work. ${EN_ALLOW(label)}`;
       case "GRANT_REVOKED":
