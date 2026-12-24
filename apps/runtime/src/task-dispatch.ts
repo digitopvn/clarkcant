@@ -73,6 +73,7 @@ import type { CommandToolDeps } from "./node-tools.ts";
 import { containingRoot, ownedResources } from "./preflight.ts";
 import { isScheduledProject, scheduledCheckout, scheduledProjectWait, type ScheduledWait } from "./scheduled-project.ts";
 import { isSymbolEditTask, validSymbolEdit } from "./symbol-edit-scope.ts";
+import { README_DRAFT_FAILURES } from "./readme-draft-failure.ts";
 import { currentReadmeSource, hasDraftGrant, mayWriteDraft, runReadmeImages, type ImageDraftHost } from "./readme-images-task.ts";
 import { PUBLIC_HOMEPAGE } from "./browser-capabilities.ts";
 import { runWebsiteCapture, validWebsiteTask } from "./website-capture-task.ts";
@@ -1104,7 +1105,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
       return;
     }
     const galleryHost = deps.readmeImages;
-    const invalidDraft = { code: "worker-failed", detail: "Check the selected images, project access and README revision." } as const;
+    const invalidDraft = { code: "worker-failed", detail: README_DRAFT_FAILURES.source } as const;
     const draftRefusal = (): DispatchRefusal => stopped.aborted ? { code: "stopped-before-start" } : invalidDraft;
     if (hostDraft && ((gallery && undo) || task.origin?.kind !== "interactive" || task.origin.turnOrigin !== "person" ||
       task.origin.principalId !== deps.ownerPrincipalId?.() || !galleryHost || job.executionNodeId !== deps.conductor.nodeId ||

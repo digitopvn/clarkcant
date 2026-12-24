@@ -49,6 +49,15 @@ export function refName(t: Translate, ref: DesktopContextRef): string {
 
 export const rowName = (t: Translate, row: TrayRow): string => (row.state === "attached" ? row.chip.filename : refName(t, row.item));
 
+/** Why there is nothing to attach among these: all of it is with the message, or the first that is not cannot be sent from here. */
+export function notWaiting(rows: readonly TrayRow[], t: Translate): string {
+  const missing = rows.find((row) => row.state === "attached" && row.chip.state !== "ready");
+  if (missing?.state !== "attached") return t("tray.refused.allAttached");
+  const { filename, state, reason } = missing.chip;
+  if (state === "checking") return t("tray.refused.busy");
+  return fillMessage(t("desk.notAttached"), { name: filename, reason: state === "again" ? t("webAccess.files.again") : (reason ?? "") }).trim();
+}
+
 export interface ContextTray {
   /** Missing in a browser and in an older shell. */
   client: DesktopContextClient | undefined;
@@ -108,6 +117,18 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
   const [summoned, setSummoned] = useState(0);
   const [shown, setShown] = useState<{ handle: string; preview: ContextPreview } | undefined>(undefined);
   const asked = useRef(0);
+  /** Which command began last, and which one the tray's word is about. */
+  const turns = useRef({ begun: 0, said: 0 });
+  /**
+   * What a command came to. Commands overlap, and attaching takes as long as its file: one that is done after a later one
+   * was answered does not talk over it. That something is not with the message is said all the same, as nothing else would.
+   */
+  const conclude = useCallback((turn: number, came: TrayOutcome | undefined): void => {
+    const late = turn < turns.current.said;
+    if (late && came?.kind !== "refused" && came?.kind !== "not-attached") return;
+    if (!late) turns.current.said = turn;
+    setOutcome(came);
+  }, []);
 
   // The shell holds the list. Asking for it again is what drops a thing that expired, changed or lost its permission.
   const refresh = useCallback(async (): Promise<void> => {
@@ -124,11 +145,11 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
   useEffect(
     () =>
       client?.onCollected((answer) => {
-        setOutcome(answer.ok ? { kind: "brought", collection: answer.collection } : { kind: "refused", refusal: answer });
+        conclude(++turns.current.begun, answer.ok ? { kind: "brought", collection: answer.collection } : { kind: "refused", refusal: answer });
         setSummoned((times) => times + 1);
         void refresh();
       }),
-    [client, refresh],
+    [client, conclude, refresh],
   );
   // One timer, for the moment the next thing is forgotten.
   useEffect(() => {
@@ -166,17 +187,18 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
 
   const ask = useCallback<ContextTray["ask"]>(
     async (task, done) => {
+      const turn = ++turns.current.begun;
       setWorking((running) => running + 1);
       setOutcome(undefined);
       try {
         const answer = await task();
-        setOutcome(answer.ok ? done(answer) : { kind: "refused", refusal: answer });
+        conclude(turn, answer.ok ? done(answer) : { kind: "refused", refusal: answer });
       } finally {
         setWorking((running) => running - 1);
         await refresh();
       }
     },
-    [refresh],
+    [conclude, refresh],
   );
 
   /** What became of the files that were to go with the message. */
@@ -297,7 +319,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
           if (suggested.length > 0) return attach(suggested);
           // In a browser signed in to another computer, a file waits in the page until the person says it may go there.
           const held = (meant === undefined ? about : [meant]).flatMap((row) => (row.state === "attached" && row.chip.state === "local" ? [row.chip] : []));
-          if (held.length === 0) throw new Error(t("tray.refused.allAttached"));
+          if (held.length === 0) throw new Error(notWaiting(meant === undefined ? about : [meant], t));
           return whatCame(await now.current.uploadHeld(held.map(({ id }) => id)), held.map(({ filename }) => filename));
         }
         default: {
@@ -311,22 +333,23 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
 
   const perform = useCallback(
     async (command: TrayCommand, at?: number): Promise<TrayOutcome> => {
+      const turn = ++turns.current.begun;
       setWorking((running) => running + 1);
       setOutcome(undefined);
       try {
         const came = await carryOut(command, at);
-        setOutcome(came);
+        conclude(turn, came);
         return came;
       } catch (cause) {
         // Said in the tray for a spoken command too: with the chat closed there is no other place to read it.
-        setOutcome({ kind: "done", say: cause instanceof Error ? cause.message : String(cause) });
+        conclude(turn, { kind: "done", say: cause instanceof Error ? cause.message : String(cause) });
         throw cause;
       } finally {
         setWorking((running) => running - 1);
         await refresh();
       }
     },
-    [carryOut, refresh],
+    [carryOut, conclude, refresh],
   );
 
   const run = useCallback(

@@ -342,6 +342,17 @@ hành mới nhất không được liệt kê. Bản clone nông (`git clone --d
 chú đã commit kèm bản checkout cho đến khi chạy `git fetch --unshallow --tags`; trình cài đặt clone với
 `--filter=blob:none` để tránh điều đó. Chi tiết: [phát hành](releases.vi.md#changelog-trong-clark).
 
+### Dùng thử bản beta
+
+Lần khởi động đầu tiên của bản beta sẽ nâng cấp database được giao cho nó. Bản Clark cũ hơn có thể từ chối mở database mới
+hơn, còn bản từ trước database phiên bản 57 vẫn mở mà không biết và có thể đọc sai. Vì vậy hãy cho bản beta một thư mục dữ
+liệu riêng: `node tools/setup.mjs --data-dir ../clarkcant-beta-data` đặt thư mục đó, và lệnh khởi động nó in ra mang
+cùng `--data-dir`. Đó là một node mới, chưa có gì. Muốn thử bản beta trên dữ liệu của bạn, hoặc khi dùng Docker, hãy
+[sao lưu](#sao-lưu-và-khôi-phục) trước.
+
+Để quay lại, dừng bản beta, checkout phiên bản bạn dùng trước đó, rồi chạy `node tools/setup.mjs --data-dir` với thư mục cũ
+(`./.data` nếu bạn không chọn thư mục khác), hoặc khôi phục bản sao lưu. Những gì bạn làm trong bản beta vẫn ở lại bản beta.
+
 ## Sao lưu và khôi phục
 
 Một node chính là thư mục dữ liệu của nó: `identity.json` (đây là node nào, và token của chủ máy), `node.sqlite` (cuộc trò

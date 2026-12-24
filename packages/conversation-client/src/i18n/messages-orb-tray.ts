@@ -52,7 +52,7 @@ export const MESSAGES_ORB_TRAY_VI = {
   "tray.refused.pinSuggested": "Chỉ ghim được mục đã đính kèm. Hãy đính kèm mục đó trước.",
   "tray.refused.notAll": "Có {count} mục chưa đính kèm được. {reason}",
   "tray.refused.busy": "Tệp vẫn đang được đính kèm. Hãy đợi một chút rồi thử lại.",
-  "tray.refused.changed": "Khay đã thay đổi trong lúc bạn nói nên tôi chưa đổi gì. Hãy nhìn lại khay rồi nói lại.",
+  "tray.refused.changed": "Khay đã thay đổi trong lúc đó nên tôi chưa đổi gì. Hãy nhìn lại khay rồi yêu cầu lại.",
   "tray.refused.movedOn": "Bạn đã chuyển sang cuộc trò chuyện khác nên tôi chưa đính kèm gì. Các mục vẫn chờ trong khay.",
   "tray.refused.takenOut": "Chưa đính kèm gì vì bạn đã bỏ ra khỏi khay.",
   "tray.result": "Clark vừa trả lời",
@@ -65,6 +65,7 @@ export const MESSAGES_ORB_TRAY_VI = {
   "tray.tryAgain": "Thử lại",
   "tray.startAgain": "Bắt đầu lại",
   "tray.hiddenMic": "Micro đã tắt khi cửa sổ bị ẩn. Hãy bật lại khi bạn sẵn sàng.",
+  "tray.awayMic": "Micro và giọng nói của Clark đã tắt khi máy bị khóa hoặc ngủ. Hãy bật micro để nói tiếp.",
 } as const;
 
 export const MESSAGES_ORB_TRAY_EN = {
@@ -115,7 +116,7 @@ export const MESSAGES_ORB_TRAY_EN = {
   "tray.refused.pinSuggested": "Only an attached item can be pinned. Attach it first.",
   "tray.refused.notAll": "{count} could not be attached. {reason}",
   "tray.refused.busy": "A file is still being attached. Wait a moment, then try again.",
-  "tray.refused.changed": "The tray changed while you were speaking, so nothing was changed. Look at it, then say it again.",
+  "tray.refused.changed": "The tray changed in the meantime, so nothing was done. Look at it, then ask again.",
   "tray.refused.movedOn": "You moved to another conversation, so nothing was attached. The items still wait in the tray.",
   "tray.refused.takenOut": "Nothing was attached, because you took it out of the tray.",
   "tray.result": "Clark just answered",
@@ -128,4 +129,5 @@ export const MESSAGES_ORB_TRAY_EN = {
   "tray.tryAgain": "Try again",
   "tray.startAgain": "Start again",
   "tray.hiddenMic": "The microphone was turned off while the window was hidden. Turn it back on when you are ready.",
+  "tray.awayMic": "The microphone and Clark’s voice were turned off when the computer was locked or went to sleep. Turn the mic on to go on talking.",
 } as const satisfies Record<keyof typeof MESSAGES_ORB_TRAY_VI, string>;

@@ -168,7 +168,7 @@ test("what was said about the second picture is about the one that was second wh
     await rows(page).nth(0).locator("[data-desk-remove]").click();
     await expect(names(page)).toHaveText(["anh-4.png"]);
   });
-  await expect(said(page)).toContainText("Khay đã thay đổi trong lúc bạn nói", { timeout: 20_000 });
+  await expect(said(page)).toContainText("Khay đã thay đổi trong lúc đó", { timeout: 20_000 });
   await expect(names(page)).toHaveText(["anh-4.png"]);
   await page.locator("[data-voice-end]").click();
 });

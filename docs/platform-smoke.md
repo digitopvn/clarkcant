@@ -192,8 +192,9 @@ Compare the actual restored bounds across several cycles. At 150% scale on Windo
 What each Linux session gets today:
 
 - **X11, and XWayland** (a Wayland session started with `--ozone-platform=x11`): the same Electron geometry as macOS and
-  Windows. The app sets the window's size and position and keeps it on top. CI runs the desktop smoke under Xvfb, so
-  this is the only Linux path with automated coverage. Under XWayland the compositor may still override placement or
+  Windows. The app sets the window's size and position and keeps it on top. CI runs the desktop smoke under Xvfb at
+  100, 125, 150 and 200% scale (`pnpm --filter @clarkcant/app-desktop run smoke:scales`), so this is the only Linux path
+  with automated coverage. Under XWayland the compositor may still override placement or
   stacking; that has not been measured.
 - **Native Wayland**, Electron's default since version 38 when the session is Wayland: the compositor decides where
   windows go, and no standard protocol lets an app keep its window above others. The shell still sends full bounds,
@@ -257,7 +258,9 @@ another. Then check, on each system:
 6. Open a password manager over the area. Expected: a refusal.
 7. On macOS, take Screen Recording away while Clark runs. Expected: a refusal that names the permission, and **What this
    computer can do** shows it.
-8. Lock the screen with something in the tray. Expected: the tray is empty afterwards.
+8. Lock the screen with something in the tray, the Orb listening and Clark reading an answer aloud. Unlock it after a
+   while. Expected: the voice stops at the lock, the tray is empty afterwards, and the microphone and the voice stay off
+   until the microphone is turned on. Repeat with sleep.
 
 Record in the PR or in this section: the system and its version, the monitors with their scales and positions, how long
 the summon key took, and the result of each step. A mismatch is a finding for its own change.

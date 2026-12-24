@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { closePageAfterEach } from "./close-page.ts";
-import { openApp, openDesktop, png, setNodeLanguage } from "./desktop-harness.ts";
+import { lock, openApp, openDesktop, png, setNodeLanguage } from "./desktop-harness.ts";
 import { asked, gateVoice, hearing, hide, openOrb, orb, rows, sounding, tray, watchSound } from "./orb-harness.ts";
 import { startOwnNode } from "./own-node.ts";
 
@@ -13,8 +13,8 @@ import { startOwnNode } from "./own-node.ts";
  * The Orb in a quiet room, in a hidden window, and when it cannot listen, with the chat closed throughout.
  *
  * The browser, its fake microphone, what it plays, the page and the node are real, and which words the voice provider
- * heard is scripted. That a window is hidden is said through the page's own visibility signal. A locked screen, a real
- * speaker and a real microphone are not tried here.
+ * heard is scripted. That a window is hidden is said through the page's own visibility signal, and that the computer is
+ * locked through the desktop shell's own message. A real lock, speaker and microphone are not tried here.
  */
 test.afterEach(({ page }) => setNodeLanguage(page, "vi"));
 closePageAfterEach();
@@ -111,6 +111,87 @@ test("a hidden window stops listening, playing and moving, and coming back turns
   await microphone(page).press("Enter");
   await expect(microphone(page)).toHaveAttribute("data-muted", "false");
   expect(await hearing(page)).toBe(true);
+});
+
+test("locking the computer stops the microphone and Clark's voice at once, and unlocking it starts neither", async ({ page }) => {
+  const folder = mkdtempSync(join(tmpdir(), "orb-lock-"));
+  try {
+    await watchSound(page);
+    const voice = await gateVoice(page);
+    await openDesktop(page, folder, { locale: "vi" });
+    await openOrb(page);
+    voice.readAloud();
+    await expect.poll(() => sounding(page)).toBeGreaterThan(0);
+
+    // The window stays in sight, as behind a lock screen that covers it.
+    await lock(page, true);
+    expect(await sounding(page)).toBe(0);
+    expect(await hearing(page)).toBe(false);
+    const before = await asked(page);
+    voice.readAloud();
+    // Hidden and shown again meanwhile, as some systems do: that is no reason to speak either.
+    await hide(page, true);
+    await hide(page, false);
+    await lock(page, false);
+    voice.readAloud();
+    await expect(orb(page)).toContainText("Micro và giọng nói của Clark đã tắt khi máy bị khóa hoặc ngủ");
+    await expect(microphone(page)).toHaveAttribute("data-muted", "true");
+    await expect(page.locator('[data-voice-speaker="off"]')).toBeVisible();
+    await page.waitForTimeout(300);
+    expect([await sounding(page), await hearing(page), await asked(page)]).toEqual([0, false, before]);
+
+    // One press goes on: Clark listens and can be heard again.
+    await microphone(page).press("Enter");
+    await expect(microphone(page)).toHaveAttribute("data-muted", "false");
+    await expect(page.locator('[data-voice-speaker="off"]')).toHaveCount(0);
+    expect(await hearing(page)).toBe(true);
+    voice.readAloud();
+    await expect.poll(() => sounding(page)).toBeGreaterThan(0);
+
+    // Opened while the computer is locked, as when the person locked it right after asking.
+    await page.locator("[data-voice-end]").click();
+    await lock(page, true);
+    await page.locator('button[data-voice-open="true"]').click();
+    await expect(microphone(page)).toHaveAttribute("data-muted", "true");
+    await expect.poll(() => hearing(page)).toBe(false);
+    await lock(page, false);
+    await expect(microphone(page)).toHaveAttribute("data-muted", "true");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+});
+
+test("locking the computer also closes the photo's microphone and the microphone check, and opens neither again", async ({ page }) => {
+  const folder = mkdtempSync(join(tmpdir(), "orb-lock-"));
+  try {
+    await watchSound(page);
+    await openDesktop(page, folder, { locale: "vi" });
+    const locked = async () => {
+      await expect.poll(() => hearing(page)).toBe(true);
+      await lock(page, true);
+      await expect.poll(() => hearing(page)).toBe(false);
+      const before = await asked(page);
+      await lock(page, false);
+      await page.waitForTimeout(300);
+      expect([await hearing(page), await asked(page)]).toEqual([false, before]);
+    };
+
+    await page.locator('[data-settings="true"]').click();
+    await page.locator("#cc-tab-devices").click();
+    await page.locator("[data-mic-ask]").click();
+    await locked();
+    await expect(page.locator('[data-mic-check="idle"]')).toBeVisible();
+    await page.keyboard.press("Escape");
+
+    await page.locator("[data-attachment-input]").setInputFiles({ name: "anh.png", mimeType: "image/png", buffer: png(320, 200) });
+    await page.locator('[data-attachment-chip][data-attachment-state="ready"] [data-photo-edit]').click();
+    const photo = page.locator("[data-photo-editor] [data-photo-voice]");
+    await photo.press("Enter");
+    await locked();
+    await expect(photo).toHaveAttribute("aria-pressed", "false");
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 });
 
 test("with reduced motion the Orb stands still, and its tray and controls work the same", async ({ page }) => {

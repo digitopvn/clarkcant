@@ -867,13 +867,15 @@ Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nó
 - Thứ đã thay đổi hoặc hết hạn bị từ chối lúc dùng, và khay bảo đưa vào lại.
 - Trong trình duyệt, khay cho thả, dán và chọn tệp, đồng thời nói rằng phần còn lại cần ứng dụng trên máy.
 - Một lần bấm sẽ đính kèm những gì đang chờ và bắt đầu nói về chúng. Khi Clark không nghe được, nút của khay nhường chỗ cho đúng một bước tiếp theo nằm dưới lý do. Đóng Orb, tắt micro hoặc ẩn cửa sổ trước khi đính kèm xong là rút lại yêu cầu: các mục vẫn ở trong khay và Clark không nghe.
-- Câu hỏi, yêu cầu duyệt hoặc bản nháp xong trong lúc Orb đang mở được vẽ dưới phụ đề với các nút của nó, và được cuộn tới nếu nằm dưới mép. Mini-app vẫn ở trong chat và trên canvas.
+- Câu hỏi, yêu cầu duyệt, hoặc bản nháp đã xong, bị dừng hay bị lỗi trong lúc Orb đang mở được vẽ dưới phụ đề với các nút của nó, và được cuộn tới nếu nằm dưới mép. Bản nháp bị lỗi nói rõ lý do, rằng bản gốc vẫn giữ nguyên và bước tiếp theo. Mini-app vẫn ở trong chat và trên canvas.
 
 **Chỗ cần yên tĩnh.** Tiếng của Clark và micro là hai công tắc và hai cụm chữ trong dòng trạng thái. Tắt tiếng sẽ ngắt ngay phần đang phát, còn phụ đề, các lựa chọn và micro giữ nguyên. Clark không nói loa của máy có đang tắt hay không, vì không thể biết.
 
 **Không nghe được.** Chưa có khoá, phiên hết hạn, micro bị từ chối hoặc không có: mỗi trường hợp nói rõ lý do và đưa một bước tiếp theo ngay trên Orb (nhập khoá, bắt đầu lại, thử lại). Viết thì lúc nào cũng được, và khay giữ nguyên những gì đang có.
 
 **Cửa sổ bị ẩn.** Orb ngừng chuyển động, tiếng ngừng phát và micro tắt. Quay lại không phát phần đã lỡ và không tự bật micro; người dùng tự bật lại. Mở lại hoặc bung Orb không bao giờ bật phần thu mà người dùng đã tắt.
+
+**Máy bị khóa hoặc ngủ.** Trong ứng dụng trên máy, micro và giọng nói của Clark tắt ngay, kể cả khi cửa sổ đang hiện, và micro của phần chỉnh ảnh cùng phần thử micro cũng vậy. Sau khi mở khóa hoặc thức dậy, cả hai vẫn tắt và Orb nói lý do. Bật micro là cả hai trở lại. Electron báo việc khóa trên macOS và Windows; trên Linux nó chỉ báo máy ngủ, nên ở đó khóa máy không tắt chúng. Trang trong trình duyệt không thấy được việc khóa máy và không nói gì về điều đó.
 
 ### 7.6 Chỉ bằng lời, và các số trên màn hình
 

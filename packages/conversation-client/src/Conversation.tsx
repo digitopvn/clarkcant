@@ -18,6 +18,7 @@ import { selectOrbProfileShown } from "./use-orb-profile.ts";
 import { Markdown } from "./markdown.tsx";
 import { Orb } from "./Orb.tsx";
 import { DesktopContextTray } from "./DesktopContextTray.tsx";
+import { onDesktopAway } from "./desktop-away.ts";
 import { LocalPhotoTray, type LocalPhotos } from "./LocalPhotoTray.tsx";
 import { useTypewriterPlaceholder } from "./typewriter.ts";
 import { VoiceOverlay } from "./VoiceOverlay.tsx";
@@ -535,7 +536,7 @@ export function Conversation({
    * Asking out loud about what is in the tray. The ordinary microphone never carries a file, so this opens a session that
    * does, once everything asked for is with the message. It takes the place of an ordinary one that is already open.
    *
-   * Attaching can take a while. Closing the Orb, letting the microphone go or hiding the window meanwhile takes the
+   * Attaching can take a while. Closing the Orb, letting the microphone go, hiding the window or locking the computer meanwhile takes the
    * request back: the things stay in the tray, and nothing listens until the person asks again.
    */
   const [talkAsked, setTalkAsked] = useState(false);
@@ -547,6 +548,7 @@ export function Conversation({
   useEffect(() => {
     if (!voiceOpen) dropTalk();
   }, [dropTalk, voiceOpen]);
+  useEffect(() => onDesktopAway(dropTalk), [dropTalk]);
   useEffect(() => {
     if (!talkAsked || (voiceOpen && chips.some((chip) => chip.state === "checking"))) return;
     setTalkAsked(false);

@@ -215,6 +215,33 @@ test("many files refused at once are one sentence with the reasons, and their na
   await expect(rows(page)).toHaveCount(1);
 });
 
+/** Drop a picture on the Orb, or paste it there. */
+const give = (page: Page, way: "drop" | "paste", name: string) =>
+  page.locator(".cc-voice").evaluate((element, [kind, filename, bytes]) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File([new Uint8Array(bytes as number[])], filename as string, { type: "image/png" }));
+    element.dispatchEvent(kind === "drop"
+      ? new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true })
+      : new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
+  }, [way, name, [...png(20, 20, way === "drop" ? 30 : 90)]] as const);
+
+test("a file added while Clark was already listening is named with the others once the sentence has gone", async ({ page }) => {
+  const voice = await gateVoice(page);
+  await openApp(page, "vi");
+  await openOrb(page);
+  await give(page, "drop", "truoc.png");
+  await expect(rows(page, "attached")).toHaveCount(1);
+  await voice.script("Hai ảnh này có gì");
+  await page.locator("[data-tray-talk]").click();
+  await expect(page.locator("[data-tray-talking]")).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  await give(page, "paste", "sau.png");
+  await expect(page.locator('[data-voice-attachments="pending"]')).toContainText("sau.png");
+  voice.speak();
+  const used = page.locator('[data-voice-attachments="used"]');
+  await expect(used.locator("bdi")).toHaveText("truoc.png, sau.png", { timeout: 20_000 });
+});
+
 test("in a browser the Orb takes a dropped, a pasted and a picked file, and says why there is no more", async ({ page }) => {
   await openApp(page, "vi");
   await openOrb(page);
@@ -224,17 +251,9 @@ test("in a browser the Orb takes a dropped, a pasted and a picked file, and says
   await expect(page.locator("[data-tray-browser-only]")).toContainText("Bạn đang mở Clark trong trình duyệt");
   await expect(orb(page).locator("[data-desk-selection], [data-desk-files], [data-desk-screenshots], [data-desk-area], [data-desk-targets]")).toHaveCount(0);
 
-  const give = (way: "drop" | "paste", name: string) =>
-    page.locator(".cc-voice").evaluate((element, [kind, filename, bytes]) => {
-      const transfer = new DataTransfer();
-      transfer.items.add(new File([new Uint8Array(bytes as number[])], filename as string, { type: "image/png" }));
-      element.dispatchEvent(kind === "drop"
-        ? new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true })
-        : new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
-    }, [way, name, [...png(20, 20, way === "drop" ? 30 : 90)]] as const);
-  await give("drop", "tha.png");
+  await give(page, "drop", "tha.png");
   await expect(rows(page, "attached").filter({ hasText: "tha.png" })).toContainText("được thả vào");
-  await give("paste", "dan.png");
+  await give(page, "paste", "dan.png");
   await expect(rows(page, "attached").filter({ hasText: "dan.png" })).toContainText("được dán vào");
   const chooser = page.waitForEvent("filechooser");
   await page.locator("[data-tray-pick]").press("Enter");

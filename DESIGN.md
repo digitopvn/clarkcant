@@ -886,13 +886,15 @@ With chat closed, the Orb carries one small tray of what the next sentence is ab
 - A thing that changed or ran out of time is refused when it is used, and the tray says to bring it in again.
 - In a browser the tray offers drop, paste and the file picker, and says the rest needs the desktop app.
 - One press attaches what waits and starts a conversation about it. While Clark cannot listen, the tray's own button gives way to the one next step under the reason. Closing the Orb, turning the microphone off or hiding the window before the things are attached takes the request back: they stay in the tray and nothing listens.
-- A question, an approval or a finished draft that comes while the Orb is open is drawn under the caption with its own buttons, and scrolled to when it would be below the edge. Mini-apps stay in the chat and on the canvas.
+- A question, an approval or a draft that is finished, stopped or failed while the Orb is open is drawn under the caption with its own buttons, and scrolled to when it would be below the edge. A draft that failed says why, that the original is unchanged and what to do next. Mini-apps stay in the chat and on the canvas.
 
 **Quiet room.** Clark's voice and the microphone are two switches and two words in the status line. Turning the voice off stops what is playing and leaves the captions, the choices and the microphone as they were. Clark does not say whether the computer's own sound is off, since it cannot know.
 
 **Not listening.** No key, an expired session and a refused or missing microphone each say why and offer one next step on the Orb: the key, start again, try again. Writing always works, and the tray keeps what it held.
 
 **Hidden window.** The Orb stops moving, playback stops and the microphone goes off. Coming back does not play what was missed and does not turn the microphone on; the person does that. Reopening or unfolding the Orb never starts capture a person had turned off.
+
+**Locked or sleeping computer.** In the desktop app the microphone and Clark's voice go off at once, also when the window was in sight, and so do the photo's microphone and the microphone check. After unlocking or waking both stay off, and the Orb says why. Turning the microphone on brings both back. Electron reports a lock on macOS and Windows; on Linux it reports sleep only, so there a lock does not turn them off. A page in a browser cannot see a lock and says nothing about it.
 
 ### 7.6 Pointing with words, and numbers on the screen
 

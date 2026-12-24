@@ -5,6 +5,7 @@ import { VOICE_ATTACHMENT_PICK_LIMIT, type AppIntentDecision, type VoiceProgress
 
 import type { GatewayClient } from "./api.ts";
 import type { VoiceAttachments } from "./attachments.ts";
+import { desktopIsAway, onDesktopAway } from "./desktop-away.ts";
 import { answerWidgetPerform } from "./frame-performs.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useT } from "./i18n/locale-context.tsx";
@@ -359,6 +360,8 @@ export function VoiceOverlay({
   const [soundReady, setSoundReady] = useState(false);
   const [filesUsed, setFilesUsed] = useState<readonly string[]>();
   const [picksFrozen, setPicksFrozen] = useState(false);
+  /** Every file this view was told of, by its id, for as long as it is open. */
+  const namesById = useRef(new Map<string, string>());
   const pickPresses = useRef(new Set<number | "Space">());
   const fileNoteId = useId();
   const projectNoteId = useId();
@@ -410,6 +413,12 @@ export function VoiceOverlay({
   const [attempt, setAttempt] = useState(0);
   /** The microphone was turned off because the window was hidden, and says so until it is turned on again. */
   const [mutedWhileHidden, setMutedWhileHidden] = useState(false);
+  /** The computer was locked or slept: the microphone and Clark's voice are off until the person turns one on. */
+  const [left, setLeft] = useState(false);
+  const leftRef = useRef(false);
+  leftRef.current = left;
+  /** Whether that happened while there was no session yet to turn off. */
+  const leftWhileOpening = useRef(false);
   /**
    * The credential the node refused the session for, when it refused for one.
    *
@@ -499,6 +508,13 @@ export function VoiceOverlay({
     setMutedWhileHidden(true);
   };
 
+  const quietWhileAway = (session: VoiceSession): void => {
+    session.setRepliesMuted(true);
+    session.setMuted(true);
+    setMuted(true);
+    setLeft(true);
+  };
+
   const start = (signal: AbortSignal): void => {
     if (client === undefined || signal.aborted) return;
     /*
@@ -519,6 +535,8 @@ export function VoiceOverlay({
     setKeyStatus(undefined);
     setKeySaved(false);
     setMutedWhileHidden(false);
+    setLeft(false);
+    leftWhileOpening.current = desktopIsAway();
     setAnswerProblem(undefined);
     setRecordedMessages(undefined);
     setUtterances([]);
@@ -648,7 +666,8 @@ export function VoiceOverlay({
         session.focus(focusedRef.current);
         session.miniApp?.(openMiniAppRef.current);
         // The window may have been hidden since the person asked for this, and nobody is there to be heard.
-        if (document.hidden) quietWhileHidden(session, true);
+        if (leftWhileOpening.current) quietWhileAway(session);
+        else if (document.hidden) quietWhileHidden(session, true);
         tellTray(session);
         setState(session.state);
       })
@@ -699,9 +718,11 @@ export function VoiceOverlay({
   const toggleReplies = (): void => {
     const session = sessionRef.current;
     if (!session) return;
-    const next = !repliesMuted;
+    // Off because of the lock, it is on again with one press, which changes nothing about the person's own choice.
+    const next = !(repliesMuted || left);
     session.setRepliesMuted(next);
     setRepliesMuted(next);
+    setLeft(false);
     quietWindows.set(window, next);
     try {
       if (next) window.sessionStorage.setItem(quietKey, "1");
@@ -716,6 +737,9 @@ export function VoiceOverlay({
     setMuted(next);
     setMutedWhileHidden(false);
     sessionRef.current?.setMuted(next);
+    if (next || !leftRef.current) return;
+    setLeft(false);
+    sessionRef.current?.setRepliesMuted(quietRef.current);
   }, [muted]);
 
   const live = isLive(state);
@@ -739,7 +763,7 @@ export function VoiceOverlay({
       const session = sessionRef.current;
       if (session === undefined) return;
       if (!document.hidden) {
-        session.setRepliesMuted(quietRef.current);
+        session.setRepliesMuted(quietRef.current || leftRef.current);
         return;
       }
       quietWhileHidden(session, micOn);
@@ -747,6 +771,16 @@ export function VoiceOverlay({
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [micOn]);
+  /*
+   * A locked or sleeping computer is the same, with nobody there at all. It also holds Clark's voice after the person is
+   * back: the window may never have been hidden, and an answer read out to whoever unlocks is not theirs to start.
+   */
+  useEffect(() => onDesktopAway(() => {
+    const session = sessionRef.current;
+    if (session === undefined) leftWhileOpening.current = true;
+    else quietWhileAway(session);
+  }), []);
+  const speakerOff = repliesMuted || left;
   // A pinned file, or one attached since, goes with the next sentence as the first ones did.
   const again = filesUsed !== undefined && selectedFiles?.pickWhileSpeaking !== true && (trayNow?.attachmentIds.length ?? 0) > 0;
   const fileState = filesUsed && !again ? "used" : live ? "pending" : "kept";
@@ -757,10 +791,12 @@ export function VoiceOverlay({
       endButton.current?.focus();
     }
   }, [picking, selectedFiles]);
+  // A file added since the Orb opened has its name in the tray only, which is empty again once the file has gone.
+  for (const known of [selectedFiles, trayNow]) known?.attachmentIds.forEach((id, index) => namesById.current.set(id, known.filenames[index] ?? ""));
   // What is in the tray now, once it is known: one taken out since is not going with the sentence any more.
   const filenames = selectedFiles === undefined ? [] : filesUsed === undefined || again
     ? (selectedFiles.pickWhileSpeaking === true ? undefined : trayNow?.filenames) ?? selectedFiles.filenames
-    : filesUsed.map((id) => selectedFiles.filenames[selectedFiles.attachmentIds.indexOf(id)]);
+    : filesUsed.flatMap((id) => namesById.current.get(id) ?? []);
   const latestUser = [...utterances].reverse().find((utterance) => utterance.role === "user");
   const latestAgent = [...utterances].reverse().find((utterance) => utterance.role === "assistant");
   const compactReview = collapsed && !!websiteEdit;
@@ -788,7 +824,7 @@ export function VoiceOverlay({
       <span className="cc-dot" data-state={muted ? "connecting" : live ? "ready" : "offline"} aria-hidden="true" />
       <span data-voice-state-label={state}>{muted && live ? t("voice.micOff") : t(STATE_WORD_KEYS[state])}</span>
       {/* Said apart from the microphone: one is what Clark hears, the other what is played here. */}
-      {repliesMuted && live && <span className="cc-voice-speaker" data-voice-speaker="off">{t("tray.speakerOff")}</span>}
+      {speakerOff && live && <span className="cc-voice-speaker" data-voice-speaker="off">{t("tray.speakerOff")}</span>}
       {collapsed && trayNow !== undefined && trayNow.items > 0 && (
         <span className="cc-voice-tray-count" data-voice-tray-count={trayNow.items}>
           {fillMessage(t(trayNow.items === 1 ? "tray.countOne" : "tray.count"), { count: trayNow.items })}
@@ -821,7 +857,7 @@ export function VoiceOverlay({
           type="button"
           className="cc-voice-action"
           data-voice-reply-sound="true"
-          aria-pressed={repliesMuted}
+          aria-pressed={speakerOff}
           aria-label={t("voice.quietReplies")}
           title={t("voice.quietReplies")}
           disabled={!live || !soundReady}
@@ -830,7 +866,7 @@ export function VoiceOverlay({
           <span className="cc-voice-action-icon" aria-hidden="true">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 9h4l5-4v14l-5-4H3Z" />
-              <path d={repliesMuted ? "m16 9 6 6m0-6-6 6" : "M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"} />
+              <path d={speakerOff ? "m16 9 6 6m0-6-6 6" : "M16 8a6 6 0 0 1 0 8M19 5a10 10 0 0 1 0 14"} />
             </svg>
           </span>
           <span className="cc-voice-action-text">{t("voice.quietReplies")}</span>
@@ -967,7 +1003,7 @@ export function VoiceOverlay({
           {selectedProject && live && !muted && !latestUser && (
             <p className="cc-voice-sub" role="status">{t("voice.projectHint")}</p>
           )}
-          {live && state !== "connecting" && ((!picking && !selectedProject && answer === undefined && !(trayNow !== undefined && trayNow.items > 0)) || muted) && <p className="cc-voice-sub">{muted ? t(mutedWhileHidden ? "tray.hiddenMic" : "voice.sub.muted") : t("voice.sub.active")}</p>}
+          {live && state !== "connecting" && ((!picking && !selectedProject && answer === undefined && !(trayNow !== undefined && trayNow.items > 0)) || muted) && <p className="cc-voice-sub">{muted ? t(left ? "tray.awayMic" : mutedWhileHidden ? "tray.hiddenMic" : "voice.sub.muted") : t("voice.sub.active")}</p>}
           {picking ? (
             <VoiceFilePicker
               files={selectedFiles}

@@ -184,8 +184,9 @@ cd clarkcant
 node tools/setup.mjs
 ```
 
-Với bản checkout có sẵn, [sao lưu](installation.vi.md#sao-lưu-và-khôi-phục) trước, rồi chạy `git fetch --tags origin`,
-`git checkout <tag>` và `node tools/setup.mjs`. Thay tag bằng một tag trong
+Với bản checkout có sẵn, trước hết hãy cho bản beta [một thư mục dữ liệu riêng hoặc sao
+lưu](installation.vi.md#dùng-thử-bản-beta): bản Clark cũ hơn có thể từ chối hoặc đọc sai database mà bản beta đã nâng
+cấp. Sau đó chạy `git fetch --tags origin`, `git checkout <tag>` và `node tools/setup.mjs`. Thay tag bằng một tag trong
 [trang phát hành](https://github.com/digitopvn/clarkcant/releases). `git pull` dừng lại trong bản checkout của một tag,
 nên ba lệnh trên với tag mới hơn cũng là cách cập nhật. Bản checkout giữ phiên bản của cây mã nguồn và kênh
 `source`; changelog của nó liệt kê bản beta ([changelog trong Clark](#changelog-trong-clark)).

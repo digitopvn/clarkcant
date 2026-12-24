@@ -202,6 +202,11 @@ test("the release says it is a source beta, how to run it, and which version a c
   );
   assert.match(body, /git fetch --tags origin\ngit checkout v0\.3\.0-beta\.1\nnode tools\/setup\.mjs/);
   assert.match(body, /still calls itself 0\.2\.1 \(source\)/);
+  // A tester has to know this before the first start: an older Clark does not read what the beta has written.
+  assert.match(body, /An older Clark may refuse a newer database/);
+  assert.match(body, /git checkout v0\.3\.0-beta\.1\nnode tools\/setup\.mjs --data-dir \.\.\/clarkcant-beta-data\n/);
+  assert.match(body, /To go back, /);
+  assert.match(body, /v0\.3\.0-beta\.1\/docs\/installation\.md#trying-a-beta/);
   assert.ok(body.endsWith("## notes"));
   // GitHub refuses a body over 125,000 characters; the contract bounds a record's notes at 40,000.
   assert.ok(releaseBody({ version: "0.3.0-beta.1", notes: "x".repeat(40_000) }, { sourceVersion: "0.2.1" }).length < 125_000);

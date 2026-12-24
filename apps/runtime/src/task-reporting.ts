@@ -13,7 +13,7 @@ import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
 import { workOf } from "./machine-names.ts";
 import { readmeDraftAnswer } from "./peer-answers.ts";
-import { draftLocationMessageId, readmeTaskCard } from "./readme-review.ts";
+import { draftLocationMessageId, readmeFailedCard, readmeTaskCard } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
@@ -96,7 +96,7 @@ export function taskDispatchReports(
       const text = hostText(language).tasks.settled(outcome, workOf(services.runtime.db, taskId), draft + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, language));
       const review = outcome === "succeeded"
         ? readmeTaskCard(services, taskId, conversationId) ?? websiteTaskCard(services.runtime.db, taskId, conversationId)
-        : undefined;
+        : readmeFailedCard(services, { taskId, conversationId, outcome, message, ...(reason === undefined ? {} : { reason }), at });
       const task = outcome === "succeeded" || outcome === "failed" ? getTask(services.runtime.db, taskId) : undefined;
       const origin = outcome === "succeeded" ? task?.origin : undefined;
       const git = task?.state === outcome && ran ? gitObservationCard(services, task, conversationId) : undefined;
@@ -130,7 +130,7 @@ export function taskDispatchReports(
       } catch (cause) {
         process.stderr.write(`inbox: could not read the effects of task ${taskId} (${cause instanceof Error ? cause.message : String(cause)})\n`);
       }
-      tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? restored ?? draft + message, ...(reason === undefined ? {} : { reason }), at, language }));
+      tryRecordNodeNotice(services, effectNotice ?? workerSettledNotice({ taskId, conversationId, outcome, message: review?.summary ?? restored ?? draft + message, ...(reason === undefined || review ? {} : { reason }), at, language }));
       // A task a peer handed over is answered there too, which is how its own task settles.
       const { runtime, conductor } = services;
       // Its owner reads the answer, so it says this node's own reasons as this node's owner is told them, in English: the

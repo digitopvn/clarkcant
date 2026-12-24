@@ -20,7 +20,7 @@
  * shape and its refusals from inside the renderer.
  */
 
-import { app, BrowserWindow, dialog, ipcMain, Notification, screen, shell, session } from "electron";
+import { app, BrowserWindow, dialog, ipcMain, Notification, powerMonitor, screen, shell, session } from "electron";
 import { randomUUID } from "node:crypto";
 
 import { SMOKE_FRAME_PATH, startSmokeNode } from "./smoke-node.mjs";
@@ -91,6 +91,7 @@ import { createHyprlandSocketTransport, hyprlandSocketPath } from "./hyprland-ip
 import { detectWindowSession, geometrySupportFor, selectWindowBackend } from "./window-session.mjs";
 import { placementToRemember, restoredPlacement } from "./window-placement.mjs";
 import { applyChromiumSwitches } from "./chromium-switches.mjs";
+import { watchAway } from "./desktop-away.mjs";
 import { settingsFile, startDesktopContext } from "./desktop-context-host.mjs";
 
 // Before anything else and before the app is ready: Electron reads the feature list once the main script has run.
@@ -211,6 +212,7 @@ const EXPECTED_BRIDGE_METHODS = Object.freeze([
   "notifyPackagesChanged",
   "forwardWidgetPerform",
   "onArtifactAttached",
+  "onAway",
   "onNotificationClicked",
   "onWidgetReattached",
   "openExternal",
@@ -1512,6 +1514,8 @@ async function runSmokeTest(desktopContext) {
       refusedNonBooleanFullScreen: await call("setFullScreen", "yes"),
     };
     unsubscribe?.();
+    window.__away = [];
+    bridge?.onAway?.((message) => window.__away.push(message));
     return { ...result, modes };
   })()`;
 
@@ -1540,6 +1544,26 @@ async function runSmokeTest(desktopContext) {
     await new Promise((resolve) => setTimeout(resolve, 25));
     pinnedNow = window.isAlwaysOnTop();
   }
+  /*
+   * The desktop keeps a window in whole pixels and Electron speaks in whole units of its own, so on a scaled display a
+   * window can come back a pixel larger than it was. Whether it does depends on where it stands and how wide it is, so
+   * six places are tried. Some of them gained a pixel at 125% and at 150% before that was put right.
+   */
+  const { scaleFactor } = screen.getPrimaryDisplay();
+  const displaced = [];
+  for (let offset = 0; offset < 6; offset += 1) {
+    window.setBounds({ x: 1 + 3 * offset, y: 11 + 3 * offset, width: 513 + 3 * offset, height: 361 + offset });
+    const from = window.getBounds();
+    await window.webContents.executeJavaScript(
+      `(async () => { for (const mode of ["compact", "orb", "normal"]) await window.clarkcant.setWindowMode(mode); })()`,
+    );
+    const to = window.getBounds();
+    if (JSON.stringify(to) !== JSON.stringify(from)) displaced.push({ from, to });
+  }
+  const askedScale = app.commandLine.getSwitchValue("force-device-scale-factor");
+  // Nobody locks the screen of a check, so the system's signals are raised here. The way to the page is the real one.
+  for (const signal of ["lock-screen", "unlock-screen"]) powerMonitor.emit(signal);
+  const away = await window.webContents.executeJavaScript("window.__away");
   // `close()` is synchronous on BrowserWindow; awaiting it would imply a completion signal that
   // does not exist.
   window.close();
@@ -1605,6 +1629,12 @@ async function runSmokeTest(desktopContext) {
       "expanding restores the bounds Electron had before compact",
       JSON.stringify(boundsAfter) === JSON.stringify(boundsBefore),
     ],
+    [
+      `the window comes back from the bar and the Orb to its size and place, wherever it stood, at scale ${scaleFactor}`,
+      displaced.length === 0,
+      displaced,
+    ],
+    ...(askedScale === "" ? [] : [[`the display has the scale it was asked for (${askedScale})`, scaleFactor === Number(askedScale)]]),
     // Where the session cannot keep a window on top (native Wayland), the honest answer is a refusal and an unpinned
     // window, not a pin flag Electron set on a window nothing keeps above the others.
     observed.status?.window?.pinnable === false
@@ -1619,6 +1649,10 @@ async function runSmokeTest(desktopContext) {
     [
       "the status names the window backend and the desktop session it chose",
       typeof observed.status?.window?.backend === "string" && typeof observed.status?.window?.session === "string",
+    ],
+    [
+      "the page is told when the screen locks and when it is unlocked",
+      JSON.stringify(away) === JSON.stringify([{ version: 1, away: true }, { version: 1, away: false }]),
     ],
     ["a window mode this build does not know is refused", observed.refusedUnknownMode?.ok === false],
     ["a full-screen request that is not a boolean is refused", observed.refusedNonBooleanFullScreen?.ok === false],
@@ -2402,7 +2436,15 @@ app.whenReady().then(async () => {
     settings: smokeTest ? { load: () => undefined, save: () => undefined } : settingsFile(join(app.getPath("userData"), "desktop-context.json")),
     ...(contextSmoke === undefined ? {} : { overrides: contextSmoke.overrides }),
   });
-  app.on("will-quit", () => desktopContext.dispose());
+  // Only the conversation's page has a microphone and a voice.
+  const stopWatchingAway = watchAway(powerMonitor, (message) => {
+    const window = liveShellWindow();
+    if (window !== undefined && !window.webContents.isDestroyed()) window.webContents.send("desktop:away", message);
+  });
+  app.on("will-quit", () => {
+    desktopContext.dispose();
+    stopWatchingAway();
+  });
 
   if (smokeTest) {
     // Declared without a value: both paths below assign it, and an initial value would only be

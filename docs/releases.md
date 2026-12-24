@@ -183,7 +183,8 @@ cd clarkcant
 node tools/setup.mjs
 ```
 
-In an existing checkout, [back up](installation.md#backing-up-and-restoring) first, then `git fetch --tags origin`,
+In an existing checkout, give the beta [a data folder of its own or back up](installation.md#trying-a-beta) first: an
+older Clark may refuse or misread a database the beta has moved forward. Then `git fetch --tags origin`,
 `git checkout <tag>` and `node tools/setup.mjs`. Replace the tag with one from the
 [releases page](https://github.com/digitopvn/clarkcant/releases). `git pull` stops in a checkout of a tag, so the same
 three commands with a newer tag are also how to update. The checkout keeps the version of its source tree and

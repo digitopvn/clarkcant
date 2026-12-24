@@ -728,8 +728,12 @@ jobs:
       # sandbox is disabled here and the reason
       # is written down; the alternative is chowning a binary inside
       # node_modules to root, which no test should need.
+      #
+      # The same smoke runs at 100, 125, 150 and 200%, some seconds each: a
+      # window's size and place, and the edges of a picture of the screen, are
+      # rounded differently at each.
       - name: Desktop smoke
         if: steps.scope.outcome != 'success' || steps.scope.outputs.full != 'false'
         run: >-
           xvfb-run -a env ELECTRON_DISABLE_SANDBOX=1 pnpm --filter
-          @clarkcant/app-desktop run smoke
+          @clarkcant/app-desktop run smoke:scales

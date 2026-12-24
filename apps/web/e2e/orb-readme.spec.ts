@@ -187,3 +187,32 @@ test("the newest pictures of the approved screenshots folder become the same REA
   // After a conversation that carried files, the keyboard is where the next words can be typed.
   await expect(page.locator("[data-composer]")).toBeFocused();
 });
+
+test("a draft that fails after it was queued says so on the Orb, with why and the next step", async ({ page }) => {
+  // Markup the host does not put pictures in. It is found out only when the draft is made, after "queued" was said.
+  const markup = "# demo-app\n\nMột <span hidden>đoạn ẩn</span> trong trang.\n";
+  writeFileSync(join(project, "README.md"), markup);
+  git("commit", "-am", "Use HTML");
+  try {
+    const voice = await microphone(page);
+    await page.addInitScript(() => localStorage.setItem("cc.locale", "vi"));
+    await openOwn(page);
+    await openOrb(page);
+    await give(page, "drop");
+    await expect(rows(page, "attached")).toHaveCount(4);
+    await voice.script(SENTENCE);
+    await page.locator("[data-tray-talk]").click();
+    await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+    voice.speak();
+    await expect(page.locator("[data-voice-transcript-agent]")).toContainText("Đã xếp hàng tạo bản nháp README cho demo-app", { timeout: 20_000 });
+    const card = orb(page).getByRole("region", { name: "Clark vừa trả lời" }).locator('[data-host-card="task-summary"]');
+    await expect(card).toHaveAttribute("data-outcome", "failed", { timeout: 40_000 });
+    await expect(card).toContainText("Bản nháp README.md · demo-app");
+    await expect(card).toContainText(/Clark không .+ README\.md gốc vẫn giữ nguyên\. Hãy .+ yêu cầu lại/u);
+    expect(await card.innerText()).not.toContain(node.dataDir);
+    expect(readFileSync(join(project, "README.md"), "utf8")).toBe(markup);
+  } finally {
+    writeFileSync(join(project, "README.md"), README);
+    git("commit", "-am", "Back to plain Markdown");
+  }
+});

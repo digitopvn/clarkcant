@@ -661,6 +661,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   API gửi tin nhắn và khi dùng giọng nói. Clark kiểm tra quyền đọc rồi xác minh lại ảnh đã chọn, kho Git
   và dự án đích trước khi xếp hàng tạo bản nháp trong bản sao riêng. Tác vụ vẫn cần quyền ghi cục bộ.
   Luồng này không cần mô hình trò chuyện. Giọng nói vẫn cần bộ nhận dạng. Chờ báo cáo để xác nhận kết quả.
+  Bản nháp bị lỗi hoặc bị dừng cũng được báo bằng `task-summary-card`: `outcome` là `failed` hoặc `cancelled`,
+  `evidence` là `not-verified`, không có `readmeReview`, và `summary` nói lý do, rằng bản gốc vẫn giữ nguyên và bước
+  tiếp theo. Khi host không biết chỉnh sửa đã có hiệu lực hay chưa, `outcome` là `not-verified`.
   Duyệt quyền ghi không khôi phục quyền đọc đã thu hồi. Nếu chưa rõ đích, hãy nói “README của Atlas”
   và thay Atlas bằng tên chính xác của dự án.
 - Khi [chụp trang web công khai](browser-computer-use.vi.md#kiểm-tra-trang-chủ-công-khai-của-dự-án),

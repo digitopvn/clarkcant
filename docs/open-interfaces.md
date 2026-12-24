@@ -648,6 +648,9 @@ The origin stays with the work it started:
   and in voice. Clark checks read permission and verifies the selection, Git checkout and destination again
   before queuing the isolated draft. The task still requires local write permission. No chat model is needed
   for this route. Voice still requires a recognizer. Wait for the task report to confirm the edit.
+  A draft that failed or was stopped is reported with a `task-summary-card` too: `outcome` is `failed` or `cancelled`,
+  `evidence` is `not-verified`, there is no `readmeReview`, and `summary` says why, that the original is unchanged and
+  what to do next. When the host cannot tell whether the edit landed, `outcome` is `not-verified`.
   A write approval cannot restore revoked read access. If the target is unclear, say the project name before
   “README” or use “the README for Atlas”, substituting the exact project name.
 - For a [public website capture](browser-computer-use.md#check-a-public-project-homepage), the host’s

@@ -189,12 +189,18 @@ export function releaseBody(record, { sourceVersion }) {
     "node tools/setup.mjs",
     "```",
     "",
-    `In an existing checkout, after a [backup](${installation}#backing-up-and-restoring):`,
+    "**Keep your data apart.** The beta moves the database it starts on forward. An older Clark may refuse a newer database, " +
+      "and one from before database version 57 opens it unaware and can misread it. So the commands below give the beta a " +
+      `data folder of its own. To try it on your own data, or with Docker, make a [backup](${installation}#backing-up-and-restoring) ` +
+      "first and leave out `--data-dir`. To go back, stop the beta and start your earlier version on its own folder or on " +
+      `the restored backup ([details](${installation}#trying-a-beta)).`,
+    "",
+    "In an existing checkout:",
     "",
     "```sh",
     "git fetch --tags origin",
     `git checkout ${tag}`,
-    "node tools/setup.mjs",
+    "node tools/setup.mjs --data-dir ../clarkcant-beta-data",
     "```",
     "",
     "`git pull` stops in a checkout of a tag. To update, run these last commands with the tag of a newer beta. To go back to an " +
