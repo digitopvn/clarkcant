@@ -455,6 +455,23 @@ The manifest is the package's proposal metadata; it does not by itself grant the
 
 Pi-compatible facets can package extensions/skills/prompts/themes according to the upstream manifest, but the app's own lifecycle must not be called an official Pi API [R02–R04]. Independent facets let a UI update happen without restarting Pi; a skill update can reload resources; a connector tool service can restart on its own. Chord is a P0 candidate for the composition implementation, not a security/federation shortcut [R05].
 
+<a id="library-kinds"></a>
+**Library kinds.** An `artifact-kinds` facet (declarative) adds one kind to the library of what the person and Clark made. Its `entry` is a JSON declaration (`artifactKindDeclarationSchema`, `packages/contracts/src/artifact-library.ts`):
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "example.ledger",
+  "names": { "en": "Ledger", "vi": "Sổ cái" },
+  "icon": "sheet",
+  "recognise": [{ "type": "widget", "definitionIds": ["example.ledger.main@1"] }],
+  "open": { "type": "source" },
+  "create": { "prompt": { "en": "Make a ledger of ", "vi": "Lập sổ cái " }, "widget": "example.ledger.main@1" }
+}
+```
+
+The declaration is read, never run, and grants nothing. The `id` equals the facet id and the icon is one the host draws. A rule recognises files by content type or the package's own widgets; saved tools belong to the host's kinds. `open` is `source` (the file's preview, or the conversation holding the widget) or `prompt`, which puts the kind's sentence, with `{title}` replaced, in the composer. `create` puts its sentence in the composer and must name one of the package's widgets; the tile is offered only while that widget is installed and running. The person sends every sentence themselves. The host's kinds come first, so a package cannot replace one or take a file type the host already names, and a declaration that breaks these rules is left out and listed as a problem.
+
 ## 12. Resource limits and accessibility
 
 Initial targets (must be measured): ordinary catalog spec ≤256 KiB; lazy mount heavy widgets; per-app CPU/memory/frame budgets; bounded logs/network/API rate; large datasets get labeled pagination/downsampling. Do not auto-limit rich widgets into uselessness, but one chart must not freeze the composer.

@@ -1062,6 +1062,12 @@ mini-app của chính người dùng. Khi nó không còn, câu trả lời nói
 Sửa một tên như vậy sẽ đổi tên cột ở mọi nơi công cụ đọc nó: bảng, công thức, tổng, thứ tự, thay đổi đã lưu, biểu đồ và
 các dòng mẫu.
 
+### Thư viện
+
+`GET /library?q=&kind=` trả `{ kinds, items, total, truncated, problems }`: những gì máy này đang giữ mà người dùng và Clark đã tạo hoặc đưa vào. Mục gồm công cụ đã lưu, tệp widget đã hoàn tất, tệp mà một tin nhắn mang theo, và widget đang được giữ thuộc một loại có quy tắc nêu tên nó. Mỗi mục có `kindId`, `title`, `updatedAt`, `sizeBytes` và `version` khi biết được, cùng `target` cho biết nó nằm ở đâu, không bao giờ là đường dẫn. `q` khớp tên không phân biệt hoa thường và dấu; `total` và `count` của từng loại tính trên mọi kết quả khớp `q`, còn `kind` chỉ thu hẹp `items`. Một loại chỉ có `create` khi lúc này máy tạo được. Danh sách được đọc từ bản ghi của chính máy ở mỗi yêu cầu và không có gì rời khỏi máy; tệp được mở qua các route artifact và attachment sẵn có. Route này gọi được với cùng token nhưng **chưa** có trong `/openapi.json` và có thể thay đổi. Hình dạng nằm ở `packages/contracts/src/artifact-library.ts`; package thêm loại bằng [facet `artifact-kinds`](widgets-and-extensions.vi.md#library-kinds).
+
+Ứng dụng mở thư viện khi gõ `/library`, khi nói trọn một câu như “mở tài liệu của tôi”, và với app intent `artifacts.open`, mà `control_app` của agent có thể yêu cầu.
+
 ### Clark nhớ những gì
 
 Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài đặt, hoặc nói ra khi đang bật tự học ở chế độ nền. Một tên

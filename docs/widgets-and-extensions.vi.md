@@ -455,6 +455,23 @@ Manifest là proposal metadata của package; tự nó không cấp các host ca
 
 Pi-compatible facets có thể đóng extension/skills/prompts/themes theo manifest upstream, nhưng app lifecycle riêng không được gọi là Pi official API [R02–R04]. Facets độc lập giúp update UI không restart Pi; update skill có thể reload resources; connector tool service có thể restart riêng. Chord là P0 candidate cho composition implementation, không security/federation shortcut [R05].
 
+<a id="library-kinds"></a>
+**Loại trong thư viện.** Một facet `artifact-kinds` (khai báo) thêm một loại vào thư viện những gì người dùng và Clark đã tạo. `entry` của nó là một khai báo JSON (`artifactKindDeclarationSchema`, `packages/contracts/src/artifact-library.ts`):
+
+```json
+{
+  "schemaVersion": 1,
+  "id": "example.ledger",
+  "names": { "en": "Ledger", "vi": "Sổ cái" },
+  "icon": "sheet",
+  "recognise": [{ "type": "widget", "definitionIds": ["example.ledger.main@1"] }],
+  "open": { "type": "source" },
+  "create": { "prompt": { "en": "Make a ledger of ", "vi": "Lập sổ cái " }, "widget": "example.ledger.main@1" }
+}
+```
+
+Khai báo chỉ được đọc, không bao giờ chạy, và không cấp quyền gì. `id` bằng id của facet và biểu tượng là một biểu tượng do host vẽ. Một quy tắc nhận ra tệp theo kiểu nội dung hoặc widget của chính package; công cụ đã lưu thuộc về các loại của host. `open` là `source` (bản xem trước của tệp, hoặc cuộc trò chuyện đang giữ widget) hoặc `prompt`, đặt câu của loại đó, với `{title}` được thay, vào ô soạn tin. `create` đặt câu của nó vào ô soạn tin và phải nêu một widget của package; ô tạo mới chỉ hiện khi widget đó đã cài và đang chạy. Người dùng tự gửi mọi câu. Các loại của host đứng trước, nên một package không thể thay thế loại nào hay giành một kiểu tệp host đã nhận, và khai báo phạm các quy tắc này bị bỏ ra và được liệt kê là lỗi.
+
 ## 12. Resource limits và accessibility
 
 Initial targets (phải đo): ordinary catalog spec ≤256 KiB; lazy mount heavy widgets; per-app CPU/memory/frame budgets; bounded logs/network/API rate; datasets lớn pagination/downsampling có nhãn. Không auto-limit rich widget thành vô dụng, nhưng một chart không được freeze composer.
