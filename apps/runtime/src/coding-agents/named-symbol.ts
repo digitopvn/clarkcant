@@ -3,7 +3,7 @@
  * put another in its place, go back to one they took back, or write out a spelling they never chose.
  */
 
-import { CORRECTION } from "./corrections.ts";
+import { CORRECTION, MAY_ADD } from "./corrections.ts";
 import { CODING_AGENTS } from "./discovery.ts";
 
 const WORD = /[\p{L}\p{M}\p{N}_$]+/gu;
@@ -15,9 +15,12 @@ const LONGEST_NAME = 8;
 const NOT_THE_NAME = ["on", "onto", "in", "trên", "trong", "ở", "nhánh", "branch", "the", "giao", "nhờ", "bảo", "have", "ask", "let",
   "it", "that", "this", "we", "you", "they", "nhé", "nha",
   ...CODING_AGENTS.flatMap(({ spokenNames }) => spokenNames)].join("|");
-const TAKEN_BACK = new RegExp(`^[\\s,;:.!?…-]*(?!nhầm\\s+(?!rồi)|(?:đổi|chuyển)\\s+sang)${CORRECTION}[\\s,.…]+(?!(?:${NOT_THE_NAME})(?![\\p{L}\\p{N}_]))\\S`, "iu");
+const TAKEN_BACK = new RegExp(`^[\\s,;:.!?…-]*(?!nhầm\\s+(?!rồi)|(?:đổi|chuyển)\\s+sang|${MAY_ADD})${CORRECTION}[\\s,.…]+(?!(?:${NOT_THE_NAME})(?![\\p{L}\\p{N}_]))\\S`, "iu");
+const CODE_NAME = "(?:[a-z][a-z0-9]*[A-Z]|[A-Za-z]+_[A-Za-z])[\\w$]*";
 /** “Sửa getUserId ở Atlas, à không, getUserName”: further on, only another name that is written as one tells that this one is meant. */
-const REPLACED_LATER = new RegExp(`^[^.!?;\\n]{0,60}${CORRECTION}[\\s,.…]+(?:(?:sửa|sua|fix|hàm|ham)\\s+)?(?<name>(?:[a-z][a-z0-9]*[A-Z]|[A-Za-z]+_[A-Za-z])[\\w$]*)`, "u");
+const REPLACED_LATER = new RegExp(`^[^.!?;\\n]{0,60}${CORRECTION}[\\s,.…]+(?:(?:sửa|sua|fix|hàm|ham)\\s+)?(?<name>${CODE_NAME})`, "u");
+/** “Fix getUserId no getUserName”: with no more said of the second name, the “no” is not about something the first lacks. */
+const REPLACED_AT_ONCE = new RegExp(`^\\s+no\\s+(?<name>${CODE_NAME})\\s*(?:$|[,;:.!?…\\n]|(?:in|on|please|instead|ở|trong|trên|nhé)(?![\\p{L}\\p{N}_]))`, "u");
 /** Not this one: “not getUserId”, “đừng đụng getUserId”. In “getUserName instead of getUserId” the work is about both. */
 const RULED_OUT = new RegExp("(?:^|[\\s,;:.!?…(])(?:(?<!why )not|(?<!(?:à|a|ủa) )(?:không phải|khong phai)(?: (?:là|la))?|" +
   "(?:đừng|dung) (?:đụng|chạm|sửa|đổi|dung|cham|sua|doi)(?: (?:vào|tới|đến|vao|toi|den))?|(?:don['’]?t|do not|never) (?:touch|edit|change|fix))(?: (?:the|hàm|ham|function))?\\s*$", "iu");
@@ -43,7 +46,7 @@ export function nameSaidIn(said: string, folded: string): { as: string; takenBac
   });
   if (last === undefined) return undefined;
   const after = text.slice(last.to);
-  const later = REPLACED_LATER.exec(after)?.groups?.["name"];
+  const later = (REPLACED_LATER.exec(after) ?? REPLACED_AT_ONCE.exec(after))?.groups?.["name"];
   const takenBack = TAKEN_BACK.test(after) || (later !== undefined && compact(later) !== wanted) ||
     (RULED_OUT.test(text.slice(0, last.from)) && NOTHING_OF_IT.test(after));
   return { as: text.slice(last.from, last.to), takenBack };

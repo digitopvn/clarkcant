@@ -40,6 +40,11 @@ describe("the project a person's words name", () => {
     ["Fix login in Atlas, never mind, do Borealis", ["Borealis"]],
     ["Fix login in Atlas, hold on, Borealis", ["Borealis"]],
     ["Fix login in Atlas — oops, wrong one, Borealis", ["Borealis"]],
+    ["sửa Atlas, à quên, Borealis", ["Borealis"]],
+    ["sửa Atlas à quên mất, làm ở Borealis", ["Borealis"]],
+    ["sua atlas, a quen, borealis", ["Borealis"]],
+    ["sửa Atlas, chết, Borealis", ["Borealis"]],
+    ["sửa Atlas... chết rồi, ở Borealis", ["Borealis"]],
   ])("leaves out the one they took back: %s", (said, meant) => {
     expect(named(said)).toEqual(meant);
   });
@@ -59,6 +64,10 @@ describe("the project a person's words name", () => {
     ["Skip Atlas, fix Borealis", ["Borealis"]],
     ["Fix everything except Atlas", []],
     ["Do not make changes in Atlas", []],
+    ["Không làm gì ở Atlas, sửa Borealis", ["Borealis"]],
+    ["Hôm nay không làm gì ở Atlas nhé", []],
+    ["Sửa nút Save ở Borealis và không làm gì ở Atlas", ["Borealis"]],
+    ["Sửa Borealis mà không đụng Atlas", ["Borealis"]],
   ])("leaves out the one they ruled out: %s", (said, meant) => {
     expect(named(said)).toEqual(meant);
   });
@@ -68,6 +77,7 @@ describe("the project a person's words name", () => {
     "xem Atlas có lỗi không, Borealis có lỗi không", "sửa login ở Atlas trước, Borealis sau",
     "Sửa Atlas thôi, Borealis để sau", "Fix Atlas, wait for the tests, then fix Borealis", "Chép login từ Atlas sang Borealis", "Atlas hiện nhầm Borealis, sửa đi",
     "atlas co loi khong, borealis thi sao", "sua atlas va borealis",
+    "Sửa Atlas, đừng quên Borealis", "Sửa Atlas, à quên, cả Borealis nữa", "Sửa Atlas. À quên, Borealis cũng lỗi", "Sửa login ở Atlas, à quên, viết test ở Borealis", "Atlas chết rồi, Borealis cũng vậy", "Atlas bị chết, Borealis thì chạy",
   ])("keeps both when both are meant: %s", (said) => {
     expect(named(said)).toEqual(["Atlas", "Borealis"]);
   });
@@ -78,6 +88,7 @@ describe("the project a person's words name", () => {
     "Nhờ Claude sửa Atlas, à không, trên main", "Nhờ Claude sửa nút Save ở Atlas, à không, sửa nút Cancel trước", "Have Claude fix login in Atlas\nNo, thanks",
     "Nhờ Claude sửa Atlas\nKhông, Borealis để sau",
     "Đừng bỏ Atlas", "Don't forget Atlas", "Sửa Atlas, thôi nhé", "Fix Atlas, actually asap", "Bỏ nút Save ở Atlas", "Sửa Atlas, đổi lại màu cũ", "Fix Atlas, no need to touch the tests", "dung atlas de lam mau",
+    "Sao mà không sửa Atlas", "Nút này không làm gì ở Atlas", "nut nay khong lam gi o atlas", "Nhờ Claude xem giúp, nút Save không làm gì trong Atlas", "Bấm Save thì không làm gì ở Atlas, sửa đi", "Sửa Atlas, à quên, nhớ viết test",
   ])("does not read a correction of something else as one of the project: %s", (said) => {
     expect(named(said)).toContain("Atlas");
   });

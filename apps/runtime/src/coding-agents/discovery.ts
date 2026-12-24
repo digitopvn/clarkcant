@@ -217,14 +217,21 @@ export function agentNamed<T extends { adapter: CodingAgentAdapter }>(agents: re
   return matches.length === 1 ? matches[0] : undefined;
 }
 
-/** Right before an agent's name, this says not to use it: “đừng giao Claude”, “không cần Claude”, “instead of Claude”. “Why not Claude” does not. */
-const RULED_OUT = new RegExp("(?:^|[\\s,;:.!?…])(?:" +
-  "(?:(?<!why )(?:not|don['’]?t|do not)|never|đừng|chớ|(?<!(?:à|a|ủa) )không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: [^\\s,;:.!?…]+){0,2}(?: to)?" +
-  "|(?<!(?:sao|à|a) )(?:(?:không|khỏi|chẳng) cần|(?:khong|khoi|chang) can|no need (?:for|to))" +
-  "(?: (?:dùng|giao|nhờ|gọi|hỏi|đến|tới|cho|dung|nho|goi|hoi|den|toi|use|ask|have|call|involve|get))*" +
-  "|(?<!(?:sao|à|a) )(?:không|khỏi) (?:dùng|giao|nhờ|gọi|cho)" +
+/** Not after “sao” or “à”, as words of their own: “sao không cần Claude” asks for it, and “Codex mà không cần Claude” does not. */
+const NOT_AFTER = (words: string): string => `(?<!(?:^|[^\\p{L}])(?:${words}) )`;
+/** Right before an agent's name, this says not to use it: “đừng giao Claude”, “chưa cần Claude”, “neither Claude”. “Why not Claude” does not. */
+const RULED_OUT_BEFORE = new RegExp("(?:^|[\\s,;:.!?…])(?:" +
+  `(?:(?<!why )(?:not|don['’]?t|do not)|never|đừng|chớ|${NOT_AFTER("à|a|ủa")}không phải|instead of|rather than|thay vì|thay cho)(?! (?:quên|forget))(?: (?!without )[^\\s,;:.!?…]+){0,2}(?: to)?` +
+  `|(?:${NOT_AFTER("sao(?: m[àa])?|à|a")}(?:(?:không|chưa|khỏi|chẳng) cần|(?:khong|chua|khoi|chang) can)|no need (?:for|to)|neither|nor|` +
+  // “Don't start without Claude” wants it there.
+  "(?<!(?:^| )(?:not|never|cannot|(?:do|does|did|ca|could|wo|would|should)n['’]?t)(?: [^\\s,;:.!?…]+)* )without)" +
+  "(?: (?:dùng|giao|nhờ|gọi|hỏi|đến|tới|cho|cả|dung|nho|goi|hoi|den|toi|ca|use|using|ask|asking|have|call|involve|get))*" +
+  `|${NOT_AFTER("sao(?: m[àa])?|à|a")}(?:không|khỏi) (?:dùng|giao|nhờ|gọi|cho)` +
   // Typed without its marks, “dung” is as often “dùng”, and only the word after it tells.
-  "|dung (?:giao|nho|goi|cho|de)(?: cho)?|(?<!(?:sao|a) )(?:khong (?:dung|giao|nho|goi|cho|phai(?: la)?)|khoi (?:dung|giao|nho|goi|cho))) $", "u");
+  `|dung (?:giao|nho|goi|cho|de)(?: cho)?|${NOT_AFTER("sao(?: ma)?|a")}(?:khong (?:dung|giao|nho|goi|cho|phai(?: la)?)|khoi (?:dung|giao|nho|goi|cho))) $`, "u");
+/** The same said right after the name, and of nothing it would do: “Claude chưa cần đâu”, but not “Claude không cần chạy test”. */
+const RULED_OUT_AFTER = new RegExp("^(?: (?:thì|thi|cũng|cung|đều|deu))* (?:(?:không|chưa|khỏi|chẳng) cần|(?:khong|chua|khoi|chang) can|(?:is|are)(?: not|n['’]?t) needed)" +
+  "(?: (?:đâu|nữa|nhé|nha|ạ|dau|nua|nhe|any ?more|now|for now))*\\s*(?:[,;:.!…]|$)", "u");
 
 /**
  * The agents a person's words name, as whole words: “Claude’s changes” names one, “claudette” does not. One they took
@@ -237,6 +244,6 @@ export function agentsNamedIn<T extends { adapter: CodingAgentAdapter }>(agents:
     return [...said.matchAll(new RegExp(`(?<![\\p{L}\\p{N}])(?:${names})(?![\\p{L}\\p{N}])`, "gu"))]
       .map((found) => ({ name: agent, from: found.index, to: found.index + found[0].length }));
   }).sort((one, other) => one.from - other.from);
-  const { named, unclear } = whatStands(said, mentions, RULED_OUT);
+  const { named, unclear } = whatStands(said, mentions, { before: RULED_OUT_BEFORE, after: RULED_OUT_AFTER });
   return agents.filter((agent) => named.has(agent) || unclear.has(agent));
 }
