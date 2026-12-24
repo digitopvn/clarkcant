@@ -139,13 +139,16 @@ export async function attachWebsiteShots(
   return files;
 }
 
-/** A resolved upload may have been refused or removed. Only the chip for this exact File can confirm it. */
+/**
+ * A resolved upload may have been refused or removed. Only the chip for this exact File can confirm it. One that waits
+ * in the browser until the person agrees to the upload is in the draft already: attaching it again would add it twice.
+ */
 export function websiteAttachmentState(
   chips: WebsitePreviewActions["chips"], file: File | WeakSet<Blob>,
 ): "attaching" | "draft" | "declined" {
   const chip = chips.find(({ localImage }) => localImage && (file instanceof WeakSet ? file.has(localImage) : localImage === file));
   if (chip?.state === "checking") return "attaching";
-  return chip?.state === "ready" && chip.attachmentId ? "draft" : "declined";
+  return chip?.state === "local" || (chip?.state === "ready" && chip.attachmentId) ? "draft" : "declined";
 }
 
 export function websiteShotReceipt(chips: WebsitePreviewActions["chips"], files: readonly (File | WeakSet<Blob>)[]) {

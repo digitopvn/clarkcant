@@ -1,8 +1,11 @@
-import { type ReactElement, isValidElement } from "react";
+import { createElement, type ReactElement, isValidElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
+import { GatewayError, type GatewayClient } from "../src/api.ts";
 import { QuestionCardBlock, renderBlock, type BlockActions } from "../src/blocks.tsx";
+import { useBlockActions } from "../src/use-block-actions.ts";
 
 /**
  * The question card.
@@ -175,6 +178,32 @@ describe("a question the conversation has moved past is read-only", () => {
     const tree = open(undefined);
     expect(findAll(tree, "data-question-option")).toHaveLength(0);
     expect(textOf(tree)).toContain("clarkcant");
+  });
+});
+
+describe("an answer the node does not take", () => {
+  const refused = async (cause: GatewayError) => {
+    const refreshTimeline = vi.fn();
+    const setError = vi.fn();
+    let actions: BlockActions = {};
+    renderToStaticMarkup(createElement(() => {
+      actions = useBlockActions({
+        client: { answerQuestion: () => Promise.reject(cause) } as unknown as GatewayClient,
+        conversationId: "conv_1", t: (key) => key, timeline: undefined, applyTimeline: () => {}, setError, send: () => {}, refreshTimeline,
+      });
+      return null;
+    }));
+    actions.onQuestionAnswer?.({ questionId: "q_1", optionIds: ["clarkcant"] });
+    await vi.waitFor(() => expect(setError).toHaveBeenLastCalledWith(expect.any(String)));
+    return { refreshes: refreshTimeline.mock.calls.length, said: setError.mock.lastCall?.[0] as string };
+  };
+
+  it("reads the conversation again when the question was answered on another screen, so its choices go", async () => {
+    expect(await refused(new GatewayError(409, "QUESTION_CLOSED", "closed"))).toEqual({ refreshes: 1, said: "inbox.refused.questionClosed" });
+  });
+
+  it("leaves the choices when the answer did not get through", async () => {
+    expect((await refused(new GatewayError(503, "UNAVAILABLE", "later"))).refreshes).toBe(0);
   });
 });
 

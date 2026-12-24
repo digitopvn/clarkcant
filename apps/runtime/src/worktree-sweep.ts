@@ -29,7 +29,7 @@ export interface WorktreeSweep {
 }
 
 export async function sweepTaskWorktrees(
-  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects">,
+  services: Pick<NodeServices, "runtime" | "conductor" | "search" | "projects" | "codingAgents">,
   input: { worktreesDir: string; now?: () => Instant },
 ): Promise<WorktreeSweep> {
   const now = input.now ?? ((): Instant => new Date().toISOString() as Instant);

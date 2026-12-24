@@ -22,7 +22,7 @@ import { UNKNOWN_CALLER_BODY_LIMIT } from "../src/request-bounds.ts";
 import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
-import { buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION } from "../src/interactions.ts";
+import { AGENT_SYMBOL_QUESTION, buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, WORK_QUESTION } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
 import { learnedNameDeps } from "../src/heard-name-offer.ts";
 import { correctHeardName } from "../src/learned-names.ts";
@@ -4989,6 +4989,51 @@ describe("answering a question by voice", () => {
 
     expect(calls).toEqual([{ questionId: "q_1", optionIds: ["production"] }]);
   });
+
+  async function withNumbered(questionId: string, message: string, options = [{ id: "first", label: "1. Codex · Rename it" }, { id: "second", label: "2. Claude Code · Rename it" }]) {
+    const adapter = new FakeAdapter();
+    const calls: Array<{ optionIds?: string[]; text?: string }> = [];
+    let open = true;
+    context = await startGateway(() => "credential", adapter, {
+      pendingFor: () => open ? { ...QUESTION, questionId, options, voicePrompt: "1, Codex. 2, Claude Code." } : undefined,
+      answerQuestion: async ({ optionIds, text }) => {
+        calls.push({ ...(optionIds && { optionIds }), ...(text === undefined ? {} : { text }) });
+        open = false;
+        return { ok: true, message };
+      },
+    });
+    const client = connect(context.url);
+    await client.opened;
+    client.auth(TOKEN, CONVERSATION);
+    await client.control("ready");
+    return { adapter, client, calls };
+  }
+
+  it("says aloud that the agent is at work once the chosen name started it, never that nothing did", async () => {
+    const started = "Số 2. Claude Code đang làm trong demo-app, trên nhánh main.";
+    const { adapter, client, calls } = await withNumbered(`${AGENT_SYMBOL_QUESTION}abc`, started, [{ id: "first", label: "1. getUserId" }, { id: "second", label: "2. getUserID" }]);
+    sayFor(adapter, "chọn số hai");
+    await client.waitFor(spoken(started), "what the choice started");
+    expect(calls).toEqual([{ optionIds: ["second"] }]);
+    await expect.poll(() => adapter.spoken.at(-1)).toBe(started);
+    expect(adapter.spoken.join(" ")).not.toContain("Chưa chạy tác vụ");
+  });
+
+  it.each(["stop the second one", "the second one", "Stop number two.", "dừng cái thứ hai", "Dừng số 2 đi", "việc thứ hai"])(
+    "takes “%s” for the second job while it asks which one to stop", async (words) => {
+      const { adapter, client, calls } = await withNumbered(`${WORK_QUESTION}abc`, "Việc đã chọn đã dừng.");
+      sayFor(adapter, words);
+      await client.waitFor(spoken("Việc đã chọn đã dừng."), "the stop");
+      expect(calls).toEqual([{ optionIds: ["second"] }]);
+    });
+
+  it.each(["stop one", "stop the ninth one", "stop the first and the second one", "don't stop the second one", "không phải cái thứ hai"])(
+    "asks again on “%s”, which names no one job", async (words) => {
+      const { adapter, client, calls } = await withNumbered(`${WORK_QUESTION}abc`, "Việc đã chọn đã dừng.");
+      sayFor(adapter, words);
+      await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Tui chưa khớp được"), "the question again");
+      expect(calls).toEqual([]);
+    });
 
   it("asks again when the words do not fit the question, and records nothing", async () => {
     const { adapter, client, calls } = await withQuestion();

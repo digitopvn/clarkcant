@@ -13,6 +13,7 @@ import { answerQuestion, buildQuestionCard, cancelQuestion, pendingForConversati
 import { namedTimerProject, ownerProjectRequest } from "./scheduled-project-scope.ts";
 import { mayReadSymbols, selectedProject, voiceProjectRetry, type VoiceProject } from "./voice-project.ts";
 import type { NodeServices } from "./services.ts";
+import { stopSubject } from "./work-stop-target.ts";
 
 type Host = Pick<NodeServices, "runtime" | "conductor" | "projects">;
 
@@ -192,16 +193,27 @@ export function symbolSpeech(options: readonly { label: string }[], en: boolean)
   return prompt.length <= 500 ? prompt : fallback;
 }
 
+const ORDINALS = [["first", "thứ nhất", "đầu tiên"], ["second", "thứ hai"], ["third", "thứ ba"], ["fourth", "thứ tư"],
+  ["fifth", "thứ năm"], ["sixth", "thứ sáu"], ["seventh", "thứ bảy"], ["eighth", "thứ tám"]];
+
 /** Never replay the first label when ASR drops case, or accept a number buried in a correction. */
 export function spokenSymbolAnswer(options: readonly { id: string }[], text: string) {
-  const match = /^(?:(?:chọn|chon|choose|pick)\s+)?(?:(?:số|so|number|option)\s+)?(\S+)$/u.exec(
-    text.normalize().trim().toLowerCase().replace(/[.!?]$/u, ""),
-  );
+  const said = text.normalize().trim().toLowerCase().replace(/[.!?]$/u, "").replace(/^(?:chọn|chon|choose|pick)\s+/u, "");
+  const place = said.replace(/^(?:the|cái|con|việc|tên)\s+/u, "").replace(/\s+(?:one|job|run|name|agent)$/u, "");
+  const placed = options[ORDINALS.findIndex((forms) => forms.includes(place))];
+  if (placed) return { optionIds: [placed.id] };
+  const match = /^(?:(?:số|so|number|option)\s+)?(\S+)$/u.exec(said);
   if (!match) return;
   const words = [["1", "one", "một"], ["2", "two", "hai"], ["3", "three", "ba"], ["4", "four", "bốn"],
     ["5", "five", "năm"], ["6", "six", "sáu"], ["7", "seven", "bảy"], ["8", "eight", "tám"]];
   const option = options[words.findIndex((forms) => forms.includes(match[1]!))];
   return option ? { optionIds: [option.id] } : undefined;
+}
+
+/** The number of a job on the card that asks which one to stop, by itself or asked for again as in “stop the second one”. “Stop one” names none of them. */
+export function spokenWorkNumber(options: readonly { id: string }[], text: string): { optionIds: string[] } | undefined {
+  const subject = stopSubject(text);
+  return subject !== undefined && /^(?:one|một)$/iu.test(subject) ? undefined : spokenSymbolAnswer(options, subject ?? text);
 }
 
 /** This choice narrows a reference, never permission to run an agent. */
