@@ -1,4 +1,4 @@
-#root { position: relative; display: flex; flex-direction: column; height: 600px; }
+#root { position: relative; display: flex; flex-direction: column; height: 500px; }
 #root[data-presenting] { height: auto; }
 .work { flex: 1; min-height: 0; display: grid; grid-template-columns: 52px minmax(0, 1fr) 232px; }
 .tools { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px; border-right: 1px solid var(--st-line); overflow-y: auto; }

@@ -82,8 +82,16 @@ async function saveFromHost(page: Page): Promise<Download> {
   return download;
 }
 
+/** A review picture in each theme, when pictures were asked for. */
 async function shoot(page: Page, name: string): Promise<void> {
-  if (SHOTS !== undefined) await page.screenshot({ path: join(SHOTS, `${name}.png`) });
+  if (SHOTS === undefined) return;
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect.poll(() => page.evaluate(() => document.documentElement.getAttribute("data-cc-theme"))).toBe(colorScheme);
+    // The frame takes the new appearance over its own channel, a moment after the page.
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: join(SHOTS, `${name}-${colorScheme}.png`), animations: "disabled" });
+  }
 }
 
 test("a design canvas: Clark draws frames and a variant, the person edits with the keyboard, and it comes back", async ({ page }) => {
@@ -149,4 +157,56 @@ test("a design canvas: Clark draws frames and a variant, the person edits with t
 
   await say(page, "mở thiết kế của tôi");
   await expect(libraryItems(page).filter({ hasText: "Onboarding · mobile" })).toHaveCount(1, { timeout: 20_000 });
+});
+
+test("slides: Clark writes a deck, the person edits it with the keyboard, presents and exports it", async ({ page }) => {
+  await install("com.clarkcant.reference.studio");
+  await open(page);
+  await say(page, "soạn slide mẫu");
+  await expect(page.locator("[data-open-live]").last()).toBeVisible({ timeout: 30_000 });
+  await openLive(page);
+  const deck = frameOf(page);
+  await expect(deck.locator("[data-slide]")).toHaveCount(3, { timeout: 30_000 });
+  await expect(deck.locator("[data-deck-meta]")).toContainText("3 trang · bản 1");
+
+  await say(page, "thêm slide mẫu");
+  await expect(deck.locator("[data-slide]")).toHaveCount(4, { timeout: 30_000 });
+  await expect(deck.getByRole("button", { name: "Trang 3: Bước tiếp theo" })).toBeVisible();
+
+  // Keyboard only: walk the slides with the arrows, then change the title of the one in hand.
+  const first = deck.getByRole("button", { name: "Trang 1: Orb Stage" });
+  await first.focus();
+  await first.press("Enter");
+  await first.press("ArrowDown");
+  await expect(deck.getByRole("button", { name: "Trang 2: Vì sao" })).toBeFocused();
+  const title = deck.locator("[data-field='title']");
+  await title.fill("Vì sao đổi");
+  await title.press("Tab");
+  await expect(deck.getByRole("button", { name: "Trang 2: Vì sao đổi" })).toBeVisible();
+  await expect(deck.locator("[data-deck-status]")).toHaveAttribute("data-deck-status", "saved");
+  await shoot(page, "slides-editor");
+
+  await deck.locator("[data-deck-present]").click();
+  await expect(deck.locator("[data-present-count]")).toHaveText("2 / 4");
+  await deck.getByRole("dialog").press("ArrowRight");
+  await expect(deck.locator("[data-present-count]")).toHaveText("3 / 4");
+  await shoot(page, "slides-present");
+  await deck.getByRole("dialog").press("Escape");
+  await expect(deck.locator("[data-deck-present]")).toBeFocused();
+
+  await deck.locator("[data-deck-export-pdf]").click();
+  const file = await saveFromHost(page);
+  await expect(page.locator("[data-artifact-prompt='notice']")).toContainText("Ra mắt Orb Stage.pdf");
+  const bytes = readFileSync(await file.path());
+  expect(bytes.subarray(0, 8).toString()).toBe("%PDF-1.4");
+  expect(bytes.toString("latin1")).toContain("/Count 4");
+
+  await reload(page);
+  const again = frameOf(page);
+  await expect(again.getByRole("button", { name: "Trang 2: Vì sao đổi" })).toBeVisible({ timeout: 30_000 });
+  await expect(again.locator("[data-slide]")).toHaveCount(4);
+
+  await say(page, "mở slide của tôi");
+  await expect(libraryItems(page).filter({ hasText: "Ra mắt Orb Stage" })).toHaveCount(1, { timeout: 20_000 });
+  await shoot(page, "slides-library");
 });

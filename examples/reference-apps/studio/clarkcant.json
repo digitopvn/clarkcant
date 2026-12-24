@@ -15,6 +15,13 @@
       "entry": "widgets/design/index.html",
       "definition": "widgets/design/widget.json",
       "isolation": "isolated-ui"
+    },
+    {
+      "kind": "ui",
+      "id": "com.clarkcant.reference.studio.slides@1",
+      "entry": "widgets/slides/index.html",
+      "definition": "widgets/slides/widget.json",
+      "isolation": "isolated-ui"
     }
   ],
   "requestedCapabilities": [],

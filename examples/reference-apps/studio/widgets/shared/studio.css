@@ -63,7 +63,7 @@ p { margin: 0; }
 .field { display: grid; gap: 3px; min-width: 0; }
 .field > span, .swatches > span, .variants > span { color: var(--st-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
 /* Presenting takes the editor's place, at a height of its own, so the frame the host sizes stays one screen. */
-.present { height: 560px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--st-canvas); }
+.present { height: 480px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--st-canvas); }
 .present[hidden] { display: none; }
 #root[data-presenting] > :not(.present) { display: none; }
 .present-bar { display: flex; align-items: center; gap: 8px; }

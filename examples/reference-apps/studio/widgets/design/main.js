@@ -514,7 +514,7 @@ whenReady(root, (api) => {
     show.hidden = frame === undefined;
     root.toggleAttribute("data-presenting", frame !== undefined);
     if (frame === undefined) return show.replaceChildren();
-    const factor = Math.min(1, (root.clientWidth - 32) / frame.w, 480 / frame.h);
+    const factor = Math.min(1, (root.clientWidth - 32) / frame.w, 420 / frame.h);
     show.setAttribute("aria-label", `${t().present}: ${frame.name}`);
     show.replaceChildren(
       drawFrameBody(frame, factor, false),

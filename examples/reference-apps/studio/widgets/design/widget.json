@@ -690,7 +690,7 @@
   "sizing": {
     "compact": true,
     "expanded": true,
-    "minHeight": 640
+    "minHeight": 500
   },
   "textFallback": "Canvas thiết kế gồm các khung, biến thể và bình luận; nội dung chưa xem được ở chế độ chỉ có chữ.",
   "effectCategories": [],

@@ -5,9 +5,21 @@ import type { ArtifactDocsTurn } from "./fixture-artifact-docs.ts";
 import type { FixtureModelDeps } from "./fixture-model.ts";
 
 /**
- * Scripted turns for the design canvas, standing in for the model. Each goes through the product's own tools, as the
- * document and spreadsheet ones do.
+ * Scripted turns for the design canvas and the slide deck, standing in for the model. Each goes through the product's
+ * own tools, as the document and spreadsheet ones do.
  */
+
+const OUTLINE = [
+  "# Orb Stage",
+  "Nói trước, gõ khi cần",
+  "",
+  "## Vì sao",
+  "- Một không gian làm việc",
+  "- Chat chỉ là một cách nhìn",
+  "",
+  "## Người dùng nói",
+  "> Mở ra là làm được ngay",
+].join("\n");
 
 const phone = (name: string, fill: string, heading: string, action: string) => ({
   name,
@@ -79,6 +91,12 @@ export async function scriptStudio(deps: FixtureModelDeps, turn: ArtifactDocsTur
   }
   if (said === "ghim bình luận mẫu" || said === "pin a sample comment") {
     return perform("comment", [{ frame: "Màn chào", text: "Nút này nên cao hơn một chút.", x: 370, y: 740 }]);
+  }
+  if (said === "soạn slide mẫu" || said === "write sample slides") {
+    return place("com.clarkcant.reference.studio.slides@1", { title: "Ra mắt Orb Stage", locale: said.startsWith("write") ? "en" : "vi", outline: OUTLINE });
+  }
+  if (said === "thêm slide mẫu" || said === "add a sample slide") {
+    return perform("add-slide", [{ title: "Bước tiếp theo", body: "Đo thời gian đến việc đầu tiên\nHỏi năm người dùng", after: "2" }]);
   }
   return undefined;
 }
