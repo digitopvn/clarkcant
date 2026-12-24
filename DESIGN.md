@@ -499,6 +499,8 @@ The background task count only appears when >0. When work is waiting because a c
 
 The inbox mark differs in one way: it stays on the header as a plain bell even at zero, because it is the pointer way back to notifications already read. It carries a count only when there's something waiting on the user or an unread notification, and it says so in words ("2 waiting on you · 1 new notification"), not with a colored dot. See §6.7.
 
+**Stage layout** (`experience.shell` set to `stage`; opt-in, classic is the default). The Orb is the centre of the window with the current turn and its results under it, and chat is a drawer over the same transcript and composer, opened and closed with its header button or Cmd/Ctrl+J (Escape also closes it). Its header keeps the marks above and adds the current model's name (opens Settings → AI & Routing), a light/dark switch and the Chat button. While chat is closed the composer is a command bar (Cmd/Ctrl+K focuses it) with Stop as a control of its own, the same per-conversation stop as §6.3; in the drawer, send and stop stay in one place. Closing the drawer never stops work or loses the draft, and the compact window modes keep their own surfaces. The layout is chosen in Settings → Experience, by a spoken or typed sentence, with `/layout`, or by the agent, and all of them write the same preference.
+
 ### 6.2 Hero
 
 Keep orb + prompt, but the suggestion chips should be **dynamic recent intents** rather than four permanently fixed sentences:

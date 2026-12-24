@@ -495,6 +495,8 @@ Background task count chỉ xuất hiện khi >0. Khi có việc đang chờ vì
 Dấu hộp thư khác ở một điểm: nó luôn ở trên header dưới dạng chiếc chuông trơn kể cả khi bằng 0, vì đó là đường bằng con trỏ để quay lại các thông báo đã đọc. Nó chỉ mang số đếm khi có việc đang chờ user hoặc thông báo chưa đọc, và nói bằng chữ ("2 việc chờ
 bạn · 1 thông báo mới"), không bằng một chấm màu. Xem §6.7.
 
+**Bố cục sân khấu** (`experience.shell` đặt là `stage`; tự chọn mới bật, mặc định vẫn là cổ điển). Orb nằm giữa cửa sổ, lượt đang làm và kết quả của nó nằm bên dưới, còn chat là ngăn kéo chứa đúng lịch sử và composer đó, mở và đóng bằng nút trên header hoặc Cmd/Ctrl+J (Escape cũng đóng). Header giữ các dấu ở trên và thêm tên model đang dùng (mở Cài đặt → AI & Định tuyến), nút đổi sáng/tối và nút Chat. Khi chat đóng, composer là thanh lệnh (Cmd/Ctrl+K để đưa con trỏ vào) với nút Dừng riêng, cùng lệnh dừng theo cuộc trò chuyện như §6.3; trong ngăn kéo, gửi và dừng vẫn ở một chỗ. Đóng ngăn kéo không bao giờ dừng việc đang chạy hay làm mất bản nháp, và các chế độ cửa sổ thu gọn vẫn giữ giao diện riêng của chúng. Bố cục được chọn trong Cài đặt → Trải nghiệm, bằng câu nói hoặc câu gõ, bằng `/layout`, hoặc do agent đổi, và tất cả cùng ghi một tùy chọn.
+
 ### 6.2 Hero
 
 Giữ orb + prompt, nhưng suggestion chips nên là **dynamic recent intents** thay vì bốn câu cố định lâu dài:
