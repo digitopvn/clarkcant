@@ -77,7 +77,7 @@ describe("the project a person's words name", () => {
     "Nhờ Claude sửa Atlas, đừng đụng Atlas Web", "Nhờ Claude sửa Atlas, à không, Codex", "Nhờ Claude sửa Atlas trên main, à không, nhánh dev",
     "Nhờ Claude sửa Atlas, à không, trên main", "Nhờ Claude sửa nút Save ở Atlas, à không, sửa nút Cancel trước", "Have Claude fix login in Atlas\nNo, thanks",
     "Nhờ Claude sửa Atlas\nKhông, Borealis để sau",
-    "Đừng bỏ Atlas", "Don't forget Atlas", "Bỏ nút Save ở Atlas", "Sửa Atlas, đổi lại màu cũ", "Fix Atlas, no need to touch the tests", "dung atlas de lam mau",
+    "Đừng bỏ Atlas", "Don't forget Atlas", "Sửa Atlas, thôi nhé", "Fix Atlas, actually asap", "Bỏ nút Save ở Atlas", "Sửa Atlas, đổi lại màu cũ", "Fix Atlas, no need to touch the tests", "dung atlas de lam mau",
   ])("does not read a correction of something else as one of the project: %s", (said) => {
     expect(named(said)).toContain("Atlas");
   });

@@ -139,7 +139,7 @@ export function whatStands<T>(said: string, mentions: readonly Said<T>[], alsoRu
 
 const REPLACED = new RegExp(`^[\\s,;:.…—–-]*(?:${CORRECTION}|(?:oh )?(?:sorry|actually|oops)(?=[\\s,]))[\\s,.…—–-]*` +
   "(?:(?:(?:sửa|làm|xem|để|hãy|fix|work|do|it) )*(?:ở|bên|trong|qua|sang|của|là|in|for) (?:the )?)?" +
-  "(?:(?:dự án|project|repo|repository) (?<marked>[\\p{L}\\p{N}][^\\s,;:.!?…]*(?: [^\\s,;:.!?…]+){0,2})|(?<bare>[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_-]*))" +
+  "(?:(?:dự án|project|repo|repository) (?<marked>[\\p{L}\\p{N}][^\\s,;:.!?…]*(?: [^\\s,;:.!?…]+){0,2})|(?!(?:nhé|nha|đi|vậy|nhe|di|vay|please|thanks|that|this|it|now|asap)(?![\\p{L}\\p{N}]))(?<bare>[\\p{L}\\p{N}][\\p{L}\\p{M}\\p{N}_-]*))" +
   "(?: (?:nhé|nha|cơ|đi|ạ|please|instead))?\\s*(?:[,;:.!?…]|$)", "u");
 
 /**
