@@ -8,7 +8,10 @@ import { expect, test, type APIRequestContext, type FrameLocator, type Page } fr
 
 import { renderImage } from "../../../examples/reference-apps/image-generator/service/png.mjs";
 import { type FakeProvider, startFakeProvider } from "../../../examples/reference-apps/image-generator/test/fake-provider.ts";
+import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
+closePageAfterEach();
 
 /**
  * Reference app C, the image generator: a prompt, a job the widget follows, and an image that comes back as an artifact.

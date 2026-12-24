@@ -7,7 +7,7 @@ import { desktopBridge, hasDesktopChrome } from "../desktop-compact.ts";
 import type { WindowModeAttribute } from "../input-modality.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 import { classifyDesktopNotifyResult, recordDesktopNotifyStatus } from "./desktop-notify-status.ts";
-import { decideInboxNotifications, type InboxNotifyCandidate } from "./inbox-notify-decide.ts";
+import { decideInboxNotifications, stillToTell, type InboxNotifyCandidate } from "./inbox-notify-decide.ts";
 import { waitingKey } from "./inbox-model.ts";
 
 /**
@@ -231,8 +231,11 @@ export function useInboxNotifications({
           state.remindedNearExpiryIds = decided.remindedNearExpiryIds;
           if (decided.candidates.length > 0) {
             // Every open screen found the same thing just now; the node says which one of them tells the person.
-            void (among?.tells() ?? Promise.resolve(true)).then((mine) => {
-              if (mine && !cancelled) for (const candidate of decided.candidates) deliver(candidate, preference);
+            void (among?.tells() ?? Promise.resolve(true)).then(async (mine) => {
+              if (!mine || cancelled) return;
+              // Waiting for another screen can take over a minute, and the person may have dealt with it there.
+              const inbox = among === undefined ? inboxAnswer : await client.inbox().catch(() => inboxAnswer);
+              if (!cancelled) for (const candidate of stillToTell(decided.candidates, inbox)) deliver(candidate, preference);
             });
           }
           if (arrivedIn.size > 0) onNoticesArrivedRef.current?.([...arrivedIn]);

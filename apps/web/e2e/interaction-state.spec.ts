@@ -2,6 +2,9 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
+import { closePageAfterEach } from "./close-page.ts";
+
+closePageAfterEach();
 
 /**
  * The root interaction-state contract (DESIGN.md §4, AGENTS.md "Motion and interaction").

@@ -6,7 +6,10 @@ import { appIntentDecisionSchema, hostControlReportSchema } from "@clarkcant/con
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 import { matchAppIntent, normaliseIntentText } from "../../../packages/core/src/app-intents.ts";
+import { closePageAfterEach } from "./close-page.ts";
 import { controlAppProgress, isFinalVoiceAnswer, voiceTurnTiming } from "./voice-turn-timing.ts";
+
+closePageAfterEach();
 
 // Gemini Live transcribes speech. The conversation model decides whether to call
 // control_app. Only the microphone journey exercises both halves (docs/voice-live-provider.md).

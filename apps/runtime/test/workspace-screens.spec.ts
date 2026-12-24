@@ -114,6 +114,27 @@ describe("the person's screens", () => {
     expect((await report(DESKTOP, { voice: true })).movedTo).toMatchObject({ shape: "phone" });
   });
 
+  it("a computer that slept with its microphone open does not take the talk back when it wakes", async () => {
+    await report(DESKTOP, { attended: true, voice: true });
+    // Closed at the desk, and long enough ago to be forgotten. The person went on with the phone.
+    later(SCREEN_LIMITS.goneMs);
+    await report(PHONE, { attended: true });
+    await report(PHONE, { attended: true, voice: true });
+    later(2_000);
+    expect((await report(DESKTOP, { voice: true })).movedTo).toMatchObject({ shape: "phone" });
+    expect((await report(PHONE, { attended: true, voice: true })).movedTo, "nobody is cut off in the middle of a sentence").toBeNull();
+    // It let go. Pressing its microphone is a press like any other.
+    await report(DESKTOP);
+    await report(DESKTOP, { attended: true, voice: true });
+    expect((await report(PHONE, { voice: true })).movedTo).toMatchObject({ shape: "desktop" });
+  });
+
+  it("the screen that was talking goes on when the node forgot everybody", async () => {
+    await report(PHONE);
+    expect((await report(DESKTOP, { attended: true, voice: true })).movedTo).toBeNull();
+    expect((await report(DESKTOP, { attended: true, voice: true })).movedTo).toBeNull();
+  });
+
   it("a notice is for the one screen the person used last, and for none while they are at one", async () => {
     await report(DESKTOP, { attended: true });
     later(1_000);

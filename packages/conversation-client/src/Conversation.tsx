@@ -509,9 +509,10 @@ export function Conversation({
     if (!voiceOpen) dropTalk();
   }, [dropTalk, voiceOpen]);
   useEffect(() => {
-    if (!talkAsked || chips.some((chip) => chip.state === "checking")) return;
+    if (!talkAsked || (voiceOpen && chips.some((chip) => chip.state === "checking"))) return;
     setTalkAsked(false);
-    if (document.hidden) return;
+    // The Orb was closed, the window hidden or the talk went to another screen meanwhile: nothing opens by itself.
+    if (document.hidden || !voiceOpen) return;
     const files = voiceAttachments(chips.filter((chip) => chip.state === "ready"));
     if (files !== undefined) talkAboutFiles(files);
   });

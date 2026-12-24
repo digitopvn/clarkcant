@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
+import { closePageAfterEach } from "./close-page.ts";
 
 /**
  * The OS/web notification for #171, in a real browser.
@@ -85,13 +86,8 @@ async function openApp(page: Page): Promise<void> {
   await expect(page.locator('.cc-status[data-connection="ready"]')).toBeVisible({ timeout: 15_000 });
 }
 
-/**
- * The page is closed as a person closes it, so it says that it is gone. Left to the runner it would be killed, and the
- * node would leave the next test's notice to a screen it takes for open until that has been silent for over a minute.
- */
-test.afterEach(async ({ page }) => {
-  await page.close();
-});
+// A page that was killed would keep the next test's notice waiting until it has been silent for over a minute.
+closePageAfterEach();
 
 /** Turns on web notifications from Settings → Control, the same steps the first test does by hand. */
 async function enableWebNotifications(page: Page): Promise<void> {

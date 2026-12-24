@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { expect, test } from "@playwright/test";
+import { closePageAfterEach } from "./close-page.ts";
 
 /**
  * Switching the UI language actually changes the chrome, not just the settings screen it was chosen from.
@@ -54,6 +55,7 @@ test.afterEach(async ({ request }) => {
     data: { value: "vi" },
   });
 });
+closePageAfterEach();
 
 test("choosing English changes the composer, a voice control, and the marketplace heading", async ({ page }) => {
   await page.goto(`/?token=${token()}&gateway=${encodeURIComponent(GATEWAY)}`);

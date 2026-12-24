@@ -4,6 +4,9 @@ import { rm } from "node:fs/promises";
 import { join } from "node:path";
 
 import { expect, test, type APIRequestContext, type Page, type Request } from "@playwright/test";
+import { closePageAfterEach } from "./close-page.ts";
+
+closePageAfterEach();
 
 /**
  * Naming a skill with `/` and a project or file with `@`, in a real browser.

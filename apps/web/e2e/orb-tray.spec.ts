@@ -4,6 +4,7 @@ import { join } from "node:path";
 
 import { expect, test, type Page } from "@playwright/test";
 
+import { closePageAfterEach } from "./close-page.ts";
 import { openApp, openDesktop as openDesktopIn, png, setNodeLanguage } from "./desktop-harness.ts";
 import { endVoice, gateVoice, names, openOrb, orb, rows, said, tray } from "./orb-harness.ts";
 
@@ -23,6 +24,7 @@ test.afterEach(async ({ page }) => {
   rmSync(folder, { recursive: true, force: true });
   await setNodeLanguage(page, "vi");
 });
+closePageAfterEach();
 
 const openDesktop = (page: Page, options?: Parameters<typeof openDesktopIn>[2]) =>
   openDesktopIn(page, folder, { grants: ["read", "storage", "export"], locale: "vi", ...options });

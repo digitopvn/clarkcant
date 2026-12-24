@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import { expect, test, type Page } from "@playwright/test";
+import { saysItIsOpen } from "./screens-bench.ts";
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
@@ -24,6 +25,7 @@ function trackTransfers(page: Page) {
   const transfers: string[] = [];
   page.on("request", (request) => {
     const path = new URL(request.url()).pathname;
+    if (saysItIsOpen(path)) return;
     if (path.startsWith("/attachments") || (request.method() !== "GET" && request.method() !== "OPTIONS")) {
       transfers.push(path);
     }

@@ -5,7 +5,10 @@ import { expect, test, type Page } from "@playwright/test";
 
 import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
 
+import { closePageAfterEach } from "./close-page.ts";
 import { holdVoiceAudio } from "./hold-voice-audio.ts";
+
+closePageAfterEach();
 
 /**
  * Attaching files, in a real browser.
