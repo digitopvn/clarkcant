@@ -29,20 +29,20 @@ describe("the statusline under the composer", () => {
         { model: { id: "claude-opus-5-5", thinkingLevel: "high" }, metrics: { contextTokens: 12_300, contextWindow: 1_000_000 } },
         t,
       ),
-    ).toEqual(["claude-opus-5-5", "thinking: high", "12k/1.00M (1%)"]);
+    ).toEqual(["claude-opus-5-5", "suy nghĩ: high", "12k/1.00M (1%)"]);
     // A node that names no level lets the model think at its own default, which reads as auto.
-    expect(statuslineParts({ model: { id: "deepseek-v4-flash" } }, t)).toEqual(["deepseek-v4-flash", "thinking: tự động"]);
+    expect(statuslineParts({ model: { id: "deepseek-v4-flash" } }, t)).toEqual(["deepseek-v4-flash", "suy nghĩ: tự động"]);
   });
 
   it("reads an absent thinking level as auto in either language, and an explicit one as itself", () => {
     const en = (key: MessageKey): string => MESSAGES_EN[key];
 
     expect(statuslineParts({ model: { id: "deepseek-v4-flash" } }, en)).toEqual(["deepseek-v4-flash", "thinking: auto"]);
-    expect(statuslineParts({ model: { id: "deepseek-v4-flash" } }, t)).toEqual(["deepseek-v4-flash", "thinking: tự động"]);
+    expect(statuslineParts({ model: { id: "deepseek-v4-flash" } }, t)).toEqual(["deepseek-v4-flash", "suy nghĩ: tự động"]);
     // A chosen effort is shown as the effort it is, never folded into auto.
     for (const level of THINKING_LEVELS) {
       expect(statuslineParts({ model: { id: "claude-opus-5-5", thinkingLevel: level } }, en)).toEqual(["claude-opus-5-5", `thinking: ${level}`]);
-      expect(statuslineParts({ model: { id: "claude-opus-5-5", thinkingLevel: level } }, t)).toEqual(["claude-opus-5-5", `thinking: ${level}`]);
+      expect(statuslineParts({ model: { id: "claude-opus-5-5", thinkingLevel: level } }, t)).toEqual(["claude-opus-5-5", `suy nghĩ: ${level}`]);
     }
   });
 
