@@ -475,6 +475,37 @@ test("a command to approve is there to its end, and the header within reach, on 
   }
 });
 
+test("what a finger presses on the narrowest phone is a finger wide", async ({ browser }) => {
+  const home = await ownNode("fingers");
+  const { page } = await open(browser, home, "phone", { viewport: { width: 360, height: 640 }, screen: { width: 360, height: 640 } });
+  const tooSmall = (buttons: Locator): Promise<string[]> =>
+    buttons.evaluateAll((all) =>
+      all
+        // As laid out: a card still growing in as it appears is not a small one.
+        .map((one) => ({ name: one.getAttribute("aria-label") ?? one.textContent ?? "", wide: (one as HTMLElement).offsetWidth, high: (one as HTMLElement).offsetHeight }))
+        .filter(({ wide, high }) => wide > 0 && (wide < 44 || high < 44))
+        .map(({ name, wide, high }) => `${name.trim()} ${String(wide)}x${String(high)}`),
+    );
+  await expect(page.locator("[data-inbox-mark='empty']")).toBeVisible();
+  expect(await tooSmall(page.locator(".cc-header button")), "the header").toEqual([]);
+
+  await send(page, "chạy lệnh thử");
+  await expect(page.locator("[data-host-card='approval'] [data-approve]").last()).toBeVisible();
+  await expect(page.locator("[data-inbox-mark='waiting']")).toBeVisible({ timeout: 30_000 });
+  expect(await tooSmall(page.locator(".cc-header button")), "the header while something waits").toEqual([]);
+  expect(await tooSmall(page.locator("[data-role='assistant'] :is(summary, button)")), "an answer").toEqual([]);
+
+  await composer(page).fill("/");
+  await expect(page.locator("[data-reference-option]").first()).toBeVisible();
+  expect(await tooSmall(page.locator("[data-reference-option]")), "what is offered while typing").toEqual([]);
+  await composer(page).fill("");
+
+  await page.locator(".cc-header [data-settings]").tap();
+  await page.getByRole("tab").nth(1).tap();
+  await expect(page.locator("[data-model-save]")).toBeVisible();
+  expect(await tooSmall(page.locator("[role='tabpanel'] :is(button, summary)")), "a settings tab").toEqual([]);
+});
+
 test("with the node away the phone shows what it last saw and how old it is, and checks words written there before it sends them", async ({ browser }) => {
   const home = await ownNode("away");
   await putNotes(api, ["sitem_plan", "Kế hoạch mở quán", 0], ["sitem_menu", "Thực đơn", 360]);
