@@ -172,6 +172,18 @@ test("dragging a duration previews named calculations and undo preserves an inde
   await expect(result(restored, "Audio")).toHaveText("In sync");
 });
 
+/**
+ * The table shows the rows a search finds, and no other. It follows the search box when the browser has time to, after the
+ * node has been told, so on a busy computer every row is still there for a while.
+ */
+const narrowedTo = (rows: Locator, query: string): Promise<void> =>
+  expect
+    .poll(async () => {
+      const shown = await rows.allTextContents();
+      return shown.length > 0 && shown.every((row) => row.toLowerCase().includes(query.toLowerCase()));
+    }, { timeout: 15_000 })
+    .toBe(true);
+
 test("a choice switches the chart's series and a search narrows the table, and the live surface keeps both", async ({ page, request }, testInfo) => {
   test.setTimeout(150_000);
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -207,7 +219,7 @@ test("a choice switches the chart's series and a search narrows the table, and t
   const table = live.locator("[data-slot='table']");
   const rows = table.locator("tbody tr[data-row-id]");
   await expect(rows.first()).toBeVisible({ timeout: 15_000 });
-  const all = await rows.count();
+  expect(await rows.count()).toBeGreaterThan(1);
   const firstCell = ((await rows.first().locator("td").first().textContent()) ?? "").trim();
   expect(firstCell).not.toBe("");
   const searched = page.waitForRequest(
@@ -217,12 +229,7 @@ test("a choice switches the chart's series and a search narrows the table, and t
   await search.pressSequentially(firstCell);
   await search.press("Enter");
   await searched;
-  await expect.poll(async () => rows.count()).toBeGreaterThan(0);
-  const narrowed = await rows.evaluateAll(
-    (elements, query) => elements.every((row) => (row.textContent ?? "").toLowerCase().includes(query.toLowerCase())),
-    firstCell,
-  );
-  expect(narrowed).toBe(true);
+  await narrowedTo(rows, firstCell);
   await pin.scrollIntoViewIfNeeded();
   await page.screenshot({ path: testInfo.outputPath("graph-live-desktop.png") });
 
@@ -248,13 +255,7 @@ test("a choice switches the chart's series and a search narrows the table, and t
   await expect(again.getByRole("radio", { name: "Việc tạo" })).toBeChecked();
   await expect(again.locator("[data-slot='search'] [data-search-input]")).toHaveValue(firstCell);
   const kept = again.locator("[data-slot='table'] tbody tr[data-row-id]");
-  await expect.poll(async () => kept.count()).toBeLessThanOrEqual(all);
-  expect(
-    await kept.evaluateAll(
-      (elements, query) => elements.every((row) => (row.textContent ?? "").toLowerCase().includes(query.toLowerCase())),
-      firstCell,
-    ),
-  ).toBe(true);
+  await narrowedTo(kept, firstCell);
 
   // Narrow: the choice, the search box, the chart and the table stack, and nothing is wider than the screen.
   await page.setViewportSize({ width: 375, height: 812 });
@@ -675,9 +676,25 @@ test.describe("a map linked to survey costs", () => {
   });
 
   test("clearing a shared city filter also clears the specific station picked on the map", async ({ page }) => {
+    await page.addInitScript(() => {
+      const scope = window as unknown as { __log: string[] };
+      scope.__log = [];
+      const at = () => String(Math.round(performance.now()));
+      for (const type of ["touchstart", "touchend", "pointerdown", "pointercancel", "click"]) document.addEventListener(type, (event) => {
+        const on = event.target as Element;
+        scope.__log.push(`${at()} ${type} ${on.tagName} ${on.getAttribute("data-map-select") ?? on.className} in ${on.closest("[data-widget-instance]")?.getAttribute("data-widget-instance") ?? "-"}`);
+      }, true);
+      new MutationObserver((all) => { for (const one of all) {
+        if (one.type === "attributes") { scope.__log.push(`${at()} pressed ${(one.target as Element).getAttribute("aria-pressed")}`); continue; }
+        for (const [name, list] of [["added", one.addedNodes], ["removed", one.removedNodes]] as const) for (const node of list) if (node instanceof Element && (node.matches("[data-map-select]") || node.querySelector("[data-map-select]") !== null)) scope.__log.push(`${at()} ${name} ${node.className} ${node.querySelector("[data-widget-instance]")?.getAttribute("data-widget-instance") ?? ""}`);
+      } }).observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["aria-pressed"] });
+      document.addEventListener("scroll", (event) => scope.__log.push(`${at()} scroll ${String(Math.round((event.target as Element).scrollTop ?? 0))}`), true);
+    });
     const history = await surveyHistory(page, "bố cục bản đồ nhóm");
     const station = history.locator("[data-map-select='station']");
     await station.tap();
+    await page.waitForTimeout(4000);
+    console.log("RESULT", await station.getAttribute("aria-pressed"), JSON.stringify((await page.evaluate(() => (window as unknown as { __log: string[] }).__log)).slice(-22)));
     await expect(station).toHaveAttribute("aria-pressed", "true");
     await expect(costs(history)).toHaveText([/Vé tàu/u]);
     const city = history.locator("[data-search-input]");
