@@ -192,8 +192,9 @@ So sánh kích thước và vị trí thực tế sau nhiều lần mở lại. 
 Mỗi loại phiên Linux hiện được gì:
 
 - **X11 và XWayland** (một phiên Wayland chạy với `--ozone-platform=x11`): cùng hình học Electron như macOS và
-  Windows. Ứng dụng đặt kích thước, vị trí cửa sổ và giữ nó luôn ở trên. CI chạy smoke desktop dưới Xvfb, nên đây là
-  đường Linux duy nhất có kiểm thử tự động. Dưới XWayland, compositor vẫn có thể ghi đè vị trí hoặc thứ tự xếp chồng;
+  Windows. Ứng dụng đặt kích thước, vị trí cửa sổ và giữ nó luôn ở trên. CI chạy smoke desktop dưới Xvfb ở
+  mức thu phóng 100, 125, 150 và 200% (`pnpm --filter @clarkcant/app-desktop run smoke:scales`), nên đây là đường Linux
+  duy nhất có kiểm thử tự động. Dưới XWayland, compositor vẫn có thể ghi đè vị trí hoặc thứ tự xếp chồng;
   điều đó chưa được đo.
 - **Wayland gốc**, mặc định của Electron từ bản 38 khi phiên là Wayland: compositor quyết định cửa sổ nằm ở đâu, và
   không có giao thức chuẩn nào cho ứng dụng giữ cửa sổ của mình trên các cửa sổ khác. Shell vẫn gửi đầy đủ vị trí và
