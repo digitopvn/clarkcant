@@ -3,6 +3,8 @@ import { ATTACHMENT_LIMITS } from "@clarkcant/contracts";
 // Canvas stores premultiplied colors. Read and write PNG scanlines directly so even
 // alpha 0 and 1 retain the original RGB bytes outside the selection.
 export type Pixels = Pick<ImageData, "width" | "height" | "data">;
+/** Of an edited copy: what a message can carry. */
+export const MAX_FILE_BYTES = ATTACHMENT_LIMITS.maxBytes;
 export const MAX_INPUT_BYTES = 8 * 1024 * 1024;
 export const MAX_EDGE = 8192;
 export const MAX_PIXELS = 16 * 1024 * 1024;
@@ -23,6 +25,13 @@ function invalid(): never {
 export class ManagedPngError extends Error {
   constructor() {
     super(UNREADABLE);
+  }
+}
+
+/** What is shown is fine, and as a PNG it would be larger than a file may be. */
+export class PngTooLargeError extends Error {
+  constructor() {
+    super("PNG exceeds export limit");
   }
 }
 
@@ -227,7 +236,7 @@ export async function encodePhotoPng({ width, height, data }: Pixels): Promise<B
   await input.pipeThrough(new CompressionStream("deflate")).pipeTo(new WritableStream<Uint8Array>({
     write(chunk) {
       total += chunk.length + 12;
-      if (total > ATTACHMENT_LIMITS.maxBytes) throw new Error("PNG exceeds export limit");
+      if (total > MAX_FILE_BYTES) throw new PngTooLargeError();
       parts.push(pngChunk("IDAT", chunk));
     },
   }));

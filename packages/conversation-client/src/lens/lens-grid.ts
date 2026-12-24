@@ -1,7 +1,7 @@
 import { readRegionRef, regionRef, type ImageRegion } from "@clarkcant/contracts";
 
 import type { MessageKey } from "../i18n/messages.ts";
-import { drawnAt, sameSize, type LensArea } from "./lens-areas.ts";
+import { drawnAt, samePicture, type LensArea } from "./lens-areas.ts";
 import { sameThing, type LensThing } from "./lens-numbering.ts";
 
 /**
@@ -60,7 +60,7 @@ export function squaresOf({ on, region }: LensGrid, nameOf: (place: MessageKey) 
 /** Where a square is while the thing it is on is still what it was and that part of it is in view. */
 export function squareNow({ on }: LensGrid, square: LensThing, now: LensThing | undefined): LensThing["rect"] | undefined {
   const part = readRegionRef(square.ref);
-  if (part === undefined || now?.area === undefined || !sameThing(on, now) || !sameSize(on.area.of, now.area.of)) return undefined;
+  if (part === undefined || now?.area === undefined || !sameThing(on, now) || !samePicture(on.area, now.area)) return undefined;
   const rect = drawnAt(now.area, part.region);
   const { seen } = now.area;
   const [x, y] = [rect.x + rect.width / 2, rect.y + rect.height / 2];

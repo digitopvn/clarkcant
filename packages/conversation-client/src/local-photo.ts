@@ -1,4 +1,4 @@
-import { decodePhotoPng, encodePhotoPng, fitsPhoto, ManagedPngError, MAX_EDGE, MAX_INPUT_BYTES, MAX_PIXELS, type Pixels } from "./local-photo-png.ts";
+import { decodePhotoPng, encodePhotoPng, fitsPhoto, ManagedPngError, MAX_EDGE, MAX_FILE_BYTES, MAX_INPUT_BYTES, MAX_PIXELS, PngTooLargeError, type Pixels } from "./local-photo-png.ts";
 import type { PhotoFill } from "./local-photo-removal.ts";
 
 /** Integer pixels in the original image, measured from its top left. */
@@ -143,15 +143,35 @@ export function cropPhoto(source: Pixels, edit: Layer, region: PhotoRegion): Pix
   return { width: region.width, height: region.height, data: cropPixels(photoPixels(source, edit), region) };
 }
 
-export function exportPhoto(image: Pixels): Promise<Blob> {
-  return encodePhotoPng(image);
+const JPEG = "image/jpeg";
+
+/**
+ * A version as a file. A PNG keeps every pixel, and of a camera's photo it is several times larger than the photo was. One
+ * that would be larger than a file may be is a JPEG instead, unless parts of it can be seen through.
+ */
+export async function exportPhoto(image: Pixels): Promise<Blob> {
+  const { width, height, data } = image;
+  try {
+    return await encodePhotoPng(image);
+  } catch (cause) {
+    if (!(cause instanceof PngTooLargeError)) throw cause;
+    for (let at = 3; at < data.length; at += 4) if (data[at] !== 255) throw cause;
+  }
+  const canvas = new OffscreenCanvas(width, height);
+  const context = canvas.getContext("2d");
+  if (!context) throw new Error("Cannot write this picture");
+  context.putImageData(new ImageData(data, width, height), 0, 0);
+  const file = await canvas.convertToBlob({ type: JPEG, quality: 0.92 });
+  if (file.type !== JPEG || file.size > MAX_FILE_BYTES) throw new Error("Cannot write this picture");
+  return file;
 }
 
-export function editedPhotoName(filename: string, what: "edited" | "crop" = "edited"): string {
+export function editedPhotoName(filename: string, what: "edited" | "crop" = "edited", type = "image/png"): string {
   const leaf = filename.split(/[\\/]/u).at(-1)?.trim() ?? "";
   // Leave space for the suffix even on filesystems with a 255-byte limit and four-byte characters.
   const base = leaf.replace(/\.[^.]*$/u, "").replace(/[^\p{L}\p{M}\p{N} _-]+/gu, "-").replace(/^[- ]+|[- ]+$/gu, "");
   const stem = [...base].slice(0, 60).join("") || "photo";
-  const name = `${stem}-${what}.png`;
-  return name.toLowerCase() === leaf.toLowerCase() ? `photo-${what}.png` : name;
+  const ending = `-${what}.${type === JPEG ? "jpg" : "png"}`;
+  const name = stem + ending;
+  return name.toLowerCase() === leaf.toLowerCase() ? `photo${ending}` : name;
 }

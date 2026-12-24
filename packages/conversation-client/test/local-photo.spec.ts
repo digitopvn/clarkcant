@@ -1,5 +1,5 @@
 import { crc32, deflateSync, inflateSync } from "node:zlib";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import { canOpenPhoto } from "../src/LocalPhotoEditor.tsx";
 import { cropPhoto, editedPhotoName, exportPhoto, photoPixels, readLocalPhoto } from "../src/local-photo.ts";
@@ -168,6 +168,34 @@ function makePng(width: number, height: number, color: number, rows: number[] | 
   ])).buffer;
 }
 
+describe("a camera's photo as a file of its own", () => {
+  /** No pixel is like the one before it, as in a photo's grain, so a PNG hardly makes it smaller. */
+  const grain = (width: number, height: number, alpha: number) => {
+    const data = new Uint8ClampedArray(width * height * 4);
+    let seed = 7;
+    for (let at = 0; at < data.length; at += 1) {
+      seed = (Math.imul(seed, 1_103_515_245) + 12_345) >>> 0;
+      data[at] = at % 4 === 3 ? alpha : seed >>> 24;
+    }
+    return { width, height, data };
+  };
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("is a JPEG where a PNG would be larger than a file may be, and never where parts of it can be seen through", async () => {
+    const context = { putImageData: vi.fn() };
+    vi.stubGlobal("ImageData", vi.fn());
+    vi.stubGlobal("OffscreenCanvas", class {
+      getContext = () => context;
+      convertToBlob = async ({ type }: { type: string }) => new Blob(["photo"], { type });
+    });
+    expect((await exportPhoto(grain(600, 400, 255))).type).toBe("image/png");
+    expect(context.putImageData).not.toHaveBeenCalled();
+    expect((await exportPhoto(grain(3600, 2700, 255))).type).toBe("image/jpeg");
+    expect(context.putImageData).toHaveBeenCalledOnce();
+    await expect(exportPhoto(grain(3600, 2700, 254))).rejects.toThrow("export limit");
+  }, 60_000);
+});
+
 const decode = (buffer: ArrayBuffer) => decodePhotoPng(buffer, new AbortController().signal);
 
 describe("straight-alpha PNG editing", () => {
@@ -255,6 +283,7 @@ it("suggests a distinct, bounded PNG copy without a path or control characters",
   expect(editedPhotoName("")).toBe("photo-edited.png");
   expect(editedPhotoName("x-edited.png")).toBe("x-edited-edited.png");
   expect(editedPhotoName("Màn hình.jpg", "crop")).toBe("Màn hình-crop.png");
+  expect(editedPhotoName("Màn hình.jpg", "crop", "image/jpeg")).toBe("Màn hình-crop.jpg");
   const long = "a".repeat(60) + "-edited.png";
   expect(editedPhotoName(long)).not.toBe(long);
   expect(Buffer.byteLength(editedPhotoName("𠮷".repeat(100) + ".png"))).toBeLessThanOrEqual(255);

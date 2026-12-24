@@ -393,7 +393,7 @@ phút khi câu hỏi về câu đó còn chờ trả lời, và không bao giờ
 |---|---|
 | Gõ | `turnScene: { version: 1, snapshot, captures }` trong thân tin nhắn, lấy đúng lúc gửi. Phần này không đọc được thì coi như trang không nói gì. |
 | Nói | `turnScene: { version: 1, clientId }` trong khung xác thực của `/voice`, và `turnSceneVersion: 1` trong `ready`. Node gửi `turn-scene-ask` kèm mẫu âm thanh mà tại đó tiếng nói bắt đầu, và trang trả lời `turn-scene` với những gì đã hiện lúc ấy. |
-| Bấm trong lúc nói | `turn-press` khi nút hoặc ngón tay nhấc lên đúng chỗ đã nhấn xuống, kèm số mẫu âm thanh trước và sau đó. Cuối câu, `turn-presses-ask` được trả lời bằng `turn-presses-sent`. Chỗ con trỏ đi qua hay dừng lại không bao giờ được gửi, và lần bấm từ trang khác không được gộp vào câu. Kéo, cuộn, nhấn giữ ngón tay và chạm thêm ngón thứ hai không tính là bấm. Danh sách trên điện thoại được coi như canvas. |
+| Bấm trong lúc nói | `turn-press` khi nút hoặc ngón tay nhấc lên đúng chỗ đã nhấn xuống, kèm số mẫu âm thanh trước và sau đó. Cuối câu, `turn-presses-ask` được trả lời bằng `turn-presses-sent`. Chỗ con trỏ đi qua hay dừng lại không bao giờ được gửi, và lần bấm từ trang khác không được gộp vào câu. Kéo, cuộn, nhấn giữ ngón tay, chạm thêm ngón thứ hai và chạm để dừng danh sách đang trôi không tính là bấm. Danh sách trên điện thoại được coi như canvas. |
 | Ảnh vừa chụp | `turn-captures-ask` được trả lời bằng `turn-captures` với mã của các tệp đã lưu cho hội thoại. Chỉ đọc thư mục ảnh chụp màn hình mà người dùng đã cho phép trong ứng dụng desktop. Chưa cho phép thì câu trả lời là `off` và không có gì bị xem. "Mấy ảnh vừa chụp" chỉ đọc ảnh trong 15 phút gần nhất, còn khi nói số lượng ("hai ảnh vừa chụp") thì tìm lại nhiều nhất là một ngày. Câu bảo đừng dùng ảnh ("đừng gửi ảnh vừa chụp") thì không tìm ảnh nào. "Đừng xóa ảnh vừa chụp, thêm vào README" thì có dùng ảnh, nên ảnh được mang theo. Khi không lấy được ảnh, Clark vẫn nhận câu nói, kèm lý do. |
 | Ảnh chụp một thứ cụ thể | "Mấy ảnh trang giá vừa chụp" và "the pricing page shots I just took" mang theo `about` trong `turn-captures-ask`. Trang so những từ ấy với tên tệp của 12 ảnh mới nhất và với tiêu đề của cửa sổ được chụp, nếu lần chụp có lưu lại. Trang chỉ mang những ảnh có tên nói đúng như vậy. Khi tên ảnh chưa cho biết chắc hoặc không ảnh nào khớp, `refused` là `unsure`: nhiều nhất 8 ảnh được lưu cho hội thoại, tin nhắn gõ nêu chúng trong `turnScene.candidates` mà không mang theo ảnh nào, và Clark hỏi là ảnh nào, kèm từng ảnh có đánh số. "Số 2", "hai cái đầu" hoặc "tất cả" sẽ làm tiếp câu ban đầu. Không ảnh nào bị xem nội dung để quyết định, nên ảnh có tên không nói lên điều gì thì người dùng phải tự chọn. |
 
@@ -421,7 +421,8 @@ một hình vẽ thì không có số, và trang nói rõ điều đó. Không c
 hoàn tác và cách từ chối. Mỗi ô là một mục loại `region`, có `ref` gồm ref của chính thứ đó và một hình chữ nhật:
 `item:…/region:640,0,320,240@1280x720` là vùng 320 x 240 pixel nguyên, bắt đầu từ 640,0, của một thứ rộng 1280 và cao 720. Với
 ảnh, đó là kích thước thật của ảnh, thu lại để mỗi cạnh không quá 8.192 pixel; với thứ khác, đó là kích thước khi được bày ra.
-Mục này mang phiên bản của thứ đó, và ô của một thứ đã đổi bị từ chối như mọi số khác. "Ô 5" và "square 5" chỉ được hiểu là
+Mục này mang phiên bản của thứ đó, và ô của một thứ đã đổi bị từ chối như mọi số khác. Khi một
+thứ có nhiều ảnh, nhãn nói rõ các ô nằm trên ảnh nào, và các ô biến mất khi ảnh khác thế chỗ. "Ô 5" và "square 5" chỉ được hiểu là
 số khi các ô đang hiện. Clark nhận thứ đó kèm `onlyPart`, gồm hình chữ nhật ấy và kích thước dùng để đo.
 [`context-lens.ts`](../packages/contracts/src/context-lens.ts) quy định cách ghi này.
 
@@ -590,7 +591,7 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   trên thiết bị này. Bạn có thể hoàn tác và làm lại trên từng ảnh khi ảnh vẫn còn trong bản nháp.
   Hãy xuất bản sao PNG trước khi gửi, bỏ tệp hoặc tải lại trang. Tin nhắn vẫn dùng bản gốc. Muốn gửi
   bản đã chỉnh, hãy đính kèm riêng bản sao, hoặc khoanh một phần rồi bấm **Đính kèm riêng vùng này**: phần đó thành một
-  tệp PNG riêng cạnh ảnh gốc, có ghi cắt từ ảnh nào. Ảnh gốc vẫn đi cùng tin nhắn cho tới khi bạn bỏ ra. PNG thường là PNG
+  tệp PNG riêng (hoặc JPEG nếu PNG vượt quá 25 MiB, bản sao xuất ra của ảnh lớn cũng vậy) cạnh ảnh gốc, có ghi cắt từ ảnh nào. Ảnh gốc vẫn đi cùng tin nhắn cho tới khi bạn bỏ ra. PNG thường là PNG
   tĩnh 8 bit, không xen kẽ, màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC, tối đa 8 MiB, 8.192 pixel mỗi
   cạnh và 16.777.216 pixel tổng cộng; phần sửa làm trên chính pixel của tệp. JPEG và PNG có hồ sơ màu hoặc EXIF được đọc
   đúng như trình duyệt hiển thị, thu nhỏ cho vừa các giới hạn pixel đó, và không gửi được tới dịch vụ ảnh.
