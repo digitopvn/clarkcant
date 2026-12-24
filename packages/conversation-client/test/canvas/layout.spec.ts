@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import type { SceneGroup, SceneItem } from "@clarkcant/contracts";
+import { readingOrder, readingRuns, type SceneGroup, type SceneItem } from "@clarkcant/contracts";
 
 import { GROUP_HEAD, freePlace, tidyLayout } from "../../src/canvas/auto-layout.ts";
 import {
@@ -8,7 +8,6 @@ import {
   fitCamera,
   intersects,
   nearestInDirection,
-  readingOrder,
   rectBetween,
   rectOf,
   revealCamera,
@@ -19,7 +18,6 @@ import {
 } from "../../src/canvas/geometry.ts";
 import { FOLDED_SIZE, groupBoxes } from "../../src/canvas/group-boxes.ts";
 import { LIVE_LIMIT, chooseLive } from "../../src/canvas/live-budget.ts";
-import { readingRuns } from "../../src/canvas/reading-runs.ts";
 
 const area = { width: 1000, height: 800 };
 const item = (name: string, x: number, y: number, more: Partial<{ width: number; height: number; groupId: string; pinned: boolean }> = {}): SceneItem => {

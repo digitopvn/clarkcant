@@ -769,6 +769,8 @@ export async function answerQuestionForNode(
     at: Instant;
     /** Who answered (`TurnOrigin`), decided by the caller from the path the answer came on. Absent is the person. */
     origin?: TurnOrigin;
+    /** What Clark asks the screen to do as it carries on. Given by a caller that hands it to the screen the answer came from. */
+    onAppIntent?: (decision: AppIntentDecision) => void;
   },
 ): Promise<{ ok: true; note: string; lookup?: ConductorOutcome } | { ok: false; code: string; message: string }> {
   const deps = interactionDepsFor(services, input.conversationId);
@@ -822,6 +824,12 @@ export async function answerQuestionForNode(
       : { note: `${answered.note}\n\nĐây là câu trả lời của người dùng cho câu hỏi bạn đã hỏi. Hãy tiếp tục công việc đang làm dở.` }),
     at: input.at,
     origin: input.origin ?? "person",
+    ...(input.onAppIntent && {
+      answersQuestion: true as const,
+      emit: (event) => {
+        if (event.type === "host-control") input.onAppIntent?.(event.decision);
+      },
+    }),
   });
   // Only the live session needs the result. Reading the latest message could pick up a different turn.
   return { ok: true, note: answered.note, ...(lookup && input.viaVoice && input.commandLimit ? { lookup: outcome } : {}) };
@@ -1839,10 +1847,13 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
     const parsed = readJson(request);
     if (!parsed.ok) return parsed.response;
 
+    // Held back until the turn is over, like the plain message route: the page runs it when it hears the answer was taken.
+    const hostControl: AppIntentDecision[] = [];
     const answered = await answerQuestionForNode(services, {
       conversationId,
       principal,
       questionId,
+      onAppIntent: (decision) => void hostControl.push(decision),
       text: parsed.value.text,
       optionIds: parsed.value.optionIds,
       confirmed: parsed.value.confirmed,
@@ -1860,6 +1871,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       ok: true,
       note: answered.note,
       timeline: buildTimeline(services, { conversationId }),
+      ...(hostControl.length === 0 ? {} : { hostControl }),
     });
   }
 

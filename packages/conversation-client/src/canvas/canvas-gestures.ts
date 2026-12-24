@@ -1,10 +1,10 @@
 import { flushSync } from "react-dom";
 
-import type { SceneItem, ScenePoint } from "@clarkcant/contracts";
+import { readingOrder, type SceneItem, type ScenePoint } from "@clarkcant/contracts";
 
 import { SMALLEST_ITEM, type CanvasController } from "./canvas-controller.ts";
 import { shownItems } from "./canvas-state.ts";
-import { clampZoom, intersects, panBy, readingOrder, rectBetween, rectOf, toViewport, zoomAbout, type Camera } from "./geometry.ts";
+import { clampZoom, intersects, panBy, rectBetween, rectOf, toViewport, zoomAbout, type Camera } from "./geometry.ts";
 import { selectLasso, toggleSelected } from "./selection.ts";
 
 /** Further than this and a press is a drag. A finger is less steady than a mouse. */

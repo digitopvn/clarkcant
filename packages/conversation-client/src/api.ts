@@ -2194,18 +2194,19 @@ export class GatewayClient {
    * turn that asked: nothing was waiting on the node for this answer, so nothing needs resuming. A click and a
    * spoken utterance post to this same route, so the two can never disagree about what an answer means.
    */
-  answerQuestion(
+  async answerQuestion(
     conversationId: string,
     questionId: string,
     answer: { text?: string; optionIds?: string[]; confirmed?: boolean; viaVoice?: boolean },
-  ): Promise<{ ok: boolean; note: string; timeline: Timeline }> {
-    return this.#call(
+  ): Promise<{ ok: boolean; note: string; timeline: Timeline; hostControl: AppIntentDecision[] }> {
+    const result = await this.#call<{ ok: boolean; note: string; timeline: Timeline; hostControl?: unknown[] }>(
       "POST",
       `/conversations/${conversationId}/questions/${encodeURIComponent(questionId)}/answer`,
       answer,
       // The answer opens a turn, and it is the person's, clicked or said on this page.
       { composer: true },
     );
+    return { ...result, hostControl: (result.hostControl ?? []).flatMap((sent) => appIntentDecisionSchema.safeParse(sent).data ?? []) };
   }
 
   cancelQuestion(conversationId: string, questionId: string): Promise<{ ok: boolean; timeline: Timeline }> {

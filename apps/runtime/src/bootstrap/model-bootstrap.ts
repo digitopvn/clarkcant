@@ -539,6 +539,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
           conversationId: turn.conversationId as never,
           onEvent: turn.onEvent,
           channel: turn.channel,
+          personAsked: turn.personAsked,
           hostControl: deps.services().hostControl,
           themes: () => readThemeRegistry(themeRegistryDeps(deps.services())),
         },

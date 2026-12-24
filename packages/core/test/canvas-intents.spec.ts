@@ -89,7 +89,7 @@ describe("a sentence about the canvas", () => {
     for (const said of [
       "phóng to ảnh này", "phóng to cái bên trái", "thu nhỏ ảnh xuống 50%", "hoàn tác giao dịch hôm qua", "undo my last commit", "làm lại", "làm lại bản kế hoạch", "sắp xếp lại lịch họp", "sắp xếp danh sách theo tên",
       "tidy up the report", "group the sales by month", "gom chi phí tháng này", "nhóm nào đang họp", "xem hết tập phim", "xem tất cả hóa đơn", "show everything you know about Hue", "left", "right", "xem bên trái có gì", "chuyển sang trái cái bảng",
-      "đi sang phải rồi rẽ trái", "bỏ nhóm Zalo đó đi", "dọn sạch canvas", "clear the canvas", "open canvas settings", "mở canvas trong HTML", "how do I undo on the canvas", "bao giờ thì xong", "zoom", "gửi link zoom", "mở zoom lên",
+      "đi sang phải rồi rẽ trái", "bỏ nhóm Zalo đó đi", "dọn sạch canvas", "dọn hết canvas", "dọn mọi thứ trên canvas", "clear the canvas", "open canvas settings", "mở canvas trong HTML", "how do I undo on the canvas", "bao giờ thì xong", "zoom", "gửi link zoom", "mở zoom lên",
     ]) expect(matchOnCanvas(said), said).toBeUndefined();
   });
 

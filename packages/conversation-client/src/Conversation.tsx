@@ -790,6 +790,7 @@ export function Conversation({
     websiteReviews,
     replying: busy || actionRunning || voiceOpen,
     t: localeState.t,
+    runIntent: appIntents.runIntent,
     // An install the execution policy asked about waits in the inbox; the marketplace card leads there.
     openInbox: (target) => appIntents.clickIntent("inbox.open", { inboxTarget: target }),
     openModelSettings,

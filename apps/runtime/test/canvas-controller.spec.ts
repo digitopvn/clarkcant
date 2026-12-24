@@ -3,13 +3,14 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import type { SceneItem, WorkspaceClientId } from "@clarkcant/contracts";
+import type { CanvasChangeStep, SceneItem, SceneItemId, WorkspaceClientId } from "@clarkcant/contracts";
 import { createConversation, createPin, recordWorkRun, upsertArtifact, upsertTask, upsertWidgetInstance } from "@clarkcant/storage";
 
 import { createCanvasController, type CanvasController } from "../../../packages/conversation-client/src/canvas/canvas-controller.ts";
 import type { CanvasResult } from "../../../packages/conversation-client/src/canvas/canvas-results.ts";
 import { storageOr } from "../../../packages/conversation-client/src/canvas/canvas-state.ts";
 import { LIVE_LIMIT, LIVE_ZOOM } from "../../../packages/conversation-client/src/canvas/live-budget.ts";
+import { MESSAGES_CANVAS_CHANGE_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas-change.ts";
 import { MESSAGES_CANVAS_VI } from "../../../packages/conversation-client/src/i18n/messages-canvas.ts";
 import { createWorkspaceApi, type TextStorage, type WorkspaceApi } from "../../../packages/conversation-client/src/workspace/index.ts";
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
@@ -38,7 +39,7 @@ afterEach(async () => {
 });
 
 const moment = () => new Date(clock).toISOString() as never;
-const vi_ = MESSAGES_CANVAS_VI as Readonly<Record<string, string>>;
+const vi_: Readonly<Record<string, string>> = { ...MESSAGES_CANVAS_VI, ...MESSAGES_CANVAS_CHANGE_VI };
 
 interface Screen {
   canvas: CanvasController;
@@ -459,6 +460,133 @@ describe("arranging and taking it back", () => {
     expect(on.canvas.move([itemId], 50, 50)).toBe(false);
     expect(on.canvas.getState().said?.text).toBe(vi_["canvas.said.pinnedStays"]);
     expect(on.titled("Ghim").position).toEqual(position);
+  });
+});
+
+describe("what Clark is asked to do on the canvas", () => {
+  const boxes = (on: Screen) => Object.fromEntries(on.items().map((item) => [item.title ?? "", { ...item.position, ...item.size }]));
+  const picture = (on: Screen) => on.items().map((item) => [item.itemId, item.title, item.note, item.position, item.size, item.pinned, item.groupId]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+  const asked = (on: Screen, ...canvasSteps: CanvasChangeStep[]) => on.canvas.run({ kind: "canvas.change", canvasSteps });
+
+  it("clears the canvas at once, says how many things and how to get them back, and one undo brings all of them back", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    const before = picture(on);
+    expect(await asked(on, { do: "remove", items: on.items().map((item) => item.itemId) })).toBe("Tôi đã dọn 3 thứ khỏi canvas. Nói “hoàn tác” để lấy lại.");
+    expect(on.items()).toEqual([]);
+    // Clark's reply says what was done. The canvas only offers the way back.
+    expect(on.canvas.getState().said).toMatchObject({ text: vi_["canvas.change.ok"], undoable: true });
+    await on.synced();
+    await on.canvas.run({ kind: "canvas.undo" });
+    await on.synced();
+    expect(picture(on)).toEqual(before);
+    expect(on.canvas.getState().store?.refused).toEqual([]);
+    await on.canvas.run({ kind: "canvas.redo" });
+    expect(on.items()).toEqual([]);
+  });
+
+  it("does several kinds of things in the order they were asked for, as one step, and tells all of it once", async () => {
+    const on = await opened();
+    await withNotes(on, "Bảng giá", "Ảnh núi", "Ảnh biển", "Nháp");
+    const { canvas, titled } = on;
+    canvas.arrange();
+    canvas.pin([titled("Nháp").itemId], true);
+    await on.synced();
+    const before = picture(on);
+    const [price, hill, sea, draft] = ["Bảng giá", "Ảnh núi", "Ảnh biển", "Nháp"].map((title) => titled(title).itemId) as [SceneItemId, SceneItemId, SceneItemId, SceneItemId];
+    const note = "sitem_note_from_clark" as SceneItemId;
+
+    expect(await asked(on,
+      { do: "rename", item: price, name: "Ngân sách" },
+      { do: "group", items: [hill, sea], name: "Đi chơi" },
+      { do: "note", item: note, text: "mua sữa", beside: price },
+      { do: "pin", items: [note] },
+      { do: "remove", items: [draft] },
+      { do: "view", view: "all" },
+    )).toBe("Tôi đã đổi tên “Bảng giá” thành “Ngân sách”, gom 2 thứ thành nhóm “Đi chơi”, viết một ghi chú lên canvas, ghim “mua sữa”, bỏ “Nháp” khỏi canvas và cho bạn thấy cả canvas. Nói “hoàn tác” để trở lại như cũ.");
+    await on.synced();
+    const after = picture(on);
+    expect(titled("Ngân sách").itemId).toBe(price);
+    expect(canvas.getState().store?.scene?.groups).toMatchObject([{ title: "Đi chơi" }]);
+    expect(on.items().find((item) => item.itemId === note)).toMatchObject({ note: "mua sữa", pinned: true });
+    expect(on.items().some((item) => item.itemId === draft)).toBe(false);
+
+    expect(canvas.undo(), "all of it goes back at once").toBe(true);
+    expect(picture(on)).toEqual(before);
+    expect(canvas.redo()).toBe(true);
+    expect(picture(on)).toEqual(after);
+    expect(canvas.getState().store?.scene?.groups).toMatchObject([{ title: "Đi chơi" }]);
+    await on.synced();
+    expect(canvas.getState().store?.refused).toEqual([]);
+  });
+
+  it("moves things one place that way, past everything, or next to another thing, and never over one that stays", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    const { canvas, titled } = on;
+    canvas.arrange();
+    const overlapping = () => on.items().some((item, at) => on.items().slice(at + 1).some((other) => item.position.x < other.position.x + other.size.width && other.position.x < item.position.x + item.size.width && item.position.y < other.position.y + other.size.height && other.position.y < item.position.y + item.size.height));
+
+    let was = boxes(on);
+    expect(await asked(on, { do: "move", items: [titled("Một").itemId], to: "left" })).toContain("dời “Một” sang trái");
+    expect(boxes(on)["Một"]!.x).toBeLessThan(was["Một"]!.x);
+    expect(boxes(on)["Một"]!.y).toBe(was["Một"]!.y);
+
+    was = boxes(on);
+    expect(await asked(on, { do: "move", items: [titled("Một").itemId, titled("Hai").itemId], to: "down", far: true })).toContain("dời 2 thứ xuống dưới");
+    expect(Math.min(boxes(on)["Một"]!.y, boxes(on)["Hai"]!.y)).toBeGreaterThan(was["Ba"]!.y + was["Ba"]!.height);
+    expect(boxes(on)["Một"]!.x - boxes(on)["Hai"]!.x, "they keep their places among each other").toBe(was["Một"]!.x - was["Hai"]!.x);
+
+    expect(await asked(on, { do: "move", items: [titled("Ba").itemId], beside: titled("Một").itemId, to: "left" })).toContain("dời “Ba” tới cạnh “Một”");
+    const { Một: one, Ba: three } = boxes(on);
+    expect(three!.x + three!.width).toBeLessThanOrEqual(one!.x);
+    expect(three!.y).toBe(one!.y);
+    expect(overlapping()).toBe(false);
+  });
+
+  it("makes things larger and smaller by as much as was asked, and leaves what is that way already", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai");
+    const { canvas, titled } = on;
+    const { size } = titled("Một");
+    expect(await asked(on, { do: "size", items: [titled("Một").itemId], times: 2 })).toContain("làm “Một” to hơn");
+    expect(titled("Một").size).toEqual({ width: size.width * 2, height: size.height * 2 });
+    expect(await asked(on, { do: "size", items: [titled("Một").itemId], times: 0.5 })).toContain("làm “Một” nhỏ lại");
+    expect(titled("Một").size).toEqual(size);
+    canvas.pin([titled("Hai").itemId], true);
+    const undoable = canvas.getState().undoable;
+    expect(await asked(on, { do: "pin", items: [titled("Hai").itemId] })).toBe("Mọi thứ trên canvas đã như vậy rồi nên tôi không đổi gì.");
+    expect(canvas.getState()).toMatchObject({ undoable, said: { undoable: false } });
+  });
+
+  it("does nothing at all when one of the things is not there, or when a part of it cannot be sent", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai");
+    const before = picture(on);
+    const gone = "sitem_gone" as SceneItemId;
+    await expect(asked(on, { do: "remove", items: [on.titled("Một").itemId] }, { do: "pin", items: [gone] })).rejects.toThrow(vi_["canvas.problem.notFound"]);
+    expect(picture(on)).toEqual(before);
+    // A name the scene refuses, after a part that went through.
+    await expect(asked(on, { do: "remove", items: [on.titled("Một").itemId] }, { do: "rename", item: on.titled("Hai").itemId, name: "x\u0007" })).rejects.toThrow(vi_["canvas.said.refused"]);
+    expect(picture(on)).toEqual(before);
+  });
+
+  it("opens one thing and removes another, and says so when there is nothing more to see that way", async () => {
+    const on = await opened();
+    await withNotes(on, "Bảng giá", "Ghi chú");
+    const { canvas, titled } = on;
+    const price = titled("Bảng giá").itemId;
+    expect(await asked(on, { do: "open", item: price }, { do: "remove", items: [titled("Ghi chú").itemId] })).toBe("Tôi đã mở “Bảng giá” và bỏ “Ghi chú” khỏi canvas. Nói “hoàn tác” để lấy lại.");
+    expect(canvas.getState().store?.view.focusItemId).toBe(price);
+    expect(canvas.undo()).toBe(true);
+    expect(canvas.getState().store?.view.focusItemId, "it goes on showing what was opened").toBe(price);
+    canvas.leaveFocus();
+    canvas.remove([price]);
+    canvas.undo();
+    expect(canvas.getState().store?.view.focusItemId ?? null).toBeNull();
+    for (let nearer = 0; nearer < 20; nearer += 1) canvas.zoomBy(2);
+    expect(await asked(on, { do: "pin", items: [price] }, { do: "view", view: "in" })).toBe(`Tôi đã ghim “Bảng giá”. ${vi_["canvas.problem.nearest"] ?? ""} Nói “hoàn tác” để trở lại như cũ.`);
+    await expect(asked(on, { do: "view", view: "in" })).rejects.toThrow(vi_["canvas.problem.nearest"]);
   });
 });
 

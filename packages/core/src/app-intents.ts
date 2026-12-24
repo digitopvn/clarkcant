@@ -36,6 +36,7 @@ import {
   type AppIntentKind,
   type AppIntentLocale,
   type AppIntentSource,
+  type CanvasChangeStep,
   type CanvasRecall,
   type ColorScheme,
   type ConfirmationToken,
@@ -48,6 +49,7 @@ import {
   describeAppIntent,
   intentRequiresConfirmation,
   settingsTabLabelList,
+  WORKSPACE_LIMITS,
 } from "@clarkcant/contracts";
 import { type Database, appendEvent } from "@clarkcant/storage";
 
@@ -1123,6 +1125,12 @@ export interface AppIntentAuditDeps {
   newId: (prefix: string) => string;
 }
 
+/** What was done to which things, and none of the names or words that were written. */
+function whatWasChanged(steps: readonly CanvasChangeStep[]): Pick<AppIntentEventDocument, "canvasDid" | "canvasItemIds"> {
+  const touched = [...new Set(steps.flatMap((step) => ("items" in step ? step.items : step.do === "open" || step.do === "note" ? [step.item] : [])))];
+  return { canvasDid: steps.map((step) => step.do), ...(touched.length === 0 ? {} : { canvasItemIds: touched.slice(0, WORKSPACE_LIMITS.itemsPerScene) }) };
+}
+
 /**
  * Record that an intent was acted on.
  *
@@ -1155,6 +1163,7 @@ export function recordAppIntentEvent(
     ...(input.intent.colorScheme === undefined ? {} : { colorScheme: input.intent.colorScheme }),
     ...(input.intent.canvasItemId === undefined ? {} : { canvasItemId: input.intent.canvasItemId }),
     ...(input.intent.canvasItemIds === undefined ? {} : { canvasItemIds: input.intent.canvasItemIds }),
+    ...(input.intent.canvasSteps === undefined ? {} : whatWasChanged(input.intent.canvasSteps)),
     ...(input.intent.savedToolId === undefined ? {} : { savedToolId: input.intent.savedToolId }),
     ...(input.intent.savedToolChoice === undefined ? {} : { savedToolChoiceIds: input.intent.savedToolChoice.tools.map((tool) => tool.savedToolId) }),
     ...(input.intent.savedToolSource === undefined ? {} : { savedToolSource: input.intent.savedToolSource }),

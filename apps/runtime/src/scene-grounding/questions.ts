@@ -47,7 +47,7 @@ function shelf<Question>() {
 }
 
 /** What the last sentence did on the canvas, while the next one may still take it back or say what was meant instead. */
-const dones = shelf<TurnVerb>();
+const dones = shelf<TurnVerb | "change">();
 export const keepDone = dones.ask;
 export const takeDone = dones.take;
 

@@ -33,7 +33,9 @@ export type CanvasStep =
   | { kind: "renamed"; of: "item" | "group"; id: string; from: string | null; to: string | null }
   | { kind: "pinned"; itemIds: readonly ItemId[]; pinned: boolean }
   | { kind: "wrote"; itemId: ItemId; from: string | null; to: string | null }
-  | { kind: "selected"; from: readonly ItemId[]; to: readonly ItemId[] };
+  | { kind: "selected"; from: readonly ItemId[]; to: readonly ItemId[] }
+  /** What one request did, in the order it was done. */
+  | { kind: "several"; steps: readonly CanvasStep[] };
 
 export interface CanvasHistoryDeps {
   storage: TextStorage;
@@ -82,6 +84,8 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
   let sceneId = kept?.sceneId;
   /** Set when a change could not be sent at all, which says nothing about whether it still could be. */
   let unsent = false;
+  /** Where steps go while they are all part of one request. */
+  let together: CanvasStep[] | undefined;
 
   const itemOf = (itemId: ItemId): SceneItem | undefined => scene()?.items.find((item) => item.itemId === itemId);
   const groupOf = (groupId: string) => scene()?.groups.find((group) => group.groupId === groupId);
@@ -215,6 +219,8 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
       case "selected":
         deps.select(step.from);
         return step;
+      case "several":
+        return several([...step.steps].reverse(), takeBack, (steps) => steps.reverse());
     }
   }
 
@@ -256,7 +262,15 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
       case "selected":
         deps.select(step.to);
         return step;
+      case "several":
+        return several(step.steps, doAgain);
     }
+  }
+
+  /** Each of them in this order, or nothing when none could be. What somebody else has changed since is theirs and stays. */
+  function several(steps: readonly CanvasStep[], act: (step: CanvasStep) => CanvasStep | undefined, asDone = (done: CanvasStep[]) => done): CanvasStep | undefined {
+    const done = steps.flatMap((step) => act(step) ?? []);
+    return done.length === 0 ? undefined : { kind: "several", steps: asDone(done) };
   }
 
   function rename({ of, id }: Extract<CanvasStep, { kind: "renamed" }>, from: string | null, to: string | null): boolean {
@@ -299,7 +313,24 @@ export function createCanvasHistory(deps: CanvasHistoryDeps) {
     record(step: CanvasStep): void {
       here();
       const item = step.kind === "added" ? itemOf(step.itemId) : undefined;
-      keep({ undos: [...undos, step.kind === "added" && item !== undefined ? { ...step, item } : step], redos: [] });
+      const whole = step.kind === "added" && item !== undefined ? { ...step, item } : step;
+      if (together === undefined) keep({ undos: [...undos, whole], redos: [] });
+      else together.push(whole);
+    },
+    /** Everything `act` does is one step, the one this returns: it was asked for at once and is taken back at once. */
+    asOne(act: () => void): CanvasStep | undefined {
+      here();
+      const steps: CanvasStep[] = (together = []);
+      try {
+        act();
+      } finally {
+        together = undefined;
+      }
+      const [first] = steps;
+      if (first === undefined) return undefined;
+      const step: CanvasStep = steps.length === 1 ? first : { kind: "several", steps };
+      keep({ undos: [...undos, step], redos: [] });
+      return step;
     },
     /** The newest step that can be taken back. */
     latest: (): CanvasStep | undefined => undos.at(-1),
