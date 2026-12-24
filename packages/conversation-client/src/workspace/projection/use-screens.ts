@@ -4,6 +4,7 @@ import { conversationIdSchema, type OtherScreen, type ScreenShape, type Workspac
 
 import type { GatewayClient } from "../../api.ts";
 import { createScreenLink, type ScreenLink } from "../handoff.ts";
+import { pageClientId } from "../workspace-ids.ts";
 import { readScreenShape } from "./screen-shape.ts";
 
 /** Untouched for longer than this, a screen that is still in front has nobody at it. */
@@ -53,7 +54,8 @@ export function useScreens(input: {
         takeOver: (...args) => latest.current.client.screens.takeOver(...args),
         leave: (...args) => latest.current.client.screens.leave(...args),
       },
-      clientId: input.clientId,
+      // A duplicated tab has the first one's id, and would answer for it: these are two pages, each with a microphone.
+      clientId: pageClientId(input.clientId),
       read: () => {
         const { conversationId, voice, canNotify } = latest.current;
         const inFront = document.visibilityState === "visible" && document.hasFocus();
