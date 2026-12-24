@@ -20,8 +20,11 @@ export const COMPOSER_CSS = `
    */
   position: relative; z-index: 2;
 }
-/* The start screen has no bar either: the composer floats under the chips as one composition. */
-.cc-shell[data-view="hero"] .cc-composer-wrap { padding-bottom: var(--cc-space-md); }
+/*
+ * The start screen has no bar either: the composer floats under the chips as one composition. Not while the canvas stands
+ * in the conversation's place: the canvas ends where the composer begins, so the first message would move what is on it.
+ */
+.cc-shell[data-view="hero"]:not(:where([data-canvas-open="instead"])) .cc-composer-wrap { padding-bottom: var(--cc-space-md); }
 
 /*
  * The files waiting to be sent.
