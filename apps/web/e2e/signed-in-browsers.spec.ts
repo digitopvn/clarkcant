@@ -74,10 +74,7 @@ async function signIn(browser: Browser, label: string): Promise<Client & { code:
   await client.page.goto(link);
   const start = client.page.locator("[data-onboarding-start]");
   await expect(start.or(client.page.locator("[data-composer]"))).toBeVisible({ timeout: 20_000 });
-  if (await start.isVisible()) {
-    await expect(client.page.locator("[data-onboarding] .cc-hero-orb canvas"), "the first screen has its Orb").toBeVisible();
-    await start.click();
-  }
+  if (await start.isVisible()) await start.click();
   await expect(client.page.locator("[data-composer]")).toBeVisible();
   return { ...client, code };
 }
@@ -126,6 +123,23 @@ function storedFiles(): { rows: number; bytes: number } {
     db.close();
   }
 }
+
+test("the first browser signed in to a new node sees the Orb, and is told when it was signed out there", async ({ browser }) => {
+  const fresh = await startOwnNode("first-visit");
+  try {
+    const { links } = (await fresh.cli("web", "code", "--label", "laptop")) as { links: string[] };
+    const { page } = await newBrowser(browser);
+    await page.goto(links[0] ?? "");
+    await expect(page.locator("[data-onboarding-start]")).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator("[data-onboarding] .cc-hero-orb canvas"), "the first screen has its Orb").toBeVisible();
+
+    await fresh.cli("web", "revoke", "--all");
+    await page.locator("[data-onboarding-start]").click();
+    await expect(page.locator('[data-web-session-ended="revoked"]')).toBeVisible();
+  } finally {
+    await fresh.stop();
+  }
+});
 
 test("work asked for in one browser goes on without it, and a second browser carries it on", async ({ browser }) => {
   test.setTimeout(180_000);

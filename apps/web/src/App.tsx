@@ -234,13 +234,13 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
 
   // The shell can resize while this surface is hidden behind the compact Orb.
   // Mount at its visible size so a restore cannot leave a one-pixel drawing buffer.
+  // Measured again once the last conversation was looked for: the screen shown meanwhile has no place for the Orb.
   useLayoutEffect(() => {
     const anchor = welcomeOrb.current;
     if (!anchor) return;
     const observer = new ResizeObserver(() => setWelcomeSize(anchor.clientWidth));
     observer.observe(anchor);
     return () => observer.disconnect();
-    // While the last conversation is looked for, another screen is up, and it has no place for the Orb.
   }, [onboarded, finding]);
 
   /**
