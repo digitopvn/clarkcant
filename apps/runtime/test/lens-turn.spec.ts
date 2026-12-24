@@ -38,6 +38,7 @@ describe("choosing by number", () => {
     ["the third one", [3]],
     ["pick number twenty one please", [21]],
     ["chọn số 4 trên canvas", [4]],
+    ["lấy từ 4 đến 18 trừ 9 và 12", [4, 5, 6, 7, 8, 10, 11, 13, 14, 15, 16, 17, 18]],
   ])("%s is exactly those", (text, numbers) => {
     expect(chosen(text)).toEqual(numbers);
   });

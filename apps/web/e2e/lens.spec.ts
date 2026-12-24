@@ -339,6 +339,52 @@ test("choosing by number takes no wrong thing, and both ways are timed", async (
   expect(byNumber.wrong).toBe(0);
 });
 
+/** Thirteen of thirty that look alike, once by saying numbers and once by ticking them, both by a script. */
+test("thirty alike keep their numbers when the page is laid out anew, and one sentence does what takes a press for each by hand", async ({ bench }, info) => {
+  const { page } = bench;
+  const alike = Array.from({ length: 30 }, (_, at) => ({ ...note(`a${String(at + 1)}`, `Ảnh quán ${String((at % 3) + 1)}`, ((at % 6) - 2.5) * 215, (Math.floor(at / 6) - 2) * 130), size: { width: 200, height: 110 } }));
+  await openCanvas(bench, ...alike);
+  await page.locator("[data-canvas-tool='overview']").click();
+  /** What a person does: a press, or a sentence sent. */
+  let steps = 0;
+  const step = async (doing: Promise<unknown>): Promise<void> => {
+    steps += 1;
+    await doing;
+  };
+
+  await step(send(page, "đánh số lên"));
+  await expect(numbers(page)).toHaveCount(30);
+  const before = await refs(page);
+  expect(new Set(Object.values(before)).size, "thirty numbers for thirty things").toBe(30);
+  const places = (): Promise<string[]> => numbers(page).evaluateAll((all) => all.map((one) => { const { x, y } = one.getBoundingClientRect(); return `${String(Math.round(x))},${String(Math.round(y))}`; }));
+  const drawn = await places();
+  // A smaller window, and the first and the last have changed places from another screen: everything is somewhere else now.
+  await page.setViewportSize({ width: 1240, height: 800 });
+  await elsewhere(bench, { type: "item.move", itemId: "sitem_a1", position: { x: 537.5, y: 260 } }, { type: "item.move", itemId: "sitem_a30", position: { x: -537.5, y: -260 } });
+  await page.locator("[data-canvas-tool='overview']").click();
+  await expect.poll(places).not.toEqual(drawn);
+  await expect.poll(() => refs(page), { message: "each number is still on the thing it was put on" }).toEqual(before);
+
+  const wanted = [4, 5, 6, 7, 8, 10, 11, 13, 14, 15, 16, 17, 18].map((number) => before[String(number)] ?? "");
+  const missed = (got: readonly string[]): number => got.filter((ref) => !wanted.includes(ref)).length + wanted.filter((ref) => !got.includes(ref)).length;
+  await step(send(page, "lấy từ 4 đến 18 trừ 9 và 12"));
+  await expect.poll(() => chosen(page)).toHaveLength(wanted.length);
+  const byNumber = { steps, wrong: missed(await page.locator("[data-lens-number][aria-selected='true']").evaluateAll((all) => all.map((one) => one.getAttribute("data-lens-ref") ?? ""))) };
+  await page.locator("[data-lens-close]").click();
+
+  steps = 0;
+  await step(page.locator("[data-canvas-tool='list']").click());
+  await expect(page.locator("[data-canvas-row]")).toHaveCount(30);
+  for (const ref of wanted) await step(page.locator(`[data-canvas-row='${ref.slice("item:".length)}'] input[type='checkbox']`).check());
+  const byHand = { steps, wrong: missed(await page.locator("[data-canvas-row]:has(input:checked)").evaluateAll((rows) => rows.map((row) => `item:${row.getAttribute("data-canvas-row") ?? ""}`))) };
+
+  await record(info, bench, { task: "13 of 30 items with 3 repeated names", byNumber, byHand });
+  expect([byNumber.wrong, byHand.wrong], "neither way chose a wrong one or left one out").toEqual([0, 0]);
+  const measured = `${String(byNumber.steps)} steps by number, ${String(byHand.steps)} by hand`;
+  expect(byNumber.steps, measured).toBeLessThanOrEqual(3);
+  expect(byHand.steps, measured).toBeGreaterThanOrEqual(byNumber.steps * 3);
+});
+
 async function record(info: TestInfo, _bench: Bench, measured: object): Promise<void> {
   const body = JSON.stringify(measured);
   info.annotations.push({ type: "selection", description: body });
