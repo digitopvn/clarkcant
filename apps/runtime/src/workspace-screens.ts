@@ -73,8 +73,10 @@ export function createScreens(): Screens {
     report(clientId, report, at) {
       const now = Date.parse(at);
       const before = held.get(clientId);
-      // A page nobody has heard of does not open with its microphone on: this one was asleep until it was forgotten.
-      const awoke = before === undefined && report.voice ? [...held.values()].find((other) => talks(other, now)) : undefined;
+      // A microphone newly on, without the person having said "here", does not take the talk from the screen that has it: the
+      // press was made before that page had heard of the other, or the computer slept until it was forgotten.
+      const opened = report.voice && before?.report.voice !== true;
+      const there = opened && before?.taking !== true ? [...held].find(([id, other]) => id !== clientId && talks(other, now))?.[1] : undefined;
       const screen: Held = {
         report,
         seen: now,
@@ -82,11 +84,11 @@ export function createScreens(): Screens {
         // Having the microphone is what it was waiting for.
         taking: before?.taking === true && !report.voice,
         // Told until it has let go, however many answers were lost on the way.
-        movedTo: before !== undefined && (before.report.voice ? report.voice : !report.voice) ? before.movedTo : awoke === undefined ? null : { shape: awoke.report.shape, at },
+        movedTo: before !== undefined && (before.report.voice ? report.voice : !report.voice) ? before.movedTo : there === undefined ? null : { shape: there.report.shape, at },
       };
       held.set(clientId, screen);
-      // Two screens that opened the microphone at once: the later press is the one the person means.
-      if (report.voice && before?.report.voice !== true && awoke === undefined) sendAway(clientId, report.shape, at);
+      // It has the talk now: one that still waits for it, or fell silent with its microphone on, lets go.
+      if (opened && there === undefined) sendAway(clientId, report.shape, at);
       forget(now);
       return answer(clientId, now);
     },

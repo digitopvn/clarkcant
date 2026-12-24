@@ -162,6 +162,28 @@ test("a running task opened on the phone starts neither microphone nor speech, a
   expect((await desktop.heard()).microphones, "nothing opened it again").toBe(1);
 });
 
+test("a press right after another screen opened its microphone asks first, before this one has heard of it", async ({ browser }) => {
+  const home = await ownNode("just opened");
+  const desktop = await open(browser, home, "desktop");
+  await send(desktop.page, SHORT);
+  await expect(desktop.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  // The computer hears that it is the only one, and then nothing more until somebody presses something there.
+  const alone = desktop.page.waitForResponse((response) => response.request().method() === "PUT" && response.url().includes("/workspace/screens/"));
+  await desktop.look(true);
+  await alone;
+  let pressed = false;
+  await desktop.page.route("**/workspace/screens/*", (route) => (pressed ? route.continue() : undefined));
+  const phone = await open(browser, home, "phone");
+  await phone.page.locator("button[data-voice-open='true']").tap();
+  await expect(phone.page.locator("[data-voice-end]")).toBeVisible();
+  await expect.poll(phone.calls).toBe(1);
+  pressed = true;
+  await desktop.page.locator("button[data-voice-open='true']").click();
+  await expect(desktop.page.locator("[data-screens-notice='asking']")).toBeVisible();
+  expect((await desktop.heard()).microphones, "nothing opened before the person chose").toBe(0);
+  await expect(phone.page.locator("[data-voice-end]"), "the phone was not cut off").toBeVisible();
+});
+
 /** The same tab again, the way a browser duplicates one: what the tab keeps for itself comes along. */
 async function duplicate({ context, page }: Screen): Promise<Page> {
   const [copy] = await Promise.all([context.waitForEvent("page"), page.evaluate(() => void window.open(window.location.href))]);

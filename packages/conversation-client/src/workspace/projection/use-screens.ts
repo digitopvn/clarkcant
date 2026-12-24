@@ -9,8 +9,6 @@ import { readScreenShape } from "./screen-shape.ts";
 
 /** Untouched for longer than this, a screen that is still in front has nobody at it. */
 const USED_MS = 3 * 60_000;
-/** A node that is slow to say who else is talking does not keep the person from talking. */
-const ASK_MS = 1_500;
 
 /** Opens the microphone here. Resolves to why it could not, as `openVoice` does. */
 export type OpenTalk = () => Promise<string | undefined> | undefined | void;
@@ -108,16 +106,16 @@ export function useScreens(input: {
   const { movedTo, taking } = useSyncExternalStore(link.subscribe, link.getState);
   const [asking, setAsking] = useState<{ there: OtherScreen; open: OpenTalk }>();
 
+  /** A press that is being asked about. A second one meanwhile is the same wish. */
+  const pressing = useRef(false);
   const talk = useCallback(
     async (open: OpenTalk): Promise<string | undefined> => {
-      // The only screen there is opens it in the same press, as it always did.
-      if (!link.isOnlyOne()) {
-        const slow = new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), ASK_MS));
-        const there = await Promise.race([link.talkingElsewhere(), slow]);
-        if (there !== undefined) {
-          setAsking({ there, open });
-          return undefined;
-        }
+      if (pressing.current) return undefined;
+      pressing.current = true;
+      const there = await link.talkingElsewhere().finally(() => (pressing.current = false));
+      if (there !== undefined) {
+        setAsking({ there, open });
+        return undefined;
       }
       link.dismissMoved();
       return (await open()) ?? undefined;

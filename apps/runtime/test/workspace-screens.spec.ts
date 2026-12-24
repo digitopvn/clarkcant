@@ -93,8 +93,22 @@ describe("the person's screens", () => {
     expect((await report(PHONE, { attended: true })).others[0]?.voice).toBe(false);
     expect((await report(PHONE, { attended: true, voice: true })).movedTo).toBeNull();
     // And back again, the same way.
+    await takeOver(DESKTOP);
     await report(DESKTOP, { attended: true, voice: true });
     expect((await report(PHONE, { voice: true })).movedTo).toMatchObject({ shape: "desktop" });
+  });
+
+  it("a microphone opened without asking does not take the talk, and is told who has it", async () => {
+    await report(PHONE, { attended: true });
+    await report(DESKTOP, { attended: true, voice: true });
+    // The phone had not heard of the computer when it was pressed.
+    expect((await report(PHONE, { attended: true, voice: true })).movedTo).toMatchObject({ shape: "desktop" });
+    expect((await report(DESKTOP, { attended: true, voice: true })).movedTo, "nobody is cut off without having been asked").toBeNull();
+    // It let go, and the person chose the phone.
+    await report(PHONE, { attended: true });
+    await takeOver(PHONE);
+    expect((await report(PHONE, { attended: true, voice: true })).movedTo).toBeNull();
+    expect((await report(DESKTOP, { voice: true })).movedTo).toMatchObject({ shape: "phone" });
   });
 
   it("of two that take over at once, the later press has it", async () => {
@@ -123,8 +137,9 @@ describe("the person's screens", () => {
     later(2_000);
     expect((await report(DESKTOP, { voice: true })).movedTo).toMatchObject({ shape: "phone" });
     expect((await report(PHONE, { attended: true, voice: true })).movedTo, "nobody is cut off in the middle of a sentence").toBeNull();
-    // It let go. Pressing its microphone is a press like any other.
+    // It let go. Pressing its microphone asks, like any other press, and the person says "here".
     await report(DESKTOP);
+    await takeOver(DESKTOP);
     await report(DESKTOP, { attended: true, voice: true });
     expect((await report(PHONE, { voice: true })).movedTo).toMatchObject({ shape: "desktop" });
   });

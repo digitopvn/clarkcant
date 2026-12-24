@@ -41,6 +41,7 @@ function screen(voice = false) {
     link, doing, timers, said, letGo, left: () => left,
     answers: (with_: ScreenAnswer) => (next = () => Promise.resolve(with_)),
     fails: (status: number) => (next = () => Promise.reject(Object.assign(new Error("no"), { status }))),
+    never: () => (next = () => new Promise(() => undefined)),
     takes: (with_: ScreenAnswer) => (taken = with_),
     pass: (ms: number) => (clock += ms),
   };
@@ -77,6 +78,28 @@ describe("a screen among the person's others", () => {
     await settle();
     expect(here).toBe(true);
     expect(it_.link.getState().taking).toBe(false);
+  });
+
+  it("asks who has the talk at every press, also right after it heard that nobody is there", async () => {
+    const it_ = screen();
+    it_.link.start();
+    await settle();
+    expect(it_.link.getState().others).toEqual([]);
+    it_.answers(answer({ others: [other({ voice: true })] }));
+    expect(await it_.link.talkingElsewhere()).toMatchObject({ shape: "desktop" });
+  });
+
+  it("goes by what it last heard when the node is slow to say who has the talk", async () => {
+    const it_ = screen();
+    it_.answers(answer({ others: [other({ voice: true })] }));
+    it_.link.start();
+    await settle();
+    it_.never();
+    const asked = it_.link.talkingElsewhere();
+    await settle();
+    expect(it_.timers.at(-1)?.ms).toBe(1_500);
+    it_.timers.at(-1)?.run();
+    expect(await asked).toMatchObject({ shape: "desktop" });
   });
 
   it("does not wait for ever for a screen that never lets go", async () => {
@@ -129,8 +152,8 @@ describe("a screen among the person's others", () => {
     await settle();
     it_.link.changed();
     await settle();
+    expect(await it_.link.talkingElsewhere()).toBeUndefined();
     expect(it_.said).toHaveLength(1);
-    expect(it_.link.isOnlyOne()).toBe(true);
     expect(await it_.link.tells()).toBe(true);
     it_.link.stop();
     expect(it_.left()).toBe(0);
