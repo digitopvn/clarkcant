@@ -1,5 +1,6 @@
 import { useEffect, useState, type ReactElement } from "react";
 
+import { orderedProviders, providerStatus } from "../model-picker.tsx";
 import { SearchSelect } from "../search-select.tsx";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { GatewayError, type GatewayClient } from "../api.ts";
@@ -74,6 +75,8 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
     | { id: string; models: { provider: string; id: string; contextWindow?: number; current: boolean }[] }[]
     | undefined
   >(undefined);
+  /** The provider the fields start on when no model is in use: one already signed in to, never merely the first in a list. */
+  const [ready, setReady] = useState<string | undefined>(undefined);
   const [providerDraft, setProviderDraft] = useState<string | undefined>(undefined);
   const [modelDraft, setModelDraft] = useState<string | undefined>(undefined);
   const [modelStatus, setModelStatus] = useState<string | undefined>(undefined);
@@ -81,10 +84,15 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
   useEffect(() => {
     let cancelled = false;
     const read = (): void => {
-      void client
-        .model()
-        .then((answer) => {
-          if (!cancelled) setCatalogue(answer.catalogue);
+      void Promise.all([
+        client.model(),
+        client.providerAuth().then((answer) => answer.providers, () => undefined),
+      ])
+        .then(([answer, auth]) => {
+          if (cancelled) return;
+          setCatalogue(answer.catalogue);
+          const first = orderedProviders({ ...answer, auth })[0];
+          setReady(first !== undefined && providerStatus(auth, first) !== "signed-out" ? first : undefined);
         })
         .catch(() => {
           // An empty list rather than an error: the question this section answers is what can be chosen, and a
@@ -101,7 +109,7 @@ export function AiRoutingSettings({ client, prefs, facts }: AiRoutingSettingsPro
     };
   }, [client]);
 
-  const chosenProvider = providerDraft ?? facts?.model?.provider ?? catalogue?.[0]?.id ?? "";
+  const chosenProvider = providerDraft ?? facts?.model?.provider ?? ready ?? "";
   const chosenModels = catalogue?.find((provider) => provider.id === chosenProvider)?.models ?? [];
 
   const saveModelChoice = (): void => {
@@ -491,13 +499,13 @@ function ThinkingAndTime({ prefs }: { prefs: PreferencesHandle }): ReactElement 
     <section className="cc-panel-section" data-thinking-and-time="true">
       <h3>{t("settings.ai.thinking.heading")}</h3>
       <p className="cc-panel-note">{t("settings.ai.thinking.intro")}</p>
-      <SettingsRow label={t("settings.ai.thinking.label")}>
+      <SettingsRow layout="stacked" label={t("settings.ai.thinking.label")}>
         <SegmentedControl
           name="thinking-level"
           label={t("settings.ai.thinking.label")}
           options={[
             { value: "default", label: t("settings.ai.thinking.default") },
-            ...THINKING_LEVELS.map((level) => ({ value: level, label: level })),
+            ...THINKING_LEVELS.map((level) => ({ value: level, label: t(`settings.ai.thinking.${level}`) })),
           ]}
           value={typeof thinking === "string" ? thinking : "default"}
           pending={prefs.pending === "ai.thinkingLevel"}
