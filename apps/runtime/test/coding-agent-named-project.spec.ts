@@ -27,6 +27,19 @@ describe("the project a person's words name", () => {
     ["Have Claude fix the Atlas app, no wait, Borealis", ["Borealis"]],
     ["Nhờ Claude sửa ở Atlas, à không, Borealis, à không, Atlas", ["Atlas"]],
     ["Nhờ Claude sửa Atlas và Borealis, à không, Không Gian", ["Atlas", "Không Gian"]],
+    ["sửa Atlas, khoan đã, làm ở Borealis", ["Borealis"]],
+    ["sửa Atlas, thôi chuyển sang Borealis", ["Borealis"]],
+    ["sửa atlas à thôi borealis", ["Borealis"]],
+    ["sửa Atlas, xin lỗi, Borealis", ["Borealis"]],
+    ["sửa Atlas, đổi lại Borealis", ["Borealis"]],
+    ["sửa Atlas, ý chị là Borealis", ["Borealis"]],
+    ["nho claude sua o atlas a khong borealis", ["Borealis"]],
+    ["sua atlas, y minh la borealis", ["Borealis"]],
+    ["Fix login in Atlas, or rather Borealis", ["Borealis"]],
+    ["Fix login in Atlas, make it Borealis", ["Borealis"]],
+    ["Fix login in Atlas, never mind, do Borealis", ["Borealis"]],
+    ["Fix login in Atlas, hold on, Borealis", ["Borealis"]],
+    ["Fix login in Atlas — oops, wrong one, Borealis", ["Borealis"]],
   ])("leaves out the one they took back: %s", (said, meant) => {
     expect(named(said)).toEqual(meant);
   });
@@ -38,6 +51,14 @@ describe("the project a person's words name", () => {
     ["Use Borealis instead of Atlas", ["Borealis"]],
     ["Đừng đụng vào Atlas, sửa Borealis", ["Borealis"]],
     ["Don't touch Atlas, fix Borealis", ["Borealis"]],
+    ["dung sua atlas, sua borealis", ["Borealis"]],
+    ["sua borealis khong phai atlas", ["Borealis"]],
+    ["Bỏ Atlas đi, làm Borealis", ["Borealis"]],
+    ["Khỏi sửa Atlas, làm Borealis thôi", ["Borealis"]],
+    ["Leave Atlas alone, fix Borealis", ["Borealis"]],
+    ["Skip Atlas, fix Borealis", ["Borealis"]],
+    ["Fix everything except Atlas", []],
+    ["Do not make changes in Atlas", []],
   ])("leaves out the one they ruled out: %s", (said, meant) => {
     expect(named(said)).toEqual(meant);
   });
@@ -45,6 +66,8 @@ describe("the project a person's words name", () => {
   it.each([
     "Atlas và Borealis", "sửa Atlas rồi sang Borealis", "fix Atlas and Borealis", "Atlas, à không, cả Borealis nữa", "Atlas, no wait, Borealis too",
     "xem Atlas có lỗi không, Borealis có lỗi không", "sửa login ở Atlas trước, Borealis sau",
+    "Sửa Atlas thôi, Borealis để sau", "Fix Atlas, wait for the tests, then fix Borealis", "Chép login từ Atlas sang Borealis", "Atlas hiện nhầm Borealis, sửa đi",
+    "atlas co loi khong, borealis thi sao", "sua atlas va borealis",
   ])("keeps both when both are meant: %s", (said) => {
     expect(named(said)).toEqual(["Atlas", "Borealis"]);
   });
@@ -54,6 +77,7 @@ describe("the project a person's words name", () => {
     "Nhờ Claude sửa Atlas, đừng đụng Atlas Web", "Nhờ Claude sửa Atlas, à không, Codex", "Nhờ Claude sửa Atlas trên main, à không, nhánh dev",
     "Nhờ Claude sửa Atlas, à không, trên main", "Nhờ Claude sửa nút Save ở Atlas, à không, sửa nút Cancel trước", "Have Claude fix login in Atlas\nNo, thanks",
     "Nhờ Claude sửa Atlas\nKhông, Borealis để sau",
+    "Đừng bỏ Atlas", "Don't forget Atlas", "Bỏ nút Save ở Atlas", "Sửa Atlas, đổi lại màu cũ", "Fix Atlas, no need to touch the tests", "dung atlas de lam mau",
   ])("does not read a correction of something else as one of the project: %s", (said) => {
     expect(named(said)).toContain("Atlas");
   });
@@ -72,8 +96,14 @@ describe("the project a person's words name", () => {
     expect(named("Sửa ở Atlas, à không, Borealis\nThôi cứ sửa Atlas đi")).toEqual(["Atlas", "Borealis"]);
   });
 
+  it("is read at once from a message with a long run of empty lines", () => {
+    const from = performance.now();
+    expect(named(`Sửa Atlas${"\n".repeat(50_000)}À không, Borealis`)).toEqual(["Borealis"]);
+    expect(performance.now() - from).toBeLessThan(2_000);
+  });
+
   it("does not need to know the project named in its place", () => {
-    for (const said of ["Nhờ Claude sửa ở Atlas, à không, Cygnus", "Have Claude fix Atlas, no wait, in Cygnus please.", "sửa Atlas, à không, dự án Cygnus Hai nhé"]) {
+    for (const said of ["Nhờ Claude sửa ở Atlas, à không, Cygnus", "Have Claude fix Atlas, no wait, in Cygnus please.", "sửa Atlas, à không, dự án Cygnus Hai nhé", "Fix Atlas, or rather Cygnus"]) {
       expect(named(said)).toEqual([]);
     }
   });

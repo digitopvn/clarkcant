@@ -12,7 +12,8 @@ export type ProjectSaid = "named" | "not-that-one" | "not-said";
  * wherever its folder is; `agents` are names that are nobody's project (“Claude sửa Atlas, à không, Codex”).
  */
 export function projectReader(said: string, every: readonly ProjectRecord[], agents: ReadonlySet<string>): (project: ProjectRecord) => ProjectSaid {
-  const text = said.normalize().toLowerCase().replace(/[^\S\n]+/gu, " ");
+  // One space, one line break: a pasted page of empty lines would otherwise be looked through once for each of them.
+  const text = said.normalize().toLowerCase().replace(/[^\S\n]+/gu, " ").replace(/(?: ?\n)+ ?/gu, "\n");
   const all = projectNamesIn(text, every.flatMap(({ name, aliases }) => [name, ...aliases]));
   const replaced = new Set(all.filter((one, index) => {
     const by = replacedBy(text, one.to, all[index + 1]?.from);
