@@ -1,4 +1,5 @@
 import {
+  type CompiledSection,
   type CompositionGraph,
   type FormField,
   type GraphStateType,
@@ -9,7 +10,6 @@ import {
   startCompositionDocument,
 } from "@clarkcant/contracts";
 
-import type { CompiledSection } from "./compose-mini-app.ts";
 import type { CompiledTables } from "./compose-tables.ts";
 
 /**
