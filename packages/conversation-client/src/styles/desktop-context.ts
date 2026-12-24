@@ -80,6 +80,11 @@ pre.cc-desk-preview { padding: var(--cc-space-sm); overflow: auto; white-space: 
 /* The Orb gives way to what it is about, and stays the one thing it is. */
 .cc-voice-body:has([data-orb-tray]) .cc-voice-orb { zoom: .58; }
 .cc-voice-body:has(.cc-voice-answer) .cc-voice-orb { zoom: .42; }
+/* A short window gives its height to the rows, and the next step rests on its edge instead of over a row. */
+@media (max-height: 640px) {
+  .cc-voice-body:has([data-orb-tray]) { padding-block: var(--cc-space-sm) 0; gap: var(--cc-space-sm); }
+  .cc-voice-body:has([data-orb-tray]) .cc-voice-orb { zoom: .42; }
+}
 .cc-voice-trouble { display: flex; flex-direction: column; align-items: center; gap: var(--cc-space-sm); }
 /* One next step at a time: while it cannot listen, that is the one the reason offers. */
 .cc-voice-body:has(.cc-voice-trouble) .cc-orb-tray-talk { display: none; }
