@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -103,5 +103,28 @@ describe("clarkcant backup", () => {
     expect(status).toBe(1);
     expect(err).toContain(`there is no data of Clark in ${join(dir, "nothing")}`);
     expect(err).toContain("--data-dir");
+  });
+});
+
+describe("clarkcant status --private", () => {
+  it.skipIf(process.platform === "win32")("closes the data folder to the computer's other accounts while the node runs, and asks no node", async () => {
+    chmodSync(data, 0o755);
+    const closed = await clarkcant(["status", "--private"]);
+    expect(closed).toEqual({ status: 0, err: "", out: `Only your account can open ${data} now. The other accounts on this computer cannot.\n` });
+    expect(statSync(data).mode & 0o777).toBe(0o700);
+    expect(JSON.parse((await clarkcant(["status", "--private", "--json"])).out)).toEqual({ dataDir: data, private: true });
+    expect((await clarkcant(["status", "--private"], { LANG: "vi_VN.UTF-8" })).out).toContain("Giờ chỉ tài khoản của bạn mở được");
+  });
+
+  it("leaves a folder that is not a node's alone", async () => {
+    const elsewhere = await clarkcant(["status", "--private", "--data-dir", dir]);
+    expect(elsewhere).toMatchObject({ status: 1, out: "" });
+    expect(elsewhere.err).toContain(`there is no data of Clark in ${dir}`);
+  });
+
+  it.runIf(process.platform === "win32")("says where this is set on Windows, and claims nothing", async () => {
+    const answer = await clarkcant(["status", "--private"]);
+    expect(answer).toMatchObject({ status: 1, out: "" });
+    expect(answer.err).toContain("Nothing was changed");
   });
 });

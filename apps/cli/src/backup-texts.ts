@@ -3,7 +3,7 @@ import type { DataFolderBackup, DataFolderProblem, RestoredDataFolder } from "@c
 /** The whole command to type, as this person runs it: with `pnpm` from a checkout, and with the data folder they named. */
 export type CommandLine = (words: string) => string;
 
-/** What `clarkcant backup` says. */
+/** What `clarkcant backup` says, and `clarkcant status --private` with its last four. */
 export interface BackupTexts {
   usage: string;
   made(backup: DataFolderBackup, own: boolean, command: CommandLine): string;
@@ -13,6 +13,12 @@ export interface BackupTexts {
   sound(backup: DataFolderBackup): string;
   restored(restored: RestoredDataFolder, command: CommandLine): string;
   problem(problem: DataFolderProblem, command: CommandLine): string;
+  closed(dataDir: string): string;
+  notClosed(dataDir: string, detail: string): string;
+  /** The disk took the change and did not keep it. */
+  keptOpen(dataDir: string): string;
+  /** On Windows this is set in another place. */
+  closedElsewhere: string;
 }
 
 const size = (bytes: number, locale: string): string =>
@@ -73,6 +79,10 @@ const EN: BackupTexts = {
         return `the copy could not be finished, and nothing was changed: ${problem.detail}`;
     }
   },
+  closed: (dataDir) => `Only your account can open ${dataDir} now. The other accounts on this computer cannot.`,
+  notClosed: (dataDir, detail) => `${dataDir} could not be closed to other accounts: ${detail}`,
+  keptOpen: (dataDir) => `the disk that holds ${dataDir} does not keep who may open a folder, so other accounts can still open it. Clark's data is only yours on another disk.`,
+  closedElsewhere: "this does nothing on Windows, where who may open a folder is set in its Properties, under Security. Nothing was changed.",
 };
 
 const VI: BackupTexts = {
@@ -119,6 +129,10 @@ const VI: BackupTexts = {
         return `không chép xong được, và chưa có gì thay đổi: ${problem.detail}`;
     }
   },
+  closed: (dataDir) => `Giờ chỉ tài khoản của bạn mở được ${dataDir}. Các tài khoản khác trên máy này không mở được.`,
+  notClosed: (dataDir, detail) => `không đóng được ${dataDir} với các tài khoản khác: ${detail}`,
+  keptOpen: (dataDir) => `ổ đĩa chứa ${dataDir} không ghi lại được ai có quyền mở thư mục, nên tài khoản khác vẫn mở được. Muốn giữ riêng, hãy để dữ liệu của Clark ở ổ đĩa khác.`,
+  closedElsewhere: "lệnh này không có tác dụng trên Windows. Ở đó, ai mở được thư mục được đặt trong mục Properties của thư mục, thẻ Security. Chưa có gì thay đổi.",
 };
 
 /** The language of the computer the command runs on: a variable the person set, else what the system is in. */

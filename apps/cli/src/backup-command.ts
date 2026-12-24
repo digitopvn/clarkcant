@@ -1,7 +1,9 @@
 import { existsSync } from "node:fs";
+import { join, resolve } from "node:path";
 
 import {
-  backUpDataFolder, checkDataFolderBackup, DataFolderError, findDataFolderBackup, listDataFolderBackups, restoreDataFolder,
+  backUpDataFolder, checkDataFolderBackup, closeDataFolder, DataFolderError, findDataFolderBackup, listDataFolderBackups,
+  restoreDataFolder,
 } from "@clarkcant/storage";
 
 import { backupTexts, type CommandLine } from "./backup-texts.ts";
@@ -62,4 +64,22 @@ export function backupCommand({ rest, dataDir, command, to, environment, now, pr
     if (cause instanceof DataFolderError) return refuse(texts.problem(cause.problem, command));
     throw cause;
   }
+}
+
+/** `clarkcant status --private`: close the data folder to the computer's other accounts. The node may be running. */
+export function keepPrivateCommand({ dataDir, command, environment, print, refuse }: BackupCommandContext): number {
+  const texts = backupTexts(environment);
+  const folder = resolve(dataDir);
+  // A folder that is not a node's is somebody else's business, whoever may open it.
+  if (!existsSync(join(folder, "identity.json"))) return refuse(texts.problem({ why: "no-data", dataDir: folder }, command));
+  let outcome: ReturnType<typeof closeDataFolder>;
+  try {
+    outcome = closeDataFolder(folder);
+  } catch (cause) {
+    return refuse(texts.notClosed(folder, cause instanceof Error ? cause.message : String(cause)));
+  }
+  if (outcome === "not-here") return refuse(texts.closedElsewhere);
+  if (outcome === "kept-open") return refuse(texts.keptOpen(folder));
+  print({ dataDir: folder, private: true }, () => texts.closed(folder));
+  return 0;
 }
