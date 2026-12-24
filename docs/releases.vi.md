@@ -4,7 +4,7 @@
 
 Cách ClarkCant đánh phiên bản, lập kế hoạch, phát hành và mô tả một bản phát hành. Trang này nói về hợp đồng phát hành
 (#508, bước 0), workflow phát hành, bản beta từ mã nguồn và khả năng changelog. **Chỉ `dev` phát hành, và chỉ phát hành
-[bản beta từ mã nguồn](#bản-beta-từ-mã-nguồn): một tag cùng ghi chú, không có trình cài đặt.** Bản stable, đóng gói, ký
+[bản beta từ mã nguồn](#bản-beta-từ-mã-nguồn): một tag cùng ghi chú, không có ứng dụng đóng gói sẵn.** Bản stable, đóng gói, ký
 số và bộ tự cập nhật là các bước sau, liệt kê ở mục [Chưa xây dựng](#chưa-xây-dựng).
 
 Khi trang này tóm tắt, nguồn do máy sở hữu mới là chuẩn:
@@ -157,8 +157,8 @@ node tools/release/plan.mjs --out release-plan   # cần tag baseline
 ## Bản beta từ mã nguồn
 
 Một bản beta từ mã nguồn gồm một tag có chú thích `v<version>-beta.N` và một bản prerelease trên GitHub mang ghi chú được
-sinh ra. Nó không có trình cài đặt, gói, checksum hay feed cập nhật, và phần mô tả nói rõ điều đó. Nó không bao giờ được
-đánh dấu là bản phát hành mới nhất.
+sinh ra. Nó không có ứng dụng đóng gói sẵn, checksum hay feed cập nhật, và phần mô tả nói rõ điều đó. Nó không bao
+giờ được đánh dấu là bản phát hành mới nhất.
 
 `publish.mjs` gắn tag lên đúng commit đã được lên kế hoạch và kiểm tra, rồi tạo bản prerelease. Trước khi làm, nó đối
 chiếu `plan.json` với hợp đồng và đọc lại các tag cùng `dev` từ GitHub:
@@ -186,7 +186,8 @@ node tools/setup.mjs
 
 Với bản checkout có sẵn, [sao lưu](installation.vi.md#sao-lưu-và-khôi-phục) trước, rồi chạy `git fetch --tags origin`,
 `git checkout <tag>` và `node tools/setup.mjs`. Thay tag bằng một tag trong
-[trang phát hành](https://github.com/digitopvn/clarkcant/releases). Bản checkout giữ phiên bản của cây mã nguồn và kênh
+[trang phát hành](https://github.com/digitopvn/clarkcant/releases). `git pull` dừng lại trong bản checkout của một tag,
+nên ba lệnh trên với tag mới hơn cũng là cách cập nhật. Bản checkout giữ phiên bản của cây mã nguồn và kênh
 `source`; changelog của nó liệt kê bản beta ([changelog trong Clark](#changelog-trong-clark)).
 
 ## Trước bản phát hành đầu tiên
