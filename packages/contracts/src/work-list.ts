@@ -18,5 +18,7 @@ export const workEntrySchema = z.strictObject({
   endedAt: z.string().optional(),
   /** For queued background work: its place in the queue, 1 being next. */
   position: z.number().int().optional(),
+  /** A terminal that is open with no command running in it, as far as the node can tell. */
+  idle: z.boolean().optional(),
 });
 export type WorkEntry = z.infer<typeof workEntrySchema>;

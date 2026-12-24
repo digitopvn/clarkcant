@@ -12,14 +12,15 @@ import type { ResolvedColorScheme } from "@clarkcant/contracts";
 
 import type { GatewayClient } from "../api.ts";
 import { useT } from "../i18n/locale-context.tsx";
-import { OrbAura, type OrbAuraState, type OrbSatellite } from "../orb-aura.tsx";
+import { OrbAura, type OrbSatellite } from "../orb-aura.tsx";
 import { Orb } from "../Orb.tsx";
 import type { ResolvedOrbProfile } from "../orb-profile.ts";
 import type { ConnectionState } from "../use-connection-status.ts";
 import { ORB_RADIUS } from "../use-hero-orb-layout.ts";
+import { auraState, runningSatellites } from "./orb-state.ts";
 import { loadShell, showStageView, useShownShell } from "./shell-store.ts";
 import { StageLinks } from "./stage-links.tsx";
-import { showStageSlots, useStageVoice, type StageVoice } from "./stage-presence.ts";
+import { showStageSlots, useStageVoice } from "./stage-presence.ts";
 import { followStagePalette, installStageLayout } from "./stage-sheets.ts";
 
 export interface StageShellProps {
@@ -32,6 +33,8 @@ export interface StageShellProps {
   hero: boolean;
   /** Something this conversation started is running, so it can be stopped. */
   working: boolean;
+  /** Changes when this window has just started background work, so it is counted at once. */
+  workKey: number;
   orbProfile: ResolvedOrbProfile | undefined;
   resolvedTheme: ResolvedColorScheme;
   onToggleScheme: (scheme: ResolvedColorScheme) => void;
@@ -98,29 +101,19 @@ function useWindowFit(chatOpen: boolean, hero: boolean): { diameter: number; roo
   return fit;
 }
 
-/** What is drawn around the Orb: the voice first, since it is what the person is doing, then the work. */
-function auraState(input: { offline: boolean; voice: StageVoice | undefined; listening: boolean; working: boolean }): OrbAuraState {
-  const { voice } = input;
-  if (input.offline) return "off";
-  const live = voice !== undefined && voice.state !== "idle" && voice.state !== "ended" && voice.state !== "failed";
-  if (live && voice.muted) return "muted";
-  if (live && voice.state === "speaking") return "speaking";
-  if (live ? voice.state === "listening" : input.listening) return "listening";
-  return input.working || (live && voice.state === "thinking") ? "working" : "idle";
-}
-
-/** The work running behind the conversation, one satellite each. */
-function useRunningWork(client: GatewayClient): readonly OrbSatellite[] {
+/**
+ * The work running on the node, one satellite each. Read every few seconds, and at once when `refreshKey` changes, so a
+ * piece that was just started does not wait for the next read.
+ */
+function useRunningWork(client: GatewayClient, refreshKey: number): readonly OrbSatellite[] {
   const [running, setRunning] = useState<readonly OrbSatellite[]>([]);
   useEffect(() => {
     let following = true;
     const load = (): void => {
       client
-        .backgroundSessions()
-        .then(({ sessions }) => {
-          const next = sessions
-            .filter((session) => session.status === "running")
-            .map((session) => ({ id: session.sessionId, color: "var(--cc-accent)" }));
+        .work()
+        .then((work) => {
+          const next = runningSatellites(work);
           if (following) setRunning((current) => (current.map((entry) => entry.id).join() === next.map((entry) => entry.id).join() ? current : next));
         })
         .catch(() => {
@@ -133,7 +126,7 @@ function useRunningWork(client: GatewayClient): readonly OrbSatellite[] {
       following = false;
       clearInterval(timer);
     };
-  }, [client]);
+  }, [client, refreshKey]);
   return running;
 }
 
@@ -160,7 +153,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   const t = useT();
   const [chatOpen, setChatOpen] = useState(false);
   const [targets, setTargets] = useState<Targets>(NO_TARGETS);
-  const satellites = useRunningWork(client);
+  const satellites = useRunningWork(client, props.workKey);
   const voice = useStageVoice();
   const { diameter, room } = useWindowFit(chatOpen, props.hero);
   const [frame, setFrame] = useState<HTMLDivElement | null>(null);
@@ -279,7 +272,7 @@ function Stage({ shell, ...props }: StageShellProps & { shell: HTMLDivElement })
   }, [chatOpen, closeChat, composerInput, openChat]);
 
   const offline = connection !== "ready" && connection !== "connecting";
-  const orbState = auraState({ offline, voice, listening, working });
+  const orbState = auraState({ offline, voice, listening, working, running: satellites.length });
   const talkLabel = voice === undefined ? t("stage.orb.talk") : t("stage.orb.voice");
   const canvasSize = Math.round(diameter / ORB_RADIUS);
   const apple = applePlatform();

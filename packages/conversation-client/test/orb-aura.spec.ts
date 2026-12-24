@@ -30,14 +30,16 @@ describe("the aura around the Orb", () => {
     }
   });
 
-  it("shows one satellite for each piece of running work, and none otherwise", () => {
+  it("shows one satellite for each piece of running work, whatever else the Orb is doing", () => {
     const html = draw("working");
     expect(count(html, "cc-orb-aura-satellite")).toBe(running.length);
     for (const satellite of running) expect(html).toContain(satellite.color);
     expect(count(draw("working", []), "cc-orb-aura-satellite")).toBe(0);
-    for (const state of ["idle", "listening", "speaking", "muted", "off"] as const) {
-      expect(count(draw(state), "cc-orb-aura-satellite"), state).toBe(0);
+    for (const state of ["idle", "listening", "speaking", "muted"] as const) {
+      expect(count(draw(state), "cc-orb-aura-satellite"), state).toBe(running.length);
     }
+    // While the node cannot be reached, what runs there is not known.
+    expect(count(draw("off"), "cc-orb-aura-satellite")).toBe(0);
   });
 
   it("draws each state's own figure", () => {

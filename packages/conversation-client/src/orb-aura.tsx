@@ -46,6 +46,7 @@ const VOICE_SPOKES = Array.from({ length: SPOKES }, (_, index) => {
  *
  * Everything here is decoration on top of words the surface already says, so all of it is hidden from a screen reader
  * and takes no pointer. The satellites count the work that is really running: the caller passes one entry per piece.
+ * They stay in orbit whatever else the Orb is doing, except while the node cannot be reached and nothing is known.
  * With reduced motion each state keeps its shape, at rest.
  */
 export function OrbAura({ state, satellites = [], children }: OrbAuraProps): ReactElement {
@@ -54,7 +55,7 @@ export function OrbAura({ state, satellites = [], children }: OrbAuraProps): Rea
       <span className="cc-orb-aura-field" data-orb-aura-layer="behind" aria-hidden="true">
         {state !== "off" && <span className="cc-orb-aura-glow" />}
         {state === "listening" && [0, 1, 2].map((ring) => <span key={ring} className="cc-orb-aura-ripple" data-orb-aura-ring={ring} />)}
-        {state === "working" &&
+        {state !== "off" &&
           satellites.map((satellite, index) => {
             const tier = index % ORBIT_SECONDS.length;
             // The golden angle keeps any number of them apart. The same turn places a satellite at rest and in motion.

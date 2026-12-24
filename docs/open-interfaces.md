@@ -188,7 +188,7 @@ The app uses these two internal routes to inspect and stop work. Both are outsid
 
 | Method | Path | Result |
 |---|---|---|
-| GET | `/work` | List work on this node. Use its exact `workId` to stop one item. |
+| GET | `/work` | List work on this node. Use its exact `workId` to stop one item. A terminal with no command running in it carries `idle: true`. |
 | POST | `/work/{id}/cancel` | `200 { workId, outcome }` with `requested`, `stopped`, `dequeued` or `already-ended`. `requested` means the owner accepted the signal. Refresh the work list or task status to confirm the outcome. An unknown ID returns `404 WORK_NOT_FOUND`. Multiple owners return `409 WORK_AMBIGUOUS` without signalling any of them. An unconfirmed request returns `409 WORK_STOP_FAILED`. |
 
 ### Workspace, scenes and references

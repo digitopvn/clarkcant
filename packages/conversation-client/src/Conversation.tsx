@@ -1024,6 +1024,7 @@ export function Conversation({
           listening={listening}
           hero={heroPhase === "shown"}
           working={busy || actionRunning || awaited}
+          workKey={backgroundTick}
           orbProfile={orbProfile}
           resolvedTheme={resolvedTheme}
           onToggleScheme={applyThemeChoice}
