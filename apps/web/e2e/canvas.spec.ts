@@ -142,7 +142,9 @@ const lease = ({ db }: Bench, instanceId: string): string | undefined =>
 
 /** The canvas's module for what is on screen, run in the page as another feature would run it. */
 async function bounds(page: Page, call: string): Promise<SemanticBounds[]> {
-  const source = stripTypeScriptTypes(readFileSync(join(process.cwd(), "packages/conversation-client/src/canvas/semantic-bounds.ts"), "utf8")).replace(/^export /gm, "").replace(/^import .*$/gm, "");
+  const source = ["visibility.ts", "canvas/semantic-bounds.ts"]
+    .map((file) => stripTypeScriptTypes(readFileSync(join(process.cwd(), "packages/conversation-client/src", file), "utf8")).replace(/^export /gm, "").replace(/^import .*$/gm, ""))
+    .join("\n");
   return page.evaluate(`(() => { ${source}\n const root = document.querySelector("[data-canvas-stage]"); return ${call}; })()`);
 }
 
