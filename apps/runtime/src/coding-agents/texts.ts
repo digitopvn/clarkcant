@@ -24,6 +24,7 @@ export type CodingAgentProblem =
   | "input"
   | "not-started"
   | "silent-start"
+  | "as-root"
   | "not-held"
   | "linked-settings"
   | "failed"
@@ -51,6 +52,8 @@ interface AgentTexts {
   /** Said of a run that began and did not finish, whose report is not about its changes. Empty when it could not reach further than its copy. */
   reached: (posture: CodingAgentPosture) => string;
   refusedSome: string;
+  /** What it asked in words while it worked. */
+  wondered: (questions: readonly string[]) => string;
   settingsReplaced: (agent: string, names: readonly string[]) => string;
   said: (words: string) => string;
   /** The effect the person is asked to approve before a run starts. */
@@ -113,6 +116,8 @@ const EN: AgentTexts = {
         return `${agent} could not be started on this machine.`;
       case "silent-start":
         return `${agent} stopped before it began the work, so nothing was done. That version cannot tell Clark why; a newer one can. Update it and ask again, or run it once in a terminal to read what it says.`;
+      case "as-root":
+        return `${agent} does not work with full access when it is started as root, the user that owns this whole machine, and Clark runs as root here. Nothing was done. Run Clark as an ordinary user, or choose “Limited” in Settings → Control, under “What an agent may do”, then ask again.`;
       case "not-held":
         return `Clark could not keep ${agent} inside its separate copy on this machine, so nothing was started. Your files are unchanged.`;
       case "linked-settings":
@@ -138,6 +143,8 @@ const EN: AgentTexts = {
   unchanged: (agent, posture) => `${agent} finished and changed no files in its separate copy.${RAN_EN[posture]}`,
   reached: (posture) => posture === "full-access" ? " It ran with full access to this machine, so it may have changed things outside its copy too." : "",
   refusedSome: "Some of what it asked to do was refused.",
+  wondered: (questions) =>
+    `It wanted to ask you ${questions.map((question) => `“${question}”`).join(", ")}, and had to decide for itself. If you would have it another way, tell it and have it carry on.`,
   settingsReplaced: (agent, names) =>
     `While it worked, part of ${agent}’s own settings was replaced (${names.join(", ")}). If that was not you, look at it before you start ${agent} yourself.`,
   said: (words) => `It said: “${words}”`,
@@ -204,6 +211,8 @@ const VI: AgentTexts = {
         return input === undefined ? "Có thứ cần đưa cho nó nhưng không đọc được nên chưa bắt đầu gì." : startTexts("vi").input(input, agent);
       case "not-started":
         return `Không khởi động được ${agent} trên máy này.`;
+      case "as-root":
+        return `${agent} không chạy với toàn quyền khi được khởi động bằng root, người dùng có toàn quyền trên cả máy, mà Clark ở đây đang chạy bằng root. Chưa làm gì cả. Hãy chạy Clark bằng một người dùng thường, hoặc chọn “Có giới hạn” ở Settings → Control, mục “Agent được phép làm gì”, rồi yêu cầu lại.`;
       case "not-held":
         return `Clark không giữ được ${agent} trong bản sao riêng trên máy này nên chưa bắt đầu gì. Các tệp của bạn vẫn giữ nguyên.`;
       case "linked-settings":
@@ -231,6 +240,8 @@ const VI: AgentTexts = {
   unchanged: (agent, posture) => `${agent} đã làm xong và không sửa tệp nào trong bản sao riêng.${RAN_VI[posture]}`,
   reached: (posture) => posture === "full-access" ? " Nó đã chạy với toàn quyền trên máy này nên có thể đã sửa cả những thứ ngoài bản sao của nó." : "",
   refusedSome: "Một số việc nó muốn làm đã bị từ chối.",
+  wondered: (questions) =>
+    `Nó muốn hỏi bạn ${questions.map((question) => `“${question}”`).join(", ")} nhưng phải tự quyết định. Nếu bạn muốn khác đi, hãy nói cho nó rồi bảo nó làm tiếp.`,
   settingsReplaced: (agent, names) =>
     `Trong lúc nó làm việc, một phần cài đặt của ${agent} đã bị thay thế (${names.join(", ")}). Nếu không phải bạn làm, hãy xem lại trước khi tự khởi động ${agent}.`,
   said: (words) => `Nó báo: “${words}”`,

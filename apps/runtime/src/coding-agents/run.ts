@@ -40,6 +40,8 @@ const NATIVE_SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 const MAX_STEER_CHARS = 4_000;
 const MAX_SAID_CHARS = 1_200;
 const MAX_FINDINGS_CHARS = 8_000;
+/** Questions told to the person at the end. An agent that asks more has said what it is about by then. */
+const MAX_WONDERED = 3;
 
 /** The changes one run is asked to read, at the exact revision it was asked about. */
 export interface AgentReviews {
@@ -89,6 +91,8 @@ export interface AgentTaskEnd {
   changed: boolean;
   refusedSome: boolean;
   said?: string;
+  /** What it asked the person in words while it worked, which nobody could answer then. */
+  wondered?: readonly string[];
   /** Names among the agent's own settings that somebody replaced while it was held away from them. */
   settingsReplaced?: readonly string[];
 }
@@ -212,6 +216,7 @@ export async function runCodingAgentTask(input: {
   const mode = work.review === undefined ? "write" : "review";
   let started = false;
   let refusedSome = false;
+  const wondered: string[] = [];
   const failed = (problem: CodingAgentProblem, detail?: string): AgentTaskEnd => ({
     started, verdict: "failed", refusal: refusalOf(problem, name, detail), changed: false, refusedSome,
   });
@@ -346,6 +351,7 @@ export async function runCodingAgentTask(input: {
       said: () => undefined,
       ask: (question) => (input.ending() || !input.authorized() ? Promise.resolve(false) : input.requests.ask(asking, question)),
       refused: () => { refusedSome = true; },
+      wondered: (question) => { if (wondered.length < MAX_WONDERED) wondered.push(redactSecrets(question)); },
     },
     onStarted(process, session, end) {
       stop = end;
@@ -428,14 +434,14 @@ export async function runCodingAgentTask(input: {
   keep([verified ? observed : { kind: "file-diff", verdict: "not-verified", observedAt: deps.now(), summary: "The host could not verify the diff for this run." }]);
   audit("command", `${name} finished${verified ? "" : ", and its changes could not be read back"}`, verified ? "done" : "failed");
   if (!verified) return failed("unverified");
-  return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...replaced, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
+  return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...(wondered.length === 0 ? {} : { wondered }), ...replaced, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
 }
 
 function explainsItsStart({ explainsStartFrom }: CodingAgentAdapter, version: string | undefined): boolean {
   return explainsStartFrom === undefined || version === undefined || atLeast(version, explainsStartFrom);
 }
 
-const FAILURE = { error: "failed", "signed-out": "signed-out", "no-session": "no-session" } as const;
+const FAILURE = { error: "failed", "signed-out": "signed-out", "no-session": "no-session", "as-root": "as-root" } as const;
 
 /** A review counts only for the revision it was asked about, from a reviewer that changed nothing and said something. */
 async function reviewProblem(
