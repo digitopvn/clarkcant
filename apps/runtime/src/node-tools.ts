@@ -273,7 +273,7 @@ export function createNodeTools(input: {
    *
    * Absent means neither tool is registered; the node's supervisor is the list both read.
    */
-  work?: { conversationId?: string };
+  work?: Pick<Parameters<typeof createWorkTools>[0], "conversationId" | "ask">;
   /**
    * The widgets the person changed in this conversation, when the turn belongs to one.
    *
