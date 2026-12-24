@@ -264,7 +264,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     guardrails: (input) => {
       const decider = deps.services.projects.decider;
       if (decider === undefined) {
-        return Promise.resolve({ status: "unavailable" as const, reason: "node này chưa nối policy layer nào" });
+        return Promise.resolve({ status: "unavailable" as const, reason: "Clark chưa có rào chắn nào" });
       }
       return guardOperation(decider, input);
     },

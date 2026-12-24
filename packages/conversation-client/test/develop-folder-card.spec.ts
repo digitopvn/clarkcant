@@ -109,7 +109,7 @@ describe("the /develop card", () => {
       status: "unknown",
       message: `${en("shell.nodeView.answered")} ${en("shell.nodeView.newer").replace("{node}", "0.3.0").replace("{app}", "0.2.1")}`,
     });
-    expect(forgetRefused(cause, vi)).toMatchObject({ status: "unknown", message: expect.stringMatching(/^Node đã trả lời, /u) as string });
+    expect(forgetRefused(cause, vi)).toMatchObject({ status: "unknown", message: expect.stringMatching(/^Clark đã trả lời, /u) as string });
     // Any other error is the node's reason, said as a failure in the reader's words.
     expect(forgetRefused(new Error("offline"), en)).toEqual({ status: "failed", message: en("commandCard.develop.forgetFailed").replace("{reason}", "offline") });
 

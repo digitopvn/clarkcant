@@ -457,6 +457,9 @@ Clark nhận được những gì lời nói chỉ vào, rồi [thực hiện](#
 mind" ở cuối câu giữ nguyên mọi thứ. Trong hai phút sau khi một câu làm canvas thay đổi, "hoàn tác" hoặc "undo" trong cùng
 cuộc trò chuyện, trên cùng màn hình, sẽ trả lại như trước, còn "à không, cái bên phải" thì trả lại rồi làm với đúng cái đó: intent khi ấy có thêm
 `canvasInstead: true`. Vào lúc khác, hãy nói "hoàn tác trên canvas" hoặc "undo on the canvas".
+Nói câu đó ở màn hình khác, kể cả màn hình chỉ có cuộc trò chuyện, thì ở đó không có gì bị hoàn tác: Clark báo rằng thay đổi
+đã làm ở màn hình kia. Câu gọi đúng thứ đã bỏ ("lấy lại mục vừa xoá", "restore what I deleted") thì lấy lại thứ bị bỏ gần
+nhất, dù sau đó đã đổi thêm gì: intent là `canvas.undo` kèm `canvasRemoval: true`.
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
 những thứ ấy. Lời nhận xét không nhờ làm gì, như "cái này khó thật", cho Clark biết đang chọn gì mà không giới hạn câu trả
@@ -605,6 +608,10 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   lời nói thường. Với phiên mở kèm `attachmentSelection`, thêm `attachmentIds`: chúng thay các tệp mà yêu cầu tiếp theo
   mang theo. Micro thường không bao giờ nhận thêm tệp theo cách này. Tin nhắn gõ và `POST /app-intents` mang cùng con số
   đó trong `trayItems`. Lệnh có `trayNumbered: true` khi vị trí được nói bằng số vẽ trên mục, “ảnh 2”.
+- `tray.remove` nêu một mục trong `trayPosition` hoặc nhiều mục trong `trayPositions`, số âm được đếm từ cuối lên. Khi có
+  `trayExcept`, đó là những mục được giữ lại, còn mọi `item` hoặc `picture` khác được bỏ ra. Ứng dụng bỏ tất cả những mục
+  đã nêu, hoặc không bỏ mục nào nếu thiếu một mục. Ứng dụng chỉ đọc `trayPosition` sẽ không thấy vị trí nào trong lệnh này
+  và phải hỏi lại là mục nào.
 - Để báo trạng thái phát, gửi `playbackVersion: 1` trong khung xác thực của `/voice`. Khi `ready` có cùng phiên bản,
   đếm mọi khung âm thanh nhị phân nhận được trên kết nối đó,
   bắt đầu từ một. Khi không còn âm thanh chờ giải mã hoặc phát, gửi `{ type: "playback-drained", version: 1, through: count }`.

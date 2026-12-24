@@ -149,7 +149,7 @@ describe("task metrics", () => {
     expect(thursday?.completed).toBe(2);
 
     // Provenance names the definition, so a number can be traced to what it means.
-    expect(result.provenance.definitions.completedAt).toContain("updated_at");
+    expect(result.provenance.definitions.completedAt).toContain("lần cập nhật cuối");
     expect(result.provenance.queryRevision).toMatch(/^sha256:/);
     expect(result.provenance.timezone).toBe(TZ);
   });

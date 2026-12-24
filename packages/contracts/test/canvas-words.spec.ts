@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { matchOnCanvas, mayAskCanvas, nameOnCanvas } from "../src/index.ts";
+import { asksForRemoved, matchOnCanvas, mayAskCanvas, nameOnCanvas } from "../src/index.ts";
 
 /** What is done to things on the canvas in front of a person, called by their name or their kind. */
 
@@ -34,5 +34,24 @@ describe("things called by name or by kind", () => {
 
   it("never empties the canvas, and leaves what is said of much else to Clark", () => {
     for (const said of ["xóa hết", "xóa tất cả", "delete everything", "bỏ lịch họp", "bỏ bảng lương", "bảng lương", "mở bảng lương", "chọn một ghi chú mới"]) expect(nameOnCanvas(said), said).toBeUndefined();
+  });
+});
+
+describe("asking for what was removed", () => {
+  it.each(["lấy lại mục vừa xoá", "lay lai cai vua xoa", "khôi phục ghi chú mình vừa xóa đi", "lấy lại mục vừa xoá trên canvas", "bring back the removed note", "restore what I just deleted"])("reads %j", (said) => {
+    expect(matchOnCanvas(said)).toEqual({ kind: "canvas.undo", canvasRemoval: true });
+  });
+
+  it.each(["hoàn tác", "bring it back", "put it back", "trả lại như cũ"])("keeps %j the plain undo", (said) => {
+    expect(matchOnCanvas(said)).toEqual({ kind: "canvas.undo" });
+  });
+});
+
+describe("what was typed is not what was taken off", () => {
+  it("leaves \"gõ\" alone and still hears \"gỡ\"", () => {
+    expect(matchOnCanvas("lấy lại cái tôi vừa gõ")).toBeUndefined();
+    expect(asksForRemoved("đưa lại ảnh tôi vừa gõ")).toBe(false);
+    expect(asksForRemoved("lấy lại mục vừa gỡ")).toBe(true);
+    expect(matchOnCanvas("lấy lại mục vừa gỡ")).toEqual({ kind: "canvas.undo", canvasRemoval: true });
   });
 });

@@ -101,12 +101,12 @@ export function validateProfileAgainstCatalogue(
 ): { ok: true } | { ok: false; message: string } {
   const offered = catalogue.find((entry) => entry.id === profile.provider);
   if (offered === undefined) {
-    return { ok: false, message: `Node này không có provider “${profile.provider}” (${profile.alias}).` };
+    return { ok: false, message: `Clark chưa có nhà cung cấp “${profile.provider}” (${profile.alias}).` };
   }
   if (!offered.models.some((model) => model.id === profile.modelId)) {
     return {
       ok: false,
-      message: `Provider “${profile.provider}” không có model “${profile.modelId}” (${profile.alias}).`,
+      message: `Nhà cung cấp “${profile.provider}” không có model “${profile.modelId}” (${profile.alias}).`,
     };
   }
   return { ok: true };

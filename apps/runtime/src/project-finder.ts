@@ -1188,7 +1188,7 @@ export function verifiedProjectAnswer(deps: ProjectFinderDeps, answer: { locatio
 export function createFindProjectTool(deps: ProjectFinderDeps, beginLookup?: () => () => void): ToolDefinition {
   return {
     name: "find_project",
-    label: "Tìm thư mục project",
+    label: "Tìm thư mục dự án",
     description:
       "Find a project or folder by name, alias or topic within approved roots. ~/ marks a path relative to an approved root. " +
       "Use it when the user names a project without giving a path. Pass refresh: true to rescan approved roots. " +

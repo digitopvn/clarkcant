@@ -4,7 +4,7 @@ import type { RecallCandidate, SceneSnapshot, TurnSnapshot, TurnThing } from "@c
 
 import { groundSentence, targetsForClark, type Grounded, type GroundingDeps } from "../src/scene-grounding/ground.ts";
 import { asksForNothing } from "../src/scene-grounding/remarks.ts";
-import { dropTargetQuestion, takeDone, targetAsked } from "../src/scene-grounding/questions.ts";
+import { dropTargetQuestion, keepDone, takeDone, targetAsked } from "../src/scene-grounding/questions.ts";
 import type { TurnEvidence } from "../src/scene-grounding/resolve.ts";
 
 /** Which thing a sentence means is fixed by what was on the screen when it began, and checked against what is there now. */
@@ -197,7 +197,9 @@ describe("what is said right after something was done", () => {
 
   it.each(["Hoàn tác", "hoan tac di", "Hoàn tác giúp mình nhé", "à nhầm", "đừng xóa", "thôi đừng xóa cái đó", "mở lại cái mình vừa xóa", "khôi phục cái vừa xóa", "undo", "undo that please", "put it back", "never mind"])("“%s” takes it back", (text) => {
     expect(did(say("xóa ảnh biển", seen(TWO)))).toEqual(["canvas.remove", ["sitem_sea"]]);
-    expect(say(text, after("sea"))).toEqual({ kind: "intent", intent: { kind: "canvas.undo" }, marks: { state: "none", targets: [] } });
+    // Words that name the removed thing ask for it, whatever was done since. The rest take back the latest step, which it is.
+    const removal = /vừa xóa/.test(text) ? { canvasRemoval: true } : {};
+    expect(say(text, after("sea"))).toEqual({ kind: "intent", intent: { kind: "canvas.undo", ...removal }, marks: { state: "none", targets: [] } });
   });
 
   it.each([
@@ -235,6 +237,28 @@ describe("what is said right after something was done", () => {
       say("xóa ảnh biển", seen(TWO));
       expect(say(text, elsewhere()).kind, text).not.toBe("intent");
     }
+  });
+
+  it("tells a second screen that the change was made on the other one, and still takes it back where it was made", () => {
+    for (const surface of ["chat", "canvas"] as const) {
+      now = [...TWO];
+      say("xóa ảnh biển", seen(TWO));
+      const second = after("sea");
+      expect(say("à nhầm", { ...second, snapshot: { ...second.snapshot, clientId: "page_2", surface } }), surface).toMatchObject({ kind: "say", say: expect.stringContaining("màn hình kia") });
+      expect(say("à nhầm", after("sea")), surface).toMatchObject({ kind: "intent", intent: { kind: "canvas.undo" } });
+    }
+  });
+
+  it("tells a second screen the same about what Clark itself changed on the other one", () => {
+    keepDone(TALK, { verb: "change", clientId: "page_1" }, clock);
+    const second = seen(TWO);
+    expect(say("à nhầm", { ...second, snapshot: { ...second.snapshot, clientId: "page_2" } })).toMatchObject({ kind: "say", say: expect.stringContaining("màn hình kia") });
+    expect(say("à nhầm", seen(TWO))).toMatchObject({ kind: "intent", intent: { kind: "canvas.undo" } });
+  });
+
+  it("asks for the last removal, and not for the last change, when what was removed is wanted back", () => {
+    say("xóa ảnh biển", seen(TWO));
+    expect(say("lấy lại mục vừa xoá", after("sea"))).toMatchObject({ kind: "intent", intent: { kind: "canvas.undo", canvasRemoval: true } });
   });
 
   it("is about what was just done only in the very next sentence, and for two minutes", () => {

@@ -50,6 +50,11 @@ describe("a capability row", () => {
     expect(textOf(element)).toContain("dùng được");
   });
 
+  it("leads with what it does, and keeps its name beside it", () => {
+    const text = textOf(ToolRow({ toolRef: "project.code.change@1", summary: "Sửa mã nguồn", usable: true, t }));
+    expect(text.indexOf("Sửa mã nguồn")).toBeLessThan(text.indexOf("project.code.change@1"));
+  });
+
   it("says it is not usable, and gives the reason", () => {
     const element = ToolRow({
       toolRef: "project.code.change@1",

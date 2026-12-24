@@ -75,7 +75,7 @@ TypeSafe Jev vẫn là mặc định. Có hai cách chọn provider khác, và c
    do dưới dạng một mã (`reasonCode`, bên cạnh câu `reason` tiếng Anh dành cho log và client máy), và thẻ
    diễn đạt mã đó bằng ngôn ngữ giao diện, nên thẻ tiếng Việt không bao giờ hiện câu tiếng Anh của node;
    một lần lưu bị từ chối cũng được diễn đạt như vậy. Người dùng chọn
-   "Theo môi trường", TypeSafe Jev, Cloudflare Clef hoặc OpenRouter; Cloudflare có hai model và một ô
+   "Theo môi trường", TypeSafe, Cloudflare Clef hoặc OpenRouter; Cloudflare có hai model và một ô
    account id, còn OpenRouter có một ô model slug, chỉ được lưu khi đã nhập slug. Mỗi provider có một thẻ
    key cho biết key đến từ đâu (lưu trên thẻ, lưu trong Thông tin xác thực với TypeSafe, môi trường, hoặc
    chưa có). Thẻ của Cloudflare và OpenRouter có một ô mật khẩu cùng nút Lưu và Gỡ; key đã nhập được xoá

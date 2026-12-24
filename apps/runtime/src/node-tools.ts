@@ -577,7 +577,7 @@ export function controlAppRefusalSay(kind: string, issues: readonly string[]): s
 }
 
 const NO_ACTIVE_HOST_SURFACE_SAY =
-  "Không có màn hình nào đang mở phiên trò chuyện này để tôi thực hiện lệnh, nên tôi chưa làm gì cả.";
+  "Không có màn hình nào đang mở cuộc trò chuyện này để tôi thực hiện lệnh, nên tôi chưa làm gì cả.";
 
 const CANVAS_NOT_THEIRS_SAY: Record<AppIntentLocale, string> = {
   vi: "Tôi chỉ đổi những gì trên canvas khi chính bạn nói với tôi ở đây, nên tôi chưa thay đổi gì cả.",
@@ -963,7 +963,7 @@ export function createReadAttachmentTool(input: {
       // answer says what the file is and that its content cannot be heard here.
       if (record.kind === "audio") {
         return {
-          text: `“${record.filename}” là tệp âm thanh (${record.mime}, ${record.sizeBytes} byte). Node này không đọc được nội dung âm thanh.`,
+          text: `“${record.filename}” là tệp âm thanh (${record.mime}, ${record.sizeBytes} byte). Clark không đọc được nội dung âm thanh.`,
         };
       }
 
@@ -1152,7 +1152,7 @@ export async function decideGuardrailForCommand(
 ): Promise<GuardDecisionForCommand> {
   const outcome: OperationGuardOutcome =
     input.guardrails === undefined
-      ? { status: "unavailable", reason: "node này chưa nối guardrail nào" }
+      ? { status: "unavailable", reason: "Clark chưa có rào chắn nào" }
       : await input.guardrails({
           intent: request.why === "" ? request.envelope.command : request.why,
           operation: `Chạy lệnh trong ${request.envelope.cwd}`,
@@ -1179,13 +1179,13 @@ export async function decideGuardrailForCommand(
     /*
      * The refusal says what was refused and what can be done about it.
      *
-     * "Guardrail từ chối lệnh này" alone told nobody whether the effect, the scope or the target was the problem, and
+     * "Rào chắn từ chối lệnh này" alone told nobody whether the effect, the scope or the target was the problem, and
      * left a person with nothing to do but give up. The guardrail returns a choice and no prose, so the reason is built
      * from the facts the decision carried rather than invented, and the way out names the surface that owns the switch.
      */
     return {
       kind: "refuse",
-      text: `Guardrail từ chối lệnh này (${outcome.reason}). Không có gì được chạy. Xem Settings → Control nếu bạn muốn những lệnh như vậy chạy.`,
+      text: `Rào chắn từ chối lệnh này (${outcome.reason}). Không có gì được chạy. Xem Cài đặt → Kiểm soát nếu bạn muốn những lệnh như vậy chạy.`,
     };
   }
   if (outcome.status === "clarify") {
@@ -1202,17 +1202,17 @@ export async function decideGuardrailForCommand(
   if (outcome.status === "constrain") {
     const offered = (input.narrowing ?? []).find((entry) => entry.id === outcome.constraintId);
     if (offered === undefined) {
-      return { kind: "refuse", text: "Guardrail yêu cầu thu hẹp nhưng không nêu cách nào host đã cho phép." };
+      return { kind: "refuse", text: "Rào chắn yêu cầu thu hẹp nhưng không nêu cách nào Clark đã cho phép." };
     }
     const narrowed = applyGuardrailConstraints(request.envelope, [offered.constraint]);
-    if (!narrowed.ok) return { kind: "refuse", text: `Guardrail yêu cầu nới phạm vi: ${narrowed.message}` };
+    if (!narrowed.ok) return { kind: "refuse", text: `Rào chắn yêu cầu nới phạm vi: ${narrowed.message}` };
     return { kind: "proceed", envelope: narrowed.envelope };
   }
 
   if (request.policy.guardrails.whenUnavailable === "allow") return { kind: "proceed", envelope: request.envelope };
   return {
     kind: "refuse",
-    text: `Guardrail không dùng được (${outcome.reason}) và node này đặt là từ chối khi Jev vắng. Không có gì được chạy.`,
+    text: `Rào chắn không dùng được (${outcome.reason}) và cài đặt là dừng lại khi không có rào chắn. Không có gì được chạy.`,
   };
 }
 
@@ -1468,8 +1468,8 @@ export function createRunCommandTool(
       if (decision.kind === "deny") {
         return {
           text:
-            `Node này không chạy lệnh này: ${decision.reason}. Không có gì được chạy. ` +
-            `Người dùng đổi lại trong Settings → Control nếu muốn.`,
+            `Clark không chạy lệnh này: ${decision.reason}. Không có gì được chạy. ` +
+            `Người dùng đổi lại trong Cài đặt → Kiểm soát nếu muốn.`,
         };
       }
 
@@ -1517,8 +1517,8 @@ export function createRunCommandTool(
         if (input.approvals === undefined) {
           return {
             text:
-              "Node này cần người dùng duyệt lệnh này nhưng không có nơi ghi quyết định, nên lệnh không chạy được. " +
-              "Đổi mức tự chủ trong Settings → Control.",
+              "Lệnh này cần người dùng duyệt nhưng không có nơi ghi quyết định, nên lệnh không chạy được. " +
+              "Đổi mức tự chủ trong Cài đặt → Kiểm soát.",
           };
         }
         // A question about the computer rather than the command, so one card in this conversation carries it.
@@ -1614,7 +1614,7 @@ export function createRunCommandTool(
       const secretRef = typeof params.secretRef === "string" ? params.secretRef.trim() : "";
       if (secretRef !== "") {
         if (input.broker === undefined) {
-          return { text: "Node này chưa nối secret broker, nên không inject được secret cho lệnh này." };
+          return { text: "Máy này chưa nối secret broker, nên không inject được secret cho lệnh này." };
         }
         const executable = guarded.command.split(/\s+/)[0] ?? "";
         const variable =

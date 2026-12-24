@@ -85,7 +85,7 @@ export function MicrophoneCheck(): ReactElement {
       </div>
       {/* The level is decorative; this is the same fact for a reader who cannot see the bar. */}
       <span className="cc-sr-only" data-mic-level={level.toFixed(3)}>
-        {`${Math.round(Math.min(1, level) * 100)}% ${t("settings.mic.levelSuffix")}`}
+        {`${Math.round(Math.min(1, level) * 100)} ${t("settings.mic.levelSuffix")}`}
       </span>
       <button
         type="button"

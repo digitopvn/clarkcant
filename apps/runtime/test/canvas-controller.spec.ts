@@ -196,6 +196,20 @@ describe("arranging and taking it back", () => {
     expect(canvas.getState().store?.refused).toEqual([]);
   });
 
+  it("brings back what was removed last, though something else was changed since", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai");
+    const { canvas, titled, items } = on;
+    await expect(canvas.run({ kind: "canvas.undo", canvasRemoval: true })).rejects.toThrow(vi_["canvas.said.nothingRemoved"]);
+    canvas.remove([titled("Hai").itemId]);
+    canvas.move([titled("Một").itemId], 900, 40);
+    const moved = titled("Một").position;
+
+    expect(await canvas.run({ kind: "canvas.undo", canvasRemoval: true })).toBe(vi_["canvas.said.undone"]);
+    expect(items().map((item) => item.title).sort()).toEqual(["Hai", "Một"]);
+    expect(titled("Một").position, "the move made after the removal stays").toEqual(moved);
+  });
+
   it("takes back what a sentence did, and what was meant instead goes in its place", async () => {
     const on = await opened();
     await withNotes(on, "Một", "Hai", "Ba");

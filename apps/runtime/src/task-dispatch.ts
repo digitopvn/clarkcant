@@ -1767,7 +1767,7 @@ export function createTaskDispatcher(deps: TaskDispatcherDeps): TaskDispatcher {
               ? vi ? `Đã xác minh thay đổi trong ${edit.path} ở bản sao riêng. Hãy xem lại trước khi áp dụng.`
                 : `Verified an uncommitted change to ${edit.path} in the isolated checkout. Review it before applying it.`
               : vi ? "Chưa xác minh được rằng chỉ tệp đã chọn thay đổi. Hãy kiểm tra bản sao riêng trước khi thử lại."
-                : "The host could not verify an edit to the selected file alone. Check the separate checkout before retrying.";
+                : "Clark could not verify an edit to the selected file alone. Check the separate checkout before retrying.";
             return { kind: "file-diff", verified, summary };
           }
           if (settling === undefined) return undefined;

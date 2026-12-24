@@ -1319,7 +1319,7 @@ export class GatewayClient {
    */
   openTerminalSocket(handlers: {
     onFrame: (frame: TerminalServerFrame) => void;
-    onClose: (reason: string) => void;
+    onClose: (reason: string, code: number) => void;
   }): TerminalConnection {
     return connectTerminalSocket({ url: terminalSocketUrl(this.#baseUrl), token: this.#token, ...handlers });
   }

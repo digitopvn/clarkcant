@@ -58,7 +58,7 @@ export function handleRecordReadRoutes(deps: RecordReadRouteDeps): GatewayRespon
     // A file a widget holds is a principal's own: somebody else's answers exactly as a missing one does.
     const brokered = getBrokerArtifact(runtime.db, artifactId);
     if (artifact === undefined || (brokered !== undefined && brokered.ownerPrincipalId !== runtime.identity.ownerPrincipalId)) {
-      return fail(404, "ARTIFACT_NOT_FOUND", "Không có artifact nào với id này trên node.", { artifactId });
+      return fail(404, "ARTIFACT_NOT_FOUND", "Clark không giữ tệp nào có mã này.", { artifactId });
     }
     return json(200, {
       artifact: {

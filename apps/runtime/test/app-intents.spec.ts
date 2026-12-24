@@ -355,7 +355,7 @@ describe("the read-back follows the stored UI language", () => {
     const click = await request("POST", "/app-intents", { kind: "settings.open", source: "click" });
     expect(click.status).toBe(200);
     const decision = json(click).decision as { readBack: string };
-    expect(decision.readBack).toBe("Tôi mở Settings nhé.");
+    expect(decision.readBack).toBe("Tôi mở Cài đặt nhé.");
   });
 
   it("answers a click in English once the UI language preference is set", async () => {
@@ -436,16 +436,16 @@ describe("the page's report on an agent-issued action", () => {
     kind: "intent" as const,
     intent: { kind: "settings.open" as const },
     requiresConfirmation: false as const,
-    readBack: "Tôi mở Settings nhé.",
+    readBack: "Tôi mở Cài đặt nhé.",
     controlId,
   });
 
   it("settles the action the agent's tool is waiting on, once", async () => {
     services.hostControl.expect(decision("ctl-1"));
     const waiting = services.hostControl.wait("ctl-1");
-    const reported = await request("POST", "/app-intents/host-control/ctl-1", { ran: true, say: "Tôi mở Settings nhé." });
+    const reported = await request("POST", "/app-intents/host-control/ctl-1", { ran: true, say: "Tôi mở Cài đặt nhé." });
     expect(reported.status).toBe(200);
-    expect(await waiting).toEqual({ ran: true, say: "Tôi mở Settings nhé." });
+    expect(await waiting).toEqual({ ran: true, say: "Tôi mở Cài đặt nhé." });
 
     const again = await request("POST", "/app-intents/host-control/ctl-1", { ran: true, say: "" });
     expect(again.status).toBe(404);

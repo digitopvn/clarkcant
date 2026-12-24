@@ -412,7 +412,7 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
     case "tray.clear":
     case "tray.pin":
     case "tray.unpin":
-      return host.tray?.({ kind: intent.kind, trayPosition: intent.trayPosition, trayThing: intent.trayThing, trayNumbered: intent.trayNumbered });
+      return host.tray?.({ ...intent, kind: intent.kind });
     case "window.expand":
       return host.expandWindow?.();
     case "window.minimise":

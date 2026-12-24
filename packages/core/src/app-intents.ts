@@ -651,7 +651,7 @@ export function slashCommandAppIntent(
         say:
           locale === "en"
             ? `Settings has no tab "${named}". Tabs: ${settingsTabLabelList("en")}. Type /settings to open Settings.`
-            : `Settings không có tab “${named}”. Các tab: ${settingsTabLabelList("vi")}. Gõ /settings để mở Settings.`,
+            : `Cài đặt không có mục “${named}”. Các mục: ${settingsTabLabelList("vi")}. Gõ /settings để mở Cài đặt.`,
       };
     }
     case "canvas":

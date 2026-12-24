@@ -43,7 +43,7 @@ export function canvasOffered(deps: Pick<CanvasIntentDeps, "db" | "principalId" 
 export function canvasOffRefusal(locale: AppIntentLocale): string {
   return locale === "en"
     ? "The canvas is turned off, so I have not opened it. Everything still works here in the chat, and you can turn the canvas on in Settings › Experience."
-    : "Canvas đang tắt nên tôi chưa mở. Mọi việc vẫn làm được ngay trong cuộc trò chuyện này, và bạn bật lại canvas ở Settings › Trải nghiệm.";
+    : "Canvas đang tắt nên tôi chưa mở. Mọi việc vẫn làm được ngay trong cuộc trò chuyện này, và bạn bật lại canvas ở Cài đặt › Trải nghiệm.";
 }
 
 /** The canvas as the node holds it now, or `undefined` when nothing was ever put on it. */

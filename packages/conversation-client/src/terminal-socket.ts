@@ -5,6 +5,11 @@
  * Kept out of the component so the rules can be tested in Node: the card itself only wires these to xterm.js.
  */
 
+import { fillMessage } from "./i18n/fill-message.ts";
+import type { MessageKey } from "./i18n/messages.ts";
+
+type Translate = (key: MessageKey) => string;
+
 /** One finished or running command, as the node reports it. */
 export interface TerminalCommandView {
   id: string;
@@ -89,6 +94,17 @@ export type TerminalClientFrame =
   | { type: "watch-session"; ref: string }
   | { type: "detach" };
 
+/** A terminal asked for over an address that would carry the token in the clear. The card words it for the person. */
+export class PlainTerminalAddressError extends Error {
+  readonly host: string;
+
+  constructor(host: string) {
+    super(`a terminal at ${host} needs https`);
+    this.name = "PlainTerminalAddressError";
+    this.host = host;
+  }
+}
+
 /**
  * `http://host:port` becomes `ws://host:port/terminal`, and https becomes wss.
  *
@@ -103,7 +119,7 @@ export function terminalSocketUrl(nodeBaseUrl: string): string {
   }
   const host = url.hostname.replace(/^\[|\]$/gu, "");
   if (!["127.0.0.1", "::1", "localhost"].includes(host)) {
-    throw new Error(`terminal tới ${host} cần https: token đi trên socket này và không được đi dạng không mã hoá`);
+    throw new PlainTerminalAddressError(host);
   }
   url.protocol = "ws:";
   return url.toString();
@@ -136,7 +152,8 @@ export function connectTerminalSocket(options: {
   url: string;
   token: string;
   onFrame: (frame: TerminalServerFrame) => void;
-  onClose: (reason: string) => void;
+  /** The node's own reason, empty when the connection just ended, and the close code. */
+  onClose: (reason: string, code: number) => void;
   createSocket?: (url: string) => WebSocket;
 }): TerminalConnection {
   const socket = (options.createSocket ?? ((url: string) => new WebSocket(url)))(options.url);
@@ -158,7 +175,7 @@ export function connectTerminalSocket(options: {
   socket.addEventListener("close", (event: CloseEvent) => {
     if (closed) return;
     closed = true;
-    options.onClose(event.reason === "" ? `mã ${String(event.code)}` : event.reason);
+    options.onClose(event.reason, event.code);
   });
   return {
     send(frame) {
@@ -231,21 +248,23 @@ function clipTail(text: string): { text: string; cut: boolean } {
  *
  * It names where it came from and, for a command, the exit code, because "this failed" means nothing without it.
  */
-export function formatShare(choice: ShareChoice, context: { title: string; cwd: string }): string {
+export function formatShare(choice: ShareChoice, context: { title: string; cwd: string }, t: Translate): string {
   if (choice.kind === "nothing") return "";
+  const from = { title: context.title, folder: inlineCode(context.cwd) };
+  const end = ` — ${t("blocks.terminal.share.onlyTheEnd")}`;
   if (choice.kind === "command") {
     const record = choice.record;
-    const body = clipTail(record.output === "" ? "(không in gì)" : record.output);
-    const status = record.exitCode === null ? "shell không báo exit code" : `exit ${String(record.exitCode)}`;
+    const body = clipTail(record.output === "" ? t("blocks.terminal.share.printedNothing") : record.output);
+    const status = record.exitCode === null ? t("blocks.terminal.share.noExitCode") : `exit ${String(record.exitCode)}`;
     return (
-      `Kết quả lệnh trong terminal ${context.title} (${inlineCode(context.cwd)}):\n` +
-      `$ ${record.command === null ? "(không rõ lệnh)" : inlineCode(record.command)} — ${status}${record.truncated || body.cut ? " — chỉ phần cuối" : ""}\n` +
+      `${fillMessage(t("blocks.terminal.share.command"), from)}\n` +
+      `$ ${record.command === null ? t("blocks.terminal.share.unknownCommand") : inlineCode(record.command)} — ${status}${record.truncated || body.cut ? end : ""}\n` +
       fence(body.text)
     );
   }
   const body = clipTail(choice.text.replace(/\s+$/u, ""));
-  const what = choice.kind === "selection" ? "Đoạn tôi chọn trong terminal" : "Màn hình terminal";
-  return `${what} ${context.title} (${inlineCode(context.cwd)})${body.cut ? " — chỉ phần cuối" : ""}:\n${fence(body.text)}`;
+  const what = t(choice.kind === "selection" ? "blocks.terminal.share.selection" : "blocks.terminal.share.screen");
+  return `${fillMessage(what, from)}${body.cut ? end : ""}:\n${fence(body.text)}`;
 }
 
 const ANSI = {
@@ -276,25 +295,25 @@ function withoutControls(text: string): string {
  * Control characters in the text are removed first: a transcript is data, and an escape sequence inside a tool's
  * output must not be able to move the cursor or retitle the window of the view that shows it.
  */
-export function renderPiEntry(entry: PiSessionEntryView): string {
+export function renderPiEntry(entry: PiSessionEntryView, t: Translate): string {
   const clean = withoutControls(entry.text).replace(/\n/gu, "\r\n  ");
   const time = entry.at === null ? "" : `${ANSI.dim}${entry.at.slice(11, 19)}${ANSI.reset} `;
   const label = (() => {
     switch (entry.kind) {
       case "user":
-        return `${ANSI.bold}${ANSI.cyan}user${ANSI.reset}`;
+        return `${ANSI.bold}${ANSI.cyan}${t("blocks.terminal.entry.user")}${ANSI.reset}`;
       case "assistant":
-        return `${ANSI.bold}${ANSI.green}pi${ANSI.reset}`;
+        return `${ANSI.bold}${ANSI.green}${t("blocks.terminal.entry.assistant")}${ANSI.reset}`;
       case "thinking":
-        return `${ANSI.dim}thinking${ANSI.reset}`;
+        return `${ANSI.dim}${t("blocks.terminal.entry.thinking")}${ANSI.reset}`;
       case "tool-call":
-        return `${ANSI.yellow}→ tool${ANSI.reset}`;
+        return `${ANSI.yellow}${t("blocks.terminal.entry.tool")}${ANSI.reset}`;
       case "tool-result":
-        return entry.isError === true ? `${ANSI.red}← lỗi${ANSI.reset}` : `${ANSI.magenta}← kết quả${ANSI.reset}`;
+        return entry.isError === true ? `${ANSI.red}${t("blocks.terminal.entry.resultError")}${ANSI.reset}` : `${ANSI.magenta}${t("blocks.terminal.entry.result")}${ANSI.reset}`;
       case "session":
-        return `${ANSI.dim}phiên${ANSI.reset}`;
+        return `${ANSI.dim}${t("blocks.terminal.entry.start")}${ANSI.reset}`;
       default:
-        return entry.isError === true ? `${ANSI.red}lỗi${ANSI.reset}` : `${ANSI.dim}ghi chú${ANSI.reset}`;
+        return entry.isError === true ? `${ANSI.red}${t("blocks.terminal.entry.error")}${ANSI.reset}` : `${ANSI.dim}${t("blocks.terminal.entry.note")}${ANSI.reset}`;
     }
   })();
   const body = entry.kind === "thinking" ? `${ANSI.dim}${clean}${ANSI.reset}` : clean;

@@ -150,3 +150,38 @@ describe("what the tray says while an earlier file is still on its way", () => {
     expect(render().outcome).toEqual({ kind: "done", say: "tray.done.removed" });
   });
 });
+
+describe("several things taken out at once", () => {
+  const files = ["a.txt", "b.txt", "c.txt", "d.txt"].map(item);
+  const left = () => desktop.held.map(({ label }) => label);
+  beforeEach(async () => {
+    Object.assign(hooks, { slots: [], next: 0 });
+    desktop.held = files;
+    await render().ask(async () => ({ ok: true }), () => undefined);
+    render();
+  });
+
+  it("takes the ones named and leaves the rest, whatever moved up meanwhile", async () => {
+    await expect(render().run({ kind: "tray.remove", trayPositions: [2, 3], trayThing: "item" })).resolves.toBe("tray.done.cleared");
+    expect(left()).toEqual(["a.txt", "d.txt"]);
+  });
+
+  it("takes out everything but what stays", async () => {
+    await render().run({ kind: "tray.remove", trayPositions: [1], trayExcept: "item", trayThing: "item" });
+    expect(left()).toEqual(["a.txt"]);
+    render();
+    await expect(render().run({ kind: "tray.remove", trayPositions: [1], trayExcept: "item", trayThing: "item" })).rejects.toThrow("tray.refused.nothingElse");
+    expect(left()).toEqual(["a.txt"]);
+  });
+
+  it("takes nothing out for a number that is not there", async () => {
+    await expect(render().run({ kind: "tray.remove", trayPositions: [2, 9], trayThing: "item" })).rejects.toThrow("tray.refused.nothingThere");
+    await expect(render().run({ kind: "tray.remove", trayPositions: [9], trayExcept: "item", trayThing: "item" })).rejects.toThrow("tray.refused.nothingThere");
+    expect(left()).toHaveLength(4);
+  });
+
+  it("leaves everything but the pictures when only the other pictures go", async () => {
+    await expect(render().run({ kind: "tray.remove", trayPositions: [1], trayExcept: "picture", trayThing: "item" })).rejects.toThrow("tray.refused.nothingElse");
+    expect(left()).toHaveLength(4);
+  });
+});

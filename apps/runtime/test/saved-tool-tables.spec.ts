@@ -207,7 +207,7 @@ describe("a tool made from tables a person changed", () => {
     const before = first.surfaces();
     const twice = { ...ZONES, text: "Mã kho,Tên kho,Phí (VND)\nq1,Một,1000\nq1,Hai,2000" };
     const preview = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.toolId}/preview`, { sources: [ITEMS, twice], bindings: both });
-    expect(preview.body).toMatchObject({ ready: false, problems: [expect.stringContaining('two rows called "q1"')] });
+    expect(preview.body).toMatchObject({ ready: false, problems: ["“Phí giao” có hai dòng cùng mã “q1”."] });
     for (let press = 0; press < 2; press += 1) expect((await open(first, saved.toolId, { sources: [ITEMS, twice], bindings: both })).status).toBe(409);
     expect(first.surfaces()).toBe(before);
     expect((await open(first, saved.toolId, { sources: [ITEMS, ZONES], bindings: both })).status).toBe(201);
@@ -220,7 +220,7 @@ describe("a tool made from tables a person changed", () => {
     const keep = (inputId: string, sourceId: string, key: string, name: string): SavedToolBinding => ({ inputId, sourceId, fields: { [key]: { column: name, convert: { how: "keep" } } } });
     const items = keep("data-1", "items", "price", "Đơn giá (EUR)");
     const mixed = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.toolId}/preview`, { sources: [euros, ZONES], bindings: [items, both[1]] });
-    expect(mixed.body).toMatchObject({ ready: false, problems: expect.arrayContaining([expect.stringMatching(/"Thành tiền".*EUR.*VND/u)]) });
+    expect(mixed.body).toMatchObject({ ready: false, problems: expect.arrayContaining([expect.stringMatching(/“Thành tiền”.*EUR.*VND/u)]) });
     const opened = await open(first, saved.toolId, { sources: [euros, zones], bindings: [items, keep("data-2", "zones", "fee", "Phí (EUR)")] });
     expect(opened.status, JSON.stringify(opened.body)).toBe(201);
     const { spec } = await first.live(opened.body.instanceId);
@@ -341,7 +341,7 @@ describe("a tool made from tables a person changed", () => {
     const sources = [{ sourceId: "file", name: "x.csv", text: "Seat,Fare (EUR)\nB,40" }];
     const fields = (convert: object) => [{ inputId: "data-1", sourceId: "file", fields: { fare: { column: "Fare (EUR)", convert } } }];
     const kept = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, { sources, bindings: fields({ how: "keep" }) });
-    expect(kept.body).toMatchObject({ ready: false, problems: [expect.stringMatching(/"Due".*USD.*EUR.*rate/u)] });
+    expect(kept.body).toMatchObject({ ready: false, problems: [expect.stringMatching(/“Due”.*USD.*tỷ giá.*EUR/u)] });
     const opened = await open(first, saved.body.toolId, { sources, bindings: fields({ how: "rate", rate: 1.1 }) });
     expect((await first.live(opened.body.instanceId)).tables[0]?.totals[0]).toMatchObject({ value: 49 });
   });

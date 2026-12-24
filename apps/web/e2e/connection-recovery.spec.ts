@@ -49,14 +49,14 @@ test("a page opened while the node is unreachable says why, and recovers on its 
   await expect(status).toHaveAttribute("data-connection", "offline", { timeout: 15_000 });
   await expect(notice).toHaveAttribute("data-connection-notice", "unreachable");
   // What failed, what is kept, and the real time of the next check; never a "connected" it cannot back up.
-  await expect(notice).toContainText("Không kết nối được tới node.");
+  await expect(notice).toContainText("Không kết nối được tới Clark.");
   await expect(notice).toContainText("Những gì bạn đã viết vẫn được giữ nguyên.");
   // The notice sits outside the polite live region, so a countdown is never read aloud second by second.
   await expect(status.locator("[data-connection-notice]")).toHaveCount(0);
   // A screen reader hears the outage once, through its own polite region, with no countdown in it.
   const announcement = page.locator("[data-connection-announcement]");
   await expect(announcement).toHaveAttribute("aria-live", "polite");
-  await expect(announcement).toHaveText("Không kết nối được tới node. Những gì bạn đã viết vẫn được giữ nguyên.");
+  await expect(announcement).toHaveText("Không kết nối được tới Clark. Những gì bạn đã viết vẫn được giữ nguyên.");
   await expect(announcement.locator("[data-connection-next]")).toHaveCount(0);
   // It keeps checking, with a backoff, while the node is down.
   await expect.poll(node.healthChecks, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);

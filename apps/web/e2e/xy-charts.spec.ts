@@ -274,7 +274,7 @@ test("a page that asks for a point the node no longer holds says it was refused 
   await chart.locator("[data-point='runs#5']").click();
   // Said in the person's language; the node's English sentence is for the model and the logs.
   await expect(chart.locator("[data-xy-message]")).toHaveText(
-    "Nút không giữ được thay đổi này vì dữ liệu của biểu đồ đã đổi. Biểu đồ đang hiện lại chế độ xem mà nút đang giữ.",
+    "Clark không giữ được thay đổi này vì dữ liệu của biểu đồ đã đổi. Biểu đồ đang hiện lại chế độ xem đã lưu.",
     { timeout: 20_000 },
   );
   // The refused selection is undrawn, and the chart is drawn over the rows the node holds.

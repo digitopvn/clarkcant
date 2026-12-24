@@ -217,7 +217,7 @@ for (const [name, leave] of [
     // The node's read-back will not come, so the page says what was kept; not "could not ask the node", since the
     // person is where they asked to be.
     await expect(page.locator("[data-intent-notice]")).toContainText(KEPT_WHILE_REPLYING);
-    await expect(page.locator("[data-intent-notice]")).not.toContainText("Không hỏi được node");
+    await expect(page.locator("[data-intent-notice]")).not.toContainText("Không hỏi được Clark");
     await expect(composer).toHaveValue("một câu chưa gửi");
     await expect(page.locator(".cc-empty")).toBeVisible();
     await held()?.continue();
