@@ -2,6 +2,10 @@ import { ATTACHMENT_LIMITS } from "./attachments.ts";
 import { aboutPictures } from "./capture-about.ts";
 import { foldRecallText, readRecallQuery } from "./scene-recall.ts";
 import { foldForNumbers, onlyNaming, readPlaces, separateFives } from "./spoken-places.ts";
+import {
+  ALL_OF, ARTICLES, ASKED_LAST, BEFORE, BEFORE_FIRST, BESIDE, CLASSIFIERS, CORRECTED, CORRECTED_BY, ENDS_FIRST, ENDS_LAST, ENGLISH_PLACE, HESITATIONS, IT, JOINS, LARGEST, LARGEST_FIRST, LEFT_ASIDE, MANY,
+  NTH_AFTER, NTH_FIRST, OF_IT, OTHER_VERBS, PLACED_FIRST, PLACES, POINTING, POINTING_FIRST, POLITE_AFTER, POLITE_BEFORE, RATHER, REFUSING, REMAINING, SMALLEST, SMALLEST_FIRST, SPOKEN_TO, TIMES, VERBS, VERBS_AROUND, WITHDRAWN,
+} from "./turn-phrases.ts";
 import { phrases, same, taken, tokensOf, type Token } from "./word-tokens.ts";
 
 /**
@@ -19,8 +23,8 @@ export type TurnPlace = (typeof TURN_PLACES)[number];
 export type TurnVerb = "open" | "remove" | "select" | "group";
 
 export interface TurnReference {
-  /** `this`: pressed, chosen or open. `place`: where it was. `before`: what was in front of the person earlier. */
-  by: "this" | "place" | "before";
+  /** `this`: pressed, chosen or open. `place`: where it was. `before`: what was in front of the person earlier. `name`: what it is called. */
+  by: "this" | "place" | "before" | "name";
   place: TurnPlace | null;
   /** How many were named, or `null` for "mấy cái này", "these". */
   count: number | null;
@@ -28,48 +32,26 @@ export interface TurnReference {
   named: string;
   /** Set when a piece of something was meant and not the whole of it: "dòng này", "this section". */
   part: "row" | "section" | null;
+  /** With `top` or `bottom`: which end of it, "góc trên bên phải". */
+  corner?: "left" | "right";
+  /** What the place is seen from: "bên phải ảnh biển". A `null` place beside this is anywhere next to it. */
+  near?: TurnReference;
+  /** Not the one in hand: `there` for "cái kia" and "the other one", `rest` for all that is left, "mấy cái còn lại". */
+  away?: "there" | "rest";
+  /** Which one in the order they stand in, `-1` for the last. */
+  nth?: number;
+  size?: "largest" | "smallest";
 }
 
 export interface TurnWords {
   references: TurnReference[];
   /** Set only when the whole sentence is this verb and what it is done to, so nothing that was said is passed over. */
   verb: TurnVerb | null;
+  /** The request was taken back before the sentence ended: "xóa cái này, à mà thôi". */
+  withdrawn?: true;
+  /** The sentence says not to: "đừng xóa cái bên trái". */
+  refused?: true;
 }
-
-const PLACES: readonly (readonly [TurnPlace, string[][]])[] = [
-  ["left", phrases("ngoài cùng bên trái, nằm bên trái, ở bên trái, bên trái, phía trái, bên tay trái, on the far left, on the left side, on the left, on left, at the left")],
-  ["right", phrases("ngoài cùng bên phải, nằm bên phải, ở bên phải, bên phải, phía phải, bên tay phải, on the far right, on the right side, on the right, on right, at the right")],
-  ["top", phrases("ở trên cùng, trên cùng, ở phía trên, phía trên, ở bên trên, bên trên, ở trên, at the very top, at the top, on the top, on top")],
-  ["bottom", phrases("ở dưới cùng, dưới cùng, ở phía dưới, phía dưới, ở bên dưới, bên dưới, ở dưới, at the very bottom, at the bottom, on the bottom")],
-  ["middle", phrases("ở chính giữa, chính giữa, nằm giữa, ở giữa, in the middle, in the center, in the centre")],
-];
-/** English puts the place in front: "the left one", "the top photo". */
-const PLACED_FIRST: Readonly<Record<string, TurnPlace>> = {
-  left: "left", leftmost: "left", right: "right", rightmost: "right", top: "top", topmost: "top", bottom: "bottom", middle: "middle",
-};
-const BEFORE = phrases("lúc nãy, hồi nãy, ban nãy, vừa nãy, khi nãy, trước đó, trước, from before, from earlier, before, earlier");
-const BEFORE_FIRST = new Set(["previous", "earlier", "last"]);
-const POINTING = ["này", "đó", "kia", "ấy"] as const;
-const POINTING_FIRST = new Set(["this", "that", "these", "those"]);
-const CLASSIFIERS = ["cái", "mục", "tấm", "bức", "chiếc", "thẻ", "món", "ô", "one", "ones", "item", "items", "thing", "things", "card", "cards"] as const;
-/** Names for a piece of a thing. A canvas action is never done to one of these. */
-const PART_NOUNS: Readonly<Record<string, "row" | "section">> = { dòng: "row", hàng: "row", row: "row", rows: "row", line: "row", lines: "row", phần: "section", đoạn: "section", section: "section", sections: "section" };
-const MANY = ["mấy", "những", "các", "these", "those"] as const;
-const CORRECTED = phrases("à không, a không, à nhầm, ý tôi là, ý mình là, no wait, no i mean, i mean, wait no");
-const JOINS = ["và", "với", "cùng", "and", "with"] as const;
-
-const VERBS: readonly (readonly [TurnVerb, string[][]])[] = [
-  ["remove", phrases("xóa bỏ, xoá bỏ, xóa, xoá, gỡ bỏ, gỡ, bỏ, delete, remove, take away, get rid of")],
-  ["open", phrases("mở to, mở ra, mở, phóng to, xem, open up, open, show me, show, zoom in on, focus on, go to")],
-  ["select", phrases("chọn lấy, chọn, select, pick, choose")],
-  ["group", phrases("gom nhóm, gom, nhóm, gộp, group")],
-];
-const POLITE_BEFORE = phrases("clark ơi, này clark, hey clark, clark, bạn, hãy, giúp tôi, giúp mình, giúp tui, làm ơn, vui lòng, please, can you, could you, would you, now, giờ, rồi");
-const POLITE_AFTER = phrases(
-  "giúp tôi, giúp mình, giúp tui, cho tôi, cho mình, cho tui, được không, đi nhé, đi nha, đi, nhé, nha, với, luôn, lại, ra, giùm, please, for me, now, " +
-    "khỏi canvas, trên canvas, trong canvas, ra khỏi canvas, off the canvas, from the canvas, on the canvas, on canvas, thành một nhóm, thành nhóm, vào một nhóm, lại với nhau, với nhau, into a group, into one group, together",
-);
-const ARTICLES = new Set(["the", "a", "cả", "both", "all", "of"]);
 
 const isNoun = (tokens: readonly Token[], at: number): boolean => {
   const token = tokens[at];
@@ -78,7 +60,10 @@ const isNoun = (tokens: readonly Token[], at: number): boolean => {
   // A name for a kind of thing, alone or as the end of one: "ảnh", "bảng", "screenshot", "biểu đồ".
   return readRecallQuery(token.word).terms.some((term) => term.looks.length > 0) || (at > 0 && readRecallQuery(`${tokens[at - 1]?.word ?? ""} ${token.word}`).terms.some((term) => term.words.length === 2));
 };
+/** Names for a piece of a thing. A canvas action is never done to one of these. */
+const PART_NOUNS: Readonly<Record<string, "row" | "section">> = { dòng: "row", hàng: "row", row: "row", rows: "row", line: "row", lines: "row", phần: "section", đoạn: "section", section: "section", sections: "section" };
 const isClassifier = (token: Token | undefined): boolean => CLASSIFIERS.some((word) => same(token, word));
+const isJoin = (token: Token | undefined): boolean => JOINS.some((word) => same(token, word));
 
 /** The number of things a word before the noun asks for. */
 function countAt(tokens: readonly Token[], at: number): number | null | undefined {
@@ -95,11 +80,40 @@ interface Found extends TurnReference {
   to: number;
 }
 
+/** The verb that begins at `at`, the longest one, and how many words it takes. */
+function verbAt(tokens: readonly Token[], at: number): { verb: TurnVerb; length: number } | undefined {
+  let longest: { verb: TurnVerb; length: number } | undefined;
+  for (const [verb, among] of VERBS) {
+    const length = taken(tokens, at, among);
+    if (length > (longest?.length ?? 0)) longest = { verb, length };
+  }
+  return taken(tokens, at, OTHER_VERBS) > (longest?.length ?? 0) ? undefined : longest;
+}
+
+/** Where the request itself begins, after a greeting, a filler and "tôi muốn". */
+function pastLead(tokens: readonly Token[]): number {
+  let at = 0;
+  for (;;) {
+    const length = taken(tokens, at, POLITE_BEFORE);
+    const spokenTo = length > 0 ? 0 : taken(tokens, at, SPOKEN_TO);
+    if (length > 0 && verbAt(tokens, at) === undefined) at += length;
+    else if (spokenTo > 0 && verbAt(tokens, at + spokenTo) !== undefined) at += spokenTo;
+    else return at;
+  }
+}
+
+/** Whether nothing but courtesies stands from `at` on. */
+function onlyPolite(tokens: readonly Token[], at: number): boolean {
+  let end = at;
+  for (let length = taken(tokens, end, POLITE_AFTER); length > 0; length = taken(tokens, end, POLITE_AFTER)) end += length;
+  return end >= tokens.length;
+}
+
 /** The noun a marker belongs to: the nearest name of a thing before it, with at most four words of its own between. */
 function headBefore(tokens: readonly Token[], marker: number, stop: number): number | undefined {
   let head: number | undefined;
   for (let at = marker - 1; at >= Math.max(stop, marker - 6); at -= 1) {
-    if (JOINS.some((word) => same(tokens[at], word)) || VERBS.some(([, among]) => among.some((phrase) => phrase.length === 1 && same(tokens[at], phrase[0] ?? "")) && at === stop)) break;
+    if (isJoin(tokens[at]) || VERBS.some(([, among]) => among.some((phrase) => phrase.length === 1 && same(tokens[at], phrase[0] ?? "")) && at === stop)) break;
     if (isNoun(tokens, at)) head = at;
     if (isClassifier(tokens[at]) || Object.hasOwn(PART_NOUNS, tokens[at]?.word ?? "")) break;
   }
@@ -110,7 +124,7 @@ function headBefore(tokens: readonly Token[], marker: number, stop: number): num
 function nounEnd(tokens: readonly Token[], at: number): number {
   let end = at;
   for (let ahead = at; ahead < Math.min(tokens.length, at + 4); ahead += 1) {
-    if (JOINS.some((word) => same(tokens[ahead], word)) || tokens[ahead]?.word === "the" || taken(tokens, ahead, CORRECTED) > 0) break;
+    if (isJoin(tokens[ahead]) || tokens[ahead]?.word === "the" || taken(tokens, ahead, CORRECTED) > 0 || (ahead > at && tokens[ahead - 1]?.pause === true) || BESIDE.some(({ among }) => taken(tokens, ahead, among) > 0)) break;
     if (isNoun(tokens, ahead)) end = ahead + 1;
   }
   return end;
@@ -127,6 +141,29 @@ const spoken = (tokens: readonly Token[], from: number, to: number): string =>
     .map((token) => token.word)
     .join(" ");
 
+const SEVERAL = new Set(["ones", "items", "things", "cards", "rows", "lines", "sections"]);
+
+/** Words that go on to something else after a place: they name nothing it could be seen from. */
+const GOES_ON = phrases("rồi, xong, sau đó, để, vì, nếu, thì, là, có, bị, được, nhưng, mà, sang, vào, cho, thành, bằng, theo, then, to, so, because, if, but, is, are, was, in, into, as, by, for, or, hay, hoặc");
+
+/** What a place is seen from, when the sentence names that straight after it: "bên phải ảnh biển", "next to this one". */
+function anchorAt(tokens: readonly Token[], at: number): Found | undefined {
+  const from = at + taken(tokens, at, OF_IT);
+  const over = (index: number): boolean =>
+    index >= tokens.length || (index > from && tokens[index - 1]?.pause === true) || isJoin(tokens[index]) || onlyPolite(tokens, index) || taken(tokens, index, CORRECTED) > 0 || taken(tokens, index, GOES_ON) > 0 || taken(tokens, index, LEFT_ASIDE) > 0;
+  if (tokens[at - 1]?.pause === true || over(from)) return undefined;
+  for (let marker = from; marker < Math.min(tokens.length, from + 6) && !over(marker); marker += 1) {
+    const pointed = referenceAt(tokens, marker, from);
+    if (pointed !== undefined) return pointed.from === from ? pointed : undefined;
+  }
+  let to = from;
+  while (!over(to)) to += 1;
+  const named = spoken(tokens, from, to);
+  return named === "" ? undefined : { by: "name", place: null, count: 1, named, part: null, from, to };
+}
+
+const bare = ({ from: _from, to: _to, ...reference }: Found): TurnReference => ({ ...reference, named: onlyNaming(foldRecallText(reference.named)) ? "" : reference.named });
+
 function referenceAt(tokens: readonly Token[], at: number, stop: number): Found | undefined {
   const token = tokens[at];
   if (token === undefined) return undefined;
@@ -142,16 +179,43 @@ function referenceAt(tokens: readonly Token[], at: number, stop: number): Found 
     if (asked !== undefined) {
       from = head - 1;
       count = asked;
-    } else if (["ones", "items", "things", "rows", "lines", "sections"].includes(tokens[head]?.word ?? "")) count = null;
+    } else if (SEVERAL.has(tokens[head]?.word ?? "")) count = null;
     while (from > stop && ARTICLES.has(tokens[from - 1]?.word ?? "")) from -= 1;
     return { by, place, count, named: spoken(tokens, head, at), part: partNamed(tokens, head, at), from, to: at + length };
   };
+  /** The same place, seen from what is named after it. */
+  const seenFrom = (found: Found | undefined): Found | undefined => {
+    const anchor = found === undefined ? undefined : anchorAt(tokens, found.to);
+    return found === undefined || anchor === undefined ? found : { ...found, near: bare(anchor), to: anchor.to };
+  };
 
-  for (const [place, among] of PLACES) {
+  for (const { place, among } of BESIDE) {
     const length = taken(tokens, at, among);
-    if (length > 0) return withHead("place", place, length);
+    if (length === 0) continue;
+    const found = seenFrom(withHead("place", place, length));
+    // With nothing named it is seen from what is in hand: "xóa cái bên cạnh".
+    if (found !== undefined && found.near === undefined && (found.place === null || tokens[found.to - 1]?.word === "of")) return place === null ? { ...found, near: { by: "this", place: null, count: 1, named: "", part: null } } : undefined;
+    if (found !== undefined) return found;
   }
-  if (POINTING.some((word) => same(token, word))) return withHead("this", null, 1);
+  for (const { place, corner, among } of PLACES) {
+    const length = taken(tokens, at, among);
+    if (length === 0) continue;
+    const found = withHead("place", place, length);
+    if (found !== undefined && corner !== undefined) return { ...found, corner };
+    // "On the right" is seen from something only with "of", and then it was read above. What is between two others is not read at all.
+    if (place === "middle") return found !== undefined && anchorAt(tokens, found.to) !== undefined ? undefined : found;
+    return ENGLISH_PLACE.has(token.word) ? found : seenFrom(found);
+  }
+  if (POINTING.some((word) => same(token, word))) {
+    if (TIMES.some((word) => same(tokens[at - 1], word))) return undefined;
+    const found = withHead("this", null, 1);
+    return found !== undefined && same(token, "kia") ? { ...found, away: "there" } : found;
+  }
+  const remaining = taken(tokens, at, REMAINING);
+  if (remaining > 0) {
+    const found = withHead("this", null, remaining);
+    return found === undefined ? undefined : { ...found, away: found.count === null ? "rest" : "there" };
+  }
 
   // English: the pointing word comes first and what it points at follows.
   if (POINTING_FIRST.has(token.word)) {
@@ -161,16 +225,29 @@ function referenceAt(tokens: readonly Token[], at: number, stop: number): Found 
     if (asked !== undefined && asked !== null) next += 1;
     const to = nounEnd(tokens, next);
     const alone = to === next;
+    let from = at;
+    while (from > stop && ARTICLES.has(tokens[from - 1]?.word ?? "")) from -= 1;
     // "That" also begins a clause, and "this" a time ("this week"). On its own it points only when nothing it could belong to follows.
-    if (alone && next < tokens.length && !JOINS.some((word) => same(tokens[next], word)) && taken(tokens, next, POLITE_AFTER) === 0 && taken(tokens, next, CORRECTED) === 0) return undefined;
-    return { by: "this", place: null, count: asked ?? (many ? null : 1), named: spoken(tokens, next, to), part: partNamed(tokens, next, to), from: at, to };
+    if (alone && next < tokens.length && tokens[next - 1]?.pause !== true && !isJoin(tokens[next]) && taken(tokens, next, POLITE_AFTER) === 0 && taken(tokens, next, CORRECTED) === 0 && taken(tokens, next, LEFT_ASIDE) === 0) return undefined;
+    return { by: "this", place: null, count: asked ?? (many ? null : 1), named: spoken(tokens, next, to), part: partNamed(tokens, next, to), from, to };
+  }
+  if ((token.word === "other" || token.word === "others") && same(tokens[at - 1], "the")) {
+    const asked = countAt(tokens, at + 1);
+    const next = at + (asked === undefined || asked === null ? 1 : 2);
+    const to = nounEnd(tokens, next);
+    const many = token.word === "others" || SEVERAL.has(tokens[to - 1]?.word ?? "");
+    if (to === next && token.word === "other" && asked === undefined) return undefined;
+    return { by: "this", place: null, count: asked ?? (many ? null : 1), named: spoken(tokens, next, to), part: partNamed(tokens, next, to), away: many ? "rest" : "there", from: at - 1, to };
   }
   const first = Object.hasOwn(PLACED_FIRST, token.word) ? PLACED_FIRST[token.word] : undefined;
   if ((first !== undefined || BEFORE_FIRST.has(token.word)) && same(tokens[at - 1], "the")) {
-    const to = nounEnd(tokens, at + 1);
-    if (to === at + 1) return undefined;
-    const many = ["ones", "items", "things", "cards", "rows", "lines", "sections"].includes(tokens[to - 1]?.word ?? "");
-    return { by: first === undefined ? "before" : "place", place: first ?? null, count: many ? null : 1, named: spoken(tokens, at + 1, to), part: partNamed(tokens, at + 1, to), from: at - 1, to };
+    const across = first === "top" || first === "bottom" ? PLACED_FIRST[tokens[at + 1]?.word ?? ""] : undefined;
+    const corner = across === "left" || across === "right" ? across : undefined;
+    const next = at + (corner === undefined ? 1 : 2);
+    const to = nounEnd(tokens, next);
+    if (to === next) return undefined;
+    const many = SEVERAL.has(tokens[to - 1]?.word ?? "");
+    return { by: first === undefined ? "before" : "place", place: first ?? null, count: many ? null : 1, named: spoken(tokens, next, to), part: partNamed(tokens, next, to), ...(corner === undefined ? {} : { corner }), from: at - 1, to };
   }
   const before = taken(tokens, at, BEFORE);
   if (before === 0) return undefined;
@@ -179,21 +256,110 @@ function referenceAt(tokens: readonly Token[], at: number, stop: number): Found 
   return found !== undefined && (before > 1 || isNoun(tokens, at - 1)) ? found : undefined;
 }
 
-/** `undefined` when the sentence points at nothing. */
-export function readTurnWords(text: string): TurnWords | undefined {
-  if (text.length > 600) return undefined;
-  const tokens = tokensOf(text);
+/** Whether what stands from `at` to the end only takes the request back: "thôi khỏi", "à mà thôi", "actually don't". */
+function takesBack(tokens: readonly Token[], at: number): boolean {
+  let from = at;
+  while (taken(tokens, from, HESITATIONS) > 0 || same(tokens[from], "mà")) from += Math.max(1, taken(tokens, from, HESITATIONS));
+  // "Xóa cái này thôi" is "only this one". After a pause, or after "à mà", the same word gives it up.
+  if (same(tokens[from], "thôi") && (tokens[from - 1]?.pause === true || same(tokens[from - 1], "mà")) && onlyPolite(tokens, from + 1)) return true;
+  const corrected = taken(tokens, from, CORRECTED);
+  if (corrected > 0 && onlyPolite(tokens, from + corrected)) return true;
+  const back = taken(tokens, from, WITHDRAWN);
+  if (back === 0) return false;
+  const rest = from + back + (verbAt(tokens, from + back)?.length ?? 0);
+  return onlyPolite(tokens, rest) || ((same(tokens[rest], "nó") || ["it", "that", "nữa"].includes(tokens[rest]?.word ?? "")) && onlyPolite(tokens, rest + 1));
+}
+
+/** How many words from `at` say that what follows is meant instead, or 0. */
+function correctionAt(tokens: readonly Token[], at: number, named: (at: number) => boolean): number {
+  const always = taken(tokens, at, CORRECTED);
+  if (always > 0) return always;
+  const length = taken(tokens, at, CORRECTED_BY);
+  if (length === 0) return 0;
+  let next = at + length;
+  // "Không phải, cái bên phải" takes the one before back. Without the pause it is the next one that is not meant.
+  if (taken(tokens, at, LEFT_ASIDE) === length && tokens[next - 1]?.pause !== true) return 0;
+  for (let filler = taken(tokens, next, HESITATIONS); filler > 0; filler = taken(tokens, next, HESITATIONS)) next += filler;
+  return named(next) || named(next + (verbAt(tokens, next)?.length ?? 0)) ? next - at : 0;
+}
+
+/**
+ * The words from `from` to `to` as one thing said without pointing: "nó", "cả hai", "cái thứ hai", "ảnh to nhất", or what
+ * it is called.
+ */
+function namedBy(tokens: readonly Token[], from: number, to: number): Found | undefined {
+  const words = tokens.slice(from, to);
+  const whole = (among: readonly string[][]): boolean => taken(words, 0, among) === words.length;
+  const it = IT.find(({ among }) => whole(among));
+  if (it !== undefined) return { by: "this", place: null, count: it.count, named: "", part: null, from, to };
   let start = 0;
-  for (let length = taken(tokens, start, POLITE_BEFORE); length > 0; length = taken(tokens, start, POLITE_BEFORE)) start += length;
-  let verb: TurnVerb | null = null;
-  let stop = start;
-  for (const [name, among] of VERBS) {
-    const length = taken(tokens, start, among);
-    if (length > stop - start) {
-      verb = name;
-      stop = start + length;
+  let count: number | null = 1;
+  const all = taken(words, 0, ALL_OF);
+  if (all > 0) [start, count] = [all, null];
+  const asked = countAt(words, start);
+  if (asked !== undefined && start + 1 < words.length) [start, count] = [start + 1, all > 0 && asked === null ? null : asked];
+  const left = words.slice(start);
+  const one = (more: Pick<TurnReference, "nth" | "size">, at: number, end: number): Found => ({ by: "place", place: null, count: 1, named: spoken(left, at, end), part: null, ...more, from, to });
+  const endsWith = (among: readonly string[][]): number => among.find((phrase) => phrase.length < left.length && taken(left, left.length - phrase.length, [phrase]) > 0)?.length ?? 0;
+  if (left.some((token) => isNoun([token], 0))) {
+    for (const [among, more] of [[ENDS_FIRST, { nth: 1 }], [ENDS_LAST, { nth: -1 }], [LARGEST, { size: "largest" }], [SMALLEST, { size: "smallest" }]] as const) {
+      const length = endsWith(among);
+      if (length > 0) return one(more, 0, left.length - length);
+    }
+    const [ordinal, last] = left.slice(-2);
+    if (left.length > 2 && same(ordinal, "thứ") && last !== undefined) {
+      const nth = /^\d{1,2}$/.test(last.word) ? Number(last.word) : Object.entries(NTH_AFTER).find(([word]) => same(last, word))?.[1];
+      if (nth !== undefined && nth > 0) return one({ nth }, 0, left.length - 2);
+    }
+    const at = ARTICLES.has(left[0]?.word ?? "") ? 1 : 0;
+    const word = left[at]?.word ?? "";
+    if (at + 1 < left.length) {
+      if (Object.hasOwn(NTH_FIRST, word)) return one({ nth: NTH_FIRST[word] ?? 1 }, at + 1, left.length);
+      if (LARGEST_FIRST.has(word) || SMALLEST_FIRST.has(word)) return one({ size: LARGEST_FIRST.has(word) ? "largest" : "smallest" }, at + 1, left.length);
     }
   }
+  const named = spoken(left, 0, left.length);
+  return named === "" ? undefined : { by: "name", place: null, count, named, part: null, from, to };
+}
+
+/**
+ * The same words with what to do first, for the two ways that say it elsewhere: "cái này xóa đi", "take this off the
+ * canvas". Read as they were said when that makes no more of them.
+ */
+function verbFirst(text: string): Token[][] {
+  const tokens = tokensOf(text);
+  const start = pastLead(tokens);
+  if (verbAt(tokens, start) !== undefined) return [];
+  const orders: Token[][] = [];
+  const said = (verb: TurnVerb): Token[] => tokensOf(VERBS.find(([name]) => name === verb)?.[1].at(-1)?.join(" ") ?? "");
+  for (const { verb, before, after } of VERBS_AROUND) {
+    const begins = taken(tokens, start, before);
+    for (let at = start + begins + 1; begins > 0 && at < tokens.length; at += 1) {
+      const ends = taken(tokens, at, after);
+      if (ends > 0 && onlyPolite(tokens, at + ends)) orders.push([...said(verb), ...tokens.slice(start + begins, at), ...tokens.slice(at + ends)]);
+    }
+  }
+  // "Cái này xóa được không?" asks whether it can be.
+  if (text.includes("?")) return orders;
+  for (let at = start + 1; at < tokens.length; at += 1) {
+    const length = verbAt(tokens, at)?.length ?? 0;
+    if (length === 0 || !onlyPolite(tokens, at + length) || taken(tokens, at + length, ASKED_LAST) > 0) continue;
+    const end = same(tokens[at - 1], "thì") ? at - 1 : at;
+    orders.push([...tokens.slice(at, at + length), ...tokens.slice(start, end), ...tokens.slice(at + length)]);
+    break;
+  }
+  return orders;
+}
+
+/** One reading of the words in this order. With `names`, a thing may also be called by its name or its order. */
+function readOrder(tokens: readonly Token[], names: boolean): TurnWords | undefined {
+  const start = pastLead(tokens);
+  const refusing = taken(tokens, start, REFUSING);
+  const refused = refusing > 0 && verbAt(tokens, start + refusing) !== undefined;
+  const leading = verbAt(tokens, start);
+  let verb = leading?.verb ?? null;
+  const stop = start + (leading?.length ?? 0);
+
   const found: Found[] = [];
   let corrected = -1;
   for (let at = stop; at < tokens.length; ) {
@@ -210,24 +376,117 @@ export function readTurnWords(text: string): TurnWords | undefined {
       at = reference.to;
     }
   }
-  // "Cái bên trái, à không, cái bên phải": what was taken back is not meant.
-  const after = found.filter((reference) => reference.from >= corrected);
-  const references = after.length > 0 ? after : found;
-  if (references.length === 0) return undefined;
+  const pointed = (at: number): Found | undefined => found.find((reference) => reference.from === at);
 
+  let kept: Found[] = [];
+  const aside: Found[] = [];
   let whole = verb !== null;
-  for (let at = after.length > 0 && corrected > 0 ? corrected : stop; at < tokens.length && whole; ) {
-    const reference = references.find((entry) => entry.from === at);
-    const length = reference === undefined ? Math.max(JOINS.some((word) => same(tokens[at], word)) ? 1 : 0, taken(tokens, at, POLITE_AFTER)) : reference.to - at;
-    // The verb may be said again after a correction: "xóa cái bên trái, à không, xóa cái bên phải".
-    const again = length === 0 && at === corrected ? Math.max(0, ...VERBS.filter(([name]) => name === verb).map(([, among]) => taken(tokens, at, among))) : 0;
-    if (length + again === 0) whole = false;
-    at += length + again;
-  }
-  return {
-    references: references.map(({ by, place, count, named, part }) => ({ by, place, count, named: onlyNaming(foldRecallText(named)) ? "" : named, part })),
-    verb: whole && references.every((reference) => reference.part === null) ? verb : null,
+  let withdrawn = false;
+  /** Whether the next thing is not meant, and whether a word or a pause stands between it and the last one. */
+  let leaving = false;
+  let apart = true;
+  let called = false;
+  const mean = (reference: Found): void => {
+    // Two things run together, one of them by its name, are more likely one thing this does not know.
+    if (!apart && (called || reference.by === "name")) whole = false;
+    called = reference.by === "name";
+    (leaving ? aside : kept).push(reference);
+    leaving = false;
+    apart = tokens[reference.to - 1]?.pause === true;
   };
+  for (let at = stop; at < tokens.length; ) {
+    const reference = pointed(at);
+    if (reference !== undefined) {
+      mean(reference);
+      at = reference.to;
+      continue;
+    }
+    const some = kept.length + aside.length > 0;
+    if (some && takesBack(tokens, at)) {
+      withdrawn = true;
+      break;
+    }
+    const instead = correctionAt(tokens, at, (next) => some && (pointed(next) !== undefined || (names && next < tokens.length)));
+    if (instead > 0) {
+      // "Cái bên trái, à không, cái bên phải": what was taken back is not meant, and the verb may be said again or be another.
+      kept = [];
+      at += instead;
+      const again = verbAt(tokens, at);
+      verb = verb === null ? null : (again?.verb ?? verb);
+      whole = verb !== null;
+      at += verb === null ? 0 : (again?.length ?? 0);
+      apart = true;
+      continue;
+    }
+    const not = taken(tokens, at, LEFT_ASIDE);
+    if (not > 0 && (names || pointed(at + not) !== undefined)) {
+      leaving = true;
+      apart = true;
+      at += not;
+      continue;
+    }
+    const joined = isJoin(tokens[at]) ? 1 : aside.length > 0 ? taken(tokens, at, RATHER) : 0;
+    if (joined > 0 || taken(tokens, at, POLITE_AFTER) > 0) {
+      apart ||= joined > 0;
+      at += joined || taken(tokens, at, POLITE_AFTER);
+      continue;
+    }
+    // "Xóa cái này và mở lịch": another request, and not two things.
+    if (!names || verb === null || verbAt(tokens, at) !== undefined) {
+      whole = false;
+      at += 1;
+      continue;
+    }
+    let to = at + 1;
+    while (to < tokens.length && pointed(to) === undefined && tokens[to - 1]?.pause !== true && !isJoin(tokens[to]) && !onlyPolite(tokens, to) && correctionAt(tokens, to, (next) => next < tokens.length) === 0 && taken(tokens, to, LEFT_ASIDE) === 0 && !takesBack(tokens, to)) to += 1;
+    const called = namedBy(tokens, at, to);
+    if (called === undefined) whole = false;
+    else mean(called);
+    at = to;
+  }
+  // Only what is not meant was named, or what was meant instead is not something this reads.
+  const references = kept.length > 0 ? kept : corrected > 0 ? [] : aside;
+  if (references.length === 0) return undefined;
+  const several = references.filter((reference) => reference.by === "this").length > 1;
+  return {
+    references: references.map((reference) => {
+      const { away, ...rest } = bare(reference);
+      // "Cái này với cái kia": the second is simply the next one that was pointed at.
+      return away === undefined || (away === "there" && several) ? rest : { ...rest, away };
+    }),
+    verb: whole && kept.length > 0 && references.every((reference) => reference.part === null) ? verb : null,
+    ...(withdrawn ? { withdrawn } : {}),
+    ...(refused ? { refused } : {}),
+  };
+}
+
+/** `undefined` when the sentence points at nothing. */
+export function readTurnWords(text: string): TurnWords | undefined {
+  if (text.length > 600) return undefined;
+  const said = readOrder(tokensOf(text), false);
+  return said?.verb != null ? said : (verbFirst(text).map((tokens) => readOrder(tokens, false)).find((read) => read?.verb != null) ?? said);
+}
+
+/**
+ * A whole request for the canvas that says what it means by its name, its order or a plain "it": "xóa ảnh biển", "delete
+ * the second one", "gom bảng giá với cái này". Every way it can be read, the likeliest first: only whoever knows what is
+ * on the canvas can tell a name with "và" in it from two names, or a name from the rest of another sentence.
+ */
+export function readTurnRequests(text: string): TurnWords[] {
+  if (text.length > 300) return [];
+  return [tokensOf(text), ...verbFirst(text)].flatMap((tokens) => {
+    const read = readOrder(tokens, true);
+    if (read?.verb == null) return [];
+    const [only] = read.references;
+    // "Nhóm ảnh lại": one of them makes no group, so it is all of that kind.
+    if (read.verb === "group" && read.references.length === 1 && only?.by === "name") return [{ ...read, references: [{ ...only, count: only.count === 1 ? null : only.count }] }];
+    const names = read.references.length > 1 && read.references.every((reference) => reference.by === "name");
+    const from = pastLead(tokens);
+    let to = tokens.length;
+    while (to > from && onlyPolite(tokens, to - 1)) to -= 1;
+    const one = names ? namedBy(tokens, from + (verbAt(tokens, from)?.length ?? 0), to) : undefined;
+    return [...(one?.by === "name" ? [{ ...read, references: [bare(one)] }] : []), read];
+  });
 }
 
 /**
@@ -238,14 +497,10 @@ export function splitTurnVerb(sentence: string): { verb: TurnVerb | null; said: 
   // First, so that the words read below and the numbers read in them stay one for one.
   const text = separateFives(sentence);
   const tokens = tokensOf(text);
-  let start = 0;
-  for (let length = taken(tokens, start, POLITE_BEFORE); length > 0; length = taken(tokens, start, POLITE_BEFORE)) start += length;
-  let verb: TurnVerb | null = null;
-  let from = start;
-  for (const [name, among] of VERBS) {
-    const length = taken(tokens, start, among);
-    if (length > from - start) [verb, from] = [name, start + length];
-  }
+  const start = pastLead(tokens);
+  const leading = verbAt(tokens, start);
+  const verb = leading?.verb ?? null;
+  const from = start + (leading?.length ?? 0);
   let end = tokens.length;
   for (let at = from; at < end; at += 1) {
     let to = at;

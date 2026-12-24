@@ -105,6 +105,84 @@ describe("what a sentence points at", () => {
   });
 });
 
+describe("a thing that is said another way", () => {
+  /** Two rows of three. */
+  const GRID: Placed[] = [
+    { id: "sea", title: "Ảnh biển", x: 0 }, { id: "hill", title: "Ảnh núi", x: 400 }, { id: "budget", title: "Ngân sách quý 4", x: 800, look: "table" },
+    { id: "price", title: "Bảng giá", x: 0, y: 400, look: "table" }, { id: "shop", title: "Kế hoạch mở quán", x: 400, y: 400, look: "note" }, { id: "bug", title: "Sửa lỗi đăng nhập", x: 800, y: 400, look: "task" },
+  ];
+  const chosen = (...ids: string[]): TurnEvidence => seen(GRID, { selection: ids.map((id) => `item:sitem_${id}`) });
+  beforeEach(() => void (now = [...GRID]));
+
+  it.each([
+    ["xóa ảnh biển", ["sea"]], ["xoa anh nui giup minh voi", ["hill"]], ["ảnh biển xóa đi", ["sea"]], ["bỏ bảng giá khỏi canvas", ["price"]], ["delete ngân sách", ["budget"]], ["xóa kế hoạch mở quán", ["shop"]], ["xóa ảnh biển và bảng giá", ["sea", "price"]],
+    ["xóa ảnh biển, à không, ảnh núi", ["hill"]], ["xóa tất cả ảnh", ["sea", "hill"]], ["xóa cái ở góc trên bên phải", ["budget"]], ["delete the bottom left one", ["price"]], ["xóa cái bên phải ảnh biển", ["hill"]], ["xóa cái ngay dưới ảnh núi", ["shop"]],
+    ["delete the one to the left of ngân sách", ["hill"]],
+  ])("“%s” takes away exactly that", (text, ids) => {
+    expect(did(say(text, seen(GRID)))).toEqual(["canvas.remove", ids.map((id) => `sitem_${id}`)]);
+  });
+
+  it("finds by its name what is out of sight, and calls it by that name", () => {
+    const grounded = say("xóa bảng giá", seen(GRID.slice(0, 3)));
+    expect(did(grounded)).toEqual(["canvas.remove", ["sitem_price"]]);
+    expect(reasons(grounded)).toEqual(["Bảng giá: named"]);
+  });
+
+  it.each([
+    "xóa tháng 12", "xóa lỗi", "gỡ lỗi đăng nhập", "xóa trong bảng giá", "xóa cột giá trong bảng giá", "bỏ ảnh biển vào thư mục mới", "bỏ qua ảnh biển", "xóa bảng lương", "đừng xóa ảnh biển", "xóa ảnh biển rồi gửi cho Nam", "xóa nó đi", "mở bảng", "nhóm kế hoạch",
+  ])("does nothing by itself about “%s”", (text) => {
+    expect(say(text, seen(GRID))).toEqual({ kind: "none" });
+  });
+
+  it("does not take a second request for a second thing", () => {
+    expect(say("delete this and open bảng giá", chosen("hill"))).toMatchObject({ kind: "data", targets: [{ ref: "item:sitem_hill" }] });
+  });
+
+  it("does not take what it is not called for it because it is the only one of its kind", () => {
+    expect(did(say("xóa việc nghỉ này", chosen("sea")))).toMatchObject({ kind: "say", marks: { state: "asking", targets: [{ label: "Sửa lỗi đăng nhập" }] } });
+  });
+
+  it("reads “it”, “both” and “the other one” from what is chosen, and never takes the chosen one for the other", () => {
+    expect(did(say("xóa nó đi", chosen("hill")))).toEqual(["canvas.remove", ["sitem_hill"]]);
+    expect(did(say("xóa cả hai", chosen("hill", "sea")))).toEqual(["canvas.remove", ["sitem_hill", "sitem_sea"]]);
+    expect(did(say("gom cái này với cái kia", chosen("hill", "sea")))).toEqual(["canvas.group", ["sitem_hill", "sitem_sea"]]);
+    expect(did(say("xóa cái kia", seen(GRID.slice(0, 2), { selection: ["item:sitem_hill"] })))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    expect(did(say("delete the other photo", chosen("hill")))).toEqual(["canvas.remove", ["sitem_sea"]]);
+    expect(say("xóa cái kia", chosen("hill"))).toMatchObject({ kind: "say", marks: { state: "asking" } });
+    expect(did(say("xóa cái kia", seen(GRID, { selection: ["item:sitem_hill"] }, ["item:sitem_price"])))).toEqual(["canvas.remove", ["sitem_price"]]);
+    expect(did(say("xóa mấy cái còn lại", chosen("hill", "sea", "budget")))).toEqual(["canvas.remove", ["sitem_price", "sitem_shop", "sitem_bug"]]);
+  });
+
+  it("counts along one row or one column, and asks when they stand in both", () => {
+    expect(did(say("xóa cái thứ hai", seen(GRID.slice(0, 3))))).toEqual(["canvas.remove", ["sitem_hill"]]);
+    expect(did(say("open the last photo in the row", seen(GRID.slice(0, 3))))).toEqual({ kind: "none" });
+    expect(did(say("xoá ảnh cuối cùng", seen(GRID)))).toEqual(["canvas.remove", ["sitem_hill"]]);
+    expect(say("mở cái thứ hai", seen(GRID))).toMatchObject({ kind: "say", marks: { state: "asking", targets: { length: 6 } } });
+    expect(say("xóa cái thứ chín", seen(GRID.slice(0, 3)))).toMatchObject({ kind: "say", marks: { state: "asking" } });
+  });
+
+  it("tells sizes apart only where a person would", () => {
+    const wide = seen(GRID);
+    const things = wide.snapshot.things.map((entry) => (entry.ref === "item:sitem_shop" ? { ...entry, rect: { ...entry.rect, width: 380, height: 300 } } : entry));
+    expect(did(say("xóa cái to nhất", seen(GRID, { things })))).toEqual(["canvas.remove", ["sitem_shop"]]);
+    expect(say("xóa cái nhỏ nhất", seen(GRID, { things }))).toMatchObject({ kind: "say", marks: { state: "asking" } });
+  });
+
+  it("asks which one when it is told by its colour, which nobody here has looked at", () => {
+    expect(say("xóa cái màu đỏ", seen(GRID))).toMatchObject({ kind: "say", marks: { state: "asking" } });
+  });
+
+  it("leaves everything alone when the request is taken back in the same breath, and does not ask which one", () => {
+    for (const text of ["xóa cái bên trái, à mà thôi", "xóa ảnh biển, thôi khỏi", "xóa cái này, thôi đừng xóa"]) expect(say(text, chosen("hill")), text).toEqual({ kind: "say", say: "Được, tôi giữ nguyên mọi thứ.", marks: { state: "none", targets: [] } });
+    expect(say("delete the left one, never mind", seen(GRID), "en")).toMatchObject({ say: "OK, I left everything as it is." });
+    expect(say("đừng xóa cái bên trái", seen(GRID)), "nothing to choose between").toEqual({ kind: "none" });
+  });
+
+  it("does not act by name while the person is in the conversation", () => {
+    expect(say("xóa ảnh biển", seen(GRID, { surface: "chat" }))).toEqual({ kind: "none" });
+  });
+});
+
 describe("a file on the message", () => {
   const attached = (count: number, more: Partial<TurnSnapshot> = {}): TurnEvidence => seen(PHOTOS, { pinned: Array.from({ length: count }, (_, at) => `attachment:att_${String(at)}`), ...more });
 
