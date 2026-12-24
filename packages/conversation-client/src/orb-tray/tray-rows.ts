@@ -54,3 +54,32 @@ export function sourceApps(rows: readonly TrayRow[]): string[] {
     return app === undefined || app.trim() === "" ? [] : [app];
   }))];
 }
+
+/** The tray as it was drawn from a moment on (`performance.now()`). */
+export interface DrawnTray {
+  at: number;
+  rows: readonly TrayRow[];
+}
+
+/** Longer than a sentence takes to say and to be answered. */
+const DRAWN_MS = 20_000;
+
+/** What the thing is, whether it still waits or is on its way with the message. */
+const thingOf = (row: TrayRow): string => (row.state === "suggested" ? row.item.handle : (row.chip.source?.handle ?? row.chip.id));
+
+export function rememberTray(drawn: readonly DrawnTray[], now: DrawnTray): DrawnTray[] {
+  const kept = drawn.filter((_, index) => now.at - (drawn[index + 1]?.at ?? now.at) <= DRAWN_MS);
+  const same = kept.at(-1)?.rows.map(thingOf).join(" ") === now.rows.map(thingOf).join(" ");
+  return same ? kept : [...kept, now];
+}
+
+/**
+ * The things a sentence is about, in the order they had when it began.
+ *
+ * "The second one" is the second one the person was looking at. A thing brought in while they spoke is not among these,
+ * and one that is gone by now is `undefined` in its place, so nothing moves up to be taken for it.
+ */
+export function rowsWhenSaid(drawn: readonly DrawnTray[], now: readonly TrayRow[], at: number | undefined): readonly { then: TrayRow; now: TrayRow | undefined }[] {
+  const then = at === undefined ? now : (drawn.findLast((one) => one.at <= at) ?? drawn[0])?.rows ?? now;
+  return then.map((row) => ({ then: row, now: now.find((one) => thingOf(one) === thingOf(row)) }));
+}

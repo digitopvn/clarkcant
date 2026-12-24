@@ -124,7 +124,7 @@ export interface VoiceSessionEvents {
    * Passed on rather than acted on here: the session owns the microphone and the node owns what a command means,
    * and the page has one executor for both a click and a voice. Only `kind: "intent"` may be run.
    */
-  onAppIntent?(decision: AppIntentDecision): void;
+  onAppIntent?(decision: AppIntentDecision, saidAt?: number): void;
   /**
    * An action Clark asked a widget on this page to perform while answering what was said. Passed on to whoever can
    * reach the mounted frame, which reports what it answered over HTTP like the typed stream's page does. Only a session
@@ -305,6 +305,8 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   /** Opened to speak about files that are all meant, so what is taken out of the tray meanwhile is taken off the next sentence. */
   const followsTray = picks === undefined && pendingFiles !== undefined;
   let trayUnderstood = false;
+  /** When the last whole sentence began to be said. */
+  let saidAt: number | undefined;
   const events = options.events;
   const mediaDevices = options.mediaDevices ?? navigator.mediaDevices;
   const createAudioContext =
@@ -684,6 +686,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           return;
         }
         case "transcript": {
+          if (control["role"] !== "assistant" && control["final"] === true) saidAt = turnScene?.began();
           events.onTranscript({
             role: (control["role"] as VoiceTranscriptUpdate["role"]) ?? "user",
             text: typeof control["text"] === "string" ? control["text"] : "",
@@ -697,7 +700,7 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           // is not permission. `runAppIntent` also refuses anything but `kind: "intent"`, so this is the second of
           // two independent checks that a page cannot act on a question.
           const parsed = appIntentDecisionSchema.safeParse(decision);
-          if (parsed.success) events.onAppIntent?.(parsed.data);
+          if (parsed.success) events.onAppIntent?.(parsed.data, saidAt);
           return;
         }
         case "widget-perform": {

@@ -346,6 +346,30 @@ test("a file on this computer is looked at here, sent only when asked to, and ca
   expect(storedFiles().rows).toBe(before.rows + 1);
 });
 
+test("a file dropped on the Orb stays on this computer until one press says where it goes and talks about it", async ({ browser }) => {
+  const laptop = await signIn(browser, "laptop");
+  const { page } = laptop;
+  const uploads = () => laptop.urls.filter((url) => url.endsWith("/attachments")).length;
+  await page.locator('button[data-voice-open="true"]').click();
+  await expect(page.locator('[data-voice-state="listening"]')).toBeVisible({ timeout: 15_000 });
+  await page.locator(".cc-voice").evaluate((element) => {
+    const transfer = new DataTransfer();
+    transfer.items.add(new File(["nội dung chỉ ở máy này"], "rieng.txt", { type: "text/plain" }));
+    // No page can send this one, and it does not keep the other from being talked about.
+    transfer.items.add(new File(["MZ"], "la.exe", { type: "application/x-msdownload" }));
+    element.dispatchEvent(new DragEvent("drop", { dataTransfer: transfer, bubbles: true, cancelable: true }));
+  });
+  await expect(page.locator("[data-tray-row]")).toHaveCount(2);
+  await expect(page.locator("[data-tray-row]").filter({ hasText: "la.exe" })).toContainText(/loại tệp này không được nhận|this type of file is not accepted/u);
+  expect(uploads()).toBe(0);
+  const talk = page.locator("[data-tray-talk]");
+  await expect(talk).toContainText(LABEL);
+  await talk.click();
+  await expect(page.locator("[data-tray-talking]")).toBeVisible({ timeout: 15_000 });
+  expect(uploads()).toBe(1);
+  await page.locator("[data-voice-end]").click();
+});
+
 test("a path typed in the browser is not looked for on the node", async ({ browser }) => {
   const { page } = await signIn(browser, "laptop");
   const typed = "C:\\Users\\an\\Documents\\bao-cao.docx";

@@ -6,7 +6,7 @@ import { attachmentReducer, type AttachmentChip } from "../src/attachments.ts";
 import { runAppIntent, type AppIntentHost } from "../src/app-intents.ts";
 import { MESSAGES_ORB_TRAY_EN, MESSAGES_ORB_TRAY_VI } from "../src/i18n/messages-orb-tray.ts";
 import { orbAnswer } from "../src/orb-tray/orb-answer.tsx";
-import { rowMeant, sourceApps, trayRows } from "../src/orb-tray/tray-rows.ts";
+import { rememberTray, rowMeant, rowsWhenSaid, sourceApps, trayRows, type DrawnTray } from "../src/orb-tray/tray-rows.ts";
 
 const chip = (id: string, over: Partial<AttachmentChip> = {}): AttachmentChip => ({ id, filename: `${id}.png`, mime: "image/png", sizeBytes: 10, state: "ready", attachmentId: `att_${id}`, ...over });
 const ref = (handle: string, over: object = {}): DesktopContextRef =>
@@ -36,6 +36,36 @@ describe("what the tray holds", () => {
 
   it("names each application once", () => {
     expect(sourceApps(trayRows([chip("a", { source: { way: "desktop", app: "Files" } }), chip("b")], [ref("h1"), ref("h2", { source: { app: "Editor" } })]))).toEqual(["Files", "Editor"]);
+  });
+});
+
+describe("the tray a sentence is about", () => {
+  const at = (drawn: readonly DrawnTray[], now: DrawnTray["rows"], when: number | undefined) =>
+    rowsWhenSaid(drawn, now, when).map(({ then, now: row }) => [then.key, row?.key]);
+
+  it("is the one that was drawn when it began, with nothing moved up into a gone thing's place", () => {
+    const before = trayRows([], [ref("h1"), ref("h2"), ref("h3")]);
+    const after = trayRows([], [ref("h2"), ref("h3"), ref("h4")]);
+    const drawn = rememberTray(rememberTray([], { at: 1_000, rows: before }), { at: 3_000, rows: after });
+    expect(at(drawn, after, 2_000)).toEqual([["h1", undefined], ["h2", "h2"], ["h3", "h3"]]);
+    expect(at(drawn, after, 3_500)).toEqual([["h2", "h2"], ["h3", "h3"], ["h4", "h4"]]);
+    expect(at(drawn, after, undefined)).toEqual([["h2", "h2"], ["h3", "h3"], ["h4", "h4"]]);
+  });
+
+  it("knows a thing that has been attached since as the same thing", () => {
+    const before = trayRows([], [ref("h1"), ref("h2")]);
+    const after = trayRows([chip("b", { source: { way: "desktop", handle: "h2" } })], [ref("h1")]);
+    const drawn = rememberTray(rememberTray([], { at: 0, rows: before }), { at: 10, rows: after });
+    expect(at(drawn, after, 5)).toEqual([["h1", "h1"], ["h2", "b"]]);
+  });
+
+  it("is remembered only for as long as a sentence takes", () => {
+    const one = trayRows([], [ref("h1")]);
+    let drawn = rememberTray([], { at: 0, rows: [] });
+    drawn = rememberTray(drawn, { at: 1_000, rows: one });
+    expect(rememberTray(drawn, { at: 2_000, rows: one })).toEqual(drawn);
+    drawn = rememberTray(drawn, { at: 60_000, rows: [] });
+    expect(drawn.map(({ at: when }) => when)).toEqual([1_000, 60_000]);
   });
 });
 

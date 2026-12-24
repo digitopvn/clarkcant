@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 
 import {
   TRAY_ITEMS_MAX,
@@ -18,7 +18,7 @@ import type { LocaleChoice } from "../i18n/locale.ts";
 import type { MessageKey } from "../i18n/messages.ts";
 import type { AddedFile, AttachmentComposerState } from "../use-attachment-composer.ts";
 import { useDesktopContext } from "../use-desktop-context.ts";
-import { rowMeant, trayRows, type TrayRow } from "./tray-rows.ts";
+import { rememberTray, rowMeant, rowsWhenSaid, trayRows, type DrawnTray, type TrayRow } from "./tray-rows.ts";
 
 type Translate = (key: MessageKey) => string;
 
@@ -67,9 +67,12 @@ export interface ContextTray {
   /** Ask the desktop for something and say what came of it. The answer decides; nothing is shown as done before it. */
   ask: <T extends object>(task: () => Promise<ContextAnswer<T>>, done: (answer: T) => TrayOutcome | undefined) => Promise<void>;
   addFiles: (files: readonly File[], way: ChipSource["way"]) => void;
-  /** The one executor for remove, clear, pin, unpin and attach. Resolves with what was done; throws why it was not. */
-  run: (command: TrayCommand) => Promise<string>;
-  /** The same for a press, whose reason is said in the tray instead of thrown. */
+  /**
+   * The one executor for remove, clear, pin, unpin and attach. Resolves with what was done; throws why it was not.
+   * `at` is when the command began to be said or was sent (`performance.now()`): it is about the tray as it was then.
+   */
+  run: (command: TrayCommand, at?: number) => Promise<string>;
+  /** The same for a press, which has nobody to throw to. */
   press: (command: TrayCommand) => Promise<boolean>;
 }
 
@@ -77,8 +80,11 @@ export interface ContextTrayDeps {
   chips: readonly AttachmentChip[];
   dispatchChips: (action: Extract<AttachmentAction, { type: "pin" | "remove" }>) => void;
   addFiles: AttachmentComposerState["addFiles"];
+  uploadHeld: AttachmentComposerState["uploadHeld"];
   /** Takes a file off the message, on the node too when it is on its way there. */
   removeChip: (id: string) => void;
+  /** The conversation the message is written in. */
+  conversationId: string | undefined;
   locale: LocaleChoice;
   t: Translate;
 }
@@ -89,7 +95,7 @@ export interface ContextTrayDeps {
  * It keeps nothing of its own. What is attached is the composer's chips and what is suggested is the desktop shell's
  * list, so a thing taken out here is out of both, and the tray above the composer and the one on the Orb cannot disagree.
  */
-export function useContextTray({ chips, dispatchChips, addFiles, removeChip, locale, t }: ContextTrayDeps): ContextTray {
+export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, removeChip, conversationId, locale, t }: ContextTrayDeps): ContextTray {
   const { client, status, accept } = useDesktopContext(locale);
   const [items, setItems] = useState<readonly DesktopContextRef[]>([]);
   const [working, setWorking] = useState(0);
@@ -136,8 +142,15 @@ export function useContextTray({ chips, dispatchChips, addFiles, removeChip, loc
     });
   }, [chips]);
   /** What a command is about: the tray as last drawn, also for one that arrives while another is still running. */
-  const now = useRef({ rows, chips });
-  now.current = { rows, chips };
+  const now = useRef({ rows, addFiles, conversationId });
+  now.current = { rows, addFiles, conversationId };
+  /** The tray as it was while a sentence was being said, which is what the sentence is about. */
+  const drawn = useRef<DrawnTray[]>([]);
+  useLayoutEffect(() => {
+    drawn.current = rememberTray(drawn.current, { at: performance.now(), rows });
+  }, [rows]);
+  /** Things being read for the message. One that is asked for again is not read twice, and one taken out leaves this. */
+  const reading = useRef(new Set<string>());
 
   const ask = useCallback<ContextTray["ask"]>(
     async (task, done) => {
@@ -154,51 +167,80 @@ export function useContextTray({ chips, dispatchChips, addFiles, removeChip, loc
     [refresh],
   );
 
+  /** What became of the files that were to go with the message. */
+  const whatCame = useCallback(
+    (added: readonly AddedFile[], names: readonly string[]): TrayOutcome => {
+      const kept = names.filter((_, index) => added[index]?.state === "added");
+      for (const [index, one] of added.entries()) if (one.state === "failed") return { kind: "not-attached", name: names[index] ?? "", reason: one.reason };
+      if (kept[0] === undefined) throw new Error(t("tray.refused.takenOut"));
+      return kept.length === 1 ? { kind: "attached", name: kept[0] } : { kind: "attached-all", count: kept.length };
+    },
+    [t],
+  );
+
   const attach = useCallback(
-    async (items: readonly DesktopContextRef[]): Promise<TrayOutcome> => {
+    async (asked: readonly DesktopContextRef[]): Promise<TrayOutcome> => {
       if (client === undefined) throw new Error(t("tray.refused.empty"));
-      const files: File[] = [];
-      const sources: ChipSource[] = [];
+      const items = asked.filter((item) => !reading.current.has(item.handle));
+      if (items.length === 0) throw new Error(t("tray.refused.busy"));
+      const from = now.current.conversationId;
+      let read: { file: File; source: ChipSource & { handle: string } }[] = [];
       let refused: { refusal: ContextRefusal; name: string } | undefined;
       let missed = 0;
-      for (const item of items) {
-        // The shell checks the permissions, the time and the file itself again here, so an old or changed one stops now.
-        const answer = await client.attach(item.handle);
-        if (answer.ok) {
-          files.push(answer.file);
-          sources.push({ way: "desktop", app: item.source.app, handle: item.handle });
-        } else {
-          refused ??= { refusal: answer, name: refName(t, item) };
-          missed += 1;
+      for (const { handle } of items) reading.current.add(handle);
+      let added: readonly AddedFile[] = [];
+      try {
+        for (const item of items) {
+          // Taken out while an earlier one was being read.
+          if (!reading.current.has(item.handle)) continue;
+          // The shell checks the permissions, the time and the file itself again here, so an old or changed one stops now.
+          const answer = await client.attach(item.handle);
+          if (!reading.current.has(item.handle)) continue;
+          if (answer.ok) {
+            read.push({ file: answer.file, source: { way: "desktop", app: item.source.app, handle: item.handle } });
+          } else {
+            refused ??= { refusal: answer, name: refName(t, item) };
+            missed += 1;
+          }
         }
+        read = read.filter(({ source }) => reading.current.has(source.handle));
+        // Asked for in a conversation the person has left since. The things still wait in the tray.
+        if (from !== undefined && now.current.conversationId !== from) throw new Error(t("tray.refused.movedOn"));
+        // Together, so that the first upload makes the conversation the others go into.
+        if (read.length > 0) added = await now.current.addFiles(read.map(({ file }) => file), undefined, undefined, read.map(({ source }) => source));
+      } finally {
+        for (const { handle } of items) reading.current.delete(handle);
       }
-      // Together, so that the first upload makes the conversation the others go into.
-      const added: readonly AddedFile[] = files.length === 0 ? [] : await addFiles(files, undefined, undefined, sources);
       // The message has its copy now. The shell need not keep the thing for the rest of its time.
-      await Promise.all(sources.map(({ handle }, index) => (added[index]?.state === "failed" || handle === undefined ? undefined : client.release(handle as DesktopContextRef["handle"]))));
-      const failed = added.flatMap((one, index) => (one.state === "failed" ? [{ name: files[index]?.name ?? "", reason: one.reason }] : []));
+      await Promise.all(read.map(({ source }, index) => (added[index]?.state === "failed" ? undefined : client.release(source.handle as DesktopContextRef["handle"]))));
       if (refused !== undefined) {
         if (items.length === 1) return { kind: "refused", refusal: refused.refusal };
         return { kind: "not-attached", name: refused.name, reason: fillMessage(t("tray.refused.notAll"), { count: missed, reason: refusalText(t, refused.refusal) }) };
       }
-      if (failed[0] !== undefined) return { kind: "not-attached", ...failed[0] };
-      if (files.length === 1 && files[0] !== undefined) return { kind: "attached", name: files[0].name };
-      return { kind: "attached-all", count: files.length };
+      return whatCame(added, read.map(({ file }) => file.name));
     },
-    [addFiles, client, t],
+    [client, t, whatCame],
   );
 
   /** Carry one command out. What it comes back with is what is said, in the tray and to whoever asked out loud. */
   const carryOut = useCallback(
-    async (command: TrayCommand): Promise<TrayOutcome> => {
+    async (command: TrayCommand, at: number | undefined): Promise<TrayOutcome> => {
       const { rows } = now.current;
       const say = (key: MessageKey, values: Record<string, string | number> = {}): TrayOutcome => ({ kind: "done", say: fillMessage(t(key), values) });
       if (rows.length === 0) throw new Error(t("tray.refused.empty"));
+      const said = rowsWhenSaid(drawn.current, rows, at);
+      // Attaching right after the summon key can be said before what it brought is drawn. It is then about what came.
+      const about = said.length === 0 && command.kind === "tray.attach" ? rows : said.flatMap(({ now: row }) => (row === undefined ? [] : [row]));
       const named = command.key !== undefined || command.trayPosition !== undefined;
-      const meant = command.key === undefined ? rowMeant(rows, command) : rows.find((row) => row.key === command.key);
+      const place = command.key === undefined ? rowMeant(said.map(({ then }) => then), command) : undefined;
+      const meant = command.key === undefined ? said.find(({ then }) => then === place)?.now : rows.find((row) => row.key === command.key);
+      if (about.length === 0 || (place !== undefined && meant === undefined)) throw new Error(t("tray.refused.changed"));
       if (named && meant === undefined) throw new Error(fillMessage(t("tray.refused.nothingThere"), { count: rows.length }));
       const drop = async (gone: readonly TrayRow[]): Promise<void> => {
-        for (const row of gone) if (row.state === "attached") removeChip(row.chip.id);
+        for (const row of gone) {
+          reading.current.delete(row.state === "suggested" ? row.item.handle : (row.chip.source?.handle ?? ""));
+          if (row.state === "attached") removeChip(row.chip.id);
+        }
         // A copy taken off while it was on its way leaves nothing behind in the shell either.
         const handles = gone.flatMap((row) => (row.state === "suggested" ? [row.item.handle] : row.chip.source?.handle === undefined ? [] : [row.chip.source.handle as DesktopContextRef["handle"]]));
         const forgotten = new Set<string>(handles);
@@ -213,21 +255,24 @@ export function useContextTray({ chips, dispatchChips, addFiles, removeChip, loc
           return say("tray.done.removed", { name: rowName(t, meant) });
         }
         case "tray.clear":
-          await drop(rows);
-          return say("tray.done.cleared", { count: rows.length });
+          await drop(about);
+          return say("tray.done.cleared", { count: about.length });
         case "tray.pin":
         case "tray.unpin": {
           const pinned = command.kind === "tray.pin";
-          const chosen = meant === undefined ? rows : [meant];
+          const chosen = meant === undefined ? about : [meant];
           const ids = chosen.flatMap((row) => (row.state === "attached" && row.chip.state !== "failed" ? [row.chip.id] : []));
           if (ids.length === 0) throw new Error(t("tray.refused.pinSuggested"));
           dispatchChips({ type: "pin", ids, pinned });
           return say(pinned ? "tray.done.pinned" : "tray.done.unpinned");
         }
         case "tray.attach": {
-          const suggested = (meant === undefined ? rows : [meant]).flatMap((row) => (row.state === "suggested" ? [row.item] : []));
-          if (suggested.length === 0) throw new Error(t("tray.refused.allAttached"));
-          return attach(suggested);
+          const suggested = (meant === undefined ? about : [meant]).flatMap((row) => (row.state === "suggested" ? [row.item] : []));
+          if (suggested.length > 0) return attach(suggested);
+          // In a browser signed in to another computer, a file waits in the page until the person says it may go there.
+          const held = (meant === undefined ? about : [meant]).flatMap((row) => (row.state === "attached" && row.chip.state === "local" ? [row.chip] : []));
+          if (held.length === 0) throw new Error(t("tray.refused.allAttached"));
+          return whatCame(await uploadHeld(held.map(({ id }) => id)), held.map(({ filename }) => filename));
         }
         default: {
           const unreachable: never = command.kind;
@@ -235,17 +280,21 @@ export function useContextTray({ chips, dispatchChips, addFiles, removeChip, loc
         }
       }
     },
-    [attach, client, dispatchChips, refresh, removeChip, t],
+    [attach, client, dispatchChips, refresh, removeChip, t, uploadHeld, whatCame],
   );
 
   const perform = useCallback(
-    async (command: TrayCommand): Promise<TrayOutcome> => {
+    async (command: TrayCommand, at?: number): Promise<TrayOutcome> => {
       setWorking((running) => running + 1);
       setOutcome(undefined);
       try {
-        const came = await carryOut(command);
+        const came = await carryOut(command, at);
         setOutcome(came);
         return came;
+      } catch (cause) {
+        // Said in the tray for a spoken command too: with the chat closed there is no other place to read it.
+        setOutcome({ kind: "done", say: cause instanceof Error ? cause.message : String(cause) });
+        throw cause;
       } finally {
         setWorking((running) => running - 1);
         await refresh();
@@ -255,8 +304,8 @@ export function useContextTray({ chips, dispatchChips, addFiles, removeChip, loc
   );
 
   const run = useCallback(
-    async (command: TrayCommand): Promise<string> => {
-      const came = await perform(command);
+    async (command: TrayCommand, at?: number): Promise<string> => {
+      const came = await perform(command, at);
       if (came.kind === "refused") throw new Error(refusalText(t, came.refusal));
       if (came.kind === "not-attached") throw new Error(fillMessage(t("desk.notAttached"), { name: came.name, reason: came.reason }));
       if (came.kind === "attached-all") return fillMessage(t("tray.done.attached"), { count: came.count });
@@ -268,10 +317,7 @@ export function useContextTray({ chips, dispatchChips, addFiles, removeChip, loc
     (command: TrayCommand): Promise<boolean> =>
       perform(command).then(
         (came) => came.kind !== "refused" && came.kind !== "not-attached",
-        (cause: unknown) => {
-          setOutcome({ kind: "done", say: cause instanceof Error ? cause.message : String(cause) });
-          return false;
-        },
+        () => false,
       ),
     [perform],
   );

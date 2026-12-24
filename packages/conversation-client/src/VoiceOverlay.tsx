@@ -250,7 +250,7 @@ export interface VoiceOverlayProps {
    * Handed to whoever owns the executor rather than acted on here: one function runs an intent whether it came from
    * a click or a voice, and this overlay is deliberately not that function.
    */
-  onAppIntent?: (decision: AppIntentDecision) => void;
+  onAppIntent?: (decision: AppIntentDecision, saidAt?: number) => void;
   /**
    * A spoken widget action has run on the node; the host should re-read the surface. Typed structurally so this prop
    * does not depend on the session module's exported shape.
@@ -473,6 +473,14 @@ export function VoiceOverlay({
     setMuted(false);
   }, []);
 
+  const quietWhileHidden = (session: VoiceSession, listening: boolean): void => {
+    session.setRepliesMuted(true);
+    if (!listening) return;
+    session.setMuted(true);
+    setMuted(true);
+    setMutedWhileHidden(true);
+  };
+
   const start = (signal: AbortSignal): void => {
     if (client === undefined || signal.aborted) return;
     /*
@@ -621,6 +629,8 @@ export function VoiceOverlay({
         // the frames go out on this socket in order, so the node knows the focus before it can hear a sentence.
         session.focus(focusedRef.current);
         session.miniApp?.(openMiniAppRef.current);
+        // The window may have been hidden since the person asked for this, and nobody is there to be heard.
+        if (document.hidden) quietWhileHidden(session, true);
         tellTray(session);
         setState(session.state);
       })
@@ -685,11 +695,7 @@ export function VoiceOverlay({
         session.setRepliesMuted(quietRef.current);
         return;
       }
-      session.setRepliesMuted(true);
-      if (!micOn) return;
-      session.setMuted(true);
-      setMuted(true);
-      setMutedWhileHidden(true);
+      quietWhileHidden(session, micOn);
     };
     document.addEventListener("visibilitychange", onVisibility);
     return () => document.removeEventListener("visibilitychange", onVisibility);

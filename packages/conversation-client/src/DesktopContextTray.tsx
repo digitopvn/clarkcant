@@ -60,8 +60,11 @@ export interface DesktopContextTrayProps {
    * chips. `orb`: everything, under the Orb, for somebody working with the chat closed.
    */
   placement: "composer" | "orb";
-  /** Ask about what is in the tray out loud. Attaches what is not attached yet, which the button says. */
-  talk?: { following: boolean; listening: boolean; start: () => void } | undefined;
+  /**
+   * Ask about what is in the tray out loud. Attaches what is not attached yet, which the button says. `uploadTo` is the
+   * computer a file that is still only in this browser would go to, which it says too.
+   */
+  talk?: { following: boolean; listening: boolean; uploadTo?: string | undefined; start: () => void } | undefined;
   /** The page's own file picker, which is the way in where there is no desktop to ask. */
   onPickFiles?: (() => void) | undefined;
 }
@@ -232,8 +235,11 @@ export function DesktopContextTray({ tray, placement, talk, onPickFiles }: Deskt
   );
 
   if (orb) {
-    const local = rows.some((row) => row.state === "attached" && row.chip.state !== "ready" && row.chip.state !== "checking");
-    const words = suggested.length > 0 ? (rows.length === 1 ? "tray.talkOne" : "tray.talk") : rows.length === 1 ? "tray.talkReadyOne" : "tray.talkReady";
+    // One that could not be attached says so in its own row, and does not keep the others from being talked about.
+    const going = rows.filter((row) => row.state === "suggested" || row.chip.state !== "failed");
+    const pickFirst = rows.some((row) => row.state === "attached" && row.chip.state === "again");
+    const held = rows.filter((row) => row.state === "attached" && row.chip.state === "local").length;
+    const words = held > 0 ? "tray.talkUpload" : suggested.length > 0 ? (going.length === 1 ? "tray.talkOne" : "tray.talk") : going.length === 1 ? "tray.talkReadyOne" : "tray.talkReady";
     return (
       <div className="cc-orb-tray-wrap">
         {rows.length > 0 && (
@@ -248,7 +254,7 @@ export function DesktopContextTray({ tray, placement, talk, onPickFiles }: Deskt
             </div>
             {listed}
             {needs}
-            {talk !== undefined && needed.length === 0 && !local && (talk.following && suggested.length === 0
+            {talk !== undefined && needed.length === 0 && going.length > 0 && !pickFirst && (talk.following && suggested.length === 0 && held === 0
               ? talk.listening && <p className="cc-panel-note" data-tray-talking>{t("tray.talking")}</p>
               : (
                 <button
@@ -258,7 +264,7 @@ export function DesktopContextTray({ tray, placement, talk, onPickFiles }: Deskt
                     talk.start();
                   }}
                 >
-                  {fillMessage(t(words), { count: rows.length })}
+                  {fillMessage(t(words), { count: held > 0 ? held : going.length, node: talk.uploadTo ?? t("webAccess.files.thatNode") })}
                 </button>
               ))}
           </section>

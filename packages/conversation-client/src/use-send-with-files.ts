@@ -7,7 +7,7 @@ import type { SendOptions } from "./use-turn-send.ts";
 
 export interface SendWithFilesDeps {
   chips: readonly AttachmentChip[];
-  uploadHeld: () => Promise<void>;
+  uploadHeld: () => Promise<unknown>;
   send: (text: string, options?: SendOptions) => Promise<void>;
   /** This page's own reply is being written: `send` then reads commands only, and no file is on its way. */
   busy: boolean;

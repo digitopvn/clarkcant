@@ -332,9 +332,11 @@ export function Conversation({
     removeChip(id);
   }, [removeChip]);
   const closeVoice = useRef<() => void>(() => undefined);
-  const contextTray = useContextTray({ chips, dispatchChips, addFiles, removeChip: takeChip, locale: localeState.locale, t: localeState.t });
+  const contextTray = useContextTray({ chips, dispatchChips, addFiles, uploadHeld, removeChip: takeChip, conversationId, locale: localeState.locale, t: localeState.t });
   const trayCount = useRef(0);
   trayCount.current = contextTray.count;
+  /** When the command being carried out was sent or began to be said: it is about the tray as it was then. */
+  const trayAskedAt = useRef<number | undefined>(undefined);
 
   useSavedDraft({ enabled: client.isWebSession, client, conversationId, text: draft, chips, remembered: remembered.chips, dispatchChips });
 
@@ -393,7 +395,10 @@ export function Conversation({
     carryChips: carryOver,
     chosenReferences: references.chosen,
     openMiniApp,
-    trayItems: () => trayCount.current,
+    trayItems: () => {
+      trayAskedAt.current = performance.now();
+      return trayCount.current;
+    },
     onReferencesSent: references.clear,
     beginHeroExit,
     resetHero,
@@ -490,39 +495,54 @@ export function Conversation({
   /*
    * Asking out loud about what is in the tray. The ordinary microphone never carries a file, so this opens a session that
    * does, once everything asked for is with the message. It takes the place of an ordinary one that is already open.
+   *
+   * Attaching can take a while. Closing the Orb, letting the microphone go or hiding the window meanwhile takes the
+   * request back: the things stay in the tray, and nothing listens until the person asks again.
    */
   const [talkAsked, setTalkAsked] = useState(false);
+  const talkTurn = useRef(0);
+  const dropTalk = useCallback((): void => {
+    talkTurn.current += 1;
+    setTalkAsked(false);
+  }, []);
+  useEffect(() => {
+    if (!voiceOpen) dropTalk();
+  }, [dropTalk, voiceOpen]);
   useEffect(() => {
     if (!talkAsked || chips.some((chip) => chip.state === "checking")) return;
     setTalkAsked(false);
+    if (document.hidden) return;
     const files = voiceAttachments(chips.filter((chip) => chip.state === "ready"));
     if (files !== undefined) talkAboutFiles(files);
   });
   const { press: pressTray, run: runTray } = contextTray;
-  const suggestedCount = contextTray.rows.filter((row) => row.state === "suggested").length;
+  const waitingCount = contextTray.rows.filter((row) => row.state === "suggested" || row.chip.state === "local").length;
   const talkAboutTray = (): void => {
-    if (suggestedCount === 0) {
+    if (waitingCount === 0) {
       setTalkAsked(true);
       return;
     }
+    const turn = talkTurn.current;
     // One press, and its words say both: attach these and listen. What could not be attached is said in the tray instead.
     void pressTray({ kind: "tray.attach" }).then((attached) => {
-      if (attached) setTalkAsked(true);
+      if (attached && turn === talkTurn.current) setTalkAsked(true);
     });
   };
   const microphoneOn = useRef(false);
   const [listening, setListening] = useState(false);
   const onMicrophone = useCallback((on: boolean) => {
+    if (microphoneOn.current && !on) dropTalk();
     microphoneOn.current = on;
     setListening(on);
-  }, []);
+  }, [dropTalk]);
   const voiceFollowsTray = selectedFiles !== undefined && selectedFiles.pickWhileSpeaking !== true;
   const followsTray = useRef(voiceFollowsTray);
   followsTray.current = voiceFollowsTray;
   /** The same commands typed or said. "Attach these", said to an open microphone, is about what is said next. */
   const commandTray = useCallback(async (command: TrayCommand): Promise<string> => {
-    const said = await runTray(command);
-    if (command.kind === "tray.attach" && microphoneOn.current && !followsTray.current) setTalkAsked(true);
+    const turn = talkTurn.current;
+    const said = await runTray(command, trayAskedAt.current);
+    if (command.kind === "tray.attach" && microphoneOn.current && !followsTray.current && turn === talkTurn.current) setTalkAsked(true);
     return said;
   }, [runTray]);
 
@@ -1211,7 +1231,7 @@ export function Conversation({
             <DesktopContextTray
               tray={contextTray}
               placement="orb"
-              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, listening, start: talkAboutTray }}
+              talk={selectedProject || websiteReview || websiteEdit ? undefined : { following: voiceFollowsTray, listening, uploadTo: active?.label, start: talkAboutTray }}
               onPickFiles={() => attachmentInput.current?.click()}
             />
           }
@@ -1247,9 +1267,13 @@ export function Conversation({
           {...(selectedFiles === undefined ? {} : {
             selectedFiles,
             onAttachmentsUsed: (attachmentIds: readonly string[]) =>
-              dispatchChips({ type: "sent", chipIds: selectedFiles.chipIds, attachmentIds }),
+              // Whatever was added to the tray since went along too, and is as gone from it as the first ones.
+              dispatchChips({ type: "sent", chipIds: voiceFollowsTray ? chipsNow.current.map(({ id }) => id) : selectedFiles.chipIds, attachmentIds }),
           })}
-          onAppIntent={appIntents.runIntent}
+          onAppIntent={(decision, saidAt) => {
+            trayAskedAt.current = saidAt;
+            appIntents.runIntent(decision);
+          }}
           onWidgetActionResult={appIntents.bumpLiveRefresh}
           // What the person has in front of them is what a spoken action is about.
           {...(shownInstanceId === undefined ? {} : { focusedInstanceId: shownInstanceId })}

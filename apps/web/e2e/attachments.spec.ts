@@ -566,8 +566,8 @@ test("an oversized file is refused on the chip with a stated reason", async ({ p
 
   const chip = chips(page).first();
   await expect(chip).toHaveAttribute("data-attachment-state", "failed");
-  // The node's own sentence, and it names the number, so the person can act on it rather than guess.
-  await expect(chip).toContainText(String(ATTACHMENT_LIMITS.maxBytes));
+  // In the person's language, and it names the number, so the person can act on it rather than guess.
+  await expect(chip).toContainText(`vượt quá giới hạn ${ATTACHMENT_LIMITS.maxBytes / 1_048_576} MB`);
   // Still on screen with a way to remove it: a chip that vanished would look like a click that did nothing.
   await expect(page.locator("[data-attachment-remove]").first()).toBeVisible();
 });

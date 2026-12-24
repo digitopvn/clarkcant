@@ -35,6 +35,8 @@ export interface VoiceTurnScene {
   /** A frame from the node. `false` when it was not one of these. */
   frame: (control: Record<string, unknown>) => boolean;
   setMuted: (muted: boolean) => void;
+  /** When the words that are final now began to be said (`performance.now()`), as far as is known. */
+  began: () => number | undefined;
   stop: () => void;
 }
 
@@ -60,6 +62,8 @@ export function createVoiceTurnScene(deps: {
   let forget: (() => void) | undefined;
   /** When it last began to listen, once the screen had been looked at. */
   let listening = 0;
+  /** When each stretch of speech began whose words are not final yet. */
+  let beginnings: number[] = [];
 
   const answerPresses = (): void => {
     if (pending.length > 0) return;
@@ -124,7 +128,11 @@ export function createVoiceTurnScene(deps: {
       if (!parsed.success) return typeof control["type"] === "string" && control["type"].startsWith("turn-");
       const message = parsed.data;
       if (message.type === "turn-targets") screen.show({ state: message.state, targets: message.targets });
-      else if (message.type === "turn-scene-ask") send({ type: "turn-scene", version, turn: message.turn, snapshot: forget === undefined ? null : screen.at(momentOf(message.sample)) });
+      else if (message.type === "turn-scene-ask") {
+        const moment = momentOf(message.sample);
+        if (moment !== null) beginnings.push(moment);
+        send({ type: "turn-scene", version, turn: message.turn, snapshot: forget === undefined ? null : screen.at(moment) });
+      }
       else if (message.type === "turn-presses-ask") {
         asked.push(message.turn);
         answerPresses();
@@ -137,7 +145,14 @@ export function createVoiceTurnScene(deps: {
       }
       return true;
     },
+    began() {
+      // The earliest: speech that paused and went on is one sentence, and an older moment only makes a command more careful.
+      const first = beginnings.length === 0 ? undefined : Math.min(...beginnings);
+      beginnings = [];
+      return first;
+    },
     setMuted(muted) {
+      beginnings = [];
       if (muted) drop();
       else if (begun) start();
     },

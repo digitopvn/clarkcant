@@ -56,6 +56,29 @@ describe("short words about the context tray", () => {
     }
   });
 
+  it.each([
+    "bỏ dấu đi", "gõ dấu", "xoá dấu", "bỏ đầu", "bỏ cưới", "bỏ anh Hai", "Xoá anh Năm", "bỏ ảnh sau", "bỏ hình nam", "bỏ hình nấm", "go first", "Go last",
+    "keep the first one", "Keep everything", "giữ lại tất cả", "bỏ ảnh thứ hai trong README",
+  ])("leaves %j to Clark, which only sounds like one once its marks are gone or names nothing in the tray", (text) => {
+    expect(intentOf(text, 6)?.kind ?? "none").not.toMatch(/^tray\./);
+    expect(read(text, 6)).toEqual(read(text));
+  });
+
+  it.each([
+    ["bo anh thu hai", { kind: "tray.remove", trayPosition: 2, trayThing: "picture" }],
+    ["bỏ ảnh sau cùng", { kind: "tray.remove", trayPosition: -1, trayThing: "picture" }],
+    ["bỏ ảnh thứ sáu", { kind: "tray.remove", trayPosition: 6, trayThing: "picture" }],
+    ["gỡ ảnh cuối", { kind: "tray.remove", trayPosition: -1, trayThing: "picture" }],
+    ["xóa hết", { kind: "tray.clear" }],
+    ["bỏ toàn bộ", { kind: "tray.clear" }],
+    ["Clark ơi, bỏ ảnh thứ hai giúp tôi", { kind: "tray.remove", trayPosition: 2, trayThing: "picture" }],
+    ["Clark, remove the second picture please", { kind: "tray.remove", trayPosition: 2, trayThing: "picture" }],
+    ["keep the second one in the tray", { kind: "tray.pin", trayPosition: 2, trayThing: "item" }],
+    ["giữ lại ảnh đầu tiên trong khay", { kind: "tray.pin", trayPosition: 1, trayThing: "picture" }],
+  ])("still reads %j", (text, intent) => {
+    expect(intentOf(text, 6)).toEqual(intent);
+  });
+
   it("answers for a place the tray does not have, and for an empty tray it was named in, instead of guessing", () => {
     expect(read("bỏ ảnh thứ năm", 4)).toEqual({ kind: "refused", say: "Trong khay có 4 mục nên tôi chưa đổi gì." });
     expect(matchAppIntent("remove item 3", { trayItems: 1, locale: "en" })).toEqual({

@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { expect, test, type Page } from "@playwright/test";
 
 import { openApp, openDesktop, png, setNodeLanguage } from "./desktop-harness.ts";
-import { gateVoice, openOrb, orb, rows, tray } from "./orb-harness.ts";
+import { asked, endVoice, gateVoice, hearing, hide, openOrb, orb, rows, sounding, tray, watchSound } from "./orb-harness.ts";
 import { startOwnNode } from "./own-node.ts";
 
 /**
@@ -17,51 +17,10 @@ import { startOwnNode } from "./own-node.ts";
  */
 test.afterEach(({ page }) => setNodeLanguage(page, "vi"));
 
-/** Count what the page plays and what it captures, from inside the page. */
-async function watchSound(page: Page): Promise<void> {
-  await page.addInitScript(() => {
-    const scope = window as unknown as { __sounding: Set<unknown>; __asked: number; __tracks: MediaStreamTrack[]; __frames: number };
-    scope.__sounding = new Set();
-    scope.__asked = 0;
-    scope.__tracks = [];
-    scope.__frames = 0;
-    const { start, stop } = AudioBufferSourceNode.prototype;
-    AudioBufferSourceNode.prototype.start = function (...args) {
-      scope.__sounding.add(this);
-      this.addEventListener("ended", () => scope.__sounding.delete(this));
-      return start.apply(this, args);
-    };
-    AudioBufferSourceNode.prototype.stop = function (...args) {
-      scope.__sounding.delete(this);
-      return stop.apply(this, args);
-    };
-    const devices = navigator.mediaDevices;
-    const ask = devices.getUserMedia.bind(devices);
-    devices.getUserMedia = async (constraints) => {
-      scope.__asked += 1;
-      const stream = await ask(constraints);
-      scope.__tracks.push(...stream.getTracks());
-      return stream;
-    };
-  });
-}
-
-const sounding = (page: Page) => page.evaluate(() => (window as unknown as { __sounding: Set<unknown> }).__sounding.size);
-const asked = (page: Page) => page.evaluate(() => (window as unknown as { __asked: number }).__asked);
-/** Whether any microphone this page opened is still sending sound into it. */
-const hearing = (page: Page) =>
-  page.evaluate(() => (window as unknown as { __tracks: MediaStreamTrack[] }).__tracks.some((track) => track.readyState === "live" && track.enabled));
-
-/** Say through the page's own signal that its window is hidden, or shown again. */
-const hide = (page: Page, hidden: boolean) =>
-  page.evaluate((value) => {
-    Object.defineProperty(document, "hidden", { configurable: true, get: () => value });
-    Object.defineProperty(document, "visibilityState", { configurable: true, get: () => (value ? "hidden" : "visible") });
-    document.dispatchEvent(new Event("visibilitychange"));
-  }, hidden);
-
 const speaker = (page: Page) => page.locator("[data-voice-reply-sound]");
 const microphone = (page: Page) => page.locator("[data-voice-mute]");
+
+test.afterEach(({ page }) => endVoice(page));
 
 test("switching Clark's voice off stops it at once, keeps the captions and the choices, and leaves the microphone alone", async ({ page }) => {
   await watchSound(page);
