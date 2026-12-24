@@ -254,7 +254,7 @@ ${S} .cc-onstage-ref-mark {
   ${OPEN} .cc-onstage-core { grid-column: 1; grid-row: 1; }
   ${OPEN} .cc-onstage-headline { grid-column: 2; grid-row: 1; align-self: center; max-width: 620px; min-width: 0; }
   ${OPEN} .cc-onstage-results {
-    grid-column: 1 / -1; grid-row: 2; min-height: 0; max-width: 888px; display: flex; flex-direction: column; gap: 16px;
+    grid-column: 1 / -1; grid-row: 2; min-height: 0; max-width: 934px; display: flex; flex-direction: column; gap: 16px;
     overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; margin: -8px -24px 0; padding: 8px 24px 40px;
   }
   ${OPEN} .cc-onstage-side { display: contents; }
@@ -293,7 +293,8 @@ ${S} .cc-onstage-ref-mark {
   ${CLOSED} .cc-composer-shell { min-height: 56px; gap: 4px; padding: 4px; }
   ${CLOSED} .cc-composer [data-voice-open="true"] { width: 44px; height: 44px; }
   ${S} .cc-onstage-stop { height: 44px; padding: 0 12px; }
-  ${CLOSED} .cc-composer textarea::placeholder { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* Stop keeps its name and shows its square, which leaves what is typed room for one line. */
+  ${CLOSED} .cc-onstage-stop { width: 44px; justify-content: center; gap: 0; padding: 0; font-size: 0; }
   ${VOICE_BAR} { gap: 4px; min-height: 56px; margin-bottom: 12px; padding: 0 4px; }
   ${VOICE_BAR} .cc-voice-body { visibility: hidden; }
   ${VOICE_BAR} .cc-voice-status { max-width: 9ch; }

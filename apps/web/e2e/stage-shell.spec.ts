@@ -269,3 +269,20 @@ test("talking keeps the stage in view, and the Orb shows listening and muted", a
   await expect(bar).toHaveCount(0);
   await expect(page.locator("[data-composer]")).toBeVisible();
 });
+
+test.describe("on a phone", () => {
+  test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
+
+  test("every header control and the command bar fit the window", async ({ page, request }) => {
+    await chooseLayout(request, "stage");
+    await openApp(page);
+    for (const selector of ["[data-stage-library]", "[data-stage-theme]", "[data-settings]", "[data-stage-chat-toggle]", "[data-composer]", "[data-stage-stop]"]) {
+      const box = (await page.locator(selector).boundingBox())!;
+      expect(box.x, selector).toBeGreaterThanOrEqual(0);
+      expect(box.x + box.width, selector).toBeLessThanOrEqual(390);
+    }
+    // Their words are gone from view and not from the accessible names.
+    await expect(page.locator("[data-stage-stop]")).toHaveAccessibleName("Dừng việc đang chạy");
+    await expect(page.locator("[data-stage-chat-toggle]")).toHaveAccessibleName("Chat");
+  });
+});
