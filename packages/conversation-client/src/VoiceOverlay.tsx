@@ -856,6 +856,8 @@ export function VoiceOverlay({
       )}
     </div>
   );
+  // On the small bar no button shows its word, so that the row is even. The pointer still finds it.
+  const wordless = (key: MessageKey): string | undefined => (collapsed ? t(key) : undefined);
   const controls = (
     <footer className="cc-voice-controls">
       <button
@@ -864,6 +866,7 @@ export function VoiceOverlay({
         data-voice-mute="true"
         data-muted={muted ? "true" : "false"}
         aria-label={muted ? t("voice.unmute") : t("voice.mute")}
+        title={wordless(muted ? "voice.unmute" : "voice.mute")}
         onClick={toggleMute}
         disabled={!live || state === "connecting"}
       >
@@ -905,6 +908,7 @@ export function VoiceOverlay({
           aria-pressed={collapsed}
           aria-expanded={!collapsed}
           aria-label={collapsed ? t("voice.expand") : t("voice.collapse")}
+          title={wordless("voice.expand")}
           onClick={() => {
             if (collapsed) reviewCovered.current = true;
             setMinimized(!collapsed);
@@ -922,6 +926,7 @@ export function VoiceOverlay({
         ref={endButton}
         autoFocus={!settingsHost && (!!selectedProject || (selectedFiles !== undefined && !picking))}
         aria-label={t("voice.end")}
+        title={wordless("voice.end")}
         onClick={() => {
           endSession();
           onClose({ focusComposer: false });
@@ -935,13 +940,15 @@ export function VoiceOverlay({
           type="button"
           className="cc-voice-action"
           data-voice-type-instead="true"
+          aria-label={t("voice.typeInstead")}
+          title={wordless("voice.typeInstead")}
           onClick={() => {
             endSession();
             onClose({ focusComposer: true });
           }}
         >
           <span className="cc-voice-action-icon" aria-hidden="true">⌨</span>
-          <span className={compactReview ? "cc-sr-only" : undefined}>{t("voice.typeInstead")}</span>
+          <span className="cc-voice-action-text">{t("voice.typeInstead")}</span>
         </button>
       )}
     </footer>

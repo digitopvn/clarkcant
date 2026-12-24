@@ -903,6 +903,8 @@ With chat closed, the Orb carries one small tray of what the next sentence is ab
 - One press attaches what waits and starts a conversation about it. While Clark cannot listen, the tray's own button gives way to the one next step under the reason. Closing the Orb, turning the microphone off or hiding the window before the things are attached takes the request back: they stay in the tray and nothing listens.
 - A question, an approval or a draft that is finished, stopped or failed while the Orb is open is drawn under the caption with its own buttons, and scrolled to when it would be below the edge. A draft that failed says why, that the original is unchanged and what to do next. Mini-apps stay in the chat and on the canvas.
 
+The small Orb is one even row of buttons without words. Each keeps its name for a screen reader and shows it under the pointer.
+
 **Quiet room.** Clark's voice and the microphone are two switches and two words in the status line. Turning the voice off stops what is playing and leaves the captions, the choices and the microphone as they were. Clark does not say whether the computer's own sound is off, since it cannot know.
 
 **Not listening.** No key, an expired session and a refused or missing microphone each say why and offer one next step on the Orb: the key, start again, try again. Writing always works, and the tray keeps what it held.
