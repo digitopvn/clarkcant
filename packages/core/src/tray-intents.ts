@@ -47,13 +47,13 @@ const CLEAR = words("clear all|clear them all|clear everything|clear these");
 
 /**
  * How the words that fold onto a command's are written with their marks: "bỏ anh Hai", "bỏ ảnh sau" and "bỏ hình nấm" are
- * about a person, the next picture and a mushroom, and none of them about a place in the tray.
+ * about a person, the next picture and a mushroom, and none of them about a place in the tray. "Đúng, dùng ảnh 2" agrees to it.
  */
 const WRITTEN: Readonly<Record<string, readonly string[]>> = {
   anh: ["ảnh"], hinh: ["hình"], tam: ["tấm", "tám"], buc: ["bức"], muc: ["mục"], cai: ["cái"], tep: ["tệp"], thu: ["thứ"], so: ["số"],
   dau: ["đầu"], tien: ["tiên"], cuoi: ["cuối"], nhat: ["nhất"], nhi: ["nhì"], ba: ["ba"], tu: ["tư"], bon: ["bốn"], nam: ["năm"], sau: ["sáu"],
   bay: ["bảy"], chin: ["chín"], muoi: ["mười"], mot: ["một"], bo: ["bỏ", "bộ"], go: ["gỡ"], loai: ["loại"], het: ["hết"],
-  va: ["và"], tru: ["trừ"], den: ["đến"],
+  va: ["và"], tru: ["trừ"], den: ["đến"], dung: ["đừng", "dừng", "dùng"],
 };
 
 /** Whether a sentence written with its marks has one of these words with other marks, which makes it another word. */

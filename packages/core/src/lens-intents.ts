@@ -32,8 +32,11 @@ const WHERE = "(?: (?:(?:dang )?(?:co )?(?:tren|trong|o)|on|in) (?:man hinh|canv
 /** Every one of what is there, without a word for anything else: "đánh số trang" and "number one" are not about the screen. */
 const NUMBER_THEM = new RegExp(`^(?:(?:danh|gan|dat|hien|ghi)(?: cac)? so(?: (?:len|lai|cho|vao|tat ca|het|toan bo|moi|cac|nhung|may|tung|muc|cai|thu|the|nay|do))*${WHERE}(?: (?:len|lai))*|(?:number|label|put (?:a )?numbers? on|show (?:me )?(?:the )?numbers on)(?: (?:everything|each|every|all|them|these|those|the))(?: (?:one|of|them|these|those|the|items?|things?|cards?|all))*${WHERE}(?: again)?|put (?:a )?numbers?${WHERE.slice(0, -1)})$`);
 
+/** "Sơ đồ" is a diagram and "sổ" a notebook. Without their marks both read as "số", so a marked word that is not "số" is no number. */
+const NOT_NUMBER = /(?<!\p{L})s[ơớờởỡợổỗộởỏõọồò](?!\p{L})/iu;
+
 export function matchLensIntent(text: string): AppIntent | undefined {
-  if (text.length > 120) return undefined;
+  if (text.length > 120 || NOT_NUMBER.test(text.normalize("NFC"))) return undefined;
   const folded = foldRecallText(text);
   const sentences = [folded, folded.replace(POLITE_BEFORE, "").replace(POLITE_AFTER, "")];
   const kind = sentences.map((words) => (Object.hasOwn(WHOLE, words) ? WHOLE[words] : undefined)).find((found) => found !== undefined) ?? (sentences.some((words) => NUMBER_THEM.test(words)) ? "lens.open" : undefined);

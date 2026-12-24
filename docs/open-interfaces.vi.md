@@ -417,12 +417,13 @@ thứ đó không còn hoặc đã đổi, và không có gì khác được dù
 
 **Khi không chỉ vào đâu.** Một yêu cầu trọn câu cho canvas cũng có thể gọi thứ cần làm bằng tên ("xóa ảnh biển"), bằng thứ tự
 hoặc kích thước ("mở cái thứ ba", "xóa ảnh to nhất"), bằng một góc, bằng thứ nằm cạnh nó ("ảnh bên cạnh cái này"), hoặc bằng
-"nó" và "cái còn lại". Mọi từ trong tên phải khớp với thứ đó, nên câu nói về chuyện khác vẫn tới Clark. Chỉ con người mới bỏ
-được mục khỏi canvas hoặc hoàn tác, nên Clark được dặn chỉ cách làm thay vì tự thử.
+"nó" và "cái còn lại". Mọi từ trong tên phải khớp với thứ đó, nên câu nói về chuyện khác vẫn tới Clark. Câu hỏi ("bạn xóa
+ảnh biển à?") và chữ "bỏ" chỉ đi với một cái tên cũng vậy, trừ khi có nói "khỏi canvas". "Xóa ghi chú về khách mời" là ghi chú
+trên canvas trước mặt, và chỉ khi ở đó không có cái nào tên như vậy mới là điều Clark ghi nhớ. Chỉ con người mới bỏ được mục khỏi canvas hoặc hoàn tác, nên Clark được dặn chỉ cách làm thay vì tự thử.
 
 **Khi đổi ý.** Trong câu "xóa cái bên trái, à nhầm, cái bên phải", chỉ cái sau cùng là cái cần xóa. "Thôi khỏi" hoặc "never
 mind" ở cuối câu giữ nguyên mọi thứ. Trong hai phút sau khi một câu làm canvas thay đổi, "hoàn tác" hoặc "undo" trong cùng
-cuộc trò chuyện sẽ trả lại như trước, còn "à không, cái bên phải" thì trả lại rồi làm với đúng cái đó: intent khi ấy có thêm
+cuộc trò chuyện, trên cùng màn hình, sẽ trả lại như trước, còn "à không, cái bên phải" thì trả lại rồi làm với đúng cái đó: intent khi ấy có thêm
 `canvasInstead: true`. Vào lúc khác, hãy nói "hoàn tác trên canvas" hoặc "undo on the canvas".
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về

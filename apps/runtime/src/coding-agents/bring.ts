@@ -9,7 +9,7 @@ import {
 } from "@clarkcant/contracts";
 import { acquireLease, decideExecution, readExecutionPolicy, releaseLease } from "@clarkcant/core";
 import {
-  inspectionGit, pinnedCheckoutLocation, planBringing, planTakingOut, writeBrought,
+  inspectionGit, pinnedCheckoutLocation, planBringing, planTakingOut, settleBrought, writeBrought,
   type BroughtFile, type FileState, type PlannedFile,
 } from "@clarkcant/project-work";
 import { appendAuditEvent, codingAgentRunForTask, getTask } from "@clarkcant/storage";
@@ -92,21 +92,34 @@ const restored = (value: unknown): FileState => {
   return { bytes: Buffer.from(bytes, "base64"), executable };
 };
 
-/** What was put into this project from this copy. Throws when it was kept and cannot be read: then nobody can say. */
-function broughtBefore(services: Services, target: Target): BroughtFile[] {
+interface KeptFile { path: string; before: unknown; after: unknown; given: unknown }
+const kept = (files: readonly BroughtFile[]): KeptFile[] =>
+  files.map(({ path, before, after, given }) => ({ path, before: stored(before), after: stored(after), given: stored(given) }));
+const read = (files: readonly KeptFile[]): BroughtFile[] =>
+  files.map(({ path, before, after, given }) => ({ path, before: restored(before), after: restored(after), given: restored(given) }));
+
+/** The record of what was put in, and of what that was to replace. Throws when it was kept and cannot be read: then nobody can say. */
+function recordOf(services: Services, target: Target): { files: BroughtFile[]; replaced: BroughtFile[] } {
   let text: string;
   try {
     text = readFileSync(recordFile(services, target), "utf8");
   } catch (cause) {
-    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return [];
+    if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return { files: [], replaced: [] };
     throw cause;
   }
-  const { version, repoPath, files } = JSON.parse(text) as { version: unknown; repoPath: unknown; files: { path: string; before: unknown; after: unknown; given: unknown }[] };
+  const { version, repoPath, files, replaced = [] } = JSON.parse(text) as { version: unknown; repoPath: unknown; files: KeptFile[]; replaced?: KeptFile[] };
   if (version !== 1 || repoPath !== target.repoPath) throw new Error("Unreadable record");
-  return files.map(({ path, before, after, given }) => ({ path, before: restored(before), after: restored(after), given: restored(given) }));
+  return { files: read(files), replaced: read(replaced) };
 }
 
-function keep(services: Services, target: Target, files: readonly BroughtFile[]): void {
+/** What was put into this project from this copy, also when this node stopped while it was putting in a later version. */
+async function broughtBefore(services: Services, target: Target): Promise<BroughtFile[]> {
+  const { files, replaced } = recordOf(services, target);
+  return settleBrought(target.repoPath, files, replaced);
+}
+
+/** `replaced`: what `files` are about to take the place of, until they are written. */
+function keep(services: Services, target: Target, files: readonly BroughtFile[], replaced: readonly BroughtFile[] = []): void {
   const file = recordFile(services, target);
   if (files.length === 0) {
     rmSync(file, { force: true });
@@ -115,8 +128,7 @@ function keep(services: Services, target: Target, files: readonly BroughtFile[])
   mkdirSync(recordsOf(services), { recursive: true, mode: 0o700 });
   const draft = `${file}.tmp`;
   writeFileSync(draft, JSON.stringify({
-    version: 1, repoPath: target.repoPath,
-    files: files.map(({ path, before, after, given }) => ({ path, before: stored(before), after: stored(after), given: stored(given) })),
+    version: 1, repoPath: target.repoPath, files: kept(files), ...(replaced.length === 0 ? {} : { replaced: kept(replaced) }),
   }), { mode: 0o600 });
   renameSync(draft, file);
 }
@@ -133,7 +145,7 @@ async function dropOldRecords(services: Services): Promise<void> {
 export function isBroughtIn(services: Services, taskId: string, binding: GitObservationBinding): boolean {
   try {
     const target = targetOf(services, taskId, binding);
-    return target !== undefined && broughtBefore(services, target).length > 0;
+    return target !== undefined && recordOf(services, target).files.length > 0;
   } catch {
     return false;
   }
@@ -156,7 +168,7 @@ export async function readAgentChanges(services: Services, taskId: string, bindi
     if (isInUse(services, target.checkoutTaskId)) return { status: "busy" };
     const seen = await checkGitObservation(services, taskId, binding);
     if (seen.status === "unavailable") return { status: "unavailable" };
-    const earlier = broughtBefore(services, target);
+    const earlier = await broughtBefore(services, target);
     const plan = await planBringing({ repoPath: target.repoPath, copy: target.copy, baseSha: target.baseSha, earlier, signal });
     if (plan === undefined) return { status: "too-large" };
     return {
@@ -190,7 +202,7 @@ export async function bringAgentChanges(
         return now.status !== "unavailable" && now.headSha === headSha && now.digest === digest;
       };
       if (!await asked()) return { status: "changed" };
-      const earlier = broughtBefore(services, target);
+      const earlier = await broughtBefore(services, target);
       const plan = await planBringing({ repoPath, copy, baseSha, earlier, signal });
       if (plan === undefined) return { status: "too-large" };
       // What was read is what was shown, and not something written into the copy while it was being read.
@@ -204,11 +216,16 @@ export async function bringAgentChanges(
       const put = new Map(earlier.map((file) => [file.path, file]));
       for (const { brought } of written) if (brought !== undefined) put.set(brought.path, brought);
       // Kept before anything is written: a node that stops in between still knows what it was putting in.
-      keep(services, target, [...put.values()]);
+      keep(services, target, [...put.values()], earlier);
       const outcome = await writeBrought(repoPath, written);
       if (outcome !== "written") {
         keep(services, target, earlier);
         return { status: outcome };
+      }
+      try {
+        keep(services, target, await settleBrought(repoPath, [...put.values()], []));
+      } catch {
+        // The record made before the writing says the same, and is settled whenever it is read.
       }
       await dropOldRecords(services);
       return { status: "done", ...await folderOf(target, signal), files: listed(written), left: [] };
@@ -221,7 +238,7 @@ export async function bringAgentChanges(
 /** Take out what was put in from this copy. What the person changed since so that it no longer fits stays, and is named. */
 export async function takeOutAgentChanges(services: Services, taskId: string, binding: GitObservationBinding, by: BroughtBy): Promise<MovedCodingAgentChanges> {
   return oneAtATime(services, taskId, binding, by, async (target, signal) => {
-    const earlier = broughtBefore(services, target);
+    const earlier = await broughtBefore(services, target);
     if (earlier.length === 0) return { status: "nothing" };
     const plan = await planTakingOut(target.repoPath, earlier, signal);
     const left = plan.filter(inTheWay);
