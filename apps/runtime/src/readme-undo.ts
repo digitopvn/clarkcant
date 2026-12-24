@@ -3,16 +3,17 @@ import { isDeepStrictEqual } from "node:util";
 
 import { decideExecution, executionIntentOf, readExecutionPolicy } from "@clarkcant/core";
 import {
-  managedBaseSha, managedBranchFor, managedWorktreePath, planReadmeImages, resumeReadmeGallery,
+  managedBaseSha, managedBranchFor, managedWorktreePath, resumeReadmeDraft,
 } from "@clarkcant/project-work";
 
 import { attachmentBytesMatch } from "./attachments.ts";
 import {
-  changeReadmeDraft, currentReadmeSource, hasDraftGrant, ownedReadmeSourcePath, type DraftGrant, type ImageDraftHost,
+  changeReadmeDraft, currentReadmeSource, hasDraftGrant, ownedReadmeSourcePath, plannedReadmeDraft, type DraftGrant, type ImageDraftHost,
 } from "./readme-images-task.ts";
-import { currentReadmeSelection, readmeImagesToAdd } from "./readme-images-tool.ts";
+import { currentReadmeSelection, readmesOf } from "./readme-images-tool.ts";
 import { readReadmeRecovery } from "./readme-recovery.ts";
 import { readmeUndoId, recordedDraft } from "./readme-review.ts";
+import { readmeTexts } from "./readme-target.ts";
 import { readSelectedImages } from "./selected-images.ts";
 
 /** Resolve only the original host's checkout. An Undo never creates a checkout or launches a worker. */
@@ -53,12 +54,9 @@ export async function runReadmeUndo(input: DraftGrant & { host: ImageDraftHost; 
   });
   if (!selection.ok) throw new Error("The selected images are unavailable.");
   const source = await currentReadmeSource(host, sourceTask, request, signal);
-  const added = readmeImagesToAdd(request, selection.images.map(({ ref }) => ref));
-  const sources = selection.images.filter(({ ref }) => added.includes(ref)).map(({ ref, bytes }) =>
-    ({ filename: ref.filename, digest: ref.sha256, bytes }));
   const resume = async (earlier: boolean) => {
-    const plan = planReadmeImages(source.text, sources, request.beside, earlier);
-    return resumeReadmeGallery(tree, plan.heading, plan.images, checkpoint.before, checkpoint.recoveryDigest, signal);
+    const plan = plannedReadmeDraft(request, source, selection.images, earlier);
+    return resumeReadmeDraft(tree, plan, [checkpoint.before, ...checkpoint.rest ?? []], checkpoint.recoveryDigest, signal);
   };
   // The saved digest accepts only the placement the draft was really made with.
   const draft = await resume(false).catch(() => resume(true));
@@ -66,7 +64,7 @@ export async function runReadmeUndo(input: DraftGrant & { host: ImageDraftHost; 
     draft.observation.ref !== run.evidence[0]?.ref) throw new Error("The draft has changed since review.");
   return changeReadmeDraft(input, {
     draft, startedAt, operation: "undo",
-    summary: "Restored README.md and removed the added images in the separate checkout. The source checkout is unchanged.",
+    summary: `Restored ${readmeTexts("en").files(readmesOf(request).map(({ file }) => file))} and removed the added images in the separate checkout. The source checkout is unchanged.`,
     authorized: (digest) => {
       const current = validate();
       return current?.repoPath === repoPath && isDeepStrictEqual(current.checkpoint, checkpoint) &&
@@ -74,7 +72,7 @@ export async function runReadmeUndo(input: DraftGrant & { host: ImageDraftHost; 
     },
     checkInputs: async () => {
       const current = await currentReadmeSource(host, sourceTask, request, signal);
-      return current.text === source.text && attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal);
+      return isDeepStrictEqual(current, source) && attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal);
     },
   });
 }

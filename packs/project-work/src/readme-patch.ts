@@ -1,5 +1,5 @@
 import { lstat } from "node:fs/promises";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 
 import { codeDiffCardSchema, type MessageBlock } from "@clarkcant/contracts";
 
@@ -8,6 +8,9 @@ type DiffFile = Extract<MessageBlock, { type: "code-diff-card" }>["files"][numbe
 export interface ReadmePatch {
   tracked?: Buffer;
   assets: { path: string; header: string }[];
+  /** The READMEs the draft may change, in its own order, and the pictures of the repository it may show. */
+  readmes: readonly string[];
+  kept: readonly string[];
 }
 
 // Git for Windows can list files beneath a junction as ordinary untracked files.
@@ -18,7 +21,7 @@ export async function checkReadmeFile(root: string, path: string) {
     if (!(await lstat(parent)).isDirectory()) throw new Error("The draft directory changed.");
   }
   const file = await lstat(join(root, path));
-  if (!file.isFile() || file.nlink !== 1 || (path === "README.md" && file.size > 1024 * 1024)) {
+  if (!file.isFile() || file.nlink !== 1 || (/\.md$/i.test(path) && file.size > 1024 * 1024)) {
     throw new Error("The draft file changed.");
   }
 }
@@ -30,13 +33,11 @@ function range(before: number, count: number) {
 }
 
 /** Strip context from the recorded unified patch, including the source text after each @@ header. */
-function changedLines(patch: Buffer): DiffFile | undefined {
-  if (patch.length > 3 * 1024 * 1024 || patch.includes(0)) return;
-  const rows = new TextDecoder("utf-8", { fatal: true }).decode(patch).split(/\r?\n/);
-  if (rows.pop() !== "" || rows[0] !== "diff --git a/README.md b/README.md" ||
+function changedLines(rows: readonly string[], path: string): DiffFile | undefined {
+  if (rows[0] !== `diff --git a/${path} b/${path}` ||
     !/^index [0-9a-f]+\.\.[0-9a-f]+ 100(?:644|755)$/.test(rows[1] ?? "") ||
-    rows[2] !== "--- a/README.md" || rows[3] !== "+++ b/README.md") return;
-  const file: DiffFile = { path: "README.md", additions: 0, deletions: 0, hunks: [] };
+    rows[2] !== `--- a/${path}` || rows[3] !== `+++ b/${path}`) return;
+  const file: DiffFile = { path, additions: 0, deletions: 0, hunks: [] };
   let i = 4;
   while (i < rows.length) {
     const header = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(rows[i++]!);
@@ -79,38 +80,65 @@ function changedLines(patch: Buffer): DiffFile | undefined {
   return file;
 }
 
+/** One changed README after the other, each named by the draft. Every other row starts with a sign or a space. */
+function changedReadmes(patch: Buffer, readmes: readonly string[]): DiffFile[] | undefined {
+  if (patch.length > 3 * 1024 * 1024 * readmes.length || patch.includes(0)) return;
+  const rows = new TextDecoder("utf-8", { fatal: true }).decode(patch).split(/\r?\n/);
+  if (rows.pop() !== "") return;
+  const starts = rows.flatMap((row, index) => row.startsWith("diff --git ") ? [index] : []);
+  if (starts[0] !== 0 || starts.length !== readmes.length) return;
+  const parts = starts.map((start, index) => rows.slice(start, starts[index + 1]));
+  const files = readmes.flatMap((path) => {
+    const part = parts.find(([header]) => header === `diff --git a/${path} b/${path}`);
+    return part ? changedLines(part, path) ?? [] : [];
+  });
+  return files.length === readmes.length ? files : undefined;
+}
+
+const markdownPicture = /^!\[[^\]]+\]\(([^)]+\.png)\)$/;
+const htmlPicture = /^<img src="([^"<>]+\.png)" alt="[^"<>]+" width="\d+">$/;
+
 /** Project the entire supported draft or nothing. Only names from regular binary additions leave the host. */
-export function readmeFiles({ tracked, assets }: ReadmePatch): DiffFile[] | undefined {
-  if (!tracked || !assets.length || assets.length > 8) return;
+export function readmeFiles({ tracked, assets, readmes, kept }: ReadmePatch): DiffFile[] | undefined {
+  if (!tracked || !(assets.length || kept.length) || assets.length > 8) return;
   const paths = new Set<string>();
   let bytes = 0;
   for (const { path, header } of assets) {
-    if (path.length > 220 || !/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/.test(path) ||
+    if (path.length > 220 || !/^(?:\.github\/)?(?:@?[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/.test(path) ||
       !header.startsWith(`diff --git a/${path} b/${path}\nnew file mode 100644\n`)) return;
     const size = Number(/\nGIT binary patch\nliteral (\d+)\n/.exec(header)?.[1]);
     bytes += size;
     if (!Number.isSafeInteger(size) || size < 12 || bytes > 8 * 1024 * 1024) return;
     paths.add(path);
   }
-  let readme: DiffFile | undefined;
+  let changed: DiffFile[] | undefined;
   try {
-    readme = changedLines(tracked);
+    changed = changedReadmes(tracked, readmes);
   } catch {
     // Never substitute replacement characters for malformed UTF-8.
     return;
   }
-  if (!readme) return;
-  const files = [readme];
-  for (const { lines } of readme.hunks) {
-    // Git removes and re-adds the preceding line when the gallery supplies a missing final newline.
-    const removed = new Set(lines.filter((line) => line.kind === "remove").map((line) => line.text));
-    for (const { kind, text } of lines) {
-      const path = kind === "add" && /^!\[[^\]]+\]\(([^)]+\.png)\)$/.exec(text)?.[1];
-      if (!path || removed.has(text)) continue;
-      if (!paths.delete(path)) return;
-      files.push({ path, additions: 0, deletions: 0, hunks: [] });
+  if (!changed) return;
+  const files = [...changed];
+  const unshown = new Set(paths);
+  for (const readme of changed) {
+    const folder = posix.dirname(readme.path);
+    const here = new Set<string>();
+    for (const { lines } of readme.hunks) {
+      // Git removes and re-adds the preceding line when the gallery supplies a missing final newline.
+      const removed = new Set(lines.filter((line) => line.kind === "remove").map((line) => line.text));
+      for (const { kind, text } of lines) {
+        const link = kind === "add" ? (markdownPicture.exec(text) ?? htmlPicture.exec(text))?.[1] : undefined;
+        if (!link || removed.has(text)) continue;
+        const path = posix.join(folder, link);
+        if (kept.includes(path)) continue;
+        if (!paths.has(path) || here.has(path)) return;
+        here.add(path);
+        // Listed once, where a README of the draft first shows it. The other may have the same picture already.
+        if (unshown.delete(path)) files.push({ path, additions: 0, deletions: 0, hunks: [] });
+      }
     }
   }
-  if (paths.size) return;
+  if (unshown.size) return;
   return codeDiffCardSchema.shape.files.safeParse(files).data;
 }

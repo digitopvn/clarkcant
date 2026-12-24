@@ -63,6 +63,8 @@ export const SYMBOL_QUESTION = "q_symbol_";
 /** The same question about work for an installed coding agent. Its answer starts that work (`coding-agents/start.ts`). */
 export const AGENT_SYMBOL_QUESTION = `${SYMBOL_QUESTION}agent_`;
 export const WORK_QUESTION = "q_work_";
+/** Which README gets the pictures. The rest of the id is the message that carries them (`readme-question.ts`). */
+export const README_QUESTION = "q_readme_";
 /** Whether work that waited for an agent starts although that agent did not get to its end. It has no time limit. */
 export const FOLLOW_UP_QUESTION = "q_after_";
 /** The stored host card carries the restriction across restarts and "Ask again". */
@@ -461,6 +463,11 @@ export function askQuestionAgain(deps: InteractionDeps, questionId: string): Ask
     return { ok: false, code: "QUESTION_CLOSED", message: deps.language?.() === "en"
       ? "Repeat the request to check the project and branch again."
       : "Hãy nói lại yêu cầu để kiểm tra lại dự án và nhánh." };
+  }
+  if (questionId.startsWith(README_QUESTION)) {
+    // The pictures and the project may have changed since. The request reads them again.
+    return { ok: false, code: "QUESTION_CLOSED", message: deps.language?.() === "en"
+      ? "Send the pictures again and repeat the request." : "Hãy gửi lại ảnh và yêu cầu lại." };
   }
   const previous = interactionFor(deps, questionId);
   if (previous === undefined) {

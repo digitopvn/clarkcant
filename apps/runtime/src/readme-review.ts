@@ -5,20 +5,21 @@ import { isDeepStrictEqual } from "node:util";
 import {
   readmeGalleryResponseSchema, readmeReviewBindingSchema, readmeReviewResponseSchema, runRecordSchema, taskSummaryCardSchema,
   attachmentRefSchema, isTerminal, nodeIdSchema, principalIdSchema, taskIdSchema,
-  type GitObservationBinding, type Instant, type ReadmeGalleryResponse, type ReadmeReviewBinding, type ReadmeReviewResponse, type ReadmeUndoResponse,
+  type AttachmentRef, type GitObservationBinding, type Instant, type ReadmeGalleryResponse, type ReadmeReviewBinding, type ReadmeReviewResponse, type ReadmeUndoResponse,
 } from "@clarkcant/contracts";
 import {
   advanceResolving, applyTaskEvent, createTask, decideExecution, executionIntentOf, readExecutionPolicy, type TaskServiceDeps,
 } from "@clarkcant/core";
-import { checkReadmeDiff, CONTROLLED_CODE_TASK, managedRepositoryId, planReadmeImages } from "@clarkcant/project-work";
+import { checkReadmeDiff, CONTROLLED_CODE_TASK, managedRepositoryId } from "@clarkcant/project-work";
 import { effectsForTask, getProject, getTask, oneRow, parseJson } from "@clarkcant/storage";
 
 import { attachmentBytesMatch, readAttachmentBytes } from "./attachments.ts";
 import { ownerHostText, ownerLocale } from "./host-text.ts";
 import { readmeDraftFailureOf } from "./readme-draft-failure.ts";
-import { currentReadmeSource, ownedReadmeSourcePath } from "./readme-images-task.ts";
-import { currentReadmeSelection, readmeImagesToAdd, readmeRequest } from "./readme-images-tool.ts";
+import { currentReadmeSource, ownedReadmeSourcePath, plannedReadmeDraft } from "./readme-images-task.ts";
+import { currentReadmeSelection, readmeImagesToAdd, readmeRequest, readmesOf, type ImageRequest } from "./readme-images-tool.ts";
 import { readReadmeRecovery } from "./readme-recovery.ts";
+import { readmeTexts } from "./readme-target.ts";
 import type { NodeServices } from "./services.ts";
 import { taskSettledText, type TaskSettledReason } from "./task-settled-text.ts";
 
@@ -74,24 +75,37 @@ function draftObservation(draft: NonNullable<ReturnType<typeof recordedDraft>>) 
 export function readmeTaskCard(services: ReviewServices, taskId: string, conversationId: string) {
   const draft = recordedDraft(services.conductor, services.runtime.identity.ownerPrincipalId, taskId, conversationId);
   if (!draft) return;
-  const { run, binding, endedAt } = draft;
+  const { run, binding, endedAt, request } = draft;
   const copy = ownerHostText(services.runtime).tasks;
-  const kept = draft.request.present?.length ?? 0;
+  const kept = request.count - readmeImagesToAdd(request, draft.refs).length;
   const card = taskSummaryCardSchema.safeParse({
     type: "task-summary-card", owner: "host", taskId, cardId: run.runId,
-    goal: draftTitleOf(services, draft.request.projectId),
-    summary: copy.draftSummary(draft.request.count - kept) + (kept ? " " + copy.draftKept(kept) : ""),
+    goal: draftTitleOf(services, request),
+    summary: copy.draftSummary(request.count - kept) + (kept ? " " + copy.draftKept(kept) : ""),
     outcome: "succeeded", evidence: "verified", durationMs: Date.parse(endedAt) - Date.parse(run.startedAt),
-    changes: [{ target: "README.md", kind: "modified" }], updatedAt: endedAt, readmeReview: binding,
+    changes: readmesOf(request).map(({ file }) => ({ target: file, kind: "modified" })), updatedAt: endedAt, readmeReview: binding,
   });
   return card.success ? card.data : undefined;
 }
 
+/** The host's sentences about a draft that changes anything but README.md alone. Those have their own words. */
+export function otherReadmes(services: Pick<ReviewServices, "runtime">, request: ImageRequest) {
+  const files = readmesOf(request).map(({ file }) => file);
+  return isDeepStrictEqual(files, ["README.md"]) ? undefined : readmeTexts(ownerLocale(services.runtime), files);
+}
+
 /** The title of a draft's card, with its project: a person may have asked for two. */
-function draftTitleOf(services: ReviewServices, projectId: string): string {
-  const copy = ownerHostText(services.runtime).tasks;
-  const project = getProject(services.runtime.db, projectId);
-  return project ? `${copy.draftTitle} · ${project.name}` : copy.draftTitle;
+function draftTitleOf(services: ReviewServices, request: ImageRequest): string {
+  const title = otherReadmes(services, request)?.title ?? ownerHostText(services.runtime).tasks.draftTitle;
+  const project = getProject(services.runtime.db, request.projectId);
+  return project ? `${title} · ${project.name}` : title;
+}
+
+/** What a finished Undo of a README draft says it put back. */
+export function readmeUndoneText(services: Pick<ReviewServices, "runtime">, taskId: string): string {
+  const origin = getTask(services.runtime.db, taskId)?.origin;
+  const request = origin?.kind === "interactive" ? origin.readmeImages : undefined;
+  return (request && otherReadmes(services, request)?.undone) ?? ownerHostText(services.runtime).tasks.draftUndone;
 }
 
 /**
@@ -116,8 +130,8 @@ export function readmeFailedCard(services: ReviewServices, input: {
     : copy.draftFailed[known];
   const card = taskSummaryCardSchema.safeParse({
     type: "task-summary-card", owner: "host", taskId, cardId: services.conductor.newId("card"),
-    goal: draftTitleOf(services, task.origin.readmeImages.projectId),
-    summary: copy.draftNotMade(why, next),
+    goal: draftTitleOf(services, task.origin.readmeImages),
+    summary: (otherReadmes(services, task.origin.readmeImages)?.notMade ?? copy.draftNotMade)(why, next),
     outcome: outcome === "uncertain" ? "not-verified" : outcome, evidence: "not-verified",
     durationMs: Math.max(0, Date.parse(at) - Date.parse(task.createdAt)), changes: [], updatedAt: at,
   });
@@ -178,6 +192,12 @@ export function readableDraftRepository(services: ReviewServices, taskId: string
   return draft.repoPath;
 }
 
+/** How many files a draft writes beside its READMEs, and the pictures of the repository it only shows. */
+function placedPictures(request: ImageRequest, refs: readonly AttachmentRef[] = []) {
+  const kept = request.pictures?.flatMap((picture) => picture.kept ? [picture.path] : []) ?? [];
+  return { kept, added: readmeImagesToAdd(request, refs).length - kept.length };
+}
+
 /** A fresh, private read each time. Neither patch text nor checkout paths enter the conversation. */
 export async function reviewReadmeDraft(
   services: ReviewServices, taskId: string, binding: ReadmeReviewBinding, includeGitObservation = false,
@@ -197,7 +217,7 @@ export async function reviewReadmeDraft(
       checkReadmeDiff(run, {
         taskId, runId: binding.runId, taskRevision: binding.taskRevision,
         repoPath, worktreesDir: join(runtime.dataDir, "worktrees"),
-      }, conductor.now),
+      }, conductor.now, { readmes: readmesOf(request).map(({ file }) => file), kept: placedPictures(request).kept }),
       !pending && checkpoint?.effectId === draft.effect.effectId &&
         currentReadmeSource(host, draft.task, request, AbortSignal.timeout(10_000)).then(() => true, () => false),
     ]);
@@ -222,7 +242,7 @@ export async function reviewReadmeDraft(
       return { status: "stale", digest: binding.digest,
         ...(includeGitObservation && !settled ? { gitObservation: draftObservation(draft) } : {}) };
     }
-    if (result.files.length !== request.count - (request.present?.length ?? 0) + 1) return unavailable;
+    if (result.files.length !== placedPictures(request, refs).added + readmesOf(request).length) return unavailable;
     const recovery = eligible && !settled && hasImages() ? readReadmeRecovery(runtime.db, taskId) : undefined;
     return readmeReviewResponseSchema.parse({
       status: "current", digest: binding.digest, baseSha: request.head,
@@ -256,34 +276,36 @@ export async function previewReadmeDraft(
     if (!currentReadmeSelection(services.conductor, conversationId, principalId, refs)) return unavailable;
     // Apply already decoded these PNGs. Verify the exact bytes again and rebuild the same placement,
     // even if the original repository has since moved to another branch.
-    const sources: Parameters<typeof planReadmeImages>[1][number][] = [];
-    const drawn = readmeImagesToAdd(draft.request, refs);
-    for (const ref of drawn) {
+    const images: Parameters<typeof plannedReadmeDraft>[2][number][] = [];
+    for (const ref of refs) {
       if (ref.kind !== "image" || ref.mime !== "image/png" || !attachmentRefSchema.safeParse(ref).success) return unavailable;
       const blob = readAttachmentBytes(dataDir, ref);
       if (!blob.ok) return unavailable;
-      sources.push({ filename: ref.filename, digest: ref.sha256, bytes: blob.bytes });
+      images.push({ ref, bytes: blob.bytes });
     }
-    const [readme, ...assets] = review.card.files;
-    if (readme?.path !== "README.md" || assets.length !== drawn.length) return unavailable;
-    const added = new Set(readme.hunks.flatMap(({ lines }) =>
-      lines.filter((line) => line.kind === "add").map((line) => line.text)));
+    const files = review.card.files;
     // A draft made before more gallery names were known may use another folder. The reviewed files say which.
     const plan = [false, true].flatMap((earlier) => {
       try {
-        return planReadmeImages(checkpoint.before, sources, draft.request.beside, earlier);
+        return plannedReadmeDraft(draft.request, [checkpoint.before, ...checkpoint.rest ?? []], images, earlier);
       } catch {
         return [];
       }
-    }).find(({ images }) => images.every(({ path }, index) => assets[index]?.path === path));
+    }).find((candidate) => isDeepStrictEqual(
+      files.slice(candidate.documents.length).map(({ path }) => path), candidate.images.map(({ path }) => path)));
     if (!plan) return unavailable;
-    const images = [];
-    for (const [index, { path, alt }] of plan.images.entries()) {
-      if (assets[index]?.path !== path || !added.has(`![${alt}](${path})`)) return unavailable;
-      const { attachmentId, sha256, sizeBytes } = drawn[index]!;
-      images.push({ path, alt, attachmentId, sha256, sizeBytes });
+    const shown = new Map<string, Extract<ReadmeGalleryResponse, { status: "current" }>["images"][number]>();
+    for (const [index, { file, shots }] of plan.documents.entries()) {
+      const readme = files[index];
+      const added = new Set(readme?.hunks.flatMap(({ lines }) => lines.filter((line) => line.kind === "add").map((line) => line.text)));
+      if (readme?.path !== file || shots.some(({ line }) => !added.has(line))) return unavailable;
+      for (const { path, alt, digest } of shots) {
+        const { attachmentId, sha256, sizeBytes } = refs.find((ref) => ref.sha256 === digest)!;
+        // The same picture in a second README has its own description there. The first one is enough to look at it.
+        if (!shown.has(path)) shown.set(path, { path, alt, attachmentId, sha256, sizeBytes });
+      }
     }
-    return readmeGalleryResponseSchema.parse({ version: 1, status: "current", digest: review.digest, images });
+    return readmeGalleryResponseSchema.parse({ version: 1, status: "current", digest: review.digest, images: [...shown.values()] });
   } catch {
     return unavailable;
   }
@@ -309,7 +331,8 @@ export async function undoReadmeDraft(
     const id = readmeUndoId(taskId);
     createTask(conductor, {
       taskId: id, conversationId: binding.conversationId,
-      goal: ownerHostText(services.runtime).tasks.undoDraftGoal(project.name, readmeImagesToAdd(draft.request, draft.refs).length),
+      goal: (otherReadmes(services, draft.request)?.undoGoal ?? ownerHostText(services.runtime).tasks.undoDraftGoal)(
+        project.name, readmeImagesToAdd(draft.request, draft.refs).length),
       principal: { kind: "user", principalId: principalIdSchema.parse(ownerPrincipalId), nodeId: nodeIdSchema.parse(nodeId) },
       resources: draft.task.resources,
       origin: { kind: "interactive", principalId: ownerPrincipalId, turnOrigin: "person", readmeUndo: reference(taskId, binding) },

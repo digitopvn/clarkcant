@@ -878,7 +878,7 @@ export type ReadmeReviewResponse = z.infer<typeof readmeReviewResponseSchema>;
 // This is a fresh response to the owner's review binding. Paths and alt text are display data.
 // Only the authenticated attachment reader may turn one of these references into pixels.
 const readmeGalleryImages = z.array(z.strictObject({
-  path: z.string().max(220).regex(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/),
+  path: z.string().max(220).regex(/^(?:\.github\/)?(?:@?[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/),
   alt: z.string().min(1).max(512).regex(/^[\p{L}\p{M}\p{N} ]+$/u),
   attachmentId: attachmentIdSchema,
   sha256: digestSchema,

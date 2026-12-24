@@ -163,7 +163,11 @@ export { captureProjectRevision, verifyPinnedCommit, verifyProjectRevision, type
 export * from "./worktree-diff.ts";
 export { compareReviewedPatches } from "./reviewed-changes.ts";
 export * from "./readme-gallery.ts";
+export * from "./readme-draft.ts";
+export { chooseReadmes, listReadmes, type ReadmeChoice, type ReadmeFiles, type ReadmeWish } from "./readme-files.ts";
+export { PicturesIgnored, placePictures, type PlacedPicture } from "./readme-pictures.ts";
 export { planReadmeImages } from "./readme-placement.ts";
+export { readmeLanguage, type ReadmeLanguage } from "./readme-words.ts";
 export { readmeImagesPresent } from "./readme-present.ts";
 export { discoverSymbolLocations, inspectSymbolLocations, snapshotSymbolBranches } from "./symbol-locations.ts";
 export * from "./worktree.ts";

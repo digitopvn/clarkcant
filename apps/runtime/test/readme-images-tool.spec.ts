@@ -37,16 +37,28 @@ import { hostText, ownerHostText } from "../src/host-text.ts";
 import { taskDispatchReports } from "../src/task-reporting.ts";
 import { png, storeSelectionFile } from "./fixtures/selected-images.ts";
 
-/** While set, a draft is placed as it was before a heading with a mark in front counted as the README's gallery. */
+/**
+ * While set, a draft is made the way the first ones were: its request names no places for the pictures, and a heading
+ * with a mark in front does not count as the README's gallery.
+ */
 const earlierRule = vi.hoisted(() => ({ heading: "" }));
-vi.mock("@clarkcant/project-work", async (load) => {
-  const real = await load<typeof import("@clarkcant/project-work")>();
-  return { ...real, planReadmeImages: ((before, ...rest) => {
+vi.mock("../../../packs/project-work/src/readme-placement.ts", async (load) => {
+  const real = await load<typeof import("../../../packs/project-work/src/readme-placement.ts")>();
+  return { planReadmeImages: ((before, ...rest) => {
     const { heading } = earlierRule;
     if (!heading) return real.planReadmeImages(before, ...rest);
     const plan = real.planReadmeImages(before.replace(heading, "## Pictures"), ...rest);
     return { ...plan, after: plan.after.replace("## Pictures", heading) };
   }) satisfies typeof real.planReadmeImages };
+});
+vi.mock("@clarkcant/core", async (load) => {
+  const real = await load<typeof import("@clarkcant/core")>();
+  return { ...real, createTask: ((deps, input) => {
+    const { origin } = input;
+    if (!earlierRule.heading || origin?.kind !== "interactive" || !origin.readmeImages) return real.createTask(deps, input);
+    const { placement: _rules, pictures: _places, readmes: _files, ...readmeImages } = origin.readmeImages;
+    return real.createTask(deps, { ...input, origin: { ...origin, readmeImages } });
+  }) satisfies typeof real.createTask };
 });
 
 const { it, settled } = trackedTests(90_000);
