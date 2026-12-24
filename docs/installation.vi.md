@@ -324,7 +324,7 @@ docker compose up -d --build    # với Docker
 ```
 
 Nếu git từ chối vì `packages/widget-cli/src/cli.ts` có thay đổi mà bạn không hề sửa, hãy chạy
-`chmod -x packages/widget-cli/src/cli.ts` rồi thử lại. Khi cài bản 0.3.0-beta.3 trở về trước trên Linux hoặc macOS, tệp này
+`chmod a-x packages/widget-cli/src/cli.ts` rồi thử lại. Khi cài bản 0.3.0-beta.3 trở về trước trên Linux hoặc macOS, tệp này
 bị đánh dấu là chạy được, và git coi đó là một thay đổi. Lệnh trên không đụng tới nội dung tệp.
 
 [Sao lưu](#sao-lưu-và-khôi-phục) trước, rồi khởi động lại node. Các trình duyệt vẫn giữ phiên đăng nhập. Trang mở từ
