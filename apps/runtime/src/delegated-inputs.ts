@@ -44,6 +44,7 @@ import type { MeshTexts } from "./mesh-texts.ts";
 import type { NodeIdentity } from "./node.ts";
 import { outboundPeerToken } from "./peers.ts";
 import type { PlacedInputs } from "./task-dispatch.ts";
+import { lookThroughText } from "./text-pieces.ts";
 
 /**
  * The files sent along with a task handed to a paired node.
@@ -83,9 +84,6 @@ export function madeReadmeDraft(db: Database, task: TaskRecord): boolean {
 
 /** How long the sending node serves a task's files: long enough for a node that sleeps for a night to fetch them. */
 export const INPUTS_LIFETIME_MS = 24 * 60 * 60_000;
-
-/** The most text of a file looked at to tell how sensitive it is. */
-const CLASSIFIED_TEXT_BYTES = 256 * 1024;
 
 /* ------------------------------------------------------------------ *
  * The node the person is at
@@ -136,13 +134,14 @@ export type ApprovedInputs =
 
 /**
  * The files a person chose to send, each checked to still be exactly the revision they chose and no more sensitive than
- * may leave this machine. Nothing is sent, and nothing is written.
+ * may leave this machine. Nothing is sent, and nothing is written. All of a file's text is read, with pauses, so what the
+ * caller knew about the task before this has to be asked again after it.
  */
-export function approvedInputs(
+export async function approvedInputs(
   deps: { db: Database; dataDir: string; ownerPrincipalId: string; say: MeshTexts },
   conversationId: string,
   wanted: readonly MeshInput[],
-): ApprovedInputs {
+): Promise<ApprovedInputs> {
   const inputs: DelegatedInput[] = [];
   let total = 0;
   for (const one of wanted) {
@@ -165,7 +164,10 @@ export function approvedInputs(
     if (blob?.ok !== true || sha256(blob.bytes) !== file.digest || blob.bytes.byteLength !== file.sizeBytes) {
       return { ok: false, code: "ARTIFACT_CHANGED", message: deps.say.fileChanged(name) };
     }
-    const classification = maxDataClass([file.classification, classOfBytes(blob.bytes)]);
+    const content = await classOfContent(name, blob.bytes);
+    if (content === undefined) return { ok: false, code: "DATA_CLASS", message: deps.say.fileUnchecked(name) };
+    if (content === "secret") return { ok: false, code: "DATA_CLASS", message: deps.say.fileSecret(name) };
+    const classification = maxDataClass([file.classification, content]);
     // What a paired node may be given at most, whatever its owner allows: a grant never names more.
     if (dataClassRank(classification) > dataClassRank("internal")) return { ok: false, code: "DATA_CLASS", message: deps.say.fileClass(name) };
     inputs.push({
@@ -183,10 +185,17 @@ export function approvedInputs(
 
 const sha256 = (bytes: Uint8Array): string => `sha256:${createHash("sha256").update(bytes).digest("hex")}`;
 
-/** How sensitive a file's own text is. A picture or another binary file says nothing by its bytes. */
-function classOfBytes(bytes: Uint8Array): DataClass {
-  const head = bytes.subarray(0, CLASSIFIED_TEXT_BYTES);
-  return head.includes(0) ? "public" : dataClassOfText(new TextDecoder().decode(head));
+/**
+ * How sensitive a file is by its own text, all of it, or undefined when it is longer than can be read. A picture or
+ * another binary file says nothing by its bytes. A name goes along with the file, so a key in it counts as well.
+ */
+async function classOfContent(name: string, bytes: Uint8Array): Promise<DataClass | undefined> {
+  let found: DataClass = dataClassOfText(name) === "secret" ? "secret" : "public";
+  const looked = await lookThroughText(bytes, (piece) => {
+    found = maxDataClass([found, dataClassOfText(piece)]);
+    return found !== "secret";
+  });
+  return looked === "too-large" ? undefined : found;
 }
 
 export type ServeDecision = { ok: true } | { ok: false; status: 403 | 404 | 410; code: string; message: string };

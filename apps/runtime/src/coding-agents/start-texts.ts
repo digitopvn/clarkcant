@@ -1,5 +1,6 @@
-import { ATTACHMENT_LIMITS, type AppIntentLocale } from "@clarkcant/contracts";
+import type { AppIntentLocale } from "@clarkcant/contracts";
 
+import { heldBackText } from "../text-pieces.ts";
 import type { InputRefusal } from "./inputs.ts";
 
 /** What the node says about exactly what a coding agent is being started on. A name or a file is quoted as it is. */
@@ -40,7 +41,6 @@ interface StartTexts {
 }
 
 /** The longest text looked through for a password or a key, in the megabytes a person sees. */
-const CHECKED = String(ATTACHMENT_LIMITS.maxBytes / 1024 / 1024);
 
 const quoted = (labels: readonly string[]): string => labels.map((label) => `“${label}”`).join(", ");
 
@@ -64,9 +64,9 @@ const EN: StartTexts = {
       case "REFERENCE_KIND_UNSUPPORTED":
         return `“${label}” is not a file, a piece of text or a picture, so it cannot be handed to ${agent}. Nothing was started.`;
       case "SECRET":
-        return `“${label}” holds what looks like a password or key, so it was not given to ${agent} and nothing was started. Remove that part, or ask again without it.`;
+        return `${heldBackText.en.secret(label)}, so it was not given to ${agent} and nothing was started. Remove that part, or ask again without it.`;
       case "TOO_LARGE":
-        return `“${label}” is too large to be checked for passwords and keys (${CHECKED} MB at most), so it was not given to ${agent} and nothing was started. Attach a smaller part of it, or ask again without it.`;
+        return `${heldBackText.en.tooLarge(label)}, so it was not given to ${agent} and nothing was started. Attach a smaller part of it, or ask again without it.`;
       case "NOT_PLACED":
         return `“${label}” could not be put where ${agent} can read it, so nothing was started.`;
     }
@@ -114,9 +114,9 @@ const VI: StartTexts = {
       case "REFERENCE_KIND_UNSUPPORTED":
         return `“${label}” không phải tệp, đoạn văn bản hay hình ảnh nên không đưa cho ${agent} được. Chưa bắt đầu gì.`;
       case "SECRET":
-        return `“${label}” có vẻ chứa mật khẩu hoặc khóa nên chưa được đưa cho ${agent} và chưa bắt đầu gì. Hãy bỏ phần đó, hoặc yêu cầu lại mà không kèm nó.`;
+        return `${heldBackText.vi.secret(label)} nên chưa được đưa cho ${agent} và chưa bắt đầu gì. Hãy bỏ phần đó, hoặc yêu cầu lại mà không kèm nó.`;
       case "TOO_LARGE":
-        return `“${label}” quá lớn để kiểm tra xem có mật khẩu hoặc khóa hay không (tối đa ${CHECKED} MB) nên chưa được đưa cho ${agent} và chưa bắt đầu gì. Hãy đính kèm một phần nhỏ hơn, hoặc yêu cầu lại mà không kèm nó.`;
+        return `${heldBackText.vi.tooLarge(label)} nên chưa được đưa cho ${agent} và chưa bắt đầu gì. Hãy đính kèm một phần nhỏ hơn, hoặc yêu cầu lại mà không kèm nó.`;
       case "NOT_PLACED":
         return `Không đặt được “${label}” vào chỗ ${agent} đọc được nên chưa bắt đầu gì.`;
     }

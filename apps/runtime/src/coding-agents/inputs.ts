@@ -1,10 +1,9 @@
 import { createHash } from "node:crypto";
 import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { setImmediate } from "node:timers/promises";
 
 import {
-  ATTACHMENT_LIMITS, CODING_AGENT_INPUTS_MAX, RESOURCE_REFERENCE_LIMITS, instantSchema, sameReference, useOfReference, workspaceClientIdSchema, conversationIdSchema,
+  CODING_AGENT_INPUTS_MAX, RESOURCE_REFERENCE_LIMITS, instantSchema, sameReference, useOfReference, workspaceClientIdSchema, conversationIdSchema,
   type AttachmentRef, type Instant, type ResourceReference, type ResourceRefusalCode,
 } from "@clarkcant/contracts";
 import type { PointedThing } from "@clarkcant/core";
@@ -17,7 +16,7 @@ import { plainName } from "../delegated-inputs.ts";
 import type { Runtime } from "../node.ts";
 import { referenceLabel } from "../resource-readers.ts";
 import { resourceReferencesOf } from "../resource-references.ts";
-import { textEncodingOf, textPieces } from "../text-pieces.ts";
+import { lookThroughText } from "../text-pieces.ts";
 import type { CodingAgentWork } from "./task-scope.ts";
 
 /**
@@ -44,8 +43,6 @@ type NodeRuntime = Pick<Runtime, "db" | "identity" | "dataDir">;
 
 /** The kinds this node can turn into a file for an agent to read. */
 const READABLE = new Set(["attachment", "artifact"]);
-/** The longest text that is looked through for a password or a key: the most one attached file can hold. */
-const CHECKED_TEXT_BYTES = ATTACHMENT_LIMITS.maxBytes;
 /** The message itself is where an attachment was pointed at; it does not say which screen it was written on. */
 const FROM_MESSAGE = workspaceClientIdSchema.parse("client_message");
 
@@ -173,22 +170,16 @@ export function readInputs(
 /**
  * Why a file may not be handed over for what is in it, or undefined when nothing speaks against it.
  *
- * All of its text is read, a piece at a time with a pause between, so a long file holds nothing else up. A text longer
- * than can be read is refused: nobody could say what is in it. A picture or another file that is not text is judged by
- * its name alone. Ends early when `signal` does, and then says nothing about the file.
+ * All of its text is read, and a text longer than can be read is refused. A picture or another file that is not text is
+ * judged by its name alone. Ends early when `signal` does, and then says nothing about the file.
  */
 export async function contentRefusal(
   { label, bytes }: ReadInput, mayBeSent: (text: string) => boolean, signal: AbortSignal,
 ): Promise<Extract<InputProblem, "SECRET" | "TOO_LARGE"> | undefined> {
   if (!mayBeSent(label)) return "SECRET";
-  if (textEncodingOf(bytes) === undefined) return undefined;
-  if (bytes.byteLength > CHECKED_TEXT_BYTES) return "TOO_LARGE";
-  for (const piece of textPieces(bytes)) {
-    if (!mayBeSent(piece)) return "SECRET";
-    await setImmediate();
-    if (signal.aborted) return undefined;
-  }
-  return undefined;
+  let held = false;
+  const looked = await lookThroughText(bytes, (piece) => !(held = !mayBeSent(piece)), signal);
+  return looked === "too-large" ? "TOO_LARGE" : held ? "SECRET" : undefined;
 }
 
 function bytesOf(
