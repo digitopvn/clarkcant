@@ -668,9 +668,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
       userMessageId: input.userMessageId ?? input.messageId, origin: input.origin,
       ...(input.pointedAt && { pointedAt: input.pointedAt }),
     });
-    if (handedOver !== undefined) {
-      return { text: handedOver, block: { type: "text", format: "plain", content: handedOver, streaming: false } };
-    }
+    if (handedOver !== undefined) return handedOver;
 
     if (/^(?:kiểm tra giao diện|inspect the ui)$/iu.test(input.text.trim())) {
       const inspectUi = createInspectUiTool({ deps: () => deps.services().conductor, conversationId: input.conversationId });
