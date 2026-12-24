@@ -57,7 +57,8 @@ export function BackupSettings({ client }: { client: Pick<GatewayClient, "dataBa
   };
 
   return (
-    <section className="cc-panel-section" data-backup-settings="true" aria-busy={busy || found === "loading"}>
+    // A path has no spaces to wrap at, so it breaks anywhere instead of pushing the panel sideways.
+    <section className="cc-panel-section" style={{ overflowWrap: "anywhere" }} data-backup-settings="true" aria-busy={busy || found === "loading"}>
       <h3>{t("settings.backup.heading")}</h3>
       <p className="cc-panel-note">{t("settings.backup.intro")}</p>
       <div className="cc-panel-row">
