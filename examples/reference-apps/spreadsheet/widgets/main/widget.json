@@ -78,6 +78,11 @@
                 "number",
                 "plain"
               ]
+            },
+            "sheet": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 7
             }
           },
           "required": [
@@ -109,6 +114,75 @@
       "anchor": {
         "type": "string",
         "maxLength": 12
+      },
+      "sourceFormat": {
+        "type": "string",
+        "enum": [
+          "csv",
+          "workbook"
+        ]
+      },
+      "sheetNames": {
+        "type": "array",
+        "maxItems": 8,
+        "items": {
+          "type": "string",
+          "maxLength": 30
+        }
+      },
+      "fill": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "sheet": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          },
+          "created": {
+            "type": "boolean"
+          },
+          "cells": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "maxItems": 2,
+              "items": {
+                "type": "string",
+                "maxLength": 2000
+              }
+            }
+          }
+        },
+        "required": [
+          "sheet",
+          "cells"
+        ],
+        "additionalProperties": false
+      },
+      "chart": {
+        "type": [
+          "object",
+          "null"
+        ],
+        "properties": {
+          "sheet": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 7
+          },
+          "column": {
+            "type": "string",
+            "maxLength": 3
+          }
+        },
+        "required": [
+          "sheet",
+          "column"
+        ],
+        "additionalProperties": false
       }
     },
     "additionalProperties": false
@@ -118,7 +192,7 @@
     "active",
     "anchor"
   ],
-  "semanticDescription": "A spreadsheet: CSV and TSV import and export, editable cells and a closed set of formulas.",
+  "semanticDescription": "A spreadsheet with up to eight sheets: formulas, CSV and TSV import and export, cells Clark can fill (with Keep and Undo) and a chart read from a column.",
   "requestedCapabilities": [],
   "offeredActions": [
     {
@@ -145,6 +219,60 @@
         "required": [
           "format"
         ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "fill",
+      "label": "Fill cells",
+      "description": "Fill cells, such as a whole column, with one formula for the first cell (moved down and across like a column fill; $ holds a reference) or with one value per cell. range is A1 (F2:F6) or a column letter for the rows under its header. sheet names another sheet, made if missing. The person keeps or undoes it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "range": {
+            "type": "string",
+            "maxLength": 24,
+            "pattern": "^[A-Za-z]{1,3}([0-9]{1,7}(:[A-Za-z]{1,3}[0-9]{1,7})?)?$"
+          },
+          "formula": {
+            "type": "string",
+            "maxLength": 300
+          },
+          "values": {
+            "type": "array",
+            "maxItems": 200,
+            "items": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "sheet": {
+            "type": "string",
+            "maxLength": 30
+          }
+        },
+        "required": [
+          "range"
+        ],
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "chart",
+      "label": "Show a chart",
+      "description": "Show a bar chart read from one column of the shown sheet (the first column labels the bars); it changes with the sheet. Give column as a letter, or nothing for the last column of numbers. hide removes it.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "column": {
+            "type": "string",
+            "maxLength": 3,
+            "pattern": "^[A-Za-z]{1,3}$"
+          },
+          "hide": {
+            "type": "boolean"
+          }
+        },
         "additionalProperties": false
       }
     }

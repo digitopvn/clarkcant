@@ -158,7 +158,7 @@ export function initFromReference(root: string, id: string, template: ReferenceT
     throw new Error(`the ${template} template is copied from ${copy.source}, which is missing from this checkout`);
   }
   for (const { path, bytes } of packageFiles(copy.source)) {
-    if (skippedFromReference(path)) continue;
+    if (skippedFromReference(path) || copy.skip?.(path) === true) continue;
     const target = join(root, ...path.split("/"));
     mkdirSync(dirname(target), { recursive: true });
     if (!REFERENCE_TEXT.test(path)) {

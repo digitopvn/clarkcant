@@ -4179,6 +4179,16 @@ replace, applies the reply and undoes it, refuses a multi-line selection, and re
 runs by keyboard alone, at 390 px in both themes under reduced motion, and checks, with messages recorded in both
 directions, that no place on disk or file handle crosses the bridge.
 
+**Document facet.** The same package has a second UI facet, which the `pure-ui` template does not copy:
+`com.clarkcant.reference.text-editor.document@1`, a Markdown document with an outline, anchored comments and versions.
+Each version is a file written through `artifacts@1` and the state names the last eight, so content is kept by the node
+and every write is checked against the revision it was built from. It offers `rewrite`, `write` and `comment` through
+`actions.perform@1` ([§10.3](#103-actions-clark-performs-actionsperform1)): a change Clark makes stays marked with the
+old words until the person keeps or undoes it, a comment changes no text and grants nothing, and a comment whose
+passage is gone says it is stale. Its [README](../examples/reference-apps/text-editor/README.md#documents) lists the
+limits, [document.spec.ts](../examples/reference-apps/text-editor/test/document.spec.ts) tests the rules, and
+[artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts) is the browser journey.
+
 ### 24.2 Spreadsheet
 
 `examples/reference-apps/spreadsheet` ([#318](https://github.com/digitopvn/clarkcant/issues/318), part of [#200](https://github.com/digitopvn/clarkcant/issues/200)) is a manifest v2 package with one
@@ -4221,8 +4231,9 @@ decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT te
   Import, Export and "Ask Clark" wait, and the status line says the sheet is opening. When the source cannot be read,
   the status line says so, the grid shows only the edits made since and takes none, and nothing is saved, so the
   saved sheet is still there on the next mount. Importing a file starts over from that file.
-- **Formulas.** A closed set: arithmetic, cell and range references, and `SUM`, `AVERAGE`, `MIN`, `MAX` and
-  `COUNT`. A parser builds a tree that the widget walks; no text is ever run as code. Errors are values (`#DIV/0!`,
+- **Formulas.** A closed set: arithmetic, cell and range references, references to another sheet (`Prices!B2`,
+  `'My prices'!B2:B9`), and `SUM`, `AVERAGE`, `MIN`, `MAX`, `COUNT` and `ROUND`. A parser builds a tree that the widget
+  walks; no text is ever run as code. Errors are values (`#DIV/0!`,
   `#VALUE!`, `#REF!`, `#NAME?`, `#PARSE!`, `#NUM!`, `#LIMIT!`), and a circular reference is `#CIRC!` with
   the cells on it named in the notice. One recalculation reads at most 5,000,000 cells through ranges and follows at
   most 2,000,000 links between formulas. `#LIMIT!` marks only a formula past either bound, and the formulas that read
@@ -4233,8 +4244,16 @@ decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT te
   back as something else, such as `007`, `1e3` or text that itself starts with `'`, is written behind a `'` too.
   A leading `'` reads back as text, so an exported file imports into this sheet to the same values. Another
   spreadsheet application shows that `'` as part of the text, as it does for the formula rule.
+- **Sheets.** Up to eight, in tabs. Renaming one rewrites the formulas that name it. One sheet is saved as CSV and
+  several as one workbook file; with more than one, importing a CSV adds a sheet, and export writes the shown sheet.
+- **Filling through Clark.** The offered `fill` action (`{range, formula? | values?, sheet?}`) checks the whole request
+  before changing anything, writes at most 200 cells, and leaves them marked with Keep and Undo (also Ctrl+Z). Undo
+  restores only the cells that still hold what Clark wrote, and one fill waits at a time.
+- **Chart.** The "Chart" button and the offered `chart` action draw one bar per row from one column's computed numbers,
+  read from the sheet, so the chart changes with it.
 - **Semantic document.** The selected A1 range, an excerpt of at most 12 rows by 8 columns, the active cell's formula
-  and value, and the sheet's size, sized to fit the host's semantic limits so nothing is cut.
+  and value, the sheet's size, the sheets' names and headers and whether a fill waits, sized to fit the host's semantic
+  limits so nothing is cut.
 - **Formatting through Clark.** The widget's "format as percent" button presses an `agent` binding whose id arrives
   as the `formatBinding` prop and whose context is `selection` and `widget`. The press sends nothing: the host reads
   the range from the widget's semantic document and asks for exactly one line, `format: percent <range>`. The widget
@@ -4242,7 +4261,7 @@ decision (the manifests declare Apache-2.0 while the `LICENSE` file holds MIT te
   applies one only when the range is the one selected at the press; otherwise it says so and changes nothing. The
   selection is locked until the reply arrives. The sheet keeps at most 32 formats. When a new one pushes out the
   oldest, the status line names the range that lost its format. "Undo format", or Ctrl+Z in the grid, restores the
-  formats from before Clark's change. The widget offers no other undo.
+  formats from before Clark's change. Besides this, only a waiting fill can be undone.
 - **Keyboard.** The grid is a single tab stop. Arrow keys move, Shift extends the selection, Home/End and
   Ctrl+Home/End jump, and Page Up/Down page. Enter or F2 edits, typing starts an edit, and Enter commits and moves
   down. Escape cancels an edit or collapses a range to its active cell. Delete clears the selection, and Ctrl+Z
@@ -4264,7 +4283,7 @@ the node holds it ([§24.1](#241-text-editor)), so Clark reads the range selecte
 another range is still refused, and nothing changes.
 
 Tests: unit tests for the parser, formulas, bounds and semantic document in
-[test/](../examples/reference-apps/spreadsheet/test/) (56 tests), including checkpoints against a fake host: edits made
+[test/](../examples/reference-apps/spreadsheet/test/) (67 tests), including checkpoints against a fake host: edits made
 while one is written surviving a reload, one at a time, superseded files discarded, a refused one kept in memory, a
 sheet replaced mid-write or mid-commit, an import written to the widget's own file, and nothing saved before the sheet
 has loaded or after its source could not be read. `clark widget test` passes 22 checks, with 12 needing the dev host. The browser journey
@@ -4278,6 +4297,9 @@ has loaded or after its source could not be read. `clark widget test` passes 22 
 - both themes, 40 px buttons, and 390 px with the grid scrolling inside its card;
 - a sheet still loading or whose source cannot be read taking no edits and keeping the saved sheet, and a failed
   checkpoint saying what was kept and saving with the next edit.
+
+A second journey, in [artifact-docs.spec.ts](../apps/web/e2e/artifact-docs.spec.ts), has Clark fill a column from a
+second sheet, undoes it, keeps it, reloads and finds the sheet in the library.
 
 ### 24.3 Image generator
 

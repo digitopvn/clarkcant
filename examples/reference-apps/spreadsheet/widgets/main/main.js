@@ -10,21 +10,32 @@
  * the whole sheet as its own file and starts again from that one (see `store.js`). The active cell and the selection are
  * view state the host keeps for the frame but never writes to the node.
  *
+ * A spreadsheet has up to eight sheets, named in tabs, and a formula may read another one (`Prices!B2`). One sheet is
+ * saved as CSV; several as one JSON workbook file (`workbook.js`).
+ *
+ * Clark can fill cells (`fill` in `offeredActions`): the filled cells stay marked, with Keep and Undo, until the person
+ * decides. A chart reads one column of the sheet and changes with it.
+ *
  * Clark can format the selection through the one bound action the host attached to this instance. The press sends
  * nothing; the host reads the selection from what this widget published, and Clark's reply is applied only when it is
  * exactly the instruction the widget expects for that selection. The selection is held still until the reply is in.
  */
 
+import { chartData, defaultChartColumn } from "./chart.js";
 import { delimiterFor, writeDelimited } from "./csv.js";
-import { evaluateSheet, isError } from "./formula.js";
+import { MAX_FILL_RECORD_BYTES, fillRecord, planFill, readFillRecord, undoFill } from "./fill.js";
+import { evaluateWorkbook, isError } from "./formula.js";
 import { FORMAT_KINDS, MAX_FORMATS, applyFormat, displayValue, formatAt, readFormatDirective } from "./formats.js";
-import { semanticDocument } from "./semantic.js";
+import { renameSheetReferences } from "./refs.js";
+import { headerRow, semanticDocument } from "./semantic.js";
 import {
   MAX_CELLS,
   MAX_COLUMNS,
   MAX_ROWS,
   cellName,
+  classifyInput,
   clearRange,
+  columnIndex,
   columnName,
   createSheet,
   normalizeRange,
@@ -34,6 +45,7 @@ import {
   truncationNotice,
 } from "./sheet.js";
 import { createStore, readSheetFile, readTruncated, writeTextFile } from "./store.js";
+import { MAX_SHEETS, editKey, freshSheetName, parseEditKey, readSheetNames, sheetNameProblem } from "./workbook.js";
 
 const ROW_HEIGHT = 28;
 const COLUMN_WIDTH = 96;
@@ -86,6 +98,43 @@ const TEXT = {
     stateRefused: "Không lưu được trạng thái; thay đổi chỉ còn trong khung này.",
     circular: (cells) => `Tham chiếu vòng: ${cells}.`,
     limited: "Một số công thức tham chiếu quá nhiều ô nên không được tính và hiện #LIMIT!.",
+    sheetName: (number) => `Trang ${String(number)}`,
+    sheets: "Các trang",
+    addSheet: "Thêm trang",
+    renameSheet: "Tên trang",
+    renameHint: "Bấm đúp hoặc F2 để đổi tên",
+    badName: "Tên trang chỉ gồm chữ, số, khoảng trắng, _ và -, tối đa 30 ký tự, và không trùng tên khác.",
+    tooManySheets: `Bảng tính giữ tối đa ${String(MAX_SHEETS)} trang.`,
+    added: (name) => `Đã thêm trang ${name}.`,
+    renamed: (from, to) => `Đã đổi tên ${from} thành ${to}.`,
+    imported: (name, sheet) => `Đã nhập ${name} vào trang mới ${sheet}.`,
+    filled: (count, where) => `Clark đã điền ${String(count)} ô ở ${where}`,
+    keep: "Giữ",
+    undoFill: "Hoàn tác",
+    kept: "Đã giữ các ô Clark điền.",
+    fillUndone: "Đã hoàn tác các ô Clark điền.",
+    fillUndoneKept: (changed) => `Đã hoàn tác; ${String(changed)} ô bạn đã sửa sau đó được giữ nguyên.`,
+    fillPending: "Đang có ô Clark điền chờ bạn Giữ hoặc Hoàn tác; hãy quyết định trước.",
+    fillRange: (range) => `“${range}” không phải một vùng hay một cột của bảng tính; không có gì thay đổi.`,
+    fillNoRows: "Cột này chưa có hàng dữ liệu dưới tiêu đề để điền; hãy nêu vùng cụ thể. Không có gì thay đổi.",
+    fillOneOf: "Cần đúng một trong hai: công thức hoặc danh sách giá trị. Không có gì thay đổi.",
+    fillTooMany: "Một lần điền tối đa 200 ô. Không có gì thay đổi.",
+    fillFormula: "Công thức không đọc được hoặc tham chiếu ra ngoài bảng. Không có gì thay đổi.",
+    fillCount: (count) => `Vùng này có ${String(count)} ô nên cần đúng ${String(count)} giá trị. Không có gì thay đổi.`,
+    fillTooLong: "Một giá trị dài quá giới hạn của ô. Không có gì thay đổi.",
+    fillSheet: (name) => `Không tạo được trang “${name}”. Không có gì thay đổi.`,
+    fillBounds: `Bảng tính giữ tối đa ${String(MAX_CELLS)} ô. Không có gì thay đổi.`,
+    fillUndoTooBig: "Vùng này có quá nhiều nội dung cũ để giữ bản hoàn tác. Không có gì thay đổi.",
+    chart: "Biểu đồ",
+    chartColumn: "Cột của biểu đồ",
+    chartTitle: (title) => `Biểu đồ: ${title}`,
+    chartNote: (column) => `Đọc từ cột ${column}, tự đổi theo bảng.`,
+    chartTotals: "Hàng tổng không vẽ.",
+    chartOmitted: (count) => `Còn ${String(count)} hàng không vẽ.`,
+    chartEmpty: "Cột này chưa có số nào để vẽ.",
+    chartShown: (column) => `Đã vẽ biểu đồ cột ${column}.`,
+    chartHidden: "Đã ẩn biểu đồ.",
+    chartColumnBad: (column) => `“${column}” không phải một cột của bảng tính; không có gì thay đổi.`,
   },
   en: {
     import: "Import CSV/TSV",
@@ -127,6 +176,43 @@ const TEXT = {
     stateRefused: "The state could not be saved; changes live only in this frame.",
     circular: (cells) => `Circular reference: ${cells}.`,
     limited: "Some formulas reach too many cells to evaluate and show #LIMIT!.",
+    sheetName: (number) => `Sheet ${String(number)}`,
+    sheets: "Sheets",
+    addSheet: "Add sheet",
+    renameSheet: "Sheet name",
+    renameHint: "Double-click or press F2 to rename",
+    badName: "A sheet name takes letters, digits, spaces, _ and -, at most 30 characters, and no other sheet's name.",
+    tooManySheets: `A spreadsheet holds at most ${String(MAX_SHEETS)} sheets.`,
+    added: (name) => `Added sheet ${name}.`,
+    renamed: (from, to) => `Renamed ${from} to ${to}.`,
+    imported: (name, sheet) => `Imported ${name} into the new sheet ${sheet}.`,
+    filled: (count, where) => `Clark filled ${String(count)} cells in ${where}`,
+    keep: "Keep",
+    undoFill: "Undo",
+    kept: "Kept the cells Clark filled.",
+    fillUndone: "Undid the cells Clark filled.",
+    fillUndoneKept: (changed) => `Undone; ${String(changed)} cells you edited since were left as they are.`,
+    fillPending: "Cells Clark filled are waiting for Keep or Undo; decide on those first.",
+    fillRange: (range) => `“${range}” is not a range or a column of this sheet; nothing was changed.`,
+    fillNoRows: "That column has no rows under a header to fill; name a range. Nothing was changed.",
+    fillOneOf: "Give exactly one of a formula or a list of values. Nothing was changed.",
+    fillTooMany: "One fill writes at most 200 cells. Nothing was changed.",
+    fillFormula: "The formula cannot be read, or it reaches outside the sheet. Nothing was changed.",
+    fillCount: (count) => `That range has ${String(count)} cells, so it takes exactly ${String(count)} values. Nothing was changed.`,
+    fillTooLong: "A value is longer than a cell holds. Nothing was changed.",
+    fillSheet: (name) => `The sheet “${name}” cannot be made. Nothing was changed.`,
+    fillBounds: `The sheet holds at most ${String(MAX_CELLS)} cells. Nothing was changed.`,
+    fillUndoTooBig: "Those cells hold too much to keep an undo for. Nothing was changed.",
+    chart: "Chart",
+    chartColumn: "Chart column",
+    chartTitle: (title) => `Chart: ${title}`,
+    chartNote: (column) => `Read from column ${column}; it changes with the sheet.`,
+    chartTotals: "Total rows are not drawn.",
+    chartOmitted: (count) => `${String(count)} more rows are not drawn.`,
+    chartEmpty: "That column has no numbers to draw.",
+    chartShown: (column) => `Drew a chart of column ${column}.`,
+    chartHidden: "Hid the chart.",
+    chartColumnBad: (column) => `“${column}” is not a column of this sheet; nothing was changed.`,
   },
 };
 
@@ -196,9 +282,13 @@ function mount(api) {
 
   /* ------------------------------------------------------------ the model */
 
-  let sheet = createSheet();
+  const names = readSheetNames(api.state.get().sheetNames, (index) => t().sheetName(index + 1));
+  /** Every sheet, in tab order; `sheet` is the one on screen. */
+  let book = names.map((name) => ({ name, sheet: createSheet() }));
+  let current = 0;
+  let sheet = book[0].sheet;
   let parsedFormulas = new Map();
-  let evaluation = evaluateSheet(sheet);
+  let evaluation = evaluateWorkbook(book);
   const status = element("p", { role: "status", "data-sheet-status": "idle", class: "status" }, filesAvailable ? t().empty : t().noFiles);
   const say = (state, text) => {
     status.setAttribute("data-sheet-status", state);
@@ -207,7 +297,7 @@ function mount(api) {
   const store = createStore({
     state: api.state,
     artifacts: filesAvailable ? api.artifacts : undefined,
-    snapshot: () => sheet.rawRows(),
+    snapshot: () => (book.length === 1 ? book[0].sheet.rawRows() : { workbook: book }),
     onRefused: () => say("refused", t().stateRefused),
     onFailed: (error) => say("refused", t().checkpointFailed(messageOf(error))),
   });
@@ -232,11 +322,18 @@ function mount(api) {
   let unreadable = false;
   const readOnly = () => loading || unreadable;
 
+  /** Cells Clark filled that wait for Keep or Undo. */
+  let pendingFill = readFillRecord(initial.fill);
+  /** The chart on screen, `{ sheet, column }`, or `null`. */
+  let chart = initial.chart && typeof initial.chart.column === "string" ? { sheet: Number(initial.chart.sheet ?? 0), column: initial.chart.column } : null;
   const recompute = () => {
-    evaluation = evaluateSheet(sheet, parsedFormulas);
+    evaluation = evaluateWorkbook(book, parsedFormulas);
     parsedFormulas = evaluation.parsed;
   };
-  const valueAt = (row, column) => evaluation.get(row, column);
+  const valueAt = (row, column) => evaluation.get(current, row, column);
+  /** The formats of one sheet; an entry that names none belongs to the first. */
+  const formatsOf = (index) => formats.filter((entry) => (entry.sheet ?? 0) === index);
+  const sheetNames = () => book.map((entry) => entry.name);
   const selection = () => normalizeRange(anchor, active);
 
   /* -------------------------------------------------------------- the DOM */
@@ -248,8 +345,9 @@ function mount(api) {
   const askFormat = element("button", { type: "button", "data-sheet-ask-format": "" }, t().askFormat);
   const selectRange = element("button", { type: "button", "data-sheet-select-range": "", "aria-pressed": "false" }, t().selectRange);
   const undoFormat = element("button", { type: "button", "data-sheet-undo-format": "", hidden: "" }, t().undoFormat);
+  const chartToggle = element("button", { type: "button", "data-sheet-chart-toggle": "", "aria-pressed": "false" }, t().chart);
   const actions = element("div", { class: "actions" });
-  actions.append(importButton, exportCsv, exportTsv, askFormat, selectRange, undoFormat);
+  actions.append(chartToggle, importButton, exportCsv, exportTsv, askFormat, selectRange, undoFormat);
   const bar = element("header", { class: "bar" });
   bar.append(title, actions);
 
@@ -275,7 +373,24 @@ function mount(api) {
   canvas.append(head, body, editor);
   viewport.append(canvas);
 
-  root.append(bar, status, notice, formulaBar, viewport);
+  const fillText = element("span", { class: "fill-text", "data-sheet-fill-text": "" });
+  const keepFill = element("button", { type: "button", "data-sheet-keep": "" }, t().keep);
+  const undoFillButton = element("button", { type: "button", "data-sheet-undo-fill": "" }, t().undoFill);
+  const fillBanner = element("div", { class: "fill", "data-sheet-fill": "", role: "group", hidden: "" });
+  fillBanner.append(element("span", { class: "fill-dot", "aria-hidden": "true" }), fillText, keepFill, undoFillButton);
+
+  const tabList = element("div", { class: "tabs", role: "tablist", "aria-label": t().sheets });
+  const addSheetButton = element("button", { type: "button", class: "add-sheet", "data-sheet-add": "", "aria-label": t().addSheet, title: t().addSheet }, "+");
+  const tabBar = element("div", { class: "tabbar" });
+  tabBar.append(tabList, addSheetButton);
+
+  const chartPanel = element("aside", { class: "chart", "data-sheet-chart": "", hidden: "" });
+  const gridColumn = element("div", { class: "grid-column" });
+  gridColumn.append(formulaBar, viewport, tabBar);
+  const work = element("div", { class: "work" });
+  work.append(gridColumn, chartPanel);
+
+  root.append(bar, status, notice, fillBanner, work);
 
   /* --------------------------------------------------------- dimensions */
 
@@ -326,6 +441,8 @@ function mount(api) {
     }
     rendered = { first, last, firstColumn, lastColumn };
     const range = selection();
+    const sheetFormats = formatsOf(current);
+    const filled = pendingFill !== undefined && pendingFill.sheet === current ? pendingFill.cells : {};
 
     const spacer = (columns) => element("div", { class: "spacer", role: "presentation", style: `width:${String(columns * COLUMN_WIDTH)}px` });
 
@@ -347,13 +464,14 @@ function mount(api) {
       if (firstColumn > 0) line.append(spacer(firstColumn));
       for (let column = firstColumn; column <= lastColumn; column += 1) {
         const value = valueAt(row, column);
-        const text = displayValue(value, formatAt(formats, row, column));
+        const text = displayValue(value, formatAt(sheetFormats, row, column));
         const selected = rowSelected && column >= range.left && column <= range.right;
         const classes = ["cell"];
         if (typeof value === "number") classes.push("number");
         if (isError(value)) classes.push("error");
         if (selected) classes.push("selected");
         if (row === active.row && column === active.column) classes.push("active");
+        if (Object.hasOwn(filled, cellName(row, column))) classes.push("filled");
         line.append(
           element(
             "div",
@@ -394,17 +512,83 @@ function mount(api) {
       active,
       raw: sheet.raw,
       value: valueAt,
-      formats,
+      formats: formatsOf(current),
       truncated: truncated.rows || truncated.columns || truncated.clipped,
       cycles: evaluation.cycles,
+      sheetName: book[current].name,
+      sheets: book.map((entry) => {
+        const size = entry.sheet.used();
+        return { name: entry.name, rows: size.rows, columns: size.columns, headers: headerRow(size.columns, (column) => entry.sheet.raw(0, column)) };
+      }),
+      ...(pendingFill === undefined
+        ? {}
+        : { pendingFill: `${String(Object.keys(pendingFill.cells).length)} cells on ${book[pendingFill.sheet]?.name ?? ""} wait for Keep or Undo` }),
     });
     api.semantic.publish(doc.summary, doc.selectedIds, doc.values);
+  };
+
+  const renderFill = () => {
+    const record = pendingFill;
+    fillBanner.hidden = record === undefined;
+    if (record === undefined) return;
+    const names = Object.keys(record.cells);
+    const columns = [...new Set(names.map((name) => columnName(parseCellName(name).column)))].join(", ");
+    const where = book.length > 1 ? `${columns} · ${book[record.sheet]?.name ?? ""}` : columns;
+    fillText.textContent = t().filled(names.length, where);
+  };
+
+  const renderChart = () => {
+    chartToggle.setAttribute("aria-pressed", String(chart !== null));
+    chartPanel.hidden = chart === null;
+    work.classList.toggle("with-chart", chart !== null);
+    if (chart === null) return;
+    const index = Math.min(chart.sheet, book.length - 1);
+    const target = book[index].sheet;
+    const column = columnIndex(chart.column);
+    const value = (row, at) => evaluation.get(index, row, at);
+    const data = chartData(target, value, column, (number, row) => displayValue(number, formatAt(formatsOf(index), row, column)));
+    const heading = element("h3", {}, t().chartTitle(data.title));
+    const select = element("select", { "data-sheet-chart-column": "", "aria-label": t().chartColumn });
+    const size = target.used();
+    for (let at = 0; at < Math.max(size.columns, column + 1); at += 1) {
+      const header = target.raw(0, at);
+      const option = element("option", { value: columnName(at) }, header === "" ? columnName(at) : `${columnName(at)} · ${header.slice(0, 30)}`);
+      if (at === column) option.selected = true;
+      select.append(option);
+    }
+    select.addEventListener("change", () => setChart({ sheet: index, column: select.value }));
+    const list = element("ul", { class: "bars", "data-sheet-chart-bars": "" });
+    for (const item of data.items) {
+      const line = element("li");
+      const bar = element("span", { class: item.value < 0 ? "bar-fill negative" : "bar-fill", "aria-hidden": "true" });
+      bar.style.width = `${String(data.largest === 0 ? 0 : (Math.abs(item.value) / data.largest) * 100)}%`;
+      const track = element("span", { class: "bar-track" });
+      track.append(bar);
+      line.append(element("span", { class: "bar-label" }, item.label), track, element("span", { class: "bar-value" }, item.text));
+      list.append(line);
+    }
+    const note = [t().chartNote(data.column), data.totals > 0 ? t().chartTotals : "", data.omitted > 0 ? t().chartOmitted(data.omitted) : ""];
+    chartPanel.replaceChildren(
+      heading,
+      select,
+      data.items.length === 0 ? element("p", { class: "chart-note" }, t().chartEmpty) : list,
+      element("p", { class: "chart-note" }, note.filter(Boolean).join(" ")),
+    );
+  };
+
+  const setChart = (next) => {
+    chart = next;
+    renderChart();
+    publish();
+    return store.persist({ chart });
   };
 
   const render = (force = true) => {
     renderGrid(force);
     renderFormula();
     renderNotice();
+    renderFill();
+    renderChart();
   };
 
   const scrollIntoView = () => {
@@ -452,12 +636,14 @@ function mount(api) {
     try {
       loaded = await store.load();
     } catch (error) {
-      loaded = { sheet: createSheet(), truncated, gone: true, error, superseded: false };
+      loaded = { sheet: createSheet(), others: [], truncated, gone: true, error, superseded: false };
     }
     loading = false;
     // A file picked while the sheet loaded is the sheet now; what loaded is not shown over it.
     if (!loaded.superseded) {
-      sheet = loaded.sheet;
+      book = book.map((entry, index) => ({ name: entry.name, sheet: index === 0 ? loaded.sheet : (loaded.others[index - 1] ?? createSheet()) }));
+      current = 0;
+      sheet = book[0].sheet;
       truncated = loaded.truncated;
       unreadable = loaded.gone;
       if (loaded.gone) say("refused", t().restoreFailed(messageOf(loaded.error)));
@@ -481,7 +667,8 @@ function mount(api) {
     };
     if (!extend) anchor = active;
     scrollIntoView();
-    render();
+    renderGrid(true);
+    renderFormula();
     publish();
     saveCursor();
   };
@@ -495,7 +682,7 @@ function mount(api) {
       say("refused", t().full);
       return false;
     }
-    store.record([[cellName(row, column), sheet.raw(row, column)]]);
+    store.record([[editKey(current, cellName(row, column)), sheet.raw(row, column)]]);
     return true;
   };
 
@@ -549,7 +736,7 @@ function mount(api) {
     if (readOnly()) return;
     const cleared = clearRange(sheet, selection());
     if (cleared.length === 0) return;
-    store.record(cleared.map((name) => [name, ""]));
+    store.record(cleared.map((name) => [editKey(current, name), ""]));
     recompute();
     store.save();
     render();
@@ -592,7 +779,8 @@ function mount(api) {
     const size = sheet.used();
     if (ctrl && !extend && (event.key === "z" || event.key === "Z")) {
       event.preventDefault();
-      undoLastFormat();
+      if (pendingFill !== undefined) takeBackFill();
+      else undoLastFormat();
       return;
     }
     let handled = true;
@@ -704,6 +892,7 @@ function mount(api) {
   const setBusy = (next) => {
     busy = next;
     for (const button of [importButton, exportCsv, exportTsv]) button.disabled = next || !filesAvailable;
+    for (const button of [addSheetButton, keepFill, undoFillButton]) button.disabled = next;
     askFormat.disabled = next || typeof props.formatBinding !== "string" || props.formatBinding === "";
     undoFormat.disabled = next;
   };
@@ -721,7 +910,28 @@ function mount(api) {
       say("working", t().reading);
       const delimiter = delimiterFor(ref.mimeType, ref.name);
       const result = await readSheetFile(api.artifacts, ref, delimiter);
+      if (book.length > 1) {
+        // Several sheets: the file becomes a sheet of its own, so nothing the person has is replaced.
+        const base = String(ref.name ?? "").replace(/\.[A-Za-z0-9]{1,8}$/u, "").replace(/[^\p{L}\p{N}_ -]+/gu, " ").trim().slice(0, 24);
+        if (book.length >= MAX_SHEETS) {
+          say("refused", t().tooManySheets);
+          return;
+        }
+        const name = freshSheetName(base === "" ? t().sheetName(book.length + 1) : base, sheetNames());
+        book.push({ name, sheet: createSheet(result.rows) });
+        switchSheet(book.length - 1);
+        recompute();
+        render();
+        await store.persist({ sheetNames: sheetNames() });
+        store.checkpointNow();
+        say("loaded", t().imported(String(ref.name ?? ""), name));
+        return;
+      }
       sheet = createSheet(result.rows);
+      book = [{ name: book[0].name, sheet }];
+      current = 0;
+      pendingFill = undefined;
+      chart = null;
       // The picked file is the sheet now, whatever happened to the saved one.
       loading = false;
       unreadable = false;
@@ -745,6 +955,9 @@ function mount(api) {
         truncated,
         active: "A1",
         anchor: "A1",
+        sheetNames: sheetNames(),
+        fill: null,
+        chart: null,
       });
       const size = sheet.used();
       say("loaded", t().loaded(String(ref.name ?? ""), size.rows, size.columns));
@@ -761,7 +974,8 @@ function mount(api) {
     say("working", t().exporting);
     const delimiter = kind === "tsv" ? "\t" : ",";
     const mimeType = kind === "tsv" ? "text/tab-separated-values" : "text/csv";
-    const base = String(store.saved().name ?? "").replace(/\.[A-Za-z0-9]{1,8}$/u, "") || t().exportName;
+    const own = String(store.saved().name ?? "").replace(/\.[A-Za-z0-9]{1,8}$/u, "") || t().exportName;
+    const base = book.length > 1 ? `${own}-${book[current].name}` : own;
     void (async () => {
       const size = sheet.used();
       const rows = [];
@@ -785,6 +999,271 @@ function mount(api) {
   };
   exportCsv.addEventListener("click", () => exportAs("csv"));
   exportTsv.addEventListener("click", () => exportAs("tsv"));
+
+  /* --------------------------------------------------------------- sheets */
+
+  /** The format list with this range on the shown sheet set to this format, keeping at most `MAX_FORMATS` in all. */
+  const formatSheet = (range, format) => {
+    const others = formats.filter((entry) => (entry.sheet ?? 0) !== current);
+    const own = applyFormat(formatsOf(current), range, format);
+    const tagged = current === 0 ? own.formats : own.formats.map((entry) => ({ ...entry, sheet: current }));
+    const all = [...others, ...tagged];
+    const over = Math.max(0, all.length - MAX_FORMATS);
+    return { formats: all.slice(over), dropped: [...own.dropped, ...all.slice(0, over)] };
+  };
+
+  const renderTabs = () => {
+    tabList.replaceChildren(
+      ...book.map((entry, index) => {
+        const tab = element(
+          "button",
+          { type: "button", role: "tab", "data-sheet-tab": String(index), "aria-selected": String(index === current), tabindex: index === current ? "0" : "-1", title: t().renameHint },
+          entry.name,
+        );
+        tab.addEventListener("click", () => {
+          if (index !== current) switchSheet(index);
+        });
+        tab.addEventListener("dblclick", () => startRename(index));
+        tab.addEventListener("keydown", (event) => {
+          const step = event.key === "ArrowRight" ? 1 : event.key === "ArrowLeft" ? -1 : 0;
+          if (step !== 0) {
+            event.preventDefault();
+            switchSheet((index + step + book.length) % book.length);
+            tabList.querySelector("[aria-selected='true']")?.focus();
+          } else if (event.key === "F2") {
+            event.preventDefault();
+            startRename(index);
+          }
+        });
+        return tab;
+      }),
+    );
+    addSheetButton.hidden = book.length >= MAX_SHEETS;
+  };
+
+  function switchSheet(index) {
+    if (asking || index < 0 || index >= book.length) return;
+    if (editing) closeEditor(true, false);
+    current = index;
+    sheet = book[index].sheet;
+    active = { row: 0, column: 0 };
+    anchor = active;
+    viewport.scrollTop = 0;
+    viewport.scrollLeft = 0;
+    renderTabs();
+    render();
+    publish();
+  }
+
+  const startRename = (index) => {
+    if (busy || readOnly()) return;
+    const tab = tabList.querySelector(`[data-sheet-tab='${String(index)}']`);
+    if (tab === null) return;
+    const field = element("input", { class: "rename", type: "text", maxlength: "30", "aria-label": t().renameSheet, "data-sheet-rename": "" });
+    field.value = book[index].name;
+    let done = false;
+    const finish = (commit) => {
+      if (done) return;
+      done = true;
+      const next = field.value.trim();
+      if (commit && next !== book[index].name) renameSheet(index, next);
+      renderTabs();
+      tabList.querySelector("[aria-selected='true']")?.focus();
+    };
+    field.addEventListener("keydown", (event) => {
+      if (event.key === "Enter") finish(true);
+      else if (event.key === "Escape") finish(false);
+      else return;
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    field.addEventListener("blur", () => finish(true));
+    tab.replaceWith(field);
+    field.focus();
+    field.select();
+  };
+
+  const renameSheet = (index, name) => {
+    const others = sheetNames().filter((_, at) => at !== index);
+    if (sheetNameProblem(name, others) !== undefined) {
+      say("refused", t().badName);
+      return;
+    }
+    const from = book[index].name;
+    book[index].name = name;
+    // Formulas that name the sheet follow its new name, so nothing turns into #REF!.
+    book.forEach((entry, at) => {
+      const changes = [];
+      entry.sheet.forEach((row, column, raw) => {
+        if (classifyInput(raw).kind !== "formula") return;
+        const next = renameSheetReferences(raw, from, name);
+        if (next !== raw) changes.push({ row, column, value: next });
+      });
+      for (const change of changes) {
+        entry.sheet.set(change.row, change.column, change.value);
+        store.record([[editKey(at, cellName(change.row, change.column)), change.value]]);
+      }
+    });
+    recompute();
+    render();
+    publish();
+    void store.persist({ sheetNames: sheetNames() });
+    store.save();
+    say("idle", t().renamed(from, name));
+  };
+
+  addSheetButton.addEventListener("click", () => {
+    if (busy || readOnly() || book.length >= MAX_SHEETS) return;
+    const name = freshSheetName(t().sheetName(book.length + 1), sheetNames());
+    book.push({ name, sheet: createSheet() });
+    void store.persist({ sheetNames: sheetNames() });
+    switchSheet(book.length - 1);
+    say("idle", t().added(name));
+  });
+
+  chartToggle.addEventListener("click", () => {
+    if (chart !== null) {
+      void setChart(null);
+      return;
+    }
+    const column = defaultChartColumn(sheet, valueAt) ?? active.column;
+    void setChart({ sheet: current, column: columnName(column) });
+  });
+
+  /* ---------------------------------------------------------- Clark's fill */
+
+  const refuseFill = (code, message) => api.actions.refuse(code, message);
+
+  const fillRefusal = (plan, input) => {
+    switch (plan.reason) {
+      case "no-rows":
+        return t().fillNoRows;
+      case "range":
+        return t().fillRange(String(input.range ?? ""));
+      case "one-of":
+        return t().fillOneOf;
+      case "too-many":
+        return t().fillTooMany;
+      case "formula":
+        return t().fillFormula;
+      case "count":
+        return t().fillCount(plan.count);
+      default:
+        return t().fillTooLong;
+    }
+  };
+
+  /** Keep: the cells are the person's sheet now, unmarked. */
+  const keepFilled = () => {
+    if (busy || pendingFill === undefined) return;
+    pendingFill = undefined;
+    render();
+    publish();
+    void store.persist({ fill: null });
+    say("formatted", t().kept);
+    viewport.focus();
+  };
+
+  /** Undo: each cell still holding Clark's value gets back what it held before. */
+  function takeBackFill() {
+    if (busy || pendingFill === undefined || readOnly()) return;
+    const record = pendingFill;
+    const entry = book[record.sheet];
+    pendingFill = undefined;
+    let changed = 0;
+    if (entry !== undefined) {
+      const undo = undoFill(record, entry.sheet.raw);
+      changed = undo.changed;
+      for (const change of undo.changes) entry.sheet.set(change.row, change.column, change.value);
+      store.record(undo.changes.map((change) => [editKey(record.sheet, cellName(change.row, change.column)), change.value]));
+    }
+    // A sheet the fill made, still the last and now empty, goes with it.
+    const removed = record.created && record.sheet === book.length - 1 && book.length > 1 && book[record.sheet].sheet.used().rows === 0;
+    if (removed) {
+      book.pop();
+      store.forget(Object.keys(store.edits()).filter((key) => parseEditKey(key).sheet === record.sheet));
+      formats = formats.filter((format) => (format.sheet ?? 0) !== record.sheet);
+      if (current === record.sheet) switchSheet(0);
+    }
+    recompute();
+    renderTabs();
+    render();
+    publish();
+    void store.persist({ fill: null, sheetNames: sheetNames(), formats });
+    if (removed) store.checkpointNow();
+    else store.save();
+    say("formatted", changed === 0 ? t().fillUndone : t().fillUndoneKept(changed));
+    viewport.focus();
+  }
+
+  keepFill.addEventListener("click", keepFilled);
+  undoFillButton.addEventListener("click", takeBackFill);
+
+  /*
+   * Fill, as Clark asks it (`offeredActions`). The host checked the input against the schema and the person's policy;
+   * the widget checks what only it knows, refuses with a reason before changing anything, and leaves the result marked
+   * for the person to keep or undo.
+   */
+  const fill = async (input) => {
+    if (busy || readOnly()) throw refuseFill("SHEET_BUSY", t().performBusy);
+    if (pendingFill !== undefined) throw refuseFill("FILL_PENDING", t().fillPending);
+    const named = typeof input.sheet === "string" ? input.sheet.trim() : "";
+    let index = named === "" ? current : book.findIndex((entry) => entry.name.toLocaleLowerCase("vi") === named.toLocaleLowerCase("vi"));
+    const created = index === -1;
+    if (created) {
+      if (book.length >= MAX_SHEETS || sheetNameProblem(named, sheetNames()) !== undefined) throw refuseFill("SHEET_INVALID", t().fillSheet(named));
+      index = book.length;
+    }
+    const target = created ? createSheet() : book[index].sheet;
+    const plan = planFill(input, target.used());
+    if (!plan.ok) throw refuseFill("FILL_INVALID", fillRefusal(plan, input));
+    const used = target.used();
+    const rows = Math.max(used.rows, ...plan.cells.map((cell) => cell.row + 1));
+    const columns = Math.max(used.columns, ...plan.cells.map((cell) => cell.column + 1));
+    if (rows > MAX_ROWS || columns > MAX_COLUMNS || rows * columns > MAX_CELLS) throw refuseFill("FILL_BOUNDS", t().fillBounds);
+    const record = fillRecord(index, created, plan.cells, target.raw);
+    if (new window.TextEncoder().encode(JSON.stringify(record)).byteLength > MAX_FILL_RECORD_BYTES) {
+      throw refuseFill("FILL_UNDO_TOO_LARGE", t().fillUndoTooBig);
+    }
+    if (editing) closeEditor(true, false);
+    if (created) book.push({ name: named, sheet: target });
+    for (const cell of plan.cells) target.set(cell.row, cell.column, cell.value);
+    store.record(plan.cells.map((cell) => [editKey(index, cellName(cell.row, cell.column)), target.raw(cell.row, cell.column)]));
+    pendingFill = record;
+    recompute();
+    if (index !== current) switchSheet(index);
+    const first = plan.cells[0];
+    const last = plan.cells[plan.cells.length - 1];
+    anchor = { row: first.row, column: first.column };
+    active = { row: last.row, column: last.column };
+    scrollIntoView();
+    renderTabs();
+    render();
+    publish();
+    const saved = await store.persist({ fill: record, sheetNames: sheetNames() });
+    store.save();
+    if (!saved) throw new Error("the cells are filled on the sheet but the change could not be saved");
+    const errors = plan.cells.filter((cell) => isError(evaluation.get(index, cell.row, cell.column))).length;
+    const said = `${t().filled(plan.cells.length, `${plan.range} (${book[index].name})`)}.`;
+    say("formatted", said);
+    const shown = plan.cells.slice(0, 8).map((cell) => `${cellName(cell.row, cell.column)}=${displayValue(evaluation.get(index, cell.row, cell.column), "plain")}`);
+    return `${said} ${shown.join(", ")}${errors === 0 ? "" : ` (${String(errors)} errors)`}. The person keeps or undoes it on the sheet.`;
+  };
+
+  const showChart = async (input) => {
+    if (busy || readOnly()) throw api.actions.refuse("SHEET_BUSY", t().performBusy);
+    if (input.hide === true) {
+      await setChart(null);
+      say("formatted", t().chartHidden);
+      return t().chartHidden;
+    }
+    const named = typeof input.column === "string" ? input.column.trim().toUpperCase() : "";
+    const column = named === "" ? (defaultChartColumn(sheet, valueAt) ?? active.column) : columnIndex(named);
+    if (column < 0 || column >= MAX_COLUMNS) throw api.actions.refuse("COLUMN_INVALID", t().chartColumnBad(named));
+    await setChart({ sheet: current, column: columnName(column) });
+    say("formatted", t().chartShown(columnName(column)));
+    return t().chartShown(columnName(column));
+  };
 
   /* ---------------------------------------------------- Clark formatting */
 
@@ -813,7 +1292,7 @@ function mount(api) {
         say("refused", directive.reason === "other-range" ? t().refusedRange(directive.range) : t().refusedReply);
         return;
       }
-      const next = applyFormat(formats, directive.range, directive.format);
+      const next = formatSheet(directive.range, directive.format);
       formatHistory.push(formats);
       if (formatHistory.length > MAX_UNDO) formatHistory.shift();
       await setFormats(next.formats);
@@ -840,6 +1319,8 @@ function mount(api) {
    * the same as a format the person asked for: kept in the state, shown in the status line, and undone by Undo.
    */
   if (typeof api.actions.offer === "function") {
+    api.actions.offer("fill", fill);
+    api.actions.offer("chart", showChart);
     api.actions.offer("format", async (input) => {
       // A refusal is made with actions.refuse, and only before anything changed: that is what tells Clark nothing did.
       if (busy || readOnly()) throw api.actions.refuse("SHEET_BUSY", t().performBusy);
@@ -851,7 +1332,7 @@ function mount(api) {
         throw api.actions.refuse("RANGE_INVALID", t().performRange(named));
       }
       if (editing) closeEditor(true, false);
-      const next = applyFormat(formats, range, format);
+      const next = formatSheet(range, format);
       formatHistory.push(formats);
       if (formatHistory.length > MAX_UNDO) formatHistory.shift();
       try {
@@ -887,9 +1368,11 @@ function mount(api) {
 
   // Until the saved sheet is back, the buttons wait too: an import or a format must not land on a sheet still loading.
   setBusy(true);
+  renderTabs();
   render();
   fit();
   void restore().then(() => {
+    renderTabs();
     root.setAttribute("data-widget-ready", "true");
     fit();
   });

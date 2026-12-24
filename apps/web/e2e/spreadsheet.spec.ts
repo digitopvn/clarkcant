@@ -518,6 +518,11 @@ test.describe("on a touch screen", () => {
     await expect(grid).toBeFocused();
     await expect(address).toHaveText("B3");
     await expect(frame.locator(".viewport:focus-visible")).toHaveCount(1);
+    // After the grid come the sheet tabs, which are one stop, and the button that adds a sheet; then the widget is left.
+    await page.keyboard.press("Tab");
+    await expect(frame.locator("[data-sheet-tab='0']")).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(frame.locator("[data-sheet-add]")).toBeFocused();
     await page.keyboard.press("Tab");
     await expect(grid).not.toBeFocused();
     expect(await page.evaluate(() => document.activeElement?.tagName ?? "")).not.toBe("IFRAME");

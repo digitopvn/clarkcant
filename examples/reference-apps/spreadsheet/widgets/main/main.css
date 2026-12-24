@@ -85,6 +85,48 @@ button:focus-visible, .viewport:focus-visible, .editor:focus-visible { outline: 
   background: var(--canvas); color: var(--text); font: inherit;
 }
 
+/* Cells Clark filled, until the person keeps or undoes them: a dashed edge as well as a tint, so colour is not the only mark. */
+.cell.filled { background: color-mix(in srgb, var(--accent) 12%, transparent); outline: 1px dashed var(--accent); outline-offset: -2px; }
+.cell.filled.selected { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+.cell.filled.active { outline: 2px solid var(--accent); }
+.fill {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 6px 0; padding: 6px 10px;
+  border: 1px solid var(--accent); border-radius: 10px; background: color-mix(in srgb, var(--accent) 10%, var(--card));
+}
+.fill[hidden] { display: none; }
+.fill-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); }
+.fill-text { flex: 1; min-width: 12ch; overflow-wrap: anywhere; }
+button[data-sheet-keep] { background: var(--accent); color: var(--on-accent); border-color: var(--accent); }
+
+.work { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-items: start; }
+.work.with-chart { grid-template-columns: minmax(0, 1fr) minmax(220px, 300px); }
+.grid-column { min-width: 0; }
+
+.tabbar { display: flex; align-items: center; gap: 6px; margin-top: 6px; min-width: 0; }
+.tabs { display: flex; gap: 4px; min-width: 0; overflow-x: auto; }
+.tabs button { flex: none; white-space: nowrap; border-color: transparent; background: transparent; color: var(--muted); }
+.tabs button[aria-selected="true"] { border-color: var(--border); background: var(--card); color: var(--text); font-weight: 600; }
+.tabs .rename { width: 14ch; min-height: 40px; padding: 4px 8px; border: 2px solid var(--accent); border-radius: 6px; background: var(--canvas); color: var(--text); font: inherit; }
+.add-sheet { flex: none; min-width: 40px; }
+.add-sheet[hidden] { display: none; }
+
+.chart { min-width: 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px; background: var(--card); }
+.chart[hidden] { display: none; }
+.chart h3 { margin: 0 0 8px; font-size: 14px; overflow-wrap: anywhere; }
+.chart select { width: 100%; min-height: 40px; margin-bottom: 8px; border: 1px solid var(--border); border-radius: 6px; background: var(--canvas); color: var(--text); font: inherit; }
+.bars { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.bars li { display: grid; grid-template-columns: minmax(0, 7ch) minmax(0, 1fr) auto; gap: 8px; align-items: center; font-size: 12px; }
+.bar-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bar-track { height: 10px; border-radius: 3px; background: color-mix(in srgb, var(--muted) 18%, transparent); }
+.bar-fill { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.bar-fill.negative { background: var(--danger); }
+.bar-value { font-variant-numeric: tabular-nums; }
+.chart-note { margin: 8px 0 0; color: var(--muted); font-size: 12px; }
+
+@media (max-width: 640px) {
+  .work.with-chart { grid-template-columns: minmax(0, 1fr); }
+}
+
 @media (max-width: 480px) {
   .viewport { height: 300px; }
   button { padding: 4px 10px; }
