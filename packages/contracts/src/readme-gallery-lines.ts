@@ -29,8 +29,17 @@ const startsBlock = /^ {0,3}<(?:[!?]|\/?(?:address|article|aside|base|basefont|b
 const inlineTag = /^<\/?(?:b|br|code|em|i|kbd|mark|s|small|strong|sub|sup|u)[ \t]*\/?>$/i;
 const blank = (raw: string | undefined) => raw === undefined || /^[ \t]*(?:\r?\n)?$/.test(raw);
 
+/** The README has a block whose end or contents are not certain. `line` is where it starts, counted from one. */
+export class UnsupportedReadme extends Error {
+  readonly line: number | undefined;
+  constructor(message = "Unsupported README block.", line?: number) {
+    super(message);
+    this.line = line;
+  }
+}
+
 function unsupported(): never {
-  throw new Error("Unsupported README block.");
+  throw new UnsupportedReadme();
 }
 
 /** One tag in a sentence that shows a link, a picture or an emphasis and nothing else. */
@@ -271,16 +280,30 @@ function settingsEnd(lines: readonly string[]) {
 
 /** Keep original lines for insertion and collision checks. Only decoration is omitted from the offline preview. */
 export function readmeGalleryLines(readme: string) {
-  if (readme.includes("\0") || /\r(?!\n)/.test(readme)) throw new Error("Unsupported README text.");
+  if (readme.includes("\0") || /\r(?!\n)/.test(readme)) throw new UnsupportedReadme("Unsupported README text.");
   const bom = readme.startsWith("\uFEFF") ? "\uFEFF" : "";
   const lines = readme.slice(bom.length).split(/(?<=\n)/);
-  const kinds = new Array<"markdown" | "code" | "decoration">(lines.length).fill("markdown");
+  const kinds = new Array<Kind>(lines.length).fill("markdown");
+  let at = 0;
+  try {
+    return { bom, lines, kinds: kindsOf(lines, kinds, (line) => { at = line; }) };
+  } catch (cause) {
+    if (cause instanceof UnsupportedReadme && cause.line === undefined) throw new UnsupportedReadme(cause.message, at + 1);
+    throw cause;
+  }
+}
+
+type Kind = "markdown" | "code" | "decoration";
+
+function kindsOf(lines: readonly string[], kinds: Kind[], reading: (line: number) => void): Kind[] {
   let fence: string | undefined;
+  let fenceLine = 0;
   let centeredEnd: number | undefined;
   // A new block can start here: under a blank line, or right under a note that ends on its own line.
   const fresh = (i: number) => blank(lines[i - 1]) || (kinds[i - 1] !== "code" && noteLine.test((lines[i - 1] ?? "").trimEnd()));
   for (let i = 0; i < lines.length; i++) {
     const line = (lines[i] ?? "").replace(/\r?\n$/, "");
+    reading(i);
     if (i === 0 && /^(?:---|\+\+\+)[ \t]*$/.test(line)) {
       const end = settingsEnd(lines);
       kinds.fill("decoration", 0, end);
@@ -290,7 +313,10 @@ export function readmeGalleryLines(readme: string) {
     const marker = /^ {0,3}(`{3,}|~{3,})([\s\S]*)$/.exec(line);
     if (fence || marker) {
       kinds[i] = "code";
-      if (!fence) fence = marker?.[1];
+      if (!fence) {
+        fence = marker?.[1];
+        fenceLine = i;
+      }
       else if (marker?.[1]?.startsWith(fence) && !marker[2]?.trim()) fence = undefined;
       continue;
     }
@@ -348,6 +374,6 @@ export function readmeGalleryLines(readme: string) {
     if ((/^ {0,3}</.test(line) && !/^ {0,3}<!--(?:(?!-->).)*-->[ \t]*$/.test(line)) ||
       line.lastIndexOf("<!--") > line.lastIndexOf("-->")) unsupported();
   }
-  if (fence) throw new Error("Unclosed README code fence.");
-  return { bom, lines, kinds };
+  if (fence) throw new UnsupportedReadme("Unclosed README code fence.", fenceLine + 1);
+  return kinds;
 }

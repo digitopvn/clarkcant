@@ -104,7 +104,7 @@ async function diffDigest(
   if (tree.expectedEdit !== undefined && (!present || head !== base)) throw new Error("Expected an uncommitted draft");
   const cwd = present ? tree.path : tree.repoPath;
   if (present) await checkManagedCheckout(tree.repoPath, tree.path, signal);
-  if (review && present) await checkReadmeFile(cwd, "README.md");
+  if (review && present) for (const file of review.readmes) await checkReadmeFile(cwd, file);
   const output = await git(cwd, ["diff", ...diff, "--ignore-submodules=none",
     ...(preview ? ["--raw", "-z", "--patch"] : []), base, ...(present ? [] : [head]), "--"], signal);
   const clean = preview?.allowClean && !output.length;
@@ -294,8 +294,10 @@ function names(live: Evidence, wanted: { headSha: string; digest: string }): boo
 }
 
 /** A stale or incomplete observation must never disclose lines from a different revision. */
-export async function checkReadmeDiff(runRecord: RunRecord, input: DiffInput, now: () => Instant) {
-  const review: ReadmePatch = { assets: [] };
+export async function checkReadmeDiff(
+  runRecord: RunRecord, input: DiffInput, now: () => Instant, { readmes, kept }: Pick<ReadmePatch, "readmes" | "kept"> = { readmes: ["README.md"], kept: [] },
+) {
+  const review: ReadmePatch = { assets: [], readmes, kept };
   const checked = await checkRun(runRecord, input, now, review);
   if (checked.status === "unavailable") return checked;
   const { recorded, live } = checked;
