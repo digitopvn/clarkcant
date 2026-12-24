@@ -101,7 +101,8 @@ export interface DelegationDeps {
   newId: (prefix: string) => string;
 }
 
-function confirmedPeer(db: Database, peerNodeId: string): boolean {
+/** Whether a machine is paired with this one and a person here confirmed it. */
+export function confirmedPeer(db: Database, peerNodeId: string): boolean {
   const peer = getPeer(db, peerNodeId);
   return peer !== undefined && peer.trustedAt !== null && peer.revokedAt === null;
 }

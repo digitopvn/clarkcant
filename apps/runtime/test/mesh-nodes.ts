@@ -38,7 +38,7 @@ export interface MeshNode extends LiveNode {
   /** How many times a worker was started here. */
   runs: () => number;
   /** The person's own request to this node. */
-  ask: (method: "GET" | "POST", path: string, body?: unknown) => Promise<CallResult>;
+  ask: (method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) => Promise<CallResult>;
 }
 
 export interface MeshNodeOptions {
@@ -171,6 +171,8 @@ export async function allow(
     newId: node.services.conductor.newId,
     ownedRoots: () => [node.root],
     kick: () => undefined,
+    taskDispatch: () => node.services.taskDispatch,
+    kickDelivery: () => node.services.peerDelivery?.kick(),
   }).find((one) => one.name === "allow_peer_tasks");
   if (tool === undefined) throw new Error("no allow_peer_tasks tool");
   const params =

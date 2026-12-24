@@ -77,6 +77,40 @@ export const pairedMachineSchema = z.object({
 });
 export type PairedMachine = z.infer<typeof pairedMachineSchema>;
 
+/** What this machine's owner lets another run work in, as `worksHere` names it; null when nothing. */
+const worksHereSchema = pairedMachineSchema.shape.worksHere.unwrap();
+
+/** Folders one paired machine may be let into with one press, at most. */
+export const PEER_PLACES_MAX = 8;
+
+/** `GET /peers/{nodeId}/allowance`: what that machine may do here now, and the projects a person can choose from. */
+export const peerAllowanceChoicesSchema = z.object({
+  worksHere: worksHereSchema,
+  projects: z.array(z.object({ name: z.string().min(1), path: z.string().min(1) })),
+});
+export type PeerAllowanceChoices = z.infer<typeof peerAllowanceChoicesSchema>;
+
+/**
+ * `PUT /peers/{nodeId}/allowance`: all the folders that machine may work in from now on, or, right after it was withdrawn,
+ * the same permission once more.
+ */
+export const peerAllowanceRequestSchema = z.union([
+  z.strictObject({ places: z.array(z.strictObject({ path: z.string().min(1).max(4096), readOnly: z.boolean() })).min(1).max(PEER_PLACES_MAX) }),
+  z.strictObject({ restore: z.literal(true) }),
+]);
+export type PeerAllowanceRequest = z.infer<typeof peerAllowanceRequestSchema>;
+
+/**
+ * What a press came to. `stopped` is the work of that machine that had not started here and now never will; `going` is what
+ * it handed over earlier and still goes on here.
+ */
+export const peerAllowanceAnswerSchema = z.object({
+  worksHere: worksHereSchema,
+  stopped: z.number().int().nonnegative(),
+  going: z.number().int().nonnegative(),
+});
+export type PeerAllowanceAnswer = z.infer<typeof peerAllowanceAnswerSchema>;
+
 /** This machine as the other one will see it. `endpoint` is absent when only this computer can reach it. */
 export const pairingSelfSchema = z.object({
   nodeId: z.string().min(1),

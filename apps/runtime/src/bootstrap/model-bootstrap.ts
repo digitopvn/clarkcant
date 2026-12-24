@@ -624,6 +624,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
             ownedResources([...deps.services().projects.roots(), deps.services().runtime.dataDir, process.cwd()]).roots,
           kick: () => deps.services().automation?.kick(),
           kickDelivery: () => deps.services().peerDelivery?.kick(),
+          taskDispatch: () => deps.services().taskDispatch,
           fingerprint: deps.services().runtime.identity.fingerprint,
           peerCapabilities: (peerNodeId) => askPeerCapabilities(deps.services().runtime, peerNodeId),
         },

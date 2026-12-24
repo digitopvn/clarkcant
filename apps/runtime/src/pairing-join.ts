@@ -189,8 +189,13 @@ export function pairingSelf(deps: PairingDeps, endpoint: string | undefined): Pa
 export function worksHere(db: Database, peer: PeerRecord, at: Instant): NonNullable<PairedMachine["worksHere"]> | null {
   const allowed = peer.trustedAt === null || peer.revokedAt !== null ? undefined : livePeerAllowance(db, peer.peerNodeId, at);
   if (allowed === undefined) return null;
+  // A project can be given both as a folder and as a repository: one place to the person, and one they may change if either is.
+  const places = new Map<string, boolean>();
+  for (const { resourceId, kind, access } of allowed.grant.resources) {
+    places.set(resourceId, (places.get(resourceId) ?? true) && kind !== "repository" && access === "read");
+  }
   return {
-    places: allowed.grant.resources.map(({ resourceId, kind, access }) => ({ name: resourceId, readOnly: kind !== "repository" && access === "read" })),
+    places: [...places].map(([name, readOnly]) => ({ name, readOnly })),
     until: allowed.grant.expiresAt,
   };
 }
