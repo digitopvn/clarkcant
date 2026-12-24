@@ -18,9 +18,10 @@ export function BackupSettings({ client }: { client: Pick<GatewayClient, "dataBa
   const [busy, setBusy] = useState(false);
   const [outcome, setOutcome] = useState<Outcome | undefined>(undefined);
 
-  const read = useCallback(async (still: () => boolean): Promise<void> => {
+  const read = useCallback(async (still: () => boolean): Promise<DataBackups | "failed"> => {
     const answer = await client.dataBackups().catch(() => "failed" as const);
     if (still()) setFound(answer);
+    return answer;
   }, [client]);
   useEffect(() => {
     let live = true;
@@ -36,8 +37,9 @@ export function BackupSettings({ client }: { client: Pick<GatewayClient, "dataBa
       (backup): Outcome => ({ kind: "made", backup }),
       (cause: unknown): Outcome => ({ kind: cause instanceof GatewayError && cause.code === "BACKUP_RUNNING" ? "running" : "failed" }),
     );
-    await read(() => true);
-    setOutcome(came);
+    const now = await read(() => true);
+    // A large copy can outlast the connection it was asked for on. The node goes on with it, so that is no failure.
+    setOutcome(came.kind === "failed" && now !== "failed" && now.making ? { kind: "running" } : came);
     setBusy(false);
   };
 
