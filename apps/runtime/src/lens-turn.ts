@@ -59,14 +59,23 @@ function speaksOfThem(text: string): boolean {
 }
 
 /** "Ô 5" is number five while the numbers are on squares. At any other time a square is somebody else's. */
-const SQUARE = /(?<![\p{L}\p{N}\p{M}])(?:ô|o|cells?|squares?|box|boxes)\s+(?:số\s+|so\s+|numbers?\s+)?(?=(?:\d|một|hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín|mot|bon|nam|sau|bay|tam|chin|one|two|three|four|five|six|seven|eight|nine)(?![\p{L}\p{M}]))/giu;
+const SQUARE = /(?<![\p{L}\p{N}\p{M}])(?:ô|o|cells?|squares?|box|boxes)\s+(?:số\s+|so\s+|thứ\s+|thu\s+|numbers?\s+)?(?=(?:\d|một|hai|ba|bốn|năm|sáu|bảy|bẩy|tám|chín|mot|bon|nam|sau|bay|tam|chin|one|two|three|four|five|six|seven|eight|nine)(?![\p{L}\p{M}]))/giu;
+/** "Ô thứ tư", "the fifth square": which of the squares, by its place in them. */
+const NTH_VI = /(?<![\p{L}\p{N}\p{M}])(?:ô|o)\s+(?:thứ|thu)\s+(?:(nhất|nhat)|(nhì|nhi)|(tư))(?![\p{L}\p{M}])/giu;
+const NTH_EN = /\b(?:(first|second|third|fourth|fifth|sixth|seventh|eighth|ninth)|(\d{1,2})(?:st|nd|rd|th))\s+(?:cells?|squares?|box|boxes)\b/gi;
+const numberSquares = (text: string): string =>
+  text.normalize("NFC")
+    .replace(NTH_VI, (_, first?: string, second?: string) => `số ${first !== undefined ? "1" : second !== undefined ? "2" : "4"}`)
+    .replace(NTH_EN, (_, word?: string, digits?: string) => `number ${word ?? digits ?? ""}`)
+    // A mark put into "o thu nam" would make the rest read as written with marks, where "nam" is no five.
+    .replace(SQUARE, (square) => (/\sthu\s/i.test(square) ? "so " : "số "));
 const onSquares = (lens: TurnLens): boolean => lens.entries.every((entry) => readRegionRef(entry.ref) !== undefined);
 
 /** "Chia ô số 5", "divide number 5 into squares": the one thing a grid is asked for. */
 const DIVIDE = /^(?:chia (?:thanh )?o|chia luoi|ke o|ke luoi|put a grid (?:on|over)|(?:divide|split)(?= .+ into (?:squares|a grid)$)) (.+?)(?: (?:ra|ra di|into squares|into a grid))?$|^chia (.+?) (?:thanh|ra) (?:cac |nhieu |9 |chin )?o$/;
 
 /** Whether a sentence could be about numbers at all, for when it is not known yet whether there are any. */
-export const mayNameNumbers = (text: string): boolean => foldRecallText(text).split(" ").some((word) => readPlaces(word) !== undefined) || UNDO.test(foldRecallText(text));
+export const mayNameNumbers = (text: string): boolean => foldRecallText(numberSquares(text)).split(" ").some((word) => readPlaces(word) !== undefined) || UNDO.test(foldRecallText(text));
 
 /** Words that only name numbers, starting at one of them, and nothing for "2 ảnh" or "số 3 tháng". */
 function numbersWithin(folded: string): string | undefined {
@@ -103,7 +112,7 @@ function allChosen(words: string, chosen: readonly number[]): number[] | undefin
 export function readLensTurn(sentence: string, lens: TurnLens, locale: "vi" | "en"): LensTurn | undefined {
   if (sentence.length > 600) return undefined;
   const squares = onSquares(lens);
-  const text = squares ? sentence.normalize("NFC").replace(SQUARE, "số ") : sentence;
+  const text = squares ? numberSquares(sentence) : sentence;
   const { verb, said, rest } = splitTurnVerb(ranged(text));
   const whole = `${said} ${rest}`.trim();
   if (UNDO.test(whole)) return lens.undoable ? { kind: "intent", intent: { kind: "lens.undo" } } : undefined;
