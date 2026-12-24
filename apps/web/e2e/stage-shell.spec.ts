@@ -279,6 +279,25 @@ test("talking keeps the stage in view, and the Orb shows listening, speaking and
   await expect(page.locator("[data-composer]")).toBeVisible();
 });
 
+test("a command still running in a terminal is in orbit around the Orb, and its idle shell is not", async ({ page, request }) => {
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  const satellites = page.locator("[data-orb-satellite]");
+  await say(page, "mở terminal giúp tôi");
+  const card = page.locator("[data-host-card='terminal-session']").last();
+  await expect(card).toHaveAttribute("data-terminal-phase", "attached", { timeout: 20_000 });
+  // The turn that opened it is over; an open shell running nothing is not work.
+  await expect(page.locator("[data-stage-stop]")).toBeDisabled({ timeout: 20_000 });
+  const idle = await satellites.count();
+
+  await card.locator("[data-terminal-screen='true']").click();
+  await page.keyboard.type("sleep 60");
+  await page.keyboard.press("Enter");
+  await expect(satellites).toHaveCount(idle + 1, { timeout: 15_000 });
+  await page.keyboard.press("Control+C");
+  await expect(satellites).toHaveCount(idle, { timeout: 15_000 });
+});
+
 test.describe("on a phone", () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true });
 
