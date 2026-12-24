@@ -184,7 +184,7 @@ function readOrCreateIdentity(dataDir: string, label: string): NodeIdentity {
     ...createNodeKey(),
   };
 
-  mkdirSync(dataDir, { recursive: true });
+  mkdirSync(dataDir, { recursive: true, mode: 0o700 });
   writeIdentity(path, identity);
   return identity;
 }
@@ -207,7 +207,8 @@ export function runtimeDescription(): { node: string; platform: string; arch: st
  * startup instead of during a user's first command.
  */
 export function bootRuntime(options: RuntimeOptions): Runtime {
-  mkdirSync(options.dataDir, { recursive: true });
+  // Conversations are in it as they were said, so another account of this computer has no business in a new one.
+  mkdirSync(options.dataDir, { recursive: true, mode: 0o700 });
   // The database first: data this build cannot use is refused before anything is written beside it.
   const db = openDatabase({ path: join(options.dataDir, "node.sqlite") });
   let identity: NodeIdentity;

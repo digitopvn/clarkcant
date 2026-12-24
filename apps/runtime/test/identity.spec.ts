@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -74,5 +74,13 @@ describe("a node's device key", () => {
     } finally {
       upgraded.close();
     }
+  });
+});
+
+describe("a node's data folder", () => {
+  it.skipIf(process.platform === "win32")("is closed to the other accounts of the computer when the node makes it", () => {
+    const dataDir = join(tempDir(), "new", "data");
+    bootRuntime({ dataDir, label: "test node" }).close();
+    expect(statSync(dataDir).mode & 0o077).toBe(0);
   });
 });
