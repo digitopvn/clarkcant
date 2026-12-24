@@ -2283,14 +2283,15 @@ stdio, for clients that launch a process (the bridge reads the token from `~/.cl
 
 ## CLI
 
-`apps/cli` (`@clarkcant/cli`) is a client of the gateway. Two commands contact no node: `instructions check` checks local
-files against an open contract, and `backup` works on the data directory of a node on this machine. The CLI is not published to npm yet; run it from a checkout
+`apps/cli` (`@clarkcant/cli`) is a client of the gateway. Three commands contact no node: `instructions check` checks local
+files against an open contract, and `backup` and `status --private` work on the data directory of a node on this machine. The CLI is not published to npm yet; run it from a checkout
 with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 
 | Command | |
 |---|---|
 | `clarkcant ask "<text>" [-c <conversationId>]` | streams the answer to stdout; the conversation id goes to stderr |
 | `clarkcant status` | node label, URL, model |
+| `clarkcant status --private` | closes the data directory of a node on this machine to the computer's other accounts, without asking a node ([other accounts](installation.md#other-accounts-on-the-same-computer)) |
 | `clarkcant conversations` / `new [title]` / `read <id>` | conversations |
 | `clarkcant stop` | emergency stop |
 | `clarkcant api <METHOD> <path> [jsonBody]` | any route except a person's decision or installing a package |

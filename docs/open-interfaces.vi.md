@@ -2322,14 +2322,15 @@ socket `/voice` và `/terminal`:
 
 ## CLI
 
-`apps/cli` (`@clarkcant/cli`) là client của gateway. Hai lệnh không liên lạc với node nào: `instructions check` kiểm tra
-các tệp cục bộ theo một hợp đồng mở, và `backup` làm việc trên thư mục dữ liệu của một node trên máy này. CLI chưa được publish lên npm; chạy từ checkout bằng
+`apps/cli` (`@clarkcant/cli`) là client của gateway. Ba lệnh không liên lạc với node nào: `instructions check` kiểm tra
+các tệp cục bộ theo một hợp đồng mở, còn `backup` và `status --private` làm việc trên thư mục dữ liệu của một node trên máy này. CLI chưa được publish lên npm; chạy từ checkout bằng
 `node apps/cli/src/main.ts` hoặc `pnpm clarkcant`.
 
 | Lệnh | |
 |---|---|
 | `clarkcant ask "<text>" [-c <conversationId>]` | stream câu trả lời ra stdout; id hội thoại ra stderr |
 | `clarkcant status` | nhãn node, URL, model |
+| `clarkcant status --private` | đóng thư mục dữ liệu của một node trên máy này với các tài khoản khác của máy, không hỏi node ([các tài khoản khác](installation.vi.md#các-tài-khoản-khác-trên-cùng-máy)) |
 | `clarkcant conversations` / `new [title]` / `read <id>` | hội thoại |
 | `clarkcant stop` | dừng khẩn cấp |
 | `clarkcant api <METHOD> <path> [jsonBody]` | gọi route bất kỳ, trừ quyết định của con người và việc cài gói |
