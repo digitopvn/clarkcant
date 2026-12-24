@@ -1,4 +1,4 @@
-import { onlyNaming, readPlaces, recallSceneItems, splitExceptions, type RecallCandidate, type ScenePoint } from "@clarkcant/contracts";
+import { choosePlaces, onlyNaming, recallSceneItems, splitExceptions, type RecallCandidate, type ScenePoint } from "@clarkcant/contracts";
 
 import { intersects, rectBetween, type Rect } from "./geometry.ts";
 
@@ -46,9 +46,12 @@ export function selectLasso(
  */
 export function selectFromWords(words: string, order: readonly string[], items: readonly RecallCandidate[]): string[] | undefined {
   const { wanted, everything, unwanted } = splitExceptions(words);
+  const places = order.map((_, index) => index + 1);
   const read = (part: string, all: boolean): string[] => {
-    const numbers = readPlaces(part);
-    if (numbers !== undefined) return numbers.flatMap((place) => order[place - 1] ?? []);
+    const numbers = part === "" ? undefined : choosePlaces(part, places);
+    if (numbers?.ok === true) return numbers.places.flatMap((place) => order[place - 1] ?? []);
+    // A number that is not there was misheard, and the ones that are there are then not what was asked for either.
+    if (numbers !== undefined && numbers.why !== "not-numbers") return [];
     const named = part === "" ? [] : recallSceneItems(part, items);
     if (named.length > 0) {
       const best = Math.max(...named.map((match) => match.coverage));

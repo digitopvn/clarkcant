@@ -3,6 +3,7 @@ import {
   type KeyboardEvent as ReactKeyboardEvent,
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
+  type RefObject,
   cloneElement,
   isValidElement,
   useCallback,
@@ -3584,6 +3585,25 @@ function FieldControl({ field, value, onChange, onBlur, error, controlId, disabl
 }
 
 /**
+ * Keep a control on the value the surface holds for it when something else changes that value: another screen, another
+ * control. What a person is typing is never replaced under their hands; it is looked at again when they leave the field.
+ */
+function useHeldValue(held: unknown, shown: unknown, adopt: (value: unknown) => void): { control: RefObject<HTMLDivElement | null>; reported: (value: unknown) => void; follow: () => void } {
+  const control = useRef<HTMLDivElement | null>(null);
+  // What the surface is known to hold: what this control last reported, or the last value it took over.
+  const known = useRef(shown);
+  const follow = (): void => {
+    if (held === undefined || JSON.stringify(held) === JSON.stringify(known.current)) return;
+    const active = document.activeElement;
+    if (active !== null && control.current?.contains(active) === true && active.matches("textarea, input:not([type=checkbox], [type=radio], [type=range])")) return;
+    known.current = held;
+    adopt(held);
+  };
+  useEffect(follow);
+  return { control, reported: (value) => { known.current = value; }, follow };
+}
+
+/**
  * A single choice or input on its own.
  *
  * It holds its value on the page, reports it as view state and emits its change event. On a composed surface that event
@@ -3609,6 +3629,7 @@ function StandaloneField({
     state !== undefined && "value" in state ? state.value : (props.value ?? (field === undefined ? undefined : emptyValueOf(field))),
   );
   const [touched, setTouched] = useState(false);
+  const held = useHeldValue(state?.value, value ?? "", (next) => setValue(next === "" && field !== undefined ? emptyValueOf(field) : next));
   if (field === undefined) {
     return (
       <Frame title={String(props.label ?? "")} dataset={undefined} role={role}>
@@ -3619,7 +3640,7 @@ function StandaloneField({
   if (adjustment) return <AdjustmentField field={field} adjustment={adjustment} controlId={controlId} />;
   const problem = checkFieldValue(field, value);
   return (
-    <div className="cc-card" data-widget-role={role}>
+    <div ref={held.control} className="cc-card" data-widget-role={role}>
       <div className="cc-card-body">
         <FieldControl
           field={field}
@@ -3627,12 +3648,18 @@ function StandaloneField({
           controlId={controlId}
           disabled={false}
           error={touched && problem !== undefined ? fieldProblemText(t, problem) : undefined}
-          onBlur={() => setTouched(true)}
+          onBlur={() => {
+            setTouched(true);
+            held.follow();
+          }}
           onChange={(next) => {
             setValue(next);
             onStateChange?.({ value: next });
             // Only a value that fits is reported; one that does not is shown with its problem instead.
-            if (checkFieldValue(field, next) === undefined) onAction?.(event, { value: next });
+            if (checkFieldValue(field, next) !== undefined) return;
+            // An emptied control has no value to name, and a field left out of an event reads as a broken one.
+            held.reported(next ?? "");
+            onAction?.(event, { value: next ?? "" });
           }}
         />
       </div>
@@ -3748,12 +3775,18 @@ function SearchBox({ props, state, onAction, onStateChange }: RendererProps): Re
   const placeholder = typeof props.placeholder === "string" && props.placeholder !== "" ? props.placeholder : t("widgets.table.searchPlaceholder");
   const [text, setText] = useSurfaceViewState("search.text", () => (typeof state?.query === "string" ? state.query : textOf(props.query)));
   const sent = useRef(text);
+  const held = useHeldValue(state?.query, text, (query) => {
+    if (typeof query !== "string") return;
+    sent.current = query;
+    setText(query);
+  });
   // The latest callbacks, read when the query settles: a parent redrawing mid-pause must not restart the wait.
-  const report = useRef({ onAction, onStateChange });
-  report.current = { onAction, onStateChange };
+  const report = useRef({ onAction, onStateChange, reported: held.reported });
+  report.current = { onAction, onStateChange, reported: held.reported };
   const settle = useCallback((query: string): void => {
     if (sent.current === query) return;
     sent.current = query;
+    report.current.reported(query);
     report.current.onStateChange?.({ query });
     report.current.onAction?.("query.change", { query });
   }, []);
@@ -3763,7 +3796,7 @@ function SearchBox({ props, state, onAction, onStateChange }: RendererProps): Re
   }, [settle, text]);
 
   return (
-    <div className="cc-card" data-widget-role="search">
+    <div ref={held.control} className="cc-card" data-widget-role="search">
       <div className="cc-card-body" role="search">
         <label className="cc-field-label" htmlFor={inputId}>
           {label}
@@ -3779,6 +3812,7 @@ function SearchBox({ props, state, onAction, onStateChange }: RendererProps): Re
             maxLength={200}
             placeholder={placeholder}
             onChange={(event) => setText(event.currentTarget.value)}
+            onBlur={held.follow}
             onKeyDown={(event) => {
               if (event.key === "Enter") {
                 event.preventDefault();

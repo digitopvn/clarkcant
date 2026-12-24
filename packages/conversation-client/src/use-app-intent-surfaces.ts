@@ -68,7 +68,7 @@ export interface AppIntentSurfacesState {
   /** Counts requests to open the list of themes; Settings lands on it with focus on the theme in use. */
   themeGalleryRequest: number;
   /** Opens Settings on a tab, closing the inbox: the same state an "open settings" intent lands on. */
-  openSettings: (tab?: SettingsTab) => void;
+  openSettings: (tab?: SettingsTab) => Promise<void>;
   widgetLibrary: WidgetLibraryState;
   setWidgetLibrary: React.Dispatch<React.SetStateAction<WidgetLibraryState>>;
   openWidgetLibrary: (mode: "browse" | "develop") => void;

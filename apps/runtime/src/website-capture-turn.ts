@@ -4,7 +4,7 @@ import { preferredAppIntentLocale } from "./app-intents.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import type { NodeServices } from "./services.ts";
 import { imageToolScope } from "./tool-disclosure.ts";
-import { captureTarget, startWebsiteCapture } from "./website-capture-tool.ts";
+import { captureClarification, captureTarget, startWebsiteCapture } from "./website-capture-tool.ts";
 
 /** The local person can ask for a public project preview without a chat model. */
 export function websiteCaptureTurn(
@@ -18,9 +18,7 @@ export function websiteCaptureTurn(
   if (!target && conductor.respondWithModel) return {};
   return { async resolveAccepted(message) {
     const en = preferredAppIntentLocale(conductor, principalId) === "en";
-    const clarify = { text: en
-      ? "No capture started. Name one approved project and ask for a screenshot of its public website."
-      : "Chưa bắt đầu chụp. Hãy nêu tên một dự án được phép và yêu cầu chụp trang web công khai của dự án đó." };
+    const clarify = { text: captureClarification(conductor, text, en) };
     const [block] = message.blocks;
     if (!target || message.origin !== "person" || message.authorNodeId !== conductor.nodeId ||
         (message.surface !== "composer" && message.surface !== "voice") || message.blocks.length !== 1 ||

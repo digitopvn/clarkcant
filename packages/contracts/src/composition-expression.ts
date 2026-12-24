@@ -216,7 +216,7 @@ export function checkExpression(expression: CompositionExpression, scope: Expres
       }
       if (node.matching !== undefined) {
         if (node.matching.theirs !== ROW_ID_FIELD && !Object.hasOwn(table, node.matching.theirs)) problems.push(`there is no field "${node.matching.theirs}" to match on; the fields are ${named(Object.keys(table))}`);
-        if (node.matching.mine !== ROW_ID_FIELD && !Object.hasOwn(scope.fields, node.matching.mine)) problems.push(`there is no field "${node.matching.mine}" to match with; the fields are ${named(Object.keys(scope.fields))}`);
+        if (node.matching.mine !== ROW_ID_FIELD && !Object.hasOwn(scope.fields, node.matching.mine)) problems.push(`there is no field "${node.matching.mine}" to match with; the fields are ${named(Object.keys(scope.fields))}. For the rows that hold one value, total a calculated column of theirs such as {"op":"if","args":[{"op":"equals","args":[{"field":"${node.matching.theirs}"},"${node.matching.mine}"]},${node.of === undefined ? "1" : `{"field":"${node.of}"}`},0]}`);
         // 1 and "1" are never the same value, so such a total would be a 0 that looks like an answer.
         const kindIn = (fields: Readonly<Record<string, ValueType>>, field: string) => (Object.hasOwn(fields, field) ? fields[field] : field === ROW_ID_FIELD ? "text" : undefined);
         const [theirs, mine] = [kindIn(table, node.matching.theirs), kindIn(scope.fields, node.matching.mine)];

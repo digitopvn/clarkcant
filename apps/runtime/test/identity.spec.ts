@@ -1,4 +1,4 @@
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -73,6 +73,36 @@ describe("a node's device key", () => {
       expect(onDisk.fingerprint).toBe(upgraded.identity.fingerprint);
     } finally {
       upgraded.close();
+    }
+  });
+});
+
+describe.skipIf(process.platform === "win32")("what another account on the same computer can read", () => {
+  const FILES = ["identity.json", "node.sqlite", "node.sqlite-wal", "node.sqlite-shm"];
+  const others = (path: string): number => statSync(path).mode & 0o077;
+
+  it("is nothing: the folder a node makes for its data, and the conversations and keys in it, are its owner's", () => {
+    const dir = join(tempDir(), "data");
+    const runtime = bootRuntime({ dataDir: dir, label: "test node" });
+    try {
+      expect(others(dir)).toBe(0);
+      for (const name of FILES) expect(others(join(dir, name)), name).toBe(0);
+    } finally {
+      runtime.close();
+    }
+  });
+
+  it("is taken back from data an earlier version left readable, and the folder itself stays as the owner set it", () => {
+    const dir = tempDir();
+    bootRuntime({ dataDir: dir, label: "test node" }).close();
+    chmodSync(dir, 0o755);
+    chmodSync(join(dir, "node.sqlite"), 0o644);
+    const again = bootRuntime({ dataDir: dir, label: "test node" });
+    try {
+      for (const name of FILES) expect(others(join(dir, name)), name).toBe(0);
+      expect(statSync(dir).mode & 0o777).toBe(0o755);
+    } finally {
+      again.close();
     }
   });
 });

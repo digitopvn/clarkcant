@@ -195,6 +195,165 @@ describe("arranging and taking it back", () => {
     expect(canvas.getState().store?.refused).toEqual([]);
   });
 
+  it("takes back what a sentence did, and what was meant instead goes in its place", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    const { canvas, titled, items, synced } = on;
+    const titles = () => items().map((item) => item.title);
+
+    await canvas.run({ kind: "canvas.remove", canvasItemIds: [titled("Một").itemId] });
+    expect(await canvas.run({ kind: "canvas.undo" })).toBe(vi_["canvas.said.undone"]);
+    expect(titles().sort()).toEqual(["Ba", "Hai", "Một"]);
+
+    await canvas.run({ kind: "canvas.remove", canvasItemIds: [titled("Hai").itemId] });
+    await canvas.run({ kind: "canvas.remove", canvasItemIds: [titled("Ba").itemId], canvasInstead: true });
+    await synced();
+    expect(titles()).toContain("Hai");
+    expect(titles()).not.toContain("Ba");
+    // Moved by hand since: that is not what the sentence did, so it stays.
+    const { position } = titled("Hai");
+    canvas.move([titled("Hai").itemId], 50, 0);
+    await canvas.run({ kind: "canvas.focus", canvasItemId: titled("Hai").itemId, canvasInstead: true });
+    expect(titled("Hai").position).toEqual({ x: position.x + 50, y: position.y });
+    expect(titles()).toContain("Ba");
+  });
+
+  it("still takes back what a sentence did when the page was loaded again before the correction", async () => {
+    const before = await opened();
+    await withNotes(before, "Một", "Hai", "Ba");
+    await before.canvas.run({ kind: "canvas.remove", canvasItemIds: [before.titled("Một").itemId] });
+    await before.synced();
+    before.canvas.dispose();
+
+    const { canvas, titled, items, synced } = await opened("desktop", before);
+    await canvas.run({ kind: "canvas.remove", canvasItemIds: [titled("Hai").itemId], canvasInstead: true });
+    await synced();
+    expect(items().map((item) => item.title).sort()).toEqual(["Ba", "Một"]);
+  });
+
+  it("does again what was taken back, until something new is done", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    const { canvas, titled, items, synced } = on;
+    const picture = () => items().map((item) => [item.title, item.note, item.position, item.size, item.pinned, items().filter((other) => other.groupId !== null && other.groupId === item.groupId).map((other) => other.title).sort()]).sort((a, b) => String(a[0]).localeCompare(String(b[0])));
+    const steps: (() => unknown)[] = [
+      () => canvas.move([titled("Một").itemId], 900, 40),
+      () => canvas.resize(titled("Hai").itemId, { width: 500, height: 400 }),
+      () => canvas.arrange(),
+      () => canvas.group([titled("Hai").itemId, titled("Ba").itemId], { rename: false }),
+      () => canvas.rename("item", titled("Một").itemId, "Mốt"),
+      () => canvas.pin([titled("Hai").itemId], true),
+      () => canvas.remove([titled("Hai").itemId, titled("Mốt").itemId]),
+      () => canvas.ungroup([titled("Ba").itemId]),
+      () => (canvas.writeNote(titled("Ba").itemId, "viết lại"), canvas.keepNote(titled("Ba").itemId)),
+    ];
+    const pictures = [picture()];
+    for (const step of steps) {
+      step();
+      pictures.push(picture());
+    }
+    for (const round of [1, 2]) {
+      for (const [at] of steps.entries()) {
+        expect(canvas.undo(), `round ${String(round)}, taking back step ${String(steps.length - at)}`).toBe(true);
+        expect(picture()).toEqual(pictures[steps.length - at - 1]);
+      }
+      for (const [at] of steps.entries()) {
+        expect(canvas.redo(), `round ${String(round)}, step ${String(at + 1)} again`).toBe(true);
+        expect(picture()).toEqual(pictures[at + 1]);
+      }
+      expect(canvas.redo()).toBe(false);
+      expect(canvas.getState().said?.text).toBe(vi_["canvas.said.nothingToRedo"]);
+    }
+    await synced();
+    expect(canvas.getState().store?.refused).toEqual([]);
+
+    canvas.undo();
+    expect(canvas.getState().redoable).toBe(true);
+    canvas.addNote();
+    expect(canvas.getState().redoable).toBe(false);
+  });
+
+  it("still takes back a removal after the page was loaded again, and does it again", async () => {
+    const before = await opened();
+    await withNotes(before, "Một", "Hai");
+    before.canvas.move([before.titled("Hai").itemId], 700, 0);
+    const { position } = before.titled("Hai");
+    before.canvas.remove([before.titled("Hai").itemId]);
+    await before.synced();
+    before.canvas.dispose();
+
+    const after = screen("desktop", before);
+    expect(after.canvas.getState().undoable).toBe(true);
+    expect(after.canvas.undo(), "nothing is given up on before the scene is there").toBe(false);
+    after.canvas.setArea({ width: 1200, height: 800 });
+    after.canvas.open();
+    await after.synced();
+    expect(after.canvas.undo()).toBe(true);
+    expect(after.titled("Hai")).toMatchObject({ note: "lời của Hai", position });
+    await after.synced();
+    after.canvas.dispose();
+
+    const again = await opened("desktop", before);
+    expect(again.canvas.undo(), "the step before it names the note under its old id").toBe(true);
+    expect(again.titled("Hai").position.x).toBe(position.x - 700);
+    expect(again.canvas.redo()).toBe(true);
+    expect(again.canvas.redo()).toBe(true);
+    expect(again.items().map((item) => item.title)).toEqual(["Một"]);
+    await again.synced();
+    expect(again.canvas.getState().store?.refused).toEqual([]);
+  });
+
+  it("carries out what is asked in words: undo, redo, ungroup, and a nearer or a further view", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai");
+    const { canvas, titled, items } = on;
+    canvas.remove([titled("Hai").itemId]);
+    expect(await canvas.run({ kind: "canvas.undo" })).toBe(vi_["canvas.said.undone"]);
+    expect(items()).toHaveLength(2);
+    expect(await canvas.run({ kind: "canvas.redo" })).toBe(vi_["canvas.said.redone"]);
+    expect(items()).toHaveLength(1);
+    await expect(canvas.run({ kind: "canvas.redo" })).rejects.toThrow(vi_["canvas.said.nothingToRedo"]);
+
+    canvas.select([titled("Một").itemId]);
+    await expect(canvas.run({ kind: "canvas.ungroup" })).rejects.toThrow(vi_["canvas.problem.nothingGrouped"]);
+    await canvas.run({ kind: "canvas.group" });
+    await canvas.run({ kind: "canvas.ungroup" });
+    expect(titled("Một").groupId).toBeNull();
+
+    await canvas.run({ kind: "canvas.overview" });
+    const [position, before] = [titled("Một").position, canvas.camera()];
+    await canvas.run({ kind: "canvas.view", canvasView: "in" });
+    expect(canvas.camera().zoom).toBeGreaterThan(before.zoom);
+    for (let at = 0; at < 20; at += 1) await canvas.run({ kind: "canvas.view", canvasView: "in" }).catch(() => undefined);
+    await expect(canvas.run({ kind: "canvas.view", canvasView: "in" })).rejects.toThrow(vi_["canvas.problem.nearest"]);
+    await canvas.run({ kind: "canvas.overview" });
+    const { x } = canvas.camera();
+    await canvas.run({ kind: "canvas.view", canvasView: "out" });
+    await canvas.run({ kind: "canvas.view", canvasView: "out" });
+    await expect((async () => {
+      for (let at = 0; at < 20; at += 1) await canvas.run({ kind: "canvas.view", canvasView: "left" });
+    })(), "it stops while something is still in view").rejects.toThrow(vi_["canvas.problem.nothingThere"]);
+    expect(canvas.camera().x).toBeLessThanOrEqual(x);
+    expect(titled("Một").position, "only the view moves").toEqual(position);
+  });
+
+  it("takes nothing back on another canvas, or from words that are not its own", async () => {
+    const tab = storageOr(() => undefined);
+    const on = await opened("desktop", { tab });
+    await withNotes(on, "Một");
+    on.canvas.dispose();
+    const kept = JSON.parse(tab.getItem("clarkcant.canvas.history") ?? "{}") as Record<string, unknown>;
+    tab.setItem("clarkcant.canvas.history", JSON.stringify({ ...kept, sceneId: "scene_other" }));
+    const other = await opened("desktop", { tab });
+    expect(other.canvas.undo()).toBe(false);
+    expect(other.titled("Một").note).toBe("lời của Một");
+    other.canvas.dispose();
+    for (const words of ["{", "null", "[]", JSON.stringify({ version: 1 }), JSON.stringify({ ...kept, version: 9 })]) {
+      tab.setItem("clarkcant.canvas.history", words);
+      expect((await opened("desktop", { tab })).canvas.getState().undoable, words).toBe(false);
+    }
+  });
+
   it("does not take back what somebody changed since", async () => {
     const desktop = await opened();
     await withNotes(desktop, "Chung");
@@ -228,6 +387,37 @@ describe("arranging and taking it back", () => {
     expect(here.canvas.undo()).toBe(false);
     await here.synced();
     expect(here.items().map((item) => item.title)).toEqual(["Danh sách", "Khác"]);
+  });
+
+  it("does not take away a thing it added once somebody else has written in it, the first time or again", async () => {
+    const desktop = await opened();
+    await withNotes(desktop, "Khách mời");
+    const { itemId } = desktop.titled("Khách mời");
+    const tablet = await opened("tablet");
+    tablet.canvas.writeNote(itemId, "Chú Bảy, cô Tư");
+    tablet.canvas.keepNote(itemId);
+    await tablet.synced();
+    desktop.canvas.refresh();
+    await vi.waitFor(() => expect(desktop.titled("Khách mời").note).toBe("Chú Bảy, cô Tư"));
+    for (let step = 0; step < 4; step += 1) desktop.canvas.undo();
+    await desktop.synced();
+    expect(desktop.items().map((item) => item.note)).toEqual(["Chú Bảy, cô Tư"]);
+  });
+
+  it("taken back offline leaves what another screen did meanwhile", async () => {
+    const desktop = await opened();
+    await withNotes(desktop, "Khách mời");
+    const { itemId, position } = desktop.titled("Khách mời");
+    const tablet = await opened("tablet");
+    tablet.wire.online = false;
+    tablet.canvas.move([itemId], 500, 0);
+    tablet.canvas.undo();
+    desktop.canvas.move([itemId], 0, 300);
+    await desktop.synced();
+    tablet.wire.online = true;
+    tablet.canvas.refresh();
+    await tablet.synced();
+    expect(tablet.titled("Khách mời").position).toEqual({ x: position.x, y: position.y + 300 });
   });
 
   it("moves nothing that is pinned and says why", async () => {
@@ -373,6 +563,20 @@ describe("finding the way back", () => {
     await vi.waitFor(async () => expect((await on.api.view(sceneId, "client_desktop")).view).toMatchObject(left));
     const again = await opened("desktop", on);
     expect(again.canvas.getState().store?.view).toMatchObject(left);
+  });
+
+  it("goes back from the first thing that was opened to the canvas it was opened from", async () => {
+    await withNotes(await opened(), "Một", "Hai");
+    // On a screen that has not had any of them open yet.
+    const on = await opened("tablet");
+    const [one, two] = ["Một", "Hai"].map((title) => on.titled(title).itemId);
+    on.canvas.focus(one!);
+    on.canvas.focus(two!);
+    await on.canvas.run({ kind: "canvas.back" });
+    expect(on.canvas.getState().store?.view.focusItemId).toBe(one);
+    await on.canvas.run({ kind: "canvas.back" });
+    expect(on.canvas.getState().store?.view.focusItemId).toBeNull();
+    expect(on.canvas.getState().said?.text).toBe(vi_["canvas.said.backToAll"]);
   });
 
   it("chooses by number and by name, with an exception, and undoes the choice", async () => {

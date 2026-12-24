@@ -13,7 +13,8 @@ import { readableInstant } from "../blocks.tsx";
 import { NOT_USED_YET, browserCapabilities } from "../browser-capabilities.ts";
 import { fillMessage } from "../i18n/fill-message.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
-import { SIGN_IN_COMMAND } from "../WebSignIn.tsx";
+import { SIGN_IN_COMMAND, SIGN_IN_COMMAND_IN_DOCKER } from "../WebSignIn.tsx";
+import { useScreenShape } from "../workspace/projection/screen-shape.ts";
 import { SettingsRow } from "./controls/primitives.tsx";
 
 /**
@@ -149,7 +150,7 @@ export function BrowserList({ reading, signedInHere, busy, onRevoke, onRevokeOth
         )}
       </div>
       <p className="cc-panel-note">
-        {t("webAccess.browsers.add")} <code>{SIGN_IN_COMMAND}</code>
+        {t("webAccess.browsers.add")} <code>{SIGN_IN_COMMAND}</code>. {t("webAccess.browsers.addDocker")} <code>{SIGN_IN_COMMAND_IN_DOCKER}</code>
       </p>
     </>
   );
@@ -160,6 +161,7 @@ export type EnvironmentReading =
   | { kind: "known"; environment: NodeEnvironment };
 
 function WhatIsWhere({ client }: { client: GatewayClient }): ReactElement {
+  const touched = useScreenShape() !== "desktop";
   const [here, setHere] = useState<Record<BrowserCapability, BrowserCapabilityState> | undefined>(undefined);
   const [there, setThere] = useState<EnvironmentReading>({ kind: "loading" });
   useEffect(() => {
@@ -179,7 +181,7 @@ function WhatIsWhere({ client }: { client: GatewayClient }): ReactElement {
       live = false;
     };
   }, [client]);
-  return <Places here={here} there={there} />;
+  return <Places here={here} there={there} cameraButton={touched} />;
 }
 
 const READING_NOTE = {
@@ -194,9 +196,12 @@ const RESOURCES = ["commands", "terminals", "projects", "model", "voice"] as con
 export function Places({
   here,
   there,
+  cameraButton = false,
 }: {
   here: Record<BrowserCapability, BrowserCapabilityState> | undefined;
   there: EnvironmentReading;
+  /** Whether the message box has the button that opens the system's camera, as it does on a phone or a tablet. */
+  cameraButton?: boolean;
 }): ReactElement {
   const t = useT();
   const environment = there.kind === "known" ? there.environment : undefined;
@@ -209,7 +214,7 @@ export function Places({
         {here === undefined ? (
           <p className="cc-panel-note">{t("settings.common.loading")}</p>
         ) : (
-          BROWSER_CAPABILITIES.map((capability) => <BrowserCapabilityRow key={capability} capability={capability} state={here[capability]} />)
+          BROWSER_CAPABILITIES.map((capability) => <BrowserCapabilityRow key={capability} capability={capability} state={here[capability]} throughSystem={capability === "camera" && cameraButton} />)
         )}
       </div>
 
@@ -259,10 +264,21 @@ export function Places({
 }
 
 /** A capability that is missing says why it is, and what works instead: a state alone would be a dead end. */
-function BrowserCapabilityRow({ capability, state }: { capability: BrowserCapability; state: BrowserCapabilityState }): ReactElement {
+function BrowserCapabilityRow({
+  capability,
+  state: ofThePage,
+  throughSystem,
+}: {
+  capability: BrowserCapability;
+  state: BrowserCapabilityState;
+  /** The system opens it for the person and hands over the one photo, so the page's own permission does not matter. */
+  throughSystem: boolean;
+}): ReactElement {
   const t = useT();
+  const bySystem = throughSystem && ofThePage !== "unsupported";
+  const state = bySystem ? "available" : ofThePage;
   const missing = state === "denied" || state === "insecure" || state === "unsupported";
-  const unused = !missing && NOT_USED_YET.has(capability);
+  const unused = !missing && !bySystem && NOT_USED_YET.has(capability);
   return (
     <div data-browser-capability={capability} data-capability-state={state}>
       <SettingsRow
@@ -272,7 +288,9 @@ function BrowserCapabilityRow({ capability, state }: { capability: BrowserCapabi
           ? { description: `${t(`webAccess.why.${state}`)} ${t(`webAccess.instead.${capability}`)}` }
           : unused
             ? { description: t(`webAccess.instead.${capability}`) }
-            : {})}
+            : bySystem
+              ? { description: t("webAccess.capability.cameraButton") }
+              : {})}
       >
         <span className="cc-badge" data-tone={missing ? "warn" : unused ? undefined : "ok"}>
           {t(unused ? "webAccess.state.notUsed" : `webAccess.state.${state}`)}

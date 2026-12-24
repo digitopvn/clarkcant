@@ -69,6 +69,11 @@ export const pairedMachineSchema = z.object({
   pairedAt: z.string(),
   trustedAt: z.string().nullable(),
   revokedAt: z.string().nullable(),
+  /** What this machine's owner lets that one run work in, until when; null when nothing. Absent from a build that does not say. */
+  worksHere: z
+    .object({ places: z.array(z.object({ name: z.string().min(1), readOnly: z.boolean() })), until: z.string() })
+    .nullable()
+    .optional(),
 });
 export type PairedMachine = z.infer<typeof pairedMachineSchema>;
 

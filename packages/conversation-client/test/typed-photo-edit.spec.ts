@@ -21,6 +21,11 @@ describe("a photo command typed beside files", () => {
     expect(photoCommandTarget([png("a"), other("b.jpg", "image/jpeg")])).toBe("choose");
   });
 
+  it.each([["image/jpeg", "bien.jpg"], ["image/webp", "bien.webp"]])("opens what a camera or a page makes too: %s", (mime, filename) => {
+    expect(photoCommandTarget([png("a", { mime, filename })])).toBe("open");
+    expect(photoCommandTarget([{ ...held("a"), mime, filename }])).toBe("choose");
+  });
+
   it("waits for a photo that has not left this browser instead of sending it to Clark as a message", () => {
     expect(photoCommandTarget([held("a")])).toBe("choose");
     expect(photoCommandTarget([{ ...held("a"), state: "checking" }])).toBe("choose");

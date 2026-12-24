@@ -3,13 +3,15 @@
  * `pnpm evidence`: runs what is mapped to a scenario, takes the owner through a gate, and writes the page that shows
  * where everything stands. Records stay on this machine, under `.data/evidence/`.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { parseArgs } from "node:util";
 
-import { blankForm, gateText, readAnswer, recordOfForm, type GateForm } from "./gate-form.ts";
+import { LANGUAGES, SPEECH, askGate, type Language } from "./ask-gate.ts";
+import { blankForm, gateText, recordOfForm, writtenForm, type GateForm } from "./gate-form.ts";
 import { GATES, gateById, isGateId } from "./gates.ts";
+import { inVietnamese } from "./gates.vi.ts";
 import { LEVEL_WORDS } from "./levels.ts";
 import { PLATFORM, platformComplete, platformRecord, runDesktopSmoke } from "./platform.ts";
 import { buildPreviousClient } from "./previous-client.ts";
@@ -29,6 +31,7 @@ const USAGE = `pnpm evidence <command>
   gate [<gate>]                        what only the owner can run: the list, or one gate's questions
   gate <gate> --form <file>            write the questions to a file, to answer on another machine
   gate <gate> --answers <file>         read the answers back and write the record
+                                       --lang en asks in English instead of Vietnamese
   platform                             what a machine can check of this system by itself: that a command stays in its
                                        folder, the desktop adapters and the desktop app's own check
   speech script                        who reads which sentence, and which speakers are held out
@@ -58,6 +61,7 @@ function options(args: string[]) {
       out: { type: "string", default: EVIDENCE_DIR },
       form: { type: "string" },
       answers: { type: "string" },
+      lang: { type: "string", default: "vi" },
       "real-recording": { type: "boolean", default: false },
       recordings: { type: "string" },
       speakers: { type: "string" },
@@ -118,51 +122,60 @@ function report(record: EvidenceRecord, file: string): void {
 }
 
 async function gate(id: string | undefined, values: ReturnType<typeof options>["values"]): Promise<number> {
+  const language: Language | undefined = LANGUAGES.find((name) => name === values.lang);
+  if (language === undefined) throw new UsageError(`--lang is ${LANGUAGES.join(" or ")}`);
+  const speech = SPEECH[language];
+  const worded = language === "vi" ? GATES.map(inVietnamese) : GATES;
   if (id === undefined) {
-    for (const { id: name, title, level } of GATES) say(`${name.padEnd(18)} ${title} (${LEVEL_WORDS[level].name.toLowerCase()})`);
-    say("\nStart one with: pnpm evidence gate <name>");
+    for (const { id: name, title, level } of worded) say(`${name.padEnd(18)} ${title} (${speech.levels[level]})`);
+    say(`\n${speech.start}`);
     return 0;
   }
   if (!isGateId(id)) throw new UsageError(`There is no gate called ${id}. See: pnpm evidence gate`);
-  const chosen = gateById(id);
+  const chosen = worded.find((entry) => entry.id === id) ?? gateById(id);
   const build = buildIdentity();
   const finish = (form: GateForm): number => {
     const used = form.commit === build.commit ? build : { commit: form.commit, dirty: false, app: build.app };
     const record = recordOfForm(form, used, thisDevice(), new Date().toISOString());
-    report(record, writeRecord(record, values.out));
+    const file = writeRecord(record, values.out);
+    say(`\n${chosen.title}: ${speech.results[record.result]}`);
+    record.checks.forEach(({ outcome }, index) => {
+      if (outcome === "broke") say(`  ${speech.broke}: ${String(index + 1)}. ${chosen.checks[index]?.act ?? ""}`);
+    });
+    say(`  ${file}`);
     return record.result === "held" ? 0 : 1;
   };
   if (values.answers !== undefined) return finish(readForm(values.answers, id));
 
-  say(gateText(chosen));
-  const form = blankForm(id, build.commit, new Date().toISOString());
+  say(gateText(chosen, language));
+  const blank = blankForm(id, build.commit, new Date().toISOString());
+  const file = resolve(values.form ?? join(values.out, "forms", `${id}.json`));
+  mkdirSync(dirname(file), { recursive: true });
   if (values.form !== undefined || !process.stdin.isTTY) {
-    const file = resolve(values.form ?? join(values.out, "forms", `${id}.json`));
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, `${JSON.stringify(form, null, 2)}\n`, { flag: "wx" });
-    say(`Answer in ${file}, then: pnpm evidence gate ${id} --answers ${file}\nLeave an answer empty when you did not do that check.`);
+    if (existsSync(file)) throw new UsageError(`${file} is there already, and nothing was changed. Name another file with --form.`);
+    writeFileSync(file, writtenForm(blank, chosen), { flag: "wx" });
+    say(speech.formWritten(file, `pnpm evidence gate ${id} --answers ${file}`));
     return 0;
   }
+  const before = existsSync(file) ? readForm(file, id) : undefined;
+  const goesOn = before?.commit === build.commit;
+  say(before === undefined ? speech.kept : goesOn ? `${speech.goingOn} ${speech.kept}` : `${speech.otherBuild(before.commit.slice(0, 8))} ${speech.kept}`);
   const terminal = createInterface({ input: process.stdin, output: process.stdout });
+  terminal.once("SIGINT", () => process.exit(130));
   try {
-    form.device = await terminal.question("Which machine or device, without anybody's name? ");
-    if (chosen.level === "provider") form.service = await terminal.question("Which service, plan or model was used? ");
-    for (const check of chosen.checks) {
-      for (;;) {
-        const given = await terminal.question(`${check.act}\n  ${check.see} ${check.answer === "yes-no" ? "[yes/no, empty if not done]" : "[empty if not done]"} `);
-        try {
-          readAnswer(check, given);
-          form.answers[check.id] = given;
-          break;
-        } catch (cause) {
-          say(cause instanceof Error ? cause.message : String(cause));
-        }
-      }
-    }
+    const form = await askGate({
+      gate: chosen, form: goesOn ? before : blank, speech, say,
+      ask: (question) => terminal.question(question),
+      keep: (answered) => writeFileSync(file, writtenForm(answered, chosen)),
+    });
+    const status = finish(form);
+    // What was left out can be done another day, so its answers wait for it.
+    if (Object.values(form.answers).includes("")) say(`  ${speech.later}`);
+    else rmSync(file, { force: true });
+    return status;
   } finally {
     terminal.close();
   }
-  return finish(form);
 }
 
 function readForm(file: string, id: string): GateForm {

@@ -89,6 +89,7 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 |---|---|---|
 | GET | `/node` | – — danh tính của node, `model` đã cấu hình, và `clarkVersion`: phiên bản Clark node đang chạy, hoặc `"unknown"` khi bản build không đọc được hồ sơ của chính nó (xem [Đọc câu trả lời của node](#đọc-câu-trả-lời-của-node)), và `commandIsolation`: `{ available: true, mechanism }` khi máy này giữ được lệnh trong dự án của nó, hoặc `{ available: false, gap }` với `gap` là một trong `platform`, `not-installed`, `refused`, `turned-off` |
 | GET | `/changelog?since=` | – — phiên bản Clark này thay đổi gì, đọc từ ghi chú phát hành đi kèm bản build (không cần mạng, chỉ đọc); `since` chỉ giữ các phiên bản sau một phiên bản như `1.4`; bản chạy từ mã nguồn có thêm `notesCover`, commit và ngày mà ghi chú dừng lại; `400` khi giá trị không phải phiên bản, `503 CHANGELOG_UNAVAILABLE` khi bản build không có ghi chú đọc được ([phát hành](releases.vi.md)) |
+| GET / POST | `/backups` | – — các bản sao được giữ cùng dữ liệu của node này, mới nhất trước, mỗi bản kèm lệnh khôi phục nó; `POST` tạo một bản trong lúc node đang chạy và trả về `201` cùng bản đó, `409 BACKUP_RUNNING` khi một bản khác đang được tạo. Chỉ `clarkcant backup restore` khôi phục được, khi node đã dừng ([sao lưu](installation.vi.md#sao-lưu-và-khôi-phục)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — xoá trên bề mặt của người dùng; policy có thể hỏi hoặc từ chối |
 | POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview?, turnScene? }` — chờ câu trả lời |
@@ -330,11 +331,20 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `canvas.select` | Chọn những gì `canvasQuery` nói: tên, số thứ tự đọc, một khoảng, một ngoại lệ ("2 đến 5 trừ 3") |
 | `canvas.back` | Quay lại mục đã xem trước đó |
 | `canvas.overview`, `canvas.arrange`, `canvas.group`, `canvas.undo-layout` | Xem toàn bộ, sắp gọn, nhóm các mục đang chọn, trả lại cách sắp xếp trước. `canvasItemIds` có thể nói rõ các mục cần nhóm hoặc chọn, thay cho lựa chọn hiện tại hay lời nói. |
+| `canvas.undo`, `canvas.redo` | Trả lại thay đổi gần nhất mà màn hình này đã làm trên canvas, và làm lại thay đổi đó. Những gì trả lại được giữ theo tab, nên tải lại trang vẫn còn. Thứ đã đổi kể từ đó thì để nguyên và có lời báo. |
+| `canvas.ungroup` | Tách nhóm đang được chọn |
+| `canvas.view` | Nhìn gần hơn (`canvasView` là `in`), nhìn từ xa hơn (`out`), hoặc dời góc nhìn sang `left`, `right`, `up`, `down`; chỉ trên màn hình này |
 | `canvas.remove` | Lấy các mục trong `canvasItemIds` ra khỏi canvas. Nội dung của chúng vẫn còn ở nơi nó được lưu. Chỉ con người mới yêu cầu được. |
+| `canvas.undo` | Hoàn tác thay đổi gần nhất trên canvas. Chỉ con người mới yêu cầu được. |
 | `lens.open`, `lens.close` | Đánh số mọi thứ đang thấy có thể mang số, và cất các số đi. Dùng được cả trong hội thoại, không cần canvas. |
 | `lens.choose` | Lấy `lensNumbers` làm toàn bộ lựa chọn cho nhóm số mà `lensId` chỉ tới. |
 | `lens.divide` | Đặt chín ô có số lên một thứ không có phần nào bên trong để đánh số: thứ đang được chọn, hoặc đúng một số trong `lensNumbers` của `lensId`. Hai trường này có cả hai hoặc không có trường nào. |
 | `lens.undo` | Trả lại lựa chọn trước |
+
+Khi canvas đang ở trước mặt, câu nói không cần gọi tên canvas: "phóng to", "hoàn tác", "gom lại" hay "dọn gọn lại" đều là nói
+về canvas. Gọi tên một thứ để tới đó ("mở bảng lương", "take me to the map") hay lấy nó ra ("xóa bảng lương") cũng vậy, khi
+đúng một thứ khớp hết các từ, dù nó nằm ở đâu trên canvas; và chọn hay gom mọi thứ cùng loại ("chọn tất cả ảnh", "group the
+notes") cũng thế. Trong hội thoại, những lời đó là một lượt bình thường, trừ khi có nhắc tới "canvas".
 
 **Khi lời nói chưa đủ rõ.** Node tìm điều người dùng nói trong tên, phần tóm tắt, tên bảng và tên cột. Khi đúng một mục khớp
 hết các từ đó thì mục đó được mở, không hỏi model nào. Khi nhiều mục khớp ngang nhau, hoặc còn từ không khớp ("báo giá Việt
@@ -404,6 +414,17 @@ phút khi câu hỏi về câu đó còn chờ trả lời, và không bao giờ
 `asking`, câu trả lời là một câu hỏi về đúng thứ còn thiếu, và một câu đáp như "số 2" hoặc "ảnh số 2" sẽ làm tiếp câu ban đầu. Chỉ lời đáp
 nói đúng cái nào mới được coi là câu trả lời: "đừng xóa ảnh núi" hay "gửi ảnh núi cho Nam" là câu mới, và câu hỏi được bỏ đi. Với `gone`,
 thứ đó không còn hoặc đã đổi, và không có gì khác được dùng thay cho nó.
+
+**Khi không chỉ vào đâu.** Một yêu cầu trọn câu cho canvas cũng có thể gọi thứ cần làm bằng tên ("xóa ảnh biển"), bằng thứ tự
+hoặc kích thước ("mở cái thứ ba", "xóa ảnh to nhất"), bằng một góc, bằng thứ nằm cạnh nó ("ảnh bên cạnh cái này"), hoặc bằng
+"nó" và "cái còn lại". Mọi từ trong tên phải khớp với thứ đó, nên câu nói về chuyện khác vẫn tới Clark. Câu hỏi ("bạn xóa
+ảnh biển à?") và chữ "bỏ" chỉ đi với một cái tên cũng vậy, trừ khi có nói "khỏi canvas". "Xóa ghi chú về khách mời" là ghi chú
+trên canvas trước mặt, và chỉ khi ở đó không có cái nào tên như vậy mới là điều Clark ghi nhớ. Chỉ con người mới bỏ được mục khỏi canvas hoặc hoàn tác, nên Clark được dặn chỉ cách làm thay vì tự thử.
+
+**Khi đổi ý.** Trong câu "xóa cái bên trái, à nhầm, cái bên phải", chỉ cái sau cùng là cái cần xóa. "Thôi khỏi" hoặc "never
+mind" ở cuối câu giữ nguyên mọi thứ. Trong hai phút sau khi một câu làm canvas thay đổi, "hoàn tác" hoặc "undo" trong cùng
+cuộc trò chuyện, trên cùng màn hình, sẽ trả lại như trước, còn "à không, cái bên phải" thì trả lại rồi làm với đúng cái đó: intent khi ấy có thêm
+`canvasInstead: true`. Vào lúc khác, hãy nói "hoàn tác trên canvas" hoặc "undo on the canvas".
 
 Thay đổi trên canvas sinh ra từ đó là một app intent bình thường, còn điều nhờ Clark thì tới Clark dưới dạng dữ liệu về
 những thứ ấy. Lời nhận xét không nhờ làm gì, như "cái này khó thật", cho Clark biết đang chọn gì mà không giới hạn câu trả
@@ -578,11 +599,12 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   nguồn tác vụ này. Máy gắn lệnh với mã lựa chọn ban đầu, mã phương án, tên phân biệt hoa thường, đường dẫn
   tương đối, commit đích, định danh dự án và nhánh cùng commit đang mở ở thư mục gốc. Mỗi lựa chọn tạo tối đa
   một tác vụ. Máy khách không thể truyền đường dẫn hoặc gửi nguồn tác vụ này để bắt đầu công việc.
-- Trên màn hình chào, chọn **Chỉnh ảnh PNG**, thả hoặc dán ảnh để mở bản nháp riêng tư. Cửa sổ này giữ
+- Trên màn hình chào, chọn **Chỉnh một tấm ảnh**, thả hoặc dán ảnh PNG hay JPEG để mở bản nháp riêng tư. Cửa sổ này giữ
   tối đa bốn ảnh cùng các chỉnh sửa trong lúc thiết lập. Khay này không đính kèm ảnh hay mở micro.
   Hãy xuất bản sao trước khi bỏ ảnh, tải lại trang hoặc đóng cửa sổ.
-- Ảnh chọn từ thiết bị này có nút chỉnh sửa trong ô soạn tin: PNG hoặc JPEG, đã ở trên node hay còn chờ trong trình
-  duyệt. Khi có đúng một tệp PNG đã ở trên node và không có tham chiếu
+- Ảnh chọn từ thiết bị này có nút chỉnh sửa trong ô soạn tin: PNG, JPEG hoặc WebP tĩnh, đã ở trên node hay còn chờ trong
+  trình duyệt. Ảnh loại khác, như HEIC, AVIF, TIFF hay WebP động, bị từ chối kèm các loại có thể lưu lại để dùng. Khi có
+  đúng một ảnh như vậy đã ở trên node và không có tham chiếu
   khác, gõ “Chỉnh ảnh này” để mở cùng bản xem trước. Gõ “Làm sáng ảnh này, xoá thùng rác bên cạnh” cũng mở
   bản xem trước và thực hiện ngay tại đó, giống hệt khi nói câu này với **Chỉnh bằng giọng nói**. Câu đó không
   được gửi thành tin nhắn. Lệnh phải nhắc đến ảnh hoặc hình. Nếu không, chẳng hạn “Tăng độ tương phản” bên cạnh một
@@ -595,8 +617,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   bản đã chỉnh, hãy đính kèm riêng bản sao, hoặc khoanh một phần rồi bấm **Đính kèm riêng vùng này**: phần đó thành một
   tệp PNG riêng (hoặc JPEG nếu PNG vượt quá 25 MiB, bản sao xuất ra của ảnh lớn cũng vậy) cạnh ảnh gốc, có ghi cắt từ ảnh nào. Ảnh gốc vẫn đi cùng tin nhắn cho tới khi bạn bỏ ra. PNG thường là PNG
   tĩnh 8 bit, không xen kẽ, màu sRGB hoặc không gắn thông tin màu, không có EXIF hay hồ sơ ICC, tối đa 8 MiB, 8.192 pixel mỗi
-  cạnh và 16.777.216 pixel tổng cộng; phần sửa làm trên chính pixel của tệp. JPEG và PNG có hồ sơ màu hoặc EXIF được đọc
-  đúng như trình duyệt hiển thị, thu nhỏ cho vừa các giới hạn pixel đó, và không gửi được tới dịch vụ ảnh.
+  cạnh và 16.777.216 pixel tổng cộng; phần sửa làm trên chính pixel của tệp. JPEG, WebP và PNG có hồ sơ màu hoặc EXIF được
+  đọc đúng như trình duyệt hiển thị, thu nhỏ cho vừa các giới hạn pixel đó, và không gửi được tới dịch vụ ảnh. Khung chỉnh
+  ảnh nói rõ điều này; muốn dùng dịch vụ, hãy xuất bản sao PNG rồi đính kèm bản sao.
   Bản desktop cần tên tệp mới và hệ thống tệp hỗ trợ liên kết cứng.
   Bản desktop cũ hoặc nơi lưu không hỗ trợ thao tác này sẽ từ chối lưu. Khi dùng trình duyệt,
   tệp được tải xuống theo cài đặt của trình duyệt.
@@ -627,7 +650,9 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   Các [route](#chỉnh-ảnh-qua-dịch-vụ-ảnh) giống nhau với mọi dịch vụ.
 - **Chỉnh bằng giọng nói** chỉ dùng cho ảnh đính kèm. Tính năng này nghe một lệnh cho bản đang xem. Thử nói
   “Làm sáng ảnh này”, “Giảm độ tương phản 20”, “Xem ảnh gốc”, “Xem bản sửa”, “Hoàn tác” hoặc “Làm lại”.
-  Mức thay đổi mặc định là 10. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
+  Cách nói thường ngày đều dùng được ở cả hai ngôn ngữ, và tiếng Việt gõ không dấu cũng được: “ảnh hơi tối, làm sáng lên
+  chút”, “make this picture a bit lighter”. Mức thay đổi mặc định là 10, “một chút” là 5, “thật nhiều” là 20. Câu hỏi về
+  bức ảnh, hay yêu cầu về nền hoặc phần khác của trang, không phải lệnh chỉnh ảnh. Thanh trượt có giới hạn từ −100 đến 100. “Làm sáng ảnh này, xoá thùng rác
   bên cạnh” trả về `{ kind: "select-removal", brighten: true }`, tăng độ sáng và mở công cụ khoanh vùng.
   “Xóa vật thể” chỉ mở công cụ khoanh vùng. Cả hai lệnh đều chưa chạy xử lý hoặc áp dụng kết quả.
   Với lệnh ghép khác hoặc lệnh chưa hỗ trợ, Clark sẽ hỏi lại. Dừng mic vẫn giữ bản xem trước và công việc nền.
@@ -777,6 +802,18 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Với lượt chạy của coding agent,
   bản vá gồm mọi tệp nó đã đổi, kể cả tệp mới. Hãy đối chiếu lại khi nhận `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
   Cả hai trường hợp đều không trả nội dung bản vá.
+- Với lượt chạy thành công của một coding agent đã cài, `diff-status?includeChanges=1` có thể trả `canBringIn: true`. Bỏ
+  tùy chọn này để giữ phản hồi cũ. Khi đó có ba API dành riêng cho người dùng, nhận [chính mốc Git đó](../packages/contracts/src/coding-agent-changes.ts)
+  làm `binding`; yêu cầu mang dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`, còn trường thừa trả `400`.
+  - `POST /tasks/{taskId}/changes` với `{version: 1, binding}` không ghi gì. `available` liệt kê mọi tệp đã đổi và mức khớp
+    với thư mục dự án lúc này (`ready`, `merged`, `same`, `conflict` hoặc `unsupported`), kèm dự án, nhánh đang checkout,
+    `headSha`, `digest` và số tệp đã đưa vào trước đó (`brought`).
+  - `POST /tasks/{taskId}/changes/bring` với `{version: 1, binding, headSha, digest, files?}` đưa đúng phiên bản đó vào thư mục
+    làm việc của dự án, hoặc chỉ các `files` được nêu, chưa commit. `conflict` nêu các tệp bị vướng và nghĩa là chưa ghi gì,
+    cũng như mọi trả lời khác ngoài `done`. Hãy lấy lại danh sách khi nhận `changed`.
+  - `POST /tasks/{taskId}/changes/take-out` với `{version: 1, binding}` lấy ra những gì đã đưa vào từ bản sao đó. `left` nêu các
+    tệp mà người dùng đã sửa tiếp, được giữ nguyên.
+  Mất phản hồi không cho biết đã ghi hay chưa: hãy đọc lại `changes`.
 - Thêm `?includeReview=1` vào yêu cầu xem bản vá. Nếu máy chủ hỗ trợ rà soát, phản hồi `available`
   sẽ kèm `canReview: true`.
   Xem bản vá không gọi mô hình. Chỉ khi người dùng yêu cầu gửi bản vá đang hiển thị, hãy gọi
@@ -1089,6 +1126,10 @@ Một ghi nhớ là điều chủ máy bảo Clark nhớ, tự viết trong Cài
   trả lời của Clark. Phần trích dẫn, khối mã và văn bản dán vào trong tin nhắn không phải lời chủ máy; văn bản đi kèm yêu
   cầu dịch, tóm tắt hoặc trả lời nó cũng vậy. Khi tự học chưa bật, chủ máy còn phải yêu cầu nhớ. "Đừng nhớ điều này" áp
   dụng cho chính tin nhắn đó, và nếu nói ngay sau một tin nhắn thì cho cả tin trước: ghi nhớ vừa giữ từ đó bị xoá.
+- **Quên bằng cách nói đó là chuyện gì.** "Quên chuyện mình thích trà đi", "xóa ghi nhớ về trà" hay "forget that I like tea",
+  nói hoặc gõ, sẽ xóa đúng một ghi nhớ nói đủ những điều đó, và câu trả lời cho thấy ghi nhớ nào. Khi có thể là nhiều ghi
+  nhớ thì chưa xóa gì, và các ghi nhớ ấy được nêu ra. Chỉ một từ chung chung ("quên chuyện deadline đi") thì được hỏi lại trước.
+  Đây là câu trả lời của chính node cho người dùng: không hỏi mô hình nào, và Clark không xóa được ghi nhớ.
 - **Không bao giờ giữ mật khẩu hay khoá.** `remember` cắt bỏ chúng trước khi lưu. Tự học, Cài đặt và tệp nhập bỏ cả câu,
   và cũng làm vậy với địa chỉ email, số điện thoại hoặc thư mục riêng. Mật khẩu nói bằng lời thường ("mã PIN của tôi là
   ...") bị `remember` và tự học từ chối; Cài đặt và tệp nhập chỉ nhận ra theo hình dạng.
@@ -1313,6 +1354,8 @@ giao diện cho máy.
   peer còn chưa được xác nhận, `400` `CODE_UNREADABLE` hoặc `ENDPOINT_NEEDED`, `409` `OWN_INVITE`, `FINGERPRINT_MISMATCH`,
   `COMPARISON_MISSING`, `INVITE_UNKNOWN`, `INVITE_EXPIRED` hoặc `INVITE_ALREADY_CLAIMED`, `502` `UNREACHABLE` hoặc `REFUSED`.
   Mỗi peer có `comparison`, con số mà cả hai màn hình hiện, hoặc `null` khi bản dựng của node kia không hiện số nào.
+  Trong `GET /peers`, mỗi peer còn có `worksHere`, `{ places: [{ name, readOnly }], until }`: những nơi chủ node này cho nó
+  chạy việc, hoặc `null` khi chưa cho ở đâu.
   `POST /peers/{nodeId}/confirm` nhận `comparison` mà người dùng đã thấy (kể cả `null` đó) và `fingerprint`; một giá trị
   không còn là giá trị hiện tại thì nhận `409` `COMPARISON_MISMATCH` hoặc `FINGERPRINT_MISMATCH`. Thiếu `comparison`
   khi peer có con số thì nhận `400` `COMPARISON_NEEDED`. Giữa các node, `POST /peers/claim` với `compares: true` được trả lời kèm một `salt` ([cách tạo con số](distributed-runtime.vi.md#4-bootstrap-và-pairing)).
@@ -2271,8 +2314,8 @@ socket `/voice` và `/terminal`:
 
 ## CLI
 
-`apps/cli` (`@clarkcant/cli`) là client của gateway. Ngoại lệ duy nhất là `instructions check`: lệnh này không liên
-lạc với node nào mà kiểm tra các tệp cục bộ theo một hợp đồng mở. CLI chưa được publish lên npm; chạy từ checkout bằng
+`apps/cli` (`@clarkcant/cli`) là client của gateway. Hai lệnh không liên lạc với node nào: `instructions check` kiểm tra
+các tệp cục bộ theo một hợp đồng mở, và `backup` làm việc trên thư mục dữ liệu của một node trên máy này. CLI chưa được publish lên npm; chạy từ checkout bằng
 `node apps/cli/src/main.ts` hoặc `pnpm clarkcant`.
 
 | Lệnh | |
@@ -2287,10 +2330,11 @@ lạc với node nào mà kiểm tra các tệp cục bộ theo một hợp đ�
 | `clarkcant web code [--label <tên>] [--origin <url>]` | một liên kết và một mã cho một trình duyệt đăng nhập, một lần, trong 10 phút |
 | `clarkcant web sessions` | các trình duyệt đang đăng nhập |
 | `clarkcant web revoke <id>` / `--all` | đăng xuất một trình duyệt, hoặc tất cả |
+| `clarkcant backup [--to <thư mục>]` / `list` / `check <tên>` / `restore <tên>` | chép thư mục dữ liệu của một node, kể cả khi nó đang chạy; liệt kê, kiểm tra và khôi phục các bản sao ([sao lưu](installation.vi.md#sao-lưu-và-khôi-phục)) |
 | `clarkcant instructions check [file\|folder]` | kiểm tra ngoại tuyến tệp `.clarkcant/instructions.json` của một dự án, hoặc các facet `instructions` của một gói (xem bên dưới) |
 
 Kết nối: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, nếu không thì đọc `identity.json` trong
-`--data-dir` / `CLARKCANT_DATA_DIR` (mặc định `~/.clarkcant`). File identity chỉ được đọc cho node trên chính máy
+`--data-dir` / `CLARKCANT_DATA_DIR` (mặc định `~/.clarkcant`, rồi `.data` trong checkout mà lệnh chạy từ đó). File identity chỉ được đọc cho node trên chính máy
 này (`localhost`, `127.x`, `::1`, hoặc một địa chỉ thuộc giao diện mạng của chính máy này); `--url` trỏ tới máy khác cần
 `--token` hoặc `CLARKCANT_TOKEN`, nên token cục bộ không bao giờ bị gửi sang host khác. `clarkcant mcp` chuyển tiếp từng dòng ngay khi nhận, nên `ping` vẫn được trả lời trong
 lúc một lệnh gọi dài đang chạy. `--json` in JSON thô.
@@ -2387,6 +2431,6 @@ trong gói.
 
 ## Thay đổi một bề mặt
 
-Theo quy tắc trong [AGENTS.md](../AGENTS.md#open-interfaces): năng lực mới đi qua một route của gateway trước, các bề
+Theo quy tắc trong [AGENTS.md](../AGENTS.md#trust-and-architecture-invariants): năng lực mới đi qua một route của gateway trước, các bề
 mặt khác gọi tới qua route đó, `open-interfaces.ts` và tài liệu này (cả hai ngôn ngữ) đổi trong cùng PR, và thay đổi
 docs cho website được tạo thành issue có nhãn `ai-handle` trên `digitopvn/clarkcant-web`.

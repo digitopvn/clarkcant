@@ -420,11 +420,13 @@ export function SystemCardBlock({
   block,
   t = defaultT,
   locale = "vi",
+  actions,
 }: {
   block: Record<string, unknown>;
   t?: (key: MessageKey) => string;
   /** The interface language, for the figures the card formats itself; Vietnamese by default, like `t`. */
   locale?: string;
+  actions?: BlockActions;
 }): ReactElement | null {
   if (block.owner !== "host") return null;
 
@@ -518,6 +520,15 @@ export function SystemCardBlock({
       <div className="cc-card-body">
         <p style={{ margin: 0 }}>{detail}</p>
         {plainFields.length > 0 && cardFields(plainFields, t)}
+        {/* No model to answer with, or one that could not be called. A card about another missing part names it in a field. */}
+        {status === "blocked" && (subject === "connection" || (subject === "capability" && plainFields.length === 0)) &&
+          actions?.onOpenModelSettings !== undefined && (
+          <div className="cc-actions">
+            <button type="button" className="cc-action" data-open-model-settings="true" onClick={actions.onOpenModelSettings}>
+              {t("shell.hero.openSettings")}
+            </button>
+          </div>
+        )}
         {referenceFields.length > 0 && (
           <details className="cc-text-alt" data-card-references="true">
             <summary>{t("inbox.capability.details")}</summary>
@@ -573,6 +584,8 @@ export type QuestionOutcome = "answered" | "cancelled" | "expired" | "asked-agai
  */
 export interface BlockActions extends ModelPickerPort {
   websitePreview?: WebsitePreviewActions;
+  /** Opens Settings where a model is added or its key replaced. Absent, a card that needs one only says so. */
+  onOpenModelSettings?: () => void;
   onApprovalDecide?: (input: { approvalId: string; digest: string; decision: "granted" | "denied"; standing?: ApprovalStanding }) => void;
   /**
    * A secret the person typed, on its way to the node and nowhere else.
@@ -2393,7 +2406,7 @@ export function renderBlock(
       // passes whether or not the dispatcher hands it anything.
       return <ArtifactBlock key={index} block={block} t={t} locale={locale} {...(actions === undefined ? {} : { actions })} />;
     case "system-card":
-      return <SystemCardBlock key={index} block={block} t={t} locale={locale} />;
+      return <SystemCardBlock key={index} block={block} t={t} locale={locale} {...(actions === undefined ? {} : { actions })} />;
     case "approval-card":
       return <ApprovalCardBlock key={index} block={block} {...(actions === undefined ? {} : { actions })} />;
     case "question-card":

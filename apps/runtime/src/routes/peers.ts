@@ -17,7 +17,7 @@ import { extensionForMimeType, fetchArtifactFromPeer } from "../artifact-transfe
 import { mayServe } from "../delegated-inputs.ts";
 import { receiveRevoke, writeGrant } from "../delegation.ts";
 import type { Exposure } from "../exposure.ts";
-import { pairedMachine, pairingSelf, reachableEndpoint } from "../pairing-join.ts";
+import { pairedMachine, pairingSelf, reachableEndpoint, worksHere } from "../pairing-join.ts";
 import { capabilitySummaryFor } from "../peer-capabilities.ts";
 import { queuePeerNotice } from "../peer-notices.ts";
 import { queuePeerSignal, receivePeerSignal } from "../peer-signals.ts";
@@ -648,7 +648,7 @@ export function handlePairingRoutes(input: PairingRouteDeps): GatewayResponse | 
   if (request.method === "GET" && request.path === "/peers") {
     return json(200, {
       self: pairingSelf(pairing, reachableEndpoint(input.exposure, request.headers.host)),
-      peers: listPeers(pairing).map(pairedMachine),
+      peers: listPeers(pairing).map((peer) => ({ ...pairedMachine(peer), worksHere: worksHere(runtime.db, peer, at() as Instant) })),
     });
   }
 

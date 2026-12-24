@@ -768,7 +768,9 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
 
     socket.addEventListener("error", () => {
       if (photoEdit) return fail();
-      if (!closed) events.onError("the voice connection to the node failed");
+      if (closed) return;
+      events.onTrouble?.("ended");
+      events.onError(CATALOGS[readStoredLocale()]["voice.connectionFailed"]);
     });
   });
 

@@ -36,6 +36,7 @@ import {
   type AppIntentKind,
   type AppIntentLocale,
   type AppIntentSource,
+  type CanvasRecall,
   type ColorScheme,
   type ConfirmationToken,
   type ConversationId,
@@ -50,9 +51,10 @@ import {
 } from "@clarkcant/contracts";
 import { type Database, appendEvent } from "@clarkcant/storage";
 
-import { canvasCommandIntent, matchCanvasIntent, type CanvasRecall } from "./canvas-intents.ts";
+import { canvasCommandIntent, matchCanvasIntent } from "./canvas-intents.ts";
 import { matchTrayIntent, trayCommandIntent } from "./tray-intents.ts";
 import { matchLensIntent } from "./lens-intents.ts";
+import { matchPlaceIntent, saysAnotherPlaceWord } from "./place-intents.ts";
 
 /**
  * Verbs a command to the application can open with, written **with** their tone marks.
@@ -544,6 +546,9 @@ export function isAppCommandShaped(text: string): boolean {
   const spokenWords = spoken.split(" ");
   if (spokenWords.length > APP_COMMAND_MAX_WORDS) return false;
 
+  // "Vẽ màn hình chính" asks for a drawing, and only its bare spelling is the command to go back there.
+  if (saysAnotherPlaceWord(text)) return false;
+
   const bare = normaliseIntentText(text);
   // 0. It is, in its entirety, one of the phrases that only count as a command when said on their own.
   if (wholeSentenceMatch(bare) !== undefined) return true;
@@ -556,8 +561,13 @@ export function isAppCommandShaped(text: string): boolean {
   // the verb alone refuses "mở tài liệu giúp tôi", and the noun alone would catch every question that mentions
   // Settings. The verb is read with its tone marks because without them it is a different word.
   const first = spokenWords[0] ?? "";
-  return CONTROL_VERBS.includes(first) && APP_NOUNS.some((noun) => containsPhrase(bare.split(" "), noun));
+  return CONTROL_VERBS.includes(first) && namesTheApp(bare);
 }
+
+const namesTheApp = (bare: string): boolean => {
+  const words = bare.replace(/[.!?,;:]+/g, " ").split(" ");
+  return APP_NOUNS.some((noun) => containsPhrase(words, noun));
+};
 
 /**
  * What a sentence asks of the application. `unplaced` marks the refusal of a sentence shaped like a command that names
@@ -686,6 +696,18 @@ const TOOL_OPENERS: readonly string[] = ["mo cong cu ", "mo lai cong cu ", "open
 /** "Open the site survey tool", where the name stands before the word. */
 const NAME_BEFORE_TOOL = /^open (?:my|the) (.+) tool$/u;
 
+/** Words around a request that change nothing about it, in the bare spelling. */
+const ASKED_KINDLY = /^(?:(?:(?:hey )?clark(?: oi)?|hay|lam on|giup (?:toi|minh)|please|can you|could you)[, ]+)*(?:cho (?:toi|minh) (?=xem |mo ))?/u;
+const SAID_KINDLY = /(?:,? (?:giup (?:toi|minh|em)|nhe|nha|di|a|please|for me))+$/u;
+/** "Lưu bảng này thành công cụ", "keep this as a tool": what is shown is kept, whatever it is called. */
+const SAVE_THIS = new RegExp(
+  "^(?:(?:luu|giu)(?: lai)?(?: (?:(?:cai|bang|ban|widget|mini-app|bieu do) (?:nay|do)|no))?(?: lai)? (?:thanh|lam)(?: mot)? cong cu(?: de (?:dung|xai) lai)?|luu(?: lai)? cong cu nay"
+  + "|(?:save|keep) (?:this|it|that)(?: (?:table|widget|mini-app|view|chart))? as (?:a|my)(?: reusable)? tool(?: (?:i can|to) reuse)?|save this tool)$", "u",
+);
+const SHOW_SAVED = new RegExp(
+  "^(?:(?:mo|xem)(?: giup (?:toi|minh))? (?:(?:cac|nhung) )?cong cu (?:(?:toi|minh) )?da luu|(?:open|show)(?: me)? (?:my saved tools|the saved tools|(?:the )?tools i(?:'ve| have)? saved))$", "u",
+);
+
 /** How many tools a question offers. The rest are found by typing more of the name. */
 const MAX_TOOL_CHOICES = 50;
 
@@ -736,10 +758,15 @@ export function savedToolNamed(asked: string, targets: readonly SavedToolTarget[
 
 /** "Mở công cụ đã lưu <tên>", "open my saved tool <name>": the tool a sentence names, or `undefined` when it names none. */
 function matchSavedTool(text: string, targets: () => readonly SavedToolTarget[], locale: AppIntentLocale): AppIntentMatch | undefined {
-  const bare = normaliseIntentText(text).replace(/[.!?]+$/gu, "");
-  if (wholeSentenceMatch(bare) !== undefined) return undefined;
+  const said = normaliseIntentText(text).replace(/[.!?]+$/gu, "");
+  if (wholeSentenceMatch(said) !== undefined) return undefined;
+  const lead = ASKED_KINDLY.exec(said)?.[0] ?? "";
+  const bare = said.slice(lead.length).replace(SAID_KINDLY, "");
+  if (SAVE_THIS.test(bare)) return { kind: "intent", intent: { kind: "tools.save" } };
+  if (SHOW_SAVED.test(bare)) return { kind: "intent", intent: { kind: "tools.open" } };
   // The bare spelling has a word for every word that was typed, so the name is read from the words after the opening.
-  const words = text.trim().split(/\s+/u);
+  const first = lead === "" ? 0 : lead.trim().split(" ").length;
+  const words = text.trim().split(/\s+/u).slice(first, first + bare.split(" ").length);
   const after = (opener: string): string[] => words.slice(opener.trim().split(" ").length);
   const saved = SAVED_TOOL_OPENERS.find((candidate) => bare.startsWith(candidate));
   const plain = TOOL_OPENERS.find((candidate) => bare.startsWith(candidate));
@@ -905,8 +932,10 @@ function accountedFor(bareWords: readonly string[], target: ThemeTarget | undefi
  * unambiguous "chế độ tối" and "nền sáng" forms.
  */
 function colorSchemeOf(spokenWords: readonly string[], bareWords: readonly string[]): ColorScheme | undefined {
-  const dark = spokenWords.includes("tối") || containsAny(bareWords, ["dark", "che do toi", "nen toi"]);
-  const light = spokenWords.includes("sáng") || containsAny(bareWords, ["light", "che do sang", "nen sang"]);
+  // Typed without any marks, a sentence that ends on the word is as clear: nobody stops at "… giao dien toi" meaning "tôi".
+  const unmarked = spokenWords.join(" ") === bareWords.join(" ") ? bareWords.join(" ") : "";
+  const dark = spokenWords.includes("tối") || containsAny(bareWords, ["dark", "che do toi", "nen toi"]) || /(?:sang|giao dien) toi$/.test(unmarked);
+  const light = spokenWords.includes("sáng") || containsAny(bareWords, ["light", "che do sang", "nen sang"]) || /sang(?: giao dien)? sang$/.test(unmarked);
   const system = containsAny(bareWords, ["he thong", "system", "tu dong", "automatic"]);
   const named = [dark ? "dark" : undefined, light ? "light" : undefined, system ? "system" : undefined].filter(
     (scheme): scheme is ColorScheme => scheme !== undefined,
@@ -986,6 +1015,8 @@ export function matchAppIntent(
   if (lens !== undefined) return { kind: "intent", intent: lens };
   const savedTool = matchSavedTool(text, options?.savedToolTargets ?? (() => []), options?.locale ?? "vi");
   if (savedTool !== undefined) return savedTool;
+  const place = matchPlaceIntent(text, normaliseIntentText(text), settingsTabNamed);
+  if (place !== undefined) return { kind: "intent", intent: place };
   if (!isAppCommandShaped(text)) return undefined;
   const normalised = normaliseIntentText(text);
   const locale = options?.locale ?? "vi";
@@ -1024,7 +1055,11 @@ export function matchAppIntent(
     .filter((entry) => entry.wholeSentence !== true)
     .sort((a, b) => b.phrase.length - a.phrase.length)
     .find((entry) => normalised.includes(entry.phrase));
-  if (matched === undefined) return { kind: "refused", say: appIntentNotUnderstood(locale), unplaced: true };
+  if (matched === undefined) {
+    // It opened the way a command does and names nothing of the app's own: "đổi sang biểu đồ tròn" is work, and Clark's.
+    if (!namesTheApp(normalised)) return undefined;
+    return { kind: "refused", say: appIntentNotUnderstood(locale), unplaced: true };
+  }
   return { kind: "intent", intent: { kind: matched.kind } };
 }
 

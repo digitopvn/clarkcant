@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { crc32 } from "node:zlib";
 
-import { expect, test, type Browser, type Page } from "@playwright/test";
+import { expect, test, type Browser, type Locator, type Page } from "@playwright/test";
 
 import { speak } from "./canvas-bench.ts";
 import { openBench } from "./journeys/release-bench.ts";
@@ -473,6 +473,59 @@ test("a command to approve is there to its end, and the header within reach, on 
     await shoot(page, `narrow-${kind}`);
     await context.close();
   }
+});
+
+test("what a finger presses on the narrowest phone is a finger wide", async ({ browser }) => {
+  const home = await ownNode("fingers");
+  const { page } = await open(browser, home, "phone", { viewport: { width: 360, height: 640 }, screen: { width: 360, height: 640 } });
+  const tooSmall = (buttons: Locator): Promise<string[]> =>
+    buttons.evaluateAll((all) =>
+      all
+        // As laid out: a card still growing in as it appears is not a small one.
+        .map((one) => ({ name: one.getAttribute("aria-label") ?? one.textContent ?? "", wide: (one as HTMLElement).offsetWidth, high: (one as HTMLElement).offsetHeight }))
+        .filter(({ wide, high }) => wide > 0 && (wide < 44 || high < 44))
+        .map(({ name, wide, high }) => `${name.trim()} ${String(wide)}x${String(high)}`),
+    );
+  await expect(page.locator("[data-inbox-mark='empty']")).toBeVisible();
+  expect(await tooSmall(page.locator(".cc-header button")), "the header").toEqual([]);
+
+  await send(page, "chạy lệnh thử");
+  await expect(page.locator("[data-host-card='approval'] [data-approve]").last()).toBeVisible();
+  await expect(page.locator("[data-inbox-mark='waiting']")).toBeVisible({ timeout: 30_000 });
+  expect(await tooSmall(page.locator(".cc-header button")), "the header while something waits").toEqual([]);
+  expect(await tooSmall(page.locator("[data-role='assistant'] :is(summary, button)")), "an answer").toEqual([]);
+
+  await composer(page).fill("/");
+  await expect(page.locator("[data-reference-option]").first()).toBeVisible();
+  expect(await tooSmall(page.locator("[data-reference-option]")), "what is offered while typing").toEqual([]);
+  await composer(page).fill("");
+
+  await page.locator(".cc-header [data-settings]").tap();
+  await page.getByRole("tab").nth(1).tap();
+  await expect(page.locator("[data-model-save]")).toBeVisible();
+  expect(await tooSmall(page.locator("[role='tabpanel'] :is(button, summary)")), "a settings tab").toEqual([]);
+});
+
+test("on its side the phone keeps the line being written, and what Clark says while listening, on the screen", async ({ browser }) => {
+  const home = await ownNode("sideways");
+  const { page } = await open(browser, home, "phone");
+  const below = (locator: Locator): Promise<number> => locator.evaluate((one) => Math.round(one.getBoundingClientRect().bottom - innerHeight));
+
+  await send(page, SHORT);
+  await expect(page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  await composer(page).fill(["một", "hai", "ba", "bốn", "năm", "sáu"].join("\n"));
+  // What is left above an open keyboard.
+  await page.setViewportSize({ width: 740, height: 170 });
+  await expect.poll(() => below(composer(page)), { message: "the message box" }).toBeLessThanOrEqual(0);
+  await composer(page).fill("");
+
+  await page.setViewportSize({ width: 740, height: 360 });
+  await page.locator("button[data-voice-open='true']").tap();
+  const headline = page.locator(".cc-voice-headline");
+  await expect(headline).toBeVisible({ timeout: 20_000 });
+  const [words, controls] = await Promise.all([headline.boundingBox(), page.locator("[data-voice-end]").boundingBox()]);
+  expect((words?.y ?? 0) + (words?.height ?? 0), "the words stand above the buttons").toBeLessThanOrEqual(controls?.y ?? 0);
+  expect(await below(page.locator("[data-voice-end]")), "the button that ends it").toBeLessThanOrEqual(0);
 });
 
 test("with the node away the phone shows what it last saw and how old it is, and checks words written there before it sends them", async ({ browser }) => {

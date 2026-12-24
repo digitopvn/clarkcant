@@ -337,6 +337,17 @@ describe("consistent backup and restore (T69)", () => {
     closeDatabase(db);
   });
 
+  it("can be checked as often as wanted, because a check changes nothing", () => {
+    const db = openDatabase({ path: join(dir, "live.sqlite") });
+    migrate(db);
+    createBackup({ db, destination: join(dir, "snapshot"), now: () => AT });
+    closeDatabase(db);
+    const copied = readFileSync(join(dir, "snapshot", "backup.sqlite"));
+
+    for (let round = 0; round < 3; round += 1) expect(verifyBackup(join(dir, "snapshot")).problems).toEqual([]);
+    expect(readFileSync(join(dir, "snapshot", "backup.sqlite")).equals(copied)).toBe(true);
+  });
+
   it("detects a tampered backup file", () => {
     const db = openDatabase({ path: join(dir, "live.sqlite") });
     migrate(db);

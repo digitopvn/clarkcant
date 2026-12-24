@@ -11,6 +11,7 @@ import { DesktopContextSettings } from "./DesktopContextSettings.tsx";
 import { DeveloperSettings } from "./DeveloperSettings.tsx";
 import { DevicesVoiceSettings } from "./DevicesVoiceSettings.tsx";
 import { ExperienceSettings } from "./ExperienceSettings.tsx";
+import { BackupSettings } from "./BackupSettings.tsx";
 import { ChangelogSettings } from "./ChangelogSettings.tsx";
 import { ExtensionsSettings } from "./ExtensionsSettings.tsx";
 import { MapTilesSettings } from "./MapTilesSettings.tsx";
@@ -390,6 +391,7 @@ export function SettingsPanel({
             themeGalleryRequest={themeGalleryRequest}
           />
         )}
+        {tab === "experience" && <BackupSettings client={client} />}
         {tab === "experience" && <ChangelogSettings client={client} />}
         {tab === "ai" && <AiRoutingSettings client={client} prefs={prefs} facts={facts} />}
         {tab === "control" && (

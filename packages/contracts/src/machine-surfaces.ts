@@ -49,6 +49,9 @@ export function isPersonOnlyRoute(method: string, path: string): boolean {
   const [first, second, third, fourth, fifth, sixth] = segments;
   // Private comparisons and draft previews belong to the person.
   if (verb === "POST" && first === "tasks" && (third === "diff-status" || third === "selected-patch" || third === "review-selected-patch" || third === "readme-review" || third === "readme-preview" || third === "readme-undo") && segments.length === 3) return true;
+  // POST /tasks/:id/changes, /changes/bring and /changes/take-out: what of an agent's work goes into the person's own
+  // folder. An agent reaching this node through a relay could otherwise accept its own work.
+  if (first === "tasks" && third === "changes") return true;
   // PUT /preferences/<key> and POST /preferences/<key>/undo, for each setting that widens what Clark may do. An AI
   // client that could write the execution policy could answer, once and for all, every question it would be asked.
   if (first === "preferences" && isPersonOnlyPreference(second ?? "")) {

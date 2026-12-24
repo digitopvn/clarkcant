@@ -50,6 +50,23 @@ describe("finding something on a canvas", () => {
     expect(found("cái đó")).toEqual([]);
   });
 
+  it("does not take a person for a photo, nor what is written in a note for the kind of thing it is", () => {
+    const things = [
+      item("photo", { look: "image", name: "Mặt tiền quán", usedAt: "2026-12-01T10:00:00.000Z" }),
+      item("guests", { look: "note", title: "Khách mời", summary: "Anh Tuấn, chị Hà", usedAt: "2026-12-01T12:00:00.000Z" }),
+    ];
+    const found = (query: string) => recallSceneItems(query, things).map((match) => match.itemId);
+    for (const query of ["ảnh hồi nãy", "anh hoi nay", "cái ảnh lúc nãy", "ảnh"]) expect(found(query), query).toEqual(["photo"]);
+    expect(found("ghi chú Anh Tuấn")).toEqual(["guests"]);
+    expect(found("ghi chú có chị Hà")).toEqual(["guests"]);
+    expect(found("ghi chu anh tuan")[0]).toBe("guests");
+    expect(recallSettles("ghi chu anh tuan", recallSceneItems("ghi chu anh tuan", things))).toBe(true);
+    // Either way of placing the tone mark is the same word.
+    expect(recallSceneItems("báo giá Hòa Phát", [item("quote", { name: "Báo giá Hoà Phát" })])).toHaveLength(1);
+    // With nothing written that way, a mark that was heard wrong still finds what was meant.
+    expect(recallSceneItems("bảng lượng", [item("pay", { look: "table", name: "Bảng lương" })])).toHaveLength(1);
+  });
+
   it("does not take the article of an English sentence for a card", () => {
     const newer = [...scene, item("card", { look: "card", name: "Weather", usedAt: "2026-12-01T13:00:00.000Z" })];
     expect(recallSceneItems("the photo from before", newer).map((match) => match.itemId)).toEqual(["photo-b", "photo-a"]);

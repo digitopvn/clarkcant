@@ -56,6 +56,8 @@ export interface BlockActionsDeps {
   t: (key: MessageKey) => string;
   /** Opens the inbox on one waiting item: where an install the execution policy asked about is decided. */
   openInbox?: (target: string) => void;
+  /** Opens Settings where a model is added: the way on from a reply that had no model to write it. */
+  openModelSettings?: () => void;
   /** Opens another conversation, as the inbox does: a command card's `Open`. */
   openConversation?: (conversationId: string) => void;
   /** Starts a new conversation and keeps this one, as `/new` does. */
@@ -594,6 +596,7 @@ export function useBlockActions({
   send,
   t,
   openInbox,
+  openModelSettings,
   openConversation,
   newConversation,
 }: BlockActionsDeps): BlockActions {
@@ -1027,10 +1030,10 @@ export function useBlockActions({
     () => ({
       ...(addFiles && chips && conversationId && timeline?.conversationId === conversationId ? {
         websitePreview: {
-          conversationId, addFiles, chips,
+          conversationId, addFiles, chips, replying,
+          sendWithFiles: (text) => send(text, { references: [], withFiles: true }),
           ...(websiteReviews && {
             reviews: websiteReviews,
-            replying,
             retake: (text, list) => send(text, { references: [], readWebsiteReview: () => websiteReviews.capture(list)?.review }),
           }),
           async read(taskId, binding, signal) {
@@ -1085,6 +1088,15 @@ export function useBlockActions({
             preview: (taskId, request, signal, options) => request.binding.conversationId === conversationId
               ? client.previewSelectedPatch(taskId, request, signal, options)
               : Promise.resolve({ status: "unavailable" }),
+            changes: {
+              read: (taskId, binding, signal) => binding.conversationId === conversationId
+                ? client.readAgentChanges(taskId, binding, signal) : Promise.resolve({ status: "unavailable" }),
+              bring: (taskId, request) => request.binding.conversationId === conversationId
+                ? client.bringAgentChanges(taskId, request) : Promise.resolve({ status: "unavailable" }),
+              takeOut: (taskId, binding) => binding.conversationId === conversationId
+                ? client.takeOutAgentChanges(taskId, binding) : Promise.resolve({ status: "unavailable" }),
+              refresh: () => refreshTimeline?.(),
+            },
             review: {
               start: (taskId, request) => request.binding.conversationId === conversationId
                 ? client.reviewSelectedPatch(taskId, request)
@@ -1119,6 +1131,7 @@ export function useBlockActions({
       onInstallPackage: installPackage,
       packageInstall,
       ...(openInbox === undefined ? {} : { onOpenInbox: openInbox }),
+      ...(openModelSettings === undefined ? {} : { onOpenModelSettings: openModelSettings }),
       // The card's own search again, sent the way a typed request is, so the agent lists the files as they are now.
       onSearchAgain: ({ query }) => void send(t("blocks.marketplace.searchAgainMessage").replace("{query}", query)),
       onControlTakeover: ({ sessionId }) => changeBrowserSession(sessionId, "takeover"),
@@ -1181,6 +1194,7 @@ export function useBlockActions({
       openArtifact,
       openCardIds,
       openInbox,
+      openModelSettings,
       packageInstall,
       questionDraft,
       questionPendingId,

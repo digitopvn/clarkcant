@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 
 import { type Database, openDatabase, oneRow, allRows } from "./db.ts";
@@ -34,10 +34,27 @@ export interface BackupManifest {
   vaultKeyBackedUpSeparately: true;
 }
 
+/** Read in pieces: a database can be larger than what fits in one buffer. */
+export function digestOfFile(path: string): string {
+  const hash = createHash("sha256");
+  const piece = Buffer.allocUnsafe(1 << 20);
+  const file = openSync(path, "r");
+  try {
+    for (let read = readSync(file, piece); read > 0; read = readSync(file, piece)) hash.update(piece.subarray(0, read));
+  } finally {
+    closeSync(file);
+  }
+  return `sha256:${hash.digest("hex")}`;
+}
+
+/**
+ * Virtual tables are left out: what they hold is in ordinary tables beside them, and reading one needs the extension that
+ * made it, which only the node loads.
+ */
 function sortedTables(db: Database): string[] {
   const rows = allRows<{ name: string }>(
     db,
-    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+    "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND sql NOT LIKE 'CREATE VIRTUAL %' ORDER BY name",
   );
   return rows.map((row) => row.name);
 }
@@ -73,16 +90,24 @@ export function createBackup(options: CreateBackupOptions): BackupManifest {
   // The path is a bound value here, so a directory name with quotes is safe.
   db.prepare("VACUUM INTO ?").run(databasePath);
 
-  const bytes = statSync(databasePath).size;
-  const digest = `sha256:${createHash("sha256").update(readFileSync(databasePath)).digest("hex")}`;
-  const schemaVersion = currentSchemaVersion(db);
+  // Counted in the copy, never in `db`: another process may have written to that since the snapshot was taken, and a sound
+  // copy would be refused later for the rows it cannot have.
+  const copy = openDatabase({ path: databasePath, enableWal: false });
+  let schemaVersion: number;
+  let counts: Record<string, number>;
+  try {
+    schemaVersion = currentSchemaVersion(copy);
+    counts = tableCounts(copy);
+  } finally {
+    copy.close();
+  }
 
   const manifest: BackupManifest = {
     createdAt: options.now(),
     schemaVersion,
-    digest,
-    bytes,
-    tableCounts: tableCounts(db),
+    digest: digestOfFile(databasePath),
+    bytes: statSync(databasePath).size,
+    tableCounts: counts,
     migrations: MIGRATIONS.filter((migration) => migration.version <= schemaVersion).map(
       (migration) => `${migration.version}:${migration.name}`,
     ),
@@ -130,7 +155,7 @@ export function verifyBackup(destination: string): BackupVerification {
    */
   let actualDigest: string;
   try {
-    actualDigest = `sha256:${createHash("sha256").update(readFileSync(databasePath)).digest("hex")}`;
+    actualDigest = digestOfFile(databasePath);
   } catch (cause) {
     const detail = cause instanceof Error ? cause.message : String(cause);
     return {
@@ -151,10 +176,13 @@ export function verifyBackup(destination: string): BackupVerification {
    * this function to report rather than throw on: the caller is deciding whether to restore from it, and an
    * exception here aborts that decision instead of telling the operator the backup is unusable. One byte corrupted
    * in the middle of a page is enough to reach this — which is what a backup truncated by a full disk looks like.
+   *
+   * Without WAL, because turning it on writes to the file: the first check would change the copy it vouches for, and every
+   * later one would call it damaged.
    */
   let db: ReturnType<typeof openDatabase>;
   try {
-    db = openDatabase({ path: databasePath });
+    db = openDatabase({ path: databasePath, enableWal: false });
   } catch (cause) {
     problems.push(
       `the backup could not be opened as a SQLite database: ${cause instanceof Error ? cause.message : String(cause)}`,

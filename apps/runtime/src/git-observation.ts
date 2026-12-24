@@ -8,7 +8,7 @@ import {
 } from "@clarkcant/contracts";
 import { decideExecution, executionIntentOf, readExecutionPolicy } from "@clarkcant/core";
 import { checkSelectedFileDiff, checkWholeDiff, compareReviewedPatches, managedRepositoryId } from "@clarkcant/project-work";
-import { allRows, getTask, parseJson } from "@clarkcant/storage";
+import { allRows, codingAgentRunForTask, getTask, parseJson } from "@clarkcant/storage";
 
 import { codingAgentOf, validCodingAgentTask } from "./coding-agents/task-scope.ts";
 import { ownerHostText } from "./host-text.ts";
@@ -76,7 +76,8 @@ export function gitObservationCard(services: Services, task: TaskRecord, convers
   if (!run) return;
   const copy = ownerHostText(services.runtime).tasks;
   const usage = readWorkerUsage(services.runtime.db, conversationId, run.record);
-  const summary = usage ? `${copy.gitSummary} ${copy.gitWorkerUsage(usage.tokens, usage.estimatedCostUsd)}` : copy.gitSummary;
+  const agent = codingAgentOf(task) && codingAgentRunForTask(services.runtime.db, task.taskId)?.runtimeName;
+  const summary = usage ? `${copy.gitSummary} ${copy.gitWorkerUsage(usage.tokens, usage.estimatedCostUsd, agent)}` : copy.gitSummary;
   return taskSummaryCardSchema.safeParse({
     type: "task-summary-card", owner: "host", taskId: task.taskId, cardId: run.record.runId,
     goal: copy.gitTitle, summary, changes: [], gitObservations: run.bindings,
@@ -130,7 +131,7 @@ function authorizedRepository(services: Services, taskId: string, binding: GitOb
 
 /** A comparison is a point-in-time read. It never grants review, approval or permission to merge. */
 export async function checkGitObservation(
-  services: Services, taskId: string, binding: GitObservationBinding, includeSelectedPatch = false,
+  services: Services, taskId: string, binding: GitObservationBinding, includeSelectedPatch = false, canBringIn?: () => boolean,
 ): Promise<GitObservationResponse> {
   const unavailable = { status: "unavailable" } as const;
   try {
@@ -149,6 +150,7 @@ export async function checkGitObservation(
       status: result.status, headSha: result.live.ref.slice(prefix.length),
       digest: result.live.digest, observedAt: result.live.observedAt,
       ...(includeSelectedPatch && repo.selected ? { canPreviewPatch: true } : {}),
+      ...(repo.selected && canBringIn?.() === true ? { canBringIn: true } : {}),
     });
   } catch {
     return unavailable;

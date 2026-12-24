@@ -30,23 +30,23 @@
     },
     {
       "path": "browser-computer-use.md",
-      "bytes": 56991,
-      "sha256": "577823e5e8d4e2ecb0f462a50b02c97f9ab0071523db1d057660565121fc92a0"
+      "bytes": 58326,
+      "sha256": "ca07b6ef0c6b7fd0dfd602fd1aae1c91ab7c4bfd547e946c79fb0b79614f5a45"
     },
     {
       "path": "browser-computer-use.vi.md",
-      "bytes": 72155,
-      "sha256": "9e7a4da8c3cda1663a21cd6393222c10b6e502c4265fd1ff521f6ba087361791"
+      "bytes": 73889,
+      "sha256": "1d119d573ee7cd8837282f4211012777a1a95f5bdb1774e20d2cb5660b6a7af1"
     },
     {
       "path": "distributed-runtime.md",
-      "bytes": 49904,
-      "sha256": "a7570b9b3e05ffde51c3603de1d5e1ec807d1980e6402e7e0c05a9d9f02859fe"
+      "bytes": 50079,
+      "sha256": "76c71a7cb2c75f63c43c4a3e21abe56cb6ce2e4c003f3d79e7430917b03fc325"
     },
     {
       "path": "distributed-runtime.vi.md",
-      "bytes": 60146,
-      "sha256": "d918a1bdfb882b80afaed84d0ccd715270cc331f7ed566dcf837e4df5899f2dc"
+      "bytes": 60370,
+      "sha256": "9e2c7937b459a75b02a2cbf15dac28c1b0c23ea7cb8d0b6fb29891e3eebcb17a"
     },
     {
       "path": "examples/README.md",
@@ -100,13 +100,13 @@
     },
     {
       "path": "platform-smoke.md",
-      "bytes": 19386,
-      "sha256": "af117213c11f2f028fb381c6a6047e2e3a6b5c505bb67164410dff1b694a56cb"
+      "bytes": 19494,
+      "sha256": "cebd2be21e442fae1c248ccdc4adc8d029f51f3297c70802612a792d0ba1dbb4"
     },
     {
       "path": "platform-smoke.vi.md",
-      "bytes": 23644,
-      "sha256": "0570dc21ed322a46f03c19c0efdcdce4bc2341fa67b339e4d97b02abe750632e"
+      "bytes": 23768,
+      "sha256": "acd5f35c43f211e2e4bdf8940907b3b1d078603a19c722637cd31bdbebc3e0ac"
     },
     {
       "path": "research-and-decisions.md",
@@ -130,33 +130,33 @@
     },
     {
       "path": "system-architecture.md",
-      "bytes": 195592,
-      "sha256": "6b14b95c2c662684635dc985cf241961efc3a1190ac725a4f22bf66ddebd1b4e"
+      "bytes": 198467,
+      "sha256": "dc3db793ab4261633499a1e700618f6705114f42a8122bf9e1216e4ec5037a4b"
     },
     {
       "path": "system-architecture.vi.md",
-      "bytes": 238129,
-      "sha256": "5d01199b847c17a7286bebbd3e95990c4344043a8ace19de382d3ad779c09bb8"
+      "bytes": 241767,
+      "sha256": "ef1f9de9c1a5d94f3ca87d2665a8abbdb37ef70c80cf88b3c89875a213e99aa9"
     },
     {
       "path": "widget-development.md",
-      "bytes": 343001,
-      "sha256": "06e7e71a0c0a4bb1f64638864163e3792f28eaebf84f61b14789266791326c08"
+      "bytes": 343770,
+      "sha256": "86602e4f331e6622d93dea8bef56ce0a90bf183fc12cf2b66f7c25e612c307b5"
     },
     {
       "path": "widget-development.vi.md",
-      "bytes": 416990,
-      "sha256": "872f6e95dc001b6844cad648d8ca537c2dd58ba2649457af9e8de5098eb9d6eb"
+      "bytes": 418022,
+      "sha256": "ca662423167d717081f9e190712c48ce117305b65f97a536e0c8603d0a3ffd40"
     },
     {
       "path": "widgets-and-extensions.md",
-      "bytes": 83322,
-      "sha256": "d77174178bbcf5a9c8bd63995048273813f7ee3f8c6bb525965bb971e34f9174"
+      "bytes": 83697,
+      "sha256": "376d1701a7dc7bdc20c51998fc9107e5f7e8d5493d9efd4e8fbf8b1f51feb243"
     },
     {
       "path": "widgets-and-extensions.vi.md",
-      "bytes": 95406,
-      "sha256": "ff7a7823b6e7c9bdc68ed9d3be32a19b870eddbf7aa16988c66e07b2149bb266"
+      "bytes": 95844,
+      "sha256": "ffcd4614c58a51a1dfc98354c5faf0285920cab7029555fff98fa1a848559f8a"
     },
     {
       "path": "mini-app/jev-configuration.md",
@@ -170,13 +170,13 @@
     },
     {
       "path": "voice-live-provider.md",
-      "bytes": 28497,
-      "sha256": "e6445d55cb50c92fb7492a30b736963ef9f898fdcb4a883df230afe96178e6de"
+      "bytes": 28895,
+      "sha256": "d193399b88802cebc89559e2c88d5dde37eba63267fdec093f1ce8f07a0cd08d"
     },
     {
       "path": "voice-live-provider.vi.md",
-      "bytes": 37349,
-      "sha256": "0a48cf956056cab6eb9189a8d7a490c9f16f931f01e37bf2e6f07b6c6384a9e8"
+      "bytes": 37819,
+      "sha256": "bde56a305dc9514347ed6cd47d52bbb3de4334ad2da1816218e0b9d4fb381071"
     }
   ]
 }

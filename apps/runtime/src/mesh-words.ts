@@ -19,7 +19,7 @@ export function foldWords(text: string): string {
 
 /** Words that say "a machine" and nothing about which. */
 const ANY_MACHINE = new Set(
-  "may tinh tram con cai cua toi ban minh tren o ben kia khac do nay machine computer node box the my our your on at that this other one a pc".split(" "),
+  "may tinh tram con cai cua toi ban minh tren o ben kia khac do nay machine computer node box station the my our your on at that this other one a pc".split(" "),
 );
 
 /** The parts of a name that tell one machine from another. */
@@ -89,8 +89,20 @@ export function namesMachine(text: string, machine: NamedMachine, machines: read
   });
 }
 
+/** Any machine at all, called by what it is: "máy đã ghép", "my other devices". */
+const A_MACHINE = /\s(?:may|may tinh|may chu|thiet bi|laptop|macbook|pc|mac|machines?|computers?|devices?|workstations?|servers?|paired|ghep)\s/u;
+
+/**
+ * Whether a text may be about a machine this node is paired with. Said loosely on purpose: it decides what Clark is
+ * offered to answer with, never what is done, and a node paired with none has nothing to say about them.
+ */
+export function speaksOfAMachine(text: string, machines: readonly NamedMachine[]): boolean {
+  const others = machines.filter((machine) => !machine.here);
+  return others.length > 0 && (A_MACHINE.test(` ${foldWords(text)} `) || others.some((machine) => namesMachine(text, machine, machines)));
+}
+
 const PLACE = /(?<= )(?:tren|o|sang|qua|bang|dung|on|onto|at|using) (?=\S)/gu;
-const NOUN = "(?:may tinh|may|laptop|pc|mac|machine|computer|server|box)";
+const NOUN = "(?:may tinh|may|tram|laptop|macbook|pc|mac|machine|computer|workstation|station|server|box)";
 /** "Machine learning" and "máy học" are a subject, and not a machine. */
 const MACHINE = `${NOUN}(?! (?:learning|translation|vision|hoc)(?: |$))`;
 const MACHINE_FIRST = new RegExp(`^(?:(?:cai|con|chiec|the|my|our|this|other) )*${MACHINE} `, "u");
@@ -111,6 +123,12 @@ const namedAsServer = (place: string, machines: readonly NamedMachine[], project
     return name !== "" && new RegExp(`^(?:(?:the|my|our|con|cai) )*(?:${names.join("|")})${NO_MORE_OF_IT}`, "u").test(place) &&
       !projects.some((project) => [name, ...names].includes(foldWords(project)));
   }));
+/** "Nhờ Studio chạy", "let the GPU box run it", "send this to the Mac Studio": the machine as the one that is given the work. */
+const GIVEN_TO = /(?<= )(?:nho|keu|bao|giao|cho|de|dung tam|let|have|ask|get|tell|can|could|use|to) (?=\S)/gu;
+/** After "use" or "to" a name must end there: "use the Studio preset" speaks of a preset. */
+const NAME_ENDS = new RegExp(`^(?: (?:to|for|as|chay|lam|render|xu ly|build|test)(?: |$)|${NO_MORE_OF_IT})`, "u");
+/** "Mac Studio chạy test giùm tôi": its name first, then what it is to do, and not a question about what it does. */
+const DOES = /^(?:oi )?(?:chay|lam|xu ly|render|build|giup|lo) (?!xong|toi dau|den dau|sao|the nao|chua|on khong|gi )(?!.* (?:chua|khong|a|ha|sao) $)/u;
 /** Folding leaves the "s" of "Duy's laptop" and "the studio's machine" as a word of its own. */
 const withoutOwner = (folded: string): string => folded.replace(/(?<=\S) s(?= |$)/gu, "");
 const NOT_THERE = / (?:dung|khong|don t|do not|not|never|except|tru)(?: \S+){0,3} $/u;
@@ -123,14 +141,19 @@ const NOT_THERE = / (?:dung|khong|don t|do not|not|never|except|tru)(?: \S+){0,3
  */
 export function machinesGivenAsPlace(text: string, machines: readonly NamedMachine[], projects: readonly string[]): NamedMachine[] {
   const given = new Set<NamedMachine>();
+  const wholly = (name: string): NamedMachine[] =>
+    machines.filter((machine) => [machine.label, machine.called ?? machine.label].map((label) => withoutOwner(foldWords(label))).some((label) => label === name || tellingWords(label).join(" ") === name));
   for (const clause of text.split(/[,;:!?\n]+|\.\s/u)) {
     const said = ` ${foldWords(clause)} `;
     // Without its marks "dùng" (use) reads as "đừng" (do not).
     const marked = clause.normalize("NFC").toLowerCase();
     const uses = marked.includes("dùng") && !marked.includes("đừng");
+    const ruledOut = (index: number): boolean => {
+      const before = NOT_THERE.exec(said.slice(0, index))?.[0].trimStart();
+      return before !== undefined && !(uses && before.startsWith("dung "));
+    };
     for (const place of said.matchAll(PLACE)) {
-      const before = NOT_THERE.exec(said.slice(0, place.index))?.[0].trimStart();
-      if (before !== undefined && !(uses && before.startsWith("dung "))) continue;
+      if (ruledOut(place.index)) continue;
       const after = withoutOwner(said.slice(place.index + place[0].length).trimEnd()).replace(STANDS_IN, "$1 ");
       const words = after.split(" ");
       const noun = MACHINE_FIRST.test(`${after} `) || (/^(?:o|tren|at) $/u.test(place[0]) && MACHINE_BEFORE.test(said.slice(0, place.index)));
@@ -138,10 +161,29 @@ export function machinesGivenAsPlace(text: string, machines: readonly NamedMachi
       let match: NamedMachine[] = [];
       for (let length = Math.min(words.length, 8); length > 0 && match.length === 0; length -= 1) {
         const name = words.slice(0, length).join(" ");
-        const whole = machines.filter((machine) => [machine.label, machine.called ?? machine.label].map((label) => withoutOwner(foldWords(label))).some((label) => label === name || tellingWords(label).join(" ") === name));
+        const whole = wholly(name);
         match = whole.length > 0 || !(noun || length === named) ? whole : found(machineNamed(name, machines));
       }
       for (const machine of match.length > 0 ? match : namedAsServer(after, machines, projects)) given.add(machine);
+    }
+    for (const giving of said.matchAll(GIVEN_TO)) {
+      if (ruledOut(giving.index)) continue;
+      const words = withoutOwner(said.slice(giving.index + giving[0].length).trimEnd()).replace(STANDS_IN, "$1 ").split(" ");
+      const bare = /^(?:the|my|our|this|con|cai|chiec)$/u.test(words[0] ?? "") ? words.slice(1) : words;
+      const beside = MACHINE_FIRST.test(`${words.join(" ")} `) ? 8 : (MACHINE_LAST.exec(words.join(" "))?.[0].split(" ").length ?? 0);
+      const ends = (rest: readonly string[]): boolean => !/^(?:use|to) $/u.test(giving[0]) || NAME_ENDS.test(rest.length === 0 ? "" : ` ${rest.join(" ")}`);
+      let match: NamedMachine[] = [];
+      for (let length = Math.min(words.length, 8); length > 0 && match.length === 0; length -= 1) {
+        if (length <= bare.length && ends(bare.slice(length))) match = wholly(bare.slice(0, length).join(" "));
+        const name = words.slice(0, length).join(" ");
+        // By part of a name, only when that part tells it from the others: "let the machine rest" names none.
+        if (match.length === 0 && length <= beside && tellingWords(name).length > 0 && ends(words.slice(length))) match = found(machineNamed(name, machines));
+      }
+      for (const machine of match) given.add(machine);
+    }
+    for (const machine of machines) {
+      const name = foldWords(machine.called ?? machine.label);
+      if (name !== "" && (said === ` ${name} oi ` || (said.startsWith(` ${name} `) && DOES.test(said.slice(name.length + 2))))) given.add(machine);
     }
   }
   return [...given];
@@ -151,46 +193,106 @@ const found = (match: MachineMatch): NamedMachine[] => (match.kind === "one" ? [
 
 /** Whether a text asks for something to be stopped. "dừng" typed without its mark is "dùng" (use) unless what follows says so. */
 export function asksToStop(text: string): boolean {
-  const said = ` ${text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
-  return / (?:dừng|ngừng|ngưng|hủy|huỷ|stop|cancel|abort|kill) | (?:dung|ngung|huy) (?:viec|lai|no|cai|het|lenh) /u.test(said);
+  const said = ` ${text.normalize("NFC").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `
+    // "Đừng dừng nó", "don't stop it": the opposite.
+    .replace(/ (?:đừng|không|khỏi|chưa|don t|dont|do not|never|not)(?: (?:có|cần|phải|nên|được|muốn|have to|need to|want to))* (?:dừng|ngừng|ngưng|hủy|huỷ|tắt|stop|cancel|abort|kill)(?= )/gu, " ");
+  return / (?:thôi khỏi|khỏi (?:chạy|làm|render|cần)|tắt (?:việc|nó|cái|hết|lệnh)|call it off|never mind|nevermind) | (?:dừng|ngừng|ngưng|hủy|huỷ|stop|cancel|abort|kill) | (?:dung|ngung|huy) (?:viec|lai|no|cai|het|lenh) /u.test(said);
 }
 
-const SEND_VI = "(?:gui|dua|chuyen|day|copy|sao chep|chep|up|upload|tai|dang|chia se|mang)";
+/**
+ * A text for the rules below: folded, with the words that only their marks tell apart kept apart. "Dùng" (use) is not
+ * "đừng" (do not), "rời" (leave) not "rồi" (already), "ảnh" (picture) not "anh" (you).
+ */
+const foldApart = (text: string): string => {
+  const apart: Record<string, string> = { dùng: "xai", đúng: "phai", chớ: "đừng", chị: "ba", rời: "ra khoi", rồi: "xong", ảnh: "hinh", đang: "hien", tại: "o" };
+  return foldWords(text.normalize("NFC").toLowerCase().replace(/\p{L}+/gu, (word) => (Object.hasOwn(apart, word) ? apart[word]! : word)));
+};
+
+const COMPUTER = "(?:may tinh|may|laptop|pc)";
+const COMPUTER_EN = "(?:machine|laptop|computer|mac|pc|device)";
+/** Typed without its mark, "dùng máy GPU" reads as "đừng": what is forbidden is an act, and not a machine. */
+const NO_VI = `(?:dung(?! (?:${COMPUTER}|mac|con|cai|server|gpu)\\b)|khong(?! (?:the|biet|hieu|nho|thay|ro)\\b)|khoi|cam|chang|chua)`;
+const NO_EN = "(?:don t|dont|do not|never|without|not|no)";
+/** "Không gửi được" says that sending failed. */
+const SEND_VI = "(?:gui|dua|chuyen|day|copy|sao chep|chep|up|upload|tai|dang|chia se|mang)(?! (?:duoc|nhap|ky|xuat)\\b)";
 const SEND_EN = "(?:send|sending|upload|uploading|copy|copying|move|moving|push|pushing|share|sharing|let|transfer|transferring)";
-const AWAY_VI = "(?:ra khoi|ra ngoai|ra may|khoi may|khoi laptop|sang may|len may|len cloud|len mang|di dau|di noi khac|cho may khac)";
-const AWAY_EN = "(?:off|outside|out of|away|anywhere|elsewhere|to (?:another|other|any other|the other|any) (?:machine|machines|computer|laptop|server|device|node)|to the cloud|to a cloud)";
-const HERE_VI = "(?:tren|o|lai|trong) (?:may|laptop|may tinh|pc) nay";
-const HERE_EN = "(?:on|in) (?:this|my) (?:machine|laptop|computer|mac|pc|device)";
+/** What is sent, up to where: a letter or a message to someone is not a file of theirs. */
+const SENT = "(?:(?! (?:mail|email|emails|thu|tin|loi|message|messages|text|texts|invite|invites|reply)\\b) \\w+){0,8}";
+const CLOUD_VI = "(?:cloud|dam may|(?:len|ra|qua|vao|sang) (?:mang|internet))";
+const AWAY_VI = `(?:ra khoi|ra ngoai|ra may|khoi may|khoi laptop|(?:sang|len) may(?! (?:anh|hinh|chieu)\\b)|di dau|len dau|sang dau|di noi khac|cho (?:bat ky |bat cu )?ai|cho nguoi (?:khac|ngoai|la)|cho may khac)`;
+const AWAY_EN = "(?:off|outside|out of|away|anywhere|elsewhere|(?:to|with) (?:anyone|anybody|others|other people)|to (?:another|other|any other|the other|any) (?:machine|machines|computer|laptop|server|device|node))";
+const HERE_VI = `(?:tren|o|lai|trong|tai) ${COMPUTER} nay`;
+const HERE_EN = `(?:on|in) (?:this|my) ${COMPUTER_EN}`;
+const FILES_VI = "(?:(?:cai|may|nhung|cac|tam|buc|doan|bat ky|bat cu|tat ca|toan bo|bo) )*(?:file|tep|tap tin|video|clip|hinh|tai lieu|ma nguon|du lieu|gi)";
+const FILES_EN = "(?:(?:the|this|that|these|those|my|our|any|all|of) )*(?:files?|videos?|clips?|footage|photos?|pictures?|images?|documents?|data|source)";
 
 /** "Đừng gửi mã nguồn ra khỏi máy này", "don't send source off this laptop", "giữ mọi thứ trên máy này". */
 const KEEP = [
-  new RegExp(`\\b(?:dung|khong|cam|cho|chua)\\b(?: \\w+){0,4} ${SEND_VI}\\b(?: \\w+){0,8} ${AWAY_VI}\\b`, "u"),
-  new RegExp(`\\bgiu\\b(?: \\w+){0,8} ${HERE_VI}\\b`, "u"),
-  /\bkhong (?:duoc )?(?:roi|ra) khoi (?:may|laptop|may tinh|pc) nay\b/u,
-  new RegExp(`\\b(?:don t|dont|do not|never|without|not|no)\\b(?: \\w+){0,4} ${SEND_EN}\\b(?: \\w+){0,8} ${AWAY_EN}\\b`, "u"),
-  new RegExp(`\\bkeep\\b(?: \\w+){0,8} ${HERE_EN}\\b`, "u"),
+  new RegExp(`\\b${NO_VI}(?: \\w+){0,4} ${SEND_VI}${SENT} ${AWAY_VI}\\b`, "u"),
+  new RegExp(`\\b(?:dung|cam|khoi|khong (?:duoc|can|nen|cho|cho phep))(?: \\w+){0,2} (?:gui|dua|chia se)(?! duoc\\b) ${FILES_VI}\\b`, "u"),
+  /\b(?:khong|dung|cam)(?: \w+){0,2} (?:de|cho) (?:bat ky |bat cu )?ai (?:khac )?(?:xem|coi|doc|thay)\b/u,
+  new RegExp(`(?<!\\b(?:khong|dung|khoi|chang)(?: \\w+)? )\\bgiu\\b(?: \\w+){0,8} ${HERE_VI}\\b`, "u"),
+  new RegExp(`\\bgiu (?:lai )?${FILES_VI}\\b(?: \\w+){0,3} (?:o|tai|lai) day\\b`, "u"),
+  new RegExp(`\\b(?:khong|dung|cam|chang)\\b(?: \\w+){0,5} (?:ra|roi) khoi (?:khoi )?(?:${COMPUTER}|nha|day)\\b`, "u"),
+  // "Chỉ xử lý trên máy này", "video này để ở máy này thôi".
+  new RegExp(`\\bchi (?:xu ly|chay|lam|luu|giu|de|xai|dung|render|doc|mo|o)\\b(?: \\w+){0,5} (?:${HERE_VI}|noi bo)\\b`, "u"),
+  new RegExp(`\\b${HERE_VI} (?:thoi|khong thoi)\\b`, "u"),
+  new RegExp(`\\b${NO_EN}\\b(?: \\w+){0,4} ${SEND_EN}\\b${SENT} ${AWAY_EN}\\b`, "u"),
+  new RegExp(`\\b${NO_EN}\\b(?: \\w+){0,2} (?:send|sending|share|sharing) ${FILES_EN}\\b`, "u"),
+  new RegExp(`(?<!\\b(?:don t|dont|do not|never|not)(?: \\w+)? )\\bkeep\\b(?: \\w+){0,8} ${HERE_EN}\\b`, "u"),
+  new RegExp(`\\bkeep(?: (?:\\w+ ){1,5}(?:local|locally)(?! to\\b)| ${FILES_EN} here)\\b`, "u"),
+  new RegExp(`\\b(?:stays?|remains?)(?: \\w+){0,2} (?:local|${HERE_EN})\\b|\\b${FILES_EN} (?:stays?|remains?) here\\b`, "u"),
+  new RegExp(`\\bonly (?:(?:run|process|do|keep|render|store|handle)(?: \\w+){0,3} )?(?:locally|${HERE_EN})\\b|\\b(?:locally|local|${HERE_EN}) only\\b`, "u"),
   /\b(?:must not|mustn t|may not|can t|cannot|should not|shouldn t|don t let \w+(?: \w+){0,4}|never|nothing|not) (?:\w+ )?leaves? (?:this|my) (?:machine|laptop|computer|mac|pc|device)\b/u,
+  new RegExp(`\\b(?:don t|dont|do not|never) (?:let|want)(?: \\w+){1,6} (?:leave|leaving) (?:this|my|our|the) (?:${COMPUTER_EN}|house|home|office|building|network)\\b`, "u"),
 ];
+
+/** No cloud service: "đừng gửi lên đám mây", "don't upload it", "không dùng cloud". Their own machines are not one. */
+const NO_CLOUD = [
+  new RegExp(`\\b${NO_VI}(?: \\w+){0,4} ${SEND_VI}${SENT} ${CLOUD_VI}\\b`, "u"),
+  new RegExp(`\\b${NO_VI}(?: \\w+){0,2} (?:up|upload)(?! duoc\\b)\\b`, "u"),
+  new RegExp(`\\b(?:khong|dung|khoi|cam|chang)(?: \\w+){0,3} (?:xai|dung|su dung|qua|len|nho|bang) (?:\\w+ ){0,2}(?:cloud|dam may)\\b`, "u"),
+  new RegExp(`\\b${NO_EN}\\b(?: \\w+){0,4} ${SEND_EN}\\b${SENT} (?:to (?:the |a |any )?cloud|online|to the (?:internet|web))\\b`, "u"),
+  new RegExp(`\\b${NO_EN}\\b(?: \\w+){0,2} upload(?:ing)?\\b`, "u"),
+  /\b(?:don t|dont|do not|never|without|not)(?: \w+){0,2} (?:use|using|through|via) (?:\w+ ){0,2}cloud\b/u,
+  new RegExp(`\\b(?:khong|dung|cam)(?: \\w+){0,2} (?:muon|de|duoc|cho)(?: \\w+){1,6} ${CLOUD_VI}\\b`, "u"),
+  /\b(?:never|not)(?: \w+){0,2} (?:get|gets|be) (?:uploaded|shared|sent (?:out|online))\b|\bnothing (?:\w+ ){0,3}(?:online|to the (?:cloud|internet|web))\b/u,
+  // "Làm offline thôi", "offline only", "keep my files private".
+  /\b(?:lam|xu ly|chay|giu|run|work|process|keep|do)(?: \w+){0,3} offline\b|\boffline (?:thoi|only)\b|\bnoi bo thoi\b/u,
+  /\bkeep(?: \w+){1,5} (?:private|confidential)\b|\bgiu(?: \w+){0,5} (?:rieng tu|bi mat|kin)\b/u,
+  /\bno cloud(?: (?:for|please|services?|uploads?|storage|at all)\b|$)/u,
+];
+
+/** "Sao không gửi được?", "why didn't you send it?" ask about what happened. */
+const ASKS_WHY = /^(?:(?:ma|the|vay) )?(?:sao|tai sao|vi sao|why|how come)\b/u;
 
 /** Taking it back: "giờ gửi được rồi", "you can send it now". */
 const RELEASE = [
   new RegExp(`\\b(?:co the|duoc phep|cho phep|cu)\\b(?: \\w+){0,2} ${SEND_VI}\\b`, "u"),
-  new RegExp(`\\b${SEND_VI}\\b(?: \\w+){0,6} (?:duoc roi|cung duoc|thoai mai)\\b`, "u"),
+  /\b(?:gui|dua|chuyen|day|copy|sao chep|chep|up|upload|tai|dang|chia se|mang)(?: \w+){0,6} (?:duoc (?:xong|roi)|cung duoc|thoai mai)\b/u,
   /\b(?:you (?:can|may)(?: now)?|it s (?:ok|okay|fine) to|go ahead and|feel free to) (?:send|upload|copy|share|move|push)\b/u,
 ];
+const FORBIDS = new RegExp(`\\b(?:${NO_VI}|${NO_EN})\\b`, "u");
+const SENDS = new RegExp(`\\b(?:${SEND_VI}|send|upload|copy|move|share|transfer)\\b`, "u");
 
 /**
  * Whether the person asked that their files stay on this machine, as their words stand now: what they said last about
  * it counts. `messages` are theirs, oldest first. A sentence that both allows and forbids forbids.
+ *
+ * A machine of theirs is no cloud service. One they named for the work may have the files when the cloud is all they
+ * ruled out, and one they send the files to by name has them whatever they said before.
  */
-export function keepsFilesHere(messages: readonly string[]): boolean {
-  let kept = false;
+export function keepsFilesHere(messages: readonly string[], machines: readonly NamedMachine[], projects: readonly string[]): boolean {
+  const namesAnother = (text: string): boolean => machinesGivenAsPlace(text, machines, projects).some((machine) => !machine.here);
+  let kept: "all" | "cloud" | undefined;
   for (const sentence of messages.flatMap((message) => message.split(/[.!?;\n]+/u))) {
-    const said = foldWords(sentence);
-    if (KEEP.some((rule) => rule.test(said))) kept = true;
-    else if (RELEASE.some((rule) => rule.test(said))) kept = false;
+    const said = foldApart(sentence);
+    if (ASKS_WHY.test(said)) continue;
+    if (KEEP.some((rule) => rule.test(said))) kept = "all";
+    else if (NO_CLOUD.some((rule) => rule.test(said))) kept ??= "cloud";
+    else if (RELEASE.some((rule) => rule.test(said)) || (SENDS.test(said) && !FORBIDS.test(said) && namesAnother(sentence))) kept = undefined;
   }
-  return kept;
+  return kept === "all" || (kept === "cloud" && !messages.some(namesAnother));
 }
 
 const CODE_LINE = /^\s*(?:import |from \S+ import |export |const |let |var |def |class |function |func |fn |pub |package |#include|using |public |private |return\b|if \(|for \(|while \(|\}|<\/?[a-z][^>]*>$)|[;{}]\s*$/u;

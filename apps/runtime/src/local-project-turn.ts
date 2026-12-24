@@ -1,4 +1,4 @@
-import { referenceToken, type AppIntentLocale, type ComposerReference, type MessageRecord } from "@clarkcant/contracts";
+import { readNameCorrection, referenceToken, type AppIntentLocale, type ComposerReference, type MessageRecord } from "@clarkcant/contracts";
 import { FOLDER_RETRY, type UserMessageInput } from "@clarkcant/core";
 import { latestMessages, listPersistentIntents, listProjects } from "@clarkcant/storage";
 
@@ -102,6 +102,19 @@ export function projectCorrection(
 }
 
 function correctionTarget(projects: ProjectFinderDeps, words: string, explicitOnly: boolean) {
+  // "Không phải atlas" says which one it is not, and "không phải, atlas" which one it is.
+  if (/^(?:à )?không phải (?=\S)/iu.test(words) && readNameCorrection(words) === undefined) return;
+  return openedCorrection(projects, words, explicitOnly) ?? wordedCorrection(projects, words, explicitOnly);
+}
+
+/** Any other way of saying the right name. Only a project that is there: these openers begin many other sentences too. */
+function wordedCorrection(projects: ProjectFinderDeps, words: string, explicitOnly: boolean): string | undefined {
+  const read = readNameCorrection(words);
+  if (read === undefined || (explicitOnly && !read.corrected)) return undefined;
+  return namedProjects(projects, read.name).length > 0 ? read.name : undefined;
+}
+
+function openedCorrection(projects: ProjectFinderDeps, words: string, explicitOnly: boolean) {
   const target = words.replace(/^(?:i meant?|no,? use|ý (?:tôi|mình) là|à không|không phải)[,\s]+/iu, "").trim();
   if (/^(?:try again|retry|thử lại|tìm lại|làm lại)$/iu.test(target)) return "";
   if (explicitOnly && words === target) return;

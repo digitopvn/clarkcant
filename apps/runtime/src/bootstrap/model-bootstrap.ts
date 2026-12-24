@@ -32,8 +32,10 @@ import { type BrowserTaskToolDeps, personTextOf } from "../browser-task-tool.ts"
 import { acceptedHomepageTarget } from "../homepage-launch.ts";
 import { contextPlannerFromEnv } from "../context-planner.ts";
 import { readInbox } from "../inbox.ts";
+import { whichWorkQuestion } from "../work-cancellation.ts";
 import { type InteractionDeps } from "../interactions.ts";
 import { decideModelRoute } from "../jev-decider.ts";
+import { knownMachines } from "../mesh-tasks.ts";
 import { readCurrentAlias, readModelPool } from "../model-registry.ts";
 import {
   allowedDataClassesForModel,
@@ -355,6 +357,7 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
     ownerPrincipalId: () => deps.services().runtime.identity.ownerPrincipalId,
     historyPrincipalId: () => deps.wiring.search()?.principalId,
     decider: () => deps.services().projects.decider,
+    machines: () => knownMachines(deps.services()),
     newId: (prefix) => deps.services().conductor.newId(prefix),
   });
 
@@ -543,7 +546,9 @@ export async function createNodeModelTurn(deps: ModelBootstrapDeps): Promise<Mod
         // only thing the tool needs to check beyond the principal.
         attachments: { dataDir: deps.dataDir, conversationId: turn.conversationId },
         // "What are you still doing" and "stop that" are asked in the conversation, so they are answered from it.
-        work: { conversationId: turn.conversationId },
+        work: { conversationId: turn.conversationId, ...(interactions && {
+          ask: () => (turn.origin() === "person" ? whichWorkQuestion(deps.services(), interactions) : undefined),
+        }) },
         // And the same conversation is what a question is recorded against, which is why this is built from
         // the turn rather than once for the node.
         ...(interactions === undefined ? {} : { interactions }),

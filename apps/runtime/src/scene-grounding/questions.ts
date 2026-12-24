@@ -1,4 +1,4 @@
-import type { TurnWords } from "@clarkcant/contracts";
+import type { TurnVerb, TurnWords } from "@clarkcant/contracts";
 
 import type { TurnEvidence, TurnTarget } from "./resolve.ts";
 
@@ -20,6 +20,8 @@ export interface TargetQuestion {
   options: TurnTarget[];
   /** Already asked about. Nothing is asked twice. */
   asked: readonly number[];
+  /** The sentence corrects the one before it, which was carried out and is taken back when this is. */
+  instead?: true;
 }
 
 const ANSWER_MS = 120_000;
@@ -43,6 +45,11 @@ function shelf<Question>() {
     drop: (conversationId: string): void => void waiting.delete(conversationId),
   };
 }
+
+/** What the last sentence did on the canvas and the screen it was said at, while the next one may still take it back or say what was meant instead. */
+const dones = shelf<{ verb: TurnVerb; clientId: string }>();
+export const keepDone = dones.ask;
+export const takeDone = dones.take;
 
 const targets = shelf<TargetQuestion>();
 export const askTarget = targets.ask;

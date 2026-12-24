@@ -179,6 +179,27 @@ describe("a file picked in a browser on another computer", () => {
   });
 });
 
+describe("a message that a surface sends about the files on the composer", () => {
+  it("uploads them and goes with them, whatever the person is writing meanwhile", async () => {
+    const { render, uploads, sent, draft } = page();
+    await render().addFiles([note("trang-chu.txt")]);
+    draft.value = "đang viết";
+    await render().send("Thêm ảnh này vào README của demo-app.", { references: [], withFiles: true });
+    draft.value = "đang viết dở";
+    render();
+    expect(uploads).toHaveLength(1);
+    expect(sent.map(({ text }) => text)).toEqual(["Thêm ảnh này vào README của demo-app."]);
+  });
+
+  it("leaves them alone when the message is not about them", async () => {
+    const { render, uploads, sent } = page();
+    await render().addFiles([note()]);
+    await render().send("Chụp lại ảnh số 1", { references: [] });
+    expect(uploads).toEqual([]);
+    expect(sent).toHaveLength(1);
+  });
+});
+
 describe("a file a reopened page remembers only by name", () => {
   const REMEMBERED: AttachmentChip[] = [
     { id: "kept_1", filename: "bao-cao.txt", mime: "text/plain", sizeBytes: 9, state: "again" },

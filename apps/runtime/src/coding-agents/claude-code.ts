@@ -20,7 +20,7 @@ import {
  * directory, ignores the person's and the project's own settings and refuses bypassPermissions; `acceptEdits` lets it
  * write there. The tools are named one by one because the default set also holds ones that move the session, or a
  * subagent, to another worktree of the repository and ones that write to the person's other sessions.
- * `--permission-prompts none` denies whatever would otherwise ask. The documentation describes two ways to put those
+ * `--permission-prompts none` denies whatever would otherwise ask, and takes away the tool that asks the person. The documentation describes two ways to put those
  * questions to a host, an MCP server and a `PermissionRequest` hook; neither is used here, so they are refused rather than
  * bridged, and the `host-approval-bridge` trait stays unknown.
  */
@@ -48,6 +48,12 @@ const SETTINGS: AgentSettings = {
   ],
   outOfSight: ["ide", "daemon", "jobs", "session-env", "shell-snapshots"],
 };
+
+/**
+ * Why it did not start, by the values of `startup_failure_reason` that are about the session it was to go back to. Any
+ * other one stops a new session as well, so starting again from the files is no way out of it.
+ */
+const SESSION_LOST = new Set(["session_held_by_background", "worktree_resume_refused", "worktree_unverified"]);
 
 /** How long a finished turn waits for guidance the agent has not taken up, before its input is closed. */
 const UNREAD_GRACE_MS = 30_000;
@@ -88,8 +94,9 @@ export const claudeCode: CodingAgentAdapter = {
       "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--replay-user-messages",
       ...(launch.resume === undefined ? ["--session-id", launch.sessionId] : ["--resume", launch.resume]),
       ...(free
-        // The servers the owner connected are part of full access only.
-        ? ["--permission-mode", "bypassPermissions", ...(launch.posture === "own-copy" ? ["--strict-mcp-config"] : [])]
+        // The servers the owner connected are part of full access only. Nobody answers in print mode: told so, it decides for
+        // itself instead of asking the person something they never see.
+        ? ["--permission-prompts", "none", "--permission-mode", "bypassPermissions", ...(launch.posture === "own-copy" ? ["--strict-mcp-config"] : [])]
         : [
             "--restricted", "--permission-prompts", "none", "--strict-mcp-config",
             ...(launch.mode === "review" ? ["--tools", "Read"] : ["--tools", RESTRICTED_TOOLS, "--permission-mode", "acceptEdits"]),
@@ -219,8 +226,7 @@ class ClaudeCodeSession implements AgentSession {
       const detail = text(errors, 600) ?? text(message.result, 600);
       this.#settled = {
         kind: "failed",
-        // Asked to go back to a session and failed before opening any: there is none to carry on in.
-        reason: this.#signedOut ? "signed-out" : this.#launch.resume !== undefined && !this.#opened ? "no-session" : "error",
+        reason: this.#whyItFailed(message.startup_failure_reason),
         ...(detail === undefined ? {} : { detail }),
         ...(usage === undefined ? {} : { usage }),
       };
@@ -242,6 +248,14 @@ class ClaudeCodeSession implements AgentSession {
       this.#finish();
     }, UNREAD_GRACE_MS);
     this.#grace.unref();
+  }
+
+  #whyItFailed(refusal: unknown): Extract<AgentOutcome, { kind: "failed" }>["reason"] {
+    if (this.#signedOut) return "signed-out";
+    if (refusal === "bypass_root") return "as-root";
+    // Asked to go back to a session and failed before opening any: there is none to carry on in.
+    const lost = refusal === undefined || (typeof refusal === "string" && SESSION_LOST.has(refusal));
+    return this.#launch.resume !== undefined && !this.#opened && lost ? "no-session" : "error";
   }
 
   #finish(): void {

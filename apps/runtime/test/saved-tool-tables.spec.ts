@@ -17,6 +17,7 @@ import {
   type SurfaceCompositionSpec,
   currentDataSpec,
   deriveTables,
+  projectPart,
 } from "@clarkcant/contracts";
 import { allRows, createConversation } from "@clarkcant/storage";
 
@@ -401,5 +402,193 @@ describe("a tool made from tables a person changed", () => {
     await first.edit(next, { kind: "set", table: "scenes", row: "a1", cells: { duration: 6 } });
     const moved = (await first.live(next)).tables;
     expect([moved[0]?.totals[0]?.value, moved[1]?.rows[0]?.stale[0]?.label]).toEqual([160, "recorded for the scene as it was"]);
+  });
+});
+
+describe("a tool made from a list with controls over it", () => {
+  const READING = {
+    title: "Sách",
+    data: { books: { rows: [
+      { id: "b1", name: "Số đỏ", kind: "Tiểu thuyết", pages: 250, bought: "2026-03-01", price: 90000 },
+      { id: "b2", name: "Dế Mèn", kind: "Thiếu nhi", pages: 180, bought: "2026-03-20", price: 60000 },
+    ] } },
+    state: { least: { type: "number", initial: 0 }, kind: { type: "string", initial: "" } },
+    tables: [{ key: "books", label: "Sách", columns: [
+      { key: "name", label: "Tên sách", type: "text" }, { key: "kind", label: "Thể loại", type: "text" }, { key: "pages", label: "Số trang", type: "number" },
+      { key: "bought", label: "Ngày mua", type: "date" }, { key: "price", label: "Giá", type: "number", unit: "đ" },
+    ], roles: { label: "name" }, totals: [{ label: "Tổng tiền", total: "sum", of: "price" }] }],
+    layout: { kind: "stack", children: [
+      { kind: "widget", widget: "canvas.input@1", props: { kind: "slider", label: "Từ bao nhiêu trang", min: 0, max: 1000, step: 10 }, on: [{ event: "input.change", steps: [{ op: "select-field", key: "least", field: "value" }] }] },
+      { kind: "widget", widget: "canvas.table@1", rows: { table: "books", fields: ["id", "name", "bought", "price"] }, feed: [{ op: "filter-range", field: "pages", key: "least", side: "from" }] },
+      { kind: "widget", widget: "canvas.bar@1", rows: { table: "books", value: "price", group: "kind" }, props: { title: "Tiền theo thể loại" } },
+    ] },
+  };
+  const keep = async (): Promise<string> => {
+    const instanceId = first.compose(READING);
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    expect(draft.status, JSON.stringify(draft.body)).toBe(200);
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Tủ sách", keepWords: draft.body.words.filter((word) => word.trace !== undefined).map((word) => word.path) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    return saved.body.toolId;
+  };
+  const bind: SavedToolBinding[] = [{ inputId: "data-1", sourceId: "s" }];
+
+  it("cannot do without the column a slider compares or a chart groups by", async () => {
+    const toolId = await keep();
+    const source = { sourceId: "s", name: "sach.csv", text: "Tên;Ngày mua;Giá\nTruyện Kiều;05/02/2026;1.234,56 đ\n" };
+    const preview = await first.call<SavedToolPreview>("POST", `/saved-tools/${toolId}/preview`, { sources: [source], bindings: bind });
+    const required = preview.body.inputs[0]?.fields.filter((field) => field.required).map((field) => field.key);
+    expect(required).toEqual(expect.arrayContaining(["name", "kind", "pages", "price"]));
+    const opened = await open(first, toolId, { sources: [source], bindings: bind });
+    expect(opened.status).not.toBe(201);
+  });
+
+  it("opens on renamed columns, days first and numbers with commas, and its slider and groups work on them", async () => {
+    const toolId = await keep();
+    const source = { sourceId: "s", name: "tu-sach.csv", text: "Tựa sách;Loại;Trang;Mua ngày;Giá tiền\nTruyện Kiều;Thơ;320;25/02/2026;1.234,56 đ\nChí Phèo;Truyện ngắn;120;05/02/2026;45.000 đ\nLão Hạc;Truyện ngắn;90;06/02/2026;35.000 đ\n" };
+    const fields = { name: { column: "Tựa sách" }, kind: { column: "Loại" }, pages: { column: "Trang" }, bought: { column: "Mua ngày" }, price: { column: "Giá tiền" } };
+    const opened = await open(first, toolId, { sources: [source], bindings: bind.map((binding) => ({ ...binding, fields })) });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const shown = await first.live(opened.body.instanceId);
+    expect(Object.values(shown.document.tables)[0]?.map((row) => [row.cells.bought, row.cells.price])).toEqual([["2026-02-25", 1234.56], ["2026-02-05", 45000], ["2026-02-06", 35000]]);
+    const section = (id: string) => shown.spec.sections.find((entry) => entry.definitionRef.id === id);
+    const drawn = (id: string, values: Record<string, unknown>) => {
+      const found = section(id);
+      if (found?.rowsFrom === undefined) throw new Error(`no ${id}`);
+      return projectPart({ sectionId: found.sectionId, definitionId: id, props: found.props, rows: found.rowsFrom }, shown.tables, shown.spec.graph, values as never, "vi").rows;
+    };
+    expect(drawn("canvas.bar@1", {})?.map((row) => [row.label, row["Giá"]])).toEqual([["Thơ", 1234.56], ["Truyện ngắn", 80000]]);
+    // The names behind a tool's tables and controls are plain ones, so the slider's is read from the graph.
+    const least = shown.spec.graph?.feed.find((feed) => feed.op === "filter-range")?.key ?? "";
+    expect(drawn("canvas.table@1", { [least]: 100 })).toHaveLength(2);
+    // The first rows had names of their own; these have none, and no column of invented ones is shown.
+    expect(section("canvas.table@1")?.rowsFrom?.fields).toEqual(["name", "bought", "price"]);
+  });
+
+  it("asks for the names of rows only where other rows are found by them", async () => {
+    const instanceId = first.compose({
+      title: "Thói quen",
+      data: {
+        habits: { rows: [{ id: "doc", name: "Đọc sách" }, { id: "chay", name: "Chạy bộ" }] },
+        log: { rows: [{ id: "l1", habit: "doc", minutes: 20 }, { id: "l2", habit: "chay", minutes: 30 }] },
+        week: { rows: [{ name: "Tuần này" }] },
+      },
+      tables: [
+        { key: "habits", label: "Thói quen", columns: [{ key: "name", label: "Tên" }, { key: "spent", label: "Số phút", type: "number", calculate: { total: "sum", of: "minutes", from: "log", matching: { theirs: "habit", mine: "id" } } }], roles: { label: "name" } },
+        { key: "log", label: "Nhật ký", columns: [{ key: "habit", label: "Mã thói quen" }, { key: "minutes", label: "Phút", type: "number" }], roles: { label: "habit" } },
+        { key: "week", label: "Cả tuần", columns: [{ key: "name", label: "Tuần" }, { key: "all", label: "Tổng phút", type: "number", calculate: { total: "sum", of: "minutes", from: "log" } }], roles: { label: "name" } },
+      ],
+      layout: { kind: "stack", children: [{ kind: "widget", widget: "canvas.table@1", rows: "habits" }, { kind: "widget", widget: "canvas.table@1", rows: "log" }, { kind: "widget", widget: "canvas.table@1", rows: "week" }] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Theo dõi", keepWords: draft.body.words.filter((word) => word.trace !== undefined).map((word) => word.path) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const { body } = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, { sources: [], bindings: [] });
+    const asked = Object.fromEntries(body.inputs.map((input) => [input.label, input.fields.filter((field) => field.required).map((field) => field.key)]));
+    // The log says which habit it means by the habit's own name; nothing says which line of the log it means.
+    expect(asked["Thói quen"]).toEqual(expect.arrayContaining(["id", "name"]));
+    expect(asked["Nhật ký"]).toEqual(expect.arrayContaining(["habit", "minutes"]));
+    expect(asked["Nhật ký"]).not.toContain("id");
+  });
+
+  it("asks for the names of rows a person picks to narrow another table", async () => {
+    const instanceId = first.compose({
+      title: "Phòng",
+      data: {
+        rooms: { rows: [{ id: "a", name: "Phòng khách" }, { id: "b", name: "Bếp" }] },
+        things: { rows: [{ name: "Ghế", room: "a" }, { name: "Nồi", room: "b" }] },
+      },
+      tables: [
+        { key: "rooms", label: "Phòng", columns: [{ key: "name", label: "Tên phòng" }], roles: { label: "name" } },
+        { key: "things", label: "Đồ đạc", columns: [{ key: "name", label: "Món đồ" }, { key: "room", label: "Mã phòng" }], roles: { label: "name" } },
+      ],
+      state: { room: { type: "string-list", initial: [] } },
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.table@1", rows: "rooms", props: { selection: "single" }, on: [{ event: "row.select", steps: [{ op: "select-field", key: "room", field: "rowIds" }] }] },
+        { kind: "widget", widget: "canvas.table@1", rows: "things", feed: [{ op: "filter-equals", field: "room", key: "room" }] },
+      ] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Kiểm kê", keepWords: draft.body.words.filter((word) => word.trace !== undefined).map((word) => word.path) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const { body } = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, { sources: [], bindings: [] });
+    const asked = Object.fromEntries(body.inputs.map((input) => [input.label, input.fields.filter((field) => field.required).map((field) => field.key)]));
+    expect(asked["Phòng"]).toContain("id");
+    expect(asked["Đồ đạc"]).toEqual(expect.arrayContaining(["name", "room"]));
+  });
+
+  it("says how many rows it reads when a file holds more, and that a file has none", async () => {
+    const toolId = await keep();
+    const file = (rows: number) => `Tên,Giá,Đã mua\n${"Gạo,120000,không\n".repeat(rows)}`;
+    const { body } = await first.call<SavedToolPreview>("POST", `/saved-tools/${toolId}/preview`, {
+      sources: [{ sourceId: "s1", name: "nhiều.csv", text: file(5_000) }, { sourceId: "s2", name: "trống.csv", text: file(0) }], bindings: [],
+    });
+    expect(body.ready).toBe(false);
+    expect(body.sources).toEqual([
+      { sourceId: "s1", name: "nhiều.csv", rowCount: 0, columns: [], problem: "too-many-rows", limit: 500 },
+      { sourceId: "s2", name: "trống.csv", rowCount: 0, columns: [], problem: "empty" },
+    ]);
+  });
+
+  it("still opens one kept when a chart named words among its fields and ignored them", async () => {
+    const toolId = await keep();
+    const { db } = running[0]!.runtime;
+    const document = JSON.parse(allRows<{ document: string }>(db, "SELECT document FROM saved_tool_versions")[0]!.document) as { composition: SurfaceCompositionSpec };
+    const chart = document.composition.sections.find((entry) => entry.definitionRef.id === "canvas.bar@1")!;
+    chart.rowsFrom = { tables: chart.rowsFrom!.tables, fields: ["name", "price"], value: "price" };
+    db.prepare("INSERT INTO saved_tool_versions SELECT tool_id, 2, origin, from_version, name, schema_version, ?, created_at FROM saved_tool_versions WHERE tool_id = ?").run(JSON.stringify(document), toolId);
+    db.prepare("UPDATE saved_tools SET current_version = 2 WHERE tool_id = ?").run(toolId);
+    const source = { sourceId: "s", name: "sach.csv", text: "name;kind;pages;bought;price\nTruyện Kiều;Thơ;320;2026-02-25;50.000 đ\nChí Phèo;Truyện;120;2026-02-05;45.000 đ\n" };
+    const opened = await open(first, toolId, { sources: [source], bindings: bind });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const shown = await first.live(opened.body.instanceId);
+    const drawn = shown.spec.sections.find((entry) => entry.definitionRef.id === "canvas.bar@1")!;
+    expect(projectPart({ sectionId: drawn.sectionId, definitionId: "canvas.bar@1", props: drawn.props, rows: drawn.rowsFrom! }, shown.tables, undefined, {}, "vi").rows)
+      .toEqual([{ label: "Truyện Kiều", "Giá": 50000 }, { label: "Chí Phèo", "Giá": 45000 }]);
+  });
+
+  it("asks for a rate when a slider was set in another currency than the new rows", async () => {
+    const [slider, table, chart] = READING.layout.children;
+    const instanceId = first.compose({
+      ...READING,
+      state: { least: { type: "number", initial: 200 } },
+      tables: [{ ...READING.tables[0]!, columns: READING.tables[0]!.columns.map((entry) => (entry.key === "price" ? { ...entry, unit: "USD" } : entry)) }],
+      layout: { kind: "stack", children: [
+        { ...slider, props: { kind: "slider", label: "Giá đến", min: 0, max: 200, step: 10 } }, { ...table, feed: [{ op: "filter-range", field: "price", key: "least", side: "to" }] }, chart,
+      ] },
+      data: { books: { rows: READING.data.books.rows.map((row) => ({ ...row, price: row.price / 1000 })) } },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Tủ sách", keepWords: draft.body.words.filter((word) => word.trace !== undefined).map((word) => word.path) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const sources = [{ sourceId: "s", name: "sach.csv", text: "name;kind;pages;bought;price\nTruyện Kiều;Thơ;320;2026-02-25;50.000 đ\nChí Phèo;Truyện;120;2026-02-05;1.250.000 đ\n" }];
+    const priced = (convert: { how: "keep" } | { how: "rate"; rate: number }) => ({ sources, bindings: [{ inputId: "data-1", sourceId: "s", fields: { price: { column: "price", convert } } }] });
+    // Kept in đồng, every row costs more than the 200 the slider ends at, and the table would open empty.
+    const kept = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, priced({ how: "keep" }));
+    expect([kept.body.ready, kept.body.problems]).toEqual([false, ['a control narrows "Giá" by an amount in USD, so amounts in VND need a rate']]);
+    const rated = await first.call<SavedToolPreview>("POST", `/saved-tools/${saved.body.toolId}/preview`, priced({ how: "rate", rate: 0.00004 }));
+    expect([rated.body.ready, rated.body.problems]).toEqual([true, []]);
+  });
+
+  it("keeps what a choice calls yes and no", async () => {
+    const options = [{ value: "all", label: "Tất cả" }, { value: "true", label: "Đã trả tiền" }, { value: "false", label: "Còn nợ" }];
+    const instanceId = first.compose({
+      title: "Hóa đơn",
+      data: { bills: { rows: [{ name: "Điện", paid: true }, { name: "Nước", paid: false }] } },
+      state: { paid: { type: "string", initial: "" } },
+      tables: [{ key: "bills", label: "Hóa đơn", columns: [{ key: "name", label: "Tên", type: "text" }, { key: "paid", label: "Đã trả", type: "boolean" }], roles: { label: "name" } }],
+      layout: { kind: "stack", children: [
+        { kind: "widget", widget: "canvas.choice@1", props: { kind: "radio", label: "Xem", options }, on: [{ event: "choice.change", steps: [{ op: "map-field", key: "paid", field: "value", map: { all: "", true: "true", false: "false" } }] }] },
+        { kind: "widget", widget: "canvas.table@1", rows: "bills", feed: [{ op: "filter-equals", field: "paid", key: "paid" }] },
+      ] },
+    });
+    const draft = await first.call<SavedToolDraft>("POST", "/saved-tools/draft", { instanceId });
+    const saved = await first.call<SavedToolSummary>("POST", "/saved-tools", { instanceId, name: "Hóa đơn", keepWords: draft.body.words.filter((word) => word.trace !== undefined).map((word) => word.path) });
+    expect(saved.status, JSON.stringify(saved.body)).toBe(201);
+    const opened = await open(first, saved.body.toolId, { sources: [{ sourceId: "s", name: "m.csv", text: "name,paid\nGas,có\nNet,không\n" }], bindings: bind });
+    expect(opened.status, JSON.stringify(opened.body)).toBe(201);
+    const { spec } = await first.live(opened.body.instanceId);
+    expect(spec.sections.find((entry) => entry.definitionRef.id === "canvas.choice@1")?.props.options).toEqual(options);
+    expect(spec.graph?.on[0]?.steps[0]).toMatchObject({ op: "map-field", map: { all: "", true: "true", false: "false" } });
   });
 });

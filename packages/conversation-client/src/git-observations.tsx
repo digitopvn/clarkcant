@@ -4,6 +4,7 @@ import {
   taskIdSchema, taskSummaryCardSchema, type GitObservationBinding, type GitObservationResponse,
   type SelectedPatchResponse, type SelectedPatchReview,
 } from "@clarkcant/contracts";
+import { AgentChanges, type AgentChangesActions } from "./agent-changes.tsx";
 import type { GatewayClient } from "./api.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import type { MessageKey } from "./i18n/messages.ts";
@@ -16,6 +17,8 @@ export interface GitObservationActions {
   read: GatewayClient["checkGitObservation"];
   preview?: GatewayClient["previewSelectedPatch"];
   review?: PatchReviewActions;
+  /** Putting a coding agent's work into the project. The node says for which results it can. */
+  changes?: AgentChangesActions;
 }
 
 interface Labels {
@@ -49,6 +52,7 @@ export function GitObservations({ block, actions, t, locale }: Labels & {
           read={actions.read}
           preview={preview}
           review={preview && actions.review}
+          changes={actions.changes}
           patchReview={card.patchReview}
           t={t}
           locale={locale}
@@ -103,11 +107,12 @@ function displayHash(hash: string, ...others: (string | undefined)[]): string {
 }
 
 /** The check belongs only to this view. Returning to a hidden page starts with the saved snapshot. */
-export function GitObservation({ taskId, read, preview, review, ...props }: ObservationProps & {
+export function GitObservation({ taskId, read, preview, review, changes, ...props }: ObservationProps & {
   taskId: string;
   read: GitObservationActions["read"];
   preview?: GitObservationActions["preview"];
   review?: GitObservationActions["review"];
+  changes?: GitObservationActions["changes"];
 }): ReactElement {
   const [result, setResult] = useState<State>({ status: "idle" });
   const [patch, setPatch] = useState<PatchState>({ status: "closed" });
@@ -142,7 +147,8 @@ export function GitObservation({ taskId, read, preview, review, ...props }: Obse
     request.current = controller;
     setResult({ status: "pending" });
     try {
-      const answer = await read(taskId, props.binding, controller.signal, preview && { includeSelectedPatch: true });
+      const answer = await read(taskId, props.binding, controller.signal, preview || changes
+        ? { ...(preview && { includeSelectedPatch: true }), ...(changes && { includeChanges: true }) } : undefined);
       if (!controller.signal.aborted) setResult(answer);
     } catch {
       if (!controller.signal.aborted) setResult({ status: "failed" });
@@ -171,13 +177,18 @@ export function GitObservation({ taskId, read, preview, review, ...props }: Obse
   }
 
   return (
-    <GitObservationView
-      {...props}
-      result={result}
-      onCheck={() => void check()}
-      {...(review && { requestReview })}
-      {...(preview && { patch: { state: patch, toggle: (trigger) => void toggle(trigger), compare } })}
-    />
+    <>
+      <GitObservationView
+        {...props}
+        result={result}
+        onCheck={() => void check()}
+        {...(review && { requestReview })}
+        {...(preview && { patch: { state: patch, toggle: (trigger) => void toggle(trigger), compare } })}
+      />
+      {changes && "headSha" in result && result.canBringIn && (
+        <AgentChanges key={`${result.headSha} ${result.digest}`} taskId={taskId} binding={props.binding} actions={changes} t={props.t} />
+      )}
+    </>
   );
 }
 

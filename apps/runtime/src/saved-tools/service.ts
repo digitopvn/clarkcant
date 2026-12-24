@@ -71,7 +71,7 @@ import { compareTools } from "./diff.ts";
 import { type ToolSource, describeTool, extractTool } from "./extract.ts";
 import { proposeTable } from "./matching.ts";
 import { sectionsReading, withoutParts } from "./prune.ts";
-import { readSource } from "./sources.ts";
+import { SOURCE_LIMITS, readSource } from "./sources.ts";
 import { tablesInUnits } from "./tables.ts";
 import { savedToolText } from "./text.ts";
 import { mentionsUnit, sameUnit, unitLabel, unitNamed } from "./values.ts";
@@ -406,7 +406,10 @@ function bindTool(deps: SavedToolDeps, saved: SavedToolRecipe, request: SavedToo
   const tables = new Map<string, ProfiledTable>();
   const sources = request.sources.map((source): SavedToolSourceView => {
     const read = readSource(source);
-    if (!read.ok) return { sourceId: source.sourceId, name: source.name, rowCount: 0, columns: [], problem: read.problem };
+    if (!read.ok) {
+      const limit = SOURCE_LIMITS[read.problem];
+      return { sourceId: source.sourceId, name: source.name, rowCount: 0, columns: [], problem: read.problem, ...(limit === undefined ? {} : { limit }) };
+    }
     const profiled = profileTable(read.table);
     tables.set(source.sourceId, profiled);
     return {

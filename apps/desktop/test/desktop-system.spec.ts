@@ -67,6 +67,17 @@ describe("Windows", () => {
     expect(await windows("oops").system.selection()).toEqual({ ok: false, refused: "HELPER_FAILED" });
   });
 
+  it("takes a zip file as a file, which the Shell also calls a folder", () => {
+    // `SFGAO_FOLDER` and `SFGAO_STREAM` are both set on one, so the script asks whether there is a file at the path.
+    expect(selectionScript(4242)).toContain("folder=([bool]$_.IsFolder -and -not [IO.File]::Exists([string]$_.Path))");
+  });
+
+  it("says that icons on the desktop cannot be read, not that nothing is selected", async () => {
+    for (const kind of ["Progman", "WorkerW"]) expect(selectionScript(4242)).toContain(`$at.kind -eq '${kind}'`);
+    const desktop = '{"tabs":0,"kind":"desktop","front":{"title":"Program Manager","id":"65552","app":"explorer","pid":7},"text":"","secret":false,"items":[]}\r\n';
+    expect(await windows(desktop).system.selection()).toEqual({ ok: false, refused: "UNSUPPORTED" });
+  });
+
   it("gives nothing from an app the person keeps out", async () => {
     expect(await windows(TEXT, { excludedApps: () => ["code"] }).system.selection()).toEqual({ ok: false, refused: "SENSITIVE_SURFACE" });
   });
@@ -226,6 +237,26 @@ describe("macOS", () => {
     const failing = (stderr: string) => createDesktopSystem({ session: { kind: "macos" }, ownPid: 1, run: async () => ({ ok: false, reason: "exit", stderr }) });
     expect(await failing("execution error: Error: Not authorized to send Apple events to Finder. (-1743)").selection()).toEqual({ ok: false, refused: "OS_PERMISSION" });
     expect(await failing("execution error: Error: Application isn't running. (-600)").selection()).toEqual({ ok: false, refused: "HELPER_FAILED" });
+  });
+});
+
+describe("the first look at a Finder selection", () => {
+  it("waits while the person answers the question macOS asks, and calls no answer a missing permission", async () => {
+    const limits: (number | undefined)[] = [];
+    let answer: unknown = { ok: false, reason: "timeout", stderr: "" };
+    const system = createDesktopSystem({
+      session: { kind: "macos" }, ownPid: 1,
+      run: (async (_file: string, _args: string[], options: { timeoutMs?: number }) => {
+        limits.push(options.timeoutMs);
+        return answer;
+      }) as never,
+    });
+    expect(await system.selection()).toEqual({ ok: false, refused: "OS_PERMISSION" });
+    answer = { ok: true, stdout: JSON.stringify({ kind: "finder", front: { app: "Finder", bundle: "com.apple.finder" }, urls: ["file:///tmp/%E1%BA%A3nh%20m%E1%BB%9Bi.png"] }) };
+    expect(await system.selection()).toMatchObject({ ok: true, files: ["/tmp/ảnh mới.png"] });
+    answer = { ok: false, reason: "timeout", stderr: "" };
+    expect(await system.selection()).toEqual({ ok: false, refused: "HELPER_FAILED" });
+    expect(limits).toEqual([60_000, 60_000, undefined]);
   });
 });
 

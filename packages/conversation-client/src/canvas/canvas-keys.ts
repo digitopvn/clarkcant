@@ -18,6 +18,7 @@ export type CanvasKeyAction =
         | "group"
         | "ungroup"
         | "undo"
+        | "redo"
         | "search"
         | "overview"
         | "arrange"
@@ -65,7 +66,9 @@ export function canvasKey(press: CanvasKeyPress, place: CanvasKeyPlace, space: "
   if (key === "Escape") return { do: "leave" };
   if (place === "content" || altKey) return undefined;
   if (command) {
-    if (key.toLowerCase() === "z" && !shiftKey) return { do: "undo" };
+    if (key.toLowerCase() === "z") return { do: shiftKey ? "redo" : "undo" };
+    // Command with Y is the browser's own history on a Mac.
+    if (key.toLowerCase() === "y" && press.ctrlKey && !shiftKey) return { do: "redo" };
     if (key.toLowerCase() === "a" && !shiftKey) return { do: "all" };
     const direction = ARROWS[key];
     if (place === "item" && shiftKey && direction !== undefined && space === "map") {

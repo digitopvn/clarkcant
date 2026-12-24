@@ -75,4 +75,11 @@ describe("the settings a machine surface may write", () => {
     expect(isPersonOnlyRoute("POST", "/autonomy")).toBe(true);
     expect(isPersonOnlyRoute("GET", "/autonomy")).toBe(false);
   });
+
+  it("keep putting an agent's work into the project for the person", () => {
+    for (const path of ["/tasks/task_1/changes", "/tasks/task_1/changes/bring", "/tasks/task_1/changes/take-out"]) {
+      expect(isPersonOnlyRoute("POST", path), path).toBe(true);
+    }
+    expect(isPersonOnlyRoute("POST", "/tasks/task_1/cancel")).toBe(false);
+  });
 });

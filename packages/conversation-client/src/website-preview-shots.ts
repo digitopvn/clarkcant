@@ -14,6 +14,8 @@ export interface WebsitePreviewActions {
   reviews?: WebsiteReviews;
   retake?: (text: string, list: HTMLElement) => void;
   replying?: boolean;
+  /** Send one message the person pressed a button for, with the pictures that are on the composer. */
+  sendWithFiles?: (text: string) => void;
   /** Hand over the picture of a page only the person can open. */
   takeShot?: TakeShot;
 }
@@ -23,6 +25,7 @@ const FILENAMES = {
   overview: "website-homepage.png",
   section: "website-guide.png",
 };
+export const PRICING_FILENAME = "website-pricing.png";
 export type WebsiteShot = { slot: keyof typeof FILENAMES; preview: WebsitePreviewBinding };
 export interface WebsiteSubmission {
   dashboardAfter?: WebsiteShot["slot"];
@@ -80,6 +83,7 @@ export async function attachWebsiteShots(
   onReadFailure?: (shot: WebsiteShot) => void,
   onSubmit?: (submitted: WebsiteSubmission) => void,
   source?: DashboardPair,
+  sectionName = FILENAMES.section,
 ): Promise<File[] | undefined> {
   if (!validWebsiteSelection(shots)) throw new GatewayError(410, "PREVIEW_UNAVAILABLE", "Invalid screenshot selection");
   const initial = current();
@@ -108,7 +112,7 @@ export async function attachWebsiteShots(
     if (start.chips.length + chosen.length > ATTACHMENT_LIMITS.maxPerMessage) return;
     try {
       const png = await start.read(taskId, shot.preview, signal);
-      const name = source && shot.slot === "single" ? "dashboard.png" : FILENAMES[shot.slot];
+      const name = source && shot.slot === "single" ? "dashboard.png" : shot.slot === "section" ? sectionName : FILENAMES[shot.slot];
       files.push(new File([png], name, { type: "image/png" }));
     } catch (cause) {
       if (!signal.aborted) onReadFailure?.(shot);

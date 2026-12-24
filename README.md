@@ -80,8 +80,10 @@ These are exercised by tests in this repository, not described in prose:
   conversation as an ordinary host reply, the same mechanism a background request already
   uses. `POST /stop` kills every worker still running. (`apps/runtime/src/task-dispatch.ts`,
   `apps/runtime/src/worker-process.ts`)
-- **Verifiable backups.** SQLite `VACUUM INTO`, integrity and foreign-key checks, row-count
-  comparison. A restored copy is judged when the node opens it: an older one is brought up to
+- **Verifiable backups.** `clarkcant backup`, or **Back up now** in Settings, copies the data
+  directory while Clark runs, checks a copy and puts one back
+  ([`docs/installation.md`](docs/installation.md#backing-up-and-restoring)). SQLite `VACUUM INTO`,
+  integrity and foreign-key checks, row-count comparison. A restored copy is judged when the node opens it: an older one is brought up to
   date, and one a newer version of Clark changed is refused and left as it was.
 - **Open interfaces.** Third-party apps and AI tools reach the same gateway, under the same
   token, over REST (OpenAPI 3.1 at `/openapi.json`), SSE streaming, MCP (`POST /mcp`, and

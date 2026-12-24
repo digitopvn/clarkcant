@@ -57,6 +57,11 @@ export interface ConnectionWatch {
    * not use up the automatic checks: if it fails, the next automatic check waits as long as the one it replaced.
    */
   checkNow(): void;
+  /**
+   * Something says that the node may be out of reach: a request that did not arrive, or a device that lost its network.
+   * Asks it, also once ready, and says "ready" until it does not answer. Does nothing while the page is hidden.
+   */
+  doubt(): void;
   /** Cancels the timers and the check in flight; nothing is reported after this. */
   stop(): void;
 }
@@ -66,8 +71,8 @@ export interface ConnectionWatch {
  *
  * The first check runs at once. A failed check schedules the next one after `RETRY_DELAYS_MS`, up to
  * `MAX_AUTOMATIC_CHECKS` in a row, after which the page stops checking on its own and says so. Nothing runs while the
- * page is hidden; showing it again checks at once and starts the backoff over. Once the node answers, the watch has
- * nothing left to do and holds no timer.
+ * page is hidden; showing it again checks at once and starts the backoff over. Once the node answers, the watch holds
+ * no timer: it asks again only when the page is shown again or something gives it reason to (`doubt`).
  */
 export function watchConnection(input: ConnectionWatchInput): ConnectionWatch {
   const timeoutMs = input.timeoutMs ?? CHECK_TIMEOUT_MS;
@@ -94,7 +99,8 @@ export function watchConnection(input: ConnectionWatchInput): ConnectionWatch {
   });
 
   const failed = (failure: ConnectionFailure, automatic: boolean): void => {
-    const attempts = automatic ? status.attempts + 1 : status.attempts;
+    // One that ends a "ready" is the first of its outage, whoever asked for it.
+    const attempts = automatic || status.state === "ready" ? status.attempts + 1 : status.attempts;
     const base = { state: "offline" as const, checking: false, attempts, failure };
     if (hidden()) {
       emit({ ...base, paused: true });
@@ -116,7 +122,7 @@ export function watchConnection(input: ConnectionWatchInput): ConnectionWatch {
   };
 
   const run = (automatic: boolean): void => {
-    if (stopped || inFlight !== undefined || status.state === "ready") return;
+    if (stopped || inFlight !== undefined) return;
     clearRetry();
     const controller = new AbortController();
     inFlight = controller;
@@ -142,8 +148,16 @@ export function watchConnection(input: ConnectionWatchInput): ConnectionWatch {
     );
   };
 
+  const doubt = (): void => {
+    if (!hidden()) run(false);
+  };
+
   const onVisibility = (): void => {
-    if (stopped || status.state === "ready") return;
+    if (stopped) return;
+    if (status.state === "ready") {
+      doubt();
+      return;
+    }
     if (hidden()) {
       clearRetry();
       if (inFlight === undefined) emit({ ...settled(), paused: true });
@@ -159,7 +173,10 @@ export function watchConnection(input: ConnectionWatchInput): ConnectionWatch {
   else run(true);
 
   return {
-    checkNow: () => run(false),
+    checkNow: () => {
+      if (status.state !== "ready") run(false);
+    },
+    doubt,
     stop: () => {
       if (stopped) return;
       stopped = true;

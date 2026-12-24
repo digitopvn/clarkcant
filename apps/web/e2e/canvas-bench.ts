@@ -38,7 +38,7 @@ export const test = base.extend<{ bench: Bench }>({
 export interface Scene {
   sceneId: string;
   cursor: string;
-  items: { itemId: string; groupId: string | null }[];
+  items: { itemId: string; title: string; groupId: string | null }[];
 }
 export const scene = async ({ api }: Bench): Promise<Scene> => (await api<{ scene: Scene }>("GET", "/workspace")).scene;
 export const items = async (bench: Bench): Promise<string[]> => (await scene(bench)).items.map((item) => item.itemId).toSorted();

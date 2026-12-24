@@ -433,6 +433,10 @@ async function main() {
       }
     }
 
+    // A container's data is in a volume this script does not read; an earlier setup is the sign that there is some.
+    if (mode === "local" ? existsSync(resolve(ROOT, dataDir, "node.sqlite")) : envExists) {
+      stdout.write(`\n${yellow(mode === "local" ? "Clark has data here already." : "If Clark has run here before, it has data already.")} A newer version changes it on its first start, so copy it before that:\n\n  ${bold(backupCommand(mode, { dataDir }))}\n`);
+    }
     stdout.write(`\n${green(bold("Ready."))} Start the node with:\n\n  ${bold(start)}\n\n`);
     const gateway = mode === "docker-public" ? `https://${updates.CLARKCANT_DOMAIN}` : `http://127.0.0.1:${port}`;
     stdout.write(`Check it: ${bold(`curl ${gateway}/health`)}\n`);
@@ -473,6 +477,13 @@ export function signInCommand(mode, { dataDir, port }) {
   }
   const url = elsewhere ? ` --url http://127.0.0.1:${port}` : "";
   return `pnpm clarkcant web code --data-dir ${quote(dataDir)}${url}`;
+}
+
+/** Copies what the node keeps, with the version just installed. It works while an older one is still running. */
+export function backupCommand(mode, { dataDir }) {
+  return mode === "local"
+    ? `pnpm clarkcant backup --data-dir ${quote(dataDir)}`
+    : ["docker compose", ...composeFiles(mode), "run --rm --entrypoint clarkcant clarkcant backup"].join(" ");
 }
 
 function startCommand(mode, { dataDir, label, port }) {

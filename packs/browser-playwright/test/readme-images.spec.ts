@@ -77,6 +77,17 @@ it("never counts decorative images and rejects raw HTML that could hide the sele
   }
 });
 
+it("shows the selected images in a README with a centered title, settings, notes and marks in its sentences", async () => {
+  const { signal } = new AbortController();
+  const markdown = [
+    "---\ntitle: Tool\n---", '<div align="center">\n\n# Tool\n\n</div>', "<!--\nkeep this order\n-->",
+    'Press <kbd>K</kbd><br>or read <a href="guide.md">the guide</a>.', "<details>\n<summary>More</summary>\n\nText\n\n</details>", icon, "<https://example.org>",
+  ].join("\n\n");
+  expect(await verifyReadmeImages(markdown, [square], signal)).toEqual({ ok: true, widths: [390, 1280], count: 1 });
+  expect(await verifyReadmeImages(`<details>\n<summary>More</summary>\n\n${icon}\n\n</details>`, [square], signal)).toMatchObject({ ok: false });
+  expect(await verifyReadmeImages(`<a href="x" style="display:none">\n\n${icon}`, [square], signal)).toMatchObject({ ok: false });
+});
+
 it("requires each exact relative path once in the rendered Markdown and in the selected order", async () => {
   const { signal } = new AbortController();
   for (const markdown of [

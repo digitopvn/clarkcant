@@ -86,6 +86,10 @@ export const APP_INTENT_KINDS = [
   "canvas.remove",
   "canvas.undo-layout",
   "canvas.back",
+  "canvas.ungroup",
+  "canvas.undo",
+  "canvas.redo",
+  "canvas.view",
   "lens.open",
   "lens.choose",
   "lens.divide",
@@ -172,6 +176,11 @@ export type WidgetFamily = z.infer<typeof widgetFamilySchema>;
 export const CANVAS_PLACES = ["beside", "instead"] as const;
 export const canvasPlaceSchema = z.enum(CANVAS_PLACES);
 export type CanvasPlace = z.infer<typeof canvasPlaceSchema>;
+
+/** How the view of the canvas changes: nearer, further away, or along to one side. Nothing on it moves. */
+export const CANVAS_VIEWS = ["in", "out", "left", "right", "up", "down"] as const;
+export const canvasViewSchema = z.enum(CANVAS_VIEWS);
+export type CanvasView = z.infer<typeof canvasViewSchema>;
 
 /** What a person said about the item they want to go back to: matched against what is on the canvas, never run. */
 export const canvasQuerySchema = z.string().trim().min(1).max(200);
@@ -284,8 +293,15 @@ export const appIntentSchema = z
      * `canvas.select` carries them in place of words, and `canvas.group` in place of what is selected.
      */
     canvasItemIds: canvasItemIdsSchema.optional(),
+    /**
+     * The person corrected what they had just asked for: "Xóa ảnh biển." and then "à nhầm, ảnh núi". What that sentence did
+     * on the canvas is taken back first. Filled in by the node, never by a request.
+     */
+    canvasInstead: z.literal(true).optional(),
     /** Carried only by `canvas.open`. Left out, the canvas opens where this device had it last. */
     canvasPlace: canvasPlaceSchema.optional(),
+    /** Carried by `canvas.view`, and by nothing else. */
+    canvasView: canvasViewSchema.optional(),
     /**
      * Carried only by `lens.choose`: the whole choice as it is after this, and the set of numbers it was said of. The
      * page takes it only while that set is up and every one of these still stands. `lens.divide` may carry both, with one
@@ -340,9 +356,17 @@ export const appIntentSchema = z
     message: "only tools.save may name the mini-app to save",
     path: ["savedToolSource"],
   })
+  .refine((intent) => intent.canvasInstead === undefined || ["canvas.focus", "canvas.select", "canvas.group", "canvas.remove"].includes(intent.kind), {
+    message: "only an action on something on the canvas may take the last one back",
+    path: ["canvasInstead"],
+  })
   .refine((intent) => intent.kind === "canvas.open" || intent.canvasPlace === undefined, {
     message: "only canvas.open may say where the canvas opens",
     path: ["canvasPlace"],
+  })
+  .refine((intent) => (intent.kind === "canvas.view") === (intent.canvasView !== undefined), {
+    message: "canvas.view says how the view changes, and nothing else can",
+    path: ["canvasView"],
   })
   .refine((intent) => {
     const [set, numbers] = [intent.lensId !== undefined, intent.lensNumbers !== undefined];
@@ -699,6 +723,14 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi hoàn tác lần sắp xếp canvas gần nhất nhé.";
     case "canvas.back":
       return "Tôi quay lại mục bạn vừa xem trên canvas nhé.";
+    case "canvas.ungroup":
+      return "Tôi tách các mục đang chọn khỏi nhóm nhé. Bạn hoàn tác được.";
+    case "canvas.undo":
+      return "Tôi hoàn tác thay đổi gần nhất của bạn trên canvas nhé.";
+    case "canvas.redo":
+      return "Tôi làm lại thay đổi vừa hoàn tác trên canvas nhé.";
+    case "canvas.view":
+      return { in: "Tôi phóng to canvas nhé.", out: "Tôi thu nhỏ canvas nhé.", left: "Tôi xem sang trái canvas nhé.", right: "Tôi xem sang phải canvas nhé.", up: "Tôi xem lên phía trên canvas nhé.", down: "Tôi xem xuống phía dưới canvas nhé." }[intent.canvasView ?? "in"];
     case "lens.open":
       return "Tôi đánh số những gì đang thấy trên màn hình nhé.";
     case "lens.choose":
@@ -840,6 +872,14 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Undoing the last canvas layout.";
     case "canvas.back":
       return "Going back to the item you had open before on the canvas.";
+    case "canvas.ungroup":
+      return "Taking the selected items out of their group. You can undo this.";
+    case "canvas.undo":
+      return "Undoing your last change on the canvas.";
+    case "canvas.redo":
+      return "Redoing the change you just undid on the canvas.";
+    case "canvas.view":
+      return { in: "Zooming in on the canvas.", out: "Zooming out on the canvas.", left: "Looking further left on the canvas.", right: "Looking further right on the canvas.", up: "Looking further up on the canvas.", down: "Looking further down on the canvas." }[intent.canvasView ?? "in"];
     case "lens.open":
       return "Numbering what is on the screen.";
     case "lens.choose":
@@ -893,7 +933,8 @@ function someItems(intent: AppIntent, locale: AppIntentLocale): string {
  * matching sentence.
  */
 export function describeAppIntent(intent: AppIntent, locale: AppIntentLocale = "vi"): string {
-  return locale === "en" ? describeAppIntentEn(intent) : describeAppIntentVi(intent);
+  const said = locale === "en" ? describeAppIntentEn(intent) : describeAppIntentVi(intent);
+  return intent.canvasInstead === undefined ? said : `${locale === "en" ? "Undoing that." : "Tôi hoàn tác việc vừa rồi."} ${said}`;
 }
 
 /**
@@ -988,6 +1029,8 @@ export const appIntentRequestSchema = z
     canvasItemIds: canvasItemIdsSchema.optional(),
     /** Carried so a click can say where a `canvas.open` opens. */
     canvasPlace: canvasPlaceSchema.optional(),
+    /** Carried so a click can say how a `canvas.view` changes what is seen. */
+    canvasView: canvasViewSchema.optional(),
     /** Carried so a click can name the saved tool a `tools.open` shows. The node checks it and fills in its name. */
     savedToolId: savedToolIdSchema.optional(),
     /** Carried so the press under a mini-app can name it for `tools.save`. */

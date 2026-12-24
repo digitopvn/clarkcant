@@ -73,6 +73,24 @@ describe("the person's other computers", () => {
     for (const elsewhere of ["http://10.0.0.5", "http://localhost.example.test", "http://127.example.test"]) expect(isPlainAddress(elsewhere), elsewhere).toBe(true);
   });
 
+  it.each([
+    ["vi", "Chưa được chạy việc trên máy này", "“Cho Studio chạy việc trong thư mục", "/home/a/Ảnh, /home/a/Báo cáo (chỉ đọc)", "“Đừng cho Studio chạy việc ở đây nữa”"],
+    ["en", "may not run work on this computer yet", "“Let Studio run work in the folder", "/home/a/Ảnh, /home/a/Báo cáo (read only)", "“Stop letting Studio run work here”"],
+  ] as const)("say what they may run here and how to change it, in %s", (locale, notYet, howTo, places, howToEnd) => {
+    const none = draw({ peers: [machine({ worksHere: null })] }, locale);
+    expect(none).toContain('data-machine-works="no"');
+    for (const words of [notYet, howTo]) expect(none).toContain(words);
+
+    const allowed = { places: [{ name: "/home/a/Ảnh", readOnly: false }, { name: "/home/a/Báo cáo", readOnly: true }], until: "2027-09-16T10:00:00.000Z" };
+    const some = draw({ peers: [machine({ worksHere: allowed })] }, locale);
+    expect(some).toContain('data-machine-works="yes"');
+    for (const words of [places, howToEnd]) expect(some).toContain(words);
+    expect(some).not.toContain("2027-09-16T");
+
+    // One nobody has confirmed may run nothing, and an older Clark does not say.
+    expect(draw({ peers: [machine({ trustedAt: null, worksHere: null }), machine({ nodeId: "node_02", label: "Old" })] }, locale)).not.toContain("data-machine-works");
+  });
+
   it("leave the list once the pairing ended", () => {
     const html = draw({ peers: [machine({ revokedAt: "2026-09-17T10:00:00.000Z" })] });
     expect(html).not.toContain("Studio");

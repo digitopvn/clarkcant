@@ -227,8 +227,11 @@ const RULED_OUT_BEFORE = new RegExp("(?:^|[\\s,;:.!?…])(?:" +
   "(?<!(?:^| )(?:not|never|cannot|(?:do|does|did|ca|could|wo|would|should)n['’]?t)(?: [^\\s,;:.!?…]+){0,12} )without)" +
   "(?: (?:dùng|giao|nhờ|gọi|hỏi|để|bảo|đến|tới|cho|cả|dung|nho|goi|hoi|de|bao|den|toi|ca|use|using|ask|asking|have|call|involve|get))*" +
   `|${NOT_AFTER("sao(?: m[àa])?|à|a")}(?:không|khỏi) (?:dùng|giao|nhờ|gọi|cho)` +
-  // Typed without its marks, “dung” is as often “dùng”, and only the word after it tells.
-  `|dung (?:giao|nho|goi|cho|de)(?: cho)?|${NOT_AFTER("sao(?: ma)?|a")}(?:khong (?:dung|giao|nho|goi|cho|phai(?: la)?)|khoi (?:dung|giao|nho|goi|cho))) $`, "u");
+  // “Thôi khỏi Claude” does without it. “Ra khỏi Claude” does not.
+  "|(?<=(?:^|[,;:.!?…]) ?(?:thôi,? |thoi,? )?)(?:khỏi|khoi)|" +
+  // Typed without its marks, “dung” is as often “dùng”, and only the word after it tells. Said twice it is “đừng dùng”.
+  "dung dung(?: [^\\s,;:.!?…]+){0,2}|" +
+  `dung (?:giao|nho|goi|cho|de)(?: cho)?|${NOT_AFTER("sao(?: ma)?|a")}(?:khong (?:dung|giao|nho|goi|cho|phai(?: la)?)|khoi (?:dung|giao|nho|goi|cho))) $`, "u");
 /** The same said right after the name, and of nothing it would do: “Claude chưa cần đâu”, but not “Claude không cần chạy test”. */
 const RULED_OUT_AFTER = new RegExp("^(?: (?:thì|thi|cũng|cung|đều|deu))* (?:(?:(?:không|chưa|khỏi|chẳng) cần|(?:khong|chua|khoi|chang) can)(?: (?:làm|lam))?|(?:khỏi|khoi) (?:làm|lam)|(?<=(?:thì|thi|cũng|cung|đều|deu) )(?:khỏi|khoi)|(?:is|are)(?: not|n['’]?t) needed)" +
   "(?: (?:đâu|nữa|nhé|nha|đi|ạ|dau|nua|nhe|di|any ?more|now|for now))*\\s*(?:[,;:.!…]|$)", "u");

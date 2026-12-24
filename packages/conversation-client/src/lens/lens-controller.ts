@@ -33,6 +33,8 @@ export interface LensState {
 export interface LensDeps {
   /** What is on the screen now, or `undefined` while there is nothing to look at. */
   read: () => LensScreen | undefined;
+  /** Ends a movement that is still being drawn. Numbers are given to what is in view where that comes to rest, not on the way. */
+  settle?: () => void;
   t: () => (key: MessageKey) => string;
   locale: () => LocaleChoice;
   newId?: () => string;
@@ -124,6 +126,7 @@ export function createLens(deps: LensDeps) {
   }
 
   function open(): string {
+    deps.settle?.();
     const screen = deps.read();
     if (screen === undefined || screen.things.length === 0) {
       throw new Error(say(screen?.work === true ? "lens.problem.work" : screen !== undefined && screen.plain > 0 ? "lens.problem.plain" : "lens.problem.empty"));

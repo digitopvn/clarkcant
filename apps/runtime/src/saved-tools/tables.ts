@@ -70,6 +70,16 @@ export function tablesFor(composition: Pick<SurfaceCompositionSpec, "sections" |
   };
 }
 
+/** What parts report when a row of theirs is chosen: the names of rows. */
+const ROWS_CHOSEN: ReadonlySet<string> = new Set(["rowIds", "selectedId", "selected"]);
+
+/** The tables an expression finds one row of by its name. */
+function lookedUp(expression: CompositionExpression): string[] {
+  if (expression === null || typeof expression !== "object") return [];
+  if ("lookup" in expression) return [expression.lookup.table];
+  return "op" in expression ? expression.args.flatMap(lookedUp) : [];
+}
+
 /** The columns of each table something depends on: a formula, a total, a name, a place, a stretch of time, a filter. */
 export function columnsNeeded(composition: SurfaceCompositionSpec): Map<string, Set<string>> {
   const needed = new Map((composition.data?.tables ?? []).map((table) => [table.key, new Set<string>()]));
@@ -85,10 +95,13 @@ export function columnsNeeded(composition: SurfaceCompositionSpec): Map<string, 
     for (const expression of calculations(table)) {
       const reads = expressionReads(expression);
       need(table.key, ...reads.fields);
+      if (reads.fields.includes(ROW_ID_FIELD)) named(table.key);
       for (const read of reads.tables) {
         need(read.table, read.field);
-        if (read.table !== table.key) named(read.table);
+        // Adding a table up needs no names; finding one of its rows by name does.
+        if (read.field === ROW_ID_FIELD) named(read.table);
       }
+      for (const key of lookedUp(expression)) if (key !== table.key) named(key);
     }
     for (const total of table.totals ?? []) need(table.key, total.of);
     for (const follows of table.follows ?? []) {
@@ -99,9 +112,19 @@ export function columnsNeeded(composition: SurfaceCompositionSpec): Map<string, 
     const { label, place, interval } = table.roles ?? {};
     need(table.key, label, place?.longitude, place?.latitude, interval?.duration, interval?.start);
   }
+  const tablesOf = (sectionId: string): string[] => composition.sections.find((section) => section.sectionId === sectionId)?.rowsFrom?.tables ?? [];
+  // Rows chosen in one table can narrow another by the column that says which of them it means.
+  for (const feed of composition.graph?.feed ?? []) {
+    if (feed.op !== "filter-equals" || feed.field === ROW_ID_FIELD) continue;
+    for (const rule of composition.graph?.on ?? []) {
+      if (rule.steps.some((step) => "field" in step && step.key === feed.key && ROWS_CHOSEN.has(step.field ?? ""))) for (const key of tablesOf(rule.sectionId)) named(key);
+    }
+  }
   for (const section of composition.sections) {
-    const compared = (composition.graph?.feed ?? []).flatMap((feed) => (feed.op === "filter-equals" && feed.sectionId === section.sectionId ? [feed.field] : []));
-    for (const table of section.rowsFrom?.tables ?? []) need(table, section.rowsFrom?.label, section.rowsFrom?.value, ...compared);
+    const compared = (composition.graph?.feed ?? []).flatMap((feed) => ((feed.op === "filter-equals" || feed.op === "filter-range") && feed.sectionId === section.sectionId ? [feed.field] : []));
+    // A table can leave a column out and still be that table; a chart without one of its numbers is another chart.
+    const drawn = section.slot === "trend" ? section.rowsFrom?.fields ?? [] : [];
+    for (const table of section.rowsFrom?.tables ?? []) need(table, section.rowsFrom?.label, section.rowsFrom?.value, section.rowsFrom?.group, ...drawn, ...compared);
   }
   return needed;
 }
@@ -130,13 +153,15 @@ function besideOwnNumber(expression: CompositionExpression, shifted: (node: Comp
  *
  * Money that stays in its own currency takes every formula and total made from it along. Where a formula would then put
  * two units together, or an amount written into the formula beside money in another one, there is no honest number to
- * show, so that is a reason the data does not fit and the person gives a rate instead.
+ * show, so that is a reason the data does not fit and the person gives a rate instead. The same goes for a control that
+ * keeps the rows from or up to an amount: "up to 200" was said in the old unit.
  */
 export function tablesInUnits(
   data: CompositionDataSpec,
   sources: NonNullable<SurfaceCompositionSpec["tableSources"]>,
   inputs: SavedToolRecipe["inputs"],
   units: (inputId: string) => ReadonlyMap<string, SavedToolUnit> | undefined,
+  ranges: readonly { table: string; field: string }[] = [],
 ): { data: CompositionDataSpec; problems: string[] } {
   const problems: string[] = [];
   const shifts = new Map<string, Shift>();
@@ -197,6 +222,11 @@ export function tablesInUnits(
   for (const transform of data.transforms ?? []) {
     for (const expression of [transform.where, ...transform.set.map((set) => set.to)]) if (expression !== undefined) check(transform.name, transform.table, expression);
   }
+  for (const { table, field } of ranges) {
+    const shift = behind(table, { field }).find(moved);
+    const label = data.tables.find((entry) => entry.key === table)?.columns.find((column) => column.key === field)?.label ?? field;
+    if (shift !== undefined) problems.push(`a control narrows "${label}" by an amount in ${unitLabel(shift.was)}, so amounts in ${unitLabel(shift.now)} need a rate`);
+  }
   return { data: { ...data, tables }, problems: [...new Set(problems)] };
 }
 
@@ -215,7 +245,9 @@ export function fillTables(request: {
   const { recipe, composition, filled } = request;
   const { data, tableSources = [] } = composition;
   if (data === undefined) return { ok: true };
-  const inUnits = tablesInUnits(data, tableSources, recipe.inputs, (inputId) => filled.get(inputId)?.units);
+  const ranges = (composition.graph?.feed ?? []).flatMap((feed) => (feed.op !== "filter-range" ? []
+    : (composition.sections.find((section) => section.sectionId === feed.sectionId)?.rowsFrom?.tables ?? []).map((table) => ({ table, field: feed.field }))));
+  const inUnits = tablesInUnits(data, tableSources, recipe.inputs, (inputId) => filled.get(inputId)?.units, ranges);
   if (inUnits.problems.length > 0) return { ok: false, problems: inUnits.problems };
   const rows: Record<string, FilledInput["rows"]> = {};
   const sources: CompiledTables["sources"] = [];
@@ -234,8 +266,9 @@ export function fillTables(request: {
       origin: given.example === true ? "assumed" : "file",
       ...(given.sourceName === undefined ? {} : { source: given.sourceName.slice(0, 160) }),
       ...(rowId === undefined || !given.columns.has(rowId) ? {} : { rowId }),
+      // Rows without names of their own are given them, so a column that only named the old rows has nothing to hold.
       // What a choice offers is what the tool offered, and what the new data already says.
-      columns: table.columns.map((column) => (column.type !== "choice" || column.options === undefined ? column : {
+      columns: table.columns.filter((column) => column.key !== ROW_ID_FIELD || given.columns.has(ROW_ID_FIELD)).map((column) => (column.type !== "choice" || column.options === undefined ? column : {
         ...column, options: [...new Set([...column.options, ...given.rows.flatMap((row) => (typeof row[column.key] === "string" && row[column.key] !== "" ? [String(row[column.key])] : []))])],
       })),
     };

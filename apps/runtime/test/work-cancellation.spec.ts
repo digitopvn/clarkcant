@@ -240,6 +240,31 @@ it("binds an agent's name to the one run that agent has, and to none when it has
   expect(target("Stop task_three")?.take("task_three")).toBe(true);
 });
 
+it("reads a stop for one agent however a person says it, and nothing else as one", () => {
+  const run = (workId: string, agent: string) => ({
+    workId, kind: "task" as const, title: `Work ${workId}`, state: "running" as const, conversationId, startedAt: services.conductor.now(), agent,
+  });
+  const runs = [run("task_one", "Claude Code"), run("task_two", "Codex")];
+  nodeWork().addSource({ kind: "task", list: () => runs, cancel: () => true });
+  const stops = (text: string, workId: string) => workStopTarget({ conversationId, origin: "person", text })?.take(workId) === true;
+  const bound = (text: string): string[] => ["task_one", "task_two"].filter((workId) => stops(text, workId));
+  for (const text of [
+    "Dừng con Codex lại đi", "Ngưng Codex", "Bảo Codex dừng lại nhé", "Cho Codex ngừng đi", "Hủy việc của Codex giúp mình", "Tắt Codex luôn đi",
+    "Clark ơi, dừng Codex giúp tui với", "Dừng Codex được không?", "ngung codex di", "dung codex lai", "bao codex dung lai", "huy viec cua codex",
+    "Kill Codex", "Tell Codex to stop", "Can you stop Codex, please?", "Stop the Codex run now", "Cancel Codex's job", "Codex, stop!",
+    // The answer to the question which one, typed as a message of its own.
+    "Codex", "con Codex", "The Codex one.", "Codex nhé",
+  ]) expect(bound(text), text).toEqual(["task_two"]);
+  expect(bound("Dừng con Claude Code lại")).toEqual(["task_one"]);
+  for (const text of [
+    "Đừng dừng Codex", "dung dung codex", "Không dừng Codex", "Don't stop Codex", "Never stop Codex", "Codex dừng chưa?", "Codex dừng rồi à?", "Did Codex stop?",
+    "Dừng server mà Codex đang chạy", "Stop the server Codex started", "Tell Codex to stop using tabs", "Bảo Codex dừng sửa README lại",
+    "Dừng Codex và Claude", "Dừng Claude, để Codex chạy tiếp", "dung codex di", "Codex đang làm gì?", "Dừng",
+  ]) expect(bound(text), text).toEqual([]);
+  runs.push(run("task_three", "Codex"));
+  expect(bound("Bảo Codex dừng lại nhé")).toEqual([]);
+});
+
 it("requires the selected work reference to agree with the live title and the accepted message", () => {
   const workId = nodeWork().list().find((job) => job.title === report)!.workId;
   const input = { conversationId, userMessageId: "msg_pick", attached: true, origin: "person", text: "Cancel @" + report } as const;

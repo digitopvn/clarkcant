@@ -158,6 +158,11 @@ export interface ConversationProps {
    */
   needsModel?: boolean;
   /**
+   * Called when the person may just have given the node its model, so the host asks the node again. Without it the start
+   * screen would go on saying a model is missing until a reload.
+   */
+  onSetupChange?: () => void;
+  /**
    * Opens another conversation from the inbox, a command card or the start screen.
    *
    * The host owns which conversation is on screen, the way it owns remembering it, so switching is its job. Absent,
@@ -186,6 +191,7 @@ export function Conversation({
   orbProfile,
   onOrbChange,
   needsModel,
+  onSetupChange,
   onOpenConversation,
 }: ConversationProps): ReactElement {
   const modality = useInputModalityState();
@@ -413,7 +419,10 @@ export function Conversation({
     onNotice: (text) => appIntents.setIntentNotice(text),
     clearDraft: () => setDraft(""),
     readDraft: () => draftNow.current,
-    onSendFailed: (originalText) => setDraft(originalText),
+    onSendFailed: (originalText) => {
+      setDraft(originalText);
+      connection.doubt();
+    },
     onCutOff: elsewhere.follow,
   });
   /**
@@ -698,7 +707,18 @@ export function Conversation({
     openMiniApp,
     latestComposed: () => newestComposed(timeline),
   });
-  const { clickIntent, setWidgetLibrary } = appIntents;
+  const { clickIntent, openSettings, setWidgetLibrary } = appIntents;
+  /** Straight to where a model is added. A window that could not grow to show it says so beside the composer. */
+  const openModelSettings = useCallback(() => {
+    void openSettings("ai").catch((cause: unknown) => setError(cause instanceof Error ? cause.message : String(cause)));
+  }, [openSettings]);
+  // A model is added in Settings or on a card in the conversation, so either one is a reason to ask again, and only
+  // while the node is known to have none.
+  const settingsOpen = appIntents.uiCheckOpen;
+  const written = timeline?.messages.length ?? 0;
+  useEffect(() => {
+    if (needsModel === true && !settingsOpen) onSetupChange?.();
+  }, [needsModel, onSetupChange, settingsOpen, written]);
   const saveAsTool = useCallback((instanceId: string) => clickIntent("tools.save", { savedToolSource: instanceId }), [clickIntent]);
   const openSavedTool = useOpenSavedTool({
     client,
@@ -772,6 +792,7 @@ export function Conversation({
     t: localeState.t,
     // An install the execution policy asked about waits in the inbox; the marketplace card leads there.
     openInbox: (target) => appIntents.clickIntent("inbox.open", { inboxTarget: target }),
+    openModelSettings,
     ...(onOpenConversation === undefined ? {} : { openConversation: onOpenConversation }),
     newConversation: restartSession,
     addFiles,
@@ -987,7 +1008,7 @@ export function Conversation({
             heroPhase={heroPhase}
             heroOrb={heroOrb}
             needsModel={needsModel}
-            onOpenSettings={() => appIntents.setUiCheckOpen(true)}
+            onOpenSettings={openModelSettings}
             dynamicSuggestions={dynamicSuggestions}
             onSend={(text, options) => void send(text, options)}
           />
@@ -1114,8 +1135,8 @@ export function Conversation({
           onOpenVoiceWithProject={() => void talkFromHere(openVoiceWithProject)}
           voiceOpening={voiceOpening || voiceOpen}
           photoVoiceClient={voiceOpening || voiceOpen ? undefined : photoVoice}
-          photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: () => void appIntents.openSettings("ai") }}
-          modelAlias={modelAlias}
+          photoService={conversationId === undefined ? undefined : { client, conversationId, onOpenSettings: openModelSettings }}
+          modelAlias={needsModel === true ? undefined : modelAlias}
           modelNote={modelNote}
           activeModel={activeModel}
           error={error}

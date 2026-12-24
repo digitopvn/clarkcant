@@ -364,6 +364,8 @@ div.cc-attachment { flex-wrap: wrap; }
   color: transparent; caret-color: var(--cc-text); -webkit-text-fill-color: transparent;
   /* Past five lines the field scrolls; a hairline thumb, not a platform scrollbar with arrows inside the pill. */
   scrollbar-width: thin; scrollbar-color: color-mix(in oklab, var(--cc-text) 22%, transparent) transparent;
+  /* On a phone on its side with the keyboard open there is no room for five: the line being written stays on the screen. */
+  max-height: max(2.5em, calc(100dvh - 130px));
 }
 .cc-composer-field > textarea::placeholder { color: var(--cc-text-muted); -webkit-text-fill-color: var(--cc-text-muted); }
 .cc-composer-field > textarea::selection { background: color-mix(in oklab, var(--cc-accent) 32%, transparent); }

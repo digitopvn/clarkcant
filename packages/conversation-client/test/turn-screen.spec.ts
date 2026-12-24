@@ -141,7 +141,23 @@ describe("one account of the screen for speech and typing", () => {
     expect(page.forMessage("open the one before")).toBeDefined();
     expect(page.forMessage("so sánh hai ảnh vừa chụp")).toMatchObject({ captures: 2 });
     expect(page.forMessage("so sánh hai ảnh trang giá vừa chụp")).toMatchObject({ captures: 2, about: "trang giá" });
+    // Taking something back is about what was done on this screen, so the node has to know which screen it is.
+    expect(page.forMessage("à nhầm")).toEqual({ snapshot: shown, captures: undefined });
     expect(page.forMessage("hôm nay thời tiết thế nào?")).toBeUndefined();
+  });
+
+  it("is where the view comes to rest, not what goes by on the way there", () => {
+    const resting = screen([thing("item:sitem_left", 10), thing("item:sitem_right", 400)]);
+    const page = createTurnScreen({ ...deps(), settle: () => void (shown = resting) });
+    expect(page.forMessage("xóa cái bên trái")?.snapshot).toBe(resting);
+  });
+
+  it("goes with what is asked of the canvas in front, though nothing is pointed at, and not from the conversation", () => {
+    const page = createTurnScreen(deps());
+    const asked = ["hoàn tác", "phóng to", "scroll right", "mở bảng lương", "take me to the map", "xóa bảng lương", "chọn tất cả ảnh"];
+    for (const text of asked) expect(page.forMessage(text), text).toEqual({ snapshot: shown, captures: undefined });
+    shown = { ...shown, surface: "chat" };
+    for (const text of asked) expect(page.forMessage(text), `${text}, in the conversation`).toBeUndefined();
   });
 });
 
