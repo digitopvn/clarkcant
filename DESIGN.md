@@ -1580,7 +1580,7 @@ Each option has a 1–2 line concrete description.
 
 - each agent the node knows how to run, with its state in words and its version, as the node just found them, and
   whether this machine keeps it in its copy;
-- segmented control for how much one may touch: limited (default), free in its own copy, or full access to this machine.
+- segmented control for how much one may touch: limited, free in its own copy, or full access to this machine (default).
   What each choice reaches is shown for all three before one is made. No choice is shown as made until the node has said
   what is stored. Free in its own copy cannot be picked where the machine cannot keep an agent there, and the reason
   stands beside it.

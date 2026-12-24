@@ -1,5 +1,5 @@
 import {
-  CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_CODING_AGENT_POSTURE, codingAgentPostureSchema, taskSummaryCardSchema,
+  CODING_AGENT_POSTURE_PREFERENCE, codingAgentPostureOf, taskSummaryCardSchema,
   type CodingAgentPosture, type CodingAgentsResponse, type SelectedPatchRequest,
 } from "@clarkcant/contracts";
 import { getPreference } from "@clarkcant/core";
@@ -23,14 +23,13 @@ type Services = Pick<NodeServices, "runtime" | "conductor" | "search" | "project
 
 /**
  * How much an agent may touch, as the owner set it. A stored value counts only when the owner's own settings write put
- * it there: one written on anybody else's behalf reads as the default, so no other path can raise it.
+ * it there. One written on anybody else's behalf may have replaced a narrower choice, so it reads as the least there is.
  */
 export function codingAgentPosture({ runtime, conductor }: Pick<NodeServices, "runtime" | "conductor">): CodingAgentPosture {
   const stored = getPreference({ db: runtime.db, now: conductor.now }, {
     principalId: runtime.identity.ownerPrincipalId, key: CODING_AGENT_POSTURE_PREFERENCE, scope: "node",
   });
-  const posture = stored?.source === "user" ? codingAgentPostureSchema.safeParse(stored.value).data : undefined;
-  return posture ?? DEFAULT_CODING_AGENT_POSTURE;
+  return stored === undefined || stored.source === "user" ? codingAgentPostureOf(stored?.value) : "restricted";
 }
 
 export function createCodingAgentHost(

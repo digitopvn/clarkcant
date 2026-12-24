@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactElement } from "react";
 
 import {
-  CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_CODING_AGENT_POSTURE, codingAgentPostureSchema,
+  CODING_AGENT_POSTURE_PREFERENCE, codingAgentPostureOf, codingAgentPostureSchema,
   type CodingAgentHeld, type CodingAgentPosture, type CodingAgentsResponse,
 } from "@clarkcant/contracts";
 
@@ -43,7 +43,7 @@ function heldAs({ restricted, ownCopy, linkedSettings }: CodingAgentHeld): Messa
 export function CodingAgentSettingsView({ prefs, found }: { prefs: PreferencesHandle; found: Found }): ReactElement {
   const t = useT();
   const stored = prefs.preference(CODING_AGENT_POSTURE_PREFERENCE);
-  const posture = codingAgentPostureSchema.safeParse(stored?.value).data ?? DEFAULT_CODING_AGENT_POSTURE;
+  const posture = codingAgentPostureOf(stored?.value);
   // Why an agent cannot be kept in its copy here. While that is still being read, nothing is said about it.
   const gap = typeof found === "string" ? (found === "failed" ? "unknown" : undefined) : found.isolation.available ? undefined : found.isolation.gap;
   const mayWorkFreely = typeof found !== "string" && found.isolation.available;

@@ -3,7 +3,10 @@ import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-import { DEFAULT_EXECUTION_POLICY_CONFIG, conversationIdSchema, inboxResponseSchema, type AttachmentRef, type MessageRecord } from "@clarkcant/contracts";
+import {
+  CODING_AGENT_POSTURE_PREFERENCE, DEFAULT_EXECUTION_POLICY_CONFIG, conversationIdSchema, inboxResponseSchema,
+  type AttachmentRef, type CodingAgentPosture, type MessageRecord,
+} from "@clarkcant/contracts";
 import { EXECUTION_POLICY_PREFERENCE_KEY, writeRegisteredPreference } from "@clarkcant/core";
 import { appendMessage, codingAgentRunForTask, createConversation, getTask, insertAttachment, messagesSince, nextMessageSequence } from "@clarkcant/storage";
 
@@ -47,6 +50,8 @@ export async function until<T>(what: string, look: () => T | undefined | false, 
  */
 export function agentNode(options: {
   installed?: Parameters<typeof installFakeAgents>[1]; dispatcher?: Partial<TaskDispatcherDeps>;
+  /** What the owner chose in Settings before anything else. Without it, they chose nothing. */
+  posture?: CodingAgentPosture;
 } = {}) {
   const dir = realpathSync.native(mkdtempSync(join(tmpdir(), "cc-agents-")));
   const fake = installFakeAgents(join(dir, "agents"), options.installed);
@@ -78,6 +83,11 @@ export function agentNode(options: {
     });
   };
   wire();
+  if (options.posture !== undefined) {
+    writeRegisteredPreference(services.conductor, {
+      principalId: services.runtime.identity.ownerPrincipalId, key: CODING_AGENT_POSTURE_PREFERENCE, value: options.posture, source: "user",
+    });
+  }
   if (!indexDirectoryPath(services.projects, project).ok) throw new Error("The project was not indexed.");
   createConversation(services.runtime.db, {
     conversationId, homeNodeId: services.conductor.nodeId, at: services.conductor.now(),

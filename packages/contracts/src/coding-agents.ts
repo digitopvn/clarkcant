@@ -24,7 +24,12 @@ export const CODING_AGENT_POSTURE_PREFERENCE = "execution.codingAgentPosture";
  */
 export const codingAgentPostureSchema = z.enum(["restricted", "own-copy", "full-access"]);
 export type CodingAgentPosture = z.infer<typeof codingAgentPostureSchema>;
-export const DEFAULT_CODING_AGENT_POSTURE: CodingAgentPosture = "restricted";
+/** What an agent gets on a machine whose owner chose nothing. The owner's execution policy still decides whether it starts. */
+export const DEFAULT_CODING_AGENT_POSTURE: CodingAgentPosture = "full-access";
+
+/** What a stored choice means. One this build cannot read was meant to say something, so it gives the least and not the default. */
+export const codingAgentPostureOf = (stored: unknown): CodingAgentPosture =>
+  stored === undefined ? DEFAULT_CODING_AGENT_POSTURE : codingAgentPostureSchema.safeParse(stored).data ?? "restricted";
 
 /** The one of two that lets an agent touch less. A run never gets more than either. */
 export function narrowerCodingAgentPosture(one: CodingAgentPosture, other: CodingAgentPosture): CodingAgentPosture {

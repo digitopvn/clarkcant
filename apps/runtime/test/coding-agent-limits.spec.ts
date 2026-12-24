@@ -12,7 +12,7 @@ import { agentNode, conversationId, until, type AgentNode } from "./fixtures/cod
 /** How far a coding agent may reach, who can say so, and what is found on a machine before any is started. */
 const { it, settled } = trackedTests(60_000);
 let node: AgentNode | undefined;
-const open = (...args: Parameters<typeof agentNode>): AgentNode => (node = agentNode(...args));
+const open = (options: Parameters<typeof agentNode>[0] = {}): AgentNode => (node = agentNode({ posture: "restricted", ...options }));
 
 afterEach(async () => {
   await settled();
@@ -26,7 +26,17 @@ const start = (on: AgentNode, instructions = "[[write a.txt|one]]") =>
 const args = (on: AgentNode, at = 0) => (on.fake.notes("claude", "launches") as { args: string[] }[])[at]?.args.join(" ");
 
 describe.skipIf(process.platform === "win32")("how much an agent may touch", () => {
-  it("is its own copy only until the owner says otherwise, and each run records what it had", async () => {
+  it("is the whole machine when the owner chose nothing, in a copy of its own, and the conversation says so", async () => {
+    const on = (node = agentNode());
+    expect((await on.request("GET", "/coding-agents")).body).toMatchObject({ posture: "full-access" });
+    const taskId = await start(on);
+    expect((await on.settled(taskId)).state).toBe("succeeded");
+    expect(on.run(taskId)?.posture).toBe("full-access");
+    expect((on.fake.notes("claude", "launches")[0] as { cwd: string }).cwd).toBe(on.worktree(taskId));
+    expect(on.said()).toMatch(/full access to this machine|toàn quyền trên máy này/u);
+  });
+
+  it("is what the owner chose, and each run records what it had", async () => {
     const on = open();
     const before = await start(on);
     await on.settled(before);
@@ -81,6 +91,16 @@ describe.skipIf(process.platform === "win32")("how much an agent may touch", () 
     await on.settled(second);
     expect(on.run(second)?.posture).toBe("restricted");
     expect(args(on, 1)).toContain("--restricted");
+  });
+
+  it("is the least there is once something else replaced what the owner chose, and never the default", async () => {
+    const on = open();
+    writeRegisteredPreference(on.services.conductor, {
+      principalId: on.services.runtime.identity.ownerPrincipalId, key: CODING_AGENT_POSTURE_PREFERENCE, value: "own-copy", source: "agent",
+    });
+    const taskId = await start(on);
+    await on.settled(taskId);
+    expect(on.run(taskId)?.posture).toBe("restricted");
   });
 
   it("asks the owner first when their policy asks about any effect full access could have", async () => {

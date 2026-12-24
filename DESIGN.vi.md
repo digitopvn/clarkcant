@@ -1563,8 +1563,8 @@ Mỗi option có 1–2 dòng mô tả cụ thể.
 
 - từng agent node biết cách chạy, kèm trạng thái bằng lời và phiên bản, đúng như node vừa tìm thấy, và máy này có giữ nó
   trong bản sao của nó hay không;
-- segmented control cho mức agent được chạm tới: giới hạn (mặc định), tự do trong bản sao của nó, hoặc toàn quyền trên máy
-  này. Phần mỗi lựa chọn với tới được hiện cho cả ba trước khi chọn. Chưa hiện lựa chọn nào là đã chọn cho tới khi node
+- segmented control cho mức agent được chạm tới: giới hạn, tự do trong bản sao của nó, hoặc toàn quyền trên máy
+  này (mặc định). Phần mỗi lựa chọn với tới được hiện cho cả ba trước khi chọn. Chưa hiện lựa chọn nào là đã chọn cho tới khi node
   cho biết giá trị đang lưu. Không chọn được mức tự do trong bản sao ở nơi máy không giữ được agent trong đó, và lý do
   nằm ngay bên cạnh.
 

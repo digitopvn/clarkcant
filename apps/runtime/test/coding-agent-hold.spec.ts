@@ -34,7 +34,7 @@ describe.skipIf(!holds)("an agent held to its working copy", () => {
   let node: AgentNode;
 
   beforeEach(() => {
-    node = agentNode();
+    node = agentNode({ posture: "restricted" });
   });
   afterEach(async () => {
     await settled();
@@ -186,7 +186,7 @@ describe.skipIf(!holds)("an agent let work freely in its own copy", () => {
   let node: AgentNode;
 
   beforeEach(() => {
-    node = agentNode();
+    node = agentNode({ posture: "restricted" });
   });
   afterEach(async () => {
     await settled();

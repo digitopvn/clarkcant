@@ -64,10 +64,11 @@ test("a person sees the coding agents found and alone decides how much one may t
   await expect(section.locator('[data-coding-agent-state="not-installed"]')).toBeVisible();
   await expect(section).toContainText("Agent Two");
 
-  const own = section.locator('[data-segment="restricted"]');
+  const limited = section.locator('[data-segment="restricted"]');
   const full = section.locator('[data-segment="full-access"]');
-  await expect(own).toHaveAttribute("aria-pressed", "true");
-  await expect(full).toHaveAttribute("aria-pressed", "false");
+  // Until the person chooses, an agent has full access to this machine.
+  await expect(full).toHaveAttribute("aria-pressed", "true");
+  await expect(limited).toHaveAttribute("aria-pressed", "false");
   // What each choice reaches is there to read before one is made.
   await expect(section.locator("[data-agent-reach]")).toHaveCount(3);
   await expect(section.locator('[data-agent-reach="own-copy"]')).toBeVisible();
@@ -80,14 +81,14 @@ test("a person sees the coding agents found and alone decides how much one may t
   expect(freely.status()).toBe(403);
 
   const wrote = page.waitForResponse((response) => response.url() === PREFERENCE && response.request().method() === "PUT");
-  await full.press("Enter");
+  await limited.press("Enter");
   expect((await wrote).ok()).toBe(true);
-  await expect(full).toHaveAttribute("aria-pressed", "true");
+  await expect(limited).toHaveAttribute("aria-pressed", "true");
 
   section = await openControl(page);
-  await expect(section.locator('[data-segment="full-access"]')).toHaveAttribute("aria-pressed", "true");
-  await section.locator('[data-segment="restricted"]').click();
   await expect(section.locator('[data-segment="restricted"]')).toHaveAttribute("aria-pressed", "true");
+  await section.locator('[data-segment="full-access"]').click();
+  await expect(section.locator('[data-segment="full-access"]')).toHaveAttribute("aria-pressed", "true");
   await section.scrollIntoViewIfNeeded();
   await section.screenshot({ path: join(EVIDENCE, "coding-agent-settings.png") });
   await page.setViewportSize({ width: 390, height: 844 });
@@ -100,7 +101,7 @@ test("a node that cannot look for agents says so, and the choice is still there"
   await expect(section.locator("[data-coding-agent]")).toHaveCount(0);
   await expect(section.locator('[data-segment="own-copy"]')).toBeDisabled();
   await expect(section.locator('[data-agent-not-held="unknown"]')).toBeVisible();
-  await expect(section.locator('[data-segment="restricted"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(section.locator('[data-segment="full-access"]')).toHaveAttribute("aria-pressed", "true");
 });
 
 test("a machine that cannot keep an agent in its copy does not offer to let it work freely there", async ({ page }) => {
@@ -110,5 +111,5 @@ test("a machine that cannot keep an agent in its copy does not offer to let it w
   await expect(freely).toBeDisabled();
   await expect(section.locator('[data-agent-not-held="not-installed"]')).toContainText("bubblewrap");
   await freely.click({ force: true });
-  await expect(section.locator('[data-segment="restricted"]')).toHaveAttribute("aria-pressed", "true");
+  await expect(section.locator('[data-segment="full-access"]')).toHaveAttribute("aria-pressed", "true");
 });
