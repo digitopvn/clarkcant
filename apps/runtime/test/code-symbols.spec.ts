@@ -119,6 +119,14 @@ describe("a function pointed at from an editor", () => {
     expect((await node.request("POST", "/workspace/references", other, { "x-clarkcant-surface": "relay" })).status).toBe(201);
   });
 
+  it("is not what a sentence is about that only sounds like pointing at it", async () => {
+    await pointed();
+    for (const [text, about] of [
+      ["what does the new interface do", false], ["what will each method do", false], ["make the login function do less", false], ["lớp này có 30 học sinh", false], ["lop nay co bao nhieu hoc sinh", false], ["this class has thirty students", false],
+      ["sua interface do", true], ["giai thich ham do", true], ["what does this function do", true], ["lớp này có hai hàm trùng nhau", true], ["sửa lớp này để lưu học sinh", true], ["this class has a bug", true],
+    ] as const) expect(meantByTurn(node.services, { conversationId, text, source: "chat", evidence: undefined }).kind, text).toBe(about ? "data" : "none");
+  });
+
   it("is not taken without its lines' version, nor any other thing with lines", async () => {
     expect((await point({ revision: undefined })).status).toBe(400);
     expect((await point({ revision: "commit:HEAD" })).status).toBe(400);

@@ -1,4 +1,4 @@
-import { CODE_SYMBOL_KIND, CODING_AGENT_INPUTS_MAX, RESOURCE_REFERENCE_LIMITS, instantSchema, useOfReference, workspaceClientIdSchema, conversationIdSchema, type ResourceReference, type ResourceRefusalCode } from "@clarkcant/contracts";
+import { CODE_SYMBOL_KIND, CODING_AGENT_INPUTS_MAX, RESOURCE_REFERENCE_LIMITS, foldRecallText, instantSchema, readPlaces, useOfReference, workspaceClientIdSchema, conversationIdSchema, type ResourceReference, type ResourceRefusalCode } from "@clarkcant/contracts";
 import { getProject } from "@clarkcant/storage";
 
 import { readCodePlace, type CodePlace } from "../code-symbols.ts";
@@ -19,10 +19,20 @@ const POINTED = new RegExp(`(?<![\\p{L}\\p{N}])(?:(?<many>mấy|những|các) )?
 /** The same without marks, for a sentence that has none at all: "sua ham nay". */
 const PLAIN = new RegExp(`(?<![a-z0-9])(?:(?<many>may|nhung|cac) )?(?:cai )?(?:${VI_THING.normalize("NFD").replace(/\p{M}/gu, "").replace(/đ/gu, "d")}) (?:nay|do|kia|ay)(?![a-z0-9])`, "u");
 const POINTED_EN = new RegExp(`\\b(?:(?:this|that)|(?<many>these|those)) (?:${EN_THING})(?:s|es)?\\b`, "u");
+/** In a sentence with one of these, “do” after a thing is English, and not “đó” without its mark: "what does the new interface do". */
+const ENGLISH = /\b(?:what|how|why|which|does|did|will|would|should|could|make|have|let|each|every)\b/u;
+/** “Lớp này có 30 học sinh” is a class at a school. Without a number of them it may be code that stores them. */
+const AT_SCHOOL = /(?:^| )(?:lop (?:nay|do|kia|ay) (?:co|gom)|(?:this|that) class has) (?:(?:hon|khoang|about|over|only) )?(?<count>\S+(?: \S+){0,2}?) (?:hoc sinh|hoc vien|sinh vien|students?|pupils?|kids)(?: |$)/u;
+function countsPeople(text: string): boolean {
+  const count = AT_SCHOOL.exec(foldRecallText(text))?.groups?.["count"];
+  return count !== undefined && (/^(?:may|bao nhieu|nhieu|it|many|few)$/u.test(count) || readPlaces(count) !== undefined);
+}
 
 function pointsAtCode(text: string): { many: boolean } | undefined {
   const said = text.normalize("NFC").toLowerCase().replace(/\s+/gu, " ");
-  const plain = /^[\p{ASCII}]*$/u.test(said) ? PLAIN.exec(said) : null;
+  if (countsPeople(said)) return undefined;
+  const unmarked = /^[\p{ASCII}]*$/u.test(said) ? PLAIN.exec(said) : null;
+  const plain = unmarked?.[0].endsWith(" do") === true && ENGLISH.test(said) ? null : unmarked;
   const found = POINTED.exec(said) ?? plain ?? POINTED_EN.exec(said);
   return found === null ? undefined : { many: found.groups?.["many"] !== undefined };
 }
