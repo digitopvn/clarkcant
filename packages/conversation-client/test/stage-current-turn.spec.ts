@@ -9,6 +9,11 @@ describe("the current turn on the stage", () => {
     expect(currentTurnStart(messages, -1, false)).toBe(2);
   });
 
+  it("keeps the turn when the node carries it on itself after an approval", () => {
+    const carried = [...messages, { role: "user", messageId: "m5", hostWritten: { kind: "host-continuation" } }, { role: "assistant", messageId: "m6" }];
+    expect(currentTurnStart(carried, -1, false)).toBe(2);
+  });
+
   it("is empty while the person's message is still on its way", () => {
     expect(currentTurnStart(messages, -1, true)).toBe(messages.length);
   });
