@@ -24,6 +24,9 @@ interface StartTexts {
   startedOn: (target: Target & { symbol: string; files: string; commit: string; inputs: readonly string[]; dirty: boolean }) => string;
   /** The same, short, for a voice. No file name and no commit is read out. */
   startedAloud: (target: Target & { number: number }) => string;
+  /** Written with the first work of an owner who never chose how far an agent may reach, so that they know it is the whole machine. */
+  wholeMachine: (agent: string) => string;
+  wholeMachineAloud: string;
   notStarted: (why: string) => string;
   stopped: string;
   notTaken: string;
@@ -79,6 +82,10 @@ const EN: StartTexts = {
     (inputs.length === 0 ? "" : ` It was given ${quoted(inputs)}.`) +
     (dirty ? " Your uncommitted changes in the original folder are not in that copy." : "") + " I will say here how it went.",
   startedAloud: ({ agent, project, branch, number }) => `Number ${String(number)}. ${agent} is working on it in ${project}, on branch ${branch}.`,
+  wholeMachine: (agent) =>
+    `${agent} runs with full access to this machine: once started, it can run any command, use the network and change files anywhere without asking you. ` +
+    "That is the default, because you have not chosen anything else. To give the next work less, open Settings → Control, under “Coding agents on this machine”.",
+  wholeMachineAloud: "It has full access to this machine. You can limit that in Settings.",
   notStarted: (why) => `Nothing was started. ${why}`,
   stopped: "It was stopped before it began. Say it again if you still want it.",
   notTaken: "This computer could not take the work now. Its report is in the conversation.",
@@ -129,6 +136,10 @@ const VI: StartTexts = {
     (inputs.length === 0 ? "" : ` Nó được đưa ${quoted(inputs)}.`) +
     (dirty ? " Những thay đổi bạn chưa commit trong thư mục gốc không có trong bản sao đó." : "") + " Có kết quả tui sẽ báo ở đây.",
   startedAloud: ({ agent, project, branch, number }) => `Số ${String(number)}. ${agent} đang làm trong ${project}, trên nhánh ${branch}.`,
+  wholeMachine: (agent) =>
+    `${agent} chạy với toàn quyền trên máy này: khi đã bắt đầu, nó chạy được mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu mà không hỏi bạn. ` +
+    "Đó là mặc định, vì bạn chưa chọn mức nào khác. Để giới hạn các việc giao sau, hãy mở Settings → Control, mục “Agent lập trình trên máy này”.",
+  wholeMachineAloud: "Nó có toàn quyền trên máy này. Bạn giới hạn được việc đó trong phần Cài đặt.",
   notStarted: (why) => `Chưa bắt đầu gì. ${why}`,
   stopped: "Việc này đã bị dừng trước khi bắt đầu. Nếu vẫn cần, bạn nói lại nhé.",
   notTaken: "Máy này chưa nhận được việc đó lúc này. Báo cáo nằm trong cuộc trò chuyện.",

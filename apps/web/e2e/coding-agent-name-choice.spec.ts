@@ -50,6 +50,7 @@ async function askedWhichName(browser: Browser, way: Way, run: (bench: Asked) =>
         const [other] = (Object.keys(FILES) as Spelling[]).filter((name) => name !== chosen);
         await expect.poll(() => agents.reached("claude", "chosen"), { timeout: 30_000 }).toBe(true);
         await expect(page.getByText(`${chosen} (${FILES[chosen]})`)).toBeVisible();
+        await expect(page.getByText("Đó là mặc định, vì bạn chưa chọn mức nào khác"), "told while it works, not only in its report").toHaveCount(1);
         agents.release("claude", "chosen");
         await expect.poll(() => runs().map(({ id }) => taskState(id)), { timeout: 30_000 }).toEqual(["succeeded"]);
         expect(agents.notes("claude", "launches")).toHaveLength(1);
