@@ -490,6 +490,8 @@ function installLocal() {
     return false;
   }
   if (!run("pnpm", ["install", "--frozen-lockfile"])) return false;
+  // Installs of 0.3.0-beta.3 and older marked this file executable, which git counts as a change and refuses to update over.
+  if (platform !== "win32") chmodSync(join(ROOT, "packages", "widget-cli", "src", "cli.ts"), 0o644);
   // The web build holds the widget runtime the node serves to widget frames (CC_WEB_DIST).
   if (!run("pnpm", ["run", "build"])) return false;
   refreshReleaseNotes();
