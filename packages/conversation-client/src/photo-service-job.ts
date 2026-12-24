@@ -146,7 +146,7 @@ export class PhotoServiceJob {
 
   private async finish(photo: LocalPhoto, asked: Asked, view: ImageEditView, png: Blob): Promise<void> {
     try {
-      const result = await serviceRevision(photo, asked.input, asked.requestId, png, AbortSignal.timeout(60_000));
+      const result = await serviceRevision(photo, asked.input, asked.requestId, png, AbortSignal.timeout(60_000), view.part);
       if (this.current === asked) this.notify({ ...asked, phase: "ready", view, result });
     } catch {
       if (this.current === asked) this.notify({ ...asked, phase: "failed", view, reason: "unreadable-result" });

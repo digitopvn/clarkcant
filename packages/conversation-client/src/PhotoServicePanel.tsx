@@ -1,10 +1,15 @@
 import { useCallback, useEffect, useState, type ReactElement } from "react";
 
-import { listedImageEditPrice, type ImageEditSetup, type ImageEditView } from "@clarkcant/contracts";
+import { listedImageEditPrice, usesCopiesOrParts, type ImageEditSetup, type ImageEditView } from "@clarkcant/contracts";
 
+import { formatFileSize } from "./attachments.ts";
 import { fillMessage } from "./i18n/fill-message.ts";
 import { useLocale, useT } from "./i18n/locale-context.tsx";
 import type { MessageKey } from "./i18n/messages.ts";
+import type { PhotoRevision } from "./local-photo-removal.ts";
+import { sameArea, type LocalPhoto, type PhotoRegion } from "./local-photo.ts";
+import { partToSend, usePhotoCopy, wholeOf, type PhotoCopy } from "./photo-service-copy.ts";
+import { transformationsOf } from "./photo-service-edit.ts";
 import type { PhotoServiceClient, PhotoServiceState } from "./photo-service-job.ts";
 
 /**
@@ -45,23 +50,29 @@ export interface PhotoServiceOfferProps {
   client: PhotoServiceClient;
   service: ReturnType<typeof usePhotoServiceSetup>;
   filename: string;
-  /** The version on screen, which is the one a press sends. */
+  photo: LocalPhoto;
+  /** The version on screen, which is the one a press sends, and what it is called. */
+  edit: PhotoRevision;
   version: string;
-  width: number;
-  height: number;
+  mark: PhotoRegion;
   /** The mark cannot be sent as it stands. */
   blocked: boolean;
-  onSend: () => void;
+  /** Given the copy whose size was on screen when the button was pressed. */
+  onSend: (copy: PhotoCopy) => void;
   onOpenSettings: () => void;
 }
 
 /** Beside the fill this device can do: what an image service would do, what it would be given, and what it costs. */
 export function PhotoServiceOffer(props: PhotoServiceOfferProps): ReactElement {
-  const { client, service: { setup, failed, reload }, filename, version, width, height, blocked, onSend, onOpenSettings } = props;
+  const { client, service: { setup, failed, reload }, filename, photo, edit, version, mark, blocked, onSend, onOpenSettings } = props;
   const t = useT();
   const locale = useLocale();
   const [saving, setSaving] = useState(false);
   const [refused, setRefused] = useState(false);
+  const whole = wholeOf(photo.source);
+  const view = edit.crop ?? whole;
+  const part = setup?.keySaved && !setup.refused ? partToSend(view, mark, setup.offer.maxPixels) : undefined;
+  const { copy, failed: unprepared } = usePhotoCopy(photo, edit, part);
   const shell = (state: string, content: ReactElement): ReactElement => (
     <section className="cc-photo-service" data-photo-service={state} aria-label={t("photo.service.heading")}>
       <strong>{t("photo.service.heading")}</strong>
@@ -84,39 +95,60 @@ export function PhotoServiceOffer(props: PhotoServiceOfferProps): ReactElement {
     </>);
   }
   if (setup.refused) return shell("policy", <p>{t("photo.service.policy")}</p>);
-  if (width * height > offer.maxPixels) {
-    return shell("too-large", <p>{fillMessage(t("photo.service.tooLarge"), { name, limit: Math.floor(offer.maxPixels / 1_000_000) })}</p>);
+  const tooLarge = () => shell("too-large", <p>{fillMessage(t("photo.service.tooLarge"), { name, limit: Math.floor(offer.maxPixels / 1_000_000) })}</p>);
+  // A computer that has not been updated yet takes only a plain PNG, all of it.
+  if (!setup.copies) {
+    if (usesCopiesOrParts({ source: { ...(photo.converted && { copy: { from: photo.converted } }) }, transformations: transformationsOf(edit) })) {
+      return shell("copy-first", <p>{t("photo.service.copyFirst")}</p>);
+    }
+    if (!part || !sameArea(part, whole)) return tooLarge();
   }
+  if (!part) {
+    // Until something is marked, a photo too large to be sent whole has no part to name.
+    if (!sameArea(mark, view)) return tooLarge();
+    return shell("mark-first", <p>{fillMessage(t("photo.service.markFirst"), { name, limit: Math.floor(offer.maxPixels / 1_000_000) })}</p>);
+  }
+  const { width, height } = part;
+  const what = fillMessage(t(!sameArea(part, view) ? "photo.service.whatPart" : photo.converted ? "photo.service.whatCopy" : "photo.service.whatWhole"), {
+    version, width, height, size: copy ? formatFileSize(copy.png.length) : t("photo.service.preparing"),
+  });
+  const ready = copy !== undefined && !blocked;
   const listed = listedImageEditPrice(price, width, height);
   const cost = price.kind === "unknown" || listed === undefined
     ? fillMessage(t("photo.service.priceUnknown"), { company })
     : fillMessage(t("photo.service.priceListed"), { price: usdLabel(locale, listed), date: dayLabel(locale, price.asOf), company });
   if (allowed) {
     return shell("allowed", <>
-      <p>{fillMessage(t("photo.service.allowed"), { company })} {cost}</p>
-      <button type="button" className="cc-action" data-photo-service-send disabled={blocked} onClick={onSend}>
+      <p>{fillMessage(t(offer.sends.includes("instruction") ? "photo.service.allowedWords" : "photo.service.allowed"), { company, host, what })} {cost}</p>
+      <button type="button" className="cc-action" data-photo-service-send disabled={!ready} onClick={() => { if (copy) onSend(copy); }}>
         {fillMessage(t("photo.service.send"), { name })}
       </button>
+      {unprepared && <p role="alert">{t("photo.service.unprepared")}</p>}
     </>);
   }
   const allow = () => {
-    if (saving) return;
+    if (saving || !copy) return;
     setSaving(true);
     setRefused(false);
-    client.allowImageEdits(offer).then(onSend, () => setRefused(true)).finally(() => setSaving(false));
+    client.allowImageEdits(offer).then(() => {
+      // The agreement stands even when this photo is not sent after all, so it is not asked for again.
+      reload();
+      onSend(copy);
+    }, () => setRefused(true)).finally(() => setSaving(false));
   };
   return shell("offer", <>
     <p>{fillMessage(t("photo.service.intro"), { name, company })}</p>
     <ul className="cc-photo-facts" data-photo-service-boundary={offer.boundary}>
-      <li>{fillMessage(t("photo.service.picture"), { name: filename, version, width, height })}</li>
+      <li>{fillMessage(t("photo.service.picture"), { name: filename, what })}</li>
       <li>{fillMessage(t(offer.sends.includes("instruction") ? "photo.service.sendsWords" : "photo.service.sends"), { host })}</li>
       <li>{cost}</li>
       <li>{fillMessage(t("photo.service.once"), { tab: t("settings.tab.ai") })}</li>
     </ul>
     {/* Kept focusable while the choice is being saved, so a keyboard press does not lose its place. */}
-    <button type="button" className="cc-action" data-photo-service-allow disabled={blocked} aria-disabled={saving} onClick={allow}>
+    <button type="button" className="cc-action" data-photo-service-allow disabled={!ready} aria-disabled={saving} onClick={allow}>
       {t("photo.service.allow")}
     </button>
+    {unprepared && <p role="alert">{t("photo.service.unprepared")}</p>}
     {refused && <p role="alert">{t("photo.service.allowFailed")}</p>}
   </>);
 }
@@ -142,6 +174,8 @@ const REFUSED: Readonly<Record<string, MessageKey>> = {
   IMAGE_EDIT_NOT_ALLOWED: "photo.service.refused.setup",
   IMAGE_EDIT_PROVIDER_CHANGED: "photo.service.refused.setup",
   POLICY_REFUSED: "photo.service.refused.setup",
+  IMAGE_EDIT_SOURCE_MISMATCH: "photo.service.refused.mismatch",
+  NOT_PREPARED: "photo.service.unprepared",
 };
 
 export interface PhotoServiceStatusProps {

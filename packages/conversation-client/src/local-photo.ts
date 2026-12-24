@@ -10,8 +10,8 @@ export interface PhotoAdjustment { brightness: number; contrast: number; saturat
 export interface LocalPhoto {
   source: ImageData;
   sha256: string;
-  /** Read by the browser: these are the colors it shows, and not the file's own pixels. */
-  converted?: true;
+  /** The file's own kind when the browser read it: these are the colors it shows, and not the file's own pixels. */
+  converted?: "image/png" | "image/jpeg" | "image/webp";
 }
 
 const PREVIEW_EDGE = 1024;
@@ -58,7 +58,11 @@ export async function openPicture(blob: Blob, signal: AbortSignal): Promise<Loca
       if (!(cause instanceof ManagedPngError)) throw cause;
     }
   }
-  const sha256 = await digestOf(await blob.arrayBuffer());
+  const bytes = await blob.arrayBuffer();
+  const sha256 = await digestOf(bytes);
+  // By its first byte, as the browser reads it, and not by a name that may be wrong.
+  const [first] = new Uint8Array(bytes);
+  const converted = first === 0x89 ? "image/png" : first === 0xff ? JPEG : "image/webp";
   const picture = await createImageBitmap(blob);
   try {
     signal.throwIfAborted();
@@ -66,7 +70,7 @@ export async function openPicture(blob: Blob, signal: AbortSignal): Promise<Loca
     const context = new OffscreenCanvas(width, height).getContext("2d");
     if (!context) throw new Error("Cannot read this picture");
     context.drawImage(picture, 0, 0, width, height);
-    return { source: context.getImageData(0, 0, width, height), sha256, converted: true };
+    return { source: context.getImageData(0, 0, width, height), sha256, converted };
   } finally {
     picture.close();
   }

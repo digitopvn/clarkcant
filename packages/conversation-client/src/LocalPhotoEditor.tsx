@@ -16,7 +16,8 @@ import {
 import { Modal } from "./Modal.tsx";
 import { offerPhotoEdits } from "./photo-commands.ts";
 import { changesPicture, editLook, lookOf, sameLook, type PhotoLook, type PhotoOutcome } from "./photo-edits.ts";
-import { serviceRequestsIn } from "./photo-service-edit.ts";
+import type { PhotoCopy } from "./photo-service-copy.ts";
+import { serviceRequestsIn, type ServiceRequestContext } from "./photo-service-edit.ts";
 import { PhotoServiceJob, type PhotoServiceClient } from "./photo-service-job.ts";
 import { EARLIER_VERSION, restoreServiceEdit } from "./photo-service-restore.ts";
 import { PhotoServiceOffer, PhotoServiceStatus, ServiceCharge, usePhotoServiceSetup } from "./PhotoServicePanel.tsx";
@@ -98,8 +99,7 @@ function PhotoDialog({ chip, histories, onClose, voiceClient, service, command, 
       const history = prior?.sha256 === photo.sha256 ? prior : {
         sha256: photo.sha256, edits: [{ ...original, id: photo.sha256 }], current: 0, job: new LocalPhotoJob(), service: new PhotoServiceJob(),
       };
-      // A service is sent the file's own pixels, which are not here for a picture the browser read.
-      if (!serviceClient || !chip.attachmentId || photo.converted) return { photo, history };
+      if (!serviceClient || !chip.attachmentId) return { photo, history };
       const { versions, outcome } = await restoreServiceEdit(serviceClient, photo, chip.attachmentId, history, signal);
       return { photo, history: { ...history, ...versions }, restored: outcome };
     };
@@ -117,18 +117,14 @@ function PhotoDialog({ chip, histories, onClose, voiceClient, service, command, 
     <Modal open onClose={onClose} title={t("photo.title")} width="860px">
       {failed ? <p data-photo-error role="alert">{t(globalThis.isSecureContext === false ? "photo.insecure" : "photo.failed")}</p> :
         opened ? <Adjustments chip={chip} {...opened} histories={histories} command={command} onCrop={onCrop} onClose={onClose}
-          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId && !opened.photo.converted ? service : undefined}
-          copyFirst={!!chip.attachmentId && !!service && opened.photo.converted === true} /> : <p role="status">{t("photo.read")}</p>}
+          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId ? service : undefined} /> : <p role="status">{t("photo.read")}</p>}
     </Modal>
   );
 }
 
 function Adjustments({
-  chip, photo, history: opened, restored, histories, voiceClient, service, copyFirst, command, onCrop, onClose,
-}: EditorProps & OpenedPhoto & {
-  /** An image service would take a copy of this picture, not the picture itself. */
-  copyFirst: boolean;
-}): ReactElement {
+  chip, photo, history: opened, restored, histories, voiceClient, service, command, onCrop, onClose,
+}: EditorProps & OpenedPhoto): ReactElement {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [history, setHistory] = useState<PhotoHistory>(opened);
@@ -297,12 +293,24 @@ function Adjustments({
     command.report?.(outcome);
     // The command was given once, for the version this editor opened with.
   }, []);
-  const send = (input: RemovalInput, provider: string | undefined, again?: { text?: string | undefined; retryOf?: string }) => {
+  const send = (
+    input: RemovalInput, provider: string | undefined, how: Pick<ServiceRequestContext, "text" | "retryOf" | "copy" | "part">,
+  ) => {
     if (!service || !chip.attachmentId || provider === undefined) return;
     const { client, conversationId } = service;
-    if (history.service.start(client, history.edits, input, {
-      photo, attachmentId: chip.attachmentId, conversationId, provider, text: again ? again.text : asked, retryOf: again?.retryOf,
-    })) setMark(undefined);
+    if (history.service.start(client, history.edits, input, { photo, attachmentId: chip.attachmentId, conversationId, provider, ...how })) {
+      setMark(undefined);
+    }
+  };
+  const onScreen = useRef({ edit, mark });
+  useLayoutEffect(() => { onScreen.current = { edit, mark }; });
+  /** Saving the person's agreement takes a moment. What they agreed to is sent only when it is still what they see. */
+  const sendCopy = (copy: PhotoCopy, region: PhotoRegion) => {
+    if (onScreen.current.edit !== copy.edit || !sameArea(onScreen.current.mark, region)) {
+      setNotice(t("photo.service.changed"));
+      return;
+    }
+    send({ originalSha256: history.sha256, revision: history.current, edit: copy.edit, region }, offered.setup?.offer.id, { text: asked, copy });
   };
   const settle = (decision: "adopted" | "discarded") => {
     setComparing(false);
@@ -458,12 +466,11 @@ function Adjustments({
                   {t("photo.cancelMark")}
                 </button>
               </div>
-              {copyFirst && <p className="cc-photo-note" data-photo-service="copy-first">{t("photo.service.copyFirst")}</p>}
               {service && (
                 <PhotoServiceOffer client={service.client} service={offered} filename={chip.filename} version={versionName(history.current)}
-                  width={width} height={height} blocked={before || !!limit || !selected || !validRemoval(source, mark)}
+                  photo={photo} edit={edit} mark={mark} blocked={before || !!limit || !selected || !validRemoval(source, mark)}
                   onOpenSettings={() => { onClose(); service.onOpenSettings(); }}
-                  onSend={() => send({ originalSha256: history.sha256, revision: history.current, edit, region: mark }, offered.setup?.offer.id)} />
+                  onSend={(copy) => sendCopy(copy, mark)} />
               )}
             </>
           )}
@@ -478,7 +485,7 @@ function Adjustments({
                 // A result the service did deliver is not repeated on its own terms: it is dropped, and this is a new edit.
                 if (view.state === "ready") settle("discarded");
                 send(remote.input, offered.setup?.offer.id ?? view.provider.id, {
-                  text: view.instruction.text, ...(view.state === "ready" ? {} : { retryOf: view.requestId }),
+                  text: view.instruction.text, part: view.part, ...(view.state === "ready" ? {} : { retryOf: view.requestId }),
                 });
               }} />
           )}
