@@ -203,6 +203,9 @@ export function releaseBody(record, { sourceVersion }) {
     "node tools/setup.mjs --data-dir ../clarkcant-beta-data",
     "```",
     "",
+    "If git refuses because of `packages/widget-cli/src/cli.ts` and you did not change that file, run " +
+      `\`chmod a-x packages/widget-cli/src/cli.ts\` and try again ([why](${installation}#updating)).`,
+    "",
     "`git pull` stops in a checkout of a tag. To update, run these last commands with the tag of a newer beta. To go back to an " +
       "older version, you may need the backup.",
     "",

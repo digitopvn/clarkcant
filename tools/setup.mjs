@@ -17,7 +17,7 @@
  * Non-interactive use (CI, a VPS bootstrap) passes `--yes` with flags; see `--help`.
  */
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { stdin, stdout, platform, versions, argv, exit } from "node:process";
 import { createInterface } from "node:readline/promises";
@@ -490,10 +490,26 @@ function installLocal() {
     return false;
   }
   if (!run("pnpm", ["install", "--frozen-lockfile"])) return false;
+  dropOldExecuteBit();
   // The web build holds the widget runtime the node serves to widget frames (CC_WEB_DIST).
   if (!run("pnpm", ["run", "build"])) return false;
   refreshReleaseNotes();
   return true;
+}
+
+/**
+ * Take the execute bit off the file that was the `clark` command up to 0.3.0-beta.3. `pnpm install` set it there, git
+ * counts that as a change, and an update that touches the file is refused. A file that cannot be changed is left as it
+ * is: the checkout works either way, and `docs/installation.md` names the command for it.
+ */
+export function dropOldExecuteBit(root = ROOT) {
+  const file = join(root, "packages", "widget-cli", "src", "cli.ts");
+  try {
+    const { mode } = statSync(file);
+    if ((mode & 0o111) !== 0) chmodSync(file, mode & 0o666);
+  } catch {
+    // Said above: never a reason to stop the setup.
+  }
 }
 
 /**

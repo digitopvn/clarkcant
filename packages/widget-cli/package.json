@@ -11,7 +11,7 @@
     ".": "./src/index.ts"
   },
   "bin": {
-    "clark": "./src/cli.ts"
+    "clark": "./src/main.ts"
   },
   "clarkcant": {
     "phase": "P6",

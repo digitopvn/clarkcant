@@ -188,7 +188,8 @@ Với bản checkout có sẵn, trước hết hãy cho bản beta [một thư m
 lưu](installation.vi.md#dùng-thử-bản-beta): bản Clark cũ hơn có thể từ chối hoặc đọc sai database mà bản beta đã nâng
 cấp. Sau đó chạy `git fetch --tags origin`, `git checkout <tag>` và `node tools/setup.mjs`. Thay tag bằng một tag trong
 [trang phát hành](https://github.com/digitopvn/clarkcant/releases). `git pull` dừng lại trong bản checkout của một tag,
-nên ba lệnh trên với tag mới hơn cũng là cách cập nhật. Bản checkout giữ phiên bản của cây mã nguồn và kênh
+nên ba lệnh trên với tag mới hơn cũng là cách cập nhật. Nếu git từ chối checkout, xem
+[cập nhật](installation.vi.md#cập-nhật). Bản checkout giữ phiên bản của cây mã nguồn và kênh
 `source`; changelog của nó liệt kê bản beta ([changelog trong Clark](#changelog-trong-clark)).
 
 ## Trước bản phát hành đầu tiên

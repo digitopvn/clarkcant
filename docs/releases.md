@@ -187,7 +187,8 @@ In an existing checkout, give the beta [a data folder of its own or back up](ins
 older Clark may refuse or misread a database the beta has moved forward. Then `git fetch --tags origin`,
 `git checkout <tag>` and `node tools/setup.mjs`. Replace the tag with one from the
 [releases page](https://github.com/digitopvn/clarkcant/releases). `git pull` stops in a checkout of a tag, so the same
-three commands with a newer tag are also how to update. The checkout keeps the version of its source tree and
+three commands with a newer tag are also how to update. If git refuses the checkout, see
+[updating](installation.md#updating). The checkout keeps the version of its source tree and
 the `source` channel; its changelog lists the beta ([the changelog in Clark](#the-changelog-in-clark)).
 
 ## Before the first release

@@ -330,6 +330,10 @@ node tools/setup.mjs            # keeps .env, reinstalls dependencies or rebuild
 docker compose up -d --build    # with Docker
 ```
 
+If git refuses because of local changes to `packages/widget-cli/src/cli.ts` that you did not make, run
+`chmod a-x packages/widget-cli/src/cli.ts` and try again. Setting up 0.3.0-beta.3 or older on Linux or macOS marked that
+file as executable, which git counts as a change. The command leaves its content alone.
+
 [Back up](#backing-up-and-restoring) first, then restart the node. Browsers stay signed in. A page left open from
 before asks to be reloaded if it is too old for the node. An update moves the database forward, and the
 database writes down the oldest version of Clark that may still open it. Where an update only added something the older
