@@ -35,6 +35,21 @@ describe("placing selected PNGs in a README", () => {
     expect(planReadmeImages(intro + rest, [first, second]).images.map((image) => image.path)).toEqual([b, a]);
   });
 
+  it("finds the gallery a README already has under the names people give it", () => {
+    for (const heading of ["📸 Screenshots", "Preview", "Screenshots:", "Hình ảnh", "Ảnh minh hoạ", "🖼️ Xem trước"]) {
+      const draft = planReadmeImages(`# Tool\n\n## ${heading}\n\n![Old](docs/images/old.png)\n\n## Use\n`, [first]);
+      expect(draft.heading, heading).toBe(heading);
+      expect(draft.images[0]?.path, heading).toMatch(/^docs\/images\//);
+      expect(draft.after.match(/^## /gm), heading).toHaveLength(2);
+    }
+  });
+
+  it("puts the pictures where they are seen, never into a folded part", () => {
+    const folded = "<details>\n<summary>Old</summary>\n\n## Screenshots\n\n</details>\n\n";
+    const draft = planReadmeImages("# Tool\n\n" + folded + "## Use\n", [first]);
+    expect(draft.after.startsWith("# Tool\n\n" + folded + "## Screenshots\n\n![Cài đặt](")).toBe(true);
+  });
+
   it("starts a section of its own when the one an image stands in shares its name with another", () => {
     const readme = "# Tool\n\n## Usage\n\n![Old](images/old.png)\n\n## Usage\n\nMore.\n";
     expect(planReadmeImages(readme.replace("## Usage\n\nMore", "## Notes\n\nMore"), [first], "images/old.png").heading).toBe("Usage");
