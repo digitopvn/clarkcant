@@ -2,6 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { DesktopContextRef } from "@clarkcant/contracts";
 
+import type { AttachmentChip } from "../src/attachments.ts";
+
 /**
  * What the tray says when commands overlap.
  *
@@ -45,14 +47,15 @@ vi.mock("../src/use-desktop-context.ts", () => ({ useDesktopContext: () => ({ cl
 const { useContextTray } = await import("../src/orb-tray/use-context-tray.ts");
 
 const [slow, other] = [item("bao-cao.txt"), item("ghi-chu.txt")];
-const render = (conversationId = "conv_here") => {
+const takenOff: string[] = [];
+const render = (conversationId = "conv_here", chips: readonly AttachmentChip[] = []) => {
   hooks.next = 0;
   return useContextTray({
-    chips: [],
+    chips,
     dispatchChips: () => undefined,
     addFiles: async (files) => files.map(() => ({ state: "added" as const })) as never,
     uploadHeld: async () => [],
-    removeChip: () => undefined,
+    removeChip: (id) => void takenOff.push(id),
     conversationId,
     locale: "en",
     t: (key) => key,
@@ -76,6 +79,10 @@ describe("a command from before what the tray remembers", () => {
     render();
     await expect(render().run({ kind: "tray.remove", trayPosition: 1 }, long)).rejects.toThrow("tray.refused.changed");
     expect(desktop.held).toEqual([slow, other]);
+
+    const failed = Array.from({ length: 9 }, (_, index) => ({ id: `chip_${String(index)}`, filename: "a.bin", mime: "", sizeBytes: 1, state: "failed" }) as unknown as AttachmentChip);
+    await expect(render("conv_here", failed).run({ kind: "tray.clear" }, long)).rejects.toThrow("tray.refused.changed");
+    expect(takenOff, "what it says did not happen has not happened").toEqual([]);
     clock.mockRestore();
   });
 });
@@ -121,6 +128,17 @@ describe("what the tray says while an earlier file is still on its way", () => {
     await expect(attached).resolves.toBe(false);
     expect(render("conv_there").outcome).toEqual({ kind: "done", say: "tray.refused.movedOn" });
     expect(desktop.held).toEqual([slow]);
+  });
+
+  it("does not say that a file still waits when it was taken out before the person went to another conversation", async () => {
+    const attached = render().press({ kind: "tray.attach", key: slow.handle });
+    await settled();
+    await render().press({ kind: "tray.remove", key: slow.handle });
+    render("conv_there");
+    desktop.reading.get(slow.handle)?.({ ok: true, file: new File(["x"], "bao-cao.txt") });
+    await expect(attached).resolves.toBe(false);
+    expect(desktop.held).toEqual([other]);
+    expect(render("conv_there").outcome).toEqual({ kind: "done", say: "tray.done.removed" });
   });
 
   it("does not answer for a file that was taken out while it was being read", async () => {
