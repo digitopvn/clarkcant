@@ -374,6 +374,8 @@ Sau đó "sửa hàm này", "have Claude fix this function" và "mấy hàm này
 cả những đoạn mà tham chiếu còn hiệu lực. Clark được cho biết dự án, tệp và các dòng, còn coding agent mà người dùng gọi
 tên nhận đúng những dòng ấy làm một phần đầu vào. Nếu mã đã đổi trong lúc đó, Clark nói rõ và không bắt đầu gì. Những dòng
 có chứa khóa bí mật thì không được đưa cho agent. Khi chưa chỉ vào đâu, câu nói được hiểu như trước.
+Vì câu nói tiếp theo của người dùng tác động lên đoạn mã đó, chỉ họ được gửi `code-symbol`: các [bề mặt máy](#mcp) bị từ
+chối với `403 PERSON_ONLY`, còn các loại khác vẫn mở cho chúng. Trình soạn mã gọi route này qua HTTP.
 [`docs/examples/point-at-code.mjs`](examples/point-at-code.mjs) gửi một tham chiếu như vậy từ shell hoặc từ bất kỳ
 trình soạn mã nào chạy được lệnh: `node docs/examples/point-at-code.mjs src/account.ts 12-30 getUserId`. Chưa có phần mở
 rộng nào cho trình soạn mã.
@@ -2172,7 +2174,8 @@ các relay tổng quát (frame `request` qua WebSocket, `clarkcant api`) cùng M
 của con người với `403 PERSON_ONLY` vì cùng lý do đó: duyệt hành động bị guard (trên thẻ, hoặc do một task đang
 chạy raise ra), chọn giữa hai chỉnh sửa đụng nhau trên một cảnh
 (`POST /workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve`; nếu không, một client AI có thể bỏ chữ người dùng đã
-viết để giữ chữ của chính nó), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
+viết để giữ chữ của chính nó), chỉ vào mã trong trình soạn mã của họ (một `code-symbol` trên `POST /workspace/references`;
+nếu không, một client AI có thể chọn thay họ thứ mà "sửa hàm này" sẽ sửa), quyết định capability của package, cài một gói (`POST /packages/install`, hoặc `POST /widget-dev/sessions`,
 `/rebuild` và `/place` của một phiên phát triển widget) hoặc quyết định một lần
 cài mà chế độ thực thi của người dùng đã hỏi, ghi hoặc hoàn tác một cài đặt mở rộng những gì Clark được làm (liệt kê bên
 dưới), mở hoặc xóa một bản sao agent đã làm việc (mọi thao tác ghi dưới `/coding-agents`), xác nhận app intent, báo cáo trang đã làm gì với một hành động agent yêu cầu, báo cáo frame của widget đã làm gì với một hành động Clark nhờ nó thực hiện (`POST /app-intents/widget-perform/{performId}`), tin cậy một peer đã ghép cặp, cấp

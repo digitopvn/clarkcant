@@ -99,6 +99,8 @@ describe("pictures that were just taken", () => {
     ["đọc ảnh chụp màn hình trang giá vừa chụp", 1, "trang giá"], ["gửi mấy ảnh vừa chụp trang giá cho Nam", null, "trang giá"], ["xem ảnh vừa chụp của trang giá nhé", 1, "trang giá"], ["may anh trang gia vua chup", null, "trang gia"],
     ["compare the pricing page shots I just took", null, "pricing page"], ["use two pricing page screenshots I just took", 2, "pricing page"], ["look at the latest pricing page screenshot I just took", 1, "pricing page"],
     ["compare the screenshots of the pricing page I just took", null, "pricing page"], ["compare the shots I've just taken of the pricing page and tell me", null, "pricing page"],
+    ["mấy ảnh trang thanh toán vừa chụp", null, "trang thanh toán"], ["may anh trang thanh toan vua chup", null, "trang thanh toan"], ["gửi hai ảnh bản di động tôi vừa chụp cho Nam", 2, "bản di động"],
+    ["xem ảnh vừa chụp của trang đăng nhập nhé", 1, "trang đăng nhập"], ["gửi mấy ảnh vừa chụp trang thành viên cho Nam", null, "trang thành viên"], ["ảnh vừa chụp trang giá thành file PDF", 1, "trang giá"],
     ["đừng gửi ảnh trang giá vừa chụp, gửi ảnh trang chủ vừa chụp", 1, "trang chủ"], ["đừng xóa ảnh trang giá vừa chụp, thêm vào README", 1, "trang giá"],
   ])("keeps what they were said to be of: %s", (text, count, about) => {
     expect(readCaptureWords(text)).toEqual({ count, about });

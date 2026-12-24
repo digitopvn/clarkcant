@@ -61,6 +61,8 @@ const RULED_OUT = [
   `${EDGE}(?:except|(?:anything|everything|all) but|trừ|ngoại trừ)(?: for)?${PLACE} $`,
   `(?:^|${PAUSE}\\s*|(?:but|and|please|nhưng|mà|thì) )(?:skip|forget|ignore|leave|bỏ(?: qua)?|khỏi(?: (?:sửa|làm|đụng))?|khoan (?:sửa|làm|đụng))${PLACE} $`,
 ].map((words) => new RegExp(typedEitherWay(words), "u"));
+/** Right between two names, what was said of the first holds for the second: “không cần Claude hay Codex”. */
+const LIKEWISE = new RegExp(`^ ${typedEitherWay("(?:hay|hoặc|và|lẫn|or|nor|and)")} $`, "u");
 /** The name itself was ruled out, and not only something of it: “đừng đụng Atlas nữa”, but not “don't touch Atlas's tests”. */
 const NOTHING_OF_IT = /^\s*(?:$|[,;:.!?…—–\n]|(?:nữa|mà|nhé|nha|đi|ra|nua|ma|nhe|di|alone|now|for now|any ?more|at all|but|instead)(?![\p{L}\p{N}]))/u;
 
@@ -105,6 +107,7 @@ function changeBetween(between: string, after: string): ReturnType<typeof correc
 export function whatStands<T>(said: string, mentions: readonly Said<T>[], alsoRulesOut?: RegExp): { named: Set<T>; unclear: Set<T> } {
   const kept = new Set(mentions);
   const unclear = new Set<Said<T>>();
+  const ruledOut = new Set<Said<T>>();
   const drop = (name: T, until: number): void => {
     for (const one of mentions.slice(0, until)) if (one.name === name) kept.delete(one);
   };
@@ -112,11 +115,12 @@ export function whatStands<T>(said: string, mentions: readonly Said<T>[], alsoRu
     const before = mentions[index - 1];
     const between = said.slice(before?.to ?? 0, mention.from);
     const after = said.slice(mention.to);
-    if (alsoRulesOut?.test(between) === true) kept.delete(mention);
+    if (alsoRulesOut?.test(between) === true || (before !== undefined && ruledOut.has(before) && LIKEWISE.test(between))) ruledOut.add(mention);
     if (RULED_OUT.some((words) => words.test(between))) {
-      kept.delete(mention);
+      ruledOut.add(mention);
       if (NOTHING_OF_IT.test(after)) drop(mention.name, index);
     }
+    if (ruledOut.has(mention)) kept.delete(mention);
     if (before === undefined || before.name === mention.name) return;
     const change = changeBetween(between, after);
     if (change === "rules-out") kept.delete(mention);
