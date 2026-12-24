@@ -151,8 +151,10 @@ export const COMPOSER_CSS = `
 }
 .cc-refused-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--cc-space-xs); }
 .cc-refused p { margin: 0; color: var(--cc-warning); }
+/* The focus ring is drawn around a reason, so there is room for it below the button and above the names. */
+.cc-refused details { margin-block-start: var(--cc-space-xs); }
 .cc-refused summary { cursor: pointer; padding-block: 2px; overflow-wrap: anywhere; }
-.cc-refused ul { max-height: 8rem; overflow-y: auto; margin: 0; padding-inline-start: 1.5rem; color: var(--cc-text-muted); overflow-wrap: anywhere; }
+.cc-refused ul { max-height: 8rem; overflow-y: auto; margin: var(--cc-space-xs) 0 0; padding-inline-start: 1.5rem; color: var(--cc-text-muted); overflow-wrap: anywhere; }
 @media (pointer: coarse) {
   .cc-refused summary { min-height: 44px; align-content: center; }
 }
