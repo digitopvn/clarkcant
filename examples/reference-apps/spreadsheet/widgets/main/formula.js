@@ -1,8 +1,9 @@
 /*
  * Formulas: a closed set, read by a parser and evaluated by walking what it built.
  *
- * Arithmetic (`+ - * / ^`, unary minus, parentheses), cell references (`B2`, `$B$2`), ranges as function arguments
- * (`B2:D9`) and five functions: SUM, AVERAGE, MIN, MAX, COUNT. Nothing else is recognised, and the text of a formula is
+ * Arithmetic (`+ - * / ^`, unary minus, parentheses), cell references (`B2`, `$B$2`), references to another sheet
+ * (`Prices!B2`, `'My prices'!B2:B9`), ranges as function arguments (`B2:D9`) and six functions: SUM, AVERAGE, MIN, MAX,
+ * COUNT, ROUND. Nothing else is recognised, and the text of a formula is
  * never handed to the JavaScript engine: no `eval`, no `Function`, no string-to-code path of any kind. A file someone
  * sent can hold formulas, and the most one can do here is compute a number or an error.
  *
@@ -25,7 +26,10 @@ export const ERRORS = Object.freeze({
   limit: "#LIMIT!",
 });
 
-export const FUNCTIONS = Object.freeze(["SUM", "AVERAGE", "MIN", "MAX", "COUNT"]);
+export const FUNCTIONS = Object.freeze(["SUM", "AVERAGE", "MIN", "MAX", "COUNT", "ROUND"]);
+
+/** A sheet named before a reference: a bare word, or anything in quotes (a quote inside is written twice). */
+const SHEET_PREFIX = /^(?:'((?:[^']|''){1,40})'|([\p{L}_][\p{L}\p{N}_]{0,39}))!/u;
 
 const MAX_FORMULA_CHARS = 1_000;
 const MAX_DEPTH = 64;
@@ -58,6 +62,16 @@ function tokenize(source) {
       continue;
     }
     const rest = source.slice(index);
+    const qualified = SHEET_PREFIX.exec(rest);
+    if (qualified !== null) {
+      // A sheet name is only ever read before a cell reference.
+      const after = /^\$?([A-Za-z]{1,3})\$?(\d{1,7})(?![A-Za-z0-9_(])/u.exec(rest.slice(qualified[0].length));
+      if (after === null) return undefined;
+      const sheet = qualified[1] === undefined ? qualified[2] : qualified[1].replaceAll("''", "'");
+      tokens.push({ type: "ref", sheet, column: columnIndex(after[1] ?? ""), row: Number(after[2]) - 1 });
+      index += qualified[0].length + after[0].length;
+      continue;
+    }
     const number = /^(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?/u.exec(rest);
     if (number !== null) {
       tokens.push({ type: "number", value: Number(number[0]) });
@@ -113,7 +127,7 @@ export function parseFormula(source) {
   const reference = (token) =>
     token.row >= MAX_ROWS || token.column < 0 || token.column >= MAX_COLUMNS || token.row < 0
       ? { type: "error", code: ERRORS.ref }
-      : { type: "ref", row: token.row, column: token.column };
+      : { type: "ref", row: token.row, column: token.column, ...(token.sheet === undefined ? {} : { sheet: token.sheet }) };
 
   const primary = () => {
     const token = take();
@@ -124,7 +138,8 @@ export function parseFormula(source) {
         if (peek().type !== ":") return reference(token);
         take();
         const end = take();
-        if (end.type !== "ref") fail();
+        // `Prices!A1:B2` names the sheet once; a second sheet in the same range is not a range.
+        if (end.type !== "ref" || (end.sheet !== undefined && end.sheet !== token.sheet)) fail();
         const a = reference(token);
         const b = reference(end);
         if (a.type === "error" || b.type === "error") return { type: "error", code: ERRORS.ref };
@@ -134,6 +149,7 @@ export function parseFormula(source) {
           left: Math.min(a.column, b.column),
           bottom: Math.max(a.row, b.row),
           right: Math.max(a.column, b.column),
+          ...(a.sheet === undefined ? {} : { sheet: a.sheet }),
         };
       }
       case "name": {
@@ -232,8 +248,8 @@ export function references(tree) {
 /* --------------------------------------------------------------- evaluating */
 
 /**
- * Evaluate one tree. `read(row, column)` gives a cell's value: a number, text, `null` when empty, or an error.
- * `walkRange(range, visit)` visits the non-empty cells of a range and returns false when the budget ran out.
+ * Evaluate one tree. `read(row, column, sheet)` gives a cell's value: a number, text, `null` when empty, or an error;
+ * `sheet` is the name the formula wrote, or undefined for its own. `walkRange(range, visit)` visits the non-empty cells of a range and returns false when the budget ran out.
  */
 function evaluateTree(tree, read, walkRange) {
   const arithmetic = (value) => {
@@ -244,8 +260,22 @@ function evaluateTree(tree, read, walkRange) {
   };
   const finite = (value) => (Number.isFinite(value) ? value : errorValue(ERRORS.num));
 
+  const round = (args) => {
+    if (args.length !== 2 || args[0].type === "range" || args[1].type === "range") return errorValue(ERRORS.value);
+    const value = arithmetic(evaluate(args[0]));
+    if (isError(value)) return value;
+    const digits = arithmetic(evaluate(args[1]));
+    if (isError(digits)) return digits;
+    if (!Number.isInteger(digits) || Math.abs(digits) > 12) return errorValue(ERRORS.num);
+    // Half away from zero, as other spreadsheets round; the nudge keeps 1.005 from reading as 1.00499999999999.
+    const factor = 10 ** digits;
+    const scaled = Math.abs(value) * factor;
+    return finite((Math.sign(value) * Math.round(scaled * (1 + Number.EPSILON))) / factor);
+  };
+
   const call = (node) => {
     if (!FUNCTIONS.includes(node.name)) return errorValue(ERRORS.name);
+    if (node.name === "ROUND") return round(node.args);
     const numbers = [];
     let firstError;
     const counting = node.name === "COUNT";
@@ -263,7 +293,7 @@ function evaluateTree(tree, read, walkRange) {
         const complete = walkRange(arg, (value) => take(value, true));
         if (!complete) return errorValue(ERRORS.limit);
       } else if (arg.type === "ref") {
-        take(read(arg.row, arg.column), true);
+        take(read(arg.row, arg.column, arg.sheet), true);
       } else {
         take(evaluate(arg), false);
       }
@@ -291,7 +321,7 @@ function evaluateTree(tree, read, walkRange) {
       case "error":
         return errorValue(node.code);
       case "ref": {
-        const value = read(node.row, node.column);
+        const value = read(node.row, node.column, node.sheet);
         return value === null ? 0 : value;
       }
       case "range":
@@ -357,71 +387,88 @@ export function evaluateFormula(source, lookup = () => null) {
 
 /* --------------------------------------------------------------- the sheet */
 
-const keyOf = (row, column) => row * MAX_COLUMNS + column;
-const nameOfKey = (key) => cellName(Math.floor(key / MAX_COLUMNS), key % MAX_COLUMNS);
+/** Cells a sheet can name, so a cell's key also says which sheet it is on. */
+const SHEET_SPAN = MAX_ROWS * MAX_COLUMNS;
+const keyOf = (sheet, row, column) => sheet * SHEET_SPAN + row * MAX_COLUMNS + column;
+
+/** One sheet's values with its formulas evaluated; `get(row, column)` reads a cell. See `evaluateWorkbook`. */
+export function evaluateSheet(sheet, parsed = new Map()) {
+  const result = evaluateWorkbook([{ name: "", sheet }], parsed);
+  return { ...result, get: (row, column) => result.get(0, row, column) };
+}
 
 /**
- * Every cell's value, with the formulas evaluated in dependency order.
+ * Every cell's value across the sheets, with the formulas evaluated in dependency order.
  *
- * The order comes from the formulas' references, not from recursion, so a long chain (`A2=A1+1`, `A3=A2+1`, …) cannot
- * exhaust the call stack. Cells left over once everything else is ordered sit on or behind a cycle; the cycles themselves
- * are found as strongly connected components and reported by cell name, and every cell that reads one shows `#CIRC!`.
+ * `sheets` is a list of `{ name, sheet }`; a formula names another sheet by its name, in any case, and a name no sheet has
+ * is `#REF!`. The order comes from the formulas' references, not from recursion, so a long chain (`A2=A1+1`, `A3=A2+1`,
+ * …) cannot exhaust the call stack. Cells left over once everything else is ordered sit on or behind a cycle; the cycles
+ * themselves are found as strongly connected components and reported by cell name, and every cell that reads one shows
+ * `#CIRC!`.
  *
  * `parsed` is a cache of trees by formula text from the previous pass; the result's `parsed` holds only the formulas on
- * the sheet now, so the cache never outgrows the sheet.
+ * the sheets now, so the cache never outgrows them.
  */
-export function evaluateSheet(sheet, parsed = new Map()) {
+export function evaluateWorkbook(sheets, parsed = new Map()) {
+  const byName = new Map(sheets.map((entry, index) => [entry.name.toLocaleLowerCase("vi"), index]));
+  const sheetOf = (own, name) => (name === undefined ? own : byName.get(name.toLocaleLowerCase("vi")));
   const inputs = new Map();
   const formulas = new Map();
   const nextParsed = new Map();
-  sheet.forEach((row, column, raw) => {
-    const input = classifyInput(raw);
-    const key = keyOf(row, column);
-    if (input.kind === "formula") {
-      let tree = nextParsed.get(input.source) ?? parsed.get(input.source);
-      if (tree === undefined) tree = parseFormula(input.source);
-      nextParsed.set(input.source, tree);
-      formulas.set(key, { tree, deps: new Set() });
-    } else if (input.kind !== "empty") {
-      inputs.set(key, input.value);
-    }
+  sheets.forEach(({ sheet }, index) => {
+    sheet.forEach((row, column, raw) => {
+      const input = classifyInput(raw);
+      const key = keyOf(index, row, column);
+      if (input.kind === "formula") {
+        let tree = nextParsed.get(input.source) ?? parsed.get(input.source);
+        if (tree === undefined) tree = parseFormula(input.source);
+        nextParsed.set(input.source, tree);
+        formulas.set(key, { tree, deps: new Set(), sheet: index });
+      } else if (input.kind !== "empty") {
+        inputs.set(key, input.value);
+      }
+    });
   });
 
-  const size = sheet.used();
+  const sizes = sheets.map(({ sheet }) => sheet.used());
   const values = new Map();
   const result = { values, cycles: [], limited: false, errors: 0, parsed: nextParsed };
-  const read = (row, column) => {
-    if (row >= size.rows || column >= size.columns) return null;
-    const key = keyOf(row, column);
+  const read = (sheet, row, column) => {
+    const size = sizes[sheet];
+    if (size === undefined || row >= size.rows || column >= size.columns) return null;
+    const key = keyOf(sheet, row, column);
     if (formulas.has(key)) return values.get(key) ?? null;
     return inputs.has(key) ? inputs.get(key) : null;
   };
 
   let evaluationSpent = 0;
-  const walkRange = (range, visit) => {
+  const walkRange = (sheet, range, visit) => {
+    const size = sizes[sheet];
     const bottom = Math.min(range.bottom, size.rows - 1);
     const right = Math.min(range.right, size.columns - 1);
     for (let row = range.top; row <= bottom; row += 1) {
       for (let column = range.left; column <= right; column += 1) {
         evaluationSpent += 1;
         if (evaluationSpent > EVALUATION_BUDGET) return false;
-        const value = read(row, column);
+        const value = read(sheet, row, column);
         if (value !== null) visit(value);
       }
     }
     return true;
   };
 
-  // The rows that hold a formula, column by column, in order: a range finds the formulas inside it by searching these,
+  // The rows that hold a formula, by sheet and column, in order: a range finds the formulas inside it by searching these,
   // so a range over plain numbers costs nothing however large it is.
   const formulaKeys = [...formulas.keys()];
   const formulaRows = new Map();
   for (const key of formulaKeys) {
     const column = key % MAX_COLUMNS;
-    const list = formulaRows.get(column);
-    if (list === undefined) formulaRows.set(column, [Math.floor(key / MAX_COLUMNS)]);
-    else list.push(Math.floor(key / MAX_COLUMNS));
+    const list = formulaRows.get(`${String(formulas.get(key).sheet)}:${String(column)}`);
+    const row = Math.floor((key % SHEET_SPAN) / MAX_COLUMNS);
+    if (list === undefined) formulaRows.set(`${String(formulas.get(key).sheet)}:${String(column)}`, [row]);
+    else list.push(row);
   }
+  for (const list of formulaRows.values()) list.sort((a, b) => a - b);
   const firstAtOrBelow = (list, top) => {
     let low = 0;
     let high = list.length;
@@ -440,16 +487,20 @@ export function evaluateSheet(sheet, parsed = new Map()) {
   for (const [key, formula] of formulas) {
     const { cells, ranges } = references(formula.tree);
     for (const cell of cells) {
-      const target = keyOf(cell.row, cell.column);
+      const sheet = sheetOf(formula.sheet, cell.sheet);
+      if (sheet === undefined) continue;
+      const target = keyOf(sheet, cell.row, cell.column);
       if (formulas.has(target)) formula.deps.add(target);
     }
     let fits = true;
     for (const range of ranges) {
-      const bottom = Math.min(range.bottom, size.rows - 1);
-      const right = Math.min(range.right, size.columns - 1);
+      const sheet = sheetOf(formula.sheet, range.sheet);
+      if (sheet === undefined) continue;
+      const bottom = Math.min(range.bottom, sizes[sheet].rows - 1);
+      const right = Math.min(range.right, sizes[sheet].columns - 1);
       for (let column = range.left; fits && column <= right; column += 1) {
         dependencySpent += 1;
-        const list = formulaRows.get(column) ?? [];
+        const list = formulaRows.get(`${String(sheet)}:${String(column)}`) ?? [];
         for (let index = firstAtOrBelow(list, range.top); index < list.length; index += 1) {
           const row = list[index] ?? 0;
           if (row > bottom) break;
@@ -458,7 +509,7 @@ export function evaluateSheet(sheet, parsed = new Map()) {
             fits = false;
             break;
           }
-          formula.deps.add(keyOf(row, column));
+          formula.deps.add(keyOf(sheet, row, column));
         }
         if (dependencySpent > DEPENDENCY_BUDGET) fits = false;
       }
@@ -502,8 +553,21 @@ export function evaluateSheet(sheet, parsed = new Map()) {
       head += 1;
       if (key === undefined || done.has(key)) continue;
       const formula = formulas.get(key);
+      const own = formula.sheet;
       // Past the budget a range reads as `#LIMIT!` (see `walkRange`); a formula that reads no range is still worked out.
-      const value = evaluateTree(formula.tree, read, walkRange);
+      const value = evaluateTree(
+        formula.tree,
+        (row, column, name) => {
+          const sheet = sheetOf(own, name);
+          return sheet === undefined ? errorValue(ERRORS.ref) : read(sheet, row, column);
+        },
+        (range, visit) => {
+          const sheet = sheetOf(own, range.sheet);
+          if (sheet !== undefined) return walkRange(sheet, range, visit);
+          visit(errorValue(ERRORS.ref));
+          return true;
+        },
+      );
       values.set(key, value);
       if (isError(value) && value.error === ERRORS.limit) result.limited = true;
       settle(key);
@@ -518,6 +582,12 @@ export function evaluateSheet(sheet, parsed = new Map()) {
   if (done.size < formulas.size) {
     const leftover = formulaKeys.filter((key) => !done.has(key));
     const members = cycleMembers(leftover, (key) => [...(formulas.get(key)?.deps ?? [])].filter((dep) => !done.has(dep)));
+    const nameOfKey = (key) => {
+      const sheet = Math.floor(key / SHEET_SPAN);
+      const inside = key - sheet * SHEET_SPAN;
+      const name = cellName(Math.floor(inside / MAX_COLUMNS), inside % MAX_COLUMNS);
+      return sheet === 0 ? name : `${sheets[sheet].name}!${name}`;
+    };
     result.cycles = [...members].sort((a, b) => a - b).map(nameOfKey);
     for (const key of members) values.set(key, errorValue(ERRORS.circ));
     for (const key of members) settle(key);
@@ -534,8 +604,8 @@ function finish(result, inputs) {
   for (const [key, value] of inputs) result.values.set(key, value);
   return {
     ...result,
-    get: (row, column) => {
-      const value = result.values.get(keyOf(row, column));
+    get: (sheet, row, column) => {
+      const value = result.values.get(keyOf(sheet, row, column));
       return value === undefined ? null : value;
     },
   };
