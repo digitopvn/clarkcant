@@ -159,7 +159,7 @@ export * from "./bring-changes.ts";
 export { readChangedFiles, type ChangedFile, type ChangedFiles } from "./changed-files.ts";
 export { discardKeptWorktree, readKeptWorktree, type KeptWorktree } from "./kept-worktree.ts";
 export { foreignOwner, type ForeignOwner } from "./project-owner.ts";
-export { managedGitBytes } from "./managed-git.ts";
+export { managedGitBytes, STAY_OUT_OF_SUBMODULES } from "./managed-git.ts";
 export { captureProjectRevision, verifyPinnedCommit, verifyProjectRevision, type PinnedProjectBranch } from "./project-revision.ts";
 export * from "./worktree-diff.ts";
 export { compareReviewedPatches } from "./reviewed-changes.ts";

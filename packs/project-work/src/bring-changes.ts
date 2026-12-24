@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 
 import { projectRelativePathSchema } from "@clarkcant/contracts";
 
-import { managedGitBytes } from "./managed-git.ts";
+import { managedGitBytes, STAY_OUT_OF_SUBMODULES } from "./managed-git.ts";
 import { checkManagedCheckout } from "./managed-worktree.ts";
 
 /**
@@ -171,7 +171,7 @@ async function changedInCopy(
   repoPath: string, copy: string, baseSha: string, signal: AbortSignal,
 ): Promise<{ path: string; base?: FileState; theirs?: FileState; why?: NotWritten }[] | undefined> {
   await checkManagedCheckout(repoPath, copy, signal);
-  const raw = (await managedGitBytes(copy, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative", "--no-ext-diff", baseSha, "--"], signal)).toString("utf8");
+  const raw = (await managedGitBytes(copy, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative", "--no-ext-diff", STAY_OUT_OF_SUBMODULES, baseSha, "--"], signal)).toString("utf8");
   const untracked = (await managedGitBytes(copy, ["ls-files", "--others", "--exclude-standard", "-z"], signal)).toString("utf8").split("\0").filter(Boolean);
   const found = new Map<string, { mode: string; sha: string }>();
   const fields = raw.split("\0");

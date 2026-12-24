@@ -3,7 +3,7 @@ import { lstat, open } from "node:fs/promises";
 import { constants } from "node:fs";
 import { join } from "node:path";
 
-import { managedGitBytes } from "./managed-git.ts";
+import { managedGitBytes, STAY_OUT_OF_SUBMODULES } from "./managed-git.ts";
 import { checkManagedCheckout } from "./managed-worktree.ts";
 
 /**
@@ -37,7 +37,7 @@ const MAX_COUNTED_BYTES = 1024 * 1024;
 /** New files read for their line counts in one look. The rest are listed without one. */
 const MAX_COUNTED_FILES = 200;
 
-const DIFF = ["--no-renames", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-color", "--ignore-submodules=none"];
+const DIFF = ["--no-renames", "--no-relative", "--no-ext-diff", "--no-textconv", "--no-color", STAY_OUT_OF_SUBMODULES];
 
 const records = (bytes: Buffer): string[] => bytes.toString("utf8").split("\0").filter((part) => part !== "");
 

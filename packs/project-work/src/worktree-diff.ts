@@ -13,6 +13,7 @@ import {
   managedGitBytes,
   managedRepositoryId,
   managedWorktreePath,
+  STAY_OUT_OF_SUBMODULES,
   type ManagedWorktree,
 } from "./managed-worktree.ts";
 import { checkReadmeFile, readmeFiles, type ReadmePatch } from "./readme-patch.ts";
@@ -122,18 +123,18 @@ async function diffDigest(
   const cwd = present ? tree.path : tree.repoPath;
   if (present) await checkManagedCheckout(tree.repoPath, tree.path, signal);
   if (review && present) await checkReadmeFile(cwd, "README.md");
-  const output = await git(cwd, ["diff", ...diff, "--ignore-submodules=none",
+  const output = await git(cwd, ["diff", ...diff, STAY_OUT_OF_SUBMODULES,
     ...(preview ? ["--raw", "-z", "--patch"] : []), base, ...(present ? [] : [head]), "--"], signal);
   const clean = preview?.allowClean && !output.length;
   const tracked = preview && !clean ? selectedBytes(output, preview, unreadable) : output;
   const staged = present
-    ? await git(cwd, ["diff", ...diff, "--ignore-submodules=none", "--cached", head, "--"], signal)
+    ? await git(cwd, ["diff", ...diff, STAY_OUT_OF_SUBMODULES, "--cached", head, "--"], signal)
     : Buffer.alloc(0);
   // Each part is a fixed-width digest. A clean tree and the corresponding preserved branch agree.
   const hash = createHash("sha256").update(sha256(tracked)).update(sha256(staged));
   const parts = [tracked];
   // The patch above is what the working files hold. A staged change they no longer hold would be hashed and not shown.
-  if (whole && staged.length && (await git(cwd, ["diff", ...diff, "--ignore-submodules=none", "--"], signal)).length) {
+  if (whole && staged.length && (await git(cwd, ["diff", ...diff, STAY_OUT_OF_SUBMODULES, "--"], signal)).length) {
     unreadable({ why: "staged" });
     throw new Error("Staged and working changes differ");
   }
@@ -146,7 +147,7 @@ async function diffDigest(
     }
     const selected = tree.expectedEdit?.relativePath ?? tree.selectedFile;
     const status = decode(await git(cwd, ["status", "--porcelain=v2", "-z", "--no-renames",
-      "--untracked-files=all", "--ignore-submodules=none", ...(selected === undefined ? [] : ["--ignored=matching"])], signal));
+      "--untracked-files=all", STAY_OUT_OF_SUBMODULES, ...(selected === undefined ? [] : ["--ignored=matching"])], signal));
     if (tree.expectedEdit || preview) {
       // The edit is either wholly committed or one unstaged change at the admitted base.
       const modified = /^1 \.M N\.\.\. (100644|100755) \1 \1 [0-9a-f]+ [0-9a-f]+ ([^\0]+)\0$/u.exec(status);
@@ -161,7 +162,7 @@ async function diffDigest(
       if (preview && clean) preview.cleanSha256 = physical.toString("hex");
     }
     for (const entry of status.split("\0")) {
-      if (entry.startsWith("u ") || /^1 .. S.(?:M.|.U) /.test(entry)) throw new Error("Incomplete repository diff");
+      if (entry.startsWith("u ")) throw new Error("Incomplete repository diff");
       // A verified single-file checkout had no ignored additions. Invalidate it without reading their contents.
       if (entry.startsWith("! ")) hash.update(sha256(Buffer.from(entry)));
       if (!entry.startsWith("? ")) continue;
