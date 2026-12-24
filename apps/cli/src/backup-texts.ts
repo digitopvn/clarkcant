@@ -1,0 +1,125 @@
+import type { DataFolderBackup, DataFolderProblem, RestoredDataFolder } from "@clarkcant/storage";
+
+/** The whole command to type, as this person runs it: with `pnpm` from a checkout, and with the data folder they named. */
+export type CommandLine = (words: string) => string;
+
+/** What `clarkcant backup` says. */
+export interface BackupTexts {
+  usage: string;
+  made(backup: DataFolderBackup, own: boolean, command: CommandLine): string;
+  unread(paths: readonly string[]): string;
+  setupKeys: string;
+  list(backups: readonly DataFolderBackup[], command: CommandLine): string;
+  sound(backup: DataFolderBackup): string;
+  restored(restored: RestoredDataFolder, command: CommandLine): string;
+  problem(problem: DataFolderProblem, command: CommandLine): string;
+}
+
+const size = (bytes: number, locale: string): string =>
+  bytes < 1_000_000
+    ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(Math.max(1, bytes / 1_000))} KB`
+    : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1_000_000)} MB`;
+
+const some = (lines: readonly string[]): string =>
+  [...lines.slice(0, 10).map((line) => `  ${line}`), ...(lines.length > 10 ? [`  … +${String(lines.length - 10)}`] : [])].join("\n");
+
+const EN: BackupTexts = {
+  usage: "backup has four commands: backup [--to <folder>], backup list, backup check <name|folder>, backup restore <name|folder>",
+  made: (backup, own, command) =>
+    [
+      `Backed up to ${backup.folder} (${size(backup.bytes, "en")}).`,
+      "It holds your conversations and keys in readable form, so keep it to yourself.",
+      ...(own ? [`It is on the same disk as Clark's data. To keep one somewhere else: ${command("backup --to <folder>")}`] : []),
+      "",
+      `To go back to it, stop Clark and run: ${command(`backup restore ${own ? backup.name : backup.folder}`)}`,
+    ].join("\n"),
+  unread: (paths) => `These files could not be read, so they are not in it:\n${some(paths)}`,
+  setupKeys: "The keys you gave during setup are in the .env file of this checkout, which is not in it. Copy that file yourself.",
+  list: (backups, command) =>
+    backups.length === 0
+      ? `No backup yet. Make one with: ${command("backup")}`
+      : backups.map((backup) => `${backup.name}  ${size(backup.bytes, "en")}  database version ${String(backup.schemaVersion)}`).join("\n"),
+  sound: (backup) => `${backup.folder} is complete and can be put back (${size(backup.bytes, "en")}, made ${backup.createdAt}).`,
+  restored: ({ backup, dataDir, before }, command) =>
+    [
+      `Clark's data in ${dataDir} is as it was at ${backup.createdAt}.`,
+      ...(before === undefined ? [] : [`What was there before is kept in ${before}. Delete it when you no longer need it.`]),
+      `Start Clark again. Browsers have to sign in again: ${command("web code")}`,
+    ].join("\n"),
+  problem: (problem, command) => {
+    switch (problem.why) {
+      case "no-data":
+        return `there is no data of Clark in ${problem.dataDir}. Name the folder it uses with --data-dir.`;
+      case "inside-data":
+        return `${problem.folder} is inside Clark's own data, so the copy would copy itself. Choose a folder somewhere else.`;
+      case "in-use":
+        return `Clark is still running on ${problem.dataDir}. Stop it, then run this again. Nothing was changed.`;
+      case "not-found":
+        return `${problem.folder} is not a backup made with this command. See the ones there are with: ${command("backup list")}`;
+      case "damaged":
+        return `${problem.folder} is damaged or incomplete, so it was not used. Nothing was changed.\n${some(problem.problems)}`;
+      case "newer":
+        return (
+          `this backup is from a newer version of Clark (database version ${String(problem.found)}, and this one knows up to ${String(problem.supported)}). ` +
+          "Update Clark first, then put it back. Nothing was changed."
+        );
+      case "cannot-copy":
+        return `the copy could not be finished, and nothing was changed: ${problem.detail}`;
+    }
+  },
+};
+
+const VI: BackupTexts = {
+  usage: "backup có bốn lệnh: backup [--to <thư mục>], backup list, backup check <tên|thư mục>, backup restore <tên|thư mục>",
+  made: (backup, own, command) =>
+    [
+      `Đã sao lưu vào ${backup.folder} (${size(backup.bytes, "vi")}).`,
+      "Bản sao chứa hội thoại và khoá của bạn ở dạng đọc được, nên hãy giữ riêng cho mình.",
+      ...(own ? [`Bản sao nằm cùng ổ đĩa với dữ liệu của Clark. Để giữ một bản ở nơi khác: ${command("backup --to <thư mục>")}`] : []),
+      "",
+      `Để quay lại bản này, tắt Clark rồi chạy: ${command(`backup restore ${own ? backup.name : backup.folder}`)}`,
+    ].join("\n"),
+  unread: (paths) => `Không đọc được các tệp sau nên chúng không có trong bản sao:\n${some(paths)}`,
+  setupKeys: "Khoá bạn nhập lúc cài đặt nằm trong tệp .env của thư mục mã nguồn này, không có trong bản sao. Hãy tự chép tệp đó.",
+  list: (backups, command) =>
+    backups.length === 0
+      ? `Chưa có bản sao lưu nào. Tạo một bản bằng: ${command("backup")}`
+      : backups.map((backup) => `${backup.name}  ${size(backup.bytes, "vi")}  cơ sở dữ liệu bản ${String(backup.schemaVersion)}`).join("\n"),
+  sound: (backup) => `${backup.folder} đầy đủ và khôi phục được (${size(backup.bytes, "vi")}, tạo lúc ${backup.createdAt}).`,
+  restored: ({ backup, dataDir, before }, command) =>
+    [
+      `Dữ liệu của Clark trong ${dataDir} đã trở lại như lúc ${backup.createdAt}.`,
+      ...(before === undefined ? [] : [`Những gì có ở đó trước khi khôi phục được giữ trong ${before}. Xoá thư mục này khi bạn không cần nữa.`]),
+      `Mở lại Clark. Các trình duyệt phải đăng nhập lại: ${command("web code")}`,
+    ].join("\n"),
+  problem: (problem, command) => {
+    switch (problem.why) {
+      case "no-data":
+        return `không có dữ liệu của Clark trong ${problem.dataDir}. Chỉ ra thư mục Clark đang dùng bằng --data-dir.`;
+      case "inside-data":
+        return `${problem.folder} nằm trong dữ liệu của Clark, nên bản sao sẽ chép cả chính nó. Hãy chọn thư mục ở nơi khác.`;
+      case "in-use":
+        return `Clark vẫn đang chạy trên ${problem.dataDir}. Tắt Clark rồi chạy lại lệnh này. Chưa có gì thay đổi.`;
+      case "not-found":
+        return `${problem.folder} không phải bản sao lưu do lệnh này tạo. Xem các bản hiện có bằng: ${command("backup list")}`;
+      case "damaged":
+        return `${problem.folder} bị hỏng hoặc thiếu nên không được dùng. Chưa có gì thay đổi.\n${some(problem.problems)}`;
+      case "newer":
+        return (
+          `bản sao lưu này do phiên bản Clark mới hơn tạo (cơ sở dữ liệu bản ${String(problem.found)}, còn phiên bản này chỉ biết đến ${String(problem.supported)}). ` +
+          "Cập nhật Clark trước rồi hãy khôi phục. Chưa có gì thay đổi."
+        );
+      case "cannot-copy":
+        return `không chép xong được, và chưa có gì thay đổi: ${problem.detail}`;
+    }
+  },
+};
+
+/** The language of the computer the command runs on: a variable the person set, else what the system is in. */
+export function backupTexts(
+  environment: Record<string, string | undefined>,
+  system: string = Intl.DateTimeFormat().resolvedOptions().locale,
+): BackupTexts {
+  const chosen = [environment.LC_ALL, environment.LC_MESSAGES, environment.LANG].find((value) => value !== undefined && value !== "" && !/^(?:C|POSIX)\b/.test(value));
+  return /^vi(?:[-_.]|$)/i.test(chosen ?? system) ? VI : EN;
+}

@@ -27,9 +27,9 @@ import { webCommand } from "./web-command.ts";
  * The `clarkcant` command.
  *
  * A client of a node's open gateway: every command is a request to a route any other app could make with the same
- * token, so what the terminal can do is exactly what HTTP, MCP and the WebSocket can do. It never opens the node's
- * database or starts a node of its own. The one exception, `instructions check`, talks to no node at all: it checks
- * local files against an open contract.
+ * token, so what the terminal can do is exactly what HTTP, MCP and the WebSocket can do. It never starts a node of its
+ * own. Two commands talk to no node at all: `instructions check` checks local files against an open contract, and
+ * `backup` copies a node's data folder and puts a copy back, which has to work when the node cannot start.
  *
  * Kept free of `process` so a test can drive it: the entry point hands in the environment, the streams and `fetch`.
  */
@@ -69,13 +69,17 @@ Commands:
   api <METHOD> <path> [jsonBody]       Call any REST route except a person's decision
   mcp                                  Serve MCP over stdio, bridged to the node's /mcp
   discover                             Print the node's discovery document
+  backup [--to <folder>]               Copy this node's data; it may be running
+  backup list                          The copies kept with the data
+  backup check <name|folder>           Whether a copy is complete
+  backup restore <name|folder>         Put a copy back, with the node stopped; what was there is kept
   instructions check [file|folder]     Check a project's ${PROJECT_INSTRUCTIONS_PATH}, or a package's
                                        instructions facets (its clarkcant.json), offline
 
 Options:
   --url <url>          Node URL (CLARKCANT_URL, default ${DEFAULT_URL})
   --token <token>      Bearer token (CLARKCANT_TOKEN, else read from the data dir)
-  --data-dir <dir>     Where identity.json is (CLARKCANT_DATA_DIR, default ~/.clarkcant)
+  --data-dir <dir>     The node's data folder (CLARKCANT_DATA_DIR, default ~/.clarkcant)
   --json               Print raw JSON
   -h, --help           Show this help
 `;
@@ -88,7 +92,7 @@ interface Parsed {
 function parseArgs(argv: string[]): Parsed {
   const positional: string[] = [];
   const flags = new Map<string, string | true>();
-  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation", "label", "origin"]);
+  const takesValue = new Set(["url", "token", "data-dir", "c", "conversation", "label", "origin", "to"]);
   const switches = new Set(["json", "h", "help", "all"]);
   for (let index = 0; index < argv.length; index += 1) {
     const arg = argv[index] ?? "";
@@ -116,6 +120,11 @@ function parseArgs(argv: string[]): Parsed {
   return { positional, flags };
 }
 
+function resolveDataDir(flags: Map<string, string | true>, io: CliIo): string {
+  const given = flags.get("data-dir");
+  return (typeof given === "string" ? given : undefined) ?? io.env.CLARKCANT_DATA_DIR ?? join(homedir(), ".clarkcant");
+}
+
 /**
  * Where the node is and how to prove who is asking.
  *
@@ -133,7 +142,7 @@ export function resolveConnection(flags: Map<string, string | true>, io: CliIo):
   const url = (flag("url") ?? io.env.CLARKCANT_URL ?? DEFAULT_URL).replace(/\/+$/, "");
   let token = flag("token") ?? io.env.CLARKCANT_TOKEN;
   if ((token === undefined || token === "") && isOnThisMachine(url, io.ownAddresses)) {
-    const dataDir = flag("data-dir") ?? io.env.CLARKCANT_DATA_DIR ?? join(homedir(), ".clarkcant");
+    const dataDir = resolveDataDir(flags, io);
     try {
       const read = io.readFile ?? ((path: string) => readFileSync(path, "utf8"));
       const identity = JSON.parse(read(join(dataDir, "identity.json"))) as { localToken?: unknown };
@@ -182,8 +191,10 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
   // Offline: no connection is resolved, so not even the identity file is read.
   if (command === "instructions") return checkInstructions(rest, io, flags.has("json"));
 
-  const connection = resolveConnection(flags, io);
   const asJson = flags.has("json");
+  if (command === "backup") return await backup(rest, flags, io, asJson);
+
+  const connection = resolveConnection(flags, io);
   const doFetch = io.fetch ?? fetch;
 
   const call = async (
@@ -350,6 +361,35 @@ export async function runCli(argv: string[], io: CliIo): Promise<number> {
       return 1;
     }
     throw cause;
+  }
+}
+
+async function backup(rest: string[], flags: Map<string, string | true>, io: CliIo, asJson: boolean): Promise<number> {
+  // Loaded for this command alone: no other one needs a database.
+  const { backupCommand } = await import("./backup-command.ts");
+  const to = flags.get("to");
+  const dataDir = resolveDataDir(flags, io);
+  // `pnpm clarkcant` says so in the environment, and a checkout has no `clarkcant` of its own to run.
+  const name = io.env.npm_lifecycle_event === "clarkcant" ? "pnpm clarkcant" : "clarkcant";
+  const named = flags.has("data-dir") ? ` --data-dir ${/\s/.test(dataDir) ? `"${dataDir}"` : dataDir}` : "";
+  try {
+    return backupCommand({
+      rest,
+      dataDir,
+      command: (words) => `${name} ${words}${named}`,
+      to: typeof to === "string" ? to : undefined,
+      environment: io.env,
+      now: () => new Date().toISOString(),
+      print: (value, text) => io.stdout(`${asJson ? JSON.stringify(value, null, 2) : text()}\n`),
+      warn: (text) => io.stderr(`${text}\n`),
+      refuse: (message) => {
+        throw new CliError(message);
+      },
+    });
+  } catch (cause) {
+    if (!(cause instanceof CliError)) throw cause;
+    io.stderr(`clarkcant: ${cause.message}\n`);
+    return 1;
   }
 }
 
