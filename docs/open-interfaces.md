@@ -333,8 +333,9 @@ the agent's `control_app`:
 | `lens.undo` | Takes the last choice back |
 
 With the canvas in front, a sentence need not name it: "phóng to", "undo that", "gom lại" and "tidy up" are then about the
-canvas. So is going to one thing by its name ("mở bảng lương", "take me to the map") when one thing answers every word of
-it, wherever on the canvas that is. In the conversation the same words are an ordinary turn, unless they say "canvas".
+canvas. So is going to one thing by its name ("mở bảng lương", "take me to the map"), or taking it off ("xóa bảng lương"),
+when one thing answers every word of it, wherever on the canvas that is; and choosing or grouping all of a kind ("chọn tất
+cả ảnh", "group the notes"). In the conversation the same words are an ordinary turn, unless they say "canvas".
 
 **Words that do not settle it.** The node looks for what a person says in names, summaries, table titles and column names.
 When exactly one item answers all of them, it opens, and no model is asked. When several answer as well as each other, or

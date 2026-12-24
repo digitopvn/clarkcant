@@ -1,5 +1,6 @@
 import type { AppIntent, AppIntentKind, CanvasView } from "./app-intents.ts";
 import { foldRecallText, recallSaysKind } from "./scene-recall.ts";
+import { splitTurnVerb, type TurnVerb } from "./turn-words.ts";
 
 /**
  * What a sentence asks of the canvas itself: to look closer, to take something back, to go to one thing on it.
@@ -106,3 +107,34 @@ export function matchOnCanvas(text: string, recalls?: CanvasRecall): AppIntent |
   const sentence = folded.replace(CANVAS_ASKED, "").replace(CANVAS_POLITE, "");
   return canvasCommandIn(folded, true) ?? canvasCommandIn(sentence, true) ?? (recalls && namedIn(text, folded, sentence, recalls));
 }
+
+export interface CanvasNaming {
+  verb: Exclude<TurnVerb, "open">;
+  /** What it is done to, as it was said. `""`: everything there is. */
+  query: string;
+  /** Everything that answers it, and not the one thing that does. */
+  all: boolean;
+}
+const EVERY = /^(?:(?:tat ca|toan bo|het|moi|cac|nhung|may|all|every|each)(?: |$))+(?:(?:of|cai|the|these|those)(?: |$))*/;
+const SEVERAL = /^(?:(?:the|these|those|my) )*[a-z]+s$/;
+const ANYTHING = /^(?:thu|muc|cai|things?|items?|everything|one)?$/;
+
+/**
+ * Something done to things on the canvas in front, called by their name or their kind: "xóa bảng lương", "chọn tất cả
+ * ảnh", "group the notes". "Bỏ" is left out: said of a thing by its name it is as often about the thing itself.
+ */
+export function nameOnCanvas(text: string): CanvasNaming | undefined {
+  if (text.length > 200) return undefined;
+  const { verb, said, rest: after } = splitTurnVerb(text);
+  if (verb === null || verb === "open" || said === "bo" || after === "") return undefined;
+  const rest = after.replace(CANVAS_POLITE, "").replace(/ (?:tren|trong|khoi|on|off|from|in)(?: the)? canvas$/, "").replace(/(?: (?:lai|vao|thanh|mot|nhom|voi|nhau|into|one|a|group|together))+$/, "");
+  const every = rest.replace(/^everything$/, "all").replace(EVERY, "");
+  const all = every !== rest || (verb === "group" && recallSaysKind(rest)) || (SEVERAL.test(rest) && recallSaysKind(rest));
+  if (all && ANYTHING.test(every)) return verb === "remove" ? undefined : { verb, query: "", all };
+  // Of a kind there can be several. By name there is one.
+  if (NOT_ONE.test(every) || (all && !recallSaysKind(every))) return undefined;
+  return { verb, query: canvasWordsAsWritten(text, foldRecallText(text), every), all };
+}
+
+/** Whether a sentence may be asking something of the canvas, so that what is on it has to be known to read it. */
+export const mayAskCanvas = (text: string): boolean => matchOnCanvas(text, () => true) !== undefined || nameOnCanvas(text) !== undefined;

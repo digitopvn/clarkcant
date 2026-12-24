@@ -1,4 +1,4 @@
-import { matchOnCanvas, readCaptureWords, readTurnWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
+import { mayAskCanvas, readCaptureWords, readTurnWords, type TurnCaptureRefusal, type TurnSnapshot, type TurnTargets } from "@clarkcant/contracts";
 
 import type { Press } from "./turn-presses.ts";
 import { createScreenMemory } from "./turn-snapshot.ts";
@@ -82,7 +82,7 @@ export function createTurnScreen({ clientId, read, numbered = () => false, onCha
       const pictures = readCaptureWords(text);
       const points = pictures !== undefined || numbered() || readTurnWords(text) !== undefined;
       // Whether something there has the name that is said is for the node to find out.
-      if (!points && matchOnCanvas(text, () => true) === undefined) return undefined;
+      if (!points && !mayAskCanvas(text)) return undefined;
       const snapshot = read();
       return snapshot === null || (!points && snapshot.surface !== "canvas") ? undefined : { snapshot, captures: pictures?.count, ...(pictures?.about !== undefined && { about: pictures.about }) };
     },

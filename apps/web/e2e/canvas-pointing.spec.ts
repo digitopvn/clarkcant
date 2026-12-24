@@ -77,4 +77,6 @@ test("the canvas in front needs no name: typed and spoken words zoom it, take ba
   await speak(bench, "đưa mình tới thực đơn", 1);
   await expect(page.locator("[data-canvas-item='sitem_menu'][data-presented]")).toBeVisible({ timeout: 20_000 });
   expect(await items(bench), "looking changes nothing").toHaveLength(3);
+  await send(page, "xóa ghi chú khách mời");
+  await expect.poll(() => items(bench), { timeout: 20_000 }).toEqual(["sitem_budget", "sitem_menu"].toSorted());
 });

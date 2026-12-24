@@ -340,8 +340,9 @@ Mọi cách yêu cầu đều đi tới cùng một nhóm app intent, qua `POST 
 | `lens.undo` | Trả lại lựa chọn trước |
 
 Khi canvas đang ở trước mặt, câu nói không cần gọi tên canvas: "phóng to", "hoàn tác", "gom lại" hay "dọn gọn lại" đều là nói
-về canvas. Gọi tên một thứ để tới đó ("mở bảng lương", "take me to the map") cũng vậy, khi đúng một thứ khớp hết các từ, dù
-nó nằm ở đâu trên canvas. Trong hội thoại, những lời đó là một lượt bình thường, trừ khi có nhắc tới "canvas".
+về canvas. Gọi tên một thứ để tới đó ("mở bảng lương", "take me to the map") hay lấy nó ra ("xóa bảng lương") cũng vậy, khi
+đúng một thứ khớp hết các từ, dù nó nằm ở đâu trên canvas; và chọn hay gom mọi thứ cùng loại ("chọn tất cả ảnh", "group the
+notes") cũng thế. Trong hội thoại, những lời đó là một lượt bình thường, trừ khi có nhắc tới "canvas".
 
 **Khi lời nói chưa đủ rõ.** Node tìm điều người dùng nói trong tên, phần tóm tắt, tên bảng và tên cột. Khi đúng một mục khớp
 hết các từ đó thì mục đó được mở, không hỏi model nào. Khi nhiều mục khớp ngang nhau, hoặc còn từ không khớp ("báo giá Việt
