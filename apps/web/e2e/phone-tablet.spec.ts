@@ -162,6 +162,63 @@ test("a running task opened on the phone starts neither microphone nor speech, a
   expect((await desktop.heard()).microphones, "nothing opened it again").toBe(1);
 });
 
+/** The same tab again, the way a browser duplicates one: what the tab keeps for itself comes along. */
+async function duplicate({ context, page }: Screen): Promise<Page> {
+  const [copy] = await Promise.all([context.waitForEvent("page"), page.evaluate(() => void window.open(window.location.href))]);
+  await expect(composer(copy)).toBeVisible({ timeout: 20_000 });
+  const id = (of: Page): Promise<string | null> => of.evaluate(() => sessionStorage.getItem("clarkcant.workspace.client"));
+  expect(await id(copy), "the copy took the first tab's id along").toBe(await id(page));
+  return copy;
+}
+
+test("a duplicated tab is a screen of its own, and asks before it takes the talk from the first", async ({ browser }) => {
+  const home = await ownNode("duplicated");
+  const desktop = await open(browser, home, "desktop");
+  await send(desktop.page, SHORT);
+  await expect(desktop.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  await desktop.page.locator("button[data-voice-open='true']").click();
+  await expect(desktop.page.locator("[data-voice-end]")).toBeVisible();
+  const copy = await duplicate(desktop);
+  await copy.locator("button[data-voice-open='true']").click();
+  await expect(copy.locator("[data-screens-notice='asking']")).toBeVisible();
+  expect(desktop.calls(), "one microphone").toBe(1);
+});
+
+test("a file still on its way does not open the microphone again on the phone the talk has left", async ({ browser }) => {
+  const home = await ownNode("late file");
+  const desktop = await open(browser, home, "desktop");
+  await send(desktop.page, SHORT);
+  await expect(desktop.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  const phone = await open(browser, home, "phone");
+  let arrive = (): void => undefined;
+  const slow = new Promise<void>((resolve) => (arrive = resolve));
+  await phone.page.route("**/attachments", async (route) => {
+    await slow;
+    await route.continue();
+  });
+  await phone.page.locator("[data-attachment-input]").setInputFiles({ name: "quan-ca-phe.png", mimeType: "image/png", buffer: photo() });
+  await phone.page.locator("[data-transfer-upload]").tap();
+  await phone.page.locator("button[data-voice-open='true']").tap();
+  await expect(phone.page.locator("[data-voice-end]")).toBeVisible();
+  await phone.page.locator("[data-tray-talk]").tap();
+
+  // Back at the desk, which hears of the phone as it comes to the front.
+  await desktop.look(true);
+  await desktop.page.waitForTimeout(1_000);
+  await desktop.page.locator("button[data-voice-open='true']").click();
+  await desktop.page.locator("[data-screens-notice='asking'] [data-screens-here]").click();
+  await expect(phone.page.locator("[data-screens-notice='moved']")).toBeVisible({ timeout: 15_000 });
+  await expect(desktop.page.locator("[data-voice-end]")).toBeVisible({ timeout: 15_000 });
+  const before = phone.calls();
+  const stored = phone.page.waitForResponse((response) => new URL(response.url()).pathname === "/attachments");
+  arrive();
+  await stored;
+  await phone.page.waitForTimeout(3_000);
+  expect(phone.calls(), "nobody pressed anything on the phone").toBe(before);
+  await expect(phone.page.locator("[data-voice-end]")).toHaveCount(0);
+  await expect(desktop.page.locator("[data-voice-end]"), "the desktop was not cut off").toBeVisible();
+});
+
 test("a notice nobody is there to see is shown on one screen", async ({ browser }) => {
   const home = await ownNode("telling");
   const groups = { waitingApprovals: true, backgroundResults: true, updates: true, otherDevices: true };
@@ -173,6 +230,26 @@ test("a notice nobody is there to see is shown on one screen", async ({ browser 
   await expect.poll(shown, { timeout: 30_000 }).toBe(1);
   await all[0]!.page.waitForTimeout(12_000);
   expect(await shown()).toBe(1);
+});
+
+test("a question answered on the phone is not told on the desktop once the phone is put away", async ({ browser }) => {
+  const home = await ownNode("answered");
+  const groups = { waitingApprovals: true, backgroundResults: false, updates: false, otherDevices: false };
+  await api("PUT", "/preferences/inbox.notifications", { value: { groups, os: false, web: true, quietHours: { enabled: false, start: "22:00", end: "07:00" } } });
+  const desktop = await open(browser, home, "desktop");
+  // A phone's browser shows no notice of its own, so one that is left to nobody else is the desktop's.
+  const phone = await open(browser, home, "phone", { userAgent: "Mozilla/5.0 (Linux; Android 15) AppleWebKit/537.36 Chrome/140.0.0.0 Mobile Safari/537.36" });
+  await desktop.look(false);
+  await send(phone.page, "chạy lệnh thử");
+  const card = phone.page.locator("[data-host-card='approval']");
+  await expect(card).toBeVisible();
+  // Longer than the desktop takes to look at the inbox: it has seen this, and left it to the phone, where the person is.
+  await desktop.page.waitForTimeout(7_000);
+  await card.locator("[data-deny]").tap();
+  await expect(card.locator("[data-approval-decision]")).toHaveAttribute("data-approval-decision", "denied", { timeout: 15_000 });
+  await phone.look(false);
+  await desktop.page.waitForTimeout(20_000);
+  expect((await desktop.heard()).notices, "it is not waiting for anybody any more").toEqual([]);
 });
 
 test("a question the phone does not have in full cannot be approved there, says why, and can be where it is whole", async ({ browser }) => {
@@ -301,6 +378,22 @@ test("a phone shut out while it was away forgets what it kept and shows the sign
   await phone.page.reload();
   await expect(phone.page.locator("[data-sign-in-code]")).toBeVisible();
   await expect(phone.page.locator("body")).not.toContainText("bí mật");
+});
+
+test("signing out in one tab leaves nothing in the browser's other tab either", async ({ browser }) => {
+  const home = await ownNode("two tabs");
+  await putNotes(api, ["sitem_plan", "Kế hoạch bí mật", 0]);
+  const first = await open(browser, home, "desktop");
+  await send(first.page, SHORT);
+  await expect(first.page.locator("[data-role='assistant']").last()).toContainText(TALK);
+  const second = await duplicate(first);
+  await composer(second).fill("tin nhắn viết dở ở thẻ kia");
+  await expect.poll(() => keptText(second)).toContain("viết dở");
+  await send(first.page, "/settings devices");
+  await first.page.locator("[data-browser-sign-out]").click();
+  for (const page of [first.page, second]) await expect(page.locator("[data-sign-in-code]")).toBeVisible({ timeout: 30_000 });
+  await second.waitForTimeout(600);
+  for (const page of [first.page, second]) expect(await keptText(page)).not.toMatch(/bí mật|viết dở|cc_conversation|clarkcant\./u);
 });
 
 test("turning the phone, choosing with a finger, a refused microphone, speech cut off and a session that ran out each leave the work as it was", async ({ browser }) => {
