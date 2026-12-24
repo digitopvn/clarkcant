@@ -237,6 +237,13 @@ describe.skipIf(process.platform === "win32")("what a person attached for an age
     expect(node.task(taskId)?.state).toBe("succeeded");
   });
 
+  it("reaches the agent whatever it is called, and is still the kind of file it was", async () => {
+    const file = node.attach(`${"ậ".repeat(150)}.txt`, "Keep the old name.\n");
+    await node.call(node.say("Have Claude work on Atlas with this", undefined, [file]), onStart("[[run cat .clark-inputs-*/*.txt]]"));
+    await onlyTask();
+    expect(node.fake.notes("claude", "ran")[0]?.said).toBe("Keep the old name.");
+  });
+
   it("cannot be added to by the call, and can be narrowed by it", async () => {
     const [first, second, earlier] = [node.attach("one.txt", "one\n"), node.attach("two.txt", "two\n"), node.attach("old.txt", "old\n")];
     node.say("Here is another file", undefined, [earlier]);
