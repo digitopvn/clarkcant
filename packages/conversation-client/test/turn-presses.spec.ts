@@ -61,6 +61,25 @@ describe("a finger that points", () => {
     expect(heard).toEqual([]);
   });
 
+  it("is not one that stops a list still gliding, and what glides somewhere else does not matter", () => {
+    hand("scroll", { at: 1_000 });
+    hand("pointerdown", { at: 990 });
+    hand("pointerup", { at: 1_060 });
+    hand("scroll", { at: 1_500 });
+    hand("pointerdown", { at: 1_530 });
+    hand("pointerup", { at: 1_600 });
+    expect(heard).toEqual([]);
+    hand("scroll", { at: 2_000, on: budget });
+    hand("pointerdown", { at: 2_010 });
+    hand("pointerup", { at: 2_080 });
+    hand("scroll", { at: 3_000 });
+    hand("pointerdown", { at: 3_010, pointerType: "mouse" });
+    hand("pointerup", { at: 3_080, pointerType: "mouse" });
+    hand("pointerdown", { at: 3_400 });
+    hand("pointerup", { at: 3_480 });
+    expect(heard.map(({ at }) => at)).toEqual([2_010, 3_010, 3_400]);
+  });
+
   it("is not one that is held down, which asks for a menu, while a mouse button may be held as long as anyone likes", () => {
     hand("pointerdown", { at: 1_000 });
     hand("pointerup", { at: 1_500 });

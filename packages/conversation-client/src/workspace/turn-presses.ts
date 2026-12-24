@@ -8,7 +8,7 @@ import { thingAt } from "../canvas/semantic-bounds.ts";
  * is a drag, also one that comes back to where it began. Only what was pressed is noted, by the id it is stored under; no
  * path, no time spent and no keys.
  *
- * A finger does more than a button does: it scrolls, it is held down for a menu or a selection, and two of them zoom.
+ * A finger does more than a button does: it scrolls, it stops what still glides, it is held down for a menu or a selection, and two of them zoom.
  * None of those points at anything.
  */
 
@@ -16,6 +16,8 @@ import { thingAt } from "../canvas/semantic-bounds.ts";
 const SLOP_PX = 8;
 /** A finger or a pen that stays down this long is asking for something else: phones open their menu at about this. */
 const HELD_MS = 500;
+/** What scrolled this lately is still gliding. A finger put on it then only stops it, and the browser makes no click of it. */
+const GLIDE_MS = 100;
 
 export interface Press {
   ref: string;
@@ -31,12 +33,18 @@ export function watchPresses(heard: (press: Press) => void, target: Document = d
     if (thing !== undefined) heard({ ref: thing.ref, label: thing.label, at });
   };
   const thingOf = (event: Event): ReturnType<typeof thingAt> => (event.target instanceof Element ? thingAt(event.target) : undefined);
+  const scrolled = new WeakMap<EventTarget, number>();
+  const onScroll = ({ target: scroller, timeStamp }: Event): void => void (scroller !== null && scrolled.set(scroller, timeStamp));
+  const gliding = (event: PointerEvent): boolean => {
+    for (let at = event.target as Node | null; at != null; at = at.parentNode) if (event.timeStamp - (scrolled.get(at) ?? -Infinity) < GLIDE_MS) return true;
+    return false;
+  };
   const lift = ({ pointerId }: PointerEvent): void => void down.delete(pointerId);
   const onDown = (event: PointerEvent): void => {
     if (!event.isTrusted) return;
     // A second finger, while the first is still there, makes it a pinch.
     if (event.pointerType === "touch" && !event.isPrimary) down.clear();
-    else if (event.button === 0) down.set(event.pointerId, { x: event.clientX, y: event.clientY, at: event.timeStamp, thing: thingOf(event) });
+    else if (event.button === 0 && (event.pointerType === "mouse" || !gliding(event))) down.set(event.pointerId, { x: event.clientX, y: event.clientY, at: event.timeStamp, thing: thingOf(event) });
   };
   const onMove = (event: PointerEvent): void => {
     const from = down.get(event.pointerId);
@@ -57,7 +65,7 @@ export function watchPresses(heard: (press: Press) => void, target: Document = d
   const onClick = (event: MouseEvent): void => {
     if (event.isTrusted && event.detail === 0) note(thingOf(event), event.timeStamp);
   };
-  const listeners = [["pointerdown", onDown], ["pointermove", onMove], ["pointerup", onUp], ["pointercancel", lift], ["keydown", onKey], ["click", onClick]] as const;
+  const listeners = [["pointerdown", onDown], ["pointermove", onMove], ["pointerup", onUp], ["pointercancel", lift], ["scroll", onScroll], ["keydown", onKey], ["click", onClick]] as const;
   for (const [name, listener] of listeners) target.addEventListener(name, listener as EventListener, true);
   return () => {
     for (const [name, listener] of listeners) target.removeEventListener(name, listener as EventListener, true);
