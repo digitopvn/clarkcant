@@ -26,7 +26,12 @@ export const SCREEN_LIMITS = {
   voiceGoneMs: 12_000,
   /** The most screens remembered at once. The one silent for longest makes room. */
   screens: 32,
+  /** The most notices named in one report. */
+  notices: 64,
 } as const;
+
+/** A notice as every screen names it, so that a reminder about the same thing is another one. Never what it says. */
+const noticeNameSchema = z.string().min(1).max(200);
 
 /** `PUT /workspace/screens/{clientId}` */
 export const screenReportSchema = z.strictObject({
@@ -39,6 +44,8 @@ export const screenReportSchema = z.strictObject({
   voice: z.boolean(),
   /** Whether it could show a notice outside its own page now. One in front of the person needs none, and says no. */
   notifies: z.boolean(),
+  /** The notices that just arrived here, when it asks whether they are its to show. Only for a node that answers with `told`. */
+  notices: z.array(noticeNameSchema).max(SCREEN_LIMITS.notices).optional(),
 });
 export type ScreenReport = z.infer<typeof screenReportSchema>;
 
@@ -58,6 +65,8 @@ export const screenAnswerSchema = z.strictObject({
   others: z.array(otherScreenSchema).max(SCREEN_LIMITS.screens),
   /** Whether a notice that arrives now is this screen's to show. At most one screen is told yes. */
   tells: z.boolean(),
+  /** Those of the named notices that were another screen's to show already, also when that one has gone since. Missing on an older node. */
+  told: z.array(noticeNameSchema).max(SCREEN_LIMITS.notices).optional(),
   /** The person went on talking on another screen: this one lets go of the microphone and says where it went. */
   movedTo: z.strictObject({ shape: screenShapeSchema, at: instantSchema }).nullable(),
 });

@@ -83,12 +83,13 @@ export interface ScreenLink {
    */
   talkingElsewhere(): Promise<OtherScreen | undefined>;
   /**
-   * Whether a notice that arrived is this screen's to show.
+   * Those of the notices that arrived that are this screen's to show.
    *
    * "No" is believed only once the screen it was left to has had time to say it is still there. A page that was killed or
-   * cut off says nothing as it goes, and a notice left to it would be told by nobody.
+   * cut off says nothing as it goes, and a notice left to it would be told by nobody. One it did show before it went is not
+   * told again.
    */
-  tells(): Promise<boolean>;
+  tells(notices: readonly string[]): Promise<readonly string[]>;
   /** Go on talking here. Resolves once every other screen has let go of the microphone, or has been silent too long to have it. */
   takeOver(): Promise<void>;
   dismissMoved(): void;
@@ -106,6 +107,8 @@ export function createScreenLink(deps: ScreenLinkDeps): ScreenLink {
   let running = false;
   /** A node from before screens knew of each other: every screen is on its own, as it was. */
   let alone = false;
+  /** The node remembers which notices were shown. An older one refuses a report that names any. */
+  let remembers = false;
   let timer: unknown;
   let asked = 0;
   /** The move last heard of. The node repeats it until this screen has let go, and it is told and put away once. */
@@ -117,6 +120,7 @@ export function createScreenLink(deps: ScreenLinkDeps): ScreenLink {
   }
 
   function hear(answer: ScreenAnswer, talked: boolean): void {
+    remembers = answer.told !== undefined;
     const { others, movedTo } = answer;
     const fresh = movedTo !== null && movedTo.at !== heardMove;
     if (movedTo !== null) heardMove = movedTo.at;
@@ -124,9 +128,9 @@ export function createScreenLink(deps: ScreenLinkDeps): ScreenLink {
     if (movedTo !== null && talked) deps.onLetGo(movedTo.shape);
   }
 
-  async function say(): Promise<ScreenAnswer | undefined> {
+  async function say(notices: readonly string[] = []): Promise<ScreenAnswer | undefined> {
     if (alone) return undefined;
-    const report: ScreenReport = { v: 1, ...deps.read() };
+    const report: ScreenReport = { v: 1, ...deps.read(), ...(remembers && notices.length > 0 ? { notices: notices.slice(0, SCREEN_LIMITS.notices) } : {}) };
     const turn = ++asked;
     try {
       const answer = await api.report(clientId, report);
@@ -173,13 +177,15 @@ export function createScreenLink(deps: ScreenLinkDeps): ScreenLink {
       const answer = await Promise.race([say(), slow]);
       return (answer?.others ?? state.others).find((screen) => screen.voice);
     },
-    async tells() {
+    async tells(notices) {
+      let left = notices;
       const waited = new Set<number>();
       for (;;) {
-        const answer = await say();
-        if (answer === undefined || answer.tells) return true;
+        const answer = await say(left);
+        left = left.filter((notice) => answer?.told?.includes(notice) !== true);
+        if (answer === undefined || answer.tells || left.length === 0) return left;
         const wait = answer.others.some((screen) => screen.attended) ? SCREEN_LIMITS.attendedGoneMs : SCREEN_LIMITS.goneMs;
-        if (!running || !deps.read().notifies || waited.has(wait)) return false;
+        if (!running || !deps.read().notifies || waited.has(wait)) return [];
         waited.add(wait);
         await new Promise<void>((resolve) => void setTimer(resolve, wait));
       }

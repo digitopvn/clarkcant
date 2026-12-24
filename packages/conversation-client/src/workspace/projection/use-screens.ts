@@ -24,8 +24,8 @@ export interface Screens {
   /** The person's answer to that question, or "go on here" on the screen the talk was taken from. */
   goOnHere: () => Promise<string | undefined>;
   stayThere: () => void;
-  /** Whether a notice that arrived is this screen's to show. */
-  tells: () => Promise<boolean>;
+  /** Those of the notices that arrived that are this screen's to show. */
+  tells: ScreenLink["tells"];
 }
 
 /** This page among the person's other screens (`workspace/handoff.ts`), for as long as it is open. */

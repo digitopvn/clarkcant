@@ -169,6 +169,20 @@ describe("the person's screens", () => {
     }
   });
 
+  it("a notice that was shown on one screen is not another's to show once that one has gone", async () => {
+    await report(DESKTOP);
+    await report(PHONE, { attended: true });
+    const notices = ["new:notice:one"];
+    expect(await report(DESKTOP, { notices })).toMatchObject({ tells: false, told: [] });
+    expect(await report(PHONE, { notices })).toMatchObject({ tells: true, told: [] });
+    // Asked again after a lost answer, it is still this screen's.
+    expect(await report(PHONE, { notices })).toMatchObject({ tells: true, told: [] });
+    await call("DELETE", `/workspace/screens/${PHONE}`);
+    later(SCREEN_LIMITS.goneMs);
+    expect(await report(DESKTOP, { notices: [...notices, "near-expiry:notice:one"] }), "only the reminder is left to show").toMatchObject({ tells: true, told: notices });
+    expect((await call("PUT", `/workspace/screens/${PHONE}`, { v: 1, shape: "phone", attended: false, conversationId: null, voice: false, notifies: true, notices: [""] })).status).toBe(400);
+  });
+
   it("one that is closed or stops reporting is gone, and the next one is told", async () => {
     await report(PHONE, { attended: true });
     await report(PHONE);
