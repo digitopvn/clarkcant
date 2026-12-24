@@ -202,6 +202,7 @@ test("in the chat, a table's rows come before the table, and what is inside a fr
   await send(page, "đánh số lên");
   await expect(numbers(page).first()).toBeVisible();
   const row = Object.values(await refs(page)).findIndex((ref) => ref?.endsWith("/row:s1") === true);
+  expect(row, "the row has no number").toBeGreaterThanOrEqual(0);
   const [number, drawn] = [(await numbers(page).nth(row).boundingBox())!, (await live.locator("[data-row-id='s1']").boundingBox())!];
   expect(Math.abs(number.y - drawn.y)).toBeLessThan(40);
   await page.locator("[data-lens-close]").click();

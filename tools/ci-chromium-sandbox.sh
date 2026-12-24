@@ -25,9 +25,9 @@ profile $1 $2 flags=(unconfined) {
 EOF
 }
 shell=$(find "$HOME/.cache/ms-playwright" -type f -name chrome-headless-shell -print)
-[[ "$shell" =~ ^/home/runner/\.cache/ms-playwright/chromium_headless_shell-[0-9]+/[a-z0-9_-]+/chrome-headless-shell$ ]]
+[[ "$shell" =~ ^/home/runner/\.cache/ms-playwright/chromium_headless_shell-[0-9]+/[a-z0-9_-]+/chrome-headless-shell$ ]] || { echo "unexpected browser path: $shell" >&2; exit 1; }
 grant clarkcant-pw-shell "$shell"
 full=$(find "$HOME/.cache/ms-playwright" -type f -name chrome -print)
-[[ "$full" =~ ^/home/runner/\.cache/ms-playwright/chromium-[0-9]+/[a-z0-9_-]+/chrome$ ]]
+[[ "$full" =~ ^/home/runner/\.cache/ms-playwright/chromium-[0-9]+/[a-z0-9_-]+/chrome$ ]] || { echo "unexpected browser path: $full" >&2; exit 1; }
 grant clarkcant-pw-chromium "$full"
 probe
