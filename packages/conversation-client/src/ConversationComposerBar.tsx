@@ -18,6 +18,7 @@ import type { ComposerReferencesState } from "./use-composer-references.ts";
 import { modelSwitchShortcut } from "./use-model-alias.ts";
 import type { PhotoVoiceClient } from "./use-photo-voice.ts";
 import { useObjectUrls } from "./use-object-urls.ts";
+import { useScreenShape } from "./workspace/projection/screen-shape.ts";
 
 export interface UploadDestination {
   label: string;
@@ -82,6 +83,38 @@ function LineIcon({ name, children }: { name: string; children: ReactNode }): Re
     <svg className="cc-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-icon={name}>
       {children}
     </svg>
+  );
+}
+
+/**
+ * Straight to the camera of a phone or a tablet, which the system opens and asks about itself: this page gets the one
+ * photo that was taken and never the camera. On a desktop it would open the same dialog as the button beside it.
+ */
+function CameraButton({ onTaken }: { onTaken: (photos: readonly File[]) => void }): ReactElement {
+  const t = useT();
+  const input = useRef<HTMLInputElement>(null);
+  return (
+    <>
+      <input
+        ref={input}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        hidden
+        data-attachment-camera-input="true"
+        onChange={(event) => {
+          const taken = [...(event.target.files ?? [])];
+          event.target.value = "";
+          onTaken(taken);
+        }}
+      />
+      <button type="button" className="cc-icon-btn" aria-label={t("composer.camera")} title={t("composer.camera")} data-attachment-camera="true" onClick={() => input.current?.click()}>
+        <LineIcon name="camera">
+          <path d="M4 8h3l2-3h6l2 3h3a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V9a1 1 0 0 1 1-1z" />
+          <circle cx="12" cy="13" r="3.5" />
+        </LineIcon>
+      </button>
+    </>
   );
 }
 
@@ -317,6 +350,7 @@ export function ConversationComposerBar({
   messages,
 }: ConversationComposerBarProps): ReactElement {
   const t = useT();
+  const touched = useScreenShape() !== "desktop";
   const [editing, setEditing] = useState<AttachmentChip>();
   const [command, setCommand] = useState<PhotoCommand>();
   // A photo opened again from the node's own record of an edit. It is in no message, and stays one object so its
@@ -573,6 +607,7 @@ export function ConversationComposerBar({
               <path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48" />
             </LineIcon>
           </button>
+          {touched && <CameraButton onTaken={(photos) => void addFiles(photos, undefined, undefined, { way: "camera" })} />}
           <div className="cc-composer-field">
             <ComposerMirror draft={draft} mirror={mirror} />
             <textarea

@@ -745,6 +745,45 @@ test("the desktop's README preview shows the photo that was picked on the phone"
   await shoot(desktop, "desktop-readme");
 });
 
+/** A picture of 1200 by 800, red on its left half and blue on its right, as base64. */
+const twoHalves = (page: Page, mime: "image/jpeg" | "image/png"): Promise<string> =>
+  page.evaluate((type) => {
+    const canvas = Object.assign(document.createElement("canvas"), { width: 1200, height: 800 });
+    const context = canvas.getContext("2d")!;
+    for (const [at, color] of ["rgb(200, 40, 30)", "rgb(30, 60, 200)"].entries()) {
+      context.fillStyle = color;
+      context.fillRect(at * 600, 0, 600, 800);
+    }
+    return canvas.toDataURL(type).split(",")[1]!;
+  }, mime);
+
+test("on the phone the camera is one tap away and asks this page for nothing, and on a desktop there is only the file button", async ({ browser }) => {
+  const home = await ownNode("camera");
+  const phone = await open(browser, home, "phone");
+  const { page } = phone;
+  const camera = page.getByRole("button", { name: "Chụp ảnh" });
+  const asked = page.waitForEvent("filechooser");
+  await camera.tap();
+  const chooser = await asked;
+  expect(await chooser.element().evaluate((input: HTMLInputElement) => [input.accept, input.getAttribute("capture"), input.multiple])).toEqual(["image/*", "environment", false]);
+  await chooser.setFiles({ name: "image.jpg", mimeType: "image/jpeg", buffer: Buffer.from(await twoHalves(page, "image/jpeg"), "base64") });
+  const chip = page.locator("[data-attachment-chip='image.jpg']");
+  await expect(chip, "it waits here like any other file").toHaveAttribute("data-attachment-state", "local");
+  await expect(chip.locator("img")).toBeVisible();
+  expect(await phone.heard()).toEqual({ microphones: 0, voices: 0, notices: [] });
+  const field = async (): Promise<number> => (await composer(page).boundingBox())!.width;
+  await shoot(page, "phone-camera");
+  const beside = await field();
+  await composer(page).fill("Đây là mặt tiền quán");
+  await expect(camera, "the words being written need the room").toBeHidden();
+  expect(await field()).toBeGreaterThan(beside);
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBeLessThanOrEqual(0);
+
+  const desktop = await open(browser, home, "desktop");
+  await expect(desktop.page.locator("[data-attachment-open]")).toBeVisible();
+  await expect(desktop.page.locator("[data-attachment-camera]")).toHaveCount(0);
+});
+
 type Point = { x: number; y: number };
 const middleOf = async (page: Page, selector: string): Promise<Point> => {
   const { x, y, width, height } = (await page.locator(selector).first().boundingBox())!;

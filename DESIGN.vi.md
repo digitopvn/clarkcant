@@ -267,6 +267,9 @@ nó thành máy tính bảng, và một cửa sổ hẹp trên máy tính vẫn 
 - **Chỉ bằng ngón tay trong lúc nói,** như dùng chuột trên máy tính: chạm vào một thứ trên canvas, hoặc vào hàng của nó trong
   danh sách trên điện thoại, thì "cái này" là thứ đó. Cuộn, kéo, nhấn giữ và ngón tay thứ hai không chỉ vào gì cả. Khi
   canvas đang mở, kể cả bên cạnh chat, màn hình giọng nói mở ra dưới dạng thanh nhỏ, để thứ đang được nói tới vẫn ở trước mắt.
+- **Nút chụp ảnh nằm cạnh nút đính kèm** trên điện thoại và máy tính bảng. Nút này mở máy ảnh của chính thiết bị, nên trang
+  không xin thêm quyền nào, và tấm ảnh chờ cùng tin nhắn như mọi tệp được chọn. Trên màn hình hẹp, khi đã có chữ thì nút
+  nhường chỗ cho phần chữ. Máy tính chỉ có nút đính kèm.
 - **Khi không gặp được node, màn hình hiện bản cuối cùng** cùng tuổi của bản đó, không có gì để duyệt hay khởi chạy. Ghi chú
   sửa trong lúc ấy chờ trong trình duyệt và được đối chiếu với bản mới nhất trước khi gửi; nếu cả hai bên cùng sửa thì giữ cả
   hai cho tới khi người dùng chọn.

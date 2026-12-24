@@ -97,6 +97,11 @@ describe("the composer's attach, stop and send buttons", () => {
     expect(busy).not.toContain('data-send="true"');
   });
 
+  it("offers the camera only on a screen that is touched: on a desktop it would open the same dialog as the file button", () => {
+    expect(composer("vi")).toContain('data-attachment-open="true"');
+    expect(composer("vi")).not.toContain("data-attachment-camera");
+  });
+
   it("no longer draws the old glyphs anywhere in the composer", () => {
     for (const html of [composer("en"), composer("en", { busy: true })]) {
       const text = html.replace(/<[^>]+>/gu, "");

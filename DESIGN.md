@@ -270,6 +270,9 @@ and a narrow window on a desktop stays a desktop.
   in a phone's list, is what "this one" means. A scroll, a drag, a long press and a second finger point at nothing. The
   voice view opens as its small bar whenever the canvas is open, also beside the chat, so what is spoken about stays in
   sight.
+- **The camera is beside the file button** on a phone and a tablet. It opens the device's own camera, so this page asks for
+  no permission, and the photo waits with the message like any picked file. On a narrow screen the button gives its room to
+  the words once there are any. A desktop has only the file button.
 - **Away from the node, a screen shows its last copy** and how old it is, with nothing to approve or start. A note changed
   meanwhile waits in the browser and is checked against the newest version before it is sent; when both changed, both are
   kept until the person chooses.

@@ -399,6 +399,10 @@ div.cc-attachment { flex-wrap: wrap; }
   color: var(--cc-text); cursor: pointer; font: inherit;
 }
 .cc-icon-btn:disabled { opacity: 0.45; cursor: default; }
+/* On a phone the words being written need its room. The file button beside it can take a photo too. */
+@media (max-width: 599px) {
+  .cc-composer:has(textarea:not(:placeholder-shown)) [data-attachment-camera] { display: none; }
+}
 /* Line icons are drawn at the theme's stroke; the attribute on each icon is the same value, for a page without this sheet. */
 .cc-icon { stroke-width: var(--cc-icon-stroke, 1.8); }
 .cc-hint {
