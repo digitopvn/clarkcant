@@ -89,6 +89,7 @@ Bề mặt ổn định là phần `/openapi.json` mô tả:
 |---|---|---|
 | GET | `/node` | – — danh tính của node, `model` đã cấu hình, và `clarkVersion`: phiên bản Clark node đang chạy, hoặc `"unknown"` khi bản build không đọc được hồ sơ của chính nó (xem [Đọc câu trả lời của node](#đọc-câu-trả-lời-của-node)), và `commandIsolation`: `{ available: true, mechanism }` khi máy này giữ được lệnh trong dự án của nó, hoặc `{ available: false, gap }` với `gap` là một trong `platform`, `not-installed`, `refused`, `turned-off` |
 | GET | `/changelog?since=` | – — phiên bản Clark này thay đổi gì, đọc từ ghi chú phát hành đi kèm bản build (không cần mạng, chỉ đọc); `since` chỉ giữ các phiên bản sau một phiên bản như `1.4`; bản chạy từ mã nguồn có thêm `notesCover`, commit và ngày mà ghi chú dừng lại; `400` khi giá trị không phải phiên bản, `503 CHANGELOG_UNAVAILABLE` khi bản build không có ghi chú đọc được ([phát hành](releases.vi.md)) |
+| GET / POST | `/backups` | – — các bản sao được giữ cùng dữ liệu của node này, mới nhất trước, mỗi bản kèm lệnh khôi phục nó; `POST` tạo một bản trong lúc node đang chạy và trả về `201` cùng bản đó, `409 BACKUP_RUNNING` khi một bản khác đang được tạo. Chỉ `clarkcant backup restore` khôi phục được, khi node đã dừng ([sao lưu](installation.vi.md#sao-lưu-và-khôi-phục)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — xoá trên bề mặt của người dùng; policy có thể hỏi hoặc từ chối |
 | POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview?, turnScene? }` — chờ câu trả lời |
@@ -2271,8 +2272,8 @@ socket `/voice` và `/terminal`:
 
 ## CLI
 
-`apps/cli` (`@clarkcant/cli`) là client của gateway. Ngoại lệ duy nhất là `instructions check`: lệnh này không liên
-lạc với node nào mà kiểm tra các tệp cục bộ theo một hợp đồng mở. CLI chưa được publish lên npm; chạy từ checkout bằng
+`apps/cli` (`@clarkcant/cli`) là client của gateway. Hai lệnh không liên lạc với node nào: `instructions check` kiểm tra
+các tệp cục bộ theo một hợp đồng mở, và `backup` làm việc trên thư mục dữ liệu của một node trên máy này. CLI chưa được publish lên npm; chạy từ checkout bằng
 `node apps/cli/src/main.ts` hoặc `pnpm clarkcant`.
 
 | Lệnh | |
@@ -2287,6 +2288,7 @@ lạc với node nào mà kiểm tra các tệp cục bộ theo một hợp đ�
 | `clarkcant web code [--label <tên>] [--origin <url>]` | một liên kết và một mã cho một trình duyệt đăng nhập, một lần, trong 10 phút |
 | `clarkcant web sessions` | các trình duyệt đang đăng nhập |
 | `clarkcant web revoke <id>` / `--all` | đăng xuất một trình duyệt, hoặc tất cả |
+| `clarkcant backup [--to <thư mục>]` / `list` / `check <tên>` / `restore <tên>` | chép thư mục dữ liệu của một node, kể cả khi nó đang chạy; liệt kê, kiểm tra và khôi phục các bản sao ([sao lưu](installation.vi.md#sao-lưu-và-khôi-phục)) |
 | `clarkcant instructions check [file\|folder]` | kiểm tra ngoại tuyến tệp `.clarkcant/instructions.json` của một dự án, hoặc các facet `instructions` của một gói (xem bên dưới) |
 
 Kết nối: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, nếu không thì đọc `identity.json` trong
@@ -2387,6 +2389,6 @@ trong gói.
 
 ## Thay đổi một bề mặt
 
-Theo quy tắc trong [AGENTS.md](../AGENTS.md#open-interfaces): năng lực mới đi qua một route của gateway trước, các bề
+Theo quy tắc trong [AGENTS.md](../AGENTS.md#trust-and-architecture-invariants): năng lực mới đi qua một route của gateway trước, các bề
 mặt khác gọi tới qua route đó, `open-interfaces.ts` và tài liệu này (cả hai ngôn ngữ) đổi trong cùng PR, và thay đổi
 docs cho website được tạo thành issue có nhãn `ai-handle` trên `digitopvn/clarkcant-web`.

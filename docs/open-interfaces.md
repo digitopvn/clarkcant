@@ -88,6 +88,7 @@ The stable surface is the one `/openapi.json` describes:
 |---|---|---|
 | GET | `/node` | – — the node's identity, its configured `model`, and `clarkVersion`: the Clark version it runs, or `"unknown"` when the build cannot read its own record (see [Reading a node's answers](#reading-a-nodes-answers)), and `commandIsolation`: `{ available: true, mechanism }` when this machine can keep a command inside its project, or `{ available: false, gap }` with `gap` one of `platform`, `not-installed`, `refused`, `turned-off` |
 | GET | `/changelog?since=` | – — what this version of Clark changed, from the release notes embedded with the build (offline, read-only); `since` keeps the releases after a version such as `1.4`; a build run from source adds `notesCover`, the commit and date its notes reach; `400` for a value that is not a version, `503 CHANGELOG_UNAVAILABLE` when the build carries no readable notes ([releases](releases.md)) |
+| GET / POST | `/backups` | – — the copies kept with this node's data, newest first, each with the command that puts it back; `POST` makes one while the node runs and answers `201` with it, `409 BACKUP_RUNNING` while another is being made. Putting one back is `clarkcant backup restore` alone, with the node stopped ([backing up](installation.md#backing-up-and-restoring)) |
 | GET / POST | `/conversations` | `{ title? }` |
 | POST | `/conversations/{id}/delete` | `{ deletionPermit? }` — person-owned deletion; policy may ask or refuse |
 | POST | `/conversations/{id}/messages` | `{ text, attachmentIds?, references?, websiteReview?, turnScene? }` — waits for the answer |
@@ -2232,8 +2233,8 @@ stdio, for clients that launch a process (the bridge reads the token from `~/.cl
 
 ## CLI
 
-`apps/cli` (`@clarkcant/cli`) is a client of the gateway. The only exception is `instructions check`, which contacts
-no node and checks local files against an open contract. The CLI is not published to npm yet; run it from a checkout
+`apps/cli` (`@clarkcant/cli`) is a client of the gateway. Two commands contact no node: `instructions check` checks local
+files against an open contract, and `backup` works on the data directory of a node on this machine. The CLI is not published to npm yet; run it from a checkout
 with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 
 | Command | |
@@ -2248,6 +2249,7 @@ with `node apps/cli/src/main.ts` or `pnpm clarkcant`.
 | `clarkcant web code [--label <name>] [--origin <url>]` | a link and a code that sign one browser in, once, within 10 minutes |
 | `clarkcant web sessions` | the browsers signed in |
 | `clarkcant web revoke <id>` / `--all` | sign one browser out, or every one |
+| `clarkcant backup [--to <folder>]` / `list` / `check <name>` / `restore <name>` | copies a node's data directory, also while it runs; lists, checks and puts back copies ([backing up](installation.md#backing-up-and-restoring)) |
 | `clarkcant instructions check [file\|folder]` | checks a project's `.clarkcant/instructions.json`, or a package's `instructions` facets, offline (see below) |
 
 Connection: `--url` / `CLARKCANT_URL`, `--token` / `CLARKCANT_TOKEN`, else `identity.json` in `--data-dir` /
@@ -2348,6 +2350,6 @@ package.
 
 ## Changing a surface
 
-Follow the rules in [AGENTS.md](../AGENTS.md#open-interfaces): a new capability goes through a gateway route first,
+Follow the rules in [AGENTS.md](../AGENTS.md#trust-and-architecture-invariants): a new capability goes through a gateway route first,
 the other surfaces reach it through that route, `open-interfaces.ts` and this document change in the same PR, and a
 docs change for the website is filed as an `ai-handle` issue on `digitopvn/clarkcant-web`.

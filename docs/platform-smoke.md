@@ -12,7 +12,7 @@ command isolation cases, the widget tooling and the reference theme browser jour
 desktop shell's smoke is not part of what it runs, so it does not replace what is below.
 
 [Platform evidence](../.github/workflows/platform-evidence.yml) is a second workflow, started by hand and required by no
-merge. It runs the command isolation cases, the desktop adapter specs and the desktop shell's smoke on hosted macOS and
+merge. GitHub offers it only once the file is on `main`; until then, use `pnpm evidence platform`. It runs the command isolation cases, the desktop adapter specs and the desktop shell's smoke on hosted macOS and
 Windows machines, and uploads one record per system with the titles of the checks and how each ended. `pnpm evidence
 platform` does the same on the machine in front of you. The part of the smoke that reads a selection and takes a picture
 of another app's window exists only for X11, so the record lists it as not run on both systems.
