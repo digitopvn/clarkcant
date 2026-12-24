@@ -1,4 +1,4 @@
-import { readdirSync, statSync } from "node:fs";
+import { mkdirSync, readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -15,6 +15,7 @@ import { type OwnNode, startOwnNode } from "./own-node.ts";
  * the command-line client, which is the only place a person gets one.
  */
 
+const EVIDENCE = join(process.cwd(), "plans", "reports", "evidence");
 const LABEL = "home-server";
 /** Answered by the scripted model with a real command, run by the node on the node's own machine. */
 const TASK = "chạy lệnh tự động";
@@ -28,6 +29,7 @@ let node: OwnNode;
 const contexts: BrowserContext[] = [];
 
 test.beforeAll(async () => {
+  mkdirSync(EVIDENCE, { recursive: true });
   node = await startOwnNode(LABEL);
 });
 test.afterEach(async () => {
@@ -77,6 +79,21 @@ async function signIn(browser: Browser, label: string): Promise<Client & { code:
   if (await start.isVisible()) await start.click();
   await expect(client.page.locator("[data-composer]")).toBeVisible();
   return { ...client, code };
+}
+
+/** The same page as a person sees it on a desk and on a phone, in both themes. Kept for looking at, not compared. */
+async function photograph(page: Page, name: string): Promise<void> {
+  const before = page.viewportSize() ?? { width: 1280, height: 800 };
+  for (const [size, viewport] of [["desktop", { width: 1280, height: 800 }], ["phone", { width: 390, height: 844 }]] as const) {
+    await page.setViewportSize(viewport);
+    for (const colorScheme of ["light", "dark"] as const) {
+      await page.emulateMedia({ colorScheme });
+      await page.locator("[data-phone='showing']").scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(EVIDENCE, `${name}-${size}-${colorScheme}.png`) });
+    }
+  }
+  await page.emulateMedia({ colorScheme: null });
+  await page.setViewportSize(before);
 }
 
 async function send(page: Page, text: string): Promise<void> {
@@ -438,6 +455,81 @@ test("settings say what is on which computer, and sign other browsers out", asyn
   await laptop.page.locator("[data-browser-sign-out]").click();
   await expect(laptop.page.locator('[data-web-session-ended="signed-out"]')).toBeVisible();
   expect(((await node.cli("web", "sessions")) as { sessions: unknown[] }).sessions).toEqual([]);
+});
+
+/** The page of the person whose computer it is, opened with the node's own token as the desktop app's window is. */
+async function openOwnersDevices(browser: Browser, at: OwnNode): Promise<Page> {
+  const context = await browser.newContext({ storageState: { cookies: [], origins: [] } });
+  contexts.push(context);
+  const page = await context.newPage();
+  await page.goto(`${at.origin}/?token=${at.localToken}&gateway=${encodeURIComponent(at.origin)}`);
+  const start = page.locator("[data-onboarding-start]");
+  await expect(start.or(page.locator("[data-composer]"))).toBeVisible({ timeout: 20_000 });
+  if (await start.isVisible()) await start.click();
+  await send(page, "/settings devices");
+  await expect(page.locator("[data-browser-access='known']")).toBeVisible();
+  return page;
+}
+
+test("a phone comes in with the link the owner's Settings show it, and the link is gone once it did", async ({ browser }) => {
+  // Every address of 127.0.0.0/8 is this computer; to the node this one is a private address other devices may open.
+  const reachable = await startOwnNode(LABEL, {}, undefined, undefined, "127.0.0.9");
+  try {
+    const owner = await openOwnersDevices(browser, reachable);
+    const link = owner.locator("[data-phone-link]");
+    await owner.locator("[data-phone-add]").click();
+    await expect(link).toHaveText(/^http:\/\/127\.0\.0\.9:\d+\/#signin=[0-9A-Z-]{19}$/u);
+    await expect(owner.locator(".cc-phone-code")).toBeVisible();
+    await expect(owner.locator("[data-phone-left]")).toHaveAttribute("data-phone-left", /^(9|10)$/u);
+    await expect(owner.locator("[data-phone-network]")).toBeVisible();
+    await owner.locator("[data-phone='showing']").scrollIntoViewIfNeeded();
+    await photograph(owner, "add-a-phone");
+    const secret = (await link.textContent()) ?? "";
+
+    const phone = await browser.newContext({ storageState: { cookies: [], origins: [] }, viewport: { width: 390, height: 844 }, hasTouch: true });
+    contexts.push(phone);
+    const there = await phone.newPage();
+    await there.goto(secret);
+    await expect(there.locator("[data-composer]")).toBeVisible({ timeout: 20_000 });
+
+    await expect(owner.locator("[data-phone-outcome='used']")).toBeVisible();
+    await expect(link).toHaveCount(0);
+    await expect(owner.locator("[data-browser-session]")).toHaveCount(1);
+    const code = secret.split("=")[1] ?? "missing";
+    expect(await owner.content()).not.toContain(code);
+    expect(await owner.evaluate(() => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href]))).not.toContain(code);
+    expect(reachable.output()).not.toContain(code);
+
+    // A phone that was let in cannot let in another.
+    await send(there, "/settings devices");
+    await expect(there.locator("[data-browser-access='known']")).toBeVisible();
+    await expect(there.locator("[data-phone]")).toHaveCount(0);
+
+    // Taken back, the link opens nothing; and one nobody used leaves the screen when its ten minutes are over.
+    await owner.locator("[data-phone-add]").click();
+    const taken = (await link.textContent()) ?? "";
+    await owner.locator("[data-phone-withdraw]").click();
+    await expect(owner.locator("[data-phone-outcome='withdrawn']")).toBeVisible();
+    await expect(owner.locator("[data-phone-add]")).toBeFocused();
+    const late = await (await browser.newContext({ storageState: { cookies: [], origins: [] } })).newPage();
+    contexts.push(late.context());
+    await late.goto(taken);
+    await expect(late.locator("[data-web-access]")).toBeVisible();
+    await expect(late.locator("[data-composer]")).toHaveCount(0);
+    await owner.locator("[data-phone-add]").click();
+    await expect(link).toBeVisible();
+    await reachable.advance(10 * 60_000);
+    await expect(owner.locator("[data-phone-outcome='expired']")).toBeVisible();
+    await expect(link).toHaveCount(0);
+  } finally {
+    await reachable.stop();
+  }
+});
+
+test("a computer nothing else can open says what a phone would need, and offers no link", async ({ browser }) => {
+  const owner = await openOwnersDevices(browser, node);
+  await expect(owner.locator("[data-phone='nowhere']")).toBeVisible();
+  await expect(owner.locator("[data-phone-add]")).toHaveCount(0);
 });
 
 test("a page and a node that do not speak the same version say which one to bring up to date", async ({ browser }) => {

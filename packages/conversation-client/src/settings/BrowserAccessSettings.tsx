@@ -15,6 +15,7 @@ import { fillMessage } from "../i18n/fill-message.ts";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { SIGN_IN_COMMAND, SIGN_IN_COMMAND_IN_DOCKER } from "../WebSignIn.tsx";
 import { useScreenShape } from "../workspace/projection/screen-shape.ts";
+import { AddPhone } from "./AddPhone.tsx";
 import { SettingsRow } from "./controls/primitives.tsx";
 
 /**
@@ -33,7 +34,10 @@ export function BrowserAccessSettings({ client }: { client: GatewayClient }): Re
   );
 }
 
-type BrowsersReading = { kind: "loading" | "older" | "failed" } | { kind: "known"; sessions: WebSessionView[] };
+type BrowsersReading =
+  | { kind: "loading" | "older" | "failed" }
+  /** `openAt` is where a phone can open Clark, `null` when nowhere, and absent for a browser that may not let one in. */
+  | { kind: "known"; sessions: WebSessionView[]; openAt?: string | null | undefined };
 
 export function SignedInBrowsers({ client }: { client: GatewayClient }): ReactElement {
   const t = useT();
@@ -43,7 +47,7 @@ export function SignedInBrowsers({ client }: { client: GatewayClient }): ReactEl
 
   const read = useCallback(async (): Promise<void> => {
     try {
-      setReading({ kind: "known", sessions: await client.webSessions() });
+      setReading({ kind: "known", ...(await client.webSessions()) });
     } catch (cause) {
       setReading({ kind: cause instanceof GatewayError && cause.status === 404 ? "older" : "failed" });
     }
@@ -77,6 +81,7 @@ export function SignedInBrowsers({ client }: { client: GatewayClient }): ReactEl
         onRevokeOthers={() => void revoke(() => client.revokeWebSessions({ keepThis: client.isWebSession }))}
         onSignOut={() => void revoke(() => client.signOut())}
       />
+      {reading.kind === "known" && reading.openAt !== undefined && <AddPhone client={client} openAt={reading.openAt} onUsed={() => void read()} />}
       <p className="cc-panel-note" role="status" data-browser-revoke={outcome} data-tone={outcome === "failed" ? "error" : undefined}>
         {outcome === undefined ? "" : t(outcome === "revoked" ? "webAccess.browsers.revoked" : "webAccess.browsers.revokeFailed")}
       </p>

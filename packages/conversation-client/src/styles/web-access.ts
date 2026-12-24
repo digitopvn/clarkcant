@@ -38,6 +38,16 @@ export const WEB_ACCESS_CSS = `
   padding: var(--cc-space-xs) var(--cc-space-sm); border-radius: var(--cc-radius-badge);
   background: var(--cc-elevated); border: var(--cc-line, 1px solid) var(--cc-border);
 }
+.cc-phone-link {
+  display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--cc-space-md); margin-top: var(--cc-space-sm); padding: var(--cc-space-md);
+  border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-field, 10px);
+}
+.cc-phone-link:focus { outline: none; }
+/* White in both themes: a camera reads dark on light. */
+.cc-phone-code { flex: 0 0 auto; width: min(100%, 13rem); height: auto; aspect-ratio: 1; border-radius: var(--cc-radius-badge); }
+.cc-phone-link-text { flex: 1 1 14rem; min-width: 0; display: grid; justify-items: start; gap: var(--cc-space-sm); }
+.cc-phone-link-text p, .cc-phone-link-text .cc-panel-row { margin: 0; }
+.cc-phone-link-text > [role="status"]:empty { display: none; }
 .cc-machine-allow {
   display: grid; justify-items: start; gap: var(--cc-space-sm); margin-top: var(--cc-space-sm); padding: var(--cc-space-md);
   border: var(--cc-line, 1px solid) var(--cc-border); border-radius: var(--cc-radius-field, 10px);
