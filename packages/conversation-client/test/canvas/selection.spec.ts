@@ -93,6 +93,9 @@ describe("keys", () => {
     expect(canvasKey(press("ArrowDown", { shiftKey: true }), "item", "list")).toEqual({ do: "swap", by: 1 });
     expect(canvasKey(press(" ", { shiftKey: true }), "item", "map")).toEqual({ do: "range" });
     expect(canvasKey(press("Delete"), "stage", "map")).toBeUndefined();
+    expect(canvasKey(press("z", { ctrlKey: true }), "item", "map")).toEqual({ do: "undo" });
+    for (const again of [press("Z", { ctrlKey: true, shiftKey: true }), press("z", { metaKey: true, shiftKey: true }), press("y", { ctrlKey: true })]) expect(canvasKey(again, "stage", "list")).toEqual({ do: "redo" });
+    expect(canvasKey(press("y", { metaKey: true }), "stage", "map")).toBeUndefined();
   });
 
   it("leaves the browser its own", () => {
