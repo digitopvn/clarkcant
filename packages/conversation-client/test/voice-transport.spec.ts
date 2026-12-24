@@ -1490,6 +1490,31 @@ describe("what is on the screen while somebody speaks", () => {
     expect(state.press).toBeUndefined();
   });
 
+  it("dates a spoken command to where its own sentence began, through a pause and past an earlier noise", async () => {
+    const clock = vi.spyOn(performance, "now").mockReturnValue(0);
+    try {
+      const h = harness(undefined, { turnSceneVersion: 1 });
+      const onAppIntent = vi.fn();
+      await open(h, { conversationId: "conv_here", turnScreen: screenOf().screen }, { onAppIntent });
+      for (const at of [1_000, 9_000, 17_000]) {
+        clock.mockReturnValue(at);
+        h.capture(chunk);
+      }
+      const began = (turn: number, sample: number) => h.deliver(JSON.stringify({ type: "turn-scene-ask", version: 1, turn, sample }));
+      const heard = (text: string, final: boolean) => h.deliver(JSON.stringify({ type: "transcript", role: "user", text, final }));
+      began(1, 1_600);
+      began(2, 3_200);
+      heard("bỏ ảnh", false);
+      began(3, 4_800);
+      heard("bỏ ảnh thứ hai", true);
+      const decision = { kind: "intent", intent: { kind: "tray.remove", trayPosition: 2, trayThing: "picture" }, requiresConfirmation: false, readBack: "Bỏ ảnh thứ hai." };
+      h.deliver(JSON.stringify({ type: "app-intent", decision }));
+      expect(onAppIntent.mock.calls).toEqual([[decision, 9_000]]);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+
   it("shows what the node understood, and starts nothing by itself", async () => {
     const { state, screen } = screenOf();
     const h = harness(undefined, { turnSceneVersion: 1 });

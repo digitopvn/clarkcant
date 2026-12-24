@@ -15,6 +15,8 @@ import type { TurnScreen } from "./workspace/turn-screen.ts";
 const SAMPLES_PER_MS = 16;
 /** Audio sent is remembered this long, as long as the screen is. */
 const KEPT_MS = 20_000;
+/** Noise that never became words is not part of a sentence begun this long after it. The node leaves it out as well. */
+const STALE_NOISE_MS = 5_000;
 
 interface Marked {
   marker: number;
@@ -35,6 +37,8 @@ export interface VoiceTurnScene {
   /** A frame from the node. `false` when it was not one of these. */
   frame: (control: Record<string, unknown>) => boolean;
   setMuted: (muted: boolean) => void;
+  /** Words that are not final yet have come: what is being said is a sentence, however long it takes. */
+  words: () => void;
   /** When the words that are final now began to be said (`performance.now()`), as far as is known. */
   began: () => number | undefined;
   stop: () => void;
@@ -64,6 +68,8 @@ export function createVoiceTurnScene(deps: {
   let listening = 0;
   /** When each stretch of speech began whose words are not final yet. */
   let beginnings: number[] = [];
+  /** Whether words have come since the first of those. */
+  let worded = false;
 
   const answerPresses = (): void => {
     if (pending.length > 0) return;
@@ -130,7 +136,7 @@ export function createVoiceTurnScene(deps: {
       if (message.type === "turn-targets") screen.show({ state: message.state, targets: message.targets });
       else if (message.type === "turn-scene-ask") {
         const moment = momentOf(message.sample);
-        if (moment !== null) beginnings.push(moment);
+        if (moment !== null) beginnings = [...beginnings.filter((at) => worded || moment - at <= STALE_NOISE_MS), moment];
         send({ type: "turn-scene", version, turn: message.turn, snapshot: forget === undefined ? null : screen.at(moment) });
       }
       else if (message.type === "turn-presses-ask") {
@@ -145,14 +151,17 @@ export function createVoiceTurnScene(deps: {
       }
       return true;
     },
+    words: () => void (worded = true),
     began() {
-      // The earliest: speech that paused and went on is one sentence, and an older moment only makes a command more careful.
+      // The earliest: speech that paused and went on is one sentence.
       const first = beginnings.length === 0 ? undefined : Math.min(...beginnings);
       beginnings = [];
+      worded = false;
       return first;
     },
     setMuted(muted) {
       beginnings = [];
+      worded = false;
       if (muted) drop();
       else if (begun) start();
     },

@@ -60,6 +60,19 @@ describe("the page's account of a spoken sentence", () => {
     expect(scene.began()).toBeUndefined();
   });
 
+  it("leaves out noise that never became words, and keeps a sentence together through a pause once its words have begun", () => {
+    const { scene, audio } = page();
+    for (const at of [1_000, 1_100, 9_000, 9_100, 17_000]) audio(at);
+    // A door, and eight seconds later a sentence.
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 1, sample: 1_600 });
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 2, sample: 4_800 });
+    expect(scene.began()).toBe(9_000);
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 3, sample: 6_400 });
+    scene.words();
+    scene.frame({ type: "turn-scene-ask", version: 1, turn: 4, sample: 8_000 });
+    expect(scene.began()).toBe(9_100);
+  });
+
   it("turns the sample speech began at into the moment it was heard, whenever it is asked", () => {
     const { scene, audio, asked } = page();
     for (const at of [1_000, 1_100, 1_200, 5_000]) audio(at);

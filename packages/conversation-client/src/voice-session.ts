@@ -686,10 +686,14 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
           return;
         }
         case "transcript": {
-          if (control["role"] !== "assistant" && control["final"] === true) saidAt = turnScene?.began();
+          const text = typeof control["text"] === "string" ? control["text"] : "";
+          if (control["role"] !== "assistant") {
+            if (control["final"] === true) saidAt = turnScene?.began();
+            else if (text.trim() !== "") turnScene?.words();
+          }
           events.onTranscript({
             role: (control["role"] as VoiceTranscriptUpdate["role"]) ?? "user",
-            text: typeof control["text"] === "string" ? control["text"] : "",
+            text,
             final: control["final"] === true,
           });
           return;
