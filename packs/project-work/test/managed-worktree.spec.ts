@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect } from "vitest";
@@ -9,7 +9,7 @@ import type { Instant } from "@clarkcant/contracts";
 
 import { removeTestDirectory, trackedTests } from "../../../tools/test-cleanup.ts";
 import { draftLinks } from "../src/draft-links.ts";
-import { captureProjectRevision, managedRepositoryId, verifyEditCheckout, verifyFreshManagedWorktree, verifyProjectRevision } from "../src/index.ts";
+import { captureProjectRevision, managedRepositoryId, planBringing, verifyEditCheckout, verifyFreshManagedWorktree, verifyProjectRevision } from "../src/index.ts";
 import {
   ensureManagedWorktree,
   findManagedWorktrees,
@@ -890,6 +890,44 @@ describe("a task's Git diff", () => {
       expect(readFileSync(file, "utf8")).toBe("hidden edit\n");
       git(tree.path, ["update-index", `--no-${flag}`, "readme.txt"]);
     }
+  });
+
+  it("reads back and takes away a checkout whose project holds other repositories, while those folders stay empty", async () => {
+    const repo = makeRepo();
+    const library = makeRepo();
+    git(repo, ["-c", "protocol.file.allow=always", "submodule", "--quiet", "add", library, "vendor/library"]);
+    git(repo, ["commit", "-qm", "use the library"]);
+    const base = git(repo, ["rev-parse", "HEAD"]).trim();
+    const made = await ensureManagedWorktree({ repoPath: repo, worktreesDir: tempDir("managed-worktrees"), taskId: "task_library" });
+    if (!made.ok) throw new Error(made.message);
+    const tree = made.worktree;
+    const inside = join(tree.path, "vendor/library");
+    writeFileSync(join(tree.path, "readme.txt"), "worker edit\n");
+    expect(await captureManagedDiff(tree, now)).toMatchObject({ verdict: "verified" });
+    const files = await planBringing({ repoPath: repo, copy: tree.path, baseSha: base, earlier: [], signal: AbortSignal.timeout(30_000) });
+    expect(files).toMatchObject([{ path: "readme.txt", state: "ready" }]);
+    expect((await removeManagedWorktree(tree)).removed).toBe(false);
+    git(tree.path, ["checkout", "--", "readme.txt"]);
+
+    // Git says nothing about a file written there, and asks a repository there with that repository's own settings.
+    writeFileSync(join(inside, "hidden.txt"), "x\n");
+    expect(git(tree.path, ["status", "--porcelain"])).toBe("");
+    expect(await captureManagedDiff(tree, now)).toMatchObject({ verdict: "not-verified" });
+    expect((await removeManagedWorktree(tree)).removed).toBe(false);
+    git(inside, ["init", "--quiet"]);
+    expect(await captureManagedDiff(tree, now)).toMatchObject({ verdict: "not-verified" });
+    rmSync(inside, { recursive: true });
+    mkdirSync(inside);
+
+    // Another version of the library, put in the index alone, and left out of what Git says by the project's own file.
+    git(repo, ["config", "submodule.vendor/library.ignore", "all"]);
+    git(tree.path, ["update-index", "--cacheinfo", `160000,${base},vendor/library`]);
+    expect((await removeManagedWorktree(tree)).removed).toBe(false);
+    expect((await findManagedWorktrees({ worktreesDir: dirname(dirname(tree.path)) })).map(({ dirty }) => dirty)).toEqual([true]);
+    git(tree.path, ["reset", "--quiet", "--hard"]);
+    expect((await findManagedWorktrees({ worktreesDir: dirname(dirname(tree.path)) })).map(({ dirty }) => dirty)).toEqual([false]);
+    expect(await removeManagedWorktree(tree)).toEqual({ removed: true });
+    expect(existsSync(tree.path)).toBe(false);
   });
 
   it("never invokes a repository clean filter to inspect the worker's edits", async () => {

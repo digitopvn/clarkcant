@@ -1,6 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { dirname, resolve } from "node:path";
+import { existsSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
 
 import {
   DEFAULT_ALLOWED_DATA_CLASSES, maySessionAct, redactSecrets,
@@ -159,11 +160,15 @@ export function earlierCheckout(work: CodingAgentWork, repoPath: string, worktre
   };
 }
 
-function writePrompt(goal: string, how: "resume" | "checkpoint" | undefined, given: { folder: string; files: readonly ReadInput[] } | undefined): string {
+function writePrompt(
+  goal: string, how: "resume" | "checkpoint" | undefined, given: { folder: string; files: readonly ReadInput[] } | undefined, submodules: boolean,
+): string {
   return [
     ...(how === "resume" ? [] : [
       "Work only inside the current folder. It is a separate Git worktree made for this task.",
       "Stay on the branch that is checked out there. Leave your changes for review. Do not push, publish, deploy or open a pull request.",
+      // What is put in them cannot be read back as part of the work.
+      ...(submodules ? ["The folders of this project's Git submodules are empty here. Leave them so, and say when the work needs what belongs in them."] : []),
     ]),
     ...(how === "checkpoint" ? ["It already holds changes from an earlier session. Read them before you go on."] : []),
     ...(given === undefined ? [] : [
@@ -249,7 +254,7 @@ export async function runCodingAgentTask(input: {
     }
     given = { folder: inputsFolder(runId), files: read.files };
   }
-  const prompt = patch === undefined ? writePrompt(task.goal, work.continues?.how, given) : reviewPrompt(task.goal, patch, host.reviewLanguage());
+  const prompt = patch === undefined ? writePrompt(task.goal, work.continues?.how, given, existsSync(join(tree.path, ".gitmodules"))) : reviewPrompt(task.goal, patch, host.reviewLanguage());
   if (!mayBeSent("task", [prompt])) return failed("secret");
   if (!input.authorized() || input.ending()) return failed("request-changed");
 

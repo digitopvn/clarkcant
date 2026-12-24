@@ -182,6 +182,18 @@ describe("putting an agent's work into the project", () => {
     expect(git(node.project, "status", "--porcelain")).toBe("");
   });
 
+  it("works in a project that holds another repository, and tells the agent that its folder is empty", async () => {
+    writeFileSync(join(node.project, ".gitmodules"), '[submodule "library"]\n\tpath = vendor/library\n\turl = ../library\n');
+    mkdirSync(join(node.project, "vendor/library"), { recursive: true });
+    git(node.project, "add", ".gitmodules");
+    git(node.project, "update-index", "--add", "--cacheinfo", `160000,${git(node.project, "rev-parse", "HEAD")},vendor/library`);
+    git(node.project, "commit", "-m", "use the library");
+    const taskId = await worked(TWO_FILES, "codex");
+    expect(JSON.stringify(node.fake.notes("codex", "turns"))).toContain("Git submodules are empty here");
+    expect(await press(taskId)).toMatchObject({ status: "done", files: [{ path: "account.ts" }, { path: "notes.md" }] });
+    expect(inProject("account.ts")).toContain("return 2;");
+  });
+
   it("writes nothing while something else is where one of the files has to go", async () => {
     const taskId = await worked("[[write a.md|one]] [[write sub/b.md|two]]");
     const { headSha, digest } = await shown(taskId);

@@ -78,16 +78,33 @@ function checkoutGitDirectory(repoPath: string, path: string): string {
   return checkout.gitDir;
 }
 
-/** Hidden entries make a clean Git status unsafe both for review and for removal. */
-export async function checkManagedCheckout(repoPath: string, path: string, signal?: AbortSignal): Promise<void> {
+/**
+ * Hidden entries make a clean Git status unsafe both for review and for removal.
+ *
+ * True when the project holds other repositories (submodules). A checkout made here leaves their folders empty, and an
+ * empty one hides nothing. Git says nothing about a file written into it, and asks a repository that was put there by
+ * that repository's own settings, which may run anything, so a folder with something in it is refused.
+ */
+export async function checkManagedCheckout(repoPath: string, path: string, signal?: AbortSignal): Promise<boolean> {
   checkoutGitDirectory(repoPath, path);
   await checkConfig(path, signal);
   const index = await managedGitBytes(path, ["ls-files", "--stage", "-v", "--sparse", "-z"], signal);
-  // Only ordinary tracked files and symlinks at stage zero. Lowercase flags mean assume-unchanged,
-  // S means skip-worktree. Submodules, sparse directories and unresolved merges cannot be proved here.
+  let submodules = false;
+  // Only ordinary tracked files, symlinks and submodules at stage zero. Lowercase flags mean assume-unchanged,
+  // S means skip-worktree. Sparse directories and unresolved merges cannot be proved here.
   for (const entry of index.toString().split("\0")) {
-    if (entry && !/^H (?:100644|100755|120000) [0-9a-f]+ 0\t/.test(entry)) throw new Error("Unsupported Git index");
+    if (entry === "" || /^H (?:100644|100755|120000) [0-9a-f]+ 0\t/.test(entry)) continue;
+    const submodule = /^H 160000 [0-9a-f]+ 0\t([^]+)$/.exec(entry)?.[1];
+    if (submodule === undefined || !isEmptyFolder(join(path, submodule))) throw new Error("Unsupported Git index");
+    submodules = true;
   }
+  return submodules;
+}
+
+/** Nothing there at all counts as empty: Git shows that as a deletion. */
+function isEmptyFolder(path: string): boolean {
+  const info = lstatSync(path, { throwIfNoEntry: false });
+  return info === undefined || (info.isDirectory() && readdirSync(path).length === 0);
 }
 
 export interface ManagedWorktree {
@@ -435,8 +452,8 @@ export type RemoveOutcome = { removed: true } | { removed: false; reason: string
 /**
  * Take a finished task's worktree away, keeping its branch.
  *
- * Without `--force`: a worktree with changes nobody committed is left where it is and said so, because those changes
- * exist nowhere else. The branch stays either way, so what the task committed is still in the repository.
+ * Never forced past what exists nowhere else: a worktree with changes nobody committed is left where it is and said so.
+ * The branch stays either way, so what the task committed is still in the repository.
  */
 export async function removeManagedWorktree(
   input: { repoPath: string; path: string } & RepoSafetyOptions,
@@ -444,8 +461,12 @@ export async function removeManagedWorktree(
   const gitRun = input.git ?? inspectionGit;
   try {
     await checkConfig(input.repoPath);
-    await checkManagedCheckout(input.repoPath, input.path);
-    await gitRun(["worktree", "remove", input.path], resolve(input.repoPath));
+    const submodules = await checkManagedCheckout(input.repoPath, input.path);
+    // Git takes no checkout of a project with submodules away unless it is forced to, so what it looks at is looked at here.
+    if (submodules && await gitRun(["status", "--porcelain", "--untracked-files=all", "--ignore-submodules=none"], input.path) !== "") {
+      return { removed: false, reason: "The checkout holds changes nobody committed." };
+    }
+    await gitRun(["worktree", "remove", ...(submodules ? ["--force"] : []), input.path], resolve(input.repoPath));
     return { removed: true };
   } catch (cause) {
     return { removed: false, reason: cause instanceof Error ? cause.message : String(cause) };
@@ -527,7 +548,7 @@ async function describeWorktree(
     } catch {
       return { taskId, path, repoPath, branch, dirty: true };
     }
-    const status = await gitRun(["status", "--porcelain"], path);
+    const status = await gitRun(["status", "--porcelain", "--ignore-submodules=none"], path);
     return { taskId, path, repoPath, branch, dirty: status !== "" };
   } catch {
     return undefined;

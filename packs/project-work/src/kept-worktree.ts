@@ -45,7 +45,7 @@ export async function readKeptWorktree(path: string, signal?: AbortSignal): Prom
     const git = async (at: string, ...args: string[]): Promise<string> => (await managedGitBytes(at, args, signal)).toString("utf8");
     const head = (await git(path, "rev-parse", "--verify", "HEAD")).trim();
     const branch = await git(path, "symbolic-ref", "--quiet", "--short", "HEAD").then((name) => name.trim(), () => undefined);
-    const status = await git(path, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching");
+    const status = await git(path, "status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--ignored=matching", "--ignore-submodules=none");
     const entries = status.split("\0").filter((entry) => entry !== "").map((entry) => ({ code: entry.slice(0, 2), name: entry.slice(3) }));
     const changed = entries.filter(({ code }) => code !== "!!");
     // A folder is named as one only when it is a repository of its own. Git does not look at what that holds.
