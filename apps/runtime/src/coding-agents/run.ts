@@ -288,8 +288,10 @@ export async function runCodingAgentTask(input: {
   let opened = false;
   let stop: (() => Promise<void>) | undefined;
   let givenLeft = false;
-  // Held by the system as well wherever a look at this agent found that it works that way.
-  const held = mode === "review" || input.posture === "restricted" ? agent.holds.restricted : input.posture === "own-copy";
+  // Held by the system as well wherever a look at this agent found that it works that way. One with no limits of its own
+  // is held in every run short of full access, and is not started when it cannot be.
+  const needsHold = adapter.needsHold === true;
+  const held = mode === "review" || input.posture === "restricted" ? needsHold || agent.holds.restricted : input.posture === "own-copy";
   const asking: AskingRun = { runId, taskId: task.taskId, conversationId: task.conversationId, agent: name, held };
 
   /** The process that announced this session is still the one that owns the run, in the copy it was given. */
@@ -341,7 +343,8 @@ export async function runCodingAgentTask(input: {
   const running = runAgentProcess({
     adapter, executable, source: host.source(),
     ...(held ? { hold: (tempDir: string) => agent.hold({
-      folder: tree.path, mode, tempDir, caches: cachesOfCopy(dirname(dirname(tree.path)), tree.taskId), strict: input.posture === "own-copy" && mode === "write",
+      folder: tree.path, mode, tempDir, caches: cachesOfCopy(dirname(dirname(tree.path)), tree.taskId),
+      strict: needsHold || (input.posture === "own-copy" && mode === "write"),
     }) } : {}),
     launch: {
       cwd: tree.path, prompt, posture: input.posture, mode, sessionId: randomUUID(),

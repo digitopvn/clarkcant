@@ -2,7 +2,7 @@ import { runtimeIdSchema } from "@clarkcant/contracts";
 
 import { codexActivity } from "./codex-activity.ts";
 import {
-  count, record, text, versionIn,
+  NOBODY_ANSWERS, count, record, text, versionIn, whole,
   type AgentChannel, type AgentLaunch, type AgentObserver, type AgentOutcome, type AgentSession, type AgentSettings, type AgentUsage,
   type CodingAgentAdapter, type SteerResult,
 } from "./protocol.ts";
@@ -49,13 +49,6 @@ const SANDBOX_CHECK = "if echo x > clark-check; then echo open; else echo held; 
 
 /** A request past this without an answer means the server is not going to give one. */
 const ANSWER_MS = 60_000;
-
-/** The longest command or list of files put to the person. A longer one is refused: a yes covers what they could read. */
-const MAX_ASKED_CHARS = 4_000;
-
-/** The answer to a question in words. It says that the host gives it, so nothing passes for the person's own choice. */
-const NOBODY_ANSWERS =
-  "Nobody can answer while you work. Decide by what was asked and what the project already does, and say in your final message what you decided and why.";
 
 const CLIENT = { name: "clarkcant", title: "ClarkCant", version: "1" } as const;
 
@@ -428,11 +421,6 @@ class CodexSession implements AgentSession {
     this.#interrupted?.();
     this.#channel.finish();
   }
-}
-
-/** What a yes would cover, only when all of it can be shown. */
-function whole(value: unknown): string | undefined {
-  return typeof value === "string" && value.length <= MAX_ASKED_CHARS ? text(value) : undefined;
 }
 
 function optional<K extends string>(key: K, value: string | undefined): Partial<Record<K, string>> {

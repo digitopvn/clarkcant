@@ -51,12 +51,14 @@ export type CodingAgentState = z.infer<typeof codingAgentStateSchema>;
  *
  * `restricted`: it is kept in its copy at the narrowest setting too, besides keeping to its own limits. `ownCopy`: it can
  * be let work freely there. `linkedSettings` names the parts of its settings that are links, which nothing here can keep
- * it from replacing, and which is then why it cannot.
+ * it from replacing, and which is then why it cannot. `needsHold`: it has no limits of its own, so where it cannot be
+ * held only full access starts it.
  */
 export const codingAgentHeldSchema = z.strictObject({
   restricted: z.boolean(),
   ownCopy: z.boolean(),
   linkedSettings: z.array(z.string().min(1).max(255)).max(20).optional(),
+  needsHold: z.boolean().optional(),
 });
 export type CodingAgentHeld = z.infer<typeof codingAgentHeldSchema>;
 
