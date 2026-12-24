@@ -87,6 +87,7 @@ export * from "./widget-dev-session.ts";
 export * from "./composer-references.ts";
 export * from "./slash-commands.ts";
 export * from "./release-notes.ts";
+export * from "./data-backups.ts";
 export * from "./feedback.ts";
 export * from "./app-intents.ts";
 export * from "./conversation-deletion.ts";

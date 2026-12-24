@@ -7,10 +7,12 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { Instant } from "@clarkcant/contracts";
 import {
   countEmbeddings,
+  createBackup,
   indexHistory,
   migrate,
   openDatabase,
   searchEmbedding,
+  verifyBackup,
   type Database,
 } from "@clarkcant/storage";
 
@@ -97,6 +99,24 @@ describe("the extension", () => {
     if (!first.ok) return;
     const second = loadVectorExtension(db);
     expect(second.ok).toBe(true);
+  });
+});
+
+describe("a backup of a database with a vector index", () => {
+  it("is made and checked without the extension, which only the node loads", () => {
+    if (!loadVectorExtension(db).ok) return;
+    db.exec("CREATE VIRTUAL TABLE vectors USING vec0(embedding float[4])");
+    db.exec("INSERT INTO vectors(rowid, embedding) VALUES (1, '[1,2,3,4]')");
+    seedHistory(["m1"]);
+
+    const plain = openDatabase({ path: join(dir, "node.sqlite") });
+    const copy = join(dir, "copy");
+    try {
+      createBackup({ db: plain, destination: copy, now: () => AT });
+    } finally {
+      plain.close();
+    }
+    expect(verifyBackup(copy).problems).toEqual([]);
   });
 });
 

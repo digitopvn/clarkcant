@@ -11,6 +11,8 @@ import type {
   AppearanceResponse,
   AutonomySettings,
   ChangelogView,
+  DataBackup,
+  DataBackups,
   CommandIsolation,
   CodingAgentCopiesResponse,
   CodingAgentCopy,
@@ -64,6 +66,8 @@ import {
   imageEditSetupSchema,
   appIntentDecisionSchema,
   changelogViewSchema,
+  dataBackupSchema,
+  dataBackupsSchema,
   WIDGET_PERFORM_HEADER,
   WIDGET_PERFORM_VERSION,
   type WidgetPerformReport,
@@ -2056,6 +2060,16 @@ export class GatewayClient {
   async changelog(since?: string): Promise<ChangelogView> {
     const query = since === undefined || since.trim() === "" ? "" : `?since=${encodeURIComponent(since.trim())}`;
     return changelogViewSchema.parse(await this.#call("GET", `/changelog${query}`));
+  }
+
+  /** The copies kept with the node's data, newest first. */
+  async dataBackups(): Promise<DataBackups> {
+    return dataBackupsSchema.parse(await this.#call("GET", "/backups"));
+  }
+
+  /** Copy everything the node keeps. It answers when the copy is whole, which a large node takes a while for. */
+  async backUpData(): Promise<DataBackup> {
+    return dataBackupSchema.parse(await this.#call("POST", "/backups"));
   }
 
   /**

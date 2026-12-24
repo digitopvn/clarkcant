@@ -194,6 +194,19 @@ export function openApiDocument(): Record<string, unknown> {
           },
         },
       },
+      "/backups": {
+        get: { summary: "The copies kept with this node's data, newest first (at most 50)", responses: { "200": ok("DataBackups: { dataDir, making, backups }"), ...refusals } },
+        post: {
+          summary: "Copy everything this node keeps, while it runs",
+          description: "The same copy `clarkcant backup` makes, in the backups folder of the data folder. Putting one back is only the command's, with the node stopped.",
+          responses: {
+            "201": ok("DataBackup: { name, folder, createdAt, bytes, unread, restore }"),
+            ...refusals,
+            "409": refusal("BACKUP_RUNNING: one is being made already"),
+            "500": refusal("BACKUP_FAILED: it could not be finished; nothing was changed"),
+          },
+        },
+      },
       "/conversations": {
         get: { summary: "List conversations", responses: { "200": ok("Conversations"), ...refusals } },
         post: {
