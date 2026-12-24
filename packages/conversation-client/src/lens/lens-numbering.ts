@@ -31,6 +31,8 @@ export interface LensScreen {
   cropped: boolean;
   /** Areas that are only a picture to the page: a framed site, a drawing. Nothing inside them can be numbered. */
   plain: number;
+  /** Work and questions are listed, as on a phone. They are opened by a tap and get no numbers. */
+  work?: boolean;
 }
 
 const WHOLE = new Set(["item", "group", "widget", "artifact"]);
@@ -41,7 +43,7 @@ const WHOLE = new Set(["item", "group", "widget", "artifact"]);
  *
  * With more parts than there are numbers, only whole things are numbered. No picture is taken and no model is asked.
  */
-export function lensThings(bounds: readonly SemanticBounds[], order: readonly string[], itemOf: (itemId: string) => LensItem | undefined): Omit<LensScreen, "plain"> {
+export function lensThings(bounds: readonly SemanticBounds[], order: readonly string[], itemOf: (itemId: string) => LensItem | undefined): Pick<LensScreen, "things" | "cropped"> {
   const place = new Map(order.map((itemId, index) => [itemId, index]));
   const inOrder = (some: SemanticBounds[]): SemanticBounds[] =>
     some.map((entry, at) => ({ entry, at, on: entry.itemId === null ? order.length : (place.get(entry.itemId) ?? order.length) })).sort((a, b) => a.on - b.on || a.at - b.at).map(({ entry }) => entry);
