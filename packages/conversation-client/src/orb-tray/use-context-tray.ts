@@ -108,6 +108,18 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
   const [summoned, setSummoned] = useState(0);
   const [shown, setShown] = useState<{ handle: string; preview: ContextPreview } | undefined>(undefined);
   const asked = useRef(0);
+  /** Which command began last, and which one the tray's word is about. */
+  const turns = useRef({ begun: 0, said: 0 });
+  /**
+   * What a command came to. Commands overlap, and attaching takes as long as its file: one that is done after a later one
+   * was answered does not talk over it. That something is not with the message is said all the same, as nothing else would.
+   */
+  const conclude = useCallback((turn: number, came: TrayOutcome | undefined): void => {
+    const late = turn < turns.current.said;
+    if (late && came?.kind !== "refused" && came?.kind !== "not-attached") return;
+    if (!late) turns.current.said = turn;
+    setOutcome(came);
+  }, []);
 
   // The shell holds the list. Asking for it again is what drops a thing that expired, changed or lost its permission.
   const refresh = useCallback(async (): Promise<void> => {
@@ -124,11 +136,11 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
   useEffect(
     () =>
       client?.onCollected((answer) => {
-        setOutcome(answer.ok ? { kind: "brought", collection: answer.collection } : { kind: "refused", refusal: answer });
+        conclude(++turns.current.begun, answer.ok ? { kind: "brought", collection: answer.collection } : { kind: "refused", refusal: answer });
         setSummoned((times) => times + 1);
         void refresh();
       }),
-    [client, refresh],
+    [client, conclude, refresh],
   );
   // One timer, for the moment the next thing is forgotten.
   useEffect(() => {
@@ -166,17 +178,18 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
 
   const ask = useCallback<ContextTray["ask"]>(
     async (task, done) => {
+      const turn = ++turns.current.begun;
       setWorking((running) => running + 1);
       setOutcome(undefined);
       try {
         const answer = await task();
-        setOutcome(answer.ok ? done(answer) : { kind: "refused", refusal: answer });
+        conclude(turn, answer.ok ? done(answer) : { kind: "refused", refusal: answer });
       } finally {
         setWorking((running) => running - 1);
         await refresh();
       }
     },
-    [refresh],
+    [conclude, refresh],
   );
 
   /** What became of the files that were to go with the message. */
@@ -311,22 +324,23 @@ export function useContextTray({ chips, dispatchChips, addFiles, uploadHeld, rem
 
   const perform = useCallback(
     async (command: TrayCommand, at?: number): Promise<TrayOutcome> => {
+      const turn = ++turns.current.begun;
       setWorking((running) => running + 1);
       setOutcome(undefined);
       try {
         const came = await carryOut(command, at);
-        setOutcome(came);
+        conclude(turn, came);
         return came;
       } catch (cause) {
         // Said in the tray for a spoken command too: with the chat closed there is no other place to read it.
-        setOutcome({ kind: "done", say: cause instanceof Error ? cause.message : String(cause) });
+        conclude(turn, { kind: "done", say: cause instanceof Error ? cause.message : String(cause) });
         throw cause;
       } finally {
         setWorking((running) => running - 1);
         await refresh();
       }
     },
-    [carryOut, refresh],
+    [carryOut, conclude, refresh],
   );
 
   const run = useCallback(
