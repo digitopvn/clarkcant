@@ -27,6 +27,16 @@ type Available = Extract<CodingAgentChangesResponse, { status: "available" }>;
 type Outcome = { did: "bring" | "takeOut"; answer: MovedCodingAgentChanges | { status: "unknown" } };
 export type AgentChangesView = { status: "closed" | "pending" } | CodingAgentChangesResponse;
 
+/** What happened to one file, and what putting it in comes to, with the reason when it cannot be. */
+function fileWords({ change, state, why, renamedFrom, renamedTo }: CodingAgentChange, t: (key: MessageKey) => string): string {
+  const other = renamedFrom ?? renamedTo;
+  return [
+    other === undefined ? t(`blocks.agentChanges.${change}`)
+      : fillMessage(t(renamedFrom === undefined ? "blocks.agentChanges.renamedTo" : "blocks.agentChanges.renamedFrom"), { path: other }),
+    ...(why !== undefined ? [t(`blocks.agentChanges.why.${why}`)] : state === "ready" ? [] : [t(`blocks.agentChanges.state.${state}`)]),
+  ].join(" · ");
+}
+
 const canGoIn = ({ state }: CodingAgentChange): boolean => state === "ready" || state === "merged";
 
 export function AgentChanges({ taskId, binding, actions, t }: {
@@ -90,7 +100,12 @@ export function AgentChanges({ taskId, binding, actions, t }: {
   return <AgentChangesList {...{ view, left, moving, outcome, opener, t }} onToggle={toggle}
     onChoose={(path, wanted) => setLeft((now) => {
       const next = new Set(now);
-      if (wanted) next.delete(path); else next.add(path);
+      // A new name is one change: choosing either side of it chooses both, so it never leaves two copies or none.
+      const file = view.status === "available" ? view.files.find((one) => one.path === path) : undefined;
+      for (const one of [path, file?.renamedFrom ?? file?.renamedTo]) {
+        if (one === undefined) continue;
+        if (wanted) next.delete(one); else next.add(one);
+      }
       return next;
     })}
     onMove={(did) => { if (view.status === "available") void move(did, view); }} />;
@@ -160,7 +175,7 @@ export function AgentChangesList({ view, left, moving, outcome, opener, t, onTog
                       <span>
                         <code>{file.path}</code>
                         <small className="cc-freshness">
-                          {t(`blocks.agentChanges.${file.change}`)}{file.state !== "ready" && ` · ${t(`blocks.agentChanges.state.${file.state}`)}`}
+                          {fileWords(file, t)}
                         </small>
                       </span>
                     </label>

@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, rmdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -42,10 +42,20 @@ export type BringState =
   /** A link, a repository of its own, a file that is too large, or one somewhere this must not write. */
   | "unsupported";
 
+/**
+ * Why a file is `unsupported`. `repository`: it lies in, or is, a Git repository of its own. `link`, `too-large`: it
+ * is one. `name`: its name is one this does not write. `in-the-way`: something that is not a file is where it goes.
+ */
+export type NotWritten = "repository" | "link" | "too-large" | "name" | "in-the-way";
+
 export interface PlannedFile {
   path: string;
   change: "added" | "modified" | "deleted";
   state: BringState;
+  why?: NotWritten;
+  /** Only a new name: the same bytes were at the other path, which this one replaces. */
+  renamedFrom?: string;
+  renamedTo?: string;
   brought?: BroughtFile;
   /** What the project holds now, as the plan read it. */
   current?: FileState;
@@ -85,6 +95,24 @@ async function stateAt(root: string, path: string): Promise<FileState | undefine
     if (await look(join(at, ".git")) !== null) return undefined;
   }
   return undefined;
+}
+
+/** What kept `stateAt` from reading a path as a file. */
+async function whyNotRead(root: string, path: string): Promise<NotWritten> {
+  let at = root;
+  const parts = path.split("/");
+  for (const [index, part] of parts.entries()) {
+    at = join(at, part);
+    const info = await lstat(at).catch(() => undefined);
+    if (info === undefined) break;
+    if (info.isSymbolicLink()) return "link";
+    const last = index === parts.length - 1;
+    if (info.isDirectory()) {
+      if (await lstat(join(at, ".git")).then(() => true, () => false)) return "repository";
+    } else if (last && info.isFile() && info.size > MAX_FILE_BYTES) return "too-large";
+    else break;
+  }
+  return "in-the-way";
 }
 
 const isText = (state: FileState): state is NonNullable<FileState> => state !== null && !state.bytes.subarray(0, 64 * 1024).includes(0);
@@ -141,7 +169,7 @@ async function eachOf<T, R>(items: readonly T[], work: (item: T) => Promise<R>):
 /** Every file the copy holds otherwise than its base, with both versions. Undefined content is one that cannot be moved. */
 async function changedInCopy(
   repoPath: string, copy: string, baseSha: string, signal: AbortSignal,
-): Promise<{ path: string; base?: FileState; theirs?: FileState }[] | undefined> {
+): Promise<{ path: string; base?: FileState; theirs?: FileState; why?: NotWritten }[] | undefined> {
   await checkManagedCheckout(repoPath, copy, signal);
   const raw = (await managedGitBytes(copy, ["diff", "--raw", "-z", "--no-abbrev", "--no-renames", "--no-relative", "--no-ext-diff", baseSha, "--"], signal)).toString("utf8");
   const untracked = (await managedGitBytes(copy, ["ls-files", "--others", "--exclude-standard", "-z"], signal)).toString("utf8").split("\0").filter(Boolean);
@@ -159,15 +187,40 @@ async function changedInCopy(
   const spelled = new Map<string, number>();
   for (const path of found.keys()) spelled.set(path.toLowerCase(), (spelled.get(path.toLowerCase()) ?? 0) + 1);
   return eachOf([...found].sort(([a], [b]) => (a < b ? -1 : 1)), async ([path, { mode, sha }]) => {
-    if (!writable(path) || (spelled.get(path.toLowerCase()) ?? 0) > 1 || !["000000", "100644", "100755"].includes(mode)) return { path };
+    // Git names a repository that lies in the copy untracked as a folder, and one it keeps as a mode of its own.
+    if (path.endsWith("/") || mode === "160000") return { path: path.replace(/\/$/u, ""), why: "repository" as const };
+    if (mode === "120000") return { path, why: "link" as const };
+    if (!writable(path) || (spelled.get(path.toLowerCase()) ?? 0) > 1) return { path, why: "name" as const };
+    if (!["000000", "100644", "100755"].includes(mode)) return { path, why: "in-the-way" as const };
     const theirs = await stateAt(copy, path);
-    if (theirs === undefined) return { path };
+    if (theirs === undefined) return { path, why: await whyNotRead(copy, path) };
     if (mode === "000000") return { path, base: null, theirs };
     // One that Git kept and that is too large to read stands in the way of itself alone.
-    if (Number((await managedGitBytes(copy, ["cat-file", "-s", sha], signal)).toString("utf8")) > MAX_FILE_BYTES) return { path };
+    if (Number((await managedGitBytes(copy, ["cat-file", "-s", sha], signal)).toString("utf8")) > MAX_FILE_BYTES) return { path, why: "too-large" as const };
     const bytes = await managedGitBytes(copy, ["cat-file", "blob", sha], signal);
     return { path, base: { bytes, executable: process.platform !== "win32" && mode === "100755" }, theirs };
   });
+}
+
+/** Files that only got a new name: the bytes one path lost are exactly what one other path gained. */
+function renamesIn(changes: readonly { path: string; base?: FileState; theirs?: FileState }[]): Map<string, { renamedFrom: string } | { renamedTo: string }> {
+  const sides = new Map<string, { gone: string[]; came: string[] }>();
+  for (const { path, base, theirs } of changes) {
+    const file = base === null ? theirs : theirs === null ? base : undefined;
+    // Two empty files are the same bytes without being the same file.
+    if (file === undefined || file === null || file.bytes.length === 0) continue;
+    const key = createHash("sha256").update(file.bytes).digest("hex");
+    const side = sides.get(key) ?? { gone: [], came: [] };
+    (theirs === null ? side.gone : side.came).push(path);
+    sides.set(key, side);
+  }
+  const renamed = new Map<string, { renamedFrom: string } | { renamedTo: string }>();
+  for (const { gone: [from, ...otherGone], came: [to, ...otherCame] } of sides.values()) {
+    if (from === undefined || to === undefined || otherGone.length > 0 || otherCame.length > 0) continue;
+    renamed.set(to, { renamedFrom: from });
+    renamed.set(from, { renamedTo: to });
+  }
+  return renamed;
 }
 
 /**
@@ -185,20 +238,21 @@ export async function planBringing(input: {
   // Put in before and no longer changed in the copy: the task took it back, so the project gets rid of it as well.
   for (const file of input.earlier) if (!paths.has(file.path)) changes.push({ path: file.path, base: null, theirs: null });
   let total = 0;
-  const plan = await eachOf(changes, async ({ path, ...given }): Promise<PlannedFile> => {
-    if (given.base === undefined || given.theirs === undefined) return { path, change: "modified", state: "unsupported" };
+  const renamed = renamesIn(changes);
+  const plan = await eachOf(changes, async ({ path, why, ...given }): Promise<PlannedFile> => {
+    if (given.base === undefined || given.theirs === undefined) return { path, change: "modified", state: "unsupported", why: why ?? "in-the-way" };
     const change = given.base === null ? given.theirs === null ? "modified" : "added" : given.theirs === null ? "deleted" : "modified";
     const current = await stateAt(repoPath, path);
-    if (current === undefined) return { path, change, state: "unsupported" };
+    if (current === undefined) return { path, change, state: "unsupported", why: await whyNotRead(repoPath, path), ...renamed.get(path) };
     const put = earlier.get(path);
     const without = put === undefined ? current : await merge(current, put.after, put.before, signal);
     const gone = !paths.has(path);
     const { base, theirs } = endedLike(without ?? null, given.base, given.theirs);
     const after = without === undefined ? undefined : gone ? without : await merge(without, base, theirs, signal);
-    if (without === undefined || after === undefined) return { path, change, state: "conflict", current };
+    if (without === undefined || after === undefined) return { path, change, state: "conflict", current, ...renamed.get(path) };
     total += (without?.bytes.length ?? 0) + (after?.bytes.length ?? 0);
     const state = same(after, current) ? "same" : gone || same(after, theirs) ? "ready" : "merged";
-    return { path, change, state, current, brought: { path, before: without, after, given: gone ? after : theirs } };
+    return { path, change, state, current, brought: { path, before: without, after, given: gone ? after : theirs }, ...renamed.get(path) };
   });
   return total > MAX_TOTAL_BYTES ? undefined : plan;
 }

@@ -1593,6 +1593,16 @@ Each option has a 1–2 line concrete description.
   what is stored. Free in its own copy cannot be picked where the machine cannot keep an agent there, and the reason
   stands beside it.
 
+**What an agent is at (outside Settings)**
+
+- work that waits for another agent's is listed with the running work as waiting for that agent by name, with its own Stop;
+  when what it waits for did not succeed, the conversation says why and offers one press to start it anyway;
+- the last line an agent wrote is a quote with the agent's name ("Claude Code wrote: …"), in the running-work list, on its
+  canvas card and on the phone. It is never styled or spoken as Clark's words, is not a live region, and is absent until
+  the agent has written something;
+- where a change cannot be opened or written, the row or note says why in ordinary words. A file that only got a new name
+  says so, and choosing one side of it chooses both.
+
 **Copies agents worked in**
 
 - each copy with its project and agent, what the person asked for, what is only there, its size, when it last changed and

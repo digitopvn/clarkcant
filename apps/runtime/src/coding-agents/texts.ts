@@ -31,6 +31,7 @@ export type CodingAgentProblem =
   | "signed-out"
   | "no-result"
   | "unverified"
+  | "nested-repository"
   | "patch-changed"
   | "patch-unreadable"
   | "review-empty";
@@ -41,6 +42,8 @@ export interface CodingAgentRefusal {
   agent: string;
   /** What the agent said about it. Its words, not the host's. */
   detail?: string;
+  /** The folder in its copy that holds a Git repository of its own, when that is the problem. The agent chose the name. */
+  folder?: string;
   /** Which of the things it was to be given could not be, and why, when that is the problem. */
   input?: InputRefusal;
 }
@@ -96,7 +99,7 @@ const namesEn = (files: readonly CodingAgentChange[]): string => namesOf(files, 
 const namesVi = (files: readonly CodingAgentChange[]): string => namesOf(files, (count) => ` và ${String(count)} tệp khác`);
 
 const EN: AgentTexts = {
-  problem: ({ problem, agent, detail, input }) => {
+  problem: ({ problem, agent, detail, folder, input }) => {
     const quoted = detail === undefined ? "" : ` ${agent} said: “${detail}”`;
     switch (problem) {
       case "not-installed":
@@ -139,6 +142,8 @@ const EN: AgentTexts = {
         return `${agent} ended without saying how its work went, so the outcome is unknown. What it changed in its separate copy is still there. You can have it carry on where it stopped, or start again from those files.`;
       case "unverified":
         return `${agent} says it finished, but Clark could not read its changes back, so they are not confirmed. Check its separate copy.`;
+      case "nested-repository":
+        return `${agent} finished, but its separate copy now has another Git repository inside it, in the folder “${folder ?? ""}”, so Clark cannot read its changes back. Nothing was put into your folder. Ask ${agent} to move or remove that repository and carry on from the files.`;
       case "patch-changed":
         return "Those changes were edited after the review was asked for, so the review was dropped. Ask for a new one.";
       case "patch-unreadable":
@@ -198,7 +203,7 @@ const EN: AgentTexts = {
 };
 
 const VI: AgentTexts = {
-  problem: ({ problem, agent, detail, input }) => {
+  problem: ({ problem, agent, detail, folder, input }) => {
     const quoted = detail === undefined ? "" : ` ${agent} báo: “${detail}”`;
     switch (problem) {
       case "not-installed":
@@ -241,6 +246,8 @@ const VI: AgentTexts = {
         return `${agent} đã thoát mà không báo kết quả nên chưa rõ việc đến đâu. Những gì nó đã sửa trong bản sao riêng vẫn còn đó. Bạn có thể cho nó làm tiếp từ chỗ dừng hoặc bắt đầu lại từ các tệp đó.`;
       case "unverified":
         return `${agent} báo đã xong nhưng Clark không đọc lại được thay đổi nên chưa thể xác nhận. Hãy kiểm tra bản sao riêng.`;
+      case "nested-repository":
+        return `${agent} đã làm xong, nhưng trong bản sao riêng có thêm một kho Git khác nằm bên trong, ở thư mục “${folder ?? ""}”, nên Clark không đọc lại được thay đổi. Thư mục của bạn chưa bị ghi gì. Hãy bảo ${agent} chuyển hoặc xóa kho đó rồi làm tiếp từ các tệp hiện có.`;
       case "patch-changed":
         return "Các thay đổi đã được sửa tiếp sau khi yêu cầu xem xét nên bản nhận xét bị bỏ. Hãy yêu cầu lại.";
       case "patch-unreadable":

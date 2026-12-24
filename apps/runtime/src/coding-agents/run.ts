@@ -443,12 +443,20 @@ export async function runCodingAgentTask(input: {
     return { started, verdict: "finished", changed: false, refusedSome };
   }
 
-  const observed = await captureManagedDiff(tree, deps.now, checking);
+  let nested: string | undefined;
+  const observed = await captureManagedDiff(tree, deps.now, checking, (reason) => {
+    if (reason.why === "repository") nested = reason.path;
+  });
   const verified = observed.verdict === "verified" && input.authorized() && !givenLeft;
   close(verified ? "succeeded" : "failed");
   keep([verified ? observed : { kind: "file-diff", verdict: "not-verified", observedAt: deps.now(), summary: "The host could not verify the diff for this run." }]);
   audit("command", `${name} finished${verified ? "" : ", and its changes could not be read back"}`, verified ? "done" : "failed");
-  if (!verified) return failed("unverified");
+  if (!verified) {
+    if (observed.verdict === "verified" || nested === undefined) return failed("unverified");
+    // The agent chose this name. One on several lines would read as something the host says.
+    const folder = redactSecrets(nested.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]+/gu, " ")).slice(0, 200);
+    return { ...failed("nested-repository"), refusal: { ...refusalOf("nested-repository", name), folder } };
+  }
   return { started, verdict: "finished", changed: !isEmptyDiff(observed), refusedSome, ...(wondered.length === 0 ? {} : { wondered }), ...replaced, ...(said.trim() === "" ? {} : { said: said.trim().slice(0, MAX_SAID_CHARS) }) };
 }
 

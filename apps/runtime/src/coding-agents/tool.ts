@@ -468,11 +468,20 @@ async function review(call: Call): Promise<{ text: string }> {
 const MAX_NAMED = 40;
 const STATE_OF_FILE: Record<CodingAgentChange["state"], string> = {
   ready: "", merged: " (the person changed it too; both fit)", same: " (already in the project)",
-  conflict: " (the person changed the same place)", unsupported: " (Clark cannot write this one: a link, too large, or behind one)",
+  conflict: " (the person changed the same place)", unsupported: " (Clark cannot write this one)",
+};
+const NOT_WRITTEN: Record<NonNullable<CodingAgentChange["why"]>, string> = {
+  repository: "it lies in another Git repository inside the project", link: "it is a link", "too-large": "it is too large",
+  name: "its name is one Clark does not write", "in-the-way": "something that is not a file is where it goes",
 };
 /** The agent chose these names. One on several lines would read as something the host says. */
+const oneLine = (path: string): string => path.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ");
+const stateOf = ({ state, why, renamedFrom, renamedTo }: CodingAgentChange): string =>
+  (why === undefined ? STATE_OF_FILE[state] : ` (Clark cannot write this one: ${NOT_WRITTEN[why]})`) +
+  (renamedFrom === undefined ? "" : ` (only a new name, was ${oneLine(renamedFrom)})`) +
+  (renamedTo === undefined ? "" : ` (only a new name, now ${oneLine(renamedTo)})`);
 const named = (files: readonly CodingAgentChange[]): string =>
-  files.slice(0, MAX_NAMED).map(({ path, change, state }) => `- ${change} ${path.replace(/[\p{Cc}\p{Zl}\p{Zp}]+/gu, " ")}${STATE_OF_FILE[state]}`).join("\n") +
+  files.slice(0, MAX_NAMED).map((file) => `- ${file.change} ${oneLine(file.path)}${stateOf(file)}`).join("\n") +
   (files.length > MAX_NAMED ? `\n- and ${String(files.length - MAX_NAMED)} more` : "");
 
 /** Say what a finished run changed, put it into the project folder, or take that out again. */

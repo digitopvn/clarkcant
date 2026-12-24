@@ -180,7 +180,8 @@ export function PhoneWork(props: PhoneWorkProps): ReactElement {
                 <StopWork client={client} workId={id} title={title} disabled={away} />
               </div>
             )}
-            <p className="cc-freshness">{t(going ? "phone.task.going" : elsewhere === undefined ? "phone.task.noCard" : "phone.task.elsewhere")}</p>
+            {/* What still waits for another agent has nothing to promise: it may only read, or never start. */}
+            {entry.waitsFor === undefined && <p className="cc-freshness">{t(going ? "phone.task.going" : elsewhere === undefined ? "phone.task.noCard" : "phone.task.elsewhere")}</p>}
           </>
         )}
         {(elsewhere !== undefined || card === undefined) && entry.conversationId !== undefined && (

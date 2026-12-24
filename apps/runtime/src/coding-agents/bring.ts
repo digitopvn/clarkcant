@@ -151,7 +151,9 @@ export function isBroughtIn(services: Services, taskId: string, binding: GitObse
   }
 }
 
-const listed = (files: readonly PlannedFile[]): CodingAgentChange[] => files.map(({ path, change, state }) => ({ path, change, state }));
+const listed = (files: readonly PlannedFile[]): CodingAgentChange[] => files.map(({ path, change, state, why, renamedFrom, renamedTo }) => ({
+  path, change, state, ...(why === undefined ? {} : { why }), ...(renamedFrom === undefined ? {} : { renamedFrom }), ...(renamedTo === undefined ? {} : { renamedTo }),
+}));
 const inTheWay = ({ state }: PlannedFile): boolean => state === "conflict" || state === "unsupported";
 
 async function folderOf({ project, repoPath }: Target, signal: AbortSignal): Promise<{ project: string; branch?: string }> {
