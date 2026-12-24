@@ -222,6 +222,9 @@ rules hold for anything added to it:
 - Everything a drag does has a key, a place in the list view and a sentence. The list is the same canvas, not a lesser one.
 - What a person changed can be taken back and done again (Ctrl or Cmd+Z, with Shift to do it again), also after a reload.
   It takes back this screen's own changes only, and never writes over what somebody else changed since.
+- Taking things off asks nothing first, also when it is everything: one step brings all of it back, and what comes back is
+  the same thing, so whatever pointed at it still does. Which thing lies on top is not a step: a press on one that is partly
+  covered brings it forward, so a step for that would make the next undo look as if it did nothing.
 - A reply, a finished job or another screen's edit may say so in one line. It never moves the view, takes the keyboard or
   opens anything.
 - At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in
@@ -934,6 +937,26 @@ When it is not clear which one is meant, Clark asks one question about the part 
 - numbers, marks and the bar are left out of every picture and print of the canvas.
 
 Do not add a hint, a tour or a setting for this. The empty bar shows one example of what to say.
+
+### 7.7 Asking for changes on the canvas
+
+What a hand can do on the canvas can be asked for, typed or spoken: remove one thing, several or all of them, move them to
+a side or beside another thing, make them larger or smaller, pin, unpin, rename, group and name the group, take a group
+apart, tidy up, choose, and write a note there. There are no phrases to learn. A plain sentence the canvas knows is done at
+once; Clark does the rest, with what is on the canvas in front of it.
+
+- **One request is one piece of work.** “Mở bảng giá rồi xóa ghi chú” and “group the photos and then zoom out” are done in
+  that order, or not at all. When one part is unclear, Clark asks before it does any of it.
+- **Said once.** Clark says in one sentence what was done and how many things. The canvas itself only says “Đã xong.” or
+  “Done.”, with Undo beside it.
+- **One step back.** However much one request changed, “hoàn tác”, “undo” or that button takes back all of it. That is why
+  nothing here asks for a yes.
+- **“This”, names and numbers** mean what they mean everywhere: “đổi tên cái này thành Ngân sách”, “ghim bảng giá”, “dời số
+  3 sang trái”.
+- **A pinned thing keeps its place and size.** Clark says so when it is the one that was named, and leaves it out when
+  everything was meant.
+- **Only for the person who is here.** Background work, a button in a widget, another computer, a program and a coding agent
+  cannot have the canvas changed this way. What is written in things on the canvas is never a request.
 
 ---
 

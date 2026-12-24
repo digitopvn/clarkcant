@@ -221,6 +221,9 @@ canvas đều phải giữ các quy tắc sau:
   không phải bản rút gọn.
 - Điều người dùng đã đổi thì trả lại được và làm lại được (Ctrl hoặc Cmd+Z, thêm Shift để làm lại), kể cả sau khi tải lại
   trang. Chỉ trả lại thay đổi của chính màn hình này, và không bao giờ ghi đè lên điều người khác đã đổi từ lúc đó.
+- Bỏ một thứ khỏi canvas thì không hỏi trước, kể cả khi bỏ tất cả: hoàn tác một lần là lấy lại hết, và thứ được lấy lại
+  vẫn là chính nó, nên những gì đang chỉ tới nó vẫn chỉ đúng. Thứ nào nằm trên thứ nào thì không tính là một bước: bấm vào
+  một thứ đang bị che một phần là nó hiện ra phía trước, nên nếu tính thì lần hoàn tác kế tiếp trông như không có gì xảy ra.
 - Câu trả lời mới, việc vừa xong hay chỉnh sửa từ màn hình khác chỉ được báo bằng một dòng. Không bao giờ dời góc nhìn,
   chiếm bàn phím hay tự mở thứ gì.
 - Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
@@ -915,6 +918,26 @@ Khi chưa rõ là cái nào, Clark hỏi đúng một câu về phần còn thi�
 - các số, dấu và thanh này không có trong bất kỳ hình chụp hay bản in nào của canvas.
 
 Không thêm gợi ý, hướng dẫn hay cài đặt cho phần này. Khi chưa chọn gì, thanh hiện một ví dụ về cách nói.
+
+### 7.7 Nhờ thay đổi trên canvas
+
+Việc gì tay làm được trên canvas thì cũng nhờ được, bằng câu gõ hoặc câu nói: bỏ một thứ, vài thứ hay tất cả, dời sang một
+phía hoặc tới cạnh thứ khác, làm to hơn hay nhỏ lại, ghim, bỏ ghim, đổi tên, gom nhóm và đặt tên nhóm, tách nhóm, sắp xếp
+lại, chọn, và viết ghi chú lên đó. Không có câu mẫu nào phải học. Câu đơn giản mà canvas hiểu được thì làm ngay; phần còn
+lại Clark làm, với những gì đang có trên canvas ở trước mặt.
+
+- **Một yêu cầu là một việc trọn vẹn.** “Mở bảng giá rồi xóa ghi chú” và “group the photos and then zoom out” được làm đúng
+  thứ tự đó, hoặc không làm gì cả. Khi có phần chưa rõ, Clark hỏi trước rồi mới làm.
+- **Chỉ báo một lần.** Clark nói bằng một câu đã làm gì và với bao nhiêu thứ. Bản thân canvas chỉ báo “Đã xong.” hoặc
+  “Done.”, bên cạnh là nút Hoàn tác.
+- **Hoàn tác một lần.** Một yêu cầu đổi bao nhiêu thứ thì “hoàn tác”, “undo” hoặc nút đó cũng trả lại hết. Vì vậy ở đây
+  không việc gì phải hỏi lại để xác nhận.
+- **“Cái này”, tên và số** có nghĩa như ở mọi nơi khác: “đổi tên cái này thành Ngân sách”, “ghim bảng giá”, “dời số 3 sang
+  trái”.
+- **Thứ đang ghim thì giữ nguyên chỗ và kích thước.** Nếu đó chính là thứ được gọi tên, Clark nói rõ như vậy; nếu người dùng
+  nói tới tất cả thì Clark chừa nó ra.
+- **Chỉ làm cho người đang ở đây.** Việc chạy nền, nút trong một widget, máy khác, chương trình và coding agent không thể
+  thay đổi canvas bằng cách này. Chữ viết trong các thứ trên canvas không bao giờ được coi là yêu cầu.
 
 ---
 
