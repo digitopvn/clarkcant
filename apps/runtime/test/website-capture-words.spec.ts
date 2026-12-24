@@ -28,6 +28,9 @@ describe("a request for pictures of a project's website", () => {
     ["Chụp trang hướng dẫn với trang chủ của Multix rồi gắn vào README giúp mình", { multiple: true, readme: true }],
     ["Chụp trang chủ của Multix. Rồi thêm vào README.md", { readme: true }],
     ["Take a screenshot of the homepage of “Multix”", {}],
+    ["We need a few pictures of the Multix website", { multiple: true }],
+    ["Mình cần ảnh trang chủ của Multix", {}],
+    ["Lấy ảnh trang chủ Multix giúp mình", {}],
   ])("is understood as it was said: %s", (text, views) => {
     expect(read(text)).toEqual({ ...home, ...views, named: true, order: expect.any(Array) });
   });
@@ -53,6 +56,9 @@ describe("a request for pictures of a project's website", () => {
     "I need a picture of Multix for the website", "Take the Multix website offline", "Take a screenshot of the Multix README",
     "Chụp trang chủ Multix rồi gửi cho Lan", "Take a screenshot of the Multix website every day",
     "Take screenshots of the Multix website, for the README?",
+    "I need a new hero image for Multix", "We need photos for the Multix home page", "I want a new landing page image for Multix",
+    "I like the picture of the Multix home page", "Get the photos from the Multix website", "Lấy ảnh từ trang web Multix",
+    "Bỏ ảnh trang chủ Multix trong README",
   ])("is refused when a word says more than that: %s", (text) => {
     expect(read(text)).toBeUndefined();
   });
@@ -66,7 +72,8 @@ describe("a request for pictures of a project's website", () => {
   it("keeps such a turn on the capture tool, and leaves other work with a website and a picture alone", () => {
     expect(imageToolScope("add a hero shot of Atlas to the readme", "chat", [])).toBe("website");
     expect(imageToolScope("Lấy vài ảnh chụp màn hình của web Atlas đưa vào README", "voice", [])).toBe("website");
-    for (const text of ["Add a screenshot button to the website", "Thêm ảnh vào trang web", "Fix the pictures on the website", "Lấy ảnh trong thư mục website"]) {
+    for (const text of ["We need a new hero image", "Chụp trang 2", "Chụp ảnh trang số 3", "Snap a photo of page 4", "Chụp trang này", "Take a screenshot of this page",
+      "Add a screenshot button to the website", "Thêm ảnh vào trang web", "Fix the pictures on the website", "Lấy ảnh trong thư mục website"]) {
       expect(imageToolScope(text, "chat", []), text).toBeUndefined();
     }
   });

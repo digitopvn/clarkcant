@@ -144,10 +144,13 @@ function ScreenshotReview({ taskId, cardId, request, own, missing, readme, prici
   const explanation = useId();
   const toggle = useRef<HTMLButtonElement>(null);
   const attachButton = useRef<HTMLButtonElement>(null);
+  const readmeButton = useRef<HTMLButtonElement>(null);
   const undo = useRef<HTMLButtonElement>(null);
   useLayoutEffect(() => {
     if (stage === "attaching" && receipt && receipt !== "attaching") {
-      if (receipt !== "declined" && document.activeElement === attachButton.current) toggle.current?.focus();
+      if (document.activeElement === readmeButton.current ||
+        (receipt !== "declined" && document.activeElement === attachButton.current)) toggle.current?.focus();
+      setStage(receipt === "declined" ? "declined" : "closed");
       setStage(receipt === "declined" ? "declined" : "closed");
     }
   }, [stage, receipt]);
@@ -267,7 +270,7 @@ function ScreenshotReview({ taskId, cardId, request, own, missing, readme, prici
       else setStage("full");
     } catch (cause) {
       if (controller.signal.aborted) return;
-      if (document.activeElement === attachButton.current) toggle.current?.focus();
+      if ([attachButton, readmeButton].some((button) => document.activeElement === button.current)) toggle.current?.focus();
       if (editable && rejected) {
         record(rejected, failure(cause));
         setStage("open");
@@ -324,7 +327,12 @@ function ScreenshotReview({ taskId, cardId, request, own, missing, readme, prici
           {message && <span id={explanation}>{message}</span>}
         </LiveNote>
         {readme !== undefined && actions.sendWithFiles && onlyThese && !placing && (
-          <button type="button" className="cc-action" data-website-readme="" aria-disabled={actions.replying} onClick={() => { if (!actions.replying) setPlacing(true); }}>
+          <button type="button" className="cc-action" data-website-readme="" aria-disabled={actions.replying} onClick={() => {
+            if (actions.replying) return;
+            // This button is gone at once, and the one beside it stays.
+            toggle.current?.focus();
+            setPlacing(true);
+          }}>
             {fillMessage(t("blocks.website.readme"), { project: readme })}
           </button>
         )}
@@ -386,7 +394,8 @@ function ScreenshotReview({ taskId, cardId, request, own, missing, readme, prici
           {missing && dashboards && !added && !inDraft && !busy && step(missing)}
         </>
       )}
-      {open && !inDraft && (
+      {/* Stays until focus has moved off a button in it: a removed button drops the keyboard at the top of the page. */}
+      {open && (!inDraft || stage === "attaching") && (
         <div className="cc-card-actions">
           {(editable || history.length > 1) && (
             <button
@@ -410,10 +419,11 @@ function ScreenshotReview({ taskId, cardId, request, own, missing, readme, prici
               {fillMessage(t(many ? "blocks.website.manyAttach" : "blocks.website.attach"), { count })}
             </button>
           )}
-          {readme !== undefined && actions.sendWithFiles && canAttach && !actions.replying && actions.chips.length === 0 && (
+          {readme !== undefined && actions.sendWithFiles && ((placing && busy) || (canAttach && !actions.replying && actions.chips.length === 0)) && (
             <button
-              type="button" className="cc-action" data-website-readme="" aria-describedby={explanation}
+              ref={readmeButton} type="button" className="cc-action" data-website-readme="" aria-describedby={explanation} aria-disabled={busy}
               onClick={() => {
+                if (busy) return;
                 setPlacing(true);
                 void attach();
               }}

@@ -48,9 +48,11 @@ test("a request in everyday words becomes a README draft after one look at the p
   await page.screenshot({ path: join(PICTURES, "one-request-look.png") });
 
   await composer.fill("một câu đang viết dở");
-  await card.getByRole("button", { name: "Đưa vào README của demo-app" }).click();
+  // The button goes away once it has done its work. Somebody at the keyboard stays on the card, not at the top of the page.
+  await card.getByRole("button", { name: "Đưa vào README của demo-app" }).press("Enter");
   const review = page.locator("[data-readme-review]");
   await expect(review).toHaveCount(1, { timeout: 60_000 });
+  await expect(card.locator("[data-website-preview]")).toBeFocused();
   await expect(page.locator("[data-attachment-chip]")).toHaveCount(0);
   await expect(composer).toHaveValue("một câu đang viết dở");
   await review.scrollIntoViewIfNeeded();

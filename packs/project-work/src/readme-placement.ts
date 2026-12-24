@@ -10,12 +10,16 @@ const localImage = /^!\[[^\][\\]*\]\((?:\.\/)?((?:(?:assets|docs(?:-[\w-]+)?|gal
 const galleryTitle = /^(?:demo|gallery|previews?|screenshots?|screens|(?:hình )?ảnh|hình(?: chụp)?|ảnh (?:chụp|minh họa|minh hoạ)|(?:ảnh|hình) chụp màn hình|thư viện ảnh|xem trước)$/iu;
 /** "📸 Screenshots" and "Screenshots:" are that section too. */
 const bareTitle = (heading: string) => heading.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, "");
+/** The only names, written plainly, that drafts were placed by at first. Kept so that those can still be shown and undone. */
+const earlierGalleryTitle = /^(?:demo|gallery|screenshots?|ảnh chụp(?: màn hình)?|thư viện ảnh)$/iu;
 
 /**
  * Where new images go: the README's own gallery, else the section that holds `beside`, else a section of their own. A
  * section is found again by its name, so one that shares it with another is not such a place.
  */
-function placement(before: string, beside?: string) {
+function placement(before: string, beside?: string, earlier = false) {
+  const names = earlier ? earlierGalleryTitle : galleryTitle;
+  const nameOf = earlier ? (heading: string) => heading : bareTitle;
   const folders = new Set<string>();
   const galleries: { heading: string; folders: Set<string> }[] = [];
   let section: { heading: string; folders: Set<string> } | undefined;
@@ -32,7 +36,7 @@ function placement(before: string, beside?: string) {
       if (title[1] === "##" && heading) {
         section = { heading, folders: new Set<string>() };
         named.push(heading.toLowerCase());
-        if (galleryTitle.test(bareTitle(heading))) galleries.push(section);
+        if (names.test(nameOf(heading))) galleries.push(section);
       }
       continue;
     }
@@ -46,7 +50,7 @@ function placement(before: string, beside?: string) {
     }
   }
   if (named.filter((heading) => heading === holding?.heading.toLowerCase()).length > 1) holding = undefined;
-  const gallery = (galleries.length === 1 ? galleries[0] : galleries.find(({ heading }) => /^screenshots$/i.test(bareTitle(heading)))) ?? holding;
+  const gallery = (galleries.length === 1 ? galleries[0] : galleries.find(({ heading }) => /^screenshots$/i.test(nameOf(heading)))) ?? holding;
   const choices = gallery?.folders.size ? gallery.folders : folders;
   return { heading: gallery?.heading ?? "Screenshots", folder: choices.size === 1 ? [...choices][0] : "" };
 }
@@ -57,9 +61,11 @@ export function planReadmeImages(
   sources: readonly { filename: string; digest: Digest; bytes: Uint8Array }[],
   /** An image of the same request the README already shows. The new ones join its section, whatever that is called. */
   beside?: string,
+  /** Work out where a draft went that was made before more gallery names were known. Never for a new draft. */
+  earlier = false,
 ): { heading: string; images: GalleryImage[]; after: string } {
   if (new Set(sources.map((source) => source.digest)).size !== sources.length) throw new Error("Choose distinct images.");
-  const { heading, folder } = placement(before, beside);
+  const { heading, folder } = placement(before, beside, earlier);
   const images = sources.map(({ filename, digest, bytes }, index) => {
     const name = looksLikePathOrUrl(filename) ? "" : filename.replace(/\.png$/i, "").normalize();
     const label = name.match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)?.join(" ") ?? "";

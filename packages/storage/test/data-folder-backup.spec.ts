@@ -1,4 +1,6 @@
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  chmodSync, chownSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
@@ -87,6 +89,59 @@ describe("backing up a node's data", () => {
     }
   });
 
+  it("can be put back when the node wrote to its database while it was copied", async () => {
+    const node = spawn(process.execPath, ["-e", `
+      const db = new (require("node:sqlite").DatabaseSync)(${JSON.stringify(join(data, "node.sqlite"))});
+      db.exec("PRAGMA journal_mode = WAL"); db.exec("PRAGMA busy_timeout = 5000");
+      const add = db.prepare("INSERT INTO conversations (conversation_id, home_node_id, created_at, updated_at) VALUES (?, 'node_1', '', '')");
+      let count = 0;
+      setInterval(() => { add.run("conv_" + ++count); if (count === 1) process.stdout.write("writing"); }, 1);
+      process.stdin.on("data", () => process.exit(0));
+    `], { stdio: ["pipe", "pipe", "ignore"] });
+    try {
+      await once(node.stdout, "data");
+      for (let round = 0; round < 3; round += 1) {
+        const backup = backUp();
+        expect(problemOf(() => checkDataFolderBackup(backup.folder))).toBeUndefined();
+      }
+    } finally {
+      node.stdin.end("stop");
+      await once(node, "exit");
+    }
+  });
+
+  it("does not say that it made a copy which could not be put back", () => {
+    const db = open();
+    db.exec("PRAGMA foreign_keys = OFF");
+    db.prepare("INSERT INTO messages VALUES ('m', 'nowhere', 'user', 'node_1', NULL, 'sent', '{}', 1, ?)").run(AT);
+    closeDatabase(db);
+    expect(problemOf(() => backUp())).toMatchObject({ why: "cannot-copy", detail: expect.stringContaining("foreign_key_check") });
+    expect(readdirSync(backupsFolder(data))).toEqual([]);
+  });
+
+  it.skipIf(process.platform === "win32")("copies and puts back a file whose name holds a backslash", () => {
+    const name = "dev-disk-by\\x2duuid.mount";
+    mkdirSync(join(data, "worktrees", "task_1"), { recursive: true });
+    writeFileSync(join(data, "worktrees", "task_1", name), "[Mount]");
+    putBack(backUp().folder);
+    expect(readFileSync(join(data, "worktrees", "task_1", name), "utf8")).toBe("[Mount]");
+  });
+
+  // Root reads every folder.
+  it.skipIf(process.platform === "win32" || process.getuid?.() === 0)("goes on past a folder it may not read, and names it", () => {
+    const closed = join(data, "worktrees", "task_1", "pgdata");
+    mkdirSync(closed, { recursive: true });
+    writeFileSync(join(closed, "PG_VERSION"), "16");
+    chmodSync(closed, 0o000);
+    try {
+      const backup = backUp();
+      expect(backup.unread).toEqual(["worktrees/task_1/pgdata"]);
+      expect(checkDataFolderBackup(backup.folder)).toEqual(backup);
+    } finally {
+      chmodSync(closed, 0o700);
+    }
+  });
+
   it("keeps two copies of one second apart, and never copies earlier copies into a new one", () => {
     const first = backUp();
     const second = backUp();
@@ -111,6 +166,17 @@ describe("backing up a node's data", () => {
     rmSync(data, { recursive: true });
     putBack(backup.folder);
     expect(readFileSync(join(data, "sessions", "picture"), "utf8")).toBe("picture");
+  });
+
+  it.skipIf(process.platform === "win32")("copies what a person keeps on a larger disk behind a link in the data folder", () => {
+    mkdirSync(join(dir, "large"));
+    writeFileSync(join(dir, "large", "a.png"), "picture");
+    rmSync(join(data, "blobs"), { recursive: true });
+    symlinkSync(join(dir, "large"), join(data, "blobs"));
+    const backup = backUp(join(dir, "elsewhere"));
+    rmSync(join(dir, "large"), { recursive: true });
+    putBack(backup.folder);
+    expect(readFileSync(join(data, "blobs", "a.png"), "utf8")).toBe("picture");
   });
 
   it("refuses a folder that holds no node, and a place inside the data that would be copied into itself", () => {
@@ -164,6 +230,49 @@ describe("putting a copy back", () => {
     rmSync(data, { recursive: true });
     expect(putBack(backup.folder).before).toBeUndefined();
     expect(conversations()).toEqual(["conv_first"]);
+  });
+
+  const OTHER_DISK = "/dev/shm";
+  const hasOtherDisk = existsSync(OTHER_DISK) && statSync(OTHER_DISK).dev !== statSync(tmpdir()).dev;
+  it.skipIf(!hasOtherDisk)("works when the copies are kept on another disk, and does not copy what it replaced again", () => {
+    const elsewhere = mkdtempSync(join(OTHER_DISK, "clark-backups-"));
+    try {
+      symlinkSync(elsewhere, backupsFolder(data));
+      const backup = backUp();
+      const db = open();
+      say(db, "conv_after");
+      closeDatabase(db);
+      const restored = putBack(findDataFolderBackup(data, backup.name));
+      expect(conversations()).toEqual(["conv_first"]);
+      expect(conversations(restored.before)).toEqual(["conv_first", "conv_after"]);
+      expect(backUp().bytes).toBe(backup.bytes);
+      expect(putBack(backup.folder).before).not.toBe(restored.before);
+      expect(conversations(restored.before)).toEqual(["conv_first", "conv_after"]);
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  // Only root can give a file away.
+  it.skipIf(process.getuid?.() !== 0)("refuses data of another account, which could not open what root puts back", () => {
+    const backup = backUp(join(dir, "elsewhere"));
+    chownSync(join(data, "node.sqlite"), 65_534, 65_534);
+    expect(problemOf(() => putBack(backup.folder))).toEqual({ why: "other-account", dataDir: data });
+    expect(conversations()).toEqual(["conv_first"]);
+    expect(existsSync(backupsFolder(data))).toBe(false);
+  });
+
+  it("can be asked again after it was cut off halfway, and still loses nothing", () => {
+    const backup = backUp();
+    // As a power cut leaves it: what was there is out of the way, and nothing of the copy has arrived yet.
+    const before = join(backupsFolder(data), "before-restore-2026-12-24T15-00-00Z");
+    mkdirSync(before);
+    for (const name of readdirSync(data)) if (name !== "backups") renameSync(join(data, name), join(before, name));
+    mkdirSync(join(backupsFolder(data), "restoring-2026-12-24T15-00-00Z.partial"));
+
+    expect(putBack(findDataFolderBackup(data, backup.name)).before).toBeUndefined();
+    expect(conversations()).toEqual(["conv_first"]);
+    expect(conversations(before)).toEqual(["conv_first"]);
   });
 
   it("puts a copy back over a database that is damaged", () => {

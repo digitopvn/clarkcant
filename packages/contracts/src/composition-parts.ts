@@ -1,4 +1,4 @@
-import { type AssumedValues, type LeftOutValues, assumedAmong, leftOutAmong } from "./composition-assumed.ts";
+import { type AssumedValues, type LeftOutValues, MAX_ASSUMED_NAMES, assumedAmong, leftOutAmong } from "./composition-assumed.ts";
 import { type CellValue, tidyNumber } from "./composition-expression.ts";
 import { type CompositionGraph, type GraphValues, graphKeepsRow } from "./composition-graph.ts";
 import type { PartRows } from "./composition-edits.ts";
@@ -96,7 +96,8 @@ const pictured: RoleNeed = (table, rows) => (table.roles?.picture === undefined 
 const charted: RoleNeed = (table, rows) => {
   // Rows put into groups are counted when no number is named, and a group is its own label.
   if (rows.group !== undefined && rows.value === undefined && rows.fields === undefined) return undefined;
-  const value = rows.fields?.[0] ?? rows.value ?? firstNumber(table);
+  // Words among several fields are refused of a chart being made. One already kept with them has always drawn its number.
+  const value = rows.value ?? table.columns.find((column) => column.type === "number" && rows.fields?.includes(column.key) === true)?.key ?? firstNumber(table);
   if (value === undefined) return `"${table.key}" has no number column to draw; give "value"`;
   const column = table.columns.find((entry) => entry.key === value);
   if (column !== undefined && column.type !== "number") return `"${value}" is ${column.type}, and a chart draws numbers`;
@@ -159,8 +160,9 @@ export function chartRowsProblems(spec: CompositionDataSpec, definitionId: strin
 /** The numbers a chart draws, in the order asked for: only those it can show on one scale. */
 function chartColumns(rows: PartRows, table: CompositionTable, definitionId: string): CompositionColumn[] {
   if (rows.group !== undefined && rows.value === undefined && rows.fields === undefined) return [];
-  const named = rows.fields ?? [rows.value ?? firstNumber(table)];
-  const numbers = named.flatMap((key) => table.columns.find((column) => column.key === key && column.type === "number") ?? []);
+  const numbersAmong = (keys: readonly (string | undefined)[]) => keys.flatMap((key) => table.columns.find((column) => column.key === key && column.type === "number") ?? []);
+  const named = numbersAmong(rows.value === undefined ? rows.fields ?? [] : [rows.value]);
+  const numbers = named.length > 0 ? named : numbersAmong([firstNumber(table)]);
   return numbers.filter((column) => column.unit === numbers[0]?.unit).slice(0, definitionId === "canvas.bar@1" ? MAX_CHART_SERIES : 1);
 }
 
@@ -315,8 +317,10 @@ export function projectPart(part: PartRequestView, derived: readonly DerivedTabl
     return table === undefined ? [] : [{ table, rows: totals ? table.rows : rowsInView(table, graph, values, part.sectionId), fields: drawnFields(part, table.spec) }];
   });
   const assumed = assumedAmong(drawn, derived, locale);
-  const leftOut = leftOutAmong(drawn, derived, locale);
-  return { ...drawPart(part, derived, graph, values, locale), ...(assumed === undefined ? {} : { assumed }), ...(leftOut === undefined ? {} : { leftOut }) };
+  const parts = drawPart(part, derived, graph, values, locale);
+  const without = [parts.leftOut, leftOutAmong(drawn, derived, locale)].filter((entry) => entry !== undefined);
+  const leftOut = { count: without.reduce((count, entry) => count + entry.count, 0), names: without.flatMap((entry) => entry.names).slice(0, MAX_ASSUMED_NAMES) };
+  return { ...parts, ...(assumed === undefined ? {} : { assumed }), ...(leftOut.count === 0 ? {} : { leftOut }) };
 }
 
 function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph: CompositionGraph | undefined, values: GraphValues, locale: PartLocale): ProjectedPart {
@@ -391,6 +395,9 @@ function drawPart(part: PartRequestView, derived: readonly DerivedTable[], graph
         const sums = groups.get(key) ?? names.map(() => null);
         groups.set(key, numbersOf(row).map((number, index) => (typeof number === "number" ? tidyNumber((sums[index] ?? 0) + number) : sums[index] ?? null)));
       }
+      // A group added up without one of its rows is still a number, and looks finished.
+      const without = drawn.flatMap((row) => values.flatMap((value) => ((row.cells[value.key] ?? null) === null ? [`${labelOf(row)} (${value.label})`] : [])));
+      if (without.length > 0) base.leftOut = { count: without.length, names: without.slice(0, MAX_ASSUMED_NAMES) };
       const ordered = [...groups];
       // Days and numbers have an order of their own; words keep the order the rows are in.
       if (group.type === "date" || group.type === "number") ordered.sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0));

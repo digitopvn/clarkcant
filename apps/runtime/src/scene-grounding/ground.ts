@@ -15,6 +15,7 @@ import {
   recallSceneItems,
   recallSettles,
   saysStop,
+  splitTurnVerb,
   takesBackLast,
   type AppIntent,
   type RecallCandidate,
@@ -77,8 +78,9 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   const { conversationId, text, evidence } = input;
   // Taken before anything is read, so whatever comes next, the same answer cannot count twice.
   const question = takeTargetQuestion(conversationId, deps.now);
-  // Only the very next sentence is about what was just done.
-  const done = takeDone(conversationId, deps.now);
+  // Only the very next sentence is about what was just done, and only on the screen that did it: another one has its own steps to take back.
+  const last = takeDone(conversationId, deps.now);
+  const done = evidence === undefined || evidence.snapshot.clientId === last?.clientId ? last?.verb : undefined;
   const describe = describer(deps);
   // Numbers on the screen were put there after whatever was asked before them, so a number is one of these.
   const numbered = evidence?.snapshot.lens === undefined || deps.isCommand(text) ? undefined : byNumber(deps, conversationId, text, evidence, evidence.snapshot.lens);
@@ -102,7 +104,7 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
     if (instead !== undefined) return begin(deps, conversationId, text, instead, evidence, done === "remove" || done === "group");
   }
   const pointed = readTurnWords(text);
-  const asked = pointed?.verb != null ? undefined : settledBy(deps, readTurnRequests(text), evidence, describe);
+  const asked = pointed?.verb != null ? undefined : settledBy(deps, requestsIn(text), evidence, describe);
   const read = asked?.words ?? pointed;
   if (read !== undefined && goesBack(text, read)) return { kind: "none" };
   // "Xóa cái bên trái, à mà thôi": there is nothing to do, and nothing to ask.
@@ -121,6 +123,16 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   if (!anything && (read.verb === null || evidence.snapshot.surface === "chat" || evidence.snapshot.things.length === 0)) return { kind: "none" };
   if (read.verb === null && !outcomes.some((outcome) => "found" in outcome) && read.references.every((reference) => reference.by === "this")) return { kind: "none" };
   return begin(deps, conversationId, text, { words: read, outcomes }, evidence);
+}
+
+/**
+ * What a sentence may ask of the canvas by name. "Bỏ khách mời" is as often about the guests as about the note called
+ * that, so with "bỏ" a bare name is a request only when the canvas is said too: "bỏ khách mời khỏi canvas".
+ */
+function requestsIn(text: string): TurnWords[] {
+  const requests = readTurnRequests(text);
+  if (splitTurnVerb(text).said !== "bo" || / canvas\b/.test(foldRecallText(text))) return requests;
+  return requests.filter(({ references }) => references.every((reference) => reference.by !== "name"));
 }
 
 interface Reading {
@@ -325,7 +337,7 @@ function proceed(deps: GroundingDeps, conversationId: string, question: TargetQu
     // SAFETY: each was found on the node's own canvas just now, and the action is checked against the contract again.
     const canvasItemIds = [...new Set(itemIds)] as NonNullable<AppIntent["canvasItemIds"]>;
     const [only] = canvasItemIds;
-    keepDone(conversationId, read.verb, deps.now);
+    keepDone(conversationId, { verb: read.verb, clientId: evidence.snapshot.clientId }, deps.now);
     const instead = question.instead === undefined ? {} : { canvasInstead: question.instead };
     if (read.verb === "open" && canvasItemIds.length === 1 && only !== undefined) return { kind: "intent", intent: { kind: "canvas.focus", canvasItemId: only, ...instead }, marks };
     const kind = read.verb === "remove" ? "canvas.remove" : read.verb === "group" ? "canvas.group" : "canvas.select";
