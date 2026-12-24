@@ -97,7 +97,8 @@ import { VoiceWebsiteRequest, websiteCorrection, websiteDestination } from "./vo
 import { indexMessages } from "./session-search.ts";
 import { missingVoiceAdditionTarget } from "./voice-steering.ts";
 import { captureEdits, editAddition, editAdditionReply } from "./edit-addition.ts";
-import { AGENT_SYMBOL_QUESTION, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
+import { AGENT_SYMBOL_QUESTION, PROJECT_LOOKUP_QUESTION, README_QUESTION, SYMBOL_QUESTION, WORK_QUESTION } from "./interactions.ts";
+import { readmeAnswerOf } from "./readme-question.ts";
 import { beginActionRun, endActionRun } from "./application/action-runs.ts";
 import { UNKNOWN_CALLER_BODY_LIMIT } from "./request-bounds.ts";
 import { offerSocket } from "./socket-upgrades.ts";
@@ -2009,10 +2010,11 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
         const record = options.answerQuestion;
         const symbolChoice = pending.questionId.startsWith(SYMBOL_QUESTION);
         const workChoice = pending.questionId.startsWith(WORK_QUESTION);
+        const readmeChoice = pending.questionId.startsWith(README_QUESTION);
         const numbered = symbolChoice || workChoice;
-        const cancel = numbered && /^(?:cancel|skip|bỏ qua|hủy|huỷ)(?: câu hỏi)?[.!?]?$/iu.test(text.trim().normalize());
+        const cancel = (numbered || readmeChoice) && /^(?:cancel|skip|bỏ qua|hủy|huỷ)(?: câu hỏi)?[.!?]?$/iu.test(text.trim().normalize());
         const byName = workChoice && spokenWorkName(text) !== undefined;
-        const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : byName ? { text } : numbered ? (workChoice ? spokenWorkNumber : spokenSymbolAnswer)(pending.options, text) : answerFromUtterance(
+        const answer: ReturnType<typeof answerFromUtterance> = cancel ? {} : byName ? { text } : readmeChoice ? readmeAnswerOf(pending.options, text) : numbered ? (workChoice ? spokenWorkNumber : spokenSymbolAnswer)(pending.options, text) : answerFromUtterance(
           { questionType: pending.questionType, options: pending.options, allowOther: pending.allowOther },
           text,
         );
@@ -2020,7 +2022,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
           const english = locale() === "en";
           const choices = pending.options.map((option) => option.label).join(", ");
           const named = pending.options.length === 0 ? "" : english ? ` It could be: ${choices}.` : ` Có thể là: ${choices}.`;
-          const prompt = workChoice || pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? pending.voicePrompt : pending.prompt + named;
+          const prompt = workChoice || readmeChoice || pending.questionId.startsWith(PROJECT_LOOKUP_QUESTION) ? pending.voicePrompt : pending.prompt + named;
           const again = english
             ? `I could not match that to the question. ${prompt}`
             : `Tui chưa khớp được câu trả lời với câu hỏi. ${prompt}`;
@@ -2071,7 +2073,7 @@ export function attachVoiceGateway(options: VoiceGatewayOptions): VoiceGateway {
             waiting = recorded.lookup.question;
             if (!recorded.message) return;
           }
-          const said = workChoice || ((symbolChoice || recorded.lookup) && recorded.ok) ? recorded.message : recorded.ok
+          const said = workChoice || ((symbolChoice || readmeChoice || recorded.lookup) && recorded.ok) ? recorded.message : recorded.ok
             ? locale() === "en"
               ? "I recorded your answer."
               : "Đã ghi câu trả lời của bạn."

@@ -126,7 +126,7 @@ import {
 } from "../channels/channel-tool-gate.ts";
 import { referenceIdentity, resolveComposerReferences } from "../composer-references.ts";
 import {
-  type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, PROJECT_LOOKUP_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
+  type InteractionDeps, answerQuestion, askQuestionAgain, AGENT_SYMBOL_QUESTION, cancelQuestion, PROJECT_LOOKUP_QUESTION, README_QUESTION, SYMBOL_QUESTION, WORK_QUESTION,
 } from "../interactions.ts";
 import { answerWorkQuestion, bareStopQuestion, workCancellationTurn } from "../work-cancellation.ts";
 import { answerAgentSymbol } from "../coding-agents/start.ts";
@@ -139,7 +139,7 @@ import { folderRetryId, isProjectToken, projectCorrection, verifiedLookupId } fr
 import { imageToolScope, localProjectRequest } from "../tool-disclosure.ts";
 import { rememberedTurn } from "../memory-forget-turn.ts";
 import { projectAliasTurn } from "../project-alias-turn.ts";
-import { readmeImagesTurn } from "../readme-images-turn.ts";
+import { answerReadmeQuestion, readmeAnswerTurn, readmeImagesTurn } from "../readme-images-turn.ts";
 import { meantByTurn, type MeantTurn, type TargetMarks } from "../scene-grounding/index.ts";
 import { symbolEditAttempt } from "../symbol-edit-scope.ts";
 import { editAdditionTurn } from "../edit-addition.ts";
@@ -775,6 +775,7 @@ export async function answerQuestionForNode(
   if (input.questionId.startsWith(WORK_QUESTION)) return answerWorkQuestion(services, deps, input);
   if (input.questionId.startsWith(AGENT_SYMBOL_QUESTION)) return answerAgentSymbol(services, deps, input);
   if (input.questionId.startsWith(SYMBOL_QUESTION)) return answerSymbolQuestion(services, deps, input);
+  if (input.questionId.startsWith(README_QUESTION)) return answerReadmeQuestion(services, deps, input);
   const answered = answerQuestion(deps, input.questionId, {
     text: input.text,
     optionIds: input.optionIds,
@@ -1492,7 +1493,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
       ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
       ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
       ...(composerSurface(request).origin === "person" && !attachedFiles && !references.blocks.length
-        ? workCancellationTurn(services, conversationId, text) : {}),
+        ? { ...workCancellationTurn(services, conversationId, text), ...readmeAnswerTurn(services, interactionDepsFor(services, conversationId), text) } : {}),
     };
 
     /*
@@ -1739,7 +1740,7 @@ export async function handleConversationRoutes(deps: ConversationRouteDeps): Pro
                 ...websiteRetakeTurn(services, principal.principalId, text, parsed.value.websiteReview),
                 ...symbolEditTurn(services, principal.principalId, text, sent.symbolEdit),
                 ...(composerSurface(request).origin === "person" && !sent.attachmentRefs.length && !references.blocks.length
-                  ? workCancellationTurn(services, conversationId, text) : {}),
+                  ? { ...workCancellationTurn(services, conversationId, text), ...readmeAnswerTurn(services, interactionDepsFor(services, conversationId), text) } : {}),
               }),
               ...(parsed.value.demo === true ? { demo: true } : {}),
               ...composerSurface(request),
