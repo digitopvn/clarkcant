@@ -135,6 +135,10 @@ describe("a thing that is said another way", () => {
     expect(say(text, seen(GRID))).toEqual({ kind: "none" });
   });
 
+  it.each(["bỏ ngân sách", "bỏ bảng giá đi", "bỏ kế hoạch mở quán"])("leaves “%s” to Clark, since it is as often about the thing itself", (text) => {
+    expect(say(text, seen(GRID))).toEqual({ kind: "none" });
+  });
+
   it("does not take a second request for a second thing", () => {
     expect(say("delete this and open bảng giá", chosen("hill"))).toMatchObject({ kind: "data", targets: [{ ref: "item:sitem_hill" }] });
   });

@@ -15,6 +15,7 @@ import {
   recallSceneItems,
   recallSettles,
   saysStop,
+  splitTurnVerb,
   takesBackLast,
   type AppIntent,
   type RecallCandidate,
@@ -102,7 +103,7 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
     if (instead !== undefined) return begin(deps, conversationId, text, instead, evidence, done === "remove" || done === "group");
   }
   const pointed = readTurnWords(text);
-  const asked = pointed?.verb != null ? undefined : settledBy(deps, readTurnRequests(text), evidence, describe);
+  const asked = pointed?.verb != null ? undefined : settledBy(deps, requestsIn(text), evidence, describe);
   const read = asked?.words ?? pointed;
   if (read !== undefined && goesBack(text, read)) return { kind: "none" };
   // "Xóa cái bên trái, à mà thôi": there is nothing to do, and nothing to ask.
@@ -121,6 +122,16 @@ export function groundSentence(deps: GroundingDeps, input: { conversationId: str
   if (!anything && (read.verb === null || evidence.snapshot.surface === "chat" || evidence.snapshot.things.length === 0)) return { kind: "none" };
   if (read.verb === null && !outcomes.some((outcome) => "found" in outcome) && read.references.every((reference) => reference.by === "this")) return { kind: "none" };
   return begin(deps, conversationId, text, { words: read, outcomes }, evidence);
+}
+
+/**
+ * What a sentence may ask of the canvas by name. "Bỏ khách mời" is as often about the guests as about the note called
+ * that, so with "bỏ" a bare name is a request only when the canvas is said too: "bỏ khách mời khỏi canvas".
+ */
+function requestsIn(text: string): TurnWords[] {
+  const requests = readTurnRequests(text);
+  if (splitTurnVerb(text).said !== "bo" || / canvas\b/.test(foldRecallText(text))) return requests;
+  return requests.filter(({ references }) => references.every((reference) => reference.by !== "name"));
 }
 
 interface Reading {

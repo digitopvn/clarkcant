@@ -456,12 +456,15 @@ function readOrder(tokens: readonly Token[], names: boolean): TurnWords | undefi
       // "Cái này với cái kia": the second is simply the next one that was pointed at.
       return away === undefined || (away === "there" && several) ? rest : { ...rest, away };
     }),
-    // "Bạn xóa ảnh biển à?" asks whether it was done. Without its mark the word is "ạ" as often, and that is a courtesy.
-    verb: whole && tokens.at(-1)?.word !== "à" && kept.length > 0 && references.every((reference) => reference.part === null) ? verb : null,
+    verb: whole && !askedLast(tokens) && kept.length > 0 && references.every((reference) => reference.part === null) ? verb : null,
     ...(withdrawn ? { withdrawn } : {}),
     ...(refused ? { refused } : {}),
   };
 }
+
+/** "Bạn xóa ảnh biển à?" asks whether it was done. Without its mark the word is "ạ" as often, and that is a courtesy. */
+export const asksWhether = (text: string): boolean => askedLast(tokensOf(text));
+const askedLast = (tokens: readonly Token[]): boolean => tokens.at(-1)?.word === "à";
 
 /** Whether a sentence only takes back what was done a moment ago: "hoàn tác", "à nhầm", "put it back", "đừng xóa". */
 export function takesBackLast(text: string): boolean {

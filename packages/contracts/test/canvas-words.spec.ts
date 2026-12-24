@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { mayAskCanvas, nameOnCanvas } from "../src/index.ts";
+import { matchOnCanvas, mayAskCanvas, nameOnCanvas } from "../src/index.ts";
 
 /** What is done to things on the canvas in front of a person, called by their name or their kind. */
 
@@ -22,6 +22,14 @@ describe("things called by name or by kind", () => {
   ])("%s", (said, meant) => {
     expect(nameOnCanvas(said)).toEqual(meant);
     expect(mayAskCanvas(said)).toBe(true);
+  });
+
+  it("does not take a question whether it was done for a request", () => {
+    for (const said of ["bạn xóa ảnh biển à?", "xóa tất cả ảnh à?", "hoàn tác à?", "phóng to à", "mở bảng lương à"]) {
+      expect(nameOnCanvas(said), said).toBeUndefined();
+      expect(matchOnCanvas(said, () => true), said).toBeUndefined();
+    }
+    expect(matchOnCanvas("hoan tac a")).toEqual({ kind: "canvas.undo" });
   });
 
   it("never empties the canvas, and leaves what is said of much else to Clark", () => {

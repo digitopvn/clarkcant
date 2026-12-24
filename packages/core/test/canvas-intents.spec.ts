@@ -95,7 +95,7 @@ describe("a sentence about the canvas", () => {
 
   it("leaves ordinary sentences to Clark", () => {
     for (const said of [
-      "canvas element trong HTML là gì", "vẽ cho tôi một canvas", "mở canvas và vẽ một con mèo", "quay lại cuộc trò chuyện hồi nãy", "chọn số 2", "select the second one",
+      "canvas element trong HTML là gì", "bạn dọn canvas à?", "hoàn tác trên canvas à", "vẽ cho tôi một canvas", "mở canvas và vẽ một con mèo", "quay lại cuộc trò chuyện hồi nãy", "chọn số 2", "select the second one",
       "ảnh hồi nãy có mấy người", "quay lại chủ đề giá vé", "nhóm các mục này theo tháng rồi gửi cho tôi", "overview", "undo",
     ]) expect(matchCanvasIntent(said, everything), said).toBeUndefined();
   });
