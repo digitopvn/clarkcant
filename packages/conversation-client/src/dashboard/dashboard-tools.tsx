@@ -37,7 +37,11 @@ export function DashboardTools({ view, title }: { view: CompositeSurfaceView; ti
     host.dataset.dashboardHost = "true";
     const sync = (): void => setPresenting(document.fullscreenElement === host);
     document.addEventListener("fullscreenchange", sync);
-    return () => document.removeEventListener("fullscreenchange", sync);
+    return () => {
+      // A surface whose last chart was taken out is no longer a dashboard.
+      delete host.dataset.dashboardHost;
+      document.removeEventListener("fullscreenchange", sync);
+    };
   }, [dashboard]);
 
   if (!dashboard) return null;

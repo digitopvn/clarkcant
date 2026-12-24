@@ -1,5 +1,7 @@
 # Design canvas and slides
 
+English | [Tiếng Việt](README.vi.md)
+
 A ClarkCant package with two editors. Both keep their versions as files on your own node, work with no network access
 and ask for no permission.
 
