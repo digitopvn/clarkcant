@@ -32,6 +32,11 @@ it("describes a picture with what its name says, in the README's language, and n
     .toEqual(["Màn hình bản đồ", "Settings page", "iPhone 15 Pro", "Báo cáo tháng"]);
   expect(describePictures(["Bản đồ.png", "trang-chu.png", "Login.png"], "en")).toEqual(["Map", "Homepage", "Login"]);
   expect(describePictures(["map.png", "trang-chu.png", "Login.png"], "vi")).toEqual(["Bản đồ", "Trang chủ", "Đăng nhập"]);
+  // The same page on a phone. A name whose other words are not known stays as it is.
+  const phone = ["website-pricing-mobile.png", "trang chủ trên điện thoại.png", "Checkout mobile.png"];
+  expect(describePictures(phone, "vi")).toEqual(["Trang giá trên điện thoại", "Trang chủ trên điện thoại", "Checkout mobile"]);
+  expect(describePictures(phone, "en")).toEqual(["Pricing on a phone", "Homepage on a phone", "Checkout mobile"]);
+  expect(pictureStems(phone)).toEqual(["pricing-mobile", "homepage-mobile", "checkout-mobile"]);
   expect(describePictures(["a<b>*c*[d](e).png"], "en")[0]).toMatch(/^[\p{L}\p{N} ]+$/u);
 });
 

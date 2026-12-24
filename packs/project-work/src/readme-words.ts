@@ -60,6 +60,10 @@ const PAGES: readonly { en: readonly string[]; vi: readonly string[]; stem: stri
   { en: ["Light mode", "light theme"], vi: ["Giao diện sáng", "chế độ sáng"], stem: "light-mode" },
 ];
 
+/** The same page as a phone shows it. */
+const onPhone = / (?:on )?(?:a |the )?(?:mobile|phone)(?: view)?$| (?:tren )?(?:dien thoai|di dong)$/;
+const ON_PHONE: Record<ReadmeLanguage, string> = { en: " on a phone", vi: " trên điện thoại" };
+
 const folded = (text: string) => text.toLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
 
 // What a phone, a computer or a chat app calls a picture nobody named. It says when it was taken and never what it shows.
@@ -69,7 +73,7 @@ const machineName = new RegExp(`^${machineWord}(?: (?:\\d+[a-z]?|at|am|pm|sa|ch|
 const machineDate = new RegExp(`^${machineWord} (?:\\w+ )?\\d{4,}\\b`);
 
 /** What a picture's file name says it shows. Nothing when the name was given by a machine. */
-function named(filename: string): { words: string; page?: (typeof PAGES)[number] } | undefined {
+function named(filename: string): { words: string; page?: (typeof PAGES)[number]; phone?: true } | undefined {
   if (looksLikePathOrUrl(filename)) return;
   const words = filename.replace(/\.png$/i, "").normalize("NFC").match(/[\p{L}\p{N}][\p{L}\p{M}\p{N}]*/gu)?.join(" ") ?? "";
   // The pictures Clark takes of a website carry the page in their name.
@@ -78,6 +82,9 @@ function named(filename: string): { words: string; page?: (typeof PAGES)[number]
   if (taken !== undefined && plain === "screenshot") return { words, page: PAGES.find(({ stem }) => stem === "website")! };
   const page = PAGES.find(({ en, vi }) => [...en, ...vi].some((name) => folded(name) === plain));
   if (page) return { words, page };
+  const wide = onPhone.test(plain) ? plain.replace(onPhone, "") : undefined;
+  const same = wide !== undefined && PAGES.find(({ en, vi }) => [...en, ...vi].some((name) => folded(name) === wide));
+  if (same) return { words, page: same, phone: true };
   if (!/\p{L}[\p{L}\p{M}]/u.test(words) || machineName.test(plain) || machineDate.test(plain) || /^(?=.*\d)[0-9a-f ]+$/.test(plain)) return;
   return { words };
 }
@@ -109,7 +116,8 @@ export function describePictures(filenames: readonly string[], language: ReadmeL
   const names = filenames.map((filename) => {
     const name = named(filename);
     if (!name) return UNKNOWN_PICTURE[language];
-    const { words, page } = name;
+    const { words, page, phone } = name;
+    if (page && phone) return page[language][0]! + ON_PHONE[language];
     const own = page && page[language].some((word) => word.toLowerCase() === words.toLowerCase());
     if (page && !own) return page[language][0]!;
     const text = short(words, 100, " ");
@@ -123,7 +131,7 @@ export function describePictures(filenames: readonly string[], language: ReadmeL
 export function pictureStems(filenames: readonly string[]): string[] {
   return filenames.map((filename) => {
     const name = named(filename);
-    if (name?.page) return name.page.stem;
+    if (name?.page) return name.page.stem + (name.phone ? "-mobile" : "");
     const stem = short(folded(name?.words ?? "").replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, ""), 48, "-");
     return /[a-z]{2}/.test(stem) && !/^(?:con|prn|aux|nul|com\d|lpt\d)$/.test(stem) ? stem : "screenshot";
   });
