@@ -52,8 +52,8 @@ export const NO_FILES_ALLOWED = " The files it wrote stay on that machine: its o
 export function peerAnswerText(message: string, say: HostText): string {
   const branch = /^This is a draft and is not applied: .{1,200} on branch ([\w./-]{1,200})\. /u.exec(message)?.[1];
   const draft = branch === undefined ? undefined : readmeDraftAnswer(branch);
-  // What follows the opening is what the worker there said, as it came.
-  if (branch !== undefined && draft !== undefined && message.startsWith(draft)) return say.tasks.readmeDraftOnly(branch) + message.slice(draft.length);
+  // What follows the opening is what the worker there said, as it came, and what became of its files.
+  if (branch !== undefined && draft !== undefined && message.startsWith(draft)) return say.tasks.readmeDraftOnly(branch) + peerAnswerText(message.slice(draft.length), say);
   const known = KNOWN.get(message);
   if (known !== undefined) return say.delegation.peerAnswers[known];
   if (message.endsWith(NO_FILES_ALLOWED)) return `${message.slice(0, -NO_FILES_ALLOWED.length)} ${say.delegation.filesStayThere}`;

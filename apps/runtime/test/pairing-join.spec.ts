@@ -210,6 +210,15 @@ describe("pairing two machines with a code", () => {
     expect((await machinesOf(studio))[0]?.trustedAt).toBeNull();
   });
 
+  it("does not confirm without being told which number was compared, where there is one", async () => {
+    const { desk, studio } = await joinedThrough({});
+    for (const body of [{}, { fingerprint: identityOf(desk).fingerprint }]) {
+      const confirmed = await call(studio, `/peers/${identityOf(desk).nodeId}/confirm`, { body, token: studio.token });
+      expect(confirmed).toMatchObject({ status: 400, body: { code: "COMPARISON_NEEDED" } });
+    }
+    expect((await machinesOf(studio))[0]?.trustedAt).toBeNull();
+  });
+
   it("takes a code once", async () => {
     const desk = await nodes.start("Desk");
     const studio = await nodes.start("Studio");

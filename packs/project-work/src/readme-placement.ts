@@ -9,12 +9,16 @@ import type { GalleryImage } from "./readme-gallery.ts";
 const localImage = /^!\[[^\][\\]*\]\((?:\.\/)?((?:(?:assets|docs(?:-[\w-]+)?|gallery|images|img|media|public|screenshots|static)\/){0,4})[\w-][\w.-]*\.(?:png|webp|jpe?g|gif|svg)\)$/i;
 const galleryTitle = /^(?:demo|gallery|screenshots?|ảnh chụp(?: màn hình)?|thư viện ảnh)$/iu;
 
-/** Where new images go: the README's own gallery, else the section that holds `beside`, else a section of their own. */
+/**
+ * Where new images go: the README's own gallery, else the section that holds `beside`, else a section of their own. A
+ * section is found again by its name, so one that shares it with another is not such a place.
+ */
 function placement(before: string, beside?: string) {
   const folders = new Set<string>();
   const galleries: { heading: string; folders: Set<string> }[] = [];
   let section: { heading: string; folders: Set<string> } | undefined;
   let holding: typeof section;
+  const named: string[] = [];
   const { lines, kinds } = readmeGalleryLines(before);
   for (const [index, raw] of lines.entries()) {
     if (kinds[index] !== "markdown") continue;
@@ -25,6 +29,7 @@ function placement(before: string, beside?: string) {
       const heading = (title[2] ?? "").trim().replace(/[ \t]+/g, " ").replace(/ #+$/, "").normalize();
       if (title[1] === "##" && heading) {
         section = { heading, folders: new Set<string>() };
+        named.push(heading.toLowerCase());
         if (galleryTitle.test(heading)) galleries.push(section);
       }
       continue;
@@ -38,6 +43,7 @@ function placement(before: string, beside?: string) {
       section?.folders.add(folder);
     }
   }
+  if (named.filter((heading) => heading === holding?.heading.toLowerCase()).length > 1) holding = undefined;
   const gallery = (galleries.length === 1 ? galleries[0] : galleries.find(({ heading }) => /^screenshots$/i.test(heading))) ?? holding;
   const choices = gallery?.folders.size ? gallery.folders : folders;
   return { heading: gallery?.heading ?? "Screenshots", folder: choices.size === 1 ? [...choices][0] : "" };

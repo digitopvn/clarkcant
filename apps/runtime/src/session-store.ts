@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 
 import { isWithinRoot } from "./path-roots.ts";
 import { type Instant, nowInstant } from "@clarkcant/contracts";
@@ -35,6 +35,15 @@ export interface SessionStoreDeps {
 /** Where transcripts live. Inside the node's own data directory, beside the database. */
 export function sessionsDirectory(dataDir: string): string {
   return join(dataDir, "sessions");
+}
+
+/**
+ * Where a session's file is now. Its path is as it was when the session began, so a node whose folder was moved, or
+ * restored into another one, has the file in its own. The answer is never outside this node's own folder.
+ */
+export function sessionFileHere(dataDir: string, path: string): string {
+  const directory = sessionsDirectory(dataDir);
+  return isWithinRoot(directory, path) ? path : join(directory, basename(path));
 }
 
 export function ensureSessionsDirectory(dataDir: string): string {

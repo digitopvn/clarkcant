@@ -131,6 +131,22 @@ describe("a hand-over whose acknowledgement was lost", { timeout: 60_000 }, () =
     expect(getTask(home.services.runtime.db, taskId)?.state).toBe("failed");
     expect(tasksOn(gpu)).toEqual([]);
   });
+
+  it("is known never to have run when the other machine ended the pairing before it was sent", async () => {
+    const { home, gpu, onHome, onGpu } = await twoMachines(nodes);
+    await allow(gpu, onGpu, home);
+    const delivery = home.services.peerDelivery!;
+    home.services.peerDelivery = { kick: () => undefined, stop: () => delivery.stop() };
+    const taskId = await started(home, work(gpu, onHome));
+    gpu.services.runtime.db.prepare("UPDATE peers SET endpoint = 'http://127.0.0.1:9'").run();
+    expect((await gpu.ask("POST", `/peers/${identityOf(home).nodeId}/revoke`)).status).toBe(200);
+    // The person asks what came of it before this machine has tried to send it.
+    expect((await home.ask("POST", `/mesh/tasks/${taskId}/reconcile`)).body).toMatchObject({ answered: false });
+    expect(getTask(home.services.runtime.db, taskId)?.state).toBe("running");
+    await giveUp(home, () => delivery.kick(), () => getTask(home.services.runtime.db, taskId)?.state !== "running");
+    expect(getTask(home.services.runtime.db, taskId)?.state).toBe("failed");
+    expect(tasksOn(gpu)).toEqual([]);
+  });
 });
 
 describe("a machine that goes silent while it holds work", { timeout: 60_000 }, () => {

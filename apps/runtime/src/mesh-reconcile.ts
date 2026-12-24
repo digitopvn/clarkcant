@@ -235,8 +235,9 @@ function takeAnswer(services: MeshServices, now: () => Instant, open: { route: H
   const at = now();
   if (!answer.ok) {
     const silenceChanged = markTaskSilence(db, { taskId, silent: true, at });
-    // The other machine turns this one away, or this one ended the pairing: nothing more will be heard of the task.
-    if (answer.code === "NODE_UNKNOWN") settleLostResults(services, now)({ peerNodeId: open.route.nodeId, taskId, unpaired: true });
+    // The other machine turns this one away, or this one ended the pairing: nothing more will be heard of the task. One
+    // still on its way out is left to the outbox, which knows whether it ever left.
+    if (answer.code === "NODE_UNKNOWN" && delegateDelivery(db, open.route.nodeId, taskId) !== "pending") settleLostResults(services, now)({ peerNodeId: open.route.nodeId, taskId, unpaired: true });
     const last = lastWord(services, open.route, at);
     const text = answer.code === "NODE_UNKNOWN" ? `${say.rejected("NODE_UNKNOWN", label, false)} ${last}` : say.noAnswer(label, last);
     return { text: `${text} ${say.silentChoices}`, answered: false, silenceChanged };
