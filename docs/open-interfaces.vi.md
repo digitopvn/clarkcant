@@ -777,6 +777,18 @@ Nguồn gốc đi theo công việc mà nó bắt đầu:
   vào vùng chờ. Nếu đã commit, chỉ tệp đó được thay đổi và bản sao phải sạch. Với lượt chạy của coding agent,
   bản vá gồm mọi tệp nó đã đổi, kể cả tệp mới. Hãy đối chiếu lại khi nhận `changed`. Khi thiếu quyền, không đọc đủ hoặc gặp thay đổi ngoài phạm vi, API trả `unavailable`.
   Cả hai trường hợp đều không trả nội dung bản vá.
+- Với lượt chạy thành công của một coding agent đã cài, `diff-status?includeChanges=1` có thể trả `canBringIn: true`. Bỏ
+  tùy chọn này để giữ phản hồi cũ. Khi đó có ba API dành riêng cho người dùng, nhận [chính mốc Git đó](../packages/contracts/src/coding-agent-changes.ts)
+  làm `binding`; yêu cầu mang dấu `cli-api`, `mcp` hoặc `relay` nhận `403 PERSON_ONLY`, còn trường thừa trả `400`.
+  - `POST /tasks/{taskId}/changes` với `{version: 1, binding}` không ghi gì. `available` liệt kê mọi tệp đã đổi và mức khớp
+    với thư mục dự án lúc này (`ready`, `merged`, `same`, `conflict` hoặc `unsupported`), kèm dự án, nhánh đang checkout,
+    `headSha`, `digest` và số tệp đã đưa vào trước đó (`brought`).
+  - `POST /tasks/{taskId}/changes/bring` với `{version: 1, binding, headSha, digest, files?}` đưa đúng phiên bản đó vào thư mục
+    làm việc của dự án, hoặc chỉ các `files` được nêu, chưa commit. `conflict` nêu các tệp bị vướng và nghĩa là chưa ghi gì,
+    cũng như mọi trả lời khác ngoài `done`. Hãy lấy lại danh sách khi nhận `changed`.
+  - `POST /tasks/{taskId}/changes/take-out` với `{version: 1, binding}` lấy ra những gì đã đưa vào từ bản sao đó. `left` nêu các
+    tệp mà người dùng đã sửa tiếp, được giữ nguyên.
+  Mất phản hồi không cho biết đã ghi hay chưa: hãy đọc lại `changes`.
 - Thêm `?includeReview=1` vào yêu cầu xem bản vá. Nếu máy chủ hỗ trợ rà soát, phản hồi `available`
   sẽ kèm `canReview: true`.
   Xem bản vá không gọi mô hình. Chỉ khi người dùng yêu cầu gửi bản vá đang hiển thị, hãy gọi
