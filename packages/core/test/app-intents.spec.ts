@@ -45,6 +45,11 @@ function mint() {
  */
 const DOCUMENTED: readonly { kind: AppIntentKind; vietnamese: readonly string[]; english: string }[] = [
   {
+    kind: "shell.select",
+    vietnamese: ["chuyển sang bố cục sân khấu", "chuyển về bố cục cổ điển"],
+    english: "switch to the stage layout",
+  },
+  {
     kind: "conversation.delete",
     vietnamese: ["xoá hội thoại này", "xoá cuộc trò chuyện này"],
     english: "delete this conversation",

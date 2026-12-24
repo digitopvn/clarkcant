@@ -17,6 +17,8 @@ import { instantSchema } from "./primitives.ts";
  * the folders Clark may develop in because the person chose them, to take one back), and `/settings` opens the existing
  * Settings dialog over the conversation (`/settings ai`: on that tab), through the same `settings.open` and `settings.tab`
  * app intents the header's gear and "open settings" reach.
+ * `/layout stage` or `/layout classic` changes how the app is laid out, through the same `shell.select` app intent a
+ * sentence and the Settings control reach; `/layout` alone opens Settings where the choice is.
  * `/model` brings up the model picker: every provider and model this node can run, which one is in use, which providers
  * are signed in, and a choice that changes nothing until the person confirms it (`/model <words>`: the picker, searching
  * for those words).
@@ -42,6 +44,7 @@ export const SLASH_COMMANDS = [
   "report",
   "develop",
   "settings",
+  "layout",
   "model",
   "canvas",
   "tools",

@@ -28,6 +28,7 @@ import {
 import { CLOSED_LIBRARY, applyLibraryAction, type SavedToolsView, type WidgetLibraryState } from "./widget-library/widget-library-state.ts";
 import type { MessageKey } from "./i18n/messages.ts";
 import { nodeViewRefusalText } from "./node-view-refusal.ts";
+import { selectShellShown } from "./stage/shell-store.ts";
 
 /** The kinds whose outcome the model note beside the composer already shows, success or failure. */
 const MODEL_SWITCH_KINDS: ReadonlySet<AppIntentKind> = new Set<AppIntentKind>(["model.cycle", "model.select"]);
@@ -463,6 +464,7 @@ export function useAppIntentSurfaces({
       ...(recordEffectOutcome === undefined ? {} : { recordEffectOutcome }),
       ...(actOnNotice === undefined ? {} : { actOnNotice }),
       ...(selectOrbProfile === undefined ? {} : { selectOrbProfile }),
+      selectShell: (shell) => selectShellShown(client, shell, t),
       ...(setTheme === undefined ? {} : { setTheme }),
       ...(setColorScheme === undefined ? {} : { setColorScheme }),
       ...(resetAppearance === undefined ? {} : { resetAppearance }),

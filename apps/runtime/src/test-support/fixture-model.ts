@@ -354,6 +354,7 @@ export function controlAppFixtureCalls(text: string): Record<string, unknown>[] 
     if (arg === undefined) calls.push({ kind });
     else if (kind === "model.select") calls.push({ kind, modelAlias: arg });
     else if (kind === "orb.select") calls.push({ kind, orbProfile: arg });
+    else if (kind === "shell.select") calls.push({ kind, shell: arg });
     else if (kind === "appearance.set-theme") calls.push({ kind, theme: arg });
     else if (kind === "appearance.set-color-scheme") calls.push({ kind, colorScheme: arg });
     else calls.push({ kind, tab: arg });

@@ -29,7 +29,7 @@ import { TRAY_INTENT_KINDS, trayItemsSchema, trayPositionSchema, trayThingSchema
 import { lensIdSchema, lensNumbersSchema, sayNumbers } from "./context-lens.ts";
 import { capabilityRefSchema } from "./grants.ts";
 import { NOTICE_DISMISS_UNDO_WINDOW_MS, type NoticeOperationId, inboxTargetSchema, noticeOperationIdSchema } from "./inbox.ts";
-import { ORB_PROFILE_LABELS, orbProfileSchema } from "./preferences.ts";
+import { ORB_PROFILE_LABELS, SHELL_LABELS, orbProfileSchema, shellNameSchema } from "./preferences.ts";
 import { sceneItemIdSchema } from "./primitives.ts";
 import type { SlashCommand } from "./slash-commands.ts";
 import { colorSchemeSchema, themeRefSchema, type ColorScheme } from "./themes.ts";
@@ -69,6 +69,7 @@ export const APP_INTENT_KINDS = [
   "turn.stop",
   "conversation.delete",
   "orb.select",
+  "shell.select",
   "effect.confirmed",
   "effect.failed",
   "notice.act",
@@ -234,6 +235,8 @@ export const appIntentSchema = z
      * could not.
      */
     orbProfile: orbProfileSchema.optional(),
+    /** Carried only by `shell.select`: the layout to switch to, the same closed set the `experience.shell` preference accepts. */
+    shell: shellNameSchema.optional(),
     /**
      * Carried only by `effect.confirmed` and `effect.failed`: the one effect the node found waiting for the person's
      * answer when it understood the sentence. Filled in by the node, never taken from the words, so a sentence can only
@@ -403,6 +406,14 @@ export const appIntentSchema = z
   .refine((intent) => intent.kind === "orb.select" || intent.orbProfile === undefined, {
     message: "only orb.select may name an orb profile",
     path: ["orbProfile"],
+  })
+  .refine((intent) => intent.kind !== "shell.select" || intent.shell !== undefined, {
+    message: "shell.select must name the layout to switch to",
+    path: ["shell"],
+  })
+  .refine((intent) => intent.kind === "shell.select" || intent.shell === undefined, {
+    message: "only shell.select may name a layout",
+    path: ["shell"],
   })
   .refine((intent) => (intent.kind !== "effect.confirmed" && intent.kind !== "effect.failed") || intent.effectId !== undefined, {
     message: "an answer about an effect must name the effect it answers",
@@ -662,6 +673,8 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi dừng câu trả lời đang chạy nhé; phần đã viết vẫn được giữ lại.";
     case "orb.select":
       return `Tôi đổi Orb sang kiểu ${orbProfileLabel(intent)} nhé.`;
+    case "shell.select":
+      return `Tôi chuyển sang bố cục ${SHELL_LABELS[intent.shell ?? "classic"].vi} nhé.`;
     case "effect.confirmed":
       return "Tôi ghi nhận là việc đang chờ đã có hiệu lực nhé.";
     case "effect.failed":
@@ -803,6 +816,8 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Stopping the reply in progress; what it already wrote is kept.";
     case "orb.select":
       return `Switching the Orb to the ${orbProfileLabel(intent)} style.`;
+    case "shell.select":
+      return `Switching to the ${SHELL_LABELS[intent.shell ?? "classic"].en} layout.`;
     case "effect.confirmed":
       return "Recording that the waiting action took effect.";
     case "effect.failed":
@@ -972,6 +987,8 @@ export const appIntentRequestSchema = z
     modelAlias: modelAliasSchema.optional(),
     /** Carried so a click can name the orb profile an `orb.select` switches to. */
     orbProfile: orbProfileSchema.optional(),
+    /** Carried so a click can name the layout a `shell.select` switches to. */
+    shell: shellNameSchema.optional(),
     /** Carried so a request that already knows the notice can name it for `notice.act`; the node checks it is offered. */
     noticeId: z.string().min(1).max(128).optional(),
     noticeAction: noticeOperationIdSchema.optional(),
@@ -1036,6 +1053,8 @@ export const appIntentEventDocumentSchema = z.strictObject({
   modelAlias: modelAliasSchema.optional(),
   /** Recorded so the audit can answer which orb an `orb.select` switched to. */
   orbProfile: orbProfileSchema.optional(),
+  /** Recorded so the audit can answer which layout a `shell.select` chose. */
+  shell: shellNameSchema.optional(),
   /** Recorded so the audit can answer which effect a sentence was understood to answer. */
   effectId: z.string().min(1).max(128).optional(),
   /** Recorded so the audit can answer which notice was acted on, and how. */

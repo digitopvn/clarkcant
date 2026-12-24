@@ -31,6 +31,7 @@ import {
   type ColorScheme,
   type NoticeOperationId,
   type OrbProfileName,
+  type ShellName,
   type SavedToolChoice,
   type SettingsTab,
   type TypedSlashCommand,
@@ -131,6 +132,8 @@ export interface AppIntentHost {
    * screen without being saved would revert on the next reload — a success that was not one.
    */
   selectOrbProfile?(profile: OrbProfileName): HostEffect;
+  /** Changes the layout (classic or stage), through the same preference write the Settings control makes. */
+  selectShell?(shell: ShellName): HostEffect;
   /**
    * Chooses the theme the node resolved, through the same preference write the theme picker makes, and answers with
    * what is actually drawn - a theme the page refuses to draw is reported as refused, not as chosen.
@@ -229,6 +232,8 @@ function missingCapabilitySay(intent: AppIntent): string {
       return catalog["shell.intent.notTurn"];
     case "orb.select":
       return catalog["shell.intent.notOrb"];
+    case "shell.select":
+      return catalog["shell.intent.notLayout"];
     case "appearance.set-theme":
     case "appearance.set-color-scheme":
     case "appearance.reset":
@@ -369,6 +374,10 @@ function carryOut(intent: AppIntent, host: AppIntentHost): HostEffect {
       // through it. Refused rather than defaulted: switching to some orb nobody named is not what was asked.
       if (intent.orbProfile === undefined) throw new Error(describeMissingOrbProfile());
       return host.selectOrbProfile?.(intent.orbProfile);
+    case "shell.select":
+      // As for an `orb.select`: one without a layout did not come through the contract, and is refused.
+      if (intent.shell === undefined) throw new Error(CATALOGS[readStoredLocale()]["shell.intent.notLayout"]);
+      return host.selectShell?.(intent.shell);
     case "appearance.set-theme":
       // The contract refuses one without a theme; defaulting to some theme nobody named is not what was asked.
       if (intent.themeRef === undefined) throw new Error(CATALOGS[readStoredLocale()]["shell.intent.themeMissing"]);
@@ -476,6 +485,8 @@ function hostHasCapability(host: AppIntentHost, intent: AppIntent): boolean {
       return host.selectModel !== undefined;
     case "orb.select":
       return host.selectOrbProfile !== undefined;
+    case "shell.select":
+      return host.selectShell !== undefined;
     case "appearance.set-theme":
       return host.setTheme !== undefined;
     case "appearance.set-color-scheme":

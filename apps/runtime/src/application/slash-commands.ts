@@ -55,6 +55,7 @@ const NOTES: Record<SlashCommand, Record<Locale, string>> = {
   report: { vi: "Báo lỗi hoặc đề xuất tính năng cho ClarkCant", en: "Report a bug or request a feature for ClarkCant" },
   develop: { vi: "Phát triển widget từ một thư mục bạn chọn", en: "Develop a widget from a folder you choose" },
   settings: { vi: "Mở Settings, hoặc mở ở một tab: /settings ai", en: "Open Settings, or open it on a tab: /settings ai" },
+  layout: { vi: "Đổi bố cục: /layout stage hoặc /layout classic", en: "Change the layout: /layout stage or /layout classic" },
   model: { vi: "Chọn model trả lời từ tin nhắn sau", en: "Choose the model that answers from your next message" },
   canvas: { vi: "Mở canvas, hoặc đi tới một mục: /canvas ảnh hồi nãy", en: "Open the canvas, or go to something on it: /canvas budget table" },
   tools: { vi: "Mở công cụ đã lưu, hoặc lưu widget mới nhất: /tools save", en: "Open your saved tools, or save the newest widget: /tools save" },
@@ -201,6 +202,7 @@ export async function answerSlashCommand(
     case "develop":
       return developAnswer(services, argument, locale, say);
     case "settings":
+    case "layout":
     case "canvas":
     case "tools":
     case "tray":

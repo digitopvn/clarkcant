@@ -29,6 +29,7 @@
 import {
   SETTINGS_TAB_LABELS,
   SETTINGS_TABS,
+  SHELL_NAMES,
   SLASH_COMMAND_INTENTS,
   type AppIntent,
   type AppIntentDecision,
@@ -42,6 +43,7 @@ import {
   type Instant,
   type NoticeOperationId,
   type SettingsTab,
+  type ShellName,
   type TypedSlashCommand,
   appIntentNotUnderstood,
   describeAppIntent,
@@ -642,6 +644,8 @@ export function slashCommandAppIntent(
             : `Settings không có tab “${named}”. Các tab: ${settingsTabLabelList("vi")}. Gõ /settings để mở Settings.`,
       };
     }
+    case "layout":
+      return layoutCommandIntent(typed.argument, locale);
     case "canvas":
       return { kind: "intent", intent: canvasCommandIntent(typed.argument) };
     case "tray":
@@ -654,6 +658,22 @@ export function slashCommandAppIntent(
     default:
       return undefined;
   }
+}
+
+/** `/layout stage` or `/layout classic` changes the layout; `/layout` alone opens the Settings tab where the choice is. */
+function layoutCommandIntent(argument: string, locale: AppIntentLocale): AppIntentMatch {
+  if (argument === "") return { kind: "intent", intent: { kind: "settings.tab", tab: "experience" } };
+  const words = normaliseIntentText(argument);
+  const shell = SHELL_NAMES.find((name) => SHELL_PHRASES[name].includes(words) || (name === "stage" && words === "orb stage"));
+  if (shell !== undefined) return { kind: "intent", intent: { kind: "shell.select", shell } };
+  const named = argument.slice(0, 60);
+  return {
+    kind: "refused",
+    say:
+      locale === "en"
+        ? `There is no layout "${named}". Layouts: stage, classic. Type /layout stage or /layout classic.`
+        : `Không có bố cục “${named}”. Các bố cục: sân khấu (stage), cổ điển (classic). Gõ /layout stage hoặc /layout classic.`,
+  };
 }
 
 /**
@@ -936,6 +956,46 @@ function findThemeTarget(bareWords: readonly string[], targets: readonly ThemeTa
   });
 }
 
+/** The verbs a layout command opens with, bare. "dùng" is read with its marks instead: bare "dung" is also "stop". */
+const SHELL_VERBS: readonly string[] = ["doi", "chuyen", "bat", "mo", "switch", "change", "use", "go", "turn", "set"];
+
+/** The words that make a sentence about how the app is laid out, rather than about a stage or a classic of anything. */
+const SHELL_NOUNS: readonly string[] = ["bo cuc", "giao dien", "che do", "man hinh", "kieu", "layout", "interface", "view", "shell", "mode", "orb stage"];
+
+const SHELL_PHRASES: Readonly<Record<ShellName, readonly string[]>> = {
+  stage: ["san khau", "stage"],
+  classic: ["co dien", "classic"],
+};
+
+/** Every word a layout command may be made of. A word outside it ("phim", "website") says the sentence is about something else. */
+const SHELL_VOCABULARY: ReadonlySet<string> = new Set([
+  ...SHELL_VERBS,
+  ...[...SHELL_NOUNS, ...SHELL_PHRASES.stage, ...SHELL_PHRASES.classic].flatMap((phrase) => phrase.split(" ")),
+  ..."dung sang qua ve thanh lai cho toi minh giup nhe nha di voi".split(" "),
+  ..."please to the back a me my into on".split(" "),
+]);
+
+const SHELL_COMMAND_MAX_WORDS = 10;
+
+/**
+ * A command that changes the layout, or `undefined` when the sentence is not one.
+ *
+ * It needs a verb, the name of one layout and a word for the layout itself, and nothing outside the vocabulary. A sentence
+ * that only mentions a stage or a classic is left to the rest of the matcher and to the agent, which holds the same
+ * `shell.select` action.
+ */
+function matchShell(text: string): AppIntent | undefined {
+  const spoken = text.toLowerCase().replace(/[.!?,;:]+/g, " ").replace(/\s+/g, " ").trim().split(" ");
+  const bare = normaliseIntentText(text).replace(/[.!?,;:]+/g, " ").replace(/\s+/g, " ").trim().split(" ");
+  if (bare.length > SHELL_COMMAND_MAX_WORDS) return undefined;
+  if (spoken[0] !== "dùng" && !SHELL_VERBS.includes(bare[0] ?? "")) return undefined;
+  if (!containsAny(bare, SHELL_NOUNS) || !bare.every((word) => SHELL_VOCABULARY.has(word))) return undefined;
+  const named = SHELL_NAMES.filter((shell) => containsAny(bare, SHELL_PHRASES[shell]));
+  // Both names in one sentence is a question about the two, not a choice of one.
+  const shell = named.length === 1 ? named[0] : undefined;
+  return shell === undefined ? undefined : { kind: "shell.select", shell };
+}
+
 /**
  * An appearance command, or `undefined` when the sentence is not one.
  *
@@ -976,6 +1036,8 @@ export function matchAppIntent(
     locale?: AppIntentLocale;
   },
 ): AppIntentMatch | undefined {
+  const shell = matchShell(text);
+  if (shell !== undefined) return { kind: "intent", intent: shell };
   const appearance = matchAppearance(text, options?.themeTargets ?? (() => []));
   if (appearance !== undefined) return { kind: "intent", intent: appearance };
   const tray = matchTrayIntent(text, options?.trayItems, options?.locale ?? "vi");
@@ -1115,6 +1177,7 @@ export function recordAppIntentEvent(
     ...(input.intent.family === undefined ? {} : { family: input.intent.family }),
     ...(input.intent.modelAlias === undefined ? {} : { modelAlias: input.intent.modelAlias }),
     ...(input.intent.orbProfile === undefined ? {} : { orbProfile: input.intent.orbProfile }),
+    ...(input.intent.shell === undefined ? {} : { shell: input.intent.shell }),
     ...(input.intent.effectId === undefined ? {} : { effectId: input.intent.effectId }),
     ...(input.intent.noticeId === undefined ? {} : { noticeId: input.intent.noticeId }),
     ...(input.intent.noticeAction === undefined ? {} : { noticeAction: input.intent.noticeAction }),

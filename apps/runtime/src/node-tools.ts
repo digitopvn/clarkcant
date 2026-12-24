@@ -15,6 +15,8 @@ import {
   memoryKindSchema,
   memoryScopeSchema,
   orbProfileSchema,
+  SHELL_NAMES,
+  shellNameSchema,
   sceneItemIdSchema,
   settingsTabSchema,
   type AppIntentDecision,
@@ -457,6 +459,7 @@ const CONTROL_APP_KINDS = [
   "model.select",
   "inbox.open",
   "orb.select",
+  "shell.select",
   "appearance.set-theme",
   "appearance.set-color-scheme",
   "appearance.reset",
@@ -532,6 +535,7 @@ const CONTROL_APP_MISSING_PARAMETER: Partial<Record<string, string>> = {
   "settings.tab": "settings.tab cần tên tab hợp lệ.",
   "model.select": "model.select cần modelAlias của một profile đã cấu hình.",
   "orb.select": `orb.select cần orbProfile là một trong: ${ORB_PROFILE_NAMES.join(", ")}.`,
+  "shell.select": `shell.select cần shell là một trong: ${SHELL_NAMES.join(", ")}.`,
   "appearance.set-theme": "appearance.set-theme cần theme: tên, id hoặc themeRef của một chủ đề đã cài.",
   "canvas.select": "canvas.select cần canvasQuery: các mục cần chọn, như \"tất cả ảnh\" hoặc \"2 đến 5 trừ 3\".",
   "appearance.set-color-scheme": `appearance.set-color-scheme cần colorScheme là một trong: ${COLOR_SCHEMES.join(", ")}.`,
@@ -585,6 +589,7 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
       "(optionally at a tab), open the inbox (what is waiting for the person and the notices from background " +
       "work), return to the current conversation, go to the home screen, start or end voice mode, switch the configured model (cycle to the next one, or select a specific alias), " +
       "or change the Orb's style to one of its named profiles (saved the same way the Settings buttons save it), " +
+      "or change how the app is laid out: the classic conversation column or the stage around the Orb, " +
       "or change the appearance: switch to an installed theme by its name, set light/dark/system, reset to Clark " +
       "Default, or open the list of themes (each saved the same way the Settings controls save it), " +
       "or show the person's canvas: open it, put the result they are looking at on it, go to one thing on it named in " +
@@ -626,6 +631,13 @@ export function createControlAppTool(deps: ControlAppDeps): ToolDefinition {
           description:
             "Required only for kind \"orb.select\": the Orb profile to switch to. \"clark\" is the signature default; " +
             "\"custom\" is the person's own adjustments from Settings.",
+        },
+        shell: {
+          type: "string",
+          enum: [...SHELL_NAMES],
+          description:
+            "Required only for kind \"shell.select\": \"stage\" puts the Orb in the middle with results around it and the " +
+            "chat in a drawer; \"classic\" is the single conversation column.",
         },
         theme: {
           type: "string",
@@ -726,6 +738,7 @@ export function decideControlApp(deps: ControlAppDeps, params: Record<string, un
     ...(kind === "orb.select" && orbProfileSchema.safeParse(params.orbProfile).success
       ? { orbProfile: params.orbProfile }
       : {}),
+    ...(kind === "shell.select" && shellNameSchema.safeParse(params.shell).success ? { shell: params.shell } : {}),
     ...(kind === "appearance.set-color-scheme" && colorSchemeSchema.safeParse(params.colorScheme).success
       ? { colorScheme: params.colorScheme }
       : {}),

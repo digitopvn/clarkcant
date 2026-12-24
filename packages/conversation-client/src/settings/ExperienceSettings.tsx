@@ -6,6 +6,7 @@ import {
   ORB_PHYSICS_BOUNDS,
   ORB_PROFILE_LABELS,
   ORB_PROFILE_NAMES,
+  SHELL_NAMES,
   type OrbProfileName,
 } from "@clarkcant/contracts";
 
@@ -19,6 +20,7 @@ import type { AppearanceState } from "../use-appearance.ts";
 import type { ResolvedColorScheme } from "@clarkcant/contracts";
 import { InlineStatus, RangeField, SegmentedControl, SettingsRow, ToggleSwitch } from "./controls/primitives.tsx";
 import type { PreferencesHandle } from "./controls/use-preferences.ts";
+import { shellLabelKey, showShell, useShownShell } from "../stage/shell-store.ts";
 import { ThemeSettings } from "./ThemeSettings.tsx";
 import { ThemeCustomization } from "./theme-customization.tsx";
 import { useT, useLocaleState } from "../i18n/locale-context.tsx";
@@ -108,6 +110,7 @@ export function ExperienceSettings({
   themeGalleryRequest,
 }: ExperienceSettingsProps): ReactElement {
   const t = useT();
+  const shell = useShownShell();
   const { locale, setLocale } = useLocaleState();
   const LANGUAGE_OPTIONS = [
     { value: "vi", label: t("settings.language.vi") },
@@ -232,6 +235,20 @@ export function ExperienceSettings({
         <InlineStatus status={prefs.status} forKey="experience.colorScheme" />
         <ThemeSettings client={client} prefs={prefs} appearance={appearance} galleryRequest={themeGalleryRequest} />
         <ThemeCustomization prefs={prefs} appearance={appearance} onOrbChange={onOrbChange} />
+      </section>
+
+      <section className="cc-panel-section" data-layout-settings="true">
+        <SettingsRow label={t("stage.layout.label")} description={t("stage.layout.description")}>
+          <SegmentedControl
+            name="shell"
+            label={t("stage.layout.label")}
+            options={SHELL_NAMES.map((value) => ({ value, label: t(shellLabelKey(value)) }))}
+            value={shell}
+            pending={prefs.pending === "experience.shell"}
+            onChange={(value) => prefs.write("experience.shell", value, () => showShell(value))}
+          />
+        </SettingsRow>
+        <InlineStatus status={prefs.status} forKey="experience.shell" />
       </section>
 
       <section className="cc-panel-section">
