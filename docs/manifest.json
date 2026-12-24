@@ -50,8 +50,8 @@
     },
     {
       "path": "examples/README.md",
-      "bytes": 957,
-      "sha256": "97b92d6f524e98f5261e485a00adc1cd5fa6948f0dc6d8255bec5b979da9a4ea"
+      "bytes": 1295,
+      "sha256": "ad4e9ddd0ef029edd0f3a57b60f7e5a55e45faa007cd0469959ca5f793237d55"
     },
     {
       "path": "examples/calendar-widget.json",

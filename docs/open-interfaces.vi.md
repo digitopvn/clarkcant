@@ -217,7 +217,7 @@ công bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các
 | POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` là `{ use: "current" }`, `{ use: "draft", commandId }` hoặc, với tiêu đề hay ghi chú, `{ use: "text", text }`. Chỉ người dùng được gọi route này: các [bề mặt máy](#mcp) bị từ chối với `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT nhận `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. Đây là góc nhìn riêng của một màn hình: nó không làm đổi revision nào, và không màn hình nào khác nhận được. Node giữ 32 góc nhìn dùng gần đây nhất cho mỗi cảnh. |
 | GET | `/workspace/references` | – → `{ references }`, những tham chiếu người dùng đã giữ lại |
-| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
+| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, symbol?, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` khi hiện được phép dùng cho thao tác đó |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; tham chiếu không còn hết hạn |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
@@ -288,8 +288,8 @@ node đó; node chưa ghép đôi là `TARGET_NODE_UNKNOWN`.
 bao lâu, nhạy cảm đến đâu và tối đa được làm gì với nó. `handle` là chuỗi ngẫu nhiên thay cho mã riêng của tài nguyên. Tham
 chiếu có hiệu lực 10 phút nếu không yêu cầu khác, tối đa 24 giờ, và mất khi node khởi động lại; chỉ tham chiếu được người
 dùng giữ lại mới được ghi xuống. Tham chiếu không phải là quyền: mỗi lần dùng, node tra lại tài nguyên, phiên bản và những
-gì đang được phép. Các loại node đọc được là `conversation`, `task`, `background-work`, `widget-instance`, `artifact` và
-`attachment`. Chỉ vào thứ không tồn tại nhận `404 RESOURCE_NOT_FOUND`. Khi dùng một tham chiếu, node từ chối bằng một trong
+gì đang được phép. Các loại node đọc được là `conversation`, `task`, `background-work`, `widget-instance`, `artifact`,
+`attachment` và `code-symbol`. Chỉ vào thứ không tồn tại nhận `404 RESOURCE_NOT_FOUND`. Khi dùng một tham chiếu, node từ chối bằng một trong
 các mã sau:
 
 | Mã | Trạng thái | Ý nghĩa |
@@ -359,6 +359,23 @@ mọi việc như trước, `/canvas` không còn được gợi ý, và câu c�
 | `canvas/canvas-results.ts` | `thingKey` và `CanvasResult`: những gì đặt được lên canvas, mỗi thứ một định danh |
 | `workspace/turn-snapshot.ts` | Những gì trang này đang hiện, dưới dạng `TurnSnapshot`, và bộ nhớ ngắn về nó trong lúc micro đang mở |
 | `lens/lens-numbering.ts` | Những gì được đánh số và theo thứ tự nào |
+
+**Mã nguồn từ trình soạn mã.** Với loại `code-symbol`, `resourceId` là mã của dự án và `symbol` là
+`{ path, name, lines: [đầu, cuối] }`: một tệp nằm trong dự án đó, tên của đoạn mã trong tệp, và nhiều nhất 2.000 dòng đếm
+từ 1. `revision` là bắt buộc, vì số dòng không có nghĩa gì khi không biết đếm trên phiên bản nào: `sha256:` kèm giá trị
+băm của đúng những dòng ấy ở dạng UTF-8, nối bằng ký tự xuống dòng và không có ký tự đó ở cuối, hoặc `commit:` kèm mã
+commit đầy đủ. Node tự đọc tệp, lần nào cũng đọc lại. Dự án phải nằm trong thư mục mà người dùng cho phép, và tệp phải nằm
+trong dự án sau khi đã đi theo các liên kết. Thay đổi ở chỗ khác trong tệp không ảnh hưởng đến tham chiếu. Khi chính những
+dòng đó đổi hoặc dời chỗ thì kết quả là `REFERENCE_STALE`, kể cả ngay lúc tạo; commit không có trong kho mã này thì là
+`REFERENCE_GONE`.
+
+Sau đó "sửa hàm này", "have Claude fix this function" và "mấy hàm này" nói về đoạn mã vừa được chỉ vào gần nhất, hoặc tất
+cả những đoạn mà tham chiếu còn hiệu lực. Clark được cho biết dự án, tệp và các dòng, còn coding agent mà người dùng gọi
+tên nhận đúng những dòng ấy làm một phần đầu vào. Nếu mã đã đổi trong lúc đó, Clark nói rõ và không bắt đầu gì. Những dòng
+có chứa khóa bí mật thì không được đưa cho agent. Khi chưa chỉ vào đâu, câu nói được hiểu như trước.
+[`docs/examples/point-at-code.mjs`](examples/point-at-code.mjs) gửi một tham chiếu như vậy từ shell hoặc từ bất kỳ
+trình soạn mã nào chạy được lệnh: `node docs/examples/point-at-code.mjs src/account.ts 12-30 getUserId`. Chưa có phần mở
+rộng nào cho trình soạn mã.
 
 ### Câu nói đang chỉ vào cái gì
 

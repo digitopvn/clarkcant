@@ -5,6 +5,7 @@ import { resolveAttachmentRefs } from "../attachments.ts";
 import { decideAppIntent, preferredAppIntentLocale } from "../app-intents.ts";
 import { canvasCandidates, canvasNow, canvasOffered } from "../application/canvas-intents.ts";
 import type { NodeServices } from "../services.ts";
+import { CODE_NOTE, codeMeant } from "./code.ts";
 import { captureRefusal, CAPTURES_NOTE, groundSentence, REMARK_NOTE, targetsForClark, TARGETS_NOTE, type GroundingDeps, type TargetMarks } from "./ground.ts";
 import { chosenPictures, PICTURES_NOTE, whichPictures } from "./pictures.ts";
 import { askPictures, dropTargetQuestion, takePictureQuestion, takeTargetQuestion } from "./questions.ts";
@@ -101,6 +102,12 @@ export function meantByTurn(services: Host, input: MeantInput): MeantTurn {
 function meantBeside(services: Host, deps: GroundingDeps, input: MeantInput, beside: { note: string; data: Record<string, unknown> } | undefined): MeantTurn {
   const { conversationId, source } = input;
   const grounded = groundSentence(deps, input);
+  // Nothing on the screen was meant: then it may be what was pointed at in an editor.
+  const code = grounded.kind === "none" ? codeMeant(services.runtime, { conversationId, text: input.text, now: deps.now, locale: deps.locale }) : undefined;
+  if (code !== undefined && "say" in code) return { kind: "say", say: code.say, marks: NOTHING };
+  if (code !== undefined) {
+    return { kind: "data", note: beside ? `${beside.note} ${CODE_NOTE}` : CODE_NOTE, dataAtStart: () => JSON.stringify({ ...beside?.data, code: code.data() }), pointedAt: code.references, marks: NOTHING };
+  }
   if (grounded.kind === "none" && beside) return { kind: "data", note: beside.note, dataAtStart: () => JSON.stringify(beside.data), pointedAt: () => [], marks: NOTHING };
   if (grounded.kind === "none" || grounded.kind === "say") return grounded;
   const { marks } = grounded;

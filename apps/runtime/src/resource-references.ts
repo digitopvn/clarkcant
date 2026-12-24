@@ -22,6 +22,7 @@ import {
   type Database,
 } from "@clarkcant/storage";
 
+import { codePlaceId } from "./code-symbols.ts";
 import type { Runtime } from "./node.ts";
 import { BUILT_IN_RESOURCE_READERS, type ResourceNow, type ResourceReader } from "./resource-readers.ts";
 
@@ -77,6 +78,8 @@ export interface ResourceReferences {
   keep(input: { principalId: string; handle: string; at: Instant }): { ok: true; reference: ResourceReference } | ReferenceRefusal | { ok: false; code: "REFERENCES_FULL"; message: string };
   /** `false`: this node knows no such reference of this person's. Revoking twice is the same as once. */
   revoke(input: { principalId: string; handle: string; at: Instant }): boolean;
+  /** What this person pointed at of one kind and can still be used, newest first. Kept ones are not among them: they are of any age. */
+  recent(input: { principalId: string; kind: string; at: Instant }): ResourceReference[];
   kept(principalId: string): ResourceReference[];
 }
 
@@ -129,9 +132,10 @@ export function createResourceReferences(input: { db: Database; nodeId: string; 
     },
 
     issue({ principalId, request, at }) {
+      const resourceId = request.symbol === undefined ? request.resourceId : codePlaceId({ projectId: request.resourceId, ...request.symbol });
       const reader = readers.get(request.kind);
       if (reader === undefined) return refuse("REFERENCE_KIND_UNSUPPORTED", `this node cannot read a ${request.kind}`);
-      const now = reader({ db, resourceId: request.resourceId, principalId, at });
+      const now = reader({ db, resourceId, principalId, at });
       if (now === undefined || now.operations.length === 0) {
         return { ok: false, code: "RESOURCE_NOT_FOUND", message: "there is nothing here by that id" };
       }
@@ -162,7 +166,7 @@ export function createResourceReferences(input: { db: Database; nodeId: string; 
       memory.set(reference.handle, {
         reference,
         principalId,
-        resourceId: request.resourceId,
+        resourceId,
         conversationId: now.conversationId ?? request.source.conversationId,
         revoked: false,
       });
@@ -209,6 +213,14 @@ export function createResourceReferences(input: { db: Database; nodeId: string; 
       if (memory.has(handle)) memory.set(handle, { ...held, revoked: true });
       else revokeKeptResourceReference(db, handle, at);
       return true;
+    },
+
+    recent({ principalId, kind, at }) {
+      const live = (held: Held): boolean => {
+        const expiresAt = referenceExpiresAt(held.reference);
+        return held.principalId === principalId && held.reference.kind === kind && !held.revoked && (expiresAt === null || Date.parse(expiresAt) > Date.parse(at));
+      };
+      return [...memory.values()].filter(live).map((held) => held.reference).reverse();
     },
 
     kept(principalId) {

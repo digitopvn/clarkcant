@@ -212,7 +212,7 @@ The app's [canvas](#the-canvas) shows the workspace's default scene. These route
 | POST | `/workspace/scenes/{sceneId}/conflicts/{conflictId}/resolve` | `{ v: 1, clientId, commandId, after, expectedRevision, choice }` → `{ conflictId, resolvedRevision, resolvedCursor, revision, delta }`. `choice` is `{ use: "current" }`, `{ use: "draft", commandId }` or, for a title or note, `{ use: "text", text }`. Only the person may call it: [machine surfaces](#mcp) are refused with `403 PERSON_ONLY`. |
 | GET, PUT | `/workspace/scenes/{sceneId}/views/{clientId}` | PUT takes `{ v: 1, camera, zoom, selection, focusItemId, collapsedGroupIds }` → `{ view, savedAt }`. One screen's own view: it changes no revision, and no other screen receives it. The node keeps the 32 used most recently for each scene. |
 | GET | `/workspace/references` | – → `{ references }`, the ones the person kept |
-| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
+| POST | `/workspace/references` | `{ v: 1, clientId, kind, resourceId, source, symbol?, revision?, label?, operations?, ttlMs? }` → `201 { reference, kept }` |
 | POST | `/workspace/references/check` | `{ v: 1, nodeId, handle, revision, operation }` → `{ reference, kept }` when it may be used for that now |
 | POST | `/workspace/references/{handle}/keep` | – → `{ reference, kept: true }`; it no longer expires |
 | DELETE | `/workspace/references/{handle}` | – → `{ handle, revoked: true }` |
@@ -283,7 +283,7 @@ long, how sensitive it is and the most that may be done with it. Its `handle` is
 resource's own id. It lasts 10 minutes unless asked otherwise, at most 24 hours, and is gone with a restart; only one the
 person keeps is written down. A reference is not permission: the node looks up the resource, its version and what is
 allowed each time one is used. The kinds it reads are `conversation`, `task`, `background-work`, `widget-instance`,
-`artifact` and `attachment`. Pointing at something that is not there is `404 RESOURCE_NOT_FOUND`. Using a reference is
+`artifact`, `attachment` and `code-symbol`. Pointing at something that is not there is `404 RESOURCE_NOT_FOUND`. Using a reference is
 refused with one of these:
 
 | Code | Status | Meaning |
@@ -352,6 +352,22 @@ an export needs, so none of them reads the canvas's markup:
 | `canvas/canvas-results.ts` | `thingKey` and `CanvasResult`: what can be put on the canvas, under one identity |
 | `workspace/turn-snapshot.ts` | What this page shows, as a `TurnSnapshot`, and the short memory of it kept while the microphone is on |
 | `lens/lens-numbering.ts` | What gets a number and in which order |
+
+**Code from an editor.** With the kind `code-symbol`, `resourceId` is the project's id and `symbol` is
+`{ path, name, lines: [first, last] }`: a file inside that project, what the code is called there, and at most 2,000
+lines counted from 1. `revision` is required, because a line number means nothing without the version it was counted in:
+`sha256:` with the digest of exactly those lines as UTF-8, joined by a line feed and without one at the end, or `commit:`
+with a whole commit id. The node reads the file itself, each time. The project has to be in a folder the person allows,
+and the file inside the project once links are followed. A change elsewhere in the file leaves the reference as it was.
+When its own lines changed or moved it is `REFERENCE_STALE`, also when it is being made; a commit this repository does not
+have is `REFERENCE_GONE`.
+
+"Sửa hàm này", "have Claude fix this function" and "mấy hàm này" then mean the code pointed at last, or all of it for as
+long as each reference lasts. Clark is told the project, the file and the lines, and a coding agent the person names is
+handed those lines as one of its inputs. When the code changed in between, Clark says so and starts nothing. Lines that
+hold a key are not handed to an agent. With nothing pointed at, the sentence is read as before.
+[`docs/examples/point-at-code.mjs`](examples/point-at-code.mjs) sends one from a shell or from any editor that can
+run a command: `node docs/examples/point-at-code.mjs src/account.ts 12-30 getUserId`. There is no editor extension.
 
 ### What a sentence points at
 

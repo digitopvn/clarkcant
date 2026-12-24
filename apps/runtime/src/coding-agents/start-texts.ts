@@ -40,8 +40,6 @@ interface StartTexts {
   closed: string;
 }
 
-/** The longest text looked through for a password or a key, in the megabytes a person sees. */
-
 const quoted = (labels: readonly string[]): string => labels.map((label) => `“${label}”`).join(", ");
 
 const EN: StartTexts = {
@@ -58,9 +56,9 @@ const EN: StartTexts = {
       case "REFERENCE_NOT_ALLOWED":
         return `“${label}” may not be read for this now, so nothing was started.`;
       case "REFERENCE_GONE":
-        return `“${label}” is no longer on this computer, so nothing was started. Attach it again, then ask again.`;
+        return `“${label}” is no longer on this computer, so nothing was started. Attach it or point at it again, then ask again.`;
       case "REFERENCE_STALE":
-        return `“${label}” changed after you pointed at it, so nothing was started. Look at it again and attach the version you mean.`;
+        return `“${label}” changed after you pointed at it, so nothing was started. Look at it again, then attach it or point at it as it is now.`;
       case "REFERENCE_KIND_UNSUPPORTED":
         return `“${label}” is not a file, a piece of text or a picture, so it cannot be handed to ${agent}. Nothing was started.`;
       case "SECRET":
@@ -108,9 +106,9 @@ const VI: StartTexts = {
       case "REFERENCE_NOT_ALLOWED":
         return `Hiện không được phép đọc “${label}” cho việc này nên chưa bắt đầu gì.`;
       case "REFERENCE_GONE":
-        return `“${label}” không còn trên máy này nên chưa bắt đầu gì. Hãy đính kèm lại rồi yêu cầu lại.`;
+        return `“${label}” không còn trên máy này nên chưa bắt đầu gì. Hãy đính kèm hoặc chỉ lại rồi yêu cầu lại.`;
       case "REFERENCE_STALE":
-        return `“${label}” đã thay đổi sau khi bạn chỉ vào nên chưa bắt đầu gì. Hãy xem lại rồi đính kèm đúng bản bạn muốn.`;
+        return `“${label}” đã thay đổi sau khi bạn chỉ vào nên chưa bắt đầu gì. Hãy xem lại rồi đính kèm hoặc chỉ vào bản hiện tại.`;
       case "REFERENCE_KIND_UNSUPPORTED":
         return `“${label}” không phải tệp, đoạn văn bản hay hình ảnh nên không đưa cho ${agent} được. Chưa bắt đầu gì.`;
       case "SECRET":

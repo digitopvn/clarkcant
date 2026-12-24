@@ -32,6 +32,7 @@ import {
 
 import { sceneContentsOf } from "../application/scene-contents.ts";
 import { widgetPackageState } from "../application/widget-package-state.ts";
+import { withLinesSeen } from "../code-symbols.ts";
 import { checkSceneTarget } from "../resource-readers.ts";
 import { resourceReferencesOf } from "../resource-references.ts";
 import { newId, type NodeServices } from "../services.ts";
@@ -87,7 +88,6 @@ export function handleWorkspaceRoutes(deps: WorkspaceRouteDeps): GatewayResponse
     return openWorkspace(deps);
   }
   if (segments[1] === "scenes" && segments.length >= 3) return sceneRoutes(deps);
-  if (segments[1] === "references") return referenceRoutes(deps);
   return fail(404, "NOT_FOUND", "no such workspace route");
 }
 
@@ -257,8 +257,14 @@ const REFERENCE_STATUS: Record<ResourceRefusalCode | "RESOURCE_NOT_FOUND" | "REF
   REFERENCES_FULL: 409,
 };
 
-function referenceRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
+export interface ReferenceRouteDeps extends WorkspaceRouteDeps {
+  services: Pick<NodeServices, "runtime" | "projects">;
+}
+
+/** Everything under `/workspace/references`. Apart from the rest because what a commit held has to be asked of Git. */
+export async function handleReferenceRoutes(deps: ReferenceRouteDeps): Promise<GatewayResponse | undefined> {
   const { request, segments } = deps;
+  if (segments[0] !== "workspace" || segments[1] !== "references") return undefined;
   const { method } = request;
   const { runtime } = deps.services;
   const principalId = runtime.identity.ownerPrincipalId;
@@ -272,7 +278,9 @@ function referenceRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
     if (method !== "POST") return notAllowed("references are listed with GET and made with POST");
     const body = parseBody(request, resourceReferenceRequestSchema);
     if (!body.ok) return body.response;
-    const issued = references.issue({ principalId, request: body.value, at });
+    const seen = await withLinesSeen(deps.services.projects, body.value);
+    if (seen === undefined) return refused({ code: "REFERENCE_GONE", message: "that commit, or that file in it, is not in this project here" });
+    const issued = references.issue({ principalId, request: seen, at });
     return issued.ok ? json(201, { reference: issued.reference, kept: false }) : refused(issued);
   }
 

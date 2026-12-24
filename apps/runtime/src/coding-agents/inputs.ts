@@ -3,7 +3,7 @@ import { chmodSync, lstatSync, mkdirSync, readdirSync, rmSync, writeFileSync } f
 import { join } from "node:path";
 
 import {
-  CODING_AGENT_INPUTS_MAX, RESOURCE_REFERENCE_LIMITS, instantSchema, sameReference, useOfReference, workspaceClientIdSchema, conversationIdSchema,
+  CODE_SYMBOL_KIND, CODING_AGENT_INPUTS_MAX, RESOURCE_REFERENCE_LIMITS, instantSchema, sameReference, useOfReference, workspaceClientIdSchema, conversationIdSchema,
   type AttachmentRef, type Instant, type ResourceReference, type ResourceRefusalCode,
 } from "@clarkcant/contracts";
 import type { PointedThing } from "@clarkcant/core";
@@ -14,13 +14,14 @@ import { attachmentRefsForMessage, readAttachmentBytes } from "../attachments.ts
 import { blobPathForDigest, readBlob } from "../blobs.ts";
 import { plainName } from "../delegated-inputs.ts";
 import type { Runtime } from "../node.ts";
-import { referenceLabel } from "../resource-readers.ts";
+import { referenceLabel, type ResourceNow } from "../resource-readers.ts";
 import { resourceReferencesOf } from "../resource-references.ts";
 import { lookThroughText } from "../text-pieces.ts";
 import type { CodingAgentWork } from "./task-scope.ts";
 
 /**
- * What a person hands a coding agent along with their words: a file, a piece of text they selected, a picture.
+ * What a person hands a coding agent along with their words: a file, a piece of text they selected, a picture, a function
+ * they pointed at in their editor.
  *
  * It travels as references, never as places on this machine. A call may only take from what the person attached or
  * pointed at in the message being answered. Each reference is resolved when the work is asked for, so a refusal is an
@@ -42,7 +43,7 @@ export interface InputRefusal {
 type NodeRuntime = Pick<Runtime, "db" | "identity" | "dataDir">;
 
 /** The kinds this node can turn into a file for an agent to read. */
-const READABLE = new Set(["attachment", "artifact"]);
+const READABLE = new Set(["attachment", "artifact", CODE_SYMBOL_KIND]);
 /** The message itself is where an attachment was pointed at; it does not say which screen it was written on. */
 const FROM_MESSAGE = workspaceClientIdSchema.parse("client_message");
 
@@ -127,12 +128,12 @@ function attachmentReference(runtime: NodeRuntime, input: {
 }
 
 /** One reference as it stands now. Asked again at every use; the answer is never kept. */
-function lookUp(runtime: NodeRuntime, principalId: string, input: AgentInput, at: Instant): { resourceId: string } | InputRefusal {
+function lookUp(runtime: NodeRuntime, principalId: string, input: AgentInput, at: Instant): { resourceId: string; copy?: ResourceNow["copy"] | undefined } | InputRefusal {
   const { label, kind } = input;
   const found = resourceReferencesOf(runtime).resolve({ principalId, use: useOfReference(input, "read"), at });
   if (!found.ok) return { label, why: found.code };
   if (found.reference.kind !== kind || !READABLE.has(kind)) return { label, why: "REFERENCE_KIND_UNSUPPORTED" };
-  return found.now.sensitivity === "secret" ? { label, why: "SECRET" } : { resourceId: found.resourceId };
+  return found.now.sensitivity === "secret" ? { label, why: "SECRET" } : { resourceId: found.resourceId, copy: found.now.copy };
 }
 
 /** The first of these that may not be handed over now, and why. */
@@ -160,7 +161,8 @@ export function readInputs(
     const { label } = input;
     const found = lookUp(runtime, principalId, input, instantSchema.parse(at));
     if ("why" in found) return { ok: false, refusal: found };
-    const bytes = bytesOf(runtime, principalId, input, found.resourceId);
+    // Code is where it was written, and what was just read there is exactly what was pointed at.
+    const bytes = found.copy ? { name: found.copy.name, content: Buffer.from(found.copy.text) } : bytesOf(runtime, principalId, input, found.resourceId);
     if (bytes === undefined) return { ok: false, refusal: { label, why: "REFERENCE_GONE" } };
     files.push({ label, name: plainName(bytes.name, index), bytes: bytes.content });
   }
