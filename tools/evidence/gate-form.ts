@@ -104,19 +104,32 @@ export function recordOfForm(form: GateForm, build: EvidenceRecord["build"], dev
   };
 }
 
+/** The form as it is written to a file: with the questions, because the file is answered away from the command. */
+export function writtenForm(form: GateForm, gate: Gate): string {
+  const questions = Object.fromEntries(gate.checks.map(({ id, act, see }) => [id, `${act} ${see}`]));
+  const { answers, ...about } = form;
+  return `${JSON.stringify({ ...about, questions, answers }, null, 2)}\n`;
+}
+
+const HEADINGS = {
+  en: { holds: "Holds back", nothing: "nothing in the list", issues: "Issues", ready: "Have ready", first: "Run first", then: "Then", expect: "Expect", write: "Write down" },
+  vi: { holds: "Đang giữ lại", nothing: "không có gì trong danh sách", issues: "Issue", ready: "Cần có", first: "Chạy trước", then: "Rồi làm", expect: "Phải thấy", write: "Ghi lại" },
+} as const;
+
 /** The gate as it is shown before anything is asked. */
-export function gateText(gate: Gate): string {
+export function gateText(gate: Gate, language: keyof typeof HEADINGS = "en"): string {
+  const words = HEADINGS[language];
   const held = heldBackBy(gate.id).map(({ id }) => id).join(", ");
   return [
     `${gate.title} (${gate.id})`,
-    `Holds back: ${held === "" ? "nothing in the list" : held}. Issues: ${gate.issues.map((issue) => `#${String(issue)}`).join(", ")}.`,
+    `${words.holds}: ${held === "" ? words.nothing : held}. ${words.issues}: ${gate.issues.map((issue) => `#${String(issue)}`).join(", ")}.`,
     "",
-    "Have ready:",
+    `${words.ready}:`,
     ...gate.ready.map((line) => `  - ${line}`),
-    ...(gate.command === undefined ? [] : ["", "Run first:", `  ${gate.command}`]),
+    ...(gate.command === undefined ? [] : ["", `${words.first}:`, `  ${gate.command}`]),
     "",
-    "Then:",
-    ...gate.checks.map((check, index) => `  ${String(index + 1)}. ${check.act}\n     ${check.answer === "yes-no" ? "Expect" : "Write down"}: ${check.see}`),
+    `${words.then}:`,
+    ...gate.checks.map((check, index) => `  ${String(index + 1)}. ${check.act}\n     ${check.answer === "yes-no" ? words.expect : words.write}: ${check.see}`),
     "",
   ].join("\n");
 }
