@@ -245,6 +245,22 @@ describe.each(["conversation", "photo"])("%s voice startup", (mode) => {
   });
 });
 
+describe("a connection that breaks", () => {
+  it("offers to start again and says so in the person's language, whether or not anything was heard yet", async () => {
+    for (const listening of [true, false]) {
+      const h = harness();
+      const onError = vi.fn();
+      const onTrouble = vi.fn();
+      const pending = open(h, listening ? {} : { mediaDevices: { getUserMedia: () => new Promise(() => undefined) } as unknown as MediaDevices }, { onError, onTrouble });
+      pending.catch(() => undefined);
+      if (listening) await pending;
+      h.disconnect("error");
+      expect(onTrouble).toHaveBeenCalledWith("ended");
+      expect(onError).toHaveBeenCalledWith(CATALOGS.vi["voice.connectionFailed"]);
+    }
+  });
+});
+
 describe("a session opened before anybody touched the page", () => {
   it("asks for audio again once the microphone is open, instead of waiting for a request the browser left unanswered", async () => {
     const h = harness();
