@@ -374,6 +374,15 @@ describe.skipIf(process.platform === "win32")("one agent reviewing another's cha
       version: 1, binding, headSha: card?.patchReview?.headSha, digest: card?.patchReview?.digest,
     });
     expect(selectedPatchResponseSchema.parse(opened.body).status).toBe("changed");
+
+    // What changed since that review can be read, and it is only that.
+    const since = await node.request("POST", `/tasks/${author}/selected-patch?includeReview=1&sinceReview=${review}`, {
+      version: 1, binding, ...("digest" in diffB && { headSha: diffB.headSha, digest: diffB.digest }),
+    });
+    const compared = selectedPatchResponseSchema.parse(since.body);
+    const changes = "sinceReview" in compared ? compared.sinceReview : undefined;
+    expect(changes).toMatchObject({ status: "available", workId: review, digest: card?.patchReview?.digest });
+    expect(changes?.status === "available" && changes.patch).toMatch(/^-export const getUserId = \(\) => 1;$[^]*^\+export const getUserId = \(\) => 9;$/mu);
   });
 
   it("hands the review itself to the agent that is to act on it, which has seen none of it", async () => {
