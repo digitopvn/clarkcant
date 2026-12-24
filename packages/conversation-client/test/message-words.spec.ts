@@ -36,6 +36,7 @@ const ALLOWED: Readonly<Record<string, string>> = {
   "settings.decision.model.openrouter.note": "names a model exactly as OpenRouter spells it",
   "shell.onboarding.notConnectedExample": "an address to type, letter by letter",
   "blocks.patchReview.usage": "tokens are the unit a model's use is counted in",
+  "artifacts.product": "the title of the Artifact mini-app, the name the owner asked for it by",
 };
 
 /** The words themselves: without what is filled in, `/commands`, and the names of environment variables. */
