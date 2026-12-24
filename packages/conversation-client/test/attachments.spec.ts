@@ -63,6 +63,11 @@ describe("what the composer refuses before any upload", () => {
     const unsupported = clientAccepts({ filename: "chay.exe", mime: "application/x-msdownload", sizeBytes: 10 });
     expect(unsupported).toMatchObject({ ok: false, code: "ATTACHMENT_TYPE_UNSUPPORTED" });
 
+    // A phone's own format has a way on; a program has none.
+    for (const picture of [{ filename: "IMG_1.HEIC", mime: "" }, { filename: "anh.avif", mime: "image/avif" }]) {
+      expect(clientAccepts({ ...picture, sizeBytes: 10 })).toMatchObject({ ok: false, code: "PICTURE_TYPE_UNSUPPORTED" });
+    }
+
     const path = clientAccepts({ filename: "/etc/passwd", mime: "text/plain", sizeBytes: 10 });
     expect(path).toMatchObject({ ok: false, code: "ATTACHMENT_NAME_NOT_ALLOWED" });
 

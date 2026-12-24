@@ -23,13 +23,16 @@ import { usePhotoVoice, type PhotoVoiceClient } from "./use-photo-voice.ts";
 
 type ReadyPhoto = AttachmentChip & { localImage: Blob; attachmentId: string };
 export type LocalPhotoDraft = { id: string; filename: string; localImage: Blob; attachmentId?: never };
+/** The kinds of picture the editor reads. */
+export const opensAsPhoto = (mime: string): boolean => mime === "image/png" || mime === "image/jpeg" || mime === "image/webp";
+
 export function canEditPhoto(chip: AttachmentChip): chip is ReadyPhoto {
-  return chip.state === "ready" && chip.mime === "image/png" && !!chip.localImage && !!chip.attachmentId;
+  return chip.state === "ready" && opensAsPhoto(chip.mime) && !!chip.localImage && !!chip.attachmentId;
 }
 
 /** A photo or a screenshot the editor opens, stored on the node or still waiting in this browser. */
 export function canOpenPhoto(chip: AttachmentChip): chip is ReadyPhoto | (AttachmentChip & LocalPhotoDraft) {
-  if (!chip.localImage || (chip.mime !== "image/png" && chip.mime !== "image/jpeg")) return false;
+  if (!chip.localImage || !opensAsPhoto(chip.mime)) return false;
   return chip.state === "local" ? chip.attachmentId === undefined : chip.state === "ready" && !!chip.attachmentId;
 }
 
@@ -103,14 +106,18 @@ function PhotoDialog({ chip, histories, onClose, voiceClient, service, command, 
     <Modal open onClose={onClose} title={t("photo.title")} width="860px">
       {failed ? <p data-photo-error role="alert">{t(globalThis.isSecureContext === false ? "photo.insecure" : "photo.failed")}</p> :
         opened ? <Adjustments chip={chip} {...opened} histories={histories} command={command} onCrop={onCrop} onClose={onClose}
-          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId && !opened.photo.converted ? service : undefined} /> : <p role="status">{t("photo.read")}</p>}
+          voiceClient={chip.attachmentId ? voiceClient : undefined} service={chip.attachmentId && !opened.photo.converted ? service : undefined}
+          copyFirst={!!chip.attachmentId && !!service && opened.photo.converted === true} /> : <p role="status">{t("photo.read")}</p>}
     </Modal>
   );
 }
 
 function Adjustments({
-  chip, photo, history: opened, restored, histories, voiceClient, service, command, onCrop, onClose,
-}: EditorProps & OpenedPhoto): ReactElement {
+  chip, photo, history: opened, restored, histories, voiceClient, service, copyFirst, command, onCrop, onClose,
+}: EditorProps & OpenedPhoto & {
+  /** An image service would take a copy of this picture, not the picture itself. */
+  copyFirst: boolean;
+}): ReactElement {
   const t = useT();
   const canvas = useRef<HTMLCanvasElement>(null);
   const [history, setHistory] = useState<PhotoHistory>(opened);
@@ -406,6 +413,7 @@ function Adjustments({
                   {t("photo.cancelMark")}
                 </button>
               </div>
+              {copyFirst && <p className="cc-photo-note" data-photo-service="copy-first">{t("photo.service.copyFirst")}</p>}
               {service && (
                 <PhotoServiceOffer client={service.client} service={offered} filename={chip.filename} version={versionName(history.current)}
                   width={width} height={height} blocked={before || !!limit || !validRemoval(source, mark)}

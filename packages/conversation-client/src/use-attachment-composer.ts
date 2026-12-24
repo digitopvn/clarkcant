@@ -5,6 +5,7 @@ import {
   attachmentReducer,
   clientAccepts,
   nameForPastedFile,
+  PICTURE_TYPE_UNSUPPORTED,
   toBase64,
   type AttachmentChip,
   type ChipSource,
@@ -27,7 +28,8 @@ function failureOf(cause: unknown): Failure {
 const NOT_READ_BACK = "CARRY_NOT_READ_BACK";
 
 /** The node's refusals, each said in the person's language: the node's and the client's own sentences are English. */
-const REFUSAL_KEYS: Readonly<Record<AttachmentRefusalCode, MessageKey>> = {
+const REFUSAL_KEYS: Readonly<Record<AttachmentRefusalCode | typeof PICTURE_TYPE_UNSUPPORTED, MessageKey>> = {
+  [PICTURE_TYPE_UNSUPPORTED]: "shell.attachment.refused.pictureType",
   ATTACHMENT_NAME_NOT_ALLOWED: "shell.attachment.refused.name",
   ATTACHMENT_TYPE_UNSUPPORTED: "shell.attachment.refused.typeUnsupported",
   ATTACHMENT_TYPE_MISMATCH: "shell.attachment.refused.typeMismatch",
@@ -38,7 +40,7 @@ const REFUSAL_KEYS: Readonly<Record<AttachmentRefusalCode, MessageKey>> = {
 /** A refusal in the person's language, or nothing for a failure that is not one of the known ones. */
 function refusalWords(code: string | undefined, t: (key: MessageKey) => string): string | undefined {
   if (code === undefined || !Object.hasOwn(REFUSAL_KEYS, code)) return undefined;
-  return t(REFUSAL_KEYS[code as AttachmentRefusalCode]).replace("{max}", String(ATTACHMENT_LIMITS.maxBytes / 1_048_576));
+  return t(REFUSAL_KEYS[code as keyof typeof REFUSAL_KEYS]).replace("{max}", String(ATTACHMENT_LIMITS.maxBytes / 1_048_576));
 }
 
 /** An ordered selection can require a fresh grant for its last file after earlier uploads finish. */
