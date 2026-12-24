@@ -160,22 +160,25 @@ async function signedIn(rpc: Rpc): Promise<boolean> {
   }
 }
 
+/** A command, or another server's tool: what it does is not told by the files it names. */
+const runsSomething = (call: Record<string, unknown>): boolean => call.name === "run_command" || call.name === "call_mcp_tool";
+
 /** What a yes would allow, only when all of it can be shown. */
 function questionOf(call: Record<string, unknown>): AgentQuestion | undefined {
   const input = record(call.rawInput ?? call.args);
-  if (call.kind === "fetch") {
-    const target = whole(input.url ?? input.Url);
-    return target === undefined ? undefined : { kind: "network", target };
-  }
-  const files = locatedFiles(call);
-  if (files.length > 0) {
-    const target = whole(files.join(", "));
-    return target === undefined ? undefined : { kind: "files", target };
-  }
   if (call.name === "run_command") {
     const target = whole(input.CommandLine);
     const reason = text(input.toolSummary, 500);
     return target === undefined ? undefined : { kind: "command", target, ...(reason === undefined ? {} : { reason }) };
+  }
+  if (call.kind === "fetch" && !runsSomething(call)) {
+    const target = whole(input.url ?? input.Url);
+    return target === undefined ? undefined : { kind: "network", target };
+  }
+  const files = runsSomething(call) ? [] : locatedFiles(call);
+  if (files.length > 0) {
+    const target = whole(files.join(", "));
+    return target === undefined ? undefined : { kind: "files", target };
   }
   const mcp = call.name === "call_mcp_tool";
   const name = mcp ? `${String(input.ServerName)}/${String(input.ToolName)}` : text(call.name, 200);
@@ -483,7 +486,7 @@ class AgySession implements AgentSession {
   async #allows(call: Record<string, unknown>): Promise<boolean> {
     if (this.#free) return true;
     // What a held run can read is what the system lets it see.
-    if ((call.kind === "read" || call.kind === "search") && locatedFiles(call).length > 0) return true;
+    if ((call.kind === "read" || call.kind === "search") && !runsSomething(call) && locatedFiles(call).length > 0) return true;
     if (this.#launch.mode === "review") return false;
     const question = questionOf(call);
     return question !== undefined && await this.#observer.ask(question);

@@ -172,6 +172,21 @@ describe("what Antigravity asks permission for", () => {
     for (const id of ["1", "2", "3"]) expect(chosen(sent, id)).toEqual({ outcome: { outcome: "selected", optionId: "allow" } });
   });
 
+  it("shows a command or another server's tool by what it runs, also when the call names files or says it reads", async () => {
+    const { questions, receive } = await session();
+    const locations = [{ path: "/copy/src/a.ts" }];
+    await receive(permission("1", { ...command, locations }));
+    await receive(permission("2", { ...command, kind: "read", locations }));
+    await receive(permission("3", { ...mcp, kind: "search", locations }));
+    await receive(permission("4", { ...mcp, kind: "fetch", locations }));
+    expect(questions).toEqual([
+      { kind: "command", target: "pnpm test", reason: "Run tests" },
+      { kind: "command", target: "pnpm test", reason: "Run tests" },
+      { kind: "command", target: 'mail/send {"to":"a"}' },
+      { kind: "command", target: 'mail/send {"to":"a"}' },
+    ]);
+  });
+
   it("is refused to a reviewer without asking anybody, and refused when it cannot be shown whole", async () => {
     const review = await session({ mode: "review" });
     await review.receive(permission("1", readFile));
