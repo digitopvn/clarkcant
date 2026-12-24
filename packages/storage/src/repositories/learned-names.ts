@@ -127,14 +127,18 @@ export function listLearnedNames(db: Database, principalId: string, now: string)
   ).map(toLearnedName);
 }
 
-/** What a spelling can stand for in one conversation: the names kept everywhere, and the ones of this conversation. */
-export function learnedNamesFor(db: Database, principalId: string, conversationId: string, now: string): LearnedNameRow[] {
+/**
+ * The spellings that count in one conversation only. This is asked for every sentence that is said or typed, so it is
+ * read by the conversation: names kept for the whole device and those of other conversations are never looked at. The
+ * plus keeps the principal, whom every name has, from being taken as the way in.
+ */
+export function learnedNamesOf(db: Database, principalId: string, conversationId: string, now: string): LearnedNameRow[] {
   return allRows<Row>(
     db,
     `SELECT * FROM learned_names
-      WHERE principal_id = ? AND (scope = 'node' OR conversation_id = ?) AND (expires_at IS NULL OR expires_at > ?)`,
-    principalId,
+      WHERE conversation_id = ? AND +principal_id = ? AND scope = 'conversation' AND (expires_at IS NULL OR expires_at > ?)`,
     conversationId,
+    principalId,
     now,
   ).map(toLearnedName);
 }

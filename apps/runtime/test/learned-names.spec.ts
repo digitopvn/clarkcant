@@ -496,6 +496,61 @@ describe("how often a spelling is put right, and how fast", () => {
     expect(p95).toBeLessThan(30);
   });
 
+  it("looks only at the names of the conversation it is in, however many are kept elsewhere", () => {
+    const { db } = services.runtime;
+    const projectId = repository("clarkcant");
+    for (const heard of ["Clark Can", "Klark Kant"]) {
+      expect(writeName(deps(), { heard, projectId, scope: "conversation", conversationId: here, origin: "typed" }).ok).toBe(true);
+    }
+    const [kept] = allRows<Record<string, unknown>>(db, "SELECT * FROM learned_names LIMIT 1");
+    const columns = Object.keys(kept!);
+    const copy = db.prepare(`INSERT INTO learned_names (${columns.join(", ")}) VALUES (${columns.map(() => "?").join(", ")})`);
+    transaction(db, () => {
+      for (let index = 0; index < 600; index += 1) {
+        const other = { ...kept, name_id: `name_kept_${String(index)}`, heard: `tên số ${String(index)}`, heard_key: `ten so ${String(index)}` };
+        // Names kept for the whole device and names that count only there, all of them from another conversation.
+        const row: Record<string, unknown> = { ...other, scope: index % 2 === 0 ? "node" : "conversation", conversation_id: elsewhere };
+        copy.run(...columns.map((name) => row[name] as string | number | null));
+      }
+    });
+
+    // What the lookup really asks of the database, with the values it asks it with.
+    const asked: { sql: string; values: unknown[] }[] = [];
+    const prepare = db.prepare.bind(db);
+    const watched = new Proxy(db, {
+      get(target, name) {
+        if (name !== "prepare") {
+          const value: unknown = Reflect.get(target, name, target);
+          return typeof value === "function" ? (value as (...values: unknown[]) => unknown).bind(target) : value;
+        }
+        return (sql: string) => {
+          const statement = prepare(sql);
+          return new Proxy(statement, {
+            get(of, member) {
+              const value: unknown = Reflect.get(of, member, of);
+              if (typeof value !== "function") return value;
+              return (...values: unknown[]) => {
+                asked.push({ sql, values });
+                return (value as (...values: unknown[]) => unknown).apply(of, values);
+              };
+            },
+          });
+        };
+      },
+    });
+    const watching = { ...deps(), projects: { ...deps().projects, db: watched } };
+    expect(correctHeardName(watching, here, "Tìm dự án Clark Can")).toBe("Tìm dự án clarkcant");
+
+    const lookups = asked.filter(({ sql }) => /FROM learned_names/u.test(sql));
+    expect(lookups).toHaveLength(1);
+    const [{ sql, values }] = lookups as [{ sql: string; values: (string | number)[] }];
+    // Two rows are read, not two chosen out of six hundred: the way in is the conversation.
+    expect(prepare(sql).all(...values)).toHaveLength(2);
+    expect(prepare(`EXPLAIN QUERY PLAN ${sql}`).all(...values).map((step) => step["detail"])).toEqual([
+      "SEARCH learned_names USING INDEX idx_learned_names_conversation (conversation_id=?)",
+    ]);
+  });
+
   it("does not rewrite an alias that already finds its project by itself", () => {
     const projectId = repository("clarkcant");
     const project = getProject(services.runtime.db, projectId)!;

@@ -60,6 +60,8 @@ export const SCENARIOS: readonly Scenario[] = [
       chromium("apps/web/e2e/orb-quiet.spec.ts",
         "a microphone that is not allowed is said with one next step on the Orb, and typing goes on",
         "without a voice provider the Orb says so, asks for the key there, and typing goes on"),
+      fixture("apps/runtime/test/isolation-question.spec.ts",
+        "asks nothing when it starts, is opened and answers, and one thing once when the first command needs it"),
     ],
     openGates: ["people", "windows"],
   },
