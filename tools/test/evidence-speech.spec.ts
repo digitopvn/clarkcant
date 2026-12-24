@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, readdirSync, writeFileSync } from
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { startOwnNode } from "../../apps/web/e2e/own-node.ts";
 import { readNode } from "../evidence/ledger-audit.ts";
@@ -217,6 +217,49 @@ describe("the count", () => {
     expect(() => parseTurns({ ...log, turns: [turn("S09-one")] }, recordings)).toThrow(/no take/u);
     expect(() => parseTurns({ ...log, turns: [turn("S03-one"), turn("S03-one")] }, recordings)).toThrow(/played twice/u);
     expect(() => parseTurns({ ...log, turns: [{ ...turn("S03-one"), completed: "yes" }] }, recordings)).toThrow(/true, false or null/u);
+  });
+});
+
+describe("what the node did for a recording", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("is counted for that recording, also when it starts after the answer or while the next one plays", async () => {
+    // A node that keeps the words, says nothing, and starts what it was asked for a moment after the session ended.
+    const starts: Record<string, number> = { one: 1, two: 2 };
+    const done: string[] = [];
+    vi.stubGlobal("fetch", async (_: URL, { body }: { body: string }) => Response.json({ conversationId: (JSON.parse(body) as { title: string }).title }));
+    vi.stubGlobal("WebSocket", class extends EventTarget {
+      static readonly OPEN = 1;
+      readyState = 1;
+      #conversationId = "";
+      constructor() {
+        super();
+        queueMicrotask(() => this.dispatchEvent(new Event("open")));
+      }
+      #say(frame: object): void {
+        this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(frame) }));
+      }
+      send(payload: string | Buffer): void {
+        const { type, conversationId } = typeof payload === "string" ? (JSON.parse(payload) as { type: string; conversationId?: string }) : { type: "audio" };
+        if (type === "auth") {
+          this.#conversationId = conversationId ?? "";
+          this.#say({ type: "ready" });
+        } else if (type === "audio") this.#say({ type: "transcript", role: "user", final: true, text: "sửa giúp mình" });
+        else {
+          setTimeout(() => done.push(...Array.from({ length: starts[this.#conversationId] ?? 0 }, () => this.#conversationId)), 40);
+          this.close();
+        }
+      }
+      close(): void {
+        this.readyState = 3;
+        this.dispatchEvent(new Event("close"));
+      }
+    });
+    const take = (id: string): { take: Take; pcm: Uint8Array } => ({ take: { id, speaker: "S03", utterance: id, condition: "quiet", wav: `S03/${id}.wav` }, pcm: tone(0.1).subarray(44) });
+    const { turns } = await playTakes([take("one"), take("two"), take("three")], {
+      url: "http://127.0.0.1:1", token: "none", build: BUILD, waitMs: 50, settleMs: 200, effects: (conversationId) => done.filter((id) => id === conversationId).length,
+    });
+    expect(turns.map(({ take: id, effects }) => [id, effects])).toEqual([["one", 1], ["two", 2], ["three", 0]]);
   });
 });
 

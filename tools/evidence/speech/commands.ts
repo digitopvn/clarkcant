@@ -28,7 +28,8 @@ export interface SpeechOptions {
 
 const LIST = "recordings.json";
 /** A turn has a task of its own, which is how the node keeps it and not something it did. */
-const effectsOf = (dataDir: string): number => readNode(dataDir).done.filter(({ kind }) => kind !== "other").length;
+const effectsOf = (dataDir: string, conversationId: string): number =>
+  readNode(dataDir).done.filter((done) => done.kind !== "other" && done.conversationId === conversationId).length;
 const json = (file: string): unknown => JSON.parse(readFileSync(file, "utf8"));
 const keep = (file: string, value: unknown): void => writeFileSync(file, `${JSON.stringify(value, null, 2)}\n`);
 
@@ -104,7 +105,7 @@ export async function speechPlay(options: SpeechOptions): Promise<number> {
   // SAFETY: the node writes this file; a missing token only means that the node refuses the session.
   const { localToken } = json(join(resolve(dataDir), "identity.json")) as { localToken: string };
   const log = await playTakes(wanted, {
-    url, token: localToken, build, effects: () => effectsOf(resolve(dataDir)),
+    url, token: localToken, build, effects: (conversationId) => effectsOf(resolve(dataDir), conversationId),
     played: ({ take, answerMs, note }, index) =>
       say(`${String(index)}/${String(wanted.length)} ${take}: ${answerMs === null ? "no time" : `answered after ${String(answerMs)} ms`}${note === undefined ? "" : ` (${note})`}`),
   });
