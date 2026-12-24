@@ -438,6 +438,9 @@ export function MiniAppSurface(props: MiniAppSurfaceProps): ReactElement {
       // A sibling may change or clear a linked selection. Keep unrelated local state such as a map's camera.
       ...("selectedId" in fed ? { selectedId: fed.selectedId } : {}),
       ...("selectedIndex" in fed ? { selectedIndex: fed.selectedIndex, linkedPicture: true } : {}),
+      // A control shows what the surface holds, which another screen may have changed since this one was used.
+      ...("value" in fed ? { value: fed.value } : {}),
+      ...(section.slot === "search" && "query" in fed ? { query: fed.query } : {}),
     };
 
     return (
