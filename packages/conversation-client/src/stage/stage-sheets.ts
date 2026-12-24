@@ -5,6 +5,7 @@
 import { stageStylesheet } from "@clarkcant/design-tokens";
 
 import { readAppearanceSnapshot, subscribeToAppearanceSnapshot } from "../appearance.ts";
+import { EDITOR_WINDOW_CSS } from "./editor-window-styles.ts";
 import { STAGE_CSS } from "./stage-styles.ts";
 
 /** A sheet of our own: constructed where the engine allows it, since the desktop's policy refuses a script-made `<style>`. */
@@ -28,7 +29,7 @@ let writePalette: ((css: string) => void) | undefined;
 export function installStageLayout(): void {
   if (writeLayout !== undefined) return;
   writeLayout = createSheet();
-  writeLayout(STAGE_CSS);
+  writeLayout(STAGE_CSS + EDITOR_WINDOW_CSS);
 }
 
 function drawPalette(codeFontChosen: boolean): void {

@@ -1,0 +1,31 @@
+{
+  "name": "@clarkcant/studio",
+  "version": "1.0.0",
+  "description": "Studio: a ClarkCant design canvas and slide deck, saved as versions on your own node.",
+  "license": "Apache-2.0",
+  "type": "module",
+  "keywords": [
+    "clarkcant",
+    "clarkcant-widget"
+  ],
+  "homepage": "https://github.com/digitopvn/clarkcant/tree/main/examples/reference-apps/studio",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/digitopvn/clarkcant.git",
+    "directory": "examples/reference-apps/studio"
+  },
+  "bugs": {
+    "url": "https://github.com/digitopvn/clarkcant/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "files": [
+    "clarkcant.json",
+    "widgets/",
+    "fixtures/compact.json",
+    "fixtures/default.json",
+    "fixtures/empty.json",
+    "fixtures/error.json"
+  ]
+}

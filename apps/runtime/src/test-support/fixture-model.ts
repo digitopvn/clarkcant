@@ -90,6 +90,7 @@ import { createTaskBrowserBroker, taskProfileDir } from "../task-browser.ts";
 import { buildViewCatalog } from "../view-catalog.ts";
 import { conversationUiContext } from "../widget-semantic.ts";
 import { scriptArtifactDocs } from "./fixture-artifact-docs.ts";
+import { scriptStudio } from "./fixture-studio.ts";
 import { OFFERED_BINDING_KEY, conversationOfferedActions, createPerformWidgetActionTool, createPlaceWidgetTool } from "../widget-perform-tool.ts";
 
 /** The job capability the reference image generator's button calls. */
@@ -2191,7 +2192,7 @@ export function createModelComposer(deps: FixtureModelDeps): FixtureCompose {
      * disagreed with the file would describe a widget nothing can serve.
      */
     // The document and spreadsheet editors' scripted turns live beside this file.
-    const scripted = await scriptArtifactDocs(deps, input);
+    const scripted = (await scriptArtifactDocs(deps, input)) ?? (await scriptStudio(deps, input));
     if (scripted !== undefined) return scripted;
 
     /*

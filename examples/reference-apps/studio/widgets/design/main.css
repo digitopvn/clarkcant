@@ -1,0 +1,45 @@
+#root { position: relative; display: flex; flex-direction: column; height: 600px; }
+#root[data-presenting] { height: auto; }
+.work { flex: 1; min-height: 0; display: grid; grid-template-columns: 52px minmax(0, 1fr) 232px; }
+.tools { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px; border-right: 1px solid var(--st-line); overflow-y: auto; }
+.tools button { width: 36px; padding: 0; border-color: transparent; flex: none; }
+.stage { position: relative; min-width: 0; min-height: 0; background: var(--st-canvas) radial-gradient(var(--st-line) 1px, transparent 1px) 0 0 / 18px 18px; }
+.viewport { position: absolute; inset: 0; overflow: auto; }
+.world { position: relative; min-width: 100%; min-height: 100%; touch-action: none; }
+.pages, .zoom { position: absolute; z-index: 3; display: flex; align-items: center; gap: 4px; max-width: calc(100% - 20px); overflow-x: auto; padding: 3px; border: 1px solid var(--st-line); border-radius: 11px; background: var(--st-surface); }
+.pages { left: 10px; top: 10px; }
+.zoom { left: 10px; bottom: 10px; }
+.pages button, .zoom button { border-color: transparent; min-width: 32px; white-space: nowrap; }
+.zoom output { min-width: 40px; text-align: center; font-variant-numeric: tabular-nums; }
+.empty { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; color: var(--st-muted); }
+.frame { position: absolute; }
+.frame-name { position: absolute; left: 0; bottom: 100%; margin-bottom: 4px; min-height: 24px; padding: 0 4px; border: 0; color: var(--st-muted); font-size: 12px; white-space: nowrap; }
+.frame-name[aria-pressed="true"] { background: transparent; color: var(--st-text); font-weight: 700; }
+.body { position: relative; overflow: hidden; border-radius: 14px; border: 1px solid var(--st-line); }
+.inner { position: absolute; left: 0; top: 0; transform-origin: top left; }
+.layer { position: absolute; overflow: hidden; white-space: pre-wrap; overflow-wrap: break-word; line-height: 1.25; }
+.layer.button { display: flex; align-items: center; justify-content: center; text-align: center; }
+.frame[data-drawing] .body { border: 1px dashed var(--st-focus); }
+.drawing { position: absolute; left: 6px; right: 6px; bottom: 6px; display: grid; gap: 4px; padding: 6px 8px; border-radius: 9px; background: var(--st-surface); color: var(--st-text); font-size: 11px; }
+.drawing progress { width: 100%; height: 4px; accent-color: var(--st-focus); }
+button.pin { position: absolute; min-width: 24px; min-height: 24px; padding: 0; transform: translate(-50%, -50%); border: 0; border-radius: 50% 50% 50% 4px; background: #ffd86b; color: #16141f; font-size: 11px; font-weight: 800; }
+button.pin:hover:not(:disabled) { background: #ffe79c; }
+.selection { position: absolute; z-index: 2; border: 1.5px solid var(--st-focus); pointer-events: none; }
+.handle { position: absolute; right: -6px; bottom: -6px; width: 12px; height: 12px; border: 1.5px solid var(--st-focus); border-radius: 3px; background: #fff; pointer-events: auto; cursor: nwse-resize; }
+.dimensions { position: absolute; left: 50%; top: 100%; transform: translate(-50%, 6px); padding: 1px 6px; border-radius: 5px; background: var(--st-focus); color: #fff; font-size: 10px; white-space: nowrap; }
+.panel { display: flex; flex-direction: column; gap: 10px; padding: 12px; border-left: 1px solid var(--st-line); overflow-y: auto; }
+.panel > * { flex: none; }
+.grid { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.swatches, .variants { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.swatches > span, .variants > span { flex-basis: 100%; }
+.swatches button { width: 28px; min-height: 28px; padding: 0; border-radius: 7px; }
+.swatches button[aria-pressed="true"] { border: 2px solid var(--st-focus); }
+.variants button { width: 48px; height: 64px; color: #fff; text-shadow: 0 0 3px #000; }
+.variants button[aria-pressed="true"] { border: 2px solid var(--st-focus); }
+.comment { display: grid; gap: 4px; padding: 8px; border: 1px solid var(--st-line); border-radius: 10px; }
+.comment .who { color: var(--st-muted); font-size: 11px; }
+@media (max-width: 720px) {
+  #root { height: auto; }
+  .work { grid-template-columns: 48px minmax(0, 1fr); grid-template-rows: 420px auto; }
+  .panel { grid-column: 1 / -1; border-left: 0; border-top: 1px solid var(--st-line); }
+}

@@ -1,0 +1,40 @@
+{
+  "schemaVersion": 2,
+  "id": "com.clarkcant.reference.studio",
+  "version": "1.0.0",
+  "displayName": "Design canvas and slides",
+  "description": "A design canvas with frames, variants and pinned comments, and a slide deck you can present, both saved as versions on the node.",
+  "hostApi": {
+    "min": 1,
+    "max": 1
+  },
+  "facets": [
+    {
+      "kind": "ui",
+      "id": "com.clarkcant.reference.studio.design@1",
+      "entry": "widgets/design/index.html",
+      "definition": "widgets/design/widget.json",
+      "isolation": "isolated-ui"
+    }
+  ],
+  "requestedCapabilities": [],
+  "permissions": {
+    "networkOrigins": [],
+    "filesystem": [],
+    "microphone": false,
+    "camera": false,
+    "lifecycleScripts": []
+  },
+  "platforms": [
+    "darwin-arm64",
+    "linux-x64",
+    "win32-x64",
+    "web"
+  ],
+  "publisher": {
+    "id": "clarkcant",
+    "sourceUrl": "https://github.com/digitopvn/clarkcant/tree/main/examples/reference-apps/studio",
+    "license": "Apache-2.0"
+  },
+  "dependencies": []
+}

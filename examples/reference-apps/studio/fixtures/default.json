@@ -1,0 +1,10 @@
+{
+  "title": "Onboarding",
+  "locale": "vi",
+  "frames": [
+    {
+      "name": "Màn chào",
+      "layers": [{ "type": "text", "x": 24, "y": 400, "w": 340, "h": 32, "text": "Chào bạn" }]
+    }
+  ]
+}

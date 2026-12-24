@@ -1,0 +1,71 @@
+/* Shared by the studio editors. The host's colour tokens replace these fallbacks. */
+:root {
+  --st-canvas: #07080c;
+  --st-surface: #12151e;
+  --st-field: #1a1e29;
+  --st-text: #f5f4ff;
+  --st-muted: #9aa0b4;
+  --st-line: #2a2f3d;
+  --st-accent: #e4dbff;
+  --st-on-accent: #0b0920;
+  --st-focus: #8e6cff;
+  --st-warning: #ffd86b;
+  font-family: "Plus Jakarta Sans", system-ui, sans-serif;
+}
+:root[data-scheme="light"] {
+  --st-canvas: #f4f3f8;
+  --st-surface: #ffffff;
+  --st-field: #eeecf4;
+  --st-text: #16141f;
+  --st-muted: #5f5b72;
+  --st-line: #dcd8e8;
+  --st-accent: #3d2a8c;
+  --st-on-accent: #ffffff;
+  --st-focus: #5b3fd0;
+  --st-warning: #8a5a00;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; background: var(--st-surface); color: var(--st-text); font-size: 13px; }
+button, input, textarea, select { font: inherit; color: inherit; }
+button {
+  min-height: 32px;
+  padding: 0 10px;
+  border: 1px solid var(--st-line);
+  border-radius: 9px;
+  background: transparent;
+  cursor: pointer;
+}
+button:hover:not(:disabled) { background: var(--st-field); }
+button:disabled { opacity: 0.45; cursor: default; }
+button[aria-pressed="true"] { background: var(--st-accent); border-color: var(--st-accent); color: var(--st-on-accent); }
+button.danger { color: var(--st-warning); }
+:focus-visible { outline: 2px solid var(--st-focus); outline-offset: 2px; }
+input, textarea, select {
+  width: 100%;
+  min-height: 32px;
+  padding: 4px 8px;
+  border: 1px solid var(--st-line);
+  border-radius: 8px;
+  background: var(--st-field);
+}
+textarea { resize: vertical; }
+h1 { margin: 0; font-size: 15px; }
+h2 { margin: 0; font-size: 13px; }
+p { margin: 0; }
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 12px; border-bottom: 1px solid var(--st-line); }
+.title { flex: 1; min-width: 180px; }
+.meta, .hint { color: var(--st-muted); font-size: 12px; }
+.toolbar { display: flex; flex-wrap: wrap; gap: 6px; }
+.status { min-height: 0; padding: 0 12px; color: var(--st-muted); font-size: 12px; }
+.status:not(:empty) { padding-block: 4px; }
+.status[data-canvas-status="refused"], .status[data-canvas-status="conflict"],
+.status[data-deck-status="refused"], .status[data-deck-status="conflict"] { color: var(--st-warning); }
+.field { display: grid; gap: 3px; min-width: 0; }
+.field > span, .swatches > span, .variants > span { color: var(--st-muted); font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+/* Presenting takes the editor's place, at a height of its own, so the frame the host sizes stays one screen. */
+.present { height: 560px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 12px; background: var(--st-canvas); }
+.present[hidden] { display: none; }
+#root[data-presenting] > :not(.present) { display: none; }
+.present-bar { display: flex; align-items: center; gap: 8px; }
+@media (pointer: coarse) { button, input, select { min-height: 44px; } }
+@media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
