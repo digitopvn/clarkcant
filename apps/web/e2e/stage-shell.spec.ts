@@ -173,3 +173,99 @@ test("a spoken command picks the stage", async ({ page, request }) => {
   await page.locator('[data-voice-open="true"][type="button"]').click();
   await expect(shell(page)).toHaveAttribute("data-experience", "stage", { timeout: 15_000 });
 });
+
+/** Composes a table through the production pipeline. */
+const REPORT = "báo cáo doanh thu";
+const REPORT_TITLE = "Doanh thu theo tỉnh";
+
+test("on a wide window a result is a card beside the Orb, and the open chat points at it", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  await say(page, REPORT);
+
+  const card = page.locator("[data-stage-result]");
+  const inTranscript = page.locator(".cc-timeline .cc-card-title", { hasText: REPORT_TITLE });
+  await expect(card).toContainText(REPORT_TITLE, { timeout: 20_000 });
+  await expect(page.locator("[data-stage-links] path")).toHaveCount(1);
+  const orb = (await page.locator(".cc-onstage-orb").boundingBox())!;
+  const box = (await card.boundingBox())!;
+  expect(box.x + box.width).toBeLessThanOrEqual(orb.x);
+  expect(box.y).toBeLessThan(orb.y + orb.height);
+  // The card is drawn once, not also where the transcript would have it.
+  await expect(inTranscript).toHaveCount(0);
+
+  await page.locator("[data-stage-chat-toggle]").click();
+  const reference = page.locator("[data-stage-ref]");
+  await expect(reference).toContainText(REPORT_TITLE);
+  await reference.click();
+  await expect(card).toBeFocused();
+  await page.locator("[data-stage-chat-close]").click();
+  await expect(card).toBeVisible();
+
+  // With no room beside the Orb the same card is in the transcript again.
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(card).toHaveCount(0);
+  await expect(inTranscript).toBeVisible();
+});
+
+test("the turn's steps are chips, and its cards stay through an approval", async ({ page, request }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await chooseLayout(request, "stage");
+  await openApp(page);
+
+  await say(page, "chạy lệnh thử");
+  const card = page.locator("[data-stage-result]");
+  await card.getByRole("button", { name: "Duyệt và chạy" }).click({ timeout: 20_000 });
+  const step = page.locator("[data-stage-steps] [data-step-status='done']");
+  await expect(step).toHaveCount(1, { timeout: 20_000 });
+  await expect(step).toContainText(/\d+\s?(ms|giây)/);
+  // The node carried the turn on by itself: it is still the turn the person asked for.
+  await expect(card).toContainText("đã duyệt");
+  await expect(page.locator('[data-role="user"]')).toContainText("chạy lệnh thử");
+
+  await step.click();
+  await expect(shell(page)).toHaveAttribute("data-stage-chat", "open");
+});
+
+test("the microphone leads the command bar, and the library opens from the header", async ({ page, request }) => {
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  const microphone = (await page.locator('.cc-composer [data-voice-open="true"]').boundingBox())!;
+  const field = (await page.locator("[data-composer]").boundingBox())!;
+  expect(microphone.x + microphone.width).toBeLessThanOrEqual(field.x);
+
+  const library = page.locator("[data-stage-library]");
+  await library.click();
+  await expect(page.locator("[data-artifact-library]")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.locator("[data-artifact-library]")).toBeHidden();
+  await expect(library).toBeFocused();
+});
+
+test("talking keeps the stage in view, and the Orb shows listening and muted", async ({ page, request }) => {
+  await chooseLayout(request, "stage");
+  await openApp(page);
+  await page.locator('.cc-composer [data-voice-open="true"]').click();
+
+  const bar = page.locator('.cc-voice-scrim[data-voice-collapsed="true"]');
+  // Another journey's conversation may still hold the voice session; take it over if so.
+  const elsewhere = page.getByRole("button", { name: "Nói tiếp ở đây" });
+  await expect(bar.or(elsewhere).first()).toBeVisible({ timeout: 15_000 });
+  if (await elsewhere.isVisible()) await elsewhere.click();
+  await expect(bar).toBeVisible();
+
+  const orb = page.locator(".cc-onstage-orb");
+  const aura = orb.locator("[data-orb-aura]");
+  await expect(aura).toHaveAttribute("data-orb-aura", /listening|speaking|working/, { timeout: 15_000 });
+  await page.locator("[data-voice-mute]").click();
+  await expect(aura).toHaveAttribute("data-orb-aura", "muted");
+  // Greyed, the Orb stays where it was.
+  const frame = (await orb.boundingBox())!;
+  const drawn = (await orb.locator("canvas").first().boundingBox())!;
+  expect(Math.abs(drawn.x + drawn.width / 2 - (frame.x + frame.width / 2))).toBeLessThan(2);
+
+  await page.locator("[data-voice-end]").click();
+  await expect(bar).toHaveCount(0);
+  await expect(page.locator("[data-composer]")).toBeVisible();
+});
