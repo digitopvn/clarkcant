@@ -385,11 +385,6 @@ export function createCanvasController(deps: CanvasControllerDeps) {
     scene,
     edit: (change) => edit(change),
     select: (selection) => store?.setView({ selection: [...selection] }),
-    renewed: () => {
-      // They were in front of the person before they were removed, and "back" still leads to them.
-      trail = trail.map(history.nowId);
-      set({ visits: state.visits.map((visit) => ({ ...visit, itemId: history.nowId(visit.itemId) })) });
-    },
     changed: (can) => {
       if (state.undoable !== can.undoable || state.redoable !== can.redoable) set(can);
     },

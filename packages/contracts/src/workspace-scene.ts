@@ -446,10 +446,13 @@ function restoreItem(work: Work, item: SceneItem): SceneItem {
   work.removedItems.delete(item.itemId);
   work.items.set(item.itemId, restored);
   work.changed = true;
-  for (const conflict of conflictsAbout(work, "item", item.itemId)) {
-    putConflict(work, { ...conflict, subject: itemSubject(restored, false) });
-  }
+  reattach(work, restored);
   return restored;
+}
+
+/** What waited beside an item that was gone is about one that is here again. */
+function reattach(work: Work, item: SceneItem): void {
+  for (const conflict of conflictsAbout(work, "item", item.itemId)) putConflict(work, { ...conflict, subject: itemSubject(item, false) });
 }
 
 /* ------------------------------------------------------------------ *
@@ -462,7 +465,10 @@ function addItem(
   command: Extract<SceneCommand, { type: "item.add" }>,
   checkTarget: SceneEditContext["checkTarget"],
 ): void {
-  if (work.items.has(command.itemId) || work.removedItems.has(command.itemId)) {
+  const again = command.again === true;
+  // Back already is what was asked for.
+  if (again && work.items.has(command.itemId)) return;
+  if (!again && (work.items.has(command.itemId) || work.removedItems.has(command.itemId))) {
     throw new Refusal("ITEM_EXISTS", "an item by that id is, or was, on this scene");
   }
   // By the number in the base, whatever history it is from: past this point a repeat of it would still be on record.
@@ -474,7 +480,7 @@ function addItem(
   }
   const refusal = checkTarget?.(command.target);
   if (refusal !== undefined) throw new Refusal(refusal.code, refusal.message);
-  work.items.set(command.itemId, {
+  const item: SceneItem = {
     itemId: command.itemId,
     target: command.target,
     title: command.title ?? null,
@@ -486,10 +492,13 @@ function addItem(
     pinned: false,
     revision: work.next,
     fieldRevisions: freshFieldRevisions(work.next),
-    createdAt: work.at,
+    createdAt: work.removedItems.get(command.itemId)?.item.createdAt ?? work.at,
     updatedAt: work.at,
-  });
+  };
+  work.removedItems.delete(item.itemId);
+  work.items.set(item.itemId, item);
   work.changed = true;
+  reattach(work, item);
 }
 
 /** Put items in a group, or out of any when `group` is `null`. Each one that somebody has regrouped since is held. */

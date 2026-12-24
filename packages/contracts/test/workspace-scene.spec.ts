@@ -303,6 +303,24 @@ describe("taking an item away", () => {
     expect([...removed.conflicts.values()]).toMatchObject([{ field: "title", subject: { removed: true }, drafts: [{ value: "Phone" }] }]);
   });
 
+  it("puts back what was taken off under the id it had, once, with the words somebody wrote meanwhile", () => {
+    const start = scene(add("a", { title: "Trip", note: "Book the train" }), { type: "item.group", groupId: "sgrp_1" as never, itemIds: [id("a")], title: "Week" });
+    const gone = apply(start, { type: "item.remove", itemId: id("a") }).state;
+    const written = apply(gone, { type: "note.edit", itemId: id("a"), note: "Night train" }, { base: start.revision, clientId: tablet }).state;
+    expect([...written.conflicts.values()]).toMatchObject([{ field: "note", subject: { removed: true } }]);
+
+    const back = apply(written, add("a", { title: "Trip", note: "Book the train", again: true }));
+    expect(back.outcome).toMatchObject({ status: "applied", changed: true });
+    expect(back.state.items.get("sitem_a")).toMatchObject({ title: "Trip", note: "Book the train", groupId: null, pinned: false });
+    expect(back.state.removedItems.size).toBe(0);
+    expect([...back.state.conflicts.values()]).toMatchObject([{ field: "note", subject: { removed: false }, drafts: [{ value: "Night train" }] }]);
+    const grouped = apply(back.state, { type: "item.group", groupId: "sgrp_1" as never, itemIds: [id("a")], title: "Week" });
+    expect(grouped.state.groups.get("sgrp_1")).toMatchObject({ title: "Week" });
+
+    expect(apply(back.state, add("a", { title: "Other", again: true })).outcome, "it is there already").toMatchObject({ status: "applied", changed: false });
+    expect(apply(EMPTY_SCENE, add("b", { again: true })).state.items.size, "a node that no longer remembers it takes it all the same").toBe(1);
+  });
+
   it("answers a second removal as already done, and refuses to move or re-add what is gone", () => {
     const state = scene(add("a"), { type: "item.remove", itemId: id("a") });
     expect(apply(state, { type: "item.remove", itemId: id("a") }).outcome).toMatchObject({ status: "applied", changed: false });

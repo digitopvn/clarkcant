@@ -260,6 +260,38 @@ describe("arranging and taking it back", () => {
     expect(canvas.getState().redoable).toBe(false);
   });
 
+  it("puts back what was removed as the same thing: still chosen, still the way back, and in the group it was in", async () => {
+    const on = await opened();
+    await withNotes(on, "Một", "Hai", "Ba");
+    const { canvas, titled, items, synced } = on;
+    const [one, two, three] = [titled("Một").itemId, titled("Hai").itemId, titled("Ba").itemId];
+    canvas.group([one, two], { rename: false });
+    const { groupId } = titled("Hai");
+    canvas.rename("group", groupId!, "Đi chơi");
+    canvas.focus(two);
+    canvas.focus(three);
+    canvas.leaveFocus();
+    canvas.select([one, two]);
+    await synced();
+
+    canvas.remove([one, two]);
+    await synced();
+    expect(canvas.getState().store?.view.selection).toEqual([]);
+    expect(canvas.undo()).toBe(true);
+    await synced();
+
+    expect(items().map((item) => item.itemId).sort()).toEqual([one, two, three].sort());
+    expect(titled("Hai").groupId).toBe(groupId);
+    expect(canvas.getState().store?.scene?.groups).toMatchObject([{ groupId, title: "Đi chơi" }]);
+    expect([...(canvas.getState().store?.view.selection ?? [])].sort()).toEqual([one, two].sort());
+    canvas.focus(three);
+    expect(canvas.back()).toBe(true);
+    expect(canvas.getState().store?.view.focusItemId).toBe(two);
+    expect(canvas.getState().store?.refused).toEqual([]);
+    expect(canvas.redo(), "and it can be removed again").toBe(true);
+    expect(items().map((item) => item.title)).toEqual(["Ba"]);
+  });
+
   it("still takes back a removal after the page was loaded again, and does it again", async () => {
     const before = await opened();
     await withNotes(before, "Một", "Hai");
@@ -281,7 +313,7 @@ describe("arranging and taking it back", () => {
     after.canvas.dispose();
 
     const again = await opened("desktop", before);
-    expect(again.canvas.undo(), "the step before it names the note under its old id").toBe(true);
+    expect(again.canvas.undo(), "the step before it still names the note").toBe(true);
     expect(again.titled("Hai").position.x).toBe(position.x - 700);
     expect(again.canvas.redo()).toBe(true);
     expect(again.canvas.redo()).toBe(true);
@@ -405,6 +437,18 @@ describe("arranging and taking it back", () => {
     tablet.canvas.refresh();
     await tablet.synced();
     expect(tablet.titled("Khách mời").position).toEqual({ x: position.x, y: position.y + 300 });
+  });
+
+  it("brings a thing to the front without a step of its own, so undo still takes back what the person did", async () => {
+    const { canvas, titled, items, synced, ...on } = await opened();
+    await withNotes({ canvas, titled, items, synced, ...on }, "Một", "Hai");
+    const before = titled("Một").position;
+    canvas.move([titled("Một").itemId], 300, 0);
+    canvas.raise(titled("Một").itemId, "front");
+    expect(items().at(-1)?.title).toBe("Một");
+    expect(canvas.undo()).toBe(true);
+    expect(titled("Một").position).toEqual(before);
+    expect(items().at(-1)?.title, "it stays in front, where nothing of it is hidden").toBe("Một");
   });
 
   it("moves nothing that is pinned and says why", async () => {
