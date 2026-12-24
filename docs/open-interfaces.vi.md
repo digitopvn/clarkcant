@@ -226,8 +226,8 @@ công bố trong `/openapi.json`. Nội dung gửi và câu trả lời là các
 | DELETE | `/workspace/screens/{clientId}` | Trang đã đóng. |
 
 **Màn hình.** `shape` là `phone`, `tablet` hoặc `desktop`. `tells` chỉ đúng trên nhiều nhất một màn hình: màn hình hiện thông
-báo vừa tới. `notices` nêu tên những thông báo vừa tới ở đó, và `told` trả lại những cái mà màn hình khác đã hiện, kể cả khi
-màn hình đó đã đóng. Node cũ không trả `told` và không nhận `notices`. `voice` đúng khi ở đó đang có cuộc nói chuyện, kể cả
+báo vừa tới. `notices` nêu tên những thông báo vừa tới ở đó, và `told` trả lại những cái mà màn hình khác đã hiện trong
+nửa giờ qua, kể cả khi màn hình đó đã đóng. Node cũ không trả `told` và không nhận `notices`. `voice` đúng khi ở đó đang có cuộc nói chuyện, kể cả
 lúc tắt micro. `PUT` không bao giờ giành cuộc nói chuyện: nếu nó bật `voice` khi màn hình khác đang giữ, câu trả lời nêu
 màn hình đó trong `movedTo`. Chỉ `take-over` mới chuyển. Đây là thông tin hiện diện, chỉ giữ trong bộ nhớ và bị quên 75 giây sau khi trang ngừng báo; sau 15 giây nó không
 còn được coi là màn hình người dùng đang ở đó, nên một trang bị tắt đột ngột chỉ làm thông báo tới muộn chứ không làm mất. Nó không bắt đầu

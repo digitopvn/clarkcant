@@ -183,6 +183,19 @@ describe("the person's screens", () => {
     expect((await call("PUT", `/workspace/screens/${PHONE}`, { v: 1, shape: "phone", attended: false, conversationId: null, voice: false, notifies: true, notices: [""] })).status).toBe(400);
   });
 
+  it("a notice that was put aside for an hour is shown again when it comes back, on whichever screen it is then", async () => {
+    const notices = ["new:notice:one"];
+    await report(PHONE, { attended: true });
+    expect(await report(PHONE, { notices })).toMatchObject({ tells: true, told: [] });
+    later(60 * 60_000);
+    // The desktop was used since, and is asked for first.
+    await report(PHONE);
+    await report(DESKTOP, { attended: true });
+    expect(await report(PHONE, { notices })).toMatchObject({ tells: false });
+    expect(await report(DESKTOP, { notices }), "it comes back under the same name").toMatchObject({ tells: true, told: [] });
+    expect(await report(PHONE, { notices }), "and is again one screen's to show").toMatchObject({ tells: false, told: notices });
+  });
+
   it("one that is closed or stops reporting is gone, and the next one is told", async () => {
     await report(PHONE, { attended: true });
     await report(PHONE);
