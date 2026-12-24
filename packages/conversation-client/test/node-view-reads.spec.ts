@@ -187,10 +187,10 @@ describe("a refused answer says which Clark each side runs", () => {
     expect(error).toMatchObject({ nodeVersion: "0.3.0", appVersion: "0.2.1", nodeNewer: true });
     expect(error.message).not.toMatch(/invalid|expected|zod/i);
     expect(nodeViewRefusalText(error, en, "shell.nodeView.answered")).toBe(
-      "The node answered, but this app can't read what it did. The node runs Clark 0.3.0, which is newer than this app (Clark 0.2.1). Update the app to read it.",
+      "Clark answered, but this app can't read what it did. Clark is running version 0.3.0, which is newer than this app (0.2.1). Update the app to read it.",
     );
     expect(nodeViewRefusalText(error, vi_, "shell.nodeView.read")).toBe(
-      "Ứng dụng này không đọc được câu trả lời của node; chưa có gì thay đổi. Node đang chạy Clark 0.3.0, mới hơn ứng dụng này (Clark 0.2.1). Hãy cập nhật ứng dụng để đọc được.",
+      "Ứng dụng này không đọc được câu trả lời của Clark; chưa có gì thay đổi. Clark đang chạy phiên bản 0.3.0, mới hơn ứng dụng này (0.2.1). Hãy cập nhật ứng dụng để đọc được.",
     );
   });
 
@@ -205,7 +205,7 @@ describe("a refused answer says which Clark each side runs", () => {
       const error = await refusal(nodeAnswering({ waiting: "1", unread: 0 }, versions).inboxSummary());
       expect(error.nodeNewer).toBeUndefined();
       expect(nodeViewRefusalText(error, en, "shell.nodeView.read")).toBe(
-        "This app can't read the node's answer; nothing was changed. The node is probably newer than this app. Update the app to read it.",
+        "This app can't read Clark's answer; nothing was changed. Clark is probably newer than this app. Update the app to read it.",
       );
     }
   });
@@ -268,7 +268,7 @@ describe("the /develop card after a start this app cannot read", () => {
     const error = await refusal(started.startWidgetDevSession({ root: "/home/me/timer" }));
     expect(developStartRefused(error, en)).toEqual({
       status: "unknown",
-      message: "The session started, but this app can't read its state. The node runs Clark 0.3.0, which is newer than this app (Clark 0.2.1). Update the app to read it.",
+      message: "The session started, but this app can't read its state. Clark is running version 0.3.0, which is newer than this app (0.2.1). Update the app to read it.",
     });
     expect(developStartRefused(error, vi_)).toMatchObject({ status: "unknown", message: expect.stringMatching(/^Phiên đã bắt đầu/) });
     // What the session is doing is not known, so the row is drawn partial, as the status contract says.

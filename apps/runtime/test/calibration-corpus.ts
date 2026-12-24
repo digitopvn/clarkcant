@@ -120,7 +120,7 @@ export const ROUTING_CALIBRATION: readonly RoutingCalibrationCase[] = [
 export const ROUTING_CALIBRATION_CANDIDATES: readonly { id: string; label: string; kind: string }[] = [
   { id: "runtime:lease:lease_agentkit", label: "đang giữ workspace agentkit", kind: "lease" },
   { id: "runtime:lease:lease_docs", label: "đang giữ workspace agentkit-docs", kind: "lease" },
-  { id: "runtime:voice:voice_1", label: "phiên thoại đang mở (listening)", kind: "voice-session" },
+  { id: "runtime:voice:voice_1", label: "đang nói chuyện (listening)", kind: "voice-session" },
   { id: "runtime:task:task_running", label: "việc đang chạy: kiểm tra toàn bộ e2e", kind: "task" },
   { id: "runtime:surface:winst_open", label: "bề mặt đang mở (pin)", kind: "live-owner" },
   { id: "runtime:node:node_local", label: "máy này (local runtime)", kind: "node" },

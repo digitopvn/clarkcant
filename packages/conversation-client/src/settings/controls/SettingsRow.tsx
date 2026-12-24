@@ -64,10 +64,11 @@ export function ToolRow({ toolRef, summary, usable, blockedReason, t }: ToolRowP
   return (
     <div className="cc-tool-row" data-usable={usable} data-tool-ref={toolRef}>
       <div className="cc-setting-text">
-        <span className="cc-setting-label">
+        {/* What it does comes first; its name in logs and packages stays beside it, smaller, for whoever needs it. */}
+        <span className="cc-setting-label">{summary}</span>
+        <span className="cc-setting-desc">
           <code>{toolRef}</code>
         </span>
-        <span className="cc-setting-desc">{summary}</span>
         {/* The node's own account of why, which can run to a paragraph of evidence: one click away, so a list of
             capabilities still reads as a list rather than as a wall of diagnostics. */}
         {blockedReason !== undefined && blockedReason !== "" && (

@@ -18,6 +18,7 @@ import {
   listSkippedVersions,
   listSnoozedNotifications,
   oneRow,
+  openTaskFollowUps,
   parseJson,
 } from "@clarkcant/storage";
 
@@ -242,8 +243,10 @@ function pendingQuestions(services: InboxServices, now: Instant): WaitingItem[] 
     RECENT_MESSAGES,
     since,
   ).map((row) => row.conversation_id);
+  // The one kind of question without a time limit stands as long as the work it is about.
+  const held = openTaskFollowUps(services.runtime.db, services.runtime.identity.nodeId).flatMap(({ state, conversationId }) => state === "held" ? [conversationId] : []);
 
-  return conversations.flatMap((conversationId) =>
+  return [...new Set([...conversations, ...held])].flatMap((conversationId) =>
     pendingForConversation({ ...interactionDepsFor(services, conversationId), now: () => now }).map(
       (question): WaitingItem => ({
         kind: "question",

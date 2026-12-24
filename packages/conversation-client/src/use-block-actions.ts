@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import {
+  type AppIntentDecision,
   type ApprovalStanding,
   type CommandCardAction,
   type FeedbackPublishIntent,
@@ -54,6 +55,8 @@ export interface BlockActionsDeps {
    * child of its return, not an ancestor of it — is mounted.
    */
   t: (key: MessageKey) => string;
+  /** Carries out what Clark asked the screen to do in the turn an answer started. */
+  runIntent?: (decision: AppIntentDecision) => void;
   /** Opens the inbox on one waiting item: where an install the execution policy asked about is decided. */
   openInbox?: (target: string) => void;
   /** Opens Settings where a model is added: the way on from a reply that had no model to write it. */
@@ -595,6 +598,7 @@ export function useBlockActions({
   setError,
   send,
   t,
+  runIntent,
   openInbox,
   openModelSettings,
   openConversation,
@@ -647,7 +651,10 @@ export function useBlockActions({
       setQuestionDraft(undefined);
       void client
         .answerQuestion(conversationId, input.questionId, input)
-        .then((result) => applyTimeline(result.timeline))
+        .then((result) => {
+          applyTimeline(result.timeline);
+          for (const decision of result.hostControl) runIntent?.(decision);
+        })
         .catch((cause: unknown) => {
           // The answer was not taken, so the card may be tried again rather than staying disabled.
           setQuestionPendingId(undefined);
@@ -656,7 +663,7 @@ export function useBlockActions({
           if (cause instanceof GatewayError && cause.code === "QUESTION_CLOSED") refreshTimeline?.();
         });
     },
-    [applyTimeline, client, conversationId, refreshTimeline, setError, t],
+    [applyTimeline, client, conversationId, refreshTimeline, runIntent, setError, t],
   );
 
   /**

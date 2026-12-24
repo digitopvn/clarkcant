@@ -138,7 +138,7 @@ const VI: StartTexts = {
   startedAloud: ({ agent, project, branch, number }) => `Số ${String(number)}. ${agent} đang làm trong ${project}, trên nhánh ${branch}.`,
   wholeMachine: (agent) =>
     `${agent} chạy với toàn quyền trên máy này: khi đã bắt đầu, nó chạy được mọi lệnh, dùng mạng và sửa tệp ở bất cứ đâu mà không hỏi bạn. ` +
-    "Đó là mặc định, vì bạn chưa chọn mức nào khác. Để giới hạn các việc giao sau, hãy mở Settings → Control, mục “Agent lập trình trên máy này”.",
+    "Đó là mặc định, vì bạn chưa chọn mức nào khác. Để giới hạn các việc giao sau, hãy mở Cài đặt → Kiểm soát, mục “Agent lập trình trên máy này”.",
   wholeMachineAloud: "Nó có toàn quyền trên máy này. Bạn giới hạn được việc đó trong phần Cài đặt.",
   notStarted: (why) => `Chưa bắt đầu gì. ${why}`,
   stopped: "Việc này đã bị dừng trước khi bắt đầu. Nếu vẫn cần, bạn nói lại nhé.",

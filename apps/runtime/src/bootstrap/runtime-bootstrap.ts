@@ -26,6 +26,7 @@ import { startChannelService } from "../channels/channel-service.ts";
 import { resumeTasksWaitingOnCapability } from "../capability-waiters.ts";
 import { startArtifactSweep } from "../artifact-broker.ts";
 import { startExpiryNoticeSweep } from "../expiry-notices.ts";
+import { followUpWorkSource, releaseFollowUps } from "../coding-agents/follow-up.ts";
 import { releaseIsolationWaiters } from "../isolation-release.ts";
 import { appendHostReply } from "../routes/conversations.ts";
 import { createGithubPolling } from "../github-polling.ts";
@@ -263,7 +264,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     guardrails: (input) => {
       const decider = deps.services.projects.decider;
       if (decider === undefined) {
-        return Promise.resolve({ status: "unavailable" as const, reason: "node này chưa nối policy layer nào" });
+        return Promise.resolve({ status: "unavailable" as const, reason: "Clark chưa có rào chắn nào" });
       }
       return guardOperation(decider, input);
     },
@@ -393,6 +394,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
         releaseIsolationWaiters(deps.services, now, (conversationId, text) => {
           appendHostReply(deps.services, { conversationId, text, at: now });
         });
+        releaseFollowUps(deps.services);
       },
       ...(deps.work === undefined ? {} : { journal: deps.work.journal }),
     });
@@ -405,6 +407,7 @@ export function wireRuntime(deps: RuntimeBootstrapDeps): RuntimeHandles {
     );
     // Task workers are listed and stopped with everything else, by task id.
     deps.work?.addSource(taskWorkSource(deps.services.conductor, dispatcher));
+    deps.work?.addSource(followUpWorkSource(deps.services));
     deps.services.conductor.runTask = (input) => dispatcher.dispatch(input);
   }
 

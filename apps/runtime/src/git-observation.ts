@@ -142,8 +142,12 @@ export async function checkGitObservation(
       conductor: services.conductor, ownedRoots: () => services.projects.roots(),
       worktreesDir: () => join(services.runtime.dataDir, "worktrees"),
     }, { taskId, runId: binding.runId, taskRevision: binding.taskRevision, repoPath });
-    if (result.status === "unavailable" || result.recorded.digest !== binding.digest ||
-        !isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo)) return unavailable;
+    const authorized = isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo);
+    if (result.status === "unavailable") {
+      // Only what the person can act on here is told apart: another repository that has appeared inside the copy.
+      return authorized && result.unreadable?.why === "repository" ? { ...unavailable, why: "repository" } : unavailable;
+    }
+    if (result.recorded.digest !== binding.digest || !authorized) return unavailable;
     const prefix = `git-diff:v1:${binding.repositoryId}:${binding.baseSha}:`;
     if (!result.live.ref?.startsWith(prefix)) return unavailable;
     return gitObservationResponseSchema.parse({
@@ -210,10 +214,12 @@ export async function previewSelectedPatch(
           services.conductor.now, lifetime)
       : checkSelectedFileDiff(run, { ...revision, selectedFile: file, allowClean: sinceReview !== undefined },
           services.conductor.now, lifetime);
+    const refused = (answer: { status: "changed" } | { status: "unavailable"; unreadable?: { why: "repository" | "staged" | "too-large" | "not-text" } }) =>
+      answer.status === "changed" || answer.unreadable === undefined ? { status: answer.status } : { status: answer.status, why: answer.unreadable.why };
     const authorized = () => !lifetime.aborted && isDeepStrictEqual(authorizedRepository(services, taskId, binding), repo);
     let result = await read();
     if (!authorized()) return unavailable;
-    if (result.status === "changed" || result.status === "unavailable") return { status: result.status };
+    if (result.status === "changed" || result.status === "unavailable") return refused(result);
 
     let comparison: ChangesSinceReview | undefined;
     if (sinceReview !== undefined) {
@@ -228,7 +234,7 @@ export async function previewSelectedPatch(
         if (!authorized()) return unavailable;
         result = await read();
         if (!authorized()) return unavailable;
-        if (result.status === "changed" || result.status === "unavailable") return { status: result.status };
+        if (result.status === "changed" || result.status === "unavailable") return refused(result);
         if (delta.status !== "unavailable" && find() === draft) {
           comparison = { ...delta, workId: sinceReview, headSha: draft.request.headSha, digest: draft.request.digest };
         }

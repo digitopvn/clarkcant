@@ -8,8 +8,12 @@ import { allRows, createConversation } from "@clarkcant/storage";
 
 import { removeTestDirectory } from "../../../tools/test-cleanup.ts";
 import { handleRequest, type GatewayResponse } from "../src/gateway.ts";
+import { answerSpokenQuestion } from "../src/bootstrap/voice-bootstrap.ts";
+import { createQuestion } from "../src/interactions.ts";
 import { listMemories, rememberMemory } from "../src/memory.ts";
+import { interactionDepsFor } from "../src/routes/conversations.ts";
 import { bootNodeServices, type NodeServices } from "../src/services.ts";
+import { canvasFixtureReply } from "../src/test-support/fixture-canvas.ts";
 
 /** A typed sentence that points at the screen it was sent from, through the routes the composer uses. */
 
@@ -57,6 +61,8 @@ async function type(text: string, snapshot?: TurnSnapshot, over: Partial<Omit<Tu
   await response.stream?.run(async (frame) => {
     const [, name, data] = /^event: (\S+)\ndata: (.*)$/m.exec(String(frame)) ?? [];
     if (name !== undefined) events[name] = JSON.parse(data ?? "{}") as Record<string, unknown>;
+    // What the page does with something Clark asks of it: carry it out and say so.
+    if (name === "host-control") services.hostControl.settle((events[name]?.["decision"] as { controlId: string }).controlId, { ran: true, say: "Xong." });
   });
   return events;
 }
@@ -248,7 +254,7 @@ describe("a typed sentence that points at the screen", () => {
     expect(notes).toHaveLength(2);
     expect(notes[0]).toContain("does not limit");
     expect(notes[0]).not.toMatch(/use only/i);
-    expect(notes[1]).toContain("Use only those");
+    expect(notes[1]).toContain("use only those");
   });
 
   it("is only ever the person's: a program's message with a screen beside it does nothing to the canvas", async () => {
@@ -256,5 +262,111 @@ describe("a typed sentence that points at the screen", () => {
     const events = await type("xóa cái bên trái", snapshot, {}, {});
     expect(events["turn-targets"]).toBeUndefined();
     expect(events["done"] ?? {}).not.toHaveProperty("appIntent");
+  });
+});
+
+describe("a request for the canvas that is Clark's to carry out", () => {
+  const PERSONS = { "x-clarkcant-surface": "composer" };
+  let said = "";
+  /** Clark is scripted; the tool it calls and who it may do that for are the product's. */
+  beforeEach(() => {
+    services.conductor.respondWithModel = async (input) => {
+      said = (await canvasFixtureReply({
+        db: services.runtime.db, nodeId: services.runtime.identity.nodeId, principalId: input.principal.principalId, conversationId: input.conversationId, now: () => AT as never, newId: services.conductor.newId,
+        onEvent: () => input.onEvent, channel: () => input.channel ?? "chat", personAsked: () => input.personAsked === true, hostControl: services.hostControl,
+      }, input.text, input.dataAtStart?.() ?? "")) ?? "";
+      return { text: said, segments: [], provider: "scripted", model: "scripted", elapsedMs: 1 };
+    };
+  });
+  async function ask(text: string, snapshot?: TurnSnapshot, headers?: Record<string, string>): Promise<{ steps: unknown; said: string }> {
+    const events = await type(text, snapshot, {}, headers);
+    return { steps: (events["host-control"]?.["decision"] as { intent: { canvasSteps?: unknown } } | undefined)?.intent.canvasSteps, said };
+  }
+
+  it("does two things in one sentence, in order, each to the thing that was named, and says so once", async () => {
+    const snapshot = await canvas(["prices", "Bảng giá", 0, 0], ["list", "Ghi chú họp", 600, 0], ["guests", "Khách mời", 1200, 0]);
+    expect(await ask("mở bảng giá rồi xóa ghi chú họp", snapshot)).toEqual({
+      steps: [{ do: "open", item: "sitem_prices" }, { do: "remove", items: ["sitem_list"] }],
+      said: "Tôi đã mở bảng giá và xóa ghi chú họp. Nói “hoàn tác” để lấy lại.",
+    });
+    // The very next “hoàn tác” is about that, also from the chat.
+    expect((await type("hoàn tác", { ...snapshot, surface: "chat" }))["done"]?.["appIntent"]).toMatchObject({ intent: { kind: "canvas.undo" } });
+  });
+
+  it("does neither of them while one of them could mean two things", async () => {
+    const snapshot = await canvas(["prices", "Bảng giá", 0, 0], ["one", "Ghi chú họp", 600, 0], ["two", "Ghi chú mua sắm", 1200, 0]);
+    const { steps, said } = await ask("mở bảng giá rồi xóa ghi chú", snapshot);
+    expect(steps).toBeUndefined();
+    expect(said).toMatch(/Bạn muốn nói thứ nào\?$/);
+  });
+
+  it("clears the canvas without a question, and says how many things and how to have them back", async () => {
+    const snapshot = await canvas(["prices", "Bảng giá", 0, 0], ["list", "Ghi chú họp", 600, 0]);
+    expect(await ask("Xóa hết mọi thứ trên canvas", snapshot)).toEqual({ steps: [{ do: "remove", items: ["sitem_prices", "sitem_list"] }], said: "Tôi đã dọn 2 thứ khỏi canvas. Nói “hoàn tác” để lấy lại." });
+  });
+
+  it("knows what “this” is for something the canvas has no words of its own for", async () => {
+    const snapshot = await canvas(["prices", "Bảng giá", 0, 0], ["list", "Ghi chú họp", 600, 0]);
+    const chosen = { ...snapshot, selection: ["item:sitem_prices"] as TurnSnapshot["selection"] };
+    expect((await ask("đổi tên cái này thành Ngân sách", chosen)).steps).toEqual([{ do: "rename", item: "sitem_prices", name: "Ngân sách" }]);
+  });
+
+  it("carries on with it once the person answers which one was meant, and not when a program does", async () => {
+    await canvas(["one", "Ghi chú họp", 0, 0], ["two", "Ghi chú mua sắm", 600, 0]);
+    const scripted = services.conductor.respondWithModel;
+    // Clark knows what it asked about, so the choice is enough to finish the request.
+    services.conductor.respondWithModel = async (input) => (scripted as NonNullable<typeof scripted>)({ ...input, text: "xóa hết mọi thứ trên canvas" });
+    const answer = async (headers?: Record<string, string>, asker: Record<string, string> | null = PERSONS): Promise<Record<string, unknown>> => {
+      // What the turn that asks was sent, the way it arrives.
+      if (asker !== null) await type("xóa ghi chú đi", undefined, {}, asker);
+      const asked = createQuestion(interactionDepsFor(services, TALK), { question: "Bạn muốn xóa ghi chú nào?", kind: "single-choice", options: [{ id: "one", label: "Ghi chú họp" }, { id: "both", label: "Cả hai" }] });
+      if (!asked.ok) throw new Error("test setup: the question was not created");
+      const { status, body } = await call("POST", `/conversations/${TALK}/questions/${asked.interaction.questionId}/answer`, { optionIds: ["both"] }, headers);
+      expect(status).toBe(200);
+      return body as Record<string, unknown>;
+    };
+    expect(await answer()).toMatchObject({ hostControl: [{ kind: "intent", intent: { kind: "canvas.change", canvasSteps: [{ do: "remove", items: ["sitem_one", "sitem_two"] }] } }] });
+    // Asked while carrying on from the person's own answer: still theirs.
+    expect(await answer(undefined, null)).toHaveProperty("hostControl");
+    // Nothing has run by the time Clark answers, and it does not say that it has.
+    expect(said).toMatch(/chưa xác nhận được/);
+    expect(await answer({ "x-clarkcant-surface": "mcp" })).not.toHaveProperty("hostControl");
+  });
+
+  it("does not take a yes to a question a program's request raised as the person asking for all of it", async () => {
+    await canvas(["one", "Ghi chú họp", 0, 0]);
+    await type("hỏi rồi xóa hết", undefined, {}, { "x-clarkcant-surface": "mcp" });
+    const asked = createQuestion(interactionDepsFor(services, TALK), { question: "Tiếp tục chứ?", kind: "confirm" });
+    if (!asked.ok) throw new Error("test setup: the question was not created");
+    const scripted = services.conductor.respondWithModel as NonNullable<typeof services.conductor.respondWithModel>;
+    services.conductor.respondWithModel = async (input) => scripted({ ...input, text: "xóa hết mọi thứ trên canvas" });
+    const { body } = await call("POST", `/conversations/${TALK}/questions/${asked.interaction.questionId}/answer`, { confirmed: true }, PERSONS);
+    expect(body).not.toHaveProperty("hostControl");
+    expect(said).toMatch(/chưa thay đổi gì/);
+  });
+
+  it("carries on with it on the screen a spoken answer came from", async () => {
+    await canvas(["one", "Ghi chú họp", 0, 0]);
+    await type("xóa ghi chú đi");
+    const asked = createQuestion(interactionDepsFor(services, TALK), { question: "Bạn chắc chứ?", kind: "confirm" });
+    if (!asked.ok) throw new Error("test setup: the question was not created");
+    const scripted = services.conductor.respondWithModel as NonNullable<typeof services.conductor.respondWithModel>;
+    services.conductor.respondWithModel = async (input) => scripted({ ...input, text: "xóa hết mọi thứ trên canvas" });
+    const sent: unknown[] = [];
+    await answerSpokenQuestion(services, {
+      conversationId: TALK as never, questionId: asked.interaction.questionId, confirmed: true, commandLimit: { forbidden: false },
+      onAppIntent: (decision) => {
+        sent.push(decision);
+        services.hostControl.settle((decision as { controlId: string }).controlId, { ran: true, say: "Xong." });
+      },
+    });
+    expect(sent).toMatchObject([{ intent: { kind: "canvas.change", canvasSteps: [{ do: "remove", items: ["sitem_one"] }] } }]);
+  });
+
+  it("changes nothing for a program, though it holds the same key", async () => {
+    await canvas(["prices", "Bảng giá", 0, 0]);
+    for (const headers of [{}, { "x-clarkcant-surface": "mcp" }, { "x-clarkcant-surface": "cli-api" }]) {
+      expect(await ask("xóa hết mọi thứ trên canvas", undefined, headers as Record<string, string>)).toEqual({ steps: undefined, said: "Tôi chỉ đổi những gì trên canvas khi chính bạn nói với tôi ở đây, nên tôi chưa thay đổi gì cả." });
+    }
   });
 });

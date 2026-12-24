@@ -121,10 +121,23 @@ export const webSignInCodeSchema = z.object({
   workspaceId: workspaceScopeIdSchema,
   /** Links that open the page and trade the code, one per origin this node may be opened at. Empty when it serves no page. */
   links: z.array(z.string()).max(4),
+  /** Names this code without being it, so whoever made it can ask whether it was used, or take it back. */
+  ref: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
 });
 export type WebSignInCode = z.infer<typeof webSignInCodeSchema>;
 
-export const webSessionListSchema = z.object({ sessions: z.array(webSessionViewSchema) });
+/** `GET` and `DELETE /web-sessions/codes/{ref}`: what became of a code. `withdrawn` is one its owner took back unused. */
+export const webSignInCodeStateSchema = z.object({ state: z.enum(["waiting", "used", "expired", "withdrawn"]) });
+export type WebSignInCodeState = z.infer<typeof webSignInCodeStateSchema>["state"];
+
+export const webSessionListSchema = z.object({
+  sessions: z.array(webSessionViewSchema),
+  /**
+   * Where a phone or another computer can open this node's page, or `null` when nothing but this computer can. Only the
+   * owner is told: a browser that is signed in cannot let in another, so it has no use for it.
+   */
+  openAt: z.string().nullable().optional(),
+});
 
 /** Refusal codes a page or a command turns into its own sentence. */
 export const WEB_SESSION_ERRORS = {

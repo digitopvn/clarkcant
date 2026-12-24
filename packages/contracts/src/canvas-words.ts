@@ -16,7 +16,8 @@ const IT = "(?:the |this |my |cai )?canvas(?: nay| cua (?:toi|minh))?";
 const ON_IT = `(?: (?:tren|trong|o|cua|on|in|of) ${IT})`;
 const THINGS = "(?: (?:tat ca|toan bo|het|moi|cac|nhung|may|all|all of|the|these|them|everything|things?|items?|cards?|muc|thu|cai|nay))*";
 const CHOSEN = "(?:(?:cac|nhung|may) )?(?:(?:muc|cai|thu|the) )?(?:(?:da|dang|vua|toi|minh|duoc) )*chon(?: (?:nay|do))?|(?:the )?(?:selection|selected(?: (?:items|cards|things|ones))?)|(?:what|the (?:items|ones|things)) (?:i|i ve|i have|that i) (?:just )?(?:selected|chose|picked)";
-const TIDY = "(?:tu )?(?:sap xep|xep|don dep|don gon|thu don|bo tri|can chinh|don)(?: lai)?|tidy(?: up)?|clean up|re ?arrange|arrange|organi[sz]e|auto ?arrange|straighten(?: up| out)?";
+/** "Dọn hết canvas" may well be to clear it away, so that is Clark's to read. */
+const TIDY = "(?:tu )?(?:sap xep|xep|don dep|don gon|thu don|bo tri|can chinh|don(?! (?:het|tat ca|toan bo|moi thu)))(?: lai)?|tidy(?: up)?|clean up|re ?arrange|arrange|organi[sz]e|auto ?arrange|straighten(?: up| out)?";
 const NEATLY = "(?: (?:lai|cho|gon|gang|gon gang|ngan nap|up|neatly|nicely|again))*";
 const A_BIT = "(?: (?:them|len|lai|bot|ra|vao|chut|mot|ti|xiu|hon|nua|a|bit|little|more|further|closer|again))*";
 const SIDES: Readonly<Record<string, CanvasView>> = { trai: "left", left: "left", phai: "right", right: "right", tren: "up", len: "up", up: "up", duoi: "down", xuong: "down", down: "down" };
@@ -43,6 +44,22 @@ const HERE: readonly (readonly [CanvasIntentKind, RegExp])[] = [
   ["canvas.undo", /^(?:hoan tac|undo)(?: (?:lai|di|that|it|(?:thay doi|thao tac|viec|buoc)(?: (?:vua roi|vua lam|cuoi|cuoi cung|gan nhat))?|(?:the|my) last (?:change|thing|step|action|one)))?$|^(?:tra lai nhu cu|tra ve nhu cu|lay lai (?:cai|muc) vua (?:xoa|go|bo)|(?:put|bring) (?:it|that|them) back)$/],
   ["canvas.redo", /^(?:redo(?: (?:that|it|the last (?:change|thing|step)))?|lam lai (?:(?:thay doi|thao tac|viec|buoc|cai) )?vua hoan tac)$/],
 ];
+/** "Lấy lại mục vừa xóa": what was removed, and not whatever was changed last. "Put it back" may be about a move. */
+const REMOVED = new RegExp(
+  `^(?:(?:lay|mo|tra|dua) lai|khoi phuc)(?: (?:cai|muc|thu|the|ghi chu|anh|nhung|cac|may|thu do))*(?: (?:ma )?(?:toi|minh|ban))? (?:vua(?: moi)?|da|moi) (?:xoa|go|bo)(?: di)?${ON_IT}?$` +
+    `|^(?:restore|undelete|bring back|put back)(?: (?:the|that|my|last))* (?:(?:removed|deleted)(?: (?:item|card|note|thing|one))?s?|(?:(?:item|card|note|thing|one)s? )?(?:(?:that|which) )?(?:i|you) (?:just )?(?:removed|deleted)|what (?:i|you) (?:just )?(?:removed|deleted))${ON_IT}?$`,
+);
+/** "Gõ", typed, is written with another mark than "gỡ", taken off: what the person typed is nothing that was removed. */
+const TYPED = /(?<![\p{L}\p{M}])gõ(?![\p{L}\p{M}])/u;
+const saysTyped = (text: string): boolean => TYPED.test(text.normalize("NFC").toLowerCase());
+
+/** Whether a sentence asks for what was removed to be brought back. */
+export function asksForRemoved(text: string): boolean {
+  if (saysTyped(text)) return false;
+  const folded = foldRecallText(text);
+  return [folded, folded.replace(CANVAS_ASKED, "").replace(CANVAS_POLITE, "")].some((sentence) => REMOVED.test(sentence));
+}
+
 const ZOOMS: readonly (readonly [CanvasView, RegExp, RegExp])[] = [
   ["in", new RegExp(`^(?:phong to|phong lon|zoom(?: in| vao| gan)|lai gan|zoom to)${A_BIT}$`), new RegExp(`^(?:phong to|phong lon|zoom in|zoom vao|zoom)(?: on| in on| into)? ${IT}${A_BIT}$`)],
   ["out", new RegExp(`^(?:thu nho|thu lai|zoom(?: out| ra| xa| nho))${A_BIT}$`), new RegExp(`^(?:thu nho|zoom out|zoom ra)(?: on| of| from)? ${IT}${A_BIT}$`)],
@@ -91,6 +108,7 @@ export type CanvasRecall = (query: string) => boolean;
 /** A whole sentence that is a command to the canvas. `here`: it is what the person is looking at, so it need not be named. */
 export function canvasCommandIn(sentence: string, here: boolean): AppIntent | undefined {
   const kind = [...TO_IT, ...(here ? HERE : [])].find(([, said]) => said.test(sentence))?.[0];
+  if (here && REMOVED.test(sentence)) return { kind: "canvas.undo", canvasRemoval: true };
   if (kind !== undefined) return { kind };
   const view = canvasViewOf(sentence, here);
   return view === undefined ? undefined : { kind: "canvas.view", canvasView: view };
@@ -105,7 +123,9 @@ export function matchOnCanvas(text: string, recalls?: CanvasRecall): AppIntent |
   const folded = foldRecallText(text);
   // Tried as it was said first: "đi" is politeness after "hoàn tác", and in "kéo sang phải đi" as well, but never the command itself.
   const sentence = folded.replace(CANVAS_ASKED, "").replace(CANVAS_POLITE, "");
-  return canvasCommandIn(folded, true) ?? canvasCommandIn(sentence, true) ?? (recalls && namedIn(text, folded, sentence, recalls));
+  const command = canvasCommandIn(folded, true) ?? canvasCommandIn(sentence, true);
+  if (command?.kind === "canvas.undo" && saysTyped(text)) return undefined;
+  return command ?? (recalls && namedIn(text, folded, sentence, recalls));
 }
 
 export interface CanvasNaming {

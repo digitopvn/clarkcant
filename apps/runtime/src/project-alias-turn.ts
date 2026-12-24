@@ -148,8 +148,8 @@ export function projectAliasTurn(
       }
     }
     const scope = en
-      ? "On this device, aliases can identify this project in searches, new voice sessions and future actions, including timers."
-      : "Trên máy này, tên gọi giúp xác định dự án khi tìm kiếm, trong phiên thoại mới và trong các yêu cầu sau này, kể cả hẹn giờ.";
+      ? "On this device, aliases can identify this project in searches, new voice conversations and future actions, including timers."
+      : "Trên máy này, tên gọi giúp xác định dự án khi tìm kiếm, trong những lần nói chuyện mới và trong các yêu cầu sau này, kể cả hẹn giờ.";
     const name = redactSecrets(project.label);
     if (action.kind === "list") {
       const names = result.aliases.map((alias) => `“${redactSecrets(alias)}”`).join(", ");

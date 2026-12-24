@@ -158,14 +158,22 @@ import {
   nodeEnvironmentSchema,
   pairingInviteAnswerSchema,
   pairingJoinAnswerSchema,
+  type PeerAllowanceAnswer,
+  type PeerAllowanceChoices,
+  type PeerAllowanceRequest,
+  peerAllowanceAnswerSchema,
+  peerAllowanceChoicesSchema,
   pairingListSchema,
   webSessionListSchema,
+  webSignInCodeSchema,
+  webSignInCodeStateSchema,
   widgetDevFolderForgetResultSchema,
   widgetDevSessionViewSchema,
   type NodeEnvironment,
   type PairedMachine,
   type PairingList,
   type WebSessionView,
+  type WebSignInCodeState,
 } from "@clarkcant/contracts";
 import { JOB_LIST_LIMIT, browserTokenWireSchema, jobSnapshotWireSchema, type BrowserToken, type JobSnapshot, type TokenRequest } from "@clarkcant/widget-sdk";
 import { answerWidgetPerform } from "./frame-performs.ts";
@@ -198,6 +206,12 @@ import {
 export type WidgetDevSessionRead = WidgetDevSessionView & { unreadFields?: UnreadListingFields };
 
 /** Where the key in effect for one credential comes from: the key saved in the node, its environment, or neither. */
+/** A sign-in link made for a phone. `url` is the secret; `ref` only names it. */
+export interface PhoneLink {
+  url: string;
+  ref: string;
+}
+
 export type CredentialSource = "vault" | "environment" | "none";
 
 /** What `GET /readiness` answers. `sources` is absent from a node older than it. Names and sources, never values. */
@@ -1305,7 +1319,7 @@ export class GatewayClient {
    */
   openTerminalSocket(handlers: {
     onFrame: (frame: TerminalServerFrame) => void;
-    onClose: (reason: string) => void;
+    onClose: (reason: string, code: number) => void;
   }): TerminalConnection {
     return connectTerminalSocket({ url: terminalSocketUrl(this.#baseUrl), token: this.#token, ...handlers });
   }
@@ -2194,18 +2208,19 @@ export class GatewayClient {
    * turn that asked: nothing was waiting on the node for this answer, so nothing needs resuming. A click and a
    * spoken utterance post to this same route, so the two can never disagree about what an answer means.
    */
-  answerQuestion(
+  async answerQuestion(
     conversationId: string,
     questionId: string,
     answer: { text?: string; optionIds?: string[]; confirmed?: boolean; viaVoice?: boolean },
-  ): Promise<{ ok: boolean; note: string; timeline: Timeline }> {
-    return this.#call(
+  ): Promise<{ ok: boolean; note: string; timeline: Timeline; hostControl: AppIntentDecision[] }> {
+    const result = await this.#call<{ ok: boolean; note: string; timeline: Timeline; hostControl?: unknown[] }>(
       "POST",
       `/conversations/${conversationId}/questions/${encodeURIComponent(questionId)}/answer`,
       answer,
       // The answer opens a turn, and it is the person's, clicked or said on this page.
       { composer: true },
     );
+    return { ...result, hostControl: (result.hostControl ?? []).flatMap((sent) => appIntentDecisionSchema.safeParse(sent).data ?? []) };
   }
 
   cancelQuestion(conversationId: string, questionId: string): Promise<{ ok: boolean; timeline: Timeline }> {
@@ -2855,9 +2870,36 @@ export class GatewayClient {
     }
   }
 
-  /** Every browser signed in to this node. */
-  async webSessions(): Promise<WebSessionView[]> {
-    return webSessionListSchema.parse(await this.#call("GET", "/web-sessions")).sessions;
+  /** Every browser signed in to this node, and for the owner where a phone could open it. */
+  async webSessions(): Promise<{ sessions: WebSessionView[]; openAt?: string | null | undefined }> {
+    return webSessionListSchema.parse(await this.#call("GET", "/web-sessions"));
+  }
+
+  /** The one-time sign-in link for a phone, at the address it can reach. The answer is the only copy there is. */
+  async makePhoneLink(openAt: string): Promise<PhoneLink> {
+    const { links, ref } = webSignInCodeSchema.parse(await this.#call("POST", "/web-sessions/codes", {}));
+    const url = links.find((link) => link.startsWith(`${openAt}/`));
+    if (url !== undefined) return { url, ref };
+    await this.withdrawPhoneLink(ref);
+    throw new Error("no link opens at the address a phone can reach");
+  }
+
+  /** What became of it. One this node no longer knows is one nobody can use. */
+  async phoneLinkState(ref: string): Promise<WebSignInCodeState> {
+    return this.#phoneLink("GET", ref);
+  }
+
+  async withdrawPhoneLink(ref: string): Promise<WebSignInCodeState> {
+    return this.#phoneLink("DELETE", ref);
+  }
+
+  async #phoneLink(method: "GET" | "DELETE", ref: string): Promise<WebSignInCodeState> {
+    try {
+      return webSignInCodeStateSchema.parse(await this.#call(method, `/web-sessions/codes/${encodeURIComponent(ref)}`)).state;
+    } catch (cause) {
+      if (cause instanceof GatewayError && cause.status === 404) return "expired";
+      throw cause;
+    }
   }
 
   /** Sign one browser out, closing what it has open. */
@@ -2903,6 +2945,21 @@ export class GatewayClient {
   /** Trust the computer whose fingerprint the person just compared, and no other that may have taken its place. */
   async trustMachine(machine: Pick<PairedMachine, "nodeId" | "fingerprint" | "comparison">): Promise<void> {
     await this.#call("POST", `/peers/${encodeURIComponent(machine.nodeId)}/confirm`, { fingerprint: machine.fingerprint, comparison: machine.comparison });
+  }
+
+  /** The projects another computer could be let into here. */
+  async projectsForMachine(machine: Pick<PairedMachine, "nodeId">): Promise<PeerAllowanceChoices["projects"]> {
+    return peerAllowanceChoicesSchema.parse(await this.#call("GET", `/peers/${encodeURIComponent(machine.nodeId)}/allowance`)).projects;
+  }
+
+  /** Let another computer run work here, in all the folders named and no others, or, right after that was taken back, as it was. */
+  async allowMachine(machine: Pick<PairedMachine, "nodeId">, what: PeerAllowanceRequest): Promise<PeerAllowanceAnswer> {
+    return peerAllowanceAnswerSchema.parse(await this.#call("PUT", `/peers/${encodeURIComponent(machine.nodeId)}/allowance`, what));
+  }
+
+  /** Take that back. What had not started here never will; what runs goes on. */
+  async withdrawMachine(machine: Pick<PairedMachine, "nodeId">): Promise<PeerAllowanceAnswer> {
+    return peerAllowanceAnswerSchema.parse(await this.#call("DELETE", `/peers/${encodeURIComponent(machine.nodeId)}/allowance`));
   }
 
   async endPairing(machine: Pick<PairedMachine, "nodeId">): Promise<void> {
@@ -3179,7 +3236,7 @@ export class GatewayClient {
 
   /** The image service this node offers for photo edits, and what stands before a send. Never anything of its key. */
   async imageEditSetup(): Promise<ImageEditSetup> {
-    return imageEditSetupSchema.parse(await this.#call("GET", "/image-edits/provider", undefined, { cache: "no-store" }));
+    return imageEditSetupSchema.parse(await this.#call("GET", "/image-edits/provider?copies=1", undefined, { cache: "no-store" }));
   }
 
   /** Save the image service's key. The value travels once, in this request. */
@@ -3208,7 +3265,7 @@ export class GatewayClient {
   /** The photo edits of a conversation or of one attached picture, newest first. */
   async imageEdits(scope: { conversationId: string } | { attachmentId: string }): Promise<ImageEditView[]> {
     const query = "conversationId" in scope ? { conversation: scope.conversationId } : { attachment: scope.attachmentId };
-    const path = `/image-edits?${new URLSearchParams(query).toString()}`;
+    const path = `/image-edits?${new URLSearchParams({ ...query, copies: "1" }).toString()}`;
     return imageEditListSchema.parse(await this.#call("GET", path, undefined, { cache: "no-store" })).edits;
   }
 
@@ -3391,7 +3448,7 @@ export class GatewayClient {
    * for every agent-issued decision, run or not. A node that stopped waiting answers 404, which is not this page's
    * problem to surface: the model was already told the action was unconfirmed.
    */
-  async reportHostControl(controlId: string, report: { ran: boolean; say: string }): Promise<void> {
+  async reportHostControl(controlId: string, report: { ran: boolean; say: string; clientId?: string | undefined }): Promise<void> {
     await this.#fetch(`${this.#baseUrl}/app-intents/host-control/${encodeURIComponent(controlId)}`, {
       method: "POST",
       headers: { authorization: `Bearer ${this.#token}`, "content-type": "application/json" },

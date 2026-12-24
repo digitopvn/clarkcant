@@ -48,6 +48,6 @@ describe("what a highlighted passage can be turned into", () => {
   it("asks for an explanation and for background work in the words the model receives", () => {
     expect(explainPrompt("một đoạn", t)).toContain("một đoạn");
     expect(explainPrompt("một đoạn", t)).toContain("Giải thích");
-    expect(backgroundPrompt("một đoạn", t)).toContain("phiên nền");
+    expect(backgroundPrompt("một đoạn", t)).toContain("ở chế độ nền");
   });
 });

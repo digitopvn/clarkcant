@@ -30,6 +30,14 @@ type DiffTree = Pick<ManagedWorktree, "taskId" | "repoPath" | "repositoryId" | "
   selectedFile?: string;
 };
 
+/**
+ * Why a checkout's changes cannot be read, or opened as a patch, when there is something a person can do or be told
+ * about it. `repository`: another Git repository lies inside, at `path`. `staged`: what is staged is not what the files
+ * hold. `too-large` and `not-text`: there is no patch a person could read in full.
+ */
+export type UnreadableDiff = { why: "repository"; path: string } | { why: "staged" | "too-large" | "not-text" };
+type NoteUnreadable = (reason: UnreadableDiff) => void;
+
 /** Never trim or decode patch bytes. An oversized or incomplete read cannot identify a diff. */
 async function git(cwd: string, args: string[], signal: AbortSignal): Promise<Buffer> {
   try {
@@ -77,16 +85,24 @@ async function fileDigest(root: string, relativePath: string, signal: AbortSigna
 
 /** --raw -z --patch prefixes the same patch we hash with exact, unquoted names and modes.
  * Check the whole list, including committed changes that a clean porcelain status cannot see. */
-function selectedBytes(bytes: Buffer, preview: SelectedPatch): Buffer {
+function selectedBytes(bytes: Buffer, preview: SelectedPatch, unreadable: NoteUnreadable): Buffer {
   const end = bytes.indexOf("\0\0");
   const invalid = new Error("Expected a single text modification.");
-  if (end < 0 || bytes.length - end - 2 > 32 * 1024) throw invalid;
+  if (end < 0) throw invalid;
+  if (bytes.length - end - 2 > 32 * 1024) {
+    unreadable({ why: "too-large" });
+    throw invalid;
+  }
   const change = /^:(100644|100755) \1 [0-9a-f]+ [0-9a-f]+ M\0([^\0]+)$/u.exec(decode(bytes.subarray(0, end)));
   if (!change || change[2] !== preview.selectedFile) throw invalid;
   const patch = bytes.subarray(end + 2);
+  if (!isUtf8(patch) || patch.includes(0) || patch.includes("\nGIT binary patch\n")) {
+    unreadable({ why: "not-text" });
+    throw invalid;
+  }
   const text = decode(patch);
   const [header, index, before, after, hunk] = text.split("\n", 5);
-  if (patch.includes(0) || !text.endsWith("\n") || !header?.startsWith("diff --git ") ||
+  if (!text.endsWith("\n") || !header?.startsWith("diff --git ") ||
     !/^index [0-9a-f]+\.\.[0-9a-f]+ 100(?:644|755)$/.test(index ?? "") ||
     !before?.startsWith("--- ") || !after?.startsWith("+++ ") || !hunk?.startsWith("@@ -")) throw invalid;
   preview.patch = text;
@@ -96,6 +112,7 @@ function selectedBytes(bytes: Buffer, preview: SelectedPatch): Buffer {
 /** In a kept checkout include what is staged separately, even when an unstaged edit undoes it. */
 async function diffDigest(
   tree: DiffTree, base: string, head: string, present: boolean, signal: AbortSignal, request?: PatchRequest,
+  unreadable: NoteUnreadable = () => undefined,
 ): Promise<string> {
   const review = request && "assets" in request ? request : undefined;
   const preview = request && "selectedFile" in request ? request : undefined;
@@ -104,11 +121,11 @@ async function diffDigest(
   if (tree.expectedEdit !== undefined && (!present || head !== base)) throw new Error("Expected an uncommitted draft");
   const cwd = present ? tree.path : tree.repoPath;
   if (present) await checkManagedCheckout(tree.repoPath, tree.path, signal);
-  if (review && present) await checkReadmeFile(cwd, "README.md");
+  if (review && present) for (const file of review.readmes) await checkReadmeFile(cwd, file);
   const output = await git(cwd, ["diff", ...diff, "--ignore-submodules=none",
     ...(preview ? ["--raw", "-z", "--patch"] : []), base, ...(present ? [] : [head]), "--"], signal);
   const clean = preview?.allowClean && !output.length;
-  const tracked = preview && !clean ? selectedBytes(output, preview) : output;
+  const tracked = preview && !clean ? selectedBytes(output, preview, unreadable) : output;
   const staged = present
     ? await git(cwd, ["diff", ...diff, "--ignore-submodules=none", "--cached", head, "--"], signal)
     : Buffer.alloc(0);
@@ -117,6 +134,7 @@ async function diffDigest(
   const parts = [tracked];
   // The patch above is what the working files hold. A staged change they no longer hold would be hashed and not shown.
   if (whole && staged.length && (await git(cwd, ["diff", ...diff, "--ignore-submodules=none", "--"], signal)).length) {
+    unreadable({ why: "staged" });
     throw new Error("Staged and working changes differ");
   }
   if (present) {
@@ -147,7 +165,10 @@ async function diffDigest(
       // A verified single-file checkout had no ignored additions. Invalidate it without reading their contents.
       if (entry.startsWith("! ")) hash.update(sha256(Buffer.from(entry)));
       if (!entry.startsWith("? ")) continue;
-      if (entry.endsWith("/")) throw new Error("Nested repository");
+      if (entry.endsWith("/")) {
+        unreadable({ why: "repository", path: entry.slice(2, -1) });
+        throw new Error("Nested repository");
+      }
       const path = entry.slice(2);
       if (review) await checkReadmeFile(cwd, path);
       // The Git patch records the name, mode and bytes (the target text for a symlink), without staging the file.
@@ -159,18 +180,24 @@ async function diffDigest(
       }
     }
   }
-  if (whole) whole.whole = wholeText(parts, whole.maxBytes);
+  if (whole) whole.whole = wholeText(parts, whole.maxBytes, unreadable);
   return `sha256:${hash.digest("hex")}`;
 }
 
 /** Only text a person can read, in full. A cut or binary patch would leave out what it does not show. */
-function wholeText(parts: readonly Buffer[], maxBytes: number): string {
+function wholeText(parts: readonly Buffer[], maxBytes: number, unreadable: NoteUnreadable): string {
   const bytes = Buffer.concat([...parts]);
-  const text = decode(bytes);
-  if (bytes.length === 0 || bytes.length > maxBytes || bytes.includes(0) || /^GIT binary patch$/mu.test(text)) {
-    throw new Error("Expected a readable patch.");
+  const invalid = new Error("Expected a readable patch.");
+  if (bytes.length === 0) throw invalid;
+  if (!isUtf8(bytes) || bytes.includes(0) || bytes.includes("\nGIT binary patch\n")) {
+    unreadable({ why: "not-text" });
+    throw invalid;
   }
-  return text;
+  if (bytes.length > maxBytes) {
+    unreadable({ why: "too-large" });
+    throw invalid;
+  }
+  return decode(bytes);
 }
 
 /** Only a task's registered checkout, or its preserved branch after normal cleanup, can supply the diff. */
@@ -193,18 +220,22 @@ function referencePrefix(repositoryId: string): string {
 }
 
 /** A verified observation of repository state only. This says nothing about review, approval, or task success. */
-export async function captureManagedDiff(tree: DiffTree, now: () => Instant, signal = AbortSignal.timeout(15_000)): Promise<Evidence> {
-  return observeDiff(tree, now, signal);
+export async function captureManagedDiff(
+  tree: DiffTree, now: () => Instant, signal = AbortSignal.timeout(15_000), unreadable?: NoteUnreadable,
+): Promise<Evidence> {
+  return observeDiff(tree, now, signal, undefined, unreadable);
 }
 
-async function observeDiff(tree: DiffTree, now: () => Instant, signal: AbortSignal, request?: PatchRequest): Promise<Evidence> {
+async function observeDiff(
+  tree: DiffTree, now: () => Instant, signal: AbortSignal, request?: PatchRequest, unreadable?: NoteUnreadable,
+): Promise<Evidence> {
   try {
     if (!tree.baseSha || tree.repositoryId !== managedRepositoryId(tree.taskId, tree.repoPath)) throw new Error("Unknown repository");
     const present = existsSync(tree.path);
     const head = await taskHead(tree, present, signal);
-    const digest = await diffDigest(tree, tree.baseSha, head, present, signal, request);
+    const digest = await diffDigest(tree, tree.baseSha, head, present, signal, request, unreadable);
     // HEAD alone does not detect an index or file edit between two reads. Refuse a mixed observation.
-    if (present && digest !== await diffDigest(tree, tree.baseSha, head, present, signal, request)) throw new Error("Task edits changed");
+    if (present && digest !== await diffDigest(tree, tree.baseSha, head, present, signal, request, unreadable)) throw new Error("Task edits changed");
     if (head !== await taskHead(tree, present, signal) || tree.repositoryId !== managedRepositoryId(tree.taskId, tree.repoPath)) {
       throw new Error("Task checkout changed");
     }
@@ -228,7 +259,7 @@ export function isEmptyDiff(observation: Evidence): boolean {
 }
 
 export type ManagedDiffStatus =
-  | { status: "unavailable" }
+  | { status: "unavailable"; unreadable?: UnreadableDiff }
   | { status: "current" | "stale"; recorded: Evidence; live: Evidence };
 
 type DiffInput = {
@@ -247,12 +278,14 @@ export async function checkSelectedFileDiff(
   runRecord: RunRecord, input: DiffInput & { selectedFile: string; headSha: string; digest: string; allowClean?: boolean }, now: () => Instant,
   signal?: AbortSignal,
 ): Promise<{ status: "available"; patch: string; recorded: Evidence; live: Evidence } |
-  { status: "clean"; sha256: string; recorded: Evidence; live: Evidence } | { status: "changed" } | { status: "unavailable" }> {
+  { status: "clean"; sha256: string; recorded: Evidence; live: Evidence } | { status: "changed" } |
+  { status: "unavailable"; unreadable?: UnreadableDiff }> {
   const preview: SelectedPatch = { selectedFile: input.selectedFile, allowClean: input.allowClean === true };
   try {
     signal?.throwIfAborted();
     const checked = await checkRun(runRecord, input, now, preview, signal);
-    if (checked.status === "unavailable" || signal?.aborted) return { status: "unavailable" };
+    if (checked.status === "unavailable") return checked;
+    if (signal?.aborted) return { status: "unavailable" };
     const { live, recorded } = checked;
     if (live.ref?.split(":").at(-1) !== input.headSha || live.digest !== input.digest) return { status: "changed" };
     if (preview.cleanSha256) return { status: "clean", sha256: preview.cleanSha256, recorded, live };
@@ -271,7 +304,8 @@ export async function checkSelectedFileDiff(
 export async function checkWholeDiff(
   runRecord: RunRecord, input: DiffInput & { headSha: string; digest: string; maxBytes: number }, now: () => Instant,
   signal?: AbortSignal,
-): Promise<{ status: "available"; patch: string; recorded: Evidence; live: Evidence } | { status: "changed" } | { status: "unavailable" }> {
+): Promise<{ status: "available"; patch: string; recorded: Evidence; live: Evidence } | { status: "changed" } |
+  { status: "unavailable"; unreadable?: UnreadableDiff }> {
   const request: WholePatch = { maxBytes: input.maxBytes };
   try {
     signal?.throwIfAborted();
@@ -279,7 +313,9 @@ export async function checkWholeDiff(
     if (checked.status === "unavailable" || signal?.aborted) {
       // A revision that cannot be shown is still told apart from one that has moved on.
       const plain = signal?.aborted ? checked : await checkRun(runRecord, input, now, undefined, signal);
-      return plain.status !== "unavailable" && !names(plain.live, input) ? { status: "changed" } : { status: "unavailable" };
+      if (plain.status !== "unavailable" && !names(plain.live, input)) return { status: "changed" };
+      const unreadable = checked.status === "unavailable" ? checked.unreadable : undefined;
+      return { status: "unavailable", ...(unreadable === undefined ? {} : { unreadable }) };
     }
     if (!names(checked.live, input)) return { status: "changed" };
     if (request.whole === undefined) return { status: "unavailable" };
@@ -294,8 +330,10 @@ function names(live: Evidence, wanted: { headSha: string; digest: string }): boo
 }
 
 /** A stale or incomplete observation must never disclose lines from a different revision. */
-export async function checkReadmeDiff(runRecord: RunRecord, input: DiffInput, now: () => Instant) {
-  const review: ReadmePatch = { assets: [] };
+export async function checkReadmeDiff(
+  runRecord: RunRecord, input: DiffInput, now: () => Instant, { readmes, kept }: Pick<ReadmePatch, "readmes" | "kept"> = { readmes: ["README.md"], kept: [] },
+) {
+  const review: ReadmePatch = { assets: [], readmes, kept };
   const checked = await checkRun(runRecord, input, now, review);
   if (checked.status === "unavailable") return checked;
   const { recorded, live } = checked;
@@ -329,12 +367,13 @@ async function checkRun(
     return { status: "unavailable" };
   }
   const timeout = AbortSignal.timeout(15_000);
+  let unreadable: UnreadableDiff | undefined;
   const live = await observeDiff({
     taskId: owner, repositoryId, repoPath: resolve(repoPath), path: managedWorktreePath(worktreesDir, owner, repoPath),
     baseSha,
     ...(input.selectedFile === undefined ? {} : { selectedFile: input.selectedFile }),
-  }, now, signal ? AbortSignal.any([timeout, signal]) : timeout, request);
-  if (live.verdict !== "verified") return { status: "unavailable" };
+  }, now, signal ? AbortSignal.any([timeout, signal]) : timeout, request, (reason) => { unreadable = reason; });
+  if (live.verdict !== "verified") return { status: "unavailable", ...(unreadable === undefined ? {} : { unreadable }) };
   const current = recorded.ref === live.ref && recorded.digest === live.digest;
   return { status: current ? "current" : "stale", recorded, live };
 }

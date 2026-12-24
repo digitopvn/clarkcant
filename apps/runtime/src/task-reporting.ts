@@ -5,6 +5,7 @@ import type { Instant, MessageBlock, MessageRecord, RouteRejectionCode } from "@
 import { managedBranchFor } from "@clarkcant/project-work";
 import { codingAgentRunForTask, getTask, messageById } from "@clarkcant/storage";
 
+import { releaseFollowUps } from "./coding-agents/follow-up.ts";
 import { codingAgentOf } from "./coding-agents/task-scope.ts";
 import { agentTexts } from "./coding-agents/texts.ts";
 import { offerDashboardReview } from "./dashboard-review.ts";
@@ -15,7 +16,7 @@ import { gitObservationCard } from "./git-observation.ts";
 import { hostText, ownerHostText, ownerLocale } from "./host-text.ts";
 import { workOf } from "./machine-names.ts";
 import { readmeDraftAnswer } from "./peer-answers.ts";
-import { draftLocationMessageId, readmeFailedCard, readmeTaskCard } from "./readme-review.ts";
+import { draftLocationMessageId, readmeFailedCard, readmeTaskCard, readmeUndoneText } from "./readme-review.ts";
 import { tryRecordNodeNotice, workerSettledNotice } from "./notices.ts";
 import { appendHostReply } from "./routes/conversations.ts";
 import type { NodeServices } from "./services.ts";
@@ -113,7 +114,7 @@ export function taskDispatchReports(
       const task = outcome === "succeeded" || outcome === "failed" ? getTask(services.runtime.db, taskId) : undefined;
       const origin = outcome === "succeeded" ? task?.origin : undefined;
       const git = task?.state === outcome && ran ? gitObservationCard(services, task, conversationId) : undefined;
-      const restored = origin?.kind === "interactive" && origin.readmeUndo ? hostText(language).tasks.draftUndone : undefined;
+      const restored = origin?.kind === "interactive" && origin.readmeUndo ? readmeUndoneText(services, origin.readmeUndo.taskId) : undefined;
       const report: MessageBlock = review ?? { type: "text", format: "plain", content: restored ?? text, streaming: false };
       // Store the verified result and both literal values together. A crash before cleanup must not leave
       // a result without its location. A failure or a recovery without the original checkout stays explicit.
@@ -153,6 +154,8 @@ export function taskDispatchReports(
       if (reportDelegatedOutcome({ db: runtime.db, identity: runtime.identity, now: () => at, newId: conductor.newId }, { taskId, outcome, message: (branch === undefined ? "" : readmeDraftAnswer(branch) + " ") + taskSettledText({ message, ...(reason === undefined ? {} : { reason }) }, "en"), ...(ran === undefined ? {} : { ran }), ...notRunCode(reason), ...files })) {
         services.peerDelivery?.kick();
       }
+      // One that never ran holds nothing, so no run ends after this that would tell what waited for it.
+      setImmediate(() => { releaseFollowUps(services); });
     },
     // A park is not a settlement: it is reported to the conversation so the wait is not silent, but never
     // through `tryRecordNodeNotice`/`workerSettledNotice` above - that dedup key (`worker:<taskId>`) belongs to

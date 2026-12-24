@@ -375,7 +375,7 @@ describe("a private repository, and GitHub refusing", () => {
     expect(stored.length).toBeGreaterThan(3);
     for (const text of stored) expect(text).not.toContain(TOKEN);
     // The refusal of the token itself was said once, and says what to do.
-    expect(notices().filter((notice) => notice.body.includes("từ chối token"))).toHaveLength(1);
+    expect(notices().filter((notice) => notice.body.includes("từ chối khóa"))).toHaveLength(1);
   });
 
   it("waits until GitHub takes requests again when it limits the rate, without calling it a failure", async () => {

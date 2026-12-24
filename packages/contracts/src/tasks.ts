@@ -4,9 +4,13 @@ import {
   digestSchema, effectCategorySchema, instantSchema, nodeIdSchema, resourceHandleIdSchema, runIdSchema, runtimeIdSchema, taskIdSchema,
 } from "./primitives.ts";
 import { codingAgentPostureSchema } from "./coding-agents.ts";
+import { projectRelativePathSchema } from "./composer-references.ts";
 import { resourceLabelSchema, resourceReferenceKindSchema } from "./resource-references.ts";
 import { turnOriginSchema } from "./turn-origin.ts";
 import { MAX_WEBSITE_SHOTS, websiteReviewSchema } from "./website-review.ts";
+
+/** A README of a repository, in the root, in the folder of a package or for one language. Names no other system holds are left out. */
+export const readmeFileSchema = z.string().max(220).regex(/^(?:\.github\/)?(?:@?[\w-][\w.-]*\/)*readme(?:[._-][\w-]+)*\.md$/i);
 
 /** How many things a person can hand a coding agent with one request: as many as one message can carry. */
 export const CODING_AGENT_INPUTS_MAX = 8;
@@ -310,6 +314,55 @@ export const runRecordSchema = z.strictObject({
 });
 export type RunRecord = z.infer<typeof runRecordSchema>;
 
+/** The work a person gave a coding agent: the agent, the pinned commit, and what it goes on from or reads. */
+export const codingAgentWorkSchema = z.strictObject({
+  version: z.literal(1),
+  messageId: z.string().min(1).max(128),
+  runtimeId: runtimeIdSchema,
+  /**
+   * The most this run may start with, as the setting stood when the person asked. The run takes the lower of this
+   * and the setting at launch, so a later change can only take access away from work already asked for.
+   */
+  posture: codingAgentPostureSchema,
+  head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  pinnedBranch: z.strictObject({
+    projectId: z.string().min(1).max(128),
+    repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
+    branch: z.string().min(1).max(255),
+    sourceBranch: z.string().min(1).max(255),
+    sourceHead: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+  }),
+  /**
+   * An earlier run this one goes on from, in that run's own working copy. `resume` hands the agent its own session
+   * back; `checkpoint` starts a new session on the files as they are.
+   */
+  continues: z.strictObject({
+    checkoutTaskId: taskIdSchema,
+    taskId: taskIdSchema,
+    runId: runIdSchema,
+    how: z.enum(["resume", "checkpoint"]),
+  }).optional(),
+  /** One exact revision of another run's changes to read. A review run changes nothing. */
+  review: z.strictObject({
+    taskId: taskIdSchema,
+    runId: runIdSchema,
+    headSha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+    digest: digestSchema,
+  }).optional(),
+  /**
+   * What the person attached or pointed at for this work, as references the node holding them issued. Each is
+   * looked up again right before the agent starts. None says where anything is, and none is permission by itself.
+   */
+  inputs: z.array(z.strictObject({
+    handle: resourceHandleIdSchema,
+    nodeId: nodeIdSchema,
+    revision: z.string().min(1).max(200),
+    kind: resourceReferenceKindSchema,
+    label: resourceLabelSchema,
+  })).min(1).max(CODING_AGENT_INPUTS_MAX).optional(),
+}).refine((agent) => !agent.continues || !agent.review, "a review is a run of its own")
+  .refine((agent) => !agent.inputs || !agent.review, "a review reads one set of changes and nothing else");
+
 const publicGuidePath = z.string().max(180).regex(/^\/(?:[a-z0-9][a-z0-9_-]*\/)*[a-z0-9][a-z0-9_-]*\/?$/i).optional();
 
 /**
@@ -382,53 +435,7 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
      * Work handed to a coding agent installed on this node, by its opaque runtime id. Its name is looked up, never
      * stored as a type. The repository is pinned here, before anything is started.
      */
-    codingAgent: z.strictObject({
-      version: z.literal(1),
-      messageId: z.string().min(1).max(128),
-      runtimeId: runtimeIdSchema,
-      /**
-       * The most this run may start with, as the setting stood when the person asked. The run takes the lower of this
-       * and the setting at launch, so a later change can only take access away from work already asked for.
-       */
-      posture: codingAgentPostureSchema,
-      head: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
-      pinnedBranch: z.strictObject({
-        projectId: z.string().min(1).max(128),
-        repositoryId: z.string().regex(/^[a-f0-9]{64}$/),
-        branch: z.string().min(1).max(255),
-        sourceBranch: z.string().min(1).max(255),
-        sourceHead: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
-      }),
-      /**
-       * An earlier run this one goes on from, in that run's own working copy. `resume` hands the agent its own session
-       * back; `checkpoint` starts a new session on the files as they are.
-       */
-      continues: z.strictObject({
-        checkoutTaskId: taskIdSchema,
-        taskId: taskIdSchema,
-        runId: runIdSchema,
-        how: z.enum(["resume", "checkpoint"]),
-      }).optional(),
-      /** One exact revision of another run's changes to read. A review run changes nothing. */
-      review: z.strictObject({
-        taskId: taskIdSchema,
-        runId: runIdSchema,
-        headSha: z.string().regex(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
-        digest: digestSchema,
-      }).optional(),
-      /**
-       * What the person attached or pointed at for this work, as references the node holding them issued. Each is
-       * looked up again right before the agent starts. None says where anything is, and none is permission by itself.
-       */
-      inputs: z.array(z.strictObject({
-        handle: resourceHandleIdSchema,
-        nodeId: nodeIdSchema,
-        revision: z.string().min(1).max(200),
-        kind: resourceReferenceKindSchema,
-        label: resourceLabelSchema,
-      })).min(1).max(CODING_AGENT_INPUTS_MAX).optional(),
-    }).refine((agent) => !agent.continues || !agent.review, "a review is a run of its own")
-      .refine((agent) => !agent.inputs || !agent.review, "a review reads one set of changes and nothing else").optional(),
+    codingAgent: codingAgentWorkSchema.optional(),
     /** A local README draft. Ordered attachment references remain on the person's message. */
     readmeImages: z.strictObject({
       version: z.literal(1),
@@ -443,7 +450,23 @@ export const intentOriginSchema = z.discriminatedUnion("kind", [
       present: z.array(digestSchema).min(1).max(7).optional(),
       /** The path of one of those in the README at `head`. The others join the section it stands in. */
       beside: z.string().min(1).max(1024).optional(),
-    }).optional(),
+      /**
+       * The rules the pictures are placed by. A request without it was stored before `readmes` and `pictures` were. Its
+       * review, its preview and its Undo keep working out the first rules, which put everything in README.md.
+       */
+      placement: z.literal(2).optional(),
+      /** The READMEs to change, the one that names the files first. `present` and `beside` are about that README. */
+      readmes: z.array(z.strictObject({
+        file: readmeFileSchema,
+        present: z.array(digestSchema).min(1).max(7).optional(),
+        beside: z.string().min(1).max(1024).optional(),
+      })).min(1).max(2).optional(),
+      /** The file of each picture, chosen once. `kept` marks one the repository had already, which is shown and not written. */
+      pictures: z.array(z.strictObject({
+        digest: digestSchema, path: projectRelativePathSchema.max(220), kept: z.literal(true).optional(),
+      })).min(1).max(8).optional(),
+    }).refine(({ placement, readmes, pictures, present, beside }) => placement === undefined
+      ? !readmes && !pictures : Boolean(readmes && pictures && !present && !beside), "a place belongs to the rules it was chosen by").optional(),
     /**
      * Who asked for the turn that started this task (`TurnOrigin`): the person, or a program on one of the node's
      * machine surfaces. Absent on tasks created before it was recorded, which are read as the person's.

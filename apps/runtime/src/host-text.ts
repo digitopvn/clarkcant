@@ -1,8 +1,9 @@
 import { type AppIntentConfirmationFailure, type AppIntentLocale, type CompositionOperation, type EffectCategory, nowInstant, type WebsiteEditOutcome, type WebsiteShotEdit } from "@clarkcant/contracts";
 import type { ConfinementGap } from "@clarkcant/execution-supervisor";
-import type { Database } from "@clarkcant/storage";
+import type { Database, DataFolderProblem } from "@clarkcant/storage";
 
 import { preferredAppIntentLocale } from "./app-intents.ts";
+import { UPDATE_WITHOUT_BACKUP } from "./data-commands.ts";
 import { KEPT_BECAUSE, type KeptBecause, type PeerAnswer } from "./peer-answers.ts";
 import type { ReadmeDraftFailure } from "./readme-draft-failure.ts";
 
@@ -198,6 +199,9 @@ export interface HostText {
     notRunThere: (peer: string, message: string) => string;
     /** The reasons a peer gives in a fixed sentence (`PEER_ANSWERS`), said after which machine it was. */
     peerAnswers: Record<PeerAnswer, string>;
+    peerNotReady: string;
+    /** The owner there set how many times this machine may run work, and that is used up. */
+    peerRunsUsedUp: (runs: number) => string;
     /** Which files a run there wrote and did not send back, each with why, and that its owner lets none be sent. */
     keptThere: (files: string) => string;
     keptBecause: KeptBecause;
@@ -211,6 +215,8 @@ export interface HostText {
     handOverNoticeTitle: string;
     notAllowed: (peer: string, summary: string) => string;
     outsideAllowance: (peer: string, summary: string, path: string) => string;
+    /** A folder that is, or holds, Clark's own data was to be given to another machine, which is never done. */
+    holdsClarkData: (path: string) => string;
     handedOverWaiting: (peer: string, summary: string) => string;
     handedOverRunning: (peer: string, summary: string) => string;
   };
@@ -389,6 +395,17 @@ export interface HostText {
   startup: {
     /** The data was written by a newer version, named by the database versions each side knows. */
     dataIsNewer: (input: { dataDir: string; found: number; supported: number }) => string;
+    /** The data is being copied, because the version before cannot open what this update makes of it. */
+    copying: (dataDir: string) => string;
+    copied: (input: { folder: string; back: string }) => string;
+    /** There is no such copy, so the start stopped before the update. */
+    notCopied: (problem: DataFolderProblem) => string;
+    /** A restore had been cut off, and this start finished it. */
+    restoreFinished: (input: { dataDir: string; before: string | undefined }) => string;
+    /** It could not be finished, so the start stopped rather than begin on part of the data. */
+    restoreUnfinished: (input: { dataDir: string; busy: boolean; detail: string; missing?: string; list: string }) => string;
+    /** The copy failed after its work, and the process is the container's own, which is started again the moment it ends. */
+    waitingBeforeRetry: (minutes: number) => string;
   };
   /** What the host says in a conversation about a channel bound to it: a reply it did not send, a message it lost. */
   channels: {
@@ -479,9 +496,9 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   find_project: "Find the project folder",
   find_runtime: "Find what is running",
   inspect_ui: "Look at the interface",
-  invoke_capability: "Call a package capability",
+  invoke_capability: "Use something a package offers",
   list_automations: "View automations",
-  list_peers: "View paired nodes",
+  list_peers: "View your paired machines",
   list_work: "View running work",
   manage_package: "Manage widget packages",
   open_homepage: "Open a site in the browser",
@@ -492,7 +509,7 @@ export const TOOL_LABELS_EN: Readonly<Record<string, string>> = {
   read_inbox: "Read the inbox",
   remember: "Remember something",
   report_feedback: "Report a bug or request a feature",
-  request_secret: "Ask the host for a secret",
+  request_secret: "Ask for a key",
   run_command: "Run a command",
   run_on_machine: "Run work on one of your machines",
   search_directory: "Search the package directory",
@@ -533,6 +550,12 @@ const EN_EFFECT_CATEGORY: Record<EffectCategory, string> = {
   "media-capture": "record audio or video",
 };
 
+/** A size to weigh against the room on a disk, never shown as nothing. */
+const sizeWords = (bytes: number, locale: AppIntentLocale): string =>
+  bytes < 1e9
+    ? `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(Math.max(0.1, bytes / 1e6))} MB`
+    : `${new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(bytes / 1e9)} GB`;
+
 const VI: HostText = {
   captures: {
     protectedShot: (handback) =>
@@ -566,15 +589,15 @@ const VI: HostText = {
   },
   miniApp: {
     metrics: {
-      completed: { label: "Hoàn thành", hint: "state = succeeded, tính theo updated_at trong kỳ" },
+      completed: { label: "Hoàn thành", hint: "việc đã xong trong kỳ" },
       pending: { label: "Đang mở", hint: "mọi trạng thái chưa kết thúc" },
-      failed: { label: "Thất bại", hint: "state = failed trong kỳ" },
-      created: { label: "Tạo mới", hint: "created_at trong kỳ" },
+      failed: { label: "Thất bại", hint: "việc không thành công trong kỳ" },
+      created: { label: "Tạo mới", hint: "việc được tạo trong kỳ" },
     },
     outcomes: { completed: "Hoàn thành", failed: "Thất bại", cancelled: "Đã huỷ" },
     definitions: {
-      completedAt: "updated_at của task ở trạng thái succeeded (không có cột completed_at)",
-      pending: "state không thuộc {succeeded, failed, cancelled}",
+      completedAt: "lần cập nhật cuối của việc đã xong (không có mốc hoàn thành riêng)",
+      pending: "việc chưa xong, chưa hỏng và chưa bị huỷ",
     },
     fixed: {
       metricsTitle: "Chỉ số",
@@ -584,12 +607,12 @@ const VI: HostText = {
     },
     slotTitle: { trend: "Xu hướng theo ngày", table: "Bảng số liệu", other: "Dữ liệu" },
     describeMetrics: (summary) => `Chỉ số: ${summary}.`,
-    describeTrend: (total) => `Xu hướng theo ngày, tổng ${total} task hoàn thành trong kỳ.`,
+    describeTrend: (total) => `Xu hướng theo ngày, tổng ${total} việc hoàn thành trong kỳ.`,
     describeSavedRows: (title, rows) => `${title}. Dữ liệu đã lưu gồm ${rows} dòng.`,
     describeCalendar: (events) => `Lịch có ${events} sự kiện trong kỳ.`,
     describeImage: (alt) => `Hình ảnh đã nhập: ${alt}`,
     templateTitle: { overview: "Tổng quan", focused: "Xu hướng", agenda: "Lịch" },
-    templateSummary: (title, completed, pending) => `${title}: ${completed} task hoàn thành, ${pending} đang mở trong kỳ.`,
+    templateSummary: (title, completed, pending) => `${title}: ${completed} việc hoàn thành, ${pending} đang mở trong kỳ.`,
     agendaSummary: (events) => `Lịch tháng này có ${events} sự kiện đã nhập.`,
     layoutTitle: "Bảng điều khiển",
     bindings: {
@@ -608,7 +631,7 @@ const VI: HostText = {
     },
   },
   background: {
-    noModel: "node này không có model để chạy việc nền",
+    noModel: "Clark chưa có model để chạy việc nền",
     dequeued: (title) => `Đã bỏ việc nền “${title}” khỏi hàng chờ trước khi nó bắt đầu; không có gì được chạy.`,
     doneNotice: (title) => `Việc nền đã xong: ${title}`,
     stoppedNotice: (title) => `Việc nền đã dừng: ${title}`,
@@ -617,19 +640,19 @@ const VI: HostText = {
     failedReply: (reason) => `Việc nền không xong: ${reason}. Bạn có thể yêu cầu lại, hoặc chia nhỏ việc này.`,
     failed: (reason) => `Việc nền không xong: ${reason}`,
     deadline: (limit) => `việc nền chạy quá ${limit} nên đã bị dừng`,
-    closing: "Node đang tắt nên việc này chưa được bắt đầu. Nhắn lại sau khi node chạy lại.",
+    closing: "Clark đang tắt nên việc này chưa được bắt đầu. Nhắn lại sau khi Clark chạy lại.",
     queueFull: (running, queued) =>
-      `Node đang bận: ${String(running)} việc nền đang chạy và ${String(queued)} việc đang chờ, là mức tối đa. Việc này chưa được bắt đầu; hãy dừng bớt một việc hoặc thử lại sau.`,
+      `Clark đang bận: ${String(running)} việc nền đang chạy và ${String(queued)} việc đang chờ, là mức tối đa. Việc này chưa được bắt đầu; hãy dừng bớt một việc hoặc thử lại sau.`,
     alsoRunning: (refusal, running) => `${refusal} Đang chạy: ${running}.`,
     retrying: (title) => `Đang chạy lại việc nền “${title}”; kết quả sẽ báo ở đây.`,
-    retryMissing: "Không còn bản ghi của việc này trên node, nên không chạy lại được.",
+    retryMissing: "Clark không còn bản ghi của việc này, nên không chạy lại được.",
     retryNotRetryable: "Chỉ chạy lại được việc nền đã dừng hoặc không xong; việc này đã xong, còn đang chạy, hoặc không phải việc nền.",
     retryAlreadyDone: "Việc này đã được chạy lại rồi.",
     retryConversationGone: "Hội thoại của việc này đã bị xoá, nên không chạy lại được.",
     rebootRerun: (title, queued) =>
-      `Node vừa khởi động lại khi việc nền “${title}” ${queued ? "đang chờ đến lượt" : "đang chạy"}. Việc này chỉ đọc, không thay đổi gì bên ngoài, nên tui đang chạy lại nó một lần; kết quả sẽ báo ở đây.`,
+      `Clark vừa khởi động lại khi việc nền “${title}” ${queued ? "đang chờ đến lượt" : "đang chạy"}. Việc này chỉ đọc, không thay đổi gì bên ngoài, nên tui đang chạy lại nó một lần; kết quả sẽ báo ở đây.`,
     rebootLost: (title, queued) =>
-      `Node đã khởi động lại khi việc nền “${title}” ${queued ? "đang chờ đến lượt" : "đang chạy"}, nên việc đó chưa xong và chưa có kết quả. Nhắn lại nếu bạn vẫn cần, tui sẽ chạy lại.`,
+      `Clark đã khởi động lại khi việc nền “${title}” ${queued ? "đang chờ đến lượt" : "đang chạy"}, nên việc đó chưa xong và chưa có kết quả. Nhắn lại nếu bạn vẫn cần, tui sẽ chạy lại.`,
   },
   duration: (ms) => (ms < 60_000 ? `${String(Math.max(1, Math.round(ms / 1_000)))} giây` : `${String(Math.round(ms / 60_000))} phút`),
   tasks: {
@@ -673,12 +696,12 @@ const VI: HostText = {
     },
     draftAgain: "Khi muốn thử lại, hãy đính kèm lại ảnh rồi yêu cầu lại.",
     draftNotMade: (why, next) => `${why} README.md gốc vẫn giữ nguyên. ${next}`,
-    refusedTilePolicy: "Đã từ chối đổi chính sách ô bản đồ. Không có gì thay đổi.",
+    refusedTilePolicy: "Đã từ chối đổi cài đặt ô bản đồ. Không có gì thay đổi.",
     refusedPackageInstructions: "Đã từ chối: hướng dẫn của gói không thay đổi.",
-    refusedCapability: "Đã từ chối gọi capability đó. Không có gì được chạy.",
+    refusedCapability: "Đã từ chối. Clark không dùng tính năng đó và không có gì được chạy.",
     refusedCommand: "Đã từ chối chạy lệnh đó. Không có gì được chạy.",
     projectSessionOpened: (project, relPath, kind, markers) =>
-      `Đã mở phiên làm việc trong ${project} (${relPath}). ` +
+      `Đã bắt đầu làm việc trong ${project} (${relPath}). ` +
       `Thư mục đã chọn: ${project} (${kind}${markers === "" ? "" : `, dấu hiệu: ${markers}`}). ` +
       "Nếu không phải, nói \"không phải, dùng dự án X\".",
     stopped: (about) => `Đã dừng ${about}. Không có việc nào đang chạy nên không còn gì đang chờ.`,
@@ -692,7 +715,7 @@ const VI: HostText = {
     approvalRerunning: "Đã duyệt. Việc này đang được chạy lại với quyền vừa cấp.",
     approvalWaitsItsTurn: "Đã duyệt. Việc này sẽ tự chạy khi việc đang làm kết thúc.",
     approvalNotRerun:
-      "Đã duyệt, nhưng node chưa nhận chạy lại việc này (đang tắt, hàng đợi đã đầy, hoặc việc chưa được gán nơi chạy), nên chưa có gì được chạy. Bạn có thể yêu cầu lại.",
+      "Đã duyệt, nhưng Clark chưa nhận chạy lại việc này (đang tắt, hàng đợi đã đầy, hoặc việc chưa được gán nơi chạy), nên chưa có gì được chạy. Bạn có thể yêu cầu lại.",
     settled: (outcome, about, message) => {
       const label = { succeeded: "Xong", failed: "Không xong", cancelled: "Đã hủy", uncertain: "Chưa rõ kết quả" }[outcome];
       return `${label} (${about}): ${message}`;
@@ -721,9 +744,9 @@ const VI: HostText = {
       return `Đã ghi nhận (việc ${work}): ${quoted} ${landed ? "đã có hiệu lực" : "chưa có hiệu lực"}. ${next}`;
     },
     commandInterrupted: (title, reaped) =>
-      `Lệnh “${title}” đang chạy thì node khởi động lại${reaped ? "; tiến trình còn sót của nó đã được dừng" : ""}. Kết quả của lệnh chưa được kiểm chứng — hãy kiểm tra trạng thái trước khi chạy lại, vì lệnh có thể đã làm một phần việc.`,
+      `Lệnh “${title}” đang chạy thì Clark khởi động lại${reaped ? "; tiến trình còn sót của nó đã được dừng" : ""}. Kết quả của lệnh chưa được kiểm chứng — hãy kiểm tra trạng thái trước khi chạy lại, vì lệnh có thể đã làm một phần việc.`,
     taskInterrupted: (goal) =>
-      `Task “${goal}” đang chạy thì node khởi động lại, nên kết quả của nó chưa rõ. Tui đã ghi task là “chưa rõ kết quả” và sẽ không tự chạy lại; hãy kiểm tra hoặc yêu cầu đối chiếu trước khi chạy tiếp.`,
+      `Việc “${goal}” đang chạy thì Clark khởi động lại, nên kết quả của nó chưa rõ. Tui đã ghi việc này là “chưa rõ kết quả” và sẽ không tự chạy lại; hãy kiểm tra hoặc yêu cầu đối chiếu trước khi chạy tiếp.`,
   },
   automation: {
     anySignal: "một tín hiệu",
@@ -740,14 +763,14 @@ const VI: HostText = {
     parked: (summary, because, reason) =>
       `Việc tự động "${summary}" đã khớp ${because}, nhưng đang chờ: ${reason}. Nó sẽ tiếp tục khi có thứ chạy được nó.`,
     parkedTitle: "Việc tự động đang chờ",
-    waitingForCapability: (capabilityRef) => `đang chờ capability ${capabilityRef}`,
+    waitingForCapability: (capabilityRef) => `đang chờ tính năng ${capabilityRef}`,
     scheduledWait: {
       scope: "hãy kiểm tra lịch và quyền đọc, ghi cục bộ cho một kho mã",
       project: "hãy kiểm tra kho Git đã được lập chỉ mục và quyền truy cập thư mục",
       model: "hãy chọn mô hình và cấu hình khóa nhà cung cấp cho tác vụ lập trình",
       loading: "công cụ lập trình trên máy chưa nạp xong",
       busy: "một tác vụ khác đang dùng kho mã hoặc công cụ lập trình",
-      policy: "chính sách hiện tại chưa cho phép đọc hoặc sửa dự án",
+      policy: "cài đặt hiện tại chưa cho phép đọc hoặc sửa dự án",
     },
     noOriginRemote: (path, repository) => `${path} không có remote origin nên không thể đối chiếu với ${repository}`,
     wrongClone: (path, where, expected) => `${path} là bản clone của ${where}, không phải ${expected}`,
@@ -786,7 +809,16 @@ const VI: HostText = {
       declined: "chủ máy đã từ chối, nên không có gì được chạy",
       undecided: "chủ máy chưa quyết định kịp, nên không có gì được chạy",
       restarted: "ClarkCant trên máy đó đã khởi động lại giữa chừng, nên kết quả chưa rõ; việc không tự chạy lại",
+      notAllowed: "chủ máy đó chưa cho phép máy này chạy việc ở đó",
+      revoked: "chủ máy đó đã thu hồi quyền chạy việc ở đó",
+      expired: "quyền chạy việc ở đó đã hết hạn",
+      outside: "việc cần một thư mục nằm ngoài những gì chủ máy đó cho phép",
+      unreadable: "Clark ở đó không đọc được yêu cầu này; hãy cập nhật Clark trên cả hai máy",
+      stopped: "đã dừng theo yêu cầu",
+      stoppedEarly: "đã dừng trước khi việc bắt đầu",
     },
+    peerNotReady: "máy đó hiện chưa sẵn sàng cho loại việc này",
+    peerRunsUsedUp: (runs) => `chủ máy đó chỉ cho chạy ${String(runs)} lần, và đã dùng hết`,
     keptThere: (files) => `Không gửi về: ${files}`,
     keptBecause: {
       tooMany: (most) => `quá ${most} tệp`,
@@ -808,6 +840,8 @@ const VI: HostText = {
       `${peer} muốn chạy việc ${summary} trên máy này, nhưng bạn chưa cho phép máy đó chạy việc ở đây nên việc không chạy. ` +
       "Nếu muốn, hãy nói với Clark những thư mục và quyền máy đó được dùng.",
     outsideAllowance: (peer, summary, path) => `${peer} muốn chạy việc ${summary} ở ${path}, ngoài những gì bạn cho máy đó, nên việc không chạy.`,
+    holdsClarkData: (path) =>
+      `Chưa cho phép gì: ${path} là hoặc chứa thư mục dữ liệu của Clark, nơi giữ khoá và toàn bộ cuộc trò chuyện của bạn, nên không máy nào khác được vào. Hãy chọn một thư mục dự án khác.`,
     handedOverWaiting: (peer, summary) =>
       `${peer} giao việc ${summary}, nhưng máy này lúc này chưa sẵn sàng cho loại việc đó. ` +
       "Việc được giữ và tự chạy trong phạm vi bạn đã cho phép khi máy sẵn sàng.",
@@ -876,7 +910,7 @@ const VI: HostText = {
       platform: "hệ điều hành này không có cơ chế cô lập mà Clark dùng được",
       "not-installed": "chưa cài công cụ cô lập, chẳng hạn bubblewrap",
       refused: "hệ thống từ chối việc cô lập khi Clark thử",
-      "turned-off": "việc cô lập đã bị tắt cho node này",
+      "turned-off": "việc cô lập đã bị tắt trên máy đang chạy Clark",
     },
     isolationTask: ({ goal, command, cwd, why }) =>
       `Một việc nền muốn chạy lệnh trong ${cwd}, bắt đầu bằng: ${command}\n` +
@@ -895,7 +929,7 @@ const VI: HostText = {
       `Terminal này do Clark mở và chỉ thấy dự án ${project}. Để dùng cả máy, hãy tự mở một terminal của bạn.`,
     commandRan: (cwd) => `Chạy lệnh trong ${cwd}`,
     capabilityRan: (outcome, ref) =>
-      outcome === "job" ? `Đã bắt đầu job cho ${ref}` : outcome === "done" ? `Đã gọi ${ref}` : `Không gọi được ${ref}`,
+      outcome === "job" ? `Đã bắt đầu việc ${ref}` : outcome === "done" ? `Đã gọi ${ref}` : `Không gọi được ${ref}`,
     exitEvidence: (exitCode, took) => `Lệnh thoát với mã ${exitCode ?? "không rõ"} sau ${took}.`,
     timedOutEvidence: (took) => `Lệnh bị dừng sau ${took} vì vượt thời gian cho phép.`,
     foundFrom: (where, relPath) => `được tìm thấy từ “${where}” (${relPath})`,
@@ -920,7 +954,7 @@ const VI: HostText = {
     grantCard: (ref, name, version) => `cấp quyền ${ref} cho ${name} ${version}`,
     noOutput: "Không có output.",
     truncated: "\n… (đã cắt bớt)",
-    refusedWhileStopping: "node đang tắt nên lệnh không được chạy; không có gì được thực hiện",
+    refusedWhileStopping: "Clark đang tắt nên lệnh không được chạy; không có gì được thực hiện",
     didNotStart: (cause) => `không chạy được lệnh: ${cause}`,
     mapTiles: {
       off: "Tắt ô bản đồ: bản đồ chỉ dùng nền ngoại tuyến",
@@ -956,10 +990,10 @@ const VI: HostText = {
     continuePrefix: "Tiếp tục việc: ",
     unfinishedSource: (recency) => `việc còn dang dở, ${recency}`,
     pinnedLabel: "Mở lại widget đã ghim",
-    pinnedText: "Mở lại widget mà tôi đã ghim trong phiên gần nhất",
+    pinnedText: "Mở lại widget mà tôi đã ghim trong cuộc trò chuyện gần nhất",
     pinnedSource: (recency) => `bạn đã ghim, ${recency}`,
-    latestLabel: "Mở lại phiên gần nhất",
-    latestText: "Cho tui xem lại phiên làm việc gần nhất",
+    latestLabel: "Mở lại cuộc trò chuyện gần nhất",
+    latestText: "Cho tui xem lại cuộc trò chuyện gần nhất",
     latestSource: "tiếp tục từ chỗ đã dừng",
     memoryLabel: (text) => `Nhớ lại: ${text}`,
     memoryText: (text) => `Cho tui xem lại điều đã ghi nhớ: ${text}`,
@@ -980,39 +1014,69 @@ const VI: HostText = {
     dataIsNewer: ({ dataDir, found, supported }) =>
       `Dữ liệu trong ${dataDir} do một phiên bản Clark mới hơn ghi (cơ sở dữ liệu phiên bản ${String(found)}, bản này đọc được tới ${String(supported)}). ` +
       "Clark chưa khởi động và chưa thay đổi gì. Hãy cập nhật Clark, hoặc khôi phục một bản sao lưu được tạo bằng phiên bản này.",
+    restoreFinished: ({ dataDir, before }) =>
+      `Lần khôi phục trước vào ${dataDir} bị ngắt giữa chừng; Clark vừa làm nốt.` +
+      (before === undefined ? "" : ` Dữ liệu có trước khi khôi phục được giữ ở ${before}.`),
+    restoreUnfinished: ({ dataDir, busy, detail, missing, list }) => {
+      if (busy) return `Một bản sao lưu đang được khôi phục vào ${dataDir}, nên Clark chưa khởi động. Đợi xong rồi mở lại Clark.`;
+      const why = missing !== undefined ? `: thiếu ${missing}` : detail === "" ? "" : `: ${detail}`;
+      return (
+        `Việc khôi phục bản sao lưu vào ${dataDir} bị ngắt trước khi xong và Clark không làm nốt được${why}. ` +
+        "Clark chưa khởi động, để không bắt đầu lại với dữ liệu trống. Không có gì bị xoá: hãy sửa lỗi trên rồi mở lại Clark, " +
+        `hoặc khôi phục lại một bản sao lưu; lệnh sau liệt kê các bản kèm cách khôi phục:\n  ${list}`
+      );
+    },
+    waitingBeforeRetry: (minutes) => `Clark đợi ${String(minutes)} phút rồi mới tắt, để không chép lại dữ liệu liên tục. Sửa xong thì khởi động lại Clark ngay cũng được.`,
+    copying: (dataDir) =>
+      `Sau bản cập nhật này, phiên bản Clark trước đó không mở được dữ liệu nữa, nên Clark đang sao lưu ${dataDir} trước khi cập nhật. Nếu có nhiều dữ liệu, việc này mất vài phút; hãy để Clark chạy tiếp.`,
+    copied: ({ folder, back }) =>
+      `Bản sao lưu nằm ở ${folder}. Để quay lại phiên bản trước: tắt Clark, chạy lệnh sau, rồi mở phiên bản đó.\n  ${back}`,
+    notCopied: (problem) => {
+      const start = "Clark chưa khởi động và chưa thay đổi gì. Sau bản cập nhật này, phiên bản Clark trước đó không mở được dữ liệu nữa, nên phải sao lưu trước, ";
+      const without = ` Để cập nhật mà không sao lưu, mở Clark một lần với ${UPDATE_WITHOUT_BACKUP}; khi đó không quay lại được.`;
+      switch (problem.why) {
+        case "no-space":
+          return `${start}nhưng không đủ chỗ trống: ${problem.folder} cần ${sizeWords(problem.needs, "vi")} mà chỉ còn ${sizeWords(problem.free, "vi")}. Hãy dọn bớt chỗ rồi mở lại Clark.${without}`;
+        case "in-use":
+          return `${start}nhưng một Clark khác vẫn đang dùng ${problem.dataDir}. Hãy tắt nó rồi mở lại Clark.`;
+        default:
+          return `${start}nhưng không sao lưu được${problem.why === "cannot-copy" ? `: ${problem.detail}` : ""}.${without}`;
+      }
+    },
   },
   channels: {
     replyNotSent: (provider, cause) => {
       const kept = "Câu trả lời vẫn ở đây.";
       switch (cause.kind) {
         case "connection-gone":
-          return `Câu trả lời này chưa được gửi sang ${provider}: kết nối ${provider} không còn trên node này. ${kept} Kết nối lại ${provider} nếu muốn Clark trả lời ở đó.`;
+          return `Câu trả lời này chưa được gửi sang ${provider}: Clark không còn kết nối với ${provider}. ${kept} Kết nối lại ${provider} nếu muốn Clark trả lời ở đó.`;
         case "revoked":
           return `Câu trả lời này chưa được gửi sang ${provider}: kết nối ${provider} đã bị thu hồi. ${kept} Kết nối lại để Clark trả lời ở đó.`;
         case "no-adapter":
-          return `Câu trả lời này chưa được gửi sang ${provider}: node này chưa cài phần kết nối ${provider}. ${kept} Cài lại nó rồi Clark trả lời được ở đó.`;
+          return `Câu trả lời này chưa được gửi sang ${provider}: Clark chưa cài phần kết nối ${provider}. ${kept} Cài lại nó rồi Clark trả lời được ở đó.`;
         case "policy":
-          return `Câu trả lời này chưa được gửi sang ${provider} vì chính sách của bạn: ${cause.reason}. ${kept} Đổi lại trong Cài đặt → Điều khiển nếu muốn Clark trả lời ở đó.`;
+          // The policy's own reason is English for the record and only restates that it is a setting.
+          return `Câu trả lời này chưa được gửi sang ${provider} vì cài đặt của bạn. ${kept} Đổi lại trong Cài đặt → Kiểm soát nếu muốn Clark trả lời ở đó.`;
         case "provider":
           return `${provider} từ chối câu trả lời này: ${cause.reason}. ${kept} Clark không tự gửi lại.`;
         case "ledger":
-          return `Câu trả lời này chưa được gửi sang ${provider}: node không ghi được nó vào sổ hành động, và không gửi điều gì nó không ghi lại được. ${kept}`;
+          return `Câu trả lời này chưa được gửi sang ${provider}: Clark không ghi lại được nó, và không gửi điều gì Clark không ghi lại được. ${kept}`;
       }
     },
     replyUnknown: (provider, recorded) =>
       recorded
         ? `Câu trả lời này đã được giao cho ${provider} nhưng không nhận được xác nhận, nên không rõ nó đã tới chưa. Clark không gửi lại; hộp thư hỏi bạn nó có tới không.`
-        : `Câu trả lời này đã được giao cho ${provider} nhưng không nhận được xác nhận, nên không rõ nó đã tới chưa, và node cũng không ghi được điều đó vào sổ hành động. Clark không gửi lại; bạn kiểm tra trên ${provider} giúp nhé.`,
+        : `Câu trả lời này đã được giao cho ${provider} nhưng không nhận được xác nhận, nên không rõ nó đã tới chưa, và Clark cũng không ghi lại được điều đó. Clark không gửi lại; bạn kiểm tra trên ${provider} giúp nhé.`,
     interrupted: (provider, partlySent) =>
       partlySent
-        ? `Node dừng khi đang trả lời một tin nhắn từ ${provider}: một phần câu trả lời đã tới đó, phần còn lại thì chưa. Tin nhắn vẫn ở đây; Clark không trả lời lại hai lần.`
-        : `Một tin nhắn từ ${provider} đến ngay trước khi node dừng và chưa được trả lời. Tin nhắn vẫn ở đây; Clark không trả lời lại hai lần.`,
+        ? `Clark dừng khi đang trả lời một tin nhắn từ ${provider}: một phần câu trả lời đã tới đó, phần còn lại thì chưa. Tin nhắn vẫn ở đây; Clark không trả lời lại hai lần.`
+        : `Một tin nhắn từ ${provider} đến ngay trước khi Clark dừng và chưa được trả lời. Tin nhắn vẫn ở đây; Clark không trả lời lại hai lần.`,
     dropped: (provider, count) =>
       `${String(count)} tin nhắn cũ từ ${provider} bị bỏ qua vì đến quá dồn dập; Clark trả lời những tin mới nhất.`,
     toolCard: (provider, label, tool) => `Một người không phải bạn trên ${provider} nhờ Clark dùng “${label}” (${tool})`,
     toolRefused: "Đã từ chối: việc người gửi trên kênh nhờ không được làm. Không có gì được chạy.",
     toolApprovedNotRun: (reason) => `Đã duyệt, nhưng không làm được: ${reason}. Không có gì được chạy.`,
-    toolApprovedLine: "Chủ node đã duyệt việc người gửi nhờ.",
+    toolApprovedLine: "Chủ của Clark đã duyệt việc người gửi nhờ.",
   },
   toolsTab: {
     agentTools: {
@@ -1021,7 +1085,7 @@ const VI: HostText = {
       edit: { label: "Sửa tệp", description: "Thay một đoạn chính xác trong tệp." },
       bash: { label: "Chạy lệnh", description: "Chạy một lệnh shell trong thư mục làm việc." },
     },
-    agentNote: "Công cụ gốc của pi. Extension mà pi tự nạp thêm thì không liệt kê ở đây.",
+    agentNote: "Công cụ có sẵn của bộ máy trả lời (Pi). Tiện ích mà nó tự nạp thêm thì không liệt kê ở đây.",
   },
 };
 
@@ -1060,15 +1124,15 @@ const EN: HostText = {
   },
   miniApp: {
     metrics: {
-      completed: { label: "Completed", hint: "state = succeeded, counted by updated_at in the period" },
+      completed: { label: "Completed", hint: "work finished in the period" },
       pending: { label: "Open", hint: "every state that has not ended" },
-      failed: { label: "Failed", hint: "state = failed in the period" },
-      created: { label: "Created", hint: "created_at in the period" },
+      failed: { label: "Failed", hint: "work that failed in the period" },
+      created: { label: "Created", hint: "work created in the period" },
     },
     outcomes: { completed: "Completed", failed: "Failed", cancelled: "Cancelled" },
     definitions: {
-      completedAt: "updated_at of a task in the succeeded state (there is no completed_at column)",
-      pending: "state not in {succeeded, failed, cancelled}",
+      completedAt: "the last update of finished work (there is no separate finish time)",
+      pending: "work that is not finished, failed or cancelled",
     },
     fixed: {
       metricsTitle: "Metrics",
@@ -1103,7 +1167,7 @@ const EN: HostText = {
     },
   },
   background: {
-    noModel: "this node has no model to run background work",
+    noModel: "Clark has no model to run background work",
     dequeued: (title) => `Took the background work “${title}” off the queue before it started; nothing ran.`,
     doneNotice: (title) => `Background work done: ${title}`,
     stoppedNotice: (title) => `Background work stopped: ${title}`,
@@ -1112,20 +1176,20 @@ const EN: HostText = {
     failedReply: (reason) => `The background work did not finish: ${reason}. You can ask again, or split it into smaller pieces.`,
     failed: (reason) => `The background work did not finish: ${reason}`,
     deadline: (limit) => `it ran for more than ${limit}, so it was stopped`,
-    closing: "The node is shutting down, so this was not started. Send it again once the node is back.",
+    closing: "Clark is shutting down, so this was not started. Send it again once Clark is back.",
     queueFull: (running, queued) =>
-      `The node is busy: its background work is at the limit, with ${String(running)} running and ${String(queued)} waiting. This was not started; stop one of them or try again later.`,
+      `Clark is busy: its background work is at the limit, with ${String(running)} running and ${String(queued)} waiting. This was not started; stop one of them or try again later.`,
     alsoRunning: (refusal, running) => `${refusal} Running: ${running}.`,
     retrying: (title) => `Running the background work “${title}” again; the result will be reported here.`,
-    retryMissing: "This node no longer has a record of that work, so it cannot run it again.",
+    retryMissing: "Clark no longer has a record of that work, so it cannot run it again.",
     retryNotRetryable:
       "Only background work that was stopped or did not finish can run again; this one finished, is still running, or is not background work.",
     retryAlreadyDone: "This has already been run again.",
     retryConversationGone: "The conversation this work belonged to was deleted, so it cannot run again.",
     rebootRerun: (title, queued) =>
-      `The node restarted while the background work “${title}” was ${queued ? "waiting its turn" : "running"}. It only reads and changes nothing outside, so I'm running it once more; the result will be reported here.`,
+      `Clark restarted while the background work “${title}” was ${queued ? "waiting its turn" : "running"}. It only reads and changes nothing outside, so I'm running it once more; the result will be reported here.`,
     rebootLost: (title, queued) =>
-      `The node restarted while the background work “${title}” was ${queued ? "waiting its turn" : "running"}, so it did not finish and has no result. Send it again if you still need it and I'll run it.`,
+      `Clark restarted while the background work “${title}” was ${queued ? "waiting its turn" : "running"}, so it did not finish and has no result. Send it again if you still need it and I'll run it.`,
   },
   duration: (ms) => {
     if (ms < 60_000) {
@@ -1176,18 +1240,18 @@ const EN: HostText = {
     },
     draftAgain: "To try again, attach the pictures and ask once more.",
     draftNotMade: (why, next) => `${why} Your original README.md is unchanged. ${next}`,
-    refusedTilePolicy: "Refused the map tile policy change. Nothing changed.",
+    refusedTilePolicy: "Refused the map tile settings change. Nothing changed.",
     refusedPackageInstructions: "Refused: the package's instructions were not changed.",
-    refusedCapability: "Refused to call that capability. Nothing ran.",
+    refusedCapability: "Refused. Clark did not use that feature, and nothing ran.",
     refusedCommand: "Refused to run that command. Nothing ran.",
     projectSessionOpened: (project, relPath, kind, markers) =>
-      `Opened a work session in ${project} (${relPath}). ` +
+      `Started working in ${project} (${relPath}). ` +
       `Folder chosen: ${project} (${kind}${markers === "" ? "" : `, markers: ${markers}`}). ` +
       "If that's the wrong one, say \"not that one, use project X\".",
     stopped: (about) => `Stopped ${about}. Nothing was running, so nothing is left waiting.`,
     stopRequested: (about) =>
       `Noted the request to stop ${about}. The running work may still be finishing, so it is not counted as stopped until where it runs confirms it.`,
-    workNotFound: "No work with this ID was found on this node.",
+    workNotFound: "No work with this ID was found on this computer.",
     workAmbiguous: "More than one item has this ID. No stop was sent. Check the current work list.",
     workStopFailed: "Could not confirm the stop request. Check the current status before trying again.",
     approvalExpired: "The approval request expired before anyone decided, so this stopped and nothing ran. You can ask again.",
@@ -1195,7 +1259,7 @@ const EN: HostText = {
     approvalRerunning: "Approved. This is running again with the permission just granted.",
     approvalWaitsItsTurn: "Approved. This starts by itself when the task running now has ended.",
     approvalNotRerun:
-      "Approved, but the node did not take this up again (it is shutting down, the queue is full, or the work has nowhere to run yet), so nothing ran. You can ask again.",
+      "Approved, but Clark did not take this up again (it is shutting down, the queue is full, or the work has nowhere to run yet), so nothing ran. You can ask again.",
     settled: (outcome, about, message) => {
       const label = { succeeded: "Done", failed: "Did not finish", cancelled: "Cancelled", uncertain: "Outcome unknown" }[outcome];
       return `${label} (${about}): ${message}`;
@@ -1224,9 +1288,9 @@ const EN: HostText = {
       return `Noted (${work}): ${quoted} ${landed ? "took effect" : "did not take effect"}. ${next}`;
     },
     commandInterrupted: (title, reaped) =>
-      `The node restarted while the command “${title}” was running${reaped ? "; its leftover process was stopped" : ""}. Its result is not verified — check the state before running it again, because it may have done part of the work.`,
+      `Clark restarted while the command “${title}” was running${reaped ? "; its leftover process was stopped" : ""}. Its result is not verified — check the state before running it again, because it may have done part of the work.`,
     taskInterrupted: (goal) =>
-      `The node restarted while task “${goal}” was running, so its outcome is unknown. I marked it “outcome unknown” and won't run it again on my own; check, or ask for a reconciliation, before carrying on.`,
+      `Clark restarted while task “${goal}” was running, so its outcome is unknown. I marked it “outcome unknown” and won't run it again on my own; check, or ask for a reconciliation, before carrying on.`,
   },
   automation: {
     anySignal: "a signal",
@@ -1243,14 +1307,14 @@ const EN: HostText = {
     parked: (summary, because, reason) =>
       `The automation "${summary}" matched ${because}, but is waiting: ${reason}. It carries on once something can run it.`,
     parkedTitle: "An automation is waiting",
-    waitingForCapability: (capabilityRef) => `waiting for capability ${capabilityRef}`,
+    waitingForCapability: (capabilityRef) => `waiting for ${capabilityRef}`,
     scheduledWait: {
       scope: "check the schedule and the read and local write permissions for one repository",
       project: "check that the Git repository is indexed and its folder is accessible",
       model: "choose a model and configure its provider key for coding tasks",
       loading: "the local coding tools have yet to load",
       busy: "another task is using the repository or coding tools",
-      policy: "the current policy does not allow reading or changing the project",
+      policy: "your settings do not allow reading or changing the project",
     },
     noOriginRemote: (path, repository) => `${path} has no origin remote, so it cannot be checked against ${repository}`,
     wrongClone: (path, where, expected) => `${path} is a clone of ${where}, not ${expected}`,
@@ -1289,7 +1353,16 @@ const EN: HostText = {
       declined: "its owner declined it, so nothing was run",
       undecided: "its owner did not decide in time, so nothing was run",
       restarted: "ClarkCant there restarted before it ended, so its result is not known; it does not run again by itself",
+      notAllowed: "its owner has not allowed this machine to run work there",
+      revoked: "its owner took back the permission to run work there",
+      expired: "the permission to run work there has run out",
+      outside: "the work needs a folder outside what its owner allows",
+      unreadable: "Clark there could not read the request; update Clark on both machines",
+      stopped: "stopped as you asked",
+      stoppedEarly: "it was stopped before it started",
     },
+    peerNotReady: "it is not ready for this kind of work right now",
+    peerRunsUsedUp: (runs) => `its owner allows ${String(runs)} ${runs === 1 ? "run" : "runs"}, and ${runs === 1 ? "it is" : "they are"} used up`,
     keptThere: (files) => `Not sent back: ${files}`,
     keptBecause: KEPT_BECAUSE,
     filesStayThere: "The files it wrote stay on that machine: its owner has not let any be sent back.",
@@ -1304,6 +1377,8 @@ const EN: HostText = {
       `${peer} wants to run ${summary} on this machine, but you have not allowed that machine to run work here, so it did not run. ` +
       "If you want it to, tell Clark which folders and permissions that machine may use.",
     outsideAllowance: (peer, summary, path) => `${peer} wants to run ${summary} in ${path}, outside what you allowed that machine, so it did not run.`,
+    holdsClarkData: (path) =>
+      `Nothing was allowed: ${path} is, or holds, Clark's data folder, where your keys and all your conversations are, so no other machine is let into it. Choose another project folder.`,
     handedOverWaiting: (peer, summary) =>
       `${peer} handed over ${summary}, but this machine is not ready for that kind of work right now. ` +
       "It is kept and runs by itself, within what you allowed, once this machine is ready.",
@@ -1372,7 +1447,7 @@ const EN: HostText = {
       platform: "this operating system has no isolation Clark can use",
       "not-installed": "no isolation tool such as bubblewrap is installed",
       refused: "the system refused isolation when Clark tried it",
-      "turned-off": "isolation is turned off for this node",
+      "turned-off": "isolation is turned off on the computer running Clark",
     },
     isolationTask: ({ goal, command, cwd, why }) =>
       `A background task wants to run commands in ${cwd}, starting with: ${command}\n` +
@@ -1390,7 +1465,7 @@ const EN: HostText = {
     terminalScope: (project) => `Clark opened this terminal, and it sees only the project ${project}. To use the whole machine, open a terminal of your own.`,
     commandRan: (cwd) => `Ran a command in ${cwd}`,
     capabilityRan: (outcome, ref) =>
-      outcome === "job" ? `Started a job for ${ref}` : outcome === "done" ? `Called ${ref}` : `Could not call ${ref}`,
+      outcome === "job" ? `Started ${ref}` : outcome === "done" ? `Called ${ref}` : `Could not call ${ref}`,
     exitEvidence: (exitCode, took) => `The command exited with code ${exitCode ?? "unknown"} after ${took}.`,
     timedOutEvidence: (took) => `The command was stopped after ${took} because it ran past its time limit.`,
     foundFrom: (where, relPath) => `found from “${where}” (${relPath})`,
@@ -1406,7 +1481,7 @@ const EN: HostText = {
     devSessionCard: (name, version, riskTier) =>
       `run ${name} ${version} from the folder being developed, updating as its code changes within the same reach (${riskTier})`,
     devSessionWidened: (name, generation, added) =>
-      `Build ${String(generation)} of ${name} reaches more than the one before it (${added}). Your execution policy lets installs run without asking, so it is running now; the change is recorded.`,
+      `Build ${String(generation)} of ${name} reaches more than the one before it (${added}). Your settings let installs run without asking, so it is running now; the change is recorded.`,
     devSessionRootNotOwned: (root, workspace) =>
       `Clark develops widgets on its own only in its widget workspace (${workspace}) and in folders you chose; ${root} is neither, so nothing was started. To develop that folder here, choose it yourself: press "Develop this folder" on the card, or type /develop followed by the folder's path.`,
     devBuildDenied: "you declined to run this build, so the previous one keeps running",
@@ -1415,7 +1490,7 @@ const EN: HostText = {
     grantCard: (ref, name, version) => `grant ${ref} to ${name} ${version}`,
     noOutput: "No output.",
     truncated: "\n… (truncated)",
-    refusedWhileStopping: "the node is shutting down, so the command was not run; nothing was done",
+    refusedWhileStopping: "Clark is shutting down, so the command was not run; nothing was done",
     didNotStart: (cause) => `the command could not be started: ${cause}`,
     mapTiles: {
       off: "Turn map tiles off: the map uses only its offline base",
@@ -1451,10 +1526,10 @@ const EN: HostText = {
     continuePrefix: "Continue: ",
     unfinishedSource: (recency) => `unfinished work, ${recency}`,
     pinnedLabel: "Reopen the pinned widget",
-    pinnedText: "Reopen the widget I pinned in the last session",
+    pinnedText: "Reopen the widget I pinned in the last conversation",
     pinnedSource: (recency) => `you pinned it, ${recency}`,
-    latestLabel: "Reopen the last session",
-    latestText: "Show me the last session again",
+    latestLabel: "Reopen the last conversation",
+    latestText: "Show me the last conversation again",
     latestSource: "carry on where you left off",
     memoryLabel: (text) => `Recall: ${text}`,
     memoryText: (text) => `Show me what was remembered: ${text}`,
@@ -1475,33 +1550,62 @@ const EN: HostText = {
     dataIsNewer: ({ dataDir, found, supported }) =>
       `The data in ${dataDir} was written by a newer version of Clark (database version ${String(found)}; this version reads up to ${String(supported)}). ` +
       "Clark did not start and changed nothing. Update Clark, or restore a backup made with this version.",
+    restoreFinished: ({ dataDir, before }) =>
+      `The last restore into ${dataDir} was cut off part way; Clark has now finished it.` +
+      (before === undefined ? "" : ` The data from before the restore is kept in ${before}.`),
+    restoreUnfinished: ({ dataDir, busy, detail, missing, list }) => {
+      if (busy) return `A backup is being put back into ${dataDir}, so Clark did not start. Wait for it to finish, then start Clark again.`;
+      const why = missing !== undefined ? `: ${missing} is not there` : detail === "" ? "" : `: ${detail}`;
+      return (
+        `Putting a backup back into ${dataDir} was cut off, and Clark could not finish it${why}. ` +
+        "Clark did not start, so that it does not begin again with no data. Nothing was deleted: fix what is named above and start Clark again, " +
+        `or put a backup back again; this lists them and how:\n  ${list}`
+      );
+    },
+    waitingBeforeRetry: (minutes) => `Clark waits ${String(minutes)} minutes before it stops, so that it does not copy the data over and over. Once you have fixed this you can restart Clark at once.`,
+    copying: (dataDir) =>
+      `After this update the version of Clark before it can no longer open the data, so Clark is backing up ${dataDir} first. With a lot of data this takes some minutes; let it run.`,
+    copied: ({ folder, back }) =>
+      `The backup is in ${folder}. To go back to the version before: stop Clark, run this command, then start that version.\n  ${back}`,
+    notCopied: (problem) => {
+      const start = "Clark did not start and changed nothing. After this update the version of Clark before it can no longer open the data, so it has to be backed up first, ";
+      const without = ` To update without a backup, start Clark once with ${UPDATE_WITHOUT_BACKUP}; there is no way back then.`;
+      switch (problem.why) {
+        case "no-space":
+          return `${start}and there is not enough room: ${problem.folder} needs ${sizeWords(problem.needs, "en")} and has ${sizeWords(problem.free, "en")} free. Make room, then start Clark again.${without}`;
+        case "in-use":
+          return `${start}and another Clark is still using ${problem.dataDir}. Stop it, then start Clark again.`;
+        default:
+          return `${start}and the backup could not be made${problem.why === "cannot-copy" ? `: ${problem.detail}` : ""}.${without}`;
+      }
+    },
   },
   channels: {
     replyNotSent: (provider, cause) => {
       const kept = "The reply stays here.";
       switch (cause.kind) {
         case "connection-gone":
-          return `This reply was not sent to ${provider}: the ${provider} connection is no longer on this node. ${kept} Connect ${provider} again if Clark should answer there.`;
+          return `This reply was not sent to ${provider}: Clark is no longer connected to ${provider}. ${kept} Connect ${provider} again if Clark should answer there.`;
         case "revoked":
           return `This reply was not sent to ${provider}: the ${provider} connection was revoked. ${kept} Reconnect it for Clark to answer there.`;
         case "no-adapter":
-          return `This reply was not sent to ${provider}: this node has no ${provider} connector installed. ${kept} Install it again and Clark can answer there.`;
+          return `This reply was not sent to ${provider}: Clark has no ${provider} connector installed. ${kept} Install it again and Clark can answer there.`;
         case "policy":
-          return `This reply was not sent to ${provider} because of your policy: ${cause.reason}. ${kept} Change it in Settings → Control if Clark should answer there.`;
+          return `This reply was not sent to ${provider} because of your settings: ${cause.reason}. ${kept} Change it in Settings → Control if Clark should answer there.`;
         case "provider":
           return `${provider} refused this reply: ${cause.reason}. ${kept} Clark does not send it again on its own.`;
         case "ledger":
-          return `This reply was not sent to ${provider}: the node could not record it in the action ledger, and it sends nothing it cannot record. ${kept}`;
+          return `This reply was not sent to ${provider}: Clark could not record it, and it sends nothing it cannot record. ${kept}`;
       }
     },
     replyUnknown: (provider, recorded) =>
       recorded
         ? `This reply was handed to ${provider} with no confirmation, so whether it arrived is unknown. Clark does not send it again; the inbox asks you whether it arrived.`
-        : `This reply was handed to ${provider} with no confirmation, so whether it arrived is unknown, and the node could not record that in the action ledger. Clark does not send it again; please check ${provider} yourself.`,
+        : `This reply was handed to ${provider} with no confirmation, so whether it arrived is unknown, and Clark could not record that either. Clark does not send it again; please check ${provider} yourself.`,
     interrupted: (provider, partlySent) =>
       partlySent
-        ? `The node stopped while answering a message from ${provider}: part of the reply had reached it, the rest had not. The message is kept here; Clark does not answer it twice.`
-        : `A message from ${provider} arrived just before the node stopped and was not answered. It is kept here; Clark does not answer it twice.`,
+        ? `Clark stopped while answering a message from ${provider}: part of the reply had reached it, the rest had not. The message is kept here; Clark does not answer it twice.`
+        : `A message from ${provider} arrived just before Clark stopped and was not answered. It is kept here; Clark does not answer it twice.`,
     dropped: (provider, count) =>
       `${String(count)} older messages from ${provider} were skipped because they arrived too quickly; Clark answered the newest.`,
     toolCard: (provider, label, tool) => `Someone who is not you on ${provider} asked Clark to use “${label}” (${tool})`,
@@ -1516,7 +1620,7 @@ const EN: HostText = {
       edit: { label: "Edit a file", description: "Replace an exact passage in a file." },
       bash: { label: "Run a command", description: "Run a shell command in the working folder." },
     },
-    agentNote: "pi's own tools. Extensions pi loads by itself are not listed here.",
+    agentNote: "The answering engine's own tools (Pi). Extensions it loads by itself are not listed here.",
   },
 };
 

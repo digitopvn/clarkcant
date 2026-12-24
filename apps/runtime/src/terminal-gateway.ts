@@ -147,7 +147,7 @@ export function attachTerminalGateway(options: {
           const id = typeof frame.terminalId === "string" ? frame.terminalId : "";
           const info = options.terminals.get(id);
           if (info === undefined) {
-            error("TERMINAL_GONE", "Terminal này không còn trên node (node đã khởi động lại hoặc terminal đã bị dọn).");
+            error("TERMINAL_GONE", "Terminal này không còn nữa (Clark đã khởi động lại hoặc terminal đã được dọn).");
             return;
           }
           terminalId = id;

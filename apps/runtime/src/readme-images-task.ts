@@ -1,20 +1,23 @@
-import { advanceEffect, type EffectRecord, type TaskRecord } from "@clarkcant/contracts";
+import { isDeepStrictEqual } from "node:util";
+
+import { advanceEffect, type AttachmentRef, type EffectRecord, type TaskRecord } from "@clarkcant/contracts";
 import {
   decideExecution, executionIntentOf, markEffectUnknown, prepareEffect, readExecutionPolicy, type TaskServiceDeps,
 } from "@clarkcant/core";
 import {
-  CONTROLLED_CODE_TASK, inspectionGit, inspectReadmeSource, planReadmeImages, prepareReadmeGallery, readmeImagesPresent,
-  type ManagedWorktree,
+  CONTROLLED_CODE_TASK, inspectionGit, inspectReadmeSource, planReadmeDraft, prepareReadmeDraft, readmeImagesPresent,
+  type ManagedWorktree, type ReadmeDraftPlan,
 } from "@clarkcant/project-work";
 import { effectsForTask, getTask, recordRun, transaction, upsertEffect } from "@clarkcant/storage";
 
 import { attachmentBytesMatch } from "./attachments.ts";
 import { verifyProject, verifyProjectLocation, type ProjectFinderDeps } from "./project-finder.ts";
 import {
-  currentReadmeSelection, mayReadDraft, ownsReadmeProject, readmeDestination, readmeImagesToAdd, readmeRequest, type ImageRequest,
+  currentReadmeSelection, mayReadDraft, ownsReadmeProject, readmeDestination, readmeRequest, readmesOf, type ImageRequest,
 } from "./readme-images-tool.ts";
 import { README_DRAFT_FAILURES } from "./readme-draft-failure.ts";
 import { recordReadmeRecovery } from "./readme-recovery.ts";
+import { readmeTexts } from "./readme-target.ts";
 import { readSelectedImages } from "./selected-images.ts";
 import { recordShotsAccepted } from "./shot-measurements.ts";
 
@@ -34,17 +37,33 @@ export function ownedReadmeSourcePath(host: ImageDraftHost, task: TaskRecord, re
   return resource.path;
 }
 
+/** Each README of the request as it is in the person's own checkout, in the order of the request. */
 export async function currentReadmeSource(host: ImageDraftHost, task: TaskRecord, request: ImageRequest, signal: AbortSignal) {
   // A local-write approval can outlive the owner's permission to read the source.
   if (task.origin?.kind !== "interactive" || !mayReadDraft(host.projects, task.origin.principalId, task.taskId)) {
     throw new Error("Reading the README source is no longer allowed.");
   }
   const path = ownedReadmeSourcePath(host, task, request, "write");
-  const source = await inspectReadmeSource(path, task.taskId, signal);
-  if (source.repositoryId !== request.repositoryId || source.head !== request.head || source.branch !== request.branch) {
-    throw new Error("The selected checkout changed.");
+  const texts: string[] = [];
+  for (const { file } of readmesOf(request)) {
+    const source = await inspectReadmeSource(path, task.taskId, signal, file);
+    if (source.repositoryId !== request.repositoryId || source.head !== request.head || source.branch !== request.branch) {
+      throw new Error("The selected checkout changed.");
+    }
+    texts.push(source.text);
   }
-  return source;
+  return texts;
+}
+
+/** One answer for the draft, its review, its preview and its Undo, from the stored request and the original READMEs. */
+export function plannedReadmeDraft(
+  request: ImageRequest, originals: readonly string[], images: readonly { ref: AttachmentRef; bytes: Uint8Array }[],
+  earlier = false,
+): ReadmeDraftPlan {
+  const readmes = readmesOf(request);
+  if (originals.length !== readmes.length) throw new Error("The original README is missing.");
+  return planReadmeDraft(readmes.map((readme, index) => ({ ...readme, before: originals[index]! })),
+    images.map(({ ref, bytes }) => ({ filename: ref.filename, digest: ref.sha256, bytes })), request.pictures, earlier);
 }
 
 export interface DraftGrant {
@@ -95,52 +114,63 @@ export async function runReadmeImages(input: DraftAdmission & { host: ImageDraft
     db: deps.db, nodeId: deps.nodeId, dataDir: host.dataDir, principalId, conversationId, messageId: request.messageId, signal,
   });
   if (!selection.ok) return failure(selection.reason);
-  const source = await currentReadmeSource(host, task, request, signal);
+  const originals = await currentReadmeSource(host, task, request, signal);
+  const readmes = readmesOf(request);
   // The person was told which images stay as they are. Anything else in the README now is a different request.
-  const shown = await readmeImagesPresent(tree.path, request.head, source.text, selection.images.map(({ ref }) => ref), signal);
-  if (shown.size !== (request.present?.length ?? 0) || request.present?.some((digest) => !shown.has(digest)) ||
-    [...shown.values()][0] !== request.beside) return failure(changed);
-  const added = readmeImagesToAdd(request, selection.images.map(({ ref }) => ref));
-  let plan: ReturnType<typeof planReadmeImages>;
+  for (const [index, { file, present, beside }] of readmes.entries()) {
+    const shown = await readmeImagesPresent(tree.path, request.head, originals[index]!, selection.images.map(({ ref }) => ref), signal,
+      request.placement ? file : undefined);
+    if (shown.size !== (present?.length ?? 0) || present?.some((digest) => !shown.has(digest)) ||
+      [...shown.values()][0] !== beside) return failure(changed);
+  }
+  let plan: ReadmeDraftPlan;
   try {
-    plan = planReadmeImages(source.text, selection.images.filter(({ ref }) => added.includes(ref)).map(({ ref, bytes }) =>
-      ({ filename: ref.filename, digest: ref.sha256, bytes })), request.beside);
+    plan = plannedReadmeDraft(request, originals, selection.images);
   } catch {
     // The README holds markup the host does not place pictures in. Nothing about the pictures or the project is wrong.
     return failure(README_DRAFT_FAILURES.layout);
   }
-  const draft = await prepareReadmeGallery(tree, plan.heading, plan.images, signal);
+  const draft = await prepareReadmeDraft(tree, plan, signal);
   const normalized = (text: string) => text.replaceAll("\r\n", "\n");
-  if (normalized(draft.before) !== normalized(source.text) || normalized(draft.after) !== normalized(plan.after)) return failure(changed);
+  if (draft.documents.some(({ before, after }, index) => normalized(before) !== normalized(originals[index]!) ||
+    normalized(after) !== normalized(plan.documents[index]!.after))) return failure(changed);
   // The gallery checks the very same Markdown and image bytes on disk after Git returns.
   // Check the proposed render first, while an unreadable or hidden image can still stop the entire edit.
   const { verifyReadmeImages } = await import("@clarkcant/browser-playwright");
-  const preview = await verifyReadmeImages(draft.after, plan.images, signal);
-  if (!preview.ok) return failure(preview.reason === "unavailable"
-    ? README_DRAFT_FAILURES.preview : README_DRAFT_FAILURES.layout);
-  // A picture that shows a page again takes the line of the earlier one, so fewer lines are there than were added.
-  const kept = new Set(plan.after.split(/\r?\n/));
-  const replaced = source.text.split(/\r?\n/).filter((line) => line.startsWith("![") && !kept.has(line)).length;
+  let widths: readonly number[] = [];
+  let replaced = 0;
+  for (const [index, { after }] of draft.documents.entries()) {
+    const planned = plan.documents[index]!;
+    const shots = planned.shots.map(({ link, digest, bytes }) => ({ path: link, digest, bytes }));
+    const preview = await verifyReadmeImages(after, shots, signal);
+    if (!preview.ok) return failure(preview.reason === "unavailable"
+      ? README_DRAFT_FAILURES.preview : README_DRAFT_FAILURES.layout);
+    widths = preview.widths;
+    // A picture that shows a page again takes the line of the earlier one, so fewer lines are there than were added.
+    const kept = new Set(after.split(/\r?\n/));
+    replaced += originals[index]!.split(/\r?\n/).filter((line) => (line.startsWith("![") || line.startsWith("<img ")) && !kept.has(line)).length;
+  }
+  const drawn = new Set(plan.documents.flatMap(({ shots }) => shots.map(({ digest }) => digest)));
   const swapped = replaced ? `${replaced} of them in place of an earlier picture of the same page; the earlier files stay. ` : "";
-  const summary = `Added ${preview.count} selected images to README.md in the isolated task checkout. ${swapped}` +
-    `The offline preview verified them at ${preview.widths.join(" and ")} px. The source checkout is unchanged.`;
+  const summary = `Added ${drawn.size} selected images to ${readmeTexts("en").files(readmes.map(({ file }) => file))} in the isolated task checkout. ${swapped}` +
+    `The offline preview verified them at ${widths.join(" and ")} px. The source checkout is unchanged.`;
   const outcome = await changeReadmeDraft(input, {
     draft, startedAt, summary, operation: "apply",
     authorized: (digest) => mayWriteDraft(input, digest),
     checkInputs: async () => {
       const allowed = await currentReadmeSource(host, task, request, signal);
-      return allowed.text === source.text && mayReadDraft(deps, principalId, task.taskId) &&
+      return isDeepStrictEqual(allowed, originals) && mayReadDraft(deps, principalId, task.taskId) &&
         attachmentBytesMatch(host.dataDir, selection.images.map(({ ref }) => ref), signal);
     },
   });
   if (outcome.verified) {
-    recordShotsAccepted(deps, { conversationId: task.conversationId, taskId: task.taskId, runId: input.runId }, plan.images.map(({ digest }) => digest));
+    recordShotsAccepted(deps, { conversationId: task.conversationId, taskId: task.taskId, runId: input.runId }, [...drawn]);
   }
   return outcome;
 }
 
 export async function changeReadmeDraft(input: DraftGrant & { runId: string }, change: {
-  draft: Awaited<ReturnType<typeof prepareReadmeGallery>>;
+  draft: Awaited<ReturnType<typeof prepareReadmeDraft>>;
   operation: "apply" | "undo";
   startedAt: ReturnType<TaskServiceDeps["now"]>;
   summary: string;

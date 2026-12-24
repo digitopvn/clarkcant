@@ -63,11 +63,11 @@ export function PhotoEditRecovery({ client, conversationId, held, tick, onOpen }
   }, [refresh]);
 
   const open = async ({ source }: ImageEditView) => {
-    const { attachmentId, filename } = source;
+    const { attachmentId, filename, copy } = source;
     setProblem("");
     try {
       const localImage = await client.attachmentBlob(attachmentId);
-      onOpen({ id: `edit-${attachmentId}`, filename, mime: "image/png", sizeBytes: localImage.size, state: "ready", attachmentId, localImage });
+      onOpen({ id: `edit-${attachmentId}`, filename, mime: copy?.from ?? "image/png", sizeBytes: localImage.size, state: "ready", attachmentId, localImage });
     } catch {
       setProblem(fillMessage(t("photo.edits.openFailed"), { name: filename }));
     }

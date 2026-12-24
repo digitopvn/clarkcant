@@ -134,6 +134,27 @@ describe("control_app", () => {
     }
   });
 
+  it("delivers photo.edit with every change in order, and nothing but what a sentence could ask for", () => {
+    const delivered: ModelTurnEvent[] = [];
+    const run = (params: Record<string, unknown>) => decideControlApp(deps(() => (event) => delivered.push(event)), { kind: "photo.edit", ...params });
+    const photoEdits = [{ kind: "adjust", field: "brightness", delta: 5 }, { kind: "set", field: "saturation", value: 0 }, { kind: "crop", shape: "square" }];
+    expect(run({ photoEdits }).status).toBe("delivered");
+    expect(delivered[0]).toMatchObject({ type: "host-control", decision: { kind: "intent", intent: { kind: "photo.edit", photoEdits } } });
+    delivered.length = 0;
+    for (const refused of [
+      undefined, [], "sáng hơn", [{ kind: "clarify" }], [{ kind: "export" }], [{ kind: "set", field: "brightness", value: "20" }],
+      [{ kind: "undo" }, photoEdits[0]], [{ kind: "select-removal" }, photoEdits[0]], Array.from({ length: 5 }, () => photoEdits[0]),
+      [{ kind: "crop", shape: "square", path: "/etc" }],
+    ]) {
+      const result = run({ photoEdits: refused });
+      expect(result, JSON.stringify(refused)).toMatchObject({ status: "refused", say: expect.stringContaining("photoEdits") as unknown as string });
+    }
+    expect(delivered).toHaveLength(0);
+    expect(decideControlApp(deps(() => (event) => delivered.push(event)), { kind: "nav.home", photoEdits }).status).toBe("delivered");
+    expect(delivered[0]).toMatchObject({ decision: { intent: { kind: "nav.home" } } });
+    expect(JSON.stringify(delivered[0])).not.toContain("photoEdits");
+  });
+
   it("does not carry an orbProfile on any other kind", () => {
     const delivered: ModelTurnEvent[] = [];
     decideControlApp(deps(() => (event) => delivered.push(event)), { kind: "settings.open", orbProfile: "pearl" });
@@ -218,7 +239,7 @@ describe("control_app", () => {
       { principalId: services.runtime.identity.ownerPrincipalId, key: "experience.language", scope: "global", value: "en", source: "user" },
     );
     const refused = decideControlApp(withThemes(), { kind: "appearance.set-theme", theme: "camouflage" });
-    expect(refused).toMatchObject({ status: "refused", say: expect.stringContaining("cannot be drawn on this node") as unknown as string });
+    expect(refused).toMatchObject({ status: "refused", say: expect.stringContaining("cannot be used here") as unknown as string });
     const delivered = decideControlApp(withThemes(), { kind: "appearance.set-theme", theme: "Clark Default" });
     expect(delivered.status).toBe("delivered");
     expect(delivered.say).toBe(describeAppIntent({ kind: "appearance.set-theme", themeRef: BUILTIN_CLARK_THEME_REF, themeName: "Clark Default" }, "en"));
@@ -245,8 +266,8 @@ describe("control_app answers with what the screen did", () => {
     const sent: ModelTurnEvent[] = [];
     const answer = controlApp({ ...deps(live(sent)), hostControl: services.hostControl }, { kind: "settings.tab", tab: "ai" });
     await Promise.resolve();
-    expect(services.hostControl.settle(controlIdOf(sent[0]), { ran: true, say: "Tôi mở Settings ở tab AI & Routing nhé." })).toBe(true);
-    expect(await answer).toEqual({ status: "done", say: expect.stringContaining("AI & Routing") as unknown as string });
+    expect(services.hostControl.settle(controlIdOf(sent[0]), { ran: true, say: "Tôi mở Cài đặt ở mục AI & Định tuyến nhé." })).toBe(true);
+    expect(await answer).toEqual({ status: "done", say: expect.stringContaining("AI & Định tuyến") as unknown as string });
   });
 
   it("is failed, with the page's reason, when the page could not do it", async () => {

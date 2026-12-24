@@ -155,7 +155,7 @@ for (const kind of ["broken", "oversized"] as const) {
       const transfer = new DataTransfer();
       transfer.items.add(new File([new Uint8Array(size)], "invalid.png", { type: "image/png" }));
       button.dispatchEvent(new ClipboardEvent("paste", { clipboardData: transfer, bubbles: true, cancelable: true }));
-    }, kind === "broken" ? 16 : 8 * 1024 * 1024 + 1);
+    }, kind === "broken" ? 16 : 25 * 1024 * 1024 + 1);
     const alert = page.locator(".cc-desktop-collapsed [role=alert]");
     await expect(alert).toBeVisible();
     await expect(alert).toContainText(/Không thêm.*PNG/);

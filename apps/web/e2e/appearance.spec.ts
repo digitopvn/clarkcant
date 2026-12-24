@@ -160,23 +160,47 @@ test("the settings tabs are operable from the keyboard alone", async ({ page }) 
   expect(tabbable).toBe(1);
 });
 
-test("on a phone the settings tab strip fades only the edges that have more beyond them", async ({ page }) => {
+test("on a phone an arrow stands at each end of the settings tabs that has more, and a press on it brings them in", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
   await openApp(page);
   await page.locator("[data-settings='true']").click();
   const strip = page.locator("[role='dialog'] .cc-tabs");
   await expect(strip).toBeVisible();
-  const fades = () =>
-    strip.evaluate((element) => {
-      const style = getComputedStyle(element);
-      return [style.getPropertyValue("--cc-tabs-fade-start").trim(), style.getPropertyValue("--cc-tabs-fade-end").trim()];
-    });
+  const before = strip.locator("[data-towards='start']");
+  const after = strip.locator("[data-towards='end']");
 
-  // At rest the first tab sits on a hard edge, and the end says there is more.
-  await expect.poll(fades).toEqual(["0px", expect.not.stringMatching(/^0px$/)]);
-  // Scrolled to the end, it is the other way round: the start fades, the last tab sits on a hard edge.
-  await strip.evaluate((element) => element.scrollTo({ left: element.scrollWidth }));
-  await expect.poll(fades).toEqual([expect.not.stringMatching(/^0px$/), "0px"]);
+  // At rest the first tab sits where the rest of the panel begins, and only the end says there is more.
+  expect((await page.locator("#cc-tab-experience").boundingBox())!.x).toBe((await page.locator("#cc-tabpanel-experience").boundingBox())!.x);
+  await expect(after).toBeVisible();
+  await expect(before).toBeHidden();
+  // Pressed until there is nothing more: the last tab is whole, and it is the other way round.
+  for (let press = 0; press < 6 && (await after.isVisible()); press += 1) {
+    const from = await strip.evaluate((row) => row.scrollLeft);
+    await after.click();
+    await expect.poll(() => strip.evaluate((row) => row.scrollLeft)).toBeGreaterThan(from);
+    await page.waitForTimeout(500);
+  }
+  await expect(after).toBeHidden();
+  await expect(before).toBeVisible();
+  await expect(page.locator("#cc-tab-developer")).toBeInViewport({ ratio: 1 });
+
+  // A tab chosen from the keyboard stops clear of both arrows.
+  await page.locator("#cc-tab-experience").focus();
+  for (let index = 1; index < 5; index += 1) await page.keyboard.press("ArrowRight");
+  const [chosen, start, end] = await Promise.all([strip.locator("[data-selected='true']").boundingBox(), before.boundingBox(), after.boundingBox()]);
+  expect(chosen!.x).toBeGreaterThanOrEqual(start!.x + start!.width - 1);
+  expect(chosen!.x + chosen!.width).toBeLessThanOrEqual(end!.x + 1);
+
+  await page.locator("[role='dialog'] .cc-modal-body").evaluate((body) => body.scrollTo({ top: 260 }));
+  for (const theme of ["dark", "light"]) {
+    await page.evaluate((shown) => { document.documentElement.dataset.ccTheme = shown; }, theme);
+    await page.waitForTimeout(300);
+    await page.screenshot({ path: join(EVIDENCE, `settings-tabs-phone-${theme}.png`) });
+  }
+  // The row keeps its ground to its very ends: what is scrolled beneath it does not show through.
+  expect(await strip.evaluate((row) => getComputedStyle(row).maskImage)).toBe("none");
+  // The arrows are for the eye and the finger. The keyboard has the arrow keys, so Tab does not stop at them.
+  expect(await strip.locator(".cc-row-more").evaluateAll((all) => all.every((one) => one.tabIndex < 0 && one.getAttribute("aria-hidden") === "true"))).toBe(true);
 });
 test("on a phone Settings takes the whole screen instead of cutting through the header behind it", async ({ page }) => {
   await page.setViewportSize({ width: 375, height: 812 });
@@ -329,8 +353,8 @@ test("the extensions tab tells the node's tools from the agent's", async ({ page
   // the node actually published - its tools, or a line saying it registered none. Asserting specific tool names here
   // would make this test depend on how a fixture node happens to be configured rather than on whether the tab says
   // what the node says. The registration itself is covered where it is built: apps/runtime/test/tool-catalogue.spec.ts.
-  await expect(page.getByRole("heading", { name: "Của node này" })).toBeVisible({ timeout: 20_000 });
-  await expect(page.getByRole("heading", { name: "Của agent (pi)" })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Của Clark" })).toBeVisible({ timeout: 20_000 });
+  await expect(page.getByRole("heading", { name: "Của bộ máy trả lời (Pi)", exact: true })).toBeVisible();
 
   await page.screenshot({ path: join(EVIDENCE, "tools-tab.png") });
 });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 
 import type { SceneItem, WaitingItem } from "@clarkcant/contracts";
 
+import { AgentWords, StopWork, waitsForWords } from "../../agent-work.tsx";
 import { renderBlock, type BlockActions } from "../../blocks.tsx";
 import { CanvasBody } from "../../canvas/canvas-body.tsx";
 import { LookIcon, SignIcon } from "../../canvas/canvas-icons.tsx";
@@ -157,8 +158,10 @@ export function PhoneWork(props: PhoneWorkProps): ReactElement {
         onToggle={() => showTask(shown ? undefined : id)}
         data={{ "data-phone-task": id, "data-task-state": entry.state }}
         title={title}
-        about={[entry.agent, when === undefined ? undefined : fillMessage(t(going ? "phone.since" : "phone.ended.at"), { age: relativeAge(when, now, t) })]}
+        about={[entry.agent, waitsForWords(entry, t) ?? (when === undefined ? undefined : fillMessage(t(going ? "phone.since" : "phone.ended.at"), { age: relativeAge(when, now, t) }))]}
         badge={<TaskBadge state={entry.state} t={t} />}
+        // Said a while ago, it says nothing of what the agent is at now.
+        under={going && !away ? <AgentWords agent={entry.agent} words={entry.lastWords} /> : null}
       >
         {card !== undefined ? (
           // Everything in a card talks to the node, so without one it is there to read and nothing in it can be pressed.
@@ -172,7 +175,13 @@ export function PhoneWork(props: PhoneWorkProps): ReactElement {
         ) : (
           <>
             <p className="cc-phone-full">{title}</p>
-            <p className="cc-freshness">{t(going ? "phone.task.going" : elsewhere === undefined ? "phone.task.noCard" : "phone.task.elsewhere")}</p>
+            {going && entry.agent !== undefined && (
+              <div className="cc-card-actions">
+                <StopWork client={client} workId={id} title={title} disabled={away} />
+              </div>
+            )}
+            {/* What still waits for another agent has nothing to promise: it may only read, or never start. */}
+            {entry.waitsFor === undefined && <p className="cc-freshness">{t(going ? "phone.task.going" : elsewhere === undefined ? "phone.task.noCard" : "phone.task.elsewhere")}</p>}
           </>
         )}
         {(elsewhere !== undefined || card === undefined) && entry.conversationId !== undefined && (
@@ -298,13 +307,15 @@ function Section({ title, name, count, children }: { title: string; name: string
   );
 }
 
-function Row({ shown, onToggle, data, title, about, badge, children }: {
+function Row({ shown, onToggle, data, title, about, badge, under, children }: {
   shown: boolean;
   onToggle: () => void;
   data: Readonly<Record<string, string>>;
   title: string;
   about: readonly (string | undefined)[];
   badge: ReactElement;
+  /** Seen with the row closed too, and not part of what the row is called. */
+  under?: ReactNode;
   children: ReactNode;
 }): ReactElement {
   const words = about.filter(Boolean).join(" · ");
@@ -317,6 +328,7 @@ function Row({ shown, onToggle, data, title, about, badge, children }: {
         </span>
         {badge}
       </button>
+      {under}
       {shown && <div className="cc-phone-detail">{children}</div>}
     </li>
   );

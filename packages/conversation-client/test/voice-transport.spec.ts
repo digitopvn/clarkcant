@@ -43,7 +43,7 @@ interface Frame {
  */
 function harness(attachmentSelectionVersion?: number, {
   autoEnd = true, playbackVersion, progressVersion, attachmentPickVersion, websiteReviewVersion, websiteEditVersion, projectSelectionVersion,
-  sampleRate = 16000, autoEchoPicks = true, photoEditVersion, photoRemovalVersion, willRecord = false, turnSceneVersion, trayVersion,
+  sampleRate = 16000, autoEchoPicks = true, photoEditVersion, photoRemovalVersion, photoEditsVersion, willRecord = false, turnSceneVersion, trayVersion,
 }: {
   trayVersion?: number;
   turnSceneVersion?: number;
@@ -56,6 +56,7 @@ function harness(attachmentSelectionVersion?: number, {
   projectSelectionVersion?: number | undefined;
   photoEditVersion?: number | undefined;
   photoRemovalVersion?: number | undefined;
+  photoEditsVersion?: number | undefined;
   willRecord?: boolean;
   sampleRate?: number;
   autoEchoPicks?: boolean;
@@ -131,7 +132,7 @@ function harness(attachmentSelectionVersion?: number, {
         queueMicrotask(() => {
           emit("message", { data: JSON.stringify({
             type: "ready", willRecord, attachmentSelectionVersion, attachmentPickVersion, playbackVersion, progressVersion,
-            websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion, photoRemovalVersion, turnSceneVersion, trayVersion,
+            websiteReviewVersion, websiteEditVersion, projectSelectionVersion, photoEditVersion, photoRemovalVersion, photoEditsVersion, turnSceneVersion, trayVersion,
           }) });
         });
       }
@@ -302,10 +303,54 @@ describe("one spoken edit in a local photo preview", () => {
     const onPhotoEdit = vi.fn();
     await open(h, { photoEdit, onPhotoEdit });
     expect(h.sent).toEqual([{ type: "auth", token: "a-token", photoEdit }, { type: "photo-removal", ...photoEdit }]);
-    const removal = { kind: "select-removal", brighten: true };
     h.capture(new Float32Array([1]));
-    h.deliver(JSON.stringify({ ...result, edit: removal }));
-    expect(onPhotoEdit).toHaveBeenCalledExactlyOnceWith(removal);
+    h.deliver(JSON.stringify({ ...result, edit: { kind: "select-removal", brighten: true } }));
+    expect(onPhotoEdit).toHaveBeenCalledExactlyOnceWith([edit, { kind: "select-removal" }]);
+  });
+
+  describe("with a node that reads several edits", () => {
+    const several = { type: "photo-edit", version: 2, revision: photoEdit.revision, edits: [edit, { kind: "set", field: "contrast", value: 20 }, { kind: "crop", shape: "square" }] };
+    const reads = { ...supported, photoRemovalVersion: 1, photoEditsVersion: 2 };
+
+    it("asks for them once, in place of the older offer, and hands over the whole sentence", async () => {
+      const h = harness(undefined, reads);
+      const onPhotoEdit = vi.fn();
+      await open(h, { photoEdit, onPhotoEdit });
+      expect(h.sent).toEqual([{ type: "auth", token: "a-token", photoEdit }, { type: "photo-edits", version: 2, revision: photoEdit.revision }]);
+      h.capture(new Float32Array([1]));
+      h.deliver(JSON.stringify(several));
+      h.deliver(JSON.stringify(several));
+      expect(onPhotoEdit).toHaveBeenCalledExactlyOnceWith(several.edits);
+      expect(h.tracks[0]?.stopped).toBe(1);
+    });
+
+    it.each([
+      ["one that was not asked for in this form", result],
+      ["another photo's", { ...several, revision: crypto.randomUUID() }],
+      ["more than one sentence may ask for", { ...several, edits: Array.from({ length: 5 }, () => edit) }],
+      ["none", { ...several, edits: [] }],
+      ["a step back among changes", { ...several, edits: [edit, { kind: "undo" }] }],
+      ["a kind nobody knows", { ...several, edits: [{ kind: "export" }] }],
+    ])("changes nothing on an answer with %s", async (_name, answer) => {
+      const h = harness(undefined, reads);
+      const onPhotoEdit = vi.fn();
+      const onError = vi.fn();
+      await open(h, { photoEdit, onPhotoEdit }, { onError });
+      h.capture(new Float32Array([1]));
+      h.deliver(JSON.stringify(answer));
+      expect(onPhotoEdit).not.toHaveBeenCalled();
+      expect(onError).toHaveBeenCalledTimes(1);
+      expect(h.tracks[0]?.stopped).toBe(1);
+    });
+
+    it("does not take several edits from a node that never offered them", async () => {
+      const h = harness(undefined, supported);
+      const onPhotoEdit = vi.fn();
+      await open(h, { photoEdit, onPhotoEdit });
+      h.capture(new Float32Array([1]));
+      h.deliver(JSON.stringify(several));
+      expect(onPhotoEdit).not.toHaveBeenCalled();
+    });
   });
 
   it("sends only the revision and stops capture before delivering the first matching edit synchronously", async () => {
@@ -317,7 +362,7 @@ describe("one spoken edit in a local photo preview", () => {
     session.focus("widget_unrelated");
     h.capture(new Float32Array([1]));
     h.deliver(JSON.stringify(result));
-    expect(onPhotoEdit).toHaveBeenCalledExactlyOnceWith(edit);
+    expect(onPhotoEdit).toHaveBeenCalledExactlyOnceWith([edit]);
     h.deliver(JSON.stringify({ ...result, edit: { kind: "undo" } }));
     h.capture(new Float32Array([1]));
     expect(onPhotoEdit).toHaveBeenCalledTimes(1);

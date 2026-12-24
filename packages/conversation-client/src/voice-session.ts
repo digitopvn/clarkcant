@@ -1,7 +1,7 @@
 import {
   type AppIntentDecision,
   type PhotoEditBinding,
-  type PhotoEditIntent,
+  type PhotoEdits,
   type VoiceAttachmentSelection,
   type VoiceProgress,
   type VoiceProjectSelection,
@@ -16,8 +16,11 @@ import {
   WIDGET_PERFORM_VERSION,
   appIntentDecisionSchema,
   conversationIdSchema,
+  PHOTO_EDITS_VERSION,
   photoEditBindingSchema,
   photoEditResultSchema,
+  photoEditsOf,
+  photoEditsResultSchema,
   readWidgetPerformRequest,
   voiceAttachmentFreezeSchema,
   voiceAttachmentSelectionSchema,
@@ -201,8 +204,8 @@ export interface StartVoiceSessionOptions {
   turnScreen?: TurnScreen;
   /** One spoken edit for a local preview. Exclusive of conversation and other selections. */
   photoEdit?: PhotoEditBinding;
-  /** Synchronous. Apply only if the preview that opened this session is still current. */
-  onPhotoEdit?: (edit: PhotoEditIntent) => void;
+  /** Synchronous. Everything one sentence asked for. Apply only if the preview that opened this session is still current. */
+  onPhotoEdit?: (edits: PhotoEdits) => void;
   /** Cancel while opening, or at any time while the one-shot photo microphone is active. */
   signal?: AbortSignal;
   events: VoiceSessionEvents;
@@ -448,7 +451,15 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
   };
 
   let ready = false;
-  let photoRemoval = false;
+  /** What this node was told it may answer a photo sentence with. Without a word it is one edit of version 1. */
+  let photoTakes: "removal" | "edits" | undefined;
+  /** The edits in an answer to this very preview, in the form that was agreed on. */
+  const photoAnswer = (control: unknown): PhotoEdits | undefined => {
+    const several = photoTakes === "edits" ? photoEditsResultSchema.safeParse(control).data : undefined;
+    const one = photoTakes === "edits" ? undefined : photoEditResultSchema.safeParse(control).data;
+    if ((several ?? one)?.revision !== photoEdit?.revision || (one?.edit.kind === "select-removal" && !photoTakes)) return undefined;
+    return several?.edits ?? (one && photoEditsOf(one.edit));
+  };
   const opened = new Promise<void>((resolve, reject) => {
     const fail = (message = CATALOGS[readStoredLocale()]["voice.startFailedGeneric"]): void => {
       if (closed) return;
@@ -500,16 +511,15 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
       const control = typeof event.data === "string" ? safeJson(event.data) : undefined;
       if (photoEdit && control?.["type"] !== "ready") {
         // Nothing on this socket may play audio, dispatch an app command or start a second edit.
-        const result = photoEditResultSchema.safeParse(control).data;
-        if (!result || result.revision !== photoEdit.revision || (result.edit.kind === "select-removal" && !photoRemoval)
-          || !capturing || muted || context.state !== "running"
+        const edits = photoAnswer(control);
+        if (!edits || !capturing || muted || context.state !== "running"
           || !stream?.getTracks().some((track) => track.readyState === "live" && track.enabled && !track.muted)
           || options.signal?.aborted || socket.readyState !== WebSocket.OPEN) {
           fail();
           return;
         }
         void closeSession(0);
-        onPhotoEdit?.(result.edit);
+        onPhotoEdit?.(edits);
         return;
       }
       if (typeof event.data !== "string") {
@@ -569,8 +579,11 @@ export async function startVoiceSession(options: StartVoiceSessionOptions): Prom
             return;
           }
           ready = true;
-          if (photoEdit && control["photoRemovalVersion"] === 1) {
-            photoRemoval = true;
+          if (photoEdit && control["photoEditsVersion"] === PHOTO_EDITS_VERSION) {
+            photoTakes = "edits";
+            socket.send(JSON.stringify({ type: "photo-edits", version: PHOTO_EDITS_VERSION, revision: photoEdit.revision }));
+          } else if (photoEdit && control["photoRemovalVersion"] === 1) {
+            photoTakes = "removal";
             socket.send(JSON.stringify({ type: "photo-removal", ...photoEdit }));
           }
           reportPlayback = control["playbackVersion"] === VOICE_PLAYBACK_VERSION;

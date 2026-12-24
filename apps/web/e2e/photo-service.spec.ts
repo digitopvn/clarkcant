@@ -8,6 +8,7 @@ import { join } from "node:path";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 
 import { startOwnNode } from "./own-node.ts";
+import { formatFileSize } from "../../../packages/conversation-client/src/attachments.ts";
 import { paintMarked, rgbaPng, startFakeImageService, type FakeImageService } from "../../runtime/src/test-support/fake-image-service.ts";
 
 /**
@@ -96,8 +97,8 @@ async function type(page: Page, text: string): Promise<void> {
   await composer.press("Enter");
 }
 
-async function markBin(editor: Locator): Promise<void> {
-  for (const [key, value] of Object.entries({ width: BIN.width, height: BIN.height, x: BIN.x, y: BIN.y })) {
+async function markBin(editor: Locator, { x, y, width, height } = BIN): Promise<void> {
+  for (const [key, value] of Object.entries({ width, height, x, y })) {
     const input = editor.locator(`[data-photo-region="${key}"]`);
     await input.fill(String(value));
     await input.press("Enter");
@@ -327,7 +328,8 @@ test.describe("with a service", () => {
       await expect(boundary).toContainText("bai-bien.png");
       await expect(boundary).toContainText("Bản sửa 1");
       await expect(boundary).toContainText("Black Forest Labs");
-      await expect(boundary).toContainText(`Gửi tới ${new URL(service.origin).host}: toàn bộ bản ảnh này và vùng đã khoanh`);
+      await expect(boundary).toContainText("gửi toàn bộ “Bản sửa 1”, 480 × 320, tệp PNG");
+      await expect(boundary).toContainText(`Gửi tới ${new URL(service.origin).host}: ảnh trên và vị trí vùng đã khoanh. Không gửi tên tệp, lời của bạn`);
       await expect(boundary).toContainText("Giá niêm yết khoảng");
       expect(service.submissions).toHaveLength(0);
       await page.screenshot({ path: test.info().outputPath("boundary.png") });
@@ -476,6 +478,8 @@ test.describe("with a service", () => {
     service.onSubmit = "drop";
     const send = editor.locator("[data-photo-service-send]");
     await expect(send).toHaveText("Remove with FLUX Erase");
+    // Disabled until the copy that would be sent is ready, and a disabled button takes no focus.
+    await expect(send).toBeEnabled();
     await send.focus();
     await page.keyboard.press("Enter");
 
@@ -517,5 +521,161 @@ test.describe("with a service", () => {
     await expect(editor.locator("[data-photo-remove]")).toBeVisible();
     await expect.poll(() => shown(page)).toEqual({ bin: RED, sky: BLUE });
     await expectOriginalKept(attachmentId, digest);
+  });
+
+  /** What the preview shows at a place given as a share of its width and height. */
+  const near = async (page: Page, x: number, y: number, color: number[]): Promise<void> => {
+    await expect.poll(async () => {
+      const seen = await page.locator("[data-photo-preview]").evaluate((canvas: HTMLCanvasElement, at) =>
+        [...canvas.getContext("2d")!.getImageData(Math.floor(at.x * canvas.width), Math.floor(at.y * canvas.height), 1, 1).data], { x, y });
+      // A JPEG gives back almost, and not exactly, the color that was put in.
+      return Math.max(...seen.map((value, channel) => Math.abs(value - color[channel]!)));
+    }).toBeLessThanOrEqual(6);
+  };
+  /** The key is saved, and sending was agreed to before or not. */
+  const setUp = async (allowed: boolean) => {
+    const { offer: { id: provider, boundary } } = await (await api("/image-edits/provider")).json() as { offer: { id: string; boundary: string } };
+    expect((await api("/image-edits/key", { method: "PUT", body: { provider, value: KEY } })).ok).toBe(true);
+    const saved = await api("/preferences/images.editProvider", { method: "PUT", body: { value: allowed ? { provider, boundary } : null } });
+    expect(saved.ok, await saved.text()).toBe(true);
+  };
+
+  test("a camera's JPEG goes to the service as a copy, exactly the one that was shown and agreed to", async ({ page }) => {
+    await setUp(false);
+    const { name, buffer } = scene();
+    // The same scene as a camera held on its side writes it, so upright it is 320 by 480 and the bin is at the left.
+    const jpeg = Buffer.from(await page.evaluate(async (png) => {
+      const image = await createImageBitmap(new Blob([Uint8Array.from(atob(png), (c) => c.charCodeAt(0))], { type: "image/png" }));
+      const canvas = Object.assign(document.createElement("canvas"), { width: image.width, height: image.height });
+      canvas.getContext("2d")!.drawImage(image, 0, 0);
+      return canvas.toDataURL("image/jpeg", 1).split(",")[1]!;
+    }, buffer.toString("base64")), "base64");
+    const note = Buffer.concat([Buffer.from("Exif\0\0", "latin1"), Buffer.from("49492a00080000000100120103000100000006000000000000000000", "hex")]);
+    const head = Buffer.from([0xff, 0xe1, 0, note.length + 2]);
+    const photo = Buffer.concat([jpeg.subarray(0, 2), head, note, jpeg.subarray(2)]);
+    const upright = { x: HEIGHT - BIN.y - BIN.height, y: BIN.x, width: BIN.height, height: BIN.width };
+    const uploaded = page.waitForResponse((r) => r.url() === `${OWN_GATEWAY}/attachments` && r.request().method() === "POST");
+    await page.locator("[data-attachment-input]").setInputFiles({ name: name.replace("png", "jpg"), mimeType: "image/jpeg", buffer: photo });
+    const { attachmentRef: { attachmentId } } = await (await uploaded).json() as { attachmentRef: { attachmentId: string } };
+    await expect(page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "ready");
+    await type(page, "Làm sáng ảnh này, xoá thùng rác bên cạnh");
+    const editor = page.locator("[data-photo-editor]");
+    await expect(editor.locator("[data-photo-size]")).toHaveText("320 × 480");
+    await markBin(editor, upright);
+
+    const offer = editor.locator('[data-photo-service="offer"]');
+    const allow = offer.locator("[data-photo-service-allow]");
+    const said = editor.locator('[data-photo-service="allowed"]');
+    await test.step("the question says that a copy leaves, to whom, how large it is and what it may cost", async () => {
+      await expect(allow).toBeEnabled();
+      await expect(offer).toContainText("Ảnh bai-bien.jpg: gửi một bản sao PNG tôi tạo từ toàn bộ “Bản sửa 1”, 320 × 480,");
+      await expect(offer).toContainText(`Gửi tới ${new URL(service.origin).host}: ảnh trên`);
+      await expect(offer).toContainText("Giá niêm yết khoảng");
+      await page.screenshot({ path: test.info().outputPath("copy-offer.png") });
+    });
+
+    await test.step("a photo that changes while the agreement is saved is not sent", async () => {
+      let release: () => void = () => undefined;
+      const changed = new Promise<void>((resolve) => { release = resolve; });
+      await page.route("**/preferences/images.editProvider", async (route) => {
+        await changed;
+        await route.continue();
+      });
+      await allow.click();
+      await editor.locator("[data-photo-brightness]").fill("30");
+      release();
+      await expect(editor.getByText("đã đổi sau khi bạn bấm gửi, nên tôi chưa gửi gì")).toBeVisible();
+      await page.unroute("**/preferences/images.editProvider");
+      await editor.locator("[data-photo-undo]").click();
+      expect(service.submissions).toHaveLength(0);
+    });
+
+    await test.step("a copy that does not fit the attached photo is refused by the computer, in plain words", async () => {
+      await page.route("**/image-edits", async (route) => {
+        const { source: { copy: _copy, ...source }, ...request } = route.request().postDataJSON() as { source: { copy?: object } };
+        await route.continue({ postData: JSON.stringify({ ...request, source }) });
+      });
+      // What was agreed to stands, so it is not asked for a second time.
+      await said.locator("[data-photo-service-send]").click();
+      const refused = editor.locator('[data-photo-service-code="IMAGE_EDIT_SOURCE_MISMATCH"]');
+      await expect(refused).toContainText("không khớp với ảnh đã đính kèm, nên tôi chưa gửi gì");
+      await page.unroute("**/image-edits");
+      expect(service.submissions).toHaveLength(0);
+      await refused.locator("[data-photo-service-mark]").click();
+    });
+
+    await test.step("what is sent is the copy whose size was shown", async () => {
+      const send = said.locator("[data-photo-service-send]");
+      await expect(send).toBeEnabled();
+      await expect(said).toContainText(`Gửi tới Black Forest Labs (${new URL(service.origin).host}): một bản sao PNG tôi tạo từ toàn bộ “Bản sửa 1”`);
+      const words = await said.innerText();
+      await send.click();
+      await expect.poll(() => service.submissions.length).toBe(1);
+      const { image } = service.submissions[0]!;
+      expect(words).toContain(formatFileSize(image.length));
+      expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([320, 480]);
+      await editor.locator("[data-photo-result] [data-photo-adopt]").click();
+      await near(page, 0.3, 0.7, GREEN);
+      await near(page, 0.9, 0.1, lit(BLUE, 10));
+    });
+
+    await test.step("the record names the copy and the original, and a reload leads back to the edited photo", async () => {
+      const edits = async () => ((await (await api(`/image-edits?attachment=${encodeURIComponent(attachmentId)}&copies=1`)).json()) as { edits: Kept[] }).edits;
+      await expect.poll(async () => (await edits())[0]?.decision).toBe("adopted");
+      expect((await edits())[0]).toMatchObject({
+        state: "ready", inputDigest: `sha256:${sha256(service.submissions[0]!.image)}`,
+        source: { digest: `sha256:${sha256(photo)}`, copy: { from: "image/jpeg" } },
+      });
+      await page.reload();
+      const row = page.locator("[data-photo-edits-item]").filter({ hasText: "bai-bien.jpg" });
+      await expect(row).toHaveAttribute("data-photo-edits-state", "adopted", { timeout: 15_000 });
+      await row.locator("[data-photo-edits-open]").click();
+      await near(page, 0.3, 0.7, GREEN);
+      await editor.locator("[data-photo-undo]").click();
+      await near(page, 0.3, 0.7, lit(RED, 10));
+      await expectOriginalKept(attachmentId, sha256(photo));
+      await page.keyboard.press("Escape");
+      await row.locator("[data-photo-edits-discard]").click();
+      await expect(row).toHaveCount(0);
+      expect(service.submissions).toHaveLength(1);
+    });
+  });
+
+  test("of a photo larger than the service takes, only the part around the mark is sent and comes back in its place", async ({ page }) => {
+    await setUp(true);
+    const [width, height] = [2400, 2000];
+    const bin = { x: 2000, y: 1500, width: 100, height: 100 };
+    const pixels = new Uint8Array(width * height * 4);
+    for (let at = 0; at < pixels.length; at += 4) pixels.set(BLUE, at);
+    for (let y = bin.y; y < bin.y + bin.height; y++) for (let x = bin.x; x < bin.x + bin.width; x++) pixels.set(RED, (y * width + x) * 4);
+    await page.locator("[data-attachment-input]").setInputFiles({ name: "rong.png", mimeType: "image/png", buffer: rgbaPng(width, height, pixels) });
+    await expect(page.locator("[data-attachment-chip]")).toHaveAttribute("data-attachment-state", "ready");
+    await type(page, "Xoá thùng rác trong ảnh này");
+    const editor = page.locator("[data-photo-editor]");
+    await expect(editor.locator('[data-photo-service="mark-first"]')).toContainText("Hãy khoanh vật thể trước");
+    await markBin(editor, bin);
+    const said = editor.locator('[data-photo-service="allowed"]');
+    await expect(said).toContainText("một bản sao PNG chỉ gồm phần 2000 × 2000 quanh vùng khoanh của “Ảnh gốc”");
+    await said.locator("[data-photo-service-send]").click();
+    await expect.poll(() => service.submissions.length).toBe(1);
+    const { image } = service.submissions[0]!;
+    expect([image.readUInt32BE(16), image.readUInt32BE(20)]).toEqual([2000, 2000]);
+    const result = editor.locator("[data-photo-result]");
+    await expect(result).toBeVisible({ timeout: 30_000 });
+    // Meanwhile it is discarded on another screen that has the photo open. It is still here, and only here.
+    const requestId = await result.getAttribute("data-photo-result");
+    expect((await api(`/image-edits/${requestId!}/decision`, { method: "POST", body: { decision: "discarded" } })).ok).toBe(true);
+    await result.locator("[data-photo-adopt]").click();
+    await expect(editor.getByText("chỉ còn trong cửa sổ này")).toBeVisible();
+    await expect(editor.locator("[data-photo-size]")).toHaveText("2400 × 2000");
+    await near(page, 2050 / width, 1550 / height, GREEN);
+    // Neither what lies beyond the part nor what the service redrew around the mark is touched.
+    for (const [x, y] of [[100, 100], [1900, 1550], [2050, 1650]] as const) await near(page, x / width, y / height, BLUE);
+
+    // Cut to a square, only what is still shown would leave.
+    await editor.locator("[data-photo-square]").click();
+    await editor.locator("[data-photo-remove]").click();
+    await expect(said).toContainText("toàn bộ “Bản sửa 2”, 2000 × 2000, tệp PNG");
+    expect(service.submissions).toHaveLength(1);
   });
 });

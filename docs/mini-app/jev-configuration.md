@@ -77,7 +77,7 @@ TypeSafe Jev stays the default. There are two ways to choose another provider, a
    The node sends each reason as a code (`reasonCode`, beside its English `reason` for logs and machine
    clients), and the card words the code in the interface language, so a Vietnamese card never shows the
    node's English sentence; a refused save is worded the same way.
-   The person picks "Follow environment", TypeSafe Jev, Cloudflare Clef or OpenRouter; Cloudflare offers
+   The person picks "Follow environment", TypeSafe, Cloudflare Clef or OpenRouter; Cloudflare offers
    its two models and an account-id field, and OpenRouter a model-slug field, which is saved only once a
    slug is entered. Each provider has a key card that says where its key comes from (saved on its card,
    saved in Credentials for TypeSafe, the environment, or none). Cloudflare's and OpenRouter's cards have a

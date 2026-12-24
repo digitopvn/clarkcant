@@ -90,6 +90,67 @@ export const photoEditResultSchema = photoEditBindingSchema.extend({
 export type PhotoEditResult = z.infer<typeof photoEditResultSchema>;
 
 /**
+ * Several edits said in one sentence.
+ *
+ * A node that can read one names this version in `ready`; only a client that answers with `photo-edits` gets a list. To
+ * every other client it goes on sending one version 1 edit, and a node that names no version is read the same way.
+ */
+export const PHOTO_EDITS_VERSION = 2;
+export const MAX_PHOTO_EDITS = 4;
+
+export const PHOTO_LEVELS = ["brightness", "contrast", "saturation"] as const;
+export const photoLevelSchema = z.enum(PHOTO_LEVELS);
+export type PhotoLevel = z.infer<typeof photoLevelSchema>;
+/** Every level goes from -100 to 100, and 0 is the picture as it was taken. */
+export const PHOTO_LEVEL_LIMIT = 100;
+
+export const photoEditSchema = z.union([
+  z.strictObject({ kind: z.literal("adjust"), field: photoLevelSchema, delta: z.int().min(-100).max(100).refine((value) => value !== 0) }),
+  // The value that was asked for. The editor holds it to its control and says the one it really set.
+  z.strictObject({ kind: z.literal("set"), field: photoLevelSchema, value: z.int().min(-1000).max(1000) }),
+  /** `whole` takes a crop back without taking back what was done after it. */
+  z.strictObject({ kind: z.literal("crop"), shape: z.enum(["square", "whole"]) }),
+  // Only opens a selection tool: nothing here can start a provider or adopt its output.
+  z.strictObject({ kind: z.literal("select-removal") }),
+  z.strictObject({ kind: z.enum(["undo", "redo", "before", "after", "clarify"]) }),
+]);
+export type PhotoEdit = z.infer<typeof photoEditSchema>;
+
+/** What changes the picture can be asked for together. Marking what to remove waits for the person, so it comes last. */
+export const photoEditsSchema = z.array(photoEditSchema).min(1).max(MAX_PHOTO_EDITS).refine(
+  (edits) => edits.length === 1 || edits.every(({ kind }, at) =>
+    kind === "adjust" || kind === "set" || kind === "crop" || (kind === "select-removal" && at === edits.length - 1)),
+  { error: "only changes to the picture go together, and marking what to remove comes last" },
+);
+export type PhotoEdits = z.infer<typeof photoEditsSchema>;
+
+export const photoEditsBindingSchema = photoEditBindingSchema.extend({ version: z.literal(PHOTO_EDITS_VERSION) });
+export const photoEditsResultSchema = photoEditsBindingSchema.extend({ type: z.literal("photo-edit"), edits: photoEditsSchema });
+export type PhotoEditsResult = z.infer<typeof photoEditsResultSchema>;
+
+/** What a version 1 suggestion asks for, in the form every surface carries out. */
+export function photoEditsOf(intent: PhotoEditIntent): PhotoEdits {
+  if (intent.kind !== "select-removal") return [intent];
+  return [...(intent.brighten ? [{ kind: "adjust", field: "brightness", delta: 10 } as const] : []), { kind: "select-removal" }];
+}
+
+/** The same edits as one version 1 suggestion. What that version has no words for is not said in part. */
+export function photoEditIntentOf(edits: readonly PhotoEdit[]): PhotoEditIntent {
+  const [first, second, ...more] = edits;
+  if (first?.kind === "adjust" && first.field !== "saturation") {
+    const { field, delta } = first;
+    if (second === undefined) return { kind: "adjust", field, delta };
+    if (second.kind === "select-removal" && more.length === 0 && field === "brightness" && delta > 0) return { kind: "select-removal", brighten: true };
+  }
+  if (first === undefined || second !== undefined) return { kind: "clarify" };
+  switch (first.kind) {
+    case "select-removal": return { kind: "select-removal", brighten: false };
+    case "undo": case "redo": case "before": case "after": return { kind: first.kind };
+    default: return { kind: "clarify" };
+  }
+}
+
+/**
  * Who currently controls a media device.
  *
  * `duck` and `pause` are separate because lowering volume for an assistant is a

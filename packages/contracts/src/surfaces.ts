@@ -639,7 +639,8 @@ export const gitObservationBindingSchema = readmeReviewBindingSchema.extend({
 export type GitObservationBinding = z.infer<typeof gitObservationBindingSchema>;
 
 export const gitObservationResponseSchema = z.union([
-  z.strictObject({ status: z.literal("unavailable") }),
+  /** `repository`: another Git repository has appeared inside the copy, so its changes cannot be told apart. */
+  z.strictObject({ status: z.literal("unavailable"), why: z.literal("repository").optional() }),
   z.strictObject({
     status: z.enum(["current", "stale"]), headSha: gitObjectIdSchema,
     digest: digestSchema, observedAt: instantSchema,
@@ -673,12 +674,15 @@ export const changesSinceReviewSchema = z.discriminatedUnion("status", [
 ]);
 export type ChangesSinceReview = z.infer<typeof changesSinceReviewSchema>;
 
+/** Why a patch cannot be opened, or changes cannot be read, when that can be said. */
+const unreadableDiffSchema = z.enum(["repository", "staged", "too-large", "not-text"]);
+
 export const selectedPatchResponseSchema = z.discriminatedUnion("status", [
   z.strictObject({
     status: z.literal("restored"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
     sinceReview: availableChanges,
   }),
-  z.strictObject({ status: z.literal("unavailable") }),
+  z.strictObject({ status: z.literal("unavailable"), why: unreadableDiffSchema.optional() }),
   z.strictObject({ status: z.literal("changed") }),
   z.strictObject({
     status: z.literal("available"), headSha: gitObjectIdSchema, digest: digestSchema, observedAt: instantSchema,
@@ -880,7 +884,7 @@ export type ReadmeReviewResponse = z.infer<typeof readmeReviewResponseSchema>;
 // This is a fresh response to the owner's review binding. Paths and alt text are display data.
 // Only the authenticated attachment reader may turn one of these references into pixels.
 const readmeGalleryImages = z.array(z.strictObject({
-  path: z.string().max(220).regex(/^(?:[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/),
+  path: z.string().max(220).regex(/^(?:\.github\/)?(?:@?[\w-][\w.-]*\/)*[\w-][\w.-]*\.png$/),
   alt: z.string().min(1).max(512).regex(/^[\p{L}\p{M}\p{N} ]+$/u),
   attachmentId: attachmentIdSchema,
   sha256: digestSchema,

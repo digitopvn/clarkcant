@@ -40,7 +40,7 @@ export function handleVoiceRoutes(deps: VoiceRouteDeps): GatewayResponse | undef
         supportsVoiceSelection: false,
         voices: [],
         supportsPreview: false,
-        note: "Node này chưa bật voice.",
+        note: "Clark chưa bật phần nói chuyện.",
       },
     });
   }

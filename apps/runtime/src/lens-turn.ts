@@ -98,22 +98,39 @@ const COUNTED_FROM_AN_END = /(?:^| )(?:first|last|dau|dau tien|cuoi|cuoi cung)(?
 /** What may follow such a count when it is of the numbers. "The first two chapters" are chapters. */
 const GOES_ON = /^(?:ve|cho|theo|voi|bang|thanh|gium|giup|nhe|di|va|roi|about|in|into|for|to|with|and|by|then|please)$/;
 
+/** Words that say which numbers, and the word after them. */
+interface Numbered {
+  said: string;
+  end: number;
+}
+
 /** "All but number 4" from `at` on, up to the last word that still says which. */
-function allButWithin(words: readonly string[], at: number): string | undefined {
+function allButWithin(words: readonly string[], at: number): Numbered | undefined {
   for (let end = Math.min(words.length, at + 30); end > at; end -= 1) {
     const said = words.slice(at, end).join(" ");
     const { everything, wanted, unwanted } = splitExceptions(said);
     if (!everything || wanted !== "" || unwanted === "" || withoutNumberMarks(said).startsWith("tru ")) continue;
     const read = choosePlaces(said, []);
-    if (!read.ok && read.why !== "not-numbers") return said;
+    if (!read.ok && read.why !== "not-numbers") return { said, end };
   }
   return undefined;
 }
 
-/** Words that only name numbers, starting at one of them, and nothing for "2 ảnh" or "số 3 tháng". */
-function numbersWithin(folded: string): string | undefined {
+/** Each place in a sentence that names numbers: "mở số 3 rồi xóa số 2" asks for two things, each with its own. */
+function numbersWithin(folded: string): string[] {
   const words = folded.split(" ");
-  for (let at = 0; at < words.length; at += 1) {
+  const found: string[] = [];
+  for (let at = 0; ; ) {
+    const next = numbersFrom(words, at);
+    if (next === undefined) return found;
+    found.push(next.said);
+    at = next.end;
+  }
+}
+
+/** The first words from `from` on that only name numbers, and nothing for "2 ảnh" or "số 3 tháng". */
+function numbersFrom(words: readonly string[], from: number): Numbered | undefined {
+  for (let at = from; at < words.length; at += 1) {
     const allBut = allButWithin(words, at);
     if (allBut !== undefined) return allBut;
     // "Gửi bảng giá trừ số 4": what it is left out of has no numbers, and the one number said is the one that is not meant.
@@ -129,7 +146,7 @@ function numbersWithin(folded: string): string | undefined {
       const next = withoutNumberMarks(words[end] ?? "");
       if (next !== "" && COUNTED_FROM_AN_END.test(withoutNumberMarks(said)) && !GOES_ON.test(next)) break;
       if (AFTER.test(next) || (told && end < words.length && !several) || IN_A_DOCUMENT.test(withoutNumberMarks(words.slice(end, end + 6).join(" ")))) break;
-      return said;
+      return { said, end };
     }
   }
   return undefined;
@@ -226,8 +243,10 @@ function readPutRight(sentence: string, lens: TurnLens, locale: "vi" | "en"): Le
     );
     if (things !== undefined) return things;
   }
-  const mentioned = numbersWithin(foldForNumbers(ranged(text)));
-  if (mentioned !== undefined) return about(mentioned, (numbers) => ({ kind: "things", verb: null, numbers }));
+  const mentioned = numbersWithin(foldForNumbers(ranged(text))).flatMap((words) => read(words) ?? []);
+  const refusal = mentioned.find((each) => "say" in each);
+  if (refusal !== undefined) return { kind: "say", say: refusal.say };
+  if (mentioned.length > 0) return { kind: "things", verb: null, numbers: [...new Set(mentioned.flatMap((each) => ("numbers" in each ? each.numbers : [])))] };
   // "So sánh chúng", with a choice made: they are what was chosen, as "mấy cái này" would be.
   if (lens.chosen.length > 0 && speaksOfThem(text)) return about(lens.chosen.join(" "), (numbers) => ({ kind: "things", verb: null, numbers }));
   return undefined;

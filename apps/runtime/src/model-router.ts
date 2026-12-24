@@ -126,11 +126,11 @@ function filterByCapability(
       continue;
     }
     if (!input.hasCredential(profile.provider)) {
-      rejected.push({ alias: profile.alias, reason: `node chưa có credential cho ${profile.provider}` });
+      rejected.push({ alias: profile.alias, reason: `Clark chưa có khóa cho ${profile.provider}` });
       continue;
     }
     if (!input.isHealthy(profile.provider)) {
-      rejected.push({ alias: profile.alias, reason: `provider ${profile.provider} không khoẻ` });
+      rejected.push({ alias: profile.alias, reason: `${profile.provider} đang gặp sự cố` });
       continue;
     }
     if (input.needsTools) {

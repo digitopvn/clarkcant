@@ -127,7 +127,7 @@ test("an answer to Create issue this app cannot read is not known, never failed,
   await prepared.locator("[data-feedback-create]").click();
   const note = prepared.locator(".cc-command-status[data-result='unknown']");
   await expect(note).toHaveAttribute("data-surface-phase", "partial", { timeout: 20_000 });
-  await expect(note).toContainText("Node đã trả lời, nhưng ứng dụng này không đọc được báo cáo đã được gửi lên hay chưa.");
+  await expect(note).toContainText("Clark đã trả lời, nhưng ứng dụng này không đọc được báo cáo đã được gửi lên hay chưa.");
   // Partial is said politely, not as an error, and never with the schema's own words.
   await expect(prepared.locator("[role='status'] .cc-command-status[data-result='unknown']")).toBeVisible();
   await expect(prepared.locator("[role='alert'] p")).toHaveCount(0);

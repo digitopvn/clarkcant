@@ -379,7 +379,7 @@ describe("what the page says while the node does not answer", () => {
   it("says what failed, that the writing is kept, and when the next real check runs", () => {
     const status: ConnectionStatus = { state: "offline", checking: false, attempts: 3, failure: { kind: "unreachable" }, nextCheckAt: now + 7_400 };
     expect(connectionNoticeText(status, now, en)).toEqual({
-      failed: "The node could not be reached.",
+      failed: "Clark could not be reached.",
       kept: "What you wrote stays here.",
       next: "Checking again in 8 s.",
     });
@@ -389,12 +389,12 @@ describe("what the page says while the node does not answer", () => {
   it("names a refusal and a timeout, a check in flight, a hidden page and the end of the automatic checks", () => {
     const base = { state: "offline" as const, attempts: 2 };
     expect(connectionNoticeText({ ...base, checking: false, failure: { kind: "refused", status: 503 }, gaveUp: true }, now, en)).toEqual({
-      failed: "The node answered with an error (503).",
+      failed: "Clark answered with an error (503).",
       kept: "What you wrote stays here.",
-      next: "Stopped checking on its own. Try again once the node is running.",
+      next: "Stopped checking on its own. Try again once Clark is running.",
     });
     expect(connectionNoticeText({ ...base, checking: true, failure: { kind: "timeout" } }, now, en)).toMatchObject({
-      failed: "The node did not answer in time.",
+      failed: "Clark did not answer in time.",
       next: "Checking again…",
     });
     expect(connectionNoticeText({ ...base, checking: false, failure: { kind: "unreachable" }, paused: true }, now, en)?.next).toBe(
@@ -404,9 +404,9 @@ describe("what the page says while the node does not answer", () => {
 
   it("says when something that is not a node answered, in both languages", () => {
     const status: ConnectionStatus = { state: "offline", checking: false, attempts: 1, failure: { kind: "notNode" }, nextCheckAt: now + 1_000 };
-    expect(connectionNoticeText(status, now, en)?.failed).toBe("Something answered at this address, but it is not a ClarkCant node.");
+    expect(connectionNoticeText(status, now, en)?.failed).toBe("Something answered at this address, but it is not Clark.");
     expect(connectionNoticeText(status, now, vi)?.failed).toBe(
-      "Có thứ khác trả lời ở địa chỉ này, nhưng đó không phải là node ClarkCant.",
+      "Có thứ khác trả lời ở địa chỉ này, nhưng đó không phải là Clark.",
     );
   });
 });
@@ -445,7 +445,7 @@ describe("what a screen reader is told about the connection", () => {
         // The page is shown again and the automatic checks resume.
         { ...offline, checking: false, attempts: 1, nextCheckAt: 5_000 },
       ]),
-    ).toEqual(["The node could not be reached. What you wrote stays here.", "Stopped checking on its own. Try again once the node is running."]);
+    ).toEqual(["Clark could not be reached. What you wrote stays here.", "Stopped checking on its own. Try again once Clark is running."]);
   });
 
   it("goes quiet once the node answers, so the next outage is announced again", () => {
@@ -454,8 +454,8 @@ describe("what a screen reader is told about the connection", () => {
     const afterOutage = nextConnectionAnnouncement(NO_CONNECTION_ANNOUNCEMENT, down, en);
     expect(nextConnectionAnnouncement(afterOutage, ready, en)).toBe(NO_CONNECTION_ANNOUNCEMENT);
     expect(heard([down, ready, down])).toEqual([
-      "The node could not be reached. What you wrote stays here.",
-      "The node could not be reached. What you wrote stays here.",
+      "Clark could not be reached. What you wrote stays here.",
+      "Clark could not be reached. What you wrote stays here.",
     ]);
   });
 

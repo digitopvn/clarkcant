@@ -67,7 +67,7 @@ async function stubOneQuestion(page: Page, answer: { status: number; body: Recor
 
 test("nothing is shown when there is nothing to decide", async ({ page }) => {
   await openExtensions(page);
-  await expect(page.locator("section", { hasText: "Đã cài trên node này" }).last()).toBeVisible({ timeout: 20_000 });
+  await expect(page.locator("section", { has: page.getByRole("heading", { name: "Đã cài", exact: true }) }).last()).toBeVisible({ timeout: 20_000 });
   await expect(page.locator("[data-capability-approvals]")).toHaveCount(0);
 });
 

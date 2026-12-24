@@ -1,12 +1,12 @@
-import { typedPhotoEditIntent } from "@clarkcant/contracts";
+import { typedPhotoEdits } from "@clarkcant/contracts";
 
 import type { AttachmentChip } from "./attachments.ts";
 import { canEditPhoto, opensAsPhoto, type PhotoCommand } from "./LocalPhotoEditor.tsx";
 
-/** The draft as one photo command, when that is all it says. The same grammar reads it as reads a spoken one. */
+/** The draft as a photo command, when that is all it says. The same grammar reads it as reads a spoken one. */
 export function typedPhotoCommand(draft: string): PhotoCommand | undefined {
-  const intent = typedPhotoEditIntent(draft);
-  return intent && { intent, text: draft.trim() };
+  const edits = typedPhotoEdits(draft);
+  return edits && { edits, text: draft.trim() };
 }
 
 /** A picture that will be editable once the node has it: held in a browser, or still on its way. */

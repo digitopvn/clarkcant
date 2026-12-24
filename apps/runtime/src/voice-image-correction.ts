@@ -33,7 +33,7 @@ export function imageClarification(text: string, refs: readonly AttachmentRef[] 
 /** A destination correction must refer explicitly to the same images. Never infer it from recency alone. */
 export function repeatsImages(text: string): boolean {
   const request = text.normalize().trim().toLowerCase().replace(/\s+/gu, " ");
-  return /\bread\s?me\b/u.test(request) &&
+  return /\bread\s?mes?\b/u.test(request) &&
     (/^(?:please )?(?:add|put|insert) (?:those|the|these) same (?:images|screenshots|pictures|photos) (?:to|in|into) /u.test(request) ||
      /^(?:hãy )?(?:thêm|đưa|chèn) (?:các |mấy |những )?(?:ảnh|hình)(?: chụp)? vừa (?:rồi|chọn|gửi) vào /u.test(request));
 }

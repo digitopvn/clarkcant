@@ -173,7 +173,19 @@ test("a microphone session carries audio both ways and records the transcript", 
   await expect(page.locator(".cc-voice-wave")).toBeVisible();
   // And the labels are gone, because the bar is one line tall: a status reading "Đang ngh…" looks like a fault
   // rather than a status, which is what the screenshots showed.
-  await expect(page.locator("[data-voice-mute='true'] .cc-voice-action-text")).toBeHidden();
+  await expect(page.locator(".cc-voice-action-text:visible")).toHaveCount(0);
+  // The row is even: every button sits at the same height and as far from the next as the others do.
+  const size = page.viewportSize()!;
+  for (const width of [1280, 768, 390]) {
+    await page.setViewportSize({ width, height: 800 });
+    const boxes = await page.locator(".cc-voice-controls .cc-voice-action-icon").evaluateAll((icons) => icons.map((icon) => icon.getBoundingClientRect()).map(({ x, y }) => ({ x, y })));
+    expect(boxes, String(width)).toHaveLength(5);
+    expect(Math.max(...boxes.map(({ y }) => y)) - Math.min(...boxes.map(({ y }) => y)), String(width)).toBeLessThan(1);
+    const steps = boxes.slice(1).map(({ x }, index) => x - boxes[index]!.x);
+    expect(Math.max(...steps) - Math.min(...steps), String(width)).toBeLessThan(1);
+    await page.screenshot({ path: join(EVIDENCE, `voice-01b-small-orb-${String(width)}.png`) });
+  }
+  await page.setViewportSize(size);
   // Still the same conversation, still the answer, and still updating rather than frozen.
   await expect(page.locator('[data-role="assistant"]').last()).toContainText(AGENT_REPLY);
   await page.screenshot({ path: join(EVIDENCE, "voice-01b-collapsed-over-conversation.png"), fullPage: true });

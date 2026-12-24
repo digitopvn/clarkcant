@@ -155,6 +155,18 @@ describe("choosing by number", () => {
     expect(readLensTurn(text, lens(), "vi")).toBeUndefined();
   });
 
+  it("keeps the numbers of every request in one sentence, for Clark to do each to its own", () => {
+    for (const [said, numbers] of [
+      ["mở số 3 rồi xóa số 2", [3, 2]], ["open number 3 and then delete number 2", [3, 2]], ["gom số 2 và 3 rồi ghim số 1", [2, 3, 1]], ["xóa số 2 rồi ghim số 3", [2, 3]],
+      ["dời số 3 sang trái rồi phóng to số 4", [3, 4]], ["xóa số 2 rồi mở lại số 2", [2]],
+    ] as const) {
+      expect(readLensTurn(said, lens(), "vi"), said).toEqual({ kind: "things", verb: null, numbers });
+    }
+    // One that is not there stops all of it, also when it is said last.
+    expect(chosen("mở số 3 rồi xóa số 40")).toMatch(/^Không có số 40 nên tôi chưa chọn gì/);
+    expect(chosen("xóa số 2 rồi ghim số 3", lens(9, { gone: [3] }))).toMatch(/^Số 3 không còn/);
+  });
+
   it("never hands on the number that was to be left out", () => {
     const nine = lens(6);
     for (const text of ["so sánh tất cả trừ số 4", "tóm tắt mọi thứ trừ số 4", "compare everything except number 4", "summarize all but number 4", "gửi hết trừ số 4 cho Nam"]) {

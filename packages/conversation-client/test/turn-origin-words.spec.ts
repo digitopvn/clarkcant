@@ -42,7 +42,7 @@ describe("an approval card says who asked", () => {
     expect(en).toContain("Asked by an AI client over MCP");
     expect(inLocale("vi", card("mcp"))).toContain("Do một ứng dụng AI yêu cầu qua MCP");
     expect(inLocale("en", card("cli-api"))).toContain("Asked by a program over the CLI or API");
-    expect(inLocale("vi", card("relay"))).toContain("Do một ứng dụng kết nối yêu cầu qua relay");
+    expect(inLocale("vi", card("relay"))).toContain("Do một ứng dụng đã kết nối yêu cầu từ xa");
   });
 
   it("says nothing for the person's own turn, an unrecorded one, or a value it does not know", () => {
@@ -124,7 +124,7 @@ describe("the Control tab", () => {
     expect(control("vi")).toContain("Yêu cầu từ chương trình khác");
     // Nothing stored is the default, the person's own policy; a stored `ask` is shown as chosen.
     expect(en).toMatch(/aria-pressed="true"[^>]*data-segment="as-person"/);
-    expect(en).toContain("Follow the same policy as your own messages.");
+    expect(en).toContain("Handled the same way as your own messages.");
     const strict = control("en", "ask");
     expect(strict).toMatch(/aria-pressed="true"[^>]*data-segment="ask"/);
     expect(strict).toContain("Ask before writing outside this machine");

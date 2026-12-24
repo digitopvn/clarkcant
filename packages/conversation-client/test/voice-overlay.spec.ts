@@ -53,18 +53,24 @@ it("keeps the visible screenshot in view when only an edit can be undone", () =>
   }));
   expect(markup).toContain('data-voice-collapsed="true"');
   expect(markup).toContain('<p class="cc-voice-review-outcome" role="status" aria-atomic="true"></p>');
-  expect(markup).toContain(`<span class="cc-sr-only">${CATALOGS.vi["voice.typeInstead"]}</span>`);
   expect(markup).not.toContain("rev_1");
 });
 
 describe("the compact screenshot review", () => {
-  it("leaves an ordinary minimized session unchanged", () => {
+  it("leaves an ordinary minimized session unchanged, with every button of its row named the same way", () => {
     const markup = renderToStaticMarkup(createElement(VoiceOverlay, {
       client: new GatewayClient({ baseUrl: "http://127.0.0.1:9", token: "" }),
       conversationId: "conv_site", startCollapsed: true, onClose: () => undefined,
     }));
     expect(markup).not.toContain("cc-voice-review-outcome");
-    expect(markup).not.toContain(`<span class="cc-sr-only">${CATALOGS.vi["voice.typeInstead"]}</span>`);
+    const buttons = markup.match(/<button\b[^>]*class="cc-voice-action[^>]*>.*?<\/button>/gu) ?? [];
+    expect(buttons).toHaveLength(5);
+    for (const button of buttons) {
+      const [, name = "none"] = /aria-label="([^"]+)"/u.exec(button) ?? [];
+      expect(button).toContain(`title="${name}"`);
+      expect(button).toContain(`<span class="cc-voice-action-text">${name}</span>`);
+    }
+    expect(buttons.at(-1)).toContain(CATALOGS.vi["voice.typeInstead"]);
   });
 
   const outcome = (latest: VoiceTranscriptUpdate, problem?: string) =>

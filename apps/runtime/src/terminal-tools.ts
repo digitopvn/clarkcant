@@ -120,7 +120,7 @@ async function gateCommand(
   if (decision.kind === "deny") {
     return {
       kind: "refuse",
-      text: `Node này không chạy lệnh này: ${decision.reason}. Không có gì được gõ vào terminal. Người dùng đổi lại trong Settings → Control nếu muốn.`,
+      text: `Clark không chạy lệnh này: ${decision.reason}. Không có gì được gõ vào terminal. Người dùng đổi lại trong Cài đặt → Kiểm soát nếu muốn.`,
     };
   }
   let guarded = envelope;
@@ -188,7 +188,7 @@ export function createTerminalTools(
 
   const unavailable = async (): Promise<string | undefined> => {
     const availability = await input.terminals.availability();
-    return availability.ok ? undefined : `Không mở được terminal trên node này: ${availability.reason}`;
+    return availability.ok ? undefined : `Không mở được terminal trên máy này: ${availability.reason}`;
   };
 
   const open: ToolDefinition = {
@@ -237,7 +237,7 @@ export function createTerminalTools(
         cwd = found.cwd;
       }
       if (cwd !== undefined && containingRoot(input.resources(), cwd) === undefined) {
-        return { text: `${cwd} nằm ngoài các thư mục node này quản lý, nên không mở terminal ở đó. Hỏi người dùng thư mục dự án cần mở.` };
+        return { text: `${cwd} nằm ngoài các thư mục Clark được dùng, nên không mở terminal ở đó. Hỏi người dùng thư mục dự án cần mở.` };
       }
       cwd ??= input.fallbackCwd();
       const scopes = scopesFor(input);
@@ -288,7 +288,7 @@ export function createTerminalTools(
         const filled = input.terminals.prefill(info.terminalId, gate.envelope.command);
         const policyNote =
           wantsRun && gate.kind === "prefill"
-            ? " Chính sách thực thi của node yêu cầu người dùng xác nhận, nên lệnh chỉ được điền sẵn: người dùng nhấn Enter để chạy. Đừng nói là đã chạy."
+            ? " Cài đặt yêu cầu người dùng xác nhận, nên lệnh chỉ được điền sẵn: người dùng nhấn Enter để chạy. Đừng nói là đã chạy."
             : " Lệnh chỉ được điền sẵn, chưa chạy: người dùng nhấn Enter nếu muốn chạy.";
         return {
           text: filled.ok
@@ -366,7 +366,7 @@ export function createTerminalTools(
         const filled = input.terminals.prefill(terminalId, gate.envelope.command);
         const reason = unmarked
           ? "Shell trong terminal này không báo thư mục hiện tại và lúc lệnh kết thúc"
-          : "Chính sách thực thi của node yêu cầu người dùng xác nhận";
+          : "Cài đặt yêu cầu người dùng xác nhận";
         return {
           text: filled.ok
             ? `${reason}, nên \`${gate.envelope.command}\` chỉ được điền sẵn trong terminal ${terminalId}. Người dùng nhấn Enter để chạy. Đừng nói là đã chạy.`

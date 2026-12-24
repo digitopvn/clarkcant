@@ -8,6 +8,7 @@ import {
 } from "@clarkcant/contracts";
 
 import { useLocale, useT } from "../i18n/locale-context.tsx";
+import type { MessageKey } from "../i18n/messages.ts";
 import { readableInstant } from "../blocks.tsx";
 import { ToolLists } from "../tool-lists.tsx";
 import type {
@@ -34,6 +35,22 @@ import { SettingsRow, ToolRow } from "./controls/SettingsRow.tsx";
  * The marketplace and installed-package list arrive in the marketplace phase. What is here now is what the
  * node can actually report: capabilities, and the agent's own tools.
  */
+
+/**
+ * What Clark's own abilities do, in the reader's language. An ability a package brings keeps its author's sentence.
+ */
+const ABILITY_TEXT: Readonly<Record<string, MessageKey>> = {
+  "project.file.read@1": "settings.extensions.capabilities.does.fileRead",
+  "project.code.change@1": "settings.extensions.capabilities.does.codeChange",
+  "project.command.run@1": "settings.extensions.capabilities.does.commandRun",
+  "browser.playwright@1": "settings.extensions.capabilities.does.browser",
+  "browser.public-homepage@1": "settings.extensions.capabilities.does.homepage",
+};
+
+const abilityText = (tool: ToolFacts, t: (key: MessageKey) => string): string => {
+  const key = ABILITY_TEXT[tool.ref];
+  return key === undefined ? tool.summary : t(key);
+};
 
 interface ToolFacts {
   ref: string;
@@ -113,7 +130,7 @@ export function ExtensionsSettings({ client, tools, onOpenWidgetLibrary }: Exten
             <ToolRow
               key={tool.ref}
               toolRef={tool.ref}
-              summary={tool.summary}
+              summary={abilityText(tool, t)}
               usable={tool.usable}
               t={t}
               {...(tool.blockedReason === undefined ? {} : { blockedReason: tool.blockedReason })}

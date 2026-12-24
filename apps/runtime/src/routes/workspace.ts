@@ -61,7 +61,7 @@ import { type GatewayRequest, type GatewayResponse, SURFACE_HEADER, fail, json, 
  * nothing reachable from here can start, stop or send anything, so no scene edit, replay or repeat can either.
  */
 export interface WorkspaceRouteDeps {
-  services: Pick<NodeServices, "runtime">;
+  services: Pick<NodeServices, "runtime"> & Partial<Pick<NodeServices, "taskDispatch">>;
   request: GatewayRequest;
   segments: string[];
   at: () => string;
@@ -147,10 +147,20 @@ function sceneRoutes(deps: WorkspaceRouteDeps): GatewayResponse {
     const scene = readSceneSnapshot(db, scope);
     if (scene === undefined) return noScene();
     const { runtime } = deps.services;
-    return json(200, sceneContentsOf(
+    const contents = sceneContentsOf(
       { db, nodeId: identity.nodeId, principalId: identity.ownerPrincipalId, at: instant(deps), packageState: (id) => widgetPackageState(runtime, id) },
       scene,
-    ));
+    );
+    // Added for the screen only. What Clark is told of the canvas comes from the same reading, and has no agent's words in it.
+    const tasks = new Map(scene.items.flatMap(({ itemId, target }) => (target.kind === "task" ? [[itemId, target.taskId] as const] : [])));
+    return json(200, {
+      ...contents,
+      items: contents.items.map((item) => {
+        const taskId = item.activity === "running" ? tasks.get(item.itemId) : undefined;
+        const agentWords = taskId === undefined ? undefined : deps.services.taskDispatch?.agentWords?.(taskId);
+        return agentWords === undefined ? item : { ...item, agentWords };
+      }),
+    });
   }
 
   if (action === "commands" && segments.length === 4) {

@@ -30,9 +30,9 @@ export interface ConversationDeletionDeps {
 
 export function deletionRefusal(locale: AppIntentLocale, reason: "missing" | "busy" | "denied" | "permit" | "failed"): string {
   const messages = {
-    missing: ["Hội thoại không có trên node này. Không xoá dữ liệu nào; hãy mở hội thoại trên node gốc.", "This conversation is not on this node. Nothing was removed; open it on its home node."],
+    missing: ["Hội thoại này không ở trên máy này. Không xoá dữ liệu nào; hãy mở hội thoại trên máy đã tạo ra nó.", "This conversation is not on this computer. Nothing was removed; open it on the computer it was started on."],
     busy: ["Hội thoại còn công việc chưa kết thúc hoặc kết quả chưa xác định. Mọi dữ liệu được giữ lại; hãy hoàn tất, huỷ hoặc đối soát công việc đó rồi thử lại.", "This conversation has unfinished work or an uncertain outcome. All data is kept; finish, cancel or reconcile that work, then try again."],
-    denied: ["Policy từ chối xoá hội thoại. Mọi dữ liệu được giữ lại; kiểm tra Settings → Control nếu muốn thay đổi policy.", "The policy refuses conversation deletion. All data is kept; review Settings → Control if you want to change the policy."],
+    denied: ["Cài đặt của bạn không cho xoá hội thoại. Mọi dữ liệu được giữ lại; bạn đổi được ở Cài đặt → Kiểm soát.", "Your settings do not allow deleting conversations. All data is kept; you can change that in Settings → Control."],
     permit: ["Quyền xoá không đúng hội thoại, đã dùng hoặc quá hạn. Mọi dữ liệu được giữ lại; hãy yêu cầu xoá lại.", "The deletion permission is for another conversation, spent or expired. All data is kept; ask to delete again."],
     failed: ["Không xoá được hội thoại. Transaction đã giữ nguyên dữ liệu và tệp; hãy thử lại.", "The conversation could not be deleted. The transaction preserved its data and files; try again."],
   } as const;

@@ -154,7 +154,13 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
         work.sort((left, right) => right.startedAt.localeCompare(left.startedAt));
       }
     }
-    return json(200, { limit: nodeWork().backgroundLimit(), work });
+    return json(200, {
+      limit: nodeWork().backgroundLimit(),
+      work: work.map((entry) => {
+        const said = entry.kind === "task" && entry.state === "running" ? services.taskDispatch?.agentWords?.(entry.workId) : undefined;
+        return said === undefined ? entry : { ...entry, lastWords: said.words };
+      }),
+    });
   }
 
   if (segments.length === 3 && segments[0] === "work" && segments[2] === "cancel" && request.method === "POST") {
@@ -441,7 +447,7 @@ export async function handleControlRoutes(deps: ControlRouteDeps): Promise<Gatew
         ? services.controlSessions.takeover(sessionId, at)
         : services.controlSessions.stop(sessionId, at);
     if (session === undefined) {
-      return fail(409, "CONTROL_SESSION_UNAVAILABLE", "Không đổi được phiên này vì phiên không tồn tại hoặc đã dừng.", {
+      return fail(409, "CONTROL_SESSION_UNAVAILABLE", "Không đổi được vì việc điều khiển này không còn hoặc đã dừng.", {
         sessionId,
       });
     }

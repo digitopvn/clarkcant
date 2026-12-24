@@ -96,8 +96,9 @@ export const TOOL_FAMILIES: Readonly<Record<string, ToolFamily>> = {
       "giao dien", "cai dat", "settings", "setting", "theme", "mở", "open", "man hinh", "screen", "ui", "nut", "button",
       "ban do", "map", "tile", "tiles", "widget", "widgets", "che do", "dark", "light", "tối", "sáng",
       "canvas", "quay lai", "tro lai", "xem lai", "go back", "back to",
+      "ảnh", "photo", "picture", "brightness", "contrast", "tuong phan", "bao hoa", "crop", "cắt",
     ],
-    about: "operating the app itself: settings, theme, screens, widgets on screen, map tiles",
+    about: "operating the app itself: settings, theme, screens, widgets on screen, map tiles, and simple edits of an open or attached photo",
   },
   widgets: {
     tools: ["develop_widget", "place_widget", "perform_widget_action"],
@@ -301,7 +302,7 @@ export function imageToolScope(
   // add already selected screenshots to a README on the existing attachment path.
   const folded = fold(text);
   const hasImages = refs.some((ref) => ref.kind === "image");
-  const readme = hasImages && /\bread\s?me\b/iu.test(text);
+  const readme = hasImages && /\bread\s?mes?\b/iu.test(text);
   if (readme && /^ (?:hey )?(?:clark )?(?:please |hay |lam on |giup minh |giup toi )?(?:add|append|include|insert|put|embed|place|them|chen|dua|gan|bo sung) /u.test(folded)) return "readme";
   // Keep explicit addresses with the existing named-site browser. A reference to a screenshot
   // in a question or a file search is not an instruction to capture one.

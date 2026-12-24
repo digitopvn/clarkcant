@@ -59,7 +59,10 @@ for await (const message of lines()) {
   turn = (async () => {
     await send({ type: "a_kind_of_event_from_a_later_version", detail: { nested: [1, 2, 3] } });
     await send({ type: "assistant", session_id: sessionId, parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text: "Đang làm…" }] } });
-    const { error } = await follow(words, home, { readOnly: option("--tools") === "Read" });
+    const { error } = await follow(words, home, {
+      readOnly: option("--tools") === "Read",
+      say: (text) => send({ type: "assistant", session_id: sessionId, parent_tool_use_id: null, message: { role: "assistant", content: [{ type: "text", text }] } }),
+    });
     if (words.includes("[[denied]]")) await send({ type: "system", subtype: "permission_denied", session_id: sessionId, tool_name: "Bash" });
     const answer = /BEGIN (\S+)/u.test(words) ? "account.ts:1 returns a constant, so every caller gets the same id." : "Xong: đã sửa các tệp được yêu cầu.";
     await result({ user_message_uuids: heard, ...(error === undefined ? { result: answer } : { subtype: "error_during_execution", is_error: true, errors: [error] }) });

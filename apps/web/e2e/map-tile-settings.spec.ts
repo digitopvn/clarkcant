@@ -230,7 +230,7 @@ test("Clark sets and clears the tile provider as the execution policy decides: a
     const approval = page.locator('[data-host-card="approval"]').filter({ hasText: provider.origin }).last();
     await expect(approval).toBeVisible({ timeout: 20_000 });
     await expect(approval).toHaveAttribute("data-decision", "pending");
-    await expect(approval).toContainText("chính sách ô bản đồ sẽ ghi");
+    await expect(approval).toContainText("cài đặt ô bản đồ sẽ ghi");
     expect(await tileView(page)).toEqual({ provider: null, offline: "no-provider" });
     await approval.locator("[data-approve]").click();
     await expect(approval.locator('[data-approval-decision="answered"]')).toBeVisible({ timeout: 20_000 });

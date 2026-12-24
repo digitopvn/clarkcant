@@ -174,8 +174,8 @@ describe("slash commands in a conversation", () => {
   it("answers /settings with the host's own decision to open Settings, on a tab when one is named", async () => {
     const id = await createConversation("cài đặt");
     const plain = await command(id, "/settings");
-    expect(plain.body["appIntent"]).toEqual({ kind: "intent", intent: { kind: "settings.open" }, requiresConfirmation: false, readBack: "Tôi mở Settings nhé." });
-    expect(plain.text).toBe("Tôi mở Settings nhé.");
+    expect(plain.body["appIntent"]).toEqual({ kind: "intent", intent: { kind: "settings.open" }, requiresConfirmation: false, readBack: "Tôi mở Cài đặt nhé." });
+    expect(plain.text).toBe("Tôi mở Cài đặt nhé.");
     expect(plain.card).toBeUndefined();
 
     // A tab by its id, by its Vietnamese words with or without marks, and after the word "tab".
@@ -205,7 +205,7 @@ describe("slash commands in a conversation", () => {
       const named = await command(id, `/settings ${argument}`);
       expect(named.body["appIntent"], argument).toMatchObject({ kind: "intent", intent: { kind: "settings.tab", tab } });
     }
-    expect((await command(id, "/settings bộ nhớ")).text).toBe("Tôi mở Settings ở tab Bộ nhớ nhé.");
+    expect((await command(id, "/settings bộ nhớ")).text).toBe("Tôi mở Cài đặt ở mục Bộ nhớ nhé.");
   });
 
   it("writes the same app-intent record for /settings and /new as typed \"open settings\" does", async () => {

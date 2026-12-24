@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 
 import {
-  CODING_AGENT_POSTURE_PREFERENCE, conversationIdSchema, instantSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type TaskId, type TurnOrigin,
+  CODING_AGENT_POSTURE_PREFERENCE, conversationIdSchema, instantSchema, nodeIdSchema, principalIdSchema, taskIdSchema, type CodingAgentPosture,
+  type TaskId, type TurnOrigin,
 } from "@clarkcant/contracts";
 import { advanceResolving, applyTaskEvent, createTask, getPreference, type PointedThing } from "@clarkcant/core";
 import {
@@ -21,6 +22,7 @@ import type { NodeServices } from "../services.ts";
 import { requestedBranch, selectedIdentifier } from "../spoken-symbol-turn.ts";
 import { mayReadSymbols } from "../voice-project.ts";
 import type { InstalledAgent } from "./discovery.ts";
+import { waitFor, type AgentWork } from "./follow-up.ts";
 import { chooseInputs, refusedInput, type AgentInput } from "./inputs.ts";
 import { branchCalled, branchNamedIn, rulesOutBranch, saysBranch } from "./named-branch.ts";
 import { projectReader } from "./named-project.ts";
@@ -38,7 +40,7 @@ import { codingAgentProblemMessage, codingAgentProblemText } from "./texts.ts";
  * answer is theirs to give, starts one run, and starts it on the commit that was looked at or not at all.
  */
 
-export type StartServices = Pick<NodeServices, "runtime" | "conductor" | "projects" | "taskDispatch">;
+export type StartServices = Pick<NodeServices, "runtime" | "conductor" | "projects" | "taskDispatch" | "search">;
 
 export interface AgentRequest {
   services: StartServices;
@@ -72,13 +74,14 @@ type SymbolAnswer = { ok: true; note: string } | { ok: false; code: string; mess
 const WAITING_MAX = 100;
 
 const ASKING = "The person is asked which exact name they mean, on a card with the files. Nothing has started. Their answer starts it: end the turn now, do not call this again and do not choose for them.";
-export const HANDED_OVER = "End the turn now. The host posts what comes of it here. Do not poll it or say it is done.";
+export const HANDED_OVER = "End the turn now, unless the person also asked for something once this is done: call that first, with `after` and this id. " +
+  "The host posts what comes of it here. Do not poll it or say it is done.";
 const WAITS = " It has not started: this machine is already doing as much as it does at once. It starts by itself when something ends. Tell the person it is waiting its turn.";
 const MAX_GOAL = 4_000;
 
 export const refuse = (why: string): { text: string } => ({ text: `Nothing was started or changed. ${why}` });
 const digest = (value: unknown): string => createHash("sha256").update(JSON.stringify(value)).digest("hex");
-const agentTaskId = (about: unknown): TaskId => taskIdSchema.parse(CODING_AGENT_TASK_PREFIX + digest(about));
+export const agentTaskId = (about: unknown): TaskId => taskIdSchema.parse(CODING_AGENT_TASK_PREFIX + digest(about));
 const questionTaskId = (nodeId: string, conversationId: string, questionId: string): TaskId => agentTaskId([nodeId, conversationId, questionId]);
 
 export interface StartWords {
@@ -92,12 +95,14 @@ export interface StartWords {
   inputs: unknown;
   /** What the turn bound besides attachments. */
   pointedAt: readonly PointedThing[];
+  /** The work it is to wait for, when the person wants one after the other. */
+  after?: AgentWork;
 }
 
 export async function start(request: AgentRequest, words: StartWords): Promise<ToolAnswer> {
   const { services, host, conversationId, messageId, owner, signal } = request;
   const { runtime, conductor, projects } = services;
-  const { agent, instructions } = words;
+  const { agent, instructions, after } = words;
   const { displayName, runtimeId } = agent.adapter;
   const message = messageById(conductor.db, conversationId, messageId);
   const said = message === undefined ? "" : personTextOf([message], conductor.nodeId);
@@ -105,7 +110,8 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
   const every = listProjects(conductor.db, conductor.nodeId, -1);
   const saidOf = projectReader(theirWords, every, new Set(host.agents.flatMap(({ adapter }) => adapter.spokenNames)));
   const called = words.project === "" ? [] : every.filter((project) => matchesProjectName(project, words.project));
-  const matches = called.filter((project) => saidOf(project) === "named");
+  // What comes after another agent's work is about the same project, unless the person names one.
+  const matches = after !== undefined && words.project === "" ? every.filter(({ path }) => path === after.path) : called.filter((project) => saidOf(project) === "named");
   if (matches.length === 0 && called.some((project) => saidOf(project) === "not-that-one")) {
     return refuse(`The last thing the person said of the project “${words.project}” is not to use it. Use the one they named instead, or ask them which project.`);
   }
@@ -117,7 +123,7 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
   const target = await resolveBranch(project, { said, asked: words.branch, signal });
   if ("foreign" in target) return projectOwnerAnswer(target.foreign, ownerLocale(runtime));
   if ("why" in target) return refuse(target.why);
-  const { branch, head, pinnedBranch, dirty } = target;
+  const { branch, head, pinnedBranch, dirty, stated } = target;
 
   const given = chooseInputs(runtime, {
     conversationId, messageId, principalId: owner, pointedAt: words.pointedAt, wanted: words.inputs, at: instantSchema.parse(conductor.now()),
@@ -135,6 +141,15 @@ export async function start(request: AgentRequest, words: StartWords): Promise<T
       return refuse(`The person did not say the name “${words.symbol}”. Pass the one they said, as they said it, or leave symbol out.`);
     }
     if (here?.takenBack === true) return refuse(`The person took “${words.symbol}” back or ruled it out. Use the other name they said, or leave symbol out.`);
+  }
+  if (after !== undefined) {
+    // It goes on in what the first one made. On another project or branch it only waits, and starts from there as it is now.
+    const made = project.path === after.path && (!stated || branch === after.work.pinnedBranch.branch);
+    return waitFor(request, after, {
+      agent, what: made ? "made" : "fresh", path: project.path, ...(made ? { head: after.work.head, pinnedBranch: after.work.pinnedBranch } : { head, pinnedBranch }),
+      goal: [instructions, ...(name?.stated === true ? [texts.looseName(name.said)] : [])].join("\n").slice(0, MAX_GOAL),
+      ...(given.inputs.length === 0 ? {} : { inputs: given.inputs }), left: given.left,
+    });
   }
   let goal = instructions;
   if (name?.folded !== undefined && mayReadSymbols(services, messageId)) {
@@ -185,11 +200,11 @@ function alreadyAsking({ host, messageId }: AgentRequest, call: { runtimeId: str
   return { text: `${ASKING} Their answer starts only this: “${held.goal.replace(/\s+/gu, " ").slice(0, 300)}”. If they asked for something else as well, it was not started: tell them so, and that they can ask for it once this one is running.` };
 }
 
-const leftBehind = (labels: readonly string[]): string[] =>
+export const leftBehind = (labels: readonly string[]): string[] =>
   labels.length === 0 ? [] : [`Tell the person these could not be handed over: ${labels.join(", ")}.`];
 
 type Target =
-  | { branch: string; head: string; pinnedBranch: CodingAgentWork["pinnedBranch"]; dirty: boolean }
+  | { branch: string; head: string; pinnedBranch: CodingAgentWork["pinnedBranch"]; dirty: boolean; stated: boolean }
   | { foreign: ForeignOwner }
   | { why: string };
 
@@ -225,7 +240,8 @@ async function resolveBranch(project: Pick<ProjectRecord, "path" | "projectId" |
     const head = heads.get(branch);
     if (head === undefined) return unread;
     const pinnedBranch = await captureProjectRevision({ root, projectId, branch, expectedHead: head, signal });
-    return { branch, head, pinnedBranch, dirty: await inspectionGit(["status", "--porcelain"], root, signal) !== "" };
+    const stated = named.kind === "one" || called !== undefined;
+    return { branch, head, pinnedBranch, stated, dirty: await inspectionGit(["status", "--porcelain"], root, signal) !== "" };
   } catch {
     // Git's own words can hold private paths.
     const foreign = signal.aborted ? undefined : foreignOwner(root);
@@ -288,7 +304,7 @@ function askWhichSpelling(request: AgentRequest, input: {
 }
 
 /** The person's own choice. It starts the work they asked for once; a second answer finds nothing left to start. */
-export async function answerAgentSymbol(services: Pick<NodeServices, "runtime" | "conductor" | "projects"> & Partial<Pick<NodeServices, "taskDispatch" | "codingAgents">>, deps: InteractionDeps, input: {
+export async function answerAgentSymbol(services: Pick<NodeServices, "runtime" | "conductor" | "projects" | "search"> & Partial<Pick<NodeServices, "taskDispatch" | "codingAgents">>, deps: InteractionDeps, input: {
   questionId: string; principal: { principalId: string; nodeId: string }; origin?: TurnOrigin;
   optionIds?: unknown; text?: unknown; confirmed?: unknown; viaVoice?: boolean; symbolSignal?: AbortSignal;
 }): Promise<SymbolAnswer> {
@@ -387,26 +403,32 @@ function firstWithWholeMachine({ host, owner, services: { conductor: { db, nodeI
     oneRow(db, "SELECT 1 AS found FROM coding_agent_runs WHERE node_id = ? AND posture = 'full-access' LIMIT 1", nodeId) === undefined;
 }
 
-/** Make the task and hand it to the dispatcher. One message asks for one piece of work once, however often a call for it is repeated. */
-export async function launch(request: AgentRequest, input: {
+export type LaunchInput = {
   agent: InstalledAgent; path: string; goal: string;
-  /** Named by the question it answers, when it answers one. */
+  /** Named by the question it answers, or by the work it waited for, when there is one. */
   taskId?: TaskId;
-} & Pick<CodingAgentWork, "head" | "pinnedBranch" | "continues" | "review" | "inputs">): Promise<Launched> {
+  /** The setting as it stood when the person asked, for work that starts later than that. */
+  posture?: CodingAgentPosture;
+  /** Asked once more right before the task is made: a start that takes a moment can be taken back meanwhile. */
+  wanted?: () => boolean;
+} & Pick<CodingAgentWork, "head" | "pinnedBranch" | "continues" | "review" | "inputs">;
+
+/** Make the task and hand it to the dispatcher. One message asks for one piece of work once, however often a call for it is repeated. */
+export async function launch(request: AgentRequest, input: LaunchInput): Promise<Launched> {
   const { services, host, conversationId, messageId, owner, signal } = request;
   const { conductor, taskDispatch, runtime } = services;
   const locale = ownerLocale(runtime);
-  const { agent, path, goal, taskId: named, ...pinned } = input;
+  const { agent, path, goal, taskId: named, posture = host.posture(), wanted, ...pinned } = input;
   const { runtimeId, displayName } = agent.adapter;
   const { nodeId, db } = conductor;
   const taskId = named ?? agentTaskId([nodeId, conversationId, messageId, runtimeId, pinned.continues ?? pinned.review ?? [path, goal]]);
-  const work: CodingAgentWork = { version: 1, messageId, runtimeId, posture: host.posture(), ...pinned };
+  const work: CodingAgentWork = { version: 1, messageId, runtimeId, posture, ...pinned };
   // Looked at before a task exists, so a missing agent is an answer rather than a failed piece of work.
   const prepared = await prepareAgent(host, conductor, { conversationId }, work);
   if (!prepared.ok) {
     return { ok: false, ...refuse(codingAgentProblemMessage(prepared.refusal)), why: codingAgentProblemText(prepared.refusal, locale) };
   }
-  if (signal.aborted) return { ok: false, ...refuse("The person moved on."), why: startTexts(locale).stopped };
+  if (signal.aborted || wanted?.() === false) return { ok: false, ...refuse("The person moved on."), why: startTexts(locale).stopped };
   if (getTask(db, taskId) !== undefined) return { ok: false, text: `This message already started that as ${taskId}. No second run was started.` };
   // A review changes nothing, whatever the setting.
   const notice = input.review === undefined && firstWithWholeMachine(request) ? startTexts(locale).wholeMachine(displayName) : undefined;

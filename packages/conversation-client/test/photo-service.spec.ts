@@ -9,6 +9,7 @@ import { removeMarkedObject, type PhotoRevision, type RemovalInput } from "../sr
 import { photoPixels, type LocalPhoto, type PhotoRegion } from "../src/local-photo.ts";
 import { unfinishedEdits } from "../src/PhotoEditRecovery.tsx";
 import { rebuildVersions, serviceRequest, serviceRequestsIn, serviceRevision, transformationsOf } from "../src/photo-service-edit.ts";
+import { partToSend, preparePhotoCopy } from "../src/photo-service-copy.ts";
 import { PhotoServiceJob, type PhotoServiceClient, type PhotoServiceState } from "../src/photo-service-job.ts";
 import { EARLIER_VERSION, restoreServiceEdit } from "../src/photo-service-restore.ts";
 
@@ -38,7 +39,7 @@ const signal = new AbortController().signal;
 function viewOf(request: ImageEditRequest, over: Partial<ImageEditView> = {}): ImageEditView {
   const { requestId, conversationId, region: marked, instruction, transformations, output } = request;
   return {
-    requestId, conversationId, region: marked, instruction, transformations, output,
+    requestId, conversationId, region: marked, instruction, transformations, output, ...(request.part && { part: request.part }),
     source: { ...request.source, filename: "scene.png" },
     inputDigest: request.input.digest,
     provider: { id: request.provider, name: "Image Service" },
@@ -147,6 +148,89 @@ describe("a request about one version of a photo", () => {
   });
 });
 
+describe("what of a version is sent", () => {
+  const view = { x: 0, y: 0, width: 5000, height: 3000 };
+
+  it("is all of it when the service takes that much, and otherwise as much around the mark as it takes", () => {
+    const small = { x: 0, y: 0, width: 2000, height: 2000 };
+    expect(partToSend(small, { x: 5, y: 5, width: 10, height: 10 }, 4_000_000)).toBe(small);
+    const cases: [mark: PhotoRegion, part: PhotoRegion][] = [
+      [{ x: 2400, y: 1400, width: 200, height: 200 }, { x: 1500, y: 500, width: 2000, height: 2000 }],
+      // At a corner, and wider or higher than a square would hold.
+      [{ x: 0, y: 2900, width: 100, height: 100 }, { x: 0, y: 1000, width: 2000, height: 2000 }],
+      [{ x: 100, y: 10, width: 4000, height: 200 }, { x: 100, y: 0, width: 4000, height: 1000 }],
+      [{ x: 4900, y: 0, width: 50, height: 2500 }, { x: 3400, y: 0, width: 1600, height: 2500 }],
+    ];
+    for (const [mark, part] of cases) expect(partToSend(view, mark, 4_000_000)).toEqual(part);
+    // A long, low picture gives the side it has.
+    expect(partToSend({ x: 0, y: 0, width: 8000, height: 1000 }, { x: 0, y: 0, width: 10, height: 10 }, 4_000_000)).toEqual({ x: 0, y: 0, width: 4000, height: 1000 });
+  });
+
+  it("stays inside what a cut version shows, and holds nothing when the mark alone is too much", () => {
+    const cut = { x: 1000, y: 500, width: 2500, height: 2500 };
+    expect(partToSend(cut, { x: 1000, y: 500, width: 100, height: 100 }, 4_000_000)).toEqual({ x: 1000, y: 500, width: 2000, height: 2000 });
+    expect(partToSend(view, view, 4_000_000)).toBeUndefined();
+    expect(partToSend(view, { x: 0, y: 0, width: 2000, height: 2000 }, 4_000_000)).toBeUndefined();
+  });
+});
+
+describe("a copy of a photo that is no plain PNG, and a part of one", () => {
+  const jpeg: LocalPhoto = { ...photo, converted: "image/jpeg" };
+  const part: PhotoRegion = { x: 1, y: 0, width: 4, height: 4 };
+  const cut: PhotoRevision = { id: "cut", brightness: 10, contrast: 0, saturation: -100, crop: part };
+  const greenPart = async () => await encodePhotoPng({ width: 4, height: 4, data: green.data.slice(0, 4 * 4 * 4) });
+
+  it("says what kind of file the copy was made from, and sends exactly the bytes whose size was shown", async () => {
+    const copy = await preparePhotoCopy(jpeg, cut, part);
+    const request = imageEditRequestSchema.parse(await serviceRequest(crypto.randomUUID(), input(cut, 1), { ...context, photo: jpeg, copy }));
+    expect(request).toMatchObject({
+      source: { digest: `sha256:${photo.sha256}`, copy: { from: "image/jpeg" }, pixelSha256: digest(photoPixels(source, cut).data) },
+      region, part, output: { width: 4, height: 4 },
+      transformations: [{ kind: "adjust", revisionId: "cut", brightness: 10, contrast: 0, saturation: -100, crop: part }],
+    });
+    const png = Buffer.from(request.input.contentBase64, "base64");
+    expect(png.equals(copy.png)).toBe(true);
+    const sent = await decodePhotoPng(new Uint8Array(png).buffer, signal);
+    expect(digest(sent.data)).toBe(digest(photoPixels(source, cut, false, part).data));
+  });
+
+  it("puts a part's result back where the mark was, and refuses one the size of the whole", async () => {
+    const result = await serviceRevision(photo, input(cut, 1), "request", await greenPart(), signal, part);
+    const made = photoPixels(source, result);
+    const [red, g, blue] = at(green, 0, 0);
+    expect(at(made, 1, 1)).toEqual([red, g, blue, 255]);
+    expect(at(made, 2, 2)).toEqual([red, g, blue, 255]);
+    expect(at(made, 3, 1)).toEqual(at(photoPixels(source, cut), 3, 1));
+    expect(result).toMatchObject({ crop: part, fill: { part } });
+    await expect(serviceRevision(photo, input(cut, 1), "request", await encodePhotoPng(green), signal, part)).rejects.toThrow("size");
+  });
+
+  it("makes a cut version again after a reload, with a result that was made from a part", async () => {
+    const first = await serviceRevision(jpeg, input(cut, 1), "22222222-2222-4222-8222-222222222222", await greenPart(), signal, part);
+    const last: PhotoRevision = { ...first, id: "last", brightness: 0, contrast: 0, saturation: 30 };
+    const request = imageEditRequestSchema.parse(await serviceRequest(crypto.randomUUID(), input(last, 2, other), { ...context, photo: jpeg, part }));
+    expect(request.transformations.map((step) => step.kind === "provider-edit" ? step.part : step.kind)).toEqual(["adjust", part, "adjust"]);
+
+    const { node, client } = fakeNode();
+    const view = { ...viewOf(request), state: "ready" as const };
+    node.kept.set(view.requestId, view);
+    const { versions, outcome } = await restoreServiceEdit(
+      { ...client, imageEditResult: greenPart }, jpeg, "att_one", { edits: [start], current: 0, service: new PhotoServiceJob() }, signal,
+    );
+    expect(outcome).toBe("restored");
+    expect(versions.edits.map(({ id, crop }) => [id, crop])).toEqual([[photo.sha256, undefined], ["cut", part], ["last", part]]);
+    expect(await settled(versions.service, "ready")).toMatchObject({ result: { crop: part, fill: { region: other, part } } });
+  });
+
+  it("sends nothing when the copy that was agreed to is of another version", async () => {
+    const { node, client } = fakeNode();
+    const job = new PhotoServiceJob();
+    job.start(client, [start, bright], input(bright, 1), { ...context, copy: await preparePhotoCopy(photo, start, { x: 0, y: 0, width: WIDTH, height: HEIGHT }) });
+    expect(await settled(job, "refused")).toMatchObject({ code: "NOT_PREPARED" });
+    expect(node.posts).toEqual([]);
+  });
+});
+
 describe("following one request", () => {
   it("ties a late result to the version it was asked for, whatever was edited meanwhile", async () => {
     const { node, client } = fakeNode();
@@ -163,6 +247,24 @@ describe("following one request", () => {
     expect(job.read().phase).toBe("idle");
     expect(node.decisions).toEqual([`${requestId}:adopted`]);
     expect(node.posts).toHaveLength(1);
+  });
+
+  it("says that a result was dropped on another screen when it is wanted here, and stays quiet when the node is only away", async () => {
+    for (const [cause, told] of [[new GatewayError(409, "IMAGE_EDIT_NO_RESULT", "gone"), 1], [new TypeError("fetch failed"), 0]] as const) {
+      const { node, client } = fakeNode();
+      const job = new PhotoServiceJob();
+      job.start(client, [start], input(start, 0), context);
+      await vi.waitFor(() => expect(node.posts).toHaveLength(1));
+      node.end(node.posts[0]!, { state: "ready" });
+      await settled(job, "ready");
+      const gone = vi.fn();
+      const decideImageEdit = vi.fn(() => Promise.reject(cause));
+      job.settle({ ...client, decideImageEdit }, "adopted", gone);
+      await vi.waitFor(() => expect(decideImageEdit).toHaveBeenCalledOnce());
+      await new Promise((resolve) => setTimeout(resolve));
+      expect(gone).toHaveBeenCalledTimes(told);
+      expect(job.read().phase).toBe("idle");
+    }
   });
 
   it("repeats only the same request when the node does not answer, and says the page is offline meanwhile", async () => {

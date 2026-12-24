@@ -25,7 +25,8 @@
 
 import { z } from "zod";
 
-import { TRAY_INTENT_KINDS, trayItemsSchema, trayPositionSchema, trayThingSchema, type TrayPosition, type TrayThing } from "./context-tray.ts";
+import { CANVAS_STEPS_MAX, canvasChangeSchema } from "./canvas-steps.ts";
+import { TRAY_INTENT_KINDS, trayItemsSchema, trayPositionSchema, trayPositionsSchema, trayThingSchema, type TrayPosition, type TrayThing } from "./context-tray.ts";
 import { lensIdSchema, lensNumbersSchema, sayNumbers } from "./context-lens.ts";
 import { capabilityRefSchema } from "./grants.ts";
 import { NOTICE_DISMISS_UNDO_WINDOW_MS, type NoticeOperationId, inboxTargetSchema, noticeOperationIdSchema } from "./inbox.ts";
@@ -33,6 +34,8 @@ import { ORB_PROFILE_LABELS, orbProfileSchema } from "./preferences.ts";
 import { sceneItemIdSchema } from "./primitives.ts";
 import type { SlashCommand } from "./slash-commands.ts";
 import { colorSchemeSchema, themeRefSchema, type ColorScheme } from "./themes.ts";
+import { photoEditsSchema } from "./voice.ts";
+import { WORKSPACE_LIMITS } from "./workspace.ts";
 
 /**
  * The kinds.
@@ -90,6 +93,7 @@ export const APP_INTENT_KINDS = [
   "canvas.undo",
   "canvas.redo",
   "canvas.view",
+  "canvas.change",
   "lens.open",
   "lens.choose",
   "lens.divide",
@@ -97,6 +101,7 @@ export const APP_INTENT_KINDS = [
   "lens.close",
   "tools.open",
   "tools.save",
+  "photo.edit",
   ...TRAY_INTENT_KINDS,
 ] as const;
 
@@ -104,20 +109,24 @@ export const appIntentKindSchema = z.enum(APP_INTENT_KINDS);
 export type AppIntentKind = z.infer<typeof appIntentKindSchema>;
 
 /**
- * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, taking something off
- * their canvas, choosing by the numbers on their screen, since what is chosen is what "these" means next, or changing
- * what is in their context tray, since attaching is what lets a model see a thing.
+ * The kinds only the person may ask for: deleting a conversation, resolving an unobserved effect, choosing by the numbers
+ * on their screen, since what is chosen is what "these" means next, or changing what is in their context tray, since
+ * attaching is what lets a model see a thing.
  *
  * "It took effect" decides what a task may report about itself, so it is the person's the way an approval is. The node
  * refuses these from the agent's own sources (`agent`, `voice-agent`), `control_app` does not offer them, the page's
  * executor refuses one that carries an agent's `controlId`, and the route it finally calls is person-only
  * (`isPersonOnlyRoute`). Four checks rather than one, because each surface is reachable on its own.
+ *
+ * Taking things off the canvas, and changing what is on it, is not among them. Clark does that when a person asks for it,
+ * as `canvas.change` and without asking back, because it is one step to undo. What it must never be is somebody else's
+ * idea: `control_app`, which knows whose turn it is, refuses it in a turn of background work, a widget's button, a paired
+ * computer, a program or a coding agent, and no request can bring its own steps.
  */
 export const PERSON_ONLY_APP_INTENT_KINDS: readonly AppIntentKind[] = [
   "effect.confirmed",
   "effect.failed",
   "conversation.delete",
-  "canvas.remove",
   "lens.open",
   "lens.choose",
   "lens.divide",
@@ -186,7 +195,7 @@ export type CanvasView = z.infer<typeof canvasViewSchema>;
 export const canvasQuerySchema = z.string().trim().min(1).max(200);
 
 /** Items on the canvas, by their own ids: what an action is done to, once it is known which. */
-export const canvasItemIdsSchema = z.array(sceneItemIdSchema).min(1).max(200);
+export const canvasItemIdsSchema = z.array(sceneItemIdSchema).min(1).max(WORKSPACE_LIMITS.itemsPerScene);
 
 /** Which of its fields each canvas action may carry: one item, some items, or the words for them. */
 function canvasTargetFits(intent: { kind: AppIntentKind; canvasQuery?: string | undefined; canvasItemId?: string | undefined; canvasItemIds?: readonly string[] | undefined; canvasTitle?: string | undefined }): boolean {
@@ -298,10 +307,14 @@ export const appIntentSchema = z
      * on the canvas is taken back first. Filled in by the node, never by a request.
      */
     canvasInstead: z.literal(true).optional(),
+    /** Carried only by `canvas.undo`: bring back what was removed last, whatever was done after that. */
+    canvasRemoval: z.literal(true).optional(),
     /** Carried only by `canvas.open`. Left out, the canvas opens where this device had it last. */
     canvasPlace: canvasPlaceSchema.optional(),
     /** Carried by `canvas.view`, and by nothing else. */
     canvasView: canvasViewSchema.optional(),
+    /** What `canvas.change` does, in order. Its ids are ones the node has just found on the canvas. */
+    canvasSteps: canvasChangeSchema.optional(),
     /**
      * Carried only by `lens.choose`: the whole choice as it is after this, and the set of numbers it was said of. The
      * page takes it only while that set is up and every one of these still stands. `lens.divide` may carry both, with one
@@ -324,23 +337,44 @@ export const appIntentSchema = z
     /** Carried only by `tools.save`: the mini-app meant, pressed under or open when it was said. Without it, the newest one. */
     savedToolSource: z.string().min(1).max(128).optional(),
     /**
+     * Carried by `photo.edit`, and by nothing else: what to do to the photo that is open, or to the one photo beside the
+     * composer, in the same typed form a spoken or a typed sentence about it becomes. It changes a preview on this page
+     * only, as one step to undo, and marking what to remove still waits for the person.
+     */
+    photoEdits: photoEditsSchema.optional(),
+    /**
      * Carried only by a `tray.` kind: which thing in the tray, by its place there. Required to take one out; left out,
      * attaching and pinning are about everything they can be about.
      */
     trayPosition: trayPositionSchema.optional(),
+    /**
+     * Carried only by `tray.remove`, in place of `trayPosition`: several things at once, "bỏ ảnh 2 và 3". A page from before
+     * this reads a removal that names no place, and asks which one. One thing is therefore always said as `trayPosition`.
+     */
+    trayPositions: trayPositionsSchema.optional(),
+    /** These are the ones that stay, "bỏ hết trừ ảnh đầu", and this is what goes: every other thing, or every other picture. */
+    trayExcept: trayThingSchema.optional(),
     trayThing: trayThingSchema.optional(),
     /** The place was said as the number drawn on the thing: "ảnh 2", not "ảnh thứ hai". */
     trayNumbered: z.literal(true).optional(),
+  })
+  .refine((intent) => (intent.kind === "photo.edit") === (intent.photoEdits !== undefined && intent.photoEdits[0]?.kind !== "clarify"), {
+    message: "photo.edit says what to change in the photo, and nothing else can",
+    path: ["photoEdits"],
   })
   .refine((intent) => (intent.kind.startsWith("tray.") && intent.kind !== "tray.clear") || intent.trayPosition === undefined, {
     message: "only a tray command about one thing may say which one",
     path: ["trayPosition"],
   })
-  .refine((intent) => intent.kind !== "tray.remove" || intent.trayPosition !== undefined, {
-    message: "tray.remove must say which thing to take out",
+  .refine((intent) => intent.kind !== "tray.remove" || (intent.trayPosition === undefined) !== (intent.trayPositions === undefined), {
+    message: "tray.remove must say which thing to take out, or which things",
     path: ["trayPosition"],
   })
-  .refine((intent) => intent.trayPosition !== undefined || (intent.trayThing === undefined && intent.trayNumbered === undefined), {
+  .refine((intent) => (intent.kind === "tray.remove" && (intent.trayPositions?.length ?? 0) > (intent.trayExcept === undefined ? 1 : 0)) || (intent.trayPositions ?? intent.trayExcept) === undefined, {
+    message: "only tray.remove may name several things, and one thing goes in trayPosition",
+    path: ["trayPositions"],
+  })
+  .refine((intent) => (intent.trayPosition ?? intent.trayPositions) !== undefined || (intent.trayThing === undefined && intent.trayNumbered === undefined), {
     message: "what a thing in the tray is called goes with its place",
     path: ["trayThing"],
   })
@@ -360,6 +394,10 @@ export const appIntentSchema = z
     message: "only an action on something on the canvas may take the last one back",
     path: ["canvasInstead"],
   })
+  .refine((intent) => intent.canvasRemoval === undefined || intent.kind === "canvas.undo", {
+    message: "only canvas.undo may ask for the last removal",
+    path: ["canvasRemoval"],
+  })
   .refine((intent) => intent.kind === "canvas.open" || intent.canvasPlace === undefined, {
     message: "only canvas.open may say where the canvas opens",
     path: ["canvasPlace"],
@@ -367,6 +405,10 @@ export const appIntentSchema = z
   .refine((intent) => (intent.kind === "canvas.view") === (intent.canvasView !== undefined), {
     message: "canvas.view says how the view changes, and nothing else can",
     path: ["canvasView"],
+  })
+  .refine((intent) => (intent.kind === "canvas.change") === (intent.canvasSteps !== undefined), {
+    message: "canvas.change says what to do in canvasSteps, and nothing else can",
+    path: ["canvasSteps"],
   })
   .refine((intent) => {
     const [set, numbers] = [intent.lensId !== undefined, intent.lensNumbers !== undefined];
@@ -639,9 +681,9 @@ function describeAppIntentVi(intent: AppIntent): string {
     case "conversation.delete":
       return "Xoá hội thoại này cùng tệp đính kèm và tệp widget. Không thể Hoàn tác. Bộ nhớ đã lưu và tài nguyên dùng chung được giữ lại.";
     case "voice.end":
-      return "Tôi kết thúc phiên thoại nhé.";
+      return "Tôi kết thúc cuộc nói chuyện nhé.";
     case "voice.open":
-      return "Tôi mở phiên thoại nhé.";
+      return "Tôi mở phần nói chuyện nhé.";
     case "nav.conversation":
       return "Tôi quay lại cuộc trò chuyện hiện tại nhé.";
     case "model.cycle":
@@ -659,9 +701,9 @@ function describeAppIntentVi(intent: AppIntent): string {
     case "window.windowed":
       return "Tôi thoát toàn màn hình, trả cửa sổ về kích thước cũ nhé.";
     case "settings.open":
-      return "Tôi mở Settings nhé.";
+      return "Tôi mở Cài đặt nhé.";
     case "settings.tab":
-      return `Tôi mở Settings ở tab ${SETTINGS_TAB_LABELS[intent.tab ?? "experience"].vi} nhé.`;
+      return `Tôi mở Cài đặt ở mục ${SETTINGS_TAB_LABELS[intent.tab ?? "experience"].vi} nhé.`;
     case "nav.home":
       return "Tôi về màn hình bắt đầu nhé.";
     case "composer.attach":
@@ -731,6 +773,8 @@ function describeAppIntentVi(intent: AppIntent): string {
       return "Tôi làm lại thay đổi vừa hoàn tác trên canvas nhé.";
     case "canvas.view":
       return { in: "Tôi phóng to canvas nhé.", out: "Tôi thu nhỏ canvas nhé.", left: "Tôi xem sang trái canvas nhé.", right: "Tôi xem sang phải canvas nhé.", up: "Tôi xem lên phía trên canvas nhé.", down: "Tôi xem xuống phía dưới canvas nhé." }[intent.canvasView ?? "in"];
+    case "canvas.change":
+      return "Tôi làm trên canvas đúng như bạn nói nhé. Bạn hoàn tác được.";
     case "lens.open":
       return "Tôi đánh số những gì đang thấy trên màn hình nhé.";
     case "lens.choose":
@@ -750,10 +794,15 @@ function describeAppIntentVi(intent: AppIntent): string {
     }
     case "tools.save":
       return `Tôi mở phần lưu widget ${intent.savedToolSource === undefined ? "mới nhất ở đây" : "này"} thành công cụ nhé. Chưa có gì được lưu cho đến khi bạn bấm Lưu.`;
+    case "photo.edit":
+      return "Tôi chỉnh ảnh nhé.";
     case "tray.attach":
       return intent.trayPosition === undefined ? "Tôi đính kèm những gì đang có trong khay nhé." : `Tôi đính kèm ${trayPlace(intent, "vi")} nhé.`;
     case "tray.remove":
-      return `Tôi bỏ ${trayPlace(intent, "vi")} khỏi khay nhé. Tệp gốc vẫn nguyên.`;
+      if (intent.trayExcept !== undefined) return `Tôi bỏ hết ${intent.trayExcept === "picture" ? "ảnh " : ""}khỏi khay, trừ ${trayPlaces(intent, "vi")} nhé. Các tệp gốc vẫn nguyên.`;
+      return intent.trayPositions === undefined
+        ? `Tôi bỏ ${trayPlace(intent, "vi")} khỏi khay nhé. Tệp gốc vẫn nguyên.`
+        : `Tôi bỏ ${trayPlaces(intent, "vi")} khỏi khay nhé. Các tệp gốc vẫn nguyên.`;
     case "tray.clear":
       return "Tôi dọn trống khay nhé. Các tệp gốc vẫn nguyên.";
     case "tray.pin":
@@ -780,9 +829,33 @@ function trayPlace(
   if (trayPosition === -1) return locale === "en" ? `the last ${thing}` : `${thing} cuối`;
   const place = String(trayPosition);
   if (trayThing === "item" || trayNumbered === true) return `${thing} ${place}`;
-  if (locale === "vi") return `${thing} thứ ${place}`;
-  const tail = trayPosition % 100 >= 11 && trayPosition % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][trayPosition % 10] ?? "th");
-  return `the ${place}${tail} ${thing}`;
+  if (trayPosition === 1) return locale === "en" ? `the first ${thing}` : `${thing} đầu tiên`;
+  return locale === "vi" ? `${thing} thứ ${place}` : `the ${nth(trayPosition)} ${thing}`;
+}
+
+const nth = (place: number): string => `${String(place)}${place % 100 >= 11 && place % 100 <= 13 ? "th" : (["th", "st", "nd", "rd"][place % 10] ?? "th")}`;
+
+/** "Ảnh 2 và 3", "2 ảnh cuối", "the first 2 pictures": several places, said as one thing where they are one. */
+function trayPlaces(
+  { trayPositions = [], trayThing = "item", trayNumbered }: Pick<AppIntent, "trayPositions" | "trayThing" | "trayNumbered">,
+  locale: AppIntentLocale,
+): string {
+  const [only = 1, ...more] = trayPositions;
+  if (more.length === 0 && only >= -1) return trayPlace({ trayPosition: only as TrayPosition, trayThing, trayNumbered }, locale);
+  const thing = locale === "en" ? `${trayThing}s` : trayThing === "picture" ? "ảnh" : "mục";
+  const count = trayPositions.length;
+  const inOrder = trayPositions.map(Math.abs).sort((a, b) => a - b).every((place, index) => place === index + 1);
+  if (inOrder && trayPositions.every((place) => place < 0)) return locale === "en" ? `the last ${String(count)} ${thing}` : `${String(count)} ${thing} cuối`;
+  if (trayPositions.every((place) => place > 0)) {
+    if (trayThing === "item" || trayNumbered === true) return `${thing} ${sayNumbers(trayPositions, locale)}`;
+    if (inOrder) return locale === "en" ? `the first ${String(count)} ${thing}` : `${String(count)} ${thing} đầu`;
+  }
+  const each = trayPositions.map((place) => {
+    if (place >= -1) return trayPlace({ trayPosition: place as TrayPosition, trayThing, trayNumbered }, locale);
+    return locale === "en" ? `the ${nth(-place)} ${trayThing} from the end` : `${thing} thứ ${String(-place)} từ cuối lên`;
+  });
+  const end = each.pop() ?? "";
+  return each.length === 0 ? end : `${each.join(", ")} ${locale === "en" ? "and" : "và"} ${end}`;
 }
 
 /** The English translation of `describeAppIntentVi`, kind for kind, same structure. */
@@ -791,9 +864,9 @@ function describeAppIntentEn(intent: AppIntent): string {
     case "conversation.delete":
       return "Delete this conversation, its attachments and widget files. There is no Undo. Saved memory and shared resources are kept.";
     case "voice.end":
-      return "Ending the voice session.";
+      return "Ending the voice conversation.";
     case "voice.open":
-      return "Opening a voice session.";
+      return "Starting a voice conversation.";
     case "nav.conversation":
       return "Going back to the current conversation.";
     case "model.cycle":
@@ -880,6 +953,8 @@ function describeAppIntentEn(intent: AppIntent): string {
       return "Redoing the change you just undid on the canvas.";
     case "canvas.view":
       return { in: "Zooming in on the canvas.", out: "Zooming out on the canvas.", left: "Looking further left on the canvas.", right: "Looking further right on the canvas.", up: "Looking further up on the canvas.", down: "Looking further down on the canvas." }[intent.canvasView ?? "in"];
+    case "canvas.change":
+      return "Doing that on the canvas. You can undo it.";
     case "lens.open":
       return "Numbering what is on the screen.";
     case "lens.choose":
@@ -899,10 +974,15 @@ function describeAppIntentEn(intent: AppIntent): string {
     }
     case "tools.save":
       return `Opening the form that saves ${intent.savedToolSource === undefined ? "the newest widget here" : "this widget"} as a tool. Nothing is saved until you press Save.`;
+    case "photo.edit":
+      return "Editing the photo.";
     case "tray.attach":
       return intent.trayPosition === undefined ? "Attaching what is in the tray." : `Attaching ${trayPlace(intent, "en")}.`;
     case "tray.remove":
-      return `Taking ${trayPlace(intent, "en")} out of the tray. The original file is untouched.`;
+      if (intent.trayExcept !== undefined) return `Taking ${intent.trayExcept === "picture" ? "every picture" : "everything"} out of the tray except ${trayPlaces(intent, "en")}. The original files are untouched.`;
+      return intent.trayPositions === undefined
+        ? `Taking ${trayPlace(intent, "en")} out of the tray. The original file is untouched.`
+        : `Taking ${trayPlaces(intent, "en")} out of the tray. The original files are untouched.`;
     case "tray.clear":
       return "Emptying the tray. The original files are untouched.";
     case "tray.pin":
@@ -933,6 +1013,7 @@ function someItems(intent: AppIntent, locale: AppIntentLocale): string {
  * matching sentence.
  */
 export function describeAppIntent(intent: AppIntent, locale: AppIntentLocale = "vi"): string {
+  if (intent.canvasRemoval === true) return locale === "en" ? "Bringing back what was removed last." : "Tôi lấy lại mục vừa xoá nhé.";
   const said = locale === "en" ? describeAppIntentEn(intent) : describeAppIntentVi(intent);
   return intent.canvasInstead === undefined ? said : `${locale === "en" ? "Undoing that." : "Tôi hoàn tác việc vừa rồi."} ${said}`;
 }
@@ -1039,6 +1120,9 @@ export const appIntentRequestSchema = z
     trayItems: trayItemsSchema.optional(),
     /** Carried so a press in the tray can say which thing it is about. */
     trayPosition: trayPositionSchema.optional(),
+    /** The same for several things, and for everything but these. */
+    trayPositions: trayPositionsSchema.optional(),
+    trayExcept: trayThingSchema.optional(),
     /** The mini-app the person has open or selected, which is what "save this as a tool" is about. Nothing else reads it. */
     openMiniApp: openMiniAppSchema.optional(),
     conversationId: z.string().min(1).max(128).optional(),
@@ -1065,6 +1149,8 @@ export type AppIntentConfirmRequest = z.infer<typeof appIntentConfirmRequestSche
 export const hostControlReportSchema = z.strictObject({
   ran: z.boolean(),
   say: z.string().max(2000),
+  /** The screen that ran it, so that only its next "hoàn tác" or "à nhầm" is read as being about this. */
+  clientId: z.string().min(1).max(128).optional(),
 });
 export type HostControlReport = z.infer<typeof hostControlReportSchema>;
 
@@ -1094,6 +1180,8 @@ export const appIntentEventDocumentSchema = z.strictObject({
   canvasItemId: sceneItemIdSchema.optional(),
   /** Recorded so the audit can answer which items were taken off, chosen or grouped by name or by a press. */
   canvasItemIds: canvasItemIdsSchema.optional(),
+  /** Recorded so the audit can answer what a `canvas.change` did, in order. Names and words written there are not kept. */
+  canvasDid: z.array(z.string().min(1).max(20)).max(CANVAS_STEPS_MAX).optional(),
   /** Recorded so the audit can answer which saved tool a `tools.open` showed, or which ones it asked about. */
   savedToolId: savedToolIdSchema.optional(),
   savedToolChoiceIds: z.array(savedToolIdSchema).max(50).optional(),

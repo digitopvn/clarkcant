@@ -27,6 +27,7 @@ interface Helpers {
 }
 
 export function browserAccessPaths({ ok, refusal, refusals }: Helpers): Record<string, unknown> {
+  const codeRef = { name: "ref", in: "path", required: true, schema: { type: "string", pattern: "^[A-Za-z0-9_-]{43}$" } };
   const wrongAddress = refusal(
     `${WEB_SESSION_ERRORS.hostRefused} for a name this node was not given (--public-origin), ${WEB_SESSION_ERRORS.originRefused} for a page of another site`,
   );
@@ -64,7 +65,9 @@ export function browserAccessPaths({ ok, refusal, refusals }: Helpers): Record<s
     "/web-sessions": {
       get: {
         summary: "Browsers signed in to this node",
-        description: "{ sessions: [{ sessionId, workspaceId, label, createdAt, lastSeenAt, idleExpiresAt, expiresAt, current }] }",
+        description:
+          "{ sessions: [{ sessionId, workspaceId, label, createdAt, lastSeenAt, idleExpiresAt, expiresAt, current }], openAt? }. " +
+          "openAt is only in the answer to the owner's token: the address a phone can open this node's page at, or null when only this computer can.",
         responses: { "200": ok("Sessions"), ...refusals },
       },
       delete: {
@@ -85,9 +88,23 @@ export function browserAccessPaths({ ok, refusal, refusals }: Helpers): Record<s
       post: {
         summary: "Make a sign-in code",
         description:
-          "{ label? } names the browser it is for. Answers { code, expiresAt, workspaceId, links }. The owner's token " +
+          "{ label? } names the browser it is for. Answers { code, ref, expiresAt, workspaceId, links }. The owner's token " +
           `only: a signed-in browser gets 403 ${WEB_SESSION_ERRORS.notForBrowsers}, so a session cannot outlive its own revocation.`,
         responses: { "201": ok("A code"), "403": refusal(WEB_SESSION_ERRORS.notForBrowsers), ...refusals },
+      },
+    },
+    "/web-sessions/codes/{ref}": {
+      get: {
+        summary: "Whether a sign-in code was used",
+        description: '{ state }: "waiting", "used" or "expired". ref is the name the code was made with, never the code. The owner\'s token only.',
+        parameters: [codeRef],
+        responses: { "200": ok("State"), "403": refusal(WEB_SESSION_ERRORS.notForBrowsers), "404": refusal("CODE_NOT_FOUND"), ...refusals },
+      },
+      delete: {
+        summary: "Take back a sign-in code nobody has used",
+        description: '{ state }: "withdrawn", or "used" when a browser was let in with it first. The owner\'s token only.',
+        parameters: [codeRef],
+        responses: { "200": ok("State"), "403": refusal(WEB_SESSION_ERRORS.notForBrowsers), "404": refusal("CODE_NOT_FOUND"), ...refusals },
       },
     },
     "/environment": {

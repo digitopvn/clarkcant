@@ -178,7 +178,7 @@ function describeList(deps: CapabilityInvokeDeps): string {
     }
   }
   return lines.length === 0
-    ? "Node này chưa có capability nào do service của gói đã cài cung cấp."
+    ? "Máy này chưa có capability nào do service của gói đã cài cung cấp."
     : `Capability do service của các gói đã cài cung cấp:\n${lines.join("\n")}`;
 }
 
@@ -206,7 +206,7 @@ export function describeCapabilityOutcome(outcome: CapabilityInvokeOutcome): str
 export function createInvokeCapabilityTool(input: InvokeCapabilityToolDeps): ToolDefinition {
   return {
     name: "invoke_capability",
-    label: "Gọi capability của gói",
+    label: "Dùng tính năng của gói",
     description:
       "Call a capability that an installed widget/extension package's service provides on this node, such as adding " +
       "a note to a notes package. Call list first unless you already know the exact ref; it shows each capability's " +

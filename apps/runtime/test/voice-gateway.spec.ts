@@ -22,7 +22,7 @@ import { UNKNOWN_CALLER_BODY_LIMIT } from "../src/request-bounds.ts";
 import { answerSpokenQuestion, answerSpokenSentence, voiceQuestion } from "../src/bootstrap/voice-bootstrap.ts";
 import { blobsDir } from "../src/blobs.ts";
 import { handleRequest, interactionDepsFor } from "../src/gateway.ts";
-import { AGENT_SYMBOL_QUESTION, buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, WORK_QUESTION } from "../src/interactions.ts";
+import { AGENT_SYMBOL_QUESTION, buildQuestionCard, createQuestion, pendingForConversation, PROJECT_LOOKUP_QUESTION, README_QUESTION, WORK_QUESTION } from "../src/interactions.ts";
 import { readmeTaskId } from "../src/readme-images-tool.ts";
 import { learnedNameDeps } from "../src/heard-name-offer.ts";
 import { correctHeardName } from "../src/learned-names.ts";
@@ -2608,7 +2608,7 @@ describe("one spoken adjustment for a local photo preview", () => {
   const photoEdit = { version: 1, revision: "22c83034-51a4-4f02-82d0-292050e37436" };
   const auth = { type: "auth", token: TOKEN, photoEdit };
 
-  async function openPhoto(optIn = true) {
+  async function openPhoto(optIn: false | "photo-removal" | "photo-edits" = "photo-removal") {
     const adapter = new FakeAdapter();
     let clock = AT;
     const conversationCalls: string[] = [];
@@ -2627,10 +2627,10 @@ describe("one spoken adjustment for a local photo preview", () => {
     const ready = await client.control("ready");
     if (ready.binary) throw new Error("Expected a photo microphone");
     expect(ready.control).toEqual({
-      type: "ready", sessionId: expect.any(String), photoEditVersion: 1, photoRemovalVersion: 1, inputSampleRateHz: 16000, willRecord: false,
+      type: "ready", sessionId: expect.any(String), photoEditVersion: 1, photoRemovalVersion: 1, photoEditsVersion: 2, inputSampleRateHz: 16000, willRecord: false,
     });
     expect(voiceLiveUtterance.sendUserText).toBeUndefined();
-    if (optIn) client.send({ type: "photo-removal", ...photoEdit });
+    if (optIn) client.send({ type: optIn, ...photoEdit, version: optIn === "photo-edits" ? 2 : 1 });
     client.sendAudio([1, 2]);
     await expect.poll(() => adapter.frames.length).toBe(1);
     const emit = (text: string, fragmentIndex: number, final = false) => {
@@ -2651,9 +2651,42 @@ describe("one spoken adjustment for a local photo preview", () => {
     }]);
   });
 
-  it("revokes capture if removal opt-in arrives after audio", async () => {
+  const BRIGHTER = { kind: "adjust", field: "brightness", delta: 5 };
+  it.each([
+    ["Sáng hơn một chút, tăng tương phản rồi cắt vuông", [BRIGHTER, { kind: "adjust", field: "contrast", delta: 10 }, { kind: "crop", shape: "square" }]],
+    ["Set brightness to 20", [{ kind: "set", field: "brightness", value: 20 }]],
+    ["Độ bão hòa về 0", [{ kind: "set", field: "saturation", value: 0 }]],
+    ["Hoàn tác", [{ kind: "undo" }]],
+    ["Cắt vuông rồi gửi cho mẹ", [{ kind: "clarify" }]],
+  ])("returns everything %s asks for to a client that takes several", async (text, edits) => {
+    const { client, emit } = await openPhoto("photo-edits");
+    emit(text, 0, true);
+    await client.closed;
+    expect(client.received.slice(1)).toEqual([{ binary: false, control: { type: "photo-edit", version: 2, revision: photoEdit.revision, edits } }]);
+  });
+
+  it.each(["Sáng hơn một chút, tăng tương phản rồi cắt vuông", "Đặt độ sáng 20", "Tăng độ bão hòa"])(
+    "asks an older client to say %s again instead of doing part of it", async (text) => {
+      const { client, emit } = await openPhoto();
+      emit(text, 0, true);
+      await client.closed;
+      expect(client.received.slice(1)).toEqual([{ binary: false, control: { type: "photo-edit", ...photoEdit, edit: { kind: "clarify" } } }]);
+    },
+  );
+
+  it.each([
+    { type: "photo-edits", version: 1 }, { type: "photo-edits", version: 2, revision: "another" }, { type: "photo-edits", version: 2, extra: true },
+  ])("revokes capture on an opt-in it does not know %j", async (option) => {
     const { client, emit } = await openPhoto(false);
-    client.send({ type: "photo-removal", ...photoEdit });
+    client.send({ ...photoEdit, ...option });
+    await client.closed;
+    emit("Undo", 0, true);
+    expect(client.received).toHaveLength(1);
+  });
+
+  it.each(["photo-removal", "photo-edits"])("revokes capture if the %s opt-in arrives after audio", async (type) => {
+    const { client, emit } = await openPhoto(false);
+    client.send({ type, ...photoEdit, version: type === "photo-edits" ? 2 : 1 });
     await client.closed;
     emit("Remove the object", 0, true);
     expect(client.received).toHaveLength(1);
@@ -5049,6 +5082,22 @@ describe("answering a question by voice", () => {
     expect(adapter.spoken.join(" ")).not.toContain("Chưa chạy tác vụ");
   });
 
+  it.each([["cái đầu tiên", "first"], ["số hai", "second"], ["cái trong packages", "second"], ["the one in apps", "first"]])(
+    "takes “%s” for one of two READMEs and says what it started", async (words, id) => {
+      const started = "Đã xếp hàng tạo bản nháp README cho Atlas.";
+      const { adapter, client, calls } = await withNumbered(`${README_QUESTION}msg_1`, started, [{ id: "first", label: "apps/web" }, { id: "second", label: "packages/web" }]);
+      sayFor(adapter, words);
+      await client.waitFor(spoken(started), "what the answer started");
+      expect(calls).toEqual([{ optionIds: [id] }]);
+    });
+
+  it("asks which README again when the words fit both", async () => {
+    const { adapter, client, calls } = await withNumbered(`${README_QUESTION}msg_1`, "", [{ id: "first", label: "apps/web" }, { id: "second", label: "packages/web" }]);
+    sayFor(adapter, "cái web ấy");
+    await client.waitFor((m) => !m.binary && String(m.control["text"]).startsWith("Tui chưa khớp được"), "the question again");
+    expect(calls).toEqual([]);
+  });
+
   it.each(["stop the second one", "the second one", "Stop number two.", "dừng cái thứ hai", "Dừng số 2 đi", "việc thứ hai"])(
     "takes “%s” for the second job while it asks which one to stop", async (words) => {
       const { adapter, client, calls } = await withNumbered(`${WORK_QUESTION}abc`, "Việc đã chọn đã dừng.");
@@ -5117,7 +5166,7 @@ describe("a spoken command to the application", () => {
     kind: "intent",
     intent: { kind: "settings.open" },
     requiresConfirmation: false,
-    readBack: "Tôi mở Settings nhé.",
+    readBack: "Tôi mở Cài đặt nhé.",
   };
 
   const QUIT_QUESTION: AppIntentDecision = {

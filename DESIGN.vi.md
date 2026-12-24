@@ -47,6 +47,8 @@ Default UI chỉ hiển thị điều cần cho bước hiện tại. Chi tiết
 
 Không đưa node ID, digest, package generation, action binding, token budget hoặc provider internals lên main surface nếu user không cần chúng.
 
+Câu chữ cũng vậy. Những gì người dùng đọc hoặc nghe chỉ gọi tên Clark, máy của họ, cuộc trò chuyện và công việc, bằng tiếng Việt hoặc tiếng Anh thường ngày, không gọi tên các bộ phận bên dưới: không node, session, runtime, capability, lease hay id của công cụ. Từ kỹ thuật chỉ ở lại nơi người dùng là lập trình viên đang xem đúng thứ đó. Một unit test đọc cả hai tệp câu chữ để tìm các từ này, và mỗi ngoại lệ được phép đều ghi lý do ngay trong test. Các mẫu có sẵn của Thư viện widget được viết một lần và ghép với câu chữ tiếng Anh, nên mẫu mới cần đủ cả hai.
+
 ### 1.3 User-owned autonomy
 
 Default execution policy là **Autonomous**.
@@ -221,6 +223,10 @@ canvas đều phải giữ các quy tắc sau:
   không phải bản rút gọn.
 - Điều người dùng đã đổi thì trả lại được và làm lại được (Ctrl hoặc Cmd+Z, thêm Shift để làm lại), kể cả sau khi tải lại
   trang. Chỉ trả lại thay đổi của chính màn hình này, và không bao giờ ghi đè lên điều người khác đã đổi từ lúc đó.
+- Bỏ một thứ khỏi canvas thì không hỏi trước, kể cả khi bỏ tất cả: hoàn tác một lần là lấy lại hết, và thứ được lấy lại
+  vẫn là chính nó, nên những gì đang chỉ tới nó vẫn chỉ đúng. Thứ nào nằm trên thứ nào cũng hoàn tác
+  được: đưa một thứ ra sau, hay bấm vào một thứ đang bị che cho nó hiện ra trước, đều là một bước. Kéo rồi thả một thứ lên
+  thứ khác là một bước.
 - Câu trả lời mới, việc vừa xong hay chỉnh sửa từ màn hình khác chỉ được báo bằng một dòng. Không bao giờ dời góc nhìn,
   chiếm bàn phím hay tự mở thứ gì.
 - Tối đa tám widget chạy cùng lúc; số còn lại là thẻ cho biết chúng là gì. Widget đang tắt, chưa tương thích hoặc không còn
@@ -230,7 +236,7 @@ canvas đều phải giữ các quy tắc sau:
   nói có thể chỉ hai thứ thì được hỏi lại, không đoán.
 - Những gì chỉ để hỗ trợ thao tác (viền chọn, tay nắm, số, thanh công cụ) mang `data-canvas-chrome` và không xuất hiện trong
   ảnh chụp, bản in hay bản xuất.
-- Canvas tắt được ở Settings › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
+- Canvas tắt được ở Cài đặt › Trải nghiệm, và khi đó mọi việc đều làm qua chat.
 
 ### 2.3 Wake phrase
 
@@ -275,6 +281,12 @@ nó thành máy tính bảng, và một cửa sổ hẹp trên máy tính vẫn 
 - **Có thể gửi một phần của tấm ảnh thay cho cả tấm.** Phần sửa ảnh đính kèm vùng đã khoanh thành một ảnh riêng, có ghi cắt
   từ ảnh nào. Ảnh gốc giữ nguyên, và vẫn đi cùng tin nhắn cho tới khi người dùng bỏ ra. Làm được trước khi bất cứ thứ gì rời
   thiết bị, bằng ngón tay lẫn bàn phím.
+- **Một câu về ảnh là một bước,** dù nói, gõ hay nhờ Clark: tối đa bốn thay đổi, làm theo thứ tự và hoàn tác cùng lúc. Giá trị
+  vượt quá đầu thanh trượt được đưa về đầu đó, và câu trả lời nói đúng giá trị đã đặt. Câu có phần chưa hiểu thì không thay
+  đổi gì.
+- **Những gì gửi tới dịch vụ ảnh được cho xem trước khi rời máy.** Khung nói rõ đó là cả tấm ảnh, bản sao tạo từ ảnh hay một
+  phần của ảnh, dung lượng, ai nhận và có thể tốn bao nhiêu, kể cả sau khi người dùng đã cho phép một lần. Thứ đã cho xem
+  chính là thứ được gửi. Nếu ảnh thay đổi giữa chừng thì không gửi gì và khung nói rõ.
 - **Khi không gặp được node, màn hình hiện bản cuối cùng** cùng tuổi của bản đó, không có gì để duyệt hay khởi chạy. Ghi chú
   sửa trong lúc ấy chờ trong trình duyệt và được đối chiếu với bản mới nhất trước khi gửi; nếu cả hai bên cùng sửa thì giữ cả
   hai cho tới khi người dùng chọn.
@@ -419,7 +431,8 @@ Onboarding mới nên có tối đa hai khoảnh khắc.
 
 **A. Welcome**
 - ClarkCant + orb.
-- Một câu: “Nói hoặc gõ điều bạn muốn làm.”
+- Một câu xin đúng một việc và không nêu cách nói ra, nên cũng đúng với người không có micro:
+  “Cho Clark biết một việc bạn muốn làm xong.”
 - CTA Bắt đầu.
 - Secondary text nhỏ: “Clark mặc định tự thực thi việc bạn giao. Có thể đổi trong Settings.”
 - Ngôn ngữ còn lại, bằng chính tên của nó (English / Tiếng Việt), ở đây và ở mọi màn hình hiện ra trước khi mở được
@@ -584,7 +597,7 @@ Giữ chronology:
 
     text → reasoning → tool → text
 
-Tool activity mặc định compact, kể cả khi lệnh đang chạy; lệnh lỗi tự mở ra lý do. Expand khi user muốn xem arguments/result.
+Tool activity mặc định compact, kể cả khi lệnh đang chạy; lệnh lỗi tự mở ra lý do. Expand khi user muốn xem thêm. Phần viết cho model (tham số, tên công cụ trong chương trình và nội dung công cụ trả cho model) nằm sâu thêm một lần bấm, trong Chi tiết kỹ thuật; dòng lệnh cùng đầu ra của nó, và biên nhận của việc user đã duyệt, được hiện thẳng.
 
 Từ ba bước làm việc liên tiếp trở lên (suy luận, lời gọi công cụ và phần kiểm chứng bên dưới) được gộp thành một dòng cho biết đã làm bao nhiêu bước và bao nhiêu bước lỗi; mở ra thì thấy đủ các bước theo đúng thứ tự. Khi câu trả lời đang chạy, bước mới nhất luôn nằm ngoài nhóm.
 
@@ -874,6 +887,7 @@ Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nó
 
 - Khay chỉ hiện khi có thứ bên trong. Khay nói có bao nhiêu mục và đến từ ứng dụng nào, không bao giờ nói đường dẫn. Thứ đưa vào từ máy nằm chờ với viền nét đứt và chữ “Chưa gửi”. Thứ sẽ đi kèm có viền liền và hình của nó. Thứ người dùng tự thả, dán hoặc chọn thì đi kèm ngay; ngoài ra không gì được đính kèm khi người dùng chưa bảo. Trong trình duyệt đăng nhập vào máy khác, tệp ở lại trong trang, và nút của khay nói rõ tệp sẽ tới máy nào.
 - Số vẽ trên một thứ chính là số để nói. “Mục 3” là thứ mang số 3. “Ảnh 2” là thứ mang số 2 khi thứ đó là ảnh, và là thứ duy nhất phù hợp khi chỉ có một. Khi câu nói hợp với hai thứ, chẳng hạn ảnh thứ hai trong các ảnh và ảnh mang số 2, không gì bị đổi: khay gọi tên cả hai và chỉ cách nói cho từng thứ.
+- Bỏ được nhiều thứ trong một câu: “bỏ ảnh 2 và 3”, “bỏ hai ảnh cuối”, “bỏ hết trừ ảnh đầu”. Tất cả cùng được bỏ; nếu có số không tồn tại thì không bỏ gì, và khay nói rõ điều đó. Khi đếm theo số và đếm theo thứ tự ra hai kết quả khác nhau, khay hỏi lại các số.
 - Tối đa ba tệp bị từ chối thì hiện từng tệp kèm lý do. Nhiều hơn thì gộp thành một dòng có số lượng, bên dưới là từng lý do với số tệp; tên tệp mở ra khi cần. Trình đọc màn hình chỉ đọc số lượng một lần.
 - Cửa sổ Orb nhỏ khi không nói cũng hiện khay đang có bao nhiêu mục, và nút mở của nó được mô tả bằng số đó.
 - Bỏ một mục, xoá hết, ghim và đính kèm cho cùng kết quả dù bằng giọng nói, bàn phím (Delete trên một dòng, Enter trên nút) hay con trỏ. Tệp đã ghim đi kèm mọi tin nhắn cho tới khi bỏ ghim. Bỏ khỏi khay không đụng tới bản gốc.
@@ -882,6 +896,8 @@ Khi chat đang đóng, Orb mang theo một khay nhỏ gồm những gì câu nó
 - Trong trình duyệt, khay cho thả, dán và chọn tệp, đồng thời nói rằng phần còn lại cần ứng dụng trên máy.
 - Một lần bấm sẽ đính kèm những gì đang chờ và bắt đầu nói về chúng. Khi Clark không nghe được, nút của khay nhường chỗ cho đúng một bước tiếp theo nằm dưới lý do. Đóng Orb, tắt micro hoặc ẩn cửa sổ trước khi đính kèm xong là rút lại yêu cầu: các mục vẫn ở trong khay và Clark không nghe.
 - Câu hỏi, yêu cầu duyệt, hoặc bản nháp đã xong, bị dừng hay bị lỗi trong lúc Orb đang mở được vẽ dưới phụ đề với các nút của nó, và được cuộn tới nếu nằm dưới mép. Bản nháp bị lỗi nói rõ lý do, rằng bản gốc vẫn giữ nguyên và bước tiếp theo. Mini-app vẫn ở trong chat và trên canvas.
+
+Orb nhỏ là một hàng nút đều nhau, không có chữ. Mỗi nút vẫn có tên cho trình đọc màn hình và hiện tên khi trỏ vào.
 
 **Chỗ cần yên tĩnh.** Tiếng của Clark và micro là hai công tắc và hai cụm chữ trong dòng trạng thái. Tắt tiếng sẽ ngắt ngay phần đang phát, còn phụ đề, các lựa chọn và micro giữ nguyên. Clark không nói loa của máy có đang tắt hay không, vì không thể biết.
 
@@ -915,6 +931,26 @@ Khi chưa rõ là cái nào, Clark hỏi đúng một câu về phần còn thi�
 - các số, dấu và thanh này không có trong bất kỳ hình chụp hay bản in nào của canvas.
 
 Không thêm gợi ý, hướng dẫn hay cài đặt cho phần này. Khi chưa chọn gì, thanh hiện một ví dụ về cách nói.
+
+### 7.7 Nhờ thay đổi trên canvas
+
+Việc gì tay làm được trên canvas thì cũng nhờ được, bằng câu gõ hoặc câu nói: bỏ một thứ, vài thứ hay tất cả, dời sang một
+phía hoặc tới cạnh thứ khác, làm to hơn hay nhỏ lại, ghim, bỏ ghim, đổi tên, gom nhóm và đặt tên nhóm, tách nhóm, sắp xếp
+lại, chọn, và viết ghi chú lên đó. Không có câu mẫu nào phải học. Câu đơn giản mà canvas hiểu được thì làm ngay; phần còn
+lại Clark làm, với những gì đang có trên canvas ở trước mặt.
+
+- **Một yêu cầu là một việc trọn vẹn.** “Mở bảng giá rồi xóa ghi chú” và “group the photos and then zoom out” được làm đúng
+  thứ tự đó, hoặc không làm gì cả. Khi có phần chưa rõ, Clark hỏi trước rồi mới làm.
+- **Chỉ báo một lần.** Clark nói bằng một câu đã làm gì và với bao nhiêu thứ. Bản thân canvas chỉ báo “Đã xong.” hoặc
+  “Done.”, bên cạnh là nút Hoàn tác.
+- **Hoàn tác một lần.** Một yêu cầu đổi bao nhiêu thứ thì “hoàn tác”, “undo” hoặc nút đó cũng trả lại hết. Vì vậy ở đây
+  không việc gì phải hỏi lại để xác nhận.
+- **“Cái này”, tên và số** có nghĩa như ở mọi nơi khác: “đổi tên cái này thành Ngân sách”, “ghim bảng giá”, “dời số 3 sang
+  trái”.
+- **Thứ đang ghim thì giữ nguyên chỗ và kích thước.** Nếu đó chính là thứ được gọi tên, Clark nói rõ như vậy; nếu người dùng
+  nói tới tất cả thì Clark chừa nó ra.
+- **Chỉ làm cho người đang ở đây.** Việc chạy nền, nút trong một widget, máy khác, chương trình và coding agent không thể
+  thay đổi canvas bằng cách này, kể cả bằng cách hỏi trước để được đồng ý. Chữ viết trong các thứ trên canvas không bao giờ được coi là yêu cầu.
 
 ---
 
@@ -1521,7 +1557,7 @@ Không hiển thị contrast debugging cho consumer; đưa vào Developer sectio
   trả lời những quyết định nhỏ, có kiểu của Clark. Mục này hiện provider và model đang có hiệu lực, một nhãn cho biết
   ai đã chọn chúng (Cài đặt, môi trường hay mặc định), trạng thái — sẵn sàng, chỉ cục bộ, cấu hình sai, chưa có khoá,
   hoặc đã tắt — kèm lý do của chính bộ quyết định và việc cần làm, và lần gọi gần nhất kể từ khi node khởi động. Một
-  segmented control cho chọn Theo môi trường, TypeSafe Jev, Cloudflare Clef và OpenRouter; Cloudflare có thêm lựa
+  segmented control cho chọn Theo môi trường, TypeSafe, Cloudflare Clef và OpenRouter; Cloudflare có thêm lựa
   chọn model và ô account id, OpenRouter có ô model slug được ghim, chỉ được lưu khi đã nhập slug (router như
   `openrouter/auto` bị từ chối kèm lý do của node). Mỗi provider có một thẻ key cho biết key đến từ đâu (lưu trên
   thẻ, lưu trong Thông tin xác thực với TypeSafe, môi trường, hoặc chưa có); thẻ Cloudflare và OpenRouter có ô mật
@@ -1556,7 +1592,7 @@ Provider/model switch nên autosave sau selection. Personal instructions áp d�
 
 Mỗi option có 1–2 dòng mô tả cụ thể.
 
-**Jev guardrails**
+**Rào chắn (Guardrails)**
 
 - editable instruction text;
 - presets;
@@ -1623,7 +1659,14 @@ Tool references kỹ thuật nằm trong expandable details, không phải list 
 - voice credential status;
 - device pairing;
 - trình duyệt đã đăng nhập: tên, lúc đăng nhập, lần dùng gần nhất, trình duyệt nào là trình duyệt này; đăng xuất một, mọi
-  trình duyệt khác, hoặc tất cả. Thêm trình duyệt mới bằng lệnh hiện ở đó, không bao giờ bằng mã tạo trên trang này;
+  trình duyệt khác, hoặc tất cả. Thêm trình duyệt mới bằng lệnh hiện ở đó, hoặc, trong cửa sổ của chính chủ máy, bằng nút
+  **Thêm điện thoại**: liên kết dùng một lần dưới dạng mã QR và dạng chữ, kèm số phút còn lại. Liên kết rời màn hình khi đã
+  được dùng, hết hạn hoặc bị huỷ, và không bao giờ nằm trong cuộc trò chuyện hay trên canvas. Chỉ đưa ra nút này khi điện
+  thoại tới được node; nếu không, một câu nói rõ còn thiếu gì. Trình duyệt đăng nhập bằng mã không bao giờ có nút này;
+- với mỗi máy đã ghép đôi, các nút nằm cạnh câu nói có cùng tác dụng: cho chạy việc ở đây (dự án hoặc thư mục nào, chỉ xem
+  hay được sửa), thôi cho phép, và cho phép lại như cũ. Sau khi thôi, nói rõ việc đang làm dở sẽ ra sao;
+- chỉ trong ứng dụng máy tính: Clark trên máy khác. Mở bằng địa chỉ hoặc liên kết đăng nhập, mở lại, hoặc quên. Cửa sổ của
+  nó luôn nêu tên máy đó ở trên cùng, bên ngoài trang;
 - cái gì ở máy nào, gồm hai danh sách ngắn: trình duyệt này có gì (micro, máy ảnh, bộ nhớ tạm, chọn tệp, ghi màn hình,
   thông báo) và máy chạy Clark có gì (thư mục dự án, lệnh, terminal, model, giọng nói), rồi tới các máy đã ghép đôi. Thứ
   nào thiếu thì nói vì sao và làm thế nào thay thế. Thứ Clark chưa dùng tới được ghi rõ như vậy, không hiện là dùng được.

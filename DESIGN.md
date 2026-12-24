@@ -47,6 +47,8 @@ The default UI only shows what's needed for the current step. Technical detail o
 
 Do not put node IDs, digests, package generations, action bindings, token budgets or provider internals on the main surface if the user doesn't need them.
 
+The same goes for words. What a person reads or hears names Clark, their computer, the conversation and the work, in everyday Vietnamese or English, never the parts underneath: not node, session, runtime, capability, lease or the id of a tool. A technical word stays only where the person is a developer looking at that very thing. A unit test reads both message files for such words, and each exception it allows is listed there with its reason. The Widget Library's own samples are written once and paired with English words, so a new sample needs both.
+
 ### 1.3 User-owned autonomy
 
 The default execution policy is **Autonomous**.
@@ -222,6 +224,9 @@ rules hold for anything added to it:
 - Everything a drag does has a key, a place in the list view and a sentence. The list is the same canvas, not a lesser one.
 - What a person changed can be taken back and done again (Ctrl or Cmd+Z, with Shift to do it again), also after a reload.
   It takes back this screen's own changes only, and never writes over what somebody else changed since.
+- Taking things off asks nothing first, also when it is everything: one step brings all of it back, and what comes back is
+  the same thing, so whatever pointed at it still does. Which thing lies on top can be taken back too: sending one behind,
+  and a press that brings a covered one forward, are each a step. A drag that drops a thing over another is one step.
 - A reply, a finished job or another screen's edit may say so in one line. It never moves the view, takes the keyboard or
   opens anything.
 - At most eight widgets run; the rest are cards that say what they are. A disabled, incompatible or missing one says so in
@@ -278,6 +283,12 @@ and a narrow window on a desktop stays a desktop.
 - **A part of a picture can go in its place.** The photo editor attaches the marked area as a picture of its own, which
   says what it was cut from. The original stays as it was, and stays with the message until the person removes it. This
   works before anything has left the device, by finger and by keyboard.
+- **One sentence about a photo is one step,** spoken, typed or asked of Clark: up to four changes, done in order and undone
+  together. A value past the end of its slider is set to the end, and the answer says the value that was really set. A
+  sentence with a part that was not understood changes nothing.
+- **What leaves for an image service is shown before it leaves.** The panel says whether it is the whole picture, a copy made
+  from it or a part of it, its size, who gets it and what it may cost, also after the person allowed it once. What was
+  shown is what is sent. If the photo changed in between, nothing is sent and the panel says so.
 - **Away from the node, a screen shows its last copy** and how old it is, with nothing to approve or start. A note changed
   meanwhile waits in the browser and is checked against the newest version before it is sent; when both changed, both are
   kept until the person chooses.
@@ -422,7 +433,8 @@ The new onboarding should have at most two moments.
 
 **A. Welcome**
 - ClarkCant + orb.
-- One sentence: "Say or type what you want to do."
+- One sentence that asks for one thing and names no way of saying it, so it is as true for a person without a microphone:
+  "Tell Clark one thing you want done."
 - CTA Get started.
 - Small secondary text: "Clark executes what you ask by default. You can change this in Settings."
 - The other language, by its own name (English / Tiếng Việt), here and on every screen shown before Settings can be
@@ -586,7 +598,7 @@ Preserve chronology:
 
     text → reasoning → tool → text
 
-Tool activity is compact by default, including while a call runs; a failed call opens on its reason. Expand when the user wants to see arguments/result.
+Tool activity is compact by default, including while a call runs; a failed call opens on its reason. Expand when the user wants to see more. What was written for the model, the arguments, the tool's name in the program and what it answered the model, sits one more press away under Technical details; a command's line and output, and the receipt of something the person approved, are shown directly.
 
 Three or more consecutive working steps (reasoning, tool calls and the checks under them) fold into one line that says how many steps were done and how many failed, and opens onto every step in order. While a reply is streaming, its newest step stays outside the fold.
 
@@ -893,6 +905,7 @@ With chat closed, the Orb carries one small tray of what the next sentence is ab
 
 - The tray is there only while it holds something. It says how many there are and which app they came from, never a path. A thing brought in from the desktop waits with a dashed edge and "Not sent yet". What will go along has a solid edge and its picture. What the person drops, pastes or picks goes along at once; nothing else is attached until the person says so. In a browser signed in to another computer a file stays in the page, and the tray's button names the computer it would go to.
 - The number drawn on a thing is the number to say. "Item 3" is the thing with the 3. "Picture 2" is the thing with the 2 when that is a picture, and the only thing that fits when just one does. When the words fit two things, such as the second of the pictures and the picture with the 2, nothing is changed: the tray names both and says how to say each.
+- Several go in one sentence: "remove pictures 2 and 3", "the last two pictures", "everything but the first". All of them are taken out or, when a number is not there, none, and the tray says so. When the numbers and the order come to different things, the tray asks for the numbers.
 - Up to three refused files are told apart, each with its reason. More are one line with the count, and under it each reason with how many; the names open on request. A screen reader hears the count once.
 - The small Orb window without voice shows how many things the tray holds, and its open button is described by that count.
 - Remove one, clear all, pin and attach have the same result by voice, by keyboard (Delete on a row, Enter on its button) and by pointer. A pinned file goes with every message until it is unpinned. Taking a thing out never touches the original.
@@ -901,6 +914,8 @@ With chat closed, the Orb carries one small tray of what the next sentence is ab
 - In a browser the tray offers drop, paste and the file picker, and says the rest needs the desktop app.
 - One press attaches what waits and starts a conversation about it. While Clark cannot listen, the tray's own button gives way to the one next step under the reason. Closing the Orb, turning the microphone off or hiding the window before the things are attached takes the request back: they stay in the tray and nothing listens.
 - A question, an approval or a draft that is finished, stopped or failed while the Orb is open is drawn under the caption with its own buttons, and scrolled to when it would be below the edge. A draft that failed says why, that the original is unchanged and what to do next. Mini-apps stay in the chat and on the canvas.
+
+The small Orb is one even row of buttons without words. Each keeps its name for a screen reader and shows it under the pointer.
 
 **Quiet room.** Clark's voice and the microphone are two switches and two words in the status line. Turning the voice off stops what is playing and leaves the captions, the choices and the microphone as they were. Clark does not say whether the computer's own sound is off, since it cannot know.
 
@@ -934,6 +949,26 @@ When it is not clear which one is meant, Clark asks one question about the part 
 - numbers, marks and the bar are left out of every picture and print of the canvas.
 
 Do not add a hint, a tour or a setting for this. The empty bar shows one example of what to say.
+
+### 7.7 Asking for changes on the canvas
+
+What a hand can do on the canvas can be asked for, typed or spoken: remove one thing, several or all of them, move them to
+a side or beside another thing, make them larger or smaller, pin, unpin, rename, group and name the group, take a group
+apart, tidy up, choose, and write a note there. There are no phrases to learn. A plain sentence the canvas knows is done at
+once; Clark does the rest, with what is on the canvas in front of it.
+
+- **One request is one piece of work.** “Mở bảng giá rồi xóa ghi chú” and “group the photos and then zoom out” are done in
+  that order, or not at all. When one part is unclear, Clark asks before it does any of it.
+- **Said once.** Clark says in one sentence what was done and how many things. The canvas itself only says “Đã xong.” or
+  “Done.”, with Undo beside it.
+- **One step back.** However much one request changed, “hoàn tác”, “undo” or that button takes back all of it. That is why
+  nothing here asks for a yes.
+- **“This”, names and numbers** mean what they mean everywhere: “đổi tên cái này thành Ngân sách”, “ghim bảng giá”, “dời số
+  3 sang trái”.
+- **A pinned thing keeps its place and size.** Clark says so when it is the one that was named, and leaves it out when
+  everything was meant.
+- **Only for the person who is here.** Background work, a button in a widget, another computer, a program and a coding agent
+  cannot have the canvas changed this way, also not by getting a yes to a question first. What is written in things on the canvas is never a request.
 
 ---
 
@@ -1536,7 +1571,7 @@ Don't show contrast debugging to consumers; put it in the Developer section.
   small typed decisions. It shows the provider and model in effect, a badge for what chose them (Settings, the
   environment, or the default), the status — ready, local-only, misconfigured, no key, or off — with the decider's own
   reason and what to do about it, and the last call since the node started. A segmented control offers Follow
-  environment, TypeSafe Jev, Cloudflare Clef and OpenRouter; Cloudflare adds its model choice and an account-id field,
+  environment, TypeSafe, Cloudflare Clef and OpenRouter; Cloudflare adds its model choice and an account-id field,
   OpenRouter a pinned model-slug field that is saved only once a slug is entered (a router such as `openrouter/auto`
   is refused with the node's reason). Each provider has a key card that says where its key comes from (saved on its
   card, saved in Credentials for TypeSafe, the environment, or none); Cloudflare's and OpenRouter's have a password
@@ -1571,7 +1606,7 @@ This is an important new tab.
 
 Each option has a 1–2 line concrete description.
 
-**Jev guardrails**
+**Guardrails**
 
 - editable instruction text;
 - presets;
@@ -1592,6 +1627,16 @@ Each option has a 1–2 line concrete description.
   What each choice reaches is shown for all three before one is made. No choice is shown as made until the node has said
   what is stored. Free in its own copy cannot be picked where the machine cannot keep an agent there, and the reason
   stands beside it.
+
+**What an agent is at (outside Settings)**
+
+- work that waits for another agent's is listed with the running work as waiting for that agent by name, with its own Stop;
+  when what it waits for did not succeed, the conversation says why and offers one press to start it anyway;
+- the last line an agent wrote is a quote with the agent's name ("Claude Code wrote: …"), in the running-work list, on its
+  canvas card and on the phone. It is never styled or spoken as Clark's words, is not a live region, and is absent until
+  the agent has written something;
+- where a change cannot be opened or written, the row or note says why in ordinary words. A file that only got a new name
+  says so, and choosing one side of it chooses both.
 
 **Copies agents worked in**
 
@@ -1640,7 +1685,14 @@ Technical tool references live in expandable details, not the main list.
 - voice credential status;
 - device pairing;
 - signed-in browsers: name, when it signed in and was last used, which one this is; sign out one, every other, or all.
-  A new browser is let in with the command shown there, never with a code made on this page;
+  A new one is let in with the command shown there or, in the owner's own window, with **Add a phone**: the one-time link
+  as a QR code and as text, with the minutes left. The link leaves the screen when it is used, expires or is cancelled, and
+  is never put in the conversation or on the canvas. Offer it only when a phone can reach this node; otherwise one sentence
+  says what is missing. A browser that signed in with a code never gets the button;
+- for each paired computer, buttons beside the sentence that does the same: let it work here (which project or folder, and
+  only look or also change), stop allowing, and allow again as before. After stopping, say what happens to work under way;
+- desktop app only: Clark on another computer. Open it by address or sign-in link, open it again, or forget it. Its window
+  always names that computer at the top, outside the page;
 - what is on which computer, as two short lists: what this browser offers (microphone, camera, clipboard, file picker,
   screen capture, notifications) and what the computer running Clark offers (project folders, commands, terminals,
   model, voice), then paired computers. Anything missing says why and what to do instead. Something Clark does not use

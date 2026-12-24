@@ -59,14 +59,14 @@ describe("a notice action whose answer this app cannot read", () => {
   it("says the node answered, not that it carried the action out", async () => {
     const said = await noticeActions(nodeAnswering({ noticeId: "ntc_1", action: "dismiss", outcome: "deferred" }), en).actOnNotice("ntc_1", "dismiss", "chat");
     expect(said).toBe(
-      "The node answered, but this app can't read what it did. The node runs Clark 0.3.0, which is newer than this app (Clark 0.2.1). Update the app to read it.",
+      "Clark answered, but this app can't read what it did. Clark is running version 0.3.0, which is newer than this app (0.2.1). Update the app to read it.",
     );
     expect(said).not.toMatch(/carried|done|dismissed/i);
   });
 
   it("points an update at the inbox, where an install that waits for approval shows", async () => {
     const said = await noticeActions(nodeAnswering({ noticeId: "ntc_1", action: "update", outcome: "queued" }), vi_).actOnNotice("ntc_1", "update", "voice");
-    expect(said).toMatch(/^Node đã trả lời, nhưng ứng dụng này không đọc được node đã làm gì\. /);
+    expect(said).toMatch(/^Clark đã trả lời, nhưng ứng dụng này không đọc được Clark đã làm gì\. /);
     expect(said).toMatch(/Hãy xem hộp thư để biết bản cập nhật đã được cài hay đang chờ bạn phê duyệt\.$/);
   });
 
@@ -85,7 +85,7 @@ describe("the widget dev status line when the status cannot be read", () => {
         (error: unknown) => error,
       );
     expect(widgetDevUnreachableText(cause, en)).toBe(
-      "This app can't read the development session's state; the widget keeps running what it shows. The node runs Clark 0.3.0, which is newer than this app (Clark 0.2.1). Update the app to read it.",
+      "This app can't read the development session's state; the widget keeps running what it shows. Clark is running version 0.3.0, which is newer than this app (0.2.1). Update the app to read it.",
     );
   });
 

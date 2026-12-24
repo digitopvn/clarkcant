@@ -232,12 +232,45 @@ describe("putting an agent's work into the project", () => {
     expect(inProject("account.ts")).toContain("return 2;");
   });
 
+  it("says why a file cannot be written and that another only got a new name", async () => {
+    const taskId = await worked("[[run ln -s account.ts shortcut && mv account.ts renamed.ts]]");
+    expect((await shown(taskId)).files).toEqual([
+      { path: "account.ts", change: "deleted", state: "ready", renamedTo: "renamed.ts" },
+      { path: "renamed.ts", change: "added", state: "ready", renamedFrom: "account.ts" },
+      { path: "shortcut", change: "modified", state: "unsupported", why: "link" },
+    ]);
+  });
+
+  it("moves both sides of a new name when only one of them is named", async () => {
+    const taskId = await worked("[[run mv account.ts renamed.ts]]");
+    const { headSha, digest } = await shown(taskId);
+    const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest, files: ["renamed.ts"] });
+    expect(answer.body).toMatchObject({ status: "done", files: [{ path: "account.ts" }, { path: "renamed.ts" }] });
+    expect([existsSync(join(node.project, "account.ts")), existsSync(join(node.project, "renamed.ts"))]).toEqual([false, true]);
+  });
+
+  it("names the other repository an agent left in its copy, in place of changes that cannot be read", async () => {
+    const steps = "[[run git init -q vendor && echo a > vendor/a.txt]]";
+    const taskId = await node.started(`Have claude work on Atlas: ${steps}`, { action: "start", agent: "claude", project: "Atlas", instructions: steps });
+    expect((await node.settled(taskId)).state).toBe("failed");
+    expect(node.said()).toContain("“vendor”");
+    expect(agentRunBinding(node.services, taskId)).toBeUndefined();
+  });
+
+  it("says why the patch of a run cannot be opened", async () => {
+    const taskId = await worked("[[run yes line | head -c 40000 > long.txt]]");
+    const binding = bindingOf(taskId);
+    const { headSha, digest } = await shown(taskId);
+    const open = () => node.request("POST", `/tasks/${taskId}/selected-patch`, { version: 1, binding, headSha, digest });
+    expect((await open()).body).toEqual({ status: "unavailable", why: "too-large" });
+  });
+
   it("writes nothing while something else is where one of the files has to go", async () => {
     const taskId = await worked("[[write a.md|one]] [[write sub/b.md|two]]");
     const { headSha, digest } = await shown(taskId);
     writeFileSync(join(node.project, "sub"), "a file\n");
     const answer = await node.request("POST", `/tasks/${taskId}/changes/bring`, { version: 1, binding: bindingOf(taskId), headSha, digest });
-    expect(answer.body).toMatchObject({ status: "conflict" });
+    expect(answer.body).toMatchObject({ status: "conflict", files: [{ path: "sub/b.md", state: "unsupported", why: "in-the-way" }] });
     expect(existsSync(join(node.project, "a.md"))).toBe(false);
     rmSync(join(node.project, "sub"));
     mkdirSync(join(node.project, "sub"));

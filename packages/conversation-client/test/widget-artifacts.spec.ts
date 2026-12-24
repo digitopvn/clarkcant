@@ -186,9 +186,9 @@ describe("what the person reads about a widget's files", () => {
     expect(artifactReason(quota, vi_t)).toBe("Widget này đã dùng hết chỗ lưu tệp dành cho nó.");
     expect(artifactReason(quota, en_t)).toBe("This widget has used all the file space it is allowed.");
     // A code this page has no sentence for is said generally, not in the node's words.
-    expect(artifactReason(new GatewayError(400, "ARTIFACT_SOMETHING_NEW", "english reason"), vi_t)).toBe("Node đã từ chối yêu cầu này.");
+    expect(artifactReason(new GatewayError(400, "ARTIFACT_SOMETHING_NEW", "english reason"), vi_t)).toBe("Clark đã từ chối yêu cầu này.");
     expect(artifactReason(new DesktopFileError("READ_FAILED", "EBUSY"), vi_t)).toBe("Không đọc được tệp trên máy này. (EBUSY)");
-    expect(artifactReason(new Error(`open '${HOST_PATH}'`), en_t)).toBe("The node could not be reached.");
+    expect(artifactReason(new Error(`open '${HOST_PATH}'`), en_t)).toBe("Clark could not be reached.");
   });
 
   it("keeps a desktop refusal's codes only in their own shapes", () => {
