@@ -42,7 +42,7 @@ describe("what an update changes in what a package reaches", () => {
   it("lists each resource limit that moves, both ways, in units a person reads", () => {
     const change = compareReach({ reach: NONE, profile: "interactive-light" }, { reach: NONE, profile: "media-workstation" });
     const html = inLocale("en", createElement(PackageReachChange, { change }));
-    expect(html).toContain("Resource profile: from Interactive light to Media workstation");
+    expect(html).toContain("Resource limits: from Interactive light to Media workstation");
     expect(html).toContain("Memory: from 256 MiB to 4096 MiB");
     expect(html).toContain("Time per call: from 1 min to 5 min");
     expect(html).toContain("Time per background job: from 30 min to 2 h");
