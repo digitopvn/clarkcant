@@ -6,7 +6,7 @@
 /** The same Vietnamese words as they are typed without their marks, which many people do. */
 const unmarked = (words: string): string => words.normalize("NFD").replace(/\p{M}/gu, "").replaceAll("đ", "d");
 const eitherWay = (words: readonly string[]): Set<string> => new Set([...words, ...words.map(unmarked)]);
-const typedEitherWay = (pattern: string): string => `(?:${pattern}|${unmarked(pattern)})`;
+export const typedEitherWay = (pattern: string): string => `(?:${pattern}|${unmarked(pattern)})`;
 
 /** What takes back what was just said, and the small words that come with it. */
 export const TAKES_BACK: ReadonlySet<string> = eitherWay([
@@ -57,7 +57,8 @@ const SLIP = new RegExp(`(?:^| )(?:mean|meant|sorry|actually|rather|oops|nope|mi
 export const saysSlip = (words: readonly string[]): boolean => SLIP.test(words.join(" "));
 
 /** “Nút này không làm gì”: with a part of an app before it in the clause, this tells what is broken. */
-const THING_BEFORE = `(?<!(?:^|${PAUSE}\\s*)(?:(?:cái|các|mấy|những) )?(?:nút|phím|menu|form|link|trang|màn hình|lệnh|hàm|bấm|nhấn)(?: (?!(?:và|nhưng) )[^\\s,;:.!?…—–]+){0,5} (?=không làm gì ))`;
+export const APP_PART = "(?:nút|phím|menu|form|link|trang|màn hình|lệnh|hàm|bấm|nhấn)";
+const THING_BEFORE = `(?<!(?:^|${PAUSE}\\s*)(?:(?:cái|các|mấy|những) )?${APP_PART}(?: (?!(?:và|nhưng) )[^\\s,;:.!?…—–]+){0,5} (?=không làm gì ))`;
 /** Not this one, or no work there. What is said to be broken (“the buttons don't work in Atlas”) is not ruled out. */
 const RULED_OUT = [
   `${EDGE}(?<!why )not(?: (?:the|project|repo|repository))* $`,

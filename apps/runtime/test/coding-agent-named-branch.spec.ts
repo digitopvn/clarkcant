@@ -43,6 +43,8 @@ describe("the branch a person's words name", () => {
     ["sign out is not working on dev, fix it", "dev"],
     ["the app does not build on main, fix it on dev", "dev"],
     ["app không chạy trên main, sửa trên dev", "dev"],
+    ["nút này không làm gì trên dev, giao Claude sửa", "dev"],
+    ["nut dang nhap khong lam gi tren dev", "dev"],
     ["why don't you do it on dev", "dev"],
     ["sao không làm trên dev", "dev"],
   ])("“%s” is %s", (said, branch) => {
@@ -78,6 +80,7 @@ describe("the branch a person's words name", () => {
     ["không làm trên main", true], ["not on main", true], ["đừng làm trên main", true], ["dev instead of main", true], ["không phải main mà là dev", true],
     ["fix it, but don't push to main", false], ["đừng gộp vào main", false], ["don't break main", false], ["fix the main page", false], ["on main", false],
     ["Claude sửa lỗi build không chạy trên nhánh main", false], ["it does not build on main, fix it", false], ["tests don't pass on main, fix them", false],
+    ["nút lưu không làm gì trên main, sửa giúp", false], ["không làm gì trên main", true], ["sửa nút lưu, không làm gì trên main", true],
     ["nhưng không chạy trên main", true], ["we are not working on main", true],
     ["dung lam tren main", true], ["khong lam tren main", true], ["khong phai main ma la dev", true], ["dung nhanh main", false],
   ])("“%s” rules main out as a place to work: %s", (said, out) => {

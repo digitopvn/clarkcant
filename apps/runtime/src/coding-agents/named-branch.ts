@@ -6,7 +6,7 @@
  * target, and two that both could be meant are never chosen between.
  */
 
-import { correctionIn, saysSlip, TAKES_BACK } from "./corrections.ts";
+import { APP_PART, correctionIn, saysSlip, TAKES_BACK, typedEitherWay } from "./corrections.ts";
 
 export type NamedBranch =
   | { kind: "none" }
@@ -67,7 +67,8 @@ const NOT_DONE_THERE = new RegExp("(?:(?:^| )(?<!(?:^| )(?:à|a|ừ|ủa|sao) )k
 const BROKEN_THERE = new RegExp("(?:^| )(?:" +
   "(?:(?:does|did|can|could) not|cannot|(?:they|these|those|[a-z]+s) (?:don['’]?t|do not)) (?:even |really |always )?(?:run|work|build|pass|compile|start|load|show|render|open|deploy)" +
   "|(?<!(?:^| )(?:we|you|i|am) )(?:is|are|was|were) not (?:even |really |always )?(?:running|working|building|passing|compiling|starting|loading|showing|rendering|opening|deploying)" +
-  "|(?<!^|(?:^| )(?:à|a|ừ|ủa|nhưng|mà|và|thì|nhớ|tôi|mình|em|anh) )không (?:còn )?(?:chạy|động|hoạt động|build|pass|lên|hiện))(?: \\S+){0,3}$", "u");
+  "|(?<!^|(?:^| )(?:à|a|ừ|ủa|nhưng|mà|và|thì|nhớ|tôi|mình|em|anh) )không (?:còn )?(?:chạy|động|hoạt động|build|pass|lên|hiện))(?: \\S+){0,3}$" +
+  `|^${typedEitherWay(`(?:(?:cái|các|mấy|những) )?${APP_PART}(?: (?!(?:và|nhưng) )\\S+){0,5} không làm gì`)}$`, "u");
 /** Said of the very name that follows, and of nothing done to it. */
 const NOT_THIS = /(?:^| )(?:not|không phải(?: là)?|khong phai(?: la)?|instead of|thay vì|thay vi|thay cho)$/u;
 /** Work done in a copy never does these to a branch, so ruling them out does not rule out starting from it. */
