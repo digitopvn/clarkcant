@@ -2,8 +2,9 @@
  * The scenarios of the voice-first workspace, UX-01 to UX-20, each have a row in the traceability document, and a row
  * may only say what a test the evidence harness runs can show.
  *
- * Three ways a row can claim too much are refused: quoting a title that is not in the file it names, quoting one that
- * `pnpm evidence run` does not run for that scenario, and saying PASS while something only the owner can run is open.
+ * Four ways a row can claim too much are refused: quoting a title that is not in the file it names, quoting a test that
+ * is switched off, quoting one that `pnpm evidence run` does not run for that scenario, and saying PASS while something
+ * only the owner can run is open.
  */
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -14,9 +15,22 @@ const LEDGER = "docs/conformance-traceability.md";
 const REGISTRY = "tools/evidence/scenarios.ts";
 const STATUSES = ["PASS", "PARTIAL", "BLOCKED", "NOT-IMPLEMENTED"];
 
-/** Whether a spec holds this title as a string of its own, not as words inside a comment or a longer title. */
-function holdsTitle(source, title) {
-  return ['"', "'", "`"].some((quote) => source.includes(`${quote}${title}${quote}`));
+const escaped = (text) => text.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+
+/**
+ * What is wrong with a title as a spec has it, or nothing. It has to be a string of its own, not words inside a comment
+ * or a longer title, and its test has to be one that runs. A title with blanks, such as `stops when ${how}` or
+ * "stops when %s", stands for every title that fills them, as long as most of it is written out.
+ */
+function wrongWithTitle(source, title) {
+  if (['"', "'", "`"].some((quote) => source.includes(`${quote}${title}${quote}`))) {
+    return new RegExp(`\\.(?:skip|fixme|todo)\\(\\s*["'\`]${escaped(title)}["'\`]`).test(source) ? "has switched off" : undefined;
+  }
+  for (const [, template, each] of source.matchAll(/\b(?:it|test)\(\s*`([^`]*\$\{[^`]*)`|\]\)\(\s*"([^"\n]*%s[^"\n]*)"/g)) {
+    const parts = (template ?? each).split(/\$\{[^}]*\}|%s/);
+    if (parts.join("").length * 2 > title.length && new RegExp(`^${parts.map(escaped).join(".+")}$`).test(title)) return undefined;
+  }
+  return "does not have";
 }
 
 /** The titles a row quotes, each with the spec file named before it. */
@@ -58,8 +72,9 @@ export function problemsWithScenarios({ ledger, scenarios, boxes, readSpec }) {
     if (row.status === "PASS" && cited.length === 0) problems.push(`${id} says PASS and quotes no test`);
     if (row.status !== "NOT-IMPLEMENTED" && proofs.length === 0) problems.push(`${id} says ${row.status} and ${REGISTRY} maps no test to it`);
     for (const { file, title } of cited) {
+      const wrong = file === undefined ? undefined : wrongWithTitle(readSpec(file) ?? "", title);
       if (file === undefined) problems.push(`${id} quotes "${title}" without naming the spec it is in`);
-      else if (!holdsTitle(readSpec(file) ?? "", title)) problems.push(`${id} quotes a test that ${file} does not have: "${title}"`);
+      else if (wrong !== undefined) problems.push(`${id} quotes a test that ${file} ${wrong}: "${title}"`);
       else if (!proofs.some((proof) => proof.file === file && proof.titles.includes(title))) {
         problems.push(`${id} quotes a test that \`pnpm evidence run ${id}\` does not run: "${title}"`);
       }
@@ -72,7 +87,8 @@ export function problemsWithScenarios({ ledger, scenarios, boxes, readSpec }) {
       const source = readSpec(file);
       if (source === undefined) problems.push(`${REGISTRY} maps ${id} to ${file}, which does not exist`);
       else for (const title of titles) {
-        if (!holdsTitle(source, title)) problems.push(`${REGISTRY} maps ${id} to a test that ${file} does not have: "${title}"`);
+        const wrong = wrongWithTitle(source, title);
+        if (wrong !== undefined) problems.push(`${REGISTRY} maps ${id} to a test that ${file} ${wrong}: "${title}"`);
       }
     }
   }

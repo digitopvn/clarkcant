@@ -45,8 +45,8 @@ afterEach(async () => {
 });
 
 describe("running a scenario", () => {
-  it("writes that a scenario with no test was not run, and leaves with a failure", () => {
-    const { status, stdout } = spawnSync(process.execPath, ["tools/evidence/cli.ts", "run", "UX-14", "--level", "chromium", "--out", folder], {
+  it("writes that a scenario with no test at a level was not run, and leaves with a failure", () => {
+    const { status, stdout } = spawnSync(process.execPath, ["tools/evidence/cli.ts", "run", "UX-14", "--level", "provider", "--out", folder], {
       cwd: REPO_ROOT, encoding: "utf8",
     });
     expect(status).toBe(1);
@@ -54,7 +54,7 @@ describe("running a scenario", () => {
     const { records } = readRecords(folder);
     expect(records).toHaveLength(1);
     expect(records[0]).toMatchObject({
-      about: "UX-14", level: "chromium", result: "not-run", checks: [],
+      about: "UX-14", level: "provider", result: "not-run", checks: [],
       build: { commit: execFileSync("git", ["rev-parse", "HEAD"], { cwd: REPO_ROOT, encoding: "utf8" }).trim() },
     });
     expect(records[0]!.why).toMatch(/No test is mapped/u);

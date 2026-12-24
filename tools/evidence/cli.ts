@@ -13,10 +13,10 @@ import { GATES, gateById, isGateId } from "./gates.ts";
 import { LEVEL_WORDS } from "./levels.ts";
 import { PLATFORM, platformComplete, platformRecord, runDesktopSmoke } from "./platform.ts";
 import { buildPreviousClient } from "./previous-client.ts";
-import { RecordError, RESULT_WORDS, type EvidenceRecord } from "./record.ts";
+import { RecordError, RESULT_WORDS, resultOf, type EvidenceRecord } from "./record.ts";
 import { RUNNABLE_LEVELS, runScenarios, type RunnableLevel } from "./run-scenarios.ts";
 import { browserName, runSpecs, runUnitSpecs } from "./run-specs.ts";
-import { ALL_SCENARIOS, scenarioById, type Scenario } from "./scenarios.ts";
+import { ALL_SCENARIOS, releaseProofs, scenarioById, type Scenario } from "./scenarios.ts";
 import { EVIDENCE_DIR, buildIdentity, readRecords, thisDevice, writeRecord } from "./store.ts";
 import { readSpeechReports, speechPlay, speechScore, speechScript, type SpeechOptions } from "./speech/commands.ts";
 import { renderSummary } from "./summary.ts";
@@ -37,6 +37,7 @@ const USAGE = `pnpm evidence <command>
                                        --recordings <folder> --url <address> --data-dir <folder> [--set held-out]
   speech score                         count what became of them, group by group
                                        --recordings <folder> [--turns <file>] [--recognizer <id>]...
+  release                              run the release journeys; one that was skipped, or held only on a second try, fails
   previous-client [<git ref>]          build the page of the release before, to open it against this node (origin/main)
   summary                              write the page that shows where everything stands
 
@@ -103,6 +104,12 @@ function named(id: string): Scenario {
   const scenario = scenarioById(id);
   if (scenario === undefined) throw new UsageError(`There is no scenario called ${id}. See: pnpm evidence list`);
   return scenario;
+}
+
+async function release(): Promise<number> {
+  const { checks } = await runSpecs(releaseProofs());
+  for (const { title, outcome } of checks) say(`${{ held: "held", broke: "did not hold", "not-run": "not run" }[outcome]}: ${title}`);
+  return resultOf(checks) === "held" ? 0 : 1;
 }
 
 function report(record: EvidenceRecord, file: string): void {
@@ -216,6 +223,8 @@ async function main(): Promise<number> {
       return run(positionals, values.level, values.out, values["real-recording"]);
     case "gate":
       return gate(positionals[0], values);
+    case "release":
+      return release();
     case "previous-client": {
       const { commit, dist } = buildPreviousClient(positionals[0] ?? "origin/main");
       say(`The page of ${commit.slice(0, 12)} is in ${dist}`);

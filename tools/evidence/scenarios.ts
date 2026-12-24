@@ -5,6 +5,7 @@ import { LEVELS, type Level } from "./levels.ts";
  * The scenarios of the voice-first workspace, and which test exercises each of them today.
  *
  * To add a spec, add one line to its scenario's `proofs`: the level it proves, the file, and the exact titles in it.
+ * A title the spec fills in, such as `stops when ${how}`, is given as the runner prints it.
  * A scenario nobody has written a spec for keeps an empty list. The harness then reports it as "not run", which is
  * what it is.
  *
@@ -56,6 +57,9 @@ export const SCENARIOS: readonly Scenario[] = [
         "a private region fill and its undo stay with one of two identical drafts through setup"),
       chromium("apps/web/e2e/journeys/first-success.spec.ts",
         "a new profile reaches its first real answer, timed apart from the sample"),
+      chromium("apps/web/e2e/orb-quiet.spec.ts",
+        "a microphone that is not allowed is said with one next step on the Orb, and typing goes on",
+        "without a voice provider the Orb says so, asks for the key there, and typing goes on"),
     ],
     openGates: ["people", "windows"],
   },
@@ -68,6 +72,9 @@ export const SCENARIOS: readonly Scenario[] = [
         "quiet replies keep the microphone and transcript live across an explicit reopen"),
       chromium("apps/web/e2e/desktop-window-controls.spec.ts",
         "native compact and Orb changes preserve one muted voice session and End keeps it closed"),
+      chromium("apps/web/e2e/orb-quiet.spec.ts",
+        "switching Clark's voice off stops it at once, keeps the captions and the choices, and leaves the microphone alone",
+        "a hidden window stops listening, playing and moving, and coming back turns the microphone on for nobody"),
     ],
     openGates: ["displays"],
   },
@@ -79,6 +86,11 @@ export const SCENARIOS: readonly Scenario[] = [
       fixture("apps/runtime/test/spoken-symbol-turn.spec.ts",
         "asks about dev after a spoken correction, keeps the source sentence and records just one choice",
         "reads only the case differences, requires a whole number and never sends paths to the reader"),
+      fixture("apps/runtime/test/coding-agent-targets.spec.ts",
+        "is the only thing asked when the request was spoken, and the answer starts one run on that branch",
+        "starts nothing once the branch has moved, the answer is nobody's, or the node has restarted"),
+      fixture("apps/runtime/test/coding-agent-named-branch.spec.ts",
+        "tells a branch that is asked for from one that is ruled out"),
       chromium("apps/web/e2e/voice-widget-action.spec.ts",
         "a spoken correction changes the period only to the final choice"),
     ],
@@ -89,6 +101,13 @@ export const SCENARIOS: readonly Scenario[] = [
     title: "Moving target",
     issues: [788],
     proofs: [
+      fixture("apps/runtime/test/voice-turn-scene.spec.ts",
+        "means what stood there when it began, whatever stands there by the time the words are known",
+        "asks once about one that was removed while they spoke, and finishes with the answer"),
+      fixture("apps/runtime/test/scene-grounding.spec.ts",
+        "asks once about one that is gone, never takes what stands in its place, and finishes with the answer"),
+      chromium("apps/web/e2e/canvas-pointing.spec.ts",
+        "the one on the left is the one that stood there when the sentence began"),
       chromium("apps/web/e2e/voice-widget-action.spec.ts",
         "switching overviews mid-sentence skips the action until the person asks again"),
     ],
@@ -104,6 +123,9 @@ export const SCENARIOS: readonly Scenario[] = [
         "reaches both live Pi edits through a separate host emergency stop"),
       fixture("apps/runtime/test/coding-agents.spec.ts",
         "gives each its own copy, and stopping one leaves the other working"),
+      fixture("apps/runtime/test/coding-agent-stop-choice.spec.ts",
+        "asks which one is meant by “Dừng lại” when spoken, and stops only the one chosen",
+        "takes the agent's name as the spoken answer, and nothing when that name still fits two"),
     ],
     openGates: ["real-speech", "live-agents"],
   },
@@ -182,6 +204,8 @@ export const SCENARIOS: readonly Scenario[] = [
         "merges the note, keeps both titles, and settles them once without repeating anything"),
       chromium("apps/web/e2e/canvas.spec.ts",
         "two edits that met are both kept in words, and the keyboard comes back when the question closes"),
+      chromium("apps/web/e2e/phone-tablet.spec.ts",
+        "a note written on the tablet while away joins a change made on the desktop, and two titles are both kept until one is chosen, once"),
     ],
     openGates: ["phone-and-tablet"],
   },
@@ -214,7 +238,12 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "UX-14",
     title: "Phone during a desktop run",
     issues: [794],
-    proofs: [],
+    proofs: [
+      chromium("apps/web/e2e/phone-tablet.spec.ts",
+        "work given out on the desktop is followed on the phone, noted on the tablet and taken up again as it was left",
+        "a running task opened on the phone starts neither microphone nor speech, and taking the talk over is asked for and told",
+        "a question the phone does not have in full cannot be approved there, says why, and can be where it is whole"),
+    ],
     openGates: ["phone-and-tablet"],
   },
   {
@@ -254,6 +283,14 @@ export const SCENARIOS: readonly Scenario[] = [
         "speaking about four screenshots stores the corrected order once and preserves the draft"),
       chromium("apps/web/e2e/desktop-context.spec.ts",
         "the summon key brings in the selection, and it reaches the message only when it is attached"),
+      chromium("apps/web/e2e/orb-readme.spec.ts",
+        "four screenshots selected on the desktop and one sentence become a README preview, with the chat closed",
+        "four pictures dropped on the Orb in a browser become the same README preview",
+        "four pictures pasted on the Orb become the same README preview, and the clipboard is never read",
+        "the newest pictures of the approved screenshots folder become the same README preview, with the keyboard alone"),
+      chromium("apps/web/e2e/orb-tray.spec.ts",
+        "what was selected is on the Orb with its count and source, and one press and one sentence send it",
+        "taking one out, pinning and clearing come to the same tray by voice, by keyboard and by pointer"),
       liveVoice("four spoken image references keep the selected order through storage and reload", "CC_LIVE_SCREENSHOTS"),
     ],
     openGates: ["real-speech", "windows", "macos"],
@@ -265,8 +302,18 @@ export const SCENARIOS: readonly Scenario[] = [
     proofs: [
       fixture("apps/runtime/test/voice-attachment-picks.spec.ts",
         "rejects a correction older than the previous press even with consecutive sequence numbers"),
+      fixture("apps/runtime/test/voice-turn-scene.spec.ts",
+        "joins presses on two things, though the pointer ends over a third and the words come late",
+        "asks instead of guessing when a press has no time",
+        "asks instead of guessing when a press arrives after one pressed later",
+        "never joins a press or a screen that belongs to another window"),
+      fixture("apps/runtime/test/coding-agent-pointing.spec.ts",
+        "a picture goes along as the one input of one run when it was spoken",
+        "belongs to the one message it was said with, and to nothing the person did not choose"),
       chromium("apps/web/e2e/attachments.spec.ts",
         "choosing files while speaking keeps only the corrected picks when the pointer finishes elsewhere"),
+      chromium("apps/web/e2e/canvas-pointing.spec.ts",
+        "two things pressed while speaking are the two that are meant, wherever the pointer comes to rest"),
       liveVoice("two picks while speaking keep gesture order after the pointer moves away", "CC_LIVE_SCREENSHOTS", "CC_LIVE_PICKS"),
     ],
     openGates: ["real-speech"],
@@ -275,7 +322,18 @@ export const SCENARIOS: readonly Scenario[] = [
     id: "UX-19",
     title: "Numbered range without hands",
     issues: [798, 787],
-    proofs: [],
+    proofs: [
+      fixture("apps/runtime/test/lens-turn.spec.ts",
+        "refuses a number that is not there or was said twice, and says what there is",
+        "never counts a number whose thing is gone, and says so instead of taking the next one"),
+      fixture("apps/runtime/test/voice-turn-scene.spec.ts",
+        "means the numbers that were up as it began, though others are put up while they speak"),
+      chromium("apps/web/e2e/lens.spec.ts",
+        "typed: numbers go up, exactly those that were said are chosen, and only what is asked for next is done",
+        "a number stays with its thing, goes when that goes, and never comes to mean another",
+        "spoken: choosing, refining, going back and putting the numbers away",
+        "by keyboard alone, as one list that is read out in order"),
+    ],
     openGates: ["people"],
     note: "Holds back only the optional numbered lens.",
   },
@@ -286,6 +344,13 @@ export const SCENARIOS: readonly Scenario[] = [
     proofs: [
       fixture("apps/runtime/test/readme-images-tool.spec.ts",
         "allows only a person to undo the reviewed draft once after restart, even with concurrent requests"),
+      fixture("apps/runtime/test/readme-from-browser.spec.ts",
+        "takes, reviews, drafts, previews and undoes them for two unrelated products",
+        "waits with its reason and the two ways on, and is never counted as captured"),
+      fixture("apps/runtime/test/readme-rerun.spec.ts",
+        "adds only the missing image to the one section, and Undo takes back only that one"),
+      fixture("apps/runtime/test/browser-node-shots.spec.ts",
+        "are masked where they were taken, and only the ones the person kept travel"),
       chromium("packs/browser-playwright/test/protected-document.spec.ts",
         "keeps the account covered across crop, mask, Undo and the final reviewed README image"),
     ],
@@ -341,9 +406,12 @@ export const RELEASE_BOXES: readonly Scenario[] = [
       chromium("apps/web/e2e/journeys/release.spec.ts",
         "with the workspace turned off, the same requests through chat leave the same history, draft, pin and counts"),
       chromium("apps/web/e2e/journeys/previous-client.spec.ts",
-        "the page of the release before carries on a conversation on this node, and says so where it cannot sign in"),
+        "the page of the release before carries on a conversation on this node, and with a sign-in link says it is not connected, not which side is older"),
+      chromium("apps/web/e2e/signed-in-browsers.spec.ts",
+        "a page and a node that do not speak the same version say which one to bring up to date"),
     ],
     openGates: ["people", "real-speech"],
+    note: "The page built from main does not say that it is the older side when a sign-in link is opened in it. A page of this build does.",
   },
 ];
 
@@ -352,6 +420,11 @@ export const ALL_SCENARIOS: readonly Scenario[] = [...SCENARIOS, ...RELEASE_BOXE
 export function scenarioById(id: string): Scenario | undefined {
   return ALL_SCENARIOS.find((scenario) => scenario.id === id.toUpperCase());
 }
+
+/** The journeys that join several scenarios. `pnpm test:release-783` runs them, and one that is skipped fails it. */
+export const RELEASE_JOURNEYS = "apps/web/e2e/journeys/";
+export const releaseProofs = (): Proof[] =>
+  ALL_SCENARIOS.flatMap(({ proofs }) => proofs).filter(({ file }) => file.startsWith(RELEASE_JOURNEYS));
 
 /** The scenarios and release boxes that wait for this gate. */
 export function heldBackBy(gate: GateId): Scenario[] {
