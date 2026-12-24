@@ -357,8 +357,8 @@ an export needs, so none of them reads the canvas's markup:
 **Code from an editor.** With the kind `code-symbol`, `resourceId` is the project's id and `symbol` is
 `{ path, name, lines: [first, last] }`: a file inside that project, what the code is called there, and at most 2,000
 lines counted from 1. `revision` is required, because a line number means nothing without the version it was counted in:
-`sha256:` with the digest of exactly those lines as UTF-8, joined by a line feed and without one at the end, or `commit:`
-with a whole commit id. The node reads the file itself, each time. The project has to be in a folder the person allows,
+`sha256:` with the digest of exactly those lines as UTF-8, joined by a line feed and without one at the end, and without
+the byte order mark that a file can start with, or `commit:` with a whole commit id. The node reads the file itself, each time. The project has to be in a folder the person allows,
 and the file inside the project once links are followed. A change elsewhere in the file leaves the reference as it was.
 When its own lines changed or moved it is `REFERENCE_STALE`, also when it is being made; a commit this repository does not
 have is `REFERENCE_GONE`.
