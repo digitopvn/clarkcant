@@ -118,6 +118,19 @@ describe("a numbered website correction", () => {
     }
   });
 
+  it("reads the same choice in the words people use for it", () => {
+    for (const text of ["chụp lại tấm đầu tiên", "chup lai anh so 1", "Chụp lại cái ảnh số 1 giùm mình nha", "Can you retake the first one?", "redo the first picture"]) {
+      expect(websiteRetakeIntent(text), text).toEqual({ index: 0, withoutSidebar: false });
+    }
+    for (const text of ["chụp lại ảnh 2 đi", "chụp lại tấm cuối", "Chụp lại bức thứ hai đi nhé", "redo the second one", "retake the last photo please"]) {
+      expect(websiteRetakeIntent(text), text).toEqual({ index: 1, withoutSidebar: false });
+    }
+    expect(websiteRetakeIntent("chụp lại ảnh 1 không có thanh bên")).toEqual({ index: 0, withoutSidebar: true });
+    for (const text of ["redo the header", "redo the second paragraph", "chup lai trang chu cua Atlas", "chụp lại tấm cho Atlas"]) {
+      expect(typeof websiteRetakeIntent(text), text).not.toBe("object");
+    }
+  });
+
   it.each([
     ["Chụp lại số 2, chỉ lấy biểu đồ, bỏ sidebar", 1, true],
     ["Retake screenshot 2, only the chart, without the sidebar.", 1, true],

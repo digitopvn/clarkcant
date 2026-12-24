@@ -3,7 +3,7 @@
 const destination = /^(?:https?:\/\/[\w.-]+(?::\d{1,5})?(?:[/?#][^\s"'<>\\]*)?|[\p{L}\p{M}\p{N}_./ %()+@~#-]+)$/iu;
 const alt = /^[^<>]*$/;
 const width = /^[1-9]\d{0,3}$/;
-const label = /^[\p{L}\p{M}\p{N}\p{Sc}\p{Extended_Pictographic}\p{Regional_Indicator}\u200d\ufe0f \t.,;!?|…’'"“”()&:+/%•·→–—-]+$/u;
+const label = /^(?:\u200d|\ufe0f|[\p{L}\p{M}\p{N}\p{Sc}\p{Extended_Pictographic}\p{Regional_Indicator} \t.,;!?|…’'"“”()&:+/%•·→–—-])+$/u;
 const size = /^(?:\d{1,4}(?:px)?|\d{1,3}%)$/;
 const place = /^[\w-]{1,100}$/;
 const maxBlockLength = 16_384;
