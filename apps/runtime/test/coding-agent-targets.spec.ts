@@ -232,7 +232,8 @@ describe.skipIf(process.platform === "win32")("what a person attached for an age
     const checkout = node.worktree(taskId) ?? "";
     expect(readdirSync(checkout).filter((name) => name.startsWith(".clark"))).toEqual([]);
     expect(git(checkout, "status", "--porcelain")).toBe("?? a.txt");
-    expect(node.said()).not.toContain("clark-inputs");
+    // The words it was given are quoted back, and here they hold the folder's name. Nothing else that is said does.
+    expect(node.said().replaceAll(/"\[\[run .*?…"/gu, "")).not.toContain("clark-inputs");
     expect(node.task(taskId)?.state).toBe("succeeded");
   });
 
