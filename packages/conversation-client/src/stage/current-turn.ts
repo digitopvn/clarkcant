@@ -1,4 +1,4 @@
-/** Which stored messages the stage shows with the chat closed: the current turn, and anything a person is using. */
+/** Which stored messages the stage shows with the chat closed: the current turn, and anything a person is using or owes an answer to. */
 
 /**
  * Whether a person sent this message. The node writes one itself to carry a turn on after an approval, and that is
@@ -23,4 +23,29 @@ export function arrivedAfter(messages: readonly { readonly messageId: string }[]
   if (seenTail === undefined) return [];
   const at = messages.findLastIndex((message) => message.messageId === seenTail);
   return at < 0 ? [] : messages.slice(at + 1).map((message) => message.messageId);
+}
+
+/**
+ * The messages holding a question or an approval the person has not answered. A later message does not answer it, so it
+ * stays in view from whichever turn asked. A stored card never changes: what closed it is the node's own record, which
+ * the caller reads from the conversation, or the time it named having passed.
+ */
+export function waitingOnPerson(
+  messages: readonly { readonly messageId: string; readonly blocks: readonly Record<string, unknown>[] }[],
+  closed: { readonly answeredQuestions?: readonly string[] | undefined; readonly decidedApprovals?: readonly string[] | undefined },
+  now: number,
+): ReadonlySet<string> {
+  const waiting = new Set<string>();
+  const open = (block: Record<string, unknown>): boolean => {
+    if (typeof block.expiresAt === "string" && Date.parse(block.expiresAt) <= now) return false;
+    if (block.type === "question-card") {
+      return block.status === "waiting" && typeof block.questionId === "string" && closed.answeredQuestions?.includes(block.questionId) !== true;
+    }
+    if (block.type === "approval-card") {
+      return block.decision === "pending" && typeof block.approvalId === "string" && closed.decidedApprovals?.includes(block.approvalId) !== true;
+    }
+    return false;
+  };
+  for (const message of messages) if (message.blocks.some(open)) waiting.add(message.messageId);
+  return waiting;
 }

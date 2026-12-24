@@ -2,7 +2,8 @@
  * The transcript, as much of it as the layout shows: all of it in the classic layout and in the stage's chat drawer, and
  * the current turn on the stage with the drawer closed.
  *
- * It is the same transcript either way, so results are the same blocks, widgets and actions in both. On a window wide
+ * With the drawer closed it also keeps what the person is watching or working in, and a question or an approval still
+ * waiting for them. It is the same transcript either way, so results are the same blocks, widgets and actions in both. On a window wide
  * enough the stage draws a turn's cards itself, and its steps as chips; the transcript leaves those places empty.
  */
 import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from "react";
@@ -10,7 +11,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactElement } from 
 import { readableInstant } from "../blocks.tsx";
 import { useLocale, useT } from "../i18n/locale-context.tsx";
 import { VirtualTranscript, type VirtualTranscriptProps } from "../VirtualTranscript.tsx";
-import { arrivedAfter, currentTurnStart } from "./current-turn.ts";
+import { arrivedAfter, currentTurnStart, waitingOnPerson } from "./current-turn.ts";
 import { dayStarts } from "./day-labels.ts";
 import { useStageView } from "./shell-store.ts";
 import { useStageSlots, wasSpoken } from "./stage-presence.ts";
@@ -149,13 +150,16 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
 
   const start = currentTurnStart(messages, props.undoIndex, pending);
   const [from, to] = view.chatOpen ? newestResultRange(messages) : [start, messages.length];
+  const waiting = waitingOnPerson(messages, props.blockActions, Date.now());
   // What is being watched, heard or worked in stays where it is: a card stays a card, and a row stays a row.
   const inCard = (id: string): boolean => playingOnStage.has(id) || (embed?.onCard === true && embed.messageId === id);
   const inRow = (id: string): boolean => playing.has(id) || (embed?.onCard === false && embed.messageId === id);
   const results: StageResult<Message>[] =
     view.lift && slots !== undefined
       ? messages.flatMap((message, index) =>
-          inCard(message.messageId) || (index >= from && index < to && !inRow(message.messageId)) ? resultsIn(messages, index, index + 1) : [],
+          inCard(message.messageId) || (((index >= from && index < to) || waiting.has(message.messageId)) && !inRow(message.messageId))
+            ? resultsIn(messages, index, index + 1)
+            : [],
         )
       : [];
   results.forEach((result, index) => {
@@ -174,7 +178,11 @@ export function StageTranscript({ pending, ...props }: VirtualTranscriptProps & 
     return next;
   };
 
-  const rows = messages.map(trim).filter((message, index) => view.chatOpen || index >= start || inRow(message.messageId));
+  // A waiting card drawn beside the Orb needs no row of its own; the rest of its message is in the drawer.
+  const lifted = new Set(results.map((result) => result.message.messageId));
+  const rows = messages
+    .map(trim)
+    .filter((message, index) => view.chatOpen || index >= start || inRow(message.messageId) || (waiting.has(message.messageId) && !lifted.has(message.messageId)));
   const undone = messages[props.undoIndex];
   const undoneAt = undone === undefined ? props.undoIndex : rows.findIndex((message) => message.messageId === undone.messageId);
   return (

@@ -295,3 +295,26 @@ test.describe("on a phone", () => {
     await expect(page.locator("[data-stage-chat-toggle]")).toHaveAccessibleName("Chat");
   });
 });
+
+for (const [where, size] of [["a card beside the Orb", { width: 1440, height: 900 }], ["a row of the transcript", { width: 1000, height: 800 }]] as const) {
+  test(`a question still waiting from an earlier turn stays on the stage as ${where}`, async ({ page, request }) => {
+    await page.setViewportSize(size);
+    await chooseLayout(request, "stage");
+    await openApp(page);
+    await say(page, "hỏi tôi");
+    const question = page.locator("[data-question-kind='single-choice']");
+    await expect(question).toBeVisible({ timeout: 20_000 });
+    await say(page, MESSAGE);
+    await expect(page.locator('[data-role="user"]')).toContainText(MESSAGE, { timeout: 15_000 });
+    await expect(page.locator('[data-role="assistant"]').last()).toContainText(FIXTURE_REPLY, { timeout: 20_000 });
+
+    await expect(question).toBeVisible();
+    await expect(page.locator("[data-stage-result] [data-question-kind]")).toHaveCount(where === "a card beside the Orb" ? 1 : 0);
+    await question.getByRole("button", { name: /Dự án hiện tại/ }).click();
+    // Answered, it is history again: the next turn's stage does not keep it.
+    await expect(page.locator("[data-question-kind][data-answered='false']")).toHaveCount(0, { timeout: 15_000 });
+    await say(page, `${MESSAGE} nữa`);
+    await expect(page.locator('[data-role="user"]')).toContainText("nữa", { timeout: 15_000 });
+    await expect(question).toHaveCount(0);
+  });
+}
