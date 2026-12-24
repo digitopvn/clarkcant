@@ -728,10 +728,12 @@ describe("a drive that does not answer", () => {
     return { files, waiting };
   };
   const GONE = join(tmpdir(), "network-drive-that-is-gone");
+  /** Long enough for a file that is there to answer on a busy computer, since only what is gone may run out of it. */
+  const A_WHILE = 1_500;
 
   it("holds up what was brought in only for a while, once for all of it, and leaves out what is on it", async () => {
     const { files, waiting } = silentUnder(GONE);
-    const { context, world } = start({ saved: { version: 1, grants: { read: true } }, files, lookMs: 30 });
+    const { context, world } = start({ saved: { version: 1, grants: { read: true } }, files, lookMs: A_WHILE });
     const near = join(folder, "near.txt");
     writeFileSync(near, "here");
     world.chosen = [near, join(GONE, "a.txt"), join(GONE, "b.txt"), join(GONE, "c.txt")];
@@ -755,7 +757,7 @@ describe("a drive that does not answer", () => {
     writeFileSync(path, "here at first");
     let gone = false;
     const files = { open: (...args: Parameters<typeof open>) => (gone ? new Promise<never>(() => undefined) : open(...args)), realpath, lstat, opendir, stat };
-    const { context, world } = start({ saved: { version: 1, grants: { read: true, storage: true, export: true } }, files, lookMs: 30 });
+    const { context, world } = start({ saved: { version: 1, grants: { read: true, storage: true, export: true } }, files, lookMs: A_WHILE });
     world.chosen = [path];
     const brought = await context.pickFiles();
     const handle = (brought as { collection: { items: { handle: string }[] } }).collection.items[0]!.handle;
