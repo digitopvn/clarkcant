@@ -338,8 +338,9 @@ nothing and stops, and going back means restoring the backup made before the upd
 on, the first that writes it down: a version of Clark from before that does not know the record, so go back to one only
 with the backup.
 
-This is the only update path today. Clark has no self-updater, no installer and no stable release yet. `dev` publishes
-betas as source: check out their tag to run one ([source betas](releases.md#source-betas)). Versioning, the channels and
+This is the only update path today. Clark has no self-updater, no packaged app and no stable release yet. `dev` publishes
+betas as source: check out their tag to run one, and the next tag instead of `git pull` to update it
+([source betas](releases.md#source-betas)). Versioning, the channels and
 the planned signed releases are described in [releases](releases.md). To see what the
 installed version changed, ask Clark "what's new?", type `/changelog`, or open Settings → Experience → Version & what's
 new. Onboarding rebuilds the notes of every published release this checkout's tags reach, so running it after

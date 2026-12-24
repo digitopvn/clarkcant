@@ -7,7 +7,7 @@
  * keeps it. Commit messages and notes travel as data (standard input), never through a shell.
  *
  * It publishes a beta and nothing else: a stable plan, another branch or another kind of run is refused. A beta is
- * source only, so the release says so and lists no installer, checksum or feed.
+ * source only, so the release says so and lists no packaged app, checksum or feed.
  *
  * The tag is created through GitHub's API and not pushed. A job token can never have the `workflows` permission, and
  * GitHub has refused tags pushed with one when the commit's workflow files differ from the current ones
@@ -178,7 +178,7 @@ export function releaseBody(record, { sourceVersion }) {
   const tag = tagOf(record.version);
   const installation = `${CANONICAL_REPOSITORY}/blob/${tag}/docs/installation.md`;
   return [
-    "**This is a source beta.** There is no installer, no package and no automatic update for it. You run it from a git " +
+    "**This is a source beta.** There is no packaged app to download, and it does not update itself. You run it from a git " +
       `checkout, as described in [Installation](${installation}).`,
     "",
     "With no checkout yet:",
@@ -197,6 +197,9 @@ export function releaseBody(record, { sourceVersion }) {
     "node tools/setup.mjs",
     "```",
     "",
+    "`git pull` stops in a checkout of a tag. To update, run these last commands with the tag of a newer beta. To go back to an " +
+      "older version, you may need the backup.",
+    "",
     `Clark then still calls itself ${sourceVersion} (source), because a checkout keeps the version of its source tree. ` +
       `After onboarding outside Docker, its changelog lists ${record.version}. The source archives GitHub adds below hold ` +
       "no git history, so use a checkout.",
@@ -208,7 +211,19 @@ export function releaseBody(record, { sourceVersion }) {
 /** Create the prerelease when it is missing; returns its address and whether this run created it. */
 function ensurePrerelease(gh, { repository, record, sourceVersion }) {
   const tag = tagOf(record.version);
-  const existing = gh(["--paginate", "--slurp", `repos/${repository}/releases?per_page=100`])
+  // The tag is public by now. A reader told only that GitHub refused could delete it, and free its version for another commit.
+  const ask = (args, input) => {
+    try {
+      return gh(args, input);
+    } catch (error) {
+      throw new Error(
+        `${tag} is on commit ${record.commitRange.to}, but its prerelease could not be confirmed or created: ` +
+          `${error instanceof Error ? error.message : String(error)}. Keep the tag and re-run the failed job`,
+        { cause: error },
+      );
+    }
+  };
+  const existing = ask(["--paginate", "--slurp", `repos/${repository}/releases?per_page=100`])
     .flat()
     .find((release) => release.tag_name === tag);
   if (existing !== undefined) {
@@ -216,7 +231,7 @@ function ensurePrerelease(gh, { repository, record, sourceVersion }) {
     if (!existing.prerelease) throw new Error(`the release for ${tag} is not marked as a prerelease; someone changed it, so it is left as it is`);
     return { url: existing.html_url, created: false };
   }
-  const created = gh(["--method", "POST", `repos/${repository}/releases`, "--input", "-"], {
+  const created = ask(["--method", "POST", `repos/${repository}/releases`, "--input", "-"], {
     // No `target_commitish`: the tag exists, and naming a commit that changed workflow files asks for a permission a
     // job token cannot have.
     tag_name: tag,

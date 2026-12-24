@@ -191,7 +191,11 @@ test("a planned beta becomes an annotated tag on the planned commit, then a prer
 
 test("the release says it is a source beta, how to run it, and which version a checkout reports", () => {
   const body = releaseBody({ version: "0.3.0-beta.1", notes: "## notes" }, { sourceVersion: "0.2.1" });
-  assert.match(body, /^\*\*This is a source beta\.\*\* There is no installer, no package and no automatic update/);
+  assert.match(body, /^\*\*This is a source beta\.\*\* There is no packaged app to download, and it does not update itself/);
+  // The installation page it links to has a one-command installer, which clones the source.
+  assert.doesNotMatch(body, /no installer/);
+  // `git pull` stops in a checkout of a tag, and that is the update command the installation page gives.
+  assert.match(body, /`git pull` stops in a checkout of a tag/);
   assert.match(
     body,
     /git clone --filter=blob:none --branch v0\.3\.0-beta\.1 https:\/\/github\.com\/digitopvn\/clarkcant\ncd clarkcant\nnode tools\/setup\.mjs/,
@@ -314,7 +318,11 @@ test("a run that stopped after the tag is completed by the next one", () => {
   const commit = push(repo, "feat(web): a changelog card");
   const plan = planOf(checkout(repo, commit));
   hub.down = "releases";
-  assert.throws(() => publish(repo, hub, plan, commit), /HTTP 502/);
+  // The tag is public by then, so the reason says that and what to do, not only that GitHub refused.
+  assert.throws(
+    () => publish(repo, hub, plan, commit),
+    new RegExp(`v0\\.3\\.0-beta\\.1 is on commit ${commit}, but its prerelease could not be confirmed or created: .*HTTP 502.*Keep the tag and re-run the failed job`),
+  );
   assert.equal(commitOf(repo, BETA_1), commit);
 
   hub.down = undefined;

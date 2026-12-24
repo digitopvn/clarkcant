@@ -4,7 +4,7 @@
 
 How ClarkCant versions, plans, publishes and describes a release. This page covers the release contract (#508, step 0),
 the release workflow, source betas, and the changelog capability. **Only `dev` publishes, and only
-[source betas](#source-betas): a tag and its notes, with no installer.** Stable releases, packaging, signing and the
+[source betas](#source-betas): a tag and its notes, with no packaged app.** Stable releases, packaging, signing and the
 self-updater are later steps, listed under [Not built yet](#not-built-yet).
 
 The machine-owned sources are authoritative where this page summarises them:
@@ -158,7 +158,7 @@ node tools/release/plan.mjs --out release-plan   # needs the baseline tag
 ## Source betas
 
 A source beta is an annotated tag `v<version>-beta.N` and a GitHub prerelease with the generated notes. It has no
-installer, package, checksum or update feed, and its text says so. It is never marked as the latest release.
+packaged app, checksum or update feed, and its text says so. It is never marked as the latest release.
 
 `publish.mjs` tags exactly the commit that was planned and checked, then creates the prerelease. Before it acts, it holds
 `plan.json` to its contract and reads the tags and `dev` from GitHub again:
@@ -185,7 +185,8 @@ node tools/setup.mjs
 
 In an existing checkout, [back up](installation.md#backing-up-and-restoring) first, then `git fetch --tags origin`,
 `git checkout <tag>` and `node tools/setup.mjs`. Replace the tag with one from the
-[releases page](https://github.com/digitopvn/clarkcant/releases). The checkout keeps the version of its source tree and
+[releases page](https://github.com/digitopvn/clarkcant/releases). `git pull` stops in a checkout of a tag, so the same
+three commands with a newer tag are also how to update. The checkout keeps the version of its source tree and
 the `source` channel; its changelog lists the beta ([the changelog in Clark](#the-changelog-in-clark)).
 
 ## Before the first release
