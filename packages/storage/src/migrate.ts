@@ -2443,6 +2443,48 @@ export const MIGRATIONS: readonly Migration[] = [
       `);
     },
   },
+  {
+    version: 58,
+    name: "coding_agent_activity",
+    // An older build reads neither table, and what it deletes of a run goes with the run through the trigger.
+    reversible: true,
+    up(db) {
+      db.exec(`
+        -- What a coding agent's run reported as it went: its messages and tool calls, one row each, redacted and bounded
+        -- before they are written. An entry that changes keeps its position and takes a new seq, which a reader's cursor
+        -- follows.
+        CREATE TABLE coding_agent_activity (
+          run_id    TEXT NOT NULL,
+          entry_id  TEXT NOT NULL,
+          position  INTEGER NOT NULL,
+          seq       INTEGER NOT NULL,
+          kind      TEXT NOT NULL CHECK (kind IN ('message','tool')),
+          document  TEXT NOT NULL,
+          PRIMARY KEY (run_id, entry_id)
+        ) WITHOUT ROWID;
+        CREATE INDEX idx_coding_agent_activity_seq ON coding_agent_activity(run_id, seq);
+        CREATE INDEX idx_coding_agent_activity_kind ON coding_agent_activity(run_id, kind, position);
+
+        -- The counters of one run's activity, the agent's list of steps as last reported, and the changed files as the
+        -- node last read them from the run's copy.
+        CREATE TABLE coding_agent_progress (
+          run_id    TEXT PRIMARY KEY,
+          seq       INTEGER NOT NULL DEFAULT 0,
+          position  INTEGER NOT NULL DEFAULT 0,
+          dropped   INTEGER NOT NULL DEFAULT 0,
+          plan      TEXT,
+          changes   TEXT
+        );
+
+        -- Whatever removes a run, a deleted conversation included, removes what it reported. A later step that makes
+        -- coding_agent_runs again has to make this trigger again with it.
+        CREATE TRIGGER coding_agent_activity_goes_with_its_run AFTER DELETE ON coding_agent_runs BEGIN
+          DELETE FROM coding_agent_activity WHERE run_id = old.run_id;
+          DELETE FROM coding_agent_progress WHERE run_id = old.run_id;
+        END;
+      `);
+    },
+  },
 ];
 
 function readAll<T>(db: Database, sql: string): T[] {

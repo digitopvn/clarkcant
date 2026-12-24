@@ -18,6 +18,7 @@ export * from "./readme-gallery-lines.ts";
 export * from "./package-instructions.ts";
 export * from "./themes.ts";
 export * from "./preferences.ts";
+export * from "./coding-agent-activity.ts";
 export * from "./coding-agent-changes.ts";
 export * from "./coding-agents.ts";
 export * from "./decision-provider.ts";
