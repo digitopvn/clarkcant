@@ -1215,7 +1215,8 @@ benchmark comparison it was asked for), `show_view` takes them in `data`, under 
 - The node keeps each named set as a dataset the person owns, labelled **saved data** (`cached`): never live, never
   sample. Every `datasetRef` in the props that uses the name, at any depth, is pointed at it before the view is built.
 - At most 8 names, 500 rows and 32 fields each. A value is text (up to 500 characters), a finite number, true/false
-  or null; a number written as text (`"12%"`) stays text. `columns` may list fields in display order; one no row has is
+  or null; a number written as text (`"12%"`) stays text. A whole number with more digits than a number keeps exactly,
+  such as an account number, is asked for as text. `columns` may list fields in display order; one no row has is
   refused, and so is a field named `__proto__`. Anything that does not fit is refused whole, with the reason, and
   nothing is built.
 - With `props.layout`, put the rows in the same call's top-level `data`. Every table, bar, line and donut

@@ -1218,7 +1218,8 @@ benchmark được yêu cầu), `show_view` nhận chúng trong `data`, dưới 
   bao giờ là dữ liệu trực tiếp, cũng không phải dữ liệu mẫu. Mọi `datasetRef` trong props dùng cái tên đó, ở bất kỳ độ
   sâu nào, được trỏ tới dataset này trước khi view được dựng.
 - Tối đa 8 tên, mỗi tên 500 hàng và 32 trường. Một giá trị là chữ (tối đa 500 ký tự), số hữu hạn, true/false hoặc null;
-  số viết dưới dạng chữ (`"12%"`) vẫn là chữ. `columns` có thể liệt kê các trường theo thứ tự hiển thị; trường không hàng
+  số viết dưới dạng chữ (`"12%"`) vẫn là chữ. Số nguyên có nhiều chữ số hơn mức một số giữ được chính xác, chẳng hạn số
+  tài khoản, phải được đưa vào dưới dạng chữ. `columns` có thể liệt kê các trường theo thứ tự hiển thị; trường không hàng
   nào có sẽ bị từ chối, trường tên `__proto__` cũng vậy. Thứ gì không vừa đều bị từ chối toàn bộ, kèm lý do, và không
   view nào được dựng.
 - Khi dùng `props.layout`, đặt các hàng trong `data` ở cấp ngoài cùng của cùng lần gọi. Mỗi bảng, biểu đồ cột,

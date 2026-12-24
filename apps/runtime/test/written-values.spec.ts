@@ -57,8 +57,16 @@ describe("finding a value in somebody's own words", () => {
     ["2 triệu 50 nghìn", 2_500_000],
     ["1 tỷ 50 triệu", 1_500_000_000],
     ["tổng 1.500.000.000 đồng", 1_500_000_001],
+    // Read as a number, both of these would be another one.
+    ["mã đơn 9007199254740993", 9_007_199_254_740_992],
+    ["mã đơn 12345678901234567890", 12_345_678_901_234_567_000],
   ])("does not read “%s” as holding %d", (text, value) => {
     expect(holds(text, value)).toBe(false);
+  });
+
+  it("finds a number too long to be held exactly by the digits it was written with", () => {
+    expect(holds("mã đơn 12345678901234567890", "12345678901234567890")).toBe(true);
+    expect(holds("mã đơn 12345678901234567890", "12345678901234567000")).toBe(false);
   });
 
   it("takes a name when it was said as a name, with or without tone marks", () => {

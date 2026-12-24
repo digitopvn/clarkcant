@@ -196,7 +196,8 @@ Ghi rõ phần nào của §4 đã có trong repo và phần nào còn là thi�
   tin đăng nhập; tối đa năm dòng mẫu ở lại node này khi người dùng tự chọn, và không bao giờ vào tệp hay biến thể.
   - Mở với dữ liệu khác thì thấy cột nào vào chỗ nào, kèm giá trị ví dụ, trước khi có gì được mở. Cột ở tiền tệ hay đơn vị
     khác, hai cột hợp như nhau, ngày hoặc dấu thập phân đọc được hai cách và ô bắt buộc bị trống đều là câu hỏi; không câu
-    nào có sẵn câu trả lời. View được mở là view mới, và không việc gì view đầu đã làm bị lặp lại.
+    nào có sẵn câu trả lời. Số có nhiều chữ số hơn mức một số giữ được, chẳng hạn số tài khoản, vẫn là chữ như lúc viết, và
+    chỗ cần số sẽ nói rõ điều đó. View được mở là view mới, và không việc gì view đầu đã làm bị lặp lại.
   - Bảng mà người dùng sửa được thì được giữ cùng các cột, đơn vị, công thức, tổng, thứ tự và phép biến đổi đã lưu đúng như
     người dùng để lại, và mỗi bảng hỏi dữ liệu riêng. Mở với các dòng khác thì vẫn sửa và hoàn tác được. Khi giữ nguyên tiền
     tệ của dữ liệu mới thì công thức theo cùng; công thức nào sẽ trộn hai loại tiền thì chờ tỉ giá. Ảnh và vùng cắt ảnh trong
