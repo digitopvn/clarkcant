@@ -176,7 +176,7 @@ export const MESSAGES_SETTINGS_VI = {
   "settings.experience.orb.glow.description": "Ánh sáng Orb toả ra xung quanh.",
 
   // AiRoutingSettings
-  "settings.ai.typesafe.label": "TypeSafe API key",
+  "settings.ai.typesafe.label": "API key TypeSafe",
   "settings.ai.typesafe.purpose": "Dùng khi Clark phải quyết định có cần hỏi bạn trước khi làm một việc hay không.",
   "settings.ai.currentModel.heading": "Model đang dùng",
   "settings.ai.currentModel.none":

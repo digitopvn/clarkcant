@@ -53,7 +53,7 @@ const WRITTEN: Readonly<Record<string, readonly string[]>> = {
   anh: ["ảnh"], hinh: ["hình"], tam: ["tấm", "tám"], buc: ["bức"], muc: ["mục"], cai: ["cái"], tep: ["tệp"], thu: ["thứ"], so: ["số"],
   dau: ["đầu"], tien: ["tiên"], cuoi: ["cuối"], nhat: ["nhất"], nhi: ["nhì"], ba: ["ba"], tu: ["tư"], bon: ["bốn"], nam: ["năm"], sau: ["sáu"],
   bay: ["bảy"], chin: ["chín"], muoi: ["mười"], mot: ["một"], bo: ["bỏ", "bộ"], go: ["gỡ"], loai: ["loại"], het: ["hết"],
-  va: ["và"], tru: ["trừ"], den: ["đến"], dung: ["đừng", "dừng", "dùng"],
+  va: ["và"], lan: ["lẫn"], tru: ["trừ"], den: ["đến"], dung: ["đừng", "dừng", "dùng"],
 };
 
 /** Whether a sentence written with its marks has one of these words with other marks, which makes it another word. */

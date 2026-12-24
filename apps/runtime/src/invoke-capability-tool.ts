@@ -178,7 +178,7 @@ function describeList(deps: CapabilityInvokeDeps): string {
     }
   }
   return lines.length === 0
-    ? "Node này chưa có capability nào do service của gói đã cài cung cấp."
+    ? "Máy này chưa có capability nào do service của gói đã cài cung cấp."
     : `Capability do service của các gói đã cài cung cấp:\n${lines.join("\n")}`;
 }
 

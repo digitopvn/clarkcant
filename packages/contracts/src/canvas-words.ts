@@ -48,8 +48,13 @@ const REMOVED = new RegExp(
   `^(?:(?:lay|mo|tra|dua) lai|khoi phuc)(?: (?:cai|muc|thu|the|ghi chu|anh|nhung|cac|may|thu do))*(?: (?:ma )?(?:toi|minh|ban))? (?:vua(?: moi)?|da|moi) (?:xoa|go|bo)(?: di)?${ON_IT}?$` +
     `|^(?:restore|undelete|bring back|put back)(?: (?:the|that|my|last))* (?:(?:removed|deleted)(?: (?:item|card|note|thing|one))?s?|(?:(?:item|card|note|thing|one)s? )?(?:(?:that|which) )?(?:i|you) (?:just )?(?:removed|deleted)|what (?:i|you) (?:just )?(?:removed|deleted))${ON_IT}?$`,
 );
+/** "Gõ", typed, is written with another mark than "gỡ", taken off: what the person typed is nothing that was removed. */
+const TYPED = /(?<![\p{L}\p{M}])gõ(?![\p{L}\p{M}])/u;
+const saysTyped = (text: string): boolean => TYPED.test(text.normalize("NFC").toLowerCase());
+
 /** Whether a sentence asks for what was removed to be brought back. */
 export function asksForRemoved(text: string): boolean {
+  if (saysTyped(text)) return false;
   const folded = foldRecallText(text);
   return [folded, folded.replace(CANVAS_ASKED, "").replace(CANVAS_POLITE, "")].some((sentence) => REMOVED.test(sentence));
 }
@@ -117,7 +122,9 @@ export function matchOnCanvas(text: string, recalls?: CanvasRecall): AppIntent |
   const folded = foldRecallText(text);
   // Tried as it was said first: "đi" is politeness after "hoàn tác", and in "kéo sang phải đi" as well, but never the command itself.
   const sentence = folded.replace(CANVAS_ASKED, "").replace(CANVAS_POLITE, "");
-  return canvasCommandIn(folded, true) ?? canvasCommandIn(sentence, true) ?? (recalls && namedIn(text, folded, sentence, recalls));
+  const command = canvasCommandIn(folded, true) ?? canvasCommandIn(sentence, true);
+  if (command?.kind === "canvas.undo" && saysTyped(text)) return undefined;
+  return command ?? (recalls && namedIn(text, folded, sentence, recalls));
 }
 
 export interface CanvasNaming {

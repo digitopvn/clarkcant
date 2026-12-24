@@ -589,7 +589,7 @@ Preserve chronology:
 
     text → reasoning → tool → text
 
-Tool activity is compact by default, including while a call runs; a failed call opens on its reason. Expand when the user wants to see arguments/result.
+Tool activity is compact by default, including while a call runs; a failed call opens on its reason. Expand when the user wants to see more. What was written for the model, the arguments, the tool's name in the program and what it answered the model, sits one more press away under Technical details; a command's line and output, and the receipt of something the person approved, are shown directly.
 
 Three or more consecutive working steps (reasoning, tool calls and the checks under them) fold into one line that says how many steps were done and how many failed, and opens onto every step in order. While a reply is streaming, its newest step stays outside the fold.
 

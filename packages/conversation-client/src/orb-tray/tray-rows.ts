@@ -65,7 +65,13 @@ export function severalMeant(
   // "The last two pictures" are counted, as no number is drawn from the end.
   const drawn = trayThing === "picture" && trayPositions.every((place) => place > 0) ? at(rows) : counted;
   const pictures = drawn !== undefined && (trayThing !== "picture" || drawn.every(isPicture));
-  if (counted === undefined || drawn === undefined) return trayNumbered === true || pictures ? (drawn ?? counted) : counted;
+  if (counted === undefined || drawn === undefined) {
+    if (trayNumbered !== true) return pictures ? (drawn ?? counted) : counted;
+    // As for one: a number on something that is no picture, where there is a picture of that number too, could be either.
+    const among = rows.filter(isPicture);
+    const either = !pictures && drawn !== undefined && trayPositions.some((place) => among[place - 1] !== undefined && !isPicture(rows[place - 1] as TrayRow));
+    return either ? "unclear" : (drawn ?? counted);
+  }
   if (counted.length === drawn.length && counted.every((row) => drawn.includes(row))) return counted;
   // By number, pictures alone are what the numbers say. By order, no thing that is no picture is meant.
   if (trayNumbered === true) return pictures ? drawn : "unclear";

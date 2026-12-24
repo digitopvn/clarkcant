@@ -122,6 +122,9 @@ export function TextBlock({ block }: { block: Record<string, unknown> }): ReactE
  * arguments are machinery the person opens only if they want it. A failure opens, because the one thing nobody wants
  * collapsed is the reason something did not work.
  *
+ * What was written for the model, the arguments, the tool's name in the program and what the tool answered it, sits one
+ * more press away. A command's line and its output, and the receipt of something the person approved, are the person's.
+ *
  * The state is a `details` element with React driving its open attribute, rather than a div with a click
  * handler: a disclosure built from the platform is keyboard operable, announced as one, and reachable
  * by a screen reader without anything extra to remember.
@@ -142,6 +145,11 @@ export function ToolActivityBlock({ block }: { block: Record<string, unknown> })
   // its JSON, and still there to open for anyone who wants the record.
   const questionRecord = name === "ask_user_question" && typeof args.decision === "string" && args.decision !== "answered";
   const mark = questionRecord ? "noted" : status;
+  const command = name === "run_command" && typeof args.command === "string" ? args.command : undefined;
+  const forPerson = name === "run_command" || typeof args.approvalId === "string";
+  const returned = result === "" ? null : (
+    <CodeBlock code={result} {...(language === undefined ? {} : { language })} label={t("blocks.tool.result.label")} />
+  );
   const [open, setOpen] = useSurfaceViewState("tool.open", !questionRecord && status === "failed");
 
   // A call that fails opens itself — keyed on the status so it happens once, and so a widget the user closed by hand
@@ -181,12 +189,18 @@ export function ToolActivityBlock({ block }: { block: Record<string, unknown> })
         </span>
       </summary>
       <div className="cc-tool-body">
-        {Object.keys(args).length > 0 && (
-          <CodeBlock code={JSON.stringify(args, null, 2)} language="json" label={t("blocks.tool.args.label")} />
+        {command !== undefined && <CodeBlock code={command} language="bash" label={t("blocks.tool.command.label")} />}
+        {forPerson ? returned : status === "failed" && !questionRecord && result !== "" && (
+          <p className="cc-panel-note">{t("blocks.tool.failedNote")}</p>
         )}
-        {result !== "" && (
-          <CodeBlock code={result} {...(language === undefined ? {} : { language })} label={t("blocks.tool.result.label")} />
-        )}
+        <details className="cc-tool-why">
+          <summary>{t("widgets.toolLists.modelNote")}</summary>
+          <code>{name}</code>
+          {Object.keys(args).length > 0 && (
+            <CodeBlock code={JSON.stringify(args, null, 2)} language="json" label={t("blocks.tool.args.label")} />
+          )}
+          {forPerson ? null : returned}
+        </details>
       </div>
     </details>
   );

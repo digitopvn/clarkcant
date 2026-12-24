@@ -64,6 +64,10 @@ describe("what the tray holds", () => {
     expect(meant({ trayPositions: [2, 3], trayThing: "picture" }, text!, a!, b!, c!)).toBe("unclear");
     expect(meant({ trayPositions: [-1, -2], trayThing: "picture" }, a!, b!, text!)).toEqual(["b", "a"]);
     expect(meant({ trayPositions: [-1, -2], trayThing: "item" }, a!, b!, text!)).toEqual(["text", "b"]);
+    // A second place that only the numbers can fill: the 1 on a text is still not guessed at, as for one place.
+    expect(meant({ trayPositions: [1, 2], ...numbered }, text!, a!)).toBe("unclear");
+    // With no picture of that number the number drawn on the thing is what it is called by.
+    expect(meant({ trayPositions: [2, 3], ...numbered }, a!, text!, chip("d", { mime: "text/plain" }))).toEqual(["text", "d"]);
   });
 
   it("does not count or number files that were refused in a crowd", () => {

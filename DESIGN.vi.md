@@ -587,7 +587,7 @@ Giữ chronology:
 
     text → reasoning → tool → text
 
-Tool activity mặc định compact, kể cả khi lệnh đang chạy; lệnh lỗi tự mở ra lý do. Expand khi user muốn xem arguments/result.
+Tool activity mặc định compact, kể cả khi lệnh đang chạy; lệnh lỗi tự mở ra lý do. Expand khi user muốn xem thêm. Phần viết cho model (tham số, tên công cụ trong chương trình và nội dung công cụ trả cho model) nằm sâu thêm một lần bấm, trong Chi tiết kỹ thuật; dòng lệnh cùng đầu ra của nó, và biên nhận của việc user đã duyệt, được hiện thẳng.
 
 Từ ba bước làm việc liên tiếp trở lên (suy luận, lời gọi công cụ và phần kiểm chứng bên dưới) được gộp thành một dòng cho biết đã làm bao nhiêu bước và bao nhiêu bước lỗi; mở ra thì thấy đủ các bước theo đúng thứ tự. Khi câu trả lời đang chạy, bước mới nhất luôn nằm ngoài nhóm.
 

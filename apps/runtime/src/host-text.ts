@@ -975,7 +975,8 @@ const VI: HostText = {
         case "no-adapter":
           return `Câu trả lời này chưa được gửi sang ${provider}: Clark chưa cài phần kết nối ${provider}. ${kept} Cài lại nó rồi Clark trả lời được ở đó.`;
         case "policy":
-          return `Câu trả lời này chưa được gửi sang ${provider} vì cài đặt của bạn: ${cause.reason}. ${kept} Đổi lại trong Cài đặt → Kiểm soát nếu muốn Clark trả lời ở đó.`;
+          // The policy's own reason is English for the record and only restates that it is a setting.
+          return `Câu trả lời này chưa được gửi sang ${provider} vì cài đặt của bạn. ${kept} Đổi lại trong Cài đặt → Kiểm soát nếu muốn Clark trả lời ở đó.`;
         case "provider":
           return `${provider} từ chối câu trả lời này: ${cause.reason}. ${kept} Clark không tự gửi lại.`;
         case "ledger":

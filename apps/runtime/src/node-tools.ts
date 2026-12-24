@@ -877,7 +877,7 @@ export function createReadAttachmentTool(input: {
       // answer says what the file is and that its content cannot be heard here.
       if (record.kind === "audio") {
         return {
-          text: `“${record.filename}” là tệp âm thanh (${record.mime}, ${record.sizeBytes} byte). Node này không đọc được nội dung âm thanh.`,
+          text: `“${record.filename}” là tệp âm thanh (${record.mime}, ${record.sizeBytes} byte). Clark không đọc được nội dung âm thanh.`,
         };
       }
 
@@ -1528,7 +1528,7 @@ export function createRunCommandTool(
       const secretRef = typeof params.secretRef === "string" ? params.secretRef.trim() : "";
       if (secretRef !== "") {
         if (input.broker === undefined) {
-          return { text: "Node này chưa nối secret broker, nên không inject được secret cho lệnh này." };
+          return { text: "Máy này chưa nối secret broker, nên không inject được secret cho lệnh này." };
         }
         const executable = guarded.command.split(/\s+/)[0] ?? "";
         const variable =

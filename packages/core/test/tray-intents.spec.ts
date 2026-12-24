@@ -2,6 +2,7 @@ import { appIntentSchema, describeAppIntent, isPersonOnlyAppIntent, TRAY_INTENT_
 import { describe, expect, it } from "vitest";
 
 import { matchAppIntent, slashCommandAppIntent } from "../src/index.ts";
+import { matchTrayIntent } from "../src/tray-intents.ts";
 
 const read = (text: string, trayItems?: number) => matchAppIntent(text, { trayItems });
 const intentOf = (text: string, trayItems?: number) => {
@@ -256,5 +257,12 @@ describe("what a tray command may carry", () => {
     expect(voiceTraySchema.safeParse(frame).success).toBe(true);
     expect(voiceTraySchema.safeParse({ ...frame, items: 100 }).success).toBe(false);
     expect(voiceTraySchema.safeParse({ ...frame, names: ["shot.png"] }).success).toBe(false);
+  });
+});
+
+describe("a word that only folds onto one of the tray's", () => {
+  it("reads \"lẫn\" as \"and\", and not \"lần\", a time", () => {
+    expect(matchTrayIntent("bỏ ảnh 2 lần 3", 6, "vi")).toBeUndefined();
+    expect(matchTrayIntent("bỏ ảnh 2 lẫn 3", 6, "vi")).toMatchObject({ intent: { trayPositions: [2, 3] } });
   });
 });

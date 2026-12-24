@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { matchOnCanvas, mayAskCanvas, nameOnCanvas } from "../src/index.ts";
+import { asksForRemoved, matchOnCanvas, mayAskCanvas, nameOnCanvas } from "../src/index.ts";
 
 /** What is done to things on the canvas in front of a person, called by their name or their kind. */
 
@@ -44,5 +44,14 @@ describe("asking for what was removed", () => {
 
   it.each(["hoàn tác", "bring it back", "put it back", "trả lại như cũ"])("keeps %j the plain undo", (said) => {
     expect(matchOnCanvas(said)).toEqual({ kind: "canvas.undo" });
+  });
+});
+
+describe("what was typed is not what was taken off", () => {
+  it("leaves \"gõ\" alone and still hears \"gỡ\"", () => {
+    expect(matchOnCanvas("lấy lại cái tôi vừa gõ")).toBeUndefined();
+    expect(asksForRemoved("đưa lại ảnh tôi vừa gõ")).toBe(false);
+    expect(asksForRemoved("lấy lại mục vừa gỡ")).toBe(true);
+    expect(matchOnCanvas("lấy lại mục vừa gỡ")).toEqual({ kind: "canvas.undo", canvasRemoval: true });
   });
 });

@@ -412,7 +412,7 @@ export function preflightCapability(input: {
     return {
       ok: false,
       code: "CAPABILITY_NOT_DISCOVERED",
-      message: `${ref === "" ? "capability không tên" : ref} chưa được discover trên node này, nên chưa gọi được. Discover nó trước.`,
+      message: `${ref === "" ? "capability không tên" : ref} chưa được discover trên máy này, nên chưa gọi được. Discover nó trước.`,
     };
   }
   return {

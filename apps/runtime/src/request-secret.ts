@@ -136,7 +136,7 @@ export function createRequestSecretTool(deps: RequestSecretDeps): ToolDefinition
       const shownDescription = fitHead(description, CARD_PROSE_MAX);
       return {
         text:
-          `Chưa có secret “${name}” trên node này. Form nhập đã được mở cho người dùng, và giá trị họ nhập sẽ không ` +
+          `Chưa có secret “${name}” trên máy này. Form nhập đã được mở cho người dùng, và giá trị họ nhập sẽ không ` +
           `đi vào hội thoại. Lượt này kết thúc ở đây — lượt sau hãy gọi lại request_secret để biết đã có hay chưa.`,
         hostCard: {
           type: "credential-card",

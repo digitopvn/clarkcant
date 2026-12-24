@@ -15,6 +15,8 @@ export const MESSAGES_TIMELINE_VI = {
   "blocks.tool.status.done": "xong",
   "blocks.tool.args.label": "tham số",
   "blocks.tool.result.label": "kết quả",
+  "blocks.tool.command.label": "lệnh",
+  "blocks.tool.failedNote": "Bước này không làm được. Lý do Clark nhận được nằm trong Chi tiết kỹ thuật.",
 
   // blocks.tsx — evidence under a tool call
   "blocks.evidence.verified": "đã kiểm chứng",
@@ -1233,6 +1235,8 @@ export const MESSAGES_TIMELINE_EN = {
   "blocks.tool.status.done": "done",
   "blocks.tool.args.label": "parameters",
   "blocks.tool.result.label": "result",
+  "blocks.tool.command.label": "command",
+  "blocks.tool.failedNote": "This step did not work. The reason Clark was given is under Technical details.",
 
   // blocks.tsx — evidence under a tool call
   "blocks.evidence.verified": "verified",
