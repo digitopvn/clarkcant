@@ -240,7 +240,8 @@ function Workspace({ client, connected, isWebSession }: WorkspaceProps): ReactEl
     const observer = new ResizeObserver(() => setWelcomeSize(anchor.clientWidth));
     observer.observe(anchor);
     return () => observer.disconnect();
-  }, [onboarded]);
+    // While the last conversation is looked for, another screen is up, and it has no place for the Orb.
+  }, [onboarded, finding]);
 
   /**
    * Which mounting of the conversation is on screen.

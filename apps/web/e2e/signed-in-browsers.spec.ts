@@ -74,7 +74,10 @@ async function signIn(browser: Browser, label: string): Promise<Client & { code:
   await client.page.goto(link);
   const start = client.page.locator("[data-onboarding-start]");
   await expect(start.or(client.page.locator("[data-composer]"))).toBeVisible({ timeout: 20_000 });
-  if (await start.isVisible()) await start.click();
+  if (await start.isVisible()) {
+    await expect(client.page.locator("[data-onboarding] .cc-hero-orb canvas"), "the first screen has its Orb").toBeVisible();
+    await start.click();
+  }
   await expect(client.page.locator("[data-composer]")).toBeVisible();
   return { ...client, code };
 }
